@@ -4515,7 +4515,7 @@ fn cg_array_free_code(g0: HCodegen, var_code: str, typ: str) -> CGExpr {
         let n: int = g.assign_counter;
         g.assign_counter = g.assign_counter + 1;
         let tmp: str = "__forge_fi" + itoa(n);
-        let code: str = "if (" + var_code + ".ref && --(*" + var_code + ".ref) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { forge_closure_release(" + var_code + ".data[" + tmp + "].env); } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); if (" + var_code + ".ref) memset(" + var_code + ".ref, 0, sizeof(long long)); free(" + var_code + ".ref); forge_arr_frees++; }";
+        let code: str = "if (" + var_code + ".ref && __atomic_sub_fetch(" + var_code + ".ref, 1, __ATOMIC_ACQ_REL) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { forge_closure_release(" + var_code + ".data[" + tmp + "].env); } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); if (" + var_code + ".ref) memset(" + var_code + ".ref, 0, sizeof(long long)); free(" + var_code + ".ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }";
         return CGExpr { g: g, code: code };
     }
     // Nested array: refcount the outer, free each element array,
@@ -4526,7 +4526,7 @@ fn cg_array_free_code(g0: HCodegen, var_code: str, typ: str) -> CGExpr {
     let tmp: str = "__forge_fi" + itoa(n);
     let inner_out: CGExpr = cg_array_free_code(g, var_code + ".data[" + tmp + "]", inner);
     g = inner_out.g;
-    let code: str = "if (" + var_code + ".ref && --(*" + var_code + ".ref) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { " + inner_out.code + " } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); if (" + var_code + ".ref) memset(" + var_code + ".ref, 0, sizeof(long long)); free(" + var_code + ".ref); forge_arr_frees++; }";
+    let code: str = "if (" + var_code + ".ref && __atomic_sub_fetch(" + var_code + ".ref, 1, __ATOMIC_ACQ_REL) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { " + inner_out.code + " } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); if (" + var_code + ".ref) memset(" + var_code + ".ref, 0, sizeof(long long)); free(" + var_code + ".ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }";
     return CGExpr { g: g, code: code };
 }
 
@@ -10268,7 +10268,7 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
             let name: str = g.struct_names[i];
             let arr_t: str = "ForgeArray_" + name;
             g = cg_emit(g, "static void forge_" + name + "_array_free(" + arr_t + " a) {");
-            g = cg_emit(g, "    if (a.ref && --(*a.ref) == 0) {");
+            g = cg_emit(g, "    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {");
             g = cg_emit(g, "        for (long long i = 0; i < a.len; i++) {");
             let fc: CGExpr = cg_struct_free_code(g, "a.data[i]", name, "");
             g = fc.g;
@@ -10276,7 +10276,7 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
                 g = cg_emit(g, "            " + fc.code);
             }
             g = cg_emit(g, "        }");
-            g = cg_emit(g, "        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); forge_arr_frees++;");
+            g = cg_emit(g, "        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);");
             g = cg_emit(g, "    }");
             g = cg_emit(g, "}");
             let mut si: int = 0;

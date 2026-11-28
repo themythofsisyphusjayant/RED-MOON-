@@ -18,7 +18,10 @@ User=nobody
 WorkingDirectory=/opt/qasida
 Environment=PORT=8765
 EnvironmentFile=-/etc/qasida-registry.env
-ExecStart=/usr/bin/python3 forge_lang/registry_server.py --dir /var/lib/qasida-registry
+# --host 0.0.0.0: the default bind is loopback (127.0.0.1), which a
+# VPS service must opt out of to be reachable; put nginx/Caddy with
+# HTTPS in front for public use (see the header comment above).
+ExecStart=/usr/bin/python3 forge_lang/registry_server.py --dir /var/lib/qasida-registry --host 0.0.0.0
 Restart=always
 RestartSec=5
 

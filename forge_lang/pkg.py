@@ -1,4 +1,4 @@
-"""Forge package manager (qasida pkg).
+"""Qasida package manager (qasida pkg).
 
 A package is a directory with:
   forge.toml        [package] name/version, [dependencies] name = "path"
@@ -40,9 +40,113 @@ import re
 import shutil
 import subprocess
 import sys
+from urllib.parse import urlparse
 
 from .errors import ForgeError
 from .compiler import build as forge_build
+
+# Client-side cap on registry response bodies (item 4/G): a malicious or
+# broken registry cannot make the client buffer unbounded data.
+_MAX_HTTP_BODY = 10 * 1024 * 1024  # 10 MB
+
+# Hosts considered local: credentials over plain http:// are tolerated
+# here (with a warning) because the traffic never leaves the machine.
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "localhost."}
+
+# netlocs already warned about for http:// + token, so a single command
+# that makes several requests warns once per registry.
+_warned_http_token_hosts = set()
+
+
+def _flag_value(rest, flag):
+    """Parse `flag <value>` out of an argv tail (item 12).
+
+    Returns (value, True): value is None when the flag is absent.
+    When the flag is present but has no following value, prints a usage
+    error to stderr and returns (None, False) instead of raising
+    IndexError — the caller returns 1.
+    """
+    if flag not in rest:
+        return None, True
+    idx = rest.index(flag)
+    if idx + 1 >= len(rest):
+        print(f"qasida pkg: {flag} needs a value", file=sys.stderr)
+        return None, False
+    return rest[idx + 1], True
+
+
+def _check_url(url):
+    """Scheme + SSRF guard (item 4): http:// and https:// only.
+
+    Private/loopback IPs are NOT blocked — a local registry
+    (`qasida pkg serve` on localhost) is the documented workflow.
+    Raises ForgeError on any other scheme (file://, ftp://, ...).
+    """
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ForgeError(
+            f"qasida pkg: unsupported URL scheme "
+            f"'{parsed.scheme}' in {url} — only http:// and https:// are allowed")
+    return parsed
+
+
+def _check_token_for_url(url, token):
+    """Token-over-cleartext guard (item 6, pkg side).
+
+    A Bearer token is NEVER sent over plain http:// to a non-local
+    target — raises ForgeError before any request is made. A local
+    (127.0.0.1/localhost) http:// target is allowed, since the
+    traffic never leaves the machine, but warns once per registry.
+    """
+    if not token:
+        return
+    parsed = urlparse(url)
+    if parsed.scheme != "http":
+        return
+    host = (parsed.hostname or "").lower()
+    if host in _LOCAL_HOSTS:
+        netloc = parsed.netloc.lower()
+        if netloc not in _warned_http_token_hosts:
+            _warned_http_token_hosts.add(netloc)
+            print("qasida pkg: WARNING: sending credentials over plain "
+                  "http:// to a local registry — use https:// for "
+                  "anything non-local", file=sys.stderr)
+        return
+    raise ForgeError(
+        "qasida pkg: refusing to send credentials over plain http:// to "
+        f"{parsed.netloc} — use https:// or a local registry "
+        "(127.0.0.1/localhost)")
+
+
+def _verify_hash(fname, data, hashes, where):
+    """Verify one fetched file against a manifest hash map (items 4 + G).
+
+    hashes=None means the manifest sent no hashes (old server): warn-and-
+    proceed is the caller's job; here that just passes. Returns True when
+    the file is verified (or unverifiable-but-allowed), False on a
+    mismatch / missing entry — the caller aborts without vendoring.
+    """
+    if not hashes:
+        return True
+    want = hashes.get(fname)
+    if want is None:
+        print(f"qasida pkg: integrity error: {where} sent hashes but none "
+              f"for {fname} — refusing to vendor an unverified file",
+              file=sys.stderr)
+        return False
+    got = hashlib.sha256(data).hexdigest()
+    if got != want:
+        print(f"qasida pkg: integrity error: hash mismatch for {fname} "
+              f"from {where} (expected {want}, got {got}) — refusing "
+              "to vendor", file=sys.stderr)
+        return False
+    return True
+
+
+def _safe_fetch_name(fname):
+    """Reject manifest-controlled file names that could escape the staging
+    dir (e.g. '../x.fg') or are not plain .fg library files."""
+    return bool(fname) and fname == os.path.basename(fname) and fname.endswith(".fg")
 
 
 def registry_dir():
@@ -159,9 +263,18 @@ def cmd_publish(cwd):
     return 0
 
 
-def _http_json(url, method="GET", body=None, token=None):
+def _http_bytes(url, method="GET", body=None, token=None):
+    """Fetch a URL, returning (status, raw bytes).
+
+    Scheme guard, token-over-cleartext guard and the 10 MB body cap all
+    apply here, so every client fetch goes through them. Raises
+    ForgeError (clean error, no traceback) on a guard violation, an
+    over-cap body, or an unreachable host.
+    """
     import urllib.request
     import urllib.error
+    _check_url(url)
+    _check_token_for_url(url, token)
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Content-Type": "application/json"} if body is not None else {}
     if token:
@@ -169,23 +282,53 @@ def _http_json(url, method="GET", body=None, token=None):
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
-            return resp.status, resp.read().decode()
+            raw = resp.read(_MAX_HTTP_BODY + 1)
+            if len(raw) > _MAX_HTTP_BODY:
+                raise ForgeError(
+                    f"qasida pkg: response from {url} exceeds the 10 MB cap")
+            return resp.status, raw
     except urllib.error.HTTPError as e:
-        return e.code, e.read().decode()
+        return e.code, e.read(_MAX_HTTP_BODY + 1)
+    except urllib.error.URLError as e:
+        raise ForgeError(f"qasida pkg: could not reach {url}: {e.reason}")
+
+
+def _http_json(url, method="GET", body=None, token=None):
+    status, raw = _http_bytes(url, method=method, body=body, token=token)
+    return status, raw.decode()
 
 
 def cmd_serve(cwd, rest):
     from .registry_server import serve
     root = os.path.expanduser("~/.forge_registry_server")
     port = 8765
-    token = None
-    if "--dir" in rest:
-        root = rest[rest.index("--dir") + 1]
-    if "--port" in rest:
-        port = int(rest[rest.index("--port") + 1])
-    if "--token" in rest:
-        token = rest[rest.index("--token") + 1]
-    serve(root, port, token=token)
+    host = os.environ.get("FORGE_REGISTRY_HOST", "127.0.0.1")
+    token = os.environ.get("FORGE_REGISTRY_TOKEN")
+    dir_v, ok = _flag_value(rest, "--dir")
+    if not ok:
+        return 1
+    if dir_v is not None:
+        root = dir_v
+    port_v, ok = _flag_value(rest, "--port")
+    if not ok:
+        return 1
+    if port_v is not None:
+        try:
+            port = int(port_v)
+        except ValueError:
+            print("qasida pkg: --port needs an integer value", file=sys.stderr)
+            return 1
+    host_v, ok = _flag_value(rest, "--host")
+    if not ok:
+        return 1
+    if host_v is not None:
+        host = host_v
+    tok_v, ok = _flag_value(rest, "--token")
+    if not ok:
+        return 1
+    if tok_v is not None:
+        token = tok_v
+    serve(root, port, token=token, host=host)
     return 0
 
 
@@ -216,7 +359,6 @@ def cmd_publish_remote(cwd, url, token=None):
 
 
 def cmd_add_remote(cwd, url, spec):
-    import urllib.request
     name, _, version = spec.partition("@")
     if not name or not version:
         print("usage: qasida pkg add-remote <url> name@version", file=sys.stderr)
@@ -226,18 +368,40 @@ def cmd_add_remote(cwd, url, spec):
     if status != 200:
         print(f"qasida pkg: {name}@{version} not on {url} ({status})", file=sys.stderr)
         return 1
-    files = json.loads(body).get("files", [])
+    try:
+        manifest = json.loads(body)
+    except ValueError:
+        raise ForgeError(
+            f"qasida pkg: invalid manifest from {url} for {name}@{version}")
+    files = manifest.get("files", [])
+    hashes = manifest.get("hashes")
+    if not hashes:
+        # Backward compatible with servers that predate the "hashes"
+        # field (cluster A contract): warn loudly and proceed.
+        print(f"qasida pkg: WARNING: registry at {url} sent no file "
+              f"hashes for {name}@{version} — vendoring unverified files",
+              file=sys.stderr)
     # Stage the remote package as a local package directory, then reuse cmd_add.
+    # Any verification failure returns 1 here, inside the TemporaryDirectory
+    # context, so the staged dir is deleted and nothing is vendored.
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, "src"))
         with open(os.path.join(tmp, "forge.toml"), "w", encoding="utf-8") as f:
             f.write(f'[package]\nname = "{name}"\nversion = "{version}"\n\n[dependencies]\n')
         for fn in files:
-            with urllib.request.urlopen(f"{base}/api/packages/{name}/{version}/{fn}", timeout=10) as resp:
-                text = resp.read().decode()
-            with open(os.path.join(tmp, "src", fn), "w", encoding="utf-8") as f:
-                f.write(text)
+            if not _safe_fetch_name(fn):
+                print(f"qasida pkg: refusing unsafe file name {fn!r} "
+                      "from registry", file=sys.stderr)
+                return 1
+            status, raw = _http_bytes(f"{base}/api/packages/{name}/{version}/{fn}")
+            if status != 200:
+                print(f"qasida pkg: could not fetch {fn} ({status})", file=sys.stderr)
+                return 1
+            if not _verify_hash(fn, raw, hashes, f"{url} {name}@{version}"):
+                return 1
+            with open(os.path.join(tmp, "src", fn), "wb") as f:
+                f.write(raw)
         return cmd_add(cwd, tmp)
 
 
@@ -299,7 +463,15 @@ def dispatch(argv, forge_path, cwd):
             if not rest:
                 print("usage: qasida pkg publish-remote <url> [--token TOKEN]", file=sys.stderr)
                 return 1
-            token = rest[rest.index("--token") + 1] if "--token" in rest else None
+            token, ok = _flag_value(rest, "--token")
+            if not ok:
+                return 1
+            if "--token" in rest:
+                print("qasida pkg: WARNING: --token passes the registry "
+                      "token on the command line (visible in process lists) "
+                      "— prefer FORGE_REGISTRY_TOKEN", file=sys.stderr)
+            if token is None:
+                token = os.environ.get("FORGE_REGISTRY_TOKEN")
             return cmd_publish_remote(cwd, rest[0], token=token)
         if cmd == "add-remote":
             if len(rest) < 2:
@@ -341,13 +513,26 @@ def dispatch(argv, forge_path, cwd):
             if status != 200:
                 print(f"qasida pkg: static registry unreachable ({status})", file=sys.stderr)
                 return 1
+            try:
+                manifest = json.loads(body)
+            except ValueError:
+                raise ForgeError(
+                    f"qasida pkg: invalid packages.json from {base}")
             files = None
-            for pkg in json.loads(body).get("packages", []):
+            hashes = None
+            for pkg in manifest.get("packages", []):
                 if pkg["name"] == name:
                     files = pkg.get("files", {}).get(version)
+                    hashes = (pkg.get("hashes") or {}).get(version)
             if files is None:
                 print(f"qasida pkg: {spec} not in static registry", file=sys.stderr)
                 return 1
+            if not hashes:
+                # Backward compatible with manifests that predate the
+                # "hashes" field: warn loudly and proceed.
+                print(f"qasida pkg: WARNING: static registry at {base} "
+                      f"sent no file hashes for {spec} — vendoring "
+                      "unverified files", file=sys.stderr)
             # Vendor via the same path as a local package.
             import tempfile
             tmp = tempfile.mkdtemp(prefix="forge_static_")
@@ -357,19 +542,28 @@ def dispatch(argv, forge_path, cwd):
                 with open(os.path.join(pkg_dir, "forge.toml"), "w", encoding="utf-8") as f:
                     f.write(f"[package]\nname = \"{name}\"\nversion = \"{version}\"\n")
                 for fname in files:
-                    status, body = _http_json(f"{base}/packages/{name}/{version}/{fname}")
+                    if not _safe_fetch_name(fname):
+                        print(f"qasida pkg: refusing unsafe file name "
+                              f"{fname!r} from static registry", file=sys.stderr)
+                        return 1
+                    status, raw = _http_bytes(f"{base}/packages/{name}/{version}/{fname}")
                     if status != 200:
                         print(f"qasida pkg: could not fetch {fname} ({status})", file=sys.stderr)
                         return 1
-                    with open(os.path.join(pkg_dir, "src", fname), "w", encoding="utf-8") as f:
-                        f.write(body)
+                    if not _verify_hash(fname, raw, hashes, f"{base} {spec}"):
+                        return 1
+                    with open(os.path.join(pkg_dir, "src", fname), "wb") as f:
+                        f.write(raw)
                 return cmd_add(cwd, pkg_dir)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
         if cmd == "build":
             mode = "safe"
-            if "--mode" in rest:
-                mode = rest[rest.index("--mode") + 1]
+            mode_v, ok = _flag_value(rest, "--mode")
+            if not ok:
+                return 1
+            if mode_v is not None:
+                mode = mode_v
             portable = "--portable" in rest
             rc, _out = _build(cwd, mode, portable=portable)
             return rc
@@ -381,9 +575,14 @@ def dispatch(argv, forge_path, cwd):
                 idx = rest.index("--")
                 prog_args = rest[idx + 1:]
                 before = rest[:idx]
-                if "--mode" in before:
-                    mode = before[before.index("--mode") + 1]
-                portable = "--portable" in before
+            else:
+                before = rest
+            mode_v, ok = _flag_value(before, "--mode")
+            if not ok:
+                return 1
+            if mode_v is not None:
+                mode = mode_v
+            portable = "--portable" in before
             rc, out = _build(cwd, mode, portable=portable)
             if rc != 0:
                 return rc

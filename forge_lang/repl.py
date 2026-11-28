@@ -1,6 +1,6 @@
-"""Forge REPL (qasida repl).
+"""Qasida REPL (qasida repl).
 
-Forge is compiled, so the REPL works the way Rust's evcxr-style
+Qasida is compiled, so the REPL works the way Rust's evcxr-style
 tools do: it keeps your `let` definitions, and for each expression
 it builds a small program (your definitions + println(<expr>)),
 compiles it, runs it, and prints the result. Definitions are
@@ -48,6 +48,7 @@ def run_program(source):
             return 1, "", f"qasida: error: {e}\n"
         # Reuse forge.py run via a direct compile+cc, to avoid
         # importing the CLI's argparse machinery here.
+        from .compiler import _cc_flags as _cff
         from .compiler import compile_file as _cf
         from .errors import ForgeError as _FE
         c_source, _ = _cf(src)
@@ -55,8 +56,15 @@ def run_program(source):
         exe = os.path.join(td, "prog")
         with open(c_path, "w", encoding="utf-8") as f:
             f.write(c_source)
-        cc = subprocess.run(["cc", "-O2", "-std=gnu11", "-pthread", "-o", exe, c_path, "-lm"],
-                            capture_output=True, text=True)
+        # The shared _cc_flags helper (audit item 10): the inline
+        # list had drifted from build() (no -march, no -Wall) and
+        # hardcoded "cc" instead of honoring QASIDA_CC.
+        try:
+            cc = subprocess.run(_cff("safe") + ["-o", exe, c_path, "-lm"],
+                                capture_output=True, text=True)
+        except FileNotFoundError:
+            return 1, "", ("C compiler 'cc' not found "
+                           "(set QASIDA_CC to your compiler)\n")
         if cc.returncode != 0:
             return 1, "", f"C compiler failed:\n{cc.stderr}"
         proc = subprocess.run([exe], capture_output=True, text=True)

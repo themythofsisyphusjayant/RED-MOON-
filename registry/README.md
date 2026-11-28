@@ -5,11 +5,14 @@ It is a single Python file with no dependencies
 (`forge_lang/registry_server.py`).
 
 The server reads its settings from the environment, so no secret
-lives in a command line: `PORT` (default 8765) and
-`FORGE_REGISTRY_TOKEN` (if unset, the registry is open and
-anyone can publish; if set, publishing requires
-`Authorization: Bearer <token>`). CLI flags `--port` / `--token`
-still override the environment. `GET /` and `GET /health`
+lives in a command line: `PORT` (default 8765), `FORGE_REGISTRY_TOKEN`
+(if unset, the registry is open and anyone can publish; if set,
+publishing requires `Authorization: Bearer <token>`), and
+`FORGE_REGISTRY_HOST` (default 127.0.0.1 — the server binds
+loopback only unless told otherwise). CLI flags `--port` / `--token` /
+`--host` still override the environment. Passing `--token` on the
+command line prints a warning (it is visible in process lists);
+prefer `FORGE_REGISTRY_TOKEN`. `GET /` and `GET /health`
 return `{"ok": true}` for health checks.
 
 ## Public registry (live) — read-only static host

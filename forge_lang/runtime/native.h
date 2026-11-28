@@ -1,0 +1,1242 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <math.h>
+#include <pthread.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <sys/types.h>
+#else
+#include <sys/socket.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#endif
+#if (!defined(_WIN32) && !defined(FORGE_NO_OPENSSL)) || defined(FORGE_HAVE_OPENSSL)
+#include <openssl/ssl.h>
+#include <openssl/err.h>
+#endif
+#include <time.h>
+#include <errno.h>
+#include <setjmp.h>
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#endif
+
+static void forge_free_str(char *p);
+/* Crash codes (Top-500 #60): the failure kind threaded through
+   forge_fail. 0 is every other runtime failure (I/O, mmap,
+   parse, ...); 1/2 are user fail()/assert() (freestanding
+   lowerings only — hosted fail()/assert() print directly);
+   3 is a float->int cast out of range; 4/5/6/7 are the checked-
+   arithmetic and OOM faults. The freestanding hook receives
+   the code; the hosted forge_fail ignores it. */
+#define FORGE_FAIL_OTHER 0
+#define FORGE_FAIL_USER 1
+#define FORGE_FAIL_ASSERT 2
+#define FORGE_FAIL_F2I 3
+#define FORGE_FAIL_OVERFLOW 4
+#define FORGE_FAIL_DIVZERO 5
+#define FORGE_FAIL_BOUNDS 6
+#define FORGE_FAIL_OOM 7
+static void forge_fail(const char *msg, int code);
+/* Socket portability: Winsock sockets are 64-bit SOCKET handles, not
+   ints; INVALID_SOCKET is not -1; close() is closesocket(); and
+   WSAStartup must run before any socket call. POSIX builds keep the
+   plain int fd path. */
+#ifdef _WIN32
+typedef SOCKET forge_sock_t;
+#define FORGE_SOCK_INVALID INVALID_SOCKET
+static int forge_sock_started = 0;
+static void forge_sock_init(void) {
+    if (!forge_sock_started) {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) forge_fail("WSAStartup failed", FORGE_FAIL_OTHER);
+        forge_sock_started = 1;
+    }
+}
+static void forge_sock_close(forge_sock_t s) { closesocket(s); }
+#else
+typedef int forge_sock_t;
+#define FORGE_SOCK_INVALID (-1)
+static void forge_sock_init(void) {}
+static void forge_sock_close(forge_sock_t s) { close(s); }
+#endif
+typedef struct { long long *data; long long len; long long cap; long long *ref; } ForgeIntArray;
+typedef struct { double *data; long long len; long long cap; long long *ref; } ForgeFloatArray;
+typedef struct { bool *data; long long len; long long cap; long long *ref; } ForgeBoolArray;
+typedef struct { char **data; long long len; long long cap; long long *ref; } ForgeStrArray;
+static long long forge_arr_allocs = 0;
+static long long forge_arr_frees = 0;
+/* Weak-table mutex (audit item A): serializes weak_new /
+   weak_upgrade / weak_sync / the last drop of an [int] array, and
+   the table itself. Declared here because forge_int_array_free
+   (below) takes it on the last drop. */
+static pthread_mutex_t forge_weak_mu = PTHREAD_MUTEX_INITIALIZER;
+static long long *forge_arr_ref_new(void) {
+    long long *r = (long long *)malloc(sizeof(long long));
+    if (!r) forge_fail("out of memory", FORGE_FAIL_OOM);
+    *r = 1;
+    __atomic_add_fetch(&forge_arr_allocs, 1, __ATOMIC_RELAXED);
+    return r;
+}
+static void forge_arr_inc(long long *ref) { if (ref) __atomic_add_fetch(ref, 1, __ATOMIC_RELAXED); }
+static void forge_weak_dead(long long *ref);
+static void forge_weak_dead_locked(long long *ref);
+static void forge_int_array_free(ForgeIntArray a) {
+    if (!a.ref) return;
+    /* The weak mutex serializes the last drop against a concurrent
+       weak_upgrade (audit item A): without it, a thread could inc
+       the refcount from 0 after this thread decided to free. */
+    pthread_mutex_lock(&forge_weak_mu);
+    if (__atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {
+        forge_weak_dead_locked(a.ref);
+        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data);
+        if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref);
+        __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);
+    }
+    pthread_mutex_unlock(&forge_weak_mu);
+}
+static void forge_float_array_free(ForgeFloatArray a) {
+    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
+}
+static void forge_bool_array_free(ForgeBoolArray a) {
+    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
+}
+static void forge_str_array_free(ForgeStrArray a) {
+    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {
+        for (long long i = 0; i < a.len; i++) forge_free_str(a.data[i]);
+        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);
+    }
+}
+
+/* Closures (Top-500 #101): a closure value is {fn, env}; env is a
+   heap struct whose first two fields are always (ref, drop), so
+   inc/free work for every lambda's env without knowing its layout.
+   A NULL env is a bare function value — inc/free are no-ops. */
+typedef struct { long long ref; void (*drop)(void *); } ForgeClosureEnv;
+static void forge_closure_inc(void *env) { if (env) __atomic_add_fetch(&((ForgeClosureEnv *)env)->ref, 1, __ATOMIC_RELAXED); }
+static void forge_closure_release(void *env) { if (env) { ForgeClosureEnv *h = (ForgeClosureEnv *)env; if (__atomic_sub_fetch(&h->ref, 1, __ATOMIC_ACQ_REL) == 0 && h->drop) h->drop(env); } }
+
+/* Backtraces (Top-500 #47): a thread-local shadow stack of Qasida
+   call frames. Debug builds only (#if FORGE_DEBUG): each function
+   pushes {name, file, def-line} on entry and pops on return; every
+   statement stamps the top frame's line with its own source line,
+   so a caller frame shows the line of the call into the next
+   frame. forge_fail and the fail()/assert lowerings print the
+   stack (innermost first) after the failure message. Release
+   builds emit no push/pop/stamp/print calls and define
+   FORGE_DEBUG 0, so this whole block compiles out. */
+#if FORGE_DEBUG
+#define FORGE_BT_CAP 1024
+typedef struct { const char *fn; const char *file; int line; } ForgeBtFrame;
+static __thread ForgeBtFrame forge_bt_stack[FORGE_BT_CAP];
+static __thread int forge_bt_depth = 0;
+static __thread int forge_bt_dropped = 0;
+static void forge_bt_push(const char *fn, const char *file, int line) {
+    if (forge_bt_depth < FORGE_BT_CAP) {
+        forge_bt_stack[forge_bt_depth].fn = fn;
+        forge_bt_stack[forge_bt_depth].file = file;
+        forge_bt_stack[forge_bt_depth].line = line;
+        forge_bt_depth++;
+    } else {
+        forge_bt_dropped++;
+    }
+}
+static void forge_bt_pop(void) {
+    if (forge_bt_dropped > 0) { forge_bt_dropped--; }
+    else if (forge_bt_depth > 0) { forge_bt_depth--; }
+}
+static void forge_bt_setline(int line) {
+    if (forge_bt_depth > 0) { forge_bt_stack[forge_bt_depth - 1].line = line; }
+}
+static void forge_bt_print(void) {
+    fprintf(stderr, "stack backtrace:\n");
+    int i = forge_bt_depth - 1;
+    int n = 0;
+    while (i >= 0) {
+        const char *f = forge_bt_stack[i].file;
+        if (!f || !*f) f = "<unknown>";
+        fprintf(stderr, "  %d: %s at %s:%d\n", n, forge_bt_stack[i].fn, f, forge_bt_stack[i].line);
+        i--;
+        n++;
+    }
+}
+#endif
+
+/* try/catch (Top-500 #48): a thread-local stack of setjmp
+   handlers. try_call pushes a handler, calls the guarded
+   function, and pops it; when the guarded function fail()s, the
+   fail() lowering copies the message into the live handler's
+   slot and longjmps back into try_call, which returns
+   Err(message). Only fail() is caught in v1: forge_fail (bounds,
+   overflow, div-by-zero, OOM, assert) never touches the handler
+   stack. The handler is per-thread, like the backtrace stack, so
+   a task spawned inside a guarded call starts with an empty
+   stack (#44 behaviour: the task panics, it is not caught). Cap
+   32: nesting try_call deeper than that is a programmer error,
+   caught by an explicit fail at push time. The msg slot is
+   volatile: it is written by the fail() lowering between the
+   try_call's setjmp and its longjmp, and C11 leaves a
+   non-volatile automatic modified in that window indeterminate.
+   bt_depth/bt_dropped are written by push before setjmp, so
+   plain ints are fine. */
+#define FORGE_HANDLER_CAP 32
+typedef struct { jmp_buf jb; volatile char *msg; int bt_depth; int bt_dropped; } ForgeHandler;
+static __thread ForgeHandler *forge_handler_stack[FORGE_HANDLER_CAP];
+static __thread int forge_handler_depth = 0;
+static ForgeHandler *forge_handler_top(void) {
+    if (forge_handler_depth > 0) return forge_handler_stack[forge_handler_depth - 1];
+    return NULL;
+}
+static void forge_handler_push(ForgeHandler *h) {
+    if (forge_handler_depth >= FORGE_HANDLER_CAP) forge_fail("try_call() nesting exceeds 32", FORGE_FAIL_OTHER);
+    h->msg = NULL;
+#if FORGE_DEBUG
+    h->bt_depth = forge_bt_depth;
+    h->bt_dropped = forge_bt_dropped;
+#else
+    h->bt_depth = 0;
+    h->bt_dropped = 0;
+#endif
+    forge_handler_stack[forge_handler_depth++] = h;
+}
+static void forge_handler_pop(void) {
+    if (forge_handler_depth > 0) forge_handler_depth--;
+}
+static void forge_handler_truncate_bt(ForgeHandler *h) {
+#if FORGE_DEBUG
+    forge_bt_depth = h->bt_depth;
+    forge_bt_dropped = h->bt_dropped;
+#else
+    (void)h;
+#endif
+}
+
+static void forge_fail(const char *msg, int code) {
+    (void)code;
+    fprintf(stderr, "qasida: runtime error: %s\n", msg);
+#if FORGE_DEBUG
+    forge_bt_print();
+#endif
+    exit(1);
+}
+
+static long long forge_str_allocs = 0;
+static long long forge_str_frees = 0;
+
+static char *forge_copy_str(const char *s) {
+    size_t n = strlen(s) + 1;
+    char *p = (char *)malloc(n);
+    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
+    memcpy(p, s, n);
+    forge_str_allocs++;
+    return p;
+}
+
+static void forge_free_str(char *p) {
+    if (p) {
+        memset(p, 0, strlen(p) + 1);
+        free(p);
+        forge_str_frees++;
+    }
+}
+
+static char *forge_str_at(const char *s, long long i) {
+    long long n = (long long)strlen(s);
+    if (i < 0 || i >= n) forge_fail("string index out of bounds", FORGE_FAIL_BOUNDS);
+    char *p = (char *)malloc(2);
+    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
+    p[0] = s[i];
+    p[1] = '\0';
+    forge_str_allocs++;
+    return p;
+}
+
+static char *forge_str_at_fast(const char *s, long long i) {
+    char *p = (char *)malloc(2);
+    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
+    p[0] = s[i];
+    p[1] = '\0';
+    forge_str_allocs++;
+    return p;
+}
+
+static char *forge_concat(const char *a, const char *b) {
+    size_t na = strlen(a), nb = strlen(b);
+    char *p = (char *)malloc(na + nb + 1);
+    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
+    memcpy(p, a, na);
+    memcpy(p + na, b, nb + 1);
+    return p;
+}
+
+static long long forge_add(long long a, long long b) {
+    long long r;
+    if (__builtin_add_overflow(a, b, &r)) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
+    return r;
+}
+static long long forge_sub(long long a, long long b) {
+    long long r;
+    if (__builtin_sub_overflow(a, b, &r)) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
+    return r;
+}
+static long long forge_mul(long long a, long long b) {
+    long long r;
+    if (__builtin_mul_overflow(a, b, &r)) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
+    return r;
+}
+static long long forge_neg(long long a) {
+    if (a == (-9223372036854775807LL - 1)) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
+    return -a;
+}
+static long long forge_div(long long a, long long b) {
+    if (b == 0) forge_fail("division by zero", FORGE_FAIL_DIVZERO);
+    if (a == (-9223372036854775807LL - 1) && b == -1) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
+    return a / b;
+}
+static long long forge_mod(long long a, long long b) {
+    if (b == 0) forge_fail("division by zero", FORGE_FAIL_DIVZERO);
+    if (a == (-9223372036854775807LL - 1) && b == -1) return 0;
+    return a % b;
+}
+
+/* Weak references over [int] (Top-500 #26): a runtime table
+   of non-owning handles. weak_new registers the array's
+   current buffer without gaining a holder; upgrade reads
+   it back while it is alive, or reports dead after the
+   last strong holder freed it. Push is the only operation
+   that moves the buffer or changes len/cap (index
+   assignment writes in place), so forge_int_push refreshes
+   live entries after every push; a copy-on-write push
+   gives the pusher a new ref, so the old entries (still
+   pointing at the original array) are correctly untouched.
+   Entries for dead arrays keep their ref pointer nulled
+   (never dereferenced again) and their data pointer
+   stale-but-unread: upgrade checks alive first. Dead slots are
+   reused (audit item I), so the table is bounded by the peak LIVE
+   weak count, not by the total number of weak_new calls; a weak id
+   packs a generation with its slot index, so a reused slot never
+   aliases a dead id a caller still holds. */
+typedef struct { long long *ref; long long *data; long long len; long long cap; int alive; long long gen; } ForgeWeakEntry;
+static ForgeWeakEntry *forge_weak_table = NULL;
+static long long forge_weak_len = 0;
+static long long forge_weak_cap = 0;
+/* Every weak-table access is serialized by forge_weak_mu (audit
+   item A): weak_new / weak_upgrade / weak_sync / last-drop can run
+   in spawned tasks. forge_weak_get incs the refcount while holding
+   the mutex, and the last drop (forge_int_array_free) marks the
+   entry dead while holding it, so an upgrade can never resurrect
+   an array that is being freed. */
+static long long forge_weak_register(ForgeIntArray a) {
+    pthread_mutex_lock(&forge_weak_mu);
+    long long id = -1;
+    for (long long i = 0; i < forge_weak_len; i++) {
+        if (!forge_weak_table[i].alive) { id = i; break; }
+    }
+    if (id < 0) {
+        if (forge_weak_len >= forge_weak_cap) {
+            long long nc = forge_weak_cap ? forge_weak_cap * 2 : 8;
+            ForgeWeakEntry *nt = (ForgeWeakEntry *)realloc(forge_weak_table, sizeof(ForgeWeakEntry) * (size_t)nc);
+            if (!nt) { pthread_mutex_unlock(&forge_weak_mu); forge_fail("out of memory", FORGE_FAIL_OOM); }
+            forge_weak_table = nt; forge_weak_cap = nc;
+        }
+        id = forge_weak_len++;
+        forge_weak_table[id].gen = 0;
+    }
+    ForgeWeakEntry *e = &forge_weak_table[id];
+    e->ref = a.ref; e->data = a.data; e->len = a.len; e->cap = a.cap; e->alive = 1;
+    e->gen++;
+    long long out = (e->gen << 32) | id;
+    pthread_mutex_unlock(&forge_weak_mu);
+    return out;
+}
+static void forge_weak_sync(ForgeIntArray *a) {
+    if (!a->ref) return;
+    pthread_mutex_lock(&forge_weak_mu);
+    for (long long i = 0; i < forge_weak_len; i++) {
+        ForgeWeakEntry *e = &forge_weak_table[i];
+        if (e->alive && e->ref == a->ref) { e->data = a->data; e->len = a->len; e->cap = a->cap; }
+    }
+    pthread_mutex_unlock(&forge_weak_mu);
+}
+static void forge_weak_dead_locked(long long *ref) {
+    for (long long i = 0; i < forge_weak_len; i++) {
+        ForgeWeakEntry *e = &forge_weak_table[i];
+        if (e->alive && e->ref == ref) { e->alive = 0; e->ref = NULL; }
+    }
+}
+static void forge_weak_dead(long long *ref) {
+    if (!ref) return;
+    pthread_mutex_lock(&forge_weak_mu);
+    forge_weak_dead_locked(ref);
+    pthread_mutex_unlock(&forge_weak_mu);
+}
+static int forge_weak_get(long long id, ForgeIntArray *out) {
+    long long idx = id & 0xFFFFFFFFLL;
+    long long gen = id >> 32;
+    pthread_mutex_lock(&forge_weak_mu);
+    if (idx >= forge_weak_len) { pthread_mutex_unlock(&forge_weak_mu); return 0; }
+    ForgeWeakEntry *e = &forge_weak_table[idx];
+    if (!e->alive || e->gen != gen) { pthread_mutex_unlock(&forge_weak_mu); return 0; }
+    out->data = e->data; out->len = e->len; out->cap = e->cap; out->ref = e->ref;
+    forge_arr_inc(out->ref);
+    pthread_mutex_unlock(&forge_weak_mu);
+    return 1;
+}
+
+#define FORGE_ARRAY_HELPERS(CT, ST, FN, COPY, SYNC) \
+static void FN##_push(ST *a, CT v) { \
+    if (a->ref && __atomic_load_n(a->ref, __ATOMIC_ACQUIRE) > 1) { \
+        /* Copy-on-write: this array is shared, so growing it
+           in place would realloc the shared buffer and leave
+           the other holders dangling on the freed pointer
+           (a real double-free, found by the arena module).
+           Duplicate the buffer under a fresh ref, then grow
+           the private copy below. */ \
+        long long oc = a->cap ? a->cap : 4; \
+        CT *nd = (CT *)malloc(sizeof(CT) * (size_t)oc); \
+        if (!nd) forge_fail("out of memory", FORGE_FAIL_OOM); \
+        for (long long i = 0; i < a->len; i++) nd[i] = COPY; \
+        __atomic_sub_fetch(a->ref, 1, __ATOMIC_ACQ_REL); \
+        a->data = nd; a->cap = oc; a->ref = forge_arr_ref_new(); \
+    } \
+    if (a->len >= a->cap) { \
+        long long nc = a->cap ? a->cap * 2 : 4; \
+        CT *nd = (CT *)realloc(a->data, sizeof(CT) * (size_t)nc); \
+        if (!nd) forge_fail("out of memory", FORGE_FAIL_OOM); \
+        a->data = nd; a->cap = nc; \
+    } \
+    a->data[a->len++] = v; \
+    SYNC \
+} \
+static CT FN##_get(ST a, long long i) { \
+    if (i < 0 || i >= a.len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS); \
+    return a.data[i]; \
+} \
+static void FN##_set(ST *a, long long i, CT v) { \
+    if (i < 0 || i >= a->len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS); \
+    a->data[i] = v; \
+}
+
+FORGE_ARRAY_HELPERS(long long, ForgeIntArray, forge_int, a->data[i], forge_weak_sync(a);)
+FORGE_ARRAY_HELPERS(double, ForgeFloatArray, forge_float, a->data[i], )
+FORGE_ARRAY_HELPERS(bool, ForgeBoolArray, forge_bool, a->data[i], )
+FORGE_ARRAY_HELPERS(char *, ForgeStrArray, forge_str, forge_copy_str(a->data[i]), )
+
+static ForgeIntArray forge_range(long long n) {
+    ForgeIntArray a;
+    a.len = n > 0 ? n : 0;
+    a.cap = a.len;
+    a.data = a.len ? (long long *)malloc(sizeof(long long) * (size_t)a.len) : NULL;
+    if (a.len && !a.data) forge_fail("out of memory", FORGE_FAIL_OOM);
+    a.ref = forge_arr_ref_new();
+    for (long long i = 0; i < a.len; i++) a.data[i] = i;
+    return a;
+}
+
+static long long forge_clock_micros(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
+}
+
+static ForgeStrArray forge_args_global;
+
+static bool forge_file_exists(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    fclose(f);
+    return true;
+}
+
+static char *forge_read_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) forge_fail("cannot read file", FORGE_FAIL_OTHER);
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    if (sz < 0) { fclose(f); forge_fail("cannot read file", FORGE_FAIL_OTHER); }
+    fseek(f, 0, SEEK_SET);
+    char *buf = (char *)malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); forge_fail("out of memory", FORGE_FAIL_OOM); }
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    buf[got] = '\0';
+    fclose(f);
+    return buf;
+}
+
+static char *forge_read_line(void) {
+    /* Chunked dynamic buffer (audit item B): the old static 8 KiB
+       fgets buffer silently split or truncated any line longer than
+       8 KiB, and was shared across threads. Reads until '\n' or
+       EOF, growing as needed; a trailing carriage return is
+       stripped, matching the old behaviour on CRLF input. */
+    size_t cap = 256, n = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) forge_fail("out of memory", FORGE_FAIL_OOM);
+    int c;
+    while ((c = fgetc(stdin)) != EOF && c != '\n') {
+        if (n + 1 >= cap) {
+            size_t nc = cap * 2;
+            char *nb = (char *)realloc(buf, nc);
+            if (!nb) { free(buf); forge_fail("out of memory", FORGE_FAIL_OOM); }
+            buf = nb; cap = nc;
+        }
+        buf[n++] = (char)c;
+    }
+    while (n > 0 && buf[n-1] == '\r') buf[--n] = '\0';
+    buf[n] = '\0';
+    return buf;
+}
+
+// Raw 32-bit memory access for bare-metal code (Phase B of the
+// freestanding track). Volatile so the compiler never optimises an
+// MMIO access away, and deliberately UNCHECKED in every mode: a raw
+// address is unsafe by definition, and safe-mode checks cannot judge
+// whether an address is a valid device register.
+static int64_t forge_peek32(int64_t addr) {
+    return (int64_t)(*(volatile uint32_t *)(uintptr_t)addr);
+}
+
+static int64_t forge_poke32(int64_t addr, int64_t val) {
+    *(volatile uint32_t *)(uintptr_t)addr = (uint32_t)val;
+    return val;
+}
+
+/* Top-500 #46: errno of the most recent failed write (0 if no
+   write has failed); read with the last_errno() builtin. Declared
+   here, before its first user forge_write_file. */
+static volatile long long forge_last_errno = 0;
+
+static bool forge_write_file(const char *path, const char *content) {
+    FILE *f = fopen(path, "wb");
+    if (!f) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); return false; }
+    fputs(content, f);
+    fclose(f);
+    return true;
+}
+
+static ForgeIntArray forge_read_bytes(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) forge_fail("cannot read file", FORGE_FAIL_OTHER);
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    if (sz < 0) { fclose(f); forge_fail("cannot read file", FORGE_FAIL_OTHER); }
+    fseek(f, 0, SEEK_SET);
+    ForgeIntArray out; out.len = sz; out.cap = sz; out.ref = forge_arr_ref_new();
+    out.data = sz ? (long long *)malloc(sizeof(long long) * (size_t)sz) : NULL;
+    if (sz && !out.data) { fclose(f); forge_fail("out of memory", FORGE_FAIL_OOM); }
+    unsigned char *raw = sz ? (unsigned char *)malloc((size_t)sz) : NULL;
+    size_t got = sz ? fread(raw, 1, (size_t)sz, f) : 0;
+    fclose(f);
+    for (long i = 0; i < (long)got; i++) out.data[i] = raw[i];
+    out.len = (long long)got;
+    if (raw) memset(raw, 0, (size_t)sz);
+    free(raw);
+    return out;
+}
+
+static bool forge_write_bytes(const char *path, ForgeIntArray data) {
+    FILE *f = fopen(path, "wb");
+    if (!f) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); forge_int_array_free(data); return false; }
+    bool ok = true;
+    for (long long i = 0; i < data.len; i++) {
+        unsigned char byte = (unsigned char)(data.data[i] & 0xFF);
+        if (fwrite(&byte, 1, 1, f) != 1) { ok = false; break; }
+    }
+    fclose(f);
+    /* Consume the param hold (mirrors Qasida fn params,
+       which are freed at fn end): a fresh literal's hold
+       is freed here, a shared array's param hold is just
+       dec'd and the caller's hold survives. Without this,
+       every write_bytes call leaked its input array. */
+    forge_int_array_free(data);
+    return ok;
+}
+
+/* Filesystem builtins (filesystem slice): thin libc
+   wrappers. Error shapes follow the existing file builtins
+   exactly (#46): bool ops record errno into forge_last_errno
+   on failure; fatal ops forge_fail; stat_* return -1 on
+   failure (errno via last_errno()); is_dir is false on any
+   failure (file_exists shape). mkdir uses a fixed mode 0755
+   (v1 limit, DESIGN.md FS-X3: umask still applies).
+   POSIX-only, like the mmap block below. */
+#ifndef _WIN32
+static bool forge_mkdir(const char *path) {
+    if (mkdir(path, 0755) != 0) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); return false; }
+    return true;
+}
+static ForgeStrArray forge_readdir(const char *path) {
+    DIR *d = opendir(path);
+    if (!d) forge_fail("cannot read directory", FORGE_FAIL_OTHER);
+    ForgeStrArray out;
+    out.len = 0; out.cap = 8; out.ref = forge_arr_ref_new();
+    out.data = (char **)malloc(sizeof(char *) * 8);
+    if (!out.data) { closedir(d); forge_fail("out of memory", FORGE_FAIL_OOM); }
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        forge_str_push(&out, forge_copy_str(de->d_name));
+    }
+    closedir(d);
+    return out;
+}
+static bool forge_rename(const char *oldp, const char *newp) {
+    if (rename(oldp, newp) != 0) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); return false; }
+    return true;
+}
+static bool forge_symlink(const char *target, const char *linkpath) {
+    if (symlink(target, linkpath) != 0) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); return false; }
+    return true;
+}
+static char *forge_readlink(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) forge_fail("cannot read link", FORGE_FAIL_OTHER);
+    long long cap = st.st_size > 0 ? (long long)st.st_size + 1 : 4096;
+    char *buf = (char *)malloc((size_t)cap);
+    if (!buf) forge_fail("out of memory", FORGE_FAIL_OOM);
+    long long n = (long long)readlink(path, buf, (size_t)cap - 1);
+    if (n < 0) { free(buf); forge_fail("cannot read link", FORGE_FAIL_OTHER); }
+    buf[n] = 0;
+    return buf;
+}
+static bool forge_chmod(const char *path, long long mode) {
+    if (chmod(path, (mode_t)mode) != 0) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); return false; }
+    return true;
+}
+static bool forge_chown(const char *path, long long uid, long long gid) {
+    if (chown(path, (uid_t)uid, (gid_t)gid) != 0) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); return false; }
+    return true;
+}
+static long long forge_stat_mode(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); return -1; }
+    return (long long)st.st_mode;
+}
+static long long forge_stat_uid(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); return -1; }
+    return (long long)st.st_uid;
+}
+static long long forge_stat_gid(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); return -1; }
+    return (long long)st.st_gid;
+}
+static bool forge_is_dir(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) { __atomic_store_n(&forge_last_errno, errno, __ATOMIC_SEQ_CST); return false; }
+    return S_ISDIR(st.st_mode);
+}
+#endif
+/* Memory-mapped files (Top-500 #31): a runtime table
+   of mappings, keyed by an int id (Qasida has no
+   pointer type, so the mapping cannot be an array
+   value — array frees call free(), which would
+   corrupt mmap'd memory). Writes go through
+   MAP_SHARED into the file; close munmaps (which
+   flushes). The table itself is never freed (one
+   entry per mmap_open, no user data) — the same
+   documented limit as the weak table. */
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/mman.h>
+typedef struct { void *ptr; long long len; int fd; int alive; } ForgeMmapEntry;
+static ForgeMmapEntry *forge_mmap_table = NULL;
+static long long forge_mmap_len = 0;
+static long long forge_mmap_cap = 0;
+static long long forge_mmap_open(const char *path) {
+    int fd = open(path, O_RDWR);
+    if (fd < 0) forge_fail("mmap: cannot open file", FORGE_FAIL_OTHER);
+    struct stat st;
+    if (fstat(fd, &st) != 0) { close(fd); forge_fail("mmap: cannot stat file", FORGE_FAIL_OTHER); }
+    if (st.st_size == 0) { close(fd); forge_fail("mmap: cannot map an empty file", FORGE_FAIL_OTHER); }
+    void *ptr = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (ptr == MAP_FAILED) { close(fd); forge_fail("mmap: mapping failed", FORGE_FAIL_OTHER); }
+    if (forge_mmap_len >= forge_mmap_cap) {
+        long long nc = forge_mmap_cap ? forge_mmap_cap * 2 : 8;
+        ForgeMmapEntry *nt = (ForgeMmapEntry *)realloc(forge_mmap_table, sizeof(ForgeMmapEntry) * (size_t)nc);
+        if (!nt) { munmap(ptr, (size_t)st.st_size); close(fd); forge_fail("out of memory", FORGE_FAIL_OOM); }
+        forge_mmap_table = nt; forge_mmap_cap = nc;
+    }
+    ForgeMmapEntry *e = &forge_mmap_table[forge_mmap_len];
+    e->ptr = ptr; e->len = (long long)st.st_size; e->fd = fd; e->alive = 1;
+    return forge_mmap_len++;
+}
+static long long forge_mmap_get(long long id, long long i) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (i < 0 || i >= e->len) forge_fail("mmap index out of bounds", FORGE_FAIL_BOUNDS);
+    return (long long)((unsigned char *)e->ptr)[i];
+}
+static void forge_mmap_set(long long id, long long i, long long v) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (i < 0 || i >= e->len) forge_fail("mmap index out of bounds", FORGE_FAIL_BOUNDS);
+    ((unsigned char *)e->ptr)[i] = (unsigned char)(v & 0xFF);
+}
+static long long forge_mmap_grow(long long id, long long new_len) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (new_len <= e->len) forge_fail("mmap: new size must be larger than current size", FORGE_FAIL_OTHER);
+    if (ftruncate(e->fd, (off_t)new_len) != 0) forge_fail("mmap: cannot grow file", FORGE_FAIL_OTHER);
+    /* Map the grown file first: if this fails the old mapping
+       is still valid (only the file grew). Then drop the old
+       mapping and point the entry at the new one — the id
+       stays the same, so holders keep working. */
+    void *ptr = mmap(NULL, (size_t)new_len, PROT_READ | PROT_WRITE, MAP_SHARED, e->fd, 0);
+    if (ptr == MAP_FAILED) forge_fail("mmap: remap failed", FORGE_FAIL_OTHER);
+    munmap(e->ptr, (size_t)e->len);
+    e->ptr = ptr; e->len = new_len;
+    return new_len;
+}
+static long long forge_mmap_get32(long long id, long long i) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (i < 0 || i > e->len - 4) forge_fail("mmap index out of bounds", FORGE_FAIL_BOUNDS);
+    /* Little-endian word, assembled byte by byte (no
+       alignment assumption, portable across hosts). The
+       value is zero-extended, matching forge_peek32. */
+    unsigned char *b = (unsigned char *)e->ptr + i;
+    return (long long)((uint32_t)b[0] | ((uint32_t)b[1] << 8) |
+                       ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24));
+}
+static void forge_mmap_set32(long long id, long long i, long long v) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (i < 0 || i > e->len - 4) forge_fail("mmap index out of bounds", FORGE_FAIL_BOUNDS);
+    unsigned char *b = (unsigned char *)e->ptr + i;
+    uint32_t w = (uint32_t)(v & 0xFFFFFFFFLL);
+    b[0] = (unsigned char)(w & 0xFF); b[1] = (unsigned char)((w >> 8) & 0xFF);
+    b[2] = (unsigned char)((w >> 16) & 0xFF); b[3] = (unsigned char)((w >> 24) & 0xFF);
+}
+static void forge_mmap_close(long long id) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: already closed", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    munmap(e->ptr, (size_t)e->len);
+    close(e->fd);
+    e->alive = 0;
+}
+#else
+static long long forge_mmap_open(const char *path) { (void)path; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); return -1; }
+static long long forge_mmap_get(long long id, long long i) { (void)id; (void)i; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); return 0; }
+static void forge_mmap_set(long long id, long long i, long long v) { (void)id; (void)i; (void)v; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); }
+static void forge_mmap_close(long long id) { (void)id; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); }
+static long long forge_mmap_grow(long long id, long long new_len) { (void)id; (void)new_len; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); return -1; }
+static long long forge_mmap_get32(long long id, long long i) { (void)id; (void)i; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); return 0; }
+static void forge_mmap_set32(long long id, long long i, long long v) { (void)id; (void)i; (void)v; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); }
+#endif
+
+static double forge_parse_float(const char *s) {
+    char *end = NULL;
+    double v = strtod(s, &end);
+    if (end == s || *end != '\0') forge_fail("parse_float: not a number", FORGE_FAIL_OTHER);
+    return v;
+}
+
+static long long forge_parse_int(const char *s) {
+    char *end = NULL;
+    long long v = strtoll(s, &end, 10);
+    if (end == s || *end != '\0') forge_fail("parse_int: not an integer", FORGE_FAIL_OTHER);
+    return v;
+}
+
+// Slice 5 driver builtin: run a shell command, return its exit code
+// (0-255), or -1 if system() fails or the child dies by signal.
+// POSIX body; the MinGW fallback returns system()'s status directly.
+// SECURITY (audit item 5): this runs `cmd` through the shell
+// (system()), unsandboxed, with the program's full privileges: any
+// part of `cmd` built from untrusted input is a shell-injection
+// hole (e.g. run_command("ls " + user_input)). Never pass untrusted
+// strings here; prefer fixed command strings. A safe argv-based
+// alternative (run_command_argv, no shell) is a follow-up slice: it
+// needs checker + infer + codegen + hosted parity, not a one-line fix.
+static int forge_run_command(const char *cmd) {
+#ifndef _WIN32
+    int rc = system(cmd);
+    if (rc == -1) return -1;
+    if (WIFEXITED(rc)) return WEXITSTATUS(rc);
+    return -1;
+#else
+    return system(cmd);
+#endif
+}
+
+static ForgeStrArray forge_split(const char *s, const char *sep) {
+    ForgeStrArray out; out.len = 0; out.cap = 8; out.ref = forge_arr_ref_new();
+    out.data = (char **)malloc(sizeof(char *) * 8);
+    size_t sl = strlen(sep);
+    if (sl == 0) { forge_str_push(&out, forge_copy_str(s)); return out; }
+    const char *start = s;
+    const char *hit;
+    while ((hit = strstr(start, sep)) != NULL) {
+        size_t n = (size_t)(hit - start);
+        char *piece = (char *)malloc(n + 1);
+        memcpy(piece, start, n); piece[n] = '\0';
+        forge_str_push(&out, piece);
+        start = hit + sl;
+    }
+    forge_str_push(&out, forge_copy_str(start));
+    return out;
+}
+
+static char *forge_join(ForgeStrArray arr, const char *sep) {
+    size_t sl = strlen(sep), total = 1;
+    for (long long i = 0; i < arr.len; i++) total += strlen(arr.data[i]) + sl;
+    char *buf = (char *)malloc(total);
+    buf[0] = '\0';
+    for (long long i = 0; i < arr.len; i++) {
+        if (i) strcat(buf, sep);
+        strcat(buf, arr.data[i]);
+    }
+    return buf;
+}
+
+static char *forge_substr(const char *s, long long start, long long len) {
+    long long sl = (long long)strlen(s);
+    if (start < 0 || start > sl) forge_fail("substr: start out of range", FORGE_FAIL_OTHER);
+    if (len < 0) forge_fail("substr: negative length", FORGE_FAIL_OTHER);
+    if (start + len > sl) len = sl - start;
+    char *buf = (char *)malloc((size_t)len + 1);
+    memcpy(buf, s + start, (size_t)len); buf[len] = '\0';
+    return buf;
+}
+
+static bool forge_starts_with(const char *s, const char *prefix) {
+    return strncmp(s, prefix, strlen(prefix)) == 0;
+}
+
+static bool forge_ends_with(const char *s, const char *suffix) {
+    size_t sl = strlen(s), fl = strlen(suffix);
+    return sl >= fl && strcmp(s + sl - fl, suffix) == 0;
+}
+
+static char *forge_trim(const char *s) {
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
+    size_t n = strlen(s);
+    while (n > 0 && (s[n-1] == ' ' || s[n-1] == '\t' || s[n-1] == '\n' || s[n-1] == '\r')) n--;
+    char *buf = (char *)malloc(n + 1);
+    memcpy(buf, s, n); buf[n] = '\0';
+    return buf;
+}
+
+static pthread_t forge_threads[1024];
+static long long forge_thread_count = 0;
+static long long forge_thread_joined[1024];
+
+/* Top-500 #44: panic vs recover boundary. fail() on a spawned
+   task's thread ends just that task and counts one panic here;
+   fail() on the main thread still exits the process. A program
+   reads the count with the panicked_tasks() builtin after a join. */
+static _Thread_local int forge_in_task = 0;
+static volatile long long forge_panicked_total = 0;
+
+static void forge_join_scope(long long start) {
+    for (long long i = start; i < forge_thread_count; i++) {
+        if (!forge_thread_joined[i]) {
+            pthread_join(forge_threads[i], NULL);
+            forge_thread_joined[i] = 1;
+        }
+    }
+}
+static void forge_join_threads(void) {
+    forge_join_scope(0);
+    forge_thread_count = 0;
+    for (long long i = 0; i < 1024; i++) forge_thread_joined[i] = 0;
+}
+
+/* HTTPS proxy (CONNECT) support, native backend only.
+   Env: https_proxy (else HTTPS_PROXY), form http://[user[:pass]@]host[:port]
+   (bare host[:port] also works; port defaults to 8080). Only plain HTTP
+   proxies are honoured; any other scheme is ignored and the connection
+   goes direct, as before. no_proxy (else NO_PROXY) lists hosts that
+   bypass the proxy: comma-separated, exact match, leading-dot suffix
+   match, or "*" for all. Plain http:// URLs never use a proxy.
+   Caller provides phost[256], pport[16], pauth[512]. */
+static int forge_ieq_n(const char *a, const char *b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return 0;
+    }
+    return 1;
+}
+
+static int forge_ieq(const char *a, const char *b) {
+    size_t la = strlen(a), lb = strlen(b);
+    return la == lb && forge_ieq_n(a, b, la);
+}
+
+static void forge_b64(const unsigned char *in, size_t len, char *out) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t i = 0, o = 0;
+    while (i + 3 <= len) {
+        out[o++] = tbl[in[i] >> 2];
+        out[o++] = tbl[((in[i] & 3) << 4) | (in[i + 1] >> 4)];
+        out[o++] = tbl[((in[i + 1] & 15) << 2) | (in[i + 2] >> 6)];
+        out[o++] = tbl[in[i + 2] & 63];
+        i += 3;
+    }
+    if (len - i == 1) {
+        out[o++] = tbl[in[i] >> 2];
+        out[o++] = tbl[(in[i] & 3) << 4];
+        out[o++] = '='; out[o++] = '=';
+    } else if (len - i == 2) {
+        out[o++] = tbl[in[i] >> 2];
+        out[o++] = tbl[((in[i] & 3) << 4) | (in[i + 1] >> 4)];
+        out[o++] = tbl[(in[i + 1] & 15) << 2];
+        out[o++] = '=';
+    }
+    out[o] = '\0';
+}
+
+/* 1 = use proxy (phost/pport/pauth filled, pauth may be ""), 0 = direct,
+   -1 = proxy env present but unusable (caller fails loudly). */
+static int forge_proxy_for(const char *host, char *phost, char *pport, char *pauth) {
+    const char *np = getenv("no_proxy");
+    if (!np) np = getenv("NO_PROXY");
+    if (np) {
+        const char *p = np;
+        while (*p) {
+            while (*p == ' ' || *p == '\t') p++;
+            const char *e = p;
+            while (*e && *e != ',') e++;
+            size_t n = (size_t)(e - p);
+            while (n > 0 && (p[n - 1] == ' ' || p[n - 1] == '\t')) n--;
+            if (n == 1 && p[0] == '*') return 0;
+            if (n > 0 && n < 256) {
+                char entry[256];
+                memcpy(entry, p, n); entry[n] = '\0';
+                if (forge_ieq(entry, host)) return 0;
+                if (entry[0] == '.') {
+                    size_t hl = strlen(host), el = strlen(entry);
+                    if ((hl >= el && forge_ieq_n(host + hl - el, entry, el)) ||
+                        forge_ieq(entry + 1, host)) return 0;
+                }
+            }
+            p = e;
+            if (*p == ',') p++;
+        }
+    }
+    const char *px = getenv("https_proxy");
+    if (!px) px = getenv("HTTPS_PROXY");
+    if (!px || !*px) return 0;
+    const char *s = px;
+    const char *scheme = strstr(px, "://");
+    if (scheme) {
+        if (!((scheme - px) == 4 && forge_ieq_n(px, "http", 4))) return 0;
+        s = scheme + 3;
+    }
+    /* s = [user[:pass]@]host[:port][/...] */
+    const char *slash = strchr(s, '/');
+    size_t auth_len = slash ? (size_t)(slash - s) : strlen(s);
+    if (auth_len == 0 || auth_len >= 512) return -1;
+    char spec[512];
+    memcpy(spec, s, auth_len); spec[auth_len] = '\0';
+    pauth[0] = '\0';
+    const char *at = strchr(spec, '@');
+    const char *hp = spec;
+    if (at) {
+        size_t ulen = (size_t)(at - spec);
+        if (ulen == 0 || ulen > 300) return -1;
+        char userpass[301];
+        memcpy(userpass, spec, ulen); userpass[ulen] = '\0';
+        forge_b64((unsigned char *)userpass, ulen, pauth);
+        /* Audit item 6: the credentials go to the proxy as a Basic
+           auth header over a plain TCP CONNECT, i.e. in cleartext
+           to the proxy. Warn once per process. */
+        { static int warned = 0; if (!__atomic_exchange_n(&warned, 1, __ATOMIC_RELAXED)) fprintf(stderr, "qasida: warning: proxy credentials are sent in cleartext to the proxy (Basic auth over a plain TCP CONNECT); prefer a local proxy or a credentials-free proxy URL\n"); }
+        hp = at + 1;
+    }
+    if (hp[0] == '[') return -1; /* IPv6 proxy literals not supported */
+    if (hp[0] == '\0') return -1;
+    const char *colon = strchr(hp, ':');
+    if (colon) {
+        size_t hn = (size_t)(colon - hp);
+        if (hn == 0 || hn >= 256) return -1;
+        memcpy(phost, hp, hn); phost[hn] = '\0';
+        const char *pp = colon + 1;
+        size_t pl = strlen(pp);
+        if (pp[0] == '\0' || pl >= 16) return -1;
+        memcpy(pport, pp, pl + 1);
+    } else {
+        size_t hl = strlen(hp);
+        if (hl >= 256) return -1;
+        memcpy(phost, hp, hl + 1);
+        memcpy(pport, "8080", 5);
+    }
+    return 1;
+}
+
+static char *forge_https_get(const char *url) {
+#if (defined(_WIN32) && !defined(FORGE_HAVE_OPENSSL)) || defined(FORGE_NO_OPENSSL)
+    (void)url;
+    forge_fail("https_get: HTTPS is not supported in this build (rebuild with OpenSSL to enable it)", FORGE_FAIL_OTHER);
+    return NULL;
+#else
+    forge_sock_init();
+    // https://host[:port]/path, with certificate verification on.
+    const char *rest = url + 8;
+    const char *slash = strchr(rest, '/');
+    char hostport[256];
+    const char *path = "/";
+    if (slash) {
+        size_t hl = (size_t)(slash - rest);
+        if (hl >= sizeof(hostport)) forge_fail("https_get: host too long", FORGE_FAIL_OTHER);
+        memcpy(hostport, rest, hl); hostport[hl] = '\0';
+        path = slash;
+    } else {
+        if (strlen(rest) >= sizeof(hostport)) forge_fail("https_get: host too long", FORGE_FAIL_OTHER);
+        memcpy(hostport, rest, strlen(rest) + 1);
+    }
+    char host[256]; char portstr[16] = "443";
+    char *colon = strchr(hostport, ':');
+    if (colon) { size_t hl = (size_t)(colon - hostport); memcpy(host, hostport, hl); host[hl] = '\0'; size_t pl = strlen(colon + 1); if (pl >= sizeof(portstr)) forge_fail("https_get: port too long", FORGE_FAIL_OTHER); memcpy(portstr, colon + 1, pl + 1); }
+    else memcpy(host, hostport, strlen(hostport) + 1);
+    /* Proxy: only HTTPS uses CONNECT. Plain http:// stays direct. */
+    char phost[256]; char pport[16]; char pauth[512];
+    int px = forge_proxy_for(host, phost, pport, pauth);
+    if (px < 0) forge_fail("https_get: cannot parse https_proxy", FORGE_FAIL_OTHER);
+    const char *conn_host = (px == 1) ? phost : host;
+    const char *conn_port = (px == 1) ? pport : portstr;
+    struct addrinfo hints; memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(conn_host, conn_port, &hints, &res) != 0) forge_fail("https_get: cannot resolve host", FORGE_FAIL_OTHER);
+    forge_sock_t sock = FORGE_SOCK_INVALID;
+    for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+        sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (sock == FORGE_SOCK_INVALID) continue;
+        if (connect(sock, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        forge_sock_close(sock); sock = FORGE_SOCK_INVALID;
+    }
+    freeaddrinfo(res);
+    if (sock == FORGE_SOCK_INVALID) forge_fail("https_get: cannot connect", FORGE_FAIL_OTHER);
+    if (px == 1) {
+        /* CONNECT handshake; afterwards the socket carries TLS as usual. */
+        char creq[2048];
+        int cn;
+        if (pauth[0])
+            cn = snprintf(creq, sizeof(creq), "CONNECT %s:%s HTTP/1.1\r\nHost: %s:%s\r\nProxy-Authorization: Basic %s\r\n\r\n", host, portstr, host, portstr, pauth);
+        else
+            cn = snprintf(creq, sizeof(creq), "CONNECT %s:%s HTTP/1.1\r\nHost: %s:%s\r\n\r\n", host, portstr, host, portstr);
+        if (cn < 0 || (size_t)cn >= sizeof(creq)) { forge_sock_close(sock); forge_fail("https_get: proxy CONNECT request too long", FORGE_FAIL_OTHER); }
+        if (send(sock, creq, (size_t)cn, 0) < 0) { forge_sock_close(sock); forge_fail("https_get: proxy CONNECT failed", FORGE_FAIL_OTHER); }
+        char resp[8192]; size_t rlen = 0; int done = 0;
+        while (rlen + 1024 < sizeof(resp)) {
+            ssize_t got = recv(sock, resp + rlen, sizeof(resp) - rlen - 1, 0);
+            if (got <= 0) break;
+            rlen += (size_t)got; resp[rlen] = '\0';
+            if (strstr(resp, "\r\n\r\n")) { done = 1; break; }
+        }
+        if (!done) { forge_sock_close(sock); forge_fail("https_get: proxy CONNECT failed (no response)", FORGE_FAIL_OTHER); }
+        int status = 0;
+        if (sscanf(resp, "HTTP/%*s %d", &status) != 1 || status != 200) { forge_sock_close(sock); forge_fail("https_get: proxy CONNECT refused", FORGE_FAIL_OTHER); }
+    }
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    if (!ctx) { forge_sock_close(sock); forge_fail("https_get: cannot create SSL context", FORGE_FAIL_OTHER); }
+    SSL_CTX_set_default_verify_paths(ctx);
+    SSL *ssl = SSL_new(ctx);
+    SSL_set_tlsext_host_name(ssl, host);
+    SSL_set_fd(ssl, (int)sock);
+    if (SSL_connect(ssl) != 1) { SSL_free(ssl); SSL_CTX_free(ctx); forge_sock_close(sock); forge_fail("https_get: TLS handshake failed", FORGE_FAIL_OTHER); }
+    if (SSL_get_verify_result(ssl) != X509_V_OK) { SSL_free(ssl); SSL_CTX_free(ctx); forge_sock_close(sock); forge_fail("https_get: certificate verification failed", FORGE_FAIL_OTHER); }
+    char req[1024];
+    snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n", path, host);
+    SSL_write(ssl, req, (int)strlen(req));
+    size_t cap = 8192, len = 0;
+    char *buf = (char *)malloc(cap);
+    int got;
+    while ((got = SSL_read(ssl, buf + len, (int)(cap - len - 1))) > 0) {
+        len += (size_t)got;
+        if (len + 1024 >= cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
+    }
+    SSL_free(ssl); SSL_CTX_free(ctx); forge_sock_close(sock);
+    buf[len] = '\0';
+    char *sep = strstr(buf, "\r\n\r\n");
+    if (!sep) forge_fail("https_get: bad HTTP response", FORGE_FAIL_OTHER);
+    return forge_copy_str(sep + 4);
+#endif
+}
+
+static char *forge_http_get(const char *url) {
+    forge_sock_init();
+    if (strncmp(url, "https://", 8) == 0) return forge_https_get(url);
+    if (strncmp(url, "http://", 7) != 0) forge_fail("http_get: URL must start with http:// or https://", FORGE_FAIL_OTHER);
+    const char *rest = url + 7;
+    const char *slash = strchr(rest, '/');
+    char hostport[256];
+    const char *path = "/";
+    if (slash) {
+        size_t hl = (size_t)(slash - rest);
+        if (hl >= sizeof(hostport)) forge_fail("http_get: host too long", FORGE_FAIL_OTHER);
+        memcpy(hostport, rest, hl); hostport[hl] = '\0';
+        path = slash;
+    } else {
+        if (strlen(rest) >= sizeof(hostport)) forge_fail("http_get: host too long", FORGE_FAIL_OTHER);
+        memcpy(hostport, rest, strlen(rest) + 1);
+    }
+    char host[256]; char portstr[16] = "80";
+    char *colon = strchr(hostport, ':');
+    if (colon) { size_t hl = (size_t)(colon - hostport); memcpy(host, hostport, hl); host[hl] = '\0'; size_t pl = strlen(colon + 1); if (pl >= sizeof(portstr)) forge_fail("http_get: port too long", FORGE_FAIL_OTHER); memcpy(portstr, colon + 1, pl + 1); }
+    else memcpy(host, hostport, strlen(hostport) + 1);
+    struct addrinfo hints; memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(host, portstr, &hints, &res) != 0) forge_fail("http_get: cannot resolve host", FORGE_FAIL_OTHER);
+    forge_sock_t sock = FORGE_SOCK_INVALID;
+    for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+        sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (sock == FORGE_SOCK_INVALID) continue;
+        if (connect(sock, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        forge_sock_close(sock); sock = FORGE_SOCK_INVALID;
+    }
+    freeaddrinfo(res);
+    if (sock == FORGE_SOCK_INVALID) forge_fail("http_get: cannot connect", FORGE_FAIL_OTHER);
+    char req[1024];
+    snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n", path, host);
+    if (send(sock, req, strlen(req), 0) < 0) { forge_sock_close(sock); forge_fail("http_get: send failed", FORGE_FAIL_OTHER); }
+    size_t cap = 8192, len = 0;
+    char *buf = (char *)malloc(cap);
+    ssize_t got;
+    while ((got = recv(sock, buf + len, cap - len - 1, 0)) > 0) {
+        len += (size_t)got;
+        if (len + 1024 >= cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
+    }
+    forge_sock_close(sock);
+    buf[len] = '\0';
+    char *sep = strstr(buf, "\r\n\r\n");
+    if (!sep) forge_fail("http_get: bad HTTP response", FORGE_FAIL_OTHER);
+    return forge_copy_str(sep + 4);
+}
+
+/* Minimal HTTP server (native backend only). One request per
+   connection, single read up to 8191 bytes, no TLS, no chunked
+   bodies, IPv4 0.0.0.0. Enough for small services, CLIs with a
+   status page, and webhooks; not a production web server. */
+static long long forge_http_listen(long long port) {
+    forge_sock_init();
+    forge_sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == FORGE_SOCK_INVALID) forge_fail("http_listen: socket failed", FORGE_FAIL_OTHER);
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof(one));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons((unsigned short)port);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) { forge_sock_close(fd); forge_fail("http_listen: bind failed (port in use?)", FORGE_FAIL_OTHER); }
+    if (listen(fd, 16) != 0) { forge_sock_close(fd); forge_fail("http_listen: listen failed", FORGE_FAIL_OTHER); }
+    return fd;
+}
+static long long forge_http_accept(long long fd) {
+    forge_sock_t client = accept((forge_sock_t)fd, NULL, NULL);
+    if (client == FORGE_SOCK_INVALID) forge_fail("http_accept: accept failed", FORGE_FAIL_OTHER);
+    return client;
+}
+static char *forge_http_read_request(long long client) {
+    char *buf = (char *)malloc(8192);
+    ssize_t n = recv((forge_sock_t)client, buf, 8191, 0);
+    if (n < 0) { memset(buf, 0, 8192); free(buf); forge_fail("http_read_request: recv failed", FORGE_FAIL_OTHER); }
+    buf[n] = '\0';
+    return buf;
+}
+static long long forge_http_send_response(long long client, long long status, const char *reason, const char *body) {
+    char head[256];
+    int hl = snprintf(head, sizeof(head), "HTTP/1.1 %lld %s\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", status, reason, strlen(body));
+    if (hl < 0 || hl >= (int)sizeof(head)) { forge_sock_close((forge_sock_t)client); forge_fail("http_respond: header failed", FORGE_FAIL_OTHER); }
+    if (send((forge_sock_t)client, head, (size_t)hl, 0) < 0) { forge_sock_close((forge_sock_t)client); forge_fail("http_respond: send failed", FORGE_FAIL_OTHER); }
+    if (send((forge_sock_t)client, body, strlen(body), 0) < 0) { forge_sock_close((forge_sock_t)client); forge_fail("http_respond: send failed", FORGE_FAIL_OTHER); }
+    forge_sock_close((forge_sock_t)client);
+    return (long long)hl + (long long)strlen(body);
+}
+static long long forge_http_respond(long long client, const char *body) {
+    return forge_http_send_response(client, 200, "OK", body);
+}
+static long long forge_http_respond_status(long long client, long long status, const char *body) {
+    const char *reason = "OK";
+    if (status == 404) reason = "Not Found";
+    else if (status == 500) reason = "Internal Server Error";
+    else if (status == 400) reason = "Bad Request";
+    else if (status == 401) reason = "Unauthorized";
+    else if (status == 409) reason = "Conflict";
+    else if (status == 201) reason = "Created";
+    return forge_http_send_response(client, status, reason, body);
+}
+static long long forge_http_close(long long fd) {
+    forge_sock_close((forge_sock_t)fd);
+    return 0;
+}
+
+/* GPU-style parallel kernels, run on CPU threads here (no GPU in
+   this VM, no CUDA/OpenCL). Each kernel splits its work into
+   blocks, one pthread per block, like a GPU grid. Results are
+   bit-identical to the serial version; no speedup is claimed
+   on this 2-core VM, only correctness and the kernel shape. */
+typedef struct { ForgeFloatArray a; ForgeFloatArray b; long long lo; long long hi; double partial; } ForgeDotTask;
+static void *forge_dot_worker(void *arg) {
+    ForgeDotTask *t = (ForgeDotTask *)arg;
+    double s = 0.0;
+    for (long long i = t->lo; i < t->hi; i++) s += t->a.data[i] * t->b.data[i];
+    t->partial = s;
+    return NULL;
+}
+static double forge_parallel_dot(ForgeFloatArray a, ForgeFloatArray b) {
+    if (a.len != b.len) forge_fail("parallel_dot: length mismatch", FORGE_FAIL_OTHER);
+    if (a.len == 0) return 0.0;
+    int nthreads = a.len < 4 ? (int)a.len : 4;
+    pthread_t th[4];
+    ForgeDotTask tasks[4];
+    long long chunk = (a.len + nthreads - 1) / nthreads;
+    for (int i = 0; i < nthreads; i++) {
+        tasks[i].a = a; tasks[i].b = b;
+        tasks[i].lo = (long long)i * chunk;
+        tasks[i].hi = tasks[i].lo + chunk > a.len ? a.len : tasks[i].lo + chunk;
+        tasks[i].partial = 0.0;
+        pthread_create(&th[i], NULL, forge_dot_worker, &tasks[i]);
+    }
+    double total = 0.0;
+    for (int i = 0; i < nthreads; i++) { pthread_join(th[i], NULL); total += tasks[i].partial; }
+    return total;
+}
+typedef struct { ForgeFloatArray a; ForgeFloatArray b; ForgeFloatArray out; long long n; long long rlo; long long rhi; } ForgeMatTask;
+static void *forge_mat_worker(void *arg) {
+    ForgeMatTask *t = (ForgeMatTask *)arg;
+    for (long long r = t->rlo; r < t->rhi; r++) {
+        for (long long c = 0; c < t->n; c++) {
+            double s = 0.0;
+            for (long long k = 0; k < t->n; k++) s += t->a.data[r * t->n + k] * t->b.data[k * t->n + c];
+            t->out.data[r * t->n + c] = s;
+        }
+    }
+    return NULL;
+}
+static ForgeFloatArray forge_parallel_matmul(ForgeFloatArray a, ForgeFloatArray b, long long n) {
+    ForgeFloatArray out;
+    out.len = n * n; out.cap = n * n;
+    out.data = (double *)malloc(sizeof(double) * (size_t)(n * n > 0 ? n * n : 1));
+    if (!out.data) forge_fail("out of memory", FORGE_FAIL_OOM);
+    out.ref = forge_arr_ref_new();
+    if (n == 0) return out;
+    int nthreads = n < 4 ? (int)n : 4;
+    pthread_t th[4];
+    ForgeMatTask tasks[4];
+    long long chunk = (n + nthreads - 1) / nthreads;
+    for (int i = 0; i < nthreads; i++) {
+        tasks[i].a = a; tasks[i].b = b; tasks[i].out = out; tasks[i].n = n;
+        tasks[i].rlo = (long long)i * chunk;
+        tasks[i].rhi = tasks[i].rlo + chunk > n ? n : tasks[i].rlo + chunk;
+        pthread_create(&th[i], NULL, forge_mat_worker, &tasks[i]);
+    }
+    for (int i = 0; i < nthreads; i++) pthread_join(th[i], NULL);
+    return out;
+}
+

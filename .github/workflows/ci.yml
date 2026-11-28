@@ -1,0 +1,25 @@
+name: Forge CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compiler test suite
+        run: python3 forge.py test
+      - name: Bootstrap parity (Python vs hosted emit)
+        # The hosted binary embeds the C runtime header at build time,
+        # so any change to forge_lang/runtime/*.h or the emitter makes
+        # Python output diverge until the binary is rebuilt
+        # (tools/bootstrap_check.py --rebuild, a release-time step).
+        run: python3 tools/bootstrap_check.py
+      - name: Formatter check
+        run: |
+          for f in examples/*.fg forge_lang/stdlib/*.fg; do
+            python3 forge.py fmt "$f" --check || echo "unformatted: $f"
+          done
+      - name: Ecosystem example
+        run: python3 forge.py run examples/ecosystem/word_stats.fg

@@ -9,6 +9,11 @@
         "0.1.0": [
           "angle.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "angle.fg": "85d08f421e8ab15cfbd543ed9e88784e171ae0595664084271730581a0b114c0"
+        }
       }
     },
     {
@@ -20,6 +25,11 @@
         "0.1.0": [
           "bases.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "bases.fg": "b51150b2d0679ff32ee0239838c44fe61b5347462d9b5dd29048b710af07c9bb"
+        }
       }
     },
     {
@@ -31,6 +41,11 @@
         "0.1.0": [
           "bmi.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "bmi.fg": "3c363f7a6fe972e0d51950573dd8ba238669b6978f36bfd735690afadd06c083"
+        }
       }
     },
     {
@@ -42,6 +57,11 @@
         "0.1.0": [
           "budget.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "budget.fg": "ed3e4fa8a410ecea0b9a2255aff50223b6e73540ad81d7f1891dbef67437f6fb"
+        }
       }
     },
     {
@@ -53,6 +73,11 @@
         "0.1.0": [
           "checks.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "checks.fg": "294e764ca61a717bc3c8373fe5cc30dacda44fb368c5a3da3719fddb81744822"
+        }
       }
     },
     {
@@ -64,6 +89,11 @@
         "0.1.0": [
           "colors.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "colors.fg": "23de36477b55f1155793240504dbc5bc507cb79a2e2381b21cb9f6aea248c064"
+        }
       }
     },
     {
@@ -75,6 +105,11 @@
         "0.1.0": [
           "cooking.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "cooking.fg": "05ef3c914f0cf9b630017cb57be5741404d486ad0d07afc4aa6c6ba07a2825eb"
+        }
       }
     },
     {
@@ -86,6 +121,11 @@
         "0.1.0": [
           "data.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "data.fg": "bbf96d0dcea762c8eda7081cb861febdc8a752fcacf6f3e7e601c0a843d9a086"
+        }
       }
     },
     {
@@ -97,6 +137,11 @@
         "0.1.0": [
           "dice.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "dice.fg": "67a010b13fb865f0aedb099aa77d6416b7a366fe17337a5a6b9edcbd8f25cfa9"
+        }
       }
     },
     {
@@ -108,6 +153,11 @@
         "0.1.0": [
           "factors.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "factors.fg": "db235603cdb813c240dfc3112027cc8599d2ae0afeb82df49177af4cd655f8df"
+        }
       }
     },
     {
@@ -119,6 +169,11 @@
         "0.1.0": [
           "fractions.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "fractions.fg": "3b8d77f96b429b74311233ec7d1c7de93025dbd3356aab71cebec53e4b890997"
+        }
       }
     },
     {
@@ -130,6 +185,11 @@
         "0.1.0": [
           "geometry.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "geometry.fg": "c2b0857995ec2f0ba7c013b0d67c66056a689a9573684711fb50cea9b6b54ec4"
+        }
       }
     },
     {
@@ -141,6 +201,11 @@
         "0.1.0": [
           "grades.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "grades.fg": "97ce43d8388fccdf1a3feee7d1a8850211f5966c5ba2d6856bcc45ba4df087c1"
+        }
       }
     },
     {
@@ -152,6 +217,11 @@
         "0.1.0": [
           "interest.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "interest.fg": "2cedde6dcaef1eabe651eb798c717c15676aea32687108b7bf4daa2cc3f58721"
+        }
       }
     },
     {
@@ -163,6 +233,11 @@
         "0.1.0": [
           "loans.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "loans.fg": "5486becb599eafc57e92bd4cecd17bdb882f51ea4de1e66ca69b05d24a145fc9"
+        }
       }
     },
     {
@@ -174,6 +249,11 @@
         "0.1.0": [
           "matrices.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "matrices.fg": "01193c036a6c60a919a2cc023b568b96edbdaafe8714e66620b297bc13f3a6d2"
+        }
       }
     },
     {
@@ -185,6 +265,11 @@
         "0.1.0": [
           "money.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "money.fg": "95c0e243a76a82a34d5503d4b8939d4ee5671fc59fbad77ade41b7b082ab0ba1"
+        }
       }
     },
     {
@@ -196,6 +281,11 @@
         "0.1.0": [
           "morse.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "morse.fg": "ca5c4492feea4b3ab2d0c847d0c1ec5fda11bdd138d7dfb8fd0ae2c19da22af5"
+        }
       }
     },
     {
@@ -207,6 +297,11 @@
         "0.1.0": [
           "percentages.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "percentages.fg": "92fc92644975bd38c3944c4e1930a73dccb0ef10bc0e307f14244fac0d102ae7"
+        }
       }
     },
     {
@@ -218,6 +313,11 @@
         "0.1.0": [
           "polynomials.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "polynomials.fg": "ee2889eb572486f7e307deb0956149a5355505ebfe92836087bf116d747474f5"
+        }
       }
     },
     {
@@ -229,6 +329,11 @@
         "0.1.0": [
           "primes.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "primes.fg": "499299d2009d007ce67e29fa8a36b6bfd1e597799a585eee9e787b8142634d82"
+        }
       }
     },
     {
@@ -240,6 +345,11 @@
         "0.1.0": [
           "roman.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "roman.fg": "22ad0c26061ec02cfc51f685f43bf0eb74835b235fe624ad69df79427079e8c8"
+        }
       }
     },
     {
@@ -251,6 +361,11 @@
         "0.1.0": [
           "search.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "search.fg": "e76a0663fff7c4f585d9cdacbacda32c48301ff824f38e575ad1e2a8d839c42b"
+        }
       }
     },
     {
@@ -262,6 +377,11 @@
         "0.1.0": [
           "sorting.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "sorting.fg": "e51f233d5c83959d5d950d4030781df034557ea21a71df5ee90428230913e5ed"
+        }
       }
     },
     {
@@ -273,6 +393,11 @@
         "0.1.0": [
           "speed.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "speed.fg": "3fdf9e1fcd31111bb777db0a86950dd1728db0e3d738ac32290253dacddd2037"
+        }
       }
     },
     {
@@ -284,6 +409,11 @@
         "0.1.0": [
           "statistics.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "statistics.fg": "53d4255610c23563e49e6d6a9a35775becaa0193866a688dfe929a46d32f74c7"
+        }
       }
     },
     {
@@ -295,6 +425,11 @@
         "0.1.0": [
           "tax.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "tax.fg": "d383f3d90f2c79c3f8a157d59f4aa9ef9a61ceda6fe09bdc1f5f7cf7bdfaff8d"
+        }
       }
     },
     {
@@ -306,6 +441,11 @@
         "0.1.0": [
           "textstats.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "textstats.fg": "da1f9b2d7f2b8237be726736446b0d52082bdf86585b6a5aee9d952de906307a"
+        }
       }
     },
     {
@@ -317,6 +457,11 @@
         "0.1.0": [
           "units.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "units.fg": "7323831dfbf7aa0fc879422fe4000b36760d8e359d174bd8491046b4fa7687d5"
+        }
       }
     },
     {
@@ -328,6 +473,11 @@
         "0.1.0": [
           "vectors.fg"
         ]
+      },
+      "hashes": {
+        "0.1.0": {
+          "vectors.fg": "c386e5bcc7cc62a6c490aee6f35ba5e848bc3ab17fa540b31e987af0157171e8"
+        }
       }
     }
   ]

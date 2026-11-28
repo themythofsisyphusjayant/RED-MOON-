@@ -1,4 +1,4 @@
-"""Minimal Forge language server (qasida lsp).
+"""Minimal Qasida language server (qasida lsp).
 
 Speaks LSP over stdio with Content-Length framing. Supported:
   initialize -> capabilities (full sync, hover off, completion on)

@@ -22,11 +22,16 @@ mode and classifies the outcome:
   MISMATCH     safe-mode and fast-mode outputs differ
                (real bug class: checked vs unchecked
                arithmetic, or fast-mode codegen)
+  HOSTED-MISMATCH (with --compare-hosted only) the hosted
+               compiler's run output differs from the Python
+               compiler's for the same program (the Python
+               compiler is the reference oracle; a mismatch
+               is a hosted-vs-Python divergence)
 
 Usage:
   python3 tools/fuzz.py [--seeds N] [--start S]
                         [--timeout T] [--save-corpus DIR]
-                        [--keep-programs DIR]
+                        [--keep-programs DIR] [--compare-hosted]
 
 Defaults: 50 seeds from 0, 20 s timeout per run.
 Failing programs are written to a temp dir (paths
@@ -545,7 +550,7 @@ def run_cmd(argv, timeout):
         return "TIMEOUT", "", f"timed out after {timeout}s"
 
 
-def classify(seed, src, timeout, workdir):
+def classify(seed, src, timeout, workdir, compare_hosted=False):
     """Returns (outcome, detail, stdout_safe, stdout_fast)."""
     path = os.path.join(workdir, f"fuzz_{seed}.fg")
     with open(path, "w", encoding="utf-8") as f:
@@ -576,6 +581,24 @@ def classify(seed, src, timeout, workdir):
         return "RUNTIME-FAIL", f"fast run: {err_f.strip()[-2000:]}", out_s, ""
     if out_s != out_f:
         return "MISMATCH", "safe/fast outputs differ", out_s, out_f
+    if compare_hosted:
+        # Differential oracle: the Python compiler is the reference;
+        # the hosted compiler must produce the same run output.
+        rc_h, out_h, err_h = run_cmd(
+            [sys.executable, FORGE, "run", path, "--mode", "safe"],
+            timeout)
+        rc_p, out_p, err_p = run_cmd(
+            [sys.executable, FORGE, "--python", "run", path,
+             "--mode", "safe"],
+            timeout)
+        if rc_h == "TIMEOUT" or rc_p == "TIMEOUT":
+            return "CRASH", "hosted/python comparison timed out", out_s, ""
+        if rc_h != 0 or rc_p != 0:
+            return "CRASH", (f"hosted/python comparison: hosted rc={rc_h} "
+                             f"python rc={rc_p}: "
+                             f"{(err_h + err_p)[-1000:]}"), out_s, ""
+        if out_h != out_p:
+            return "HOSTED-MISMATCH", "hosted/python outputs differ", out_h, out_p
     return "OK", "", out_s, out_f
 
 
@@ -588,6 +611,9 @@ def main(argv=None):
                     help="also copy failing programs here")
     ap.add_argument("--keep-programs", default=None,
                     help="keep every generated program here")
+    ap.add_argument("--compare-hosted", action="store_true",
+                    help="also compare hosted vs Python run output "
+                         "(differential oracle; Python is the reference)")
     args = ap.parse_args(argv)
 
     counts = {}
@@ -601,7 +627,8 @@ def main(argv=None):
                                        f"fuzz_{seed}.fg"), "w") as f:
                     f.write(src)
             outcome, detail, out_s, out_f = classify(
-                seed, src, args.timeout, td)
+                seed, src, args.timeout, td,
+                compare_hosted=args.compare_hosted)
             counts[outcome] = counts.get(outcome, 0) + 1
             if outcome != "OK":
                 path = os.path.join(td, f"fuzz_{seed}.fg")
@@ -615,7 +642,7 @@ def main(argv=None):
                                  out_s, out_f))
         print(f"seeds: {args.seeds} (start {args.start})")
         for k in ("OK", "CHECK-ERROR", "CRASH", "RUNTIME-FAIL",
-                  "MISMATCH"):
+                  "MISMATCH", "HOSTED-MISMATCH"):
             if counts.get(k):
                 print(f"  {k}: {counts[k]}")
         if failures:
@@ -627,6 +654,9 @@ def main(argv=None):
                 if outcome == "MISMATCH":
                     print(f"    safe: {out_s[:300]!r}")
                     print(f"    fast: {out_f[:300]!r}")
+                if outcome == "HOSTED-MISMATCH":
+                    print(f"    hosted: {out_s[:300]!r}")
+                    print(f"    python: {out_f[:300]!r}")
             return 1
         print("no failures")
         return 0
