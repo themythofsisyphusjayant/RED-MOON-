@@ -5271,6 +5271,30 @@ class Codegen:
             if expr.name == "poke32":
                 return (f"forge_poke32({self.gen_expr(expr.args[0])}, "
                         f"{self.gen_expr(expr.args[1])})")
+            if expr.name == "asm":
+                # Top-500 #81 (v1): freestanding-only inline assembly,
+                # string literal only. The checker enforces the literal
+                # and the freestanding gate; emit the text inside
+                # __asm__ volatile — the pattern the syscall wrappers
+                # use — with a "memory" clobber so the compiler cannot
+                # move memory accesses across it (a fence must order).
+                # The freestanding guard is re-checked here because the
+                # hosted checker never re-checks generic template bodies
+                # (pre-existing gap, same one that lets println through
+                # in freestanding generic fns): without it, asm() inside
+                # a generic fn would leak __asm__ volatile into hosted
+                # output. In Python the checker rejects every path first,
+                # so this is defense-in-depth; in hosted it is live.
+                if not self.freestanding:
+                    raise ForgeError(
+                        "asm() is a freestanding-only builtin (not in hosted mode)",
+                        expr.line, expr.col)
+                if not isinstance(expr.args[0], A.StrLit):
+                    raise ForgeError("asm() takes a string literal "
+                                     "(v1: no operands)",
+                                     expr.line, expr.col)
+                return (f"__asm__ volatile ({self.c_str_literal(expr.args[0].value)}"
+                        f" ::: \"memory\")")
             if expr.name in ("csr_read", "csr_write", "csr_set", "csr_clear", "ecall", "ecall3"):
                 raise ForgeError(f"{expr.name}() needs RISC-V CSRs/ecall "
                                  f"(big32 target only)",

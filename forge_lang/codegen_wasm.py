@@ -1022,6 +1022,10 @@ class WasmGen:
             if expr.name in ("peek32", "poke32"):
                 raise ForgeError(f"wasm: {expr.name}() needs raw memory addresses, "
                                  f"which WASM does not expose")
+            if expr.name == "asm":
+                # Top-500 #81: WASM has no assembly to inline into.
+                raise ForgeError("wasm: asm() needs inline assembly, "
+                                 "which WASM does not expose")
             if expr.name in ("csr_read", "csr_write", "csr_set", "csr_clear", "ecall", "ecall3"):
                 raise ForgeError(f"wasm: {expr.name}() needs RISC-V CSRs/ecall "
                                  f"(big32 target only)")

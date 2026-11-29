@@ -2423,6 +2423,21 @@ class RVGen:
                     "csr_clear": "csrc"}[name]
             self.emit(f"    {mnem} {expr.args[0].value}, {v}")
             return v
+        if name == "asm":
+            # Top-500 #81 (v1): freestanding-only inline assembly,
+            # string literal only. Emit the literal as raw lines in
+            # the .s output — one instruction per non-empty line, so
+            # a multi-line literal ("fence" + newline + "fence.i") emits two.
+            # The caller (ExprStmt) frees the scratch register.
+            if not isinstance(expr.args[0], A.StrLit):
+                raise ForgeError("asm() takes a string literal "
+                                 "(v1: no operands)",
+                                 expr.line, expr.col)
+            out = self.alloc()
+            for ln in expr.args[0].value.split("\n"):
+                if ln.strip():
+                    self.emit(f"    {ln.strip()}")
+            return out
         if name == "ecall":
             # SBI-style call: extension id in a7, argument in a0,
             # result back in a0. The trap stub saves/restores every

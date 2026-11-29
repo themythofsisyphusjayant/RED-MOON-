@@ -6442,6 +6442,28 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         g = bout.g;
         return CGExpr { g: g, code: "forge_poke32(" + aout.code + ", " + bout.code + ")" };
     }
+    if e.name == "asm" {
+        // Top-500 #81 (v1): freestanding-only inline assembly,
+        // string literal only. The checker enforces the literal
+        // and the freestanding gate; emit the text inside
+        // __asm__ volatile with a "memory" clobber, mirroring
+        // Python codegen.py.
+        // The freestanding guard is re-checked here because the
+        // hosted checker never re-checks generic template bodies
+        // (pre-existing gap, same one that lets println through in
+        // freestanding generic fns): without it, asm() inside a
+        // generic fn would leak __asm__ volatile into hosted
+        // output. The checker rejects every other path first.
+        if !g.freestanding {
+            fail("asm() is a freestanding-only builtin (not in hosted mode)");
+        }
+        if len(e.kids) != 1 || e.kids[0].kind != 27 {
+            fail("asm() takes a string literal (v1: no operands)");
+            return CGExpr { g: g, code: "" };
+        }
+        let lit: str = cg_c_str_literal(e.kids[0].sval, e.kids[0].has_nul);
+        return CGExpr { g: g, code: "__asm__ volatile (" + lit + " ::: \"memory\")" };
+    }
     if e.name == "csr_read" || e.name == "csr_write" || e.name == "csr_set" || e.name == "csr_clear" || e.name == "ecall" || e.name == "ecall3" {
         fail(e.name + "() needs RISC-V CSRs/ecall (big32 target only)");
         return CGExpr { g: g, code: "" };

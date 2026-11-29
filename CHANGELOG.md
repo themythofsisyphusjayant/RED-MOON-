@@ -47,6 +47,36 @@ without a major version bump (see docs/STABILITY.md).
   code is unchecked C. No Top-500 item flips — this is a language
   capability, not a Top-500 item.
 
+- #81 inline assembly blocks (29 Nov 2026, all-A pick, both
+  compilers; landed after the GPU backend push): builtin-statement
+  `asm("...")`
+  (no new lexer token, no new keyword), string-literal only in v1 —
+  no Qasida variables in or out; values move via peek32/poke32/
+  csr_*. Native emits `__asm__ volatile (<lit>::: "memory")`;
+  big32 emits the literal as raw lines in the .s output (the big32
+  assembler, separate tree, gained bare fence/fence.i/wfi/
+  sfence.vma encodings); WASM rejects with a named error.
+  Freestanding-only — hosted programs reject asm with a named
+  error; asm as an expression is a named error. Own test
+  tests/test_inline_asm_v1.py 39/39 ALL PASS both compilers
+  (native passthrough runs, exit 42; big32 fence emits + model run
+  to UART "OK"). Gates: bootstrap 7/7 byte-identical; parity
+  124/124; corpus 99/99; regression 62/62; fuzz 102/102 both
+  modes + all sets + all 12 own tests; full suite hosted 152/159
+  + python 151/159 (failures exactly the 6 known big32 +
+  test_read_line, the audit fix's intentional read_line change, +
+  one println-interleaving flake in test_threads_refcount_v1.py,
+  4/4 PASS on rerun); ASan program-side 4/4 leak-clean,
+  compiler-side 4/4 == the #77/#78 table exactly, zero growth;
+  fmt 0 failures; bench no regression (tick 0.98x, matmul 0.42x
+  vs C-O3). In-slice finding: the hosted checker never re-checks
+  generic template bodies on instantiation (pre-existing, general
+  — `println` in a freestanding generic fn still passes hosted
+  check); a freestanding guard in the codegen asm branch of both
+  compilers closes the asm leak. v1 limits: no operands/
+  constraints (v2), statement only, freestanding-only, WASM
+  rejects, big32 bare forms only. Landed 29 Nov 2026; HAVE 399/500.
+
 - Daily-ten 29 Nov 2026 (normal 10+10 rule): 10 libraries + 10 native
   OS apps, all verified under both compilers, fmt-clean, ASan-clean
   on demos. Libraries (roadmap items + documented v1-limit extensions;

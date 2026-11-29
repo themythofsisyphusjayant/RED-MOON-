@@ -84,7 +84,7 @@ C_KEYWORDS = {"auto", "case", "char", "const", "continue", "default",
 STMT_BUILTINS = {"print", "println", "push", "pin", "fail", "assert", "poke32",
                  "mmap_set", "mmap_close", "mmap_set32",
                  "csr_write", "csr_set", "csr_clear",
-                 "fail_compile", "eprintln"}
+                 "fail_compile", "eprintln", "asm"}
 EXPR_BUILTINS = {"len", "range", "clock_micros", "panicked_tasks", "last_errno", "try_read_file", "try_read_bytes", "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs",
                  "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg",
                  "read_file", "read_line", "write_file", "read_bytes", "write_bytes",
@@ -3916,6 +3916,24 @@ class Checker:
                                  call.line, call.col)
             if self.check_expr(call.args[1]) != "int":
                 raise ForgeError(f"{call.name}() value must be int",
+                                 call.line, call.col)
+            return
+        if call.name == "asm":
+            # Top-500 #81 (v1): freestanding-only inline assembly.
+            # String literal only — no Qasida variables in or out
+            # (operands/constraints are the named v2); values move
+            # through the existing peek32/poke32/csr_* builtins.
+            # The literal is read directly, never check_expr'd:
+            # like csr_write's IntLit, it is an operand, not a
+            # heap value, so the freestanding str rejection does
+            # not apply to it.
+            if not self.freestanding:
+                raise ForgeError("asm() is a freestanding-only builtin "
+                                 "(not in hosted mode)",
+                                 call.line, call.col)
+            if len(call.args) != 1 or not isinstance(call.args[0], A.StrLit):
+                raise ForgeError("asm() takes exactly one string literal "
+                                 "(v1: no operands)",
                                  call.line, call.col)
             return
         raise ForgeError(f"unknown builtin '{call.name}'", call.line, call.col)
