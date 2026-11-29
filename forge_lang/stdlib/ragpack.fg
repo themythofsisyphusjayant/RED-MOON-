@@ -1,0 +1,231 @@
+fn ragpack_lower_char(c: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut j: int = 0;
+    while j < len(upper) {
+        if substr(upper, j, 1) == c {
+            return substr(lower, j, 1);
+        }
+        j = j + 1;
+    }
+    return c;
+}
+
+fn ragpack_lower(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        out = out + ragpack_lower_char(substr(s, i, 1));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ragpack_is_punct(c: str) -> bool {
+    let punct: str = ".,;:!?\"'()[]{}";
+    let mut j: int = 0;
+    while j < len(punct) {
+        if substr(punct, j, 1) == c {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+fn ragpack_strip_punct(w: str) -> str {
+    let mut start: int = 0;
+    let mut stripping: bool = true;
+    while start < len(w) && stripping {
+        if ragpack_is_punct(substr(w, start, 1)) {
+            start = start + 1;
+        } else {
+            stripping = false;
+        }
+    }
+    let mut end: int = len(w);
+    stripping = true;
+    while end > start && stripping {
+        if ragpack_is_punct(substr(w, end - 1, 1)) {
+            end = end - 1;
+        } else {
+            stripping = false;
+        }
+    }
+    return substr(w, start, end - start);
+}
+
+fn ragpack_words(s: str) -> [str] {
+    let parts: [str] = split(s, " ");
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] != "" {
+            push(out, parts[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ragpack_int_str(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let mut neg: bool = false;
+    let mut x: int = n;
+    if x < 0 {
+        neg = true;
+        x = 0 - x;
+    }
+    let digits: str = "0123456789";
+    let mut out: str = "";
+    while x > 0 {
+        out = substr(digits, x % 10, 1) + out;
+        x = x / 10;
+    }
+    if neg {
+        return "-" + out;
+    }
+    return out;
+}
+
+fn ragpack_chunk(text: str, size: int, overlap: int) -> [str] {
+    let mut out: [str] = [];
+    if size <= 0 {
+        return out;
+    }
+    let mut ov: int = overlap;
+    if ov < 0 {
+        ov = 0;
+    }
+    if ov > size - 1 {
+        ov = size - 1;
+    }
+    let words: [str] = ragpack_words(text);
+    let mut start: int = 0;
+    while start < len(words) {
+        let mut end: int = start + size;
+        if end > len(words) {
+            end = len(words);
+        }
+        let mut chunk: str = "";
+        let mut i: int = start;
+        while i < end {
+            if i > start {
+                chunk = chunk + " ";
+            }
+            chunk = chunk + words[i];
+            i = i + 1;
+        }
+        push(out, chunk);
+        if end == len(words) {
+            return out;
+        }
+        start = end - ov;
+    }
+    return out;
+}
+
+fn ragpack_score(query: str, chunk: str) -> int {
+    let qwords: [str] = ragpack_words(ragpack_lower(query));
+    let cwords: [str] = ragpack_words(ragpack_lower(chunk));
+    let mut score: int = 0;
+    let mut i: int = 0;
+    while i < len(qwords) {
+        let qw: str = ragpack_strip_punct(qwords[i]);
+        let mut seen: bool = false;
+        let mut h: int = 0;
+        while h < i {
+            if ragpack_strip_punct(qwords[h]) == qw {
+                seen = true;
+            }
+            h = h + 1;
+        }
+        if seen == false && qw != "" {
+            let mut j: int = 0;
+            let mut found: bool = false;
+            while j < len(cwords) {
+                if ragpack_strip_punct(cwords[j]) == qw {
+                    found = true;
+                }
+                j = j + 1;
+            }
+            if found {
+                score = score + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return score;
+}
+
+fn ragpack_rank(query: str, chunks: [str], k: int) -> [int] {
+    let mut out: [int] = [];
+    if k <= 0 {
+        return out;
+    }
+    let n: int = len(chunks);
+    let mut scores: [int] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(scores, ragpack_score(query, chunks[i]));
+        i = i + 1;
+    }
+    let mut used: [bool] = [];
+    i = 0;
+    while i < n {
+        push(used, false);
+        i = i + 1;
+    }
+    let mut want: int = k;
+    if want > n {
+        want = n;
+    }
+    let mut r: int = 0;
+    while r < want {
+        let mut best: int = -1;
+        let mut best_score: int = -1;
+        let mut j: int = 0;
+        while j < n {
+            if used[j] == false && scores[j] > best_score {
+                best_score = scores[j];
+                best = j;
+            }
+            j = j + 1;
+        }
+        push(out, best);
+        used[best] = true;
+        r = r + 1;
+    }
+    return out;
+}
+
+fn ragpack_pack(query: str, chunks: [str], k: int, max_chars: int) -> str {
+    if max_chars <= 0 {
+        return "";
+    }
+    let qline: str = "Q: " + query + "\n";
+    if len(qline) > max_chars {
+        return substr(qline, 0, max_chars);
+    }
+    let ranked: [int] = ragpack_rank(query, chunks, k);
+    let mut kept: int = len(ranked);
+    let mut total: int = len(qline);
+    let mut i: int = 0;
+    while i < kept {
+        total = total + len("C" + ragpack_int_str(ranked[i]) + ": " + chunks[ranked[i]] + "\n");
+        i = i + 1;
+    }
+    while total > max_chars && kept > 0 {
+        kept = kept - 1;
+        total = total - len("C" + ragpack_int_str(ranked[kept]) + ": " + chunks[ranked[kept]] + "\n");
+    }
+    let mut out: str = qline;
+    i = 0;
+    while i < kept {
+        out = out + "C" + ragpack_int_str(ranked[i]) + ": " + chunks[ranked[i]] + "\n";
+        i = i + 1;
+    }
+    return out;
+}

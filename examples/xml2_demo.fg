@@ -1,0 +1,23 @@
+import "xml2.fg";
+
+fn main() {
+    println("decode: " + xml2_decode("A &amp; B &lt;tag&gt; &quot;q&quot; &apos;s&apos; &#65; &#x42;"));
+    println("encode: " + xml2_encode("A & B <tag> \"q\" 's' A B"));
+    if xml2_decode(xml2_encode("A & B")) == "A & B" {
+        println("round-trip: true");
+    } else {
+        println("round-trip: false");
+    }
+    println("child: " + xml2_child("<root><a><b>deep</b></a></root>", "root/a/b"));
+    println("attr: " + xml2_attr("<root id=\"42\" name='x'>", "root", "id"));
+    if xml2_is_wellformed("<root><a>x</a><b/></root>") {
+        println("wellformed: true");
+    } else {
+        println("wellformed: false");
+    }
+    if xml2_is_wellformed("<root><a>x</root></a>") {
+        println("wellformed: true");
+    } else {
+        println("wellformed: false");
+    }
+}

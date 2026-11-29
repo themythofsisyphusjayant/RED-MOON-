@@ -1,0 +1,103 @@
+struct Logger {
+    threshold: int;
+    lines: [str];
+}
+
+fn LOG_DEBUG() -> int {
+    return 0;
+}
+
+fn LOG_INFO() -> int {
+    return 1;
+}
+
+fn LOG_WARN() -> int {
+    return 2;
+}
+
+fn LOG_ERROR() -> int {
+    return 3;
+}
+
+fn log_new(threshold: int) -> Logger {
+    return Logger { threshold: threshold, lines: [] };
+}
+
+fn log_level_name(level: int) -> str {
+    if level == 0 {
+        return "DEBUG";
+    }
+    if level == 1 {
+        return "INFO";
+    }
+    if level == 2 {
+        return "WARN";
+    }
+    if level == 3 {
+        return "ERROR";
+    }
+    return "UNKNOWN";
+}
+
+fn log_write(l: Logger, level: int, msg: str) -> Logger {
+    if level < l.threshold {
+        return l;
+    }
+    let mut out: Logger = l;
+    push(out.lines, log_level_name(level) + ": " + msg);
+    return out;
+}
+
+fn log_debug(l: Logger, msg: str) -> Logger {
+    return log_write(l, 0, msg);
+}
+
+fn log_info(l: Logger, msg: str) -> Logger {
+    return log_write(l, 1, msg);
+}
+
+fn log_warn(l: Logger, msg: str) -> Logger {
+    return log_write(l, 2, msg);
+}
+
+fn log_error(l: Logger, msg: str) -> Logger {
+    return log_write(l, 3, msg);
+}
+
+fn log_count(l: Logger) -> int {
+    return len(l.lines);
+}
+
+fn log_lines(l: Logger) -> [str] {
+    return l.lines;
+}
+
+fn log_render(l: Logger) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(l.lines) {
+        if i > 0 {
+            out = out + "\n";
+        }
+        out = out + l.lines[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn log_rotate(l: Logger, keep: int) -> Logger {
+    if keep <= 0 {
+        return Logger { threshold: l.threshold, lines: [] };
+    }
+    let n: int = len(l.lines);
+    if keep >= n {
+        return l;
+    }
+    let mut kept: [str] = [];
+    let mut i: int = n - keep;
+    while i < n {
+        push(kept, l.lines[i]);
+        i = i + 1;
+    }
+    return Logger { threshold: l.threshold, lines: kept };
+}

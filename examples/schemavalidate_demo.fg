@@ -1,0 +1,30 @@
+import "schemavalidate.fg";
+
+fn print_errors(errs: [str]) {
+    let mut i: int = 0;
+    while i < len(errs) {
+        println(errs[i]);
+        i = i + 1;
+    }
+}
+
+fn main() {
+    let s: Schema = schema_new(["id", "age", "score", "active", "color"], ["int", "int", "float", "bool", "enum"]);
+    let good: [str] = ["7", "30", "9.5", "true", "red"];
+    let good_errs: [str] = schema_validate(s, good);
+    println("valid row errors:");
+    println(len(good_errs));
+    let bad_int: [str] = ["8", "thirty", "9.5", "true", "blue"];
+    let bad_int_errs: [str] = schema_validate(s, bad_int);
+    println("bad int row errors:");
+    println(len(bad_int_errs));
+    print_errors(bad_int_errs);
+    let bad_enum: [str] = ["9", "25", "8.0", "false", "purple"];
+    let bad_enum_errs: [str] = schema_validate_enum(s, bad_enum, ["red", "green", "blue"]);
+    println("bad enum row errors:");
+    println(len(bad_enum_errs));
+    print_errors(bad_enum_errs);
+    let bad_range: [str] = ["10", "40", "150", "true", "green"];
+    println("range check:");
+    println(schema_check_range(s, bad_range, "score", 0.0, 100.0));
+}

@@ -1,0 +1,22 @@
+import "ragpack.fg";
+
+fn main() {
+    let text: str = "the quick brown fox jumps over the lazy dog and runs fast";
+    let query: str = "quick fox dog";
+    let chunks: [str] = ragpack_chunk(text, 5, 1);
+    println(len(chunks));
+    let mut i: int = 0;
+    while i < len(chunks) {
+        println(chunks[i]);
+        i = i + 1;
+    }
+    println(ragpack_score(query, chunks[0]));
+    println(ragpack_score(query, chunks[1]));
+    let ranked: [int] = ragpack_rank(query, chunks, 2);
+    i = 0;
+    while i < len(ranked) {
+        println(ranked[i]);
+        i = i + 1;
+    }
+    print(ragpack_pack(query, chunks, 2, 200));
+}

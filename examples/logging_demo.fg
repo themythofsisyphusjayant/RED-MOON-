@@ -1,0 +1,15 @@
+import "logging.fg";
+
+fn main() -> int {
+    let mut l: Logger = log_new(LOG_INFO());
+    l = log_debug(l, "hidden detail");
+    l = log_info(l, "server started");
+    l = log_warn(l, "disk nearly full");
+    l = log_error(l, "connection lost");
+    println(log_count(l));
+    println(log_render(l));
+    l = log_rotate(l, 2);
+    println(log_count(l));
+    println(log_render(l));
+    return 0;
+}

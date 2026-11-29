@@ -1,0 +1,22 @@
+import "timezone2.fg";
+
+fn main() {
+    println("London offset Jan:");
+    println(tz2_offset("London", 1, 15));
+    println("London offset Jul:");
+    println(tz2_offset("London", 7, 15));
+    println("New York offset Jan:");
+    println(tz2_offset("New York", 1, 15));
+    println("New York offset Jul:");
+    println(tz2_offset("New York", 7, 15));
+    println("Sydney offset Jan:");
+    println(tz2_offset("Sydney", 1, 15));
+    println("Sydney offset Jul:");
+    println(tz2_offset("Sydney", 7, 15));
+    println("Delhi offset Jan:");
+    println(tz2_offset("Delhi", 1, 15));
+    println("Delhi offset Jul:");
+    println(tz2_offset("Delhi", 7, 15));
+    println("12:00 London in July -> New York:");
+    println(tz2_shift(720, "London", "New York", 7, 15));
+}

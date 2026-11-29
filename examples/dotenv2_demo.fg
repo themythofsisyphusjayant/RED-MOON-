@@ -1,0 +1,13 @@
+import "dotenv2.fg";
+
+fn main() {
+    let keys: [str] = ["NAME", "HOME", "PORT"];
+    let vals: [str] = ["jayant", "/home/jayant", "8080"];
+    println(dotenv2_expand("hello $NAME, home is ${HOME}", keys, vals));
+    println(dotenv2_expand("port $PORT, missing $NOPE here", keys, vals));
+    println(dotenv2_expand("cost $$5", keys, vals));
+    let p: [str] = dotenv2_parse_line("  GREETING=\"hi there\"  ");
+    println(p[0] + "=" + p[1]);
+    println(dotenv2_lookup(keys, vals, "PORT"));
+    println(dotenv2_lookup(keys, vals, "NOPE"));
+}

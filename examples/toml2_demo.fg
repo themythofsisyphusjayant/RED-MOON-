@@ -1,0 +1,20 @@
+import "toml2.fg";
+
+fn main() {
+    println("ints:");
+    for v in toml2_parse_int_array("[1, -2, 3]") {
+        println(v);
+    }
+    println("strs:");
+    for s in toml2_parse_array("[\"a\", \"b\"]") {
+        println(s);
+    }
+    println("name: " + toml2_inline_get("{name = \"Ada\", age = 36}", "name"));
+    println("age: " + toml2_inline_get("{name = \"Ada\", age = 36}", "age"));
+    println("len:");
+    println(toml2_array_len("[1, 2, 3, 4]"));
+    println("is-array [1, 2]:");
+    println(toml2_is_array("[1, 2]"));
+    println("is-array {a = 1}:");
+    println(toml2_is_array("{a = 1}"));
+}

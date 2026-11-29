@@ -8,6 +8,43 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Daily-ten 29 Nov 2026 (normal 10+10 rule): 10 libraries + 10 native
+  OS apps, all verified under both compilers, fmt-clean, ASan-clean
+  on demos. Libraries (roadmap items + documented v1-limit extensions;
+  pure .fg): `schemavalidate.fg` (#24, NEW: schema_validate /
+  schema_validate_enum / schema_check_range / schema_check_len;
+  test_schemavalidate_v1.py 18/18), `logging.fg` (#53, NEW: Logger,
+  level threshold, log_debug/info/warn/error, log_rotate;
+  test_logging_v1.py 17/17; NOTE: log.fg already defines 1-arg
+  log_debug/info/warn/error — do not import both), `shellutils.fg`
+  (#55, NEW: sh_quote / sh_join / sh_split / sh_run / sh_exit_text;
+  test_shellutils_v1.py 18/18; NOTE: sh_run wraps run_command, which
+  is system() — shell-based, not spawn/execve; spawn.fg already
+  defines an identical sh_run — do not import both),
+  `dataaugment.fg` (#100, NEW: seeded word drop/swap/shuffle,
+  case flip, float jitter/scale; test_dataaugment_v1.py 18/18),
+  `datasets2.fg` (#23 extension, "extend with more sets": tabular
+  iris-lite + column means + train/test split;
+  test_datasets2_v1.py 16/16), `toml2.fg` (#17 extension: TOML
+  arrays + inline tables; test_toml2_v1.py 20/20), `xml2.fg` (#19
+  extension: entity decode/encode + nested child lookup +
+  well-formedness; test_xml2_v1.py 22/22), `dotenv2.fg` (#60
+  extension: $VAR / ${VAR} expansion; test_dotenv2_v1.py 17/17),
+  `ragpack.fg` (#98 extension: chunking + top-k prompt packing;
+  test_ragpack_v1.py 25/25), `timezone2.fg` (#114 extension:
+  DST-aware offsets, 2026 US/EU/AU rules computed from a 1 Jan 2026
+  Thursday anchor; test_timezone2_v1.py 14/14). Roadmap note: the
+  120-item roadmap is nearly exhausted — only 5 items were genuinely
+  absent (#24, #53, #55, #100 + #40 rest-client, already covered by
+  rest.fg); the other 5 are extension slices of documented v1 limits.
+  OS apps (MOON-OS, tests/test_daily_20261129_os.py 40 checks,
+  0 failures, both compilers): file, host, ipcs, lastb, ldd, locate,
+  look, mktemp, nslookup, sum (BSD 36979 / SysV 542 for "hello\n",
+  cross-checked against system `sum`). Top-500 unchanged at HAVE
+  398/500 (no catalog GAP maps to this batch). Lifetime allocator
+  v2 adoption into the unified kernel still BLOCKED (adopted kernel
+  4319 words > 4096-word model imem; unified alone 3825 words).
+
 - Daily-ten 28 Nov 2026 (first day after the libs-only sprint week;
   normal 10+10 rule resumed): 10 libraries + 10 native OS apps, all
   verified under both compilers, fmt-clean, ASan-clean on demos.

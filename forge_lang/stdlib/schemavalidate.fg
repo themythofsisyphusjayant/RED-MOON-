@@ -1,0 +1,221 @@
+struct Schema {
+    names: [str];
+    types: [str];
+}
+
+fn sv_is_digit(c: str) -> bool {
+    return c == "0" || c == "1" || c == "2" || c == "3" || c == "4" || c == "5" || c == "6" || c == "7" || c == "8" || c == "9";
+}
+
+fn sv_is_int(v: str) -> bool {
+    let n: int = len(v);
+    if n == 0 {
+        return false;
+    }
+    let mut i: int = 0;
+    let first: str = substr(v, 0, 1);
+    if first == "-" || first == "+" {
+        if n == 1 {
+            return false;
+        }
+        i = 1;
+    }
+    while i < n {
+        let c: str = substr(v, i, 1);
+        let d: bool = sv_is_digit(c);
+        if d {
+            i = i + 1;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn sv_is_float(v: str) -> bool {
+    let n: int = len(v);
+    if n == 0 {
+        return false;
+    }
+    let mut i: int = 0;
+    let first: str = substr(v, 0, 1);
+    if first == "-" || first == "+" {
+        if n == 1 {
+            return false;
+        }
+        i = 1;
+    }
+    let mut dots: int = 0;
+    let mut digits: int = 0;
+    while i < n {
+        let c: str = substr(v, i, 1);
+        if c == "." {
+            dots = dots + 1;
+            if dots > 1 {
+                return false;
+            }
+        } else if sv_is_digit(c) {
+            digits = digits + 1;
+        } else {
+            return false;
+        }
+        i = i + 1;
+    }
+    return digits > 0;
+}
+
+fn sv_int_str(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let mut neg: bool = false;
+    let mut x: int = n;
+    if x < 0 {
+        neg = true;
+        x = 0 - x;
+    }
+    let digits: str = "0123456789";
+    let mut out: str = "";
+    while x > 0 {
+        out = substr(digits, x % 10, 1) + out;
+        x = x / 10;
+    }
+    if neg {
+        return "-" + out;
+    }
+    return out;
+}
+
+fn sv_field_index(s: Schema, field: str) -> int {
+    let mut i: int = 0;
+    while i < len(s.names) {
+        if s.names[i] == field {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn sv_contains(vals: [str], v: str) -> bool {
+    let mut i: int = 0;
+    while i < len(vals) {
+        if vals[i] == v {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn sv_type_error(name: str, t: str, v: str) -> str {
+    if t == "int" {
+        if sv_is_int(v) {
+            return "";
+        }
+        return "field '" + name + "': '" + v + "' is not an int";
+    }
+    if t == "float" {
+        if sv_is_float(v) {
+            return "";
+        }
+        return "field '" + name + "': '" + v + "' is not a float";
+    }
+    if t == "bool" {
+        if v == "true" || v == "false" {
+            return "";
+        }
+        return "field '" + name + "': '" + v + "' is not a bool";
+    }
+    if t == "str" {
+        return "";
+    }
+    if t == "enum" {
+        return "";
+    }
+    return "field '" + name + "': unknown type '" + t + "'";
+}
+
+fn sv_enum_error(name: str, v: str, allowed: [str]) -> str {
+    if sv_contains(allowed, v) {
+        return "";
+    }
+    return "field '" + name + "': '" + v + "' is not an allowed value";
+}
+
+fn schema_new(names: [str], types: [str]) -> Schema {
+    if len(names) != len(types) {
+        fail("schema_new: names/types length mismatch");
+    }
+    return Schema { names: names, types: types };
+}
+
+fn schema_validate(s: Schema, row: [str]) -> [str] {
+    let mut errs: [str] = [];
+    if len(row) != len(s.names) {
+        push(errs, "column count: got " + sv_int_str(len(row)) + ", expected " + sv_int_str(len(s.names)));
+        return errs;
+    }
+    let mut i: int = 0;
+    while i < len(s.names) {
+        let e: str = sv_type_error(s.names[i], s.types[i], row[i]);
+        if e != "" {
+            push(errs, e);
+        }
+        i = i + 1;
+    }
+    return errs;
+}
+
+fn schema_validate_enum(s: Schema, row: [str], allowed: [str]) -> [str] {
+    let mut errs: [str] = schema_validate(s, row);
+    if len(row) != len(s.names) {
+        return errs;
+    }
+    let mut i: int = 0;
+    while i < len(s.names) {
+        if s.types[i] == "enum" {
+            let e: str = sv_enum_error(s.names[i], row[i], allowed);
+            if e != "" {
+                push(errs, e);
+            }
+        }
+        i = i + 1;
+    }
+    return errs;
+}
+
+fn schema_check_range(s: Schema, row: [str], field: str, lo: float, hi: float) -> str {
+    let idx: int = sv_field_index(s, field);
+    if idx < 0 {
+        return "field '" + field + "' is not in the schema";
+    }
+    if idx >= len(row) {
+        return "field '" + field + "' is missing from the row";
+    }
+    let v: str = row[idx];
+    let num: bool = sv_is_float(v);
+    if num {
+        let x: float = parse_float(v);
+        if x < lo || x > hi {
+            return "field '" + field + "': '" + v + "' is out of range";
+        }
+        return "";
+    }
+    return "field '" + field + "': '" + v + "' is not a number";
+}
+
+fn schema_check_len(s: Schema, row: [str], field: str, min_len: int, max_len: int) -> str {
+    let idx: int = sv_field_index(s, field);
+    if idx < 0 {
+        return "field '" + field + "' is not in the schema";
+    }
+    if idx >= len(row) {
+        return "field '" + field + "' is missing from the row";
+    }
+    let n: int = len(row[idx]);
+    if n < min_len || n > max_len {
+        return "field '" + field + "': length " + sv_int_str(n) + " is out of range [" + sv_int_str(min_len) + ", " + sv_int_str(max_len) + "]";
+    }
+    return "";
+}

@@ -1,0 +1,144 @@
+fn tz2_days_before_month(month: int) -> int {
+    if month == 1 {
+        return 0;
+    }
+    if month == 2 {
+        return 31;
+    }
+    if month == 3 {
+        return 59;
+    }
+    if month == 4 {
+        return 90;
+    }
+    if month == 5 {
+        return 120;
+    }
+    if month == 6 {
+        return 151;
+    }
+    if month == 7 {
+        return 181;
+    }
+    if month == 8 {
+        return 212;
+    }
+    if month == 9 {
+        return 243;
+    }
+    if month == 10 {
+        return 273;
+    }
+    if month == 11 {
+        return 304;
+    }
+    if month == 12 {
+        return 334;
+    }
+    return 0;
+}
+
+fn tz2_days_in_month(month: int) -> int {
+    if month == 2 {
+        return 28;
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 {
+        return 30;
+    }
+    return 31;
+}
+
+fn tz2_doy(month: int, day: int) -> int {
+    return tz2_days_before_month(month) + day;
+}
+
+fn tz2_weekday(month: int, day: int) -> int {
+    return (4 + tz2_doy(month, day) - 1) % 7;
+}
+
+fn tz2_nth_sunday(month: int, n: int) -> int {
+    let first_dow: int = tz2_weekday(month, 1);
+    let first: int = 1 + (7 - first_dow) % 7;
+    return first + 7 * (n - 1);
+}
+
+fn tz2_last_sunday(month: int) -> int {
+    let fifth: int = tz2_nth_sunday(month, 5);
+    if fifth <= tz2_days_in_month(month) {
+        return fifth;
+    }
+    return fifth - 7;
+}
+
+fn tz2_std_offset(city: str) -> int {
+    if city == "Delhi" {
+        return 330;
+    }
+    if city == "London" {
+        return 0;
+    }
+    if city == "New York" {
+        return -300;
+    }
+    if city == "Tokyo" {
+        return 540;
+    }
+    if city == "Sydney" {
+        return 600;
+    }
+    if city == "Dubai" {
+        return 240;
+    }
+    return 0;
+}
+
+fn tz2_dst_offset(city: str) -> int {
+    if city == "London" {
+        return 60;
+    }
+    if city == "New York" {
+        return -240;
+    }
+    if city == "Sydney" {
+        return 660;
+    }
+    return tz2_std_offset(city);
+}
+
+fn tz2_is_dst(city: str, month: int, day: int) -> bool {
+    let doy: int = tz2_doy(month, day);
+    if city == "London" {
+        let start: int = tz2_doy(3, tz2_last_sunday(3));
+        let end: int = tz2_doy(10, tz2_last_sunday(10));
+        return doy >= start && doy <= end;
+    }
+    if city == "New York" {
+        let start: int = tz2_doy(3, tz2_nth_sunday(3, 2));
+        let end: int = tz2_doy(11, tz2_nth_sunday(11, 1));
+        return doy >= start && doy <= end;
+    }
+    if city == "Sydney" {
+        let end: int = tz2_doy(4, tz2_nth_sunday(4, 1));
+        let start: int = tz2_doy(10, tz2_nth_sunday(10, 1));
+        return doy <= end || doy >= start;
+    }
+    return false;
+}
+
+fn tz2_offset(city: str, month: int, day: int) -> int {
+    if tz2_is_dst(city, month, day) {
+        return tz2_dst_offset(city);
+    }
+    return tz2_std_offset(city);
+}
+
+fn tz2_shift(minutes: int, from_city: str, to_city: str, month: int, day: int) -> int {
+    let mut total: int = minutes + (tz2_offset(to_city, month, day) - tz2_offset(from_city, month, day));
+    while total < 0 {
+        total = total + 1440;
+    }
+    while total >= 1440 {
+        total = total - 1440;
+    }
+    return total;
+}

@@ -1,0 +1,153 @@
+fn dotenv2_has(hay: str, c: str) -> bool {
+    let mut j: int = 0;
+    while j < len(hay) {
+        if hay[j] == c {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+fn dotenv2_is_ident_start(c: str) -> bool {
+    return dotenv2_has("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_", c);
+}
+
+fn dotenv2_is_ident_char(c: str) -> bool {
+    return dotenv2_has("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789", c);
+}
+
+fn dotenv2_lookup(keys: [str], vals: [str], key: str) -> str {
+    let mut i: int = 0;
+    while i < len(keys) {
+        if keys[i] == key {
+            return vals[i];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn dotenv2_expand(text: str, keys: [str], vals: [str]) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    let n: int = len(text);
+    while i < n {
+        let c: str = text[i];
+        if c != "$" {
+            out = out + c;
+            i = i + 1;
+        } else if i + 1 >= n {
+            out = out + "$";
+            i = i + 1;
+        } else {
+            let nxt: str = text[i + 1];
+            if nxt == "$" {
+                out = out + "$";
+                i = i + 2;
+            } else if nxt == "{" {
+                let mut j: int = i + 2;
+                let mut name: str = "";
+                let mut closed: bool = false;
+                let mut end: int = 0;
+                let mut scanning: bool = true;
+                while scanning {
+                    if j >= n {
+                        scanning = false;
+                    } else if text[j] == "}" {
+                        closed = true;
+                        end = j;
+                        scanning = false;
+                    } else {
+                        name = name + text[j];
+                        j = j + 1;
+                    }
+                }
+                if closed {
+                    out = out + dotenv2_lookup(keys, vals, name);
+                    i = end + 1;
+                } else {
+                    out = out + "${";
+                    i = i + 2;
+                }
+            } else if dotenv2_is_ident_start(nxt) {
+                let mut j: int = i + 1;
+                let mut name: str = "";
+                let mut scanning: bool = true;
+                while scanning {
+                    if j >= n {
+                        scanning = false;
+                    } else if dotenv2_is_ident_char(text[j]) {
+                        name = name + text[j];
+                        j = j + 1;
+                    } else {
+                        scanning = false;
+                    }
+                }
+                out = out + dotenv2_lookup(keys, vals, name);
+                i = j;
+            } else {
+                out = out + "$";
+                i = i + 1;
+            }
+        }
+    }
+    return out;
+}
+
+fn dotenv2_expand_file(lines: [str], keys: [str], vals: [str]) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(lines) {
+        push(out, dotenv2_expand(lines[i], keys, vals));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn dotenv2_unquote(v: str) -> str {
+    if len(v) >= 2 {
+        if starts_with(v, "\"") {
+            if ends_with(v, "\"") {
+                return substr(v, 1, len(v) - 2);
+            }
+        }
+        if starts_with(v, "'") {
+            if ends_with(v, "'") {
+                return substr(v, 1, len(v) - 2);
+            }
+        }
+    }
+    return v;
+}
+
+fn dotenv2_join_rest(parts: [str], from: int) -> str {
+    let mut out: str = "";
+    let mut i: int = from;
+    while i < len(parts) {
+        if i > from {
+            out = out + "=";
+        }
+        out = out + parts[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn dotenv2_parse_line(line: str) -> [str] {
+    let ln: str = trim(line);
+    if len(ln) == 0 {
+        return [];
+    }
+    if starts_with(ln, "#") {
+        return [];
+    }
+    let parts: [str] = split(ln, "=");
+    if len(parts) < 2 {
+        return [];
+    }
+    let key: str = trim(parts[0]);
+    let val: str = dotenv2_unquote(trim(dotenv2_join_rest(parts, 1)));
+    let out: [str] = [key, val];
+    return out;
+}

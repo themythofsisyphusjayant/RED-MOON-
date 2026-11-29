@@ -1,0 +1,32 @@
+import "dataaugment.fg";
+
+fn join_words(words: [str]) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(words) {
+        if i > 0 {
+            out = out + " ";
+        }
+        out = out + words[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn main() {
+    let words: [str] = ["the", "quick", "brown", "fox", "jumps"];
+    println("drop 40 seed 42: " + join_words(aug_word_drop(words, 42, 40)));
+    println("swap seed 42: " + join_words(aug_word_swap(words, 42)));
+    println("shuffle seed 42: " + join_words(aug_word_shuffle(words, 42)));
+    println("case flip seed 42: " + aug_case_flip("Qasida Augment!", 42));
+    println("jitter seed 42:");
+    let j: [float] = aug_jitter([1.0, 2.0, 3.0], 42, 0.5);
+    println(j[0]);
+    println(j[1]);
+    println(j[2]);
+    println("scale 2.5:");
+    let sc: [float] = aug_scale([1.0, 2.0, 3.0], 2.5);
+    println(sc[0]);
+    println(sc[1]);
+    println(sc[2]);
+}

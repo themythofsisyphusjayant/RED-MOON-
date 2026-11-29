@@ -1,0 +1,125 @@
+fn aug_lcg(seed: int) -> int {
+    return (1103515245 * seed + 12345) % 2147483647;
+}
+
+fn aug_find_char(letters: str, c: str) -> int {
+    let mut j: int = 0;
+    while j < len(letters) {
+        if substr(letters, j, 1) == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn aug_word_drop(words: [str], seed: int, drop_pct: int) -> [str] {
+    let mut out: [str] = [];
+    let mut s: int = seed;
+    let mut i: int = 0;
+    while i < len(words) {
+        s = aug_lcg(s);
+        if s % 100 >= drop_pct {
+            push(out, words[i]);
+        }
+        i = i + 1;
+    }
+    if len(out) == 0 && len(words) > 0 {
+        push(out, words[0]);
+    }
+    return out;
+}
+
+fn aug_word_swap(words: [str], seed: int) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(words) {
+        push(out, words[i]);
+        i = i + 1;
+    }
+    let n: int = len(out);
+    if n < 2 {
+        return out;
+    }
+    let s1: int = aug_lcg(seed);
+    let a: int = s1 % n;
+    let s2: int = aug_lcg(s1);
+    let b: int = s2 % n;
+    let tmp: str = out[a];
+    out[a] = out[b];
+    out[b] = tmp;
+    return out;
+}
+
+fn aug_word_shuffle(words: [str], seed: int) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(words) {
+        push(out, words[i]);
+        i = i + 1;
+    }
+    let mut s: int = seed;
+    i = len(out) - 1;
+    while i > 0 {
+        s = aug_lcg(s);
+        let j: int = s % (i + 1);
+        let tmp: str = out[i];
+        out[i] = out[j];
+        out[j] = tmp;
+        i = i - 1;
+    }
+    return out;
+}
+
+fn aug_case_flip(text: str, seed: int) -> str {
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut out: str = "";
+    let mut s: int = seed;
+    let mut i: int = 0;
+    while i < len(text) {
+        let c: str = substr(text, i, 1);
+        s = aug_lcg(s);
+        if s % 2 == 0 {
+            let li: int = aug_find_char(lower, c);
+            if li >= 0 {
+                out = out + substr(upper, li, 1);
+            } else {
+                let ui: int = aug_find_char(upper, c);
+                if ui >= 0 {
+                    out = out + substr(lower, ui, 1);
+                } else {
+                    out = out + c;
+                }
+            }
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn aug_jitter(xs: [float], seed: int, amount: float) -> [float] {
+    let mut out: [float] = [];
+    let mut s: int = seed;
+    let mut i: int = 0;
+    while i < len(xs) {
+        s = aug_lcg(s);
+        let u: float = s as float / 2147483647.0;
+        let noise: float = (u * 2.0 - 1.0) * amount;
+        push(out, xs[i] + noise);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn aug_scale(xs: [float], factor: float) -> [float] {
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(out, xs[i] * factor);
+        i = i + 1;
+    }
+    return out;
+}

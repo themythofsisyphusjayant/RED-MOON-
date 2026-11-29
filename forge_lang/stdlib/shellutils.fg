@@ -1,0 +1,89 @@
+fn sh_quote(arg: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(arg) {
+        let c: str = substr(arg, i, 1);
+        if c == "'" {
+            out = out + "'\\''";
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn sh_join(args: [str]) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(args) {
+        if i > 0 {
+            out = out + " ";
+        }
+        out = out + sh_quote(args[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn sh_split(cmd: str) -> [str] {
+    let mut out: [str] = [];
+    let mut cur: str = "";
+    let mut started: bool = false;
+    let mut sq: bool = false;
+    let mut dq: bool = false;
+    let mut i: int = 0;
+    while i < len(cmd) {
+        let c: str = substr(cmd, i, 1);
+        if sq {
+            if c == "'" {
+                sq = false;
+            } else {
+                cur = cur + c;
+            }
+        } else if dq {
+            if c == "\"" {
+                dq = false;
+            } else {
+                cur = cur + c;
+            }
+        } else if c == "'" {
+            sq = true;
+            started = true;
+        } else if c == "\"" {
+            dq = true;
+            started = true;
+        } else if c == " " || c == "\t" || c == "\n" {
+            if started {
+                push(out, cur);
+                cur = "";
+                started = false;
+            }
+        } else {
+            cur = cur + c;
+            started = true;
+        }
+        i = i + 1;
+    }
+    if started {
+        push(out, cur);
+    }
+    return out;
+}
+
+fn sh_run(cmd: str) -> int {
+    return run_command(cmd);
+}
+
+fn sh_exit_text(code: int) -> str {
+    if code == 0 {
+        return "ok";
+    }
+    if code == 1 {
+        return "error";
+    }
+    if code == 127 {
+        return "not found";
+    }
+    return "unknown";
+}

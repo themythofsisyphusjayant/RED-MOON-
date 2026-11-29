@@ -1,0 +1,16 @@
+import "shellutils.fg";
+
+fn main() {
+    println(sh_quote("hello world"));
+    println(sh_quote("it's"));
+    println(sh_quote(""));
+    println(sh_join(["echo", "a b", "c"]));
+    let empty: [str] = [];
+    println(sh_join(empty));
+    println(sh_join(sh_split("echo \"a b\" c")));
+    println(sh_exit_text(0));
+    println(sh_exit_text(1));
+    println(sh_exit_text(127));
+    println(sh_exit_text(42));
+    println(sh_run("true"));
+}

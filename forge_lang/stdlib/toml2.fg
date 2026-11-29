@@ -1,0 +1,220 @@
+fn toml2_unquote(v: str) -> str {
+    if len(v) >= 2 {
+        if starts_with(v, "\"") {
+            if ends_with(v, "\"") {
+                return substr(v, 1, len(v) - 2);
+            }
+        }
+    }
+    return v;
+}
+
+fn toml2_is_array(text: str) -> bool {
+    let t: str = trim(text);
+    if len(t) < 2 {
+        return false;
+    }
+    return starts_with(t, "[") && ends_with(t, "]");
+}
+
+fn toml2_split_top(text: str, track: bool) -> [str] {
+    let mut parts: [str] = [];
+    let mut cur: str = "";
+    let mut in_str: bool = false;
+    let mut depth: int = 0;
+    let mut prev: str = "";
+    let mut i: int = 0;
+    while i < len(text) {
+        let c: str = text[i];
+        if c == "\"" && prev != "\\" {
+            in_str = !in_str;
+            cur = cur + c;
+        } else if !in_str && c == "," && depth == 0 {
+            push(parts, cur);
+            cur = "";
+        } else {
+            if !in_str && track {
+                if c == "[" || c == "{" {
+                    depth = depth + 1;
+                }
+                if c == "]" || c == "}" {
+                    depth = depth - 1;
+                }
+            }
+            cur = cur + c;
+        }
+        prev = c;
+        i = i + 1;
+    }
+    push(parts, cur);
+    return parts;
+}
+
+fn toml2_parse_array_raw(text: str) -> [str] {
+    let mut out: [str] = [];
+    if !toml2_is_array(text) {
+        return out;
+    }
+    let t: str = trim(text);
+    let inner: str = substr(t, 1, len(t) - 2);
+    if len(trim(inner)) == 0 {
+        return out;
+    }
+    let mut in_str: bool = false;
+    let mut prev: str = "";
+    let mut i: int = 0;
+    while i < len(inner) {
+        let c: str = inner[i];
+        if c == "\"" && prev != "\\" {
+            in_str = !in_str;
+        } else if !in_str && (c == "[" || c == "]") {
+            return out;
+        }
+        prev = c;
+        i = i + 1;
+    }
+    let parts: [str] = toml2_split_top(inner, false);
+    let mut j: int = 0;
+    while j < len(parts) {
+        let e: str = trim(parts[j]);
+        if len(e) == 0 {
+            if j == len(parts) - 1 {
+                return out;
+            }
+            return [];
+        }
+        push(out, e);
+        j = j + 1;
+    }
+    return out;
+}
+
+fn toml2_parse_array(text: str) -> [str] {
+    let raw: [str] = toml2_parse_array_raw(text);
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(raw) {
+        push(out, toml2_unquote(raw[i]));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn toml2_is_int(s: str) -> bool {
+    if len(s) == 0 {
+        return false;
+    }
+    let mut start: int = 0;
+    if s[0] == "-" || s[0] == "+" {
+        start = 1;
+    }
+    if start >= len(s) {
+        return false;
+    }
+    let digits: str = "0123456789";
+    let mut i: int = start;
+    while i < len(s) {
+        let mut found: bool = false;
+        let mut j: int = 0;
+        while j < len(digits) {
+            if digits[j] == s[i] {
+                found = true;
+            }
+            j = j + 1;
+        }
+        if !found {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn toml2_parse_int_array(text: str) -> [int] {
+    let mut out: [int] = [];
+    let els: [str] = toml2_parse_array_raw(text);
+    let mut i: int = 0;
+    while i < len(els) {
+        if starts_with(els[i], "\"") || !toml2_is_int(els[i]) {
+            return [];
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(els) {
+        push(out, parse_int(els[i]));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn toml2_parse_inline(text: str) -> [str] {
+    let mut out: [str] = [];
+    let t: str = trim(text);
+    if len(t) < 2 {
+        return out;
+    }
+    if !starts_with(t, "{") || !ends_with(t, "}") {
+        return out;
+    }
+    let inner: str = substr(t, 1, len(t) - 2);
+    if len(trim(inner)) == 0 {
+        return out;
+    }
+    let pairs: [str] = toml2_split_top(inner, true);
+    let mut j: int = 0;
+    while j < len(pairs) {
+        let pair: str = pairs[j];
+        if len(trim(pair)) == 0 {
+            if j == len(pairs) - 1 {
+                j = j + 1;
+            } else {
+                return [];
+            }
+        } else {
+            let mut in_str: bool = false;
+            let mut prev: str = "";
+            let mut eq: int = -1;
+            let mut i: int = 0;
+            while i < len(pair) {
+                let c: str = pair[i];
+                if c == "\"" && prev != "\\" {
+                    in_str = !in_str;
+                } else if !in_str && c == "=" {
+                    eq = i;
+                    i = len(pair);
+                }
+                prev = c;
+                i = i + 1;
+            }
+            if eq < 0 {
+                return [];
+            }
+            let key: str = trim(substr(pair, 0, eq));
+            let val: str = trim(substr(pair, eq + 1, len(pair) - eq - 1));
+            if len(key) == 0 {
+                return [];
+            }
+            push(out, toml2_unquote(key));
+            push(out, toml2_unquote(val));
+            j = j + 1;
+        }
+    }
+    return out;
+}
+
+fn toml2_inline_get(text: str, key: str) -> str {
+    let pairs: [str] = toml2_parse_inline(text);
+    let mut i: int = 0;
+    while i + 1 < len(pairs) {
+        if pairs[i] == key {
+            return pairs[i + 1];
+        }
+        i = i + 2;
+    }
+    return "";
+}
+
+fn toml2_array_len(text: str) -> int {
+    return len(toml2_parse_array(text));
+}

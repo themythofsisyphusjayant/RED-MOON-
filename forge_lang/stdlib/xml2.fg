@@ -1,0 +1,412 @@
+fn xml2_find(s: str, pat: str, from: int) -> int {
+    let mut i: int = from;
+    while i + len(pat) <= len(s) {
+        if substr(s, i, len(pat)) == pat {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn xml2_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn xml2_char(cp: int) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    if cp < 32 {
+        return "";
+    }
+    if cp > 126 {
+        return "";
+    }
+    return substr(t, cp - 32, 1);
+}
+
+fn xml2_digit_value(c: str) -> int {
+    let code: int = xml2_char_code(c);
+    if code >= 48 && code <= 57 {
+        return code - 48;
+    }
+    if code >= 97 && code <= 102 {
+        return code - 97 + 10;
+    }
+    if code >= 65 && code <= 70 {
+        return code - 65 + 10;
+    }
+    return 0 - 1;
+}
+
+fn xml2_parse_ref(body: str) -> int {
+    if len(body) == 0 {
+        return 0 - 1;
+    }
+    let mut base: int = 10;
+    let mut start: int = 0;
+    if body[0] == "x" || body[0] == "X" {
+        base = 16;
+        start = 1;
+        if len(body) == 1 {
+            return 0 - 1;
+        }
+    }
+    let mut v: int = 0;
+    let mut j: int = start;
+    while j < len(body) {
+        let d: int = xml2_digit_value(body[j]);
+        if d < 0 || d >= base {
+            return 0 - 1;
+        }
+        v = v * base + d;
+        if v > 126 {
+            return 0 - 1;
+        }
+        j = j + 1;
+    }
+    return v;
+}
+
+fn xml2_entity(ent: str) -> str {
+    if ent == "amp" {
+        return "&";
+    }
+    if ent == "lt" {
+        return "<";
+    }
+    if ent == "gt" {
+        return ">";
+    }
+    if ent == "quot" {
+        return "\"";
+    }
+    if ent == "apos" {
+        return "'";
+    }
+    if len(ent) > 0 && ent[0] == "#" {
+        let cp: int = xml2_parse_ref(substr(ent, 1, len(ent) - 1));
+        if cp >= 32 && cp <= 126 {
+            return xml2_char(cp);
+        }
+    }
+    return "&" + ent + ";";
+}
+
+fn xml2_decode(text: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(text) {
+        if text[i] != "&" {
+            out = out + text[i];
+            i = i + 1;
+        } else {
+            let semi: int = xml2_find(text, ";", i + 1);
+            if semi < 0 {
+                out = out + "&";
+                i = i + 1;
+            } else {
+                out = out + xml2_entity(substr(text, i + 1, semi - (i + 1)));
+                i = semi + 1;
+            }
+        }
+    }
+    return out;
+}
+
+fn xml2_encode(text: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(text) {
+        if text[i] == "&" {
+            out = out + "&amp;";
+        } else if text[i] == "<" {
+            out = out + "&lt;";
+        } else if text[i] == ">" {
+            out = out + "&gt;";
+        } else if text[i] == "\"" {
+            out = out + "&quot;";
+        } else if text[i] == "'" {
+            out = out + "&apos;";
+        } else {
+            out = out + text[i];
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn xml2_tag_name(s: str, pos: int) -> str {
+    let mut name: str = "";
+    let mut i: int = pos;
+    while i < len(s) {
+        let c: str = s[i];
+        if c == " " || c == "\t" || c == "\n" || c == ">" || c == "/" {
+            break;
+        }
+        name = name + c;
+        i = i + 1;
+    }
+    return name;
+}
+
+fn xml2_find_open(s: str, tag: str, from: int) -> int {
+    let pat: str = "<" + tag;
+    let mut at: int = xml2_find(s, pat, from);
+    while at >= 0 {
+        let j: int = at + len(pat);
+        if j >= len(s) {
+            return at;
+        }
+        let c: str = s[j];
+        if c == " " || c == "\t" || c == ">" || c == "/" {
+            return at;
+        }
+        at = xml2_find(s, pat, at + 1);
+    }
+    return 0 - 1;
+}
+
+fn xml2_open_end(s: str, open_at: int) -> int {
+    return xml2_find(s, ">", open_at);
+}
+
+fn xml2_matching_close(s: str, tag: str, from: int) -> int {
+    let mut depth: int = 1;
+    let mut i: int = from;
+    while i < len(s) {
+        if s[i] == "<" {
+            if i + 1 < len(s) && s[i + 1] == "/" {
+                if xml2_tag_name(s, i + 2) == tag {
+                    depth = depth - 1;
+                    if depth == 0 {
+                        return i;
+                    }
+                }
+                let gt: int = xml2_find(s, ">", i + 2);
+                if gt < 0 {
+                    return 0 - 1;
+                }
+                i = gt + 1;
+            } else if i + 1 < len(s) && s[i + 1] != "?" && s[i + 1] != "!" && xml2_tag_name(s, i + 1) == tag {
+                let gt: int = xml2_find(s, ">", i + 1);
+                if gt < 0 {
+                    return 0 - 1;
+                }
+                if gt > i + 1 && s[gt - 1] == "/" {
+                    i = gt + 1;
+                } else {
+                    depth = depth + 1;
+                    i = gt + 1;
+                }
+            } else {
+                i = i + 1;
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    return 0 - 1;
+}
+
+fn xml2_root_tag(s: str) -> str {
+    let mut i: int = 0;
+    while i < len(s) {
+        if s[i] == " " || s[i] == "\n" || s[i] == "\t" {
+            i = i + 1;
+        } else if i + 2 <= len(s) && substr(s, i, 2) == "<?" {
+            let end: int = xml2_find(s, "?>", i + 2);
+            if end < 0 {
+                return "";
+            }
+            i = end + 2;
+        } else if i + 4 <= len(s) && substr(s, i, 4) == "<!--" {
+            let end: int = xml2_find(s, "-->", i + 4);
+            if end < 0 {
+                return "";
+            }
+            i = end + 3;
+        } else if s[i] == "<" {
+            return xml2_tag_name(s, i + 1);
+        } else {
+            return "";
+        }
+    }
+    return "";
+}
+
+fn xml2_child(xml: str, path: str) -> str {
+    let mut region: str = xml;
+    let mut p: int = 0;
+    let mut first: bool = true;
+    while p <= len(path) {
+        let slash: int = xml2_find(path, "/", p);
+        let mut seg: str = "";
+        let mut last: bool = false;
+        if slash < 0 {
+            seg = substr(path, p, len(path) - p);
+            last = true;
+        } else {
+            seg = substr(path, p, slash - p);
+            last = false;
+        }
+        if len(seg) == 0 {
+            return "";
+        }
+        if first {
+            if xml2_root_tag(region) != seg {
+                return "";
+            }
+            first = false;
+        }
+        let open_at: int = xml2_find_open(region, seg, 0);
+        if open_at < 0 {
+            return "";
+        }
+        let gt: int = xml2_open_end(region, open_at);
+        if gt < 0 {
+            return "";
+        }
+        if gt > open_at && region[gt - 1] == "/" {
+            return "";
+        }
+        let close_at: int = xml2_matching_close(region, seg, gt + 1);
+        if close_at < 0 {
+            return "";
+        }
+        region = substr(region, gt + 1, close_at - (gt + 1));
+        if last {
+            return xml2_decode(region);
+        }
+        p = slash + 1;
+    }
+    return "";
+}
+
+fn xml2_attr(xml: str, tag: str, attr: str) -> str {
+    let open_at: int = xml2_find_open(xml, tag, 0);
+    if open_at < 0 {
+        return "";
+    }
+    let gt: int = xml2_open_end(xml, open_at);
+    if gt < 0 {
+        return "";
+    }
+    let head: str = substr(xml, open_at, gt - open_at);
+    let mut i: int = 0;
+    while i + len(attr) <= len(head) {
+        if substr(head, i, len(attr)) == attr {
+            let mut prev_ok: bool = false;
+            if i > 0 {
+                if head[i - 1] == " " || head[i - 1] == "\t" {
+                    prev_ok = true;
+                }
+            }
+            if prev_ok {
+                let mut j: int = i + len(attr);
+                while j < len(head) && head[j] == " " {
+                    j = j + 1;
+                }
+                if j < len(head) && head[j] == "=" {
+                    j = j + 1;
+                    while j < len(head) && head[j] == " " {
+                        j = j + 1;
+                    }
+                    if j < len(head) && (head[j] == "\"" || head[j] == "'") {
+                        let q: str = head[j];
+                        let mut k: int = j + 1;
+                        let mut val: str = "";
+                        while k < len(head) && head[k] != q {
+                            val = val + head[k];
+                            k = k + 1;
+                        }
+                        if k < len(head) {
+                            return xml2_decode(val);
+                        }
+                        return "";
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn xml2_is_wellformed(xml: str) -> bool {
+    let mut stack: [str] = [];
+    let mut depth: int = 0;
+    let mut i: int = 0;
+    while i < len(xml) {
+        if xml[i] != "<" {
+            i = i + 1;
+        } else {
+            if i + 1 >= len(xml) {
+                return false;
+            }
+            if i + 2 <= len(xml) && substr(xml, i, 2) == "<?" {
+                let end: int = xml2_find(xml, "?>", i + 2);
+                if end < 0 {
+                    return false;
+                }
+                i = end + 2;
+            } else if i + 4 <= len(xml) && substr(xml, i, 4) == "<!--" {
+                let end: int = xml2_find(xml, "-->", i + 4);
+                if end < 0 {
+                    return false;
+                }
+                i = end + 3;
+            } else if i + 2 <= len(xml) && substr(xml, i, 2) == "</" {
+                let name: str = xml2_tag_name(xml, i + 2);
+                if len(name) == 0 {
+                    return false;
+                }
+                let gt: int = xml2_find(xml, ">", i + 2);
+                if gt < 0 {
+                    return false;
+                }
+                if depth == 0 {
+                    return false;
+                }
+                if stack[depth - 1] != name {
+                    return false;
+                }
+                depth = depth - 1;
+                i = gt + 1;
+            } else if i + 2 <= len(xml) && substr(xml, i, 2) == "<!" {
+                let gt: int = xml2_find(xml, ">", i + 2);
+                if gt < 0 {
+                    return false;
+                }
+                i = gt + 1;
+            } else {
+                let name: str = xml2_tag_name(xml, i + 1);
+                if len(name) == 0 {
+                    return false;
+                }
+                let gt: int = xml2_find(xml, ">", i + 1);
+                if gt < 0 {
+                    return false;
+                }
+                if gt > i + 1 && xml[gt - 1] == "/" {
+                    i = gt + 1;
+                } else {
+                    push(stack, name);
+                    depth = depth + 1;
+                    i = gt + 1;
+                }
+            }
+        }
+    }
+    return depth == 0;
+}

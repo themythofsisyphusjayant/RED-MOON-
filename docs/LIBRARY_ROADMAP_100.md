@@ -502,3 +502,45 @@ mbox, dma, crc, temp. Full-suite log: forge_suite_daily_20261102_*.log.
   here in the roadmap note, not in the files (per the 10 Nov 2026
   precedent); OS app files keep their headers restored byte-identical
   after fmt (code is fmt-canonical, headers intact).
+
+- Daily batch — 29 Nov 2026 (normal 10+10 rule; verified by qasida run
+  demos + per-item _v1 tests, both compilers, fmt-clean, ASan-clean
+  on demos; coordinator re-ran every test):
+  DONE now (new): schemavalidate (#24, schema_validate /
+  schema_validate_enum / schema_check_range / schema_check_len;
+  int/float spellings validated char-by-char because parse_int /
+  parse_float abort on bad input; enum fields only checked by
+  schema_validate_enum), logging (#53, Logger struct, level
+  threshold, log_debug/info/warn/error, log_rotate; note: log.fg
+  already defines 1-arg log_debug/info/warn/error — do not import
+  both), shellutils (#55, sh_quote/sh_join/sh_split/sh_run/
+  sh_exit_text; sh_run wraps run_command which is system() —
+  shell-based, not spawn/execve; a true spawn needs a compiler
+  slice; spawn.fg already defines an identical sh_run — do not
+  import both), dataaugment (#100, seeded word drop/swap/shuffle,
+  case flip, float jitter/scale over rand.fg's LCG constants),
+  datasets2 (#23 extension, "extend with more sets": tabular
+  iris-lite 12 rows + column means + train/test split),
+  toml2 (#17 extension: TOML arrays + inline tables; strict int
+  rule — quoted "2" is not an int), xml2 (#19 extension: entity
+  decode/encode + nested child lookup + well-formedness; numeric
+  refs capped at code point 126), dotenv2 (#60 extension: $VAR /
+  ${VAR} expansion; $$ literal; $9num left literal),
+  ragpack (#98 extension: word chunking with overlap + top-k
+  ranking + prompt packing, truncation drops whole chunks),
+  timezone2 (#114 extension: DST-aware offsets, 2026 US/EU/AU
+  rules computed from a 1 Jan 2026 Thursday anchor, boundaries
+  cross-checked against Python datetime).
+  OS apps (MOON-OS): file, host, ipcs, lastb, ldd, locate, look,
+  mktemp, nslookup, sum (tests/test_daily_20261129_os.py,
+  40 checks, 0 failures, both compilers).
+  SCOPE NOTE: the 120-item roadmap is nearly exhausted — greps
+  against forge_lang/stdlib/ + examples/ show only FIVE genuinely
+  absent items (#24, #53, #55, #100 + #40 rest-client, already
+  covered by rest.fg with rest_url/rest_ok/rest_get/rest_post_json/
+  rest_json_field); the other five in this batch are extension
+  slices of documented v1 limits, per the 28 Nov precedent (rat
+  despite fractions.fg, huff despite huffman.fg toy, cliparse
+  despite cli.fg, retry despite retry-backoff.fg). Future daily
+  batches will need the same treatment or new roadmap items.
+  Top-500 unchanged at HAVE 398/500 (no catalog GAP maps here).
