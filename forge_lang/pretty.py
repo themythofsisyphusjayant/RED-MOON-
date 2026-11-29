@@ -290,6 +290,14 @@ class Formatter:
             self.fmt_block(stmt.body, indent + 1)
             self.emit(indent, "}")
             return
+        if isinstance(stmt, A.ParallelFor):
+            # GPU backend (Phase 1): checked BEFORE the For branch
+            # (ParallelFor subclasses For) so `fmt` keeps `parallel`.
+            prefix = f"{stmt.label}: " if getattr(stmt, "label", None) is not None else ""
+            self.emit(indent, f"{prefix}parallel for {stmt.name} in {fmt_expr(stmt.expr)} {{")
+            self.fmt_block(stmt.body, indent + 1)
+            self.emit(indent, "}")
+            return
         if isinstance(stmt, A.For):
             prefix = f"{stmt.label}: " if getattr(stmt, "label", None) is not None else ""
             self.emit(indent, f"{prefix}for {stmt.name} in {fmt_expr(stmt.expr)} {{")

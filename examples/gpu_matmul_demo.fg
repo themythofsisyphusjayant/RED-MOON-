@@ -1,0 +1,24 @@
+// Matmul proof for the Qasida GPU backend (Phase 1): C = A x B for
+// square float matrices, computed with `parallel for`. Run natively
+// (serial) for the CPU reference; `qasida emit-cuda` produces the
+// .cu that runs the same computation on a GPU. n=2 gives the known
+// 19 22 43 50 case.
+fn main() {
+    let n = 2;
+    let a: [float] = [1.0, 2.0, 3.0, 4.0];
+    let b: [float] = [5.0, 6.0, 7.0, 8.0];
+    let mut out: [float] = [0.0, 0.0, 0.0, 0.0];
+    parallel for idx in 0..(n * n) {
+        let r = idx / n;
+        let c = idx % n;
+        let mut s = 0.0;
+        for k in 0..n {
+            s = s + a[r * n + k] * b[k * n + c];
+        }
+        out[idx] = s;
+    }
+    println(out[0]);
+    println(out[1]);
+    println(out[2]);
+    println(out[3]);
+}

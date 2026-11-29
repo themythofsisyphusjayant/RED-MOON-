@@ -277,6 +277,26 @@ class For:
 
 
 @dataclass
+class ParallelFor(For):
+    """GPU backend (Phase 1): `parallel for i in 0..n { body }`.
+
+    A SUBCLASS of For on purpose: every pass that dispatches on
+    `isinstance(stmt, A.For)` — checker, infer, native codegen
+    (serial lowering), big32 codegen, loop-proof, error sets,
+    tail calls, generators, nested functions — treats it as an
+    ordinary for loop, which is exactly the serial semantics.
+    The GPU meaning lives in exactly two places: the checker's
+    body validation (rejects cross-iteration dependencies, so a
+    program that runs serially cannot silently change meaning
+    in parallel) and codegen_cuda.py (lowers the body to a
+    __global__ kernel). pretty.py has its own branch so `fmt`
+    round-trips the `parallel` keyword.
+    """
+
+    pass
+
+
+@dataclass
 class Break:
     line: int
     col: int

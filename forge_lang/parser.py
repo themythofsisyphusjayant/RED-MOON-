@@ -675,7 +675,20 @@ class Parser:
                 and self.peek(1).value == ":"):
             name_tok = self.next()
             self.next()  # ':'
-            if not (self.at_kw("while") or self.at_kw("for")):
+            # GPU backend (Phase 1): a label may also prefix
+            # `parallel for` (`outer: parallel for ...`).
+            is_parallel_for = (self.peek().kind == "IDENT"
+                               and self.peek().value == "parallel"
+                               and self.peek(1).kind == "KEYWORD"
+                               and self.peek(1).value == "for")
+            if not (self.at_kw("while") or self.at_kw("for") or is_parallel_for):
+                # NOTE: the message keeps the pre-GPU wording
+                # ('while' or 'for') even though 'parallel for' is
+                # also a valid target — the hosted parser (frozen in
+                # v1) emits exactly this string, and the #62 own
+                # test pins it identically for both compilers. A
+                # 'parallel for' IS a for loop, so the wording stays
+                # accurate.
                 raise ForgeError(
                     f"label '{name_tok.value}' must prefix a 'while' or "
                     f"'for' loop (labels attach to loops only in v1)",
@@ -756,6 +769,21 @@ class Parser:
             cond = self.parse_expr()
             body = self.parse_block()
             return A.While(cond, body, kw.line, kw.col, label)
+        # GPU backend (Phase 1): `parallel for i in 0..n { ... }`.
+        # `parallel` stays an ordinary identifier everywhere else:
+        # only `parallel` immediately followed by `for` at statement
+        # position takes this branch, so `let parallel = 3;`,
+        # `parallel = 5;`, and `parallel();` all still parse as
+        # before (the comptime-if pattern, #70).
+        if (self.peek().kind == "IDENT" and self.peek().value == "parallel"
+                and self.peek(1).kind == "KEYWORD" and self.peek(1).value == "for"):
+            kw = self.next()  # 'parallel'
+            self.next()  # 'for'
+            name = self.expect_ident()
+            self.expect_kw("in")
+            expr = self.parse_expr()
+            body = self.parse_block()
+            return A.ParallelFor(name.value, expr, body, kw.line, kw.col, label)
         if self.at_kw("for"):
             kw = self.next()
             name = self.expect_ident()

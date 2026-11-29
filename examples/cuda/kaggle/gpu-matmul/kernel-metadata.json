@@ -1,0 +1,14 @@
+{
+  "code_file": "gpu-matmul.ipynb",
+  "competition_sources": [],
+  "dataset_sources": [],
+  "enable_gpu": "true",
+  "enable_internet": "false",
+  "id": "arshhdubeyy/qasida-gpu-matmul-parallel-for",
+  "is_private": "true",
+  "kernel_sources": [],
+  "kernel_type": "notebook",
+  "language": "python",
+  "model_sources": [],
+  "title": "Qasida GPU Matmul (parallel for)"
+}

@@ -143,8 +143,8 @@ def elem_type(arr_type):
 
 @dataclass
 class Target:
-    target: str  # "native" | "big32" | "wasm"
-    arch: str  # "x86_64" | "riscv32" | "wasm32"
+    target: str  # "native" | "big32" | "wasm" | "cuda"
+    arch: str  # "x86_64" | "riscv32" | "wasm32" | "sm_75"
     os: str  # "linux" | "none" | "wasm"
     mode: str  # "safe" | "fast"
     debug: bool
@@ -155,13 +155,15 @@ _TARGET_DERIVED = {
     "native": ("x86_64", "linux"),
     "big32": ("riscv32", "none"),
     "wasm": ("wasm32", "wasm"),
+    # GPU backend (Phase 1): the Kaggle T4 is sm_75, Linux image.
+    "cuda": ("sm_75", "linux"),
 }
 
 
 def make_target(target, mode="safe", debug=False, freestanding=False):
     if target not in _TARGET_DERIVED:
         raise ForgeError(
-            f"unknown target '{target}'; allowed: native, big32, wasm")
+            f"unknown target '{target}'; allowed: native, big32, wasm, cuda")
     arch, os_name = _TARGET_DERIVED[target]
     return Target(target, arch, os_name, mode, debug, freestanding)
 
@@ -1114,6 +1116,40 @@ class Checker:
                 return False
         return True
 
+    def _reject_parallel_in_generators(self):
+        """Named error for `parallel for` inside a generator fn.
+
+        The #74 state-machine desugar lifts generator locals into
+        slots; a kernel body is not liftable, so the combination
+        is rejected before the desugar runs rather than miscompiled.
+        """
+        def find_parallel(node):
+            if isinstance(node, A.ParallelFor):
+                return node
+            for v in vars(node).values():
+                if isinstance(v, list):
+                    for item in v:
+                        if hasattr(item, "__dict__"):
+                            found = find_parallel(item)
+                            if found is not None:
+                                return found
+                elif hasattr(v, "__dict__"):
+                    found = find_parallel(v)
+                    if found is not None:
+                        return found
+            return None
+
+        for fn in self.program.funcs:
+            if (fn.ret or "").startswith("Generator<"):
+                found = find_parallel(fn.body)
+                if found is not None:
+                    raise ForgeError(
+                        "parallel for is not supported inside a generator "
+                        "function in v1 (the generator state machine cannot "
+                        "lift a kernel body); compute the parallel part in "
+                        "an ordinary function instead",
+                        found.line, found.col)
+
     def check(self, require_main=True):
         self.collect_aliases()
         self.collect_newtypes()
@@ -1124,6 +1160,12 @@ class Checker:
         self.validate_alias_targets()
         self.validate_newtype_targets()
         self.check_traits()
+        # GPU backend (Phase 1): `parallel for` inside a generator
+        # function cannot be desugared — the state machine lifts
+        # locals into slots, and a kernel body is not liftable.
+        # Reject it before the generator desugar runs, with a
+        # named error, instead of letting the desugar miscompile it.
+        self._reject_parallel_in_generators()
         # Top-500 #74: generator desugar (checker-side state machine).
         # Runs before the walrus/comptime splicing in _check_stmts
         # and before the original_funcs snapshot below, so the
@@ -2522,6 +2564,157 @@ class Checker:
             elif isinstance(stmt, A.Scope):
                 self._nestedfn_forbidden_scan(stmt.body.stmts, where)
 
+    # ------------------------------------------------------------------
+    # GPU backend (Phase 1): `parallel for` body validation.
+    #
+    # The body runs one iteration per GPU thread. Anything that
+    # couples iterations is a race on the GPU while being perfectly
+    # fine serially, so the checker rejects it on EVERY target —
+    # the construct's semantics are parallel wherever it runs.
+    # Arrays are the communication channel: element writes
+    # (out[idx] = ...) are allowed; scalar writes to a variable
+    # declared outside the body are not (one thread's write would
+    # race the others). Type-level kernel rules (no array-typed
+    # locals, no str/struct locals) are enforced again in
+    # codegen_cuda.py; this pass covers the syntactic rules.
+    # ------------------------------------------------------------------
+    def _validate_parallel_for(self, stmt):
+        # Pass 1: names declared anywhere inside the body (the loop
+        # variable plus every `let`), and labels of serial loops
+        # nested inside the body (the only legal break/continue
+        # targets from within).
+        inside = {stmt.name}
+        nested_labels = set()
+
+        def collect(node):
+            if isinstance(node, A.Let):
+                inside.add(node.name)
+            if isinstance(node, (A.While, A.For)) and not isinstance(node, A.ParallelFor):
+                if getattr(node, "label", None) is not None:
+                    nested_labels.add(node.label)
+            for v in vars(node).values():
+                if isinstance(v, list):
+                    for item in v:
+                        if hasattr(item, "__dict__"):
+                            collect(item)
+                elif hasattr(v, "__dict__"):
+                    collect(v)
+
+        collect(stmt.body)
+
+        # Pass 2: walk the body with the serial-loop depth (0 at the
+        # body top level; +1 inside a nested serial loop).
+        def walk(node, depth):
+            if isinstance(node, A.ParallelFor):
+                raise ForgeError(
+                    "nested 'parallel for' is not supported in v1 "
+                    "(one parallel level per kernel; use a serial for "
+                    "for the inner loop)",
+                    node.line, node.col)
+            if isinstance(node, (A.Call, A.MethodCall, A.IndirectCall)):
+                name = getattr(node, "name", None) or getattr(node, "method", None) or "?"
+                raise ForgeError(
+                    "function calls are not supported inside 'parallel "
+                    f"for' in v1 (call to '{name}'); move the call "
+                    "outside the loop or inline the arithmetic",
+                    node.line, node.col)
+            if isinstance(node, A.StrLit):
+                raise ForgeError(
+                    "string literals are not supported inside 'parallel "
+                    "for' in v1",
+                    node.line, node.col)
+            if isinstance(node, (A.StructLit, A.TupleLit, A.TupleIndex)):
+                raise ForgeError(
+                    "structs and tuples are not supported inside "
+                    "'parallel for' in v1",
+                    node.line, node.col)
+            if isinstance(node, A.FieldAccess):
+                raise ForgeError(
+                    "struct field access is not supported inside "
+                    "'parallel for' in v1",
+                    node.line, node.col)
+            if isinstance(node, A.Lambda):
+                raise ForgeError(
+                    "closures are not supported inside 'parallel for' "
+                    "in v1",
+                    node.line, node.col)
+            if isinstance(node, A.Match):
+                raise ForgeError(
+                    "match is not supported inside 'parallel for' in v1",
+                    node.line, node.col)
+            if isinstance(node, A.Spawn):
+                raise ForgeError(
+                    "spawn is not supported inside 'parallel for' in v1",
+                    node.line, node.col)
+            if isinstance(node, A.Return):
+                raise ForgeError(
+                    "return is not supported inside 'parallel for' in v1 "
+                    "(the body runs once per thread; return from the "
+                    "enclosing function instead)",
+                    node.line, node.col)
+            if isinstance(node, A.Defer):
+                raise ForgeError(
+                    "defer is not supported inside 'parallel for' in v1",
+                    node.line, node.col)
+            if isinstance(node, A.Yield):
+                raise ForgeError(
+                    "yield is not supported inside 'parallel for' in v1",
+                    node.line, node.col)
+            if isinstance(node, A.ComptimeIf):
+                raise ForgeError(
+                    "comptime if is not supported inside 'parallel for' "
+                    "in v1",
+                    node.line, node.col)
+            if isinstance(node, A.ArrayLit):
+                raise ForgeError(
+                    "array literals (heap allocation) are not supported "
+                    "inside 'parallel for' in v1",
+                    node.line, node.col)
+            if isinstance(node, A.Assign):
+                if node.name not in inside:
+                    raise ForgeError(
+                        "parallel for body must not write to "
+                        f"'{node.name}' (a variable from outside the "
+                        "loop; one thread's write would race the others "
+                        "— write to an array element instead)",
+                        node.line, node.col)
+            if isinstance(node, (A.Break, A.Continue)):
+                kind = "break" if isinstance(node, A.Break) else "continue"
+                label = getattr(node, "label", None)
+                if label is not None:
+                    if label not in nested_labels:
+                        raise ForgeError(
+                            f"{kind} cannot target a 'parallel for' loop "
+                            "in v1 (a labeled break/continue may only "
+                            "target a serial loop nested inside the body)",
+                            node.line, node.col)
+                elif depth == 0:
+                    raise ForgeError(
+                        f"{kind} cannot target a 'parallel for' loop in v1 "
+                        "(break/continue inside the body may only target "
+                        "a nested serial loop)",
+                        node.line, node.col)
+            # Descend: a serial loop adds one depth level for its
+            # body (its condition stays at the current depth);
+            # everything else keeps the current depth.
+            if isinstance(node, A.While):
+                walk(node.cond, depth)
+                walk(node.body, depth + 1)
+                return
+            if isinstance(node, A.For):
+                walk(node.expr, depth)
+                walk(node.body, depth + 1)
+                return
+            for v in vars(node).values():
+                if isinstance(v, list):
+                    for item in v:
+                        if hasattr(item, "__dict__"):
+                            walk(item, depth)
+                elif hasattr(v, "__dict__"):
+                    walk(v, depth)
+
+        walk(stmt.body, 0)
+
     def _check_stmts(self, stmts):
         """Check a statement list, splicing each ComptimeIf in place
         (Top-500 #70): the statement is replaced by the taken
@@ -3330,6 +3523,21 @@ class Checker:
                 et = elem_type(at)
             if et is None:
                 raise ForgeError(f"for loop needs an array or range, got {at}", stmt.line, stmt.col)
+            # GPU backend (Phase 1): a `parallel for` body runs one
+            # iteration per GPU thread, so a cross-iteration
+            # dependency is a race, not just style. Reject the
+            # race-y shapes here, on EVERY target, so a program
+            # that runs correctly serially cannot silently change
+            # meaning in parallel. The loop must iterate a range;
+            # the kernel mapping is thread-index based.
+            if isinstance(stmt, A.ParallelFor):
+                if at != "range":
+                    raise ForgeError(
+                        "parallel for needs a range (0..n) in v1; "
+                        f"got {at} (iterate an array with a serial for "
+                        "instead, or use a range)",
+                        stmt.line, stmt.col)
+                self._validate_parallel_for(stmt)
             before_moved, before_fields = set(self.moved), set(self.moved_fields)
             before_pinned = set(self.pinned)
             self.scopes.append({stmt.name: (et, False)})

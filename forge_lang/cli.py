@@ -39,7 +39,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
 from forge_lang.errors import ForgeError  # noqa: E402
-from forge_lang.compiler import compile_file, build  # noqa: E402
+from forge_lang.compiler import _cc_flags, build, compile_file  # noqa: E402
 from forge_lang import __version__ as VERSION  # noqa: E402
 # Single source of truth: forge_lang/__init__.py:__version__.
 
@@ -69,7 +69,7 @@ def main(argv=None):
                            help="print tail calls to stderr after checking")
             # Top-500 #70: the target `comptime if` resolves
             # against (default native, like `build`).
-            p.add_argument("--target", choices=["native", "big32", "wasm"],
+            p.add_argument("--target", choices=["native", "big32", "wasm", "cuda"],
                            default="native",
                            help="check against this target's facts "
                                 "(comptime if resolution)")
@@ -112,7 +112,7 @@ def main(argv=None):
                    help="build a portable binary: omit -march=native "
                         "(safe default is native; use this when shipping "
                         "the binary to another machine)")
-    p.add_argument("--target", choices=["native", "big32", "wasm"], default="native")
+    p.add_argument("--target", choices=["native", "big32", "wasm", "cuda"], default="native")
     p.add_argument("--stack-top", default=None,
                    help="big32 only: initial sp value (decimal or 0x hex); "
                         "default 65532, the model flat-memory top. SOC2 "
@@ -206,10 +206,12 @@ def main(argv=None):
             print(asm, end="")
             return 0
         if args.cmd == "emit-cuda":
-            from forge_lang.codegen_cuda import generate_cuda
-            with open(args.file, encoding="utf-8") as f:
-                src = f.read()
-            cuda = generate_cuda(src)
+            # GPU backend (Phase 1): the real AST-walking generator
+            # (codegen_cuda), not the old substring gate + canned
+            # program. Loads, checks (cuda target) and infers first,
+            # like emit-big32/emit-wasm.
+            from forge_lang.compiler import compile_file_cuda
+            cuda, _ = compile_file_cuda(args.file)
             out = args.output or (os.path.splitext(args.file)[0] + ".cu")
             with open(out, "w", encoding="utf-8") as f:
                 f.write(cuda)
@@ -271,6 +273,17 @@ def main(argv=None):
                 f.write(wasm)
             print(f"built wasm: {out} ({len(wasm)} bytes)")
             return 0
+        if args.cmd == "build" and args.target == "cuda":
+            # GPU backend (Phase 1): emit the .cu and invoke nvcc.
+            # On a machine without nvcc (this VM) build_cuda writes
+            # the .cu and raises a named error — the .cu is the
+            # artifact that goes to Kaggle.
+            from forge_lang.compiler import build_cuda
+            out = args.output or os.path.splitext(args.file)[0]
+            build_cuda(args.file, out, mode=args.mode,
+                       keep_cu=getattr(args, "keep_c", None))
+            print(f"built cuda: {out} (+ {out}.cu) (needs a CUDA GPU to run)")
+            return 0
         if args.cmd == "build" and args.shared:
             if args.debug:
                 raise ForgeError("--debug is not supported with --shared")
@@ -311,30 +324,33 @@ def main(argv=None):
                     f.write(c_source)
                 cc_bin = os.environ.get("QASIDA_CC", "cc")
                 mingw = "mingw" in cc_bin
-                # Fix 3: mirror _cc_flags — safe gains -march=native
-                # by default; --portable or MinGW omits it, in
-                # either mode. (Kept inline, not refactored to call
-                # _cc_flags — see DESIGN.md §1.1 P2.)
-                if args.mode == "fast":
-                    flags = ([cc_bin, "-O3", "-std=gnu11", "-pthread"] if (mingw or args.portable)
-                             else [cc_bin, "-O3", "-march=native", "-std=gnu11", "-pthread"])
-                else:
-                    flags = ([cc_bin, "-O2", "-std=gnu11", "-pthread"] if (mingw or args.portable)
-                             else [cc_bin, "-O2", "-march=native", "-std=gnu11", "-pthread"])
+                # The shared _cc_flags helper (audit item 10): the
+                # inline mirror had drifted (no -Wall/-Wextra/
+                # -Wno-unused-function), so `run` and `build` warned
+                # differently for the same program. (The DESIGN.md
+                # §1.1 P2 note the old mirror cited no longer exists
+                # in the tree.)
+                flags = _cc_flags(args.mode, portable=args.portable)
                 if os.environ.get("QASIDA_HAVE_OPENSSL") == "1" and mingw:
                     flags = flags + ["-DFORGE_HAVE_OPENSSL"]
                 if os.environ.get("QASIDA_NO_OPENSSL") == "1":
                     flags = flags + ["-DFORGE_NO_OPENSSL"]
                 libs = ["-lm", "-lws2_32"] if mingw else ["-lm"]
-                if os.environ.get("QASIDA_NO_OPENSSL") == "1":
-                    cc = subprocess.run(flags + ["-o", exe, c_path] + libs,
-                                        capture_output=True, text=True)
-                else:
-                    cc = subprocess.run(flags + ["-o", exe, c_path] + libs + ["-lssl", "-lcrypto"],
-                                        capture_output=True, text=True)
-                    if cc.returncode != 0 and "cannot find -lssl" in cc.stderr:
+                # A missing cc binary is a configuration error, not a
+                # traceback (audit item 9).
+                try:
+                    if os.environ.get("QASIDA_NO_OPENSSL") == "1":
                         cc = subprocess.run(flags + ["-o", exe, c_path] + libs,
                                             capture_output=True, text=True)
+                    else:
+                        cc = subprocess.run(flags + ["-o", exe, c_path] + libs + ["-lssl", "-lcrypto"],
+                                            capture_output=True, text=True)
+                        if cc.returncode != 0 and "cannot find -lssl" in cc.stderr:
+                            cc = subprocess.run(flags + ["-o", exe, c_path] + libs,
+                                                capture_output=True, text=True)
+                except FileNotFoundError:
+                    raise ForgeError("C compiler '%s' not found "
+                                     "(set QASIDA_CC to your compiler)" % cc_bin)
                 if cc.returncode != 0:
                     # Fix 3: no silent fallback when cc rejects
                     # -march=native. Name the remedy.
@@ -351,8 +367,12 @@ def main(argv=None):
     except ForgeError as e:
         print(f"qasida: error: {e}", file=sys.stderr)
         return 1
-    except FileNotFoundError:
-        print(f"qasida: error: file not found: {args.file}", file=sys.stderr)
+    except FileNotFoundError as e:
+        # The missing file is usually the .fg source (compile_file
+        # opens it); for file-less subcommands report the OS name
+        # instead of crashing on a missing args.file.
+        missing = getattr(args, "file", None) or e.filename or "file"
+        print(f"qasida: error: file not found: {missing}", file=sys.stderr)
         return 1
     except OSError as e:
         print(f"qasida: error: {e}", file=sys.stderr)

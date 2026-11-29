@@ -8,6 +8,45 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- GPU backend Phase 1 — `parallel for` matmul proof (local build
+  DONE 28 Nov 2026; hardware run COMPLETE 29 Nov 2026, v3 on Kaggle
+  — 2x Tesla T4, driver 580.178.04, CUDA 13.0: compile clean,
+  cuda_output.txt = 19 22 43 50, matching expected.txt exactly;
+  see `~/workspace/goals/qasida-on-gpu/PHASE1_LAUNCH.md`): the language
+  can now mark a loop as a GPU kernel with `parallel for idx in
+  0..(n * n) { ... }` (contextual keyword — plain `parallel` as an
+  identifier still parses). `forge_lang/codegen_cuda.py` rewritten
+  from the 94-line canned-program stub to a real AST-walking
+  backend: `generate_cuda(program, types)` emits ONE .cu (a
+  `__global__` kernel per `parallel for` + host code that
+  cudaMallocs, copies host→device, launches `<<<blocks, 256>>>`,
+  copies back, and frees — every CUDA call wrapped in
+  FORGE_CUDA_CHECK). `compile_file_cuda` + `build_cuda` (nvcc,
+  `-fmad=false`, multi-arch sm_75/80/89 — sm_60 dropped 29 Nov 2026,
+  CUDA 13.0 no longer supports compute_60) in `compiler.py`;
+  `build --target cuda` + `"cuda"` in `--target` choices in
+  `cli.py`; `emit-cuda` now backed by the real generator.
+  `checker.py` gains the `"cuda"` target entry and named-error
+  validation of kernel bodies (no strings/structs/closures/spawn/
+  recursion/heap/print/calls inside `parallel for`; no writes to
+  outer scalars; no nested `parallel for`; no `parallel for` in
+  generator fns). `examples/gpu_matmul_demo.fg` (n=2, known result
+  19 22 43 50). Array literals in emitted host code hoist into
+  named `static const` arrays (nvcc 13 compiles .cu as C++ and
+  rejects compound-literal temporaries). Local verification:
+  `tests/test_gpu_matmul_v1.py` (own test — .cu structure checks,
+  n=2/64/256 bit-exact vs the f64 Python reference via the CPU stub
+  simulator `tools/simulate_cu.py` + `tools/forge_cuda_stub.h`,
+  14 named-error cases, hosted-rejects-`parallel-for` case,
+  no-nvcc build case, fmt round-trip); Kaggle notebook at
+  `examples/cuda/kaggle/gpu-matmul/gpu-matmul.ipynb` (5 cells,
+  generated from live compiler output — embedded .cu byte-identical
+  to a fresh emit, 4126 bytes). v1 limits: Python-only (hosted
+  cannot parse `parallel for`); f64 only; [float]/[int] arrays +
+  scalars in kernels; compiler-managed copies per launch; .cu host
+  code is unchecked C. No Top-500 item flips — this is a language
+  capability, not a Top-500 item.
+
 - Daily-ten 29 Nov 2026 (normal 10+10 rule): 10 libraries + 10 native
   OS apps, all verified under both compilers, fmt-clean, ASan-clean
   on demos. Libraries (roadmap items + documented v1-limit extensions;
