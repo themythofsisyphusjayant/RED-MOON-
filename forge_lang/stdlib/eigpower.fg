@@ -1,0 +1,142 @@
+// Qasida — dominant eigenpair by power iteration (Top-500 scipy-lite
+// extension: decompositions/eigenvalues still open after linalg.fg).
+// Import with: import "eigpower.fg";
+// Matrices are flat [float] row-major, length n*n; vectors are [float]
+// length n, on top of linalg.fg (la_mul / la_identity / la_det /
+// la_solve). All functions are pure Qasida; no compiler change.
+// Convergence is NOT guaranteed: power iteration converges only when
+// one eigenvalue strictly dominates the rest in magnitude (|lambda1|
+// > |lambda2|) and the start vector has a nonzero component along the
+// dominant eigenvector. When |lambda1| == |lambda2| (e.g. [[0,1],[1,0]]
+// with eigenvalues +1 and -1) the iteration oscillates and never
+// settles. ep_power stops on a small Rayleigh-quotient change, which
+// alone can be fooled (the oscillating case stops after 1 step with a
+// zero quotient change), so ALWAYS check the result with
+// ep_power_ok, which tests the true residual |A*v - lambda*v|_inf.
+// v1 limits: real matrices only; no deflation, so only the single
+// dominant eigenpair is returned; x0 must be nonzero (a zero x0
+// returns the zero vector).
+
+import "linalg.fg";
+
+// Matrix-vector product: w = A * v for an n x n flat row-major A.
+fn ep_matvec(a: [float], v: [float], n: int) -> [float] {
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < n {
+        let mut s: float = 0.0;
+        let mut k: int = 0;
+        while k < n {
+            s = s + a[i * n + k] * v[k];
+            k = k + 1;
+        }
+        push(out, s);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ep_norm(v: [float]) -> float {
+    let mut s: float = 0.0;
+    let mut i: int = 0;
+    while i < len(v) {
+        s = s + v[i] * v[i];
+        i = i + 1;
+    }
+    return sqrt(s);
+}
+
+// v / ||v||; a zero vector is returned unchanged (norm 0).
+fn ep_normalize(v: [float]) -> [float] {
+    let n: float = ep_norm(v);
+    if n == 0.0 {
+        return la_copy(v);
+    }
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < len(v) {
+        push(out, v[i] / n);
+        i = i + 1;
+    }
+    return out;
+}
+
+// Rayleigh quotient v^T A v / v^T v; 0.0 for the zero vector.
+fn ep_rayleigh(a: [float], v: [float], n: int) -> float {
+    let w: [float] = ep_matvec(a, v, n);
+    let mut num: float = 0.0;
+    let mut den: float = 0.0;
+    let mut i: int = 0;
+    while i < n {
+        num = num + v[i] * w[i];
+        den = den + v[i] * v[i];
+        i = i + 1;
+    }
+    if den == 0.0 {
+        return 0.0;
+    }
+    return num / den;
+}
+
+// Power iteration: start from x0, repeatedly v = A*v then normalize,
+// until the Rayleigh quotient changes by less than tol or max_iter
+// steps are taken. Returns the dominant eigenvector at unit norm.
+// The sign of the result follows x0 (no canonical sign is imposed).
+fn ep_power(a: [float], n: int, x0: [float], tol: float, max_iter: int) -> [float] {
+    let mut v: [float] = ep_normalize(x0);
+    let mut prev: float = ep_rayleigh(a, v, n);
+    let mut it: int = 0;
+    while it < max_iter {
+        v = ep_normalize(ep_matvec(a, v, n));
+        let lam: float = ep_rayleigh(a, v, n);
+        it = it + 1;
+        if la_abs(lam - prev) < tol {
+            break;
+        }
+        prev = lam;
+    }
+    return v;
+}
+
+// Dominant eigenvalue estimate: the Rayleigh quotient of v, where v
+// is normally the vector ep_power returned.
+fn ep_power_value(a: [float], v: [float], n: int) -> float {
+    return ep_rayleigh(a, v, n);
+}
+
+// Honest convergence gate: true when the residual
+// |A*v - lambda*v|_inf < tol, with lambda the Rayleigh quotient.
+// This is the check to trust; a small Rayleigh-quotient change in
+// ep_power alone does not prove convergence (see the header note).
+fn ep_power_ok(a: [float], v: [float], n: int, tol: float) -> bool {
+    let w: [float] = ep_matvec(a, v, n);
+    let lam: float = ep_rayleigh(a, v, n);
+    let mut worst: float = 0.0;
+    let mut i: int = 0;
+    while i < n {
+        let r: float = la_abs(w[i] - lam * v[i]);
+        if r > worst {
+            worst = r;
+        }
+        i = i + 1;
+    }
+    return worst < tol;
+}
+
+// How many iterations ep_power took on the same inputs (same loop,
+// returns the count). Useful to assert convergence speed.
+fn ep_power_iters(a: [float], n: int, x0: [float], tol: float, max_iter: int) -> int {
+    let mut v: [float] = ep_normalize(x0);
+    let mut prev: float = ep_rayleigh(a, v, n);
+    let mut it: int = 0;
+    while it < max_iter {
+        v = ep_normalize(ep_matvec(a, v, n));
+        let lam: float = ep_rayleigh(a, v, n);
+        it = it + 1;
+        if la_abs(lam - prev) < tol {
+            break;
+        }
+        prev = lam;
+    }
+    return it;
+}

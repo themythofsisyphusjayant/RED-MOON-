@@ -8,6 +8,49 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Daily-ten 30 Nov 2026 (normal 10+10 rule): 10 libraries + 10 native
+  OS apps, all verified under both compilers, fmt-clean, ASan-clean
+  on demos. Libraries (documented v1-limit extensions; pure .fg):
+  `semver3.fg` (prerelease + build metadata, `||` unions, `1.x`
+  wildcards; test_semver3_v1.py 21/21; NOTE: str_compare returns a
+  raw char difference, not -1/0/1 — normalised inside the library;
+  semver2's sv2_satisfies silently drops the 3rd part of a range),
+  `template3.fg` ({{else}}, dotted paths, nested {{#if}};
+  test_template3_v1.py 20/20; NOTE: a missing {{name}} stays literal,
+  matching template.fg), `yaml2.fg` (flow style [a, b] / {k: v} +
+  one-level nesting; test_yaml2_v1.py 17/17), `ini2.fg`
+  (last-occurrence-wins + typed int/float/bool getters + section
+  listing; test_ini2_v1.py 21/21; NOTE: fallback param is named
+  `fallback` — `default` is a C keyword), `polyroots.fg` (bisection
+  + Newton + quadratic formula + sign-change bracketing;
+  test_polyroots_v1.py 25/25; no-bracket returns lo + pr_bisect_ok
+  predicate — no NaN sentinel, Qasida has no NaN literal),
+  `eigpower.fg` (power iteration, dominant eigenpair + residual
+  gate; test_eigpower_v1.py 19/19; the [[0,1],[1,0]] oscillation
+  case stops after 1 step on the RQ-change rule while ep_power_ok
+  correctly reports false), `csv3.fg` (multi-line document parse,
+  quoted fields spanning newlines + header-indexed lookup;
+  test_csv3_v1.py 33/33), `unicode2.fg` (whole-string case
+  conversion, title case, swap case, counters;
+  test_unicode2_v1.py 27/27), `feedreader2.fg` (double-quoted href,
+  <link>url</link> form, summaries/dates, RSS item parsing +
+  read tracking; test_feedreader2_v1.py 22/22; NOTE: rss.fg only
+  had rss_titles/rss_links, no description parsing), `json3.fg`
+  (\uXXXX escapes for ASCII printable + duplicate-key detection;
+  test_json3_v1.py 20/20; NOTE: j3_escape_unicode is NOT feasible
+  — no ord()/chr() builtin — skipped, not faked). 225 own-test
+  checks total. Top-500 GAP scan found no library-buildable GAPs
+  (all 92 GAPs are compiler/OS features), so HAVE stays 399/500.
+  OS apps (MOON-OS, tests/test_daily_20261130_os.py 40 checks,
+  0 failures, both compilers): md5sum, sha256sum (hashes match
+  Python hashlib exactly), readlink, realpath, whereis, install,
+  mkfifo, mknod, passwd, chsh (tables corrected against the real
+  system: python3.12 not 3.10, /bin is a symlink to /usr/bin,
+  /bin/false is not in /etc/shells, /dev/loop0 absent on this VM).
+  Lifetime allocator v2 adoption into the unified kernel still
+  BLOCKED (adopted kernel 4319 words > 4096-word model imem;
+  unified alone 3825 words).
+
 - GPU backend Phase 1 — `parallel for` matmul proof (local build
   DONE 28 Nov 2026; hardware run COMPLETE 29 Nov 2026, v3 on Kaggle
   — 2x Tesla T4, driver 580.178.04, CUDA 13.0: compile clean,

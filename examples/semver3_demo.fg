@@ -1,0 +1,42 @@
+import "semver3.fg";
+
+fn main() {
+    println("pre 1.2.3-alpha.1+build.5:");
+    for part in sv3_parse_prerelease("1.2.3-alpha.1+build.5") {
+        println(part);
+    }
+    println("build 1.2.3-alpha.1+build.5:");
+    println(sv3_parse_build("1.2.3-alpha.1+build.5"));
+    println("pre-len 1.2.3:");
+    println(len(sv3_parse_prerelease("1.2.3")));
+    println("build 1.2.3:");
+    println("[" + sv3_parse_build("1.2.3") + "]");
+    println("cmp-pre alpha vs release:");
+    println(sv3_cmp_pre("alpha", ""));
+    println("cmp 1.2.3-alpha vs 1.2.3:");
+    println(sv3_compare("1.2.3-alpha", "1.2.3"));
+    println("chain:");
+    println(sv3_compare("1.0.0-alpha", "1.0.0-alpha.1"));
+    println(sv3_compare("1.0.0-alpha.1", "1.0.0-alpha.beta"));
+    println(sv3_compare("1.0.0-alpha.beta", "1.0.0-beta"));
+    println(sv3_compare("1.0.0-beta", "1.0.0-beta.2"));
+    println(sv3_compare("1.0.0-beta.2", "1.0.0-beta.11"));
+    println(sv3_compare("1.0.0-beta.11", "1.0.0-rc.1"));
+    println(sv3_compare("1.0.0-rc.1", "1.0.0"));
+    println("build ignored 1.0.0+build vs 1.0.0:");
+    println(sv3_compare("1.0.0+build", "1.0.0"));
+    println("union 1.5.0:");
+    println(sv3_satisfies_union("1.5.0", ">=1.0.0 <2.0.0 || >=3.0.0"));
+    println("union 2.5.0:");
+    println(sv3_satisfies_union("2.5.0", ">=1.0.0 <2.0.0 || >=3.0.0"));
+    println("union 3.1.0:");
+    println(sv3_satisfies_union("3.1.0", ">=1.0.0 <2.0.0 || >=3.0.0"));
+    println("wildcard 1.2.9 vs 1.2.x:");
+    println(sv3_satisfies_wildcard("1.2.9", "1.2.x"));
+    println("wildcard 1.3.0 vs 1.2.x:");
+    println(sv3_satisfies_wildcard("1.3.0", "1.2.x"));
+    println("wildcard 1.9.9 vs 1.x:");
+    println(sv3_satisfies_wildcard("1.9.9", "1.x"));
+    println("wildcard 2.0.0 vs 1.x:");
+    println(sv3_satisfies_wildcard("2.0.0", "1.x"));
+}

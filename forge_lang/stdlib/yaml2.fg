@@ -1,0 +1,293 @@
+// Qasida — YAML flow style (Top-500 #222 extension, yaml2 v1).
+// Import with: import "yaml2.fg";
+// Extends forge_lang/stdlib/yaml.fg (flat ordered (dotted-path,
+// raw-value) YamlDoc) with FLOW collections: "tags: [fast, small,
+// \"with space\"]" becomes tags[0]="fast", tags[1]="small",
+// tags[2]="with space" (double- and single-quoted items are
+// unquoted; a comma inside quotes does not split); "point:
+// {x: 1, y: 2}" becomes point.x="1", point.y="2"; one level of
+// nesting is supported ("a: {b: [1, 2]}" -> a.b[0]="1",
+// a.b[1]="2", and a flow list of flow maps works the same way).
+// Plain (non-flow) lines are handled by yml_parse, so a mixed
+// document (block scalars + flow lines, incl. indented flow
+// values under a block map) parses in one pass. Flow values
+// inside block lists work too ("- {a: 1}" -> items[0].a="1").
+// EMPTY FLOW RULE: "empty: []" keeps the key with value "[]"
+// and "empty: {}" keeps it with value "{}" (no indexed entries
+// are produced, so y2_get_list returns [] for an empty list).
+// One corner: a block scalar that is a quoted string which
+// looks like a flow collection (e.g. "\"[a]\"") is treated as
+// flow, because yml_parse strips the quotes first. Still NOT
+// supported (inherited from v1): anchors/aliases, multi-line
+// scalars, top-level lists, values containing ": " outside
+// flow, or flow collections spanning several lines.
+
+import "yaml.fg";
+
+// Split on top-level commas only: commas inside quotes or
+// inside nested [ ] / { } do not split.
+fn y2_split_top(s: str) -> [str] {
+    let mut parts: [str] = [];
+    let mut cur: str = "";
+    let mut in_dq: bool = false;
+    let mut in_sq: bool = false;
+    let mut depth: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if in_dq {
+            cur = cur + c;
+            if c == "\\" {
+                if i + 1 < len(s) {
+                    cur = cur + s[i + 1];
+                    i = i + 1;
+                }
+            } else if c == "\"" {
+                in_dq = false;
+            }
+        } else if in_sq {
+            cur = cur + c;
+            if c == "'" {
+                if i + 1 < len(s) {
+                    if s[i + 1] == "'" {
+                        cur = cur + "'";
+                        i = i + 1;
+                    } else {
+                        in_sq = false;
+                    }
+                } else {
+                    in_sq = false;
+                }
+            }
+        } else if c == "\"" {
+            in_dq = true;
+            cur = cur + c;
+        } else if c == "'" {
+            in_sq = true;
+            cur = cur + c;
+        } else if c == "[" || c == "{" {
+            depth = depth + 1;
+            cur = cur + c;
+        } else if c == "]" || c == "}" {
+            depth = depth - 1;
+            cur = cur + c;
+        } else if c == "," && depth == 0 {
+            push(parts, cur);
+            cur = "";
+        } else {
+            cur = cur + c;
+        }
+        i = i + 1;
+    }
+    push(parts, cur);
+    return parts;
+}
+
+// First ":" at depth 0 outside quotes, or -1.
+fn y2_find_top_colon(s: str) -> int {
+    let mut in_dq: bool = false;
+    let mut in_sq: bool = false;
+    let mut depth: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if in_dq {
+            if c == "\\" {
+                i = i + 1;
+            } else if c == "\"" {
+                in_dq = false;
+            }
+        } else if in_sq {
+            if c == "'" {
+                if i + 1 < len(s) && s[i + 1] == "'" {
+                    i = i + 1;
+                } else {
+                    in_sq = false;
+                }
+            }
+        } else if c == "\"" {
+            in_dq = true;
+        } else if c == "'" {
+            in_sq = true;
+        } else if c == "[" || c == "{" {
+            depth = depth + 1;
+        } else if c == "]" || c == "}" {
+            depth = depth - 1;
+        } else if c == ":" && depth == 0 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+// In a single-quoted scalar, "''" is an escaped quote.
+fn y2_unescape_sq(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        if s[i] == "'" && i + 1 < len(s) && s[i + 1] == "'" {
+            out = out + "'";
+            i = i + 2;
+        } else {
+            out = out + s[i];
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+// Strip one pair of matching double or single quotes.
+fn y2_unquote(v: str) -> str {
+    let t: str = trim(v);
+    if len(t) >= 2 {
+        if starts_with(t, "\"") && ends_with(t, "\"") {
+            return substr(t, 1, len(t) - 2);
+        }
+        if starts_with(t, "'") && ends_with(t, "'") {
+            return y2_unescape_sq(substr(t, 1, len(t) - 2));
+        }
+    }
+    return t;
+}
+
+fn y2_push(doc: YamlDoc, path: str, value: str) -> YamlDoc {
+    let mut paths: [str] = doc.paths;
+    let mut vals: [str] = doc.vals;
+    push(paths, path);
+    push(vals, value);
+    return YamlDoc { paths: paths, vals: vals };
+}
+
+// Expand one flow value under prefix into dotted-path pairs.
+// Iterative (explicit work stack) so no recursion is needed:
+// a list pushes its items, a map pushes its "key: value"
+// pairs, and a plain scalar is stored (unquoted).
+fn y2_expand(doc: YamlDoc, prefix: str, value: str) -> YamlDoc {
+    let mut out: YamlDoc = doc;
+    let mut wpre: [str] = [prefix];
+    let mut wval: [str] = [trim(value)];
+    while len(wpre) > 0 {
+        let p: str = wpre[len(wpre) - 1];
+        let v: str = wval[len(wval) - 1];
+        wpre = yml_pop_str(wpre);
+        wval = yml_pop_str(wval);
+        let t: str = trim(v);
+        if len(t) >= 2 && starts_with(t, "[") && ends_with(t, "]") {
+            let inner: str = trim(substr(t, 1, len(t) - 2));
+            if len(inner) == 0 {
+                out = y2_push(out, p, "[]");
+            } else {
+                let parts: [str] = y2_split_top(inner);
+                let mut k: int = len(parts) - 1;
+                while k >= 0 {
+                    push(wpre, p + "[" + yml_int_str(k) + "]");
+                    push(wval, parts[k]);
+                    k = k - 1;
+                }
+            }
+        } else if len(t) >= 2 && starts_with(t, "{") && ends_with(t, "}") {
+            let inner: str = trim(substr(t, 1, len(t) - 2));
+            if len(inner) == 0 {
+                out = y2_push(out, p, "{}");
+            } else {
+                let parts: [str] = y2_split_top(inner);
+                let mut k: int = len(parts) - 1;
+                while k >= 0 {
+                    let part: str = trim(parts[k]);
+                    if len(part) > 0 {
+                        let ci: int = y2_find_top_colon(part);
+                        if ci >= 0 {
+                            let key: str = trim(substr(part, 0, ci));
+                            let val: str = trim(substr(part, ci + 1, len(part) - ci - 1));
+                            push(wpre, p + "." + y2_unquote(key));
+                            push(wval, val);
+                        }
+                    }
+                    k = k - 1;
+                }
+            }
+        } else {
+            out = y2_push(out, p, y2_unquote(t));
+        }
+    }
+    return out;
+}
+
+fn y2_is_flow(v: str) -> bool {
+    let t: str = trim(v);
+    if len(t) < 2 {
+        return false;
+    }
+    if starts_with(t, "[") && ends_with(t, "]") {
+        return true;
+    }
+    if starts_with(t, "{") && ends_with(t, "}") {
+        return true;
+    }
+    return false;
+}
+
+// Parse a YAML document that may mix block scalars and flow
+// collections. Block parsing is delegated to yml_parse; every
+// value that is a flow collection is then expanded in place,
+// keeping the document order of the other pairs.
+fn y2_parse_flow(text: str) -> YamlDoc {
+    let base: YamlDoc = yml_parse(text);
+    let mut doc: YamlDoc = yml_new();
+    let mut i: int = 0;
+    while i < len(base.paths) {
+        if y2_is_flow(base.vals[i]) {
+            doc = y2_expand(doc, base.paths[i], base.vals[i]);
+        } else {
+            // yml_parse strips double quotes only; unquote here so
+            // single-quoted block scalars are unquoted the same way.
+            doc = y2_push(doc, base.paths[i], y2_unquote(base.vals[i]));
+        }
+        i = i + 1;
+    }
+    return doc;
+}
+
+fn y2_has(doc: YamlDoc, path: str) -> bool {
+    let mut i: int = 0;
+    while i < len(doc.paths) {
+        if doc.paths[i] == path {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The indexed items for key, in order (key[0], key[1], ...).
+// An empty flow list yields [].
+fn y2_get_list(doc: YamlDoc, key: str) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while y2_has(doc, key + "[" + yml_int_str(i) + "]") {
+        push(out, yml_get(doc, key + "[" + yml_int_str(i) + "]"));
+        i = i + 1;
+    }
+    return out;
+}
+
+// The full dotted sub-keys directly under a flow map, in
+// document order ("point" -> ["point.x", "point.y"]). Nested
+// paths (deeper dots or "[n]" items) are not listed.
+fn y2_get_map_keys(doc: YamlDoc, prefix: str) -> [str] {
+    let mut out: [str] = [];
+    let pre: str = prefix + ".";
+    let mut i: int = 0;
+    while i < len(doc.paths) {
+        let p: str = doc.paths[i];
+        if starts_with(p, pre) {
+            let rest: str = substr(p, len(pre), len(p) - len(pre));
+            if yml_find_char(rest, ".") < 0 && yml_find_char(rest, "[") < 0 {
+                push(out, p);
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}

@@ -1,0 +1,52 @@
+// csv3 demo — whole-document CSV with a quoted comma, an embedded
+// newline inside quotes, doubled quotes, header lookup, a write
+// round-trip, CRLF handling, and out-of-range access.
+// Expected stdout (hand-computed):
+//   4
+//   3
+//   New York, NY
+//   Line one
+//   Line two
+//   17
+//   Cy, "Q"
+//   New York, NY
+//   Cy, "Q"
+//   []
+//   []
+//   []
+//   name,age,city
+//   Ada,36,"New York, NY"
+//   Bob,19,"Line one
+//   Line two"
+//   "Cy, ""Q""",28,Paris
+//   true
+//   4
+//   2
+//   2
+//   0
+import "csv3.fg";
+
+fn main() -> int {
+    let text: str = "name,age,city\nAda,36,\"New York, NY\"\nBob,19,\"Line one\nLine two\"\n\"Cy, \"\"Q\"\"\",28,Paris\n";
+    let doc: [[str]] = c3_parse_doc(text);
+    println(c3_row_count(doc));
+    println(c3_col_count(doc, 0));
+    println(c3_get(doc, 1, 2));
+    println(c3_get(doc, 2, 2));
+    println(len(c3_get(doc, 2, 2)));
+    println(c3_get(doc, 3, 0));
+    println(c3_col_by_header(doc, "city", 1));
+    println(c3_col_by_header(doc, "name", 3));
+    println("[" + c3_col_by_header(doc, "zz", 1) + "]");
+    println("[" + c3_get(doc, 9, 0) + "]");
+    println("[" + c3_get(doc, 0, 9) + "]");
+    let back: str = c3_write_doc(doc);
+    println(back);
+    println(c3_write_doc(c3_parse_doc(back)) == back);
+    println(c3_row_count(c3_parse_doc(back)));
+    let crlf: [[str]] = c3_parse_doc("a,b\r\n1,2\r\n");
+    println(c3_row_count(crlf));
+    println(c3_get(crlf, 1, 1));
+    println(c3_row_count(c3_parse_doc("")));
+    return 0;
+}

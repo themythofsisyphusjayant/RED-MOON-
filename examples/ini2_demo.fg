@@ -1,0 +1,48 @@
+import "ini2.fg";
+
+fn main() {
+    let text: str = "title = Demo\n; a comment\n[app]\nname = Qasida\nport = 8080\nport = 9090\ndebug = yes\nratio = 1.5\nratio = 2.25\nbadint = abc\n[db]\nhost = localhost\nport = 5432\nenabled = off\n";
+    let cfg: Ini = ini_parse(text);
+    println("first port:");
+    println(ini_get(cfg, "app.port"));
+    println("last port:");
+    println(i2_get_last(cfg, "app", "port"));
+    println("int port:");
+    println(i2_get_int(cfg, "app", "port", -1));
+    println("int db port:");
+    println(i2_get_int(cfg, "db", "port", -1));
+    println("int missing:");
+    println(i2_get_int(cfg, "app", "missing", 42));
+    println("int garbage:");
+    println(i2_get_int(cfg, "app", "badint", 7));
+    println("float ratio:");
+    println(i2_get_float(cfg, "app", "ratio", -1.0));
+    println("float missing:");
+    println(i2_get_float(cfg, "app", "missing", 0.5));
+    println("float garbage:");
+    println(i2_get_float(cfg, "app", "badint", 9.5));
+    println("bool debug:");
+    println(i2_get_bool(cfg, "app", "debug", false));
+    println("bool enabled:");
+    println(i2_get_bool(cfg, "db", "enabled", true));
+    println("bool missing:");
+    println(i2_get_bool(cfg, "app", "missing", true));
+    println("bool garbage:");
+    println(i2_get_bool(cfg, "app", "badint", false));
+    println("sections:");
+    for s in i2_sections(cfg) {
+        println(s);
+    }
+    println("app keys:");
+    for k in i2_keys_in(cfg, "app") {
+        println(k);
+    }
+    println("db keys:");
+    for k in i2_keys_in(cfg, "db") {
+        println(k);
+    }
+    println("top keys:");
+    for k in i2_keys_in(cfg, "") {
+        println(k);
+    }
+}

@@ -1,0 +1,18 @@
+import "template3.fg";
+
+fn main() {
+    println(t3_render("Hello {{name}}!", ["name"], ["Ada"]));
+    println(t3_render("{{#if show}}Visible{{/if}}", ["show"], ["true"]));
+    println(t3_render("{{#if show}}Yes{{else}}No{{/if}}", ["show"], ["true"]));
+    println(t3_render("{{#if show}}Yes{{else}}No{{/if}}", ["show"], ["false"]));
+    println(t3_render("{{#if show}}Yes{{else}}No{{/if}}", [], []));
+    println(t3_render("{{#if a}}A{{#if b}}B{{else}}b{{/if}}C{{/if}}", ["a", "b"], ["true", "false"]));
+    println(t3_render("{{#if a}}A{{#if b}}B{{else}}b{{/if}}C{{/if}}", ["a", "b"], ["false", "true"]));
+    println(t3_render("{{user.name}} is {{user.age}}", ["user.name", "user.age"], ["Ada", "36"]));
+    println(t3_render("{{#if user.active}}on{{else}}off{{/if}}", ["user.active"], ["yes"]));
+    println(t3_render("{{#if user.active}}on{{else}}off{{/if}}", ["user.active"], ["false"]));
+    println(t3_render("Hi {{missing}}!", [], []));
+    println(t3_render("{{#if x}}Y{{else}}N{{/if}}", ["x"], [""]));
+    println(t2_escape("<a & \"b\">"));
+    println(t3_render("{{#if a}}A{{#if b}}B{{/if}}C{{/if}}", ["a", "b"], ["true", "true"]));
+}

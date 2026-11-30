@@ -1,0 +1,324 @@
+// Qasida — JSON \u escapes + duplicate-key detection (Top-500 json3).
+// Import with: import "json3.fg";
+// Extension of json2.fg (which it imports and reuses: JDoc, JParse,
+// JRes, JStr, JAdd, j2_new, j2_add, j2_skip, j2_is_digit, j2_parse_num,
+// j2_get, j2_first, j2_next, j2_key, j2_str, j2_num, j2_kind,
+// j2_generate). j3_parse is a copy of the j2 recursive-descent parser
+// with one difference: string escapes. Everything else (numbers,
+// literals, arrays, objects, sibling chains) behaves exactly like j2.
+// v1 scope:
+//   - \uXXXX escapes decode for code points 0x0020-0x007E only, via a
+//     95-char lookup table (index table[cp - 0x20]). \u outside that
+//     range FAILS with "j3: \u escape out of range 0x0020-0x007E".
+//     Qasida strings are bytes, so there is no non-ASCII output in v1
+//     and surrogate pairs are NOT supported (\uD83D fails like any
+//     other out-of-range escape).
+//   - Standard escapes match j2 exactly: \" \\ \/ \n \t \r decode;
+//     \b and \f are NOT handled by j2 and fail here too
+//     ("j3: bad escape"), as does any other unknown escape.
+//   - Duplicate keys: j2 keeps every member in the sibling chain
+//     (first match wins in j2_get); j3_has_dup / j3_dup_keys /
+//     j3_get_all expose the duplicates instead of hiding them.
+//   - j3_escape_unicode is DELIBERATELY NOT PROVIDED: escaping a
+//     character as \uXXXX needs its code point, and Qasida has no
+//     ord()/chr() builtin. The only char->code helper in the stdlib
+//     (md5_char_code) maps printable ASCII 0x20-0x7E plus "\n" and
+//     returns a fallback for everything else, so the code of a byte
+//     outside printable ASCII cannot be learned in pure .fg. That
+//     helper needs a compiler builtin, not a library slice.
+
+import "json2.fg";
+
+fn j3_ascii() -> str {
+    return " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+}
+
+fn j3_hex_val(c: str) -> int {
+    if c == "0" {
+        return 0;
+    }
+    if c == "1" {
+        return 1;
+    }
+    if c == "2" {
+        return 2;
+    }
+    if c == "3" {
+        return 3;
+    }
+    if c == "4" {
+        return 4;
+    }
+    if c == "5" {
+        return 5;
+    }
+    if c == "6" {
+        return 6;
+    }
+    if c == "7" {
+        return 7;
+    }
+    if c == "8" {
+        return 8;
+    }
+    if c == "9" {
+        return 9;
+    }
+    if c == "a" || c == "A" {
+        return 10;
+    }
+    if c == "b" || c == "B" {
+        return 11;
+    }
+    if c == "c" || c == "C" {
+        return 12;
+    }
+    if c == "d" || c == "D" {
+        return 13;
+    }
+    if c == "e" || c == "E" {
+        return 14;
+    }
+    if c == "f" || c == "F" {
+        return 15;
+    }
+    fail("j3: bad hex digit in \\u escape");
+    return -1;
+}
+
+fn j3_parse_str(text: str, pos: int) -> JStr {
+    let mut out: str = "";
+    let mut i: int = pos + 1;
+    while i < len(text) {
+        let c: str = text[i];
+        if c == "\"" {
+            return JStr { s: out, pos: i + 1 };
+        }
+        if c == "\\" {
+            if i + 1 >= len(text) {
+                fail("j3: bad escape");
+            }
+            let e: str = text[i + 1];
+            if e == "u" {
+                if i + 5 >= len(text) {
+                    fail("j3: short \\u escape");
+                }
+                let cp: int = j3_hex_val(text[i + 2]) * 4096 + j3_hex_val(text[i + 3]) * 256 + j3_hex_val(text[i + 4]) * 16 + j3_hex_val(text[i + 5]);
+                if cp < 32 || cp > 126 {
+                    fail("j3: \\u escape out of range 0x0020-0x007E");
+                }
+                out = out + substr(j3_ascii(), cp - 32, 1);
+                i = i + 6;
+            } else {
+                if e == "\"" {
+                    out = out + "\"";
+                } else if e == "\\" {
+                    out = out + "\\";
+                } else if e == "/" {
+                    out = out + "/";
+                } else if e == "n" {
+                    out = out + "\n";
+                } else if e == "t" {
+                    out = out + "\t";
+                } else if e == "r" {
+                    out = out + "\r";
+                } else {
+                    fail("j3: bad escape");
+                }
+                i = i + 2;
+            }
+        } else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    fail("j3: unterminated string");
+    return JStr { s: "", pos: 0 };
+}
+
+fn j3_parse_value(doc: JDoc, text: str, pos: int) -> JRes {
+    let mut p: int = j2_skip(text, pos);
+    if p >= len(text) {
+        fail("j3: unexpected end");
+    }
+    let c: str = text[p];
+    if c == "{" {
+        return j3_parse_object(doc, text, p);
+    }
+    if c == "[" {
+        return j3_parse_array(doc, text, p);
+    }
+    if c == "\"" {
+        let ks: JStr = j3_parse_str(text, p);
+        let a: JAdd = j2_add(doc, 3, 0.0, false, ks.s);
+        return JRes { doc: a.doc, pos: ks.pos, id: a.id };
+    }
+    if c == "t" {
+        if substr(text, p, 4) == "true" {
+            let a: JAdd = j2_add(doc, 1, 0.0, true, "");
+            return JRes { doc: a.doc, pos: p + 4, id: a.id };
+        }
+        fail("j3: bad literal");
+    }
+    if c == "f" {
+        if substr(text, p, 5) == "false" {
+            let a: JAdd = j2_add(doc, 1, 0.0, false, "");
+            return JRes { doc: a.doc, pos: p + 5, id: a.id };
+        }
+        fail("j3: bad literal");
+    }
+    if c == "n" {
+        if substr(text, p, 4) == "null" {
+            let a: JAdd = j2_add(doc, 0, 0.0, false, "");
+            return JRes { doc: a.doc, pos: p + 4, id: a.id };
+        }
+        fail("j3: bad literal");
+    }
+    return j2_parse_num(doc, text, p);
+}
+
+fn j3_parse_array(doc: JDoc, text: str, pos: int) -> JRes {
+    let a: JAdd = j2_add(doc, 4, 0.0, false, "");
+    let mut d: JDoc = a.doc;
+    let arr: int = a.id;
+    let mut p: int = j2_skip(text, pos + 1);
+    if p < len(text) && text[p] == "]" {
+        return JRes { doc: d, pos: p + 1, id: arr };
+    }
+    let mut last: int = -1;
+    while true {
+        let v: JRes = j3_parse_value(d, text, p);
+        d = v.doc;
+        if last == -1 {
+            d.first[arr] = v.id;
+        } else {
+            d.next[last] = v.id;
+        }
+        last = v.id;
+        p = j2_skip(text, v.pos);
+        if p < len(text) && text[p] == "," {
+            p = p + 1;
+        } else if p < len(text) && text[p] == "]" {
+            return JRes { doc: d, pos: p + 1, id: arr };
+        } else {
+            fail("j3: expected , or ]");
+        }
+    }
+    return JRes { doc: d, pos: p, id: arr };
+}
+
+fn j3_parse_object(doc: JDoc, text: str, pos: int) -> JRes {
+    let a: JAdd = j2_add(doc, 5, 0.0, false, "");
+    let mut d: JDoc = a.doc;
+    let obj: int = a.id;
+    let mut p: int = j2_skip(text, pos + 1);
+    if p < len(text) && text[p] == "}" {
+        return JRes { doc: d, pos: p + 1, id: obj };
+    }
+    let mut last: int = -1;
+    while true {
+        p = j2_skip(text, p);
+        let ks: JStr = j3_parse_str(text, p);
+        p = j2_skip(text, ks.pos);
+        if p >= len(text) || text[p] != ":" {
+            fail("j3: expected :");
+        }
+        let v: JRes = j3_parse_value(d, text, p + 1);
+        d = v.doc;
+        d.key[v.id] = ks.s;
+        if last == -1 {
+            d.first[obj] = v.id;
+        } else {
+            d.next[last] = v.id;
+        }
+        last = v.id;
+        p = j2_skip(text, v.pos);
+        if p < len(text) && text[p] == "," {
+            p = p + 1;
+        } else if p < len(text) && text[p] == "}" {
+            return JRes { doc: d, pos: p + 1, id: obj };
+        } else {
+            fail("j3: expected , or }");
+        }
+    }
+    return JRes { doc: d, pos: p, id: obj };
+}
+
+fn j3_parse(text: str) -> JParse {
+    let r: JRes = j3_parse_value(j2_new(), text, 0);
+    return JParse { doc: r.doc, root: r.id };
+}
+
+fn j3_obj_has_dup(doc: JDoc, obj: int) -> bool {
+    let mut c: int = doc.first[obj];
+    while c != -1 {
+        let mut d: int = doc.next[c];
+        while d != -1 {
+            if doc.key[d] == doc.key[c] {
+                return true;
+            }
+            d = doc.next[d];
+        }
+        c = doc.next[c];
+    }
+    return false;
+}
+
+fn j3_has_dup(doc: JDoc) -> bool {
+    let mut i: int = 0;
+    while i < len(doc.kind) {
+        if doc.kind[i] == 5 && j3_obj_has_dup(doc, i) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn j3_dup_keys(doc: JDoc) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(doc.kind) {
+        if doc.kind[i] == 5 {
+            let mut c: int = doc.first[i];
+            while c != -1 {
+                let mut d: int = doc.next[c];
+                let mut dup: bool = false;
+                while d != -1 {
+                    if doc.key[d] == doc.key[c] {
+                        dup = true;
+                    }
+                    d = doc.next[d];
+                }
+                if dup {
+                    let mut seen: bool = false;
+                    let mut k: int = 0;
+                    while k < len(out) {
+                        if out[k] == doc.key[c] {
+                            seen = true;
+                        }
+                        k = k + 1;
+                    }
+                    if !seen {
+                        push(out, doc.key[c]);
+                    }
+                }
+                c = doc.next[c];
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn j3_get_all(doc: JDoc, obj: int, key: str) -> [int] {
+    let mut out: [int] = [];
+    let mut id: int = doc.first[obj];
+    while id != -1 {
+        if doc.key[id] == key {
+            push(out, id);
+        }
+        id = doc.next[id];
+    }
+    return out;
+}

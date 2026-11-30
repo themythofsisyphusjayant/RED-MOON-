@@ -1,0 +1,38 @@
+import "yaml2.fg";
+
+fn main() -> int {
+    let t1: str = "tags: [fast, small, \"with space\"]";
+    let d1: YamlDoc = y2_parse_flow(t1);
+    println(yml_get(d1, "tags[0]"));
+    println(yml_get(d1, "tags[1]"));
+    println(yml_get(d1, "tags[2]"));
+    let t2: str = "point: {x: 1, y: 2}";
+    let d2: YamlDoc = y2_parse_flow(t2);
+    println(yml_get(d2, "point.x"));
+    println(yml_get_int(d2, "point.y"));
+    let t3: str = "a: {b: [1, 2]}";
+    let d3: YamlDoc = y2_parse_flow(t3);
+    println(yml_get(d3, "a.b[0]"));
+    println(yml_get(d3, "a.b[1]"));
+    let t4: str = "name: qasida\nversion: 3\ntags: [fast, small]\npoint: {x: 1, y: 2}";
+    let d4: YamlDoc = y2_parse_flow(t4);
+    println(yml_get(d4, "name"));
+    println(yml_get_int(d4, "version"));
+    println(yml_get(d4, "tags[1]"));
+    println(yml_get(d4, "point.x"));
+    let t5: str = "empty_list: []\nempty_map: {}";
+    let d5: YamlDoc = y2_parse_flow(t5);
+    println(yml_get(d5, "empty_list"));
+    println(yml_get(d5, "empty_map"));
+    println(len(y2_get_list(d5, "empty_list")));
+    let items: [str] = y2_get_list(d1, "tags");
+    println(len(items));
+    for s in items {
+        println(s);
+    }
+    let keys: [str] = y2_get_map_keys(d2, "point");
+    for s in keys {
+        println(s);
+    }
+    return 0;
+}

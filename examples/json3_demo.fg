@@ -1,0 +1,30 @@
+import "json3.fg";
+
+fn main() -> int {
+    let p1: JParse = j3_parse("\"\\u0041\\u0020\\u007E\"");
+    println(j2_str(p1.doc, p1.root));
+    let pk: JParse = j3_parse("{\"\\u006bey\": 7}");
+    println(j2_num(pk.doc, j2_get(pk.doc, pk.root, "key")));
+    let p2: JParse = j3_parse("{\"a\": 1, \"b\": {\"x\": 1, \"x\": 2}, \"a\": 3}");
+    let d: JDoc = p2.doc;
+    println(j3_has_dup(d));
+    for k in j3_dup_keys(d) {
+        println(k);
+    }
+    let a_ids: [int] = j3_get_all(d, p2.root, "a");
+    println(len(a_ids));
+    for id in a_ids {
+        println(j2_num(d, id));
+    }
+    let b: int = j2_get(d, p2.root, "b");
+    let x_ids: [int] = j3_get_all(d, b, "x");
+    println(len(x_ids));
+    for id in x_ids {
+        println(j2_num(d, id));
+    }
+    let p3: JParse = j3_parse("{\"a\": 1, \"b\": 2}");
+    println(j3_has_dup(p3.doc));
+    println(len(j3_dup_keys(p3.doc)));
+    println(j2_generate(d, p2.root));
+    return 0;
+}

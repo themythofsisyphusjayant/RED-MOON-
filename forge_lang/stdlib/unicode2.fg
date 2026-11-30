@@ -1,0 +1,141 @@
+// Qasida - unicode2 (Top-500 unicode extension, roadmap item 29).
+// Import with: import "unicode2.fg";
+// ASCII-only extension of unicode.fg: whole-string case conversion,
+// title case, swap case, alpha/alnum predicates and counters, and
+// strip-non-alnum. Full Unicode is a later project, not v1: every
+// function here treats only A-Z / a-z / 0-9 specially and leaves all
+// other characters unchanged.
+// Empty-string rule: u2_is_alpha_str and u2_is_alnum_str return
+// false for "" (there are no characters to check).
+// u2_strip_non_alnum removes spaces too: only [A-Za-z0-9] survive.
+import "unicode.fg";
+
+fn u2_to_upper(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        out = out + uni_to_upper(s[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn u2_to_lower(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        out = out + uni_to_lower(s[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn u2_is_alpha(c: str) -> bool {
+    return uni_is_alpha(c);
+}
+
+fn u2_is_alnum(c: str) -> bool {
+    return uni_is_alpha(c) || uni_is_digit(c);
+}
+
+fn u2_is_alpha_str(s: str) -> bool {
+    if len(s) == 0 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(s) {
+        if !uni_is_alpha(s[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn u2_is_alnum_str(s: str) -> bool {
+    if len(s) == 0 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(s) {
+        if !u2_is_alnum(s[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn u2_title_case(s: str) -> str {
+    let mut out: str = "";
+    let mut start: bool = true;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if c == " " {
+            out = out + c;
+            start = true;
+        } else if start {
+            out = out + uni_to_upper(c);
+            start = false;
+        } else {
+            out = out + uni_to_lower(c);
+            start = false;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn u2_swap_case(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if uni_is_upper(c) {
+            out = out + uni_to_lower(c);
+        } else if uni_is_lower(c) {
+            out = out + uni_to_upper(c);
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn u2_count_alpha(s: str) -> int {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        if uni_is_alpha(s[i]) {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn u2_count_digits(s: str) -> int {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        if uni_is_digit(s[i]) {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn u2_strip_non_alnum(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        if u2_is_alnum(s[i]) {
+            out = out + s[i];
+        }
+        i = i + 1;
+    }
+    return out;
+}

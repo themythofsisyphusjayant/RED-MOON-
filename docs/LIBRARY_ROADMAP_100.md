@@ -544,3 +544,49 @@ mbox, dma, crc, temp. Full-suite log: forge_suite_daily_20261102_*.log.
   despite cli.fg, retry despite retry-backoff.fg). Future daily
   batches will need the same treatment or new roadmap items.
   Top-500 unchanged at HAVE 398/500 (no catalog GAP maps here).
+
+- Daily batch — 30 Nov 2026 (normal 10+10 rule; verified by qasida run
+  demos + per-item _v1 tests, both compilers, fmt-clean, ASan-clean
+  on demos; coordinator re-ran every test):
+  DONE now (all extension slices of DOCUMENTED v1 limits — the Top-500
+  GAP scan this morning found NO library-buildable GAPs: all 92 GAPs
+  are compiler/OS features, so there was nothing genuinely absent to
+  take): semver3 (prerelease + build metadata, `||` unions, `1.x`
+  wildcards; semver2 limits), template3 ({{else}}, dotted paths,
+  nested {{#if}}; template2 limits; missing {{name}} stays literal
+  like template.fg), yaml2 (flow [a, b] / {k: v} + one-level nesting;
+  yaml.fg NOT-supported list; also unquotes single-quoted block
+  scalars on pass-through), ini2 (last-occurrence-wins + typed
+  int/float/bool getters + section listing; ini.fg first-wins limit;
+  fallback param named `fallback` — `default` is a C keyword),
+  polyroots (#11 extension, roots-lite: bisection + Newton +
+  quadratic formula + sign-change bracketing; no-bracket returns lo
+  + pr_bisect_ok — no NaN sentinel), eigpower (#2 extension,
+  eigenvalues still open: power iteration, dominant eigenpair +
+  residual gate; [[0,1],[1,0]] with x0=(1,0) oscillates and
+  ep_power_ok correctly reports false), csv3 (multi-line document
+  parse, quoted fields spanning newlines + header-indexed lookup;
+  csv2 "one line in, one line out" limit), unicode2 (whole-string
+  case conversion, title case, swap case, counters; unicode.fg
+  ASCII-predicates-only limit), feedreader2 (double-quoted href,
+  <link>url</link> form, summaries/dates + RSS item parsing; rss.fg
+  only had rss_titles/rss_links, no description parsing),
+  json3 (\uXXXX escapes for ASCII printable + duplicate-key
+  detection; json2 limits; j3_escape_unicode NOT feasible — no
+  ord()/chr() builtin — skipped, not faked).
+  OS apps (MOON-OS): md5sum, sha256sum, readlink, realpath, whereis,
+  install, mkfifo, mknod, passwd, chsh
+  (tests/test_daily_20261130_os.py, 40 checks, 0 failures, both
+  compilers).
+  SCOPE NOTE: the roadmap's genuinely-absent items are exhausted
+  (28 Nov took the last ones; 29 Nov took 5 absent + 5 extensions;
+  30 Nov took 10 extensions). The Top-500 catalog is the same story
+  — its 92 GAPs are all compiler/OS features. Future daily batches
+  need either new roadmap items (named by Jayant) or deeper
+  extension slices (v2 limits of the v2 files, e.g. template3's
+  each-nesting, json3's non-ASCII escapes — the latter NEEDS a
+  chr()/ord() compiler builtin). Two real findings this batch:
+  str_compare returns a raw char difference, not -1/0/1 (normalised
+  inside semver3.fg); semver2's sv2_satisfies silently drops the 3rd
+  part of a range (noted, not fixed — out of scope).
+  Top-500 unchanged at HAVE 399/500 (no catalog GAP maps here).

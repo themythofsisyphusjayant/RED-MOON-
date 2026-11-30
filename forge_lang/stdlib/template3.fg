@@ -1,0 +1,129 @@
+// Qasida — template engine v3 (Top-500 #150 extension).
+// Import with: import "template3.fg";
+// Extends template2.fg: {{#if name}}...{{else}}...{{/if}} with an
+// else branch (taken when the key is missing or its value is ""
+// or "false"), {{#if}} blocks NESTED inside {{#if}} blocks
+// (correctly matched to any depth), and DOTTED paths such as
+// {{user.name}} (callers pass the full dotted string as the key).
+// Plain {{name}} substitution is template.fg's: a missing key is
+// left in place. t2_escape stays available via template2.fg.
+// v3 limits: {{#each}} is NOT handled here (use t2_render for
+// loops); an {{#if}} inside an {{#each}} is unsupported; an
+// unclosed {{#if}} is left literal.
+
+import "template2.fg";
+
+// t3_find returns the first index of needle in s at or after
+// from, or -1 when needle never occurs there.
+fn t3_find(s: str, needle: str, from: int) -> int {
+    let mut i: int = from;
+    let n: int = len(needle);
+    while i + n <= len(s) {
+        if substr(s, i, n) == needle {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+// t3_match_if scans tmpl from `from` up to `limit` for the
+// {{else}} and {{/if}} that belong to the {{#if}} opened just
+// before `from`. Nested {{#if}} blocks raise the depth, so the
+// {{else}} found is the one at depth 1 and the {{/if}} found is
+// the matching closer. Returns [else_start, else_end,
+// close_start, close_end]; else positions are -1 with no else,
+// close positions are -1 when the block is never closed.
+fn t3_match_if(tmpl: str, from: int, limit: int) -> [int] {
+    let mut depth: int = 1;
+    let mut else_start: int = -1;
+    let mut else_end: int = -1;
+    let mut i: int = from;
+    while i < limit {
+        if i + 1 < len(tmpl) && substr(tmpl, i, 2) == "{{" {
+            let j: int = t3_find(tmpl, "}}", i + 2);
+            if j < 0 || j + 2 > limit {
+                return [else_start, else_end, -1, -1];
+            }
+            let tag: str = trim(substr(tmpl, i + 2, j - (i + 2)));
+            if starts_with(tag, "#if ") {
+                depth = depth + 1;
+            } else if tag == "/if" {
+                depth = depth - 1;
+                if depth == 0 {
+                    return [else_start, else_end, i, j + 2];
+                }
+            } else if tag == "else" && depth == 1 && else_start < 0 {
+                else_start = i;
+                else_end = j + 2;
+            }
+            i = j + 2;
+        } else {
+            i = i + 1;
+        }
+    }
+    return [else_start, else_end, -1, -1];
+}
+
+// t3_render_range renders tmpl[start..end]. Plain {{name}} tags
+// substitute via template.fg's lookup (dotted names are plain
+// keys, so {{user.name}} looks up "user.name"); {{#if}} blocks
+// pick the then/else branch by t2_truthy and recurse, so nested
+// ifs resolve inside the chosen branch only.
+fn t3_render_range(tmpl: str, keys: [str], vals: [str], start: int, end: int) -> str {
+    let mut out: str = "";
+    let mut i: int = start;
+    while i < end {
+        if i + 1 < end && substr(tmpl, i, 2) == "{{" {
+            let j: int = t3_find(tmpl, "}}", i + 2);
+            if j < 0 || j + 2 > end {
+                out = out + substr(tmpl, i, 1);
+                i = i + 1;
+            } else {
+                let tag: str = trim(substr(tmpl, i + 2, j - (i + 2)));
+                if starts_with(tag, "#if ") {
+                    let name: str = trim(substr(tag, 4, len(tag) - 4));
+                    let m: [int] = t3_match_if(tmpl, j + 2, end);
+                    if m[2] < 0 {
+                        out = out + substr(tmpl, i, (j + 2) - i);
+                        i = j + 2;
+                    } else {
+                        if t2_truthy(keys, vals, name) {
+                            let mut b_end: int = m[0];
+                            if b_end < 0 {
+                                b_end = m[2];
+                            }
+                            out = out + t3_render_range(tmpl, keys, vals, j + 2, b_end);
+                        } else {
+                            if m[0] >= 0 {
+                                out = out + t3_render_range(tmpl, keys, vals, m[1], m[2]);
+                            }
+                        }
+                        i = m[3];
+                    }
+                } else if tag == "/if" || tag == "else" {
+                    out = out + substr(tmpl, i, (j + 2) - i);
+                    i = j + 2;
+                } else {
+                    if template_has(keys, tag) {
+                        out = out + template_lookup(keys, vals, tag);
+                    } else {
+                        out = out + substr(tmpl, i, (j + 2) - i);
+                    }
+                    i = j + 2;
+                }
+            }
+        } else {
+            out = out + substr(tmpl, i, 1);
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+// t3_render renders a whole template: plain {{name}} (incl.
+// dotted) substitution, {{#if}}...{{else}}...{{/if}} with
+// nesting. {{#each}} is not handled; use t2_render for loops.
+fn t3_render(tmpl: str, keys: [str], vals: [str]) -> str {
+    return t3_render_range(tmpl, keys, vals, 0, len(tmpl));
+}

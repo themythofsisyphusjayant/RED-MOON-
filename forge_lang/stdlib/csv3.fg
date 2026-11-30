@@ -1,0 +1,184 @@
+// Qasida — csv-lite v3 (extension of csv2 v1).
+// Import with: import "csv3.fg";
+// Whole-document CSV parsing on top of csv2.fg (cv_parse_line,
+// cv_quote_field, cv_write_row): c3_parse_doc parses a multi-line
+// document where a quoted field may span newlines — a newline
+// inside double quotes is data, not a row break — and a doubled ""
+// inside quotes is one literal quote. Outside quotes, "\r\n" is
+// one row break (the "\r" is stripped) and a bare "\r" is also a
+// row break. A trailing newline does not create an empty trailing
+// row, and an empty document yields zero rows. An unterminated
+// quote at end of input is closed leniently. A document holding a
+// single empty quoted field ("\"\"") is one row with one empty
+// field, not zero rows.
+// c3_write_doc serializes back with "\n" row separators and NO
+// trailing newline. Fields are quoted via cv_quote_field, extended
+// here (c3_quote_field) so a field containing a newline or a
+// carriage return is quoted too — cv_quote_field alone quotes
+// only on comma or quote, which would break the round-trip for a
+// multi-line field. Round-trip holds: parse(write(parse(x))) ==
+// parse(x) for well-formed documents. c3_get / c3_col_by_header
+// return "" when the row, column, or header is absent.
+
+import "csv2.fg";
+
+fn c3_parse_doc(text: str) -> [[str]] {
+    let mut rows: [[str]] = [];
+    let mut fields: [str] = [];
+    let mut cur: str = "";
+    let mut in_q: bool = false;
+    let mut touched: bool = false;
+    let mut i: int = 0;
+    while i < len(text) {
+        let c: str = substr(text, i, 1);
+        if in_q {
+            if c == "\"" {
+                if i + 1 < len(text) {
+                    if substr(text, i + 1, 1) == "\"" {
+                        cur = cur + "\"";
+                        touched = true;
+                        i = i + 1;
+                    } else {
+                        in_q = false;
+                        touched = true;
+                    }
+                } else {
+                    in_q = false;
+                    touched = true;
+                }
+            } else {
+                cur = cur + c;
+                touched = true;
+            }
+        } else {
+            if c == "\"" {
+                in_q = true;
+                touched = true;
+            } else {
+                if c == "," {
+                    push(fields, cur);
+                    cur = "";
+                    touched = true;
+                } else {
+                    if c == "\n" {
+                        push(fields, cur);
+                        push(rows, fields);
+                        fields = [];
+                        cur = "";
+                        touched = false;
+                    } else {
+                        if c == "\r" {
+                            if i + 1 < len(text) {
+                                if substr(text, i + 1, 1) == "\n" {
+                                    i = i + 1;
+                                }
+                            }
+                            push(fields, cur);
+                            push(rows, fields);
+                            fields = [];
+                            cur = "";
+                            touched = false;
+                        } else {
+                            cur = cur + c;
+                            touched = true;
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    if touched {
+        push(fields, cur);
+        push(rows, fields);
+    }
+    return rows;
+}
+
+fn c3_get(doc: [[str]], row: int, col: int) -> str {
+    if row < 0 || row >= len(doc) {
+        return "";
+    }
+    let r: [str] = doc[row];
+    if col < 0 || col >= len(r) {
+        return "";
+    }
+    return r[col];
+}
+
+fn c3_col_by_header(doc: [[str]], header: str, row: int) -> str {
+    if len(doc) == 0 {
+        return "";
+    }
+    let head: [str] = doc[0];
+    let mut idx: int = -1;
+    let mut i: int = 0;
+    while i < len(head) {
+        if idx == -1 {
+            if head[i] == header {
+                idx = i;
+            }
+        }
+        i = i + 1;
+    }
+    if idx == -1 {
+        return "";
+    }
+    return c3_get(doc, row, idx);
+}
+
+fn c3_quote_field(f: str) -> str {
+    let mut i: int = 0;
+    while i < len(f) {
+        let c: str = substr(f, i, 1);
+        if c == "\n" || c == "\r" {
+            let mut out: str = "\"";
+            let mut j: int = 0;
+            while j < len(f) {
+                let d: str = substr(f, j, 1);
+                if d == "\"" {
+                    out = out + "\"\"";
+                } else {
+                    out = out + d;
+                }
+                j = j + 1;
+            }
+            out = out + "\"";
+            return out;
+        }
+        i = i + 1;
+    }
+    return cv_quote_field(f);
+}
+
+fn c3_write_doc(doc: [[str]]) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(doc) {
+        if i > 0 {
+            out = out + "\n";
+        }
+        let row: [str] = doc[i];
+        let mut j: int = 0;
+        while j < len(row) {
+            if j > 0 {
+                out = out + ",";
+            }
+            out = out + c3_quote_field(row[j]);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn c3_row_count(doc: [[str]]) -> int {
+    return len(doc);
+}
+
+fn c3_col_count(doc: [[str]], row: int) -> int {
+    if row < 0 || row >= len(doc) {
+        return 0;
+    }
+    return len(doc[row]);
+}

@@ -1,0 +1,167 @@
+// Qasida — polyroots: roots-lite for polynomials (roadmap item 11).
+// Import with: import "polyroots.fg";
+// Coefficients are low-to-high, as in polynomials.fg:
+// [1, 2, 3] means 1 + 2x + 3x^2. All functions are pure .fg.
+//
+// No-bracket convention: Qasida has no NaN literal, so pr_bisect does NOT
+// return a NaN sentinel. When f(lo) and f(hi) have the same sign (no sign
+// change, so no root is bracketed), pr_bisect returns lo unchanged.
+// Call pr_bisect_ok(c, lo, hi) first: it is true exactly when the bracket
+// contains a root (strict sign change, or an endpoint that is itself a
+// root). Likewise pr_newton_ok(c, x, tol) reports |f(x)| < tol, since
+// pr_newton stops early (and returns the current x) when the derivative
+// is zero or max_iter is reached.
+//
+// pr_count_sign_changes samples n points in [lo, hi] (endpoints included)
+// and counts sign changes between consecutive samples. A sample landing
+// exactly on a root counts as one change, except a root at lo itself,
+// which has no previous sign to change from. A tangent touch (a root of
+// even multiplicity, e.g. x^2 at 0) is therefore overcounted as 1: the
+// count is a bracketing hint, not a root count.
+
+import "polynomials.fg";
+
+fn pr_abs(f: float) -> float {
+    if f < 0.0 {
+        return 0.0 - f;
+    }
+    return f;
+}
+
+fn pr_deriv(c: [float]) -> [float] {
+    return poly_deriv(c);
+}
+
+fn pr_bisect_ok(c: [float], lo: float, hi: float) -> bool {
+    let flo: float = poly_eval(c, lo);
+    let fhi: float = poly_eval(c, hi);
+    if flo == 0.0 {
+        return true;
+    }
+    if fhi == 0.0 {
+        return true;
+    }
+    return (flo < 0.0 && fhi > 0.0) || (flo > 0.0 && fhi < 0.0);
+}
+
+fn pr_bisect(c: [float], lo: float, hi: float, tol: float, max_iter: int) -> float {
+    let flo: float = poly_eval(c, lo);
+    let fhi: float = poly_eval(c, hi);
+    if flo == 0.0 {
+        return lo;
+    }
+    if fhi == 0.0 {
+        return hi;
+    }
+    if (flo < 0.0 && fhi < 0.0) || (flo > 0.0 && fhi > 0.0) {
+        return lo;
+    }
+    let mut a: float = lo;
+    let mut b: float = hi;
+    let mut fa: float = flo;
+    let mut i: int = 0;
+    while i < max_iter {
+        let mid: float = (a + b) / 2.0;
+        let fm: float = poly_eval(c, mid);
+        if fm == 0.0 {
+            return mid;
+        }
+        if pr_abs(fm) < tol {
+            return mid;
+        }
+        if b - a < tol {
+            return mid;
+        }
+        if (fa < 0.0 && fm > 0.0) || (fa > 0.0 && fm < 0.0) {
+            b = mid;
+        } else {
+            a = mid;
+            fa = fm;
+        }
+        i = i + 1;
+    }
+    return (a + b) / 2.0;
+}
+
+fn pr_newton_ok(c: [float], x: float, tol: float) -> bool {
+    return pr_abs(poly_eval(c, x)) < tol;
+}
+
+fn pr_newton(c: [float], x0: float, tol: float, max_iter: int) -> float {
+    let d: [float] = pr_deriv(c);
+    let mut x: float = x0;
+    let mut i: int = 0;
+    while i < max_iter {
+        let fx: float = poly_eval(c, x);
+        if pr_abs(fx) < tol {
+            return x;
+        }
+        let dfx: float = poly_eval(d, x);
+        if dfx == 0.0 {
+            return x;
+        }
+        x = x - fx / dfx;
+        i = i + 1;
+    }
+    return x;
+}
+
+fn pr_count_sign_changes(c: [float], lo: float, hi: float, n: int) -> int {
+    if n < 2 {
+        return 0;
+    }
+    let step: float = (hi - lo) / ((n - 1) as float);
+    let mut count: int = 0;
+    let mut prev: int = 0;
+    let mut i: int = 0;
+    while i < n {
+        let x: float = lo + step * (i as float);
+        let v: float = poly_eval(c, x);
+        if v == 0.0 {
+            if prev != 0 {
+                count = count + 1;
+                prev = 0;
+            }
+        } else {
+            let mut s: int = 1;
+            if v < 0.0 {
+                s = -1;
+            }
+            if prev != 0 && s != prev {
+                count = count + 1;
+            }
+            prev = s;
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+fn pr_solve_quadratic(a: float, b: float, cc: float) -> [float] {
+    let mut out: [float] = [];
+    if a == 0.0 {
+        if b != 0.0 {
+            push(out, (0.0 - cc) / b);
+        }
+        return out;
+    }
+    let disc: float = b * b - 4.0 * a * cc;
+    if disc < 0.0 {
+        return out;
+    }
+    if disc == 0.0 {
+        push(out, (0.0 - b) / (2.0 * a));
+        return out;
+    }
+    let s: float = sqrt(disc);
+    let r1: float = (0.0 - b - s) / (2.0 * a);
+    let r2: float = (0.0 - b + s) / (2.0 * a);
+    if r1 <= r2 {
+        push(out, r1);
+        push(out, r2);
+    } else {
+        push(out, r2);
+        push(out, r1);
+    }
+    return out;
+}

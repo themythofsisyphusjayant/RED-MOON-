@@ -1,0 +1,37 @@
+// Qasida — polyroots demo (roadmap item 11, roots-lite).
+// Expected output (every value hand-computed before the first run):
+//   bisect of x^2 - 2 on [1, 2] -> sqrt(2) = 1.41421356... (prints 1.41421)
+//   Newton on x^2 - 2 from 1.0 -> sqrt(2) (prints 1.41421)
+//   x^2 - 5x + 6 -> roots 2, 3; x^2 + 1 -> no real roots
+//   x^3 - 2x on [-2, 2], 8 samples -> 3 sign changes (roots at
+//   -sqrt(2), 0, sqrt(2); samples -2, -1.4286, -0.8571, -0.2857,
+//   0.2857, 0.8571, 1.4286, 2 give signs -, -, +, +, -, -, +, +)
+//   deriv of [1, 2, 3] is [2, 6]
+//   x^2 - 2 on [2, 3] has no sign change: ok is false, bisect returns lo.
+
+import "polyroots.fg";
+
+fn main() {
+    println("bisect sqrt2:");
+    println(pr_bisect([-2.0, 0.0, 1.0], 1.0, 2.0, 0.000000001, 100));
+    println("newton sqrt2:");
+    println(pr_newton([-2.0, 0.0, 1.0], 1.0, 0.000000001, 100));
+    println("quadratic x^2-5x+6:");
+    let r1: [float] = pr_solve_quadratic(1.0, -5.0, 6.0);
+    println(len(r1));
+    println(r1[0]);
+    println(r1[1]);
+    println("quadratic x^2+1 roots:");
+    let r2: [float] = pr_solve_quadratic(1.0, 0.0, 1.0);
+    println(len(r2));
+    println("sign changes x^3-2x:");
+    println(pr_count_sign_changes([0.0, -2.0, 0.0, 1.0], -2.0, 2.0, 8));
+    println("deriv [1,2,3]:");
+    let d: [float] = pr_deriv([1.0, 2.0, 3.0]);
+    println(d[0]);
+    println(d[1]);
+    println("bisect no bracket ok:");
+    println(pr_bisect_ok([-2.0, 0.0, 1.0], 2.0, 3.0));
+    println("bisect no bracket value:");
+    println(pr_bisect([-2.0, 0.0, 1.0], 2.0, 3.0, 0.000000001, 100));
+}

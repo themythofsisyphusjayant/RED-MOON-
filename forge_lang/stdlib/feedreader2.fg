@@ -1,0 +1,136 @@
+// Qasida - feed-reader v2 (roadmap item 119 extension).
+// Extends feedreader.fg: Atom entries with double-quoted
+// href, the <link>url</link> element form, and <summary> /
+// <updated> per entry; RSS <item> parsing into the same
+// shape (rss.fg has title/link helpers but no description
+// and no Feed builder); plus mark-all-read and unread
+// title helpers. Import with: import "feedreader2.fg";
+import "feedreader.fg";
+
+struct Feed2 {
+    titles: [str],
+    links: [str],
+    summaries: [str],
+    updated: [str],
+    read: [int]
+}
+
+fn fr2_link(block: str) -> str {
+    let dq: int = fr_find(block, "href=\"", 0);
+    if dq >= 0 {
+        let e: int = fr_find(block, "\"", dq + 6);
+        if e >= 0 {
+            return substr(block, dq + 6, e - dq - 6);
+        }
+    }
+    let sq: int = fr_find(block, "href='", 0);
+    if sq >= 0 {
+        let e: int = fr_find(block, "'", sq + 6);
+        if e >= 0 {
+            return substr(block, sq + 6, e - sq - 6);
+        }
+    }
+    return fr_between(block, "<link>", "</link>", 0);
+}
+
+fn fr2_parse_atom2(text: str) -> Feed2 {
+    let mut titles: [str] = [];
+    let mut links: [str] = [];
+    let mut summaries: [str] = [];
+    let mut updated: [str] = [];
+    let mut read: [int] = [];
+    let mut pos: int = 0;
+    while fr_find(text, "<entry>", pos) >= 0 {
+        let e0: int = fr_find(text, "<entry>", pos);
+        let e1: int = fr_find(text, "</entry>", e0);
+        if e1 < 0 {
+            pos = len(text);
+        } else {
+            let block: str = substr(text, e0, e1 - e0);
+            push(titles, fr_between(block, "<title>", "</title>", 0));
+            push(links, fr2_link(block));
+            push(summaries, fr_between(block, "<summary>", "</summary>", 0));
+            push(updated, fr_between(block, "<updated>", "</updated>", 0));
+            push(read, 0);
+            pos = e1 + 8;
+        }
+    }
+    return Feed2 { titles: titles, links: links, summaries: summaries, updated: updated, read: read };
+}
+
+fn fr2_parse_rss_items(text: str) -> Feed2 {
+    let mut titles: [str] = [];
+    let mut links: [str] = [];
+    let mut summaries: [str] = [];
+    let mut updated: [str] = [];
+    let mut read: [int] = [];
+    let mut pos: int = 0;
+    while fr_find(text, "<item>", pos) >= 0 {
+        let e0: int = fr_find(text, "<item>", pos);
+        let e1: int = fr_find(text, "</item>", e0);
+        if e1 < 0 {
+            pos = len(text);
+        } else {
+            let block: str = substr(text, e0, e1 - e0);
+            push(titles, fr_between(block, "<title>", "</title>", 0));
+            push(links, fr_between(block, "<link>", "</link>", 0));
+            push(summaries, fr_between(block, "<description>", "</description>", 0));
+            push(updated, "");
+            push(read, 0);
+            pos = e1 + 7;
+        }
+    }
+    return Feed2 { titles: titles, links: links, summaries: summaries, updated: updated, read: read };
+}
+
+fn fr2_entry_count(f: Feed2) -> int {
+    return len(f.titles);
+}
+
+fn fr2_summary(f: Feed2, i: int) -> str {
+    return f.summaries[i];
+}
+
+fn fr2_updated(f: Feed2, i: int) -> str {
+    return f.updated[i];
+}
+
+fn fr2_unread_count(f: Feed2) -> int {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i < len(f.read) {
+        if f.read[i] == 0 {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn fr2_mark_read(f: Feed2, idx: int) -> Feed2 {
+    let mut read: [int] = f.read;
+    read[idx] = 1;
+    return Feed2 { titles: f.titles, links: f.links, summaries: f.summaries, updated: f.updated, read: read };
+}
+
+fn fr2_mark_all_read(f: Feed2) -> Feed2 {
+    let mut read: [int] = [];
+    let mut i: int = 0;
+    while i < len(f.read) {
+        push(read, 1);
+        i = i + 1;
+    }
+    return Feed2 { titles: f.titles, links: f.links, summaries: f.summaries, updated: f.updated, read: read };
+}
+
+fn fr2_unread_titles(f: Feed2) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(f.titles) {
+        if f.read[i] == 0 {
+            push(out, f.titles[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}

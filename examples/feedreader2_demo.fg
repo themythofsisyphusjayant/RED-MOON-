@@ -1,0 +1,88 @@
+// Feed-reader v2 demo — daily-ten 30 Nov 2026 (library track).
+// Verifies feedreader2.fg: Atom entries with a double-quoted
+// href, a <link>url</link> element form, and a single-quoted
+// href (v1 behaviour); <summary> and <updated> per entry;
+// read tracking (mark one, unread count, unread titles,
+// mark all); one RSS <item>.
+// Expected stdout:
+// count:
+// 3
+// titles:
+// Double Post
+// Element Post
+// Single Post
+// links:
+// https://example.com/double
+// https://example.com/element
+// /single
+// summaries:
+// A double-quoted link entry.
+// Link as an element.
+// Old-style single quotes.
+// updated:
+// 2026-11-30T08:00:00Z
+// 2026-11-29T09:30:00Z
+// 2026-11-28T10:00:00Z
+// unread:
+// 3
+// after mark 1:
+// 2
+// unread titles:
+// Double Post
+// Single Post
+// after mark all:
+// 0
+// rss count:
+// 1
+// rss title:
+// RSS One
+// rss link:
+// https://example.com/rss1
+// rss summary:
+// First RSS item.
+import "feedreader2.fg";
+
+fn main() {
+    let atom: str = "<feed><entry><title>Double Post</title><link href=\"https://example.com/double\"/><summary>A double-quoted link entry.</summary><updated>2026-11-30T08:00:00Z</updated></entry><entry><title>Element Post</title><link>https://example.com/element</link><summary>Link as an element.</summary><updated>2026-11-29T09:30:00Z</updated></entry><entry><title>Single Post</title><link href='/single'/><summary>Old-style single quotes.</summary><updated>2026-11-28T10:00:00Z</updated></entry></feed>";
+    let mut f: Feed2 = fr2_parse_atom2(atom);
+    println("count:");
+    println(fr2_entry_count(f));
+    println("titles:");
+    println(f.titles[0]);
+    println(f.titles[1]);
+    println(f.titles[2]);
+    println("links:");
+    println(f.links[0]);
+    println(f.links[1]);
+    println(f.links[2]);
+    println("summaries:");
+    println(fr2_summary(f, 0));
+    println(fr2_summary(f, 1));
+    println(fr2_summary(f, 2));
+    println("updated:");
+    println(fr2_updated(f, 0));
+    println(fr2_updated(f, 1));
+    println(fr2_updated(f, 2));
+    println("unread:");
+    println(fr2_unread_count(f));
+    f = fr2_mark_read(f, 1);
+    println("after mark 1:");
+    println(fr2_unread_count(f));
+    println("unread titles:");
+    for t in fr2_unread_titles(f) {
+        println(t);
+    }
+    f = fr2_mark_all_read(f);
+    println("after mark all:");
+    println(fr2_unread_count(f));
+    let rss: str = "<rss><channel><item><title>RSS One</title><link>https://example.com/rss1</link><description>First RSS item.</description></item></channel></rss>";
+    let r: Feed2 = fr2_parse_rss_items(rss);
+    println("rss count:");
+    println(fr2_entry_count(r));
+    println("rss title:");
+    println(r.titles[0]);
+    println("rss link:");
+    println(r.links[0]);
+    println("rss summary:");
+    println(fr2_summary(r, 0));
+}

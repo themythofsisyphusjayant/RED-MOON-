@@ -1,0 +1,39 @@
+import "unicode2.fg";
+
+fn main() {
+    let s: str = "Qasida 3.0 Rocks!";
+    println("upper:");
+    println(u2_to_upper(s));
+    println("lower:");
+    println(u2_to_lower(s));
+    println("title:");
+    println(u2_title_case("hello WORLD foo"));
+    println("swap:");
+    println(u2_swap_case(s));
+    println("is-alpha a:");
+    println(u2_is_alpha("a"));
+    println("is-alpha 5:");
+    println(u2_is_alpha("5"));
+    println("is-alnum 5:");
+    println(u2_is_alnum("5"));
+    println("is-alnum !:");
+    println(u2_is_alnum("!"));
+    println("is-alpha-str empty:");
+    println(u2_is_alpha_str(""));
+    println("is-alpha-str Abc:");
+    println(u2_is_alpha_str("Abc"));
+    println("is-alpha-str Ab1:");
+    println(u2_is_alpha_str("Ab1"));
+    println("is-alnum-str empty:");
+    println(u2_is_alnum_str(""));
+    println("is-alnum-str Ab12:");
+    println(u2_is_alnum_str("Ab12"));
+    println("is-alnum-str Ab 1:");
+    println(u2_is_alnum_str("Ab 1"));
+    println("count-alpha:");
+    println(u2_count_alpha(s));
+    println("count-digits:");
+    println(u2_count_digits(s));
+    println("strip:");
+    println(u2_strip_non_alnum(s));
+}
