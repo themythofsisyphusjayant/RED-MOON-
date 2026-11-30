@@ -1022,6 +1022,18 @@ class WasmGen:
             if expr.name in ("peek32", "poke32"):
                 raise ForgeError(f"wasm: {expr.name}() needs raw memory addresses, "
                                  f"which WASM does not expose")
+            if expr.name == "fence":
+                # Top-500 #83: WASM is single-threaded — there is no
+                # other thread for a fence to order against.
+                # Documented no-op: emit nothing, so one program
+                # compiles on all three backends. (The checker
+                # already rejected fence() as a value, so this branch
+                # only ever runs in statement position.)
+                if len(expr.args) != 0:
+                    raise ForgeError("fence() takes no arguments "
+                                     "(v1: single full barrier)",
+                                     expr.line, expr.col)
+                return b""
             if expr.name == "asm":
                 # Top-500 #81: WASM has no assembly to inline into.
                 raise ForgeError("wasm: asm() needs inline assembly, "

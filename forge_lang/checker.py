@@ -84,7 +84,7 @@ C_KEYWORDS = {"auto", "case", "char", "const", "continue", "default",
 STMT_BUILTINS = {"print", "println", "push", "pin", "fail", "assert", "poke32",
                  "mmap_set", "mmap_close", "mmap_set32",
                  "csr_write", "csr_set", "csr_clear",
-                 "fail_compile", "eprintln", "asm"}
+                 "fail_compile", "eprintln", "asm", "fence"}
 EXPR_BUILTINS = {"len", "range", "clock_micros", "panicked_tasks", "last_errno", "try_read_file", "try_read_bytes", "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs",
                  "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg",
                  "read_file", "read_line", "write_file", "read_bytes", "write_bytes",
@@ -3934,6 +3934,19 @@ class Checker:
             if len(call.args) != 1 or not isinstance(call.args[0], A.StrLit):
                 raise ForgeError("asm() takes exactly one string literal "
                                  "(v1: no operands)",
+                                 call.line, call.col)
+            return
+        if call.name == "fence":
+            # Top-500 #83 (v1): single full memory barrier, allowed
+            # EVERYWHERE (hosted + freestanding). A fence only
+            # restricts reordering — it cannot fabricate a value,
+            # touch memory it should not, or drop out of the safety
+            # model — so the freestanding gate that applies to asm()
+            # does not apply here. Zero arguments; acquire/release
+            # variants and operand forms are the named v2.
+            if len(call.args) != 0:
+                raise ForgeError("fence() takes no arguments "
+                                 "(v1: single full barrier)",
                                  call.line, call.col)
             return
         raise ForgeError(f"unknown builtin '{call.name}'", call.line, call.col)

@@ -5295,6 +5295,20 @@ class Codegen:
                                      expr.line, expr.col)
                 return (f"__asm__ volatile ({self.c_str_literal(expr.args[0].value)}"
                         f" ::: \"memory\")")
+            if expr.name == "fence":
+                # Top-500 #83 (v1): single full memory barrier, allowed
+                # everywhere. C11 atomic fence — gcc lowers it to
+                # mfence where needed; same observable effect as the
+                # __asm__ volatile "memory" clobber pattern. A compiler
+                # builtin, not a libc call, so it works freestanding
+                # too. The checker enforces zero arguments; this is
+                # defense-in-depth (and live in hosted, which never
+                # re-checks generic template bodies).
+                if len(expr.args) != 0:
+                    raise ForgeError("fence() takes no arguments "
+                                     "(v1: single full barrier)",
+                                     expr.line, expr.col)
+                return "__atomic_thread_fence(__ATOMIC_SEQ_CST)"
             if expr.name in ("csr_read", "csr_write", "csr_set", "csr_clear", "ecall", "ecall3"):
                 raise ForgeError(f"{expr.name}() needs RISC-V CSRs/ecall "
                                  f"(big32 target only)",

@@ -6464,6 +6464,15 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         let lit: str = cg_c_str_literal(e.kids[0].sval, e.kids[0].has_nul);
         return CGExpr { g: g, code: "__asm__ volatile (" + lit + " ::: \"memory\")" };
     }
+    if e.name == "fence" {
+        // Top-500 #83 (v1): single full barrier, allowed everywhere.
+        // C11 atomic fence, mirroring Python codegen.py.
+        if len(e.kids) != 0 {
+            fail("fence() takes no arguments (v1: single full barrier)");
+            return CGExpr { g: g, code: "" };
+        }
+        return CGExpr { g: g, code: "__atomic_thread_fence(__ATOMIC_SEQ_CST)" };
+    }
     if e.name == "csr_read" || e.name == "csr_write" || e.name == "csr_set" || e.name == "csr_clear" || e.name == "ecall" || e.name == "ecall3" {
         fail(e.name + "() needs RISC-V CSRs/ecall (big32 target only)");
         return CGExpr { g: g, code: "" };

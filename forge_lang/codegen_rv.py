@@ -2438,6 +2438,19 @@ class RVGen:
                 if ln.strip():
                     self.emit(f"    {ln.strip()}")
             return out
+        if name == "fence":
+            # Top-500 #83 (v1): single full barrier — emit the plain
+            # `fence` instruction (0x0FF0000F; the encoding already
+            # exists in the big32 assembler from #81). No
+            # predecessor/successor operand forms in v1. The caller
+            # (ExprStmt) frees the scratch register.
+            if len(expr.args) != 0:
+                raise ForgeError("fence() takes no arguments "
+                                 "(v1: single full barrier)",
+                                 expr.line, expr.col)
+            out = self.alloc()
+            self.emit("    fence")
+            return out
         if name == "ecall":
             # SBI-style call: extension id in a7, argument in a0,
             # result back in a0. The trap stub saves/restores every

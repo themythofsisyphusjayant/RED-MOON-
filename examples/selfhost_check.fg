@@ -1248,14 +1248,14 @@ fn suggest(name: str, candidates: [str]) -> str {
 // All builtin function names (Python checker.py BUILTINS), as
 // suggestion candidates for undefined functions.
 fn builtin_names() -> [str] {
-    return ["print", "println", "push", "pin", "fail", "assert", "poke32", "mmap_set", "mmap_close", "mmap_set32", "csr_write", "csr_set", "csr_clear", "fail_compile", "eprintln", "asm", "len", "range", "clock_micros", "panicked_tasks", "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg", "read_file", "read_line", "write_file", "read_bytes", "write_bytes", "file_exists", "args", "parse_int", "parse_float", "run_command", "try_alloc", "split", "join", "substr", "trim", "starts_with", "ends_with", "http_get", "http_listen", "http_accept", "http_read_request", "http_respond", "http_respond_status", "http_close", "alloc_count", "free_count", "parallel_dot", "parallel_matmul", "arr_alloc_count", "arr_free_count", "refcount", "weak_new", "weak_upgrade", "move", "mmap_open", "mmap_get", "mmap_grow", "mmap_get32", "peek32", "csr_read", "ecall", "ecall3"];
+    return ["print", "println", "push", "pin", "fail", "assert", "poke32", "mmap_set", "mmap_close", "mmap_set32", "csr_write", "csr_set", "csr_clear", "fail_compile", "eprintln", "asm", "fence", "len", "range", "clock_micros", "panicked_tasks", "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg", "read_file", "read_line", "write_file", "read_bytes", "write_bytes", "file_exists", "args", "parse_int", "parse_float", "run_command", "try_alloc", "split", "join", "substr", "trim", "starts_with", "ends_with", "http_get", "http_listen", "http_accept", "http_read_request", "http_respond", "http_respond_status", "http_close", "alloc_count", "free_count", "parallel_dot", "parallel_matmul", "arr_alloc_count", "arr_free_count", "refcount", "weak_new", "weak_upgrade", "move", "mmap_open", "mmap_get", "mmap_grow", "mmap_get32", "peek32", "csr_read", "ecall", "ecall3"];
 }
 
 // Statement-only builtins (Python checker.py STMT_BUILTINS):
 // using one as a value is an error, and using an expression
 // builtin as a statement is an error (the other direction).
 fn is_stmt_builtin(name: str) -> bool {
-    return name == "print" || name == "println" || name == "push" || name == "pin" || name == "fail" || name == "assert" || name == "poke32" || name == "mmap_set" || name == "mmap_close" || name == "mmap_set32" || name == "csr_write" || name == "csr_set" || name == "csr_clear" || name == "fail_compile" || name == "eprintln" || name == "asm";
+    return name == "print" || name == "println" || name == "push" || name == "pin" || name == "fail" || name == "assert" || name == "poke32" || name == "mmap_set" || name == "mmap_close" || name == "mmap_set32" || name == "csr_write" || name == "csr_set" || name == "csr_clear" || name == "fail_compile" || name == "eprintln" || name == "asm" || name == "fence";
 }
 
 fn is_expr_builtin(name: str) -> bool {
@@ -4804,6 +4804,17 @@ fn check_stmt_builtin(c0: HChecker, n: Node) -> HChecker {
         }
         return c;
     }
+    if n.name == "fence" {
+        // Top-500 #83 (v1): single full memory barrier, allowed
+        // everywhere (hosted + freestanding) — a fence only
+        // restricts reordering, so the freestanding gate that
+        // applies to asm() does not apply here. Zero arguments;
+        // acquire/release variants are the named v2.
+        if len(n.kids) != 0 {
+            fail_at(n.line, n.col, "fence() takes no arguments (v1: single full barrier)");
+        }
+        return c;
+    }
     if n.name == "mmap_set" || n.name == "mmap_set32" {
         if c.freestanding {
             fail_at(n.line, n.col, "mmap needs the hosted runtime (not in freestanding v1)");
@@ -5676,7 +5687,7 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
         // anything else is checked as an expression and its value
         // discarded.
         let e0: Node = n.kids[0];
-        if e0.kind == 35 && (e0.name == "pin" || e0.name == "assert" || e0.name == "print" || e0.name == "println" || e0.name == "fail" || e0.name == "fail_compile" || e0.name == "eprintln" || e0.name == "push" || e0.name == "poke32" || e0.name == "mmap_set" || e0.name == "mmap_close" || e0.name == "mmap_set32" || e0.name == "csr_write" || e0.name == "csr_set" || e0.name == "csr_clear" || e0.name == "asm") {
+        if e0.kind == 35 && (e0.name == "pin" || e0.name == "assert" || e0.name == "print" || e0.name == "println" || e0.name == "fail" || e0.name == "fail_compile" || e0.name == "eprintln" || e0.name == "push" || e0.name == "poke32" || e0.name == "mmap_set" || e0.name == "mmap_close" || e0.name == "mmap_set32" || e0.name == "csr_write" || e0.name == "csr_set" || e0.name == "csr_clear" || e0.name == "asm" || e0.name == "fence") {
             return check_stmt_builtin(c, e0);
         }
         // An expression builtin used as a statement is an error

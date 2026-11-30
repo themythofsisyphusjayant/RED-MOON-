@@ -51,6 +51,18 @@ without a major version bump (see docs/STABILITY.md).
   BLOCKED (adopted kernel 4319 words > 4096-word model imem;
   unified alone 3825 words).
 
+- Top-500 #83 — memory barriers / fences (built 29 Nov 2026, all-A
+  pick — "Build #83 as recommended (all A)"): single builtin-statement
+  `fence()`, zero arguments, sequentially consistent full barrier,
+  allowed EVERYWHERE (hosted + freestanding). Native emits
+  `__atomic_thread_fence(__ATOMIC_SEQ_CST)`; big32 emits the plain
+  `fence` instruction (0x0FF0000F); WASM is a documented no-op (emits
+  nothing — single-threaded target). `fence()` as an expression and
+  non-zero-arg calls are named errors. `fence.i` / `sfence.vma` stay
+  `asm()`-only in v1; acquire/release variants are the named v2.
+  Own test tests/test_fences_v1.py (gates: see the slice record
+  ~/workspace/blackmoon-iso/fences-slice/SUMMARY.md).
+
 - GPU backend Phase 1 — `parallel for` matmul proof (local build
   DONE 28 Nov 2026; hardware run COMPLETE 29 Nov 2026, v3 on Kaggle
   — 2x Tesla T4, driver 580.178.04, CUDA 13.0: compile clean,
