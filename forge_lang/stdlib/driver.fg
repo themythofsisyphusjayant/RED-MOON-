@@ -1,0 +1,111 @@
+struct Driver {
+    name: str;
+    probe: fn(int) -> int;
+    remove: fn(int) -> int;
+    state: int;
+}
+
+struct DrvTable {
+    drivers: [Driver];
+    probed: int;
+}
+
+fn drv_new() -> DrvTable {
+    return DrvTable { drivers: [], probed: 0 };
+}
+
+fn drv_find(t: DrvTable, name: str) -> int {
+    let mut i: int = 0;
+    while i < len(t.drivers) {
+        if t.drivers[i].name == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn drv_register(t: DrvTable, name: str, probe: fn(int) -> int, remove: fn(int) -> int) -> (bool, DrvTable) {
+    if name == "" || drv_find(t, name) >= 0 {
+        return (false, t);
+    }
+    let mut m: DrvTable = t;
+    push(m.drivers, Driver { name: name, probe: probe, remove: remove, state: 0 });
+    return (true, m);
+}
+
+fn drv_probe(t: DrvTable, name: str, dev_id: int) -> (int, DrvTable) {
+    let i: int = drv_find(t, name);
+    if i < 0 {
+        return (0 - 1, t);
+    }
+    let f = t.drivers[i].probe;
+    let rc: int = f(dev_id);
+    let mut m: DrvTable = t;
+    let mut ds: [Driver] = [];
+    let mut j: int = 0;
+    while j < len(m.drivers) {
+        if j == i {
+            let d: Driver = m.drivers[j];
+            if rc == 0 {
+                push(ds, Driver { name: d.name, probe: d.probe, remove: d.remove, state: 1 });
+            } else {
+                push(ds, Driver { name: d.name, probe: d.probe, remove: d.remove, state: 0 - 1 });
+            }
+        } else {
+            push(ds, m.drivers[j]);
+        }
+        j = j + 1;
+    }
+    m.drivers = ds;
+    if rc == 0 {
+        m.probed = m.probed + 1;
+    }
+    return (rc, m);
+}
+
+fn drv_remove(t: DrvTable, name: str, dev_id: int) -> (int, DrvTable) {
+    let i: int = drv_find(t, name);
+    if i < 0 {
+        return (0 - 1, t);
+    }
+    if t.drivers[i].state != 1 {
+        return (0 - 2, t);
+    }
+    let f = t.drivers[i].remove;
+    let rc: int = f(dev_id);
+    if rc != 0 {
+        return (rc, t);
+    }
+    let mut m: DrvTable = t;
+    let mut ds: [Driver] = [];
+    let mut j: int = 0;
+    while j < len(m.drivers) {
+        if j == i {
+            let d: Driver = m.drivers[j];
+            push(ds, Driver { name: d.name, probe: d.probe, remove: d.remove, state: 2 });
+        } else {
+            push(ds, m.drivers[j]);
+        }
+        j = j + 1;
+    }
+    m.drivers = ds;
+    m.probed = m.probed - 1;
+    return (0, m);
+}
+
+fn drv_state(t: DrvTable, name: str) -> int {
+    let i: int = drv_find(t, name);
+    if i < 0 {
+        return 0 - 9;
+    }
+    return t.drivers[i].state;
+}
+
+fn drv_probed_count(t: DrvTable) -> int {
+    return t.probed;
+}
+
+fn drv_count(t: DrvTable) -> int {
+    return len(t.drivers);
+}

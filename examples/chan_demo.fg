@@ -1,0 +1,41 @@
+import "chan.fg";
+
+fn main() {
+    let mut c: Chan = chan_new(0, 3, "jobs");
+    let s1 = chan_send(c, 10);
+    println(s1.0);
+    c = s1.1;
+    let s2 = chan_send(c, 20);
+    c = s2.1;
+    let s3 = chan_send(c, 30);
+    println(s3.0);
+    c = s3.1;
+    println(chan_len(c));
+    println(chan_full(c));
+    let s4 = chan_send(c, 40);
+    println(s4.0);
+    let r1 = chan_recv(c);
+    println(r1.0);
+    println(r1.1);
+    c = r1.2;
+    let dr = chan_drain(c, 5);
+    println(dr.0[0]);
+    println(dr.0[1]);
+    println(len(dr.0));
+    c = dr.1;
+    println(chan_empty(c));
+    println(chan_kind_name(chan_kind(c)));
+    println(chan_name(c));
+    let mut b: Chan = chan_new(2, 2, "bytes");
+    let sb = chan_send(b, 256);
+    println(sb.0);
+    b = sb.1;
+    let sb2 = chan_send(b, 65);
+    println(sb2.0);
+    b = sb2.1;
+    let rb = chan_recv(b);
+    println(rb.1);
+    b = rb.2;
+    let pk = chan_peek(b);
+    println(pk.0);
+}

@@ -1,0 +1,29 @@
+import "sleep.fg";
+
+fn main() {
+    let dl: int = sleep_for_ms(5, 1000);
+    println(dl);
+    println(sleep_reached(dl, 1000));
+    println(sleep_remaining(dl, 1000));
+    println(sleep_reached(dl, 3000));
+    println(sleep_remaining(dl, 3000));
+    println(sleep_reached(dl, 6000));
+    println(sleep_remaining(dl, 6000));
+    println(sleep_remaining(dl, 7000));
+    let p1 = sleep_poll(dl, 3000, 2000);
+    println(p1.0);
+    println(p1.1);
+    let p2 = sleep_poll(dl, 5000, 2000);
+    println(p2.0);
+    println(p2.1);
+    let p3 = sleep_poll(dl, 6000, 2000);
+    println(p3.0);
+    println(p3.1);
+    println(sleep_status(dl, 3000));
+    println(sleep_status(dl, 6000));
+    println(sleep_deadline_add(dl, 5));
+    println(sleep_elapsed_since(1000, 6000));
+    let d0: int = sleep_now_deadline(1000000);
+    let n: int = clock_micros();
+    println(d0 > n);
+}

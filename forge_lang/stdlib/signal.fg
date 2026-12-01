@@ -1,0 +1,116 @@
+struct SigHandler {
+    sig: int;
+    cb: fn(int) -> int;
+}
+
+struct SigTable {
+    handlers: [SigHandler];
+    pending: [int];
+    delivered: int;
+    killed: bool;
+}
+
+fn sig_new() -> SigTable {
+    return SigTable { handlers: [], pending: [], delivered: 0, killed: false };
+}
+
+fn sig_name(sig: int) -> str {
+    if sig == 1 {
+        return "HUP";
+    }
+    if sig == 2 {
+        return "INT";
+    }
+    if sig == 9 {
+        return "KILL";
+    }
+    if sig == 15 {
+        return "TERM";
+    }
+    return "SIG?";
+}
+
+fn sig_find(t: SigTable, sig: int) -> int {
+    let mut i: int = 0;
+    while i < len(t.handlers) {
+        if t.handlers[i].sig == sig {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn sig_register(t: SigTable, sig: int, cb: fn(int) -> int) -> (bool, SigTable) {
+    if sig < 1 || sig > 31 || sig == 9 {
+        return (false, t);
+    }
+    let mut m: SigTable = t;
+    let i: int = sig_find(m, sig);
+    if i >= 0 {
+        let mut hs: [SigHandler] = [];
+        let mut j: int = 0;
+        while j < len(m.handlers) {
+            if j == i {
+                push(hs, SigHandler { sig: sig, cb: cb });
+            } else {
+                push(hs, m.handlers[j]);
+            }
+            j = j + 1;
+        }
+        m.handlers = hs;
+        return (true, m);
+    }
+    push(m.handlers, SigHandler { sig: sig, cb: cb });
+    return (true, m);
+}
+
+fn sig_raise(t: SigTable, sig: int) -> (bool, SigTable) {
+    if sig < 1 || sig > 31 {
+        return (false, t);
+    }
+    let mut m: SigTable = t;
+    push(m.pending, sig);
+    if sig == 9 {
+        m.killed = true;
+    }
+    return (true, m);
+}
+
+fn sig_pending(t: SigTable) -> int {
+    return len(t.pending);
+}
+
+fn sig_delivered(t: SigTable) -> int {
+    return t.delivered;
+}
+
+fn sig_killed(t: SigTable) -> bool {
+    return t.killed;
+}
+
+fn sig_dispatch(t: SigTable) -> (int, SigTable) {
+    if len(t.pending) == 0 {
+        return (0 - 1, t);
+    }
+    let sig: int = t.pending[0];
+    let mut rest: [int] = [];
+    let mut i: int = 1;
+    while i < len(t.pending) {
+        push(rest, t.pending[i]);
+        i = i + 1;
+    }
+    let mut m: SigTable = t;
+    m.pending = rest;
+    if sig == 9 {
+        m.killed = true;
+        return (0 - 2, m);
+    }
+    let h: int = sig_find(m, sig);
+    if h < 0 {
+        return (0 - 3, m);
+    }
+    let f = m.handlers[h].cb;
+    m.delivered = m.delivered + 1;
+    return (f(sig), m);
+}

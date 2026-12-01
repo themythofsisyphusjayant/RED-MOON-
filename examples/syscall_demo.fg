@@ -1,0 +1,24 @@
+import "syscall.fg";
+
+fn main() {
+    println(sc_name(63));
+    println(sc_nargs(64));
+    println(sc_is_valid(9999));
+    let c1 = sc_check_args(63, 3);
+    println(c1.0);
+    let c2 = sc_check_args(63, 2);
+    println(c2.0);
+    println(c2.1);
+    let c3 = sc_check_args(9999, 0);
+    println(c3.0);
+    println(c3.1);
+    println(len(sc_numbers()));
+    let l = sc_lookup(93);
+    println(l.0);
+    println(l.1.name);
+    println(l.1.nargs);
+    let m = sc_lookup(172);
+    println(m.1.name);
+    println(m.1.nargs);
+    println(sc_name(222));
+}

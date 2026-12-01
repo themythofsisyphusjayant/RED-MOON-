@@ -1,0 +1,26 @@
+import "dma.fg";
+
+fn main() {
+    let mem: [int] = [1, 2, 3, 4, 5, 6, 7, 8];
+    let d = dma_desc_new(0, 4, 3, 0);
+    println(d.0);
+    let desc: DmaDesc = d.1;
+    println(dma_valid(desc, len(mem)));
+    let t = dma_transfer(desc, mem);
+    println(t.0);
+    println(t.1[4]);
+    println(t.1[5]);
+    println(t.1[6]);
+    println(t.1[0]);
+    let bad = dma_desc_new(6, 0, 3, 0);
+    let t2 = dma_transfer(bad.1, mem);
+    println(t2.0);
+    let f = dma_fill(desc, mem, 9);
+    println(f.1[4]);
+    println(f.1[6]);
+    println(f.1[7]);
+    println(dma_dir_name(0));
+    println(dma_dir_name(1));
+    println(dma_dir_name(2));
+    println(dma_dir_name(7));
+}

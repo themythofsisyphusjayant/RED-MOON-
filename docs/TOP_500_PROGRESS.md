@@ -2249,3 +2249,26 @@ Next: #83 memory barriers / fences — design brief prepared, awaiting Jayant's 
 Counts after the flip: HAVE 400, PARTIAL 9, GAP 91, to build 100.
 Arithmetic from the #81 entry (HAVE 399, PARTIAL 9, GAP 92, to build 101): 1 GAP-to-HAVE (#83); 399 + 1 = 400; 92 - 1 = 91; 101 - 1 = 100 (400 + 9 + 91 = 500). HAVE 400 of 500 = 80.0%.
 Next: #86 page-table helpers is the next GAP in catalog order (#84/#85 are PARTIAL); the two PhD research slices still sit ahead in written queue order — Jayant's call whether to take one next.
+
+## Daily-ten libraries — 1 Dec 2026 (10 OS-primitive libraries)
+
+10 pure-Jal-Pari stdlib libraries landed 1 Dec 2026 (library track, both compilers, no compiler change, no push — the coordinator pushes): the next 10 Top-500 items in catalog order after #83, skipping #86 (reserved for tonight's 21:13 forge-production-pipeline run), #28 (needs Jayant's explicit word), #85 (needs the SBI handover first), #94 (an a6-carrying ecall — a compiler/runtime builtin, not a pure library), and the language features #104–#113/#118/#120 (default/named/variadic args, overloading, extension methods, operator overloading, default trait methods, embedding, mixins, first-class modules, anonymous structs, const fns — all need semantic/design decisions). #84/#89/#91 were PARTIAL and are completed to HAVE here; the other seven were GAP. Own tests 216 checks total, ALL PASS under BOTH compilers, every demo byte-identical hosted vs python, fmt idempotent on all 20 new .fg files, ASan clean on all 10 demos.
+
+- #84 Named interrupt handlers — irq.fg: per-source IRQ registration (0..15) over the trap_handler hook, mcause decode, dispatch with enable bits and dispatched/unhandled counters. Own test tests/test_irq_v1.py 26/26.
+- #87 DMA descriptors — dma.fg: safe DMA buffers over a [int] memory image, bounds-checked transfer/fill returning the new image as a value. Own test tests/test_dma_v1.py 20/20.
+- #88 Device-tree parsing — dtb.fg: FDT header parse, structure-block token walk, node/property lookup by byte name, u32 property reads. Own test tests/test_dtb_v1.py 20/20.
+- #89 Sleep with deadlines — sleep.fg: sleep_until/timeout primitives over explicit microsecond timestamps (reached/remaining/poll/status), nothing actually sleeps — the caller drives the wait. Own test tests/test_sleep_v1.py 26/26.
+- #91 Typed IPC channels — chan.fg over ringbuf.fg: kind-tagged bounded FIFO channels (int/event/byte), sends/receives as values, drain/peek. Own test tests/test_chan_v1.py 26/26.
+- #92 Signals / software interrupts — signal.fg: per-signal handlers, pending FIFO, in-order dispatch, uncatchable KILL. Own test tests/test_signal_v1.py 22/22.
+- #96 Syscall table definition — syscall.fg: riscv64 Linux numbers/names/arg counts, lookup + arg-count validation as values. Own test tests/test_syscall_v1.py 18/18.
+- #97 Driver probe/remove lifecycle — driver.fg: probe/remove callbacks over a device id, results as values, per-driver state. Own test tests/test_driver_v1.py 18/18.
+- #98 Power management hooks — pm.fg: per-device power states with a legal-transition table, bulk suspend/resume, transition counter. Own test tests/test_pm_v1.py 18/18.
+- #99 Watchdog timers — watchdog.fg: arm/pet/expiry/remaining over explicit timestamps, check-and-re-arm counting one expiry per period. Own test tests/test_watchdog_v1.py 22/22.
+
+Full suite: hosted PASS (0 failures, log suite_hosted.log); python PASS (0 failures, log suite_python.log) (log suite_python.log). No compiler change — the hosted binary stays md5 86f3613d. No new repos, no money, no Kaggle.
+
+In-slice findings: (1) plain arrays share mutation on index assignment (per #28), so dma_transfer/dma_fill copy the image first (dma_copy, ringbuf-style) and irq/signal/driver/pm rebuild the handler/device array on replace/remove instead of index-assigning into the shared buffer — the old table/image is provably unchanged (value-semantics cases in the own tests). (2) The DTB fixture first spelled its child node "cup" ([99, 117, 112]) instead of "cpu" ([99, 112, 117]) — the library was right and the lookups correctly failed; the fixture was fixed in the replica and re-substituted. (3) My hand-computed FDT magic 3489231317 was wrong; 0xd00dfeed is 3490578157 (Qasida was right). (4) A stray nn_ckpt.txt (3 floats) appeared at the repo root during the run — a test artifact, not part of this work, excluded from the push list.
+
+Counts after the flip: HAVE 410, PARTIAL 6, GAP 84, to build 90.
+Arithmetic from the #83 entry (HAVE 400, PARTIAL 9, GAP 91, to build 100): 3 PARTIAL-to-HAVE (#84, #89, #91) + 7 GAP-to-HAVE (#87, #88, #92, #96, #97, #98, #99); 400 + 10 = 410; 9 - 3 = 6; 91 - 7 = 84; 100 - 10 = 90 (410 + 6 + 84 = 500). HAVE 410 of 500 = 82.0%.
+Next: #86 page-table helpers (tonight's pipeline run), then #100 panic handler with register dump, #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin).

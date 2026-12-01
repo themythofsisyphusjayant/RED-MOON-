@@ -1,0 +1,57 @@
+fn sleep_reached(deadline_us: int, now_us: int) -> bool {
+    return now_us >= deadline_us;
+}
+
+fn sleep_remaining(deadline_us: int, now_us: int) -> int {
+    let r: int = deadline_us - now_us;
+    if r < 0 {
+        return 0;
+    }
+    return r;
+}
+
+fn sleep_for_ms(ms: int, now_us: int) -> int {
+    if ms < 0 {
+        fail("sleep_for_ms: negative milliseconds");
+    }
+    return now_us + ms * 1000;
+}
+
+fn sleep_deadline_add(deadline_us: int, ms: int) -> int {
+    if ms < 0 {
+        fail("sleep_deadline_add: negative milliseconds");
+    }
+    return deadline_us + ms * 1000;
+}
+
+fn sleep_now_deadline(ms: int) -> int {
+    if ms < 0 {
+        fail("sleep_now_deadline: negative milliseconds");
+    }
+    return clock_micros() + ms * 1000;
+}
+
+fn sleep_elapsed_since(start_us: int, now_us: int) -> int {
+    return now_us - start_us;
+}
+
+fn sleep_status(deadline_us: int, now_us: int) -> str {
+    if now_us >= deadline_us {
+        return "expired";
+    }
+    return "waiting";
+}
+
+fn sleep_poll(deadline_us: int, now_us: int, step_us: int) -> (bool, int) {
+    if step_us <= 0 {
+        fail("sleep_poll: step must be positive");
+    }
+    if now_us >= deadline_us {
+        return (true, deadline_us);
+    }
+    let mut next: int = now_us + step_us;
+    if next > deadline_us {
+        next = deadline_us;
+    }
+    return (false, next);
+}

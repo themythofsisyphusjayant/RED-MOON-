@@ -1,0 +1,93 @@
+struct DmaBuf {
+    base: int;
+    len: int;
+    dir: int;
+}
+
+struct DmaDesc {
+    src: int;
+    dst: int;
+    len: int;
+    dir: int;
+    done: bool;
+}
+
+fn dma_dir_name(dir: int) -> str {
+    if dir == 0 {
+        return "to-device";
+    }
+    if dir == 1 {
+        return "from-device";
+    }
+    if dir == 2 {
+        return "bidirectional";
+    }
+    return "unknown";
+}
+
+fn dma_buf_new(base: int, len: int, dir: int) -> (bool, DmaBuf) {
+    if base < 0 || len <= 0 || dir < 0 || dir > 2 {
+        return (false, DmaBuf { base: 0, len: 0, dir: 0 });
+    }
+    return (true, DmaBuf { base: base, len: len, dir: dir });
+}
+
+fn dma_desc_new(src: int, dst: int, len: int, dir: int) -> (bool, DmaDesc) {
+    if src < 0 || dst < 0 || len <= 0 || dir < 0 || dir > 2 {
+        return (false, DmaDesc { src: 0, dst: 0, len: 0, dir: 0, done: false });
+    }
+    return (true, DmaDesc { src: src, dst: dst, len: len, dir: dir, done: false });
+}
+
+fn dma_valid(d: DmaDesc, mem_len: int) -> bool {
+    if d.len <= 0 {
+        return false;
+    }
+    if d.src < 0 || d.src + d.len > mem_len {
+        return false;
+    }
+    if d.dst < 0 || d.dst + d.len > mem_len {
+        return false;
+    }
+    return true;
+}
+
+fn dma_copy(mem: [int]) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(mem) {
+        push(out, mem[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn dma_transfer(d: DmaDesc, mem: [int]) -> (bool, [int]) {
+    if !dma_valid(d, len(mem)) {
+        return (false, mem);
+    }
+    let mut out: [int] = dma_copy(mem);
+    let mut i: int = 0;
+    while i < d.len {
+        out[d.dst + i] = mem[d.src + i];
+        i = i + 1;
+    }
+    return (true, out);
+}
+
+fn dma_fill(d: DmaDesc, mem: [int], val: int) -> (bool, [int]) {
+    if d.dst < 0 || d.len <= 0 || d.dst + d.len > len(mem) {
+        return (false, mem);
+    }
+    let mut out: [int] = dma_copy(mem);
+    let mut i: int = 0;
+    while i < d.len {
+        out[d.dst + i] = val;
+        i = i + 1;
+    }
+    return (true, out);
+}
+
+fn dma_mark_done(d: DmaDesc) -> DmaDesc {
+    return DmaDesc { src: d.src, dst: d.dst, len: d.len, dir: d.dir, done: true };
+}

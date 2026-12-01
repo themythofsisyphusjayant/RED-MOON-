@@ -1,0 +1,90 @@
+import "ringbuf.fg";
+
+struct Chan {
+    ring: Ring;
+    kind: int;
+    name: str;
+}
+
+fn chan_kind_name(kind: int) -> str {
+    if kind == 0 {
+        return "int";
+    }
+    if kind == 1 {
+        return "event";
+    }
+    if kind == 2 {
+        return "byte";
+    }
+    return "unknown";
+}
+
+fn chan_new(kind: int, cap: int, name: str) -> Chan {
+    if kind < 0 || kind > 2 {
+        fail("chan_new: kind out of range 0..2");
+    }
+    if cap <= 0 {
+        fail("chan_new: capacity must be positive");
+    }
+    return Chan { ring: rb_new(cap), kind: kind, name: name };
+}
+
+fn chan_kind(c: Chan) -> int {
+    return c.kind;
+}
+
+fn chan_name(c: Chan) -> str {
+    return c.name;
+}
+
+fn chan_len(c: Chan) -> int {
+    return rb_len(c.ring);
+}
+
+fn chan_full(c: Chan) -> bool {
+    return rb_full(c.ring);
+}
+
+fn chan_empty(c: Chan) -> bool {
+    return rb_empty(c.ring);
+}
+
+fn chan_send(c: Chan, v: int) -> (bool, Chan) {
+    if c.kind == 2 && (v < 0 || v > 255) {
+        return (false, c);
+    }
+    let p = rb_push(c.ring, v);
+    if !p.0 {
+        return (false, c);
+    }
+    return (true, Chan { ring: p.1, kind: c.kind, name: c.name });
+}
+
+fn chan_recv(c: Chan) -> (bool, int, Chan) {
+    let p = rb_pop(c.ring);
+    if !p.2 {
+        return (false, 0, c);
+    }
+    return (true, p.1, Chan { ring: p.0, kind: c.kind, name: c.name });
+}
+
+fn chan_peek(c: Chan) -> (bool, int) {
+    let p = rb_peek(c.ring);
+    return (p.1, p.0);
+}
+
+fn chan_drain(c: Chan, n: int) -> ([int], Chan) {
+    let mut out: [int] = [];
+    let mut cur: Chan = c;
+    let mut i: int = 0;
+    while i < n {
+        let r = chan_recv(cur);
+        if !r.0 {
+            return (out, cur);
+        }
+        push(out, r.1);
+        cur = r.2;
+        i = i + 1;
+    }
+    return (out, cur);
+}

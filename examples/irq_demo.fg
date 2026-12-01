@@ -1,0 +1,32 @@
+import "irq.fg";
+
+fn timer_h(c: int) -> int {
+    return 500 + c;
+}
+
+fn ext_h(c: int) -> int {
+    return 900 + c;
+}
+
+fn main() {
+    let mut t: IrqTable = irq_new();
+    t = irq_register(t, 5, timer_h);
+    t = irq_register(t, 9, ext_h);
+    let cause_timer: int = 0 - 9223372036854775807 - 1 + 5;
+    let r = irq_dispatch(t, cause_timer);
+    println(r.0);
+    t = r.1;
+    let cause_ext: int = 0 - 9223372036854775807 - 1 + 9;
+    let r2 = irq_dispatch(t, cause_ext);
+    println(r2.0);
+    t = r2.1;
+    t = irq_enable(t, 9, false);
+    let r3 = irq_dispatch(t, cause_ext);
+    println(r3.0);
+    t = r3.1;
+    let r4 = irq_dispatch(t, 11);
+    println(r4.0);
+    t = r4.1;
+    println(irq_dispatched(t));
+    println(irq_unhandled(t));
+}

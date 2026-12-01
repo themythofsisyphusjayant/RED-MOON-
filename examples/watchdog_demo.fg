@@ -1,0 +1,23 @@
+import "watchdog.fg";
+
+fn main() {
+    let mut w: Watchdog = wd_new(1000);
+    println(wd_armed(w));
+    w = wd_arm(w, 0);
+    println(wd_armed(w));
+    w = wd_pet(w, 500);
+    println(wd_expired(w, 1200));
+    println(wd_remaining(w, 1200));
+    println(wd_expired(w, 1500));
+    let c1 = wd_check(w, 1500);
+    println(c1.0);
+    w = c1.1;
+    println(wd_expiries(w));
+    let c2 = wd_check(w, 2000);
+    println(c2.0);
+    println(wd_remaining(w, 2000));
+    w = wd_disarm(w);
+    println(wd_armed(w));
+    println(wd_expired(w, 99999));
+    println(wd_remaining(w, 99999));
+}

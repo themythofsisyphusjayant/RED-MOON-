@@ -1,0 +1,74 @@
+struct Syscall {
+    num: int;
+    name: str;
+    nargs: int;
+}
+
+fn sc_table() -> [Syscall] {
+    let mut t: [Syscall] = [];
+    push(t, Syscall { num: 56, name: "openat", nargs: 4 });
+    push(t, Syscall { num: 57, name: "close", nargs: 1 });
+    push(t, Syscall { num: 63, name: "read", nargs: 3 });
+    push(t, Syscall { num: 64, name: "write", nargs: 3 });
+    push(t, Syscall { num: 93, name: "exit", nargs: 1 });
+    push(t, Syscall { num: 101, name: "nanosleep", nargs: 2 });
+    push(t, Syscall { num: 124, name: "sched_yield", nargs: 0 });
+    push(t, Syscall { num: 169, name: "gettimeofday", nargs: 2 });
+    push(t, Syscall { num: 172, name: "getpid", nargs: 0 });
+    push(t, Syscall { num: 214, name: "brk", nargs: 1 });
+    push(t, Syscall { num: 215, name: "munmap", nargs: 2 });
+    push(t, Syscall { num: 222, name: "mmap", nargs: 6 });
+    return t;
+}
+
+fn sc_lookup(num: int) -> (bool, Syscall) {
+    let t: [Syscall] = sc_table();
+    let mut i: int = 0;
+    while i < len(t) {
+        if t[i].num == num {
+            return (true, t[i]);
+        }
+        i = i + 1;
+    }
+    return (false, Syscall { num: 0, name: "unknown", nargs: 0 });
+}
+
+fn sc_name(num: int) -> str {
+    let l = sc_lookup(num);
+    return l.1.name;
+}
+
+fn sc_nargs(num: int) -> int {
+    let l = sc_lookup(num);
+    if !l.0 {
+        return 0 - 1;
+    }
+    return l.1.nargs;
+}
+
+fn sc_is_valid(num: int) -> bool {
+    let l = sc_lookup(num);
+    return l.0;
+}
+
+fn sc_check_args(num: int, given: int) -> (bool, str) {
+    let l = sc_lookup(num);
+    if !l.0 {
+        return (false, "unknown syscall");
+    }
+    if given != l.1.nargs {
+        return (false, "wrong argument count");
+    }
+    return (true, "");
+}
+
+fn sc_numbers() -> [int] {
+    let t: [Syscall] = sc_table();
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(t) {
+        push(out, t[i].num);
+        i = i + 1;
+    }
+    return out;
+}

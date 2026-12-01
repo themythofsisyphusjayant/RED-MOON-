@@ -1,0 +1,124 @@
+struct IrqHandler {
+    src: int;
+    cb: fn(int) -> int;
+    enabled: bool;
+}
+
+struct IrqTable {
+    handlers: [IrqHandler];
+    dispatched: int;
+    unhandled: int;
+}
+
+fn irq_new() -> IrqTable {
+    return IrqTable { handlers: [], dispatched: 0, unhandled: 0 };
+}
+
+fn irq_find(t: IrqTable, src: int) -> int {
+    let mut i: int = 0;
+    while i < len(t.handlers) {
+        if t.handlers[i].src == src {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn irq_registered(t: IrqTable, src: int) -> bool {
+    return irq_find(t, src) >= 0;
+}
+
+fn irq_copy_handlers(hs: [IrqHandler]) -> [IrqHandler] {
+    let mut out: [IrqHandler] = [];
+    let mut i: int = 0;
+    while i < len(hs) {
+        push(out, hs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn irq_register(t: IrqTable, src: int, cb: fn(int) -> int) -> IrqTable {
+    if src < 0 || src > 15 {
+        fail("irq_register: source out of range 0..15");
+    }
+    let mut m: IrqTable = t;
+    let i: int = irq_find(m, src);
+    if i >= 0 {
+        let mut hs: [IrqHandler] = [];
+        let mut j: int = 0;
+        while j < len(m.handlers) {
+            if j == i {
+                push(hs, IrqHandler { src: src, cb: cb, enabled: true });
+            } else {
+                push(hs, m.handlers[j]);
+            }
+            j = j + 1;
+        }
+        m.handlers = hs;
+        return m;
+    }
+    push(m.handlers, IrqHandler { src: src, cb: cb, enabled: true });
+    return m;
+}
+
+fn irq_enable(t: IrqTable, src: int, on: bool) -> IrqTable {
+    let mut m: IrqTable = t;
+    let i: int = irq_find(m, src);
+    if i >= 0 {
+        let mut hs: [IrqHandler] = [];
+        let mut j: int = 0;
+        while j < len(m.handlers) {
+            if j == i {
+                let h: IrqHandler = m.handlers[j];
+                push(hs, IrqHandler { src: h.src, cb: h.cb, enabled: on });
+            } else {
+                push(hs, m.handlers[j]);
+            }
+            j = j + 1;
+        }
+        m.handlers = hs;
+    }
+    return m;
+}
+
+fn irq_is_enabled(t: IrqTable, src: int) -> bool {
+    let i: int = irq_find(t, src);
+    if i < 0 {
+        return false;
+    }
+    return t.handlers[i].enabled;
+}
+
+fn irq_decode(cause: int) -> (bool, int) {
+    if cause < 0 {
+        return (true, cause + 9223372036854775807 + 1);
+    }
+    return (false, cause);
+}
+
+fn irq_dispatch(t: IrqTable, cause: int) -> (int, IrqTable) {
+    let d = irq_decode(cause);
+    let mut m: IrqTable = t;
+    if !d.0 {
+        m.unhandled = m.unhandled + 1;
+        return (0 - 2, m);
+    }
+    let i: int = irq_find(m, d.1);
+    if i < 0 || !m.handlers[i].enabled {
+        m.unhandled = m.unhandled + 1;
+        return (0 - 1, m);
+    }
+    let f = m.handlers[i].cb;
+    m.dispatched = m.dispatched + 1;
+    return (f(d.1), m);
+}
+
+fn irq_dispatched(t: IrqTable) -> int {
+    return t.dispatched;
+}
+
+fn irq_unhandled(t: IrqTable) -> int {
+    return t.unhandled;
+}

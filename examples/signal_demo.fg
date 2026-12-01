@@ -1,0 +1,47 @@
+import "signal.fg";
+
+fn int_h(s: int) -> int {
+    return 200 + s;
+}
+
+fn term_h(s: int) -> int {
+    return 1500 + s;
+}
+
+fn main() {
+    let mut t: SigTable = sig_new();
+    let r1 = sig_register(t, 2, int_h);
+    println(r1.0);
+    t = r1.1;
+    let r2 = sig_register(t, 15, term_h);
+    println(r2.0);
+    t = r2.1;
+    let r3 = sig_register(t, 9, int_h);
+    println(r3.0);
+    t = r3.1;
+    println(sig_name(2));
+    println(sig_name(9));
+    println(sig_name(99));
+    let q1 = sig_raise(t, 2);
+    t = q1.1;
+    let q2 = sig_raise(t, 15);
+    t = q2.1;
+    let q3 = sig_raise(t, 9);
+    println(q3.0);
+    t = q3.1;
+    println(sig_pending(t));
+    println(sig_killed(t));
+    let d1 = sig_dispatch(t);
+    println(d1.0);
+    t = d1.1;
+    let d2 = sig_dispatch(t);
+    println(d2.0);
+    t = d2.1;
+    let d3 = sig_dispatch(t);
+    println(d3.0);
+    t = d3.1;
+    println(sig_delivered(t));
+    println(sig_pending(t));
+    let d4 = sig_dispatch(t);
+    println(d4.0);
+}

@@ -1,0 +1,44 @@
+import "driver.fg";
+
+fn uart_probe(id: int) -> int {
+    return 0;
+}
+
+fn uart_remove(id: int) -> int {
+    return 0;
+}
+
+fn bad_probe(id: int) -> int {
+    return 5;
+}
+
+fn main() {
+    let mut t: DrvTable = drv_new();
+    let r1 = drv_register(t, "uart", uart_probe, uart_remove);
+    println(r1.0);
+    t = r1.1;
+    let r2 = drv_register(t, "blk", bad_probe, uart_remove);
+    println(r2.0);
+    t = r2.1;
+    let r3 = drv_register(t, "uart", uart_probe, uart_remove);
+    println(r3.0);
+    t = r3.1;
+    println(drv_count(t));
+    let p1 = drv_probe(t, "uart", 0);
+    println(p1.0);
+    t = p1.1;
+    let p2 = drv_probe(t, "blk", 1);
+    println(p2.0);
+    t = p2.1;
+    println(drv_state(t, "blk"));
+    let p3 = drv_probe(t, "nope", 0);
+    println(p3.0);
+    println(drv_probed_count(t));
+    let rm1 = drv_remove(t, "uart", 0);
+    println(rm1.0);
+    t = rm1.1;
+    println(drv_state(t, "uart"));
+    println(drv_probed_count(t));
+    let rm2 = drv_remove(t, "uart", 0);
+    println(rm2.0);
+}

@@ -1,0 +1,23 @@
+import "dtb.fg";
+
+fn main() {
+    let dtb_bytes: [int] = [208, 13, 254, 237, 0, 0, 0, 163, 0, 0, 0, 56, 0, 0, 0, 132, 0, 0, 0, 40, 0, 0, 0, 17, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 31, 0, 0, 0, 76, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 15, 0, 0, 0, 1, 0, 0, 0, 1, 99, 112, 117, 0, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 27, 0, 0, 0, 7, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 9, 35, 97, 100, 100, 114, 101, 115, 115, 45, 99, 101, 108, 108, 115, 0, 35, 115, 105, 122, 101, 45, 99, 101, 108, 108, 115, 0, 114, 101, 103, 0];
+    let p = dtb_parse(dtb_bytes);
+    println(p.0);
+    let d: Dtb = p.1;
+    println(d.version);
+    println(d.totalsize);
+    println(d.struct_off);
+    println(d.strings_off);
+    println(dtb_count_nodes(dtb_bytes, d));
+    println(dtb_count_props(dtb_bytes, d));
+    let a = dtb_prop_u32(dtb_bytes, d, [], [35, 97, 100, 100, 114, 101, 115, 115, 45, 99, 101, 108, 108, 115]);
+    println(a.0);
+    println(a.1);
+    let r = dtb_prop_u32(dtb_bytes, d, [99, 112, 117], [114, 101, 103]);
+    println(r.0);
+    println(r.1);
+    let m = dtb_prop_u32(dtb_bytes, d, [], [114, 101, 103]);
+    println(m.0);
+    println(m.1);
+}

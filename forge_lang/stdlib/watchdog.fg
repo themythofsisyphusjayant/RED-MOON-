@@ -1,0 +1,62 @@
+struct Watchdog {
+    timeout_us: int;
+    last_pet_us: int;
+    armed: bool;
+    expiries: int;
+}
+
+fn wd_new(timeout_us: int) -> Watchdog {
+    if timeout_us <= 0 {
+        fail("wd_new: timeout must be positive");
+    }
+    return Watchdog { timeout_us: timeout_us, last_pet_us: 0, armed: false, expiries: 0 };
+}
+
+fn wd_arm(w: Watchdog, now_us: int) -> Watchdog {
+    return Watchdog { timeout_us: w.timeout_us, last_pet_us: now_us, armed: true, expiries: w.expiries };
+}
+
+fn wd_pet(w: Watchdog, now_us: int) -> Watchdog {
+    if !w.armed {
+        return w;
+    }
+    return Watchdog { timeout_us: w.timeout_us, last_pet_us: now_us, armed: true, expiries: w.expiries };
+}
+
+fn wd_disarm(w: Watchdog) -> Watchdog {
+    return Watchdog { timeout_us: w.timeout_us, last_pet_us: w.last_pet_us, armed: false, expiries: w.expiries };
+}
+
+fn wd_expired(w: Watchdog, now_us: int) -> bool {
+    if !w.armed {
+        return false;
+    }
+    return now_us - w.last_pet_us >= w.timeout_us;
+}
+
+fn wd_remaining(w: Watchdog, now_us: int) -> int {
+    if !w.armed {
+        return 0 - 1;
+    }
+    let r: int = w.timeout_us - (now_us - w.last_pet_us);
+    if r < 0 {
+        return 0;
+    }
+    return r;
+}
+
+fn wd_check(w: Watchdog, now_us: int) -> (bool, Watchdog) {
+    if !wd_expired(w, now_us) {
+        return (false, w);
+    }
+    let n: Watchdog = Watchdog { timeout_us: w.timeout_us, last_pet_us: now_us, armed: true, expiries: w.expiries + 1 };
+    return (true, n);
+}
+
+fn wd_expiries(w: Watchdog) -> int {
+    return w.expiries;
+}
+
+fn wd_armed(w: Watchdog) -> bool {
+    return w.armed;
+}
