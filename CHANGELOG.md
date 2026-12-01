@@ -8,6 +8,21 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Top-500 #86 — page-table helpers (1 Dec 2026, library slice, no
+  compiler change): `pagetable.fg` — flat single-level page table in
+  the RISC-V Sv39 flavour (512 entries, 4096-byte pages, Sv39 PTE
+  packing (ppn << 10) | flags, V=1 R=2 W=4 X=8 U=16 G=32 A=64 D=128):
+  `pt_new` / `pt_new_cap`, `pt_map` / `pt_unmap` / `pt_protect`
+  (page-aligned va; errors as values incl. W-without-R rejected),
+  `pt_translate` / `pt_flags` / `pt_check` / `pt_is_mapped` (any
+  address in the page), `pt_count`, `pt_vpn` / `pt_offset` /
+  `pt_align_down`, `pt_entry_pack` / `pt_entry_ppn` /
+  `pt_entry_flags`, `pt_perm_str`. Own test
+  tests/test_pagetable_v1.py 30/30 ALL PASS both compilers; full
+  suite hosted sole failure the known scope_demo
+  println-interleaving flake (8/8 direct reruns clean), python PASS
+  0 failures. HAVE 411/500 (82.2%).
+
 - Daily-ten 30 Nov 2026 (normal 10+10 rule): 10 libraries + 10 native
   OS apps, all verified under both compilers, fmt-clean, ASan-clean
   on demos. Libraries (documented v1-limit extensions; pure .fg):

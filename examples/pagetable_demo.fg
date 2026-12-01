@@ -1,0 +1,34 @@
+import "pagetable.fg";
+
+fn main() {
+    let t0 = pt_new();
+    println(pt_count(t0));
+    let m1 = pt_map(t0, 4096, 32768, 10);
+    println(m1.0);
+    let t1: PageTable = m1.1;
+    println(pt_count(t1));
+    println(pt_translate(t1, 4096));
+    println(pt_translate(t1, 4100));
+    println(pt_perm_str(pt_flags(t1, 4096)));
+    println(pt_check(t1, 4096, 1));
+    let m2 = pt_map(t1, 8192, 36864, 6);
+    println(m2.0);
+    let t2: PageTable = m2.1;
+    let m3 = pt_map(t2, 12288, 40960, 22);
+    println(m3.0);
+    let t3: PageTable = m3.1;
+    println(pt_count(t3));
+    println(pt_translate(t3, 12288));
+    println(pt_perm_str(pt_flags(t3, 12288)));
+    let p1 = pt_protect(t3, 8192, 2);
+    println(p1.0);
+    let t4: PageTable = p1.1;
+    println(pt_check(t4, 8192, 1));
+    println(pt_check(t4, 8192, 0));
+    let u1 = pt_unmap(t4, 12288);
+    println(u1.0);
+    let t5: PageTable = u1.1;
+    println(pt_count(t5));
+    println(pt_is_mapped(t5, 12288));
+    println(pt_translate(t5, 12288));
+}

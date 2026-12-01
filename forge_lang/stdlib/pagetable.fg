@@ -1,0 +1,230 @@
+struct PageTable {
+    entries: [int];
+    mapped: int;
+}
+
+fn pt_zero_entries(n: int) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(out, 0);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn pt_new() -> PageTable {
+    return PageTable { entries: pt_zero_entries(512), mapped: 0 };
+}
+
+fn pt_new_cap(n: int) -> (bool, PageTable) {
+    if n < 1 || n > 512 {
+        return (false, PageTable { entries: [], mapped: 0 });
+    }
+    return (true, PageTable { entries: pt_zero_entries(n), mapped: 0 });
+}
+
+fn pt_vpn(va: int) -> int {
+    return va >> 12;
+}
+
+fn pt_offset(va: int) -> int {
+    return va & 4095;
+}
+
+fn pt_align_down(va: int) -> int {
+    return va - pt_offset(va);
+}
+
+fn pt_entry_pack(pa: int, flags: int) -> int {
+    return pa >> 12 << 10 | flags;
+}
+
+fn pt_entry_ppn(entry: int) -> int {
+    return entry >> 10;
+}
+
+fn pt_entry_flags(entry: int) -> int {
+    return entry & 1023;
+}
+
+fn pt_flags_ok(flags: int) -> bool {
+    if flags < 0 || flags > 255 {
+        return false;
+    }
+    if (flags & 4) != 0 && (flags & 2) == 0 {
+        return false;
+    }
+    return true;
+}
+
+fn pt_copy_entries(e: [int]) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(e) {
+        push(out, e[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn pt_va_ok(t: PageTable, va: int) -> int {
+    if va < 0 {
+        return -2;
+    }
+    if (va & 4095) != 0 {
+        return -1;
+    }
+    if pt_vpn(va) >= len(t.entries) {
+        return -2;
+    }
+    return 0;
+}
+
+fn pt_addr_ok(t: PageTable, va: int) -> int {
+    if va < 0 {
+        return -2;
+    }
+    if pt_vpn(va) >= len(t.entries) {
+        return -2;
+    }
+    return 0;
+}
+
+fn pt_map(t: PageTable, va: int, pa: int, flags: int) -> (int, PageTable) {
+    let vok: int = pt_va_ok(t, va);
+    if vok == -1 {
+        return (-1, t);
+    }
+    if vok == -2 {
+        return (-3, t);
+    }
+    if pa < 0 || (pa & 4095) != 0 {
+        return (-2, t);
+    }
+    if !pt_flags_ok(flags) {
+        return (-5, t);
+    }
+    let vpn: int = pt_vpn(va);
+    if (t.entries[vpn] & 1) != 0 {
+        return (-4, t);
+    }
+    let mut entries: [int] = pt_copy_entries(t.entries);
+    entries[vpn] = pt_entry_pack(pa, flags | 1);
+    return (0, PageTable { entries: entries, mapped: t.mapped + 1 });
+}
+
+fn pt_unmap(t: PageTable, va: int) -> (int, PageTable) {
+    let vok: int = pt_va_ok(t, va);
+    if vok == -1 {
+        return (-1, t);
+    }
+    if vok == -2 {
+        return (-2, t);
+    }
+    let vpn: int = pt_vpn(va);
+    if (t.entries[vpn] & 1) == 0 {
+        return (-3, t);
+    }
+    let mut entries: [int] = pt_copy_entries(t.entries);
+    entries[vpn] = 0;
+    return (0, PageTable { entries: entries, mapped: t.mapped - 1 });
+}
+
+fn pt_protect(t: PageTable, va: int, flags: int) -> (int, PageTable) {
+    let vok: int = pt_va_ok(t, va);
+    if vok == -1 {
+        return (-1, t);
+    }
+    if vok == -2 {
+        return (-2, t);
+    }
+    if !pt_flags_ok(flags) {
+        return (-4, t);
+    }
+    let vpn: int = pt_vpn(va);
+    let entry: int = t.entries[vpn];
+    if (entry & 1) == 0 {
+        return (-3, t);
+    }
+    let mut entries: [int] = pt_copy_entries(t.entries);
+    entries[vpn] = pt_entry_pack(pt_entry_ppn(entry) << 12, flags | 1);
+    return (0, PageTable { entries: entries, mapped: t.mapped });
+}
+
+fn pt_translate(t: PageTable, va: int) -> int {
+    if pt_addr_ok(t, va) != 0 {
+        return -2;
+    }
+    let entry: int = t.entries[pt_vpn(va)];
+    if (entry & 1) == 0 {
+        return -1;
+    }
+    return (pt_entry_ppn(entry) << 12) + pt_offset(va);
+}
+
+fn pt_flags(t: PageTable, va: int) -> int {
+    if pt_addr_ok(t, va) != 0 {
+        return -2;
+    }
+    let entry: int = t.entries[pt_vpn(va)];
+    if (entry & 1) == 0 {
+        return -1;
+    }
+    return pt_entry_flags(entry) & 254;
+}
+
+fn pt_check(t: PageTable, va: int, access: int) -> int {
+    if pt_addr_ok(t, va) != 0 {
+        return -2;
+    }
+    let entry: int = t.entries[pt_vpn(va)];
+    if (entry & 1) == 0 {
+        return -1;
+    }
+    let mut want: int = 0;
+    if access == 0 {
+        want = 2;
+    } else if access == 1 {
+        want = 4;
+    } else if access == 2 {
+        want = 8;
+    } else {
+        return 0;
+    }
+    if (entry & want) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn pt_is_mapped(t: PageTable, va: int) -> bool {
+    if pt_addr_ok(t, va) != 0 {
+        return false;
+    }
+    return (t.entries[pt_vpn(va)] & 1) != 0;
+}
+
+fn pt_count(t: PageTable) -> int {
+    return t.mapped;
+}
+
+fn pt_perm_str(flags: int) -> str {
+    let mut s: str = "";
+    if (flags & 2) != 0 {
+        s = s + "r";
+    } else {
+        s = s + "-";
+    }
+    if (flags & 4) != 0 {
+        s = s + "w";
+    } else {
+        s = s + "-";
+    }
+    if (flags & 8) != 0 {
+        s = s + "x";
+    } else {
+        s = s + "-";
+    }
+    return s;
+}
