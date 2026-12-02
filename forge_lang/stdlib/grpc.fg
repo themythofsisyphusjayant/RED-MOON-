@@ -1,0 +1,155 @@
+struct GrpcMsg {
+    compressed: bool;
+    len: int;
+    data: [int];
+    ok: bool;
+}
+
+struct GrpcMethod {
+    service: str;
+    method: str;
+}
+
+struct GrpcRegistry {
+    methods: [GrpcMethod];
+}
+
+fn grpc_status_name(code: int) -> str {
+    if code == 0 {
+        return "OK";
+    }
+    if code == 1 {
+        return "CANCELLED";
+    }
+    if code == 2 {
+        return "UNKNOWN";
+    }
+    if code == 3 {
+        return "INVALID_ARGUMENT";
+    }
+    if code == 4 {
+        return "DEADLINE_EXCEEDED";
+    }
+    if code == 5 {
+        return "NOT_FOUND";
+    }
+    if code == 6 {
+        return "ALREADY_EXISTS";
+    }
+    if code == 7 {
+        return "PERMISSION_DENIED";
+    }
+    if code == 8 {
+        return "RESOURCE_EXHAUSTED";
+    }
+    if code == 9 {
+        return "FAILED_PRECONDITION";
+    }
+    if code == 10 {
+        return "ABORTED";
+    }
+    if code == 11 {
+        return "OUT_OF_RANGE";
+    }
+    if code == 12 {
+        return "UNIMPLEMENTED";
+    }
+    if code == 13 {
+        return "INTERNAL";
+    }
+    if code == 14 {
+        return "UNAVAILABLE";
+    }
+    if code == 15 {
+        return "DATA_LOSS";
+    }
+    if code == 16 {
+        return "UNAUTHENTICATED";
+    }
+    return "unknown";
+}
+
+fn grpc_frame(data: [int]) -> [int] {
+    let n: int = len(data);
+    let mut out: [int] = [];
+    push(out, 0);
+    push(out, n / 16777216 % 256);
+    push(out, n / 65536 % 256);
+    push(out, n / 256 % 256);
+    push(out, n % 256);
+    let mut i: int = 0;
+    while i < n {
+        push(out, data[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn grpc_parse(frame: [int]) -> GrpcMsg {
+    let bad: GrpcMsg = GrpcMsg { compressed: false, len: 0, data: [], ok: false };
+    if len(frame) < 5 {
+        return bad;
+    }
+    if frame[0] != 0 {
+        return bad;
+    }
+    let n: int = frame[1] * 16777216 + frame[2] * 65536 + frame[3] * 256 + frame[4];
+    if len(frame) != 5 + n {
+        return bad;
+    }
+    let mut data: [int] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(data, frame[5 + i]);
+        i = i + 1;
+    }
+    return GrpcMsg { compressed: false, len: n, data: data, ok: true };
+}
+
+fn grpc_frame_len(frame: [int]) -> int {
+    if len(frame) < 5 {
+        return 0 - 1;
+    }
+    return frame[1] * 16777216 + frame[2] * 65536 + frame[3] * 256 + frame[4];
+}
+
+fn grpc_path(service: str, method: str) -> str {
+    return "/" + service + "/" + method;
+}
+
+fn grpc_registry_new() -> GrpcRegistry {
+    return GrpcRegistry { methods: [] };
+}
+
+fn grpc_register(r: GrpcRegistry, service: str, method: str) -> (bool, GrpcRegistry) {
+    let mut i: int = 0;
+    while i < len(r.methods) {
+        if r.methods[i].service == service && r.methods[i].method == method {
+            return (false, r);
+        }
+        i = i + 1;
+    }
+    let mut methods: [GrpcMethod] = [];
+    i = 0;
+    while i < len(r.methods) {
+        push(methods, r.methods[i]);
+        i = i + 1;
+    }
+    push(methods, GrpcMethod { service: service, method: method });
+    return (true, GrpcRegistry { methods: methods });
+}
+
+fn grpc_lookup(r: GrpcRegistry, service: str, method: str) -> bool {
+    let mut i: int = 0;
+    while i < len(r.methods) {
+        if r.methods[i].service == service && r.methods[i].method == method {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn grpc_count(r: GrpcRegistry) -> int {
+    return len(r.methods);
+}

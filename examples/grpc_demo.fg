@@ -1,0 +1,36 @@
+import "grpc.fg";
+
+fn main() {
+    let f = grpc_frame([1, 2, 3]);
+    println(len(f));
+    println(f[0]);
+    println(f[4]);
+    println(grpc_frame_len(f));
+    let m = grpc_parse(f);
+    println(m.ok);
+    println(m.compressed);
+    println(m.len);
+    println(m.data[0]);
+    println(m.data[2]);
+    println(grpc_status_name(0));
+    println(grpc_status_name(5));
+    println(grpc_status_name(14));
+    println(grpc_status_name(99));
+    println(grpc_path("greeter", "SayHello"));
+    let mut r: GrpcRegistry = grpc_registry_new();
+    let a = grpc_register(r, "greeter", "SayHello");
+    println(a.0);
+    r = a.1;
+    let b = grpc_register(r, "greeter", "SayHello");
+    println(b.0);
+    let c = grpc_register(r, "greeter", "SayGoodbye");
+    println(c.0);
+    r = c.1;
+    println(grpc_count(r));
+    println(grpc_lookup(r, "greeter", "SayHello"));
+    println(grpc_lookup(r, "greeter", "SayNothing"));
+    let bad = grpc_parse([0, 0, 0, 0, 3, 1, 2]);
+    println(bad.ok);
+    let bad2 = grpc_parse([1, 0, 0, 0, 0]);
+    println(bad2.ok);
+}

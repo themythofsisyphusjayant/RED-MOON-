@@ -1,0 +1,146 @@
+struct H2Frame {
+    len: int;
+    typ: int;
+    flags: int;
+    sid: int;
+    payload: [int];
+    ok: bool;
+}
+
+fn h2_type_name(typ: int) -> str {
+    if typ == 0 {
+        return "DATA";
+    }
+    if typ == 1 {
+        return "HEADERS";
+    }
+    if typ == 2 {
+        return "PRIORITY";
+    }
+    if typ == 3 {
+        return "RST_STREAM";
+    }
+    if typ == 4 {
+        return "SETTINGS";
+    }
+    if typ == 5 {
+        return "PUSH_PROMISE";
+    }
+    if typ == 6 {
+        return "PING";
+    }
+    if typ == 7 {
+        return "GOAWAY";
+    }
+    if typ == 8 {
+        return "WINDOW_UPDATE";
+    }
+    if typ == 9 {
+        return "CONTINUATION";
+    }
+    return "unknown";
+}
+
+fn h2_is_control(typ: int) -> bool {
+    if typ == 4 || typ == 6 || typ == 7 || typ == 8 {
+        return true;
+    }
+    return false;
+}
+
+fn h2_u24(b: [int], off: int) -> int {
+    if off < 0 || off + 2 >= len(b) {
+        return 0 - 1;
+    }
+    return b[off] * 65536 + b[off + 1] * 256 + b[off + 2];
+}
+
+fn h2_u32(b: [int], off: int) -> int {
+    if off < 0 || off + 3 >= len(b) {
+        return 0 - 1;
+    }
+    return b[off] * 16777216 + b[off + 1] * 65536 + b[off + 2] * 256 + b[off + 3];
+}
+
+fn h2_encode(typ: int, flags: int, sid: int, payload: [int]) -> [int] {
+    if typ < 0 || typ > 9 {
+        fail("h2_encode: unknown frame type");
+    }
+    if flags < 0 || flags > 255 {
+        fail("h2_encode: flags out of range 0..255");
+    }
+    if sid < 0 || sid > 2147483647 {
+        fail("h2_encode: stream id out of range");
+    }
+    if len(payload) > 16777215 {
+        fail("h2_encode: payload over 24-bit length");
+    }
+    let n: int = len(payload);
+    let mut out: [int] = [];
+    push(out, n / 65536);
+    push(out, n / 256 % 256);
+    push(out, n % 256);
+    push(out, typ);
+    push(out, flags);
+    push(out, sid / 16777216 % 128);
+    push(out, sid / 65536 % 256);
+    push(out, sid / 256 % 256);
+    push(out, sid % 256);
+    let mut i: int = 0;
+    while i < len(payload) {
+        push(out, payload[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn h2_decode(frame: [int]) -> H2Frame {
+    if len(frame) < 9 {
+        return H2Frame { len: 0, typ: 0, flags: 0, sid: 0, payload: [], ok: false };
+    }
+    let n: int = h2_u24(frame, 0);
+    if n < 0 || len(frame) != 9 + n {
+        return H2Frame { len: 0, typ: 0, flags: 0, sid: 0, payload: [], ok: false };
+    }
+    let sid: int = h2_u32(frame, 5) % 2147483648;
+    let mut payload: [int] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(payload, frame[9 + i]);
+        i = i + 1;
+    }
+    return H2Frame { len: n, typ: frame[3], flags: frame[4], sid: sid, payload: payload, ok: true };
+}
+
+fn h2_payload_len(frame: [int]) -> int {
+    if len(frame) < 9 {
+        return 0 - 1;
+    }
+    return h2_u24(frame, 0);
+}
+
+fn h2_settings_entry(id: int, val: int) -> [int] {
+    if id < 0 || id > 65535 || val < 0 {
+        fail("h2_settings_entry: id out of range 0..65535");
+    }
+    let mut out: [int] = [];
+    push(out, id / 256);
+    push(out, id % 256);
+    push(out, val / 16777216 % 256);
+    push(out, val / 65536 % 256);
+    push(out, val / 256 % 256);
+    push(out, val % 256);
+    return out;
+}
+
+fn h2_settings_get(payload: [int], id: int) -> int {
+    let mut i: int = 0;
+    while i + 5 < len(payload) {
+        let got: int = payload[i] * 256 + payload[i + 1];
+        if got == id {
+            return payload[i + 2] * 16777216 + payload[i + 3] * 65536 + payload[i + 4] * 256 + payload[i + 5];
+        }
+        i = i + 6;
+    }
+    return 0 - 1;
+}

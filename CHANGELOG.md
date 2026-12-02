@@ -23,6 +23,32 @@ without a major version bump (see docs/STABILITY.md).
   println-interleaving flake (8/8 direct reruns clean), python PASS
   0 failures. HAVE 411/500 (82.2%).
 
+- Daily-ten 2 Dec 2026 (normal 10+10 rule): 10 libraries + 10 native
+  OS apps, all verified under both compilers, fmt-clean, ASan-clean
+  on demos. Libraries (pure .fg): `panic.fg` (Top-500 #100, register
+  dump over the 32 RISC-V regs + mcause names; test_panic_v1.py
+  26/26), `inotify.fg` (#183, watch table + event queue;
+  test_inotify_v1.py 26/26), `flock.fg` (#185, shared/exclusive lock
+  table; test_flock_v1.py 24/24), `nbio.fg` (#199, async I/O
+  completion queue; test_nbio_v1.py 20/20; NOTE: completion is
+  remembered in a separate done list so nb_pending stays correct
+  after the queue is drained), `socket.fg` (#201, BSD-socket model
+  with a loopback buffer; test_socket_v1.py 30/30; NOTE: the API
+  prefix is skt_, not sk_ — the emitted C names sk_new/sk_find
+  collide with OpenSSL's sk_ stack macros), `http2.fg` (#203, frame
+  encode/decode + SETTINGS; test_http2_v1.py 26/26),
+  `websocket.fg` (#204, RFC 6455 framing + masking;
+  test_websocket_v1.py 26/26), `dns.fg` (#205, RFC 1035 messages;
+  test_dns_v1.py 26/26), `grpc.fg` (#210, 5-byte frames + status
+  codes + method registry; test_grpc_v1.py 20/20), `mqtt.fg` (#211,
+  v3.1.1 packets + CONNECT/PUBLISH builders; test_mqtt_v1.py 28/28).
+  252 own-test checks total. Full suite: hosted PASS (0 failures),
+  python PASS (0 failures).
+  OS apps (MOON-OS, tests/test_daily_20261202_os.py 40 checks,
+  0 failures, both compilers): factorial, palindrome, anagram, temp,
+  interest, quadratic, matrix, reverse, vowel, hanoi. Top-500 HAVE
+  411 -> 421/500 (84.2%). No compiler change.
+
 - Daily-ten 30 Nov 2026 (normal 10+10 rule): 10 libraries + 10 native
   OS apps, all verified under both compilers, fmt-clean, ASan-clean
   on demos. Libraries (documented v1-limit extensions; pure .fg):

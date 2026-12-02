@@ -1,0 +1,127 @@
+struct IoReq {
+    id: int;
+    kind: int;
+    fd: int;
+    len: int;
+}
+
+struct IoCqe {
+    id: int;
+    res: int;
+    done: bool;
+}
+
+struct Nbio {
+    reqs: [IoReq];
+    cqes: [IoCqe];
+    done: [int];
+    next_id: int;
+}
+
+fn nb_new() -> Nbio {
+    return Nbio { reqs: [], cqes: [], done: [], next_id: 1 };
+}
+
+fn nb_kind_name(kind: int) -> str {
+    if kind == 0 {
+        return "read";
+    }
+    if kind == 1 {
+        return "write";
+    }
+    return "unknown";
+}
+
+fn nb_find_req(t: Nbio, id: int) -> int {
+    let mut i: int = 0;
+    while i < len(t.reqs) {
+        if t.reqs[i].id == id {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn nb_is_done(t: Nbio, id: int) -> bool {
+    let mut i: int = 0;
+    while i < len(t.done) {
+        if t.done[i] == id {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn nb_submit(t: Nbio, kind: int, fd: int, len: int) -> (int, Nbio) {
+    if kind != 0 && kind != 1 {
+        return (0 - 1, t);
+    }
+    if fd < 0 || len <= 0 {
+        return (0 - 1, t);
+    }
+    let id: int = t.next_id;
+    let mut reqs: [IoReq] = [];
+    let mut i: int = 0;
+    while i < len(t.reqs) {
+        push(reqs, t.reqs[i]);
+        i = i + 1;
+    }
+    push(reqs, IoReq { id: id, kind: kind, fd: fd, len: len });
+    return (id, Nbio { reqs: reqs, cqes: t.cqes, done: t.done, next_id: id + 1 });
+}
+
+fn nb_complete(t: Nbio, id: int, res: int) -> (bool, Nbio) {
+    if nb_find_req(t, id) < 0 {
+        return (false, t);
+    }
+    if nb_is_done(t, id) {
+        return (false, t);
+    }
+    let mut cqes: [IoCqe] = [];
+    let mut i: int = 0;
+    while i < len(t.cqes) {
+        push(cqes, t.cqes[i]);
+        i = i + 1;
+    }
+    push(cqes, IoCqe { id: id, res: res, done: true });
+    let mut done: [int] = [];
+    let mut j: int = 0;
+    while j < len(t.done) {
+        push(done, t.done[j]);
+        j = j + 1;
+    }
+    push(done, id);
+    return (true, Nbio { reqs: t.reqs, cqes: cqes, done: done, next_id: t.next_id });
+}
+
+fn nb_poll(t: Nbio) -> (bool, IoCqe, Nbio) {
+    if len(t.cqes) == 0 {
+        return (false, IoCqe { id: 0, res: 0, done: false }, t);
+    }
+    let c: IoCqe = t.cqes[0];
+    let mut cqes: [IoCqe] = [];
+    let mut i: int = 1;
+    while i < len(t.cqes) {
+        push(cqes, t.cqes[i]);
+        i = i + 1;
+    }
+    return (true, c, Nbio { reqs: t.reqs, cqes: cqes, done: t.done, next_id: t.next_id });
+}
+
+fn nb_pending(t: Nbio) -> int {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i < len(t.reqs) {
+        if !nb_is_done(t, t.reqs[i].id) {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn nb_done(t: Nbio) -> int {
+    return len(t.cqes);
+}

@@ -1,0 +1,152 @@
+struct Watch {
+    wd: int;
+    path: str;
+    mask: int;
+}
+
+struct InEvent {
+    wd: int;
+    kind: int;
+    name: str;
+}
+
+struct Inotify {
+    watches: [Watch];
+    events: [InEvent];
+    next_wd: int;
+}
+
+fn in_new() -> Inotify {
+    return Inotify { watches: [], events: [], next_wd: 1 };
+}
+
+fn in_kind_bit(kind: int) -> int {
+    if kind == 1 {
+        return 1;
+    }
+    if kind == 2 {
+        return 2;
+    }
+    if kind == 3 {
+        return 4;
+    }
+    if kind == 4 || kind == 5 {
+        return 8;
+    }
+    return 0;
+}
+
+fn in_kind_name(kind: int) -> str {
+    if kind == 1 {
+        return "create";
+    }
+    if kind == 2 {
+        return "modify";
+    }
+    if kind == 3 {
+        return "delete";
+    }
+    if kind == 4 {
+        return "moved_from";
+    }
+    if kind == 5 {
+        return "moved_to";
+    }
+    return "unknown";
+}
+
+fn in_find_watch(t: Inotify, wd: int) -> int {
+    let mut i: int = 0;
+    while i < len(t.watches) {
+        if t.watches[i].wd == wd {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn in_add_watch(t: Inotify, path: str, mask: int) -> (int, Inotify) {
+    if len(path) == 0 {
+        fail("in_add_watch: empty path");
+    }
+    if mask == 0 {
+        fail("in_add_watch: mask must be non-zero");
+    }
+    let mut i: int = 0;
+    while i < len(t.watches) {
+        if t.watches[i].path == path {
+            return (t.watches[i].wd, t);
+        }
+        i = i + 1;
+    }
+    let wd: int = t.next_wd;
+    let mut watches: [Watch] = [];
+    i = 0;
+    while i < len(t.watches) {
+        push(watches, t.watches[i]);
+        i = i + 1;
+    }
+    push(watches, Watch { wd: wd, path: path, mask: mask });
+    return (wd, Inotify { watches: watches, events: t.events, next_wd: wd + 1 });
+}
+
+fn in_remove_watch(t: Inotify, wd: int) -> (bool, Inotify) {
+    let at: int = in_find_watch(t, wd);
+    if at < 0 {
+        return (false, t);
+    }
+    let mut watches: [Watch] = [];
+    let mut i: int = 0;
+    while i < len(t.watches) {
+        if i != at {
+            push(watches, t.watches[i]);
+        }
+        i = i + 1;
+    }
+    return (true, Inotify { watches: watches, events: t.events, next_wd: t.next_wd });
+}
+
+fn in_emit(t: Inotify, wd: int, kind: int, name: str) -> (bool, Inotify) {
+    let at: int = in_find_watch(t, wd);
+    if at < 0 {
+        return (false, t);
+    }
+    let bit: int = in_kind_bit(kind);
+    if bit == 0 {
+        fail("in_emit: unknown event kind");
+    }
+    if (t.watches[at].mask & bit) == 0 {
+        return (false, t);
+    }
+    let mut events: [InEvent] = [];
+    let mut i: int = 0;
+    while i < len(t.events) {
+        push(events, t.events[i]);
+        i = i + 1;
+    }
+    push(events, InEvent { wd: wd, kind: kind, name: name });
+    return (true, Inotify { watches: t.watches, events: events, next_wd: t.next_wd });
+}
+
+fn in_poll(t: Inotify) -> (bool, InEvent, Inotify) {
+    if len(t.events) == 0 {
+        return (false, InEvent { wd: 0, kind: 0, name: "" }, t);
+    }
+    let ev: InEvent = t.events[0];
+    let mut events: [InEvent] = [];
+    let mut i: int = 1;
+    while i < len(t.events) {
+        push(events, t.events[i]);
+        i = i + 1;
+    }
+    return (true, ev, Inotify { watches: t.watches, events: events, next_wd: t.next_wd });
+}
+
+fn in_pending(t: Inotify) -> int {
+    return len(t.events);
+}
+
+fn in_watches(t: Inotify) -> int {
+    return len(t.watches);
+}

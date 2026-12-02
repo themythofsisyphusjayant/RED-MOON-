@@ -1,0 +1,42 @@
+import "dns.fg";
+
+fn main() {
+    let h = dns_header(4660, false, 0, true, 1, 0);
+    println(len(h));
+    println(h[0]);
+    println(h[1]);
+    println(h[2]);
+    println(h[3]);
+    println(h[4]);
+    let p = dns_parse_header(h);
+    println(p.ok);
+    println(p.id);
+    println(p.qr);
+    println(p.rd);
+    println(p.qd);
+    println(p.an);
+    println(dns_rcode_name(p.rcode));
+    let name: [int] = [101, 120, 97, 109, 112, 108, 101, 46, 99, 111, 109];
+    let enc = dns_encode_name(name);
+    println(len(enc));
+    println(enc[0]);
+    println(enc[8]);
+    println(enc[9]);
+    println(enc[12]);
+    let dec = dns_decode_name(enc, 0);
+    println(dec.0);
+    println(len(dec.1));
+    println(dec.1[0]);
+    println(dec.1[7]);
+    println(dec.1[8]);
+    println(dns_qtype_name(1));
+    println(dns_qtype_name(28));
+    println(dns_qtype_name(99));
+    let ip = dns_a_record([93, 184, 216, 34]);
+    println(ip[0]);
+    println(ip[3]);
+    println(dns_u16([1, 2], 0));
+    println(dns_u16([1, 2], 1));
+    let sh = dns_parse_header([1, 2, 3]);
+    println(sh.ok);
+}

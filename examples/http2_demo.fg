@@ -1,0 +1,44 @@
+import "http2.fg";
+
+fn main() {
+    let f = h2_encode(4, 0, 0, []);
+    println(len(f));
+    println(h2_payload_len(f));
+    println(h2_u24(f, 0));
+    let d = h2_decode(f);
+    println(d.ok);
+    println(h2_type_name(d.typ));
+    println(d.sid);
+    let g = h2_encode(1, 5, 3, [10, 20, 30]);
+    println(len(g));
+    let dg = h2_decode(g);
+    println(dg.ok);
+    println(h2_type_name(dg.typ));
+    println(dg.flags);
+    println(dg.sid);
+    println(dg.payload[0]);
+    println(dg.payload[2]);
+    println(h2_is_control(4));
+    println(h2_is_control(1));
+    println(h2_type_name(99));
+    let bad = h2_decode([0, 0, 5, 1, 0, 0, 0, 0, 0]);
+    println(bad.ok);
+    let e1 = h2_settings_entry(3, 100);
+    let e2 = h2_settings_entry(4, 65535);
+    let mut p: [int] = [];
+    push(p, e1[0]);
+    push(p, e1[1]);
+    push(p, e1[2]);
+    push(p, e1[3]);
+    push(p, e1[4]);
+    push(p, e1[5]);
+    push(p, e2[0]);
+    push(p, e2[1]);
+    push(p, e2[2]);
+    push(p, e2[3]);
+    push(p, e2[4]);
+    push(p, e2[5]);
+    println(h2_settings_get(p, 3));
+    println(h2_settings_get(p, 4));
+    println(h2_settings_get(p, 9));
+}

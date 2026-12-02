@@ -1,0 +1,34 @@
+import "websocket.fg";
+
+fn main() {
+    let f = ws_encode(true, 1, [72, 105], false, []);
+    println(len(f));
+    println(f[0]);
+    println(f[1]);
+    let d = ws_decode(f);
+    println(d.ok);
+    println(d.fin);
+    println(ws_opcode_name(d.opcode));
+    println(d.payload[0]);
+    println(d.payload[1]);
+    let key: [int] = [1, 2, 3, 4];
+    let m = ws_encode(true, 2, [10, 20, 30, 40, 50], true, key);
+    println(len(m));
+    let dm = ws_decode(m);
+    println(dm.ok);
+    println(dm.masked);
+    println(dm.payload[0]);
+    println(dm.payload[4]);
+    let masked_bytes: [int] = ws_mask_apply([10, 20, 30, 40], key);
+    println(masked_bytes[0]);
+    println(masked_bytes[1]);
+    println(masked_bytes[2]);
+    println(masked_bytes[3]);
+    println(ws_is_control(9));
+    println(ws_is_control(1));
+    println(ws_opcode_name(8));
+    println(ws_close_code([3, 232, 65]));
+    println(ws_close_code([3]));
+    let bad = ws_decode([129, 5, 72]);
+    println(bad.ok);
+}

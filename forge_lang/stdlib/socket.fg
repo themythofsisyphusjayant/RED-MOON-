@@ -1,0 +1,193 @@
+struct Sock {
+    fd: int;
+    family: int;
+    typ: int;
+    state: int;
+    port: int;
+}
+
+struct Sockets {
+    socks: [Sock];
+    loopback: [int];
+    next_fd: int;
+}
+
+fn skt_new() -> Sockets {
+    return Sockets { socks: [], loopback: [], next_fd: 3 };
+}
+
+fn skt_state_name(state: int) -> str {
+    if state == 0 {
+        return "closed";
+    }
+    if state == 1 {
+        return "created";
+    }
+    if state == 2 {
+        return "bound";
+    }
+    if state == 3 {
+        return "listening";
+    }
+    if state == 4 {
+        return "connected";
+    }
+    return "unknown";
+}
+
+fn skt_find(t: Sockets, fd: int) -> int {
+    let mut i: int = 0;
+    while i < len(t.socks) {
+        if t.socks[i].fd == fd {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn skt_copy_socks(s: [Sock]) -> [Sock] {
+    let mut out: [Sock] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, s[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn skt_socket(t: Sockets, family: int, typ: int) -> (int, Sockets) {
+    if family != 2 && family != 10 {
+        return (0 - 1, t);
+    }
+    if typ != 1 && typ != 2 {
+        return (0 - 1, t);
+    }
+    let fd: int = t.next_fd;
+    let mut socks: [Sock] = skt_copy_socks(t.socks);
+    push(socks, Sock { fd: fd, family: family, typ: typ, state: 1, port: 0 });
+    return (fd, Sockets { socks: socks, loopback: t.loopback, next_fd: fd + 1 });
+}
+
+fn skt_set_state(t: Sockets, at: int, state: int, port: int) -> Sockets {
+    let mut socks: [Sock] = skt_copy_socks(t.socks);
+    let old: Sock = socks[at];
+    socks[at] = Sock { fd: old.fd, family: old.family, typ: old.typ, state: state, port: port };
+    return Sockets { socks: socks, loopback: t.loopback, next_fd: t.next_fd };
+}
+
+fn skt_bind(t: Sockets, fd: int, port: int) -> (bool, Sockets) {
+    if port < 0 || port > 65535 {
+        fail("skt_bind: port out of range 0..65535");
+    }
+    let at: int = skt_find(t, fd);
+    if at < 0 {
+        return (false, t);
+    }
+    if t.socks[at].state != 1 {
+        return (false, t);
+    }
+    return (true, skt_set_state(t, at, 2, port));
+}
+
+fn skt_listen(t: Sockets, fd: int, backlog: int) -> (bool, Sockets) {
+    let at: int = skt_find(t, fd);
+    if at < 0 {
+        return (false, t);
+    }
+    if t.socks[at].state != 2 || backlog <= 0 {
+        return (false, t);
+    }
+    return (true, skt_set_state(t, at, 3, t.socks[at].port));
+}
+
+fn skt_connect(t: Sockets, fd: int, port: int) -> (bool, Sockets) {
+    if port < 0 || port > 65535 {
+        fail("skt_connect: port out of range 0..65535");
+    }
+    let at: int = skt_find(t, fd);
+    if at < 0 {
+        return (false, t);
+    }
+    let st: int = t.socks[at].state;
+    if t.socks[at].typ == 1 && st != 1 {
+        return (false, t);
+    }
+    if t.socks[at].typ == 2 && st != 1 && st != 2 {
+        return (false, t);
+    }
+    return (true, skt_set_state(t, at, 4, port));
+}
+
+fn skt_send(t: Sockets, fd: int, data: [int]) -> (int, Sockets) {
+    let at: int = skt_find(t, fd);
+    if at < 0 {
+        return (0 - 1, t);
+    }
+    let st: int = t.socks[at].state;
+    if t.socks[at].typ == 1 && st != 4 {
+        return (0 - 1, t);
+    }
+    if t.socks[at].typ == 2 && st != 2 && st != 4 {
+        return (0 - 1, t);
+    }
+    let mut loopback: [int] = [];
+    let mut i: int = 0;
+    while i < len(t.loopback) {
+        push(loopback, t.loopback[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(data) {
+        push(loopback, data[i]);
+        i = i + 1;
+    }
+    return (len(data), Sockets { socks: t.socks, loopback: loopback, next_fd: t.next_fd });
+}
+
+fn skt_recv(t: Sockets, fd: int, n: int) -> ([int], Sockets) {
+    if n <= 0 {
+        fail("skt_recv: n must be positive");
+    }
+    let at: int = skt_find(t, fd);
+    if at < 0 {
+        return ([], t);
+    }
+    let take: int = n;
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(t.loopback) && i < take {
+        push(out, t.loopback[i]);
+        i = i + 1;
+    }
+    let mut rest: [int] = [];
+    i = len(out);
+    while i < len(t.loopback) {
+        push(rest, t.loopback[i]);
+        i = i + 1;
+    }
+    return (out, Sockets { socks: t.socks, loopback: rest, next_fd: t.next_fd });
+}
+
+fn skt_close(t: Sockets, fd: int) -> (bool, Sockets) {
+    let at: int = skt_find(t, fd);
+    if at < 0 {
+        return (false, t);
+    }
+    if t.socks[at].state == 0 {
+        return (false, t);
+    }
+    return (true, skt_set_state(t, at, 0, t.socks[at].port));
+}
+
+fn skt_state(t: Sockets, fd: int) -> int {
+    let at: int = skt_find(t, fd);
+    if at < 0 {
+        return 0 - 1;
+    }
+    return t.socks[at].state;
+}
+
+fn skt_count(t: Sockets) -> int {
+    return len(t.socks);
+}

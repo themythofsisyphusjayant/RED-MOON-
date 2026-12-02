@@ -1,0 +1,181 @@
+struct MqttPacket {
+    typ: int;
+    flags: int;
+    len: int;
+    payload: [int];
+    ok: bool;
+}
+
+fn mqtt_type_name(typ: int) -> str {
+    if typ == 1 {
+        return "CONNECT";
+    }
+    if typ == 2 {
+        return "CONNACK";
+    }
+    if typ == 3 {
+        return "PUBLISH";
+    }
+    if typ == 4 {
+        return "PUBACK";
+    }
+    if typ == 8 {
+        return "SUBSCRIBE";
+    }
+    if typ == 9 {
+        return "SUBACK";
+    }
+    if typ == 12 {
+        return "PINGREQ";
+    }
+    if typ == 13 {
+        return "PINGRESP";
+    }
+    if typ == 14 {
+        return "DISCONNECT";
+    }
+    return "unknown";
+}
+
+fn mqtt_remaining_len(n: int) -> [int] {
+    if n < 0 || n > 268435455 {
+        fail("mqtt_remaining_len: out of range 0..268435455");
+    }
+    let mut out: [int] = [];
+    let mut x: int = n;
+    while true {
+        if x < 128 {
+            push(out, x);
+            return out;
+        }
+        push(out, x % 128 + 128);
+        x = x / 128;
+    }
+    return out;
+}
+
+fn mqtt_remaining_decode(b: [int], off: int) -> (int, int) {
+    let mut v: int = 0;
+    let mut mult: int = 1;
+    let mut i: int = off;
+    let mut count: int = 0;
+    while i < len(b) {
+        let byte: int = b[i];
+        v = v + byte % 128 * mult;
+        count = count + 1;
+        if byte < 128 {
+            return (v, i + 1);
+        }
+        if count >= 4 {
+            return (0 - 1, off);
+        }
+        mult = mult * 128;
+        i = i + 1;
+    }
+    return (0 - 1, off);
+}
+
+fn mqtt_encode(typ: int, flags: int, payload: [int]) -> [int] {
+    if typ < 1 || typ > 14 {
+        fail("mqtt_encode: unknown packet type");
+    }
+    if flags < 0 || flags > 15 {
+        fail("mqtt_encode: flags out of range 0..15");
+    }
+    let rl: [int] = mqtt_remaining_len(len(payload));
+    let mut out: [int] = [];
+    push(out, typ * 16 + flags);
+    let mut i: int = 0;
+    while i < len(rl) {
+        push(out, rl[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(payload) {
+        push(out, payload[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn mqtt_decode(pkt: [int]) -> MqttPacket {
+    let bad: MqttPacket = MqttPacket { typ: 0, flags: 0, len: 0, payload: [], ok: false };
+    if len(pkt) < 2 {
+        return bad;
+    }
+    let typ: int = pkt[0] / 16;
+    let flags: int = pkt[0] % 16;
+    let rl = mqtt_remaining_decode(pkt, 1);
+    if rl.0 < 0 {
+        return bad;
+    }
+    if len(pkt) != rl.1 + rl.0 {
+        return bad;
+    }
+    let mut payload: [int] = [];
+    let mut i: int = rl.1;
+    while i < len(pkt) {
+        push(payload, pkt[i]);
+        i = i + 1;
+    }
+    return MqttPacket { typ: typ, flags: flags, len: rl.0, payload: payload, ok: true };
+}
+
+fn mqtt_utf8(s: [int]) -> [int] {
+    if len(s) > 65535 {
+        fail("mqtt_utf8: string over 65535 bytes");
+    }
+    let mut out: [int] = [];
+    push(out, len(s) / 256);
+    push(out, len(s) % 256);
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, s[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn mqtt_connect(client: [int]) -> [int] {
+    let name: [int] = mqtt_utf8([77, 81, 84, 84]);
+    let mut body: [int] = [];
+    let mut i: int = 0;
+    while i < len(name) {
+        push(body, name[i]);
+        i = i + 1;
+    }
+    push(body, 4);
+    push(body, 2);
+    push(body, 0);
+    push(body, 60);
+    let id: [int] = mqtt_utf8(client);
+    i = 0;
+    while i < len(id) {
+        push(body, id[i]);
+        i = i + 1;
+    }
+    return mqtt_encode(1, 0, body);
+}
+
+fn mqtt_publish(topic: [int], msg: [int], qos: int) -> [int] {
+    if qos < 0 || qos > 2 {
+        fail("mqtt_publish: qos must be 0, 1 or 2");
+    }
+    let t: [int] = mqtt_utf8(topic);
+    let mut body: [int] = [];
+    let mut i: int = 0;
+    while i < len(t) {
+        push(body, t[i]);
+        i = i + 1;
+    }
+    if qos > 0 {
+        push(body, 0);
+        push(body, 1);
+    }
+    i = 0;
+    while i < len(msg) {
+        push(body, msg[i]);
+        i = i + 1;
+    }
+    return mqtt_encode(3, qos * 2, body);
+}

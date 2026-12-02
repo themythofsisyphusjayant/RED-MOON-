@@ -1,0 +1,40 @@
+import "mqtt.fg";
+
+fn main() {
+    let rl0 = mqtt_remaining_len(0);
+    println(len(rl0));
+    println(rl0[0]);
+    let rl1 = mqtt_remaining_len(321);
+    println(len(rl1));
+    println(rl1[0]);
+    println(rl1[1]);
+    let d1 = mqtt_remaining_decode(rl1, 0);
+    println(d1.0);
+    println(d1.1);
+    let p = mqtt_encode(3, 0, [65, 66]);
+    println(len(p));
+    println(p[0]);
+    println(p[1]);
+    let dp = mqtt_decode(p);
+    println(dp.ok);
+    println(mqtt_type_name(dp.typ));
+    println(dp.flags);
+    println(dp.payload[0]);
+    println(dp.payload[1]);
+    let c = mqtt_connect([99, 49]);
+    println(len(c));
+    let dc = mqtt_decode(c);
+    println(dc.ok);
+    println(mqtt_type_name(dc.typ));
+    println(dc.len);
+    let pub = mqtt_publish([97, 47, 98], [104, 105], 0);
+    println(len(pub));
+    let dpub = mqtt_decode(pub);
+    println(dpub.ok);
+    println(mqtt_type_name(dpub.typ));
+    println(dpub.len);
+    println(mqtt_type_name(12));
+    println(mqtt_type_name(99));
+    let bad = mqtt_decode([48, 5, 65]);
+    println(bad.ok);
+}

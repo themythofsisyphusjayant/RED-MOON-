@@ -1,0 +1,35 @@
+import "flock.fg";
+
+fn main() {
+    let mut t: Flock = flock_new();
+    let a = flock_lock(t, 3, 1, 100);
+    println(a.0);
+    t = a.1;
+    let b = flock_lock(t, 3, 1, 200);
+    println(b.0);
+    t = b.1;
+    let c = flock_lock(t, 3, 2, 300);
+    println(c.0);
+    t = c.1;
+    let d = flock_lock(t, 4, 2, 300);
+    println(d.0);
+    t = d.1;
+    let e = flock_lock(t, 4, 1, 400);
+    println(e.0);
+    t = e.1;
+    println(flock_count(t));
+    println(flock_holds(t, 3, 100));
+    println(flock_kind_name(flock_holds(t, 3, 100)));
+    println(flock_holds(t, 4, 300));
+    println(flock_kind_name(flock_holds(t, 4, 300)));
+    println(flock_holds(t, 3, 999));
+    let u1 = flock_unlock(t, 3, 100);
+    println(u1.0);
+    t = u1.1;
+    let f = flock_lock(t, 3, 2, 300);
+    println(f.0);
+    t = f.1;
+    let u2 = flock_unlock(t, 3, 100);
+    println(u2.0);
+    println(flock_count(t));
+}

@@ -1,0 +1,170 @@
+struct WsFrame {
+    fin: bool;
+    opcode: int;
+    masked: bool;
+    payload: [int];
+    ok: bool;
+}
+
+fn ws_opcode_name(op: int) -> str {
+    if op == 0 {
+        return "continuation";
+    }
+    if op == 1 {
+        return "text";
+    }
+    if op == 2 {
+        return "binary";
+    }
+    if op == 8 {
+        return "close";
+    }
+    if op == 9 {
+        return "ping";
+    }
+    if op == 10 {
+        return "pong";
+    }
+    return "unknown";
+}
+
+fn ws_is_control(op: int) -> bool {
+    if op == 8 || op == 9 || op == 10 {
+        return true;
+    }
+    return false;
+}
+
+fn ws_mask_apply(payload: [int], key: [int]) -> [int] {
+    if len(key) != 4 {
+        fail("ws_mask_apply: key must be exactly 4 bytes");
+    }
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(payload) {
+        push(out, payload[i] ^ key[i % 4]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ws_encode(fin: bool, opcode: int, payload: [int], masked: bool, key: [int]) -> [int] {
+    if opcode != 0 && opcode != 1 && opcode != 2 && opcode != 8 && opcode != 9 && opcode != 10 {
+        fail("ws_encode: reserved opcode");
+    }
+    if masked && len(key) != 4 {
+        fail("ws_encode: masked frame needs a 4-byte key");
+    }
+    let n: int = len(payload);
+    let mut out: [int] = [];
+    let b0: int = opcode;
+    if fin {
+        push(out, 128 + b0);
+    } else {
+        push(out, b0);
+    }
+    let mut mask_bit: int = 0;
+    if masked {
+        mask_bit = 128;
+    }
+    if n < 126 {
+        push(out, mask_bit + n);
+    } else if n < 65536 {
+        push(out, mask_bit + 126);
+        push(out, n / 256);
+        push(out, n % 256);
+    } else {
+        push(out, mask_bit + 127);
+        push(out, 0);
+        push(out, 0);
+        push(out, 0);
+        push(out, 0);
+        push(out, n / 16777216 % 256);
+        push(out, n / 65536 % 256);
+        push(out, n / 256 % 256);
+        push(out, n % 256);
+    }
+    if masked {
+        let mut k: int = 0;
+        while k < 4 {
+            push(out, key[k]);
+            k = k + 1;
+        }
+        let masked_payload: [int] = ws_mask_apply(payload, key);
+        let mut i: int = 0;
+        while i < len(masked_payload) {
+            push(out, masked_payload[i]);
+            i = i + 1;
+        }
+    } else {
+        let mut i: int = 0;
+        while i < len(payload) {
+            push(out, payload[i]);
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn ws_decode(frame: [int]) -> WsFrame {
+    let empty: WsFrame = WsFrame { fin: false, opcode: 0, masked: false, payload: [], ok: false };
+    if len(frame) < 2 {
+        return empty;
+    }
+    let fin: bool = (frame[0] & 128) != 0;
+    let opcode: int = frame[0] % 16;
+    if opcode != 0 && opcode != 1 && opcode != 2 && opcode != 8 && opcode != 9 && opcode != 10 {
+        return empty;
+    }
+    let masked: bool = (frame[1] & 128) != 0;
+    let len7: int = frame[1] % 128;
+    let mut n: int = 0;
+    let mut head: int = 2;
+    if len7 < 126 {
+        n = len7;
+    } else if len7 == 126 {
+        if len(frame) < 4 {
+            return empty;
+        }
+        n = frame[2] * 256 + frame[3];
+        head = 4;
+    } else {
+        if len(frame) < 10 {
+            return empty;
+        }
+        if frame[2] != 0 || frame[3] != 0 || frame[4] != 0 || frame[5] != 0 {
+            return empty;
+        }
+        n = frame[6] * 16777216 + frame[7] * 65536 + frame[8] * 256 + frame[9];
+        head = 10;
+    }
+    if masked {
+        head = head + 4;
+    }
+    if len(frame) != head + n {
+        return empty;
+    }
+    let mut payload: [int] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(payload, frame[head + i]);
+        i = i + 1;
+    }
+    if masked {
+        let mut key: [int] = [];
+        let mut k: int = 0;
+        while k < 4 {
+            push(key, frame[head - 4 + k]);
+            k = k + 1;
+        }
+        payload = ws_mask_apply(payload, key);
+    }
+    return WsFrame { fin: fin, opcode: opcode, masked: masked, payload: payload, ok: true };
+}
+
+fn ws_close_code(payload: [int]) -> int {
+    if len(payload) < 2 {
+        return 0 - 1;
+    }
+    return payload[0] * 256 + payload[1];
+}

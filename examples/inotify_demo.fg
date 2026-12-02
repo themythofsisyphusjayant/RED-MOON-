@@ -1,0 +1,43 @@
+import "inotify.fg";
+
+fn main() {
+    let mut t: Inotify = in_new();
+    let a = in_add_watch(t, "/tmp", 3);
+    println(a.0);
+    t = a.1;
+    let b = in_add_watch(t, "/etc", 15);
+    println(b.0);
+    t = b.1;
+    let dup = in_add_watch(t, "/tmp", 3);
+    println(dup.0);
+    println(in_watches(t));
+    let e1 = in_emit(t, 1, 1, "a.txt");
+    println(e1.0);
+    t = e1.1;
+    let e2 = in_emit(t, 1, 3, "a.txt");
+    println(e2.0);
+    t = e2.1;
+    let e3 = in_emit(t, 2, 2, "hosts");
+    println(e3.0);
+    t = e3.1;
+    let e4 = in_emit(t, 99, 1, "x");
+    println(e4.0);
+    println(in_pending(t));
+    let p1 = in_poll(t);
+    println(p1.0);
+    println(p1.1.wd);
+    println(in_kind_name(p1.1.kind));
+    println(p1.1.name);
+    t = p1.2;
+    let p2 = in_poll(t);
+    println(p2.0);
+    println(p2.1.name);
+    t = p2.2;
+    println(in_pending(t));
+    let r = in_remove_watch(t, 1);
+    println(r.0);
+    t = r.1;
+    println(in_watches(t));
+    let r2 = in_remove_watch(t, 1);
+    println(r2.0);
+}

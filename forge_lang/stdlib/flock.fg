@@ -1,0 +1,86 @@
+struct FlockEntry {
+    fd: int;
+    kind: int;
+    owner: int;
+}
+
+struct Flock {
+    locks: [FlockEntry];
+}
+
+fn flock_new() -> Flock {
+    return Flock { locks: [] };
+}
+
+fn flock_kind_name(kind: int) -> str {
+    if kind == 1 {
+        return "shared";
+    }
+    if kind == 2 {
+        return "exclusive";
+    }
+    return "none";
+}
+
+fn flock_lock(t: Flock, fd: int, kind: int, owner: int) -> (bool, Flock) {
+    if kind != 1 && kind != 2 {
+        fail("flock_lock: kind must be 1 (shared) or 2 (exclusive)");
+    }
+    if fd < 0 || owner < 0 {
+        fail("flock_lock: fd and owner must be non-negative");
+    }
+    let mut i: int = 0;
+    while i < len(t.locks) {
+        let e: FlockEntry = t.locks[i];
+        if e.fd == fd && e.kind == kind && e.owner == owner {
+            return (true, t);
+        }
+        if e.fd == fd {
+            if kind == 2 || e.kind == 2 {
+                return (false, t);
+            }
+        }
+        i = i + 1;
+    }
+    let mut locks: [FlockEntry] = [];
+    i = 0;
+    while i < len(t.locks) {
+        push(locks, t.locks[i]);
+        i = i + 1;
+    }
+    push(locks, FlockEntry { fd: fd, kind: kind, owner: owner });
+    return (true, Flock { locks: locks });
+}
+
+fn flock_unlock(t: Flock, fd: int, owner: int) -> (bool, Flock) {
+    let mut locks: [FlockEntry] = [];
+    let mut found: bool = false;
+    let mut i: int = 0;
+    while i < len(t.locks) {
+        if t.locks[i].fd == fd && t.locks[i].owner == owner {
+            found = true;
+        } else {
+            push(locks, t.locks[i]);
+        }
+        i = i + 1;
+    }
+    if !found {
+        return (false, t);
+    }
+    return (true, Flock { locks: locks });
+}
+
+fn flock_holds(t: Flock, fd: int, owner: int) -> int {
+    let mut i: int = 0;
+    while i < len(t.locks) {
+        if t.locks[i].fd == fd && t.locks[i].owner == owner {
+            return t.locks[i].kind;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn flock_count(t: Flock) -> int {
+    return len(t.locks);
+}

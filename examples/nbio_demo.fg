@@ -1,0 +1,36 @@
+import "nbio.fg";
+
+fn main() {
+    let mut t: Nbio = nb_new();
+    let a = nb_submit(t, 0, 3, 100);
+    println(a.0);
+    t = a.1;
+    let b = nb_submit(t, 1, 3, 50);
+    println(b.0);
+    t = b.1;
+    let bad = nb_submit(t, 2, 3, 10);
+    println(bad.0);
+    let bad2 = nb_submit(t, 0, 3, 0);
+    println(bad2.0);
+    println(nb_pending(t));
+    println(nb_done(t));
+    println(nb_kind_name(0));
+    println(nb_kind_name(1));
+    println(nb_kind_name(7));
+    let c1 = nb_complete(t, 2, 50);
+    println(c1.0);
+    t = c1.1;
+    let c2 = nb_complete(t, 2, 50);
+    println(c2.0);
+    let c3 = nb_complete(t, 99, 1);
+    println(c3.0);
+    println(nb_pending(t));
+    println(nb_done(t));
+    let p1 = nb_poll(t);
+    println(p1.0);
+    println(p1.1.id);
+    println(p1.1.res);
+    t = p1.2;
+    let p2 = nb_poll(t);
+    println(p2.0);
+}

@@ -1,0 +1,44 @@
+import "socket.fg";
+
+fn main() {
+    let mut t: Sockets = skt_new();
+    let a = skt_socket(t, 2, 1);
+    println(a.0);
+    t = a.1;
+    let bad = skt_socket(t, 99, 1);
+    println(bad.0);
+    let b = skt_socket(t, 2, 2);
+    println(b.0);
+    t = b.1;
+    println(skt_state(t, 3));
+    println(skt_state_name(skt_state(t, 3)));
+    let l1 = skt_listen(t, 3, 5);
+    println(l1.0);
+    let bd = skt_bind(t, 3, 8080);
+    println(bd.0);
+    t = bd.1;
+    println(skt_state_name(skt_state(t, 3)));
+    let l2 = skt_listen(t, 3, 5);
+    println(l2.0);
+    t = l2.1;
+    let c = skt_connect(t, 4, 8080);
+    println(c.0);
+    t = c.1;
+    let s1 = skt_send(t, 3, [72, 105]);
+    println(s1.0);
+    let s2 = skt_send(t, 4, [72, 105]);
+    println(s2.0);
+    t = s2.1;
+    let r = skt_recv(t, 4, 10);
+    println(len(r.0));
+    println(r.0[0]);
+    println(r.0[1]);
+    t = r.1;
+    let r2 = skt_recv(t, 4, 10);
+    println(len(r2.0));
+    let cl = skt_close(t, 3);
+    println(cl.0);
+    t = cl.1;
+    println(skt_state_name(skt_state(t, 3)));
+    println(skt_count(t));
+}

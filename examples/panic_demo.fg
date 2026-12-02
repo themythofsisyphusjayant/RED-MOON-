@@ -1,0 +1,22 @@
+import "panic.fg";
+
+fn main() {
+    let mut d: RegDump = panic_new(2, 4096);
+    println(panic_cause_name(d.cause));
+    println(panic_is_fault(d.cause));
+    println(panic_cause_name(9));
+    println(panic_is_fault(9));
+    println(panic_cause_name(99));
+    println(panic_reg(d, 5));
+    println(panic_reg(d, 32));
+    d = panic_set_reg(d, 1, 100);
+    d = panic_set_reg(d, 2, 200);
+    d = panic_set_reg(d, 5, 42);
+    d = panic_set_reg(d, 10, 7);
+    println(panic_reg(d, 1));
+    println(panic_reg(d, 2));
+    println(panic_reg(d, 5));
+    println(panic_reg(d, 10));
+    println(panic_nonzero(d));
+    println(panic_format(d));
+}

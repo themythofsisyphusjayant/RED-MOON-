@@ -1,0 +1,184 @@
+struct DnsHeader {
+    id: int;
+    qr: bool;
+    opcode: int;
+    rd: bool;
+    rcode: int;
+    qd: int;
+    an: int;
+    ns: int;
+    ar: int;
+    ok: bool;
+}
+
+fn dns_u16(b: [int], off: int) -> int {
+    if off < 0 || off + 1 >= len(b) {
+        return 0 - 1;
+    }
+    return b[off] * 256 + b[off + 1];
+}
+
+fn dns_qtype_name(t: int) -> str {
+    if t == 1 {
+        return "A";
+    }
+    if t == 2 {
+        return "NS";
+    }
+    if t == 5 {
+        return "CNAME";
+    }
+    if t == 6 {
+        return "SOA";
+    }
+    if t == 15 {
+        return "MX";
+    }
+    if t == 28 {
+        return "AAAA";
+    }
+    return "unknown";
+}
+
+fn dns_rcode_name(rc: int) -> str {
+    if rc == 0 {
+        return "NOERROR";
+    }
+    if rc == 1 {
+        return "FORMERR";
+    }
+    if rc == 2 {
+        return "SERVFAIL";
+    }
+    if rc == 3 {
+        return "NXDOMAIN";
+    }
+    if rc == 5 {
+        return "REFUSED";
+    }
+    return "unknown";
+}
+
+fn dns_header(id: int, qr: bool, opcode: int, rd: bool, qd: int, an: int) -> [int] {
+    if id < 0 || id > 65535 || opcode < 0 || opcode > 15 || qd < 0 || qd > 65535 || an < 0 || an > 65535 {
+        fail("dns_header: argument out of range");
+    }
+    let mut flags: int = 0;
+    if qr {
+        flags = flags + 32768;
+    }
+    flags = flags + opcode * 2048;
+    if rd {
+        flags = flags + 256;
+    }
+    let mut out: [int] = [];
+    push(out, id / 256);
+    push(out, id % 256);
+    push(out, flags / 256);
+    push(out, flags % 256);
+    push(out, qd / 256);
+    push(out, qd % 256);
+    push(out, an / 256);
+    push(out, an % 256);
+    push(out, 0);
+    push(out, 0);
+    push(out, 0);
+    push(out, 0);
+    return out;
+}
+
+fn dns_parse_header(msg: [int]) -> DnsHeader {
+    if len(msg) < 12 {
+        return DnsHeader { id: 0, qr: false, opcode: 0, rd: false, rcode: 0, qd: 0, an: 0, ns: 0, ar: 0, ok: false };
+    }
+    let id: int = dns_u16(msg, 0);
+    let flags: int = dns_u16(msg, 2);
+    let qr: bool = flags / 32768 % 2 == 1;
+    let opcode: int = flags / 2048 % 16;
+    let rd: bool = flags / 256 % 2 == 1;
+    let rcode: int = flags % 16;
+    return DnsHeader { id: id, qr: qr, opcode: opcode, rd: rd, rcode: rcode, qd: dns_u16(msg, 4), an: dns_u16(msg, 6), ns: dns_u16(msg, 8), ar: dns_u16(msg, 10), ok: true };
+}
+
+fn dns_encode_name(name: [int]) -> [int] {
+    if len(name) == 0 {
+        fail("dns_encode_name: empty name");
+    }
+    let mut out: [int] = [];
+    let mut start: int = 0;
+    let mut i: int = 0;
+    while i < len(name) {
+        if name[i] == 46 {
+            let llen: int = i - start;
+            if llen == 0 || llen > 63 {
+                fail("dns_encode_name: label empty or over 63 bytes");
+            }
+            push(out, llen);
+            let mut j: int = start;
+            while j < i {
+                push(out, name[j]);
+                j = j + 1;
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    let last: int = len(name) - start;
+    if last == 0 || last > 63 {
+        fail("dns_encode_name: label empty or over 63 bytes");
+    }
+    push(out, last);
+    let mut j: int = start;
+    while j < len(name) {
+        push(out, name[j]);
+        j = j + 1;
+    }
+    push(out, 0);
+    return out;
+}
+
+fn dns_decode_name(msg: [int], off: int) -> (int, [int]) {
+    let mut out: [int] = [];
+    let mut i: int = off;
+    let mut first: bool = true;
+    while true {
+        if i >= len(msg) {
+            return (0 - 1, []);
+        }
+        let n: int = msg[i];
+        if n == 0 {
+            return (i + 1, out);
+        }
+        if n >= 192 {
+            return (0 - 1, []);
+        }
+        if n > 63 || i + n >= len(msg) {
+            return (0 - 1, []);
+        }
+        if !first {
+            push(out, 46);
+        }
+        first = false;
+        let mut j: int = 0;
+        while j < n {
+            push(out, msg[i + 1 + j]);
+            j = j + 1;
+        }
+        i = i + 1 + n;
+    }
+    return (0 - 1, []);
+}
+
+fn dns_a_record(ip: [int]) -> [int] {
+    if len(ip) != 4 {
+        fail("dns_a_record: an A record is exactly 4 bytes");
+    }
+    let mut i: int = 0;
+    while i < 4 {
+        if ip[i] < 0 || ip[i] > 255 {
+            fail("dns_a_record: byte out of range 0..255");
+        }
+        i = i + 1;
+    }
+    return [ip[0], ip[1], ip[2], ip[3]];
+}
