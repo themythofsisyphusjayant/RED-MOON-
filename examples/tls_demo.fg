@@ -1,0 +1,44 @@
+import "tls.fg";
+
+fn main() {
+    let rec = tls_record_encode(22, 771, [1, 0, 0, 4, 1, 2, 3, 4]);
+    println(len(rec));
+    println(rec[0]);
+    println(rec[3]);
+    println(rec[4]);
+    let d = tls_record_decode(rec);
+    println(d.ctype);
+    println(d.version);
+    println(d.len);
+    println(d.ok);
+    println(d.payload[0]);
+    println(tls_type_name(22));
+    println(tls_type_name(21));
+    println(tls_type_name(23));
+    println(tls_type_name(20));
+    println(tls_type_name(99));
+    println(tls_version_name(769));
+    println(tls_version_name(770));
+    println(tls_version_name(771));
+    println(tls_version_name(772));
+    println(tls_version_name(999));
+    let hs = tls_handshake_encode(1, [1, 2, 3, 4]);
+    println(len(hs));
+    println(hs[0]);
+    println(hs[3]);
+    let hd = tls_handshake_decode(hs);
+    println(hd.htype);
+    println(hd.len);
+    println(hd.ok);
+    println(hd.body[3]);
+    println(tls_handshake_type_name(1));
+    println(tls_handshake_type_name(2));
+    println(tls_handshake_type_name(20));
+    println(tls_handshake_type_name(99));
+    let alert = tls_alert(2, 40);
+    println(len(alert));
+    println(alert[0]);
+    println(alert[5]);
+    println(alert[6]);
+    println(tls_record_decode([22, 3, 3, 0, 5, 1]).ok);
+}

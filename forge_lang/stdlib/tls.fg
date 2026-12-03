@@ -1,0 +1,146 @@
+struct TlsRecord {
+    ctype: int;
+    version: int;
+    len: int;
+    payload: [int];
+    ok: bool;
+}
+
+struct TlsHandshake {
+    htype: int;
+    len: int;
+    body: [int];
+    ok: bool;
+}
+
+fn tls_type_name(ctype: int) -> str {
+    if ctype == 20 {
+        return "change_cipher_spec";
+    }
+    if ctype == 21 {
+        return "alert";
+    }
+    if ctype == 22 {
+        return "handshake";
+    }
+    if ctype == 23 {
+        return "application_data";
+    }
+    return "unknown";
+}
+
+fn tls_version_name(version: int) -> str {
+    if version == 769 {
+        return "TLS 1.0";
+    }
+    if version == 770 {
+        return "TLS 1.1";
+    }
+    if version == 771 {
+        return "TLS 1.2";
+    }
+    if version == 772 {
+        return "TLS 1.3";
+    }
+    return "unknown";
+}
+
+fn tls_record_encode(ctype: int, version: int, payload: [int]) -> [int] {
+    if ctype < 20 || ctype > 23 {
+        fail("tls_record_encode: unknown content type");
+    }
+    if len(payload) > 16384 {
+        fail("tls_record_encode: payload over 16384 bytes");
+    }
+    let mut out: [int] = [];
+    push(out, ctype);
+    push(out, version / 256);
+    push(out, version % 256);
+    push(out, len(payload) / 256);
+    push(out, len(payload) % 256);
+    let mut i: int = 0;
+    while i < len(payload) {
+        push(out, payload[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn tls_record_decode(rec: [int]) -> TlsRecord {
+    let bad: TlsRecord = TlsRecord { ctype: 0, version: 0, len: 0, payload: [], ok: false };
+    if len(rec) < 5 {
+        return bad;
+    }
+    let rlen: int = rec[3] * 256 + rec[4];
+    if len(rec) != 5 + rlen {
+        return bad;
+    }
+    let mut payload: [int] = [];
+    let mut i: int = 5;
+    while i < len(rec) {
+        push(payload, rec[i]);
+        i = i + 1;
+    }
+    return TlsRecord { ctype: rec[0], version: rec[1] * 256 + rec[2], len: rlen, payload: payload, ok: true };
+}
+
+fn tls_handshake_type_name(htype: int) -> str {
+    if htype == 1 {
+        return "client_hello";
+    }
+    if htype == 2 {
+        return "server_hello";
+    }
+    if htype == 11 {
+        return "certificate";
+    }
+    if htype == 14 {
+        return "server_hello_done";
+    }
+    if htype == 20 {
+        return "finished";
+    }
+    return "unknown";
+}
+
+fn tls_handshake_encode(htype: int, body: [int]) -> [int] {
+    if len(body) > 16777215 {
+        fail("tls_handshake_encode: body over 16777215 bytes");
+    }
+    let mut out: [int] = [];
+    push(out, htype);
+    push(out, len(body) / 65536);
+    push(out, len(body) / 256 % 256);
+    push(out, len(body) % 256);
+    let mut i: int = 0;
+    while i < len(body) {
+        push(out, body[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn tls_handshake_decode(msg: [int]) -> TlsHandshake {
+    let bad: TlsHandshake = TlsHandshake { htype: 0, len: 0, body: [], ok: false };
+    if len(msg) < 4 {
+        return bad;
+    }
+    let hlen: int = msg[1] * 65536 + msg[2] * 256 + msg[3];
+    if len(msg) != 4 + hlen {
+        return bad;
+    }
+    let mut body: [int] = [];
+    let mut i: int = 4;
+    while i < len(msg) {
+        push(body, msg[i]);
+        i = i + 1;
+    }
+    return TlsHandshake { htype: msg[0], len: hlen, body: body, ok: true };
+}
+
+fn tls_alert(level: int, desc: int) -> [int] {
+    if level < 1 || level > 2 {
+        fail("tls_alert: level must be 1 (warning) or 2 (fatal)");
+    }
+    return tls_record_encode(21, 771, [level, desc]);
+}

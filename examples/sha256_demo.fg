@@ -1,0 +1,13 @@
+import "sha256.fg";
+
+fn main() {
+    println(sha256_hex([97, 98, 99]));
+    println(sha256_hex([]));
+    let d = sha256_bytes([97, 98, 99]);
+    println(len(d));
+    println(d[0]);
+    println(d[31]);
+    let e = sha256_bytes([]);
+    println(e[0]);
+    println(e[31]);
+}

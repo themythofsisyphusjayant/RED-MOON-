@@ -1,0 +1,15 @@
+import "linreg.fg";
+
+fn main() {
+    let m = linreg_fit([1.0, 2.0, 3.0, 4.0, 5.0], [3.0, 5.0, 7.0, 9.0, 11.0]);
+    println(m.slope);
+    println(m.intercept);
+    println(m.r2);
+    println(m.n);
+    println(linreg_predict(m, 6.0));
+    let n2 = linreg_fit([1.0, 2.0, 3.0], [1.0, 2.0, 2.0]);
+    println(n2.slope);
+    println(n2.intercept);
+    println(n2.r2);
+    println(linreg_predict(n2, 4.0));
+}

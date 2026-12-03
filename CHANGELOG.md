@@ -8,6 +8,15 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Daily-ten libraries — 3 Dec 2026 (10 pure-.fg libraries, both
+  compilers, no compiler change): Top-500 #202 TLS record-layer
+  framing, #217 network interface listing, #219 STUN framing;
+  roadmap #61 SHA-256, #72 parallel map/reduce/filter, #92 linear
+  regression, k-means, naive Bayes, decision tree, #115 iCalendar
+  events. Own tests 221 checks ALL PASS both compilers; demos
+  byte-identical; fmt idempotent; ASan clean. Full suite 194/202 hosted (8 fails: 7 known + threads println-interleave flake, cleared by two consecutive clean 4x series) + 195/202 python (7 known fails only).
+  HAVE 425/500 (85.0%).
+
 - Top-500 #104 — default arguments (3 Dec 2026, both compilers):
   `fn f(x, y = 10)` — callers may omit trailing args with defaults
   (literals only in v1; negative literals fold at parse time);

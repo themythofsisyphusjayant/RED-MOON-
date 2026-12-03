@@ -1,0 +1,85 @@
+struct Pt {
+    x: float;
+    y: float;
+}
+
+struct KMeans {
+    centroids: [Pt];
+    labels: [int];
+    inertia: float;
+}
+
+fn kmeans(points: [Pt], k: int, iters: int) -> KMeans {
+    if k < 1 {
+        fail("kmeans: need at least 1 cluster");
+    }
+    if k > len(points) {
+        fail("kmeans: more clusters than points");
+    }
+    if iters < 1 {
+        fail("kmeans: need at least 1 iteration");
+    }
+    let mut cents: [Pt] = [];
+    let mut c: int = 0;
+    while c < k {
+        push(cents, points[c]);
+        c = c + 1;
+    }
+    let mut labels: [int] = [];
+    let mut i: int = 0;
+    while i < len(points) {
+        push(labels, 0);
+        i = i + 1;
+    }
+    let mut it: int = 0;
+    while it < iters {
+        i = 0;
+        while i < len(points) {
+            let mut best: int = 0;
+            let mut bestd: float = 0.0;
+            c = 0;
+            while c < k {
+                let dx: float = points[i].x - cents[c].x;
+                let dy: float = points[i].y - cents[c].y;
+                let d: float = dx * dx + dy * dy;
+                if c == 0 || d < bestd {
+                    best = c;
+                    bestd = d;
+                }
+                c = c + 1;
+            }
+            labels[i] = best;
+            i = i + 1;
+        }
+        c = 0;
+        while c < k {
+            let mut sx: float = 0.0;
+            let mut sy: float = 0.0;
+            let mut count: int = 0;
+            i = 0;
+            while i < len(points) {
+                if labels[i] == c {
+                    sx = sx + points[i].x;
+                    sy = sy + points[i].y;
+                    count = count + 1;
+                }
+                i = i + 1;
+            }
+            if count > 0 {
+                let cf: float = count as float;
+                cents[c] = Pt { x: sx / cf, y: sy / cf };
+            }
+            c = c + 1;
+        }
+        it = it + 1;
+    }
+    let mut inertia: float = 0.0;
+    i = 0;
+    while i < len(points) {
+        let dx: float = points[i].x - cents[labels[i]].x;
+        let dy: float = points[i].y - cents[labels[i]].y;
+        inertia = inertia + dx * dx + dy * dy;
+        i = i + 1;
+    }
+    return KMeans { centroids: cents, labels: labels, inertia: inertia };
+}

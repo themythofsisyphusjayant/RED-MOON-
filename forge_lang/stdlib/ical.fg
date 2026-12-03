@@ -1,0 +1,86 @@
+struct ICalEvent {
+    uid: str;
+    summary: str;
+    start: str;
+    end: str;
+    location: str;
+}
+
+fn ical_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "," {
+            out = out + "\\,";
+        } else if c == ";" {
+            out = out + "\\;";
+        } else if c == "\\" {
+            out = out + "\\\\";
+        } else if c == "\n" {
+            out = out + "\\n";
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ical_unescape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "\\" && i + 1 < len(s) {
+            let nxt: str = substr(s, i + 1, 1);
+            if nxt == "n" {
+                out = out + "\n";
+            } else if nxt == "," {
+                out = out + ",";
+            } else if nxt == ";" {
+                out = out + ";";
+            } else if nxt == "\\" {
+                out = out + "\\";
+            } else {
+                out = out + nxt;
+            }
+            i = i + 2;
+        } else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn ical_event_text(e: ICalEvent) -> str {
+    let text: str = "BEGIN:VEVENT\nUID:" + e.uid + "\nDTSTART:" + e.start + "\nDTEND:" + e.end + "\nSUMMARY:" + ical_escape(e.summary) + "\nLOCATION:" + ical_escape(e.location) + "\nEND:VEVENT\n";
+    return text;
+}
+
+fn ical_parse_event(text: str) -> ICalEvent {
+    let mut ev: ICalEvent = ICalEvent { uid: "", summary: "", start: "", end: "", location: "" };
+    let lines: [str] = split(text, "\n");
+    let mut i: int = 0;
+    while i < len(lines) {
+        let parts: [str] = split(lines[i], ":");
+        if len(parts) == 2 {
+            let key: str = parts[0];
+            let val: str = parts[1];
+            if key == "UID" {
+                ev.uid = val;
+            } else if key == "SUMMARY" {
+                ev.summary = ical_unescape(val);
+            } else if key == "DTSTART" {
+                ev.start = val;
+            } else if key == "DTEND" {
+                ev.end = val;
+            } else if key == "LOCATION" {
+                ev.location = ical_unescape(val);
+            }
+        }
+        i = i + 1;
+    }
+    return ev;
+}

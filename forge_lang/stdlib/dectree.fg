@@ -1,0 +1,251 @@
+struct DTree {
+    feature: [int];
+    threshold: [float];
+    left: [int];
+    right: [int];
+    value: [int];
+    is_leaf: [bool];
+}
+
+fn dt_sort_floats(vals: [float]) -> [float] {
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < len(vals) {
+        push(out, vals[i]);
+        i = i + 1;
+    }
+    i = 1;
+    while i < len(out) {
+        let key: float = out[i];
+        let mut j: int = i - 1;
+        while j >= 0 && out[j] > key {
+            out[j + 1] = out[j];
+            j = j - 1;
+        }
+        out[j + 1] = key;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn dt_gini(ys: [int], idx: [int], classes: int) -> float {
+    let mut counts: [int] = [];
+    let mut c: int = 0;
+    while c < classes {
+        push(counts, 0);
+        c = c + 1;
+    }
+    let mut i: int = 0;
+    while i < len(idx) {
+        counts[ys[idx[i]]] = counts[ys[idx[i]]] + 1;
+        i = i + 1;
+    }
+    let nf: float = len(idx) as float;
+    let mut sum: float = 0.0;
+    c = 0;
+    while c < classes {
+        let p: float = counts[c] as float / nf;
+        sum = sum + p * p;
+        c = c + 1;
+    }
+    return 1.0 - sum;
+}
+
+fn dt_majority(ys: [int], idx: [int], classes: int) -> int {
+    let mut counts: [int] = [];
+    let mut c: int = 0;
+    while c < classes {
+        push(counts, 0);
+        c = c + 1;
+    }
+    let mut i: int = 0;
+    while i < len(idx) {
+        counts[ys[idx[i]]] = counts[ys[idx[i]]] + 1;
+        i = i + 1;
+    }
+    let mut best: int = 0;
+    let mut bestc: int = counts[0];
+    c = 1;
+    while c < classes {
+        if counts[c] > bestc {
+            best = c;
+            bestc = counts[c];
+        }
+        c = c + 1;
+    }
+    return best;
+}
+
+fn dt_all_same(ys: [int], idx: [int]) -> bool {
+    let first: int = ys[idx[0]];
+    let mut i: int = 1;
+    while i < len(idx) {
+        if ys[idx[i]] != first {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn dt_train(xs: [[float]], ys: [int], classes: int, max_depth: int) -> DTree {
+    if len(ys) == 0 {
+        fail("dt_train: need at least 1 sample");
+    }
+    if len(xs) != len(ys) {
+        fail("dt_train: xs and ys must have the same length");
+    }
+    if classes < 2 {
+        fail("dt_train: need at least 2 classes");
+    }
+    if max_depth < 0 {
+        fail("dt_train: max_depth must be at least 0");
+    }
+    let mut feature: [int] = [];
+    let mut threshold: [float] = [];
+    let mut left: [int] = [];
+    let mut right: [int] = [];
+    let mut value: [int] = [];
+    let mut is_leaf: [bool] = [];
+    push(feature, 0 - 1);
+    push(threshold, 0.0);
+    push(left, 0 - 1);
+    push(right, 0 - 1);
+    push(value, 0);
+    push(is_leaf, false);
+    let mut q_node: [int] = [0];
+    let mut q_depth: [int] = [0];
+    let mut q_samples: [[int]] = [];
+    let mut first: [int] = [];
+    let mut si: int = 0;
+    while si < len(ys) {
+        push(first, si);
+        si = si + 1;
+    }
+    push(q_samples, first);
+    let mut qi: int = 0;
+    while qi < len(q_node) {
+        let node: int = q_node[qi];
+        let depth: int = q_depth[qi];
+        let samples: [int] = q_samples[qi];
+        qi = qi + 1;
+        if depth >= max_depth || dt_all_same(ys, samples) || len(samples) < 2 {
+            value[node] = dt_majority(ys, samples, classes);
+            is_leaf[node] = true;
+        } else {
+            let parent_gini: float = dt_gini(ys, samples, classes);
+            let mut best_gain: float = 0.0;
+            let mut best_f: int = 0 - 1;
+            let mut best_t: float = 0.0;
+            let mut best_left: [int] = [];
+            let mut best_right: [int] = [];
+            let mut f: int = 0;
+            while f < len(xs[0]) {
+                let mut vals: [float] = [];
+                let mut k: int = 0;
+                while k < len(samples) {
+                    push(vals, xs[samples[k]][f]);
+                    k = k + 1;
+                }
+                let sorted: [float] = dt_sort_floats(vals);
+                let mut uniq: [float] = [];
+                k = 0;
+                while k < len(sorted) {
+                    if k == 0 || sorted[k] != sorted[k - 1] {
+                        push(uniq, sorted[k]);
+                    }
+                    k = k + 1;
+                }
+                let mut vi: int = 0;
+                while vi + 1 < len(uniq) {
+                    let t: float = (uniq[vi] + uniq[vi + 1]) / 2.0;
+                    let mut lft: [int] = [];
+                    let mut rgt: [int] = [];
+                    k = 0;
+                    while k < len(samples) {
+                        if xs[samples[k]][f] < t {
+                            push(lft, samples[k]);
+                        } else {
+                            push(rgt, samples[k]);
+                        }
+                        k = k + 1;
+                    }
+                    if len(lft) > 0 && len(rgt) > 0 {
+                        let lf: float = len(lft) as float;
+                        let rf: float = len(rgt) as float;
+                        let nf: float = len(samples) as float;
+                        let wg: float = (lf * dt_gini(ys, lft, classes) + rf * dt_gini(ys, rgt, classes)) / nf;
+                        let gain: float = parent_gini - wg;
+                        if gain > best_gain {
+                            best_gain = gain;
+                            best_f = f;
+                            best_t = t;
+                            best_left = lft;
+                            best_right = rgt;
+                        }
+                    }
+                    vi = vi + 1;
+                }
+                f = f + 1;
+            }
+            if best_f == 0 - 1 {
+                value[node] = dt_majority(ys, samples, classes);
+                is_leaf[node] = true;
+            } else {
+                feature[node] = best_f;
+                threshold[node] = best_t;
+                let li: int = len(feature);
+                push(feature, 0 - 1);
+                push(threshold, 0.0);
+                push(left, 0 - 1);
+                push(right, 0 - 1);
+                push(value, 0);
+                push(is_leaf, false);
+                push(feature, 0 - 1);
+                push(threshold, 0.0);
+                push(left, 0 - 1);
+                push(right, 0 - 1);
+                push(value, 0);
+                push(is_leaf, false);
+                left[node] = li;
+                right[node] = li + 1;
+                push(q_node, li);
+                push(q_node, li + 1);
+                push(q_depth, depth + 1);
+                push(q_depth, depth + 1);
+                push(q_samples, best_left);
+                push(q_samples, best_right);
+            }
+        }
+    }
+    return DTree { feature: feature, threshold: threshold, left: left, right: right, value: value, is_leaf: is_leaf };
+}
+
+fn dt_predict(t: DTree, x: [float]) -> int {
+    let mut node: int = 0;
+    while !t.is_leaf[node] {
+        if x[t.feature[node]] < t.threshold[node] {
+            node = t.left[node];
+        } else {
+            node = t.right[node];
+        }
+    }
+    return t.value[node];
+}
+
+fn dt_accuracy(t: DTree, xs: [[float]], ys: [int]) -> float {
+    if len(ys) == 0 {
+        fail("dt_accuracy: need at least 1 sample");
+    }
+    let mut correct: int = 0;
+    let mut i: int = 0;
+    while i < len(ys) {
+        if dt_predict(t, xs[i]) == ys[i] {
+            correct = correct + 1;
+        }
+        i = i + 1;
+    }
+    let cf: float = correct as float;
+    let nf: float = len(ys) as float;
+    return cf / nf;
+}

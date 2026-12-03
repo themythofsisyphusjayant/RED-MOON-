@@ -2308,3 +2308,26 @@ Next: #202 TLS (record-layer framing model, needs a crypto-design word — or ta
 Counts after the flip: HAVE 422, PARTIAL 6, GAP 72, to build 78.
 Arithmetic from the 2 Dec entry (HAVE 421, PARTIAL 6, GAP 73, to build 79): 1 GAP-to-HAVE (#104); 421 + 1 = 422; 73 - 1 = 72; 79 - 1 = 78 (422 + 6 + 72 = 500). HAVE 422 of 500 = 84.4%.
 Next: #105 named arguments [GAP] (needs a design brief/pick — language feature, not a pure library); then #202 TLS record-layer model or #217/#218/#219.
+
+## Daily-ten libraries — 3 Dec 2026 (3 Top-500 + 7 roadmap libraries)
+
+10 pure-Jal-Pari stdlib libraries landed 3 Dec 2026 (library track, both compilers, no compiler change): Top-500 #202, #217, #219, plus roadmap #61 sha256, #72 pmap, #92 linreg/kmeans/naivebayes/dectree, #115 ical. Own tests 221 checks total, ALL PASS under BOTH compilers, every demo byte-identical hosted vs python against the independent replica (~/workspace/blackmoon-iso/daily-20261203/replica_libs.py), fmt idempotent on all 20 new .fg files, ASan clean on all 10 demos.
+
+- #202 TLS record-layer framing — tls.fg: the 5-byte record header (content type, version, length), content-type and version names, the 4-byte handshake header with type names, alert records. Own test tests/test_tls_v1.py 28/28.
+- #217 Network interface listing — netif.fg: parse /proc/net/dev text (names + rx/tx bytes/packets, lookup by name, totals). Own test tests/test_netif_v1.py 19/19.
+- #219 STUN framing — stun.fg: RFC 5389 messages over [int] byte arrays (20-byte header, magic cookie 0x2112A442, attribute framing with 4-byte padding, XOR-MAPPED-ADDRESS). Own test tests/test_stun_v1.py 30/30.
+- Roadmap #61 SHA-256 — sha256.fg: FIPS 180-4 in pure .fg (32-bit rotates, big-endian length padding), digest as [int] bytes plus hex; verified against hashlib vectors incl. a 100-byte input crossing a block boundary. Own test tests/test_sha256_v1.py 18/18.
+- Roadmap #72 Parallel map/reduce/filter — pmap.fg: chunked map/reduce/filter over function values, same chunking shape as parallel.fg (chunks run sequentially — no true threads yet). Own test tests/test_pmap_v1.py 24/24.
+- Roadmap #92 Linear regression — linreg.fg: least-squares slope/intercept, predict, R-squared. Own test tests/test_linreg_v1.py 18/18.
+- Roadmap #92 K-means — kmeans.fg: deterministic init (first k points), assign/update iterations, inertia. Own test tests/test_kmeans_v1.py 18/18.
+- Roadmap #92 Naive Bayes — naivebayes.fg: multinomial naive Bayes with Laplace smoothing in log space. Own test tests/test_naivebayes_v1.py 24/24.
+- Roadmap #92 Decision tree — dectree.fg: greedy Gini splits over feature midpoints, flat-array tree, max-depth stop, majority leaves. Own test tests/test_dectree_v1.py 24/24.
+- Roadmap #115 iCalendar events — ical.fg: VEVENT serialise/parse, escape/unescape for , ; \ and newline. Own test tests/test_ical_v1.py 18/18.
+
+Full suite: 194/202 hosted (8 fails: 7 known + threads println-interleave flake, cleared by two consecutive clean 4x series) + 195/202 python (7 known fails only). No compiler change — the hosted binary stays md5 86f3613d. No new repos, no money, no Kaggle.
+
+In-slice findings: (1) rat.fg, physics2d.fg and version_info.fg already cover roadmap #7/#110/#120, so the brief's rational/physics/versioninfo picks were duplicates — substituted with dectree/pmap/ical after verifying those names were missing. hmac.fg, geo.fg, knn.fg and tfidf.fg also already exist and were checked before picking. (2) read_file returns empty for /proc files (they report size 0) — netif_load() parses to zero interfaces until the runtime reads proc files; netif_load_path() covers snapshot files. (3) dectree test-expectation fix, not a library bug: a boundary point [1.0, 1.5] goes right under the strict-less-than split rule — the library and the replica agreed throughout; the test now probes [1.0, 1.0].
+
+Counts after the flip: HAVE 425, PARTIAL 6, GAP 69, to build 75.
+Arithmetic from the #104 entry (HAVE 422, PARTIAL 6, GAP 72, to build 78): 3 GAP-to-HAVE (#202, #217, #219); 422 + 3 = 425; 72 - 3 = 69; 78 - 3 = 75 (425 + 6 + 69 = 500). HAVE 425 of 500 = 85.0%.
+Next: #218 packet capture (needs raw sockets — a pcap-FILE parser is not raw capture), #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin).

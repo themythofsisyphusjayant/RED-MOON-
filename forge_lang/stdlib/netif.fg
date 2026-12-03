@@ -1,0 +1,91 @@
+struct NetIf {
+    name: str;
+    rx_bytes: int;
+    tx_bytes: int;
+    rx_packets: int;
+    tx_packets: int;
+    ok: bool;
+}
+
+fn netif_fields(s: str) -> [str] {
+    let raw: [str] = split(s, " ");
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(raw) {
+        if len(raw[i]) > 0 {
+            push(out, raw[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn netif_parse(text: str) -> [NetIf] {
+    let lines: [str] = split(text, "\n");
+    let mut out: [NetIf] = [];
+    let mut li: int = 2;
+    while li < len(lines) {
+        let parts: [str] = split(lines[li], ":");
+        if len(parts) == 2 {
+            let name: str = trim(parts[0]);
+            if len(name) > 0 {
+                let fields: [str] = netif_fields(parts[1]);
+                if len(fields) >= 16 {
+                    let entry: NetIf = NetIf { name: name, rx_bytes: parse_int(fields[0]), tx_bytes: parse_int(fields[8]), rx_packets: parse_int(fields[1]), tx_packets: parse_int(fields[9]), ok: true };
+                    push(out, entry);
+                }
+            }
+        }
+        li = li + 1;
+    }
+    return out;
+}
+
+fn netif_names(ifs: [NetIf]) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(ifs) {
+        push(out, ifs[i].name);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn netif_find(ifs: [NetIf], name: str) -> NetIf {
+    let mut i: int = 0;
+    while i < len(ifs) {
+        if ifs[i].name == name {
+            return ifs[i];
+        }
+        i = i + 1;
+    }
+    return NetIf { name: "", rx_bytes: 0, tx_bytes: 0, rx_packets: 0, tx_packets: 0, ok: false };
+}
+
+fn netif_total_rx(ifs: [NetIf]) -> int {
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(ifs) {
+        total = total + ifs[i].rx_bytes;
+        i = i + 1;
+    }
+    return total;
+}
+
+fn netif_total_tx(ifs: [NetIf]) -> int {
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(ifs) {
+        total = total + ifs[i].tx_bytes;
+        i = i + 1;
+    }
+    return total;
+}
+
+fn netif_load() -> [NetIf] {
+    return netif_parse(read_file("/proc/net/dev"));
+}
+
+fn netif_load_path(path: str) -> [NetIf] {
+    return netif_parse(read_file(path));
+}

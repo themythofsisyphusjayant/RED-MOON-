@@ -1,0 +1,23 @@
+import "dectree.fg";
+
+fn main() {
+    let xs: [[float]] = [[1.0, 1.0], [1.0, 2.0], [2.0, 1.0], [2.0, 2.0], [3.0, 1.0], [3.0, 2.0], [4.0, 1.0], [4.0, 2.0]];
+    let ys: [int] = [0, 0, 0, 0, 1, 1, 1, 1];
+    let t = dt_train(xs, ys, 2, 2);
+    println(len(t.feature));
+    println(t.feature[0]);
+    println(t.threshold[0]);
+    println(dt_predict(t, [1.5, 1.5]));
+    println(dt_predict(t, [3.5, 2.0]));
+    println(dt_accuracy(t, xs, ys));
+    let t0 = dt_train(xs, ys, 2, 0);
+    println(len(t0.feature));
+    println(dt_predict(t0, [3.5, 2.0]));
+    let xs2: [[float]] = [[1.0, 1.0], [2.0, 1.0], [1.0, 2.0], [2.0, 2.0]];
+    let ys2: [int] = [0, 0, 1, 1];
+    let t2 = dt_train(xs2, ys2, 2, 2);
+    println(t2.feature[0]);
+    println(t2.threshold[0]);
+    println(dt_predict(t2, [1.0, 1.5]));
+    println(dt_predict(t2, [2.0, 2.5]));
+}

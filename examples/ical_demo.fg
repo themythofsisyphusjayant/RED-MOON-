@@ -1,0 +1,16 @@
+import "ical.fg";
+
+fn main() {
+    let e: ICalEvent = ICalEvent { uid: "evt-1", summary: "Team sync, weekly; room A", start: "20261203T090000Z", end: "20261203T100000Z", location: "Room 4, Main" };
+    let text: str = ical_event_text(e);
+    print(text);
+    let back = ical_parse_event(text);
+    println(back.uid);
+    println(back.summary);
+    println(back.start);
+    println(back.end);
+    println(back.location);
+    println(ical_escape("a,b;c\\d"));
+    println(ical_unescape("a\\,b\\;c\\\\d"));
+    println(ical_unescape(ical_escape("x,y;z")) == "x,y;z");
+}

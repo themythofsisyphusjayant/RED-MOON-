@@ -1,0 +1,159 @@
+struct StunMsg {
+    typ: int;
+    len: int;
+    txid: [int];
+    ok: bool;
+}
+
+fn stun_type_name(typ: int) -> str {
+    if typ == 1 {
+        return "binding request";
+    }
+    if typ == 257 {
+        return "binding success response";
+    }
+    if typ == 273 {
+        return "binding error response";
+    }
+    return "unknown";
+}
+
+fn stun_encode(typ: int, txid: [int], attrs: [int]) -> [int] {
+    if len(txid) != 12 {
+        fail("stun_encode: transaction id must be 12 bytes");
+    }
+    if len(attrs) > 65535 {
+        fail("stun_encode: attributes over 65535 bytes");
+    }
+    let cookie: int = 554869826;
+    let mut out: [int] = [];
+    push(out, typ / 256);
+    push(out, typ % 256);
+    push(out, len(attrs) / 256);
+    push(out, len(attrs) % 256);
+    push(out, cookie / 16777216);
+    push(out, cookie / 65536 % 256);
+    push(out, cookie / 256 % 256);
+    push(out, cookie % 256);
+    let mut i: int = 0;
+    while i < len(txid) {
+        push(out, txid[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(attrs) {
+        push(out, attrs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn stun_binding_request(txid: [int]) -> [int] {
+    return stun_encode(1, txid, []);
+}
+
+fn stun_decode(msg: [int]) -> StunMsg {
+    let bad: StunMsg = StunMsg { typ: 0, len: 0, txid: [], ok: false };
+    if len(msg) < 20 {
+        return bad;
+    }
+    let cookie: int = msg[4] * 16777216 + msg[5] * 65536 + msg[6] * 256 + msg[7];
+    if cookie != 554869826 {
+        return bad;
+    }
+    let mlen: int = msg[2] * 256 + msg[3];
+    if len(msg) != 20 + mlen {
+        return bad;
+    }
+    let mut txid: [int] = [];
+    let mut i: int = 8;
+    while i < 20 {
+        push(txid, msg[i]);
+        i = i + 1;
+    }
+    return StunMsg { typ: msg[0] * 256 + msg[1], len: mlen, txid: txid, ok: true };
+}
+
+fn stun_attr(typ: int, val: [int]) -> [int] {
+    if len(val) > 65535 {
+        fail("stun_attr: value over 65535 bytes");
+    }
+    let mut out: [int] = [];
+    push(out, typ / 256);
+    push(out, typ % 256);
+    push(out, len(val) / 256);
+    push(out, len(val) % 256);
+    let mut i: int = 0;
+    while i < len(val) {
+        push(out, val[i]);
+        i = i + 1;
+    }
+    while len(out) % 4 != 0 {
+        push(out, 0);
+    }
+    return out;
+}
+
+fn stun_attr_find(msg: [int], typ: int) -> [int] {
+    let empty: [int] = [];
+    let d: StunMsg = stun_decode(msg);
+    if !d.ok {
+        return empty;
+    }
+    let mut i: int = 20;
+    while i + 4 <= len(msg) {
+        let at: int = msg[i] * 256 + msg[i + 1];
+        let al: int = msg[i + 2] * 256 + msg[i + 3];
+        if at == typ {
+            let mut val: [int] = [];
+            let mut j: int = 0;
+            while j < al {
+                push(val, msg[i + 4 + j]);
+                j = j + 1;
+            }
+            return val;
+        }
+        let padded: int = (al + 3) / 4 * 4;
+        i = i + 4 + padded;
+    }
+    return empty;
+}
+
+fn stun_xor_addr(port: int, ip: [int]) -> [int] {
+    if len(ip) != 4 {
+        fail("stun_xor_addr: IPv4 address must be 4 bytes");
+    }
+    if port < 0 || port > 65535 {
+        fail("stun_xor_addr: port out of range 0..65535");
+    }
+    let cookie: int = 554869826;
+    let xport: int = port ^ cookie / 65536;
+    let mut out: [int] = [];
+    push(out, 0);
+    push(out, 1);
+    push(out, xport / 256);
+    push(out, xport % 256);
+    push(out, ip[0] ^ cookie / 16777216);
+    push(out, ip[1] ^ cookie / 65536 % 256);
+    push(out, ip[2] ^ cookie / 256 % 256);
+    push(out, ip[3] ^ cookie % 256);
+    return out;
+}
+
+fn stun_xor_decode(val: [int]) -> (int, [int]) {
+    let empty: [int] = [];
+    if len(val) != 8 {
+        return (0 - 1, empty);
+    }
+    if val[0] != 0 || val[1] != 1 {
+        return (0 - 1, empty);
+    }
+    let cookie: int = 554869826;
+    let port: int = val[2] * 256 + val[3] ^ cookie / 65536;
+    let mut ip: [int] = [];
+    push(ip, val[4] ^ cookie / 16777216);
+    push(ip, val[5] ^ cookie / 65536 % 256);
+    push(ip, val[6] ^ cookie / 256 % 256);
+    push(ip, val[7] ^ cookie % 256);
+    return (port, ip);
+}

@@ -1,0 +1,48 @@
+struct LinReg {
+    slope: float;
+    intercept: float;
+    r2: float;
+    n: int;
+}
+
+fn linreg_fit(xs: [float], ys: [float]) -> LinReg {
+    if len(xs) < 2 {
+        fail("linreg_fit: need at least 2 points");
+    }
+    if len(xs) != len(ys) {
+        fail("linreg_fit: xs and ys must have the same length");
+    }
+    let n: int = len(xs);
+    let mut sx: float = 0.0;
+    let mut sy: float = 0.0;
+    let mut sxx: float = 0.0;
+    let mut sxy: float = 0.0;
+    let mut i: int = 0;
+    while i < n {
+        sx = sx + xs[i];
+        sy = sy + ys[i];
+        sxx = sxx + xs[i] * xs[i];
+        sxy = sxy + xs[i] * ys[i];
+        i = i + 1;
+    }
+    let nf: float = n as float;
+    let slope: float = (nf * sxy - sx * sy) / (nf * sxx - sx * sx);
+    let intercept: float = (sy - slope * sx) / nf;
+    let mean_y: float = sy / nf;
+    let mut ss_tot: float = 0.0;
+    let mut ss_res: float = 0.0;
+    i = 0;
+    while i < n {
+        let dy: float = ys[i] - mean_y;
+        ss_tot = ss_tot + dy * dy;
+        let res: float = ys[i] - (slope * xs[i] + intercept);
+        ss_res = ss_res + res * res;
+        i = i + 1;
+    }
+    let r2: float = 1.0 - ss_res / ss_tot;
+    return LinReg { slope: slope, intercept: intercept, r2: r2, n: n };
+}
+
+fn linreg_predict(m: LinReg, x: float) -> float {
+    return m.slope * x + m.intercept;
+}

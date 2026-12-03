@@ -1,0 +1,113 @@
+fn pmap_chunks(n: int, chunks: int) -> [int] {
+    if chunks < 1 {
+        fail("pmap_chunks: need at least 1 chunk");
+    }
+    if n < 0 {
+        fail("pmap_chunks: n must be at least 0");
+    }
+    let chunk_len: int = (n + chunks - 1) / chunks;
+    let mut out: [int] = [];
+    let mut c: int = 0;
+    while c < chunks {
+        let start: int = c * chunk_len;
+        let mut end: int = (c + 1) * chunk_len;
+        if end > n {
+            end = n;
+        }
+        let mut size: int = end - start;
+        if size < 0 {
+            size = 0;
+        }
+        push(out, size);
+        c = c + 1;
+    }
+    return out;
+}
+
+fn pmap_chunk_bounds(n: int, chunks: int) -> [int] {
+    if chunks < 1 {
+        fail("pmap_chunk_bounds: need at least 1 chunk");
+    }
+    let chunk_len: int = (n + chunks - 1) / chunks;
+    let mut out: [int] = [];
+    let mut c: int = 0;
+    while c < chunks {
+        let start: int = c * chunk_len;
+        let mut end: int = (c + 1) * chunk_len;
+        if end > n {
+            end = n;
+        }
+        if start > n {
+            push(out, n);
+            push(out, n);
+        } else {
+            push(out, start);
+            push(out, end);
+        }
+        c = c + 1;
+    }
+    return out;
+}
+
+fn pmap_map(xs: [int], f: fn(int) -> int, chunks: int) -> [int] {
+    if chunks < 1 {
+        fail("pmap_map: need at least 1 chunk");
+    }
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(out, 0);
+        i = i + 1;
+    }
+    let bounds: [int] = pmap_chunk_bounds(len(xs), chunks);
+    let mut c: int = 0;
+    while c < chunks {
+        let mut j: int = bounds[c * 2];
+        while j < bounds[c * 2 + 1] {
+            out[j] = f(xs[j]);
+            j = j + 1;
+        }
+        c = c + 1;
+    }
+    return out;
+}
+
+fn pmap_reduce(xs: [int], f: fn(int, int) -> int, init: int, chunks: int) -> int {
+    if chunks < 1 {
+        fail("pmap_reduce: need at least 1 chunk");
+    }
+    let bounds: [int] = pmap_chunk_bounds(len(xs), chunks);
+    let mut acc: int = init;
+    let mut c: int = 0;
+    while c < chunks {
+        let mut part: int = init;
+        let mut j: int = bounds[c * 2];
+        while j < bounds[c * 2 + 1] {
+            part = f(part, xs[j]);
+            j = j + 1;
+        }
+        acc = f(acc, part);
+        c = c + 1;
+    }
+    return acc;
+}
+
+fn pmap_filter(xs: [int], pred: fn(int) -> bool, chunks: int) -> [int] {
+    if chunks < 1 {
+        fail("pmap_filter: need at least 1 chunk");
+    }
+    let bounds: [int] = pmap_chunk_bounds(len(xs), chunks);
+    let mut out: [int] = [];
+    let mut c: int = 0;
+    while c < chunks {
+        let mut j: int = bounds[c * 2];
+        while j < bounds[c * 2 + 1] {
+            if pred(xs[j]) {
+                push(out, xs[j]);
+            }
+            j = j + 1;
+        }
+        c = c + 1;
+    }
+    return out;
+}

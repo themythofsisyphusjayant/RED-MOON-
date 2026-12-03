@@ -1,0 +1,17 @@
+import "kmeans.fg";
+
+fn main() {
+    let pts: [Pt] = [Pt { x: 1.0, y: 1.0 }, Pt { x: 1.0, y: 2.0 }, Pt { x: 2.0, y: 1.0 }, Pt { x: 8.0, y: 8.0 }, Pt { x: 8.0, y: 9.0 }, Pt { x: 9.0, y: 8.0 }];
+    let m = kmeans(pts, 2, 10);
+    println(m.centroids[0].x);
+    println(m.centroids[0].y);
+    println(m.centroids[1].x);
+    println(m.centroids[1].y);
+    println(m.labels[0]);
+    println(m.labels[1]);
+    println(m.labels[2]);
+    println(m.labels[3]);
+    println(m.labels[4]);
+    println(m.labels[5]);
+    println(m.inertia);
+}

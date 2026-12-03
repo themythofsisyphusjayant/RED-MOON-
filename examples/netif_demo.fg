@@ -1,0 +1,20 @@
+import "netif.fg";
+
+fn main() {
+    let sample: str = "Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n    lo: 123456 789 0 0 0 0 0 0 654321 987 0 0 0 0 0 0\n  eth0: 1000000 5000 0 0 0 0 0 0 2000000 4000 0 0 0 0 0 0\n";
+    let ifs = netif_parse(sample);
+    println(len(ifs));
+    let names = netif_names(ifs);
+    println(names[0]);
+    println(names[1]);
+    println(ifs[0].rx_bytes);
+    println(ifs[0].tx_bytes);
+    println(ifs[1].rx_packets);
+    println(netif_total_rx(ifs));
+    println(netif_total_tx(ifs));
+    println(netif_find(ifs, "eth0").rx_bytes);
+    println(netif_find(ifs, "wlan0").ok);
+    println(len(netif_parse("Inter-|   Receive\n face |bytes\n")));
+    println(len(netif_parse("x\ny\n  bad: 1 2 3\n")));
+    println(netif_total_rx([]));
+}

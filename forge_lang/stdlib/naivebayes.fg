@@ -1,0 +1,109 @@
+struct NBModel {
+    vocab: int;
+    classes: int;
+    log_prior: [float];
+    log_prob: [float];
+}
+
+fn nb_train(flat: [int], lens: [int], labels: [int], vocab: int, classes: int) -> NBModel {
+    if len(labels) == 0 {
+        fail("nb_train: need at least 1 document");
+    }
+    if len(lens) != len(labels) {
+        fail("nb_train: lens and labels must have the same length");
+    }
+    if vocab < 1 {
+        fail("nb_train: need at least 1 vocabulary word");
+    }
+    if classes < 2 {
+        fail("nb_train: need at least 2 classes");
+    }
+    let mut counts: [int] = [];
+    let mut ci: int = 0;
+    while ci < classes * vocab {
+        push(counts, 0);
+        ci = ci + 1;
+    }
+    let mut totals: [int] = [];
+    ci = 0;
+    while ci < classes {
+        push(totals, 0);
+        ci = ci + 1;
+    }
+    let mut class_docs: [int] = [];
+    ci = 0;
+    while ci < classes {
+        push(class_docs, 0);
+        ci = ci + 1;
+    }
+    let mut off: int = 0;
+    let mut di: int = 0;
+    while di < len(labels) {
+        let lab: int = labels[di];
+        if lab < 0 || lab >= classes {
+            fail("nb_train: label out of range");
+        }
+        class_docs[lab] = class_docs[lab] + 1;
+        let mut j: int = 0;
+        while j < lens[di] {
+            let w: int = flat[off + j];
+            if w < 0 || w >= vocab {
+                fail("nb_train: word out of range");
+            }
+            counts[lab * vocab + w] = counts[lab * vocab + w] + 1;
+            totals[lab] = totals[lab] + 1;
+            j = j + 1;
+        }
+        off = off + lens[di];
+        di = di + 1;
+    }
+    let mut log_prior: [float] = [];
+    let mut log_prob: [float] = [];
+    let mut c: int = 0;
+    while c < classes {
+        let docs_f: float = class_docs[c] as float;
+        let total_f: float = len(labels) as float;
+        push(log_prior, log(docs_f / total_f));
+        let mut w: int = 0;
+        while w < vocab {
+            let num_f: float = (counts[c * vocab + w] + 1) as float;
+            let den_f: float = (totals[c] + vocab) as float;
+            push(log_prob, log(num_f / den_f));
+            w = w + 1;
+        }
+        c = c + 1;
+    }
+    return NBModel { vocab: vocab, classes: classes, log_prior: log_prior, log_prob: log_prob };
+}
+
+fn nb_class_logprob(m: NBModel, doc: [int], c: int) -> float {
+    if c < 0 || c >= m.classes {
+        fail("nb_class_logprob: class out of range");
+    }
+    let mut s: float = m.log_prior[c];
+    let mut i: int = 0;
+    while i < len(doc) {
+        let w: int = doc[i];
+        if w < 0 || w >= m.vocab {
+            fail("nb_class_logprob: word out of range");
+        }
+        s = s + m.log_prob[c * m.vocab + w];
+        i = i + 1;
+    }
+    return s;
+}
+
+fn nb_predict(m: NBModel, doc: [int]) -> int {
+    let mut best: int = 0;
+    let mut bestv: float = nb_class_logprob(m, doc, 0);
+    let mut c: int = 1;
+    while c < m.classes {
+        let v: float = nb_class_logprob(m, doc, c);
+        if v > bestv {
+            best = c;
+            bestv = v;
+        }
+        c = c + 1;
+    }
+    return best;
+}
