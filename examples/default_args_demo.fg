@@ -1,0 +1,15 @@
+fn greet(name: str, punct: str = "!") -> str {
+    return name + punct;
+}
+
+fn add(x: int, y: int = 10, z: int = 20) -> int {
+    return x + y + z;
+}
+
+fn main() {
+    println(greet("hi"));
+    println(greet("hi", "?"));
+    println(add(1));
+    println(add(1, 2));
+    println(add(1, 2, 3));
+}

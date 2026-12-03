@@ -2105,6 +2105,37 @@ class Checker:
                                      f"parameter name; rename it", fn.line, fn.col)
                 if not self.valid_type(pt) or pt == "void":
                     raise ForgeError(f"parameter type '{pt}' is not a value type", fn.line, fn.col)
+            # Top-500 #104: default arguments are literals in v1,
+            # and their type must match the parameter (an int
+            # literal fits a float parameter, as for call args).
+            # Runs before the generic early-return below, so a
+            # defaulted param of a type parameter is rejected here
+            # too (no literal can match it).
+            defaults = getattr(fn, "defaults", None)
+            if defaults:
+                for (pn, pt), d in zip(fn.params, defaults):
+                    if d is None:
+                        continue
+                    # A negative literal parses as unary minus over
+                    # a literal (`-5` is UnaryOp("-", IntLit(5)));
+                    # unwrap one minus for the literal check.
+                    lit = d
+                    if (isinstance(lit, A.UnaryOp) and lit.op == "-"
+                            and isinstance(lit.expr, (A.IntLit, A.FloatLit))):
+                        lit = lit.expr
+                    if not isinstance(lit, (A.IntLit, A.FloatLit, A.StrLit, A.BoolLit)):
+                        raise ForgeError(
+                            f"default argument for parameter '{pn}' of "
+                            f"'{fn.name}' must be a literal in v1",
+                            d.line, d.col)
+                    lit_type = ("int" if isinstance(lit, A.IntLit) else
+                                "float" if isinstance(lit, A.FloatLit) else
+                                "str" if isinstance(lit, A.StrLit) else "bool")
+                    if lit_type != pt and not (lit_type == "int" and pt == "float"):
+                        raise ForgeError(
+                            f"default argument for parameter '{pn}' of "
+                            f"'{fn.name}' must be {pt}, got {lit_type}",
+                            d.line, d.col)
             if fn.ret != "void" and not self.valid_type(fn.ret):
                 raise ForgeError(f"unknown return type '{fn.ret}'"
                                  f"{suggest(fn.ret, list(SCALARS) + list(self.structs) + list(self.enums))}",
@@ -5209,9 +5240,19 @@ class Checker:
             raise ForgeError(f"undefined function '{call.name}'"
                              f"{suggest(call.name, list(self.funcs) + list(BUILTINS))}",
                              call.line, call.col)
-        if len(call.args) != len(fn.params):
-            raise ForgeError(f"'{call.name}' takes {len(fn.params)} argument(s), "
-                             f"got {len(call.args)}", call.line, call.col)
+        # Top-500 #104: a defaulted fn takes a RANGE of arg counts.
+        # Without defaults the exact check (and its message) is
+        # unchanged, so existing arity errors stay byte-identical.
+        defaults = getattr(fn, "defaults", None) or [None] * len(fn.params)
+        n_required = sum(1 for d in defaults if d is None)
+        if n_required == len(fn.params):
+            if len(call.args) != len(fn.params):
+                raise ForgeError(f"'{call.name}' takes {len(fn.params)} argument(s), "
+                                 f"got {len(call.args)}", call.line, call.col)
+        elif len(call.args) < n_required or len(call.args) > len(fn.params):
+            raise ForgeError(f"'{call.name}' takes at least {n_required} and at most "
+                             f"{len(fn.params)} argument(s), got {len(call.args)}",
+                             call.line, call.col)
         if getattr(fn, "type_params", None):
             # Generic call: infer bindings from argument types, then
             # check the concrete copy and rewrite this call to it.

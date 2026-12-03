@@ -1045,7 +1045,7 @@ fn parse_primary(p0: HParser) -> POut {
         p = kw.p;
         let o: TOut = expect_op(p, "(");
         p = o.p;
-        let pr: TOut = parse_params(p);
+        let pr: TOut = parse_params(p, false, "lambdas", "");
         p = pr.p;
         let c: TOut = expect_op(p, ")");
         p = c.p;
@@ -1697,7 +1697,7 @@ fn parse_stmt(p0: HParser) -> POut {
         p = tp.p;
         let o: TOut = expect_op(p, "(");
         p = o.p;
-        let pr: TOut = parse_params(p);
+        let pr: TOut = parse_params(p, false, "nested functions", "");
         p = pr.p;
         let c: TOut = expect_op(p, ")");
         p = c.p;
@@ -1893,12 +1893,65 @@ fn parse_stmt(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_params(p0: HParser) -> TOut {
-    // Returns params encoded as "name:type~name:type" in text.
+// Index of the first occurrence of ch in s, or -1.
+fn find_ch(s: str, ch: str) -> int {
+    let mut i: int = 0;
+    while i < len(s) {
+        if substr(s, i, 1) == ch {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+// Build a literal node (kinds 25/26/27/28, as parse_primary
+// builds them) from a Top-500 #104 default encoding: k is
+// "i"/"f"/"s"/"b", raw is the literal's token text (a leading
+// "-" is allowed for int/float).
+fn default_lit_node(k: str, raw: str, ln: int, cl: int) -> Node {
+    if k == "i" {
+        let mut n: Node = new_node(25, ln, cl);
+        if substr(raw, 0, 1) == "-" {
+            let mag: str = substr(raw, 1, len(raw) - 1);
+            if int_text_is_min_mag(mag) {
+                n.ival = -9223372036854775807 - 1;
+            } else {
+                n.ival = 0 - parse_int_lit(mag);
+            }
+        } else {
+            n.ival = parse_int_lit(raw);
+        }
+        n.sval = raw;
+        return n;
+    }
+    if k == "f" {
+        let mut n: Node = new_node(26, ln, cl);
+        n.fval = parse_float(raw);
+        n.sval = raw;
+        return n;
+    }
+    if k == "s" {
+        let mut n: Node = new_node(27, ln, cl);
+        n.sval = raw;
+        return n;
+    }
+    let mut n: Node = new_node(28, ln, cl);
+    n.bval = raw == "true";
+    return n;
+}
+
+fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str) -> TOut {
+    // Returns params encoded as "name:type~name:type" in text,
+    // or "name:type=KIND:RAW" for a Top-500 #104 default
+    // (KIND i/f/s/b, RAW the literal's token text).
     // Separator is "~" (not ",") because generic types like
     // Result<int, str> contain commas inside the type spelling.
+    // A str default must not contain "~" (it would break the
+    // split); that is a named parse error below.
     let mut p: HParser = p0;
     let mut out: str = "";
+    let mut seen_default: bool = false;
     if !at_op(p, ")") {
         while true {
             let nm: TOut = expect_ident(p);
@@ -1907,7 +1960,66 @@ fn parse_params(p0: HParser) -> TOut {
             p = c.p;
             let t: TOut = parse_type(p, true);
             p = t.p;
-            let one: str = nm.text + ":" + t.text;
+            let mut one: str = nm.text + ":" + t.text;
+            let mut has_default: bool = false;
+            if at_op(p, "=") {
+                has_default = true;
+                if !allow_defaults {
+                    fail_at(nm.line, nm.col, "default arguments are not supported in " + context + " in v1");
+                }
+                let e: TOut = expect_op(p, "=");
+                p = e.p;
+                let ln: int = peek_line(p);
+                let cl: int = peek_col(p);
+                let mut neg: str = "";
+                if at_op(p, "-") {
+                    let m: TOut = expect_op(p, "-");
+                    p = m.p;
+                    neg = "-";
+                }
+                let k: int = peek_kind(p);
+                let raw: str = peek(p);
+                if k == 0 {
+                    one = one + "=i:" + neg + raw;
+                } else if k == 1 {
+                    one = one + "=f:" + neg + raw;
+                } else if k == 2 {
+                    if neg != "" {
+                        fail_at(ln, cl, "default argument for parameter '" + nm.text + "' of '" + fname + "' must be a literal in v1");
+                    }
+                    if p.has_nul[p.pos] {
+                        fail_at(ln, cl, "default string literals with NUL are not supported in v1");
+                    }
+                    let mut ti: int = 0;
+                    while ti < len(raw) {
+                        if substr(raw, ti, 1) == "~" {
+                            fail_at(ln, cl, "default string literals must not contain '~' in v1");
+                        }
+                        ti = ti + 1;
+                    }
+                    one = one + "=s:" + raw;
+                } else if k == 4 && (raw == "true" || raw == "false") {
+                    if neg != "" {
+                        fail_at(ln, cl, "default argument for parameter '" + nm.text + "' of '" + fname + "' must be a literal in v1");
+                    }
+                    one = one + "=b:" + raw;
+                } else {
+                    fail_at(ln, cl, "default argument for parameter '" + nm.text + "' of '" + fname + "' must be a literal in v1");
+                }
+                p = advance(p);
+                // A compound default (`1 + 2`, `f()`, `x.y`) parses
+                // its first literal and then leaves an operator
+                // behind: the whole default is not a literal.
+                if !at_op(p, ",") && !at_op(p, ")") {
+                    fail_at(ln, cl, "default argument for parameter '" + nm.text + "' of '" + fname + "' must be a literal in v1");
+                }
+            }
+            if !has_default && seen_default {
+                fail_at(nm.line, nm.col, "default arguments must be trailing: parameter '" + nm.text + "' has no default after a defaulted parameter");
+            }
+            if has_default {
+                seen_default = true;
+            }
             if out == "" {
                 out = one;
             } else {
@@ -1927,7 +2039,7 @@ fn parse_params(p0: HParser) -> TOut {
     return TOut { p: p, text: out, line: 0, col: 0 };
 }
 
-fn parse_func(p0: HParser) -> POut {
+fn parse_func(p0: HParser, allow_defaults: bool) -> POut {
     let kw: TOut = expect_kw(p0, "fn");
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
@@ -1936,7 +2048,7 @@ fn parse_func(p0: HParser) -> POut {
     p = tp.p;
     let o: TOut = expect_op(p, "(");
     p = o.p;
-    let pr: TOut = parse_params(p);
+    let pr: TOut = parse_params(p, allow_defaults, "methods", nm.text);
     p = pr.p;
     let c: TOut = expect_op(p, ")");
     p = c.p;
@@ -1959,10 +2071,30 @@ fn parse_func(p0: HParser) -> POut {
         let parts: [str] = split(pr.text, "~");
         let mut i: int = 0;
         while i < len(parts) {
-            let kv: [str] = split(parts[i], ":");
+            // Each part is "name:type" or "name:type=KIND:RAW"
+            // (Top-500 #104). Split on the FIRST ":" then the
+            // FIRST "=": types never contain either, and a str
+            // default may contain both after its kind prefix.
+            let ci: int = find_ch(parts[i], ":");
+            let pname: str = substr(parts[i], 0, ci);
+            let rest: str = substr(parts[i], ci + 1, len(parts[i]) - ci - 1);
+            let mut ptype: str = rest;
+            let mut defk: str = "";
+            let mut defraw: str = "";
+            let ei: int = find_ch(rest, "=");
+            if ei >= 0 {
+                ptype = substr(rest, 0, ei);
+                let defpart: str = substr(rest, ei + 1, len(rest) - ei - 1);
+                let ki: int = find_ch(defpart, ":");
+                defk = substr(defpart, 0, ki);
+                defraw = substr(defpart, ki + 1, len(defpart) - ki - 1);
+            }
             let mut pn: Node = new_node(43, kw.line, kw.col);
-            pn.name = kv[0];
-            pn.sval = kv[1];
+            pn.name = pname;
+            pn.sval = ptype;
+            if defk != "" {
+                push(pn.kids, default_lit_node(defk, defraw, kw.line, kw.col));
+            }
             push(kids, pn);
             i = i + 1;
         }
@@ -2030,7 +2162,7 @@ fn parse_extern(p0: HParser) -> POut {
     p = nm.p;
     let o: TOut = expect_op(p, "(");
     p = o.p;
-    let pr: TOut = parse_params(p);
+    let pr: TOut = parse_params(p, false, "extern functions", "");
     p = pr.p;
     let c: TOut = expect_op(p, ")");
     p = c.p;
@@ -2143,7 +2275,7 @@ fn parse_program(p0: HParser) -> POut {
         if peek_kind(p) == 3 && peek(p) == "comptime" && peek_kind_at(p, 1) == 4 && peek_at(p, 1) == "if" {
             fail_at(peek_line(p), peek_col(p), "comptime if is only allowed inside functions in v1");
         }
-        let f: POut = parse_func(p);
+        let f: POut = parse_func(p, true);
         p = f.p;
         push(funcs, f.n);
     }
@@ -2702,7 +2834,7 @@ fn parse_trait(p0: HParser) -> POut {
         p = mn.p;
         let op: TOut = expect_op(p, "(");
         p = op.p;
-        let pr: TOut = parse_params(p);
+        let pr: TOut = parse_params(p, false, "trait methods", "");
         p = pr.p;
         let c: TOut = expect_op(p, ")");
         p = c.p;
@@ -2767,7 +2899,7 @@ fn parse_impl(p0: HParser) -> POut {
         if at_eof(p) {
             fail_at(peek_line(p), peek_col(p), "unterminated impl");
         }
-        let m: POut = parse_func(p);
+        let m: POut = parse_func(p, false);
         p = m.p;
         if m.n.name != "" && len(m.n.name) > 0 {
             // generic methods are rejected by the Python parser;

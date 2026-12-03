@@ -8,6 +8,20 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Top-500 #104 — default arguments (3 Dec 2026, both compilers):
+  `fn f(x, y = 10)` — callers may omit trailing args with defaults
+  (literals only in v1; negative literals fold at parse time);
+  checker validates arity, codegen fills. Named rejections:
+  lambdas, nested fns, methods, extern fns, trait methods. Own test
+  tests/test_default_args_v1.py 36/36 ALL PASS both compilers;
+  bootstrap 7/7 byte-identical (x2); corpus 99/99; regression 62/62;
+  fuzz 276 cases ALL PASS; full suite 184/192 both modes (8 known
+  fails only); ASan program-side 4/4 leak-clean; compiler-side
+  re-baselined table (612, 36) / (7412, 294) / (12244, 470) /
+  (12342, 476). Parity + bench unrunnable (quant inputs gone;
+  substitutes recorded). In-slice fix: qasida fmt preserved
+  defaults. HAVE 422/500 (84.4%).
+
 - Top-500 #86 — page-table helpers (1 Dec 2026, library slice, no
   compiler change): `pagetable.fg` — flat single-level page table in
   the RISC-V Sv39 flavour (512 entries, 4096-byte pages, Sv39 PTE

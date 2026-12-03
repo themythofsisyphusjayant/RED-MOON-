@@ -101,7 +101,7 @@ def fmt_expr(expr, parent_prec=0):
         # Lambda (Top-500 #101): the body formats multi-line,
         # relative to indent 0 — Formatter.emit pads every line
         # of a multi-line statement text, so nesting composes.
-        params = ", ".join(f"{n}: {t}" for n, t in expr.params)
+        params = fmt_params(expr.params)
         ret = f" -> {expr.ret}" if expr.ret != "void" else ""
         if not expr.body.stmts:
             return f"fn({params}){ret} {{}}"
@@ -112,6 +112,19 @@ def fmt_expr(expr, parent_prec=0):
         lines.append("}")
         return "\n".join(lines)
     raise ForgeError(f"formatter: unsupported expression {type(expr).__name__}")
+
+
+def fmt_params(params, defaults=None):
+    """Top-500 #104: `name: type` per param, `name: type = <default>`
+    for a defaulted one (the default formats via fmt_expr)."""
+    parts = []
+    for i, (n, t) in enumerate(params):
+        d = defaults[i] if defaults and i < len(defaults) else None
+        if d is None:
+            parts.append(f"{n}: {t}")
+        else:
+            parts.append(f"{n}: {t} = {fmt_expr(d)}")
+    return ", ".join(parts)
 
 
 class Formatter:
@@ -163,7 +176,7 @@ class Formatter:
                     if idf.trait is not None else f"impl {idf.struct} {{")
             self.emit(0, head)
             for i, fn in enumerate(idf.methods):
-                params = ", ".join(f"{n}: {t}" for n, t in fn.params)
+                params = fmt_params(fn.params)
                 ret = f" -> {fn.ret}" if fn.ret != "void" else ""
                 self.emit(1, f"fn {fn.name}({params}){ret} {{")
                 self.fmt_block(fn.body, 2)
@@ -179,7 +192,7 @@ class Formatter:
             self.emit(0, f"newtype {nd.name} = {nd.target};")
             self.emit(0)
         for i, fn in enumerate(prog.funcs):
-            params = ", ".join(f"{n}: {t}" for n, t in fn.params)
+            params = fmt_params(fn.params, getattr(fn, "defaults", None))
             ret = f" -> {fn.ret}" if fn.ret != "void" else ""
             tp = f"<{', '.join(fn.type_params)}>" if getattr(fn, "type_params", None) else ""
             if getattr(fn, "is_extern", False):
@@ -328,7 +341,7 @@ class Formatter:
             # parser requires `-> Ret` on a nested fn, so
             # dropping it would not re-parse (unlike top-level
             # fns, where `-> void` is optional).
-            params = ", ".join(f"{n}: {t}" for n, t in stmt.params)
+            params = fmt_params(stmt.params)
             tp = f"<{', '.join(stmt.type_params)}>" if getattr(stmt, "type_params", None) else ""
             self.emit(indent, f"fn {stmt.name}{tp}({params}) -> {stmt.ret} {{")
             self.fmt_block(stmt.body, indent + 1)

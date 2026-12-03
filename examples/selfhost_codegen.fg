@@ -104,6 +104,10 @@ struct HCodegen {
     func_names: [str];
     func_rets: [str];
     func_params: [str];
+    // Top-500 #104: default argument literals per function,
+    // parallel to func_params — a "~"-joined list parallel to
+    // the params, each entry "" or "KIND:RAW".
+    func_defaults: [str];
     func_extern: [bool];
     struct_names: [str];
     struct_fields: [str];
@@ -638,7 +642,7 @@ fn cg_map_put_first(m0: CGStrMap, key: str, val: int) -> CGStrMap {
 }
 
 fn cg_new(inf: HInfer) -> HCodegen {
-    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_extern: [], struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
+    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_extern: [], struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
     // Speed step 4: pre-sized buckets (funcs ~419 in the
     // codegen wrap; structs gain concrete mangled names during
     // generation, so the struct map starts at 2048). The array
@@ -1156,6 +1160,39 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
             push(g.func_names, n.name);
             push(g.func_rets, n.sval);
             push(g.func_params, enc);
+            let mut def_enc: str = "";
+            let mut dcount: int = 0;
+            let mut dj: int = 0;
+            while dj < len(n.kids) {
+                let dk: Node = n.kids[dj];
+                if dk.kind == 43 {
+                    let mut one_def: str = "";
+                    if len(dk.kids) > 0 {
+                        let d: Node = dk.kids[0];
+                        if d.kind == 25 {
+                            one_def = "i:" + d.sval;
+                        } else if d.kind == 26 {
+                            one_def = "f:" + d.sval;
+                        } else if d.kind == 27 {
+                            one_def = "s:" + d.sval;
+                        } else if d.kind == 28 {
+                            if d.bval {
+                                one_def = "b:true";
+                            } else {
+                                one_def = "b:false";
+                            }
+                        }
+                    }
+                    if dcount == 0 {
+                        def_enc = one_def;
+                    } else {
+                        def_enc = def_enc + "~" + one_def;
+                    }
+                    dcount = dcount + 1;
+                }
+                dj = dj + 1;
+            }
+            push(g.func_defaults, def_enc);
             push(g.func_extern, n.bval);
             g.maps[0] = cg_map_put(g.maps[0], n.name, len(g.func_names) - 1);
             let spf: [str] = split_tparams(n.name);
@@ -1610,6 +1647,60 @@ fn cg_fn_lookup(g: HCodegen, name: str) -> [str] {
         return ["0", "", ""];
     }
     return ["1", g.func_rets[idx], g.func_params[idx]];
+}
+
+// Top-500 #104: the "~"-joined default entries of a function
+// ("" when it has no params), parallel to its params — each
+// entry "" or "KIND:RAW".
+fn cg_fn_defaults(g: HCodegen, name: str) -> str {
+    let idx: int = cg_map_get(g.maps[0], name);
+    if idx < 0 {
+        return "";
+    }
+    return g.func_defaults[idx];
+}
+
+// Top-500 #104: build a literal node (kinds 25/26/27/28, as
+// the parser builds them) from one default encoding "KIND:RAW".
+fn cg_default_lit_node(enc: str, ln: int, cl: int) -> Node {
+    let mut i: int = 0;
+    while i < len(enc) {
+        if substr(enc, i, 1) == ":" {
+            let k: str = substr(enc, 0, i);
+            let raw: str = substr(enc, i + 1, len(enc) - i - 1);
+            if k == "i" {
+                let mut n: Node = new_node(25, ln, cl);
+                if substr(raw, 0, 1) == "-" {
+                    let mag: str = substr(raw, 1, len(raw) - 1);
+                    if int_text_is_min_mag(mag) {
+                        n.ival = -9223372036854775807 - 1;
+                    } else {
+                        n.ival = 0 - parse_int_lit(mag);
+                    }
+                } else {
+                    n.ival = parse_int_lit(raw);
+                }
+                n.sval = raw;
+                return n;
+            }
+            if k == "f" {
+                let mut n: Node = new_node(26, ln, cl);
+                n.fval = parse_float(raw);
+                n.sval = raw;
+                return n;
+            }
+            if k == "s" {
+                let mut n: Node = new_node(27, ln, cl);
+                n.sval = raw;
+                return n;
+            }
+            let mut n: Node = new_node(28, ln, cl);
+            n.bval = raw == "true";
+            return n;
+        }
+        i = i + 1;
+    }
+    fail("bad default encoding '" + enc + "'");
 }
 
 fn cg_fn_is_extern(g: HCodegen, name: str) -> bool {
@@ -7086,10 +7177,24 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         }
         params = sub_params;
     }
+    // Top-500 #104: fill missing trailing args with the callee's
+    // default literals (decoded from g.func_defaults). Indirect
+    // calls through fn values have no defaults to fill from.
+    let mut call_kids: [Node] = e.kids;
+    if !indirect && len(e.kids) < len(params) {
+        let dent: [str] = split(cg_fn_defaults(g, e.name), "~");
+        let mut j: int = len(e.kids);
+        while j < len(params) {
+            if j < len(dent) && dent[j] != "" {
+                push(call_kids, cg_default_lit_node(dent[j], e.line, e.col));
+            }
+            j = j + 1;
+        }
+    }
     let mut arg_codes: [str] = [];
     let mut i: int = 0;
-    while i < len(e.kids) {
-        let a: Node = e.kids[i];
+    while i < len(call_kids) {
+        let a: Node = call_kids[i];
         let aout: CGExpr = cg_gen_expr(g, a);
         g = aout.g;
         let mut code: str = aout.code;
@@ -7866,11 +7971,25 @@ fn cg_tc_emit_split_return(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
     // would number the temps differently from Python (the cli
     // bootstrap caught this: hosted emitted tcarg550/551/553
     // where Python emitted tcarg551/552/553 for the same call).
+    // Top-500 #104: fill missing trailing args with the callee's
+    // default literals, exactly as cg_gen_call's fallthrough does
+    // (resolved[2..] are the declared params).
+    let mut call_kids: [Node] = e.kids;
+    if len(e.kids) + 2 < len(resolved) {
+        let dent: [str] = split(cg_fn_defaults(g, e.name), "~");
+        let mut j: int = len(e.kids);
+        while j + 2 < len(resolved) {
+            if j < len(dent) && dent[j] != "" {
+                push(call_kids, cg_default_lit_node(dent[j], e.line, e.col));
+            }
+            j = j + 1;
+        }
+    }
     let mut arg_pts: [str] = [];
     let mut arg_codes: [str] = [];
     let mut i: int = 0;
-    while i < len(e.kids) {
-        let a: Node = e.kids[i];
+    while i < len(call_kids) {
+        let a: Node = call_kids[i];
         let aout: CGExpr = cg_gen_expr(g, a);
         g = aout.g;
         let mut code: str = aout.code;

@@ -548,6 +548,20 @@ class CudaGen:
                 return scope[name]
         self._err("undefined variable '%s'" % name, node)
 
+    def _fill_args(self, call):
+        """Top-500 #104: the call's args, extended with the
+        callee's default literals for missing trailing params."""
+        fn = self.funcs.get(call.name)
+        if fn is None:
+            return list(call.args)
+        defaults = getattr(fn, "defaults", None) or [None] * len(fn.params)
+        if len(call.args) >= len(fn.params):
+            return list(call.args)
+        import copy
+        return list(call.args) + [
+            copy.deepcopy(d) for d in defaults[len(call.args):]
+            if d is not None]
+
     def gen_expr(self, node, mode):
         if isinstance(node, A.IntLit):
             return "%dLL" % node.value
@@ -615,7 +629,8 @@ class CudaGen:
                 if mode == "kernel":
                     self._err("function calls are not supported inside "
                               "'parallel for' in v1", node)
-                args = ", ".join(self.gen_expr(a, mode) for a in node.args)
+                args = ", ".join(self.gen_expr(a, mode)
+                                 for a in self._fill_args(node))
                 return "%s(%s)" % (node.name, args)
             self._err("builtin '%s' is not supported by the CUDA "
                       "backend in v1" % node.name, node)
@@ -757,7 +772,8 @@ class CudaGen:
                         "discarding the return value of '%s' is not "
                         "supported by the CUDA backend in v1 (bind it "
                         "with let)" % call.name, stmt)
-                args = ", ".join(self.gen_expr(a, mode) for a in call.args)
+                args = ", ".join(self.gen_expr(a, mode)
+                                 for a in self._fill_args(call))
                 self._emit("%s(%s);" % (call.name, args))
                 return
             self._err(

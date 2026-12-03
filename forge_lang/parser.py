@@ -361,6 +361,11 @@ class Parser:
                 pname = self.expect_ident()
                 self.expect_op(":")
                 ptype = self.parse_type()
+                if self.at_op("="):
+                    raise ForgeError(
+                        "default arguments are not supported in extern "
+                        "functions in v1",
+                        pname.line, pname.col)
                 params.append((pname.value, ptype))
                 if self.at_op(","):
                     self.next()
@@ -557,6 +562,11 @@ class Parser:
                     pname = self.expect_ident()
                     self.expect_op(":")
                     ptype = self.parse_type()
+                    if self.at_op("="):
+                        raise ForgeError(
+                            "default arguments are not supported in "
+                            "trait methods in v1",
+                            pname.line, pname.col)
                     params.append((pname.value, ptype))
                     if self.at_op(","):
                         self.next()
@@ -591,7 +601,7 @@ class Parser:
         while not self.at_op("}"):
             if self.peek().kind == "EOF":
                 raise ForgeError("unterminated impl", self.peek().line, self.peek().col)
-            m = self.parse_func()
+            m = self.parse_func(allow_defaults=False)
             if m.type_params:
                 raise ForgeError("generic methods are not supported in "
                                  "traits v1", m.line, m.col)
@@ -621,18 +631,62 @@ class Parser:
         self.expect_op(";")
         return A.NewtypeDef(name.value, target, kw.line, kw.col)
 
-    def parse_param_list(self):
+    def parse_param_list(self, allow_defaults=False, context="lambdas"):
         """`(name: type, ...)` — shared by fn declarations and
         lambda expressions (Top-500 #101). Params must be
-        annotated; there is no inference from context in v1."""
+        annotated; there is no inference from context in v1.
+        Returns (params, defaults): defaults is a parallel list
+        (None or the default-expression AST node). Top-500 #104:
+        only top-level fn definitions allow defaults
+        (allow_defaults=True); lambdas, nested fns, methods,
+        extern fns and trait methods reject `=` with a named
+        error. A default after a non-default param is an error:
+        defaults must be trailing."""
         self.expect_op("(")
         params = []
+        defaults = []
         if not self.at_op(")"):
+            seen_default = False
             while True:
                 pname = self.expect_ident()
                 self.expect_op(":")
                 ptype = self.parse_type()
+                default = None
+                if self.at_op("="):
+                    if not allow_defaults:
+                        raise ForgeError(
+                            "default arguments are not supported in "
+                            f"{context} in v1",
+                            pname.line, pname.col)
+                    self.next()
+                    # Top-500 #104: fold a leading `-` + literal
+                    # into a negative literal node here, so the
+                    # default is a plain literal everywhere
+                    # downstream (the checker, codegen's id-based
+                    # type table, and fmt all see a literal, never
+                    # a UnaryOp — exactly what the hosted parser
+                    # builds from the same source).
+                    if (self.at_op("-")
+                            and self.peek(1).kind in ("INT", "FLOAT")):
+                        minus = self.next()
+                        tok = self.next()
+                        if tok.kind == "INT":
+                            default = A.IntLit(-tok.value, minus.line,
+                                               minus.col)
+                        else:
+                            default = A.FloatLit(-tok.value, minus.line,
+                                                 minus.col)
+                    else:
+                        default = self.parse_expr()
+                    seen_default = True
+                elif seen_default:
+                    raise ForgeError(
+                        "default arguments must be trailing: parameter "
+                        f"'{pname.value}' has no default after a "
+                        "defaulted parameter",
+                        pname.line, pname.col)
                 params.append((pname.value, ptype))
+                defaults.append(default)
                 if self.at_op(","):
                     self.next()
                     if self.at_op(")"):
@@ -640,20 +694,22 @@ class Parser:
                     continue
                 break
         self.expect_op(")")
-        return params
+        return params, defaults
 
-    def parse_func(self):
+    def parse_func(self, allow_defaults=True):
         kw = self.expect_kw("fn")
         name = self.expect_ident()
         type_params = self.parse_type_params()
-        params = self.parse_param_list()
+        params, defaults = self.parse_param_list(
+            allow_defaults=allow_defaults,
+            context="methods" if not allow_defaults else "functions")
         ret = "void"
         if self.at_op("->"):
             self.next()
             ret = self.parse_type()
         body = self.parse_block()
         return A.FuncDef(name.value, params, ret, body, kw.line, kw.col,
-                         type_params=type_params)
+                         type_params=type_params, defaults=defaults)
 
     def parse_block(self):
         self.expect_op("{")
@@ -726,7 +782,8 @@ class Parser:
             kw = self.next()
             name = self.expect_ident()
             type_params = self.parse_type_params()
-            params = self.parse_param_list()
+            params, _defaults = self.parse_param_list(
+                allow_defaults=False, context="nested functions")
             if not self.at_op("->"):
                 raise ForgeError(
                     f"nested function '{name.value}' must declare a "
@@ -1062,7 +1119,8 @@ class Parser:
             # No lexer change: `fn` never starts any other
             # expression form, so this branch is unambiguous.
             kw = self.next()
-            params = self.parse_param_list()
+            params, _defaults = self.parse_param_list(
+                allow_defaults=False, context="lambdas")
             ret = "void"
             if self.at_op("->"):
                 self.next()

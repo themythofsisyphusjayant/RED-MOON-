@@ -168,6 +168,12 @@ class Codegen:
         self.current_file = ""
         self.func_ret = {fn.name: fn.ret for fn in program.funcs}
         self.func_params = {fn.name: list(fn.params) for fn in program.funcs}
+        # Top-500 #104: default argument literals, parallel to
+        # func_params (None per param without a default).
+        self.func_defaults = {
+            fn.name: list(getattr(fn, "defaults", None)
+                          or [None] * len(fn.params))
+            for fn in program.funcs}
         self.func_is_extern = {fn.name: bool(getattr(fn, "is_extern", False))
                                for fn in program.funcs}
         self.try_counter = 0
@@ -950,7 +956,8 @@ class Codegen:
         the owned locals, which move before the call here."""
         expr = stmt.expr
         params = self.func_params[expr.name]
-        arg_codes = self._call_arg_codes(expr, params)
+        arg_codes = self._call_arg_codes(
+            self._default_filled_call(expr, params), params)
         temp_names = []
         for (_pn, pt), code in zip(params, arg_codes):
             self.assign_counter += 1
@@ -4315,6 +4322,25 @@ class Codegen:
         return ("({ " + " ".join(binds) + f" {c_type(self.expr_type(expr))} __forge_res{rn} = {call}; "
                 + " ".join(frees) + f" __forge_res{rn}; }})")
 
+    def _default_filled_call(self, expr, params):
+        """Top-500 #104: return expr, or a shallow copy whose args
+        are extended with the callee's default literals for the
+        missing trailing params. No-op when the call is already
+        full-arity or the callee has no defaults. The defaults are
+        deep-copied per call site so no state is shared between
+        calls (literals carry no state, but the copy is free)."""
+        if len(expr.args) >= len(params):
+            return expr
+        defaults = self.func_defaults.get(expr.name)
+        if not defaults:
+            return expr
+        import copy
+        filled = copy.copy(expr)
+        filled.args = list(expr.args) + [
+            copy.deepcopy(d) for d in defaults[len(expr.args):]
+            if d is not None]
+        return filled
+
     def _call_arg_codes(self, expr, params):
         """Argument C code for a call with the given param types.
 
@@ -5884,7 +5910,8 @@ class Codegen:
                 args = ", ".join(arg_codes)
                 callee = self._capture_code(expr.name) or expr.name
                 return f"{callee}.fn({callee}.env{', ' if args else ''}{args})"
-            arg_codes = self._call_arg_codes(expr, params)
+            arg_codes = self._call_arg_codes(
+                self._default_filled_call(expr, params), params)
             return f"{expr.name}({', '.join(arg_codes)})"
         raise ForgeError(f"unsupported expression {type(expr).__name__}")
 

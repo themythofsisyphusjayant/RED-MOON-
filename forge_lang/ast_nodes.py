@@ -46,6 +46,10 @@ class FuncDef:
     # by compiler.load_program ("" for compile_source,
     # which has no file). Powers --debug #line output.
     file: str = ""
+    # Top-500 #104: default argument expressions, parallel to
+    # params (None or the literal AST node). Last field on
+    # purpose: generators.py builds FuncDef positionally.
+    defaults: list = None
 
 
 @dataclass
