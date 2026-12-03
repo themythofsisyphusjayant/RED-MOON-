@@ -1,0 +1,379 @@
+struct PcapHdr {
+    ok: bool;
+    swapped: bool;
+    nano: bool;
+    major: int;
+    minor: int;
+    snaplen: int;
+    linktype: int;
+}
+
+struct PcapRec {
+    ok: bool;
+    ts_sec: int;
+    ts_usec: int;
+    incl_len: int;
+    orig_len: int;
+    off: int;
+    next_off: int;
+}
+
+struct EthHdr {
+    ok: bool;
+    dst: [int];
+    src: [int];
+    ethertype: int;
+    vlan: bool;
+    payload_off: int;
+}
+
+struct Ip4Hdr {
+    ok: bool;
+    version: int;
+    ihl: int;
+    total_len: int;
+    protocol: int;
+    src: [int];
+    dst: [int];
+    payload_off: int;
+}
+
+struct Ip6Hdr {
+    ok: bool;
+    payload_len: int;
+    next: int;
+    src: [int];
+    dst: [int];
+    payload_off: int;
+}
+
+struct TcpHdr {
+    ok: bool;
+    src_port: int;
+    dst_port: int;
+    seq: int;
+    ack: int;
+    data_off: int;
+    flags: int;
+    payload_off: int;
+}
+
+struct UdpHdr {
+    ok: bool;
+    src_port: int;
+    dst_port: int;
+    len: int;
+    payload_off: int;
+}
+
+struct IcmpHdr {
+    ok: bool;
+    typ: int;
+    code: int;
+}
+
+fn pcap_u16(b: [int], off: int, swapped: bool) -> int {
+    if off < 0 || off + 2 > len(b) {
+        return 0;
+    }
+    if swapped {
+        return b[off] + b[off + 1] * 256;
+    }
+    return b[off] * 256 + b[off + 1];
+}
+
+fn pcap_u32(b: [int], off: int, swapped: bool) -> int {
+    if off < 0 || off + 4 > len(b) {
+        return 0;
+    }
+    if swapped {
+        return b[off] + b[off + 1] * 256 + b[off + 2] * 65536 + b[off + 3] * 16777216;
+    }
+    return b[off] * 16777216 + b[off + 1] * 65536 + b[off + 2] * 256 + b[off + 3];
+}
+
+fn pcap_u16be(b: [int], off: int) -> int {
+    if off < 0 || off + 2 > len(b) {
+        return 0;
+    }
+    return b[off] * 256 + b[off + 1];
+}
+
+fn pcap_u32be(b: [int], off: int) -> int {
+    if off < 0 || off + 4 > len(b) {
+        return 0;
+    }
+    return b[off] * 16777216 + b[off + 1] * 65536 + b[off + 2] * 256 + b[off + 3];
+}
+
+fn pcap_bad_hdr() -> PcapHdr {
+    return PcapHdr { ok: false, swapped: false, nano: false, major: 0, minor: 0, snaplen: 0, linktype: 0 };
+}
+
+fn pcap_parse(b: [int]) -> PcapHdr {
+    if len(b) < 24 {
+        return pcap_bad_hdr();
+    }
+    let magic: int = pcap_u32be(b, 0);
+    let mut swapped: bool = false;
+    let mut nano: bool = false;
+    if magic == 2712847316 {
+        swapped = false;
+        nano = false;
+    } else if magic == 2712812621 {
+        swapped = false;
+        nano = true;
+    } else if magic == 3569595041 {
+        swapped = true;
+        nano = false;
+    } else if magic == 1295823521 {
+        swapped = true;
+        nano = true;
+    } else {
+        return pcap_bad_hdr();
+    }
+    return PcapHdr { ok: true, swapped: swapped, nano: nano, major: pcap_u16(b, 4, swapped), minor: pcap_u16(b, 6, swapped), snaplen: pcap_u32(b, 16, swapped), linktype: pcap_u32(b, 20, swapped) };
+}
+
+fn pcap_linktype_name(t: int) -> str {
+    if t == 1 {
+        return "ethernet";
+    }
+    if t == 101 {
+        return "raw";
+    }
+    if t == 108 {
+        return "loop";
+    }
+    if t == 113 {
+        return "linux-cooked";
+    }
+    return "unknown";
+}
+
+fn pcap_bad_rec() -> PcapRec {
+    return PcapRec { ok: false, ts_sec: 0, ts_usec: 0, incl_len: 0, orig_len: 0, off: 0, next_off: 0 };
+}
+
+fn pcap_next(b: [int], off: int, hdr: PcapHdr) -> PcapRec {
+    if off < 0 || off + 16 > len(b) {
+        return pcap_bad_rec();
+    }
+    let incl: int = pcap_u32(b, off + 8, hdr.swapped);
+    if off + 16 + incl > len(b) {
+        return pcap_bad_rec();
+    }
+    return PcapRec { ok: true, ts_sec: pcap_u32(b, off, hdr.swapped), ts_usec: pcap_u32(b, off + 4, hdr.swapped), incl_len: incl, orig_len: pcap_u32(b, off + 12, hdr.swapped), off: off + 16, next_off: off + 16 + incl };
+}
+
+fn pcap_count(b: [int], hdr: PcapHdr) -> int {
+    if !hdr.ok {
+        return 0;
+    }
+    let mut n: int = 0;
+    let mut off: int = 24;
+    let mut done: bool = false;
+    while !done {
+        let r: PcapRec = pcap_next(b, off, hdr);
+        if !r.ok {
+            done = true;
+        } else {
+            n = n + 1;
+            off = r.next_off;
+        }
+    }
+    return n;
+}
+
+fn pcap_payload(b: [int], rec: PcapRec) -> [int] {
+    if !rec.ok {
+        return [];
+    }
+    return pcap_bytes(b, rec.off, rec.incl_len);
+}
+
+fn pcap_bytes(b: [int], off: int, n: int) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(out, b[off + i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn eth_bad() -> EthHdr {
+    return EthHdr { ok: false, dst: [], src: [], ethertype: 0, vlan: false, payload_off: 0 };
+}
+
+fn eth_parse(pkt: [int]) -> EthHdr {
+    if len(pkt) < 14 {
+        return eth_bad();
+    }
+    let et: int = pcap_u16be(pkt, 12);
+    if et == 33024 {
+        if len(pkt) < 18 {
+            return eth_bad();
+        }
+        return EthHdr { ok: true, dst: pcap_bytes(pkt, 0, 6), src: pcap_bytes(pkt, 6, 6), ethertype: pcap_u16be(pkt, 16), vlan: true, payload_off: 18 };
+    }
+    return EthHdr { ok: true, dst: pcap_bytes(pkt, 0, 6), src: pcap_bytes(pkt, 6, 6), ethertype: et, vlan: false, payload_off: 14 };
+}
+
+fn ethertype_name(t: int) -> str {
+    if t == 2048 {
+        return "ipv4";
+    }
+    if t == 2054 {
+        return "arp";
+    }
+    if t == 34525 {
+        return "ipv6";
+    }
+    if t == 33024 {
+        return "vlan";
+    }
+    return "unknown";
+}
+
+fn ip4_bad() -> Ip4Hdr {
+    return Ip4Hdr { ok: false, version: 0, ihl: 0, total_len: 0, protocol: 0, src: [], dst: [], payload_off: 0 };
+}
+
+fn ip4_parse(pkt: [int], off: int) -> Ip4Hdr {
+    if off < 0 || off + 20 > len(pkt) {
+        return ip4_bad();
+    }
+    let version: int = pkt[off] / 16;
+    let ihl: int = pkt[off] % 16;
+    if version != 4 || ihl < 5 {
+        return ip4_bad();
+    }
+    let total: int = pcap_u16be(pkt, off + 2);
+    if total < ihl * 4 || off + total > len(pkt) {
+        return ip4_bad();
+    }
+    return Ip4Hdr { ok: true, version: version, ihl: ihl, total_len: total, protocol: pkt[off + 9], src: pcap_bytes(pkt, off + 12, 4), dst: pcap_bytes(pkt, off + 16, 4), payload_off: off + ihl * 4 };
+}
+
+fn ip6_bad() -> Ip6Hdr {
+    return Ip6Hdr { ok: false, payload_len: 0, next: 0, src: [], dst: [], payload_off: 0 };
+}
+
+fn ip6_parse(pkt: [int], off: int) -> Ip6Hdr {
+    if off < 0 || off + 40 > len(pkt) {
+        return ip6_bad();
+    }
+    let version: int = pkt[off] / 16;
+    if version != 6 {
+        return ip6_bad();
+    }
+    return Ip6Hdr { ok: true, payload_len: pcap_u16be(pkt, off + 4), next: pkt[off + 6], src: pcap_bytes(pkt, off + 8, 16), dst: pcap_bytes(pkt, off + 24, 16), payload_off: off + 40 };
+}
+
+fn ip_proto_name(p: int) -> str {
+    if p == 6 {
+        return "tcp";
+    }
+    if p == 17 {
+        return "udp";
+    }
+    if p == 1 {
+        return "icmp";
+    }
+    return "unknown";
+}
+
+fn tcp_bad() -> TcpHdr {
+    return TcpHdr { ok: false, src_port: 0, dst_port: 0, seq: 0, ack: 0, data_off: 0, flags: 0, payload_off: 0 };
+}
+
+fn tcp_parse(pkt: [int], off: int) -> TcpHdr {
+    if off < 0 || off + 20 > len(pkt) {
+        return tcp_bad();
+    }
+    let data_off: int = pkt[off + 12] / 16;
+    if data_off < 5 || off + data_off * 4 > len(pkt) {
+        return tcp_bad();
+    }
+    return TcpHdr { ok: true, src_port: pcap_u16be(pkt, off), dst_port: pcap_u16be(pkt, off + 2), seq: pcap_u32be(pkt, off + 4), ack: pcap_u32be(pkt, off + 8), data_off: data_off, flags: pkt[off + 13], payload_off: off + data_off * 4 };
+}
+
+fn udp_bad() -> UdpHdr {
+    return UdpHdr { ok: false, src_port: 0, dst_port: 0, len: 0, payload_off: 0 };
+}
+
+fn udp_parse(pkt: [int], off: int) -> UdpHdr {
+    if off < 0 || off + 8 > len(pkt) {
+        return udp_bad();
+    }
+    return UdpHdr { ok: true, src_port: pcap_u16be(pkt, off), dst_port: pcap_u16be(pkt, off + 2), len: pcap_u16be(pkt, off + 4), payload_off: off + 8 };
+}
+
+fn icmp_bad() -> IcmpHdr {
+    return IcmpHdr { ok: false, typ: 0, code: 0 };
+}
+
+fn icmp_parse(pkt: [int], off: int) -> IcmpHdr {
+    if off < 0 || off + 4 > len(pkt) {
+        return icmp_bad();
+    }
+    return IcmpHdr { ok: true, typ: pkt[off], code: pkt[off + 1] };
+}
+
+fn pcap_dec(n: int) -> str {
+    let digits: str = "0123456789";
+    if n == 0 {
+        return "0";
+    }
+    let mut out: str = "";
+    let mut v: int = n;
+    while v > 0 {
+        out = substr(digits, v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+fn pcap_ip4_str(a: [int]) -> str {
+    if len(a) != 4 {
+        return "?";
+    }
+    return pcap_dec(a[0]) + "." + pcap_dec(a[1]) + "." + pcap_dec(a[2]) + "." + pcap_dec(a[3]);
+}
+
+fn pcap_push_u32be(out: [int], v: int) -> [int] {
+    let mut o: [int] = out;
+    push(o, v / 16777216);
+    push(o, v / 65536 % 256);
+    push(o, v / 256 % 256);
+    push(o, v % 256);
+    return o;
+}
+
+fn pcap_build_header(linktype: int, snaplen: int) -> [int] {
+    if linktype < 0 || snaplen < 0 {
+        fail("pcap_build_header: linktype and snaplen must be >= 0");
+    }
+    let mut out: [int] = [161, 178, 195, 212, 0, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0];
+    out = pcap_push_u32be(out, snaplen);
+    out = pcap_push_u32be(out, linktype);
+    return out;
+}
+
+fn pcap_build_record(ts_sec: int, ts_usec: int, payload: [int]) -> [int] {
+    if ts_sec < 0 || ts_usec < 0 {
+        fail("pcap_build_record: timestamps must be >= 0");
+    }
+    let mut out: [int] = [];
+    out = pcap_push_u32be(out, ts_sec);
+    out = pcap_push_u32be(out, ts_usec);
+    out = pcap_push_u32be(out, len(payload));
+    out = pcap_push_u32be(out, len(payload));
+    let mut i: int = 0;
+    while i < len(payload) {
+        push(out, payload[i]);
+        i = i + 1;
+    }
+    return out;
+}

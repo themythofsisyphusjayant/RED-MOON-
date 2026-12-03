@@ -8,6 +8,15 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Top-500 #218 — packet capture (3 Dec 2026, library slice, no
+  compiler change): `pcap.fg` — libpcap file-format parsing +
+  Ethernet/IPv4/IPv6/TCP/UDP/ICMP header decode over [int] byte
+  arrays (all four magic variants, record walk, VLAN unwrap,
+  dotted-decimal IPv4, pcap builders). Decoders report errors as
+  values, never fail(). Own test tests/test_pcap_v1.py 36/36 ALL
+  PASS both compilers; full suite hosted PASS + python PASS, 0
+  failures. Live capture is the named v2. HAVE 426/500 (85.2%).
+
 - Daily-ten libraries — 3 Dec 2026 (10 pure-.fg libraries, both
   compilers, no compiler change): Top-500 #202 TLS record-layer
   framing, #217 network interface listing, #219 STUN framing;

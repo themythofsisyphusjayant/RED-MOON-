@@ -1,0 +1,67 @@
+import "pcap.fg";
+
+fn main() {
+    let tcp_pkt: [int] = [2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2, 8, 0, 69, 0, 0, 40, 0, 0, 64, 0, 64, 6, 0, 0, 192, 168, 1, 10, 10, 0, 0, 1, 212, 49, 0, 80, 0, 0, 3, 232, 0, 0, 0, 0, 80, 2, 255, 255, 0, 0, 0, 0];
+    let udp_pkt: [int] = [2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2, 8, 0, 69, 0, 0, 36, 0, 0, 64, 0, 64, 17, 0, 0, 10, 0, 0, 1, 192, 168, 1, 10, 0, 53, 48, 57, 0, 16, 0, 0, 104, 101, 108, 108, 111, 33, 33, 33];
+    let mut file: [int] = pcap_build_header(1, 65535);
+    let r1 = pcap_build_record(1700000000, 123456, tcp_pkt);
+    let r2 = pcap_build_record(1700000001, 0, udp_pkt);
+    let mut i: int = 0;
+    while i < len(r1) {
+        push(file, r1[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(r2) {
+        push(file, r2[i]);
+        i = i + 1;
+    }
+    let hdr = pcap_parse(file);
+    println(hdr.ok);
+    println(pcap_linktype_name(hdr.linktype));
+    println(hdr.snaplen);
+    println(pcap_count(file, hdr));
+    let rec1 = pcap_next(file, 24, hdr);
+    println(rec1.ts_sec);
+    println(rec1.ts_usec);
+    println(rec1.incl_len);
+    println(rec1.orig_len);
+    let pkt1 = pcap_payload(file, rec1);
+    let e1 = eth_parse(pkt1);
+    println(e1.dst[0]);
+    println(e1.dst[5]);
+    println(e1.src[5]);
+    println(e1.ethertype);
+    println(ethertype_name(e1.ethertype));
+    println(e1.vlan);
+    let ip1 = ip4_parse(pkt1, e1.payload_off);
+    println(pcap_ip4_str(ip1.src));
+    println(pcap_ip4_str(ip1.dst));
+    println(ip1.protocol);
+    println(ip_proto_name(ip1.protocol));
+    println(ip1.total_len);
+    let t1 = tcp_parse(pkt1, ip1.payload_off);
+    println(t1.src_port);
+    println(t1.dst_port);
+    println(t1.seq);
+    println(t1.ack);
+    println(t1.flags);
+    println(t1.data_off);
+    let rec2 = pcap_next(file, rec1.next_off, hdr);
+    println(rec2.ts_sec);
+    println(rec2.ts_usec);
+    println(rec2.incl_len);
+    println(rec2.orig_len);
+    let pkt2 = pcap_payload(file, rec2);
+    let e2 = eth_parse(pkt2);
+    let ip2 = ip4_parse(pkt2, e2.payload_off);
+    println(pcap_ip4_str(ip2.src));
+    println(pcap_ip4_str(ip2.dst));
+    println(ip2.protocol);
+    println(ip_proto_name(ip2.protocol));
+    println(ip2.total_len);
+    let u2 = udp_parse(pkt2, ip2.payload_off);
+    println(u2.src_port);
+    println(u2.dst_port);
+    println(u2.len);
+}
