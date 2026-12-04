@@ -2355,7 +2355,7 @@ Next: #105 named arguments [GAP] (design brief prepared at ~/workspace/goals/for
 - Roadmap #8 Matrix — matrix.fg: dense linalg on top of tensor.fg (add/mul/transpose delegate to tensor.fg, det 2x2/3x3, inverse 2x2). Own test tests/test_matrix_v1.py 20/20.
 - Roadmap #5 Shuffle — shuffle.fg: Fisher-Yates with the rand.fg LCG, returns a new array, input untouched; [int] and [float] variants. Own test tests/test_shuffle_v1.py 20/20.
 
-Full suite: 206/213 hosted (7 known fails only, no flake this run) + 206/213 python (7 known fails only). Push: 32-file selective push (30 new + tracker + CHANGELOG), parent 32f7194a, as <SHA to be filled in by follow-up> — verified by API read-back + 32/32 blob byte-compare. No compiler change — the hosted binary was not rebuilt (measured md5 223bcd23209917512c1ee5ba52757cc8). No new repos, no money, no Kaggle.
+Full suite: 206/213 hosted (7 known fails only, no flake this run) + 206/213 python (7 known fails only). Push: 32-file selective push (30 new + tracker + CHANGELOG), parent 32f7194a, as 7c4e543b5b8a262e8b79adb00ff58824cd568190 — verified by API read-back + 32/32 blob byte-compare. No compiler change — the hosted binary was not rebuilt (measured md5 223bcd23209917512c1ee5ba52757cc8). No new repos, no money, no Kaggle.
 
 Why HAVE did not move: no Top-500 library-feasible GAP item remains — the 68 GAP items are all language features, compiler work, or blocked (#85/#94, #452 crypto design, #180 cross-backend floats). All 10 of today's libraries are roadmap items (#92 extensions, #8, #5), so no catalog flip was made and HAVE stays 426/500 (85.2%).
 
