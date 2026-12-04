@@ -2375,7 +2375,7 @@ Gates: bootstrap 7/7 byte-identical (x2, binary md5 5dc0d50d828437052141f0f22efd
 
 In-slice fixes: (1) hosted codegen template calls resolve against the template params — found[2] is empty for a template (it lives in the template table), so resolving against `params` before the template lookup gave the binding lookup zero kids ("could not infer type parameter(s) for 'ident'"). (2) The checker's default-literal helper renamed to check_default_lit_node — the parser already has default_lit_node(k, raw, ...). Preflight: the 16 files in the original blob check matched remote main 6fc406d4 before building; the 3 extra files touched (forge_lang/infer.py, forge_lang/generators.py, examples/selfhost_infer.fg) were verified by remote-blob diff — the diff is exactly the #105 edits and nothing else.
 
-Push: 21-file selective push (19 + 2 binaries), parent 6fc406d4, as COMMIT_SHA — verified by API read-back + blob byte-compare. No MOON-OS, big32, or pipeline-queue changes.
+Push: 21-file selective push (19 + 2 binaries), parent 6fc406d4, as c99c750c6a31ef60665b5b42460bff125cd3a44e — verified by API read-back + 21/21 blob byte-compare. No MOON-OS, big32, or pipeline-queue changes.
 
 Counts: HAVE 427, PARTIAL 6, GAP 67, to build 73.
 Arithmetic from the 4 Dec libraries entry (HAVE 426, PARTIAL 6, GAP 68, to build 74): 1 GAP-to-HAVE (#105); 426 + 1 = 427; 68 - 1 = 67; 74 - 1 = 73 (427 + 6 + 67 = 500). HAVE 427 of 500 = 85.4%.
