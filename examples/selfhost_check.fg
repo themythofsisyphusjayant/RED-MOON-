@@ -3447,6 +3447,175 @@ fn concrete_enum(ven: str, args: [str]) -> str {
     return out + ">";
 }
 
+// Top-500 #105: true when any of a call node's kids is a
+// NamedArg (kind 54).
+fn has_named_arg(n: Node) -> bool {
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if n.kids[i].kind == 54 {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Top-500 #105: build a literal node (kinds 25/26/27/28, as
+// the parser builds them) from one default encoding "KIND:RAW"
+// — the checker's mirror of cg_default_lit_node, so the
+// resolved call list can hold a default-filled position.
+// (Named check_* to avoid the parser's default_lit_node,
+// which takes (kind, raw) instead of an encoding.)
+fn check_default_lit_node(enc: str, ln: int, cl: int) -> Node {
+    let mut i: int = 0;
+    while i < len(enc) {
+        if substr(enc, i, 1) == ":" {
+            let k: str = substr(enc, 0, i);
+            let raw: str = substr(enc, i + 1, len(enc) - i - 1);
+            if k == "i" {
+                let mut n: Node = new_node(25, ln, cl);
+                if substr(raw, 0, 1) == "-" {
+                    let mag: str = substr(raw, 1, len(raw) - 1);
+                    if int_text_is_min_mag(mag) {
+                        n.ival = -9223372036854775807 - 1;
+                    } else {
+                        n.ival = 0 - parse_int_lit(mag);
+                    }
+                } else {
+                    n.ival = parse_int_lit(raw);
+                }
+                n.sval = raw;
+                return n;
+            }
+            if k == "f" {
+                let mut n: Node = new_node(26, ln, cl);
+                n.fval = parse_float(raw);
+                n.sval = raw;
+                return n;
+            }
+            if k == "s" {
+                let mut n: Node = new_node(27, ln, cl);
+                n.sval = raw;
+                return n;
+            }
+            let mut n: Node = new_node(28, ln, cl);
+            n.bval = raw == "true";
+            return n;
+        }
+        i = i + 1;
+    }
+    fail_at(ln, cl, "bad default encoding '" + enc + "'");
+    return new_node(25, ln, cl);
+}
+
+// Top-500 #105: resolve a call's named arguments against the
+// callee's declared parameter names (pnames, parallel to want)
+// and return the full positional kid list in declared order:
+// positional args fill from the left, named args fill their
+// positions, #104 defaults (defs, "~"-joined "KIND:RAW"
+// entries) fill any remaining defaulted position. Fails with
+// the named errors (positional-after-named, unknown name,
+// supplied twice, too many args in the #104 message shape,
+// missing required argument naming the parameter). Only
+// called when the call carries at least one NamedArg.
+fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required: int) -> [Node] {
+    let mut supplied: [Node] = [];
+    let mut i: int = 0;
+    while i < len(want) {
+        push(supplied, new_node(0, 0, 0));
+        i = i + 1;
+    }
+    let mut has_value: [bool] = [];
+    i = 0;
+    while i < len(want) {
+        push(has_value, false);
+        i = i + 1;
+    }
+    let mut npos: int = 0;
+    let mut nnamed: int = 0;
+    let mut seen_named: bool = false;
+    let mut k: int = 0;
+    while k < len(n.kids) {
+        let a: Node = n.kids[k];
+        if a.kind == 54 {
+            seen_named = true;
+            // Duplicate within the named args themselves.
+            let mut d: int = 0;
+            while d < k {
+                if n.kids[d].kind == 54 && n.kids[d].name == a.name {
+                    fail_at(a.line, a.col, "parameter '" + a.name + "' supplied twice");
+                }
+                d = d + 1;
+            }
+            nnamed = nnamed + 1;
+        } else {
+            if seen_named {
+                fail_at(a.line, a.col, "positional argument after named arguments");
+            }
+            npos = npos + 1;
+        }
+        k = k + 1;
+    }
+    // Arity first (before name resolution): with named args
+    // present, an over-arity call is otherwise always a
+    // duplicate or an unknown name, so the #104 arity message
+    // would be unreachable.
+    if npos + nnamed > len(want) {
+        if n_required == len(want) {
+            fail_at(n.line, n.col, "function '" + n.name + "' takes " + itoa(len(want)) + " argument(s), got " + itoa(npos + nnamed));
+        }
+        fail_at(n.line, n.col, "function '" + n.name + "' takes at least " + itoa(n_required) + " and at most " + itoa(len(want)) + " argument(s), got " + itoa(npos + nnamed));
+    }
+    let mut p: int = 0;
+    k = 0;
+    while k < len(n.kids) {
+        let a: Node = n.kids[k];
+        if a.kind == 54 {
+            let mut idx: int = -1;
+            let mut q: int = 0;
+            while q < len(pnames) {
+                if pnames[q] == a.name {
+                    idx = q;
+                }
+                q = q + 1;
+            }
+            if idx < 0 {
+                fail_at(a.line, a.col, "no parameter named '" + a.name + "' in '" + n.name + "'");
+            }
+            if has_value[idx] {
+                fail_at(a.line, a.col, "parameter '" + a.name + "' supplied twice");
+            }
+            supplied[idx] = a.kids[0];
+            has_value[idx] = true;
+        } else {
+            if p < len(want) {
+                supplied[p] = a;
+                has_value[p] = true;
+            }
+            p = p + 1;
+        }
+        k = k + 1;
+    }
+    let mut dent: [str] = [];
+    if defs != "" {
+        dent = split(defs, "~");
+    }
+    let mut out: [Node] = [];
+    let mut j: int = 0;
+    while j < len(want) {
+        if has_value[j] {
+            push(out, supplied[j]);
+        } else if j < len(dent) && dent[j] != "" {
+            push(out, check_default_lit_node(dent[j], n.line, n.col));
+        } else {
+            let pn: str = pnames[j];
+            fail_at(n.line, n.col, "missing required argument '" + pn + "' of '" + n.name + "'");
+        }
+        j = j + 1;
+    }
+    return out;
+}
+
 // Check a call's args against a fn type (FN-C2). Mirrors the
 // direct-call argument loop exactly (empty-array resolution,
 // placeholder filling, accepts, sized-literal rule). Returns
@@ -3457,6 +3626,15 @@ fn concrete_enum(ven: str, args: [str]) -> str {
 // the callee at kids[0] (first 1).
 fn check_indirect_args(c0: HChecker, n: Node, fn_type: str, what: str, first: int) -> COut {
     let mut c: HChecker = c0;
+    // Top-500 #105: no parameter names exist on a fn type, so
+    // a named argument here cannot be resolved.
+    let mut ni: int = first;
+    while ni < len(n.kids) {
+        if n.kids[ni].kind == 54 {
+            fail_at(n.kids[ni].line, n.kids[ni].col, "cannot use named arguments on a function value in v1");
+        }
+        ni = ni + 1;
+    }
     let params: [str] = fn_type_params(fn_type);
     let ret: str = fn_type_ret(fn_type);
     let nargs: int = len(n.kids) - first;
@@ -3509,6 +3687,12 @@ fn check_call(c0: HChecker, n: Node) -> COut {
     if c.freestanding && is_fs_blocked_builtin(n.name) {
         fail_at(n.line, n.col, "'" + n.name + "' needs the hosted runtime (not in freestanding v1)");
     }
+    // Top-500 #105: named arguments are only supported for user
+    // functions in v1 — the checker has no parameter names to
+    // resolve against for a builtin.
+    if has_named_arg(n) && is_expr_builtin(n.name) {
+        fail_at(n.line, n.col, "named arguments are only supported for user functions in v1");
+    }
     // Enum variant construction: Some(5) builds a value of the
     // enum, with the payload type checked. A generic enum's
     // variant infers its type args from the payload (Python
@@ -3516,6 +3700,11 @@ fn check_call(c0: HChecker, n: Node) -> COut {
     // and a payload-less variant of a generic enum is Ven<?>.
     let ven: str = enum_of_variant(c, n.name);
     if ven != "" {
+        // Top-500 #105: a named argument is not a payload — the
+        // named form is rejected, not re-spelled.
+        if has_named_arg(n) {
+            fail_at(n.line, n.col, "named arguments are not supported for enum variant '" + n.name + "' in v1");
+        }
         let payload: str = enum_payload(c, ven, n.name, n.line, n.col);
         let tps: str = enum_tparams(c, ven);
         if payload == "" {
@@ -3626,7 +3815,21 @@ fn check_call(c0: HChecker, n: Node) -> COut {
             di = di + 1;
         }
     }
-    if n_required == len(want) {
+    // Top-500 #105: resolve named arguments to declared
+    // positions. With named args present, the arity and type
+    // checks below run on the resolved kid list (declared
+    // order, full arity) instead of the call-site order; a
+    // purely positional call keeps the pre-#105 path
+    // byte-identical. An extern fn takes no named arguments
+    // in v1.
+    let mut rkids: [Node] = n.kids;
+    if has_named_arg(n) {
+        if func_is_extern(c, n.name) {
+            fail_at(n.line, n.col, "named arguments are not supported in extern functions in v1");
+        }
+        let pnames: [str] = func_param_names(c, n.name);
+        rkids = resolve_call_kids(n, want, pnames, defs, n_required);
+    } else if n_required == len(want) {
         if len(n.kids) != len(want) {
             fail_at(n.line, n.col, "function '" + n.name + "' takes " + itoa(len(want)) + " argument(s), got " + itoa(len(n.kids)));
         }
@@ -3647,8 +3850,8 @@ fn check_call(c0: HChecker, n: Node) -> COut {
         }
     }
     let mut j: int = 0;
-    while j < len(n.kids) {
-        let mut a: COut = check_expr(c, n.kids[j]);
+    while j < len(rkids) {
+        let mut a: COut = check_expr(c, rkids[j]);
         c = a.c;
         if tps != "" {
             let u: UOut = unify(want[j], a.typ, bnames, btypes);
@@ -3661,17 +3864,17 @@ fn check_call(c0: HChecker, n: Node) -> COut {
         } else {
             // An unresolved array argument resolves to the
             // parameter type.
-            if n.kids[j].kind == 34 {
-                let rr: ResOut = try_resolve_empty(c, n.kids[j].name, want[j]);
+            if rkids[j].kind == 34 {
+                let rr: ResOut = try_resolve_empty(c, rkids[j].name, want[j]);
                 c = rr.c;
                 if rr.ok {
                     a.typ = want[j];
                 }
             }
             a.typ = fill_placeholder(a.typ, want[j]);
-            if !accepts(c, a.typ, want[j]) && !sized_literal_ok(c, n.kids[j], want[j]) && !literal_fits_fixed(n.kids[j], want[j]) {
+            if !accepts(c, a.typ, want[j]) && !sized_literal_ok(c, rkids[j], want[j]) && !literal_fits_fixed(rkids[j], want[j]) {
                 let pn: str = param_name(c, n.name, j);
-                let fit_msg: str = literal_fit_msg(n.kids[j], want[j]);
+                let fit_msg: str = literal_fit_msg(rkids[j], want[j]);
                 if fit_msg != "" {
                     fail_at(n.line, n.col, fit_msg);
                 }
@@ -4674,6 +4877,12 @@ fn env_has_since(c: HChecker, name: str, mark: int) -> bool {
 // Called from ExprStmt when the call names one of these.
 fn check_stmt_builtin(c0: HChecker, n: Node) -> HChecker {
     let mut c: HChecker = c0;
+    // Top-500 #105: named arguments are only supported for user
+    // functions in v1 — the checker has no parameter names to
+    // resolve against for a builtin.
+    if has_named_arg(n) {
+        fail_at(n.line, n.col, "named arguments are only supported for user functions in v1");
+    }
     if n.name == "pin" {
         // Pinning (Top-500 #34): pin(x); marks an owned binding
         // immovable for the rest of its scope.
@@ -5714,6 +5923,11 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
         let ret: str = substr(sig, ai + 2, len(sig) - ai - 2);
         if ret != "void" {
             fail_at(n.line, n.col, "spawn: function must return void");
+        }
+        // Top-500 #105: spawn's own arity path takes no named
+        // arguments in v1.
+        if has_named_arg(call) {
+            fail_at(n.line, n.col, "named arguments are not supported in spawn in v1");
         }
         if len(call.kids) > 1 {
             fail_at(n.line, n.col, "spawn: function must take 0 or 1 int argument");
@@ -7281,6 +7495,10 @@ fn es_expr(c0: HChecker, n: Node) -> ESOut {
     }
     if n.kind == 35 {
         return es_call(c, n);
+    }
+    // Top-500 #105: a named argument contributes its value.
+    if n.kind == 54 {
+        return es_expr(c, n.kids[0]);
     }
     if n.kind == 31 {
         return es_structlit(c, n);
@@ -10985,6 +11203,14 @@ fn g_rewrite_expr(g0: GGen, e: Node) -> GNodeOut {
     }
     if e.kind == 51 {
         fail_at(e.line, e.col, "walrus ':=' is not supported inside a generator function in v1 (write the assignment before the if/while instead)");
+    }
+    // Top-500 #105: rewrite the value; the name rides along.
+    if e.kind == 54 {
+        let rw: GNodeOut = g_rewrite_expr(g, e.kids[0]);
+        g = rw.g;
+        let mut n: Node = e;
+        n.kids = [rw.node];
+        return GNodeOut { g: g, node: n };
     }
     return GNodeOut { g: g, node: e };
 }

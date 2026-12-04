@@ -1053,16 +1053,16 @@ class WasmGen:
             if expr.name not in self.func_index:
                 raise ForgeError(f"wasm: call to '{expr.name}' is not supported in v1 "
                                  f"(builtins, structs, and enums are out)")
-            # Top-500 #104: fill missing trailing args with the
+            # Top-500 #104/#105: reorder named args to declared
+            # order and fill missing trailing args with the
             # callee's default literals before emitting the call.
-            args = list(expr.args)
             fn = next((f for f in self.funcs if f.name == expr.name), None)
             if fn is not None:
                 defaults = getattr(fn, "defaults", None) or [None] * len(fn.params)
-                if len(args) < len(fn.params):
-                    import copy
-                    args = args + [copy.deepcopy(d) for d in defaults[len(args):]
-                                   if d is not None]
+                resolved = A.resolve_call_args(expr.args, fn.params, defaults)
+                args = resolved if resolved is not None else list(expr.args)
+            else:
+                args = list(expr.args)
             out = bytearray()
             for a in args:
                 out += self.gen_expr(a)

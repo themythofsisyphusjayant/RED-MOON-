@@ -21,7 +21,9 @@
 // 39 Cast, 40 BinOp, 41 UnaryOp, 42 Try, 43 Param, 44 Field,
 // 45 Arm, 46 IndirectCall, 47 Lambda, 48 Pattern,
 // 49 ComptimeIf, 50 Pred, 51 NamedExpr (Top-500 #72),
-// 52 Yield (Top-500 #74), 53 NestedFn (Top-500 #77).
+// 52 Yield (Top-500 #74), 53 NestedFn (Top-500 #77),
+// 54 NamedArg (Top-500 #105): `name: expr` in a call — name
+// is the parameter name, kids[0] is the value.
 import "selfhost_lex.fg";
 
 struct Node {
@@ -136,6 +138,8 @@ fn node_kind_name(k: int) -> str {
     if k == 52 { return "Yield"; }
     // Top-500 #77: nested function definition (statement).
     if k == 53 { return "NestedFn"; }
+    // Top-500 #105: named call argument `name: expr`.
+    if k == 54 { return "NamedArg"; }
     return "?";
 }
 
@@ -642,6 +646,53 @@ fn parse_unary(p0: HParser) -> POut {
     return parse_postfix(p0);
 }
 
+// Parse `(a, b, name: c, ...)` — shared by direct calls,
+// method calls and indirect calls (Top-500 #105). A named
+// argument is `IDENT : expr`; it becomes a kind-54 NamedArg
+// node in call order, mixed with positional expressions. The
+// checker validates names and order against the callee (it
+// alone knows the declared params); the parser only records
+// the shape. A trailing comma is allowed, as for positional
+// args today. Returns the args plus the updated parser.
+fn parse_call_args(p0: HParser) -> POut {
+    let mut p: HParser = p0;
+    let mut args: [Node] = [];
+    if !at_op(p, ")") {
+        while true {
+            if peek_kind(p) == 3 && peek_kind_at(p, 1) == 5 && peek_at(p, 1) == ":" {
+                let nm: TOut = expect_ident(p);
+                p = nm.p;
+                let c: TOut = expect_op(p, ":");
+                p = c.p;
+                let v: POut = parse_expr(p);
+                p = v.p;
+                let mut na: Node = new_node(54, nm.line, nm.col);
+                na.name = nm.text;
+                na.kids = [v.n];
+                push(args, na);
+            } else {
+                let a: POut = parse_expr(p);
+                p = a.p;
+                push(args, a.n);
+            }
+            if at_op(p, ",") {
+                let c: TOut = expect_op(p, ",");
+                p = c.p;
+                if at_op(p, ")") {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+    }
+    let c: TOut = expect_op(p, ")");
+    p = c.p;
+    let mut n: Node = new_node(0, 0, 0);
+    n.kids = args;
+    return POut { p: p, n: n };
+}
+
 fn parse_postfix(p0: HParser) -> POut {
     let mut expr: POut = parse_primary(p0);
     let mut p: HParser = expr.p;
@@ -650,25 +701,19 @@ fn parse_postfix(p0: HParser) -> POut {
         if at_op(p, "(") && n.kind == 32 {
             let tok: TOut = expect_op(p, "(");
             p = tok.p;
-            let mut args: [Node] = [];
-            if !at_op(p, ")") {
-                while true {
-                    let a: POut = parse_expr(p);
-                    p = a.p;
-                    push(args, a.n);
-                    if at_op(p, ",") {
-                        let c: TOut = expect_op(p, ",");
-                        p = c.p;
-                        if at_op(p, ")") {
-                            break;
-                        }
-                        continue;
-                    }
-                    break;
+            let arg_out: POut = parse_call_args(p);
+            p = arg_out.p;
+            let args: [Node] = arg_out.n.kids;
+            // Top-500 #105: named arguments are not supported
+            // in methods in v1 (the method-call arity paths
+            // are separate from the top-level fn path).
+            let mut ai: int = 0;
+            while ai < len(args) {
+                if args[ai].kind == 54 {
+                    fail_at(args[ai].line, args[ai].col, "named arguments are not supported in methods in v1");
                 }
+                ai = ai + 1;
             }
-            let c: TOut = expect_op(p, ")");
-            p = c.p;
             let mut m: Node = new_node(33, tok.line, tok.col);
             m.name = n.name;
             m.kids = [n.kids[0]];
@@ -688,25 +733,22 @@ fn parse_postfix(p0: HParser) -> POut {
             // a computed value, checked against the callee's fn type.
             let tok: TOut = expect_op(p, "(");
             p = tok.p;
-            let mut args: [Node] = [];
-            if !at_op(p, ")") {
-                while true {
-                    let a: POut = parse_expr(p);
-                    p = a.p;
-                    push(args, a.n);
-                    if at_op(p, ",") {
-                        let c: TOut = expect_op(p, ",");
-                        p = c.p;
-                        if at_op(p, ")") {
-                            break;
-                        }
-                        continue;
+            let arg_out: POut = parse_call_args(p);
+            p = arg_out.p;
+            let args: [Node] = arg_out.n.kids;
+            // Top-500 #105: a lambda literal called directly
+            // takes no named arguments in v1 (a fn-typed value
+            // has no declared parameter names to resolve
+            // against — the checker rejects the general case).
+            if n.kind == 47 {
+                let mut ai: int = 0;
+                while ai < len(args) {
+                    if args[ai].kind == 54 {
+                        fail_at(args[ai].line, args[ai].col, "named arguments are not supported in lambdas in v1");
                     }
-                    break;
+                    ai = ai + 1;
                 }
             }
-            let c: TOut = expect_op(p, ")");
-            p = c.p;
             let mut ic: Node = new_node(46, tok.line, tok.col);
             ic.kids = [n];
             let mut i: int = 0;
@@ -943,25 +985,9 @@ fn parse_primary(p0: HParser) -> POut {
         if at_op(p, "(") {
             let o: TOut = expect_op(p, "(");
             p = o.p;
-            let mut args: [Node] = [];
-            if !at_op(p, ")") {
-                while true {
-                    let a: POut = parse_expr(p);
-                    p = a.p;
-                    push(args, a.n);
-                    if at_op(p, ",") {
-                        let c: TOut = expect_op(p, ",");
-                        p = c.p;
-                        if at_op(p, ")") {
-                            break;
-                        }
-                        continue;
-                    }
-                    break;
-                }
-            }
-            let c: TOut = expect_op(p, ")");
-            p = c.p;
+            let arg_out: POut = parse_call_args(p);
+            p = arg_out.p;
+            let args: [Node] = arg_out.n.kids;
             let mut n: Node = new_node(35, ln, cl);
             n.name = t;
             n.kids = args;
@@ -2720,6 +2746,11 @@ fn dump(n: Node) -> str {
             i = i + 1;
         }
         return s + ")";
+    }
+    // Top-500 #105: named call argument — the name is the
+    // parameter name, kids[0] is the value.
+    if k == 54 {
+        return "(NamedArg " + n.name + " " + dump(n.kids[0]) + ")";
     }
     return "(?" + i2s(k) + ")";
 }

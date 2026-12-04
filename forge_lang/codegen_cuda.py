@@ -549,18 +549,17 @@ class CudaGen:
         self._err("undefined variable '%s'" % name, node)
 
     def _fill_args(self, call):
-        """Top-500 #104: the call's args, extended with the
-        callee's default literals for missing trailing params."""
+        """Top-500 #104/#105: the call's args in declared parameter
+        order (#105: named args placed at their positions),
+        extended with the callee's default literals for missing
+        trailing params (#104)."""
+        from . import ast_nodes as A
         fn = self.funcs.get(call.name)
         if fn is None:
             return list(call.args)
         defaults = getattr(fn, "defaults", None) or [None] * len(fn.params)
-        if len(call.args) >= len(fn.params):
-            return list(call.args)
-        import copy
-        return list(call.args) + [
-            copy.deepcopy(d) for d in defaults[len(call.args):]
-            if d is not None]
+        resolved = A.resolve_call_args(call.args, fn.params, defaults)
+        return resolved if resolved is not None else list(call.args)
 
     def gen_expr(self, node, mode):
         if isinstance(node, A.IntLit):

@@ -475,6 +475,71 @@ class Lambda:
 
 
 @dataclass
+class NamedArg:
+    # A named call argument (Top-500 #105): `name: expr` inside a
+    # call's parentheses. Lives inside Call/MethodCall/
+    # IndirectCall.args in call order, mixed with positional
+    # expressions. The checker validates names against the
+    # callee's declared params and codegen reorders to declared
+    # order (resolve_call_args below); passes that zip args with
+    # params must resolve first.
+    name: str
+    expr: object
+    line: int
+    col: int
+
+
+def resolve_call_args(args, params, defaults):
+    """Top-500 #105: reorder a call's args (which may contain
+    NamedArg nodes) into declared parameter order, filling any
+    missing defaulted params with their default literals (#104).
+    Returns the resolved list, or the ORIGINAL list object when
+    nothing needs doing (no named args and no fill), or None when
+    the args cannot be resolved (unknown name / supplied twice /
+    positional after named / missing required param) — the checker
+    rejects those first, so codegen treats None as 'leave the
+    call alone'. Defaults are deep-copied per call site so no
+    state is shared between calls."""
+    has_named = False
+    for a in args:
+        if isinstance(a, NamedArg):
+            has_named = True
+            break
+    if not has_named and len(args) >= len(params):
+        return args
+    import copy
+    defaults = defaults or [None] * len(params)
+    resolved = [None] * len(params)
+    pos = 0
+    seen_named = False
+    for a in args:
+        if isinstance(a, NamedArg):
+            seen_named = True
+            idx = None
+            for i, (pn, _pt) in enumerate(params):
+                if pn == a.name:
+                    idx = i
+                    break
+            if idx is None or resolved[idx] is not None:
+                return None
+            resolved[idx] = a.expr
+        else:
+            if seen_named:
+                return None
+            if pos >= len(params):
+                return None
+            resolved[pos] = a
+            pos += 1
+    for i in range(len(params)):
+        if resolved[i] is None:
+            d = defaults[i]
+            if d is None:
+                return None
+            resolved[i] = copy.deepcopy(d)
+    return resolved
+
+
+@dataclass
 class Call:
     name: str
     args: list

@@ -1614,8 +1614,64 @@ fn infer_binop_type(op: str, lt: str, rt: str, ln: Node, rn: Node) -> str {
     return lt;
 }
 
+// Top-500 #105: resolve a call's kids to declared parameter
+// order for inference: positional kids fill from the left,
+// NamedArg kids (kind 54) unwrap to their values at their
+// declared positions. Returns the FULL-arity list — positions
+// with no supplied value (a #104 default fills them at
+// emission) hold a kind-0 placeholder the caller skips, so the
+// list index stays the declared parameter index. params are
+// "name:type" entries; a name that matches none keeps its value
+// at the next positional slot (the checker rejects those first).
+fn infer_resolve_call_kids(kids: [Node], params: [str]) -> [Node] {
+    let mut supplied: [Node] = [];
+    let mut has_value: [bool] = [];
+    let mut i: int = 0;
+    while i < len(params) {
+        push(supplied, new_node(0, 0, 0));
+        push(has_value, false);
+        i = i + 1;
+    }
+    let mut p: int = 0;
+    i = 0;
+    while i < len(kids) {
+        let a: Node = kids[i];
+        if a.kind == 54 {
+            let mut idx: int = -1;
+            let mut q: int = 0;
+            while q < len(params) {
+                let kv: [str] = infer_split_param(params[q]);
+                if len(kv) >= 1 && kv[0] == a.name {
+                    idx = q;
+                }
+                q = q + 1;
+            }
+            if idx >= 0 {
+                supplied[idx] = a.kids[0];
+                has_value[idx] = true;
+            } else if p < len(params) {
+                supplied[p] = a.kids[0];
+                has_value[p] = true;
+                p = p + 1;
+            }
+        } else {
+            if p < len(params) {
+                supplied[p] = a;
+                has_value[p] = true;
+            }
+            p = p + 1;
+        }
+        i = i + 1;
+    }
+    return supplied;
+}
+
 fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
     let mut h: HInfer = h0;
+    // Top-500 #105: a named argument types as its value.
+    if e.kind == 54 {
+        return infer_walk_expr(h, e.kids[0]);
+    }
     if e.kind == 25 {
         return infer_set(h, e, "int");
     }
@@ -1961,18 +2017,21 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
             let found: [str] = infer_fn_lookup(h, e.name);
             if found[0] == "1" {
                 let params: [str] = infer_parse_params(found[2]);
+                // Top-500 #105: walk the args in DECLARED order
+                // (named args placed at their positions; a
+                // kind-0 slot is a default-filled position with
+                // no node to walk).
+                let rkids: [Node] = infer_resolve_call_kids(e.kids, params);
                 let mut i: int = 0;
-                while i < len(e.kids) {
-                    let a: Node = e.kids[i];
-                    if i < len(params) {
+                while i < len(rkids) {
+                    let a: Node = rkids[i];
+                    if a.kind != 0 {
                         let kv: [str] = infer_split_param(params[i]);
                         if len(kv) >= 2 {
                             h = infer_walk_arg(h, a, kv[1]);
                         } else {
                             h = infer_walk_expr(h, a);
                         }
-                    } else {
-                        h = infer_walk_expr(h, a);
                     }
                     i = i + 1;
                 }
@@ -1994,28 +2053,31 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
                     push(types, "?");
                     ti = ti + 1;
                 }
+                // Top-500 #105: infer and unify in DECLARED
+                // order (named args placed at their positions;
+                // a kind-0 slot is a default-filled position).
+                let rkids: [Node] = infer_resolve_call_kids(e.kids, params);
                 let mut i: int = 0;
-                while i < len(e.kids) {
-                    let a: Node = e.kids[i];
-                    if i < len(params) {
+                while i < len(rkids) {
+                    let a: Node = rkids[i];
+                    if a.kind != 0 {
                         let kv: [str] = infer_split_param(params[i]);
                         if len(kv) >= 2 {
                             h = infer_walk_arg(h, a, kv[1]);
                         } else {
                             h = infer_walk_expr(h, a);
                         }
-                    } else {
-                        h = infer_walk_expr(h, a);
                     }
                     i = i + 1;
                 }
                 let mut ok: bool = true;
                 let mut j: int = 0;
-                while j < len(e.kids) {
-                    if j < len(params) {
+                while j < len(rkids) {
+                    let a: Node = rkids[j];
+                    if a.kind != 0 {
                         let kv: [str] = infer_split_param(params[j]);
                         if len(kv) >= 2 {
-                            let u: UOut = unify(kv[1], infer_type_of(h, e.kids[j]), names, types);
+                            let u: UOut = unify(kv[1], infer_type_of(h, a), names, types);
                             if !u.ok {
                                 ok = false;
                             }

@@ -2506,15 +2506,14 @@ class RVGen:
             return out
         if name not in self.funcs:
             raise ForgeError(f"unknown function {name} on big32")
-        # Top-500 #104: fill missing trailing args with the
-        # callee's default literals before emitting the call.
-        args = list(expr.args)
+        # Top-500 #104/#105: reorder named args to declared order
+        # and fill missing trailing args with the callee's default
+        # literals before emitting the call.
         _fn = self.funcs[name]
         _defaults = getattr(_fn, "defaults", None) or [None] * len(_fn.params)
-        if len(args) < len(_fn.params):
-            import copy
-            args = args + [copy.deepcopy(d) for d in _defaults[len(args):]
-                           if d is not None]
+        args = A.resolve_call_args(expr.args, _fn.params, _defaults)
+        if args is None:
+            args = list(expr.args)
         if len(args) > 8:
             raise ForgeError("more than 8 function arguments are not supported on big32 (v1)")
         arg_regs = [self.gen_expr(a) for a in args]

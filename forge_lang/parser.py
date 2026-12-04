@@ -1024,6 +1024,36 @@ class Parser:
             return A.UnaryOp(tok.value, self.parse_unary(), tok.line, tok.col)
         return self.parse_postfix()
 
+    def parse_call_args(self):
+        """Parse `(a, b, name: c, ...)` — shared by direct calls,
+        method calls and indirect calls (Top-500 #105). A named
+        argument is `IDENT : expr`; it becomes a NamedArg node in
+        call order, mixed with positional expressions. The checker
+        validates names and order against the callee (it alone
+        knows the declared params); the parser only records the
+        shape. A trailing comma is allowed, as for positional
+        args today."""
+        args = []
+        if not self.at_op(")"):
+            while True:
+                if (self.peek().kind == "IDENT"
+                        and self.peek(1).kind == "OP"
+                        and self.peek(1).value == ":"):
+                    name = self.next()
+                    self.next()  # ':'
+                    args.append(A.NamedArg(name.value, self.parse_expr(),
+                                           name.line, name.col))
+                else:
+                    args.append(self.parse_expr())
+                if self.at_op(","):
+                    self.next()
+                    if self.at_op(")"):
+                        break
+                    continue
+                break
+        self.expect_op(")")
+        return args
+
     def parse_postfix(self):
         expr = self.parse_primary()
         while True:
@@ -1034,17 +1064,16 @@ class Parser:
                 # field is read into a local first — Top-500 #103,
                 # FN-C1c), so this stays a method call.
                 tok = self.next()
-                args = []
-                if not self.at_op(")"):
-                    while True:
-                        args.append(self.parse_expr())
-                        if self.at_op(","):
-                            self.next()
-                            if self.at_op(")"):
-                                break
-                            continue
-                        break
-                self.expect_op(")")
+                args = self.parse_call_args()
+                # Top-500 #105: named arguments are not supported
+                # in methods in v1 (the method-call arity paths
+                # are separate from the top-level fn path).
+                for a in args:
+                    if isinstance(a, A.NamedArg):
+                        raise ForgeError(
+                            "named arguments are not supported in "
+                            "methods in v1",
+                            a.line, a.col)
                 expr = A.MethodCall(expr.base, expr.field, args,
                                     tok.line, tok.col)
                 continue
@@ -1055,17 +1084,18 @@ class Parser:
                 # Call — so every '(' here is an indirect call through
                 # a computed value, checked against the callee's fn type.
                 tok = self.next()
-                args = []
-                if not self.at_op(")"):
-                    while True:
-                        args.append(self.parse_expr())
-                        if self.at_op(","):
-                            self.next()
-                            if self.at_op(")"):
-                                break
-                            continue
-                        break
-                self.expect_op(")")
+                args = self.parse_call_args()
+                # Top-500 #105: a lambda literal called directly
+                # takes no named arguments in v1 (a fn-typed value
+                # has no declared parameter names to resolve
+                # against — the checker rejects the general case).
+                if isinstance(expr, A.Lambda):
+                    for a in args:
+                        if isinstance(a, A.NamedArg):
+                            raise ForgeError(
+                                "named arguments are not supported in "
+                                "lambdas in v1",
+                                a.line, a.col)
                 expr = A.IndirectCall(expr, args, tok.line, tok.col)
                 continue
             if self.at_op("?"):
@@ -1131,17 +1161,7 @@ class Parser:
             self.next()
             if self.at_op("("):
                 self.next()
-                args = []
-                if not self.at_op(")"):
-                    while True:
-                        args.append(self.parse_expr())
-                        if self.at_op(","):
-                            self.next()
-                            if self.at_op(")"):
-                                break
-                            continue
-                        break
-                self.expect_op(")")
+                args = self.parse_call_args()
                 return A.Call(tok.value, args, tok.line, tok.col)
             if self.looks_like_struct_lit():
                 # Struct literal: Name { field: value, ... }

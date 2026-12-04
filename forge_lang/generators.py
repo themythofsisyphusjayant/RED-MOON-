@@ -1417,6 +1417,10 @@ class _GenTransform:
         if isinstance(e, A.UnaryOp):
             return A.UnaryOp(e.op, self._rewrite_expr(e.expr),
                              e.line, e.col)
+        if isinstance(e, A.NamedArg):
+            # Top-500 #105: rewrite the value; the name rides along.
+            return A.NamedArg(e.name, self._rewrite_expr(e.expr),
+                              e.line, e.col)
         if isinstance(e, A.Call):
             return A.Call(e.name, [self._rewrite_expr(a) for a in e.args],
                           e.line, e.col, e.concrete_type, e.fn_type,

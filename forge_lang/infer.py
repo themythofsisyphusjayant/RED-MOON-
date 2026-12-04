@@ -234,6 +234,12 @@ class Infer:
             self.walk_expr(stmt.expr)
 
     def walk_expr(self, expr):
+        if isinstance(expr, A.NamedArg):
+            # Top-500 #105: a named argument types as its value;
+            # the call-site pairing (below) matches it to its
+            # declared parameter by name. The checker validated
+            # names first, so only valid programs reach here.
+            return self.walk_expr(expr.expr)
         if isinstance(expr, A.IntLit):
             return self.set(expr, "int")
         if isinstance(expr, A.FloatLit):
@@ -406,12 +412,32 @@ class Infer:
                     self.walk_expr(a)
                 return self.set(expr, self.enum_variants[expr.name])
             # Array literals in arguments take the parameter type.
+            # Top-500 #105: pair each arg with its DECLARED
+            # parameter — positional args by index, named args by
+            # name — so an out-of-order named arg still fills its
+            # array literal against the right type.
+            def _pairs(args, params):
+                out = []
+                pos = 0
+                for a in args:
+                    if isinstance(a, A.NamedArg):
+                        pt = None
+                        for (pn, ptype) in params:
+                            if pn == a.name:
+                                pt = ptype
+                                break
+                        out.append((a.expr, pt))
+                    else:
+                        pt = params[pos][1] if pos < len(params) else None
+                        out.append((a, pt))
+                        pos += 1
+                return out
             if expr.name not in ("print", "println", "push", "fail", "fail_compile", "eprintln"):
                 fn = self.funcs.get(expr.name)
                 if fn:
-                    for arg, (_pn, pt) in zip(expr.args, fn.params):
+                    for arg, pt in _pairs(expr.args, fn.params):
                         from .tuples import is_tuple_type as _is_tup
-                        if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
+                        if pt is not None and isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
                             self.fill_lit(arg, pt)
                         else:
                             self.walk_expr(arg)
@@ -425,8 +451,8 @@ class Infer:
                     from .fntypes import fn_parts
                     from .tuples import is_tuple_type as _is_tup
                     params, ret = fn_parts(stamped)
-                    for arg, pt in zip(expr.args, params):
-                        if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
+                    for arg, pt in _pairs(expr.args, [("", p) for p in params]):
+                        if pt is not None and isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
                             self.fill_lit(arg, pt)
                         else:
                             self.walk_expr(arg)

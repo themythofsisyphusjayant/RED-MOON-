@@ -8,6 +8,25 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Top-500 #105 — named arguments (5 Dec 2026, both compilers):
+  `f(name: value)` Python/Swift style — positional args first,
+  then named in any order; checker resolves names to declared
+  positions and validates; codegen reorders to full positional
+  arity at emission in every backend (native, big32, WASM,
+  CUDA). Completes #104 defaults (skips a middle default).
+  Top-level fn only in v1; named rejections for lambdas, nested
+  fns, methods, extern fns, trait methods, fn-type values,
+  builtins, enum variants. Own test
+  tests/test_named_args_v1.py 40/40 ALL PASS both compilers;
+  bootstrap 7/7 byte-identical (x2); corpus 99/99; regression
+  62/62; fuzz sets ALL PASS both compilers; full suite 206/214
+  hosted + 207/214 python (known set only); ASan program-side
+  4/4 leak-clean + compiler-side == #104 re-baselined table
+  exactly, ZERO growth (errsets (612, 36), wrapper (7412, 294),
+  codegen (12244, 470), cli (12342, 476)); fmt idempotent.
+  Parity + bench unrunnable (quant inputs cleaned out after
+  #83). HAVE 427/500 (85.4%).
+
 - Daily-ten libraries — 4 Dec 2026 (10 pure-.fg roadmap libraries,
   both compilers, no compiler change): #92 PCA, logistic regression,
   standard scaler, confusion matrix, ROC/AUC, k-fold splits,

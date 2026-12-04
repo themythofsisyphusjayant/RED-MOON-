@@ -6437,6 +6437,93 @@ fn cg_builtin_call(g0: HCodegen, e: Node, parts: [str], codes: [str], skip: int)
 }
 
 // as in Python (gen_print is only called from gen_stmt).
+// Top-500 #105: resolve a call's named arguments (kind-54
+// kids) to declared parameter order, then fill missing
+// trailing args with the callee's default literals (decoded
+// from g.func_defaults) — the #104 fill, subsumed. params are
+// "name:type" entries in declared order. Returns the full-arity
+// kid list. Codegen re-derives this from the same inputs the
+// checker validated (Option B of the #105 brief: the hosted
+// checker cannot stamp a resolved order on the node, since
+// check_expr returns only a type). An unresolvable named kid
+// (the checker rejects those first) keeps its value in place
+// rather than failing a checked program.
+fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
+    let mut has_named: bool = false;
+    let mut i: int = 0;
+    while i < len(e.kids) {
+        if e.kids[i].kind == 54 {
+            has_named = true;
+        }
+        i = i + 1;
+    }
+    if !has_named {
+        let mut kids: [Node] = e.kids;
+        if len(e.kids) < len(params) {
+            let dent: [str] = split(cg_fn_defaults(g, e.name), "~");
+            let mut j: int = len(e.kids);
+            while j < len(params) {
+                if j < len(dent) && dent[j] != "" {
+                    push(kids, cg_default_lit_node(dent[j], e.line, e.col));
+                }
+                j = j + 1;
+            }
+        }
+        return kids;
+    }
+    let mut supplied: [Node] = [];
+    let mut has_value: [bool] = [];
+    i = 0;
+    while i < len(params) {
+        push(supplied, new_node(0, 0, 0));
+        push(has_value, false);
+        i = i + 1;
+    }
+    let mut p: int = 0;
+    i = 0;
+    while i < len(e.kids) {
+        let a: Node = e.kids[i];
+        if a.kind == 54 {
+            let mut idx: int = -1;
+            let mut q: int = 0;
+            while q < len(params) {
+                let kv: [str] = infer_split_param(params[q]);
+                if len(kv) >= 1 && kv[0] == a.name {
+                    idx = q;
+                }
+                q = q + 1;
+            }
+            if idx >= 0 {
+                supplied[idx] = a.kids[0];
+                has_value[idx] = true;
+            } else if p < len(params) {
+                supplied[p] = a.kids[0];
+                has_value[p] = true;
+                p = p + 1;
+            }
+        } else {
+            if p < len(params) {
+                supplied[p] = a;
+                has_value[p] = true;
+            }
+            p = p + 1;
+        }
+        i = i + 1;
+    }
+    let dent: [str] = split(cg_fn_defaults(g, e.name), "~");
+    let mut out: [Node] = [];
+    let mut j: int = 0;
+    while j < len(params) {
+        if has_value[j] {
+            push(out, supplied[j]);
+        } else if j < len(dent) && dent[j] != "" {
+            push(out, cg_default_lit_node(dent[j], e.line, e.col));
+        }
+        j = j + 1;
+    }
+    return out;
+}
+
 fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     // A call may mutate shared state, so it ends any
@@ -7152,9 +7239,23 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
             params = fp;
         }
     }
+    // Top-500 #105: resolve named args to declared order and
+    // fill defaults (Option B: codegen re-derives the order from
+    // func_params + func_defaults). `re` carries the resolved
+    // kids for the binding lookup and emission below — the
+    // bindings must unify against the RESOLVED order, or a named
+    // generic call would bind its type params positionally.
+    // A template call resolves against the TEMPLATE params
+    // (found[2] is empty for a template — it lives in the
+    // template table, not func_names); a plain call against the
+    // found params.
     let tf: [str] = cg_template_lookup(g, e.name);
+    let mut re: Node = e;
     if tf[0] == "1" {
-        let b: CGBind = cg_generic_bindings(g, tf, e.name, e);
+        let tparams: [str] = infer_parse_params(tf[2]);
+        let rkids: [Node] = cg_resolve_call_kids(g, e, tparams);
+        re.kids = rkids;
+        let b: CGBind = cg_generic_bindings(g, tf, e.name, re);
         if !b.ok {
             fail("could not infer type parameter(s) for '" + e.name + "'");
         }
@@ -7176,21 +7277,14 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
             pi = pi + 1;
         }
         params = sub_params;
+    } else {
+        let rkids: [Node] = cg_resolve_call_kids(g, e, params);
+        re.kids = rkids;
     }
-    // Top-500 #104: fill missing trailing args with the callee's
-    // default literals (decoded from g.func_defaults). Indirect
-    // calls through fn values have no defaults to fill from.
-    let mut call_kids: [Node] = e.kids;
-    if !indirect && len(e.kids) < len(params) {
-        let dent: [str] = split(cg_fn_defaults(g, e.name), "~");
-        let mut j: int = len(e.kids);
-        while j < len(params) {
-            if j < len(dent) && dent[j] != "" {
-                push(call_kids, cg_default_lit_node(dent[j], e.line, e.col));
-            }
-            j = j + 1;
-        }
-    }
+    // The resolved kids are already full-arity (named args
+    // reordered, #104 defaults filled); the arg loop below
+    // converts each by its declared param type.
+    let mut call_kids: [Node] = re.kids;
     let mut arg_codes: [str] = [];
     let mut i: int = 0;
     while i < len(call_kids) {
@@ -7870,7 +7964,14 @@ fn cg_tc_resolve_call(g: HCodegen, e: Node) -> [str] {
     }
     let tf: [str] = cg_template_lookup(g, e.name);
     if tf[0] == "1" {
-        let b: CGBind = cg_generic_bindings(g, tf, e.name, e);
+        // Top-500 #105: the bindings must unify against the
+        // RESOLVED order, or a named generic call would bind its
+        // type params positionally.
+        let raw_params: [str] = infer_parse_params(tf[2]);
+        let rkids: [Node] = cg_resolve_call_kids(g, e, raw_params);
+        let mut re: Node = e;
+        re.kids = rkids;
+        let b: CGBind = cg_generic_bindings(g, tf, e.name, re);
         if !b.ok {
             return ["0"];
         }
@@ -7878,7 +7979,6 @@ fn cg_tc_resolve_call(g: HCodegen, e: Node) -> [str] {
         if reg[0] == "0" {
             return ["0"];
         }
-        let raw_params: [str] = infer_parse_params(tf[2]);
         let mut out: [str] = ["1", b.mangled];
         let mut pi: int = 0;
         while pi < len(raw_params) {
@@ -7971,20 +8071,17 @@ fn cg_tc_emit_split_return(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
     // would number the temps differently from Python (the cli
     // bootstrap caught this: hosted emitted tcarg550/551/553
     // where Python emitted tcarg551/552/553 for the same call).
-    // Top-500 #104: fill missing trailing args with the callee's
-    // default literals, exactly as cg_gen_call's fallthrough does
+    // Top-500 #104/#105: resolve named args to declared order
+    // and fill missing trailing args with the callee's default
+    // literals, exactly as cg_gen_call's fallthrough does
     // (resolved[2..] are the declared params).
-    let mut call_kids: [Node] = e.kids;
-    if len(e.kids) + 2 < len(resolved) {
-        let dent: [str] = split(cg_fn_defaults(g, e.name), "~");
-        let mut j: int = len(e.kids);
-        while j + 2 < len(resolved) {
-            if j < len(dent) && dent[j] != "" {
-                push(call_kids, cg_default_lit_node(dent[j], e.line, e.col));
-            }
-            j = j + 1;
-        }
+    let mut sparams: [str] = [];
+    let mut si: int = 2;
+    while si < len(resolved) {
+        push(sparams, resolved[si]);
+        si = si + 1;
     }
+    let mut call_kids: [Node] = cg_resolve_call_kids(g, e, sparams);
     let mut arg_pts: [str] = [];
     let mut arg_codes: [str] = [];
     let mut i: int = 0;

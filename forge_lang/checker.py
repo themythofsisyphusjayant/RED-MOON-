@@ -1371,6 +1371,9 @@ class Checker:
             return ("?", "other", "", None)
         if isinstance(expr, A.Call):
             return self._es_call(expr)
+        if isinstance(expr, A.NamedArg):
+            # Top-500 #105: a named argument contributes its value.
+            return self._es_expr(expr.expr)
         if isinstance(expr, A.StructLit):
             return self._es_structlit(expr)
         if isinstance(expr, A.FieldAccess):
@@ -3449,6 +3452,12 @@ class Checker:
                                  stmt.line, stmt.col)
             if fn.ret != "void":
                 raise ForgeError("spawn: function must return void", stmt.line, stmt.col)
+            # Top-500 #105: spawn's own arity path takes no named
+            # arguments in v1.
+            if any(isinstance(a, A.NamedArg) for a in call.args):
+                raise ForgeError("named arguments are not supported in "
+                                 "spawn in v1",
+                                 stmt.line, stmt.col)
             if len(call.args) > 1:
                 raise ForgeError("spawn: function must take 0 or 1 int argument",
                                  stmt.line, stmt.col)
@@ -3743,6 +3752,13 @@ class Checker:
         raise ForgeError(f"unsupported statement {type(stmt).__name__}", stmt.line, stmt.col)
 
     def check_stmt_builtin(self, call):
+        # Top-500 #105: named arguments are only supported for user
+        # functions in v1 — the checker has no parameter names to
+        # resolve against for a builtin.
+        if any(isinstance(a, A.NamedArg) for a in call.args):
+            raise ForgeError("named arguments are only supported for "
+                             "user functions in v1",
+                             call.line, call.col)
         if call.name == "assert":
             if len(call.args) != 2:
                 raise ForgeError("assert() takes a bool condition and a str message",
@@ -4524,6 +4540,12 @@ class Checker:
         rule). Stamps the fn type on the node for codegen's
         ownership loop and returns the fn type's return type.
         """
+        # Top-500 #105: no parameter names exist on a fn type, so
+        # a named argument here cannot be resolved.
+        if any(isinstance(a, A.NamedArg) for a in call.args):
+            raise ForgeError("cannot use named arguments on a function "
+                             "value in v1",
+                             call.line, call.col)
         params, ret = fn_parts(fn_type)
         if len(call.args) != len(params):
             raise ForgeError(f"{what} takes {len(params)} argument(s), "
@@ -4560,9 +4582,86 @@ class Checker:
                              call.line, call.col)
         return self._check_indirect_args(call, callee_type, "indirect call")
 
+    def _resolve_call_args(self, call, fn, defaults, n_required):
+        """Top-500 #105: resolve a call's named arguments against
+        the callee's declared parameter names and return the full
+        positional list in declared order: positional args fill
+        from the left, named args fill their positions, #104
+        defaults fill any remaining defaulted position. Raises
+        the named errors (positional-after-named, unknown name,
+        supplied twice, too many args in the #104 message shape,
+        missing required argument naming the parameter). Only
+        called when the call carries at least one NamedArg — a
+        purely positional call keeps the pre-#105 arity path
+        byte-identical."""
+        params = fn.params
+        n = len(params)
+        pos = []
+        named = {}
+        seen_named = False
+        for a in call.args:
+            if isinstance(a, A.NamedArg):
+                seen_named = True
+                if a.name in named:
+                    raise ForgeError(f"parameter '{a.name}' supplied twice",
+                                     a.line, a.col)
+                named[a.name] = a
+            else:
+                if seen_named:
+                    raise ForgeError("positional argument after named arguments",
+                                     a.line, a.col)
+                pos.append(a)
+        supplied = [None] * n
+        for i, a in enumerate(pos):
+            if i < n:
+                supplied[i] = a
+        # Arity first (before name resolution): with named args
+        # present, an over-arity call is otherwise always a
+        # duplicate or an unknown name, so the #104 arity message
+        # would be unreachable — and F8 pins the arity case.
+        n_supplied = len(pos) + len(named)
+        if n_supplied > n:
+            if n_required == n:
+                raise ForgeError(f"'{call.name}' takes {n} argument(s), "
+                                 f"got {n_supplied}", call.line, call.col)
+            raise ForgeError(f"'{call.name}' takes at least {n_required} and at most "
+                             f"{n} argument(s), got {n_supplied}",
+                             call.line, call.col)
+        for name, a in named.items():
+            idx = None
+            for i, (pn, _pt) in enumerate(params):
+                if pn == name:
+                    idx = i
+                    break
+            if idx is None:
+                raise ForgeError(f"no parameter named '{name}' in '{call.name}'",
+                                 a.line, a.col)
+            if supplied[idx] is not None:
+                raise ForgeError(f"parameter '{name}' supplied twice",
+                                 a.line, a.col)
+            supplied[idx] = a.expr
+        resolved = []
+        for i, (pn, _pt) in enumerate(params):
+            if supplied[i] is not None:
+                resolved.append(supplied[i])
+            elif defaults[i] is not None:
+                resolved.append(defaults[i])
+            else:
+                raise ForgeError(f"missing required argument '{pn}' of '{call.name}'",
+                                 call.line, call.col)
+        return resolved
+
     def check_call(self, call):
         if call.name in STMT_BUILTINS:
             raise ForgeError(f"'{call.name}' can only be used as a statement, not as a value",
+                             call.line, call.col)
+        # Top-500 #105: named arguments are only supported for user
+        # functions in v1 — the checker has no parameter names to
+        # resolve against for a builtin.
+        if (call.name in BUILTINS
+                and any(isinstance(a, A.NamedArg) for a in call.args)):
+            raise ForgeError("named arguments are only supported for "
+                             "user functions in v1",
                              call.line, call.col)
         if self.freestanding and call.name in (
                 "read_file", "write_file", "read_bytes", "write_bytes",
@@ -4580,6 +4679,12 @@ class Checker:
             enum_name = self.enum_variants[call.name]
             payload = self.enum_payloads[enum_name][call.name]
             params = self.enum_params.get(enum_name, [])
+            # Top-500 #105: a named argument is not a payload — the
+            # named form is rejected, not re-spelled.
+            if any(isinstance(a, A.NamedArg) for a in call.args):
+                raise ForgeError(f"named arguments are not supported for "
+                                 f"enum variant '{call.name}' in v1",
+                                 call.line, call.col)
             if payload is None:
                 if call.args:
                     raise ForgeError(f"variant '{call.name}' takes no payload", call.line, call.col)
@@ -5245,14 +5350,28 @@ class Checker:
         # unchanged, so existing arity errors stay byte-identical.
         defaults = getattr(fn, "defaults", None) or [None] * len(fn.params)
         n_required = sum(1 for d in defaults if d is None)
-        if n_required == len(fn.params):
+        # Top-500 #105: an extern fn takes no named arguments in v1.
+        has_named = any(isinstance(a, A.NamedArg) for a in call.args)
+        if has_named and getattr(fn, "is_extern", False):
+            raise ForgeError("named arguments are not supported in "
+                             "extern functions in v1",
+                             call.line, call.col)
+        if has_named:
+            # Resolve names to declared positions; the arity and
+            # type checks below run on the resolved list (declared
+            # order, full arity) instead of the call-site order.
+            args = self._resolve_call_args(call, fn, defaults, n_required)
+        elif n_required == len(fn.params):
             if len(call.args) != len(fn.params):
                 raise ForgeError(f"'{call.name}' takes {len(fn.params)} argument(s), "
                                  f"got {len(call.args)}", call.line, call.col)
+            args = list(call.args)
         elif len(call.args) < n_required or len(call.args) > len(fn.params):
             raise ForgeError(f"'{call.name}' takes at least {n_required} and at most "
                              f"{len(fn.params)} argument(s), got {len(call.args)}",
                              call.line, call.col)
+        else:
+            args = list(call.args)
         if getattr(fn, "type_params", None):
             # Generic call: infer bindings from argument types, then
             # check the concrete copy and rewrite this call to it.
@@ -5261,7 +5380,7 @@ class Checker:
                 # The caller itself is generic (its body is only
                 # checked on instantiation, so this call will be
                 # re-checked then with concrete types).
-                arg_types = [self.check_expr(a) for a in call.args]
+                arg_types = [self.check_expr(a) for a in args]
                 bindings = {}
                 ok = True
                 for (pn, pt), t in zip(fn.params, arg_types):
@@ -5273,7 +5392,7 @@ class Checker:
                 # Return the substituted return type for template checking;
                 # the concrete call is resolved when the caller is instantiated.
                 return substitute_type(fn.ret, bindings)
-            arg_types = [self.check_expr(a) for a in call.args]
+            arg_types = [self.check_expr(a) for a in args]
             for t in arg_types:
                 if contains_type_param(t, self.current_type_params):
                     raise ForgeError("generic function cannot be called with an abstract type",
@@ -5293,7 +5412,7 @@ class Checker:
                 return spec.ret
             # Recursive instantiation in progress: return substituted ret.
             return substitute_type(fn.ret, bindings)
-        for arg, (pn, pt) in zip(call.args, fn.params):
+        for arg, (pn, pt) in zip(args, fn.params):
             t = self.check_expr(arg)
             if (isinstance(arg, A.Var)
                     and self._resolve_empty(arg.name, pt)):

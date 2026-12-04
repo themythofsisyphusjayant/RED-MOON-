@@ -4323,22 +4323,23 @@ class Codegen:
                 + " ".join(frees) + f" __forge_res{rn}; }})")
 
     def _default_filled_call(self, expr, params):
-        """Top-500 #104: return expr, or a shallow copy whose args
-        are extended with the callee's default literals for the
-        missing trailing params. No-op when the call is already
-        full-arity or the callee has no defaults. The defaults are
+        """Top-500 #104/#105: return expr, or a shallow copy whose
+        args are the call's args reordered to declared parameter
+        order (#105: named args placed at their positions) and
+        extended with the callee's default literals for the
+        missing trailing params (#104). No-op when the call is
+        already full-arity positional. The defaults are
         deep-copied per call site so no state is shared between
-        calls (literals carry no state, but the copy is free)."""
-        if len(expr.args) >= len(params):
-            return expr
-        defaults = self.func_defaults.get(expr.name)
-        if not defaults:
+        calls (literals carry no state, but the copy is free).
+        Unresolvable args (the checker rejects those first) leave
+        the call alone."""
+        resolved = A.resolve_call_args(
+            expr.args, params, self.func_defaults.get(expr.name))
+        if resolved is None or resolved is expr.args:
             return expr
         import copy
         filled = copy.copy(expr)
-        filled.args = list(expr.args) + [
-            copy.deepcopy(d) for d in defaults[len(expr.args):]
-            if d is not None]
+        filled.args = resolved
         return filled
 
     def _call_arg_codes(self, expr, params):

@@ -2364,3 +2364,19 @@ In-slice findings: (1) huffman.fg and hashlib.fg already exist, so the brief's #
 Counts: HAVE 426, PARTIAL 6, GAP 68, to build 74.
 Arithmetic from the #218 entry (HAVE 426, PARTIAL 6, GAP 68, to build 74): 0 flips; 426 + 0 = 426; 68 - 0 = 68; 74 - 0 = 74 (426 + 6 + 68 = 500). HAVE 426 of 500 = 85.2%.
 Next: #105 named arguments [GAP] (design brief prepared, awaiting Jayant's pick — language feature, not a pure library); then #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin).
+
+## Top-500 #105 — named arguments (5 Dec 2026, both compilers)
+
+`f(name: value)` Python/Swift style landed 5 Dec 2026 (Jayant's pick: all A — "Build #105 as recommended (all A)"). Positional args first, then named in any order; checker resolves names to declared positions and validates; codegen reorders to full positional arity at emission in every backend (native, big32, WASM, CUDA). Completes #104 defaults — `connect("db", 5432, retries: 1)` skips a middle default, the case #104 cannot express. Top-level fn only in v1; named rejections for lambdas, nested fns, methods, extern fns, trait methods, fn-type values, builtins, enum variants.
+
+Design: Option B (codegen re-resolves from func_params + func_defaults at emission) — the hosted checker's check_expr returns COut {c, typ} with no node, so the checker cannot stamp a resolved order on the Call node. Hosted representation: new Node kind 54 NamedArg. Own test tests/test_named_args_v1.py 40/40 ALL PASS both compilers (main program run/emit/byte-identical, freestanding exit 23, big32 UART OK, WASM build, 14 error needles, fmt round-trip); demo examples/named_args_demo.fg.
+
+Gates: bootstrap 7/7 byte-identical (x2, binary md5 5dc0d50d828437052141f0f22efd11f5, 22,139,104 bytes, installed bin/ + forge_lang/bin/); corpus 99/99; regression 62/62; fuzz sets ALL PASS (fv 56/56, closure 66/66, fs 56/56, tc 38/38, lf 20/20, es 40/40 + 14 own tests incl. named-args, both compilers); full suite 206/214 hosted + 207/214 python (fails exactly the known set: 6 pre-existing big32 + test_read_line intentional audit change + test_threads_refcount println-interleaving flake in hosted only, cleared 4/4 on rerun; run_tests.py passed outright both modes); ASan program-side 4/4 leak-clean; ASan compiler-side == #104 re-baselined table exactly, ZERO growth: errsets (612, 36), wrapper (7412, 294), codegen (12244, 470), cli (12342, 476) — the codegen check was re-run standalone after a runtime restart killed asan_105.py mid-check, same final tree. Parity 124/124 + bench unrunnable (quant inputs cleaned out after #83; substitutes: corpus/fuzz/regression + bootstrap byte-identity).
+
+In-slice fixes: (1) hosted codegen template calls resolve against the template params — found[2] is empty for a template (it lives in the template table), so resolving against `params` before the template lookup gave the binding lookup zero kids ("could not infer type parameter(s) for 'ident'"). (2) The checker's default-literal helper renamed to check_default_lit_node — the parser already has default_lit_node(k, raw, ...). Preflight: the 16 files in the original blob check matched remote main 6fc406d4 before building; the 3 extra files touched (forge_lang/infer.py, forge_lang/generators.py, examples/selfhost_infer.fg) were verified by remote-blob diff — the diff is exactly the #105 edits and nothing else.
+
+Push: 21-file selective push (19 + 2 binaries), parent 6fc406d4, as COMMIT_SHA — verified by API read-back + blob byte-compare. No MOON-OS, big32, or pipeline-queue changes.
+
+Counts: HAVE 427, PARTIAL 6, GAP 67, to build 73.
+Arithmetic from the 4 Dec libraries entry (HAVE 426, PARTIAL 6, GAP 68, to build 74): 1 GAP-to-HAVE (#105); 426 + 1 = 427; 68 - 1 = 67; 74 - 1 = 73 (427 + 6 + 67 = 500). HAVE 427 of 500 = 85.4%.
+Next: #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin); then #106 variadic functions (needs a design brief/pick).
