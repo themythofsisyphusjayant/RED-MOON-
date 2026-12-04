@@ -1,0 +1,18 @@
+import "crossval.fg";
+
+fn main() {
+    let f = crossval_folds(10, 3);
+    let train = crossval_train_idx(f, 0);
+    let test = crossval_test_idx(f, 0);
+    println(f.k);
+    println(f.n);
+    println(f.fold_of[0]);
+    println(f.fold_of[1]);
+    println(f.fold_of[2]);
+    println(len(train));
+    println(len(test));
+    println(train[0]);
+    println(test[0]);
+    println(train[5]);
+    println(test[3]);
+}

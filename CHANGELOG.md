@@ -8,6 +8,15 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Daily-ten libraries — 4 Dec 2026 (10 pure-.fg roadmap libraries,
+  both compilers, no compiler change): #92 PCA, logistic regression,
+  standard scaler, confusion matrix, ROC/AUC, k-fold splits,
+  train/test split, mean/median imputation; #8 matrix linalg on
+  tensor.fg; #5 seeded shuffle. Own tests 188 checks ALL PASS both
+  compilers; demos byte-identical; fmt idempotent; ASan clean. Full
+  suite 206/213 hosted (7 known fails only, no flake this run) + 206/213 python (7 known fails only). No Top-500 item landed, so HAVE stays 426/500
+  (85.2%).
+
 - Top-500 #218 — packet capture (3 Dec 2026, library slice, no
   compiler change): `pcap.fg` — libpcap file-format parsing +
   Ethernet/IPv4/IPv6/TCP/UDP/ICMP header decode over [int] byte

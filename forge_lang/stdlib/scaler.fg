@@ -1,0 +1,76 @@
+struct Scaler {
+    mean: [float];
+    scale: [float];
+}
+
+fn scaler_fit(data: [float], n: int, d: int) -> Scaler {
+    if n < 1 {
+        fail("scaler_fit: need at least 1 row");
+    }
+    if d < 1 {
+        fail("scaler_fit: need at least 1 column");
+    }
+    if len(data) != n * d {
+        fail("scaler_fit: data length must be n * d");
+    }
+    let nf: float = n as float;
+    let mut mean: [float] = [];
+    let mut scale: [float] = [];
+    let mut c: int = 0;
+    while c < d {
+        let mut s: float = 0.0;
+        let mut i: int = 0;
+        while i < n {
+            s = s + data[i * d + c];
+            i = i + 1;
+        }
+        let mu: float = s / nf;
+        push(mean, mu);
+        let mut var: float = 0.0;
+        i = 0;
+        while i < n {
+            let dv: float = data[i * d + c] - mu;
+            var = var + dv * dv;
+            i = i + 1;
+        }
+        let mut sd: float = sqrt(var / nf);
+        if sd == 0.0 {
+            sd = 1.0;
+        }
+        push(scale, sd);
+        c = c + 1;
+    }
+    return Scaler { mean: mean, scale: scale };
+}
+
+fn scaler_transform(s: Scaler, data: [float], n: int, d: int) -> [float] {
+    if len(data) != n * d {
+        fail("scaler_transform: data length must be n * d");
+    }
+    if len(s.mean) != d {
+        fail("scaler_transform: scaler has the wrong column count");
+    }
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < n * d {
+        push(out, (data[i] - s.mean[i % d]) / s.scale[i % d]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn scaler_inverse_transform(s: Scaler, data: [float], n: int, d: int) -> [float] {
+    if len(data) != n * d {
+        fail("scaler_inverse_transform: data length must be n * d");
+    }
+    if len(s.mean) != d {
+        fail("scaler_inverse_transform: scaler has the wrong column count");
+    }
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < n * d {
+        push(out, data[i] * s.scale[i % d] + s.mean[i % d]);
+        i = i + 1;
+    }
+    return out;
+}

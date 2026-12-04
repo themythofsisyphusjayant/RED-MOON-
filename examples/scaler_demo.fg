@@ -1,0 +1,17 @@
+import "scaler.fg";
+
+fn main() {
+    let data: [float] = [1.0, 5.0, 2.0, 5.0, 3.0, 5.0];
+    let s = scaler_fit(data, 3, 2);
+    let t = scaler_transform(s, data, 3, 2);
+    let inv = scaler_inverse_transform(s, t, 3, 2);
+    println(s.mean[0]);
+    println(s.mean[1]);
+    println(s.scale[0]);
+    println(s.scale[1]);
+    println(t[0]);
+    println(t[2]);
+    println(t[4]);
+    println(inv[0]);
+    println(inv[4]);
+}

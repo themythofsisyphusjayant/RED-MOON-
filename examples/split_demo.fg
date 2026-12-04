@@ -1,0 +1,15 @@
+import "split.fg";
+
+fn main() {
+    let s = split_data(10, 0.7, 42);
+    println(s.train_idx[0]);
+    println(s.train_idx[1]);
+    println(s.train_idx[2]);
+    println(s.train_idx[3]);
+    println(s.train_idx[4]);
+    println(s.train_idx[5]);
+    println(s.train_idx[6]);
+    println(s.test_idx[0]);
+    println(s.test_idx[1]);
+    println(s.test_idx[2]);
+}

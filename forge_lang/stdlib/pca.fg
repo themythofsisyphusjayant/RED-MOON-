@@ -1,0 +1,108 @@
+struct Pca {
+    component: [float];
+    explained: float;
+    mean: [float];
+}
+
+fn pca_fit(data: [float], n: int, d: int, iters: int) -> Pca {
+    if n < 2 {
+        fail("pca_fit: need at least 2 rows");
+    }
+    if d < 1 {
+        fail("pca_fit: need at least 1 column");
+    }
+    if iters < 1 {
+        fail("pca_fit: need at least 1 iteration");
+    }
+    if len(data) != n * d {
+        fail("pca_fit: data length must be n * d");
+    }
+    let nf: float = n as float;
+    let mut mean: [float] = [];
+    let mut c: int = 0;
+    while c < d {
+        let mut s: float = 0.0;
+        let mut i: int = 0;
+        while i < n {
+            s = s + data[i * d + c];
+            i = i + 1;
+        }
+        push(mean, s / nf);
+        c = c + 1;
+    }
+    let mut cov: [float] = [];
+    let mut a: int = 0;
+    while a < d {
+        let mut b: int = 0;
+        while b < d {
+            let mut s: float = 0.0;
+            let mut i: int = 0;
+            while i < n {
+                s = s + (data[i * d + a] - mean[a]) * (data[i * d + b] - mean[b]);
+                i = i + 1;
+            }
+            push(cov, s / (nf - 1.0));
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    let mut v: [float] = [];
+    let mut k: int = 0;
+    while k < d {
+        push(v, 1.0 / sqrt(d as float));
+        k = k + 1;
+    }
+    let mut it: int = 0;
+    while it < iters {
+        let mut w: [float] = [];
+        a = 0;
+        while a < d {
+            let mut s: float = 0.0;
+            let mut b: int = 0;
+            while b < d {
+                s = s + cov[a * d + b] * v[b];
+                b = b + 1;
+            }
+            push(w, s);
+            a = a + 1;
+        }
+        let mut norm: float = 0.0;
+        k = 0;
+        while k < d {
+            norm = norm + w[k] * w[k];
+            k = k + 1;
+        }
+        norm = sqrt(norm);
+        if norm == 0.0 {
+            fail("pca_fit: zero covariance norm");
+        }
+        k = 0;
+        while k < d {
+            v[k] = w[k] / norm;
+            k = k + 1;
+        }
+        it = it + 1;
+    }
+    let mut lam: float = 0.0;
+    a = 0;
+    while a < d {
+        let mut s: float = 0.0;
+        let mut b: int = 0;
+        while b < d {
+            s = s + cov[a * d + b] * v[b];
+            b = b + 1;
+        }
+        lam = lam + v[a] * s;
+        a = a + 1;
+    }
+    let mut trace: float = 0.0;
+    a = 0;
+    while a < d {
+        trace = trace + cov[a * d + a];
+        a = a + 1;
+    }
+    if trace == 0.0 {
+        fail("pca_fit: zero total variance");
+    }
+    return Pca { component: v, explained: lam / trace, mean: mean };
+}

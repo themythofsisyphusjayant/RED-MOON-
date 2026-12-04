@@ -1,0 +1,23 @@
+import "impute.fg";
+
+fn main() {
+    let data: [float] = [1.0, -9999.0, 2.0, 4.0, 100.0, 6.0, -9999.0, 8.0];
+    let a = impute_mean(data, 4, 2, -9999.0);
+    let b = impute_median(data, 4, 2, -9999.0);
+    println(a[0]);
+    println(a[1]);
+    println(a[2]);
+    println(a[3]);
+    println(a[4]);
+    println(a[5]);
+    println(a[6]);
+    println(a[7]);
+    println(b[0]);
+    println(b[1]);
+    println(b[2]);
+    println(b[3]);
+    println(b[4]);
+    println(b[5]);
+    println(b[6]);
+    println(b[7]);
+}

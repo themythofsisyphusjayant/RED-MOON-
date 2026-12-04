@@ -1,0 +1,54 @@
+struct Folds {
+    fold_of: [int];
+    k: int;
+    n: int;
+}
+
+fn crossval_folds(n: int, k: int) -> Folds {
+    if n < 1 {
+        fail("crossval_folds: need at least 1 sample");
+    }
+    if k < 2 {
+        fail("crossval_folds: need at least 2 folds");
+    }
+    if k > n {
+        fail("crossval_folds: more folds than samples");
+    }
+    let mut fold_of: [int] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(fold_of, i % k);
+        i = i + 1;
+    }
+    return Folds { fold_of: fold_of, k: k, n: n };
+}
+
+fn crossval_train_idx(f: Folds, fold: int) -> [int] {
+    if fold < 0 || fold >= f.k {
+        fail("crossval_train_idx: fold out of range");
+    }
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < f.n {
+        if f.fold_of[i] != fold {
+            push(out, i);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn crossval_test_idx(f: Folds, fold: int) -> [int] {
+    if fold < 0 || fold >= f.k {
+        fail("crossval_test_idx: fold out of range");
+    }
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < f.n {
+        if f.fold_of[i] == fold {
+            push(out, i);
+        }
+        i = i + 1;
+    }
+    return out;
+}

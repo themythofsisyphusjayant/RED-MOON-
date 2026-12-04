@@ -1,0 +1,53 @@
+struct Split {
+    train_idx: [int];
+    test_idx: [int];
+}
+
+fn split_next(seed: int) -> int {
+    return (1103515245 * seed + 12345) % 2147483647;
+}
+
+fn split_data(n: int, ratio: float, seed: int) -> Split {
+    if n < 2 {
+        fail("split_data: need at least 2 samples");
+    }
+    if ratio <= 0.0 || ratio >= 1.0 {
+        fail("split_data: ratio must be between 0 and 1");
+    }
+    if seed < 0 {
+        fail("split_data: seed must be non-negative");
+    }
+    let nf: float = n as float;
+    let train_n: int = (nf * ratio) as int;
+    if train_n < 1 || train_n >= n {
+        fail("split_data: ratio leaves an empty side");
+    }
+    let mut idx: [int] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(idx, i);
+        i = i + 1;
+    }
+    let mut s: int = seed;
+    i = n - 1;
+    while i >= 1 {
+        s = split_next(s);
+        let j: int = s % (i + 1);
+        let tmp: int = idx[i];
+        idx[i] = idx[j];
+        idx[j] = tmp;
+        i = i - 1;
+    }
+    let mut train: [int] = [];
+    let mut test: [int] = [];
+    i = 0;
+    while i < n {
+        if i < train_n {
+            push(train, idx[i]);
+        } else {
+            push(test, idx[i]);
+        }
+        i = i + 1;
+    }
+    return Split { train_idx: train, test_idx: test };
+}

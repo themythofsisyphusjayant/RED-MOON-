@@ -1,0 +1,22 @@
+import "../forge_lang/stdlib/matrix.fg";
+
+fn main() {
+    let a = matrix_new(2, 2, [1.0, 2.0, 3.0, 4.0]);
+    let b = matrix_new(2, 2, [5.0, 6.0, 7.0, 8.0]);
+    let c3 = matrix_new(3, 3, [1.0, 2.0, 3.0, 0.0, 1.0, 4.0, 5.0, 6.0, 0.0]);
+    let add = matrix_add(a, b);
+    let mul = matrix_mul(a, b);
+    let tr = matrix_transpose(a);
+    let inv = matrix_inv2(a);
+    println(add.data[0]);
+    println(add.data[3]);
+    println(mul.data[0]);
+    println(mul.data[3]);
+    println(tr.data[1]);
+    println(matrix_det2(a));
+    println(matrix_det3(c3));
+    println(inv.data[0]);
+    println(inv.data[1]);
+    println(inv.data[2]);
+    println(inv.data[3]);
+}

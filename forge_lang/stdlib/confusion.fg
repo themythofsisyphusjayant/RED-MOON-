@@ -1,0 +1,67 @@
+struct Confusion {
+    tp: int;
+    fp: int;
+    tn: int;
+    fneg: int;
+}
+
+fn confusion_matrix(pred: [int], actual: [int]) -> Confusion {
+    if len(pred) != len(actual) {
+        fail("confusion_matrix: length mismatch");
+    }
+    if len(pred) < 1 {
+        fail("confusion_matrix: need at least 1 sample");
+    }
+    let mut tp: int = 0;
+    let mut fp: int = 0;
+    let mut tn: int = 0;
+    let mut fneg: int = 0;
+    let mut i: int = 0;
+    while i < len(pred) {
+        if pred[i] != 0 && pred[i] != 1 {
+            fail("confusion_matrix: labels must be 0 or 1");
+        }
+        if actual[i] != 0 && actual[i] != 1 {
+            fail("confusion_matrix: labels must be 0 or 1");
+        }
+        if pred[i] == 1 && actual[i] == 1 {
+            tp = tp + 1;
+        } else if pred[i] == 1 && actual[i] == 0 {
+            fp = fp + 1;
+        } else if pred[i] == 0 && actual[i] == 0 {
+            tn = tn + 1;
+        } else {
+            fneg = fneg + 1;
+        }
+        i = i + 1;
+    }
+    return Confusion { tp: tp, fp: fp, tn: tn, fneg: fneg };
+}
+
+fn confusion_precision(c: Confusion) -> float {
+    if c.tp + c.fp == 0 {
+        return 0.0;
+    }
+    return c.tp as float / (c.tp + c.fp) as float;
+}
+
+fn confusion_recall(c: Confusion) -> float {
+    if c.tp + c.fneg == 0 {
+        return 0.0;
+    }
+    return c.tp as float / (c.tp + c.fneg) as float;
+}
+
+fn confusion_f1(c: Confusion) -> float {
+    let p: float = confusion_precision(c);
+    let r: float = confusion_recall(c);
+    if p + r == 0.0 {
+        return 0.0;
+    }
+    return 2.0 * p * r / (p + r);
+}
+
+fn confusion_accuracy(c: Confusion) -> float {
+    let total: int = c.tp + c.fp + c.tn + c.fneg;
+    return (c.tp + c.tn) as float / total as float;
+}

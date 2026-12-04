@@ -1,0 +1,111 @@
+fn impute_sorted(vals: [float]) -> [float] {
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < len(vals) {
+        push(out, vals[i]);
+        i = i + 1;
+    }
+    i = 1;
+    while i < len(out) {
+        let key: float = out[i];
+        let mut j: int = i - 1;
+        while j >= 0 && out[j] > key {
+            out[j + 1] = out[j];
+            j = j - 1;
+        }
+        out[j + 1] = key;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn impute_mean(data: [float], n: int, d: int, missing: float) -> [float] {
+    if n < 1 {
+        fail("impute_mean: need at least 1 row");
+    }
+    if d < 1 {
+        fail("impute_mean: need at least 1 column");
+    }
+    if len(data) != n * d {
+        fail("impute_mean: data length must be n * d");
+    }
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < len(data) {
+        push(out, data[i]);
+        i = i + 1;
+    }
+    let mut c: int = 0;
+    while c < d {
+        let mut sum: float = 0.0;
+        let mut count: int = 0;
+        i = 0;
+        while i < n {
+            if data[i * d + c] != missing {
+                sum = sum + data[i * d + c];
+                count = count + 1;
+            }
+            i = i + 1;
+        }
+        if count > 0 {
+            let fill: float = sum / count as float;
+            i = 0;
+            while i < n {
+                if data[i * d + c] == missing {
+                    out[i * d + c] = fill;
+                }
+                i = i + 1;
+            }
+        }
+        c = c + 1;
+    }
+    return out;
+}
+
+fn impute_median(data: [float], n: int, d: int, missing: float) -> [float] {
+    if n < 1 {
+        fail("impute_median: need at least 1 row");
+    }
+    if d < 1 {
+        fail("impute_median: need at least 1 column");
+    }
+    if len(data) != n * d {
+        fail("impute_median: data length must be n * d");
+    }
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < len(data) {
+        push(out, data[i]);
+        i = i + 1;
+    }
+    let mut c: int = 0;
+    while c < d {
+        let mut vals: [float] = [];
+        i = 0;
+        while i < n {
+            if data[i * d + c] != missing {
+                push(vals, data[i * d + c]);
+            }
+            i = i + 1;
+        }
+        if len(vals) > 0 {
+            let s: [float] = impute_sorted(vals);
+            let m: int = len(s);
+            let mut fill: float = 0.0;
+            if m % 2 == 1 {
+                fill = s[m / 2];
+            } else {
+                fill = (s[m / 2 - 1] + s[m / 2]) / 2.0;
+            }
+            i = 0;
+            while i < n {
+                if data[i * d + c] == missing {
+                    out[i * d + c] = fill;
+                }
+                i = i + 1;
+            }
+        }
+        c = c + 1;
+    }
+    return out;
+}

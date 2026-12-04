@@ -1,0 +1,13 @@
+import "confusion.fg";
+
+fn main() {
+    let c = confusion_matrix([1, 0, 1, 1, 0, 0], [1, 0, 0, 1, 0, 1]);
+    println(c.tp);
+    println(c.fp);
+    println(c.tn);
+    println(c.fneg);
+    println(confusion_precision(c));
+    println(confusion_recall(c));
+    println(confusion_f1(c));
+    println(confusion_accuracy(c));
+}

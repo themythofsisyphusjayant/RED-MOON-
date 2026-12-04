@@ -1,0 +1,17 @@
+import "shuffle.fg";
+
+fn main() {
+    let orig: [int] = [1, 2, 3, 4, 5];
+    let s = shuffle_int(orig, 7);
+    let f = shuffle_float([1.5, 2.5, 3.5], 7);
+    println(s[0]);
+    println(s[1]);
+    println(s[2]);
+    println(s[3]);
+    println(s[4]);
+    println(orig[0]);
+    println(orig[4]);
+    println(f[0]);
+    println(f[1]);
+    println(f[2]);
+}

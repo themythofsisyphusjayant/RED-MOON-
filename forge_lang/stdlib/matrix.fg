@@ -1,0 +1,42 @@
+import "tensor.fg";
+
+fn matrix_new(rows: int, cols: int, data: [float]) -> Tensor {
+    return tensor_from([rows, cols], data);
+}
+
+fn matrix_add(a: Tensor, b: Tensor) -> Tensor {
+    return tensor_add(a, b);
+}
+
+fn matrix_mul(a: Tensor, b: Tensor) -> Tensor {
+    return tensor_matmul(a, b);
+}
+
+fn matrix_transpose(a: Tensor) -> Tensor {
+    return tensor_transpose2(a);
+}
+
+fn matrix_det2(t: Tensor) -> float {
+    if len(t.shape) != 2 || t.shape[0] != 2 || t.shape[1] != 2 {
+        fail("matrix_det2: need a 2x2 tensor");
+    }
+    return t.data[0] * t.data[3] - t.data[1] * t.data[2];
+}
+
+fn matrix_det3(t: Tensor) -> float {
+    if len(t.shape) != 2 || t.shape[0] != 3 || t.shape[1] != 3 {
+        fail("matrix_det3: need a 3x3 tensor");
+    }
+    return t.data[0] * (t.data[4] * t.data[8] - t.data[5] * t.data[7]) - t.data[1] * (t.data[3] * t.data[8] - t.data[5] * t.data[6]) + t.data[2] * (t.data[3] * t.data[7] - t.data[4] * t.data[6]);
+}
+
+fn matrix_inv2(t: Tensor) -> Tensor {
+    if len(t.shape) != 2 || t.shape[0] != 2 || t.shape[1] != 2 {
+        fail("matrix_inv2: need a 2x2 tensor");
+    }
+    let det: float = matrix_det2(t);
+    if det == 0.0 {
+        fail("matrix_inv2: singular matrix");
+    }
+    return tensor_from([2, 2], [t.data[3] / det, 0.0 - t.data[1] / det, 0.0 - t.data[2] / det, t.data[0] / det]);
+}

@@ -1,0 +1,49 @@
+fn shuffle_next(seed: int) -> int {
+    return (1103515245 * seed + 12345) % 2147483647;
+}
+
+fn shuffle_int(xs: [int], seed: int) -> [int] {
+    if seed < 0 {
+        fail("shuffle_int: seed must be non-negative");
+    }
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    let mut s: int = seed;
+    i = len(out) - 1;
+    while i >= 1 {
+        s = shuffle_next(s);
+        let j: int = s % (i + 1);
+        let tmp: int = out[i];
+        out[i] = out[j];
+        out[j] = tmp;
+        i = i - 1;
+    }
+    return out;
+}
+
+fn shuffle_float(xs: [float], seed: int) -> [float] {
+    if seed < 0 {
+        fail("shuffle_float: seed must be non-negative");
+    }
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    let mut s: int = seed;
+    i = len(out) - 1;
+    while i >= 1 {
+        s = shuffle_next(s);
+        let j: int = s % (i + 1);
+        let tmp: float = out[i];
+        out[i] = out[j];
+        out[j] = tmp;
+        i = i - 1;
+    }
+    return out;
+}

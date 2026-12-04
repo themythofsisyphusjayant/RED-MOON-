@@ -2339,3 +2339,28 @@ Next: #218 packet capture (needs raw sockets — a pcap-FILE parser is not raw c
 Counts after the flip: HAVE 426, PARTIAL 6, GAP 68, to build 74.
 Arithmetic from the 3 Dec daily-ten entry (HAVE 425, PARTIAL 6, GAP 69, to build 75): 1 GAP-to-HAVE (#218); 425 + 1 = 426; 69 - 1 = 68; 75 - 1 = 74 (426 + 6 + 68 = 500). HAVE 426 of 500 = 85.2%.
 Next: #105 named arguments [GAP] (design brief prepared at ~/workspace/goals/forge-programming-language/briefs/DESIGN_105_NAMED_ARGS.md, awaiting Jayant's pick — language feature, not a pure library); then #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin).
+
+## Daily-ten libraries — 4 Dec 2026 (0 Top-500 + 10 roadmap libraries)
+
+10 pure-Jal-Pari stdlib libraries landed 4 Dec 2026 (library track, both compilers, no compiler change): roadmap #92 pca/logreg/scaler/confusion/roc/crossval/split/impute, #8 matrix, #5 shuffle. Own tests 188 checks total, ALL PASS under BOTH compilers, every demo byte-identical hosted vs python against the independent replica (~/workspace/blackmoon-iso/daily-20261204/replica_libs04.py), fmt idempotent on all 20 new .fg files, ASan clean on all 10 demos.
+
+- Roadmap #92 PCA — pca.fg: top component via power iteration (deterministic all-ones start), covariance with n-1, explained variance lambda/trace. Own test tests/test_pca_v1.py 18/18.
+- Roadmap #92 Logistic regression — logreg.fg: binary logistic regression via SGD (fixed learning rate + epochs, zero init), sigmoid clamped to [-30, 30], mean binary cross-entropy loss. Own test tests/test_logreg_v1.py 18/18.
+- Roadmap #92 Standard scaler — scaler.fg: per-column mean and population std (divide by n); a zero-variance column gets scale 1; transform/inverse round-trip. Own test tests/test_scaler_v1.py 18/18.
+- Roadmap #92 Confusion matrix — confusion.fg: binary TP/FP/TN/FN plus precision, recall, F1, accuracy; 0.0 on zero denominators. Own test tests/test_confusion_v1.py 18/18.
+- Roadmap #92 ROC/AUC — roc.fg: distinct-score thresholds descending, curve from (0, 0) to (1, 1), trapezoidal AUC. Own test tests/test_roc_v1.py 18/18.
+- Roadmap #92 K-fold splits — crossval.fg: round-robin fold assignment (sample i goes to fold i % k), train/test index lists per fold. Own test tests/test_crossval_v1.py 20/20.
+- Roadmap #92 Train/test split — split.fg: Fisher-Yates over indices with the rand.fg LCG, train size floor(n * ratio). Own test tests/test_split_v1.py 20/20.
+- Roadmap #92 Imputation — impute.fg: mean/median imputation with a caller-passed sentinel (-9999.0 in the demo); an all-missing column stays the sentinel. Own test tests/test_impute_v1.py 18/18.
+- Roadmap #8 Matrix — matrix.fg: dense linalg on top of tensor.fg (add/mul/transpose delegate to tensor.fg, det 2x2/3x3, inverse 2x2). Own test tests/test_matrix_v1.py 20/20.
+- Roadmap #5 Shuffle — shuffle.fg: Fisher-Yates with the rand.fg LCG, returns a new array, input untouched; [int] and [float] variants. Own test tests/test_shuffle_v1.py 20/20.
+
+Full suite: 206/213 hosted (7 known fails only, no flake this run) + 206/213 python (7 known fails only). Push: 32-file selective push (30 new + tracker + CHANGELOG), parent 32f7194a, as <SHA to be filled in by follow-up> — verified by API read-back + 32/32 blob byte-compare. No compiler change — the hosted binary was not rebuilt (measured md5 223bcd23209917512c1ee5ba52757cc8). No new repos, no money, no Kaggle.
+
+Why HAVE did not move: no Top-500 library-feasible GAP item remains — the 68 GAP items are all language features, compiler work, or blocked (#85/#94, #452 crypto design, #180 cross-backend floats). All 10 of today's libraries are roadmap items (#92 extensions, #8, #5), so no catalog flip was made and HAVE stays 426/500 (85.2%).
+
+In-slice findings: (1) huffman.fg and hashlib.fg already exist, so the brief's #58/#61 picks were duplicates — substituted with matrix/shuffle after verifying those names were missing. (2) The legacy examples/matrix.fg program (tracked, with its own fn main) shadows a bare `import "matrix.fg"` for any importer inside examples/ — the import loader tries the importing file's directory first — so examples/matrix_demo.fg imports the stdlib file by relative path `../forge_lang/stdlib/matrix.fg`; the test programs run from the repo root and use the bare import. (3) The pca axis-aligned test case's first component prints as 7.88861e-31 (power iteration shrinks it by 0.25^50, never exactly 0) — the replica value, not a hand-rounded 0.
+
+Counts: HAVE 426, PARTIAL 6, GAP 68, to build 74.
+Arithmetic from the #218 entry (HAVE 426, PARTIAL 6, GAP 68, to build 74): 0 flips; 426 + 0 = 426; 68 - 0 = 68; 74 - 0 = 74 (426 + 6 + 68 = 500). HAVE 426 of 500 = 85.2%.
+Next: #105 named arguments [GAP] (design brief prepared, awaiting Jayant's pick — language feature, not a pure library); then #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin).

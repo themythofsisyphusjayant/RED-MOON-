@@ -1,0 +1,12 @@
+import "logreg.fg";
+
+fn main() {
+    let m = logreg_fit([0.0, 1.0, 2.0, 3.0], [0, 0, 1, 1], 4, 1, 0.5, 100);
+    println(m.weights[0]);
+    println(m.bias);
+    println(m.loss);
+    println(logreg_prob(m, [0.5]));
+    println(logreg_predict(m, [0.5]));
+    println(logreg_prob(m, [2.5]));
+    println(logreg_predict(m, [2.5]));
+}

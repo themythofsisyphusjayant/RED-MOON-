@@ -1,0 +1,13 @@
+import "roc.fg";
+
+fn main() {
+    let r = roc_curve([0.9, 0.8, 0.7, 0.4, 0.3, 0.1], [1, 0, 1, 0, 1, 0]);
+    println(r.auc);
+    println(len(r.fpr));
+    println(r.fpr[1]);
+    println(r.tpr[1]);
+    println(r.fpr[3]);
+    println(r.tpr[3]);
+    println(r.fpr[6]);
+    println(r.tpr[6]);
+}

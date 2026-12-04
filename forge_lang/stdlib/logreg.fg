@@ -1,0 +1,105 @@
+struct LogReg {
+    weights: [float];
+    bias: float;
+    loss: float;
+}
+
+fn logreg_sigmoid(z: float) -> float {
+    let mut zz: float = z;
+    if zz > 30.0 {
+        zz = 30.0;
+    }
+    if zz < -30.0 {
+        zz = -30.0;
+    }
+    return 1.0 / (1.0 + exp(0.0 - zz));
+}
+
+fn logreg_fit(xs: [float], ys: [int], n: int, d: int, lr: float, epochs: int) -> LogReg {
+    if n < 1 {
+        fail("logreg_fit: need at least 1 sample");
+    }
+    if d < 1 {
+        fail("logreg_fit: need at least 1 feature");
+    }
+    if epochs < 1 {
+        fail("logreg_fit: need at least 1 epoch");
+    }
+    if len(xs) != n * d {
+        fail("logreg_fit: xs length must be n * d");
+    }
+    if len(ys) != n {
+        fail("logreg_fit: ys length must be n");
+    }
+    let mut w: [float] = [];
+    let mut j: int = 0;
+    while j < d {
+        push(w, 0.0);
+        j = j + 1;
+    }
+    let mut b: float = 0.0;
+    let mut e: int = 0;
+    while e < epochs {
+        let mut i: int = 0;
+        while i < n {
+            let mut z: float = b;
+            j = 0;
+            while j < d {
+                z = z + w[j] * xs[i * d + j];
+                j = j + 1;
+            }
+            let p: float = logreg_sigmoid(z);
+            let err: float = p - ys[i] as float;
+            j = 0;
+            while j < d {
+                w[j] = w[j] - lr * err * xs[i * d + j];
+                j = j + 1;
+            }
+            b = b - lr * err;
+            i = i + 1;
+        }
+        e = e + 1;
+    }
+    let mut loss: float = 0.0;
+    let mut i: int = 0;
+    while i < n {
+        let mut z: float = b;
+        j = 0;
+        while j < d {
+            z = z + w[j] * xs[i * d + j];
+            j = j + 1;
+        }
+        let mut p: float = logreg_sigmoid(z);
+        if p < 1e-12 {
+            p = 1e-12;
+        }
+        if p > 1.0 - 1e-12 {
+            p = 1.0 - 1e-12;
+        }
+        let yf: float = ys[i] as float;
+        loss = loss - (yf * log(p) + (1.0 - yf) * log(1.0 - p));
+        i = i + 1;
+    }
+    loss = loss / n as float;
+    return LogReg { weights: w, bias: b, loss: loss };
+}
+
+fn logreg_prob(m: LogReg, x: [float]) -> float {
+    if len(x) != len(m.weights) {
+        fail("logreg_prob: wrong feature count");
+    }
+    let mut z: float = m.bias;
+    let mut j: int = 0;
+    while j < len(x) {
+        z = z + m.weights[j] * x[j];
+        j = j + 1;
+    }
+    return logreg_sigmoid(z);
+}
+
+fn logreg_predict(m: LogReg, x: [float]) -> int {
+    if logreg_prob(m, x) >= 0.5 {
+        return 1;
+    }
+    return 0;
+}
