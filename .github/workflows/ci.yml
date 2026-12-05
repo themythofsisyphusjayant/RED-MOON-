@@ -8,6 +8,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install test dependencies
+        # tools/simulate_cuda.py needs numpy (half-precision matmul).
+        # Everything else in the suite is stdlib.
+        run: pip install numpy
       - name: Compiler test suite
         run: python3 forge.py test
       - name: Bootstrap parity (Python vs hosted emit)
