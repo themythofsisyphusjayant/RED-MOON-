@@ -415,10 +415,16 @@ class Infer:
             # Top-500 #105: pair each arg with its DECLARED
             # parameter — positional args by index, named args by
             # name — so an out-of-order named arg still fills its
-            # array literal against the right type.
-            def _pairs(args, params):
+            # array literal against the right type. Top-500 #106:
+            # positional args past the fixed params are pack
+            # elements, paired with the pack element type.
+            def _pairs(args, params, variadic=-1):
                 out = []
                 pos = 0
+                elem = None
+                if variadic >= 0:
+                    pt = params[variadic][1]
+                    elem = pt[1:-1] if pt.startswith("[") and pt.endswith("]") else pt
                 for a in args:
                     if isinstance(a, A.NamedArg):
                         pt = None
@@ -428,14 +434,18 @@ class Infer:
                                 break
                         out.append((a.expr, pt))
                     else:
-                        pt = params[pos][1] if pos < len(params) else None
+                        if variadic >= 0 and pos >= variadic:
+                            pt = elem
+                        else:
+                            pt = params[pos][1] if pos < len(params) else None
                         out.append((a, pt))
                         pos += 1
                 return out
             if expr.name not in ("print", "println", "push", "fail", "fail_compile", "eprintln"):
                 fn = self.funcs.get(expr.name)
                 if fn:
-                    for arg, pt in _pairs(expr.args, fn.params):
+                    for arg, pt in _pairs(expr.args, fn.params,
+                                          getattr(fn, "variadic", -1)):
                         from .tuples import is_tuple_type as _is_tup
                         if pt is not None and isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
                             self.fill_lit(arg, pt)

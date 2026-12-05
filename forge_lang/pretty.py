@@ -118,11 +118,18 @@ def fmt_expr(expr, parent_prec=0):
     raise ForgeError(f"formatter: unsupported expression {type(expr).__name__}")
 
 
-def fmt_params(params, defaults=None):
+def fmt_params(params, defaults=None, variadic=-1):
     """Top-500 #104: `name: type` per param, `name: type = <default>`
-    for a defaulted one (the default formats via fmt_expr)."""
+    for a defaulted one (the default formats via fmt_expr).
+    Top-500 #106: the variadic parameter formats as
+    `name: ...T` (the stored type is the array "[T]"; one
+    bracket pair is stripped back to the element type)."""
     parts = []
     for i, (n, t) in enumerate(params):
+        if i == variadic:
+            elem = t[1:-1] if t.startswith("[") and t.endswith("]") else t
+            parts.append(f"{n}: ...{elem}")
+            continue
         d = defaults[i] if defaults and i < len(defaults) else None
         if d is None:
             parts.append(f"{n}: {t}")
@@ -196,7 +203,8 @@ class Formatter:
             self.emit(0, f"newtype {nd.name} = {nd.target};")
             self.emit(0)
         for i, fn in enumerate(prog.funcs):
-            params = fmt_params(fn.params, getattr(fn, "defaults", None))
+            params = fmt_params(fn.params, getattr(fn, "defaults", None),
+                                getattr(fn, "variadic", -1))
             ret = f" -> {fn.ret}" if fn.ret != "void" else ""
             tp = f"<{', '.join(fn.type_params)}>" if getattr(fn, "type_params", None) else ""
             if getattr(fn, "is_extern", False):

@@ -50,6 +50,13 @@ class FuncDef:
     # params (None or the literal AST node). Last field on
     # purpose: generators.py builds FuncDef positionally.
     defaults: list = None
+    # Top-500 #106: index of the variadic parameter (`...T`),
+    # or -1 when the function has none. The variadic param's
+    # entry in params carries the array type ("[T]"); the
+    # element type is params[variadic][1] with one bracket pair
+    # stripped. Last field (after defaults) so positional
+    # construction in generators.py keeps working.
+    variadic: int = -1
 
 
 @dataclass
@@ -404,6 +411,13 @@ class ArrayLit:
     elems: list
     line: int
     col: int
+    # Top-500 #106: declared element type of a synthetic pack
+    # literal built by resolve_call_args (None for a parsed
+    # literal). Codegen prefers it over the infer table: the
+    # pack's elements may be int literals for a `...float` pack
+    # (first-element derivation would say "[int]"), and an
+    # empty pack has no element at all.
+    elem_type: str = None
 
 
 @dataclass
@@ -489,26 +503,84 @@ class NamedArg:
     col: int
 
 
-def resolve_call_args(args, params, defaults):
+def resolve_call_args(args, params, defaults, variadic=-1, line=0, col=0):
     """Top-500 #105: reorder a call's args (which may contain
     NamedArg nodes) into declared parameter order, filling any
     missing defaulted params with their default literals (#104).
-    Returns the resolved list, or the ORIGINAL list object when
-    nothing needs doing (no named args and no fill), or None when
-    the args cannot be resolved (unknown name / supplied twice /
-    positional after named / missing required param) — the checker
-    rejects those first, so codegen treats None as 'leave the
-    call alone'. Defaults are deep-copied per call site so no
-    state is shared between calls."""
+    Top-500 #106: when `variadic` >= 0 (index of the trailing
+    `...T` parameter), the positional args beyond the fixed
+    params are bundled into ONE ArrayLit for the pack slot (an
+    empty literal for zero extra args), stamped with the
+    declared element type so codegen emits the pack with the
+    right type. Returns the resolved list, or the ORIGINAL list
+    object when nothing needs doing (no named args, no fill,
+    no variadic pack), or None when the args cannot be resolved
+    (unknown name / supplied twice / positional after named /
+    missing required param / variadic supplied by name) — the
+    checker rejects those first, so codegen treats None as
+    'leave the call alone'. Defaults are deep-copied per call
+    site so no state is shared between calls."""
     has_named = False
     for a in args:
         if isinstance(a, NamedArg):
             has_named = True
             break
-    if not has_named and len(args) >= len(params):
+    if variadic < 0 and not has_named and len(args) >= len(params):
         return args
     import copy
     defaults = defaults or [None] * len(params)
+    if variadic >= 0:
+        # The variadic param is last by construction; the fixed
+        # params are params[:variadic] and the pack slot is
+        # params[variadic] with array type "[T]".
+        n_fixed = variadic
+        pt = params[variadic][1]
+        elem = pt[1:-1] if pt.startswith("[") and pt.endswith("]") else pt
+        resolved = [None] * len(params)
+        pos = 0
+        seen_named = False
+        for a in args:
+            if isinstance(a, NamedArg):
+                seen_named = True
+                if a.name == params[variadic][0]:
+                    return None
+                idx = None
+                for i in range(n_fixed):
+                    if params[i][0] == a.name:
+                        idx = i
+                        break
+                if idx is None or resolved[idx] is not None:
+                    return None
+                resolved[idx] = a.expr
+            else:
+                if seen_named:
+                    return None
+                if pos < n_fixed:
+                    if resolved[pos] is not None:
+                        return None
+                    resolved[pos] = a
+                pos += 1
+        # Positional args beyond the fixed params are the pack.
+        pack = []
+        pos = 0
+        for a in args:
+            if isinstance(a, NamedArg):
+                break
+            if pos >= n_fixed:
+                pack.append(a)
+            pos += 1
+        for i in range(n_fixed):
+            if resolved[i] is None:
+                d = defaults[i]
+                if d is None:
+                    return None
+                resolved[i] = copy.deepcopy(d)
+        if pack:
+            pline, pcol = pack[0].line, pack[0].col
+        else:
+            pline, pcol = line, col
+        resolved[variadic] = ArrayLit(pack, pline, pcol, elem_type=elem)
+        return resolved
     resolved = [None] * len(params)
     pos = 0
     seen_named = False

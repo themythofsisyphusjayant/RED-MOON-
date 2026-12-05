@@ -855,7 +855,14 @@ class WasmGen:
         if isinstance(expr, A.Var):
             return b"\x20" + uleb(self.lookup(expr.name))
         if isinstance(expr, A.ArrayLit):
-            t = self.expr_type(expr)
+            # Top-500 #106: a synthetic pack literal carries its
+            # declared element type (the infer table never saw
+            # it); a parsed literal uses the table as before.
+            elem_type = getattr(expr, "elem_type", None)
+            if elem_type is not None:
+                t = f"[{elem_type}]"
+            else:
+                t = self.expr_type(expr)
             if not (t.startswith("[") and t.endswith("]")):
                 raise ForgeError(f"wasm: array literal of type {t} is not supported")
             etype = t[1:-1]
@@ -1056,10 +1063,14 @@ class WasmGen:
             # Top-500 #104/#105: reorder named args to declared
             # order and fill missing trailing args with the
             # callee's default literals before emitting the call.
+            # Top-500 #106: bundle a variadic callee's extra
+            # args into the pack ArrayLit.
             fn = next((f for f in self.funcs if f.name == expr.name), None)
             if fn is not None:
                 defaults = getattr(fn, "defaults", None) or [None] * len(fn.params)
-                resolved = A.resolve_call_args(expr.args, fn.params, defaults)
+                resolved = A.resolve_call_args(expr.args, fn.params, defaults,
+                                               getattr(fn, "variadic", -1),
+                                               expr.line, expr.col)
                 args = resolved if resolved is not None else list(expr.args)
             else:
                 args = list(expr.args)

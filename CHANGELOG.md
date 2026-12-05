@@ -8,6 +8,34 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Top-500 #106 — variadic functions (6 Dec 2026, both compilers):
+  Go-style typed trailing `...T` — `fn sum(nums: ...int) -> int`;
+  exactly one variadic parameter, must be last; inside the body
+  the pack IS an ordinary `[T]` array (len/index/iterate/push);
+  caller passes 0..n values each type-checked individually
+  (wrong element type names the position); checker resolves the
+  pack to ONE array-literal argument before emission; emitted C
+  never sees `...`, no C va_list. Defaults + variadic per F4;
+  named args work for FIXED params of a variadic fn; the
+  variadic param may NOT be supplied by name; passing an array
+  where a pack is expected is a named v1 error. Generic variadic
+  works (`fn first<T>(xs: ...T) -> T`); empty call `first()`
+  errors naming the unbound type parameter. Top-level fn only
+  in v1; named rejections for lambdas, methods, extern fns,
+  trait methods, fn-type values, builtins, enum variants; no
+  printf/format builtin in v1. Freestanding/big32: variadic fns
+  cannot run there in v1 (the pack is a heap-backed array and
+  freestanding has no heap). Own test
+  tests/test_variadic_v1.py 37/37 ALL PASS both compilers;
+  bootstrap 7/7 byte-identical (x2); corpus 99/99; regression
+  62/62; fuzz sets ALL PASS both compilers; full suite 218/225
+  hosted + 217/225 python (known set only); ASan program-side
+  2/2 leak-clean + compiler-side == #106 re-baselined table
+  exactly (errsets (612, 36), wrapper (7440, 295), codegen
+  (12300, 472), cli (12398, 478)); fmt idempotent.
+  Parity + bench unrunnable (quant inputs cleaned out after
+  #83). HAVE 428/500 (85.6%).
+
 - Top-500 #105 — named arguments (5 Dec 2026, both compilers):
   `f(name: value)` Python/Swift style — positional args first,
   then named in any order; checker resolves names to declared

@@ -2127,7 +2127,14 @@ class RVGen:
             self.emit(f"    lw {r}, {self.slot_off(slot)}(s0)")
             return r
         if isinstance(expr, A.ArrayLit):
-            et = self.expr_type(expr)
+            # Top-500 #106: a synthetic pack literal carries its
+            # declared element type (the infer table never saw
+            # it); a parsed literal uses the table as before.
+            elem_type = getattr(expr, "elem_type", None)
+            if elem_type is not None:
+                et = f"[{elem_type}]"
+            else:
+                et = self.expr_type(expr)
             if et in ("[?]", "int"):
                 raise ForgeError("array literal needs a known element type on big32")
             inner = et[1:-1]
@@ -2508,10 +2515,13 @@ class RVGen:
             raise ForgeError(f"unknown function {name} on big32")
         # Top-500 #104/#105: reorder named args to declared order
         # and fill missing trailing args with the callee's default
-        # literals before emitting the call.
+        # literals before emitting the call. Top-500 #106: bundle
+        # a variadic callee's extra args into the pack ArrayLit.
         _fn = self.funcs[name]
         _defaults = getattr(_fn, "defaults", None) or [None] * len(_fn.params)
-        args = A.resolve_call_args(expr.args, _fn.params, _defaults)
+        args = A.resolve_call_args(expr.args, _fn.params, _defaults,
+                                   getattr(_fn, "variadic", -1),
+                                   expr.line, expr.col)
         if args is None:
             args = list(expr.args)
         if len(args) > 8:

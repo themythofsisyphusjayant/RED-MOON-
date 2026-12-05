@@ -2139,6 +2139,22 @@ class Checker:
                             f"default argument for parameter '{pn}' of "
                             f"'{fn.name}' must be {pt}, got {lit_type}",
                             d.line, d.col)
+            # Top-500 #106: a variadic parameter must be the
+            # last parameter and may not carry a default. The
+            # parser enforces "only one" and both of these at
+            # parse time; this is the backstop for
+            # programmatically built FuncDefs.
+            variadic = getattr(fn, "variadic", -1)
+            if variadic >= 0:
+                if variadic != len(fn.params) - 1:
+                    raise ForgeError(
+                        "variadic parameter must be the last parameter",
+                        fn.line, fn.col)
+                if defaults and defaults[variadic] is not None:
+                    raise ForgeError(
+                        f"variadic parameter '{fn.params[variadic][0]}' "
+                        "cannot have a default argument",
+                        fn.line, fn.col)
             if fn.ret != "void" and not self.valid_type(fn.ret):
                 raise ForgeError(f"unknown return type '{fn.ret}'"
                                  f"{suggest(fn.ret, list(SCALARS) + list(self.structs) + list(self.enums))}",
@@ -4582,7 +4598,7 @@ class Checker:
                              call.line, call.col)
         return self._check_indirect_args(call, callee_type, "indirect call")
 
-    def _resolve_call_args(self, call, fn, defaults, n_required):
+    def _resolve_call_args(self, call, fn, defaults, n_required, variadic=-1):
         """Top-500 #105: resolve a call's named arguments against
         the callee's declared parameter names and return the full
         positional list in declared order: positional args fill
@@ -4593,7 +4609,20 @@ class Checker:
         missing required argument naming the parameter). Only
         called when the call carries at least one NamedArg — a
         purely positional call keeps the pre-#105 arity path
-        byte-identical."""
+        byte-identical.
+        Top-500 #106: when `variadic` >= 0 the last parameter
+        is a `...T` pack. Positional args beyond the fixed
+        params become the pack (bundled into one ArrayLit at
+        the pack slot, stamped with the declared element type);
+        there is no upper bound, so the over-arity check does
+        not apply — a named arg duplicating a positional fixed
+        slot, or naming an unknown parameter, still raises its
+        own error. A named arg for the variadic parameter
+        itself raises "cannot supply variadic parameter 'X' by
+        name in v1". Also used for purely positional variadic
+        calls (the caller checks the "at least R" arity first,
+        so a missing required fixed param is unreachable here).
+        """
         params = fn.params
         n = len(params)
         pos = []
@@ -4611,6 +4640,48 @@ class Checker:
                     raise ForgeError("positional argument after named arguments",
                                      a.line, a.col)
                 pos.append(a)
+        if variadic >= 0:
+            n_fixed = variadic
+            elem = params[variadic][1]
+            elem = elem[1:-1] if elem.startswith("[") and elem.endswith("]") else elem
+            if params[variadic][0] in named:
+                raise ForgeError(
+                    f"cannot supply variadic parameter '{params[variadic][0]}' "
+                    "by name in v1",
+                    named[params[variadic][0]].line,
+                    named[params[variadic][0]].col)
+            supplied = [None] * n_fixed
+            for i, a in enumerate(pos[:n_fixed]):
+                supplied[i] = a
+            for name, a in named.items():
+                idx = None
+                for i in range(n_fixed):
+                    if params[i][0] == name:
+                        idx = i
+                        break
+                if idx is None:
+                    raise ForgeError(f"no parameter named '{name}' in '{call.name}'",
+                                     a.line, a.col)
+                if supplied[idx] is not None:
+                    raise ForgeError(f"parameter '{name}' supplied twice",
+                                     a.line, a.col)
+                supplied[idx] = a.expr
+            resolved = []
+            for i in range(n_fixed):
+                if supplied[i] is not None:
+                    resolved.append(supplied[i])
+                elif defaults[i] is not None:
+                    resolved.append(defaults[i])
+                else:
+                    raise ForgeError(f"missing required argument '{params[i][0]}' of '{call.name}'",
+                                     call.line, call.col)
+            pack = pos[n_fixed:]
+            if pack:
+                pline, pcol = pack[0].line, pack[0].col
+            else:
+                pline, pcol = call.line, call.col
+            resolved.append(A.ArrayLit(pack, pline, pcol, elem_type=elem))
+            return resolved
         supplied = [None] * n
         for i, a in enumerate(pos):
             if i < n:
@@ -4650,6 +4721,71 @@ class Checker:
                 raise ForgeError(f"missing required argument '{pn}' of '{call.name}'",
                                  call.line, call.col)
         return resolved
+
+    def _check_pack_elements(self, call, elem, pack_elems, variadic):
+        """Top-500 #106: check each pack element of a NON-generic
+        variadic call against the declared element type, in call
+        order. A wrong element type names its 1-based call
+        position ("argument 3 of 'sum' has type str, expected
+        int"); passing one array where the pack is expected
+        names the v1 rule. Mirrors the fixed-arg loop below
+        (empty-literal hole, _resolve_empty, fill_placeholder,
+        accepts, sized-literal, literal-fit message)."""
+        for j, e in enumerate(pack_elems):
+            pos = variadic + j + 1
+            t = self.check_expr(e)
+            if (isinstance(e, A.Var)
+                    and self._resolve_empty(e.name, elem)):
+                t = elem
+            filled = self.fill_placeholder(t, elem)
+            if filled != t:
+                if isinstance(e, A.Call):
+                    e.concrete_type = filled
+                t = filled
+            if t != elem:
+                if (isinstance(e, A.ArrayLit) and not e.elems and elem.startswith("[")
+                        and not (is_sized_array(elem) and sized_len(elem) > 0)):
+                    continue
+                if t == "[" + elem + "]" and not elem.startswith("["):
+                    raise ForgeError("cannot pass an array as a variadic pack in v1 "
+                                     "— pass the elements, or use a [T] parameter",
+                                     e.line, e.col)
+                if not self.accepts(t, elem, e) \
+                        and not self._sized_literal_ok(e, elem):
+                    raise ForgeError(self._literal_fit_msg(e, elem)
+                                     or f"argument {pos} of '{call.name}' has type {t}, "
+                                     f"expected {elem}"
+                                     f"{cast_hint(t, elem)}",
+                                     e.line, e.col)
+
+    def _check_pack_elem_generic(self, call, elem, e, pos, bindings,
+                                 type_params, soft=False):
+        """Top-500 #106: check one pack element of a GENERIC
+        variadic call and unify its type against the pack
+        element pattern (fixed args already bound the shared
+        bindings). Returns True when the element unifies; when
+        soft, a unify failure returns False instead of raising
+        (the caller-itself-generic branch reports the generic
+        message). The array-as-pack error always raises."""
+        t = self.check_expr(e)
+        if contains_type_param(t, self.current_type_params):
+            raise ForgeError("generic function cannot be called with an abstract type",
+                             e.line, e.col)
+        if elem in type_params and t.startswith("["):
+            raise ForgeError("cannot pass an array as a variadic pack in v1 "
+                             "— pass the elements, or use a [T] parameter",
+                             e.line, e.col)
+        if t == "[" + elem + "]" and not elem.startswith("["):
+            raise ForgeError("cannot pass an array as a variadic pack in v1 "
+                             "— pass the elements, or use a [T] parameter",
+                             e.line, e.col)
+        if not unify(elem, t, bindings, type_params):
+            if soft:
+                return False
+            raise ForgeError(f"argument {pos} of '{call.name}' has type {t}, "
+                             f"expected {substitute_type(elem, bindings)}",
+                             e.line, e.col)
+        return True
 
     def check_call(self, call):
         if call.name in STMT_BUILTINS:
@@ -5349,7 +5485,11 @@ class Checker:
         # Without defaults the exact check (and its message) is
         # unchanged, so existing arity errors stay byte-identical.
         defaults = getattr(fn, "defaults", None) or [None] * len(fn.params)
-        n_required = sum(1 for d in defaults if d is None)
+        # Top-500 #106: the variadic parameter is optional by
+        # being empty, so it never counts toward n_required.
+        variadic = getattr(fn, "variadic", -1)
+        n_required = sum(1 for i, d in enumerate(defaults)
+                         if d is None and i != variadic)
         # Top-500 #105: an extern fn takes no named arguments in v1.
         has_named = any(isinstance(a, A.NamedArg) for a in call.args)
         if has_named and getattr(fn, "is_extern", False):
@@ -5360,7 +5500,14 @@ class Checker:
             # Resolve names to declared positions; the arity and
             # type checks below run on the resolved list (declared
             # order, full arity) instead of the call-site order.
-            args = self._resolve_call_args(call, fn, defaults, n_required)
+            args = self._resolve_call_args(call, fn, defaults, n_required, variadic)
+        elif variadic >= 0:
+            # No upper bound once a pack exists: too few fixed
+            # args is the only arity error ("takes at least R").
+            if len(call.args) < n_required:
+                raise ForgeError(f"'{call.name}' takes at least {n_required} argument(s), "
+                                 f"got {len(call.args)}", call.line, call.col)
+            args = self._resolve_call_args(call, fn, defaults, n_required, variadic)
         elif n_required == len(fn.params):
             if len(call.args) != len(fn.params):
                 raise ForgeError(f"'{call.name}' takes {len(fn.params)} argument(s), "
@@ -5372,10 +5519,74 @@ class Checker:
                              call.line, call.col)
         else:
             args = list(call.args)
+        if variadic >= 0:
+            # The pack slot holds the ArrayLit _resolve_call_args
+            # built; its elements are checked individually below
+            # (never check_expr the synthetic literal — it would
+            # re-check the elements).
+            elem = fn.params[variadic][1]
+            elem = elem[1:-1] if elem.startswith("[") and elem.endswith("]") else elem
+            pack_elems = args[variadic].elems
         if getattr(fn, "type_params", None):
             # Generic call: infer bindings from argument types, then
             # check the concrete copy and rewrite this call to it.
             type_params = fn.type_params
+            if variadic >= 0:
+                # Pack elements unify element-wise against the
+                # element pattern (an empty pack binds nothing, so
+                # a type parameter bound only by the pack stays
+                # unbound and the missing check below fires).
+                if self.current_type_params:
+                    # The caller itself is generic (its body is
+                    # only checked on instantiation, so this call
+                    # will be re-checked then with concrete types).
+                    bindings = {}
+                    ok = True
+                    for i, ((pn, pt), a) in enumerate(zip(fn.params, args)):
+                        if i == variadic:
+                            continue
+                        t = self.check_expr(a)
+                        if contains_type_param(t, self.current_type_params):
+                            raise ForgeError("generic function cannot be called with an abstract type",
+                                             call.line, call.col)
+                        if not unify(pt, t, bindings, type_params):
+                            ok = False
+                    for j, e in enumerate(pack_elems):
+                        if not self._check_pack_elem_generic(
+                                call, elem, e, variadic + j + 1,
+                                bindings, type_params, soft=True):
+                            ok = False
+                    if not ok:
+                        raise ForgeError(f"argument types do not match generic function '{call.name}'",
+                                         call.line, call.col)
+                    # Return the substituted return type for template checking;
+                    # the concrete call is resolved when the caller is instantiated.
+                    return substitute_type(fn.ret, bindings)
+                bindings = {}
+                for i, ((pn, pt), a) in enumerate(zip(fn.params, args)):
+                    if i == variadic:
+                        continue
+                    t = self.check_expr(a)
+                    if contains_type_param(t, self.current_type_params):
+                        raise ForgeError("generic function cannot be called with an abstract type",
+                                         call.line, call.col)
+                    if not unify(pt, t, bindings, type_params):
+                        raise ForgeError(f"argument '{pn}' of '{call.name}' must match {pt}, got {t}",
+                                         call.line, call.col)
+                for j, e in enumerate(pack_elems):
+                    self._check_pack_elem_generic(
+                        call, elem, e, variadic + j + 1,
+                        bindings, type_params)
+                missing = [p for p in type_params if p not in bindings]
+                if missing:
+                    raise ForgeError(f"could not infer type parameter(s) {', '.join(missing)} "
+                                     f"for '{call.name}'", call.line, call.col)
+                spec = self.instantiate_func(fn, bindings, call.line, call.col)
+                if spec is not None:
+                    call.name = spec.name
+                    return spec.ret
+                # Recursive instantiation in progress: return substituted ret.
+                return substitute_type(fn.ret, bindings)
             if self.current_type_params:
                 # The caller itself is generic (its body is only
                 # checked on instantiation, so this call will be
@@ -5412,7 +5623,10 @@ class Checker:
                 return spec.ret
             # Recursive instantiation in progress: return substituted ret.
             return substitute_type(fn.ret, bindings)
-        for arg, (pn, pt) in zip(args, fn.params):
+        for i, (arg, (pn, pt)) in enumerate(zip(args, fn.params)):
+            if variadic >= 0 and i == variadic:
+                # The pack slot is checked element-wise below.
+                continue
             t = self.check_expr(arg)
             if (isinstance(arg, A.Var)
                     and self._resolve_empty(arg.name, pt)):
@@ -5432,6 +5646,8 @@ class Checker:
                                      or f"argument '{pn}' of '{call.name}' must be {pt}, got {t}"
                                      f"{cast_hint(t, pt)}",
                                      call.line, call.col)
+        if variadic >= 0:
+            self._check_pack_elements(call, elem, pack_elems, variadic)
         return fn.ret
 
     def underlying_newtype(self, t):

@@ -96,6 +96,13 @@ struct HChecker {
     // params, each entry "" or "KIND:RAW" (KIND i/f/s/b, RAW the
     // literal's token text, as encoded by the parser).
     func_defaults: [str];
+    // Top-500 #106: variadic element type per function,
+    // parallel to func_names — "" when the function has no
+    // variadic parameter, else the element type T of the
+    // trailing `...T` parameter (the param itself carries
+    // "[T]" in the signature, the callee-side array type; the
+    // parameter is always last, so no index is stored).
+    func_variadic: [str];
     // Extern flag per function, parallel to func_names (Top-500
     // #103: an extern fn cannot be used as a value — its C ABI
     // type differs from the Qasida fn type).
@@ -194,7 +201,7 @@ struct COut {
 }
 
 fn new_checker() -> HChecker {
-    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false };
+    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false };
 }
 
 // Last index of a one-char string in s, or -1 (Top-500 #48:
@@ -2423,10 +2430,17 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
             let mut params: str = "";
             let mut pnames: str = "";
             let mut defaults: str = "";
+            // Top-500 #106: element type of the variadic
+            // parameter ("" when none); the Param node carries
+            // bval for a `...T` parameter and sval "[T]".
+            let mut variadic: str = "";
             let mut j: int = 0;
             while j < len(n.kids) {
                 let k: Node = n.kids[j];
                 if k.kind == 43 {
+                    if k.bval {
+                        variadic = substr(k.sval, 1, len(k.sval) - 2);
+                    }
                     let mut one_def: str = "";
                     if len(k.kids) > 0 {
                         let d: Node = k.kids[0];
@@ -2461,6 +2475,7 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
             push(c.func_pnames, pnames);
             push(c.func_tparams, sp[1]);
             push(c.func_defaults, defaults);
+            push(c.func_variadic, variadic);
             push(c.func_extern, n.bval);
         }
         i = i + 1;
@@ -2694,6 +2709,20 @@ fn func_defaults(c: HChecker, name: str) -> str {
     while i < len(c.func_names) {
         if c.func_names[i] == name {
             return c.func_defaults[i];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// Top-500 #106: the variadic element type of a function (""
+// when it has no variadic parameter, else the element type T
+// of the trailing `...T` parameter).
+fn func_variadic(c: HChecker, name: str) -> str {
+    let mut i: int = 0;
+    while i < len(c.func_names) {
+        if c.func_names[i] == name {
+            return c.func_variadic[i];
         }
         i = i + 1;
     }
@@ -3518,7 +3547,7 @@ fn check_default_lit_node(enc: str, ln: int, cl: int) -> Node {
 // supplied twice, too many args in the #104 message shape,
 // missing required argument naming the parameter). Only
 // called when the call carries at least one NamedArg.
-fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required: int) -> [Node] {
+fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required: int, var_idx: int, var_elem: str) -> [Node] {
     let mut supplied: [Node] = [];
     let mut i: int = 0;
     while i < len(want) {
@@ -3559,14 +3588,21 @@ fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required:
     // Arity first (before name resolution): with named args
     // present, an over-arity call is otherwise always a
     // duplicate or an unknown name, so the #104 arity message
-    // would be unreachable.
-    if npos + nnamed > len(want) {
+    // would be unreachable. Top-500 #106: with a variadic
+    // parameter there is no upper bound — extra positionals
+    // are the pack — so the check does not apply; a named arg
+    // duplicating a positional fixed slot, or naming an
+    // unknown parameter, still raises its own error below.
+    if var_idx < 0 && npos + nnamed > len(want) {
         if n_required == len(want) {
             fail_at(n.line, n.col, "function '" + n.name + "' takes " + itoa(len(want)) + " argument(s), got " + itoa(npos + nnamed));
         }
         fail_at(n.line, n.col, "function '" + n.name + "' takes at least " + itoa(n_required) + " and at most " + itoa(len(want)) + " argument(s), got " + itoa(npos + nnamed));
     }
     let mut p: int = 0;
+    // Top-500 #106: positional args beyond the fixed params
+    // are the pack elements.
+    let mut pack: [Node] = [];
     k = 0;
     while k < len(n.kids) {
         let a: Node = n.kids[k];
@@ -3582,13 +3618,18 @@ fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required:
             if idx < 0 {
                 fail_at(a.line, a.col, "no parameter named '" + a.name + "' in '" + n.name + "'");
             }
+            if var_idx >= 0 && idx == var_idx {
+                fail_at(a.line, a.col, "cannot supply variadic parameter '" + a.name + "' by name in v1");
+            }
             if has_value[idx] {
                 fail_at(a.line, a.col, "parameter '" + a.name + "' supplied twice");
             }
             supplied[idx] = a.kids[0];
             has_value[idx] = true;
         } else {
-            if p < len(want) {
+            if var_idx >= 0 && p >= var_idx {
+                push(pack, a);
+            } else if p < len(want) {
                 supplied[p] = a;
                 has_value[p] = true;
             }
@@ -3603,7 +3644,19 @@ fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required:
     let mut out: [Node] = [];
     let mut j: int = 0;
     while j < len(want) {
-        if has_value[j] {
+        if var_idx >= 0 && j == var_idx {
+            // Top-500 #106: the pack slot holds one ArrayLit
+            // over the pack elements (empty when the call passes
+            // none), stamped with the declared "[elem]" type in
+            // sval for codegen's ArrayLit typing.
+            let mut pk: Node = new_node(29, n.line, n.col);
+            if len(pack) > 0 {
+                pk = new_node(29, pack[0].line, pack[0].col);
+            }
+            pk.sval = "[" + var_elem + "]";
+            pk.kids = pack;
+            push(out, pk);
+        } else if has_value[j] {
             push(out, supplied[j]);
         } else if j < len(dent) && dent[j] != "" {
             push(out, check_default_lit_node(dent[j], n.line, n.col));
@@ -3613,6 +3666,44 @@ fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required:
         }
         j = j + 1;
     }
+    return out;
+}
+
+// Top-500 #106: bundle a purely positional variadic call's
+// extra args into one ArrayLit kid at the pack slot (fixed
+// args first, defaults filling any missing fixed slot — the
+// caller already checked the "at least R" arity, so a
+// missing required fixed param is unreachable here).
+fn bundle_variadic_kids(n: Node, want: [str], defs: str, var_idx: int, var_elem: str) -> [Node] {
+    let mut dent: [str] = [];
+    if defs != "" {
+        dent = split(defs, "~");
+    }
+    let mut out: [Node] = [];
+    let mut i: int = 0;
+    while i < var_idx {
+        if i < len(n.kids) {
+            push(out, n.kids[i]);
+        } else if i < len(dent) && dent[i] != "" {
+            push(out, check_default_lit_node(dent[i], n.line, n.col));
+        } else {
+            push(out, new_node(0, 0, 0));
+        }
+        i = i + 1;
+    }
+    let mut pk: Node = new_node(29, n.line, n.col);
+    if len(n.kids) > var_idx {
+        pk = new_node(29, n.kids[var_idx].line, n.kids[var_idx].col);
+    }
+    pk.sval = "[" + var_elem + "]";
+    let mut pkids: [Node] = [];
+    let mut k: int = var_idx;
+    while k < len(n.kids) {
+        push(pkids, n.kids[k]);
+        k = k + 1;
+    }
+    pk.kids = pkids;
+    push(out, pk);
     return out;
 }
 
@@ -3798,18 +3889,31 @@ fn check_call(c0: HChecker, n: Node) -> COut {
     if param_part != "" {
         want = split(param_part, "~");
     }
+    // Top-500 #106: the variadic marker ("" when the function
+    // has no variadic parameter, else the element type T of
+    // the trailing `...T` parameter, which is always last).
+    let var_elem: str = func_variadic(c, n.name);
+    let mut var_idx: int = -1;
+    if var_elem != "" {
+        var_idx = len(want) - 1;
+    }
     // Top-500 #104: a defaulted fn takes a RANGE of arg counts.
     // Without defaults the exact check (and its message) is
     // unchanged. The defaults string is "~"-joined entries
-    // parallel to want ("" = no default).
+    // parallel to want ("" = no default). Top-500 #106: the
+    // variadic parameter is optional by being empty, so it
+    // never counts toward n_required.
     let defs: str = func_defaults(c, n.name);
     let mut n_required: int = len(want);
+    if var_idx >= 0 {
+        n_required = n_required - 1;
+    }
     if defs != "" {
         let dent: [str] = split(defs, "~");
         n_required = 0;
         let mut di: int = 0;
         while di < len(dent) {
-            if dent[di] == "" {
+            if dent[di] == "" && di != var_idx {
                 n_required = n_required + 1;
             }
             di = di + 1;
@@ -3828,7 +3932,14 @@ fn check_call(c0: HChecker, n: Node) -> COut {
             fail_at(n.line, n.col, "named arguments are not supported in extern functions in v1");
         }
         let pnames: [str] = func_param_names(c, n.name);
-        rkids = resolve_call_kids(n, want, pnames, defs, n_required);
+        rkids = resolve_call_kids(n, want, pnames, defs, n_required, var_idx, var_elem);
+    } else if var_idx >= 0 {
+        // No upper bound once a pack exists: too few fixed
+        // args is the only arity error ("takes at least R").
+        if len(n.kids) < n_required {
+            fail_at(n.line, n.col, "function '" + n.name + "' takes at least " + itoa(n_required) + " argument(s), got " + itoa(len(n.kids)));
+        }
+        rkids = bundle_variadic_kids(n, want, defs, var_idx, var_elem);
     } else if n_required == len(want) {
         if len(n.kids) != len(want) {
             fail_at(n.line, n.col, "function '" + n.name + "' takes " + itoa(len(want)) + " argument(s), got " + itoa(len(n.kids)));
@@ -3851,6 +3962,72 @@ fn check_call(c0: HChecker, n: Node) -> COut {
     }
     let mut j: int = 0;
     while j < len(rkids) {
+        if var_idx >= 0 && j == var_idx {
+            // Top-500 #106: the pack slot holds the ArrayLit
+            // the resolver built; check its elements
+            // individually against the element type (never
+            // check_expr the synthetic literal — it would
+            // re-check the elements). A wrong element type
+            // names its 1-based call position; passing one
+            // array where the pack is expected names the v1
+            // rule. Generic packs unify element-wise against
+            // the element pattern (an empty pack binds
+            // nothing).
+            let pack: Node = rkids[j];
+            let mut e: int = 0;
+            while e < len(pack.kids) {
+                let el: Node = pack.kids[e];
+                let pos: int = var_idx + e + 1;
+                let mut ea: COut = check_expr(c, el);
+                c = ea.c;
+                if tps != "" {
+                    let mut is_bare: bool = false;
+                    let mut bi: int = 0;
+                    while bi < len(bnames) {
+                        if var_elem == bnames[bi] {
+                            is_bare = true;
+                        }
+                        bi = bi + 1;
+                    }
+                    if is_bare && is_array(ea.typ) {
+                        fail_at(el.line, el.col, "cannot pass an array as a variadic pack in v1 — pass the elements, or use a [T] parameter");
+                    }
+                    if ea.typ == "[" + var_elem + "]" && !starts_with(var_elem, "[") {
+                        fail_at(el.line, el.col, "cannot pass an array as a variadic pack in v1 — pass the elements, or use a [T] parameter");
+                    }
+                    let u: UOut = unify(var_elem, ea.typ, bnames, btypes);
+                    if !u.ok {
+                        fail_at(el.line, el.col, "argument " + itoa(pos) + " of '" + n.name + "' has type " + ea.typ + ", expected " + substitute_type(var_elem, bnames, btypes));
+                    }
+                    bnames = u.names;
+                    btypes = u.types;
+                } else {
+                    if el.kind == 34 {
+                        let rr: ResOut = try_resolve_empty(c, el.name, var_elem);
+                        c = rr.c;
+                        if rr.ok {
+                            ea.typ = var_elem;
+                        }
+                    }
+                    ea.typ = fill_placeholder(ea.typ, var_elem);
+                    if ea.typ != var_elem {
+                        if ea.typ == "[" + var_elem + "]" && !starts_with(var_elem, "[") {
+                            fail_at(el.line, el.col, "cannot pass an array as a variadic pack in v1 — pass the elements, or use a [T] parameter");
+                        }
+                        if !accepts(c, ea.typ, var_elem) && !sized_literal_ok(c, el, var_elem) && !literal_fits_fixed(el, var_elem) {
+                            let fit_msg: str = literal_fit_msg(el, var_elem);
+                            if fit_msg != "" {
+                                fail_at(el.line, el.col, fit_msg);
+                            }
+                            fail_at(el.line, el.col, "argument " + itoa(pos) + " of '" + n.name + "' has type " + ea.typ + ", expected " + var_elem + cast_hint(ea.typ, var_elem));
+                        }
+                    }
+                }
+                e = e + 1;
+            }
+            j = j + 1;
+            continue;
+        }
         let mut a: COut = check_expr(c, rkids[j]);
         c = a.c;
         if tps != "" {
@@ -3884,6 +4061,27 @@ fn check_call(c0: HChecker, n: Node) -> COut {
         j = j + 1;
     }
     if tps != "" {
+        // Top-500 #106: a type parameter bound only by an empty
+        // pack stays "?" — the Python "could not infer" error.
+        // (The hosted checker previously substituted "?"
+        // silently; this aligns it with Python. It also fires
+        // for a non-variadic generic call that binds nothing,
+        // e.g. make<T>().)
+        let mut missing: str = "";
+        let mut mi: int = 0;
+        while mi < len(bnames) {
+            if btypes[mi] == "?" {
+                if missing == "" {
+                    missing = bnames[mi];
+                } else {
+                    missing = missing + ", " + bnames[mi];
+                }
+            }
+            mi = mi + 1;
+        }
+        if missing != "" {
+            fail_at(n.line, n.col, "could not infer type parameter(s) " + missing + " for '" + n.name + "'");
+        }
         return COut { c: c, typ: substitute_type(ret0, bnames, btypes) };
     }
     return COut { c: c, typ: ret0 };
@@ -6310,6 +6508,35 @@ fn check_func(c0: HChecker, fn_node: Node, file: str) -> HChecker {
             }
         }
         di = di + 1;
+    }
+    // Top-500 #106: a variadic parameter must be the last
+    // parameter and may not carry a default (the parser
+    // enforces "only one" and both of these at parse time;
+    // this is the backstop, mirroring Python's check_func).
+    let mut nparams: int = 0;
+    let mut vi: int = 0;
+    while vi < len(fn_node.kids) {
+        if fn_node.kids[vi].kind == 43 {
+            nparams = nparams + 1;
+        }
+        vi = vi + 1;
+    }
+    let mut vj: int = 0;
+    let mut pidx: int = 0;
+    while vj < len(fn_node.kids) {
+        let k: Node = fn_node.kids[vj];
+        if k.kind == 43 {
+            if k.bval {
+                if pidx != nparams - 1 {
+                    fail_at(fn_node.line, fn_node.col, "variadic parameter must be the last parameter");
+                }
+                if len(k.kids) > 0 {
+                    fail_at(fn_node.line, fn_node.col, "variadic parameter '" + k.name + "' cannot have a default argument");
+                }
+            }
+            pidx = pidx + 1;
+        }
+        vj = vj + 1;
     }
     if fn_node.sval != "void" && !hc_valid_type(c, fn_node.sval, ftp) {
         fail_at(fn_node.line, fn_node.col, "unknown return type '" + fn_node.sval + "'" + suggest(fn_node.sval, type_name_cands(c)));

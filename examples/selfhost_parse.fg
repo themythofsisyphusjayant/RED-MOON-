@@ -1071,7 +1071,7 @@ fn parse_primary(p0: HParser) -> POut {
         p = kw.p;
         let o: TOut = expect_op(p, "(");
         p = o.p;
-        let pr: TOut = parse_params(p, false, "lambdas", "");
+        let pr: TOut = parse_params(p, false, "lambdas", "", false);
         p = pr.p;
         let c: TOut = expect_op(p, ")");
         p = c.p;
@@ -1723,7 +1723,7 @@ fn parse_stmt(p0: HParser) -> POut {
         p = tp.p;
         let o: TOut = expect_op(p, "(");
         p = o.p;
-        let pr: TOut = parse_params(p, false, "nested functions", "");
+        let pr: TOut = parse_params(p, false, "nested functions", "", false);
         p = pr.p;
         let c: TOut = expect_op(p, ")");
         p = c.p;
@@ -1967,7 +1967,7 @@ fn default_lit_node(k: str, raw: str, ln: int, cl: int) -> Node {
     return n;
 }
 
-fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str) -> TOut {
+fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str, allow_variadic: bool) -> TOut {
     // Returns params encoded as "name:type~name:type" in text,
     // or "name:type=KIND:RAW" for a Top-500 #104 default
     // (KIND i/f/s/b, RAW the literal's token text).
@@ -1975,20 +1975,54 @@ fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str) -> 
     // Result<int, str> contain commas inside the type spelling.
     // A str default must not contain "~" (it would break the
     // split); that is a named parse error below.
+    // Top-500 #106: a variadic parameter encodes as
+    // "name:...elem" (the "..." prefix marks it; parse_func
+    // decodes it to a Param node with sval "[elem]" and bval
+    // set). `...` needs no lexer change: it lexes as ".." + "."
+    // in both lexers, so the parser detects those two operators
+    // after the ":". Only top-level fns allow it
+    // (allow_variadic); exactly one, and it must be last.
     let mut p: HParser = p0;
     let mut out: str = "";
     let mut seen_default: bool = false;
+    let mut seen_variadic: bool = false;
     if !at_op(p, ")") {
         while true {
             let nm: TOut = expect_ident(p);
             p = nm.p;
             let c: TOut = expect_op(p, ":");
             p = c.p;
-            let t: TOut = parse_type(p, true);
-            p = t.p;
-            let mut one: str = nm.text + ":" + t.text;
+            let mut is_variadic: bool = false;
+            let mut one: str = "";
+            if at_op(p, "..") && peek_kind_at(p, 1) == 5 && peek_at(p, 1) == "." {
+                is_variadic = true;
+                if !allow_variadic {
+                    fail_at(nm.line, nm.col, "variadic parameters are not supported in " + context + " in v1");
+                }
+                if seen_variadic {
+                    fail_at(nm.line, nm.col, "only one variadic parameter is allowed");
+                }
+                let d1: TOut = expect_op(p, "..");
+                p = d1.p;
+                let d2: TOut = expect_op(p, ".");
+                p = d2.p;
+                let t: TOut = parse_type(p, true);
+                p = t.p;
+                one = nm.text + ":..." + t.text;
+                seen_variadic = true;
+            } else {
+                if seen_variadic {
+                    fail_at(nm.line, nm.col, "variadic parameter must be the last parameter");
+                }
+                let t: TOut = parse_type(p, true);
+                p = t.p;
+                one = nm.text + ":" + t.text;
+            }
             let mut has_default: bool = false;
             if at_op(p, "=") {
+                if is_variadic {
+                    fail_at(nm.line, nm.col, "variadic parameter '" + nm.text + "' cannot have a default argument");
+                }
                 has_default = true;
                 if !allow_defaults {
                     fail_at(nm.line, nm.col, "default arguments are not supported in " + context + " in v1");
@@ -2040,7 +2074,7 @@ fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str) -> 
                     fail_at(ln, cl, "default argument for parameter '" + nm.text + "' of '" + fname + "' must be a literal in v1");
                 }
             }
-            if !has_default && seen_default {
+            if !has_default && seen_default && !is_variadic {
                 fail_at(nm.line, nm.col, "default arguments must be trailing: parameter '" + nm.text + "' has no default after a defaulted parameter");
             }
             if has_default {
@@ -2074,7 +2108,7 @@ fn parse_func(p0: HParser, allow_defaults: bool) -> POut {
     p = tp.p;
     let o: TOut = expect_op(p, "(");
     p = o.p;
-    let pr: TOut = parse_params(p, allow_defaults, "methods", nm.text);
+    let pr: TOut = parse_params(p, allow_defaults, "methods", nm.text, allow_defaults);
     p = pr.p;
     let c: TOut = expect_op(p, ")");
     p = c.p;
@@ -2101,10 +2135,20 @@ fn parse_func(p0: HParser, allow_defaults: bool) -> POut {
             // (Top-500 #104). Split on the FIRST ":" then the
             // FIRST "=": types never contain either, and a str
             // default may contain both after its kind prefix.
+            // Top-500 #106: a part "name:...elem" is a variadic
+            // parameter — the Param node carries sval "[elem]"
+            // (the callee-side array type) with bval set (bval
+            // is otherwise unused on Param nodes).
             let ci: int = find_ch(parts[i], ":");
             let pname: str = substr(parts[i], 0, ci);
             let rest: str = substr(parts[i], ci + 1, len(parts[i]) - ci - 1);
             let mut ptype: str = rest;
+            let mut is_variadic: bool = false;
+            if len(rest) >= 3 && substr(rest, 0, 3) == "..." {
+                is_variadic = true;
+                let elem: str = substr(rest, 3, len(rest) - 3);
+                ptype = "[" + elem + "]";
+            }
             let mut defk: str = "";
             let mut defraw: str = "";
             let ei: int = find_ch(rest, "=");
@@ -2118,6 +2162,7 @@ fn parse_func(p0: HParser, allow_defaults: bool) -> POut {
             let mut pn: Node = new_node(43, kw.line, kw.col);
             pn.name = pname;
             pn.sval = ptype;
+            pn.bval = is_variadic;
             if defk != "" {
                 push(pn.kids, default_lit_node(defk, defraw, kw.line, kw.col));
             }
@@ -2188,7 +2233,7 @@ fn parse_extern(p0: HParser) -> POut {
     p = nm.p;
     let o: TOut = expect_op(p, "(");
     p = o.p;
-    let pr: TOut = parse_params(p, false, "extern functions", "");
+    let pr: TOut = parse_params(p, false, "extern functions", "", false);
     p = pr.p;
     let c: TOut = expect_op(p, ")");
     p = c.p;
@@ -2865,7 +2910,7 @@ fn parse_trait(p0: HParser) -> POut {
         p = mn.p;
         let op: TOut = expect_op(p, "(");
         p = op.p;
-        let pr: TOut = parse_params(p, false, "trait methods", "");
+        let pr: TOut = parse_params(p, false, "trait methods", "", false);
         p = pr.p;
         let c: TOut = expect_op(p, ")");
         p = c.p;

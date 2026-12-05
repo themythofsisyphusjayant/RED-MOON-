@@ -174,6 +174,13 @@ class Codegen:
             fn.name: list(getattr(fn, "defaults", None)
                           or [None] * len(fn.params))
             for fn in program.funcs}
+        # Top-500 #106: index of the variadic parameter per
+        # function (-1 when none). Codegen bundles the pack via
+        # resolve_call_args; instantiated specs (deepcopies)
+        # carry the field.
+        self.func_variadic = {
+            fn.name: getattr(fn, "variadic", -1)
+            for fn in program.funcs}
         self.func_is_extern = {fn.name: bool(getattr(fn, "is_extern", False))
                                for fn in program.funcs}
         self.try_counter = 0
@@ -4327,14 +4334,18 @@ class Codegen:
         args are the call's args reordered to declared parameter
         order (#105: named args placed at their positions) and
         extended with the callee's default literals for the
-        missing trailing params (#104). No-op when the call is
-        already full-arity positional. The defaults are
-        deep-copied per call site so no state is shared between
-        calls (literals carry no state, but the copy is free).
-        Unresolvable args (the checker rejects those first) leave
-        the call alone."""
+        missing trailing params (#104). Top-500 #106: a variadic
+        callee's extra positional args are bundled into one
+        ArrayLit for the pack slot (stamped with the declared
+        element type). No-op when the call is already full-arity
+        positional. The defaults are deep-copied per call site
+        so no state is shared between calls (literals carry no
+        state, but the copy is free). Unresolvable args (the
+        checker rejects those first) leave the call alone."""
         resolved = A.resolve_call_args(
-            expr.args, params, self.func_defaults.get(expr.name))
+            expr.args, params, self.func_defaults.get(expr.name),
+            self.func_variadic.get(expr.name, -1),
+            expr.line, expr.col)
         if resolved is None or resolved is expr.args:
             return expr
         import copy
@@ -4771,7 +4782,14 @@ class Codegen:
             return f"({base}).{expr.field}"
         if isinstance(expr, A.ArrayLit):
             from .fntypes import is_fn_type
-            arr_type = self.expr_type(expr)
+            # Top-500 #106: a synthetic pack literal carries its
+            # declared element type (the infer table never saw
+            # it); a parsed literal uses the table as before.
+            elem_type = getattr(expr, "elem_type", None)
+            if elem_type is not None:
+                arr_type = f"[{elem_type}]"
+            else:
+                arr_type = self.expr_type(expr)
             if arr_type in ("[?]", "int"):
                 raise ForgeError("array literal needs a known element type "
                                  "(annotate the variable or use non-empty literal)",

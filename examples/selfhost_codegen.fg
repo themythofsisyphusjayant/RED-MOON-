@@ -108,6 +108,10 @@ struct HCodegen {
     // parallel to func_params — a "~"-joined list parallel to
     // the params, each entry "" or "KIND:RAW".
     func_defaults: [str];
+    // Top-500 #106: variadic element type per function,
+    // parallel to func_params — "" when none, else the element
+    // type T of the trailing `...T` parameter.
+    func_variadic: [str];
     func_extern: [bool];
     struct_names: [str];
     struct_fields: [str];
@@ -642,7 +646,7 @@ fn cg_map_put_first(m0: CGStrMap, key: str, val: int) -> CGStrMap {
 }
 
 fn cg_new(inf: HInfer) -> HCodegen {
-    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_extern: [], struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
+    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
     // Speed step 4: pre-sized buckets (funcs ~419 in the
     // codegen wrap; structs gain concrete mangled names during
     // generation, so the struct map starts at 2048). The array
@@ -759,8 +763,15 @@ fn cg_expr_type_raw(g: HCodegen, n: Node) -> str {
     // ArrayLit (29): the infer table records the base name for
     // generic element types, so rebuild from the children's
     // computed types — except a sized annotation, which the
-    // table already holds exactly.
+    // table already holds exactly. Top-500 #106: a synthetic
+    // pack literal carries its declared "[elem]" type in sval
+    // (parsed literals never set sval), which wins — the
+    // first-element derivation would be wrong for int literals
+    // in a `...float` pack, and an empty pack has no element.
     if n.kind == 29 {
+        if n.sval != "" {
+            return n.sval;
+        }
         if len(n.kids) == 0 || is_sized_array(base) {
             return base;
         }
@@ -1193,6 +1204,19 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
                 dj = dj + 1;
             }
             push(g.func_defaults, def_enc);
+            // Top-500 #106: element type of the variadic
+            // parameter ("" when none); the Param node carries
+            // bval for a `...T` parameter and sval "[T]".
+            let mut var_elem: str = "";
+            let mut vj: int = 0;
+            while vj < len(n.kids) {
+                let vk: Node = n.kids[vj];
+                if vk.kind == 43 && vk.bval {
+                    var_elem = substr(vk.sval, 1, len(vk.sval) - 2);
+                }
+                vj = vj + 1;
+            }
+            push(g.func_variadic, var_elem);
             push(g.func_extern, n.bval);
             g.maps[0] = cg_map_put(g.maps[0], n.name, len(g.func_names) - 1);
             let spf: [str] = split_tparams(n.name);
@@ -1315,6 +1339,16 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
                 push(g.func_names, sname + "__" + m.name);
                 push(g.func_rets, m.sval);
                 push(g.func_params, enc);
+                // Top-500 #104/#106: methods take no defaults
+                // and no variadic parameter in v1, but the
+                // func_defaults / func_variadic arrays must stay
+                // parallel to func_names — cg_fn_defaults and
+                // cg_fn_variadic index them by the func_names
+                // map position, so a missing entry lets a method
+                // (or any fn after an impl block) index past
+                // the end of the short array at codegen time.
+                push(g.func_defaults, "");
+                push(g.func_variadic, "");
                 push(g.func_extern, false);
                 g.maps[0] = cg_map_put(g.maps[0], sname + "__" + m.name, len(g.func_names) - 1);
                 j = j + 1;
@@ -1658,6 +1692,23 @@ fn cg_fn_defaults(g: HCodegen, name: str) -> str {
         return "";
     }
     return g.func_defaults[idx];
+}
+
+// Top-500 #106: the variadic element type of a function (""
+// when it has no variadic parameter, else the element type T
+// of the trailing `...T` parameter). A template call looks
+// the plain name up in the template map (maps[5]) — the
+// template lives there, not in func_names — mirroring
+// cg_template_lookup.
+fn cg_fn_variadic(g: HCodegen, name: str) -> str {
+    let mut idx: int = cg_map_get(g.maps[0], name);
+    if idx < 0 {
+        idx = cg_map_get(g.maps[5], name);
+    }
+    if idx < 0 {
+        return "";
+    }
+    return g.func_variadic[idx];
 }
 
 // Top-500 #104: build a literal node (kinds 25/26/27/28, as
@@ -6457,7 +6508,15 @@ fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
         }
         i = i + 1;
     }
-    if !has_named {
+    // Top-500 #106: the variadic marker ("" when none, else
+    // the element type T of the trailing `...T` parameter,
+    // which is always last).
+    let var_elem: str = cg_fn_variadic(g, e.name);
+    let mut var_idx: int = -1;
+    if var_elem != "" {
+        var_idx = len(params) - 1;
+    }
+    if !has_named && var_idx < 0 {
         let mut kids: [Node] = e.kids;
         if len(e.kids) < len(params) {
             let dent: [str] = split(cg_fn_defaults(g, e.name), "~");
@@ -6471,6 +6530,38 @@ fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
         }
         return kids;
     }
+    if !has_named {
+        // Top-500 #106: purely positional variadic call —
+        // fixed kids first (defaults filling any missing
+        // fixed slot), then one ArrayLit over the remaining
+        // kids, stamped with the declared "[elem]" type in
+        // sval for the ArrayLit typing below.
+        let dent: [str] = split(cg_fn_defaults(g, e.name), "~");
+        let mut kids: [Node] = [];
+        let mut j: int = 0;
+        while j < var_idx {
+            if j < len(e.kids) {
+                push(kids, e.kids[j]);
+            } else if j < len(dent) && dent[j] != "" {
+                push(kids, cg_default_lit_node(dent[j], e.line, e.col));
+            }
+            j = j + 1;
+        }
+        let mut pk: Node = new_node(29, e.line, e.col);
+        if len(e.kids) > var_idx {
+            pk = new_node(29, e.kids[var_idx].line, e.kids[var_idx].col);
+        }
+        pk.sval = "[" + var_elem + "]";
+        let mut pkids: [Node] = [];
+        let mut k: int = var_idx;
+        while k < len(e.kids) {
+            push(pkids, e.kids[k]);
+            k = k + 1;
+        }
+        pk.kids = pkids;
+        push(kids, pk);
+        return kids;
+    }
     let mut supplied: [Node] = [];
     let mut has_value: [bool] = [];
     i = 0;
@@ -6480,6 +6571,9 @@ fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
         i = i + 1;
     }
     let mut p: int = 0;
+    // Top-500 #106: positional kids beyond the fixed params
+    // are the pack elements.
+    let mut pack: [Node] = [];
     i = 0;
     while i < len(e.kids) {
         let a: Node = e.kids[i];
@@ -6502,7 +6596,9 @@ fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
                 p = p + 1;
             }
         } else {
-            if p < len(params) {
+            if var_idx >= 0 && p >= var_idx {
+                push(pack, a);
+            } else if p < len(params) {
                 supplied[p] = a;
                 has_value[p] = true;
             }
@@ -6514,7 +6610,15 @@ fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
     let mut out: [Node] = [];
     let mut j: int = 0;
     while j < len(params) {
-        if has_value[j] {
+        if var_idx >= 0 && j == var_idx {
+            let mut pk: Node = new_node(29, e.line, e.col);
+            if len(pack) > 0 {
+                pk = new_node(29, pack[0].line, pack[0].col);
+            }
+            pk.sval = "[" + var_elem + "]";
+            pk.kids = pack;
+            push(out, pk);
+        } else if has_value[j] {
             push(out, supplied[j]);
         } else if j < len(dent) && dent[j] != "" {
             push(out, cg_default_lit_node(dent[j], e.line, e.col));
@@ -7263,6 +7367,25 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         if reg[0] == "0" {
             fail("generic instantiation '" + b.mangled + "' was not discovered in the collect pass");
         }
+        // Top-500 #106: a synthetic pack literal's stamped
+        // "[T]" type substitutes to the bound "[int]" now
+        // that the bindings are known (the binding step
+        // above read the pack's elements, not the stamp, so
+        // the stamp is still abstract here).
+        let mut rk2: [Node] = [];
+        let mut ri: int = 0;
+        while ri < len(re.kids) {
+            let rk: Node = re.kids[ri];
+            if rk.kind == 29 && rk.sval != "" {
+                let mut nk: Node = rk;
+                nk.sval = substitute_type(rk.sval, b.names, b.types);
+                push(rk2, nk);
+            } else {
+                push(rk2, rk);
+            }
+            ri = ri + 1;
+        }
+        re.kids = rk2;
         call_name = b.mangled;
         let raw_params: [str] = infer_parse_params(tf[2]);
         let mut sub_params: [str] = [];
@@ -10808,17 +10931,57 @@ fn cg_generic_bindings(g: HCodegen, tmpl: [str], base: str, call: Node) -> CGBin
         ti = ti + 1;
     }
     let params: [str] = infer_parse_params(tmpl[2]);
+    // Top-500 #106: the element type of the variadic pack
+    // ("" when the callee is not variadic). The pack slot
+    // binds its type parameters from the pack ELEMENTS, never
+    // from the "[T]" pack type: unifying "[T]" against the
+    // stamped "[T]" would bind T to the literal string "T",
+    // and unifying it against one element's type fails.
+    let var_elem: str = cg_fn_variadic(g, base);
+    let var_idx: int = len(params) - 1;
     let mut i: int = 0;
     while i < len(call.kids) {
         if i < len(params) {
             let kv: [str] = infer_split_param(params[i]);
             if len(kv) >= 2 {
-                let u: UOut = unify(kv[1], cg_expr_type(g, call.kids[i]), names, types);
-                if !u.ok {
-                    return CGBind { ok: false, mangled: "", names: names, types: types };
+                let kid: Node = call.kids[i];
+                if var_elem != "" && i == var_idx && kid.kind != 54 {
+                    // Variadic slot. A resolved pack is one
+                    // synthetic ArrayLit (sval stamped): bind
+                    // from its first element, or contribute
+                    // nothing when empty (the checker already
+                    // proved the parameter is bound elsewhere,
+                    // or rejected the call). A raw call (the
+                    // collect pass) still has the bare elements
+                    // as kids: the slot kid IS the first
+                    // element. A named-arg kid at this index is
+                    // not a pack element; it takes the normal
+                    // path below.
+                    if kid.kind == 29 && kid.sval != "" {
+                        if len(kid.kids) > 0 {
+                            let u: UOut = unify(var_elem, cg_expr_type(g, kid.kids[0]), names, types);
+                            if !u.ok {
+                                return CGBind { ok: false, mangled: "", names: names, types: types };
+                            }
+                            names = u.names;
+                            types = u.types;
+                        }
+                    } else {
+                        let u: UOut = unify(var_elem, cg_expr_type(g, kid), names, types);
+                        if !u.ok {
+                            return CGBind { ok: false, mangled: "", names: names, types: types };
+                        }
+                        names = u.names;
+                        types = u.types;
+                    }
+                } else {
+                    let u: UOut = unify(kv[1], cg_expr_type(g, call.kids[i]), names, types);
+                    if !u.ok {
+                        return CGBind { ok: false, mangled: "", names: names, types: types };
+                    }
+                    names = u.names;
+                    types = u.types;
                 }
-                names = u.names;
-                types = u.types;
             }
         }
         i = i + 1;

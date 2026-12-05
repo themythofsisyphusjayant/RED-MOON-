@@ -1623,6 +1623,45 @@ fn infer_binop_type(op: str, lt: str, rt: str, ln: Node, rn: Node) -> str {
 // list index stays the declared parameter index. params are
 // "name:type" entries; a name that matches none keeps its value
 // at the next positional slot (the checker rejects those first).
+// Top-500 #106: walk the pack elements of a variadic call —
+// the positional kids past the declared params, which
+// infer_resolve_call_kids drops. The last param is the
+// variadic one ("[T]"), so the elements walk against the
+// element type. Only runs when the call really has extra
+// positionals (the checker already validated the call).
+fn infer_walk_pack_extras(h0: HInfer, kids: [Node], params: [str]) -> HInfer {
+    let mut h: HInfer = h0;
+    let mut npos: int = 0;
+    let mut i: int = 0;
+    while i < len(kids) {
+        if kids[i].kind != 54 {
+            npos = npos + 1;
+        }
+        i = i + 1;
+    }
+    if npos <= len(params) {
+        return h;
+    }
+    let last: [str] = infer_split_param(params[len(params) - 1]);
+    let mut elem: str = "";
+    if len(last) >= 2 && starts_with(last[1], "[") {
+        elem = infer_array_elem(last[1]);
+    }
+    let mut p: int = 0;
+    i = 0;
+    while i < len(kids) {
+        let a: Node = kids[i];
+        if a.kind != 54 {
+            if p >= len(params) {
+                h = infer_walk_arg(h, a, elem);
+            }
+            p = p + 1;
+        }
+        i = i + 1;
+    }
+    return h;
+}
+
 fn infer_resolve_call_kids(kids: [Node], params: [str]) -> [Node] {
     let mut supplied: [Node] = [];
     let mut has_value: [bool] = [];
@@ -2035,6 +2074,9 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
                     }
                     i = i + 1;
                 }
+                // Top-500 #106: walk extra pack elements
+                // (dropped by infer_resolve_call_kids).
+                h = infer_walk_pack_extras(h, e.kids, params);
                 return infer_set(h, e, found[1]);
             }
             // Generic template call (4d): infer bindings from the
@@ -2070,6 +2112,17 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
                     }
                     i = i + 1;
                 }
+                // Top-500 #106: walk extra pack elements, and
+                // count positionals to spot a variadic call.
+                h = infer_walk_pack_extras(h, e.kids, params);
+                let mut npos: int = 0;
+                let mut ci: int = 0;
+                while ci < len(e.kids) {
+                    if e.kids[ci].kind != 54 {
+                        npos = npos + 1;
+                    }
+                    ci = ci + 1;
+                }
                 let mut ok: bool = true;
                 let mut j: int = 0;
                 while j < len(rkids) {
@@ -2077,7 +2130,18 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
                     if a.kind != 0 {
                         let kv: [str] = infer_split_param(params[j]);
                         if len(kv) >= 2 {
-                            let u: UOut = unify(kv[1], infer_type_of(h, a), names, types);
+                            // Top-500 #106: the variadic slot
+                            // unifies ELEMENT-wise — rkids[j] is
+                            // the first pack element, not an
+                            // array — but only when the call
+                            // really has extra positionals (a
+                            // lone [T] param takes the normal
+                            // array unify).
+                            let mut pt: str = kv[1];
+                            if npos > len(params) && j == len(params) - 1 && starts_with(pt, "[") {
+                                pt = infer_array_elem(pt);
+                            }
+                            let u: UOut = unify(pt, infer_type_of(h, a), names, types);
                             if !u.ok {
                                 ok = false;
                             }

@@ -360,6 +360,12 @@ class Parser:
             while True:
                 pname = self.expect_ident()
                 self.expect_op(":")
+                if (self.at_op("..") and self.peek(1).kind == "OP"
+                        and self.peek(1).value == "."):
+                    raise ForgeError(
+                        "variadic parameters are not supported in extern "
+                        "functions in v1",
+                        pname.line, pname.col)
                 ptype = self.parse_type()
                 if self.at_op("="):
                     raise ForgeError(
@@ -561,6 +567,12 @@ class Parser:
                 while True:
                     pname = self.expect_ident()
                     self.expect_op(":")
+                    if (self.at_op("..") and self.peek(1).kind == "OP"
+                            and self.peek(1).value == "."):
+                        raise ForgeError(
+                            "variadic parameters are not supported in "
+                            "trait methods in v1",
+                            pname.line, pname.col)
                     ptype = self.parse_type()
                     if self.at_op("="):
                         raise ForgeError(
@@ -631,28 +643,68 @@ class Parser:
         self.expect_op(";")
         return A.NewtypeDef(name.value, target, kw.line, kw.col)
 
-    def parse_param_list(self, allow_defaults=False, context="lambdas"):
+    def parse_param_list(self, allow_defaults=False, context="lambdas",
+                         allow_variadic=False):
         """`(name: type, ...)` — shared by fn declarations and
         lambda expressions (Top-500 #101). Params must be
         annotated; there is no inference from context in v1.
-        Returns (params, defaults): defaults is a parallel list
-        (None or the default-expression AST node). Top-500 #104:
-        only top-level fn definitions allow defaults
-        (allow_defaults=True); lambdas, nested fns, methods,
-        extern fns and trait methods reject `=` with a named
-        error. A default after a non-default param is an error:
-        defaults must be trailing."""
+        Returns (params, defaults, variadic): defaults is a
+        parallel list (None or the default-expression AST node);
+        variadic is the index of the `...T` parameter, or -1.
+        Top-500 #104: only top-level fn definitions allow
+        defaults (allow_defaults=True); lambdas, nested fns,
+        methods, extern fns and trait methods reject `=` with a
+        named error. A default after a non-default param is an
+        error: defaults must be trailing. Top-500 #106: only
+        top-level fn definitions allow a variadic parameter
+        (allow_variadic=True); exactly one, and it must be the
+        last parameter; it may not carry a default. `...` needs
+        no lexer change: it lexes as `..` + `.` (TWO_CHAR has
+        `..`), so the parser detects those two operators after
+        the `:` and then parses the element type. The param is
+        recorded with the array type "[T]" (the callee-side
+        view), and `variadic` marks which slot it is."""
         self.expect_op("(")
         params = []
         defaults = []
+        variadic = -1
         if not self.at_op(")"):
             seen_default = False
             while True:
                 pname = self.expect_ident()
                 self.expect_op(":")
-                ptype = self.parse_type()
+                is_variadic = False
+                if (self.at_op("..") and self.peek(1).kind == "OP"
+                        and self.peek(1).value == "."):
+                    is_variadic = True
+                    if not allow_variadic:
+                        raise ForgeError(
+                            "variadic parameters are not supported in "
+                            f"{context} in v1",
+                            pname.line, pname.col)
+                    if variadic >= 0:
+                        raise ForgeError(
+                            "only one variadic parameter is allowed",
+                            pname.line, pname.col)
+                    self.next()
+                    self.next()
+                    elem = self.parse_type()
+                    ptype = f"[{elem}]"
+                    variadic = len(params)
+                else:
+                    if variadic >= 0:
+                        raise ForgeError(
+                            "variadic parameter must be the last parameter",
+                            pname.line, pname.col)
+                    ptype = self.parse_type()
                 default = None
-                if self.at_op("="):
+                if is_variadic:
+                    if self.at_op("="):
+                        raise ForgeError(
+                            f"variadic parameter '{pname.value}' cannot "
+                            "have a default argument",
+                            pname.line, pname.col)
+                elif self.at_op("="):
                     if not allow_defaults:
                         raise ForgeError(
                             "default arguments are not supported in "
@@ -694,14 +746,15 @@ class Parser:
                     continue
                 break
         self.expect_op(")")
-        return params, defaults
+        return params, defaults, variadic
 
     def parse_func(self, allow_defaults=True):
         kw = self.expect_kw("fn")
         name = self.expect_ident()
         type_params = self.parse_type_params()
-        params, defaults = self.parse_param_list(
+        params, defaults, variadic = self.parse_param_list(
             allow_defaults=allow_defaults,
+            allow_variadic=allow_defaults,
             context="methods" if not allow_defaults else "functions")
         ret = "void"
         if self.at_op("->"):
@@ -709,7 +762,8 @@ class Parser:
             ret = self.parse_type()
         body = self.parse_block()
         return A.FuncDef(name.value, params, ret, body, kw.line, kw.col,
-                         type_params=type_params, defaults=defaults)
+                         type_params=type_params, defaults=defaults,
+                         variadic=variadic)
 
     def parse_block(self):
         self.expect_op("{")
@@ -782,7 +836,7 @@ class Parser:
             kw = self.next()
             name = self.expect_ident()
             type_params = self.parse_type_params()
-            params, _defaults = self.parse_param_list(
+            params, _defaults, _variadic = self.parse_param_list(
                 allow_defaults=False, context="nested functions")
             if not self.at_op("->"):
                 raise ForgeError(
@@ -1149,7 +1203,7 @@ class Parser:
             # No lexer change: `fn` never starts any other
             # expression form, so this branch is unambiguous.
             kw = self.next()
-            params, _defaults = self.parse_param_list(
+            params, _defaults, _variadic = self.parse_param_list(
                 allow_defaults=False, context="lambdas")
             ret = "void"
             if self.at_op("->"):

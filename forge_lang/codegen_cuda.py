@@ -496,6 +496,13 @@ class CudaGen:
                 "builtin '%s' is not supported by the CUDA backend in v1"
                 % node.name, node)
         if isinstance(node, A.ArrayLit):
+            # Top-500 #106: a synthetic pack literal carries its
+            # declared element type (an empty pack has no element
+            # to derive it from); a parsed literal derives it
+            # from its first element as before.
+            elem_type = getattr(node, "elem_type", None)
+            if elem_type is not None:
+                return "[%s]" % elem_type
             if not node.elems:
                 return None  # empty literal: type comes from the annotation
             et = self._expr_type(node.elems[0], ftypes, fn)
@@ -552,13 +559,16 @@ class CudaGen:
         """Top-500 #104/#105: the call's args in declared parameter
         order (#105: named args placed at their positions),
         extended with the callee's default literals for missing
-        trailing params (#104)."""
+        trailing params (#104). Top-500 #106: a variadic callee's
+        extra args are bundled into the pack ArrayLit."""
         from . import ast_nodes as A
         fn = self.funcs.get(call.name)
         if fn is None:
             return list(call.args)
         defaults = getattr(fn, "defaults", None) or [None] * len(fn.params)
-        resolved = A.resolve_call_args(call.args, fn.params, defaults)
+        resolved = A.resolve_call_args(call.args, fn.params, defaults,
+                                       getattr(fn, "variadic", -1),
+                                       call.line, call.col)
         return resolved if resolved is not None else list(call.args)
 
     def gen_expr(self, node, mode):

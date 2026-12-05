@@ -1,0 +1,26 @@
+fn sum(nums: ...int) -> int {
+    let mut total = 0;
+    let mut i = 0;
+    while i < len(nums) {
+        total = total + nums[i];
+        i = i + 1;
+    }
+    return total;
+}
+
+fn log_msg(level: str, parts: ...str) -> str {
+    let mut out = level;
+    let mut i = 0;
+    while i < len(parts) {
+        out = out + "|" + parts[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn main() {
+    println(sum(1, 2, 3));
+    println(sum());
+    println(log_msg("info", "boot", "ok"));
+    println(log_msg("warn"));
+}
