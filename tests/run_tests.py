@@ -258,15 +258,27 @@ def main():
     # 0.7.0: big32 struct + soft-float demos must at
     # least compile to hex (execution is verified
     # manually against the big32 model + Verilog,
-    # which live outside this repo).
+    # which live outside this repo). The assembler
+    # itself is optional: the CLI returns 0 with just
+    # the .s when no assembler checkout is found, so
+    # the .hex check only applies when one is present
+    # (same rule as the WASM demo when node is absent).
+    # A missing .hex with no assembler notice is still
+    # a failure, so the skip can never hide a real bug.
     import tempfile
     for demo in ("big32_struct_demo", "big32_float_demo"):
         with tempfile.TemporaryDirectory() as td:
             out = os.path.join(td, demo)
             r = run_forge("build", f"examples/{demo}.fg",
                           "--target", "big32", "-o", out)
-            if r.returncode != 0 or not os.path.exists(out + ".hex"):
+            if r.returncode != 0 or not os.path.exists(out + ".s"):
                 failures.append(f"{demo} big32 build failed: {r.stdout!r} {r.stderr!r}")
+            elif not os.path.exists(out + ".hex"):
+                if "big32 assembler not found" in r.stdout:
+                    print(f"SKIP: {demo} .hex (big32 assembler not found; set BIG32_DIR)")
+                else:
+                    failures.append(f"{demo} big32 build failed: no .hex and no "
+                                    f"assembler notice: {r.stdout!r} {r.stderr!r}")
     # 0.7.0: WASM strings demo — build, run under
     # node, read the stdout buffer, compare with the
     # native run. Skipped only when node is absent.
