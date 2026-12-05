@@ -1,0 +1,9 @@
+import "choice.fg";
+
+fn main() {
+    println(choice_int([10, 20, 30, 40, 50], 7));
+    println(choice_int([10, 20, 30, 40, 50], 0));
+    println(choice_str(["red", "green", "blue"], 7));
+    println(choice_float([1.5, 2.5, 3.5], 7));
+    println(choice_index(6, 42));
+}

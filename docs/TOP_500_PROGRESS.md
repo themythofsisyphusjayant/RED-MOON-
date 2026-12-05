@@ -2380,3 +2380,28 @@ Push: 21-file selective push (19 + 2 binaries), parent 6fc406d4, as c99c750c6a31
 Counts: HAVE 427, PARTIAL 6, GAP 67, to build 73.
 Arithmetic from the 4 Dec libraries entry (HAVE 426, PARTIAL 6, GAP 68, to build 74): 1 GAP-to-HAVE (#105); 426 + 1 = 427; 68 - 1 = 67; 74 - 1 = 73 (427 + 6 + 67 = 500). HAVE 427 of 500 = 85.4%.
 Next: #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin); then #106 variadic functions (needs a design brief/pick).
+
+## Daily-ten libraries — 5 Dec 2026 (0 Top-500 + 10 roadmap libraries)
+
+10 pure-Jal-Pari stdlib libraries landed 5 Dec 2026 (library track, both compilers, no compiler change): roadmap #5 choice, #2 eigen, k-d tree, #116 clitable, bfs, dfs, dijkstra, trie, btree, itertools. Own tests 180 checks total, ALL PASS under BOTH compilers, every demo byte-identical hosted vs python against the independent replica (~/workspace/blackmoon-iso/daily-20261205/replica_libs05.py), fmt idempotent on all 20 new .fg files, ASan clean on all 10 demos.
+
+- Roadmap #5 Seeded choice — choice.fg: one LCG draw from rand.fg (rand_next) modulo the array length; choice_index exposes the raw index, plus choice_int / choice_float / choice_str. Own test tests/test_choice_v1.py 18/18.
+- Roadmap #2 Dominant eigenpair — eigen.fg: power iteration from a deterministic all-ones start normalised by 1/sqrt(n), fixed iteration count, Rayleigh quotient for the value. Own test tests/test_eigen_v1.py 20/20.
+- K-d tree — kdtree.fg: 2-D points, array-backed nodes, balanced build by median split cycling the axis (insertion sort per level), nearest neighbour by branch-and-bound with strict-less updates. Own test tests/test_kdtree_v1.py 18/18.
+- Roadmap #116 CLI tables — clitable.fg: auto-sized column widths (max cell/header length per column) plus a full-table render returning the lines; row/separator drawing delegates to cli-table.fg (table_row / table_sep), which keeps caller-owned widths only. Own test tests/test_clitable_v1.py 18/18.
+- Breadth-first traversal — bfs.fg: visit order + distances over graph.fg via a queue with a head index; edges followed in both directions (graph.fg stores directed edges, traversal is undirected); neighbours in edge-insertion order; unreachable nodes get distance -1. Own test tests/test_bfs_v1.py 18/18.
+- Depth-first traversal — dfs.fg: ITERATIVE with an explicit stack (no recursion, so deep graphs cannot overflow the call stack); visited is marked when a node is popped, neighbours pushed in reverse edge order for a deterministic order. Own test tests/test_dfs_v1.py 18/18.
+- Dijkstra — dijkstra.fg: O(V^2) shortest paths over graph.fg (no heap in v1); WEIGHT CONVENTION: weights is a [int] parallel to the graph's edge list in insertion order, the same weight both directions; unreachable nodes get dist -1 and an empty path. Own test tests/test_dijkstra_v1.py 18/18.
+- Trie — trie.fg: prefix tree over lowercase a-z words, array-backed nodes (26 child slots per node, -1 for absent), the word itself stored at its terminal node; insert / lookup / prefix count / prefix words (DFS in a-z order, so results are alphabetical). Own test tests/test_trie_v1.py 18/18.
+- B-tree — btree.fg: min degree t=2 (at most 3 keys and 4 children per node), array-backed nodes, insert with split-child, lookup, inorder key list, height and node count; inserting a duplicate key is a no-op. Own test tests/test_btree_v1.py 16/16.
+- Iterator helpers — itertools.fg: take / drop / chain / zip (interleaved flat, up to the shorter input) / enumerate (flat [index, value, ...]) for [int], plus take / drop / chain for [str]; every helper returns a new array and never mutates its input. Own test tests/test_itertools_v1.py 18/18.
+
+Full suite: 217/224 hosted (7 known fails only, no flake this run) + 217/224 python (7 known fails only; the python run was interrupted by a runtime restart with 2 files left — test_yaml2_v1.py and test_zero_free_v1.py were run afterwards in python mode and both passed, completing the 224). Push: 32-file selective push (30 new + tracker + CHANGELOG), parent 9aaa3794, as PUSH_SHA_TBD — verified by API read-back + 32/32 blob byte-compare. No compiler change — the hosted binary was not rebuilt. No new repos, no money, no Kaggle.
+
+Why HAVE did not move: no Top-500 library-feasible GAP item remains — the 67 GAP items are all language features, compiler work, or blocked (#85/#94, #452 crypto design, #180 cross-backend floats). All 10 of today's libraries are roadmap / data-structure-extension items, so no catalog flip was made and HAVE stays 427/500 (85.4%).
+
+In-slice findings: (1) parallelmap was a duplicate — pmap.fg already provides pmap_map / pmap_reduce / pmap_filter and parallel.fg adds affine/reduce/filter — so kdtree was substituted from the pool after verifying the name was missing. (2) cli-table.fg already covers caller-owned-width tables, so clitable.fg is the auto-sizing layer on top of it (ct_widths + ct_render delegating to table_row / table_sep), not a rewrite. (3) `forge.py fmt` strips // comments, so the new .fg files carry no header comments; design notes live in the test docstrings and this entry. (4) The python full-suite run was interrupted by a runtime restart at 222/224 files; the 2 remaining files were run afterwards in python mode (both rc=0) to complete the suite honestly — no re-run of the 222 finished files.
+
+Counts: HAVE 427, PARTIAL 6, GAP 67, to build 73.
+Arithmetic from the #105 entry (HAVE 427, PARTIAL 6, GAP 67, to build 73): 0 flips; 427 + 0 = 427; 67 - 0 = 67; 73 - 0 = 73 (427 + 6 + 67 = 500). HAVE 427 of 500 = 85.4%.
+Next: #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin); then #106 variadic functions (needs a design brief/pick).

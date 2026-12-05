@@ -1,0 +1,132 @@
+struct Kd {
+    xs: [float];
+    ys: [float];
+    pt: [int];
+    axis: [int];
+    left: [int];
+    right: [int];
+    root: int;
+    n: int;
+    last: int;
+}
+
+struct KdBest {
+    idx: int;
+    dist: float;
+}
+
+fn kd_coord(t: Kd, p: int, axis: int) -> float {
+    if axis == 0 {
+        return t.xs[p];
+    }
+    return t.ys[p];
+}
+
+fn kd_build_rec(tin: Kd, idx: [int], lo: int, hi: int, depth: int) -> Kd {
+    let mut t: Kd = tin;
+    if lo > hi {
+        t.last = -1;
+        return t;
+    }
+    let axis: int = depth % 2;
+    let mut s: [int] = idx;
+    let mut i: int = lo + 1;
+    while i <= hi {
+        let key: int = s[i];
+        let kc: float = kd_coord(t, key, axis);
+        let mut j: int = i - 1;
+        while j >= lo && kd_coord(t, s[j], axis) > kc {
+            s[j + 1] = s[j];
+            j = j - 1;
+        }
+        s[j + 1] = key;
+        i = i + 1;
+    }
+    let mid: int = (lo + hi) / 2;
+    let node: int = len(t.pt);
+    push(t.pt, s[mid]);
+    push(t.axis, axis);
+    push(t.left, -1);
+    push(t.right, -1);
+    t = kd_build_rec(t, s, lo, mid - 1, depth + 1);
+    let left_id: int = t.last;
+    t = kd_build_rec(t, s, mid + 1, hi, depth + 1);
+    let right_id: int = t.last;
+    t.left[node] = left_id;
+    t.right[node] = right_id;
+    t.last = node;
+    return t;
+}
+
+fn kdtree_build(xs: [float], ys: [float]) -> Kd {
+    if len(xs) != len(ys) {
+        fail("kdtree_build: xs and ys must match");
+    }
+    if len(xs) == 0 {
+        fail("kdtree_build: empty point set");
+    }
+    let mut idx: [int] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(idx, i);
+        i = i + 1;
+    }
+    let mut t: Kd = Kd { xs: xs, ys: ys, pt: [], axis: [], left: [], right: [], root: -1, n: len(xs), last: -1 };
+    t = kd_build_rec(t, idx, 0, len(xs) - 1, 0);
+    t.root = t.last;
+    return t;
+}
+
+fn kdtree_size(t: Kd) -> int {
+    return t.n;
+}
+
+fn kd_nearest_rec(t: Kd, node: int, qx: float, qy: float, best: KdBest) -> KdBest {
+    if node == -1 {
+        return best;
+    }
+    let p: int = t.pt[node];
+    let dx: float = qx - t.xs[p];
+    let dy: float = qy - t.ys[p];
+    let d: float = sqrt(dx * dx + dy * dy);
+    let mut b: KdBest = best;
+    if d < b.dist {
+        b = KdBest { idx: p, dist: d };
+    }
+    let ax: int = t.axis[node];
+    let mut diff: float = dx;
+    if ax == 1 {
+        diff = dy;
+    }
+    let mut near: int = t.left[node];
+    let mut far: int = t.right[node];
+    if diff >= 0.0 {
+        near = t.right[node];
+        far = t.left[node];
+    }
+    b = kd_nearest_rec(t, near, qx, qy, b);
+    let mut ad: float = diff;
+    if ad < 0.0 {
+        ad = 0.0 - ad;
+    }
+    if ad < b.dist {
+        b = kd_nearest_rec(t, far, qx, qy, b);
+    }
+    return b;
+}
+
+fn kdtree_nearest(t: Kd, qx: float, qy: float) -> int {
+    if t.n == 0 {
+        fail("kdtree_nearest: empty tree");
+    }
+    let b: KdBest = kd_nearest_rec(t, t.root, qx, qy, KdBest { idx: -1, dist: 1e+308 });
+    return b.idx;
+}
+
+fn kdtree_nearest_dist(t: Kd, qx: float, qy: float) -> float {
+    if t.n == 0 {
+        fail("kdtree_nearest_dist: empty tree");
+    }
+    let b: KdBest = kd_nearest_rec(t, t.root, qx, qy, KdBest { idx: -1, dist: 1e+308 });
+    return b.dist;
+}

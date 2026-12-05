@@ -1,0 +1,43 @@
+import "bfs.fg";
+
+fn dfs_order(g: Graph, start: int, n: int) -> [int] {
+    if n < 1 {
+        fail("dfs_order: n must be at least 1");
+    }
+    if start < 0 || start >= n {
+        fail("dfs_order: start out of range");
+    }
+    let mut visited: [bool] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(visited, false);
+        i = i + 1;
+    }
+    let mut stack: [int] = [];
+    let mut sp: int = 0;
+    push(stack, start);
+    sp = 1;
+    let mut order: [int] = [];
+    while sp > 0 {
+        sp = sp - 1;
+        let v: int = stack[sp];
+        if visited[v] == false {
+            visited[v] = true;
+            push(order, v);
+            let nbs: [int] = bfs_neighbors(g, v);
+            let mut j: int = len(nbs) - 1;
+            while j >= 0 {
+                if visited[nbs[j]] == false {
+                    if sp < len(stack) {
+                        stack[sp] = nbs[j];
+                    } else {
+                        push(stack, nbs[j]);
+                    }
+                    sp = sp + 1;
+                }
+                j = j - 1;
+            }
+        }
+    }
+    return order;
+}

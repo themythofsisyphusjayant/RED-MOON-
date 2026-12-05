@@ -1,0 +1,68 @@
+struct Eigen {
+    value: float;
+    vector: [float];
+}
+
+fn eigen_matvec(a: [float], v: [float], n: int) -> [float] {
+    let mut w: [float] = [];
+    let mut r: int = 0;
+    while r < n {
+        let mut s: float = 0.0;
+        let mut c: int = 0;
+        while c < n {
+            s = s + a[r * n + c] * v[c];
+            c = c + 1;
+        }
+        push(w, s);
+        r = r + 1;
+    }
+    return w;
+}
+
+fn eigen_dominant(a: [float], n: int, iters: int) -> Eigen {
+    if n < 1 {
+        fail("eigen_dominant: n must be at least 1");
+    }
+    if len(a) != n * n {
+        fail("eigen_dominant: data must be n * n");
+    }
+    if iters < 1 {
+        fail("eigen_dominant: iters must be at least 1");
+    }
+    let mut v: [float] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(v, 1.0 / sqrt(n as float));
+        i = i + 1;
+    }
+    let mut it: int = 0;
+    while it < iters {
+        let w: [float] = eigen_matvec(a, v, n);
+        let mut ss: float = 0.0;
+        let mut r: int = 0;
+        while r < n {
+            ss = ss + w[r] * w[r];
+            r = r + 1;
+        }
+        let norm: float = sqrt(ss);
+        if norm == 0.0 {
+            fail("eigen_dominant: zero matrix");
+        }
+        let mut nv: [float] = [];
+        r = 0;
+        while r < n {
+            push(nv, w[r] / norm);
+            r = r + 1;
+        }
+        v = nv;
+        it = it + 1;
+    }
+    let av: [float] = eigen_matvec(a, v, n);
+    let mut val: float = 0.0;
+    i = 0;
+    while i < n {
+        val = val + v[i] * av[i];
+        i = i + 1;
+    }
+    return Eigen { value: val, vector: v };
+}

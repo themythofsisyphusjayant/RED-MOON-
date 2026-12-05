@@ -1,0 +1,181 @@
+struct Bt {
+    keys: [int];
+    nkeys: [int];
+    child: [int];
+    leaf: [int];
+    root: int;
+    nnodes: int;
+}
+
+fn bt_add_node(tin: Bt, is_leaf: int) -> Bt {
+    let mut t: Bt = tin;
+    let mut i: int = 0;
+    while i < 3 {
+        push(t.keys, 0);
+        i = i + 1;
+    }
+    push(t.nkeys, 0);
+    i = 0;
+    while i < 4 {
+        push(t.child, -1);
+        i = i + 1;
+    }
+    push(t.leaf, is_leaf);
+    t.nnodes = t.nnodes + 1;
+    return t;
+}
+
+fn bt_new() -> Bt {
+    let mut t: Bt = Bt { keys: [], nkeys: [], child: [], leaf: [], root: 0, nnodes: 0 };
+    t = bt_add_node(t, 1);
+    return t;
+}
+
+fn bt_split_child(tin: Bt, parent: int, ci: int) -> Bt {
+    let mut t: Bt = tin;
+    let full: int = t.child[parent * 4 + ci];
+    let z: int = t.nnodes;
+    t = bt_add_node(t, t.leaf[full]);
+    t.keys[z * 3] = t.keys[full * 3 + 2];
+    t.nkeys[z] = 1;
+    if t.leaf[full] == 0 {
+        t.child[z * 4] = t.child[full * 4 + 2];
+        t.child[z * 4 + 1] = t.child[full * 4 + 3];
+    }
+    let mid: int = t.keys[full * 3 + 1];
+    t.nkeys[full] = 1;
+    let mut i: int = t.nkeys[parent];
+    while i > ci {
+        t.child[parent * 4 + i + 1] = t.child[parent * 4 + i];
+        i = i - 1;
+    }
+    t.child[parent * 4 + ci + 1] = z;
+    i = t.nkeys[parent] - 1;
+    while i >= ci {
+        t.keys[parent * 3 + i + 1] = t.keys[parent * 3 + i];
+        i = i - 1;
+    }
+    t.keys[parent * 3 + ci] = mid;
+    t.nkeys[parent] = t.nkeys[parent] + 1;
+    return t;
+}
+
+fn bt_insert_nonfull(tin: Bt, node: int, k: int) -> Bt {
+    let mut t: Bt = tin;
+    if t.leaf[node] == 1 {
+        let mut i: int = 0;
+        while i < t.nkeys[node] && t.keys[node * 3 + i] < k {
+            i = i + 1;
+        }
+        if i < t.nkeys[node] && t.keys[node * 3 + i] == k {
+            return t;
+        }
+        let mut j: int = t.nkeys[node] - 1;
+        while j >= i {
+            t.keys[node * 3 + j + 1] = t.keys[node * 3 + j];
+            j = j - 1;
+        }
+        t.keys[node * 3 + i] = k;
+        t.nkeys[node] = t.nkeys[node] + 1;
+        return t;
+    }
+    let mut i: int = 0;
+    while i < t.nkeys[node] && t.keys[node * 3 + i] < k {
+        i = i + 1;
+    }
+    if i < t.nkeys[node] && t.keys[node * 3 + i] == k {
+        return t;
+    }
+    let c: int = t.child[node * 4 + i];
+    if t.nkeys[c] == 3 {
+        t = bt_split_child(t, node, i);
+        if k == t.keys[node * 3 + i] {
+            return t;
+        }
+        if k > t.keys[node * 3 + i] {
+            i = i + 1;
+        }
+    }
+    let nc: int = t.child[node * 4 + i];
+    t = bt_insert_nonfull(t, nc, k);
+    return t;
+}
+
+fn bt_insert(tin: Bt, k: int) -> Bt {
+    let mut t: Bt = tin;
+    if t.nkeys[t.root] == 3 {
+        let old: int = t.root;
+        let r: int = t.nnodes;
+        t = bt_add_node(t, 0);
+        t.child[r * 4] = old;
+        t.root = r;
+        t = bt_split_child(t, r, 0);
+        t = bt_insert_nonfull(t, r, k);
+        return t;
+    }
+    t = bt_insert_nonfull(t, t.root, k);
+    return t;
+}
+
+fn bt_has(t: Bt, k: int) -> bool {
+    let mut node: int = t.root;
+    let mut go: bool = true;
+    while go {
+        let mut i: int = 0;
+        while i < t.nkeys[node] && t.keys[node * 3 + i] < k {
+            i = i + 1;
+        }
+        if i < t.nkeys[node] && t.keys[node * 3 + i] == k {
+            return true;
+        }
+        if t.leaf[node] == 1 {
+            return false;
+        }
+        node = t.child[node * 4 + i];
+    }
+    return false;
+}
+
+fn bt_collect(t: Bt, node: int) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < t.nkeys[node] {
+        if t.leaf[node] == 0 {
+            let sub: [int] = bt_collect(t, t.child[node * 4 + i]);
+            let mut j: int = 0;
+            while j < len(sub) {
+                push(out, sub[j]);
+                j = j + 1;
+            }
+        }
+        push(out, t.keys[node * 3 + i]);
+        i = i + 1;
+    }
+    if t.leaf[node] == 0 {
+        let sub: [int] = bt_collect(t, t.child[node * 4 + t.nkeys[node]]);
+        let mut j: int = 0;
+        while j < len(sub) {
+            push(out, sub[j]);
+            j = j + 1;
+        }
+    }
+    return out;
+}
+
+fn bt_keys(t: Bt) -> [int] {
+    return bt_collect(t, t.root);
+}
+
+fn bt_height(t: Bt) -> int {
+    let mut h: int = 1;
+    let mut node: int = t.root;
+    while t.leaf[node] == 0 {
+        node = t.child[node * 4];
+        h = h + 1;
+    }
+    return h;
+}
+
+fn bt_nodes(t: Bt) -> int {
+    return t.nnodes;
+}

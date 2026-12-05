@@ -1,0 +1,103 @@
+fn it_take_int(xs: [int], n: int) -> [int] {
+    if n < 0 {
+        fail("it_take_int: n must be non-negative");
+    }
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < n && i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn it_drop_int(xs: [int], n: int) -> [int] {
+    if n < 0 {
+        fail("it_drop_int: n must be non-negative");
+    }
+    let mut out: [int] = [];
+    let mut i: int = n;
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn it_chain_int(a: [int], b: [int]) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(a) {
+        push(out, a[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(b) {
+        push(out, b[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn it_zip_int(a: [int], b: [int]) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(a) && i < len(b) {
+        push(out, a[i]);
+        push(out, b[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn it_enumerate_int(xs: [int]) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(out, i);
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn it_take_str(xs: [str], n: int) -> [str] {
+    if n < 0 {
+        fail("it_take_str: n must be non-negative");
+    }
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < n && i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn it_drop_str(xs: [str], n: int) -> [str] {
+    if n < 0 {
+        fail("it_drop_str: n must be non-negative");
+    }
+    let mut out: [str] = [];
+    let mut i: int = n;
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn it_chain_str(a: [str], b: [str]) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(a) {
+        push(out, a[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(b) {
+        push(out, b[i]);
+        i = i + 1;
+    }
+    return out;
+}

@@ -1,0 +1,97 @@
+import "graph.fg";
+
+struct Dijk {
+    dist: [int];
+    prev: [int];
+}
+
+fn dijkstra(g: Graph, weights: [int], start: int, n: int) -> Dijk {
+    if n < 1 {
+        fail("dijkstra: n must be at least 1");
+    }
+    if start < 0 || start >= n {
+        fail("dijkstra: start out of range");
+    }
+    if len(weights) != len(g.froms) {
+        fail("dijkstra: weights must match edge count");
+    }
+    let mut i: int = 0;
+    while i < len(weights) {
+        if weights[i] < 0 {
+            fail("dijkstra: negative weight");
+        }
+        i = i + 1;
+    }
+    let mut dist: [int] = [];
+    let mut prev: [int] = [];
+    let mut done: [bool] = [];
+    i = 0;
+    while i < n {
+        push(dist, -1);
+        push(prev, -1);
+        push(done, false);
+        i = i + 1;
+    }
+    dist[start] = 0;
+    let mut more: bool = true;
+    let mut round: int = 0;
+    while round < n && more {
+        let mut u: int = -1;
+        i = 0;
+        while i < n {
+            if done[i] == false && dist[i] >= 0 {
+                if u == -1 || dist[i] < dist[u] {
+                    u = i;
+                }
+            }
+            i = i + 1;
+        }
+        if u == -1 {
+            more = false;
+        } else {
+            done[u] = true;
+            let mut e: int = 0;
+            while e < len(g.froms) {
+                let mut v: int = -1;
+                if g.froms[e] == u {
+                    v = g.tos[e];
+                }
+                if g.tos[e] == u {
+                    v = g.froms[e];
+                }
+                if v != -1 && done[v] == false {
+                    if dist[v] == -1 || dist[u] + weights[e] < dist[v] {
+                        dist[v] = dist[u] + weights[e];
+                        prev[v] = u;
+                    }
+                }
+                e = e + 1;
+            }
+        }
+        round = round + 1;
+    }
+    return Dijk { dist: dist, prev: prev };
+}
+
+fn dijkstra_path(d: Dijk, target: int) -> [int] {
+    if target < 0 || target >= len(d.dist) {
+        fail("dijkstra_path: target out of range");
+    }
+    if d.dist[target] == -1 {
+        let mut empty: [int] = [];
+        return empty;
+    }
+    let mut rev: [int] = [];
+    let mut cur: int = target;
+    while cur != -1 {
+        push(rev, cur);
+        cur = d.prev[cur];
+    }
+    let mut out: [int] = [];
+    let mut i: int = len(rev) - 1;
+    while i >= 0 {
+        push(out, rev[i]);
+        i = i - 1;
+    }
+    return out;
+}

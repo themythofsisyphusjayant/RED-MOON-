@@ -1,0 +1,41 @@
+import "itertools.fg";
+
+fn main() {
+    let a: [int] = [1, 2, 3, 4, 5];
+    let take: [int] = it_take_int(a, 3);
+    let drop: [int] = it_drop_int(a, 2);
+    let chain: [int] = it_chain_int([1, 2], [3, 4]);
+    let zipped: [int] = it_zip_int([1, 2, 3], [10, 20, 30]);
+    let en: [int] = it_enumerate_int([7, 8]);
+    let takes: [str] = it_take_str(["a", "b", "c"], 2);
+    let mut i: int = 0;
+    while i < len(take) {
+        println(take[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(drop) {
+        println(drop[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(chain) {
+        println(chain[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(zipped) {
+        println(zipped[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(en) {
+        println(en[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(takes) {
+        println(takes[i]);
+        i = i + 1;
+    }
+}

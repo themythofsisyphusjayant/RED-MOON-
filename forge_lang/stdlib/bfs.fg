@@ -1,0 +1,88 @@
+import "graph.fg";
+
+fn bfs_neighbors(g: Graph, v: int) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(g.froms) {
+        if g.froms[i] == v {
+            push(out, g.tos[i]);
+        }
+        if g.tos[i] == v {
+            push(out, g.froms[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn bfs_order(g: Graph, start: int, n: int) -> [int] {
+    if n < 1 {
+        fail("bfs_order: n must be at least 1");
+    }
+    if start < 0 || start >= n {
+        fail("bfs_order: start out of range");
+    }
+    let mut visited: [bool] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(visited, false);
+        i = i + 1;
+    }
+    visited[start] = true;
+    let mut queue: [int] = [];
+    push(queue, start);
+    let mut order: [int] = [];
+    let mut head: int = 0;
+    while head < len(queue) {
+        let v: int = queue[head];
+        head = head + 1;
+        push(order, v);
+        let nbs: [int] = bfs_neighbors(g, v);
+        let mut j: int = 0;
+        while j < len(nbs) {
+            if visited[nbs[j]] == false {
+                visited[nbs[j]] = true;
+                push(queue, nbs[j]);
+            }
+            j = j + 1;
+        }
+    }
+    return order;
+}
+
+fn bfs_dist(g: Graph, start: int, n: int) -> [int] {
+    if n < 1 {
+        fail("bfs_dist: n must be at least 1");
+    }
+    if start < 0 || start >= n {
+        fail("bfs_dist: start out of range");
+    }
+    let mut visited: [bool] = [];
+    let mut dist: [int] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(visited, false);
+        push(dist, -1);
+        i = i + 1;
+    }
+    visited[start] = true;
+    dist[start] = 0;
+    let mut queue: [int] = [];
+    push(queue, start);
+    let mut head: int = 0;
+    while head < len(queue) {
+        let v: int = queue[head];
+        head = head + 1;
+        let nbs: [int] = bfs_neighbors(g, v);
+        let mut j: int = 0;
+        while j < len(nbs) {
+            if visited[nbs[j]] == false {
+                visited[nbs[j]] = true;
+                dist[nbs[j]] = dist[v] + 1;
+                push(queue, nbs[j]);
+            }
+            j = j + 1;
+        }
+    }
+    return dist;
+}

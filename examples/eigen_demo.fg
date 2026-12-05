@@ -1,0 +1,14 @@
+import "eigen.fg";
+
+fn main() {
+    let e1 = eigen_dominant([2.0, 1.0, 1.0, 2.0], 2, 50);
+    println(e1.value);
+    println(e1.vector[0]);
+    println(e1.vector[1]);
+    let e2 = eigen_dominant([3.0, 1.0, 1.0, 3.0], 2, 50);
+    println(e2.value);
+    println(e2.vector[0]);
+    println(e2.vector[1]);
+    let e3 = eigen_dominant([4.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0], 3, 50);
+    println(e3.value);
+}

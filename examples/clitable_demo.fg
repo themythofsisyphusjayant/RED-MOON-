@@ -1,0 +1,10 @@
+import "clitable.fg";
+
+fn main() {
+    let lines: [str] = ct_render(["name", "age"], ["amy", "31", "bob", "4", "charlotte", "102"], 3, 2);
+    let mut i: int = 0;
+    while i < len(lines) {
+        println(lines[i]);
+        i = i + 1;
+    }
+}

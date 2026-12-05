@@ -27,6 +27,18 @@ without a major version bump (see docs/STABILITY.md).
   Parity + bench unrunnable (quant inputs cleaned out after
   #83). HAVE 427/500 (85.4%).
 
+- Daily-ten libraries — 5 Dec 2026 (10 pure-.fg roadmap libraries,
+  no Top-500 item): seeded choice (#5), dominant eigenpair via power
+  iteration (#2), 2-D k-d tree (substitute for parallelmap — pmap.fg
+  already covers parallel map/reduce/filter), auto-sized CLI tables
+  (#116, built on cli-table.fg), BFS, iterative DFS, Dijkstra
+  (weights parallel to the edge list), trie, B-tree (t=2), itertools.
+  Own tests 180 checks total, ALL PASS both compilers; demos
+  byte-identical hosted vs python against the independent replica;
+  fmt idempotent; ASan clean on all 10 demos. Full suite 217/224
+  hosted + 217/224 python (7 known fails only, no flake). HAVE stays
+  427/500 (85.4%) — no Top-500 library-feasible GAP item remains.
+
 - Daily-ten libraries — 4 Dec 2026 (10 pure-.fg roadmap libraries,
   both compilers, no compiler change): #92 PCA, logistic regression,
   standard scaler, confusion matrix, ROC/AUC, k-fold splits,

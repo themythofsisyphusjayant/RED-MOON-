@@ -1,0 +1,34 @@
+import "btree.fg";
+
+fn main() {
+    let mut t: Bt = bt_new();
+    t = bt_insert(t, 10);
+    t = bt_insert(t, 20);
+    t = bt_insert(t, 5);
+    t = bt_insert(t, 6);
+    t = bt_insert(t, 12);
+    t = bt_insert(t, 30);
+    t = bt_insert(t, 7);
+    t = bt_insert(t, 17);
+    let keys: [int] = bt_keys(t);
+    let mut i: int = 0;
+    while i < len(keys) {
+        println(keys[i]);
+        i = i + 1;
+    }
+    if bt_has(t, 12) {
+        println(1);
+    } else {
+        println(0);
+    }
+    if bt_has(t, 15) {
+        println(1);
+    } else {
+        println(0);
+    }
+    t = bt_insert(t, 10);
+    let keys2: [int] = bt_keys(t);
+    println(len(keys2));
+    println(bt_height(t));
+    println(bt_nodes(t));
+}

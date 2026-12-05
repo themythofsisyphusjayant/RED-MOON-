@@ -1,0 +1,32 @@
+import "rand.fg";
+
+fn choice_index(n: int, seed: int) -> int {
+    if n < 1 {
+        fail("choice_index: n must be at least 1");
+    }
+    if seed < 0 {
+        fail("choice_index: seed must be non-negative");
+    }
+    return rand_next(seed) % n;
+}
+
+fn choice_int(xs: [int], seed: int) -> int {
+    if len(xs) == 0 {
+        fail("choice_int: empty array");
+    }
+    return xs[choice_index(len(xs), seed)];
+}
+
+fn choice_float(xs: [float], seed: int) -> float {
+    if len(xs) == 0 {
+        fail("choice_float: empty array");
+    }
+    return xs[choice_index(len(xs), seed)];
+}
+
+fn choice_str(xs: [str], seed: int) -> str {
+    if len(xs) == 0 {
+        fail("choice_str: empty array");
+    }
+    return xs[choice_index(len(xs), seed)];
+}

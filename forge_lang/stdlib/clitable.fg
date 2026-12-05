@@ -1,0 +1,50 @@
+import "cli-table.fg";
+
+fn ct_widths(headers: [str], rows: [str], nrows: int, ncols: int) -> [int] {
+    if ncols < 1 {
+        fail("ct_widths: need at least 1 column");
+    }
+    if len(headers) != ncols {
+        fail("ct_widths: headers must match ncols");
+    }
+    if len(rows) != nrows * ncols {
+        fail("ct_widths: rows must be nrows * ncols");
+    }
+    let mut widths: [int] = [];
+    let mut c: int = 0;
+    while c < ncols {
+        let mut w: int = len(headers[c]);
+        let mut r: int = 0;
+        while r < nrows {
+            let l: int = len(rows[r * ncols + c]);
+            if l > w {
+                w = l;
+            }
+            r = r + 1;
+        }
+        push(widths, w);
+        c = c + 1;
+    }
+    return widths;
+}
+
+fn ct_render(headers: [str], rows: [str], nrows: int, ncols: int) -> [str] {
+    let widths: [int] = ct_widths(headers, rows, nrows, ncols);
+    let mut lines: [str] = [];
+    push(lines, table_sep(widths));
+    push(lines, table_row(headers, widths));
+    push(lines, table_sep(widths));
+    let mut r: int = 0;
+    while r < nrows {
+        let mut cells: [str] = [];
+        let mut c: int = 0;
+        while c < ncols {
+            push(cells, rows[r * ncols + c]);
+            c = c + 1;
+        }
+        push(lines, table_row(cells, widths));
+        r = r + 1;
+    }
+    push(lines, table_sep(widths));
+    return lines;
+}

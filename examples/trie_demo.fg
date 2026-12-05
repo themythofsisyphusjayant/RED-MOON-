@@ -1,0 +1,39 @@
+import "trie.fg";
+
+fn main() {
+    let mut t: Trie = trie_new();
+    t = trie_insert(t, "cat");
+    t = trie_insert(t, "car");
+    t = trie_insert(t, "card");
+    t = trie_insert(t, "dog");
+    t = trie_insert(t, "door");
+    if trie_has(t, "car") {
+        println(1);
+    } else {
+        println(0);
+    }
+    if trie_has(t, "ca") {
+        println(1);
+    } else {
+        println(0);
+    }
+    if trie_has(t, "dog") {
+        println(1);
+    } else {
+        println(0);
+    }
+    println(trie_count_prefix(t, "car"));
+    println(trie_count_prefix(t, "do"));
+    let w1: [str] = trie_words_with_prefix(t, "ca");
+    let mut i: int = 0;
+    while i < len(w1) {
+        println(w1[i]);
+        i = i + 1;
+    }
+    let w2: [str] = trie_words_with_prefix(t, "d");
+    i = 0;
+    while i < len(w2) {
+        println(w2[i]);
+        i = i + 1;
+    }
+}
