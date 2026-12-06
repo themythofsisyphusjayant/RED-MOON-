@@ -2437,7 +2437,7 @@ Next: #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 e
 - Fragment-aware URLs — urlparse.fg: builds on url.fg (which owns scheme/host/port/path/query parse/build/encode/decode without fragments) and adds the fragment, query pairs as a flat [key, value, ...] list, and query-string encoding from pairs. Own test tests/test_urlparse_v1.py 18/18.
 - Colour conversion — colorsys.fg: rgb_to_hsv, hsv_to_rgb and hsl_to_rgb; hue in degrees 0..360, s/v/l in 0..1, rgb ints rounded half-up (x*255+0.5, truncated) and clamped to 0..255; color.fg owns hex conversion and rgb_to_hsl. Own test tests/test_colorsys_v1.py 18/18.
 
-Full suite: 228/235 hosted (7 known fails only, no flake) + 228/235 python (7 known fails only, no flake). Push: 32-file selective push (30 new + tracker + CHANGELOG), parent dfc14067 — verified by API read-back + 32/32 blob byte-compare. No compiler change — the hosted binary was not rebuilt. No new repos, no money, no Kaggle.
+Full suite: 228/235 hosted (7 known fails only, no flake) + 228/235 python (7 known fails only, no flake). Push: 32-file selective push (30 new + tracker + CHANGELOG), parent dfc14067, as b9365d335fcf3d117b99f7d82ac19a9ec4d82b9a — verified by API read-back + 32/32 blob byte-compare. No compiler change — the hosted binary was not rebuilt. No new repos, no money, no Kaggle.
 
 Why HAVE did not move: no Top-500 library-feasible GAP item remains — the 66 GAP items are all language features, compiler work, or blocked (#85/#94, #107 overloading needs a design brief + Jayant's pick, #452 crypto design, #180 cross-backend floats). All 10 of today's libraries are roadmap / data-structure-extension items, so no catalog flip was made and HAVE stays 428/500 (85.6%).
 
