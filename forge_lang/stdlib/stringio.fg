@@ -1,0 +1,62 @@
+struct Sio {
+    buf: str;
+    pos: int;
+}
+
+struct SioLine {
+    line: str;
+    sio: Sio;
+}
+
+fn sio_new() -> Sio {
+    return Sio { buf: "", pos: 0 };
+}
+
+fn sio_write(s: Sio, text: str) -> Sio {
+    let before: str = substr(s.buf, 0, s.pos);
+    let after: str = substr(s.buf, s.pos, len(s.buf) - s.pos);
+    return Sio { buf: before + text + after, pos: s.pos + len(text) };
+}
+
+fn sio_getvalue(s: Sio) -> str {
+    return s.buf;
+}
+
+fn sio_tell(s: Sio) -> int {
+    return s.pos;
+}
+
+fn sio_seek(s: Sio, p: int) -> Sio {
+    if p < 0 || p > len(s.buf) {
+        fail("sio_seek: position out of range");
+    }
+    return Sio { buf: s.buf, pos: p };
+}
+
+fn sio_truncate(s: Sio, n: int) -> Sio {
+    if n < 0 {
+        fail("sio_truncate: n must be non-negative");
+    }
+    let mut buf: str = s.buf;
+    if n < len(s.buf) {
+        buf = substr(s.buf, 0, n);
+    }
+    let mut pos: int = s.pos;
+    if pos > n {
+        pos = n;
+    }
+    return Sio { buf: buf, pos: pos };
+}
+
+fn sio_readline(s: Sio) -> SioLine {
+    let mut i: int = s.pos;
+    while i < len(s.buf) {
+        if substr(s.buf, i, 1) == "\n" {
+            i = i + 1;
+            break;
+        }
+        i = i + 1;
+    }
+    let line: str = substr(s.buf, s.pos, i - s.pos);
+    return SioLine { line: line, sio: Sio { buf: s.buf, pos: i } };
+}

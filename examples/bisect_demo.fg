@@ -1,0 +1,20 @@
+import "bisect.fg";
+
+fn main() {
+    let xs: [int] = [1, 3, 5, 7, 9];
+    println(bi_left_int(xs, 5));
+    println(bi_right_int(xs, 5));
+    println(bi_left_int(xs, 6));
+    println(bi_right_int(xs, 0));
+    println(bi_left_int(xs, 10));
+    let ins: [int] = bi_insort_int(xs, 6);
+    println(len(ins));
+    println(ins[3]);
+    let ws: [str] = ["apple", "banana", "cherry"];
+    println(bi_left_str(ws, "banana"));
+    println(bi_right_str(ws, "banana"));
+    println(bi_left_str(ws, "avocado"));
+    let wins: [str] = bi_insort_str(ws, "blueberry");
+    println(len(wins));
+    println(wins[2]);
+}

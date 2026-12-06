@@ -1,0 +1,26 @@
+import "stringio.fg";
+
+fn main() {
+    let mut s: Sio = sio_new();
+    s = sio_write(s, "hello");
+    s = sio_write(s, " world");
+    println(sio_getvalue(s));
+    println(sio_tell(s));
+    s = sio_seek(s, 6);
+    s = sio_write(s, "Qasida");
+    println(sio_getvalue(s));
+    println(sio_tell(s));
+    let mut t: Sio = sio_new();
+    t = sio_write(t, "abcdef");
+    t = sio_truncate(t, 3);
+    println(sio_getvalue(t));
+    println(sio_tell(t));
+    let mut u: Sio = sio_new();
+    u = sio_write(u, "aa\nbb");
+    u = sio_seek(u, 0);
+    let l1: SioLine = sio_readline(u);
+    println(l1.line);
+    let l2: SioLine = sio_readline(l1.sio);
+    println(l2.line);
+    println(sio_tell(l2.sio));
+}

@@ -1,0 +1,87 @@
+struct Cache {
+    keys: [str];
+    vals: [int];
+    cap: int;
+}
+
+struct CacheHit {
+    found: bool;
+    value: int;
+}
+
+fn cache_new(cap: int) -> Cache {
+    if cap <= 0 {
+        fail("cache_new: cap must be positive");
+    }
+    return Cache { keys: [], vals: [], cap: cap };
+}
+
+fn cache_index(c: Cache, key: str) -> int {
+    let mut i: int = 0;
+    while i < len(c.keys) {
+        if c.keys[i] == key {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn cache_has(c: Cache, key: str) -> bool {
+    return cache_index(c, key) >= 0;
+}
+
+fn cache_get(c: Cache, key: str) -> CacheHit {
+    let i: int = cache_index(c, key);
+    if i < 0 {
+        return CacheHit { found: false, value: 0 };
+    }
+    return CacheHit { found: true, value: c.vals[i] };
+}
+
+fn cache_len(c: Cache) -> int {
+    return len(c.keys);
+}
+
+fn cache_put(c: Cache, key: str, val: int) -> Cache {
+    let i: int = cache_index(c, key);
+    if i >= 0 {
+        let mut vals: [int] = c.vals;
+        vals[i] = val;
+        return Cache { keys: c.keys, vals: vals, cap: c.cap };
+    }
+    let mut keys: [str] = c.keys;
+    let mut vals: [int] = c.vals;
+    push(keys, key);
+    push(vals, val);
+    if len(keys) > c.cap {
+        let mut k2: [str] = [];
+        let mut v2: [int] = [];
+        let mut j: int = 1;
+        while j < len(keys) {
+            push(k2, keys[j]);
+            push(v2, vals[j]);
+            j = j + 1;
+        }
+        return Cache { keys: k2, vals: v2, cap: c.cap };
+    }
+    return Cache { keys: keys, vals: vals, cap: c.cap };
+}
+
+fn cache_invalidate(c: Cache, key: str) -> Cache {
+    let mut keys: [str] = [];
+    let mut vals: [int] = [];
+    let mut i: int = 0;
+    while i < len(c.keys) {
+        if c.keys[i] != key {
+            push(keys, c.keys[i]);
+            push(vals, c.vals[i]);
+        }
+        i = i + 1;
+    }
+    return Cache { keys: keys, vals: vals, cap: c.cap };
+}
+
+fn cache_clear(c: Cache) -> Cache {
+    return Cache { keys: [], vals: [], cap: c.cap };
+}

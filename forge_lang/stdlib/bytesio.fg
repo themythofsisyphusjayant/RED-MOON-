@@ -1,0 +1,85 @@
+struct Bio {
+    data: [int];
+    pos: int;
+}
+
+struct BioRead {
+    bytes: [int];
+    bio: Bio;
+}
+
+fn bio_new() -> Bio {
+    return Bio { data: [], pos: 0 };
+}
+
+fn bio_write(b: Bio, xs: [int]) -> Bio {
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] < 0 || xs[i] > 255 {
+            fail("bio_write: byte out of range 0..255");
+        }
+        i = i + 1;
+    }
+    let mut out: [int] = [];
+    i = 0;
+    while i < b.pos {
+        push(out, b.data[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    i = b.pos;
+    while i < len(b.data) {
+        push(out, b.data[i]);
+        i = i + 1;
+    }
+    return Bio { data: out, pos: b.pos + len(xs) };
+}
+
+fn bio_getvalue(b: Bio) -> [int] {
+    return b.data;
+}
+
+fn bio_tell(b: Bio) -> int {
+    return b.pos;
+}
+
+fn bio_seek(b: Bio, p: int) -> Bio {
+    if p < 0 || p > len(b.data) {
+        fail("bio_seek: position out of range");
+    }
+    return Bio { data: b.data, pos: p };
+}
+
+fn bio_truncate(b: Bio, n: int) -> Bio {
+    if n < 0 {
+        fail("bio_truncate: n must be non-negative");
+    }
+    let mut data: [int] = [];
+    let mut i: int = 0;
+    while i < n && i < len(b.data) {
+        push(data, b.data[i]);
+        i = i + 1;
+    }
+    let mut pos: int = b.pos;
+    if pos > n {
+        pos = n;
+    }
+    return Bio { data: data, pos: pos };
+}
+
+fn bio_read(b: Bio, n: int) -> BioRead {
+    if n < 0 {
+        fail("bio_read: n must be non-negative");
+    }
+    let mut out: [int] = [];
+    let mut i: int = b.pos;
+    while i < len(b.data) && i < b.pos + n {
+        push(out, b.data[i]);
+        i = i + 1;
+    }
+    return BioRead { bytes: out, bio: Bio { data: b.data, pos: i } };
+}

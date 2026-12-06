@@ -8,6 +8,21 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Daily-ten libraries 6 Dec 2026 (both compilers, pure .fg, no
+  compiler change): functools (identity / const / flip / partial /
+  pipe), operator (ops as named functions), stringio and bytesio
+  (in-memory buffers with seek/truncate/readline), cache (FIFO
+  memoization store; lru.fg keeps LRU eviction), heapq over
+  heap.fg, bisect (binary search, int + str), html (escape /
+  unescape / tag building; htmlparse.fg keeps parsing), urlparse
+  (fragment + query pairs over url.fg), colorsys (RGB/HSV/HSL;
+  color.fg keeps hex and rgb_to_hsl). Own tests 18 checks each,
+  180 total, ALL PASS both compilers; demos byte-identical under
+  both compilers against an independent replica; fmt idempotent;
+  ASan clean on all 10 demos. Full suite 228/235 hosted +
+  228/235 python (7 known fails only, no flake). Top-500 HAVE
+  stays 428/500 (85.6%) — no Top-500 item landed.
+
 - Top-500 #106 — variadic functions (6 Dec 2026, both compilers):
   Go-style typed trailing `...T` — `fn sum(nums: ...int) -> int`;
   exactly one variadic parameter, must be last; inside the body

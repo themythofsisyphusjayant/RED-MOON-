@@ -1,0 +1,32 @@
+import "colorsys.fg";
+
+fn main() {
+    let r: Hsv = cs_rgb_to_hsv(255, 0, 0);
+    println(r.h);
+    println(r.s);
+    println(r.v);
+    let g: Hsv = cs_rgb_to_hsv(0, 255, 0);
+    println(g.h);
+    println(g.s);
+    println(g.v);
+    let gr: Hsv = cs_rgb_to_hsv(128, 128, 128);
+    println(gr.h);
+    println(gr.s);
+    println(gr.v);
+    let c1: Rgb = cs_hsv_to_rgb(120.0, 1.0, 1.0);
+    println(c1.r);
+    println(c1.g);
+    println(c1.b);
+    let c2: Rgb = cs_hsv_to_rgb(0.0, 0.0, 0.5);
+    println(c2.r);
+    println(c2.g);
+    println(c2.b);
+    let c3: Rgb = cs_hsl_to_rgb(0.0, 1.0, 0.5);
+    println(c3.r);
+    println(c3.g);
+    println(c3.b);
+    let c4: Rgb = cs_hsl_to_rgb(120.0, 1.0, 0.25);
+    println(c4.r);
+    println(c4.g);
+    println(c4.b);
+}

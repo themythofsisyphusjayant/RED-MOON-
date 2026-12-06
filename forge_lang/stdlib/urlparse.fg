@@ -1,0 +1,80 @@
+import "url.fg";
+
+struct UrlParts {
+    scheme: str;
+    host: str;
+    port: int;
+    path: str;
+    query: str;
+    fragment: str;
+}
+
+fn up_parse(s: str) -> UrlParts {
+    let mut base: str = s;
+    let mut frag: str = "";
+    let h: int = url_find(s, "#", 0);
+    if h >= 0 {
+        frag = substr(s, h + 1, len(s) - (h + 1));
+        base = substr(s, 0, h);
+    }
+    let u: Url = url_parse(base);
+    return UrlParts { scheme: u.scheme, host: u.host, port: u.port, path: u.path, query: u.query, fragment: frag };
+}
+
+fn up_build(p: UrlParts) -> str {
+    let u: Url = Url { scheme: p.scheme, host: p.host, port: p.port, path: p.path, query: p.query };
+    let mut out: str = url_build(u);
+    if len(p.fragment) > 0 {
+        out = out + "#" + p.fragment;
+    }
+    return out;
+}
+
+fn up_fragment(p: UrlParts) -> str {
+    return p.fragment;
+}
+
+fn up_query_pairs(query: str) -> [str] {
+    let mut out: [str] = [];
+    if len(query) == 0 {
+        return out;
+    }
+    let parts: [str] = split(query, "&");
+    for pair in parts {
+        let kv: [str] = split(pair, "=");
+        push(out, kv[0]);
+        if len(kv) >= 2 {
+            push(out, kv[1]);
+        } else {
+            push(out, "");
+        }
+    }
+    return out;
+}
+
+fn up_query_get(pairs: [str], key: str) -> str {
+    let mut i: int = 0;
+    while i + 1 < len(pairs) {
+        if pairs[i] == key {
+            return pairs[i + 1];
+        }
+        i = i + 2;
+    }
+    return "";
+}
+
+fn up_encode_query(pairs: [str]) -> str {
+    if len(pairs) % 2 != 0 {
+        fail("up_encode_query: pairs must be key/value pairs");
+    }
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(pairs) {
+        if i > 0 {
+            out = out + "&";
+        }
+        out = out + url_encode(pairs[i]) + "=" + url_encode(pairs[i + 1]);
+        i = i + 2;
+    }
+    return out;
+}

@@ -1,0 +1,121 @@
+fn bi_left_int(xs: [int], x: int) -> int {
+    let mut lo: int = 0;
+    let mut hi: int = len(xs);
+    while lo < hi {
+        let mid: int = (lo + hi) / 2;
+        if xs[mid] < x {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+fn bi_right_int(xs: [int], x: int) -> int {
+    let mut lo: int = 0;
+    let mut hi: int = len(xs);
+    while lo < hi {
+        let mid: int = (lo + hi) / 2;
+        if xs[mid] <= x {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+fn bi_rank(c: str) -> int {
+    let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(table) {
+        if substr(table, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn bi_cmp_str(a: str, b: str) -> int {
+    let mut i: int = 0;
+    while i < len(a) && i < len(b) {
+        let ra: int = bi_rank(substr(a, i, 1));
+        let rb: int = bi_rank(substr(b, i, 1));
+        if ra < rb {
+            return 0 - 1;
+        }
+        if ra > rb {
+            return 1;
+        }
+        i = i + 1;
+    }
+    if len(a) < len(b) {
+        return 0 - 1;
+    }
+    if len(a) > len(b) {
+        return 1;
+    }
+    return 0;
+}
+
+fn bi_left_str(xs: [str], x: str) -> int {
+    let mut lo: int = 0;
+    let mut hi: int = len(xs);
+    while lo < hi {
+        let mid: int = (lo + hi) / 2;
+        if bi_cmp_str(xs[mid], x) < 0 {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+fn bi_right_str(xs: [str], x: str) -> int {
+    let mut lo: int = 0;
+    let mut hi: int = len(xs);
+    while lo < hi {
+        let mid: int = (lo + hi) / 2;
+        if bi_cmp_str(xs[mid], x) <= 0 {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+fn bi_insort_int(xs: [int], x: int) -> [int] {
+    let at: int = bi_right_int(xs, x);
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < at {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    push(out, x);
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn bi_insort_str(xs: [str], x: str) -> [str] {
+    let at: int = bi_right_str(xs, x);
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < at {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    push(out, x);
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}

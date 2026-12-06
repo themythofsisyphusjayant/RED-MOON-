@@ -1,0 +1,27 @@
+import "cache.fg";
+
+fn main() {
+    let mut c: Cache = cache_new(2);
+    c = cache_put(c, "a", 1);
+    c = cache_put(c, "b", 2);
+    println(cache_len(c));
+    let ha: CacheHit = cache_get(c, "a");
+    println(ha.found);
+    println(ha.value);
+    c = cache_put(c, "c", 3);
+    println(cache_len(c));
+    println(cache_has(c, "a"));
+    println(cache_has(c, "b"));
+    let hc: CacheHit = cache_get(c, "c");
+    println(hc.found);
+    println(hc.value);
+    c = cache_put(c, "b", 20);
+    let hb: CacheHit = cache_get(c, "b");
+    println(hb.value);
+    println(cache_len(c));
+    c = cache_invalidate(c, "b");
+    println(cache_len(c));
+    println(cache_has(c, "b"));
+    c = cache_clear(c);
+    println(cache_len(c));
+}

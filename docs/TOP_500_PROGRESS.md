@@ -2421,3 +2421,28 @@ Push: 21-file selective push (19 + 2 binaries), parent 830b3807, as 86c9d21b —
 Counts: HAVE 428, PARTIAL 6, GAP 66, to build 72.
 Arithmetic from the 5 Dec libraries entry (HAVE 427, PARTIAL 6, GAP 67, to build 73): 1 GAP-to-HAVE (#106); 427 + 1 = 428; 67 - 1 = 66; 73 - 1 = 72 (428 + 6 + 66 = 500). HAVE 428 of 500 = 85.6%.
 Next: #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin); then #107 overloading by arity and type (needs a design brief/pick).
+
+## Daily-ten libraries — 6 Dec 2026 (0 Top-500 + 10 roadmap libraries)
+
+10 pure-Jal-Pari stdlib libraries landed 6 Dec 2026 (library track, both compilers, no compiler change): functools, operator, stringio, bytesio, cache, heapq, bisect, html, urlparse, colorsys. Own tests 180 checks total, ALL PASS under BOTH compilers, every demo byte-identical hosted vs python against the independent replica (~/workspace/blackmoon-iso/daily-20261206/replica_libs06.py), fmt idempotent on all 20 new .fg files, ASan clean on all 10 demos.
+
+- Function helpers — functools.fg: identity / const (fixed int argument: the fully generic const cannot infer its second type parameter) / flip / partial over binary int fns / pipe (reversed-order twin of compose; compose.fg already owns compose/compose3). Own test tests/test_functools_v1.py 18/18.
+- Operators as functions — operator.fg: add/sub/mul/div/mod/neg, eq/lt/gt, and/or/not, concat, getitem for [int] and [str]; C int division semantics (truncation toward zero); div/mod by zero and out-of-range getitem fail. Own test tests/test_operator_v1.py 18/18.
+- String buffer — stringio.fg: write inserts at the cursor and advances it, seek/truncate, readline returns the line including its newline (or the rest at EOF) with the new buffer. Own test tests/test_stringio_v1.py 18/18.
+- Byte buffer — bytesio.fg: bytes are [int] 0..255, write inserts at the cursor, read(n) clamps at the end, seek/truncate mirror stringio.fg. Own test tests/test_bytesio_v1.py 18/18.
+- Memoization cache — cache.fg: str keys, int values, fixed capacity, FIFO eviction of the oldest-inserted entry when full, explicit invalidate and clear; lru.fg owns LRU eviction and cache.fg never re-implements it. Own test tests/test_cache_v1.py 18/18.
+- Priority queue — heapq.fg: heappush/heappop/heapify/nlargest/nsmallest over heap.fg (which owns the MinHeap storage and the sift); heapq adds the pop-value return, heapify and the selection (insertion sort of a copy). Own test tests/test_heapq_v1.py 18/18.
+- Binary search — bisect.fg: bisect_left/right and insort for [int] and [str]; Qasida has no < on strings, so the str variants compare with a printable-ASCII rank table. Own test tests/test_bisect_v1.py 18/18.
+- HTML — html.fg: escape covers & < > " ', unescape reverses exactly those five entities (unknown entities pass through untouched), tag builders take flat key/value attr pairs; htmlparse.fg owns parsing. Own test tests/test_html_v1.py 18/18.
+- Fragment-aware URLs — urlparse.fg: builds on url.fg (which owns scheme/host/port/path/query parse/build/encode/decode without fragments) and adds the fragment, query pairs as a flat [key, value, ...] list, and query-string encoding from pairs. Own test tests/test_urlparse_v1.py 18/18.
+- Colour conversion — colorsys.fg: rgb_to_hsv, hsv_to_rgb and hsl_to_rgb; hue in degrees 0..360, s/v/l in 0..1, rgb ints rounded half-up (x*255+0.5, truncated) and clamped to 0..255; color.fg owns hex conversion and rgb_to_hsl. Own test tests/test_colorsys_v1.py 18/18.
+
+Full suite: 228/235 hosted (7 known fails only, no flake) + 228/235 python (7 known fails only, no flake). Push: 32-file selective push (30 new + tracker + CHANGELOG), parent dfc14067 — verified by API read-back + 32/32 blob byte-compare. No compiler change — the hosted binary was not rebuilt. No new repos, no money, no Kaggle.
+
+Why HAVE did not move: no Top-500 library-feasible GAP item remains — the 66 GAP items are all language features, compiler work, or blocked (#85/#94, #107 overloading needs a design brief + Jayant's pick, #452 crypto design, #180 cross-backend floats). All 10 of today's libraries are roadmap / data-structure-extension items, so no catalog flip was made and HAVE stays 428/500 (85.6%).
+
+In-slice findings: (1) url.fg already covers url_parse/url_build/url_encode/url_decode without fragments, so urlparse.fg is the fragment + query-pairs layer on top of it, not a rewrite. (2) color.fg already has rgb_to_hsl, so colorsys.fg owns the HSV pair and the HSL inverse. (3) Qasida has no < on strings (probed: "operator '<' needs matching int or float operands"), so bisect_str compares with an ASCII rank table; split("", "&") returns [""], so up_query_pairs special-cases the empty query. (4) The hosted full-suite run was SIGTERMed by the runtime at 74/235 files; the run was resumed from the log (run_suite_resume06.sh) and completed honestly to 228/235 — no files skipped, no finished files re-run. (5) The stringio demo first read from the end of the buffer (write leaves the cursor at the end); fixed by seeking to 0 before readline.
+
+Counts: HAVE 428, PARTIAL 6, GAP 66, to build 72.
+Arithmetic from the #106 entry (HAVE 428, PARTIAL 6, GAP 66, to build 72): 0 flips; 428 + 0 = 428; 66 - 0 = 66; 72 - 0 = 72 (428 + 6 + 66 = 500). HAVE 428 of 500 = 85.6%.
+Next: #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin); then #107 overloading by arity and type (needs a design brief/pick).

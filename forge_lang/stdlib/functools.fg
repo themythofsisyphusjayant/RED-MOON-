@@ -1,0 +1,27 @@
+fn ft_identity<T>(x: T) -> T {
+    return x;
+}
+
+fn ft_const<A>(v: A) -> fn(int) -> A {
+    return fn(x: int) -> A {
+        return v;
+    };
+}
+
+fn ft_flip<A, B, C>(f: fn(A, B) -> C) -> fn(B, A) -> C {
+    return fn(y: B, x: A) -> C {
+        return f(x, y);
+    };
+}
+
+fn ft_partial_int(f: fn(int, int) -> int, a: int) -> fn(int) -> int {
+    return fn(b: int) -> int {
+        return f(a, b);
+    };
+}
+
+fn ft_pipe<A, B, C>(f: fn(A) -> B, g: fn(B) -> C) -> fn(A) -> C {
+    return fn(x: A) -> C {
+        return g(f(x));
+    };
+}

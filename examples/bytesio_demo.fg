@@ -1,0 +1,26 @@
+import "bytesio.fg";
+
+fn main() {
+    let mut b: Bio = bio_new();
+    b = bio_write(b, [72, 105]);
+    b = bio_write(b, [33]);
+    let v: [int] = bio_getvalue(b);
+    println(len(v));
+    println(v[0]);
+    println(v[1]);
+    println(v[2]);
+    println(bio_tell(b));
+    b = bio_seek(b, 0);
+    let r1: BioRead = bio_read(b, 2);
+    println(len(r1.bytes));
+    println(r1.bytes[0]);
+    println(r1.bytes[1]);
+    println(bio_tell(r1.bio));
+    let r2: BioRead = bio_read(r1.bio, 5);
+    println(len(r2.bytes));
+    println(r2.bytes[0]);
+    println(bio_tell(r2.bio));
+    let t: Bio = bio_truncate(r2.bio, 1);
+    println(len(bio_getvalue(t)));
+    println(bio_getvalue(t)[0]);
+}

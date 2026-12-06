@@ -1,0 +1,17 @@
+import "urlparse.fg";
+
+fn main() {
+    let p: UrlParts = up_parse("https://example.com:8080/a/b?x=1&y=hello%20world#sec-2");
+    println(p.scheme);
+    println(p.host);
+    println(p.port);
+    println(p.path);
+    println(p.query);
+    println(up_fragment(p));
+    let pairs: [str] = up_query_pairs(p.query);
+    println(len(pairs));
+    println(up_query_get(pairs, "y"));
+    println(url_decode(up_query_get(pairs, "y")));
+    println(up_encode_query(["q", "a b", "n", "2"]));
+    println(up_build(p));
+}

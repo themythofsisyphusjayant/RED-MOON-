@@ -1,0 +1,19 @@
+import "operator.fg";
+
+fn main() {
+    println(op_add(3, 4));
+    println(op_sub(10, 4));
+    println(op_mul(3, 5));
+    println(op_div(17, 5));
+    println(op_mod(17, 5));
+    println(op_neg(9));
+    println(op_eq(3, 3));
+    println(op_lt(2, 3));
+    println(op_gt(2, 3));
+    println(op_and(true, false));
+    println(op_or(true, false));
+    println(op_not(true));
+    println(op_concat("foo", "bar"));
+    println(op_getitem_int([10, 20, 30], 1));
+    println(op_getitem_str(["a", "b"], 0));
+}

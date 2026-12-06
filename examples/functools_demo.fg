@@ -1,0 +1,32 @@
+import "functools.fg";
+
+fn inc(x: int) -> int {
+    return x + 1;
+}
+
+fn dbl(x: int) -> int {
+    return x * 2;
+}
+
+fn add2(a: int, b: int) -> int {
+    return a + b;
+}
+
+fn sub2(a: int, b: int) -> int {
+    return a - b;
+}
+
+fn main() {
+    println(ft_identity(7));
+    println(ft_identity("hi"));
+    let c = ft_const(42);
+    println(c(99));
+    let f = ft_flip(sub2);
+    println(f(3, 10));
+    let add10 = ft_partial_int(add2, 10);
+    println(add10(5));
+    let inc_dbl = ft_pipe(inc, dbl);
+    println(inc_dbl(5));
+    let dbl_inc = ft_pipe(dbl, inc);
+    println(dbl_inc(5));
+}

@@ -1,0 +1,20 @@
+import "heapq.fg";
+
+fn main() {
+    let mut h: MinHeap = hq_heapify([5, 1, 4, 2, 3]);
+    println(hq_peek(h));
+    println(hq_len(h));
+    let p1: HqPop = hq_pop(h);
+    println(p1.value);
+    println(hq_peek(p1.heap));
+    println(hq_len(p1.heap));
+    let p2: HqPop = hq_pop(p1.heap);
+    println(p2.value);
+    println(hq_peek(p2.heap));
+    let small: [int] = hq_nsmallest(p2.heap, 2);
+    println(small[0]);
+    println(small[1]);
+    let big: [int] = hq_nlargest(p2.heap, 2);
+    println(big[0]);
+    println(big[1]);
+}

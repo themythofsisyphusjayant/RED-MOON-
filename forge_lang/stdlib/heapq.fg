@@ -1,0 +1,92 @@
+import "heap.fg";
+
+struct HqPop {
+    value: int;
+    heap: MinHeap;
+}
+
+fn hq_push(h: MinHeap, v: int) -> MinHeap {
+    return heap_push(h, v);
+}
+
+fn hq_peek(h: MinHeap) -> int {
+    if heap_len(h) == 0 {
+        fail("hq_peek: empty heap");
+    }
+    return heap_peek(h);
+}
+
+fn hq_len(h: MinHeap) -> int {
+    return heap_len(h);
+}
+
+fn hq_pop(h: MinHeap) -> HqPop {
+    if heap_len(h) == 0 {
+        fail("hq_pop: empty heap");
+    }
+    return HqPop { value: heap_peek(h), heap: heap_pop(h) };
+}
+
+fn hq_heapify(xs: [int]) -> MinHeap {
+    let mut h: MinHeap = heap_new();
+    let mut i: int = 0;
+    while i < len(xs) {
+        h = heap_push(h, xs[i]);
+        i = i + 1;
+    }
+    return h;
+}
+
+fn hq_sorted(xs: [int]) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        let v: int = xs[i];
+        let mut j: int = 0;
+        while j < len(out) && out[j] < v {
+            j = j + 1;
+        }
+        let mut n2: [int] = [];
+        let mut k: int = 0;
+        while k < j {
+            push(n2, out[k]);
+            k = k + 1;
+        }
+        push(n2, v);
+        while k < len(out) {
+            push(n2, out[k]);
+            k = k + 1;
+        }
+        out = n2;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn hq_nsmallest(h: MinHeap, n: int) -> [int] {
+    if n < 0 {
+        fail("hq_nsmallest: n must be non-negative");
+    }
+    let s: [int] = hq_sorted(h.items);
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < n && i < len(s) {
+        push(out, s[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn hq_nlargest(h: MinHeap, n: int) -> [int] {
+    if n < 0 {
+        fail("hq_nlargest: n must be non-negative");
+    }
+    let s: [int] = hq_sorted(h.items);
+    let mut out: [int] = [];
+    let mut i: int = len(s) - 1;
+    while i >= 0 && len(out) < n {
+        push(out, s[i]);
+        i = i - 1;
+    }
+    return out;
+}

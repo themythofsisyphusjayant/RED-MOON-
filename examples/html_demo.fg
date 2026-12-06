@@ -1,0 +1,10 @@
+import "html.fg";
+
+fn main() {
+    let raw: str = "<a href=\"x\">Tom & 'Jerry'</a>";
+    println(html_escape(raw));
+    println(html_unescape(html_escape(raw)));
+    println(html_tag("p", "Hello"));
+    println(html_tag_attrs("a", ["href", "https://example.com", "class", "x"], "link"));
+    println(html_comment("note"));
+}
