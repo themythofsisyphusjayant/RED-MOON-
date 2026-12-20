@@ -217,6 +217,12 @@ class EffectAnalysis:
         self.bound_hit = False
         self.drop_structs = {
             s for s, ms in self.method_types.items() if "drop" in ms}
+        # Invariants v1: an unproved invariant check is a panic
+        # source, like an unproved ensures.
+        self.inv_structs = {
+            sd.name for sd in
+            (getattr(program, "structs", None) or [])
+            if getattr(sd, "invariant", None) is not None}
         self._prover_cache = {}
 
     # -- driver --------------------------------------------------
@@ -527,7 +533,27 @@ class EffectAnalysis:
             return facts
         if isinstance(stmt, (A.Break, A.Continue)):
             return facts
-        # ExprStmt / IndexAssign / FieldAssign / generic.
+        if isinstance(stmt, (A.FieldAssign, A.IndexAssign)):
+            # Invariants v1: unproved container checks panic.
+            self._walk_generic(stmt, facts)
+            if isinstance(stmt, A.FieldAssign):
+                chain, containers = stmt.target, None
+            else:
+                chain = stmt.base.base
+                containers = chain
+            prefixes = self._inv_prefixes(chain)
+            if prefixes is not None:
+                proved = getattr(stmt, "_inv_proved_depths", set())
+                check = prefixes[:-1] \
+                    if isinstance(stmt, A.FieldAssign) else prefixes
+                for depth, ptype in check:
+                    if ptype in self.inv_structs and \
+                            depth not in proved:
+                        self._join(2, "invariant check", stmt)
+                        break
+            return _drop_facts(facts, _assigned_vars(stmt),
+                               _has_call(stmt))
+        # ExprStmt / generic.
         self._walk_generic(stmt, facts)
         return _drop_facts(facts, _assigned_vars(stmt),
                            _has_call(stmt))
@@ -595,6 +621,9 @@ class EffectAnalysis:
         if isinstance(expr, A.StructLit):
             for _fname, fexpr in expr.fields:
                 self._walk_expr(fexpr, facts)
+            if expr.name in self.inv_structs and not getattr(
+                    expr, "_inv_proved", False):
+                self._join(2, "invariant check", expr)
             # Name only, not the concrete instantiation: the
             # hosted walker tracks the same simple type.
             t = expr.name
@@ -655,6 +684,23 @@ class EffectAnalysis:
         # Anything else: walk children generically.
         self._walk_generic(expr, facts)
         return "?"
+
+    def _inv_prefixes(self, node):
+        """[(depth, type)] for a Var-rooted field chain using
+        the effect walker's scopes; None when not Var-rooted."""
+        chain = []
+        cur = node
+        while isinstance(cur, A.FieldAccess):
+            chain.append(cur)
+            cur = cur.base
+        if not isinstance(cur, A.Var):
+            return None
+        chain.reverse()
+        out = [(0, self._lookup(cur.name) or "")]
+        for depth, fa in enumerate(chain, 1):
+            out.append((depth, self._field_type(out[-1][1],
+                                                fa.field)))
+        return out
 
     def _field_type(self, bt, field):
         g = _generic_parts(bt)

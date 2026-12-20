@@ -9,6 +9,7 @@ struct SemVer {
     major: int;
     minor: int;
     patch: int;
+    invariant major >= 0 && minor >= 0 && patch >= 0;
 }
 
 fn semver_parse(s: str) -> SemVer {

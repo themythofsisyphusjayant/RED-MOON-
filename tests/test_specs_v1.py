@@ -77,10 +77,12 @@ def main():
 
     # Coverage, counted independently of the generator:
     # parse the stdlib here and count contracted/declared
-    # top-level functions; the specs must have exactly one
-    # entry per such function, including the known nine.
+    # top-level functions plus invariant structs; the specs
+    # must have exactly one entry per such function/struct,
+    # including the known nine functions.
     from forge_lang.parser import parse
     contracted = []
+    invariant_structs = []
     for name in sorted(os.listdir(STDLIB_DIR)):
         if not name.endswith(".fg"):
             continue
@@ -93,12 +95,21 @@ def main():
             if (fn.requires is not None or fn.ensures is not None
                     or fn.effect is not None):
                 contracted.append(fn.name)
+        for sd in prog.structs:
+            if getattr(sd, "invariant", None) is not None:
+                invariant_structs.append(sd.name)
     entries = [line for line in committed.splitlines()
                if line.startswith("### `")]
     check(f"coverage: {len(contracted)} contracted/declared "
-          f"stdlib functions == {len(entries)} spec entries",
-          len(contracted) == len(entries) and len(contracted) >= 9,
-          f"contracted={contracted}")
+          f"stdlib functions + {len(invariant_structs)} invariant "
+          f"structs == {len(entries)} spec entries",
+          len(contracted) + len(invariant_structs) == len(entries)
+          and len(contracted) >= 9 and len(invariant_structs) >= 4,
+          f"contracted={contracted} structs={invariant_structs}")
+    check("invariant structs are listed with clause text",
+          all(f"### `{name}`" in committed
+              for name in ("Slice", "Rat", "Rgb", "SemVer"))
+          and "invariant den > 0;" in committed)
     check("the nine contracted stdlib functions are listed",
           all(f"### `{name}`" in committed
               for name in EXPECTED_NINE))

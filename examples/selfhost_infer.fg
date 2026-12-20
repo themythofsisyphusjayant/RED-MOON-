@@ -307,6 +307,10 @@ struct ContractCounts {
     rr: [int];
     ep: [int];
     er: [int];
+    // Invariants v1: per-struct site counts, declaration order.
+    inv_names: [str];
+    inv_p: [int];
+    inv_r: [int];
 }
 
 struct ContractState {
@@ -315,10 +319,30 @@ struct ContractState {
     mark_kinds: [int];
     mark_lines: [int];
     mark_cols: [int];
+    // Invariants v1: mark aux (proved container depth for a
+    // field/index assignment mark, -1 otherwise); the variable
+    // type tracker (parallel name/type arrays, marks = scope
+    // depths); and the struct registry (names, field encodings,
+    // invariant clause node or kind-0 dummy, parallel).
+    mark_aux: [int];
+    type_names: [str];
+    type_vals: [str];
+    type_marks: [int];
+    st_names: [str];
+    st_fields: [str];
+    inv_clauses: [Node];
     current_name: str;
     current_ensures: Node;
     has_ensures: bool;
     counted: bool;
+}
+
+// Invariants v1: container prefixes of a field chain.
+struct ContractPrefixes {
+    ok: bool;
+    depths: [int];
+    nodes: [Node];
+    types: [str];
 }
 
 struct ContractWalk {
@@ -1214,11 +1238,14 @@ fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
             let mut j: int = 0;
             while j < len(n.kids) {
                 let f: Node = n.kids[j];
-                let one: str = f.name + ":" + f.sval;
-                if enc == "" {
-                    enc = one;
-                } else {
-                    enc = enc + "~" + one;
+                // Invariants v1: kind-58 clause kid is no field.
+                if f.kind == 44 {
+                    let one: str = f.name + ":" + f.sval;
+                    if enc == "" {
+                        enc = one;
+                    } else {
+                        enc = enc + "~" + one;
+                    }
                 }
                 j = j + 1;
             }
@@ -2442,6 +2469,28 @@ fn run_infer(prog: Node) -> HInfer {
     let mut i: int = 0;
     while i < len(p.kids) {
         let n: Node = p.kids[i];
+        if n.kind == 3 {
+            // Invariants v1: walk the clause with the fields in
+            // scope by bare name, so codegen has node types.
+            let inv_clause: Node = contract_clause(n, 58);
+            if inv_clause.kind == 58 {
+                h.current_ret = "void";
+                h.scope_len = 0;
+                h.scope_marks = infer_trunc_int(h.scope_marks, 0);
+                h = infer_push_scope(h);
+                let mut fj: int = 0;
+                while fj < len(n.kids) {
+                    if n.kids[fj].kind == 44 {
+                        h = infer_declare(h, n.kids[fj].name, n.kids[fj].sval);
+                    }
+                    fj = fj + 1;
+                }
+                h = infer_walk_expr(h, inv_clause.kids[0]);
+                h = infer_pop_scope(h);
+                h.scope_len = 0;
+                h.scope_marks = infer_trunc_int(h.scope_marks, 0);
+            }
+        }
         if n.kind == 2 {
             // Skip extern declarations (bval). Generic templates
             // are walked too (4d): their body types carry type

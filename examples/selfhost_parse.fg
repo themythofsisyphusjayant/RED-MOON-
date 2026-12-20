@@ -29,6 +29,9 @@
 // the Param nodes and the body Block (last kid).
 // 57 Effect (effect levels): sval = level name, kids = [];
 // sits after any contract clauses, before the body Block.
+// 58 Invariant (invariants v1): kids = [expr], sval =
+// canonical clause text; last kid of a StructDef, after the
+// Field nodes.
 import "selfhost_lex.fg";
 
 struct Node {
@@ -1310,49 +1313,54 @@ fn contract_expr_text(e: Node, parent_prec: int) -> str {
 // arithmetic/comparison/logical operators, len(...), field and
 // index reads only. Anything else is the named v1 error, at parse
 // time so no transform can desugar an impure form into an accepted
-// one. `result` is available only in ensures.
-fn contract_check_pure(e: Node, allow_result: bool) -> int {
+// one. `result` is available only in ensures (or as a field
+// literally named result in an invariant). kind is "contract"
+// or "invariant"; only the blame wording differs.
+fn contract_check_pure(e: Node, allow_result: bool, kind: str) -> int {
     if e.kind == 25 || e.kind == 26 || e.kind == 27 || e.kind == 28 {
         return 0;
     }
     if e.kind == 34 {
         if e.name == "result" && !allow_result {
+            if kind == "invariant" {
+                fail_at(e.line, e.col, "'result' is not available in an invariant clause");
+            }
             fail_at(e.line, e.col, "'result' is only available in an ensures clause");
         }
         return 0;
     }
     if e.kind == 40 {
         if e.name != "+" && e.name != "-" && e.name != "*" && e.name != "/" && e.name != "%" && e.name != "==" && e.name != "!=" && e.name != "<" && e.name != "<=" && e.name != ">" && e.name != ">=" && e.name != "&&" && e.name != "||" {
-            fail_at(e.line, e.col, "contract expression must be pure in v1");
+            fail_at(e.line, e.col, kind + " expression must be pure in v1");
         }
-        contract_check_pure(e.kids[0], allow_result);
-        contract_check_pure(e.kids[1], allow_result);
+        contract_check_pure(e.kids[0], allow_result, kind);
+        contract_check_pure(e.kids[1], allow_result, kind);
         return 0;
     }
     if e.kind == 41 {
         if e.name != "-" && e.name != "!" {
-            fail_at(e.line, e.col, "contract expression must be pure in v1");
+            fail_at(e.line, e.col, kind + " expression must be pure in v1");
         }
-        contract_check_pure(e.kids[0], allow_result);
+        contract_check_pure(e.kids[0], allow_result, kind);
         return 0;
     }
     if e.kind == 35 {
         if e.name != "len" || len(e.kids) != 1 {
-            fail_at(e.line, e.col, "contract expression must be pure in v1");
+            fail_at(e.line, e.col, kind + " expression must be pure in v1");
         }
-        contract_check_pure(e.kids[0], allow_result);
+        contract_check_pure(e.kids[0], allow_result, kind);
         return 0;
     }
     if e.kind == 32 || e.kind == 37 {
-        contract_check_pure(e.kids[0], allow_result);
+        contract_check_pure(e.kids[0], allow_result, kind);
         return 0;
     }
     if e.kind == 36 {
-        contract_check_pure(e.kids[0], allow_result);
-        contract_check_pure(e.kids[1], allow_result);
+        contract_check_pure(e.kids[0], allow_result, kind);
+        contract_check_pure(e.kids[1], allow_result, kind);
         return 0;
     }
-    fail_at(e.line, e.col, "contract expression must be pure in v1");
+    fail_at(e.line, e.col, kind + " expression must be pure in v1");
     return 0;
 }
 
@@ -1364,7 +1372,8 @@ fn contract_check_pure(e: Node, allow_result: bool) -> int {
 // "lambdas", "nested functions", "extern functions", "trait
 // methods") for the named v1 rejection. Each clause at most once,
 // requires before ensures; join conditions with &&. `invariant`
-// is a reserved word: struct/loop invariants are v2.
+// belongs inside a struct declaration (invariants v1), not on a
+// function; loop invariants are a future version.
 fn parse_contract_clauses(p0: HParser, context: str) -> POut {
     let mut p: HParser = p0;
     let mut clauses: [Node] = [];
@@ -1378,7 +1387,7 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
         let kw_line: int = peek_line(p);
         let kw_col: int = peek_col(p);
         if kw_text == "invariant" {
-            fail_at(kw_line, kw_col, "invariant clauses are not supported in v1 (the word is reserved for a future version)");
+            fail_at(kw_line, kw_col, "invariant clauses belong inside a struct declaration, after its fields");
         }
         if context == "placement" {
             if kw_text == "effect" {
@@ -1429,7 +1438,7 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
         }
         let ex: POut = parse_expr(p);
         p = ex.p;
-        contract_check_pure(ex.n, kw_text == "ensures");
+        contract_check_pure(ex.n, kw_text == "ensures", "contract");
         let mut clause: Node = new_node(55, kw_line, kw_col);
         if kw_text == "ensures" {
             clause.kind = 56;
@@ -2508,9 +2517,48 @@ fn parse_struct(p0: HParser) -> POut {
     let o: TOut = expect_op(p, "{");
     p = o.p;
     let mut fields: [Node] = [];
+    let mut inv_node: Node = new_node(0, 0, 0);
     while !at_op(p, "}") {
         if at_eof(p) {
             fail_at(peek_line(p), peek_col(p), "unterminated struct");
+        }
+        if at_kw(p, "invariant") {
+            // Invariants v1: one pure bool clause over the
+            // fields by bare name, after the fields, join
+            // conditions with && (contracts purity rules).
+            let ikw_line: int = peek_line(p);
+            let ikw_col: int = peek_col(p);
+            let ikw: TOut = expect_kw(p, "invariant");
+            p = ikw.p;
+            if inv_node.kind == 58 {
+                fail_at(ikw_line, ikw_col, "duplicate invariant clause in v1 (join conditions with &&)");
+            }
+            let ex: POut = parse_expr(p);
+            p = ex.p;
+            let mut allow_result: bool = false;
+            let mut fi: int = 0;
+            while fi < len(fields) {
+                if fields[fi].name == "result" {
+                    allow_result = true;
+                }
+                fi = fi + 1;
+            }
+            contract_check_pure(ex.n, allow_result, "invariant");
+            inv_node = new_node(58, ikw_line, ikw_col);
+            inv_node.kids = [ex.n];
+            inv_node.sval = contract_expr_text(ex.n, 0);
+            if at_op(p, ",") || at_op(p, ";") {
+                let cc2: TOut = expect_op(p, peek(p));
+                p = cc2.p;
+                continue;
+            }
+            if at_op(p, "}") {
+                break;
+            }
+            fail_at(peek_line(p), peek_col(p), "expected ';' or '}' after the invariant clause");
+        }
+        if inv_node.kind == 58 {
+            fail_at(peek_line(p), peek_col(p), "struct fields must come before the invariant clause");
         }
         let fnm: TOut = expect_ident(p);
         p = fnm.p;
@@ -2536,6 +2584,9 @@ fn parse_struct(p0: HParser) -> POut {
     p = c.p;
     let mut n: Node = new_node(3, kw.line, kw.col);
     n.name = nm.text;
+    if inv_node.kind == 58 {
+        push(fields, inv_node);
+    }
     n.kids = fields;
     if tp.text != "" {
         n.name = nm.text + "<" + tp.text + ">";

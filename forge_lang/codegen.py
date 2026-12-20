@@ -189,6 +189,16 @@ class Codegen:
         self.func_contracts = {fn.name: fn for fn in program.funcs}
         self._current_contract_fn = None
         self._in_ensures = False
+        # Invariants v1: invariant struct defs by name, and the
+        # clause-generation mapping (bare field name -> field
+        # read on _inv_base) while an invariant clause is being
+        # generated.
+        self.struct_invariants = {
+            sd.name: sd for sd in
+            (getattr(program, "structs", None) or [])
+            if getattr(sd, "invariant", None) is not None}
+        self._inv_base = None
+        self._inv_fields = set()
         self.try_counter = 0
         self.assign_counter = 0
         self.owned_stack = [{}]
@@ -1679,10 +1689,11 @@ class Codegen:
         # Contracts v1: the runtime context exists only when a
         # safe-mode program actually carries a clause; fast mode
         # and contract-free programs emit no contract residue.
-        if self.mode == "safe" and any(
+        if self.mode == "safe" and (any(
                 getattr(fn, "requires", None) is not None
                 or getattr(fn, "ensures", None) is not None
-                for fn in self.program.funcs):
+                for fn in self.program.funcs)
+                or self.struct_invariants):
             self.lines.append("#define FORGE_CONTRACTS 1")
         self.lines.append(FREESTANDING_HEADER if self.freestanding else HEADER)
         # Fix 2 ivdep: non-aliasing loop proofs (loopproof.py).
@@ -2357,28 +2368,42 @@ class Codegen:
         return self.c_str_literal(requires_msg(
             display_name(callee), callee.requires, site))
 
-    def emit_contract_check(self, clause, msg_code, ensures=False,
-                            guard_site=False):
-        """Emit one runtime contract check (safe mode only). The
-        clause is evaluated with forge_contract_ctx set, so a
-        fault inside it (bounds/div/overflow) reports as this
-        contract failure. Facts/cache are cleared for the clause
-        so no body proof leaks into it, and the measurement
-        toggles do not disable clause-internal checks."""
-        if self.mode != "safe":
-            return
+    def contract_clause_code(self, clause, ensures=False,
+                             inv_base=None, inv_fields=None):
+        """C code for one clause expression. Facts/cache are
+        cleared so no body proof leaks into it, and the
+        measurement toggles do not disable clause-internal
+        checks. Invariants v1: inv_base/inv_fields map bare
+        field names to field reads on the checked value."""
         saved = (self._facts, self._check_cache, self.no_bounds_checks,
-                 self.no_overflow_checks, self._in_ensures)
+                 self.no_overflow_checks, self._in_ensures,
+                 self._inv_base, self._inv_fields)
         self._facts = {}
         self._check_cache = {}
         self.no_bounds_checks = False
         self.no_overflow_checks = False
         self._in_ensures = ensures
+        self._inv_base = inv_base
+        self._inv_fields = inv_fields or set()
         try:
-            code = self.gen_expr(clause)
+            return self.gen_expr(clause)
         finally:
             (self._facts, self._check_cache, self.no_bounds_checks,
-             self.no_overflow_checks, self._in_ensures) = saved
+             self.no_overflow_checks, self._in_ensures,
+             self._inv_base, self._inv_fields) = saved
+
+    def emit_contract_check(self, clause, msg_code, ensures=False,
+                            guard_site=False, inv_base=None,
+                            inv_fields=None):
+        """Emit one runtime contract check (safe mode only). The
+        clause is evaluated with forge_contract_ctx set, so a
+        fault inside it (bounds/div/overflow) reports as this
+        contract failure."""
+        if self.mode != "safe":
+            return
+        code = self.contract_clause_code(
+            clause, ensures=ensures, inv_base=inv_base,
+            inv_fields=inv_fields)
         if guard_site:
             self.emit("if (__forge_contract_site != NULL) {")
             self.indent += 1
@@ -2389,6 +2414,52 @@ class Codegen:
         if guard_site:
             self.indent -= 1
             self.emit("}")
+
+    def _invariant_site(self, line):
+        import os
+        if self.current_file:
+            return f"{os.path.basename(self.current_file)}:{line}"
+        return f"line {line}"
+
+    def emit_invariant_checks(self, stmt, chain_node, containers):
+        """Invariants v1: after a field/index assignment, check
+        every invariant-typed container prefix of the target
+        chain, innermost first. `containers` is the list of
+        (depth, prefix node) to check; proved depths (from the
+        contract analysis) skip emission. Safe mode only: fast
+        mode strips the residue, like contract checks."""
+        if self.mode != "safe" or not self.struct_invariants:
+            return
+        proved = getattr(stmt, "_inv_proved_depths", set())
+        for depth, node in reversed(containers):
+            if depth in proved:
+                continue
+            sd = self.struct_invariants.get(self.expr_type(node))
+            if sd is None:
+                continue
+            from .contracts import invariant_msg
+            msg = self.c_str_literal(invariant_msg(
+                sd.name, sd.invariant,
+                self._invariant_site(stmt.line)))
+            base_code = self.gen_expr(node)
+            self.emit_contract_check(
+                sd.invariant, msg, inv_base=base_code,
+                inv_fields={f for f, _t in sd.fields})
+
+    @staticmethod
+    def _chain_prefixes(node):
+        """[(depth, node)] for a Var-rooted field chain, root
+        at depth 0; None when not Var-rooted."""
+        chain = []
+        cur = node
+        while isinstance(cur, A.FieldAccess):
+            chain.append(cur)
+            cur = cur.base
+        if not isinstance(cur, A.Var):
+            return None
+        chain.reverse()
+        return [(0, cur)] + [(d, fa) for d, fa in
+                             enumerate(chain, 1)]
 
     def gen_func(self, fn):
         self.current_fn = fn.name
@@ -3273,6 +3344,11 @@ class Codegen:
                 self.emit(f"{target_code} = {val};")
             if field_path is not None:
                 self.moved_fields.discard(field_path)
+            # Invariants v1: re-check container prefixes.
+            prefixes = self._chain_prefixes(stmt.target)
+            if prefixes is not None:
+                self.emit_invariant_checks(
+                    stmt, stmt.target, prefixes[:-1])
             return
         if isinstance(stmt, A.IndexAssign):
             # Fix 1 B2: a straight-line R5 write carries its guard
@@ -3398,6 +3474,13 @@ class Codegen:
                     self.emit(f"{SET_FN[et]}(&{base_code}, {idx}, {val});")
                 else:
                     self.emit(f"({base_code}).data[{idx}] = {val};")
+            # Invariants v1: index assignment through a field
+            # re-checks the container structs.
+            chain = stmt.base.base
+            if isinstance(chain, (A.Var, A.FieldAccess)):
+                prefixes = self._chain_prefixes(chain)
+                if prefixes is not None:
+                    self.emit_invariant_checks(stmt, chain, prefixes)
             return
         if isinstance(stmt, A.Match):
             et = self.expr_type(stmt.expr)
@@ -4718,6 +4801,11 @@ class Codegen:
         if isinstance(expr, A.Var):
             if expr.name == "result" and self._in_ensures:
                 return "__forge_ret"
+            if self._inv_base is not None and \
+                    expr.name in self._inv_fields:
+                # Invariants v1: bare field name in the clause
+                # reads the field of the value being checked.
+                return f"({self._inv_base}).{expr.name}"
             if expr.name in self._enum_variant_map():
                 enum_name, tag, payload_type = self._enum_variant_map()[expr.name]
                 _params, payloads, _vs = self.enum_templates[enum_name]
@@ -4897,7 +4985,31 @@ class Codegen:
                     code = (f"({{{c_type(ft)} __forge_arg{n} = {code}; "
                             f"forge_closure_inc(__forge_arg{n}.env); __forge_arg{n};}})")
                 parts.append(f".{fname} = {code}")
-            return f"({cname}){{ {', '.join(parts)} }}"
+            compound = f"({cname}){{ {', '.join(parts)} }}"
+            # Invariants v1: construction check. The literal is
+            # bound to a temp, the clause evaluated on it with
+            # forge_contract_ctx blame, then the temp is the
+            # value (ownership transfers exactly as the bare
+            # compound literal did). Proved sites and fast mode
+            # emit the bare literal.
+            sd = self.struct_invariants.get(expr.name)
+            if sd is not None and self.mode == "safe" and \
+                    not getattr(expr, "_inv_proved", False):
+                self.assign_counter += 1
+                temp = f"__forge_inv{self.assign_counter}"
+                from .contracts import invariant_msg
+                msg = self.c_str_literal(invariant_msg(
+                    sd.name, sd.invariant,
+                    self._invariant_site(expr.line)))
+                clause = self.contract_clause_code(
+                    sd.invariant, inv_base=temp,
+                    inv_fields={f for f, _t in sd.fields})
+                return (f"({{ {cname} {temp} = {compound}; "
+                        f"forge_contract_ctx = {msg}; "
+                        f"if (!({clause})) {{ forge_fail({msg}, "
+                        f"FORGE_FAIL_CONTRACT); }} "
+                        f"forge_contract_ctx = NULL; {temp}; }})")
+            return compound
         if isinstance(expr, A.TupleIndex):
             base = self.gen_expr(expr.base)
             return f"({base})._{expr.index}"

@@ -419,8 +419,37 @@ Contract rules that matter:
   is an error.
 - Clause expressions are pure: parameters, `result` (in
   `ensures`), literals, arithmetic, comparisons, `len(...)`,
-  field/index reads. No calls, no `old(...)`; `invariant`
-  is reserved and rejected by name in v1.
+  field/index reads. No calls, no `old(...)`.
+- A struct may carry one `invariant` clause after its
+  fields: a pure bool expression over the fields by bare
+  name (`result` is not available; generic structs reject
+  it by name in v1). It is checked at construction and
+  after field/index-through-field mutation, blaming the
+  site that broke it (`invariant of Account broken (...)
+  at file:line`); `try_call` does not catch it. The prover
+  uses it as a fact inside functions taking the struct.
+  `--dump-contracts` lists struct invariant sites too.
+  Fast mode strips the checks; big32/WASM/CUDA reject
+  reachable invariant structs by name.
+
+```qasida
+// expect: 70
+// expect: 50
+struct Account {
+    balance: int;
+    cap: int;
+    invariant balance >= 0 && balance <= cap;
+}
+
+fn main() -> int {
+    let mut acct: Account = Account { balance: 50, cap: 100 };
+    acct.balance = 70;
+    println(acct.balance);
+    acct.balance = acct.balance - 20;
+    println(acct.balance);
+    return 0;
+}
+```
 - A small prover discharges sites it can prove from
   literals, guards, and the caller's own contract, and
   elides the bounds/division checks a clause proves.
@@ -537,11 +566,12 @@ Stdlib modules live in `forge_lang/stdlib/*.fg` and are
 imported by file name: `import "result.fg";`. Before writing
 a helper, check whether a module already provides it; before
 calling one, read its signature in the source. The
-contracted surface — signatures, `requires`/`ensures`, and
-declared/inferred effect levels, readable without the
-bodies — is generated into `specs/stdlib.md`. Do not
-hand-edit that file: after changing any contracted stdlib
-function, regenerate with `python3 tools/gen_specs.py`
+contracted surface — signatures, `requires`/`ensures`,
+declared/inferred effect levels, and invariant structs,
+readable without the bodies — is generated into
+`specs/stdlib.md`. Do not hand-edit that file: after
+changing any contracted stdlib function or invariant
+struct, regenerate with `python3 tools/gen_specs.py`
 (`--check` verifies); `tests/test_specs_v1.py` byte-compares
 and fails on drift. Functions without contracts are not
 listed there; their inferred levels come from

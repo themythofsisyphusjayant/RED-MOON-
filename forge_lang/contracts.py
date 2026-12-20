@@ -44,6 +44,50 @@ def ensures_msg(display_name, expr):
             f"({clause_text(expr)})")
 
 
+def invariant_msg(struct_name, expr, site):
+    return (f"contract failed: invariant of {struct_name} broken "
+            f"({clause_text(expr)}) at {site}")
+
+
+def rewrite_invariant(expr, base, field_names):
+    """Copy an invariant clause with bare field names rewritten
+    as field reads on `base` (an AST node): balance >= 0 on
+    base `a` becomes a.balance >= 0. Purity shapes only."""
+    import copy
+    if isinstance(expr, A.Var):
+        if expr.name in field_names:
+            return A.FieldAccess(copy.deepcopy(base), expr.name,
+                                 expr.line, expr.col)
+        return copy.deepcopy(expr)
+    if isinstance(expr, A.BinOp):
+        return A.BinOp(expr.op,
+                       rewrite_invariant(expr.left, base, field_names),
+                       rewrite_invariant(expr.right, base, field_names),
+                       expr.line, expr.col)
+    if isinstance(expr, A.UnaryOp):
+        return A.UnaryOp(expr.op,
+                         rewrite_invariant(expr.expr, base, field_names),
+                         expr.line, expr.col)
+    if isinstance(expr, A.Call):  # len(...) only, by purity
+        return A.Call(expr.name,
+                      [rewrite_invariant(a, base, field_names)
+                       for a in expr.args],
+                      expr.line, expr.col)
+    if isinstance(expr, A.FieldAccess):
+        return A.FieldAccess(
+            rewrite_invariant(expr.base, base, field_names),
+            expr.field, expr.line, expr.col)
+    if isinstance(expr, A.TupleIndex):
+        return A.TupleIndex(
+            rewrite_invariant(expr.base, base, field_names),
+            expr.index, expr.line, expr.col)
+    if isinstance(expr, A.Index):
+        return A.Index(rewrite_invariant(expr.base, base, field_names),
+                       rewrite_invariant(expr.index, base, field_names),
+                       expr.line, expr.col)
+    return copy.deepcopy(expr)
+
+
 def display_name(fn):
     """Function name as written (generic specs carry the origin)."""
     return getattr(fn, "contract_origin", None) or fn.name
@@ -507,6 +551,16 @@ class ContractAnalysis:
     def __init__(self, program):
         self.program = program
         self.funcs = {fn.name: fn for fn in program.funcs}
+        # Invariants v1: struct registry, per-struct site counts
+        # [proved, runtime] in declaration order, and the
+        # variable-type tracker that finds assignment sites.
+        self.structs = {sd.name: sd for sd in
+                        (getattr(program, "structs", None) or [])}
+        self.inv_order = [sd for sd in
+                          (getattr(program, "structs", None) or [])
+                          if getattr(sd, "invariant", None) is not None]
+        self.inv_counts = {sd.name: [0, 0] for sd in self.inv_order}
+        self._types = {}
         # name -> [requires_proved, requires_runtime,
         #          ensures_proved, ensures_runtime]
         self.counts = {}
@@ -539,6 +593,11 @@ class ContractAnalysis:
                 lines.append(
                     f"fn {fn.name} ensures: PROVED at {ep} return "
                     f"sites, RUNTIME at {er}")
+        for sd in self.inv_order:
+            p, r = self.inv_counts[sd.name]
+            lines.append(
+                f"struct {sd.name} invariant: PROVED at {p} "
+                f"sites, RUNTIME at {r}")
         return lines
 
     # -- walking ---------------------------------------------------
@@ -550,12 +609,115 @@ class ContractAnalysis:
         facts = []
         if getattr(fn, "requires", None) is not None:
             facts.append((fn.requires, True, None))
+        # Invariants v1: a parameter of invariant-struct type
+        # carries the invariant as a fact (checked at
+        # construction / field assignment by the caller side).
+        self._types = {n: t for n, t in fn.params}
+        for pname, ptype in fn.params:
+            fact = self._inv_fact(
+                ptype, A.Var(pname, fn.line, fn.col))
+            if fact is not None:
+                facts.append(fact)
         self._walk_block(fn.body, facts, fn, self._counted(fn))
 
     def _walk_block(self, block, facts, fn, counted):
+        saved_types = self._types
+        self._types = dict(saved_types)
         for stmt in block.stmts:
             facts = self._walk_stmt(stmt, facts, fn, counted)
+        self._types = saved_types
         return facts
+
+    # -- invariants v1 helpers ------------------------------------
+
+    def _inv_sd(self, type_name):
+        sd = self.structs.get(type_name)
+        if sd is not None and getattr(sd, "invariant", None) is not None:
+            return sd
+        return None
+
+    def _inv_fact(self, type_name, base):
+        sd = self._inv_sd(type_name)
+        if sd is None:
+            return None
+        return (rewrite_invariant(sd.invariant, base,
+                                  {f for f, _t in sd.fields}),
+                True, None)
+
+    def _count_inv(self, name, proved, counted):
+        if counted and name in self.inv_counts:
+            self.inv_counts[name][0 if proved else 1] += 1
+
+    def _field_type(self, base_type, field):
+        base = (base_type or "").split("<")[0]
+        sd = self.structs.get(base)
+        if sd is None:
+            return ""
+        return dict(sd.fields).get(field, "")
+
+    def _expr_type(self, expr):
+        """Tracker type inference: only the shapes that can
+        bind an invariant struct (or lead to one by field /
+        index). Unknown is "" — the site then stays a runtime
+        check from codegen, uncounted (named limit)."""
+        if isinstance(expr, A.Var):
+            return self._types.get(expr.name, "")
+        if isinstance(expr, A.StructLit):
+            return expr.name
+        if isinstance(expr, A.FieldAccess):
+            return self._field_type(self._expr_type(expr.base),
+                                    expr.field)
+        if isinstance(expr, A.Index):
+            bt = self._expr_type(expr.base)
+            if bt.startswith("[") and bt.endswith("]"):
+                inner = bt[1:-1]
+                return inner.split(";")[0].strip()
+            return ""
+        if isinstance(expr, A.Call):
+            if expr.name == "len":
+                return "int"
+            callee = self.funcs.get(expr.name)
+            return callee.ret if callee is not None else ""
+        if isinstance(expr, A.MethodCall):
+            bt = self._expr_type(expr.base)
+            callee = self.funcs.get(bt + "__" + expr.method)
+            return callee.ret if callee is not None else ""
+        if isinstance(expr, A.ArrayLit):
+            if expr.elems:
+                return "[" + self._expr_type(expr.elems[0]) + "]"
+            return ""
+        if isinstance(expr, A.Cast):
+            return expr.target
+        if isinstance(expr, A.NamedArg):
+            return self._expr_type(expr.expr)
+        if isinstance(expr, A.IntLit):
+            return "int"
+        if isinstance(expr, A.FloatLit):
+            return "float"
+        if isinstance(expr, A.StrLit):
+            return "str"
+        if isinstance(expr, A.BoolLit):
+            return "bool"
+        return ""
+
+    def _prefix_types(self, node):
+        """[(depth, node, type)] for a Var-rooted field chain:
+        depth 0 is the root variable, depth d the d-th field
+        access. None when the chain does not start at a
+        variable."""
+        chain = []
+        cur = node
+        while isinstance(cur, A.FieldAccess):
+            chain.append(cur)
+            cur = cur.base
+        if not isinstance(cur, A.Var):
+            return None
+        chain.reverse()
+        out = [(0, cur, self._types.get(cur.name, ""))]
+        for depth, fa in enumerate(chain, 1):
+            out.append((depth, fa,
+                        self._field_type(out[-1][2], fa.field)))
+        return out
 
     def _walk_stmt(self, stmt, facts, fn, counted):
         if isinstance(stmt, A.Block):
@@ -591,6 +753,10 @@ class ContractAnalysis:
             return after + [(stmt.cond, False, None)]
         if isinstance(stmt, A.For):
             self._walk_expr(stmt.expr, facts, fn, counted)
+            iter_t = self._expr_type(stmt.expr)
+            if iter_t.startswith("[") and iter_t.endswith("]"):
+                self._types[stmt.name] = \
+                    iter_t[1:-1].split(";")[0].strip()
             assigned = _assigned_vars(stmt.body) | {stmt.name}
             body_facts = _drop_facts(facts, assigned, False)
             body_facts = body_facts + self._for_facts(stmt)
@@ -601,7 +767,16 @@ class ContractAnalysis:
             assigned = set()
             called = False
             for _pat, body in stmt.arms:
+                saved_types = self._types
+                self._types = dict(saved_types)
+                if getattr(_pat, "binding", None):
+                    self._types.pop(_pat.binding, None)
+                for _fname, _fp in (getattr(_pat, "fields", None)
+                                    or []):
+                    if getattr(_fp, "kind", None) == "binding":
+                        self._types.pop(_fp.value, None)
                 self._walk_block(body, list(facts), fn, counted)
+                self._types = saved_types
                 assigned |= _assigned_vars(body)
                 called = called or _has_call(body)
             return _drop_facts(facts, assigned, called)
@@ -640,7 +815,11 @@ class ContractAnalysis:
         if isinstance(stmt, (A.Let, A.Assign)):
             self._walk_expr(stmt.expr, facts, fn, counted)
             after = _drop_facts(facts, {stmt.name}, _has_call(stmt.expr))
-            if linear_form(stmt.expr) is not None:
+            # x = x + 1 must not add the inconsistent equality
+            # x == x + 1 (it would prove anything); same for a
+            # shadowing let whose rhs reads the outer x.
+            if (linear_form(stmt.expr) is not None
+                    and stmt.name not in _fact_vars(stmt.expr, None)):
                 eq = A.BinOp("==", A.Var(stmt.name, stmt.line, stmt.col),
                              stmt.expr, stmt.line, stmt.col)
                 after = after + [(eq, True, None)]
@@ -655,6 +834,91 @@ class ContractAnalysis:
                     A.IntLit(n, stmt.line, stmt.col),
                     stmt.line, stmt.col)
                 after = after + [(eq, True, None)]
+            # Invariants v1: track the binding type; a value of
+            # invariant-struct type carries the invariant as a
+            # fact from here (construction was checked, or the
+            # value is valid by induction).
+            if isinstance(stmt, A.Let):
+                bind_t = stmt.ann or self._expr_type(stmt.expr)
+                if bind_t:
+                    self._types[stmt.name] = bind_t
+                else:
+                    self._types.pop(stmt.name, None)
+            else:
+                bind_t = self._types.get(stmt.name, "")
+            fact = self._inv_fact(
+                bind_t, A.Var(stmt.name, stmt.line, stmt.col))
+            if fact is not None:
+                after = after + [fact]
+            return after
+        if isinstance(stmt, A.FieldAssign):
+            # Invariants v1: after the assignment, every
+            # struct-typed container prefix of the target path
+            # is re-checked (innermost first in codegen). A
+            # site is proved from facts not mentioning the root
+            # plus the assigned-field equality.
+            self._walk_expr(stmt.expr, facts, fn, counted)
+            prefixes = self._prefix_types(stmt.target)
+            root = _root_var(stmt.target)
+            if prefixes is None or root is None:
+                return _drop_facts(facts, _assigned_vars(stmt),
+                                   _has_call(stmt))
+            containers = prefixes[:-1]
+            base_facts = _drop_facts(facts, {root}, False)
+            # The equality target == rhs is only sound when
+            # rhs does not read the root: a.balance =
+            # a.balance - 8 would otherwise give the prover
+            # the inconsistent fact a.balance ==
+            # a.balance - 8, which proves anything.
+            if (linear_form(stmt.expr) is not None
+                    and root not in _fact_vars(stmt.expr, None)):
+                import copy
+                eq = A.BinOp("==", copy.deepcopy(stmt.target),
+                             stmt.expr, stmt.line, stmt.col)
+                base_facts = base_facts + [(eq, True, None)]
+            for depth, node, ptype in containers:
+                sd = self._inv_sd(ptype)
+                if sd is None:
+                    continue
+                goal = rewrite_invariant(
+                    sd.invariant, node, {f for f, _t in sd.fields})
+                proved = prove_with_facts(base_facts, goal)
+                if proved:
+                    proved_depths = getattr(
+                        stmt, "_inv_proved_depths", None)
+                    if proved_depths is None:
+                        proved_depths = set()
+                        stmt._inv_proved_depths = proved_depths
+                    proved_depths.add(depth)
+                self._count_inv(sd.name, proved, counted)
+            after = _drop_facts(facts, {root}, _has_call(stmt.expr))
+            for depth, node, ptype in containers:
+                fact = self._inv_fact(ptype, node)
+                if fact is not None:
+                    after = after + [fact]
+            return after
+        if isinstance(stmt, A.IndexAssign):
+            # Invariants v1: a.items[i] = v mutates through the
+            # field, so the container structs are re-checked
+            # (always runtime in v1, never elided).
+            self._walk_expr(stmt.base.index, facts, fn, counted)
+            self._walk_expr(stmt.expr, facts, fn, counted)
+            chain = stmt.base.base
+            prefixes = self._prefix_types(chain) \
+                if isinstance(chain, (A.Var, A.FieldAccess)) else None
+            root = _root_var(chain)
+            if prefixes is None or root is None:
+                return _drop_facts(facts, _assigned_vars(stmt),
+                                   _has_call(stmt))
+            for depth, node, ptype in prefixes:
+                sd = self._inv_sd(ptype)
+                if sd is not None:
+                    self._count_inv(sd.name, False, counted)
+            after = _drop_facts(facts, {root}, _has_call(stmt))
+            for depth, node, ptype in prefixes:
+                fact = self._inv_fact(ptype, node)
+                if fact is not None:
+                    after = after + [fact]
             return after
         # Generic statement: walk every expression inside, then
         # invalidate what it assigns / calls.
@@ -723,7 +987,8 @@ class ContractAnalysis:
                 self._walk_generic(x, facts, fn, counted)
         elif hasattr(node, "__dict__"):
             if isinstance(node, (A.Call, A.MethodCall, A.IndirectCall,
-                                 A.Index, A.BinOp, A.Lambda)):
+                                 A.Index, A.BinOp, A.Lambda,
+                                 A.StructLit)):
                 self._walk_expr(node, facts, fn, counted)
                 return
             for v in vars(node).values():
@@ -738,7 +1003,35 @@ class ContractAnalysis:
             # Captures carry no facts in v1; calls inside still
             # count, returns are the lambda's own (fn=None, so a
             # lambda return is never an ensures site).
-            self._walk_block(expr.body, [], None, counted)
+            # Invariants v1: lambda parameters of invariant
+            # type carry the invariant fact, like fn params.
+            saved_types = self._types
+            self._types = dict(saved_types)
+            lam_facts = []
+            for pname, ptype in expr.params:
+                self._types[pname] = ptype
+                fact = self._inv_fact(
+                    ptype, A.Var(pname, expr.line, expr.col))
+                if fact is not None:
+                    lam_facts.append(fact)
+            self._walk_block(expr.body, lam_facts, None, counted)
+            self._types = saved_types
+            return
+        if isinstance(expr, A.StructLit):
+            # Invariants v1: construction site. Field values
+            # substitute for the field names in the clause.
+            for _fname, fexpr in expr.fields:
+                self._walk_expr(fexpr, facts, fn, counted)
+            sd = self._inv_sd(expr.name)
+            if sd is not None:
+                provided = dict(expr.fields)
+                args = [provided.get(f) for f, _t in sd.fields]
+                subst, subst_bool = build_subst(sd.fields, args)
+                proved = prove_with_facts(
+                    facts, sd.invariant, subst, subst_bool)
+                if proved:
+                    expr._inv_proved = True
+                self._count_inv(sd.name, proved, counted)
             return
         if isinstance(expr, A.Call):
             if expr.name == "try_call":

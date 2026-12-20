@@ -8,6 +8,44 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Invariants v1 (21 Dec 2026, both compilers): a struct may
+  carry one `invariant` clause after its fields — a pure
+  bool expression over the fields by bare name (same purity
+  rules as contract clauses). Checked in safe mode at
+  construction and after field mutation (every struct-typed
+  container prefix, innermost first) and index assignment
+  through a field; mutating methods are checked at their
+  field assignments (receiver is by value). Breaking it
+  aborts blaming the site: "contract failed: invariant of
+  Account broken (balance >= 0 && balance <= cap) at
+  file:line"; `try_call` does not catch it, and a fault
+  inside the clause reports as the invariant failure. The
+  prover uses the invariant as a fact for parameters and
+  bindings of that type, eliding proved construction/
+  assignment sites and discharged bounds/division checks;
+  `--dump-contracts` lists `struct Name invariant: PROVED
+  at P sites, RUNTIME at R` byte-identically in both
+  compilers. An unproved invariant check is an effect
+  panic source. Fast mode strips the runtime residue.
+  Named v1 rejections: generic structs, duplicate clause,
+  fields after the clause, impure clause, non-bool clause,
+  `result` in the clause, invariant on a function. Native
+  and freestanding runtime-check; big32/WASM/CUDA reject
+  reachable invariant structs by name (unused stdlib
+  invariant structs do not break the backend).
+  Extern-returned structs are trusted; mutating a shared
+  array through a field is re-checked at the next field
+  assignment or construction. Stdlib adoption: 4 invariant
+  structs (Slice, Rat, Rgb, SemVer), listed in
+  `specs/stdlib.md` (generator extended; drift test
+  updated). Also fixes a prover soundness hole found by
+  the invariants fuzz: a self-referential assignment
+  (`x = x + 1`, `a.balance = a.balance - 8`) no longer
+  adds the inconsistent equality fact that proved
+  anything. Cache epoch bumped step6d -> step6e. Demo
+  examples/invariants_demo.fg. GATES_PLACEHOLDER
+  Top-500 HAVE stays 428/500.
+
 - Fast compile target + baseline (20 Dec 2026):
   `docs/COMPILE_TIME.md` publishes the measured compile-time
   baseline and staged targets (T1 warm check/emit < 50 ms and

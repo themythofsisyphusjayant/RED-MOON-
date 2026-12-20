@@ -2270,11 +2270,15 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
             let mut j: int = 0;
             while j < len(n.kids) {
                 let f: Node = n.kids[j];
-                let one: str = f.name + ":" + f.sval;
-                if enc == "" {
-                    enc = one;
-                } else {
-                    enc = enc + "~" + one;
+                // Invariants v1: the kind-58 clause kid is not
+                // a field.
+                if f.kind == 44 {
+                    let one: str = f.name + ":" + f.sval;
+                    if enc == "" {
+                        enc = one;
+                    } else {
+                        enc = enc + "~" + one;
+                    }
                 }
                 j = j + 1;
             }
@@ -13239,6 +13243,33 @@ fn effect_method_call(state0: EffectState, n: Node, facts: [ContractFact]) -> Ef
     return EffectOut { state: state, typ: "?" };
 }
 
+fn effect_has_invariant(state: EffectState, name: str) -> bool {
+    let mut i: int = 0;
+    while i < len(state.prog.kids) {
+        let n: Node = state.prog.kids[i];
+        if n.kind == 3 && split_tparams(n.name)[0] == name && contract_clause(n, 58).kind == 58 {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn effect_depth_proved(enc: str, depth: int) -> bool {
+    if enc == "" {
+        return false;
+    }
+    let parts: [str] = split(enc, ",");
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] == itoa(depth) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 fn effect_expr(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut {
     let mut state: EffectState = state0;
     if n.kind == 25 {
@@ -13310,6 +13341,11 @@ fn effect_expr(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
             let o: EffectOut = effect_expr(state, n.kids[i].kids[0], facts);
             state = o.state;
             i = i + 1;
+        }
+        // Invariants v1: an unproved construction check is a
+        // panic source, like an unproved requires.
+        if !n.has_nul && effect_has_invariant(state, n.name) {
+            state = effect_join(state, 2, "invariant check", n);
         }
         state = effect_note_binding(state, n.name, n);
         return EffectOut { state: state, typ: n.name };
@@ -13591,7 +13627,44 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
     if n.kind == 18 || n.kind == 19 {
         return EffectWalk { state: state, facts: facts };
     }
-    // ExprStmt / IndexAssign / FieldAssign / generic.
+    if n.kind == 13 || n.kind == 12 {
+        // Invariants v1: an unproved container check is a
+        // panic source (proved depths ride in n.sval).
+        state = effect_walk_args(state, n, 0, facts);
+        let mut chain: Node = n.kids[0];
+        if n.kind == 12 {
+            chain = n.kids[0].kids[0];
+        }
+        if chain.kind == 34 || chain.kind == 32 {
+            let mut nodes: [Node] = [];
+            let mut cur: Node = chain;
+            while cur.kind == 32 {
+                push(nodes, cur);
+                cur = cur.kids[0];
+            }
+            if cur.kind == 34 {
+                let mut types: [str] = [effect_loc_lookup(state, cur.name)];
+                let mut ni: int = len(nodes) - 1;
+                while ni >= 0 {
+                    push(types, effect_field_type(state, types[len(types) - 1], nodes[ni].name));
+                    ni = ni - 1;
+                }
+                let mut limit: int = len(types);
+                if n.kind == 13 {
+                    limit = len(types) - 1;
+                }
+                let mut di: int = 0;
+                while di < limit {
+                    if effect_has_invariant(state, types[di]) && !effect_depth_proved(n.sval, di) {
+                        state = effect_join(state, 2, "invariant check", n);
+                    }
+                    di = di + 1;
+                }
+            }
+        }
+        return EffectWalk { state: state, facts: contract_drop_facts(facts, contract_assigned_vars(n, []), contract_has_call(n)) };
+    }
+    // ExprStmt / generic.
     state = effect_walk_args(state, n, 0, facts);
     return EffectWalk { state: state, facts: contract_drop_facts(facts, contract_assigned_vars(n, []), contract_has_call(n)) };
 }
@@ -15055,10 +15128,17 @@ fn contract_all_present(n: int) -> [bool] {
 }
 
 fn contract_mark(state0: ContractState, node: Node) -> ContractState {
+    return contract_mark_aux(state0, node, -1);
+}
+
+// Invariants v1: aux carries the proved container depth for a
+// field/index assignment mark (-1 for ordinary marks).
+fn contract_mark_aux(state0: ContractState, node: Node, aux: int) -> ContractState {
     let mut state: ContractState = state0;
     push(state.mark_kinds, node.kind);
     push(state.mark_lines, node.line);
     push(state.mark_cols, node.col);
+    push(state.mark_aux, aux);
     return state;
 }
 
@@ -15157,8 +15237,290 @@ fn contract_for_facts(stmt: Node) -> [ContractFact] {
     return out;
 }
 
-fn contract_walk_block(state0: ContractState, blk: Node, facts0: [ContractFact]) -> ContractWalk {
+// ---------- invariants v1 (contracts.py mirror) ----------
+
+fn contract_inv_clause(state: ContractState, name: str) -> Node {
+    let mut i: int = 0;
+    while i < len(state.st_names) {
+        if state.st_names[i] == name {
+            return state.inv_clauses[i];
+        }
+        i = i + 1;
+    }
+    return new_node(0, 0, 0);
+}
+
+fn contract_st_fields(state: ContractState, name: str) -> str {
+    let mut i: int = 0;
+    while i < len(state.st_names) {
+        if state.st_names[i] == name {
+            return state.st_fields[i];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn contract_field_type(state: ContractState, base_type: str, field: str) -> str {
+    let base: str = split_tparams(base_type)[0];
+    let enc: str = contract_st_fields(state, base);
+    if enc == "" {
+        return "";
+    }
+    let parts: [str] = split(enc, "~");
+    let mut i: int = 0;
+    while i < len(parts) {
+        let kv: [str] = split(parts[i], ":");
+        if len(kv) == 2 && kv[0] == field {
+            return kv[1];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn contract_type_lookup(state: ContractState, name: str) -> str {
+    let mut i: int = len(state.type_names) - 1;
+    while i >= 0 {
+        if state.type_names[i] == name {
+            return state.type_vals[i];
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+fn contract_type_set(state0: ContractState, name: str, t: str) -> ContractState {
     let mut state: ContractState = state0;
+    let mut mark: int = 0;
+    if len(state.type_marks) > 0 {
+        mark = state.type_marks[len(state.type_marks) - 1];
+    }
+    let mut i: int = len(state.type_names) - 1;
+    while i >= mark {
+        if state.type_names[i] == name {
+            state.type_vals[i] = t;
+            return state;
+        }
+        i = i - 1;
+    }
+    push(state.type_names, name);
+    push(state.type_vals, t);
+    return state;
+}
+
+fn contract_type_push_scope(state0: ContractState) -> ContractState {
+    let mut state: ContractState = state0;
+    push(state.type_marks, len(state.type_names));
+    return state;
+}
+
+fn contract_type_pop_scope(state0: ContractState) -> ContractState {
+    let mut state: ContractState = state0;
+    if len(state.type_marks) > 0 {
+        let mark: int = state.type_marks[len(state.type_marks) - 1];
+        state.type_marks = trunc_int(state.type_marks, len(state.type_marks) - 1);
+        state.type_names = trunc_str(state.type_names, mark);
+        state.type_vals = trunc_str(state.type_vals, mark);
+    }
+    return state;
+}
+
+fn contract_copy_node(e: Node) -> Node {
+    let mut n: Node = new_node(e.kind, e.line, e.col);
+    n.name = e.name;
+    n.label = e.label;
+    n.ival = e.ival;
+    n.fval = e.fval;
+    n.sval = e.sval;
+    n.bval = e.bval;
+    n.has_nul = e.has_nul;
+    let mut kids: [Node] = [];
+    let mut i: int = 0;
+    while i < len(e.kids) {
+        push(kids, contract_copy_node(e.kids[i]));
+        i = i + 1;
+    }
+    n.kids = kids;
+    return n;
+}
+
+// Copy an invariant clause with bare field names rewritten as
+// field reads on `base` (contracts.rewrite_invariant).
+fn contract_inv_rewrite(e: Node, base: Node, fields_enc: str) -> Node {
+    if e.kind == 34 {
+        let parts: [str] = split(fields_enc, "~");
+        let mut i: int = 0;
+        while i < len(parts) {
+            let kv: [str] = split(parts[i], ":");
+            if len(kv) == 2 && kv[0] == e.name {
+                let mut fa: Node = new_node(32, e.line, e.col);
+                fa.name = e.name;
+                fa.kids = [contract_copy_node(base)];
+                return fa;
+            }
+            i = i + 1;
+        }
+        return contract_copy_node(e);
+    }
+    let mut n: Node = new_node(e.kind, e.line, e.col);
+    n.name = e.name;
+    n.label = e.label;
+    n.ival = e.ival;
+    n.fval = e.fval;
+    n.sval = e.sval;
+    n.bval = e.bval;
+    n.has_nul = e.has_nul;
+    let mut kids: [Node] = [];
+    let mut i: int = 0;
+    while i < len(e.kids) {
+        push(kids, contract_inv_rewrite(e.kids[i], base, fields_enc));
+        i = i + 1;
+    }
+    n.kids = kids;
+    return n;
+}
+
+// The invariant of `type_name` as a fact about `base`, or a
+// fact whose expr is kind 0 when the type has no invariant.
+fn contract_inv_fact(state: ContractState, type_name: str, base: Node) -> ContractFact {
+    let clause: Node = contract_inv_clause(state, type_name);
+    if clause.kind != 58 {
+        return ContractFact { expr: new_node(0, 0, 0), truth: true, subst: contract_empty_subst() };
+    }
+    let goal: Node = contract_inv_rewrite(clause.kids[0], base, contract_st_fields(state, type_name));
+    return ContractFact { expr: goal, truth: true, subst: contract_empty_subst() };
+}
+
+fn contract_count_inv(state0: ContractState, name: str, proved: bool) -> ContractState {
+    let mut state: ContractState = state0;
+    if !state.counted {
+        return state;
+    }
+    let mut i: int = 0;
+    while i < len(state.counts.inv_names) {
+        if state.counts.inv_names[i] == name {
+            if proved {
+                state.counts.inv_p[i] = state.counts.inv_p[i] + 1;
+            } else {
+                state.counts.inv_r[i] = state.counts.inv_r[i] + 1;
+            }
+            return state;
+        }
+        i = i + 1;
+    }
+    return state;
+}
+
+// Tracker type inference: only the shapes that can bind an
+// invariant struct (or lead to one by field/index). Unknown
+// is "" — the site stays a runtime check, uncounted.
+fn contract_expr_type(state: ContractState, e: Node) -> str {
+    if e.kind == 34 {
+        return contract_type_lookup(state, e.name);
+    }
+    if e.kind == 31 {
+        return e.name;
+    }
+    if e.kind == 32 {
+        return contract_field_type(state, contract_expr_type(state, e.kids[0]), e.name);
+    }
+    if e.kind == 36 {
+        let bt: str = contract_expr_type(state, e.kids[0]);
+        if starts_with(bt, "[") {
+            let inner: str = substr(bt, 1, len(bt) - 2);
+            let semi: int = find_ch(inner, ";");
+            if semi >= 0 {
+                return trim_spaces(substr(inner, 0, semi));
+            }
+            return inner;
+        }
+        return "";
+    }
+    if e.kind == 35 {
+        if e.name == "len" {
+            return "int";
+        }
+        let callee: Node = contract_find_fn(state.prog, e.name);
+        if callee.kind == 2 {
+            return callee.sval;
+        }
+        return "";
+    }
+    if e.kind == 33 {
+        let bt: str = contract_expr_type(state, e.kids[0]);
+        let mut i: int = 0;
+        while i < len(state.prog.kids) {
+            let n: Node = state.prog.kids[i];
+            if n.kind == 6 && n.name == bt {
+                let mut j: int = 0;
+                while j < len(n.kids) {
+                    if n.kids[j].name == e.name {
+                        return n.kids[j].sval;
+                    }
+                    j = j + 1;
+                }
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+    if e.kind == 29 {
+        if len(e.kids) > 0 {
+            return "[" + contract_expr_type(state, e.kids[0]) + "]";
+        }
+        return "";
+    }
+    if e.kind == 39 {
+        return e.sval;
+    }
+    if e.kind == 54 {
+        return contract_expr_type(state, e.kids[0]);
+    }
+    if e.kind == 25 {
+        return "int";
+    }
+    if e.kind == 26 {
+        return "float";
+    }
+    if e.kind == 27 {
+        return "str";
+    }
+    if e.kind == 28 {
+        return "bool";
+    }
+    return "";
+}
+
+// [(depth, node, type)] for a Var-rooted field chain: depth 0
+// is the root variable, depth d the d-th field access.
+fn contract_prefix_types(state: ContractState, node: Node) -> ContractPrefixes {
+    let mut chain: [Node] = [];
+    let mut cur: Node = node;
+    while cur.kind == 32 {
+        push(chain, cur);
+        cur = cur.kids[0];
+    }
+    if cur.kind != 34 {
+        return ContractPrefixes { ok: false, depths: [], nodes: [], types: [] };
+    }
+    let mut depths: [int] = [0];
+    let mut nodes: [Node] = [cur];
+    let mut types: [str] = [contract_type_lookup(state, cur.name)];
+    let mut i: int = len(chain) - 1;
+    let mut depth: int = 1;
+    while i >= 0 {
+        push(depths, depth);
+        push(nodes, chain[i]);
+        push(types, contract_field_type(state, types[len(types) - 1], chain[i].name));
+        depth = depth + 1;
+        i = i - 1;
+    }
+    return ContractPrefixes { ok: true, depths: depths, nodes: nodes, types: types };
+}
+
+fn contract_walk_block(state0: ContractState, blk: Node, facts0: [ContractFact]) -> ContractWalk {
+    let mut state: ContractState = contract_type_push_scope(state0);
     let mut facts: [ContractFact] = facts0;
     let mut i: int = 0;
     while i < len(blk.kids) {
@@ -15167,12 +15529,13 @@ fn contract_walk_block(state0: ContractState, blk: Node, facts0: [ContractFact])
         facts = out.facts;
         i = i + 1;
     }
+    state = contract_type_pop_scope(state);
     return ContractWalk { facts: facts, state: state };
 }
 
 fn contract_walk_generic(state0: ContractState, node: Node, facts: [ContractFact]) -> ContractState {
     let mut state: ContractState = state0;
-    if node.kind == 35 || node.kind == 33 || node.kind == 46 || node.kind == 36 || node.kind == 40 || node.kind == 47 {
+    if node.kind == 35 || node.kind == 33 || node.kind == 46 || node.kind == 36 || node.kind == 40 || node.kind == 47 || node.kind == 31 {
         return contract_walk_expr(state, node, facts);
     }
     let mut i: int = 0;
@@ -15232,6 +15595,16 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
     }
     if stmt.kind == 16 {
         state = contract_walk_expr(state, stmt.kids[0], facts);
+        let iter_t: str = contract_expr_type(state, stmt.kids[0]);
+        if starts_with(iter_t, "[") {
+            let inner: str = substr(iter_t, 1, len(iter_t) - 2);
+            let semi: int = find_ch(inner, ";");
+            let mut elem: str = inner;
+            if semi >= 0 {
+                elem = trim_spaces(substr(inner, 0, semi));
+            }
+            state = contract_type_set(state, stmt.name, elem);
+        }
         let mut assigned3: [str] = contract_assigned_vars(stmt.kids[1], []);
         if !str_in_arr(stmt.name, assigned3) {
             push(assigned3, stmt.name);
@@ -15254,8 +15627,20 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
         let mut ai: int = 1;
         while ai < len(stmt.kids) {
             let arm_body: Node = stmt.kids[ai].kids[0];
+            state = contract_type_push_scope(state);
+            let pat: Node = stmt.kids[ai];
+            if pat.label != "" {
+                state = contract_type_set(state, pat.label, "");
+            }
+            let mut pf: int = 0;
+            while pf < len(pat.kids) - 1 {
+                if pat.kids[pf].kind == 48 && pat.kids[pf].label != "" {
+                    state = contract_type_set(state, pat.kids[pf].label, "");
+                }
+                pf = pf + 1;
+            }
             let arm_out: ContractWalk = contract_walk_block(state, arm_body, facts);
-            state = arm_out.state;
+            state = contract_type_pop_scope(arm_out.state);
             assigned4 = contract_assigned_vars(arm_body, assigned4);
             if contract_has_call(arm_body) {
                 called2 = true;
@@ -15339,7 +15724,9 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
         let mut assigned5: [str] = [stmt.name];
         let mut after3: [ContractFact] = contract_drop_facts(facts, assigned5, contract_has_call(stmt.kids[0]));
         let empty: ContractSubst = contract_empty_subst();
-        if contract_linear_form(stmt.kids[0], empty).ok {
+        // x = x + 1 must not add the inconsistent equality
+        // x == x + 1 (it would prove anything).
+        if contract_linear_form(stmt.kids[0], empty).ok && !str_in_arr(stmt.name, contract_fact_vars(stmt.kids[0], empty, [])) {
             let mut var: Node = new_node(34, stmt.line, stmt.col);
             var.name = stmt.name;
             let mut eq: Node = new_node(40, stmt.line, stmt.col);
@@ -15365,7 +15752,105 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
             eq2.kids = [len_call, lit];
             push(after3, ContractFact { expr: eq2, truth: true, subst: empty });
         }
+        // Invariants v1: track the binding type; a value of
+        // invariant-struct type carries the invariant as a fact.
+        let mut bind_t: str = "";
+        if stmt.kind == 10 {
+            bind_t = stmt.sval;
+            if bind_t == "" {
+                bind_t = contract_expr_type(state, stmt.kids[0]);
+            }
+            state = contract_type_set(state, stmt.name, bind_t);
+        } else {
+            bind_t = contract_type_lookup(state, stmt.name);
+        }
+        let mut var3: Node = new_node(34, stmt.line, stmt.col);
+        var3.name = stmt.name;
+        let inv_fact: ContractFact = contract_inv_fact(state, bind_t, var3);
+        if inv_fact.expr.kind != 0 {
+            push(after3, inv_fact);
+        }
         return ContractWalk { facts: after3, state: state };
+    }
+    if stmt.kind == 13 {
+        // Invariants v1: field assignment re-checks every
+        // struct-typed container prefix (innermost first in
+        // codegen). Proved from facts not mentioning the root
+        // plus the assigned-field equality.
+        state = contract_walk_expr(state, stmt.kids[1], facts);
+        let prefixes: ContractPrefixes = contract_prefix_types(state, stmt.kids[0]);
+        let root: str = contract_root_var(stmt.kids[0]);
+        if !prefixes.ok || root == "" {
+            return ContractWalk { facts: contract_drop_facts(facts, contract_assigned_vars(stmt, []), contract_has_call(stmt)), state: state };
+        }
+        let root_arr: [str] = [root];
+        let mut base_facts: [ContractFact] = contract_drop_facts(facts, root_arr, false);
+        let empty2: ContractSubst = contract_empty_subst();
+        // The equality target == rhs is only sound when rhs
+        // does not read the root (a.balance = a.balance - 8
+        // would give the prover an inconsistent fact).
+        if contract_linear_form(stmt.kids[1], empty2).ok && !str_in_arr(root, contract_fact_vars(stmt.kids[1], empty2, [])) {
+            let mut eq3: Node = new_node(40, stmt.line, stmt.col);
+            eq3.name = "==";
+            eq3.kids = [contract_copy_node(stmt.kids[0]), stmt.kids[1]];
+            push(base_facts, ContractFact { expr: eq3, truth: true, subst: empty2 });
+        }
+        let mut ci: int = 0;
+        while ci < len(prefixes.depths) - 1 {
+            let clause: Node = contract_inv_clause(state, prefixes.types[ci]);
+            if clause.kind == 58 {
+                let goal: Node = contract_inv_rewrite(clause.kids[0], prefixes.nodes[ci], contract_st_fields(state, prefixes.types[ci]));
+                let proved: bool = contract_prove_with_facts(base_facts, goal, empty2);
+                if proved {
+                    state = contract_mark_aux(state, stmt, prefixes.depths[ci]);
+                }
+                state = contract_count_inv(state, prefixes.types[ci], proved);
+            }
+            ci = ci + 1;
+        }
+        let mut after4: [ContractFact] = contract_drop_facts(facts, root_arr, contract_has_call(stmt.kids[1]));
+        ci = 0;
+        while ci < len(prefixes.depths) - 1 {
+            let f2: ContractFact = contract_inv_fact(state, prefixes.types[ci], prefixes.nodes[ci]);
+            if f2.expr.kind != 0 {
+                push(after4, f2);
+            }
+            ci = ci + 1;
+        }
+        return ContractWalk { facts: after4, state: state };
+    }
+    if stmt.kind == 12 {
+        // Invariants v1: a.items[i] = v re-checks the container
+        // structs (always runtime in v1, never elided).
+        state = contract_walk_expr(state, stmt.kids[0].kids[1], facts);
+        state = contract_walk_expr(state, stmt.kids[1], facts);
+        let chain: Node = stmt.kids[0].kids[0];
+        if chain.kind != 34 && chain.kind != 32 {
+            return ContractWalk { facts: contract_drop_facts(facts, contract_assigned_vars(stmt, []), contract_has_call(stmt)), state: state };
+        }
+        let prefixes2: ContractPrefixes = contract_prefix_types(state, chain);
+        let root2: str = contract_root_var(chain);
+        if !prefixes2.ok || root2 == "" {
+            return ContractWalk { facts: contract_drop_facts(facts, contract_assigned_vars(stmt, []), contract_has_call(stmt)), state: state };
+        }
+        let mut ci2: int = 0;
+        while ci2 < len(prefixes2.depths) {
+            if contract_inv_clause(state, prefixes2.types[ci2]).kind == 58 {
+                state = contract_count_inv(state, prefixes2.types[ci2], false);
+            }
+            ci2 = ci2 + 1;
+        }
+        let root_arr2: [str] = [root2];
+        let mut after5: [ContractFact] = contract_drop_facts(facts, root_arr2, contract_has_call(stmt));
+        ci2 = 0;
+        while ci2 < len(prefixes2.depths) {
+            let f3: ContractFact = contract_inv_fact(state, prefixes2.types[ci2], prefixes2.nodes[ci2]);
+            if f3.expr.kind != 0 {
+                push(after5, f3);
+            }
+            ci2 = ci2 + 1;
+        }
+        return ContractWalk { facts: after5, state: state };
     }
     state = contract_walk_generic(state, stmt, facts);
     return ContractWalk { facts: contract_drop_facts(facts, contract_assigned_vars(stmt, []), contract_has_call(stmt)), state: state };
@@ -15381,9 +15866,26 @@ fn contract_walk_expr(state0: ContractState, e: Node, facts: [ContractFact]) -> 
         let saved_has: bool = state.has_ensures;
         state.has_ensures = false;
         state.current_ensures = new_node(0, 0, 0);
-        let no_facts: [ContractFact] = [];
-        let out: ContractWalk = contract_walk_block(state, e.kids[len(e.kids) - 1], no_facts);
-        state = out.state;
+        // Invariants v1: lambda parameters of invariant type
+        // carry the invariant fact, like fn params.
+        state = contract_type_push_scope(state);
+        let mut lam_facts: [ContractFact] = [];
+        let mut lpi: int = 0;
+        while lpi < len(e.kids) - 1 {
+            let pk: Node = e.kids[lpi];
+            if pk.kind == 43 {
+                state = contract_type_set(state, pk.name, pk.sval);
+                let mut pvar: Node = new_node(34, e.line, e.col);
+                pvar.name = pk.name;
+                let pf2: ContractFact = contract_inv_fact(state, pk.sval, pvar);
+                if pf2.expr.kind != 0 {
+                    push(lam_facts, pf2);
+                }
+            }
+            lpi = lpi + 1;
+        }
+        let out: ContractWalk = contract_walk_block(state, e.kids[len(e.kids) - 1], lam_facts);
+        state = contract_type_pop_scope(out.state);
         state.current_ensures = saved_ensures;
         state.has_ensures = saved_has;
         return state;
@@ -15481,6 +15983,48 @@ fn contract_walk_expr(state0: ContractState, e: Node, facts: [ContractFact]) -> 
         }
         return state;
     }
+    if e.kind == 31 {
+        // Invariants v1: construction site. Field values
+        // substitute for the field names in the clause.
+        let mut fi: int = 0;
+        while fi < len(e.kids) {
+            state = contract_walk_expr(state, e.kids[fi].kids[0], facts);
+            fi = fi + 1;
+        }
+        let clause: Node = contract_inv_clause(state, e.name);
+        if clause.kind == 58 {
+            let enc: str = contract_st_fields(state, e.name);
+            let parts: [str] = split(enc, "~");
+            let mut names: [str] = [];
+            let mut args: [Node] = [];
+            let mut present: [bool] = [];
+            let mut pi: int = 0;
+            while pi < len(parts) {
+                let kv: [str] = split(parts[pi], ":");
+                if len(kv) == 2 {
+                    push(names, kv[0]);
+                    let mut found: Node = new_node(0, 0, 0);
+                    let mut fj: int = 0;
+                    while fj < len(e.kids) {
+                        if e.kids[fj].name == kv[0] {
+                            found = e.kids[fj].kids[0];
+                        }
+                        fj = fj + 1;
+                    }
+                    push(args, found);
+                    push(present, found.kind != 0);
+                }
+                pi = pi + 1;
+            }
+            let subst: ContractSubst = contract_build_subst(names, args, present);
+            let proved: bool = contract_prove_with_facts(facts, clause.kids[0], subst);
+            if proved {
+                state = contract_mark(state, e);
+            }
+            state = contract_count_inv(state, e.name, proved);
+        }
+        return state;
+    }
     let mut i: int = 0;
     while i < len(e.kids) {
         state = contract_walk_expr(state, e.kids[i], facts);
@@ -15500,11 +16044,22 @@ fn contract_tag_node(node: Node, state: ContractState) -> int {
         let mut mi: int = 0;
         while mi < len(state.mark_kinds) {
             if state.mark_kinds[mi] == c.kind && state.mark_lines[mi] == c.line && state.mark_cols[mi] == c.col {
-                c.has_nul = true;
-                // A contract proof makes any loop-proof R5
-                // guard on this node redundant (Python emits
-                // neither check nor guard when proved).
-                c.sval = "";
+                if (c.kind == 13 || c.kind == 12) && state.mark_aux[mi] >= 0 {
+                    // Invariants v1: proved container depths
+                    // accumulate in the assignment node's sval
+                    // ("1,2"); codegen/effects read them back.
+                    if c.sval == "" {
+                        c.sval = itoa(state.mark_aux[mi]);
+                    } else {
+                        c.sval = c.sval + "," + itoa(state.mark_aux[mi]);
+                    }
+                } else {
+                    c.has_nul = true;
+                    // A contract proof makes any loop-proof R5
+                    // guard on this node redundant (Python emits
+                    // neither check nor guard when proved).
+                    c.sval = "";
+                }
                 node.kids[i] = c;
                 tagged = tagged + 1;
             }
@@ -15526,10 +16081,27 @@ fn contract_walk_fn(state0: ContractState, fn_node: Node, display: str) -> Contr
     state.mark_kinds = trunc_int(state.mark_kinds, 0);
     state.mark_lines = trunc_int(state.mark_lines, 0);
     state.mark_cols = trunc_int(state.mark_cols, 0);
+    state.mark_aux = trunc_int(state.mark_aux, 0);
+    state.type_names = trunc_str(state.type_names, 0);
+    state.type_vals = trunc_str(state.type_vals, 0);
+    state.type_marks = trunc_int(state.type_marks, 0);
     let mut facts: [ContractFact] = [];
     let req_clause: Node = contract_clause(fn_node, 55);
     if req_clause.kind == 55 {
         push(facts, ContractFact { expr: req_clause.kids[0], truth: true, subst: contract_empty_subst() });
+    }
+    // Invariants v1: parameter types + invariant facts.
+    let params: [Node] = contract_params(fn_node);
+    let mut ppi: int = 0;
+    while ppi < len(params) {
+        state = contract_type_set(state, params[ppi].name, params[ppi].sval);
+        let mut pvar2: Node = new_node(34, fn_node.line, fn_node.col);
+        pvar2.name = params[ppi].name;
+        let pf3: ContractFact = contract_inv_fact(state, params[ppi].sval, pvar2);
+        if pf3.expr.kind != 0 {
+            push(facts, pf3);
+        }
+        ppi = ppi + 1;
     }
     let body: Node = fn_node.kids[len(fn_node.kids) - 1];
     let out: ContractWalk = contract_walk_block(state, body, facts);
@@ -15543,7 +16115,45 @@ fn contract_walk_fn(state0: ContractState, fn_node: Node, display: str) -> Contr
 // once; impl methods are walked for the calls inside them.
 // Returns the counts for --dump-contracts.
 fn contract_analyze(prog: Node) -> ContractCounts {
-    let mut counts: ContractCounts = ContractCounts { names: [], has_req: [], has_ens: [], rp: [], rr: [], ep: [], er: [] };
+    let mut counts: ContractCounts = ContractCounts { names: [], has_req: [], has_ens: [], rp: [], rr: [], ep: [], er: [], inv_names: [], inv_p: [], inv_r: [] };
+    // Invariants v1: struct registry + invariant counts in
+    // declaration order.
+    let mut st_names: [str] = [];
+    let mut st_fields: [str] = [];
+    let mut inv_clauses: [Node] = [];
+    let mut si: int = 0;
+    while si < len(prog.kids) {
+        let sn: Node = prog.kids[si];
+        if sn.kind == 3 {
+            let sp: [str] = split_tparams(sn.name);
+            let mut enc: str = "";
+            let mut clause: Node = new_node(0, 0, 0);
+            let mut sj: int = 0;
+            while sj < len(sn.kids) {
+                if sn.kids[sj].kind == 44 {
+                    let one: str = sn.kids[sj].name + ":" + sn.kids[sj].sval;
+                    if enc == "" {
+                        enc = one;
+                    } else {
+                        enc = enc + "~" + one;
+                    }
+                }
+                if sn.kids[sj].kind == 58 {
+                    clause = sn.kids[sj];
+                }
+                sj = sj + 1;
+            }
+            push(st_names, sp[0]);
+            push(st_fields, enc);
+            push(inv_clauses, clause);
+            if clause.kind == 58 && !str_in_arr(sp[0], counts.inv_names) {
+                push(counts.inv_names, sp[0]);
+                push(counts.inv_p, 0);
+                push(counts.inv_r, 0);
+            }
+        }
+        si = si + 1;
+    }
     let mut i: int = 0;
     while i < len(prog.kids) {
         let n: Node = prog.kids[i];
@@ -15561,7 +16171,7 @@ fn contract_analyze(prog: Node) -> ContractCounts {
         }
         i = i + 1;
     }
-    let mut state: ContractState = ContractState { prog: prog, counts: counts, mark_kinds: [], mark_lines: [], mark_cols: [], current_name: "", current_ensures: new_node(0, 0, 0), has_ensures: false, counted: true };
+    let mut state: ContractState = ContractState { prog: prog, counts: counts, mark_kinds: [], mark_lines: [], mark_cols: [], mark_aux: [], type_names: [], type_vals: [], type_marks: [], st_names: st_names, st_fields: st_fields, inv_clauses: inv_clauses, current_name: "", current_ensures: new_node(0, 0, 0), has_ensures: false, counted: true };
     i = 0;
     while i < len(prog.kids) {
         let n2: Node = prog.kids[i];
@@ -15594,6 +16204,11 @@ fn contract_dump(counts: ContractCounts) -> int {
         if counts.has_ens[i] {
             eprintln("fn " + counts.names[i] + " ensures: PROVED at " + itoa(counts.ep[i]) + " return sites, RUNTIME at " + itoa(counts.er[i]));
         }
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(counts.inv_names) {
+        eprintln("struct " + counts.inv_names[i] + " invariant: PROVED at " + itoa(counts.inv_p[i]) + " sites, RUNTIME at " + itoa(counts.inv_r[i]));
         i = i + 1;
     }
     return 0;
@@ -15803,6 +16418,73 @@ fn contract_check_func(c0: HChecker, fn_node: Node) -> HChecker {
     return c0;
 }
 
+// Invariants v1 validation (checker.py check_structs): the
+// clause is type-checked with the fields in scope by bare
+// name and must be bool; generic structs are a named v1
+// rejection. Runs after collect_defs (field types validated
+// there), before the backend rejection, mirroring Python.
+fn contract_check_structs(c0: HChecker, prog: Node) -> int {
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 3 {
+            let mut clause: Node = new_node(0, 0, 0);
+            let mut j: int = 0;
+            while j < len(n.kids) {
+                if n.kids[j].kind == 58 {
+                    clause = n.kids[j];
+                }
+                j = j + 1;
+            }
+            if clause.kind == 58 {
+                let sp: [str] = split_tparams(n.name);
+                if sp[1] != "" {
+                    fail_at(n.line, n.col, "invariants are not supported on generic structs in v1 (struct '" + sp[0] + "')");
+                }
+                let mut c: HChecker = checker_snapshot(c0);
+                c.var_names = trunc_str(c.var_names, 0);
+                c.var_types = trunc_str(c.var_types, 0);
+                c.var_moved = trunc_bool(c.var_moved, 0);
+                c.var_mut = trunc_bool(c.var_mut, 0);
+                c.var_pinned = trunc_bool(c.var_pinned, 0);
+                c.moved_fields = trunc_str(c.moved_fields, 0);
+                c.moved_field_target = "";
+                c.unres_names = trunc_str(c.unres_names, 0);
+                c.unres_lines = trunc_int(c.unres_lines, 0);
+                c.unres_cols = trunc_int(c.unres_cols, 0);
+                c.for_iter_roots = trunc_str(c.for_iter_roots, 0);
+                c.for_iter_paths = trunc_str(c.for_iter_paths, 0);
+                c.for_iter_scopes = trunc_int(c.for_iter_scopes, 0);
+                c.loop_depth = 0;
+                c.branch_depth = 0;
+                c.loop_vars = trunc_str(c.loop_vars, 0);
+                c.label_names = trunc_str(c.label_names, 0);
+                c.scope_marks = trunc_int(c.scope_marks, 0);
+                c.pinned_base_depth = 0;
+                c.pinned_observe = 0;
+                c.field_base_depth = 0;
+                c.pinned_write_root = "";
+                c.lam_boundaries = trunc_int(c.lam_boundaries, 0);
+                c.lam_caps = trunc_str(c.lam_caps, 0);
+                c.ret_type = "void";
+                j = 0;
+                while j < len(n.kids) {
+                    if n.kids[j].kind == 44 {
+                        c = env_declare(c, n.kids[j].name, n.kids[j].sval);
+                    }
+                    j = j + 1;
+                }
+                let out: COut = check_expr(c, clause.kids[0]);
+                if out.typ != "bool" {
+                    fail_at(clause.kids[0].line, clause.kids[0].col, "invariant clause of '" + sp[0] + "' must be bool, got " + out.typ);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Named error for contracts on a generator function: the
 // desugar would have to decide whether the clause binds the
 // constructor or each step, so v1 rejects it outright. Runs
@@ -15835,6 +16517,23 @@ fn contract_reachable_walk(node: Node, prog: Node, seen0: [str], work0: [str]) -
     if node.kind == 34 && contract_find_fn(prog, node.name).kind == 2 {
         push(work, node.name);
     }
+    if node.kind == 33 {
+        // Invariants v1: a method call reaches every method
+        // with that name (over-approximation, Python mirror).
+        let mut ii: int = 0;
+        while ii < len(prog.kids) {
+            if prog.kids[ii].kind == 6 {
+                let mut jj: int = 0;
+                while jj < len(prog.kids[ii].kids) {
+                    if prog.kids[ii].kids[jj].name == node.name {
+                        push(work, prog.kids[ii].name + "__" + node.name);
+                    }
+                    jj = jj + 1;
+                }
+            }
+            ii = ii + 1;
+        }
+    }
     let mut i: int = 0;
     while i < len(node.kids) {
         work = contract_reachable_walk(node.kids[i], prog, seen0, work);
@@ -15854,15 +16553,19 @@ fn contract_reject_backend(c: HChecker, prog: Node) -> int {
         return 0;
     }
     let mut contracted: [str] = [];
+    let mut inv_structs: [str] = [];
     let mut i: int = 0;
     while i < len(prog.kids) {
         let n: Node = prog.kids[i];
         if n.kind == 2 && contract_has_clause(n) {
             push(contracted, split_tparams(n.name)[0]);
         }
+        if n.kind == 3 && contract_clause(n, 58).kind == 58 {
+            push(inv_structs, split_tparams(n.name)[0]);
+        }
         i = i + 1;
     }
-    if len(contracted) == 0 {
+    if len(contracted) == 0 && len(inv_structs) == 0 {
         return 0;
     }
     let mut seen: [str] = [];
@@ -15883,7 +16586,7 @@ fn contract_reject_backend(c: HChecker, prog: Node) -> int {
         work = trunc_str(work, len(work) - 1);
         if !str_in_arr(name, seen) {
             push(seen, name);
-            let fn_node: Node = contract_find_fn(prog, name);
+            let fn_node: Node = contract_find_body(prog, name);
             if fn_node.kind == 2 && len(fn_node.kids) > 0 {
                 let body: Node = fn_node.kids[len(fn_node.kids) - 1];
                 if body.kind == 9 {
@@ -15903,7 +16606,176 @@ fn contract_reject_backend(c: HChecker, prog: Node) -> int {
         }
         i = i + 1;
     }
+    // Invariants v1: an invariant struct referenced (literal
+    // or type mention, closed over struct field types) from a
+    // reachable function is a named rejection. An unused
+    // invariant stdlib struct does not break the backend.
+    if len(inv_structs) > 0 {
+        let mut refs: [str] = [];
+        let mut ri: int = 0;
+        while ri < len(seen) {
+            let fn_node2: Node = contract_find_body(prog, seen[ri]);
+            if fn_node2.kind == 2 {
+                let toks: [str] = contract_type_tokens(fn_node2.sval);
+                let mut ti: int = 0;
+                while ti < len(toks) {
+                    if !str_in_arr(toks[ti], refs) {
+                        push(refs, toks[ti]);
+                    }
+                    ti = ti + 1;
+                }
+                let params: [Node] = contract_params(fn_node2);
+                ti = 0;
+                while ti < len(params) {
+                    let ptoks: [str] = contract_type_tokens(params[ti].sval);
+                    let mut tj: int = 0;
+                    while tj < len(ptoks) {
+                        if !str_in_arr(ptoks[tj], refs) {
+                            push(refs, ptoks[tj]);
+                        }
+                        tj = tj + 1;
+                    }
+                    ti = ti + 1;
+                }
+                if len(fn_node2.kids) > 0 {
+                    refs = contract_ref_scan(fn_node2.kids[len(fn_node2.kids) - 1], refs);
+                }
+            }
+            ri = ri + 1;
+        }
+        let mut changed: bool = true;
+        while changed {
+            changed = false;
+            let mut ci: int = 0;
+            while ci < len(c.struct_names) {
+                if str_in_arr(c.struct_names[ci], refs) {
+                    let fields: [str] = split(c.struct_fields[ci], "~");
+                    let mut fj: int = 0;
+                    while fj < len(fields) {
+                        let kv: [str] = split(fields[fj], ":");
+                        if len(kv) == 2 {
+                            let ftoks: [str] = contract_type_tokens(kv[1]);
+                            let mut fk: int = 0;
+                            while fk < len(ftoks) {
+                                if !str_in_arr(ftoks[fk], refs) {
+                                    push(refs, ftoks[fk]);
+                                    changed = true;
+                                }
+                                fk = fk + 1;
+                            }
+                        }
+                        fj = fj + 1;
+                    }
+                }
+                ci = ci + 1;
+            }
+        }
+        i = 0;
+        while i < len(prog.kids) {
+            let n3: Node = prog.kids[i];
+            if n3.kind == 3 && contract_clause(n3, 58).kind == 58 {
+                let sname: str = split_tparams(n3.name)[0];
+                if str_in_arr(sname, refs) {
+                    fail_at(n3.line, n3.col, "invariants are not supported on the " + c.target + " backend in v1 (struct '" + sname + "' has an invariant); use the native backend");
+                }
+            }
+            i = i + 1;
+        }
+    }
     return 0;
+}
+
+// Function or impl-method node by (mangled) name.
+fn contract_find_body(prog: Node, name: str) -> Node {
+    let top: Node = contract_find_fn(prog, name);
+    if top.kind == 2 {
+        return top;
+    }
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        if prog.kids[i].kind == 6 {
+            let mut j: int = 0;
+            while j < len(prog.kids[i].kids) {
+                if prog.kids[i].name + "__" + prog.kids[i].kids[j].name == name {
+                    return prog.kids[i].kids[j];
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return new_node(0, 0, 0);
+}
+
+fn contract_type_tokens(t: str) -> [str] {
+    let mut out: [str] = [];
+    let mut cur: str = "";
+    let mut i: int = 0;
+    while i < len(t) {
+        let ch: str = substr(t, i, 1);
+        if infer_find_str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", ch) >= 0 {
+            cur = cur + ch;
+        } else {
+            if cur != "" {
+                push(out, cur);
+                cur = "";
+            }
+        }
+        i = i + 1;
+    }
+    if cur != "" {
+        push(out, cur);
+    }
+    return out;
+}
+
+fn contract_ref_scan(node: Node, refs0: [str]) -> [str] {
+    let mut refs: [str] = refs0;
+    if node.kind == 31 {
+        if !str_in_arr(node.name, refs) {
+            push(refs, node.name);
+        }
+    }
+    if node.kind == 10 && node.sval != "" {
+        let toks: [str] = contract_type_tokens(node.sval);
+        let mut ti: int = 0;
+        while ti < len(toks) {
+            if !str_in_arr(toks[ti], refs) {
+                push(refs, toks[ti]);
+            }
+            ti = ti + 1;
+        }
+    }
+    if node.kind == 47 {
+        let rtoks: [str] = contract_type_tokens(node.sval);
+        let mut ti2: int = 0;
+        while ti2 < len(rtoks) {
+            if !str_in_arr(rtoks[ti2], refs) {
+                push(refs, rtoks[ti2]);
+            }
+            ti2 = ti2 + 1;
+        }
+        let mut pi: int = 0;
+        while pi < len(node.kids) - 1 {
+            if node.kids[pi].kind == 43 {
+                let ptoks: [str] = contract_type_tokens(node.kids[pi].sval);
+                let mut pj: int = 0;
+                while pj < len(ptoks) {
+                    if !str_in_arr(ptoks[pj], refs) {
+                        push(refs, ptoks[pj]);
+                    }
+                    pj = pj + 1;
+                }
+            }
+            pi = pi + 1;
+        }
+    }
+    let mut i: int = 0;
+    while i < len(node.kids) {
+        refs = contract_ref_scan(node.kids[i], refs);
+        i = i + 1;
+    }
+    return refs;
 }
 
 
@@ -15962,6 +16834,7 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
     // boundary (load_merged records them; test harnesses pass []).
     c.fn_files = fn_files;
     c = collect_defs(c, p);
+    contract_check_structs(c, p);
     contract_reject_backend(c, p);
     let mut i: int = 0;
     while i < len(p.kids) {

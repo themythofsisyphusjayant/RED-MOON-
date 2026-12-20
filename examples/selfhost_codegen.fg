@@ -121,6 +121,10 @@ struct HCodegen {
     contract_reqs: [str];
     contract_ensures: [Node];
     contract_in_ensures: bool;
+    // Invariants v1: invariant clause node per struct name
+    // (parallel arrays; clause name = struct, sval = text).
+    inv_names: [str];
+    inv_clauses: [Node];
     struct_names: [str];
     struct_fields: [str];
     struct_tparams: [str];
@@ -654,7 +658,7 @@ fn cg_map_put_first(m0: CGStrMap, key: str, val: int) -> CGStrMap {
 }
 
 fn cg_new(inf: HInfer) -> HCodegen {
-    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], contract_reqs: [], contract_ensures: [], contract_in_ensures: false, struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
+    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], contract_reqs: [], contract_ensures: [], contract_in_ensures: false, inv_names: [], inv_clauses: [], struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
     // Speed step 4: pre-sized buckets (funcs ~419 in the
     // codegen wrap; structs gain concrete mangled names during
     // generation, so the struct map starts at 2048). The array
@@ -1244,13 +1248,23 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
             let mut j: int = 0;
             while j < len(n.kids) {
                 let f: Node = n.kids[j];
-                let one: str = f.name + ":" + f.sval;
-                if enc == "" {
-                    enc = one;
-                } else {
-                    enc = enc + "~" + one;
+                // Invariants v1: kind-58 clause kid is no field.
+                if f.kind == 44 {
+                    let one: str = f.name + ":" + f.sval;
+                    if enc == "" {
+                        enc = one;
+                    } else {
+                        enc = enc + "~" + one;
+                    }
                 }
                 j = j + 1;
+            }
+            let inv_clause: Node = contract_clause(n, 58);
+            if inv_clause.kind == 58 {
+                let mut cl: Node = inv_clause;
+                cl.name = sp[0];
+                push(g.inv_names, sp[0]);
+                push(g.inv_clauses, cl);
             }
             push(g.struct_names, sp[0]);
             push(g.struct_fields, enc);
@@ -1850,6 +1864,79 @@ fn cg_contract_generic_site_arg(g: HCodegen, name: str, site: str) -> str {
 // as this contract failure. Facts/cache are cleared for the
 // clause so no body proof leaks into it, and the measurement
 // toggles do not disable clause-internal checks.
+fn cg_inv_clause(g: HCodegen, name: str) -> Node {
+    let mut i: int = 0;
+    while i < len(g.inv_names) {
+        if g.inv_names[i] == name {
+            return g.inv_clauses[i];
+        }
+        i = i + 1;
+    }
+    return new_node(0, 0, 0);
+}
+
+fn cg_inv_msg(g: HCodegen, clause: Node, line: int) -> str {
+    let mut site: str = "line " + itoa(line);
+    if g.current_file != "" {
+        site = cg_contract_basename(g.current_file) + ":" + itoa(line);
+    }
+    return cg_c_str_literal("contract failed: invariant of " + clause.name + " broken (" + clause.sval + ") at " + site, false);
+}
+
+// Invariants v1: after a field/index assignment, check every
+// invariant-typed container prefix of the target chain,
+// innermost first. `limit` is how many prefixes are
+// containers (all for index assignment, all but the last for
+// field assignment); proved depths ride in stmt.sval.
+fn cg_emit_invariant_checks(g0: HCodegen, stmt: Node, chain: Node, limit: int) -> HCodegen {
+    let mut g: HCodegen = g0;
+    if len(g.inv_names) == 0 {
+        return g;
+    }
+    let mut rev: [Node] = [];
+    let mut cur: Node = chain;
+    while cur.kind == 32 {
+        push(rev, cur);
+        cur = cur.kids[0];
+    }
+    if cur.kind != 34 {
+        return g;
+    }
+    let mut prefixes: [Node] = [cur];
+    let mut i: int = len(rev) - 1;
+    while i >= 0 {
+        push(prefixes, rev[i]);
+        i = i - 1;
+    }
+    let mut depth: int = limit - 1;
+    while depth >= 0 {
+        if !effect_depth_proved(stmt.sval, depth) {
+            let node: Node = prefixes[depth];
+            let clause: Node = cg_inv_clause(g, cg_expr_type(g, node));
+            if clause.kind == 58 {
+                let bout: CGExpr = cg_gen_expr(g, node);
+                g = bout.g;
+                let mut cl: Node = clause;
+                cl.label = bout.code;
+                let msg: str = cg_inv_msg(g, cl, stmt.line);
+                g = cg_emit_contract_check(g, cl, msg, false, false);
+            }
+        }
+        depth = depth - 1;
+    }
+    return g;
+}
+
+fn cg_chain_len(chain: Node) -> int {
+    let mut n: int = 1;
+    let mut cur: Node = chain;
+    while cur.kind == 32 {
+        n = n + 1;
+        cur = cur.kids[0];
+    }
+    return n;
+}
+
 fn cg_emit_contract_check(g0: HCodegen, clause: Node, msg_code: str, is_ensures: bool, guard_site: bool) -> HCodegen {
     let mut g: HCodegen = g0;
     let saved_fact_names: [str] = g.fact_names;
@@ -1859,6 +1946,7 @@ fn cg_emit_contract_check(g0: HCodegen, clause: Node, msg_code: str, is_ensures:
     let saved_no_bounds: bool = g.no_bounds_checks;
     let saved_no_overflow: bool = g.no_overflow_checks;
     let saved_in_ensures: bool = g.contract_in_ensures;
+    let saved_ensures: [Node] = g.contract_ensures;
     g.fact_names = cg_trunc_str(g.fact_names, 0);
     g.fact_los = cg_trunc_int(g.fact_los, 0);
     g.fact_his = cg_trunc_int(g.fact_his, 0);
@@ -1866,8 +1954,14 @@ fn cg_emit_contract_check(g0: HCodegen, clause: Node, msg_code: str, is_ensures:
     g.no_bounds_checks = false;
     g.no_overflow_checks = false;
     g.contract_in_ensures = is_ensures;
+    if clause.kind == 58 {
+        // Invariants v1: the clause rides the ensures slot so
+        // Var generation maps bare field names to the base.
+        g.contract_ensures = [clause];
+    }
     let cout: CGExpr = cg_gen_expr(g, clause.kids[0]);
     g = cout.g;
+    g.contract_ensures = saved_ensures;
     g.fact_names = saved_fact_names;
     g.fact_los = saved_fact_los;
     g.fact_his = saved_fact_his;
@@ -5492,6 +5586,14 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         if e.name == "result" && g.contract_in_ensures {
             return CGExpr { g: g, code: "__forge_ret" };
         }
+        // Invariants v1: a bare field name inside the clause
+        // reads through the base in the clause node's label.
+        if len(g.contract_ensures) > 0 && g.contract_ensures[0].kind == 58 {
+            let enc: str = cg_struct_fields_concrete(g, g.contract_ensures[0].name);
+            if infer_field_type(enc, e.name) != "" {
+                return CGExpr { g: g, code: "(" + g.contract_ensures[0].label + ")." + e.name };
+            }
+        }
         // Bare enum variant: payload-less enum -> bare name;
         // payload enum, payload-less variant -> tagged struct;
         // payload variant as a value -> error (write V(v)).
@@ -5907,7 +6009,45 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
             push(parts, "." + field.name + " = " + conv.code);
             i = i + 1;
         }
-        return CGExpr { g: g, code: "(" + cg_c_type(g, conc) + "){ " + join(parts, ", ") + " }" };
+        let compound: str = "(" + cg_c_type(g, conc) + "){ " + join(parts, ", ") + " }";
+        // Invariants v1: construction check (proved sites emit
+        // the bare literal; fast mode is Python-dispatched).
+        let inv_clause: Node = cg_inv_clause(g, e.name);
+        if inv_clause.kind == 58 && !e.has_nul {
+            g.assign_counter = g.assign_counter + 1;
+            let temp: str = "__forge_inv" + itoa(g.assign_counter);
+            let mut cl: Node = inv_clause;
+            cl.label = temp;
+            let msg: str = cg_inv_msg(g, cl, e.line);
+            let saved_ensures: [Node] = g.contract_ensures;
+            let saved_in_ensures: bool = g.contract_in_ensures;
+            let saved_fact_names: [str] = g.fact_names;
+            let saved_fact_los: [int] = g.fact_los;
+            let saved_fact_his: [int] = g.fact_his;
+            let saved_check_keys: [str] = g.check_keys;
+            let saved_no_bounds: bool = g.no_bounds_checks;
+            let saved_no_overflow: bool = g.no_overflow_checks;
+            g.contract_ensures = [cl];
+            g.contract_in_ensures = false;
+            g.fact_names = cg_trunc_str(g.fact_names, 0);
+            g.fact_los = cg_trunc_int(g.fact_los, 0);
+            g.fact_his = cg_trunc_int(g.fact_his, 0);
+            g.check_keys = cg_trunc_str(g.check_keys, 0);
+            g.no_bounds_checks = false;
+            g.no_overflow_checks = false;
+            let cout: CGExpr = cg_gen_expr(g, cl.kids[0]);
+            g = cout.g;
+            g.contract_ensures = saved_ensures;
+            g.contract_in_ensures = saved_in_ensures;
+            g.fact_names = saved_fact_names;
+            g.fact_los = saved_fact_los;
+            g.fact_his = saved_fact_his;
+            g.check_keys = saved_check_keys;
+            g.no_bounds_checks = saved_no_bounds;
+            g.no_overflow_checks = saved_no_overflow;
+            return CGExpr { g: g, code: "({ " + cg_c_type(g, conc) + " " + temp + " = " + compound + "; forge_contract_ctx = " + msg + "; if (!(" + cout.code + ")) { forge_fail(" + msg + ", FORGE_FAIL_CONTRACT); } forge_contract_ctx = NULL; " + temp + "; })" };
+        }
+        return CGExpr { g: g, code: compound };
     }
     if e.kind == 37 {
         // TupleIndex (codegen.py:3691): kids = [base].
@@ -8737,6 +8877,8 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         if field_path != "" {
             g = cg_moved_discard(g, field_path);
         }
+        // Invariants v1: re-check container prefixes.
+        g = cg_emit_invariant_checks(g, st, target, cg_chain_len(target) - 1);
         return g;
     }
     if st.kind == 12 {
@@ -8905,6 +9047,11 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             } else {
                 g = cg_emit(g, set_fn + "(&" + base_code + ", " + idxs + ", " + val + ");");
             }
+        }
+        // Invariants v1: index assignment through a field
+        // re-checks the container structs.
+        if inner.kind == 34 || inner.kind == 32 {
+            g = cg_emit_invariant_checks(g, st, inner, cg_chain_len(inner));
         }
         return g;
     }
@@ -10521,6 +10668,9 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
     let mut hci: int = 0;
     while hci < len(prog.kids) {
         if prog.kids[hci].kind == 2 && contract_has_clause(prog.kids[hci]) {
+            has_contracts = true;
+        }
+        if prog.kids[hci].kind == 3 && contract_clause(prog.kids[hci], 58).kind == 58 {
             has_contracts = true;
         }
         hci = hci + 1;

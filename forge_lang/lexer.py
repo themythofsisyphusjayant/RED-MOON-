@@ -8,9 +8,9 @@ KEYWORDS = {"fn", "let", "mut", "if", "else", "while", "for", "in",
             "enum", "match", "spawn", "extern", "break", "continue",
             "trait", "impl", "type", "newtype", "opaque", "readonly",
             "defer", "yield",
-            # Contracts v1: clause keywords. `invariant` is
-            # reserved from day one (struct/loop invariants are
-            # v2); using it is a named parse error.
+            # Contracts v1: clause keywords. Invariants v1:
+            # `invariant` is the struct invariant clause keyword
+            # (loop invariants remain a future version).
             # Effect levels: `effect` clause keyword (the level
             # names total/never_panics/unconfined stay ordinary
             # identifiers everywhere else).

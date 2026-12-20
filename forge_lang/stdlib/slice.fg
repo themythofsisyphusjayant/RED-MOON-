@@ -2,6 +2,7 @@ struct Slice {
     arr: [int];
     off: int;
     len: int;
+    invariant off >= 0 && len >= 0 && off + len <= len(arr);
 }
 
 fn slice_of(arr: [int], off: int, len: int) -> Slice

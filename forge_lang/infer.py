@@ -41,6 +41,14 @@ class Infer:
         return mangled in self.structs or t in self.structs
 
     def run(self, program):
+        # Invariants v1: clause expressions need types for
+        # codegen; the fields are in scope by bare name.
+        for sd in (getattr(program, "structs", None) or []):
+            if getattr(sd, "invariant", None) is not None:
+                self.scopes = [dict(sd.fields)]
+                self.current_ret = "void"
+                self.walk_expr(sd.invariant)
+                self.scopes = []
         for fn in program.funcs:
             if getattr(fn, "is_extern", False):
                 continue

@@ -1,6 +1,7 @@
 struct Rat {
     num: int;
     den: int;
+    invariant den > 0;
 }
 
 fn rat_gcd(a: int, b: int) -> int {

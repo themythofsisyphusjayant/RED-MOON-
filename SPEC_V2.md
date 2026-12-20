@@ -118,7 +118,26 @@ and field assignment requires the outermost variable to be
 owned copy, `xs[i].field` reads the field directly, `push` and
 index assignment work, and freeing an array frees its elements'
 owned fields. Recursive structs are rejected for now, and struct
-arrays are not yet on WASM or big32 (clear errors there). Parser note: `Name { field: value }` is only treated as
+arrays are not yet on WASM or big32 (clear errors there).
+A struct may carry one `invariant` clause after its fields
+— a pure bool expression over the fields by bare name
+(same purity rules as contract clauses; `result` is not
+available, generic structs reject it by name in v1). It is
+checked in safe mode at construction and after field or
+index-through-field mutation (every struct-typed container
+prefix of the target, innermost first), aborting with
+"contract failed: invariant of Name broken (clause) at
+file:line"; `try_call` does not catch it. The contract
+prover may use the invariant as a fact for parameters and
+bindings of that struct type, eliding proved construction/
+assignment sites and the bounds/division checks it
+discharges; `--dump-contracts` lists `struct Name
+invariant: PROVED at P sites, RUNTIME at R`. Fast mode
+strips the checks. Native and freestanding runtime-check;
+big32/WASM/CUDA reject reachable invariant structs by name.
+Extern-returned structs are trusted; mutating a shared
+array through a field is re-checked only at the next field
+assignment or construction. Parser note: `Name { field: value }` is only treated as
 a struct literal when the brace is followed by `field:` or `}` —
 so `for v in xs {` and `if x {` still parse as blocks.
 
@@ -140,7 +159,8 @@ Forge -> C -> `cc` -> native binary, with `-lm` linked.
   indexing, readable runtime errors.
 * Fast mode (`--mode fast`): `-O3 -march=native`, unchecked
   arithmetic and indexing. Contract clauses (`requires` /
-  `ensures`, checked with blame in safe mode) are stripped
+  `ensures` and struct `invariant`s, checked with blame in
+  safe mode) are stripped
   entirely: promises are trusted, not checked. The binary is
   less portable and can wrap, crash, or read out of bounds on
   bad input. Use it only for hot code you have already
@@ -196,7 +216,10 @@ Inference is conservative and only widens; contract-proved
 bounds/division sites and proved `requires` call sites
 discharge their panic source, while an unproved `requires`
 check is the caller's panic source and an unproved `ensures`
-check is the callee's. A top-level function may declare
+check is the callee's; an unproved invariant check
+(construction or mutation site) is likewise a panic source
+in the function containing the site, and a proved site is
+free. A top-level function may declare
 `effect total`, `effect never_panics`, or `effect
 unconfined` between its return type and body, after any
 `requires`/`ensures` clauses (that order is pinned).
@@ -218,7 +241,8 @@ The contracted standard-library surface lives apart from
 the code: `specs/stdlib.md` lists every top-level stdlib
 function carrying a contract or a declared effect level —
 signature, `requires`/`ensures` clauses, declared level
-and inferred level — so the promise can be read without
+and inferred level — and every struct carrying an
+`invariant` clause, so the promise can be read without
 reading the body. It is generated from the `.fg` sources
 by `python3 tools/gen_specs.py` (real parser, clause text
 rendered by the formatter, inferred levels from the same
@@ -228,9 +252,10 @@ Do not hand-edit it: `tests/test_specs_v1.py` regenerates
 the file and byte-compares it, so a source change without
 regeneration, or a hand edit, fails the test suite.
 Regenerate after changing any contracted stdlib function
-with `python3 tools/gen_specs.py` (`--check` verifies
-without writing). Only top-level functions are listed,
-matching the v1 contract/effect declaration scope.
+or invariant struct with `python3 tools/gen_specs.py`
+(`--check` verifies without writing). Only top-level
+functions and structs are listed, matching the v1
+contract/effect/invariant declaration scope.
 
 ## 7. What v2 deliberately lacks (next phases)
 

@@ -163,6 +163,9 @@ class Formatter:
             self.emit(0, f"struct {sd.name}{tp} {{")
             for fname, ftype in sd.fields:
                 self.emit(1, f"{fname}: {ftype};")
+            if getattr(sd, "invariant", None) is not None:
+                # Invariants v1: one clause line after the fields.
+                self.emit(1, f"invariant {fmt_expr(sd.invariant)};")
             self.emit(0, "}")
             self.emit(0)
         for ed in (prog.enums or []):

@@ -20,6 +20,10 @@ class StructDef:
     line: int
     col: int
     type_params: list = None  # [param name] for generic structs
+    # Invariants v1: the invariant clause expression (None when
+    # absent), a pure bool expression over the fields by bare
+    # name. Last field so positional construction keeps working.
+    invariant: object = None
 
 
 @dataclass
@@ -725,37 +729,45 @@ _CONTRACT_BINOPS = {"+", "-", "*", "/", "%",
                     "&&", "||"}
 
 
-def contract_purity_error(expr, allow_result):
+def contract_purity_error(expr, allow_result, kind="contract"):
+    # kind is "contract" (requires/ensures) or "invariant"
+    # (struct invariant clause); the purity rules are identical,
+    # only the blame wording differs. For an invariant,
+    # allow_result is true only when a field is literally named
+    # result (the parser knows the fields by then).
     if isinstance(expr, (IntLit, FloatLit, StrLit, BoolLit)):
         return None
     if isinstance(expr, Var):
         if expr.name == "result" and not allow_result:
+            if kind == "invariant":
+                return ("'result' is not available in an "
+                        "invariant clause", expr.line, expr.col)
             return ("'result' is only available in an ensures clause",
                     expr.line, expr.col)
         return None
     if isinstance(expr, BinOp):
         if expr.op not in _CONTRACT_BINOPS:
-            return ("contract expression must be pure in v1",
+            return (f"{kind} expression must be pure in v1",
                     expr.line, expr.col)
-        return (contract_purity_error(expr.left, allow_result)
-                or contract_purity_error(expr.right, allow_result))
+        return (contract_purity_error(expr.left, allow_result, kind)
+                or contract_purity_error(expr.right, allow_result, kind))
     if isinstance(expr, UnaryOp):
         if expr.op not in ("-", "!"):
-            return ("contract expression must be pure in v1",
+            return (f"{kind} expression must be pure in v1",
                     expr.line, expr.col)
-        return contract_purity_error(expr.expr, allow_result)
+        return contract_purity_error(expr.expr, allow_result, kind)
     if isinstance(expr, Call):
         # len(...) is the one pure builtin a clause may use.
         if expr.name != "len" or len(expr.args) != 1:
-            return ("contract expression must be pure in v1",
+            return (f"{kind} expression must be pure in v1",
                     expr.line, expr.col)
-        return contract_purity_error(expr.args[0], allow_result)
+        return contract_purity_error(expr.args[0], allow_result, kind)
     if isinstance(expr, FieldAccess):
-        return contract_purity_error(expr.base, allow_result)
+        return contract_purity_error(expr.base, allow_result, kind)
     if isinstance(expr, TupleIndex):
-        return contract_purity_error(expr.base, allow_result)
+        return contract_purity_error(expr.base, allow_result, kind)
     if isinstance(expr, Index):
-        return (contract_purity_error(expr.base, allow_result)
-                or contract_purity_error(expr.index, allow_result))
-    return ("contract expression must be pure in v1",
+        return (contract_purity_error(expr.base, allow_result, kind)
+                or contract_purity_error(expr.index, allow_result, kind))
+    return (f"{kind} expression must be pure in v1",
             getattr(expr, "line", 0), getattr(expr, "col", 0))

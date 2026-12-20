@@ -1,0 +1,34 @@
+struct Account {
+    balance: int;
+    cap: int;
+    invariant balance >= 0 && balance <= cap;
+}
+
+struct Buf {
+    data: [int];
+    n: int;
+    invariant n > 0 && n <= len(data);
+}
+
+impl Account {
+    fn withdraw(a: Account, amount: int) -> Account {
+        let mut next: Account = a;
+        next.balance = a.balance - amount;
+        return next;
+    }
+}
+
+fn last(b: Buf) -> int {
+    return b.data[b.n - 1];
+}
+
+fn main() -> int {
+    let mut acct: Account = Account { balance: 50, cap: 100 };
+    acct.balance = 70;
+    println(acct.balance);
+    let poorer: Account = acct.withdraw(20);
+    println(poorer.balance);
+    let buf: Buf = Buf { data: [4, 8, 15], n: 3 };
+    println(last(buf));
+    return 0;
+}

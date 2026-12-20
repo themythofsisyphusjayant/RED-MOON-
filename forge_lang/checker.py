@@ -123,6 +123,23 @@ def cast_hint(got, want):
     return ""
 
 
+def _type_tokens(t):
+    """Identifier tokens of a type spelling (invariants v1
+    backend reference scan): "Result<Account, str>" ->
+    {"Result", "Account", "str"}."""
+    out = set()
+    cur = ""
+    for ch in t or "":
+        if ch.isalnum() or ch == "_":
+            cur += ch
+        elif cur:
+            out.add(cur)
+            cur = ""
+    if cur:
+        out.add(cur)
+    return out
+
+
 def elem_type(arr_type):
     from .sizedarrays import is_sized_array, sized_elem
     if is_readonly(arr_type):
@@ -505,6 +522,42 @@ class Checker:
                                      f"struct '{sd.name}' field '{fname}' cannot be "
                                      f"'{ftype}'", sd.line, sd.col)
             self.current_type_params = []
+            # Invariants v1: validate the clause with the fields
+            # in scope by bare name. Generic structs are a named
+            # v1 rejection (the clause would need per-instantiation
+            # checking like a generic contract; deferred).
+            invariant = getattr(sd, "invariant", None)
+            if invariant is not None:
+                if getattr(sd, "type_params", None):
+                    raise ForgeError(
+                        f"invariants are not supported on generic "
+                        f"structs in v1 (struct '{sd.name}')",
+                        sd.line, sd.col)
+                saved = (self.scopes, self.current_ret,
+                         self.current_fn, self.current_file,
+                         self.moved, self.moved_fields, self.pinned,
+                         self.unresolved)
+                try:
+                    self.scopes = [{f: (t, False)
+                                    for f, t in sd.fields}]
+                    self.current_ret = "void"
+                    self.current_fn = None
+                    self.current_file = ""
+                    self.moved = set()
+                    self.moved_fields = set()
+                    self.pinned = set()
+                    self.unresolved = {}
+                    t = self.check_expr(invariant)
+                    if t != "bool":
+                        raise ForgeError(
+                            f"invariant clause of '{sd.name}' must "
+                            f"be bool, got {t}",
+                            invariant.line, invariant.col)
+                finally:
+                    (self.scopes, self.current_ret, self.current_fn,
+                     self.current_file, self.moved,
+                     self.moved_fields, self.pinned,
+                     self.unresolved) = saved
             # Cycle check: follow struct-typed fields.
             stack = [sd.name]
             visited = set()
@@ -2135,16 +2188,24 @@ class Checker:
         """big32/WASM/CUDA have no contract runtime in v1: a
         contracted function reachable from main is a named
         rejection, never a silently dropped clause. An unused
-        contracted stdlib function does not break the backend."""
+        contracted stdlib function does not break the backend.
+        Invariants v1: same rule for an invariant struct
+        referenced (literal or type mention, closed over struct
+        field types) from a reachable function."""
         if self.target.target not in ("big32", "wasm", "cuda"):
             return
         contracted = {fn.name for fn in self.program.funcs
                       if getattr(fn, "requires", None) is not None
                       or getattr(fn, "ensures", None) is not None}
-        if not contracted:
+        inv_structs = [sd for sd in
+                       (getattr(self.program, "structs", None) or [])
+                       if getattr(sd, "invariant", None) is not None]
+        if not contracted and not inv_structs:
             return
         # Reachability from main over direct calls, spawn,
-        # try_call callees and bare fn-value names.
+        # try_call callees and bare fn-value names. A method
+        # call reaches every same-named method (over-approx:
+        # the receiver type is not tracked here).
         seen = set()
         work = ["main"] if "main" in self.funcs else list(self.funcs)
         while work:
@@ -2166,6 +2227,11 @@ class Checker:
                         work.append(node.name)
                 elif isinstance(node, A.Var) and node.name in self.funcs:
                     work.append(node.name)
+                elif isinstance(node, A.MethodCall):
+                    suffix = "__" + node.method
+                    for fname in self.funcs:
+                        if fname.endswith(suffix):
+                            work.append(fname)
                 if isinstance(node, (list, tuple)):
                     stack.extend(node)
                 elif hasattr(node, "__dict__"):
@@ -2181,6 +2247,51 @@ class Checker:
                     f"(function '{fn.name}' has a contract); "
                     f"use the native backend",
                     fn.line, fn.col)
+        if inv_structs:
+            referenced = set()
+            for fn in self.program.funcs:
+                if fn.name not in seen:
+                    continue
+                for _pn, pt in fn.params:
+                    referenced |= _type_tokens(pt)
+                referenced |= _type_tokens(fn.ret)
+                stack = [fn.body]
+                while stack:
+                    node = stack.pop()
+                    if isinstance(node, A.StructLit):
+                        referenced.add(node.name)
+                    elif isinstance(node, A.Let) and node.ann:
+                        referenced |= _type_tokens(node.ann)
+                    elif isinstance(node, A.Lambda):
+                        for _pn, pt in node.params:
+                            referenced |= _type_tokens(pt)
+                        referenced |= _type_tokens(node.ret)
+                    if isinstance(node, (list, tuple)):
+                        stack.extend(node)
+                    elif hasattr(node, "__dict__"):
+                        for v in vars(node).values():
+                            if isinstance(v, (list, tuple)) \
+                                    or hasattr(v, "__dict__"):
+                                stack.append(v)
+            # Close over struct field types: referencing Outer
+            # references the invariant Inner it contains.
+            changed = True
+            while changed:
+                changed = False
+                for sname in list(referenced):
+                    for ftype in self.structs.get(sname, {}).values():
+                        for tok in _type_tokens(ftype):
+                            if tok not in referenced:
+                                referenced.add(tok)
+                                changed = True
+            for sd in inv_structs:
+                if sd.name in referenced:
+                    raise ForgeError(
+                        f"invariants are not supported on the "
+                        f"{self.target.target} backend in v1 "
+                        f"(struct '{sd.name}' has an invariant); "
+                        f"use the native backend",
+                        sd.line, sd.col)
 
     def _check_contracts(self, fn):
         """Validate a function's contract clauses: reserved

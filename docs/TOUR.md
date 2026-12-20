@@ -136,9 +136,46 @@ checked. A kept contract proves only the promise that was
 written, not the promise that should have been written — this
 is not a verified language. v1 limits: top-level functions
 only (no methods, closures, nested or extern functions),
-`invariant` and `old(...)` are reserved for a later version,
-and big32/WASM/CUDA reject reachable contracted functions by
+`old(...)` is reserved for a later version, and
+big32/WASM/CUDA reject reachable contracted functions by
 name instead of dropping clauses silently.
+
+### Invariants
+
+A struct may carry one `invariant` clause after its fields
+(`examples/invariants_demo.fg`): a pure bool expression over
+the fields by bare name, the struct's promise about itself.
+
+```qasida
+struct Account {
+    balance: int;
+    cap: int;
+    invariant balance >= 0 && balance <= cap;
+}
+```
+
+It is checked at construction (every struct literal) and
+after field mutation — including nested containers
+(`outer.inner.balance = ...` re-checks `inner`, then
+`outer`) and index assignment through a field
+(`buf.data[0] = ...` re-checks `buf`). Because methods take
+the receiver by value, a mutating method's field assignments
+are its boundary check. Breaking the invariant aborts in
+safe mode blaming the site that broke it: "invariant of
+Account broken (balance >= 0 && balance <= cap) at
+file:line". Inside functions taking the struct, the prover
+may use the invariant as a fact, so `n > 0 && n <=
+len(data)` discharges the bounds check in `b.data[b.n - 1]`;
+`--dump-contracts` also lists `struct Name invariant:
+PROVED at P sites, RUNTIME at R`. Fast mode strips the
+checks, like contract checks. v1 limits: no invariants on
+generic structs (named rejection), one clause per struct
+(join with `&&`), fields before the clause, `result` is not
+available, and big32/WASM/CUDA reject reachable invariant
+structs by name. Extern-returned structs are trusted, and
+mutating a shared array through a field (`push(a.items, x)`)
+is not re-checked until the next field assignment or
+construction.
 
 ### Effect levels
 
@@ -184,8 +221,8 @@ reachability, not a verified language.
 You do not have to read a stdlib body to know its
 promise. `specs/stdlib.md` collects every contracted or
 effect-declared stdlib function — signature, clauses,
-declared and inferred effect levels — in one generated
-file. It is extracted from the sources by
+declared and inferred effect levels — and every invariant
+struct, in one generated file. It is extracted from the sources by
 `python3 tools/gen_specs.py`, never hand-edited: the
 test suite regenerates it and byte-compares, so if a
 contract changes and the specs are not regenerated, the

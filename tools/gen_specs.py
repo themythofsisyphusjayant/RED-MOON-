@@ -45,7 +45,7 @@ STDLIB_DIR = os.path.join(ROOT, "forge_lang", "stdlib")
 SPECS_PATH = os.path.join(ROOT, "specs", "stdlib.md")
 REGEN_CMD = "python3 tools/gen_specs.py"
 
-HEADER = """# Qasida stdlib specs — contracted functions
+HEADER = """# Qasida stdlib specs — contracted functions and invariant structs
 
 <!-- GENERATED FILE — DO NOT EDIT.
      Regenerate with: python3 tools/gen_specs.py
@@ -55,7 +55,8 @@ HEADER = """# Qasida stdlib specs — contracted functions
 
 Every top-level standard-library function that carries a
 contract (`requires` / `ensures`) or a declared effect
-level, extracted from `forge_lang/stdlib/*.fg` so the
+level, and every struct that carries an `invariant`
+clause, extracted from `forge_lang/stdlib/*.fg` so the
 promise can be read without reading the body.
 
 - `requires` is the caller's promise, checked at entry in
@@ -77,6 +78,12 @@ promise can be read without reading the body.
 Functions without contracts or a declared level are not
 listed; their inferred levels are available per module
 via `qasida check --dump-effects <file>`.
+
+- `invariant` is a struct's promise about its own fields,
+  checked at construction and after field mutation in
+  safe mode; breaking it blames the site that broke it.
+  Inside functions taking the struct, the prover may use
+  the invariant as a fact.
 """
 
 
@@ -98,6 +105,23 @@ def collect(stdlib_dir=STDLIB_DIR):
             if (fn.requires is not None or fn.ensures is not None
                     or fn.effect is not None):
                 entries.append((name, fn))
+    entries.sort(key=lambda e: (e[0], e[1].name))
+    return entries
+
+
+def collect_structs(stdlib_dir=STDLIB_DIR):
+    """[(module, struct)] for every top-level stdlib struct
+    with an invariant clause, sorted by (module, name)."""
+    entries = []
+    for name in sorted(os.listdir(stdlib_dir)):
+        if not name.endswith(".fg"):
+            continue
+        path = os.path.join(stdlib_dir, name)
+        with open(path, encoding="utf-8") as f:
+            prog = parse(f.read())
+        for sd in prog.structs:
+            if getattr(sd, "invariant", None) is not None:
+                entries.append((name, sd))
     entries.sort(key=lambda e: (e[0], e[1].name))
     return entries
 
@@ -130,7 +154,9 @@ def signature(fn):
     return f"fn {fn.name}{type_params}({params}){ret}"
 
 
-def render(entries, stdlib_dir=STDLIB_DIR):
+def render(entries, stdlib_dir=STDLIB_DIR, struct_entries=None):
+    if struct_entries is None:
+        struct_entries = collect_structs(stdlib_dir)
     levels_by_module = {}
     for module, _fn in entries:
         if module not in levels_by_module:
@@ -139,7 +165,8 @@ def render(entries, stdlib_dir=STDLIB_DIR):
     lines = [HEADER]
     lines.append(f"{len(entries)} contracted/declared "
                  f"function(s) in "
-                 f"{len(levels_by_module)} module(s).\n")
+                 f"{len(levels_by_module)} module(s); "
+                 f"{len(struct_entries)} invariant struct(s).\n")
     current = None
     for module, fn in entries:
         if module != current:
@@ -163,6 +190,19 @@ def render(entries, stdlib_dir=STDLIB_DIR):
         declared = f"`{fn.effect}`" if fn.effect else "none"
         lines.append(f"- Declared effect: {declared}")
         lines.append(f"- Inferred effect: {inferred}\n")
+    current = None
+    for module, sd in struct_entries:
+        if module != current:
+            current = module
+            lines.append(f"## `forge_lang/stdlib/{module}` — invariant structs\n")
+        lines.append(f"### `{sd.name}`\n")
+        lines.append("```qasida")
+        lines.append(f"struct {sd.name} {{")
+        for fname, ftype in sd.fields:
+            lines.append(f"    {fname}: {ftype};")
+        lines.append(f"    invariant {fmt_expr(sd.invariant)};")
+        lines.append("}")
+        lines.append("```\n")
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
@@ -213,7 +253,8 @@ def main(argv=None):
     with open(SPECS_PATH, "w", encoding="utf-8") as f:
         f.write(text)
     print(f"wrote {os.path.relpath(SPECS_PATH, ROOT)} "
-          f"({len(collect())} entries)")
+          f"({len(collect())} function entries, "
+          f"{len(collect_structs())} invariant structs)")
     return 0
 
 

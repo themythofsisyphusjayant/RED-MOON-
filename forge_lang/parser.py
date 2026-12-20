@@ -280,8 +280,9 @@ class Parser:
         lambdas, nested functions, extern functions, trait
         methods) gets a named error. Join contract conditions
         with &&. Clause expressions are pure
-        (ast_nodes.contract_purity_error). `invariant` is a
-        reserved word: struct/loop invariants are v2."""
+        (ast_nodes.contract_purity_error). `invariant` belongs
+        inside a struct declaration (invariants v1), not on a
+        function; loop invariants are a future version."""
         requires = None
         ensures = None
         ensures_tok = None
@@ -291,8 +292,8 @@ class Parser:
             kw = self.peek()
             if kw.value == "invariant":
                 raise ForgeError(
-                    "invariant clauses are not supported in v1 "
-                    "(the word is reserved for a future version)",
+                    "invariant clauses belong inside a struct "
+                    "declaration, after its fields",
                     kw.line, kw.col)
             if context == "placement":
                 if kw.value == "effect":
@@ -517,9 +518,41 @@ class Parser:
         type_params = self.parse_type_params()
         self.expect_op("{")
         fields = []
+        invariant = None
         while not self.at_op("}"):
             if self.peek().kind == "EOF":
                 raise ForgeError("unterminated struct", self.peek().line, self.peek().col)
+            if self.at_kw("invariant"):
+                # Invariants v1: one pure bool clause over the
+                # fields by bare name, after the fields, join
+                # conditions with && (the contracts purity rules).
+                ikw = self.peek()
+                self.next()
+                if invariant is not None:
+                    raise ForgeError(
+                        "duplicate invariant clause in v1 "
+                        "(join conditions with &&)",
+                        ikw.line, ikw.col)
+                invariant = self.parse_expr()
+                err = A.contract_purity_error(
+                    invariant,
+                    allow_result=any(f == "result" for f, _t in fields),
+                    kind="invariant")
+                if err is not None:
+                    raise ForgeError(err[0], err[1], err[2])
+                if self.at_op(",") or self.at_op(";"):
+                    self.next()
+                    continue
+                if self.at_op("}"):
+                    break
+                raise ForgeError(
+                    "expected ';' or '}' after the invariant clause",
+                    self.peek().line, self.peek().col)
+            if invariant is not None:
+                t = self.peek()
+                raise ForgeError(
+                    "struct fields must come before the invariant "
+                    "clause", t.line, t.col)
             fname = self.expect_ident()
             self.expect_op(":")
             ftype = self.parse_type()
@@ -532,7 +565,9 @@ class Parser:
             raise ForgeError("expected ',' or ';' between struct fields",
                              self.peek().line, self.peek().col)
         self.expect_op("}")
-        return A.StructDef(name.value, fields, kw.line, kw.col, type_params)
+        sd = A.StructDef(name.value, fields, kw.line, kw.col, type_params)
+        sd.invariant = invariant
+        return sd
 
     def parse_type(self, allow_union=True):
         # Union members are joined with " | ". A cast target parses

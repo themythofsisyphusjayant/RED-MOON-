@@ -1,4 +1,4 @@
-# Qasida stdlib specs — contracted functions
+# Qasida stdlib specs — contracted functions and invariant structs
 
 <!-- GENERATED FILE — DO NOT EDIT.
      Regenerate with: python3 tools/gen_specs.py
@@ -8,7 +8,8 @@
 
 Every top-level standard-library function that carries a
 contract (`requires` / `ensures`) or a declared effect
-level, extracted from `forge_lang/stdlib/*.fg` so the
+level, and every struct that carries an `invariant`
+clause, extracted from `forge_lang/stdlib/*.fg` so the
 promise can be read without reading the body.
 
 - `requires` is the caller's promise, checked at entry in
@@ -31,7 +32,13 @@ Functions without contracts or a declared level are not
 listed; their inferred levels are available per module
 via `qasida check --dump-effects <file>`.
 
-9 contracted/declared function(s) in 2 module(s).
+- `invariant` is a struct's promise about its own fields,
+  checked at construction and after field mutation in
+  safe mode; breaking it blames the site that broke it.
+  Inside functions taking the struct, the prover may use
+  the invariant as a fact.
+
+9 contracted/declared function(s) in 2 module(s); 4 invariant struct(s).
 
 ## `forge_lang/stdlib/operator.fg`
 
@@ -132,3 +139,54 @@ fn slice_sub(s: Slice, off: int, len: int) -> Slice
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+
+## `forge_lang/stdlib/color.fg` — invariant structs
+
+### `Rgb`
+
+```qasida
+struct Rgb {
+    r: int;
+    g: int;
+    b: int;
+    invariant r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255;
+}
+```
+
+## `forge_lang/stdlib/rat.fg` — invariant structs
+
+### `Rat`
+
+```qasida
+struct Rat {
+    num: int;
+    den: int;
+    invariant den > 0;
+}
+```
+
+## `forge_lang/stdlib/semver.fg` — invariant structs
+
+### `SemVer`
+
+```qasida
+struct SemVer {
+    major: int;
+    minor: int;
+    patch: int;
+    invariant major >= 0 && minor >= 0 && patch >= 0;
+}
+```
+
+## `forge_lang/stdlib/slice.fg` — invariant structs
+
+### `Slice`
+
+```qasida
+struct Slice {
+    arr: [int];
+    off: int;
+    len: int;
+    invariant off >= 0 && len >= 0 && off + len <= len(arr);
+}
+```
