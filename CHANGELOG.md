@@ -8,6 +8,35 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Fast compile target + baseline (20 Dec 2026):
+  `docs/COMPILE_TIME.md` publishes the measured compile-time
+  baseline and staged targets (T1 warm check/emit < 50 ms and
+  T2 cold < 100 ms met at 36 ms / 64–95 ms median on the
+  shared VM; T3 warm build < 250 ms, T4 Rattle-style
+  edit-to-binary < 100 ms, T5 large-file check < 5 s and T6
+  Python check/emit < 100 ms all explicitly not met — build
+  is dominated by `cc -O2` at ~320–350 ms of the ~383 ms warm
+  build, and the emitted-C cache does not cache the binary).
+  Reproduce with the new `tools/bench_compile.py` (5 programs
+  × hosted/Python × check/emit/build × cold/warm cache, 5
+  interleaved reps, median+min). The hosted binary is rebuilt
+  at `cc -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0` (25,162,744
+  bytes, md5 `05a54c61f4e59235df15168f1cc34365`, both `bin/`
+  and `forge_lang/bin/`), replacing the effects-slice `cc -O0`
+  binary (29,768,184 bytes) whose -O1 build was OOM-killed:
+  -O1 with Ubuntu's default `_FORTIFY_SOURCE=3` measured
+  13.54 s median checking `examples/selfhost_parse.fg` —
+  twice as slow as -O0 (6.95 s) — while -O1 with fortify off
+  (the old -O0 binary's effective setting) is 6.10 s, 12%
+  faster, and 6–13% faster on cold small-program check/emit.
+  Emitted C byte-identical across -O0/-O1/Python on probes;
+  no language or compiler semantics change. Gates: bootstrap
+  7/7, corpus 99/99, regression 62/62, contracts/effects/
+  specs/agent-skill own tests ALL PASS, hosted suite 232/239
+  (7 known fails only; `run_tests.py` flake passed), ASan
+  program-side leak-clean both compilers. Pointer from README.
+  Top-500 HAVE stays 428/500.
+
 - Agent skill v1 (20 Dec 2026): `skills/qasida/SKILL.md`
   teaches AI models to write correct Qasida — run/check/fmt
   commands (hosted compiler default, `--python` first for
