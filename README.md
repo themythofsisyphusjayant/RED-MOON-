@@ -167,7 +167,7 @@ flowchart LR
 
 **Self-hosting, verified.** The hosted compiler bootstraps byte-identically (7/7 bootstrap emits byte-identical at the 2.3.0 bar), and every release fix is verified against the full bar: corpus 99/99, regression 62/62, fuzz 86/86 in both modes, parity 96/96, full suite PASS under both compilers. The two compilers are kept in lockstep — a hosted emit that disagrees with the Python emit is a bug, not a difference of opinion.
 
-**Modes.** Safe mode is the default: checked integer arithmetic, bounds-checked indexing, and runtime contract checks (`requires`/`ensures` clauses, with caller/callee blame), aborting with a readable message instead of wrapping or crashing. Fast mode (`--mode fast`, `-O3 -march=native`, unchecked) is an explicit opt-in for hot code you have already validated in safe mode; it strips contract checks too — promises are trusted, not checked. `--portable` reproduces the old `-O2` behaviour exactly.
+**Modes.** Safe mode is the default: checked integer arithmetic, bounds-checked indexing, and runtime contract checks (`requires`/`ensures` clauses, with caller/callee blame), aborting with a readable message instead of wrapping or crashing. Fast mode (`--mode fast`, `-O3 -march=native`, unchecked) is an explicit opt-in for hot code you have already validated in safe mode; it strips contract checks too — promises are trusted, not checked. Effect levels (`effect total` / `never_panics` / `unconfined` clauses, inferred for every function and listed by `qasida check --dump-effects`) are checked at compile time and erased at runtime; a declaration stronger than the inferred level is an error naming the witness. `--portable` reproduces the old `-O2` behaviour exactly.
 
 ## Performance
 

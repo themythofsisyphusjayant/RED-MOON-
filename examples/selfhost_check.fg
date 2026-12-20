@@ -12660,6 +12660,1195 @@ fn resolve_nestedfn_prog(prog: Node) -> Node {
 
 // Set a checker's Target fields from the CLI facts, validating
 // the target name (mirrors forge_lang/checker.py make_target).
+// ---------- effect levels ----------
+// Hosted mirror of forge_lang/effects.py. Levels: total (0) <
+// never_panics (1) < unconfined (2). Inference claims the
+// strongest level it can prove and only ever widens; a
+// declared level stronger than the inferred one is a checker
+// error naming the first witness above the declared level.
+// Runs after contract_analyze in check_program so proved
+// Call/Return/Index/BinOp nodes carry has_nul tags (the
+// contract proof marks; read as proof only on those kinds).
+// The Effect* structs live in selfhost_infer.fg (Node-holding
+// structs must merge after selfhost_parse.fg).
+
+fn effect_level_name(level: int) -> str {
+    if level == 0 {
+        return "total";
+    }
+    if level == 1 {
+        return "never_panics";
+    }
+    return "unconfined";
+}
+
+fn effect_level_of(name: str) -> int {
+    if name == "total" {
+        return 0;
+    }
+    if name == "never_panics" {
+        return 1;
+    }
+    return 2;
+}
+
+// Builtin levels, mirroring BUILTIN_LEVEL in effects.py.
+// -1 = not a classified builtin (widens to unconfined).
+fn effect_builtin_level(name: str) -> int {
+    if name == "len" || name == "range" || name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg" || name == "split" || name == "join" || name == "trim" || name == "starts_with" || name == "ends_with" || name == "str_compare" || name == "push" || name == "pin" || name == "fence" || name == "move" || name == "refcount" {
+        return 0;
+    }
+    if name == "print" || name == "println" || name == "eprintln" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "args" || name == "read_line" || name == "write_file" || name == "write_bytes" || name == "file_exists" || name == "is_dir" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "mkdir" || name == "rename" || name == "symlink" || name == "chmod" || name == "chown" || name == "try_read_file" || name == "try_read_bytes" || name == "try_readdir" || name == "try_readlink" || name == "try_alloc" || name == "alloc_count" || name == "free_count" || name == "arr_alloc_count" || name == "arr_free_count" || name == "weak_new" || name == "weak_upgrade" {
+        return 1;
+    }
+    if name == "fail" || name == "fail_compile" || name == "assert" || name == "read_file" || name == "read_bytes" || name == "readdir" || name == "readlink" || name == "parse_int" || name == "parse_float" || name == "substr" || name == "abs" || name == "run_command" || name == "try_call" || name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "mmap_open" || name == "mmap_get" || name == "mmap_set" || name == "mmap_close" || name == "mmap_grow" || name == "mmap_get32" || name == "mmap_set32" || name == "peek32" || name == "poke32" || name == "csr_read" || name == "csr_write" || name == "csr_set" || name == "csr_clear" || name == "ecall" || name == "ecall3" || name == "asm" || name == "parallel_dot" || name == "parallel_matmul" {
+        return 2;
+    }
+    return -1;
+}
+
+// Builtin return types for local type tracking, mirroring
+// BUILTIN_RET in effects.py.
+fn effect_builtin_ret(name: str) -> str {
+    if name == "len" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "abs" || name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg" || name == "parse_int" || name == "run_command" || name == "http_listen" || name == "http_accept" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "alloc_count" || name == "free_count" || name == "arr_alloc_count" || name == "arr_free_count" || name == "refcount" || name == "weak_new" || name == "mmap_open" || name == "mmap_get" || name == "mmap_grow" || name == "mmap_get32" || name == "peek32" || name == "csr_read" || name == "ecall" || name == "ecall3" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "str_compare" {
+        return "int";
+    }
+    if name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "parse_float" || name == "parallel_dot" {
+        return "float";
+    }
+    if name == "read_file" || name == "read_line" || name == "join" || name == "substr" || name == "trim" || name == "http_get" || name == "http_read_request" {
+        return "str";
+    }
+    if name == "write_file" || name == "write_bytes" || name == "file_exists" || name == "starts_with" || name == "ends_with" || name == "mkdir" || name == "rename" || name == "symlink" || name == "chmod" || name == "chown" || name == "is_dir" {
+        return "bool";
+    }
+    if name == "range" || name == "read_bytes" {
+        return "[int]";
+    }
+    if name == "args" || name == "split" {
+        return "[str]";
+    }
+    if name == "parallel_matmul" {
+        return "[float]";
+    }
+    if name == "weak_upgrade" {
+        return "(bool, [int])";
+    }
+    if name == "try_read_file" {
+        return "Result<str, str>";
+    }
+    if name == "try_read_bytes" {
+        return "Result<[int], str>";
+    }
+    if name == "try_readdir" {
+        return "Result<[str], str>";
+    }
+    if name == "try_readlink" {
+        return "Result<str, str>";
+    }
+    return "void";
+}
+
+fn effect_summary(state: EffectState, key: str) -> int {
+    let mut i: int = 0;
+    while i < len(state.names) {
+        if state.names[i] == key {
+            return state.levels[i];
+        }
+        i = i + 1;
+    }
+    return 2;
+}
+
+fn effect_join(state0: EffectState, level: int, witness: str, node: Node) -> EffectState {
+    let mut state: EffectState = state0;
+    if level > state.level {
+        state.level = level;
+    }
+    if state.witness == "" && level > state.threshold && witness != "" {
+        state.witness = witness + " at " + itoa(node.line) + ":" + itoa(node.col);
+    }
+    return state;
+}
+
+fn effect_add_callee(state0: EffectState, key: str) -> EffectState {
+    let mut state: EffectState = state0;
+    if !str_in_arr(key, state.callees) {
+        push(state.callees, key);
+    }
+    return state;
+}
+
+// Binding a value of a struct type with a drop hook joins the
+// hook's summary (conservative: ownership may transfer out).
+fn effect_note_binding(state0: EffectState, t: str, node: Node) -> EffectState {
+    let mut state: EffectState = state0;
+    if method_sig(state.c, t, "drop") != "" {
+        let key: str = t + "__drop";
+        state = effect_add_callee(state, key);
+        state = effect_join(state, effect_summary(state, key), "drop hook '" + key + "'", node);
+    }
+    return state;
+}
+
+fn effect_loc_lookup(state: EffectState, name: str) -> str {
+    let mut i: int = len(state.loc_names) - 1;
+    while i >= 0 {
+        if state.loc_names[i] == name {
+            return state.loc_typs[i];
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+fn effect_push_scope(state0: EffectState) -> EffectState {
+    let mut state: EffectState = state0;
+    push(state.marks, len(state.loc_names));
+    return state;
+}
+
+fn effect_pop_scope(state0: EffectState) -> EffectState {
+    let mut state: EffectState = state0;
+    let mark: int = state.marks[len(state.marks) - 1];
+    state.marks = trunc_int(state.marks, len(state.marks) - 1);
+    state.loc_names = trunc_str(state.loc_names, mark);
+    state.loc_typs = trunc_str(state.loc_typs, mark);
+    return state;
+}
+
+fn effect_bind(state0: EffectState, name: str, t: str) -> EffectState {
+    let mut state: EffectState = state0;
+    push(state.loc_names, name);
+    push(state.loc_typs, t);
+    return state;
+}
+
+fn effect_elem_type(t: str) -> str {
+    if t == "str" {
+        return "str";
+    }
+    if is_array(t) {
+        return elem_type(t);
+    }
+    return "?";
+}
+
+fn effect_tuple_elems(t: str) -> [str] {
+    if len(t) >= 2 && substr(t, 0, 1) == "(" && substr(t, len(t) - 1, 1) == ")" {
+        let inner: str = substr(t, 1, len(t) - 2);
+        if trim_spaces(inner) == "" {
+            return [];
+        }
+        return split_top_commas(inner);
+    }
+    return [];
+}
+
+// Struct field type as written, "" when absent (no failure:
+// template bodies may name fields the tables do not know).
+fn effect_struct_field(state: EffectState, sname: str, fname: str) -> str {
+    let mut i: int = 0;
+    while i < len(state.c.struct_names) {
+        if state.c.struct_names[i] == sname {
+            let fields: [str] = split(state.c.struct_fields[i], "~");
+            let mut j: int = 0;
+            while j < len(fields) {
+                let kv: [str] = split(fields[j], ":");
+                if len(kv) == 2 && kv[0] == fname {
+                    return kv[1];
+                }
+                j = j + 1;
+            }
+            return "";
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn effect_field_type(state: EffectState, bt: str, field: str) -> str {
+    let base: str = generic_base(bt);
+    let args: [str] = generic_args(bt);
+    if base == "Result" && len(args) == 2 {
+        if field == "ok" {
+            return "bool";
+        }
+        if field == "value" {
+            return args[0];
+        }
+        if field == "error" {
+            return args[1];
+        }
+        return "?";
+    }
+    if base == "Option" && len(args) == 1 {
+        if field == "present" {
+            return "bool";
+        }
+        if field == "value" {
+            return args[0];
+        }
+        return "?";
+    }
+    let direct: str = effect_struct_field(state, bt, field);
+    if direct != "" {
+        return direct;
+    }
+    let via_base: str = effect_struct_field(state, base, field);
+    if via_base != "" {
+        return via_base;
+    }
+    return "?";
+}
+
+fn effect_payload_type(state: EffectState, scrut_t: str, variant: str) -> str {
+    let base: str = generic_base(scrut_t);
+    let mut i: int = 0;
+    while i < len(state.c.enum_names) {
+        if state.c.enum_names[i] == base {
+            let vs: [str] = split(state.c.enum_variants[i], "~");
+            let mut j: int = 0;
+            while j < len(vs) {
+                let kv: [str] = split(vs[j], ":");
+                if len(kv) == 2 && kv[0] == variant {
+                    return kv[1];
+                }
+                j = j + 1;
+            }
+            return "?";
+        }
+        i = i + 1;
+    }
+    return "?";
+}
+
+fn effect_interval(expr: Node, facts: [ContractFact]) -> ContractBounds {
+    let none: ContractBounds = ContractBounds { has_lo: false, lo: 0, has_hi: false, hi: 0 };
+    let form: ContractForm = contract_linear_form(expr, contract_empty_subst());
+    if !form.ok {
+        return none;
+    }
+    if form.term == "0" {
+        return ContractBounds { has_lo: true, lo: form.off, has_hi: true, hi: form.off };
+    }
+    if len(facts) == 0 {
+        if starts_with(form.term, "len(") {
+            return ContractBounds { has_lo: true, lo: 0, has_hi: false, hi: 0 };
+        }
+        return none;
+    }
+    let prover: ContractProver = contract_prover_from_facts(facts);
+    return contract_interval(prover, form);
+}
+
+fn effect_prove(expr: Node, facts: [ContractFact]) -> bool {
+    let prover: ContractProver = contract_prover_from_facts(facts);
+    return contract_prove(prover, expr, true, contract_empty_subst());
+}
+
+fn effect_fixed_range(t: str) -> ContractBounds {
+    if t == "i8" {
+        return ContractBounds { has_lo: true, lo: -128, has_hi: true, hi: 127 };
+    }
+    if t == "i16" {
+        return ContractBounds { has_lo: true, lo: -32768, has_hi: true, hi: 32767 };
+    }
+    if t == "i32" {
+        return ContractBounds { has_lo: true, lo: -2147483648, has_hi: true, hi: 2147483647 };
+    }
+    if t == "u8" {
+        return ContractBounds { has_lo: true, lo: 0, has_hi: true, hi: 255 };
+    }
+    if t == "u16" {
+        return ContractBounds { has_lo: true, lo: 0, has_hi: true, hi: 65535 };
+    }
+    if t == "u32" {
+        return ContractBounds { has_lo: true, lo: 0, has_hi: true, hi: 4294967295 };
+    }
+    if t == "u64" {
+        // hi exceeds int64; cap at INT_MAX (a weaker bound:
+        // containment checks against int still widen, since
+        // INT_MAX hi with lo 0 is not inside any fixed range
+        // and the interval proof decides the rest).
+        return ContractBounds { has_lo: true, lo: 0, has_hi: true, hi: contract_int_max() };
+    }
+    if t == "int" {
+        return ContractBounds { has_lo: true, lo: contract_int_min(), has_hi: true, hi: contract_int_max() };
+    }
+    return ContractBounds { has_lo: false, lo: 0, has_hi: false, hi: 0 };
+}
+
+fn effect_is_fixed(t: str) -> bool {
+    return t == "i8" || t == "i16" || t == "i32" || t == "u8" || t == "u16" || t == "u32" || t == "u64";
+}
+
+fn effect_cast_safe(n: Node, inner_t: str, facts: [ContractFact]) -> bool {
+    let target: str = n.sval;
+    if target == "float" || target == inner_t {
+        return true;
+    }
+    if len(split(target, "|")) > 1 {
+        return true;
+    }
+    let inner_range: ContractBounds = effect_fixed_range(inner_t);
+    let target_range: ContractBounds = effect_fixed_range(target);
+    if inner_range.has_lo && target_range.has_lo {
+        // u64 hi is capped at INT_MAX above, so containment
+        // into int must not fire for u64; the interval proof
+        // below decides that case, as in effects.py.
+        if inner_range.lo >= target_range.lo && inner_range.hi <= target_range.hi && !(inner_t == "u64" && target == "int") {
+            return true;
+        }
+        let iv: ContractBounds = effect_interval(n.kids[0], facts);
+        return iv.has_lo && iv.has_hi && iv.lo >= target_range.lo && iv.hi <= target_range.hi;
+    }
+    if inner_t == "float" && target_range.has_lo {
+        return false;
+    }
+    return true;
+}
+
+fn effect_neg_safe(n: Node, t: str, facts: [ContractFact]) -> bool {
+    if t != "int" {
+        return false;
+    }
+    let iv: ContractBounds = effect_interval(n.kids[0], facts);
+    return iv.has_lo && iv.lo > contract_int_min();
+}
+
+fn effect_is_lit(n: Node, value: int) -> bool {
+    return n.kind == 25 && n.ival == value;
+}
+
+fn effect_div_safe(left: Node, right: Node, facts: [ContractFact]) -> bool {
+    let mut zero: Node = new_node(25, right.line, right.col);
+    zero.sval = "0";
+    zero.ival = 0;
+    let mut one: Node = new_node(25, right.line, right.col);
+    one.sval = "1";
+    one.ival = 1;
+    let mut neg_one: Node = new_node(41, right.line, right.col);
+    neg_one.name = "-";
+    neg_one.kids = [one];
+    let mut ne_zero: Node = new_node(40, right.line, right.col);
+    ne_zero.name = "!=";
+    ne_zero.kids = [right, zero];
+    if !effect_prove(ne_zero, facts) {
+        return false;
+    }
+    let mut ne_neg_one: Node = new_node(40, right.line, right.col);
+    ne_neg_one.name = "!=";
+    ne_neg_one.kids = [right, neg_one];
+    if effect_prove(ne_neg_one, facts) {
+        return true;
+    }
+    let iv: ContractBounds = effect_interval(left, facts);
+    return iv.has_lo && iv.lo > contract_int_min();
+}
+
+fn effect_arith_safe(n: Node, facts: [ContractFact]) -> bool {
+    let op: str = n.name;
+    let left: Node = n.kids[0];
+    let right: Node = n.kids[1];
+    if op == "/" || op == "%" {
+        if n.has_nul {
+            return true;
+        }
+        return effect_div_safe(left, right, facts);
+    }
+    if op == "+" && (effect_is_lit(left, 0) || effect_is_lit(right, 0)) {
+        return true;
+    }
+    if op == "-" && effect_is_lit(right, 0) {
+        return true;
+    }
+    if op == "*" && (effect_is_lit(left, 0) || effect_is_lit(right, 0) || effect_is_lit(left, 1) || effect_is_lit(right, 1)) {
+        return true;
+    }
+    let a: ContractBounds = effect_interval(left, facts);
+    let b: ContractBounds = effect_interval(right, facts);
+    if !a.has_lo || !a.has_hi || !b.has_lo || !b.has_hi {
+        return false;
+    }
+    if op == "+" {
+        let lo_ok: bool = a.lo >= 0 || b.lo >= 0 || a.lo >= contract_int_min() - b.lo;
+        let hi_ok: bool = a.hi <= 0 || b.hi <= 0 || a.hi <= contract_int_max() - b.hi;
+        return lo_ok && hi_ok;
+    }
+    if op == "-" {
+        let lo_ok2: bool = b.hi <= 0 || a.lo >= 0 || a.lo >= contract_int_min() + b.hi;
+        let hi_ok2: bool = b.lo >= 0 || a.hi <= 0 || a.hi <= contract_int_max() + b.lo;
+        return lo_ok2 && hi_ok2;
+    }
+    if op == "*" {
+        // Operand bounds capped at 10^9 in both compilers so
+        // the proof itself cannot overflow int64.
+        return a.lo >= -1000000000 && a.lo <= 1000000000 && a.hi >= -1000000000 && a.hi <= 1000000000 && b.lo >= -1000000000 && b.lo <= 1000000000 && b.hi >= -1000000000 && b.hi <= 1000000000;
+    }
+    return false;
+}
+
+fn effect_binop(state0: EffectState, n: Node, lt: str, rt: str, facts: [ContractFact]) -> EffectOut {
+    let mut state: EffectState = state0;
+    let op: str = n.name;
+    if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" {
+        return EffectOut { state: state, typ: "bool" };
+    }
+    if op == "&" || op == "|" || op == "^" {
+        if lt != "?" {
+            return EffectOut { state: state, typ: lt };
+        }
+        return EffectOut { state: state, typ: rt };
+    }
+    if op == "<<" || op == ">>" {
+        if effect_is_fixed(lt) || effect_is_fixed(rt) {
+            state = effect_join(state, 2, "arithmetic operation '" + op + "'", n);
+        }
+        return EffectOut { state: state, typ: lt };
+    }
+    if op == "+" && (lt == "str" || rt == "str") {
+        return EffectOut { state: state, typ: "str" };
+    }
+    if lt == "float" || rt == "float" {
+        return EffectOut { state: state, typ: "float" };
+    }
+    if lt != "int" || rt != "int" {
+        state = effect_join(state, 2, "arithmetic operation '" + op + "'", n);
+        if lt != "?" {
+            return EffectOut { state: state, typ: lt };
+        }
+        return EffectOut { state: state, typ: rt };
+    }
+    if !effect_arith_safe(n, facts) {
+        state = effect_join(state, 2, "arithmetic operation '" + op + "'", n);
+    }
+    return EffectOut { state: state, typ: "int" };
+}
+
+fn effect_walk_args(state0: EffectState, n: Node, start: int, facts: [ContractFact]) -> EffectState {
+    let mut state: EffectState = state0;
+    let mut i: int = start;
+    while i < len(n.kids) {
+        let o: EffectOut = effect_expr(state, n.kids[i], facts);
+        state = o.state;
+        i = i + 1;
+    }
+    return state;
+}
+
+fn effect_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut {
+    let mut state: EffectState = state0;
+    let name: str = n.name;
+    let ven: str = enum_of_variant(state.c, name);
+    if ven != "" {
+        state = effect_walk_args(state, n, 0, facts);
+        return EffectOut { state: state, typ: ven };
+    }
+    if name == "try_call" {
+        state = effect_walk_args(state, n, 1, facts);
+        state = effect_join(state, 2, "call to 'try_call'", n);
+        return EffectOut { state: state, typ: "?" };
+    }
+    if name == "assert" {
+        state = effect_walk_args(state, n, 0, facts);
+        let mut proved: bool = false;
+        if len(n.kids) > 0 {
+            let cond: Node = n.kids[0];
+            if cond.kind == 28 && cond.bval {
+                proved = true;
+            } else if effect_prove(cond, facts) {
+                proved = true;
+            }
+        }
+        if !proved {
+            state = effect_join(state, 2, "assert operation", n);
+        }
+        return EffectOut { state: state, typ: "void" };
+    }
+    if name == "abs" {
+        state = effect_walk_args(state, n, 0, facts);
+        let mut safe: bool = false;
+        if len(n.kids) > 0 {
+            let iv: ContractBounds = effect_interval(n.kids[0], facts);
+            if iv.has_lo && iv.lo > contract_int_min() {
+                safe = true;
+            }
+        }
+        if !safe {
+            state = effect_join(state, 2, "call to 'abs'", n);
+        }
+        return EffectOut { state: state, typ: "int" };
+    }
+    if name == "move" && len(n.kids) > 0 {
+        return effect_expr(state, n.kids[0], facts);
+    }
+    let sig: str = func_sig(state.c, name);
+    if sig != "" {
+        state = effect_walk_args(state, n, 0, facts);
+        if func_is_extern(state.c, name) {
+            state = effect_join(state, 2, "call to '" + name + "'", n);
+        } else {
+            state = effect_add_callee(state, name);
+            state = effect_join(state, effect_summary(state, name), "call to '" + name + "'", n);
+            let callee: Node = contract_find_fn(state.prog, name);
+            if callee.kind == 2 && contract_clause(callee, 55).kind == 55 && !n.has_nul {
+                state = effect_join(state, 2, "unproved requires of '" + name + "'", n);
+            }
+        }
+        return EffectOut { state: state, typ: es_sig_ret(sig) };
+    }
+    let bl: int = effect_builtin_level(name);
+    if bl >= 0 {
+        state = effect_walk_args(state, n, 0, facts);
+        state = effect_join(state, bl, "call to '" + name + "'", n);
+        return EffectOut { state: state, typ: effect_builtin_ret(name) };
+    }
+    state = effect_walk_args(state, n, 0, facts);
+    if effect_loc_lookup(state, name) != "" {
+        state = effect_join(state, 2, "indirect call", n);
+    } else {
+        state = effect_join(state, 2, "call to '" + name + "'", n);
+    }
+    return EffectOut { state: state, typ: "?" };
+}
+
+fn effect_method_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut {
+    let mut state: EffectState = state0;
+    let b: EffectOut = effect_expr(state, n.kids[0], facts);
+    state = b.state;
+    state = effect_walk_args(state, n, 1, facts);
+    let bt: str = b.typ;
+    if bt == "range" {
+        if n.name == "len" || n.name == "sum" {
+            state = effect_join(state, 2, "method call '" + n.name + "'", n);
+        }
+        if n.name == "contains" {
+            return EffectOut { state: state, typ: "bool" };
+        }
+        return EffectOut { state: state, typ: "int" };
+    }
+    let sig: str = method_sig(state.c, bt, n.name);
+    if sig != "" {
+        let key: str = bt + "__" + n.name;
+        state = effect_add_callee(state, key);
+        state = effect_join(state, effect_summary(state, key), "method call '" + n.name + "'", n);
+        return EffectOut { state: state, typ: es_sig_ret(sig) };
+    }
+    state = effect_join(state, 2, "method call '" + n.name + "'", n);
+    return EffectOut { state: state, typ: "?" };
+}
+
+fn effect_expr(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut {
+    let mut state: EffectState = state0;
+    if n.kind == 25 {
+        return EffectOut { state: state, typ: "int" };
+    }
+    if n.kind == 26 {
+        return EffectOut { state: state, typ: "float" };
+    }
+    if n.kind == 27 {
+        return EffectOut { state: state, typ: "str" };
+    }
+    if n.kind == 28 {
+        return EffectOut { state: state, typ: "bool" };
+    }
+    if n.kind == 34 {
+        let t: str = effect_loc_lookup(state, n.name);
+        if t != "" {
+            return EffectOut { state: state, typ: t };
+        }
+        let en: str = enum_of_variant(state.c, n.name);
+        if en != "" {
+            return EffectOut { state: state, typ: en };
+        }
+        return EffectOut { state: state, typ: "?" };
+    }
+    if n.kind == 54 {
+        return effect_expr(state, n.kids[0], facts);
+    }
+    if n.kind == 51 {
+        let o: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = o.state;
+        state = effect_bind(state, n.name, o.typ);
+        return EffectOut { state: state, typ: o.typ };
+    }
+    if n.kind == 47 {
+        return EffectOut { state: state, typ: "fn" };
+    }
+    if n.kind == 29 {
+        let mut et: str = "?";
+        let mut i: int = 0;
+        while i < len(n.kids) {
+            let o: EffectOut = effect_expr(state, n.kids[i], facts);
+            state = o.state;
+            et = o.typ;
+            i = i + 1;
+        }
+        if len(n.kids) == 0 {
+            return EffectOut { state: state, typ: "[?]" };
+        }
+        return EffectOut { state: state, typ: "[" + et + "]" };
+    }
+    if n.kind == 30 {
+        let mut out: str = "(";
+        let mut i: int = 0;
+        while i < len(n.kids) {
+            let o: EffectOut = effect_expr(state, n.kids[i], facts);
+            state = o.state;
+            if i > 0 {
+                out = out + ", ";
+            }
+            out = out + o.typ;
+            i = i + 1;
+        }
+        return EffectOut { state: state, typ: out + ")" };
+    }
+    if n.kind == 31 {
+        let mut i: int = 0;
+        while i < len(n.kids) {
+            let o: EffectOut = effect_expr(state, n.kids[i].kids[0], facts);
+            state = o.state;
+            i = i + 1;
+        }
+        state = effect_note_binding(state, n.name, n);
+        return EffectOut { state: state, typ: n.name };
+    }
+    if n.kind == 32 {
+        let b: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = b.state;
+        return EffectOut { state: state, typ: effect_field_type(state, b.typ, n.name) };
+    }
+    if n.kind == 37 {
+        let b: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = b.state;
+        let elems: [str] = effect_tuple_elems(b.typ);
+        if n.ival >= 0 && n.ival < len(elems) {
+            return EffectOut { state: state, typ: trim_spaces(elems[n.ival]) };
+        }
+        return EffectOut { state: state, typ: "?" };
+    }
+    if n.kind == 36 {
+        let b: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = b.state;
+        let ix: EffectOut = effect_expr(state, n.kids[1], facts);
+        state = ix.state;
+        if !n.has_nul {
+            state = effect_join(state, 2, "index operation", n);
+        }
+        return EffectOut { state: state, typ: effect_elem_type(b.typ) };
+    }
+    if n.kind == 38 {
+        let s: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = s.state;
+        let e: EffectOut = effect_expr(state, n.kids[1], facts);
+        state = e.state;
+        return EffectOut { state: state, typ: "range" };
+    }
+    if n.kind == 42 {
+        let o: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = o.state;
+        return EffectOut { state: state, typ: "?" };
+    }
+    if n.kind == 39 {
+        let o: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = o.state;
+        if !effect_cast_safe(n, o.typ, facts) {
+            state = effect_join(state, 2, "cast operation", n);
+        }
+        return EffectOut { state: state, typ: n.sval };
+    }
+    if n.kind == 41 {
+        let o: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = o.state;
+        if n.name == "!" {
+            return EffectOut { state: state, typ: "bool" };
+        }
+        if n.name == "-" && o.typ != "float" && !effect_neg_safe(n, o.typ, facts) {
+            state = effect_join(state, 2, "arithmetic operation '-'", n);
+        }
+        return EffectOut { state: state, typ: o.typ };
+    }
+    if n.kind == 40 {
+        let l: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = l.state;
+        let r: EffectOut = effect_expr(state, n.kids[1], facts);
+        state = r.state;
+        return effect_binop(state, n, l.typ, r.typ, facts);
+    }
+    if n.kind == 35 {
+        return effect_call(state, n, facts);
+    }
+    if n.kind == 33 {
+        return effect_method_call(state, n, facts);
+    }
+    if n.kind == 46 {
+        state = effect_walk_args(state, n, 0, facts);
+        state = effect_join(state, 2, "indirect call", n);
+        return EffectOut { state: state, typ: "?" };
+    }
+    // Anything else: walk children generically.
+    state = effect_walk_args(state, n, 0, facts);
+    return EffectOut { state: state, typ: "?" };
+}
+
+fn effect_fact(expr: Node, truth: bool) -> ContractFact {
+    return ContractFact { expr: expr, truth: truth, subst: contract_empty_subst() };
+}
+
+fn effect_block(state0: EffectState, blk: Node, facts0: [ContractFact]) -> EffectWalk {
+    let mut state: EffectState = effect_push_scope(state0);
+    let mut facts: [ContractFact] = facts0;
+    let mut i: int = 0;
+    while i < len(blk.kids) {
+        let out: EffectWalk = effect_stmt(state, blk.kids[i], facts);
+        state = out.state;
+        facts = out.facts;
+        i = i + 1;
+    }
+    state = effect_pop_scope(state);
+    return EffectWalk { state: state, facts: facts };
+}
+
+fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWalk {
+    let mut state: EffectState = state0;
+    if n.kind == 9 {
+        return effect_block(state, n, facts);
+    }
+    if n.kind == 22 {
+        return effect_block(state, n.kids[0], facts);
+    }
+    if n.kind == 14 {
+        let cond: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = cond.state;
+        let mut then_facts: [ContractFact] = facts;
+        push(then_facts, effect_fact(n.kids[0], true));
+        let then_out: EffectWalk = effect_block(state, n.kids[1], then_facts);
+        state = then_out.state;
+        let mut assigned: [str] = contract_assigned_vars(n.kids[1], []);
+        let mut called: bool = contract_has_call(n.kids[1]);
+        if len(n.kids) > 2 {
+            let mut else_facts: [ContractFact] = facts;
+            push(else_facts, effect_fact(n.kids[0], false));
+            let else_out: EffectWalk = effect_block(state, n.kids[2], else_facts);
+            state = else_out.state;
+            let else_assigned: [str] = contract_assigned_vars(n.kids[2], []);
+            let mut ai: int = 0;
+            while ai < len(else_assigned) {
+                if !str_in_arr(else_assigned[ai], assigned) {
+                    push(assigned, else_assigned[ai]);
+                }
+                ai = ai + 1;
+            }
+            called = called || contract_has_call(n.kids[2]);
+        }
+        let mut after: [ContractFact] = contract_drop_facts(facts, assigned, called);
+        if len(n.kids) <= 2 && contract_stmt_exits(n.kids[1]) {
+            push(after, effect_fact(n.kids[0], false));
+        } else if len(n.kids) > 2 && contract_stmt_exits(n.kids[2]) && !contract_stmt_exits(n.kids[1]) {
+            push(after, effect_fact(n.kids[0], true));
+        }
+        return EffectWalk { state: state, facts: after };
+    }
+    if n.kind == 15 {
+        state = effect_join(state, 1, "while loop", n);
+        let cond: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = cond.state;
+        let assigned: [str] = contract_assigned_vars(n.kids[1], []);
+        let mut body_facts: [ContractFact] = contract_drop_facts(facts, assigned, false);
+        push(body_facts, effect_fact(n.kids[0], true));
+        let body_out: EffectWalk = effect_block(state, n.kids[1], body_facts);
+        state = body_out.state;
+        let mut after: [ContractFact] = contract_drop_facts(facts, assigned, contract_has_call(n.kids[1]));
+        push(after, effect_fact(n.kids[0], false));
+        return EffectWalk { state: state, facts: after };
+    }
+    if n.kind == 16 {
+        let it: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = it.state;
+        let mut assigned: [str] = contract_assigned_vars(n.kids[1], []);
+        if !str_in_arr(n.name, assigned) {
+            push(assigned, n.name);
+        }
+        let mut body_facts: [ContractFact] = contract_drop_facts(facts, assigned, false);
+        let ff: [ContractFact] = contract_for_facts(n);
+        let mut fi: int = 0;
+        while fi < len(ff) {
+            push(body_facts, ff[fi]);
+            fi = fi + 1;
+        }
+        let et: str = effect_elem_type(it.typ);
+        state = effect_push_scope(state);
+        state = effect_bind(state, n.name, et);
+        state = effect_note_binding(state, et, n);
+        let body_out: EffectWalk = effect_block(state, n.kids[1], body_facts);
+        state = body_out.state;
+        state = effect_pop_scope(state);
+        let after: [ContractFact] = contract_drop_facts(facts, assigned, contract_has_call(n.kids[1]));
+        return EffectWalk { state: state, facts: after };
+    }
+    if n.kind == 20 {
+        let s: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = s.state;
+        let mut assigned: [str] = [];
+        let mut called: bool = false;
+        let mut a: int = 1;
+        while a < len(n.kids) {
+            let arm: Node = n.kids[a];
+            state = effect_push_scope(state);
+            if arm.label == "struct" {
+                let mut fi: int = 1;
+                while fi < len(arm.kids) {
+                    let fp: Node = arm.kids[fi];
+                    if fp.label == "binding" {
+                        let mut ft: str = effect_struct_field(state, s.typ, fp.name);
+                        if ft == "" {
+                            ft = "?";
+                        }
+                        state = effect_bind(state, fp.sval, ft);
+                        state = effect_note_binding(state, ft, n);
+                    }
+                    fi = fi + 1;
+                }
+            } else if arm.sval != "" {
+                let pt: str = effect_payload_type(state, s.typ, arm.name);
+                state = effect_bind(state, arm.sval, pt);
+                state = effect_note_binding(state, pt, n);
+            }
+            let arm_out: EffectWalk = effect_block(state, arm.kids[0], facts);
+            state = arm_out.state;
+            state = effect_pop_scope(state);
+            let arm_assigned: [str] = contract_assigned_vars(arm.kids[0], []);
+            let mut ai: int = 0;
+            while ai < len(arm_assigned) {
+                if !str_in_arr(arm_assigned[ai], assigned) {
+                    push(assigned, arm_assigned[ai]);
+                }
+                ai = ai + 1;
+            }
+            called = called || contract_has_call(arm.kids[0]);
+            a = a + 1;
+        }
+        return EffectWalk { state: state, facts: contract_drop_facts(facts, assigned, called) };
+    }
+    if n.kind == 21 {
+        state = effect_join(state, 2, "spawn operation", n);
+        let call: Node = n.kids[0];
+        state = effect_walk_args(state, call, 0, facts);
+        let no_assigned: [str] = [];
+        return EffectWalk { state: state, facts: contract_drop_facts(facts, no_assigned, true) };
+    }
+    if n.kind == 23 {
+        let o: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = o.state;
+        return EffectWalk { state: state, facts: facts };
+    }
+    if n.kind == 17 {
+        if len(n.kids) > 0 {
+            let o: EffectOut = effect_expr(state, n.kids[0], facts);
+            state = o.state;
+        }
+        if state.has_ensures && !n.has_nul {
+            state = effect_join(state, 2, "ensures check", n);
+        }
+        return EffectWalk { state: state, facts: facts };
+    }
+    if n.kind == 10 {
+        let o: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = o.state;
+        let mut bind_t: str = o.typ;
+        if n.sval != "" {
+            bind_t = n.sval;
+        }
+        state = effect_bind(state, n.name, bind_t);
+        state = effect_note_binding(state, bind_t, n);
+        let assigned: [str] = [n.name];
+        return EffectWalk { state: state, facts: contract_drop_facts(facts, assigned, contract_has_call(n.kids[0])) };
+    }
+    if n.kind == 11 {
+        let o: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = o.state;
+        let assigned: [str] = [n.name];
+        return EffectWalk { state: state, facts: contract_drop_facts(facts, assigned, contract_has_call(n.kids[0])) };
+    }
+    if n.kind == 53 {
+        return EffectWalk { state: state, facts: facts };
+    }
+    if n.kind == 49 {
+        let then_out: EffectWalk = effect_block(state, n.kids[0], facts);
+        state = then_out.state;
+        if len(n.kids) > 1 {
+            let else_out: EffectWalk = effect_block(state, n.kids[1], facts);
+            state = else_out.state;
+        }
+        return EffectWalk { state: state, facts: facts };
+    }
+    if n.kind == 52 {
+        let o: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = o.state;
+        return EffectWalk { state: state, facts: facts };
+    }
+    if n.kind == 18 || n.kind == 19 {
+        return EffectWalk { state: state, facts: facts };
+    }
+    // ExprStmt / IndexAssign / FieldAssign / generic.
+    state = effect_walk_args(state, n, 0, facts);
+    return EffectWalk { state: state, facts: contract_drop_facts(facts, contract_assigned_vars(n, []), contract_has_call(n)) };
+}
+
+fn effect_walk_fn(state0: EffectState, fn_node: Node, threshold: int) -> EffectState {
+    let mut state: EffectState = state0;
+    state.level = 0;
+    state.callees = trunc_str(state.callees, 0);
+    state.threshold = threshold;
+    state.witness = "";
+    state.loc_names = trunc_str(state.loc_names, 0);
+    state.loc_typs = trunc_str(state.loc_typs, 0);
+    state.marks = trunc_int(state.marks, 0);
+    state.has_ensures = contract_clause(fn_node, 56).kind == 56;
+    let params: [Node] = contract_params(fn_node);
+    let mut i: int = 0;
+    while i < len(params) {
+        state = effect_bind(state, params[i].name, params[i].sval);
+        i = i + 1;
+    }
+    let mut j: int = 0;
+    while j < len(params) {
+        state = effect_note_binding(state, params[j].sval, fn_node);
+        j = j + 1;
+    }
+    let mut facts: [ContractFact] = [];
+    let req: Node = contract_clause(fn_node, 55);
+    if req.kind == 55 {
+        push(facts, effect_fact(req.kids[0], true));
+    }
+    if len(fn_node.kids) > 0 {
+        let body: Node = fn_node.kids[len(fn_node.kids) - 1];
+        if body.kind == 9 {
+            let out: EffectWalk = effect_block(state, body, facts);
+            state = out.state;
+        }
+    }
+    return state;
+}
+
+fn effect_entry_index(state: EffectState, key: str) -> int {
+    let mut i: int = 0;
+    while i < len(state.names) {
+        if state.names[i] == key {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+// Replace caller key's outgoing edges with its fresh callees.
+fn effect_set_edges(state0: EffectState, key: str) -> EffectState {
+    let mut state: EffectState = state0;
+    let mut edges: [str] = [];
+    let mut i: int = 0;
+    while i < len(state.edges) {
+        let parts: [str] = split(state.edges[i], "~");
+        if len(parts) != 2 || parts[0] != key {
+            push(edges, state.edges[i]);
+        }
+        i = i + 1;
+    }
+    let mut j: int = 0;
+    while j < len(state.callees) {
+        push(edges, key + "~" + state.callees[j]);
+        j = j + 1;
+    }
+    state.edges = edges;
+    return state;
+}
+
+fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> int {
+    let mut state: EffectState = EffectState { prog: prog, c: c, names: [], nodes: [], levels: [], declared: [], externs: [], edges: [], level: 0, callees: [], threshold: -1, witness: "", loc_names: [], loc_typs: [], marks: [], has_ensures: false };
+    // Entries in dump order: functions, then methods.
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 2 {
+            let key: str = split_tparams(n.name)[0];
+            if effect_entry_index(state, key) < 0 {
+                push(state.names, key);
+                push(state.nodes, n);
+                let eff: Node = contract_clause(n, 57);
+                if eff.kind == 57 {
+                    push(state.declared, eff.sval);
+                } else {
+                    push(state.declared, "");
+                }
+                push(state.externs, n.bval);
+                if n.bval {
+                    push(state.levels, 2);
+                } else {
+                    push(state.levels, 0);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    let mut mi: int = 0;
+    while mi < len(prog.kids) {
+        let impl_node: Node = prog.kids[mi];
+        if impl_node.kind == 6 {
+            let mut j: int = 0;
+            while j < len(impl_node.kids) {
+                let m: Node = impl_node.kids[j];
+                let key: str = impl_node.name + "__" + m.name;
+                if effect_entry_index(state, key) < 0 {
+                    push(state.names, key);
+                    push(state.nodes, m);
+                    push(state.declared, "");
+                    push(state.externs, false);
+                    push(state.levels, 0);
+                }
+                j = j + 1;
+            }
+        }
+        mi = mi + 1;
+    }
+    // Worklist fixpoint: summaries only widen.
+    let mut queue: [int] = [];
+    let mut in_queue: [bool] = [];
+    let mut qi: int = 0;
+    while qi < len(state.names) {
+        push(in_queue, false);
+        if !state.externs[qi] {
+            push(queue, qi);
+            in_queue[qi] = true;
+        }
+        qi = qi + 1;
+    }
+    let mut steps: int = 0;
+    let mut bound_hit: bool = false;
+    let mut head: int = 0;
+    while head < len(queue) {
+        let idx: int = queue[head];
+        head = head + 1;
+        in_queue[idx] = false;
+        steps = steps + 1;
+        if steps > 10000 {
+            bound_hit = true;
+            head = len(queue);
+            continue;
+        }
+        state = effect_walk_fn(state, state.nodes[idx], -1);
+        let key: str = state.names[idx];
+        state = effect_set_edges(state, key);
+        if state.level > state.levels[idx] {
+            state.levels[idx] = state.level;
+            let mut ei: int = 0;
+            while ei < len(state.edges) {
+                let parts: [str] = split(state.edges[ei], "~");
+                if len(parts) == 2 && parts[1] == key {
+                    let caller: int = effect_entry_index(state, parts[0]);
+                    if caller >= 0 && !in_queue[caller] {
+                        push(queue, caller);
+                        in_queue[caller] = true;
+                    }
+                }
+                ei = ei + 1;
+            }
+        }
+    }
+    if bound_hit {
+        let mut bi: int = 0;
+        while bi < len(state.levels) {
+            state.levels[bi] = 2;
+            bi = bi + 1;
+        }
+    } else {
+        // Cycle taint: leaf-prune nodes whose callees are all
+        // pruned; what remains can reach a call cycle and may
+        // diverge, so it widens past total.
+        let mut remaining: [bool] = [];
+        let mut out_deg: [int] = [];
+        let mut ri: int = 0;
+        while ri < len(state.names) {
+            push(remaining, !state.externs[ri]);
+            push(out_deg, 0);
+            ri = ri + 1;
+        }
+        let mut ei: int = 0;
+        while ei < len(state.edges) {
+            let parts: [str] = split(state.edges[ei], "~");
+            if len(parts) == 2 {
+                let caller: int = effect_entry_index(state, parts[0]);
+                let callee: int = effect_entry_index(state, parts[1]);
+                if caller >= 0 && callee >= 0 && remaining[caller] && remaining[callee] {
+                    out_deg[caller] = out_deg[caller] + 1;
+                }
+            }
+            ei = ei + 1;
+        }
+        let mut prune: [int] = [];
+        let mut pi: int = 0;
+        while pi < len(state.names) {
+            if remaining[pi] && out_deg[pi] == 0 {
+                push(prune, pi);
+            }
+            pi = pi + 1;
+        }
+        let mut phead: int = 0;
+        while phead < len(prune) {
+            let idx: int = prune[phead];
+            phead = phead + 1;
+            if remaining[idx] {
+                remaining[idx] = false;
+                let mut ej: int = 0;
+                while ej < len(state.edges) {
+                    let parts: [str] = split(state.edges[ej], "~");
+                    if len(parts) == 2 && parts[1] == state.names[idx] {
+                        let caller: int = effect_entry_index(state, parts[0]);
+                        if caller >= 0 && remaining[caller] {
+                            out_deg[caller] = out_deg[caller] - 1;
+                            if out_deg[caller] == 0 {
+                                push(prune, caller);
+                            }
+                        }
+                    }
+                    ej = ej + 1;
+                }
+            }
+        }
+        let mut ti: int = 0;
+        while ti < len(state.names) {
+            if remaining[ti] && state.levels[ti] < 1 {
+                state.levels[ti] = 1;
+            }
+            ti = ti + 1;
+        }
+    }
+    // Declared levels: stronger than inferred is an error
+    // naming the first witness above the declared level.
+    let mut di: int = 0;
+    while di < len(state.names) {
+        let declared: str = state.declared[di];
+        if declared != "" && effect_level_of(declared) < state.levels[di] {
+            state = effect_walk_fn(state, state.nodes[di], effect_level_of(declared));
+            let mut witness: str = state.witness;
+            if witness == "" {
+                witness = "inference bound reached";
+            }
+            let fn_node: Node = state.nodes[di];
+            fail_at(fn_node.line, fn_node.col, "function '" + state.names[di] + "' declares effect " + declared + " but its inferred effect is " + effect_level_name(state.levels[di]) + " (witness: " + witness + ")");
+        }
+        di = di + 1;
+    }
+    if dump {
+        let mut oi: int = 0;
+        while oi < len(state.names) {
+            eprintln("fn " + state.names[oi] + ": " + effect_level_name(state.levels[oi]));
+            oi = oi + 1;
+        }
+    }
+    return 0;
+}
+
 // ---------- contracts v1 ----------
 // Hosted mirror of forge_lang/contracts.py plus the contract
 // validation in forge_lang/checker.py (_check_contracts,
@@ -14623,8 +15812,11 @@ fn contract_reject_generators(prog: Node) -> int {
     let mut i: int = 0;
     while i < len(prog.kids) {
         let n: Node = prog.kids[i];
-        if n.kind == 2 && contract_has_clause(n) && starts_with(n.sval, "Generator<") {
+        if n.kind == 2 && starts_with(n.sval, "Generator<") && contract_has_clause(n) {
             fail_at(n.line, n.col, "contracts are not supported on generator functions in v1");
+        }
+        if n.kind == 2 && starts_with(n.sval, "Generator<") && contract_clause(n, 57).kind == 57 {
+            fail_at(n.line, n.col, "effect clauses are not supported on generator functions in v1");
         }
         i = i + 1;
     }
@@ -14735,7 +15927,7 @@ fn ct_set_target(c0: HChecker, target: str, mode: str, debug: bool) -> HChecker 
     return c;
 }
 
-fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, target: str, mode: str, debug: bool) -> bool {
+fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, target: str, mode: str, debug: bool) -> bool {
     let mut p: Node = expand_aliases_prog(prog);
     let mut c: HChecker = new_checker();
     c.freestanding = freestanding;
@@ -14813,5 +16005,10 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
     if dump_contracts {
         contract_dump(contract_counts);
     }
+    // Effect levels: inference + declared-level check +
+    // --dump-effects. Runs after contract_analyze so proved
+    // nodes carry their has_nul tags; erased at runtime, so
+    // codegen never reads the summaries.
+    effect_analyze(c, p, dump_effects);
     return true;
 }

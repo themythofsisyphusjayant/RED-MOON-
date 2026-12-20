@@ -140,6 +140,45 @@ only (no methods, closures, nested or extern functions),
 and big32/WASM/CUDA reject reachable contracted functions by
 name instead of dropping clauses silently.
 
+### Effect levels
+
+Every function also has an inferred effect level — `total`
+(never panics, no IO, no spawn/extern/indirect call, and
+terminates: no `while`, no recursion), `never_panics` (no
+panic reachable; IO, loops, and recursion allowed), or
+`unconfined` (anything may happen). Inference only ever
+widens: it claims the strongest level it can prove from the
+body, the contracts prover's discharged sites, and callee
+summaries, and widens whenever it is unsure. A top-level
+function may declare its level with an `effect` clause after
+any `requires`/`ensures` clauses
+(`examples/effects_demo.fg`):
+
+```qasida
+fn at(xs: [int], i: int) -> int
+    requires i >= 0 && i < len(xs)
+    effect total
+{
+    return xs[i];
+}
+```
+
+Declaring a stronger level than the one inferred is a
+checker error naming the function, the declared vs inferred
+level, and the first witness (the call or operation that
+widened it); declaring a weaker level is allowed.
+`qasida check --dump-effects` lists every function's
+inferred level byte-identically in both compilers. Levels
+are erased at runtime — no code, no cost, no behaviour
+change — and describe safe-mode semantics in both modes.
+Ambient failures (out of memory, stack overflow) are outside
+the ladder. v1 limits: declarations on top-level functions
+only (methods are inferred and dumped as `Struct__method`
+but cannot declare), fn types carry no level so indirect
+calls widen to `unconfined`, and a generic function gets one
+template summary. This is a checked promise about panic/IO
+reachability, not a verified language.
+
 One warning from experience: do not name a function `double`
 (or `float`, `int`, `char`, ...). Those are C keywords, and
 the compiler rejects them with "is a C keyword ... rename it"

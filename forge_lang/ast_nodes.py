@@ -66,6 +66,11 @@ class FuncDef:
     # written, not the mangled instantiation.
     requires: object = None
     ensures: object = None
+    # Effect levels: the declared level ("total" /
+    # "never_panics" / "unconfined") or None. After ensures
+    # so positional construction keeps working; generic
+    # instantiations deepcopy it with the clauses.
+    effect: object = None
 
 
 @dataclass

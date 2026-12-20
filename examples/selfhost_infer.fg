@@ -331,6 +331,41 @@ struct ContractArgs {
     args: [Node];
 }
 
+// Effect levels (total < never_panics < unconfined): the
+// inference state, mirroring forge_lang/effects.py. Defined
+// here for the same reason as the Contract structs: the
+// walker lives in selfhost_check.fg, and structs holding a
+// Node must be merged after parse.
+struct EffectState {
+    prog: Node;
+    c: HChecker;
+    names: [str];
+    nodes: [Node];
+    levels: [int];
+    declared: [str];
+    externs: [bool];
+    edges: [str];
+    level: int;
+    callees: [str];
+    threshold: int;
+    witness: str;
+    loc_names: [str];
+    loc_typs: [str];
+    marks: [int];
+    has_ensures: bool;
+}
+
+struct EffectOut {
+    state: EffectState;
+    typ: str;
+}
+
+struct EffectWalk {
+    state: EffectState;
+    facts: [ContractFact];
+}
+
+
 fn infer_new() -> HInfer {
     // Pre-fill the map buckets (cap 1024, power of two); -1 marks
     // an empty bucket, since every stored key is >= 0.

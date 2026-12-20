@@ -27,6 +27,8 @@
 // 55 Requires / 56 Ensures (contracts v1): kids = [expr], sval =
 // canonical clause text; in a FuncDef's kids they sit between
 // the Param nodes and the body Block (last kid).
+// 57 Effect (effect levels): sval = level name, kids = [];
+// sits after any contract clauses, before the body Block.
 import "selfhost_lex.fg";
 
 struct Node {
@@ -145,6 +147,7 @@ fn node_kind_name(k: int) -> str {
     if k == 54 { return "NamedArg"; }
     if k == 55 { return "Requires"; }
     if k == 56 { return "Ensures"; }
+    if k == 57 { return "Effect"; }
     return "?";
 }
 
@@ -1353,8 +1356,9 @@ fn contract_check_pure(e: Node, allow_result: bool) -> int {
     return 0;
 }
 
-// Parse `requires <expr>` / `ensures <expr>` clauses between a
-// function's return type and its body. context is "" for a
+// Parse `requires <expr>` / `ensures <expr>` / `effect <level>`
+// clauses between a function's return type and its body, in
+// that pinned order. context is "" for a
 // top-level function (clauses allowed), "placement" where a clause
 // keyword is simply misplaced, or the context name ("methods",
 // "lambdas", "nested functions", "extern functions", "trait
@@ -1366,9 +1370,10 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
     let mut clauses: [Node] = [];
     let mut have_requires: bool = false;
     let mut have_ensures: bool = false;
+    let mut have_effect: bool = false;
     let mut ensures_line: int = 0;
     let mut ensures_col: int = 0;
-    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") {
+    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") {
         let kw_text: str = peek(p);
         let kw_line: int = peek_line(p);
         let kw_col: int = peek_col(p);
@@ -1376,9 +1381,15 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
             fail_at(kw_line, kw_col, "invariant clauses are not supported in v1 (the word is reserved for a future version)");
         }
         if context == "placement" {
+            if kw_text == "effect" {
+                fail_at(kw_line, kw_col, "effect clauses belong between a function's return type and its body");
+            }
             fail_at(kw_line, kw_col, "requires/ensures clauses belong between a function's return type and its body");
         }
         if context != "" {
+            if kw_text == "effect" {
+                fail_at(kw_line, kw_col, "effect clauses are not supported in " + context + " in v1");
+            }
             fail_at(kw_line, kw_col, "contracts are not supported in " + context + " in v1");
         }
         let kw: TOut = expect_kw(p, kw_text);
@@ -1389,8 +1400,32 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
         if kw_text == "ensures" && have_ensures {
             fail_at(kw_line, kw_col, "duplicate ensures clause in v1 (join conditions with &&)");
         }
+        if kw_text == "effect" && have_effect {
+            fail_at(kw_line, kw_col, "duplicate effect clause in v1");
+        }
         if kw_text == "requires" && have_ensures {
             fail_at(kw_line, kw_col, "requires must come before ensures");
+        }
+        if kw_text == "requires" && have_effect {
+            fail_at(kw_line, kw_col, "requires must come before effect");
+        }
+        if kw_text == "ensures" && have_effect {
+            fail_at(kw_line, kw_col, "ensures must come before effect");
+        }
+        if kw_text == "effect" {
+            if peek_kind(p) != 3 {
+                fail_at(peek_line(p), peek_col(p), "effect clause needs a level (total, never_panics, or unconfined)");
+            }
+            let lv: TOut = expect_ident(p);
+            p = lv.p;
+            if lv.text != "total" && lv.text != "never_panics" && lv.text != "unconfined" {
+                fail_at(lv.line, lv.col, "unknown effect level '" + lv.text + "' (expected total, never_panics, or unconfined)");
+            }
+            have_effect = true;
+            let mut eclause: Node = new_node(57, kw_line, kw_col);
+            eclause.sval = lv.text;
+            push(clauses, eclause);
+            continue;
         }
         let ex: POut = parse_expr(p);
         p = ex.p;
@@ -1815,7 +1850,7 @@ fn parse_stmt(p0: HParser) -> POut {
         label = nm.text;
     }
     // Contracts v1: clauses are not statements.
-    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") {
+    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") {
         let clauses: POut = parse_contract_clauses(p, "placement");
         p = clauses.p;
     }
@@ -2634,7 +2669,7 @@ fn parse_program(p0: HParser) -> POut {
         }
         // Contracts v1: clause keywords only belong between a
         // function's return type and its body.
-        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") {
+        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") {
             let clauses: POut = parse_contract_clauses(p, "placement");
             p = clauses.p;
         }

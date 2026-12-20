@@ -184,6 +184,34 @@ WASM and big32 backends keep every check; elimination is a
 native-codegen optimization only. Measured cost of the remaining
 checks: see docs/BENCHMARKS_SAFETY.md.
 
+### 6c. Effect levels
+
+Every function has an inferred effect level: `total` (never
+panics, no IO, no spawn/extern/indirect call, terminates —
+no `while`, no direct or mutual recursion), `never_panics`
+(no panic reachable; IO, loops, recursion allowed), or
+`unconfined` (anything may happen; the default when a panic
+source, extern, spawn, or indirect call is unproved).
+Inference is conservative and only widens; contract-proved
+bounds/division sites and proved `requires` call sites
+discharge their panic source, while an unproved `requires`
+check is the caller's panic source and an unproved `ensures`
+check is the callee's. A top-level function may declare
+`effect total`, `effect never_panics`, or `effect
+unconfined` between its return type and body, after any
+`requires`/`ensures` clauses (that order is pinned).
+Declaring stronger than inferred is a checker error naming
+the function, declared vs inferred, and a witness;
+declaring weaker is allowed. `qasida check --dump-effects`
+prints one `fn name: level` line per function (methods as
+`Struct__method`, externs `unconfined`) to stderr,
+byte-identically in both compilers. Levels are erased at
+runtime and describe safe-mode semantics in both modes;
+ambient out-of-memory/stack-overflow are outside the ladder.
+Declarations are top-level only in v1; methods, generics
+(one template summary), and closures are inferred under the
+rules in the design brief.
+
 ## 7. What v2 deliberately lacks (next phases)
 
 Generics (which `Option`/`Result` depend on), concurrency

@@ -1,0 +1,879 @@
+"""Effect levels: total / never_panics / unconfined.
+
+Inference extends the error-sets machinery (#50) to panics, IO
+and termination: a second checker pass, after contracts
+analysis (so proved marks exist), computes one summary per
+function by a worklist fixpoint over the call graph. Summaries
+only widen; anything unprovable widens toward unconfined,
+never guesses a stronger level. Levels are compile-time only
+and erased at runtime: no codegen change.
+
+  total        never panics, no IO, no spawn/extern/indirect
+               call, terminates (no while, no recursion)
+  never_panics no semantic panic reachable; IO, while loops
+               and recursion allowed (termination unpromised)
+  unconfined   anything may happen (unproved panic source,
+               extern, spawn, indirect call, failing helper)
+
+Ambient resource failure (OOM, stack overflow) is excluded by
+definition. A function's own requires does not widen it (the
+caller's promise; its facts prove the body); an unproved
+requires at a call site is the caller's panic source, an
+unproved ensures check is the callee's. Generic functions get
+ONE template summary (type parameters unknown, so arithmetic
+on T widens); instantiations are not dumped separately and
+callers join the template summary. Methods are inferred and
+dumped as Struct__method; declarations are top-level only.
+
+The hosted checker mirrors this file (examples/selfhost_check.fg,
+effect_* functions); the two must agree byte-for-byte on dump
+output and on declared-vs-inferred error messages.
+"""
+
+from collections import deque
+
+from . import ast_nodes as A
+from .contracts import (INT_MAX, INT_MIN, Prover, _assigned_vars,
+                        _drop_facts, _has_call, _stmt_exits,
+                        linear_form)
+from .errors import ForgeError
+
+LEVELS = {"total": 0, "never_panics": 1, "unconfined": 2}
+LEVEL_NAMES = ["total", "never_panics", "unconfined"]
+
+# Builtin classification, mirrored in the hosted checker
+# (effect_builtin_level). 0 total, 1 never_panics (IO/state,
+# no panic), 2 unconfined (may panic / spawn-like / hardware).
+# Anything not listed widens to unconfined.
+BUILTIN_LEVEL = {
+    # total: pure computation / local mutation / compile-time
+    "len": 0, "range": 0, "sqrt": 0, "exp": 0, "log": 0,
+    "sin": 0, "cos": 0, "tan": 0, "pow": 0,
+    "wrapping_add": 0, "wrapping_sub": 0, "wrapping_mul": 0,
+    "wrapping_neg": 0, "split": 0, "join": 0, "trim": 0,
+    "starts_with": 0, "ends_with": 0, "str_compare": 0,
+    "push": 0, "pin": 0, "fence": 0, "move": 0, "refcount": 0,
+    # never_panics: IO / observable state, failure as a value
+    "print": 1, "println": 1, "eprintln": 1,
+    "clock_micros": 1, "panicked_tasks": 1, "last_errno": 1,
+    "args": 1, "read_line": 1, "write_file": 1,
+    "write_bytes": 1, "file_exists": 1, "is_dir": 1,
+    "stat_mode": 1, "stat_uid": 1, "stat_gid": 1,
+    "mkdir": 1, "rename": 1, "symlink": 1, "chmod": 1,
+    "chown": 1, "try_read_file": 1, "try_read_bytes": 1,
+    "try_readdir": 1, "try_readlink": 1, "try_alloc": 1,
+    "alloc_count": 1, "free_count": 1, "arr_alloc_count": 1,
+    "arr_free_count": 1, "weak_new": 1, "weak_upgrade": 1,
+    # unconfined: may panic, spawn-like, or touch hardware
+    "fail": 2, "fail_compile": 2, "assert": 2,
+    "read_file": 2, "read_bytes": 2, "readdir": 2,
+    "readlink": 2, "parse_int": 2, "parse_float": 2,
+    "substr": 2, "abs": 2, "run_command": 2, "try_call": 2,
+    "http_get": 2, "http_listen": 2, "http_accept": 2,
+    "http_read_request": 2, "http_respond": 2,
+    "http_respond_status": 2, "http_close": 2,
+    "mmap_open": 2, "mmap_get": 2, "mmap_set": 2,
+    "mmap_close": 2, "mmap_grow": 2, "mmap_get32": 2,
+    "mmap_set32": 2, "peek32": 2, "poke32": 2,
+    "csr_read": 2, "csr_write": 2, "csr_set": 2,
+    "csr_clear": 2, "ecall": 2, "ecall3": 2, "asm": 2,
+    "parallel_dot": 2, "parallel_matmul": 2,
+}
+
+# Builtin return types for the walker's local type tracking
+# (only the int/float/str/bool/array distinctions matter).
+BUILTIN_RET = {
+    "len": "int", "range": "[int]", "clock_micros": "int",
+    "panicked_tasks": "int", "last_errno": "int",
+    "sqrt": "float", "exp": "float", "log": "float",
+    "sin": "float", "cos": "float", "tan": "float",
+    "pow": "float", "abs": "int", "wrapping_add": "int",
+    "wrapping_sub": "int", "wrapping_mul": "int",
+    "wrapping_neg": "int", "read_file": "str",
+    "read_line": "str", "write_file": "bool",
+    "read_bytes": "[int]", "write_bytes": "bool",
+    "file_exists": "bool", "args": "[str]",
+    "parse_int": "int", "parse_float": "float",
+    "run_command": "int", "split": "[str]", "join": "str",
+    "substr": "str", "trim": "str", "starts_with": "bool",
+    "ends_with": "bool", "http_get": "str",
+    "http_listen": "int", "http_accept": "int",
+    "http_read_request": "str", "http_respond": "int",
+    "http_respond_status": "int", "http_close": "int",
+    "alloc_count": "int", "free_count": "int",
+    "arr_alloc_count": "int", "arr_free_count": "int",
+    "refcount": "int", "weak_new": "int",
+    "weak_upgrade": "(bool, [int])", "mmap_open": "int",
+    "mmap_get": "int", "mmap_grow": "int", "mmap_get32": "int",
+    "peek32": "int", "csr_read": "int", "ecall": "int",
+    "ecall3": "int", "mkdir": "bool", "rename": "bool",
+    "symlink": "bool", "chmod": "bool", "chown": "bool",
+    "is_dir": "bool", "stat_mode": "int", "stat_uid": "int",
+    "stat_gid": "int", "str_compare": "int",
+    "parallel_dot": "float", "parallel_matmul": "[float]",
+    "try_read_file": "Result<str, str>",
+    "try_read_bytes": "Result<[int], str>",
+    "try_readdir": "Result<[str], str>",
+    "try_readlink": "Result<str, str>",
+}
+
+FIXED_RANGES = {
+    "i8": (-128, 127), "i16": (-32768, 32768 - 1),
+    "i32": (-2147483648, 2147483647),
+    "u8": (0, 255), "u16": (0, 65535),
+    "u32": (0, 4294967295), "u64": (0, 18446744073709551615),
+}
+INT_RANGE = (INT_MIN, INT_MAX)
+MUL_PROOF_CAP = 1000000000
+
+
+def _elem_type(t):
+    if t == "str":
+        return "str"
+    if t.startswith("[") and t.endswith("]"):
+        inner = t[1:-1]
+        if ";" in inner:
+            return inner.split(";")[0].strip()
+        return inner
+    return "?"
+
+
+def _tuple_elems(t):
+    if t.startswith("(") and t.endswith(")"):
+        inner = t[1:-1]
+        parts, depth, cur = [], 0, ""
+        for ch in inner:
+            if ch in "(<[":
+                depth += 1
+            elif ch in ")>]":
+                depth -= 1
+            if ch == "," and depth == 0:
+                parts.append(cur.strip())
+                cur = ""
+            else:
+                cur += ch
+        if cur.strip():
+            parts.append(cur.strip())
+        return parts
+    return []
+
+
+def _generic_parts(t):
+    """(base, [args]) for Base<a, b>, else None."""
+    lt = t.find("<")
+    if lt < 0 or not t.endswith(">"):
+        return None
+    inner = t[lt + 1:-1]
+    parts, depth, cur = [], 0, ""
+    for ch in inner:
+        if ch in "(<[":
+            depth += 1
+        elif ch in ")>]":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        parts.append(cur.strip())
+    return t[:lt], parts
+
+
+class EffectAnalysis:
+    """One summary per function (template for generics,
+    Struct__method for methods, externs unconfined), computed
+    by fixpoint; declared levels checked with a witness."""
+
+    def __init__(self, program, structs, method_types,
+                 enum_variants, enum_payloads):
+        self.program = program
+        self.structs = structs or {}
+        self.method_types = method_types or {}
+        self.enum_variants = enum_variants or {}
+        self.enum_payloads = enum_payloads or {}
+        # Entries in dump order: program funcs excluding
+        # generic instantiations (specs carry contract_origin;
+        # methods are already appended mangled after source
+        # funcs by the checker, matching the hosted two-pass
+        # dump order).
+        self.entries = []  # (key, fn)
+        self.funcs = {}    # key -> fn (templates, methods)
+        self.alias = {}    # spec mangled name -> template key
+        for fn in program.funcs:
+            origin = getattr(fn, "contract_origin", None)
+            if origin:
+                self.alias[fn.name] = origin
+                continue
+            if fn.name in self.funcs:
+                continue
+            self.funcs[fn.name] = fn
+            self.entries.append((fn.name, fn))
+        # Specs also resolve requires/ret through the template;
+        # keep the spec node for its clause presence.
+        self.spec_funcs = {fn.name: fn for fn in program.funcs}
+        self.summaries = {}
+        self.callees = {}
+        self.bound_hit = False
+        self.drop_structs = {
+            s for s, ms in self.method_types.items() if "drop" in ms}
+        self._prover_cache = {}
+
+    # -- driver --------------------------------------------------
+
+    def run(self):
+        for key, fn in self.entries:
+            self.summaries[key] = 2 if getattr(fn, "is_extern", False) else 0
+            self.callees[key] = set()
+        callers = {}
+        worklist = deque(key for key, fn in self.entries
+                         if not getattr(fn, "is_extern", False))
+        in_worklist = set(worklist)
+        steps = 0
+        while worklist:
+            key = worklist.popleft()
+            in_worklist.discard(key)
+            steps += 1
+            if steps > 10000:
+                self.bound_hit = True
+                break
+            level, callees = self._walk_fn(self.funcs[key], -1)
+            self.callees[key] = callees
+            for callee in callees:
+                callers.setdefault(callee, set()).add(key)
+            if level > self.summaries[key]:
+                self.summaries[key] = level
+                for caller in callers.get(key, ()):
+                    if caller not in in_worklist:
+                        worklist.append(caller)
+                        in_worklist.add(caller)
+        if self.bound_hit:
+            for key in self.summaries:
+                self.summaries[key] = 2
+        else:
+            self._taint_cycles()
+        self._check_declared()
+        return self
+
+    def _taint_cycles(self):
+        """Functions that can reach a call cycle may diverge:
+        widen past total. Leaf pruning: repeatedly remove
+        nodes whose callees are all removed; what remains can
+        reach a cycle (callers of a cycle included, which is
+        exactly the set that must widen)."""
+        remaining = {key for key, fn in self.entries
+                     if not getattr(fn, "is_extern", False)}
+        out_deg = {}
+        callers = {}
+        for key in remaining:
+            deps = [c for c in self.callees.get(key, ())
+                    if c in remaining]
+            out_deg[key] = len(deps)
+            for c in deps:
+                callers.setdefault(c, []).append(key)
+        queue = deque(k for k in remaining if out_deg[k] == 0)
+        while queue:
+            key = queue.popleft()
+            if key not in remaining:
+                continue
+            remaining.discard(key)
+            for caller in callers.get(key, ()):
+                out_deg[caller] -= 1
+                if out_deg[caller] == 0:
+                    queue.append(caller)
+        for key in remaining:
+            if self.summaries[key] < 1:
+                self.summaries[key] = 1
+
+    def _check_declared(self):
+        for key, fn in self.entries:
+            declared = getattr(fn, "effect", None)
+            if declared is None:
+                continue
+            if LEVELS[declared] < self.summaries[key]:
+                _level, _callees, witness = self._walk_fn(
+                    fn, LEVELS[declared], want_witness=True)
+                if witness is None:
+                    witness = "inference bound reached"
+                raise ForgeError(
+                    f"function '{key}' declares effect {declared} "
+                    f"but its inferred effect is "
+                    f"{LEVEL_NAMES[self.summaries[key]]} "
+                    f"(witness: {witness})",
+                    fn.line, fn.col)
+
+    def dump_lines(self):
+        return [f"fn {key}: {LEVEL_NAMES[self.summaries[key]]}"
+                for key, _fn in self.entries]
+
+    # -- per-function walk ---------------------------------------
+    # threshold: witness mode records the first contribution
+    # strictly above it. Returns (level, callees[, witness]).
+
+    def _walk_fn(self, fn, threshold, want_witness=False):
+        self._level = 0
+        self._callees = set()
+        self._threshold = threshold
+        self._witness = None
+        self._scopes = [{n: t for n, t in fn.params}]
+        self._ensures = getattr(fn, "ensures", None)
+        for _pn, pt in fn.params:
+            self._note_binding_type(pt, fn)
+        facts = []
+        if getattr(fn, "requires", None) is not None:
+            facts.append((fn.requires, True, None))
+        if fn.body is not None:
+            self._walk_block(fn.body, facts)
+        if want_witness:
+            return self._level, self._callees, self._witness
+        return self._level, self._callees
+
+    def _join(self, level, witness, node):
+        if level > self._level:
+            self._level = level
+        if (self._witness is None and level > self._threshold
+                and witness is not None):
+            self._witness = (f"{witness} at "
+                             f"{node.line}:{node.col}")
+
+    def _note_binding_type(self, t, node):
+        if t in self.drop_structs:
+            key = f"{t}__drop"
+            self._callees.add(key)
+            self._join(self.summaries.get(key, 2),
+                       f"drop hook '{key}'", node)
+
+    def _lookup(self, name):
+        for scope in reversed(self._scopes):
+            if name in scope:
+                return scope[name]
+        return None
+
+    def _prover(self, facts):
+        # Cache by list identity + length. The cached entry
+        # holds a reference to the facts list itself, so its
+        # id cannot be reused by a different list while the
+        # entry lives; the identity re-check makes a stale
+        # hit impossible regardless.
+        key = id(facts)
+        cached = self._prover_cache.get(key)
+        if cached is not None and cached[0] is facts \
+                and cached[1] == len(facts):
+            return cached[2]
+        prover = Prover(facts)
+        if len(self._prover_cache) > 512:
+            self._prover_cache.clear()
+        self._prover_cache[key] = (facts, len(facts), prover)
+        return prover
+
+    def _interval(self, expr, facts):
+        form = linear_form(expr)
+        if form is None:
+            return (None, None)
+        term, off = form
+        if term == "0":
+            return (off, off)
+        if not facts:
+            if term.startswith("len("):
+                return (0, None)
+            return (None, None)
+        return self._prover(facts).interval(form)
+
+    def _prove(self, expr, facts):
+        return self._prover(facts).prove(expr)
+
+    # -- statements ----------------------------------------------
+
+    def _walk_block(self, block, facts):
+        self._scopes.append({})
+        for stmt in block.stmts:
+            facts = self._walk_stmt(stmt, facts)
+        self._scopes.pop()
+        return facts
+
+    def _for_facts(self, stmt):
+        var = A.Var(stmt.name, stmt.line, stmt.col)
+        line, col = stmt.line, stmt.col
+        facts = []
+        expr = stmt.expr
+        if isinstance(expr, A.RangeLit):
+            facts.append((A.BinOp(">=", var, expr.start, line, col),
+                          True, None))
+            facts.append((A.BinOp("<", var, expr.end, line, col),
+                          True, None))
+        elif isinstance(expr, A.Call) and expr.name == "range" \
+                and len(expr.args) == 2:
+            facts.append((A.BinOp(">=", var, expr.args[0], line, col),
+                          True, None))
+            facts.append((A.BinOp("<", var, expr.args[1], line, col),
+                          True, None))
+        else:
+            zero = A.IntLit(0, line, col)
+            facts.append((A.BinOp(">=", var, zero, line, col),
+                          True, None))
+            length = A.Call("len", [expr], line, col)
+            facts.append((A.BinOp("<", var, length, line, col),
+                          True, None))
+        return facts
+
+    def _walk_stmt(self, stmt, facts):
+        if isinstance(stmt, A.Block):
+            return self._walk_block(stmt, facts)
+        if isinstance(stmt, A.Scope):
+            return self._walk_block(stmt.body, facts)
+        if isinstance(stmt, A.If):
+            self._walk_expr(stmt.cond, facts)
+            self._walk_block(stmt.then,
+                             facts + [(stmt.cond, True, None)])
+            if stmt.els is not None:
+                self._walk_block(stmt.els,
+                                 facts + [(stmt.cond, False, None)])
+            assigned = _assigned_vars(stmt.then)
+            if stmt.els is not None:
+                assigned |= _assigned_vars(stmt.els)
+            called = _has_call(stmt.then) or (
+                stmt.els is not None and _has_call(stmt.els))
+            after = _drop_facts(facts, assigned, called)
+            if stmt.els is None and _stmt_exits(stmt.then):
+                after = after + [(stmt.cond, False, None)]
+            elif stmt.els is not None and _stmt_exits(stmt.els) \
+                    and not _stmt_exits(stmt.then):
+                after = after + [(stmt.cond, True, None)]
+            return after
+        if isinstance(stmt, A.While):
+            self._join(1, "while loop", stmt)
+            self._walk_expr(stmt.cond, facts)
+            assigned = _assigned_vars(stmt.body)
+            body_facts = _drop_facts(facts, assigned, False)
+            body_facts = body_facts + [(stmt.cond, True, None)]
+            self._walk_block(stmt.body, body_facts)
+            after = _drop_facts(facts, assigned, _has_call(stmt.body))
+            return after + [(stmt.cond, False, None)]
+        if isinstance(stmt, A.For):
+            if isinstance(stmt, A.ParallelFor):
+                self._join(2, "parallel for loop", stmt)
+            it = self._walk_expr(stmt.expr, facts)
+            assigned = _assigned_vars(stmt.body) | {stmt.name}
+            body_facts = _drop_facts(facts, assigned, False)
+            body_facts = body_facts + self._for_facts(stmt)
+            self._scopes.append({stmt.name: _elem_type(it)})
+            self._note_binding_type(_elem_type(it), stmt)
+            self._walk_block(stmt.body, body_facts)
+            self._scopes.pop()
+            return _drop_facts(facts, assigned, _has_call(stmt.body))
+        if isinstance(stmt, A.Match):
+            st = self._walk_expr(stmt.expr, facts)
+            assigned = set()
+            called = False
+            for pat, body in stmt.arms:
+                scope = {}
+                if pat.kind == "variant" and pat.binding:
+                    pt = self._payload_type(st, pat.value)
+                    scope[pat.binding] = pt
+                    self._note_binding_type(pt, stmt)
+                elif pat.kind == "struct":
+                    fields = self.structs.get(st) or {}
+                    for fname, fp in (pat.fields or []):
+                        if fp.kind == "binding":
+                            scope[fp.value] = fields.get(fname, "?")
+                            self._note_binding_type(
+                                scope[fp.value], stmt)
+                self._scopes.append(scope)
+                self._walk_block(body, list(facts))
+                self._scopes.pop()
+                assigned |= _assigned_vars(body)
+                called = called or _has_call(body)
+            return _drop_facts(facts, assigned, called)
+        if isinstance(stmt, A.Spawn):
+            self._join(2, "spawn operation", stmt)
+            for arg in stmt.call.args:
+                self._walk_expr(arg, facts)
+            return _drop_facts(facts, set(), True)
+        if isinstance(stmt, A.Defer):
+            self._walk_expr(stmt.call, facts)
+            return facts
+        if isinstance(stmt, A.Return):
+            if stmt.expr is not None:
+                self._walk_expr(stmt.expr, facts)
+            if self._ensures is not None and not getattr(
+                    stmt, "_contract_proved", False):
+                self._join(2, "ensures check", stmt)
+            return facts
+        if isinstance(stmt, A.Let):
+            t = self._walk_expr(stmt.expr, facts)
+            bind_t = stmt.ann if stmt.ann is not None else t
+            self._scopes[-1][stmt.name] = bind_t
+            self._note_binding_type(bind_t, stmt)
+            return _drop_facts(facts, {stmt.name},
+                               _has_call(stmt.expr))
+        if isinstance(stmt, A.Assign):
+            self._walk_expr(stmt.expr, facts)
+            return _drop_facts(facts, {stmt.name},
+                               _has_call(stmt.expr))
+        if isinstance(stmt, A.NestedFn):
+            # Desugared to a lambda in checked code; a generic
+            # template body may still carry one. Creating it
+            # runs nothing (closure rule).
+            return facts
+        if isinstance(stmt, A.ComptimeIf):
+            # Resolved in checked code; a generic template may
+            # still carry one — walk both branches (widening).
+            self._walk_block(stmt.then, facts)
+            if stmt.els is not None:
+                self._walk_block(stmt.els, facts)
+            return facts
+        if isinstance(stmt, A.Yield):
+            self._walk_expr(stmt.expr, facts)
+            return facts
+        if isinstance(stmt, (A.Break, A.Continue)):
+            return facts
+        # ExprStmt / IndexAssign / FieldAssign / generic.
+        self._walk_generic(stmt, facts)
+        return _drop_facts(facts, _assigned_vars(stmt),
+                           _has_call(stmt))
+
+    def _payload_type(self, scrut_t, variant):
+        base = scrut_t
+        g = _generic_parts(scrut_t)
+        if g is not None:
+            base = g[0]
+        pt = self.enum_payloads.get(base, {}).get(variant)
+        return pt if pt is not None else "?"
+
+    def _walk_generic(self, node, facts):
+        if isinstance(node, (list, tuple)):
+            for x in node:
+                self._walk_generic(x, facts)
+        elif hasattr(node, "__dict__"):
+            if isinstance(node, (A.Call, A.MethodCall,
+                                 A.IndirectCall, A.Index,
+                                 A.BinOp, A.Lambda, A.Cast,
+                                 A.UnaryOp, A.Try)):
+                self._walk_expr(node, facts)
+                return
+            for v in vars(node).values():
+                if isinstance(v, (list, tuple)) \
+                        or hasattr(v, "__dict__"):
+                    self._walk_generic(v, facts)
+
+    # -- expressions (returns a type string) ---------------------
+
+    def _walk_expr(self, expr, facts):
+        if expr is None:
+            return "?"
+        if isinstance(expr, A.IntLit):
+            return "int"
+        if isinstance(expr, A.FloatLit):
+            return "float"
+        if isinstance(expr, A.StrLit):
+            return "str"
+        if isinstance(expr, A.BoolLit):
+            return "bool"
+        if isinstance(expr, A.Var):
+            t = self._lookup(expr.name)
+            if t is not None:
+                return t
+            if expr.name in self.enum_variants:
+                return self.enum_variants[expr.name]
+            return "?"
+        if isinstance(expr, A.NamedArg):
+            return self._walk_expr(expr.expr, facts)
+        if isinstance(expr, A.NamedExpr):
+            t = self._walk_expr(expr.expr, facts)
+            self._scopes[-1][expr.name] = t
+            return t
+        if isinstance(expr, A.Lambda):
+            return "fn"
+        if isinstance(expr, A.ArrayLit):
+            et = "?"
+            for e in expr.elems:
+                et = self._walk_expr(e, facts)
+            return f"[{et}]" if expr.elems else "[?]"
+        if isinstance(expr, A.TupleLit):
+            ts = [self._walk_expr(e, facts) for e in expr.elems]
+            return "(" + ", ".join(ts) + ")"
+        if isinstance(expr, A.StructLit):
+            for _fname, fexpr in expr.fields:
+                self._walk_expr(fexpr, facts)
+            # Name only, not the concrete instantiation: the
+            # hosted walker tracks the same simple type.
+            t = expr.name
+            self._note_binding_type(t, expr)
+            return t
+        if isinstance(expr, A.FieldAccess):
+            bt = self._walk_expr(expr.base, facts)
+            return self._field_type(bt, expr.field)
+        if isinstance(expr, A.TupleIndex):
+            bt = self._walk_expr(expr.base, facts)
+            elems = _tuple_elems(bt)
+            if 0 <= expr.index < len(elems):
+                return elems[expr.index]
+            return "?"
+        if isinstance(expr, A.Index):
+            bt = self._walk_expr(expr.base, facts)
+            self._walk_expr(expr.index, facts)
+            if not getattr(expr, "_contract_proved", False):
+                self._join(2, "index operation", expr)
+            return _elem_type(bt)
+        if isinstance(expr, A.RangeLit):
+            self._walk_expr(expr.start, facts)
+            self._walk_expr(expr.end, facts)
+            return "range"
+        if isinstance(expr, A.Try):
+            self._walk_expr(expr.expr, facts)
+            return "?"
+        if isinstance(expr, A.Cast):
+            it = self._walk_expr(expr.expr, facts)
+            if not self._cast_safe(expr, it, facts):
+                self._join(2, "cast operation", expr)
+            return expr.target
+        if isinstance(expr, A.UnaryOp):
+            t = self._walk_expr(expr.expr, facts)
+            if expr.op == "!":
+                return "bool"
+            if expr.op == "~":
+                return t
+            if expr.op == "-":
+                if t != "float" and not self._neg_safe(expr, t, facts):
+                    self._join(2, "arithmetic operation '-'", expr)
+                return t
+            return t
+        if isinstance(expr, A.BinOp):
+            lt = self._walk_expr(expr.left, facts)
+            rt = self._walk_expr(expr.right, facts)
+            return self._binop(expr, lt, rt, facts)
+        if isinstance(expr, A.Call):
+            return self._call(expr, facts)
+        if isinstance(expr, A.MethodCall):
+            return self._method_call(expr, facts)
+        if isinstance(expr, A.IndirectCall):
+            self._walk_expr(expr.callee, facts)
+            for a in expr.args:
+                self._walk_expr(a, facts)
+            self._join(2, "indirect call", expr)
+            return "?"
+        # Anything else: walk children generically.
+        self._walk_generic(expr, facts)
+        return "?"
+
+    def _field_type(self, bt, field):
+        g = _generic_parts(bt)
+        if g is not None and g[0] == "Result" and len(g[1]) == 2:
+            if field == "ok":
+                return "bool"
+            if field == "value":
+                return g[1][0]
+            if field == "error":
+                return g[1][1]
+            return "?"
+        if g is not None and g[0] == "Option" and len(g[1]) == 1:
+            if field == "present":
+                return "bool"
+            if field == "value":
+                return g[1][0]
+            return "?"
+        fields = self.structs.get(bt)
+        if fields is not None and field in fields:
+            return fields[field]
+        if g is not None:
+            fields = self.structs.get(g[0])
+            if fields is not None and field in fields:
+                return fields[field]
+        return "?"
+
+    def _cast_safe(self, expr, inner_t, facts):
+        target = expr.target
+        if target == "float" or target == inner_t:
+            return True
+        if "|" in target:
+            return True
+        inner_range = FIXED_RANGES.get(inner_t)
+        if inner_t == "int":
+            inner_range = INT_RANGE
+        target_range = FIXED_RANGES.get(target)
+        if target == "int":
+            target_range = INT_RANGE
+        if inner_range is not None and target_range is not None:
+            if inner_range[0] >= target_range[0] \
+                    and inner_range[1] <= target_range[1]:
+                return True
+            lo, hi = self._interval(expr.expr, facts)
+            return (lo is not None and hi is not None
+                    and lo >= target_range[0]
+                    and hi <= target_range[1])
+        if inner_t == "float" and target_range is not None:
+            return False
+        # Newtype / bool / other scalar crossings carry no
+        # checked conversion in codegen.
+        return True
+
+    def _neg_safe(self, expr, t, facts):
+        if t != "int":
+            return False
+        lo, _hi = self._interval(expr.expr, facts)
+        return lo is not None and lo > INT_MIN
+
+    def _binop(self, expr, lt, rt, facts):
+        op = expr.op
+        if op in ("==", "!=", "<", "<=", ">", ">=",
+                  "&&", "||"):
+            return "bool"
+        if op in ("&", "|", "^"):
+            return lt if lt != "?" else rt
+        if op in ("<<", ">>"):
+            if lt in FIXED_RANGES or rt in FIXED_RANGES:
+                self._join(2, f"arithmetic operation '{op}'", expr)
+            return lt
+        # + - * / %
+        if op == "+" and (lt == "str" or rt == "str"):
+            return "str"
+        if lt == "float" or rt == "float":
+            return "float"
+        if lt != "int" or rt != "int":
+            self._join(2, f"arithmetic operation '{op}'", expr)
+            return lt if lt != "?" else rt
+        if not self._arith_safe(expr, facts):
+            self._join(2, f"arithmetic operation '{op}'", expr)
+        return "int"
+
+    def _is_lit(self, expr, value):
+        return isinstance(expr, A.IntLit) and expr.value == value
+
+    def _arith_safe(self, expr, facts):
+        op, left, right = expr.op, expr.left, expr.right
+        if op in ("/", "%"):
+            if getattr(expr, "_contract_proved", False):
+                return True
+            return self._div_safe(left, right, facts)
+        # Syntactic identities need no facts.
+        if op == "+" and (self._is_lit(left, 0)
+                          or self._is_lit(right, 0)):
+            return True
+        if op == "-" and self._is_lit(right, 0):
+            return True
+        if op == "*" and (self._is_lit(left, 0)
+                          or self._is_lit(right, 0)
+                          or self._is_lit(left, 1)
+                          or self._is_lit(right, 1)):
+            return True
+        lo1, hi1 = self._interval(left, facts)
+        lo2, hi2 = self._interval(right, facts)
+        if None in (lo1, hi1, lo2, hi2):
+            return False
+        if op == "+":
+            lo_ok = lo1 >= 0 or lo2 >= 0 or lo1 >= INT_MIN - lo2
+            hi_ok = hi1 <= 0 or hi2 <= 0 or hi1 <= INT_MAX - hi2
+            return lo_ok and hi_ok
+        if op == "-":
+            lo_ok = hi2 <= 0 or lo1 >= 0 or lo1 >= INT_MIN + hi2
+            hi_ok = lo2 >= 0 or hi1 <= 0 or hi1 <= INT_MAX + lo2
+            return lo_ok and hi_ok
+        if op == "*":
+            return all(abs(v) <= MUL_PROOF_CAP
+                       for v in (lo1, hi1, lo2, hi2))
+        return False
+
+    def _div_safe(self, left, right, facts):
+        zero = A.IntLit(0, right.line, right.col)
+        neg_one = A.UnaryOp("-", A.IntLit(1, right.line, right.col),
+                            right.line, right.col)
+        prover = self._prover(facts)
+        if not prover.prove(A.BinOp("!=", right, zero,
+                                    right.line, right.col)):
+            return False
+        if prover.prove(A.BinOp("!=", right, neg_one,
+                                right.line, right.col)):
+            return True
+        lo, _hi = self._interval(left, facts)
+        return lo is not None and lo > INT_MIN
+
+    def _call(self, expr, facts):
+        name = expr.name
+        if name in self.enum_variants:
+            for a in expr.args:
+                self._walk_expr(a, facts)
+            return self.enum_variants[name]
+        if name == "try_call":
+            for a in expr.args[1:]:
+                self._walk_expr(a, facts)
+            self._join(2, "call to 'try_call'", expr)
+            return "?"
+        if name == "assert":
+            if expr.args:
+                self._walk_expr(expr.args[0], facts)
+            for a in expr.args[1:]:
+                self._walk_expr(a, facts)
+            cond = expr.args[0] if expr.args else None
+            proved = cond is not None and (
+                (isinstance(cond, A.BoolLit) and cond.value)
+                or self._prove(cond, facts))
+            if not proved:
+                self._join(2, "assert operation", expr)
+            return "void"
+        if name == "abs":
+            for a in expr.args:
+                self._walk_expr(a, facts)
+            lo = None
+            if expr.args:
+                lo, _hi = self._interval(expr.args[0], facts)
+            if lo is None or lo <= INT_MIN:
+                self._join(2, "call to 'abs'", expr)
+            return "int"
+        if name == "move" and expr.args:
+            return self._walk_expr(expr.args[0], facts)
+        # User function (template, method spec, generic spec,
+        # or extern). A same-named function wins over a local,
+        # as in check_call.
+        callee = self.spec_funcs.get(name)
+        if callee is not None:
+            for a in expr.args:
+                self._walk_expr(a, facts)
+            key = self.alias.get(name, name)
+            if getattr(callee, "is_extern", False):
+                self._join(2, f"call to '{name}'", expr)
+            else:
+                self._callees.add(key)
+                self._join(self.summaries.get(key, 2),
+                           f"call to '{key}'", expr)
+                if getattr(callee, "requires", None) is not None \
+                        and not getattr(expr, "_contract_proved",
+                                        False):
+                    self._join(2, f"unproved requires of '{key}'",
+                               expr)
+            # Template return type for generic calls (the
+            # hosted walker tracks the same unsubstituted type).
+            template = self.funcs.get(key)
+            return template.ret if template is not None else callee.ret
+        if name in BUILTIN_LEVEL:
+            for a in expr.args:
+                self._walk_expr(a, facts)
+            self._join(BUILTIN_LEVEL[name], f"call to '{name}'",
+                       expr)
+            return BUILTIN_RET.get(name, "void")
+        # Indirect call through a fn-typed variable, or an
+        # unknown callee: the callee's level is unknown in v1.
+        for a in expr.args:
+            self._walk_expr(a, facts)
+        if self._lookup(name) is not None:
+            self._join(2, "indirect call", expr)
+        else:
+            self._join(2, f"call to '{name}'", expr)
+        return "?"
+
+    def _method_call(self, expr, facts):
+        bt = self._walk_expr(expr.base, facts)
+        for a in expr.args:
+            self._walk_expr(a, facts)
+        if bt == "range":
+            if expr.method in ("len", "sum"):
+                self._join(2, f"method call '{expr.method}'", expr)
+            return "bool" if expr.method == "contains" else "int"
+        methods = self.method_types.get(bt)
+        if methods is not None and expr.method in methods:
+            key = f"{bt}__{expr.method}"
+            self._callees.add(key)
+            self._join(self.summaries.get(key, 2),
+                       f"method call '{expr.method}'", expr)
+            return methods[expr.method][1]
+        self._join(2, f"method call '{expr.method}'", expr)
+        return "?"

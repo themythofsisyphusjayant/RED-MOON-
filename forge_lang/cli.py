@@ -26,6 +26,8 @@ newest instructions and may not run elsewhere).
 Fast mode: unchecked, -O3 -march=native, for microsecond-latency work.
 Contract clauses (requires/ensures) are checked at runtime in safe
 mode; fast mode strips them — promises are trusted, not checked.
+Effect clauses (effect total/never_panics/unconfined) are checked
+against inference at compile time and erased at runtime.
 """
 
 import argparse
@@ -72,6 +74,9 @@ def main(argv=None):
             # Contracts v1: print proved/runtime contract sites.
             p.add_argument("--dump-contracts", action="store_true",
                            help="print contract proof sites to stderr after checking")
+            # Effect levels: print inferred levels to stderr.
+            p.add_argument("--dump-effects", action="store_true",
+                           help="print inferred effect levels to stderr after checking")
             # Top-500 #70: the target `comptime if` resolves
             # against (default native, like `build`).
             p.add_argument("--target", choices=["native", "big32", "wasm", "cuda"],
@@ -190,6 +195,7 @@ def main(argv=None):
                          dump_error_sets=args.dump_error_sets,
                          dump_tail_calls=args.dump_tail_calls,
                          dump_contracts=args.dump_contracts,
+                         dump_effects=args.dump_effects,
                          target=args.target)
             print("ok: no errors")
             return 0

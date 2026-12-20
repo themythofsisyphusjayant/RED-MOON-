@@ -170,12 +170,16 @@ def make_target(target, mode="safe", debug=False, freestanding=False):
 
 class Checker:
     def __init__(self, program, freestanding=False, dump_error_sets=False,
-                 target=None, dump_tail_calls=False, dump_contracts=False):
+                 target=None, dump_tail_calls=False, dump_contracts=False,
+                 dump_effects=False):
         self.program = program
         self.freestanding = freestanding
         self.dump_error_sets = dump_error_sets  # Top-500 #50: print
         self.dump_tail_calls = dump_tail_calls  # Top-500 #78: print
         self.dump_contracts = dump_contracts  # Contracts v1: print
+        self.dump_effects = dump_effects  # Effect levels: print
+        # inferred effect levels to stderr after checking
+        # (qasida check --dump-effects).
         # proved/runtime contract sites to stderr after checking
         # (qasida check --dump-contracts).
         # tail calls in tail position to stderr after checking
@@ -1224,6 +1228,19 @@ class Checker:
             import sys
             for line in analysis.dump_lines():
                 sys.stderr.write(line + "\n")
+        # Effect levels: inference over the checked bodies
+        # (after contracts, so proved marks exist) and the
+        # declared-vs-inferred check. Runs on every check;
+        # erased at runtime, no codegen change.
+        from .effects import EffectAnalysis
+        effects = EffectAnalysis(
+            self.program, self.structs, self.method_types,
+            self.enum_variants, self.enum_payloads).run()
+        self.effect_levels = effects.summaries
+        if self.dump_effects:
+            import sys
+            for line in effects.dump_lines():
+                sys.stderr.write(line + "\n")
         return self.program
 
     # ------------------------------------------------------------------
@@ -2101,14 +2118,18 @@ class Checker:
         desugar would have to decide whether the clause binds the
         constructor or each step, so v1 rejects it outright."""
         for fn in self.program.funcs:
-            if getattr(fn, "requires", None) is None and \
-                    getattr(fn, "ensures", None) is None:
-                continue
             if (fn.ret or "").startswith("Generator<"):
-                raise ForgeError(
-                    "contracts are not supported on generator "
-                    "functions in v1",
-                    fn.line, fn.col)
+                if getattr(fn, "requires", None) is not None or \
+                        getattr(fn, "ensures", None) is not None:
+                    raise ForgeError(
+                        "contracts are not supported on generator "
+                        "functions in v1",
+                        fn.line, fn.col)
+                if getattr(fn, "effect", None) is not None:
+                    raise ForgeError(
+                        "effect clauses are not supported on "
+                        "generator functions in v1",
+                        fn.line, fn.col)
 
     def _reject_contracts_on_backend(self):
         """big32/WASM/CUDA have no contract runtime in v1: a
@@ -5906,9 +5927,11 @@ class Checker:
 
 
 def check(program, require_main=True, freestanding=False, dump_error_sets=False,
-          target=None, dump_tail_calls=False, dump_contracts=False):
+          target=None, dump_tail_calls=False, dump_contracts=False,
+          dump_effects=False):
     Checker(program, freestanding,
             dump_error_sets=dump_error_sets,
             target=target,
             dump_tail_calls=dump_tail_calls,
-            dump_contracts=dump_contracts).check(require_main=require_main)
+            dump_contracts=dump_contracts,
+            dump_effects=dump_effects).check(require_main=require_main)

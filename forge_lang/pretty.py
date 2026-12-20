@@ -210,15 +210,18 @@ class Formatter:
             if getattr(fn, "is_extern", False):
                 self.emit(0, f"extern fn {fn.name}({params}){ret};")
             elif getattr(fn, "requires", None) is not None \
-                    or getattr(fn, "ensures", None) is not None:
-                # Contracts v1: one clause per line, indented,
-                # fixed order (requires then ensures), between
-                # the signature and the body brace.
+                    or getattr(fn, "ensures", None) is not None \
+                    or getattr(fn, "effect", None) is not None:
+                # Contracts v1 + effect levels: one clause per
+                # line, indented, fixed order (requires, ensures,
+                # effect), between the signature and the body.
                 self.emit(0, f"fn {fn.name}{tp}({params}){ret}")
                 if fn.requires is not None:
                     self.emit(1, f"requires {fmt_expr(fn.requires)}")
                 if fn.ensures is not None:
                     self.emit(1, f"ensures {fmt_expr(fn.ensures)}")
+                if getattr(fn, "effect", None) is not None:
+                    self.emit(1, f"effect {fn.effect}")
                 self.emit(0, "{")
                 self.fmt_block(fn.body, 1)
                 self.emit(0, "}")

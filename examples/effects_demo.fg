@@ -1,0 +1,43 @@
+fn at(xs: [int], i: int) -> int
+    requires i >= 0 && i < len(xs)
+    effect total
+{
+    return xs[i];
+}
+
+fn clamp(x: int, lo: int, hi: int) -> int
+    effect total
+{
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn greet(name: str)
+    effect never_panics
+{
+    println("hello " + name);
+}
+
+fn sum(xs: [int]) -> int
+    effect unconfined
+{
+    let mut total: int = 0;
+    for x in xs {
+        total = total + x;
+    }
+    return total;
+}
+
+fn main() -> int {
+    let xs: [int] = [10, 20, 30];
+    println(at(xs, 1));
+    println(clamp(99, 0, 10));
+    greet("jayant");
+    println(sum(xs));
+    return 0;
+}

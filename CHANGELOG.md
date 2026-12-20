@@ -8,6 +8,55 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Effect levels v1 (20 Dec 2026, both compilers): every
+  function gets an inferred effect level — `total` (never
+  panics, no IO, no spawn/extern/indirect call, terminates:
+  no `while`, no direct/mutual recursion), `never_panics`
+  (no panic reachable; IO/loops/recursion allowed), or
+  `unconfined` (anything may happen; the default when a
+  panic source is unproved). Inference only widens, reusing
+  the contracts prover: proved bounds/division sites and
+  proved `requires` call sites discharge their panic source,
+  an unproved `requires` check is the caller's panic source,
+  an unproved `ensures` check is the callee's. A top-level
+  function may declare `effect total` / `effect
+  never_panics` / `effect unconfined` after any
+  `requires`/`ensures` clauses (order pinned); declaring
+  stronger than inferred is a checker error naming the
+  function, declared vs inferred, and the first witness,
+  declaring weaker is allowed. `qasida check
+  --dump-effects` lists `fn name: level` for every function
+  (methods as `Struct__method`, externs `unconfined`)
+  byte-identically in both compilers. Levels are erased at
+  runtime — emitted C is byte-identical with and without
+  declarations — and describe safe-mode semantics in both
+  modes; ambient OOM/stack overflow are outside the ladder.
+  Named v1 limits: declarations top-level only (methods
+  inferred/dumped), fn types carry no level so indirect
+  calls widen, generics get one template summary, closures
+  have no summary. Stdlib inferred counts (per-module dump
+  over 643/644 modules, deduped by name, 3701 functions):
+  total 974, never_panics 52, unconfined 2675; no stdlib
+  declarations in v1 (dataset.fg does not check standalone,
+  pre-existing undefined `rand_next`). Demo
+  examples/effects_demo.fg; own test
+  tests/test_effects_v1.py 57 checks ALL PASS both
+  compilers; bootstrap 7/7 byte-identical; corpus 99/99;
+  regression 62/62; effects fuzz 288/288 both compilers;
+  full suite 230/237 hosted + 230/237 python (7 known fails
+  each; errclass/errtimeout and threads_refcount artefacts
+  pass on rerun); ASan program-side leak-clean both
+  compilers, compiler-side errsets re-baselined (668, 43)
+  vs control (652, 41) from the added effect-analysis
+  state, larger compiler-side ASan targets timed out on
+  both binaries; fmt idempotent; tick/matmul interleaved
+  medians unchanged (tick 3969->3956 us, matmul
+  68351->69404 us, checksums identical). Hosted binary
+  rebuilt cc -O0 (cc -O1 OOM-killed / timed out under the
+  shared-cell limits), md5 8b5d1fe1ac90e9ed1d469dc1f8eeca09.
+  Top-500 HAVE stays 428/500 — effect levels are not a
+  catalog item.
+
 - Contracts v1 (20 Dec 2026, both compilers): `requires` /
   `ensures` clauses between a top-level function's return type
   and body, `result` in `ensures`, pure clause expressions
