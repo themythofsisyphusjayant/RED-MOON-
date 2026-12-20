@@ -1,0 +1,47 @@
+import "result.fg";
+
+fn at(xs: [int], i: int) -> int
+    requires i >= 0 && i < len(xs)
+    ensures result == xs[i]
+{
+    return xs[i];
+}
+
+fn get_or(xs: [int], i: int, fallback: int) -> int
+    requires i >= 0
+{
+    if i < len(xs) {
+        return at(xs, i);
+    }
+    return fallback;
+}
+
+fn first<T>(xs: [T]) -> T
+    requires len(xs) > 0
+{
+    return xs[0];
+}
+
+fn safe_div(a: int, b: int) -> Result<int, str>
+    ensures result.ok == (b != 0)
+{
+    if b == 0 {
+        return Result { ok: false, value: 0, error: "division by zero" };
+    }
+    return Result { ok: true, value: a / b, error: "" };
+}
+
+fn main() -> int {
+    let xs: [int] = [10, 20, 30];
+    println(at(xs, 1));
+    println(get_or(xs, 2, 0 - 1));
+    println(get_or(xs, 9, 0 - 1));
+    println(first(xs));
+    let r: Result<int, str> = safe_div(17, 5);
+    println(r.ok);
+    println(r.value);
+    let bad: Result<int, str> = safe_div(17, 0);
+    println(bad.ok);
+    println(bad.error);
+    return 0;
+}

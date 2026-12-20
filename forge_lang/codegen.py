@@ -183,6 +183,12 @@ class Codegen:
             for fn in program.funcs}
         self.func_is_extern = {fn.name: bool(getattr(fn, "is_extern", False))
                                for fn in program.funcs}
+        # Contracts v1: function objects by name (clauses, origin
+        # display name), the function being generated, and whether
+        # clause emission is inside ensures (result -> __forge_ret).
+        self.func_contracts = {fn.name: fn for fn in program.funcs}
+        self._current_contract_fn = None
+        self._in_ensures = False
         self.try_counter = 0
         self.assign_counter = 0
         self.owned_stack = [{}]
@@ -284,6 +290,12 @@ class Codegen:
         """True when array/string bounds checks are emitted (safe
         mode with the --no-bounds-checks toggle off)."""
         return self.mode == "safe" and not self.no_bounds_checks
+
+    def _bounds_on_for(self, expr):
+        """Bounds checks for one Index node: off when the contract
+        prover discharged this access (requires/guard facts)."""
+        return self._bounds_on and not getattr(
+            expr, "_contract_proved", False)
 
     @property
     def _overflow_on(self):
@@ -926,6 +938,13 @@ class Codegen:
             return False
         if self.debug:
             return False
+        # Contracts v1: the split frees locals before the call
+        # and returns directly, leaving no point to check the
+        # current function's ensures with params alive.
+        if self.mode == "safe" and self._current_contract_fn is not None \
+                and getattr(self._current_contract_fn, "ensures",
+                            None) is not None:
+            return False
         if ret_type == "void":
             return False
         if len(expr.args) != len(self.func_params[expr.name]):
@@ -973,6 +992,9 @@ class Codegen:
             self.emit(f"{c_type(pt)} {temp} = {code};")
             temp_names.append(temp)
         self.emit_free_owned()
+        site = self._contract_site_arg(expr)
+        if site is not None:
+            temp_names = temp_names + [site]
         call_code = f"{expr.name}({', '.join(temp_names)})"
         # Top-500 #70: a second Return in this block reuses the
         # declaration above (assigns); the first one declares it.
@@ -1654,6 +1676,14 @@ class Codegen:
         # very top of the emitted C, before either header; the
         # preamble machinery reads it with #if FORGE_DEBUG.
         self.lines.append(f"#define FORGE_DEBUG {1 if self.debug else 0}")
+        # Contracts v1: the runtime context exists only when a
+        # safe-mode program actually carries a clause; fast mode
+        # and contract-free programs emit no contract residue.
+        if self.mode == "safe" and any(
+                getattr(fn, "requires", None) is not None
+                or getattr(fn, "ensures", None) is not None
+                for fn in self.program.funcs):
+            self.lines.append("#define FORGE_CONTRACTS 1")
         self.lines.append(FREESTANDING_HEADER if self.freestanding else HEADER)
         # Fix 2 ivdep: non-aliasing loop proofs (loopproof.py).
         # Total by construction; any unexpected failure means no
@@ -2002,13 +2032,15 @@ class Codegen:
             if call.name in seen_wrappers:
                 continue
             seen_wrappers.add(call.name)
+            site = self._generic_site_arg(call.name, "spawn")
+            site_arg = f", {site}" if site is not None else ""
             if call.args:
                 self.emit(f"static void *forge_thread_{call.name}(void *arg) {{")
-                self.emit(f"    long long v = *(long long *)arg; memset(arg, 0, sizeof(long long)); free(arg); forge_in_task = 1; {call.name}(v); return NULL;")
+                self.emit(f"    long long v = *(long long *)arg; memset(arg, 0, sizeof(long long)); free(arg); forge_in_task = 1; {call.name}(v{site_arg}); return NULL;")
                 self.emit("}")
             else:
                 self.emit(f"static void *forge_thread_{call.name}(void *arg) {{")
-                self.emit(f"    (void)arg; forge_in_task = 1; {call.name}(); return NULL;")
+                self.emit(f"    (void)arg; forge_in_task = 1; {call.name}({site if site is not None else ''}); return NULL;")
                 self.emit("}")
         if seen_wrappers:
             self.lines.append("")
@@ -2051,6 +2083,14 @@ class Codegen:
 
     def c_sig(self, fn):
         params = ", ".join(f"{c_type(pt)} {pn}" for pn, pt in fn.params)
+        # Contracts v1: a requires function takes a hidden blame
+        # site (NULL = proved at the call site) in safe mode.
+        # Fast mode strips it with the checks. main has no caller
+        # to pass one; its requires is checked at entry.
+        if self.mode == "safe" and fn.name != "main" and \
+                getattr(fn, "requires", None) is not None:
+            site = "const char *__forge_contract_site"
+            params = params + ", " + site if params else site
         # A never function never returns, so its C signature is
         # void: no value is ever produced to declare.
         ret = "void" if fn.ret == "never" else c_type(fn.ret)
@@ -2116,6 +2156,8 @@ class Codegen:
                               is_fn_type)
         params, ret = fn_parts(lam.fn_type)
         self.current_fn = fn_lambda_name(lid)
+        self._current_contract_fn = None
+        self._in_ensures = False
         self.moved_fields = set()
         self.drop_receiver = None
         self._check_cache = {}
@@ -2269,6 +2311,9 @@ class Codegen:
             self.emit(f"static {c_type(ret)} {wrap}({sig_params}) {{")
             self.emit("    (void)__forge_env;")
             args = ", ".join(pn for pn, _pt in params)
+            site = self._generic_site_arg(name, "indirect call")
+            if site is not None:
+                args = args + ", " + site if args else site
             if ret == "void":
                 self.emit(f"    {name}({args});")
             else:
@@ -2278,8 +2323,77 @@ class Codegen:
         for lid, lam in enumerate(lambdas):
             self.gen_lambda_trampoline(lam, lid)
 
+    def _contract_site_arg(self, call):
+        """Hidden blame-site argument for a direct call to a
+        requires function, or None when the callee has no
+        requires (or fast mode stripped the residue). NULL when
+        the prover discharged this call site."""
+        if self.mode != "safe":
+            return None
+        callee = self.func_contracts.get(call.name)
+        if callee is None or getattr(callee, "requires", None) is None \
+                or call.name == "main":
+            return None
+        if getattr(call, "_contract_proved", False):
+            return "NULL"
+        from .contracts import display_name, requires_msg
+        import os
+        if self.current_file:
+            site = f"{os.path.basename(self.current_file)}:{call.line}"
+        else:
+            site = f"line {call.line}"
+        return self.c_str_literal(requires_msg(
+            display_name(callee), callee.requires, site))
+
+    def _generic_site_arg(self, name, site):
+        """Blame-site argument for indirect/spawn entry points,
+        which cannot carry the original call site in v1."""
+        if self.mode != "safe":
+            return None
+        callee = self.func_contracts.get(name)
+        if callee is None or getattr(callee, "requires", None) is None:
+            return None
+        from .contracts import display_name, requires_msg
+        return self.c_str_literal(requires_msg(
+            display_name(callee), callee.requires, site))
+
+    def emit_contract_check(self, clause, msg_code, ensures=False,
+                            guard_site=False):
+        """Emit one runtime contract check (safe mode only). The
+        clause is evaluated with forge_contract_ctx set, so a
+        fault inside it (bounds/div/overflow) reports as this
+        contract failure. Facts/cache are cleared for the clause
+        so no body proof leaks into it, and the measurement
+        toggles do not disable clause-internal checks."""
+        if self.mode != "safe":
+            return
+        saved = (self._facts, self._check_cache, self.no_bounds_checks,
+                 self.no_overflow_checks, self._in_ensures)
+        self._facts = {}
+        self._check_cache = {}
+        self.no_bounds_checks = False
+        self.no_overflow_checks = False
+        self._in_ensures = ensures
+        try:
+            code = self.gen_expr(clause)
+        finally:
+            (self._facts, self._check_cache, self.no_bounds_checks,
+             self.no_overflow_checks, self._in_ensures) = saved
+        if guard_site:
+            self.emit("if (__forge_contract_site != NULL) {")
+            self.indent += 1
+        self.emit(f"forge_contract_ctx = {msg_code};")
+        self.emit(f"if (!({code})) {{ forge_fail({msg_code}, "
+                  f"FORGE_FAIL_CONTRACT); }}")
+        self.emit("forge_contract_ctx = NULL;")
+        if guard_site:
+            self.indent -= 1
+            self.emit("}")
+
     def gen_func(self, fn):
         self.current_fn = fn.name
+        self._current_contract_fn = fn
+        self._in_ensures = False
         self.moved_fields = set()
         # Destructor hooks (Top-500 #33): a drop method's own
         # receiver parameter must not hook on its return free,
@@ -2294,6 +2408,14 @@ class Codegen:
                               else None)
         self._check_cache = {}
         self._facts = {}
+        # Contracts v1: requires intervals seed the overflow
+        # facts, so a check the clause proves is elided.
+        if getattr(fn, "requires", None) is not None:
+            from .contracts import requires_interval_facts
+            for var, lo, hi in requires_interval_facts(fn.requires):
+                self._facts[var] = (
+                    lo if lo is not None else self.INT_MIN,
+                    hi if hi is not None else self.INT_MAX)
         self._let_stack = []
         self.scope_stack = []
         self.current_file = getattr(fn, "file", "") or ""
@@ -2357,6 +2479,20 @@ class Codegen:
             self.emit("for (long long __forge_arg_i = 0; __forge_arg_i < forge_args_global.len; "
                       "__forge_arg_i++) forge_args_global.data[__forge_arg_i] = "
                       "forge_copy_str(__forge_argv[__forge_arg_i + 1]);")
+        # Contracts v1: requires at entry. The hidden site is
+        # NULL when the call site was proved; main checks with a
+        # generic entry blame.
+        if getattr(fn, "requires", None) is not None:
+            if fn.name == "main":
+                from .contracts import display_name, requires_msg
+                self.emit_contract_check(
+                    fn.requires,
+                    self.c_str_literal(requires_msg(
+                        display_name(fn), fn.requires, "entry")))
+            else:
+                self.emit_contract_check(
+                    fn.requires, "__forge_contract_site",
+                    guard_site=True)
         self.gen_block(fn.body, fn.ret)
         if fn.name == "main":
             self._emit_defer_frame(self.defer_stack[0], fn.ret)
@@ -2375,6 +2511,7 @@ class Codegen:
         self.emit("}")
         self.lines.append("")
         self.current_fn = None
+        self._current_contract_fn = None
         self.drop_receiver = None
         self.owned_stack = [{}]
         self.loop_frames = []
@@ -2596,7 +2733,7 @@ class Codegen:
             ti = f"__forge_sc{n}i{k}"
             tn = f"__forge_sc{n}n{k}"
             decls.append(f"const char *{ts} = {base}; long long {ti} = {idx}; ")
-            if self._bounds_on:
+            if self._bounds_on_for(node):
                 decls.append(
                     f"long long {tn} = (long long)strlen({ts}); "
                     f"if ({ti} < 0 || {ti} >= {tn}) "
@@ -3180,7 +3317,7 @@ class Codegen:
                     val = tmp
                 # Fix 1 B1: a loop-proof-covered write uses the fast
                 # form, like --no-bounds-checks does.
-                suffix = "" if (self._bounds_on
+                suffix = "" if (self._bounds_on_for(stmt.base)
                                 and id(stmt.base) not in self._fix1_covered) \
                     else "_fast"
                 self.emit(f"forge_{self.struct_type_name(et)}_set{suffix}(&{base_code}, {idx}, {val});")
@@ -3205,7 +3342,7 @@ class Codegen:
                 self.emit(f"long long {itmp} = {idx};")
                 # Fix 1 B1: a loop-proof-covered write skips the
                 # inline bounds check (direct store below).
-                if self._bounds_on and id(stmt.base) not in self._fix1_covered:
+                if self._bounds_on_for(stmt.base) and id(stmt.base) not in self._fix1_covered:
                     self.emit(f"if ({itmp} < 0 || {itmp} >= {base_code}.len) "
                               f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);")
                 self.emit(self.array_free_code(f"{base_code}.data[{itmp}]", et))
@@ -3224,7 +3361,7 @@ class Codegen:
                 itmp = f"__forge_si{self.assign_counter}"
                 self.assign_counter += 1
                 self.emit(f"long long {itmp} = {idx};")
-                if self._bounds_on and id(stmt.base) not in self._fix1_covered:
+                if self._bounds_on_for(stmt.base) and id(stmt.base) not in self._fix1_covered:
                     self.emit(f"if ({itmp} < 0 || {itmp} >= {base_code}.len) "
                               f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);")
                 self.emit(f"forge_closure_release(({base_code}).data[{itmp}].env);")
@@ -3252,12 +3389,12 @@ class Codegen:
                     itmp = f"__forge_si{self.assign_counter}"
                     self.assign_counter += 1
                     self.emit(f"long long {itmp} = {idx};")
-                    if self._bounds_on and id(stmt.base) not in self._fix1_covered:
+                    if self._bounds_on_for(stmt.base) and id(stmt.base) not in self._fix1_covered:
                         self.emit(f"if ({itmp} < 0 || {itmp} >= {base_code}.len) "
                                   f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);")
                     self.emit(f"forge_free_str(({base_code}).data[{itmp}]);")
                     idx = itmp
-                if self._bounds_on and id(stmt.base) not in self._fix1_covered:
+                if self._bounds_on_for(stmt.base) and id(stmt.base) not in self._fix1_covered:
                     self.emit(f"{SET_FN[et]}(&{base_code}, {idx}, {val});")
                 else:
                     self.emit(f"({base_code}).data[{idx}] = {val};")
@@ -3941,6 +4078,19 @@ class Codegen:
                     copy = self.enum_copy_stmt("__forge_ret", ret_type)
                     if copy:
                         self.emit(copy)
+                # Contracts v1: ensures at every return, after
+                # __forge_ret is bound and owned, before locals
+                # are freed (params and result both alive).
+                fn_obj = self._current_contract_fn
+                if fn_obj is not None and \
+                        getattr(fn_obj, "ensures", None) is not None and \
+                        not getattr(stmt, "_contract_proved", False):
+                    from .contracts import display_name, ensures_msg
+                    self.emit_contract_check(
+                        fn_obj.ensures,
+                        self.c_str_literal(ensures_msg(
+                            display_name(fn_obj), fn_obj.ensures)),
+                        ensures=True)
                 self.emit_free_owned()
                 # #47 backtraces: pop this frame on return. The
                 # value is already bound to __forge_ret (and
@@ -4454,7 +4604,7 @@ class Codegen:
             # allocates): no own step; the receiving site frees it
             # (is_fresh_str(Index on str) is True).
             read = (f"forge_str_at(__forge_base{n}, __forge_idx{n})"
-                    if self._bounds_on
+                    if self._bounds_on_for(expr)
                     else f"forge_str_at_fast(__forge_base{n}, __forge_idx{n})")
             return (f"({{ char * __forge_base{n} = {base}; "
                     f"long long __forge_idx{n} = {idx}; "
@@ -4466,7 +4616,7 @@ class Codegen:
             # forge_<S>_get bounds-checks (safe) and deep-copies:
             # the element is already owned, no own step.
             read = (f"forge_{self.struct_type_name(et)}_get(__forge_base{n}, __forge_idx{n})"
-                    if self._bounds_on
+                    if self._bounds_on_for(expr)
                     else f"forge_{self.struct_type_name(et)}_get_fast(__forge_base{n}, __forge_idx{n})")
             return (f"({{ {arr_t} __forge_base{n} = {base}; "
                     f"long long __forge_idx{n} = {idx}; "
@@ -4474,7 +4624,7 @@ class Codegen:
                     f"{free_base} __forge_elem{n}; }})")
         # Direct read (explicit bounds check in safe mode, as in
         # the array/fn branches) + own step for owned element types.
-        if self._bounds_on:
+        if self._bounds_on_for(expr):
             check = (f"if (__forge_idx{n} < 0 || __forge_idx{n} >= __forge_base{n}.len) "
                      f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); ")
         else:
@@ -4499,7 +4649,7 @@ class Codegen:
             own = self.closure_own_code(f"__forge_elem{n}", et)
             if own:
                 own = own + " "
-        elif self._bounds_on:
+        elif self._bounds_on_for(expr):
             read = f"{GET_FN[et]}(__forge_base{n}, __forge_idx{n})"
             own = ""
         else:
@@ -4566,6 +4716,8 @@ class Codegen:
         if isinstance(expr, A.BoolLit):
             return "true" if expr.value else "false"
         if isinstance(expr, A.Var):
+            if expr.name == "result" and self._in_ensures:
+                return "__forge_ret"
             if expr.name in self._enum_variant_map():
                 enum_name, tag, payload_type = self._enum_variant_map()[expr.name]
                 _params, payloads, _vs = self.enum_templates[enum_name]
@@ -4762,7 +4914,7 @@ class Codegen:
                 arr_t = c_type(self.expr_type(expr.base.base))
                 arr = self.gen_expr(expr.base.base)
                 idx = self.gen_expr(expr.base.index)
-                if self._bounds_on:
+                if self._bounds_on_for(expr.base):
                     fa_key = ("fa", arr, idx, expr.field)
                     fa_pure = (not self._subtree_has_call(expr.base.base)
                                and not self._subtree_has_call(expr.base.index))
@@ -4835,7 +4987,7 @@ class Codegen:
             if self.expr_type(expr.base) == "str":
                 base = self.gen_expr(expr.base)
                 idx = self.gen_expr(expr.index)
-                if self._bounds_on:
+                if self._bounds_on_for(expr):
                     key = ("str", base, idx)
                     if idx_pure and key in self._check_cache:
                         return f"forge_str_at_fast({base}, {idx})"
@@ -4848,7 +5000,7 @@ class Codegen:
             idx = self.gen_expr(expr.index)
             # Fix 1 B1: a loop-proof-covered use takes the existing
             # fast-mode emission (no third emission path).
-            if self._bounds_on and id(expr) in self._fix1_covered:
+            if self._bounds_on_for(expr) and id(expr) in self._fix1_covered:
                 if self.is_struct_type(et):
                     fast = (f"forge_{self.struct_type_name(et)}_get_fast"
                             f"({base}, {idx})")
@@ -4861,7 +5013,7 @@ class Codegen:
                     return f"({{ {ig} {fast}; }})"
                 return fast
             if self.is_struct_type(et):
-                if self._bounds_on:
+                if self._bounds_on_for(expr):
                     key = ("arr", base, idx)
                     if idx_pure and key in self._check_cache:
                         return f"forge_{self.struct_type_name(et)}_get_fast({base}, {idx})"
@@ -4873,7 +5025,7 @@ class Codegen:
                 # Array element: a shared refcounted value. Safe mode
                 # bounds-checks via temps (single evaluation); the
                 # caller gains a reference when storing it.
-                if self._bounds_on:
+                if self._bounds_on_for(expr):
                     key = ("arr", base, idx)
                     if idx_pure and key in self._check_cache:
                         return f"({base}).data[{idx}]"
@@ -4895,7 +5047,7 @@ class Codegen:
                 # branch (Top-500 #101). GET_FN has no entry for fn
                 # types; the caller gains an env reference when
                 # storing it.
-                if self._bounds_on:
+                if self._bounds_on_for(expr):
                     key = ("arr", base, idx)
                     if idx_pure and key in self._check_cache:
                         return f"({base}).data[{idx}]"
@@ -4910,7 +5062,12 @@ class Codegen:
                             f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); "
                             f"{tmp_a}.data[{tmp_i}]; }})")
                 return f"({base}).data[{idx}]"
-            if self._bounds_on:
+            if self._bounds_on and et not in GET_FN and not self.is_enum_type(et):
+                # A contract/loop proof elides the bounds check,
+                # not this rejection: tuple/enum/union/opaque
+                # elements have no checked getter in safe mode.
+                raise ForgeError(f"unsupported index element type {et}", expr.line, expr.col)
+            if self._bounds_on_for(expr):
                 key = ("arr", base, idx)
                 if idx_pure and key in self._check_cache:
                     return f"({base}).data[{idx}]"
@@ -5065,6 +5222,8 @@ class Codegen:
                     checked = {"+": "forge_add", "-": "forge_sub", "*": "forge_mul",
                                "/": "forge_div", "%": "forge_mod"}
                     if expr.op in checked:
+                        if getattr(expr, "_contract_proved", False):
+                            return f"({left} {expr.op} {right})"
                         if self._binop_safe(expr.op, expr.left, expr.right):
                             return f"({left} {expr.op} {right})"
                         pure = (not self._subtree_has_call(expr.left)
@@ -5931,6 +6090,9 @@ class Codegen:
                 return f"{callee}.fn({callee}.env{', ' if args else ''}{args})"
             arg_codes = self._call_arg_codes(
                 self._default_filled_call(expr, params), params)
+            site = self._contract_site_arg(expr)
+            if site is not None:
+                arg_codes = arg_codes + [site]
             return f"{expr.name}({', '.join(arg_codes)})"
         raise ForgeError(f"unsupported expression {type(expr).__name__}")
 

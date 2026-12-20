@@ -48,6 +48,14 @@ class Infer:
                 continue
             self.current_ret = fn.ret
             self.scopes = [{n: t for n, t in fn.params}]
+            # Contracts v1: clause expressions need types for
+            # codegen; result is the return type in ensures.
+            if getattr(fn, "requires", None) is not None:
+                self.walk_expr(fn.requires)
+            if getattr(fn, "ensures", None) is not None:
+                self.scopes[0]["result"] = fn.ret
+                self.walk_expr(fn.ensures)
+                del self.scopes[0]["result"]
             self.walk_block(fn.body)
             self.scopes = []
         return self.types

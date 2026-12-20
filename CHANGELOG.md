@@ -8,6 +8,46 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Contracts v1 (20 Dec 2026, both compilers): `requires` /
+  `ensures` clauses between a top-level function's return type
+  and body, `result` in `ensures`, pure clause expressions
+  only, blame-correct safe-mode runtime checks (caller broke
+  requires with clause text + call site / callee broke
+  ensures), `try_call` does not catch contract failure, and a
+  deliberately tiny interval/difference prover (literals,
+  guard dominance, caller-contract propagation) that elides
+  discharged contract, bounds, and division checks.
+  `qasida check --dump-contracts` lists proved vs runtime
+  sites byte-identically in both compilers. Fast mode strips
+  runtime contract residue entirely — promises are trusted,
+  not checked. Named v1 rejections: methods, closures, nested
+  and extern functions, duplicate/out-of-order clauses,
+  `ensures` on void, `result` in requires/body, impure
+  clauses, generator/crash-handler contracts; `invariant` is
+  reserved. Native and freestanding runtime-check;
+  big32/WASM/CUDA reject reachable contracted functions by
+  name. Stdlib adoption: 9 contracted functions (operator
+  op_div/op_mod/op_getitem_int/op_getitem_str; slice
+  slice_of/slice_get/slice_set/slice_sub/slice_len).
+  Demo examples/contracts_demo.fg; own test
+  tests/test_contracts_v1.py 59 checks ALL PASS both
+  compilers; bootstrap 7/7 byte-identical; corpus 99/99;
+  regression 62/62; contracts fuzz 96/96 both compilers;
+  full suite 229/236 hosted + 228/236 python in the suite
+  run (7 known fails each; the extra python errsets fail was
+  a stale hosted binary and passes on rerun, as does
+  leak_followups); ASan program-side leak-clean both
+  compilers, compiler-side errsets re-baselined (652, 41)
+  vs control (612, 36) from the added codegen contract
+  fields, remaining compiler-side ASan checks timed out on
+  both control and new binaries; fmt idempotent; tick/matmul
+  interleaved medians unchanged (tick 3992->4018 us, matmul
+  67868->67494 us), contract-elision bench median 53383 us
+  with the proved call site emitted as NULL. A kept contract
+  proves only the promise written, not the promise that
+  should have been written. Top-500 HAVE stays 428/500 —
+  contracts are not a catalog item.
+
 - Daily-ten libraries 6 Dec 2026 (both compilers, pure .fg, no
   compiler change): functools (identity / const / flip / partial /
   pipe), operator (ops as named functions), stringio and bytesio

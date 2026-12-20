@@ -4,34 +4,39 @@ struct Slice {
     len: int;
 }
 
-fn slice_of(arr: [int], off: int, len: int) -> Slice {
-    if off < 0 || off + len > len(arr) {
-        fail("slice out of bounds");
-    }
+fn slice_of(arr: [int], off: int, len: int) -> Slice
+    requires off >= 0 && len >= 0 && off + len <= len(arr)
+    ensures result.len == len && result.off == off
+{
     let s: Slice = Slice { arr: arr, off: off, len: len };
     return s;
 }
 
-fn slice_get(s: Slice, i: int) -> int {
-    if i < 0 || i >= s.len {
-        fail("slice index out of bounds");
-    }
+fn slice_get(s: Slice, i: int) -> int
+    requires i >= 0 && i < s.len
+    ensures result == s.arr[s.off + i]
+{
     return s.arr[s.off + i];
 }
 
-fn slice_set(s: Slice, i: int, v: int) -> Slice {
-    if i < 0 || i >= s.len {
-        fail("slice index out of bounds");
-    }
+fn slice_set(s: Slice, i: int, v: int) -> Slice
+    requires i >= 0 && i < s.len
+    ensures result.len == s.len
+{
     let mut a = s.arr;
     a[s.off + i] = v;
     return s;
 }
 
-fn slice_len(s: Slice) -> int {
+fn slice_len(s: Slice) -> int
+    ensures result == s.len
+{
     return s.len;
 }
 
-fn slice_sub(s: Slice, off: int, len: int) -> Slice {
+fn slice_sub(s: Slice, off: int, len: int) -> Slice
+    requires off >= 0 && len >= 0 && off + len <= s.len
+    ensures result.len == len
+{
     return slice_of(s.arr, s.off + off, len);
 }

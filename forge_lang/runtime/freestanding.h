@@ -25,6 +25,13 @@ static void forge_closure_release(void *env) { if (env) { ForgeClosureEnv *h = (
 #define FORGE_FAIL_DIVZERO 5
 #define FORGE_FAIL_BOUNDS 6
 #define FORGE_FAIL_OOM 7
+#define FORGE_FAIL_CONTRACT 8
+/* Contracts v1: blame message for the clause being evaluated;
+   a fault inside the clause reports as that contract failure
+   (code 8 to the crash hook). */
+#ifdef FORGE_CONTRACTS
+static const char *forge_contract_ctx = NULL;
+#endif
 
 /* Top-500 #60 (stage C): native freestanding crash dump. Only
    the registers that survive a C call can be captured: the
@@ -100,7 +107,12 @@ static __attribute__((noinline)) void forge_fail(const char *msg, int code) {
        (the fail site for a direct fail(), inside the helper for
        a runtime fault). If forge_fail were inlined, rip would be
        the return address of the inlining function instead. */
-    (void)code;
+#ifdef FORGE_CONTRACTS
+    if (forge_contract_ctx) {
+        msg = forge_contract_ctx;
+        code = FORGE_FAIL_CONTRACT;
+    }
+#endif
     unsigned long snap[8];
     /* Snapshot the surviving registers into memory. Memory
        outputs (not register outputs) so the compiler cannot

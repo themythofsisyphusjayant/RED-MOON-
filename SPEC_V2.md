@@ -139,9 +139,12 @@ Forge -> C -> `cc` -> native binary, with `-lm` linked.
 * Safe mode (default): `-O2`, checked int arithmetic, bounds-checked
   indexing, readable runtime errors.
 * Fast mode (`--mode fast`): `-O3 -march=native`, unchecked
-  arithmetic and indexing. The binary is less portable and can
-  wrap, crash, or read out of bounds on bad input. Use it only for
-  hot code you have already validated in safe mode.
+  arithmetic and indexing. Contract clauses (`requires` /
+  `ensures`, checked with blame in safe mode) are stripped
+  entirely: promises are trusted, not checked. The binary is
+  less portable and can wrap, crash, or read out of bounds on
+  bad input. Use it only for hot code you have already
+  validated in safe mode.
 
 ### 6b. Safe-mode check elimination (native backend only)
 

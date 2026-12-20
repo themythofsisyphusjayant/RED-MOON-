@@ -249,6 +249,88 @@ struct GTransformOut {
     step: Node;
 }
 
+// Contracts v1 prover/analysis state. Defined here, after
+// selfhost_parse.fg in merge order, because several hold
+// Nodes (see the G* structs note above).
+struct ContractSubst {
+    names: [str];
+    terms: [str];
+    offs: [int];
+    bool_names: [str];
+    bool_vals: [bool];
+}
+
+struct ContractFact {
+    expr: Node;
+    truth: bool;
+    subst: ContractSubst;
+}
+
+struct ContractForm {
+    ok: bool;
+    term: str;
+    off: int;
+}
+
+struct ContractBounds {
+    has_lo: bool;
+    lo: int;
+    has_hi: bool;
+    hi: int;
+}
+
+struct ContractIntervals {
+    names: [str];
+    los: [int];
+    his: [int];
+}
+
+struct ContractProver {
+    terms: [str];
+    da: [str];
+    db: [str];
+    dc: [int];
+    dlt: [str];
+    dlo: [int];
+    drt: [str];
+    dro: [int];
+    bool_terms: [str];
+    bool_vals: [bool];
+    inconsistent: bool;
+}
+
+struct ContractCounts {
+    names: [str];
+    has_req: [bool];
+    has_ens: [bool];
+    rp: [int];
+    rr: [int];
+    ep: [int];
+    er: [int];
+}
+
+struct ContractState {
+    prog: Node;
+    counts: ContractCounts;
+    mark_kinds: [int];
+    mark_lines: [int];
+    mark_cols: [int];
+    current_name: str;
+    current_ensures: Node;
+    has_ensures: bool;
+    counted: bool;
+}
+
+struct ContractWalk {
+    facts: [ContractFact];
+    state: ContractState;
+}
+
+struct ContractArgs {
+    ok: bool;
+    args: [Node];
+}
+
 fn infer_new() -> HInfer {
     // Pre-fill the map buckets (cap 1024, power of two); -1 marks
     // an empty bucket, since every stored key is >= 0.
@@ -2355,6 +2437,21 @@ fn run_infer(prog: Node) -> HInfer {
                         h = infer_declare(h, k.name, k.sval);
                     }
                     j = j + 1;
+                }
+                // Contracts v1: walk clause expressions so
+                // codegen has their node types; result is in
+                // scope only for ensures, in its own scope so
+                // it cannot leak into the body.
+                let req_clause: Node = contract_clause(n, 55);
+                if req_clause.kind == 55 {
+                    h = infer_walk_expr(h, req_clause.kids[0]);
+                }
+                let ens_clause: Node = contract_clause(n, 56);
+                if ens_clause.kind == 56 {
+                    h = infer_push_scope(h);
+                    h = infer_declare(h, "result", n.sval);
+                    h = infer_walk_expr(h, ens_clause.kids[0]);
+                    h = infer_pop_scope(h);
                 }
                 let body: Node = n.kids[len(n.kids) - 1];
                 h = infer_walk_block(h, body);

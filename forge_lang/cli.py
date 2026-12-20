@@ -24,6 +24,8 @@ Safe mode (default): checked int arithmetic + bounds-checked indexing,
 the binary to another machine — a native binary uses this machine's
 newest instructions and may not run elsewhere).
 Fast mode: unchecked, -O3 -march=native, for microsecond-latency work.
+Contract clauses (requires/ensures) are checked at runtime in safe
+mode; fast mode strips them — promises are trusted, not checked.
 """
 
 import argparse
@@ -67,6 +69,9 @@ def main(argv=None):
             # Top-500 #78: print tail calls to stderr.
             p.add_argument("--dump-tail-calls", action="store_true",
                            help="print tail calls to stderr after checking")
+            # Contracts v1: print proved/runtime contract sites.
+            p.add_argument("--dump-contracts", action="store_true",
+                           help="print contract proof sites to stderr after checking")
             # Top-500 #70: the target `comptime if` resolves
             # against (default native, like `build`).
             p.add_argument("--target", choices=["native", "big32", "wasm", "cuda"],
@@ -184,6 +189,7 @@ def main(argv=None):
             compile_file(args.file, mode=args.mode, freestanding=args.freestanding,
                          dump_error_sets=args.dump_error_sets,
                          dump_tail_calls=args.dump_tail_calls,
+                         dump_contracts=args.dump_contracts,
                          target=args.target)
             print("ok: no errors")
             return 0

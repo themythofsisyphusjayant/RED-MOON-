@@ -24,6 +24,9 @@
 // 52 Yield (Top-500 #74), 53 NestedFn (Top-500 #77),
 // 54 NamedArg (Top-500 #105): `name: expr` in a call — name
 // is the parameter name, kids[0] is the value.
+// 55 Requires / 56 Ensures (contracts v1): kids = [expr], sval =
+// canonical clause text; in a FuncDef's kids they sit between
+// the Param nodes and the body Block (last kid).
 import "selfhost_lex.fg";
 
 struct Node {
@@ -140,6 +143,8 @@ fn node_kind_name(k: int) -> str {
     if k == 53 { return "NestedFn"; }
     // Top-500 #105: named call argument `name: expr`.
     if k == 54 { return "NamedArg"; }
+    if k == 55 { return "Requires"; }
+    if k == 56 { return "Ensures"; }
     return "?";
 }
 
@@ -1083,6 +1088,8 @@ fn parse_primary(p0: HParser) -> POut {
             p = t.p;
             ret = t.text;
         }
+        let clauses: POut = parse_contract_clauses(p, "lambdas");
+        p = clauses.p;
         let body: POut = parse_block(p);
         p = body.p;
         let mut n: Node = new_node(47, kw.line, kw.col);
@@ -1152,6 +1159,258 @@ fn parse_block(p0: HParser) -> POut {
     let mut n: Node = new_node(9, o.line, o.col);
     n.kids = stmts;
     return POut { p: p, n: n };
+}
+
+
+// ---------- contracts v1 ----------
+// Clause nodes: kind 55 (Requires) / 56 (Ensures), kids = [expr],
+// sval = canonical clause text (the formatter's expression
+// rendering, for blame messages), line/col = the keyword. They sit
+// in a FuncDef's kids between the Param nodes and the body Block
+// (last kid), so every existing "body is last" and "filter kind 43"
+// walk keeps working. parse_contract_clauses returns a dummy node
+// (kind 0) whose kids are the clause nodes and whose line/col carry
+// the ensures keyword position (0, 0 when there is no ensures) —
+// the void-ensures check in parse_func reads it from there. This
+// avoids a new struct type for one call site.
+
+fn contract_prec(op: str) -> int {
+    if op == "||" { return 1; }
+    if op == "&&" { return 2; }
+    if op == "|" { return 3; }
+    if op == "^" { return 4; }
+    if op == "&" { return 5; }
+    if op == "==" || op == "!=" { return 6; }
+    if op == "<" || op == "<=" || op == ">" || op == ">=" { return 7; }
+    if op == "<<" || op == ">>" { return 8; }
+    if op == "+" || op == "-" { return 9; }
+    return 10;
+}
+
+// Normalise a float literal's spelling toward Python's
+// repr(float(value)) (pretty.py fmt_expr): strip underscores,
+// keep a decimal point, and spell the exponent the Python way
+// (1e+20, 1.5e-07). Exact for ordinary decimal spellings; exotic
+// spellings whose repr rounds differently (0.30000000000000004
+// style, very long digit strings) can still differ — a named v1
+// limit, shared with the hosted codegen's float emission.
+fn contract_float_text(raw0: str) -> str {
+    let mut raw: str = "";
+    let mut i: int = 0;
+    while i < len(raw0) {
+        let c: str = substr(raw0, i, 1);
+        if c != "_" {
+            raw = raw + c;
+        }
+        i = i + 1;
+    }
+    let mut epos: int = -1;
+    i = 0;
+    while i < len(raw) {
+        let c: str = substr(raw, i, 1);
+        if c == "e" || c == "E" {
+            epos = i;
+        }
+        i = i + 1;
+    }
+    if epos < 0 {
+        if len(split(raw, ".")) == 1 {
+            return raw + ".0";
+        }
+        if substr(raw, len(raw) - 1, 1) == "." {
+            return raw + "0";
+        }
+        return raw;
+    }
+    let mut mant: str = substr(raw, 0, epos);
+    let exp_text: str = substr(raw, epos + 1, len(raw) - epos - 1);
+    if len(split(mant, ".")) == 1 {
+        mant = mant + ".0";
+    }
+    if substr(mant, len(mant) - 1, 1) == "." {
+        mant = mant + "0";
+    }
+    // Python drops a trailing ".0" in exponent form: repr(1e20)
+    // is "1e+20", not "1.0e+20".
+    if len(mant) >= 2 && substr(mant, len(mant) - 2, 2) == ".0" {
+        mant = substr(mant, 0, len(mant) - 2);
+    }
+    let mut neg: bool = false;
+    let mut digits: str = exp_text;
+    if len(digits) > 0 && substr(digits, 0, 1) == "-" {
+        neg = true;
+        digits = substr(digits, 1, len(digits) - 1);
+    } else if len(digits) > 0 && substr(digits, 0, 1) == "+" {
+        digits = substr(digits, 1, len(digits) - 1);
+    }
+    while len(digits) > 1 && substr(digits, 0, 1) == "0" {
+        digits = substr(digits, 1, len(digits) - 1);
+    }
+    if len(digits) == 1 {
+        digits = "0" + digits;
+    }
+    if neg {
+        return mant + "e-" + digits;
+    }
+    return mant + "e+" + digits;
+}
+
+// Canonical clause text: pretty.py fmt_expr for the pure subset,
+// with the same precedence parenthesisation (left at the operator
+// precedence, right at precedence + 1, postfix bases at 99).
+fn contract_expr_text(e: Node, parent_prec: int) -> str {
+    if e.kind == 25 {
+        return itoa(e.ival);
+    }
+    if e.kind == 26 {
+        return contract_float_text(e.sval);
+    }
+    if e.kind == 27 {
+        return "\"" + dump_escape(e.sval, e.has_nul) + "\"";
+    }
+    if e.kind == 28 {
+        if e.bval {
+            return "true";
+        }
+        return "false";
+    }
+    if e.kind == 34 {
+        return e.name;
+    }
+    if e.kind == 32 {
+        return contract_expr_text(e.kids[0], 99) + "." + e.name;
+    }
+    if e.kind == 37 {
+        return contract_expr_text(e.kids[0], 99) + "." + itoa(e.ival);
+    }
+    if e.kind == 36 {
+        return contract_expr_text(e.kids[0], 99) + "[" + contract_expr_text(e.kids[1], 0) + "]";
+    }
+    if e.kind == 35 {
+        return e.name + "(" + contract_expr_text(e.kids[0], 0) + ")";
+    }
+    if e.kind == 41 {
+        return e.name + contract_expr_text(e.kids[0], 99);
+    }
+    if e.kind == 40 {
+        let prec: int = contract_prec(e.name);
+        let text: str = contract_expr_text(e.kids[0], prec) + " " + e.name + " " + contract_expr_text(e.kids[1], prec + 1);
+        if prec < parent_prec {
+            return "(" + text + ")";
+        }
+        return text;
+    }
+    return e.name;
+}
+
+// Purity (ast_nodes.contract_purity_error): literals, variables,
+// arithmetic/comparison/logical operators, len(...), field and
+// index reads only. Anything else is the named v1 error, at parse
+// time so no transform can desugar an impure form into an accepted
+// one. `result` is available only in ensures.
+fn contract_check_pure(e: Node, allow_result: bool) -> int {
+    if e.kind == 25 || e.kind == 26 || e.kind == 27 || e.kind == 28 {
+        return 0;
+    }
+    if e.kind == 34 {
+        if e.name == "result" && !allow_result {
+            fail_at(e.line, e.col, "'result' is only available in an ensures clause");
+        }
+        return 0;
+    }
+    if e.kind == 40 {
+        if e.name != "+" && e.name != "-" && e.name != "*" && e.name != "/" && e.name != "%" && e.name != "==" && e.name != "!=" && e.name != "<" && e.name != "<=" && e.name != ">" && e.name != ">=" && e.name != "&&" && e.name != "||" {
+            fail_at(e.line, e.col, "contract expression must be pure in v1");
+        }
+        contract_check_pure(e.kids[0], allow_result);
+        contract_check_pure(e.kids[1], allow_result);
+        return 0;
+    }
+    if e.kind == 41 {
+        if e.name != "-" && e.name != "!" {
+            fail_at(e.line, e.col, "contract expression must be pure in v1");
+        }
+        contract_check_pure(e.kids[0], allow_result);
+        return 0;
+    }
+    if e.kind == 35 {
+        if e.name != "len" || len(e.kids) != 1 {
+            fail_at(e.line, e.col, "contract expression must be pure in v1");
+        }
+        contract_check_pure(e.kids[0], allow_result);
+        return 0;
+    }
+    if e.kind == 32 || e.kind == 37 {
+        contract_check_pure(e.kids[0], allow_result);
+        return 0;
+    }
+    if e.kind == 36 {
+        contract_check_pure(e.kids[0], allow_result);
+        contract_check_pure(e.kids[1], allow_result);
+        return 0;
+    }
+    fail_at(e.line, e.col, "contract expression must be pure in v1");
+    return 0;
+}
+
+// Parse `requires <expr>` / `ensures <expr>` clauses between a
+// function's return type and its body. context is "" for a
+// top-level function (clauses allowed), "placement" where a clause
+// keyword is simply misplaced, or the context name ("methods",
+// "lambdas", "nested functions", "extern functions", "trait
+// methods") for the named v1 rejection. Each clause at most once,
+// requires before ensures; join conditions with &&. `invariant`
+// is a reserved word: struct/loop invariants are v2.
+fn parse_contract_clauses(p0: HParser, context: str) -> POut {
+    let mut p: HParser = p0;
+    let mut clauses: [Node] = [];
+    let mut have_requires: bool = false;
+    let mut have_ensures: bool = false;
+    let mut ensures_line: int = 0;
+    let mut ensures_col: int = 0;
+    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") {
+        let kw_text: str = peek(p);
+        let kw_line: int = peek_line(p);
+        let kw_col: int = peek_col(p);
+        if kw_text == "invariant" {
+            fail_at(kw_line, kw_col, "invariant clauses are not supported in v1 (the word is reserved for a future version)");
+        }
+        if context == "placement" {
+            fail_at(kw_line, kw_col, "requires/ensures clauses belong between a function's return type and its body");
+        }
+        if context != "" {
+            fail_at(kw_line, kw_col, "contracts are not supported in " + context + " in v1");
+        }
+        let kw: TOut = expect_kw(p, kw_text);
+        p = kw.p;
+        if kw_text == "requires" && have_requires {
+            fail_at(kw_line, kw_col, "duplicate requires clause in v1 (join conditions with &&)");
+        }
+        if kw_text == "ensures" && have_ensures {
+            fail_at(kw_line, kw_col, "duplicate ensures clause in v1 (join conditions with &&)");
+        }
+        if kw_text == "requires" && have_ensures {
+            fail_at(kw_line, kw_col, "requires must come before ensures");
+        }
+        let ex: POut = parse_expr(p);
+        p = ex.p;
+        contract_check_pure(ex.n, kw_text == "ensures");
+        let mut clause: Node = new_node(55, kw_line, kw_col);
+        if kw_text == "ensures" {
+            clause.kind = 56;
+            have_ensures = true;
+            ensures_line = kw_line;
+            ensures_col = kw_col;
+        } else {
+            have_requires = true;
+        }
+        clause.kids = [ex.n];
+        clause.sval = contract_expr_text(ex.n, 0);
+        push(clauses, clause);
+    }
+    let mut dummy: Node = new_node(0, ensures_line, ensures_col);
+    dummy.kids = clauses;
+    return POut { p: p, n: dummy };
 }
 
 // Parse a comptime-if predicate (Top-500 #70): `||` -> `&&` ->
@@ -1555,6 +1814,11 @@ fn parse_stmt(p0: HParser) -> POut {
         }
         label = nm.text;
     }
+    // Contracts v1: clauses are not statements.
+    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") {
+        let clauses: POut = parse_contract_clauses(p, "placement");
+        p = clauses.p;
+    }
     // Top-500 #70: `comptime if <pred> { } else { }`. `comptime`
     // stays an ordinary identifier everywhere else: only
     // `comptime` immediately followed by `if` at statement
@@ -1734,6 +1998,8 @@ fn parse_stmt(p0: HParser) -> POut {
         p = a.p;
         let t: TOut = parse_type(p, true);
         p = t.p;
+        let clauses: POut = parse_contract_clauses(p, "nested functions");
+        p = clauses.p;
         let body: POut = parse_block(p);
         p = body.p;
         let mut n: Node = new_node(53, kw.line, kw.col);
@@ -2120,12 +2386,25 @@ fn parse_func(p0: HParser, allow_defaults: bool) -> POut {
         p = t.p;
         ret = t.text;
     }
+    // Contracts v1: clauses between the return type and the body,
+    // top-level functions only (allow_defaults marks those here,
+    // exactly as it marks the default/variadic allowance).
+    let mut contract_context: str = "methods";
+    if allow_defaults {
+        contract_context = "";
+    }
+    let clauses: POut = parse_contract_clauses(p, contract_context);
+    p = clauses.p;
+    if ret == "void" && clauses.n.line != 0 {
+        fail_at(clauses.n.line, clauses.n.col, "ensures clause on void function '" + nm.text + "' (there is no result to promise about)");
+    }
     let body: POut = parse_block(p);
     p = body.p;
     let mut n: Node = new_node(2, kw.line, kw.col);
     n.name = nm.text;
     n.sval = ret;
-    // kids: params as Param nodes, then the body block.
+    // kids: params as Param nodes, then any contract clause
+    // nodes (kinds 55/56), then the body block.
     let mut kids: [Node] = [];
     if pr.text != "" {
         let parts: [str] = split(pr.text, "~");
@@ -2169,6 +2448,11 @@ fn parse_func(p0: HParser, allow_defaults: bool) -> POut {
             push(kids, pn);
             i = i + 1;
         }
+    }
+    let mut ci: int = 0;
+    while ci < len(clauses.n.kids) {
+        push(kids, clauses.n.kids[ci]);
+        ci = ci + 1;
     }
     push(kids, body.n);
     n.kids = kids;
@@ -2245,6 +2529,8 @@ fn parse_extern(p0: HParser) -> POut {
         p = t.p;
         ret = t.text;
     }
+    let clauses: POut = parse_contract_clauses(p, "extern functions");
+    p = clauses.p;
     let s: TOut = expect_op(p, ";");
     p = s.p;
     let mut n: Node = new_node(2, kw.line, kw.col);
@@ -2345,6 +2631,12 @@ fn parse_program(p0: HParser) -> POut {
         // v1; top-level (incl. gated imports) is v2.
         if peek_kind(p) == 3 && peek(p) == "comptime" && peek_kind_at(p, 1) == 4 && peek_at(p, 1) == "if" {
             fail_at(peek_line(p), peek_col(p), "comptime if is only allowed inside functions in v1");
+        }
+        // Contracts v1: clause keywords only belong between a
+        // function's return type and its body.
+        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") {
+            let clauses: POut = parse_contract_clauses(p, "placement");
+            p = clauses.p;
         }
         let f: POut = parse_func(p, true);
         p = f.p;
@@ -2797,6 +3089,13 @@ fn dump(n: Node) -> str {
     if k == 54 {
         return "(NamedArg " + n.name + " " + dump(n.kids[0]) + ")";
     }
+    // Contracts v1: clause nodes dump their expression.
+    if k == 55 {
+        return "(Requires " + dump(n.kids[0]) + ")";
+    }
+    if k == 56 {
+        return "(Ensures " + dump(n.kids[0]) + ")";
+    }
     return "(?" + i2s(k) + ")";
 }
 
@@ -2922,6 +3221,8 @@ fn parse_trait(p0: HParser) -> POut {
             p = t.p;
             ret = t.text;
         }
+        let clauses: POut = parse_contract_clauses(p, "trait methods");
+        p = clauses.p;
         let s: TOut = expect_op(p, ";");
         p = s.p;
         let mut m: Node = new_node(2, f.line, f.col);

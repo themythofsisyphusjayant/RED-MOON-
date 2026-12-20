@@ -113,6 +113,14 @@ struct HCodegen {
     // type T of the trailing `...T` parameter.
     func_variadic: [str];
     func_extern: [bool];
+    // Contracts v1: requires clause text per function ("" when
+    // none), parallel to func_names; the current function's
+    // ensures clause node (0 or 1 entries, display name in its
+    // name field, clause text in sval); and whether clause
+    // generation is inside ensures (result -> __forge_ret).
+    contract_reqs: [str];
+    contract_ensures: [Node];
+    contract_in_ensures: bool;
     struct_names: [str];
     struct_fields: [str];
     struct_tparams: [str];
@@ -646,7 +654,7 @@ fn cg_map_put_first(m0: CGStrMap, key: str, val: int) -> CGStrMap {
 }
 
 fn cg_new(inf: HInfer) -> HCodegen {
-    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
+    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], contract_reqs: [], contract_ensures: [], contract_in_ensures: false, struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
     // Speed step 4: pre-sized buckets (funcs ~419 in the
     // codegen wrap; structs gain concrete mangled names during
     // generation, so the struct map starts at 2048). The array
@@ -1218,6 +1226,12 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
             }
             push(g.func_variadic, var_elem);
             push(g.func_extern, n.bval);
+            let req_clause: Node = contract_clause(n, 55);
+            if req_clause.kind == 55 {
+                push(g.contract_reqs, req_clause.sval);
+            } else {
+                push(g.contract_reqs, "");
+            }
             g.maps[0] = cg_map_put(g.maps[0], n.name, len(g.func_names) - 1);
             let spf: [str] = split_tparams(n.name);
             if spf[1] != "" {
@@ -1350,6 +1364,7 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
                 push(g.func_defaults, "");
                 push(g.func_variadic, "");
                 push(g.func_extern, false);
+                push(g.contract_reqs, "");
                 g.maps[0] = cg_map_put(g.maps[0], sname + "__" + m.name, len(g.func_names) - 1);
                 j = j + 1;
             }
@@ -1762,6 +1777,118 @@ fn cg_fn_is_extern(g: HCodegen, name: str) -> bool {
     return g.func_extern[idx];
 }
 
+// Contracts v1: requires clause text for a callee name (""
+// when none). A generic template call looks the plain name up
+// in the template map, mirroring cg_fn_variadic.
+fn cg_contract_req(g: HCodegen, name: str) -> str {
+    let mut idx: int = cg_map_get(g.maps[0], name);
+    if idx < 0 {
+        idx = cg_map_get(g.maps[5], name);
+    }
+    if idx < 0 || idx >= len(g.contract_reqs) {
+        return "";
+    }
+    return g.contract_reqs[idx];
+}
+
+fn cg_contract_basename(path: str) -> str {
+    let mut i: int = len(path) - 1;
+    while i >= 0 {
+        if substr(path, i, 1) == "/" {
+            return substr(path, i + 1, len(path) - i - 1);
+        }
+        i = i - 1;
+    }
+    return path;
+}
+
+// Hidden blame-site argument for a direct call to a requires
+// function, or "" when the callee has no requires. NULL when
+// the prover discharged this call site (has_nul tag).
+fn cg_contract_site_arg(g: HCodegen, e: Node) -> str {
+    let req_text: str = cg_contract_req(g, e.name);
+    if req_text == "" || e.name == "main" {
+        return "";
+    }
+    if e.has_nul {
+        return "NULL";
+    }
+    let mut site: str = "";
+    if g.current_file != "" {
+        site = cg_contract_basename(g.current_file) + ":" + itoa(e.line);
+    } else {
+        site = "line " + itoa(e.line);
+    }
+    return cg_c_str_literal("contract failed: caller broke requires of " + e.name + " (" + req_text + ") at " + site, false);
+}
+
+// Blame-site argument for indirect/spawn entry points, which
+// cannot carry the original call site in v1. The name may be
+// a mangled generic instantiation; its template base carries
+// the clause.
+fn cg_contract_generic_site_arg(g: HCodegen, name: str, site: str) -> str {
+    let mut req_text: str = cg_contract_req(g, name);
+    let mut display: str = name;
+    if req_text == "" {
+        let mut i: int = 0;
+        while i < len(g.inst_mangled) {
+            if g.inst_mangled[i] == name {
+                display = g.inst_tmpl[i];
+                req_text = cg_contract_req(g, display);
+            }
+            i = i + 1;
+        }
+    }
+    if req_text == "" {
+        return "";
+    }
+    return cg_c_str_literal("contract failed: caller broke requires of " + display + " (" + req_text + ") at " + site, false);
+}
+
+// Emit one runtime contract check. The clause is evaluated
+// with forge_contract_ctx set, so a fault inside it reports
+// as this contract failure. Facts/cache are cleared for the
+// clause so no body proof leaks into it, and the measurement
+// toggles do not disable clause-internal checks.
+fn cg_emit_contract_check(g0: HCodegen, clause: Node, msg_code: str, is_ensures: bool, guard_site: bool) -> HCodegen {
+    let mut g: HCodegen = g0;
+    let saved_fact_names: [str] = g.fact_names;
+    let saved_fact_los: [int] = g.fact_los;
+    let saved_fact_his: [int] = g.fact_his;
+    let saved_check_keys: [str] = g.check_keys;
+    let saved_no_bounds: bool = g.no_bounds_checks;
+    let saved_no_overflow: bool = g.no_overflow_checks;
+    let saved_in_ensures: bool = g.contract_in_ensures;
+    g.fact_names = cg_trunc_str(g.fact_names, 0);
+    g.fact_los = cg_trunc_int(g.fact_los, 0);
+    g.fact_his = cg_trunc_int(g.fact_his, 0);
+    g.check_keys = cg_trunc_str(g.check_keys, 0);
+    g.no_bounds_checks = false;
+    g.no_overflow_checks = false;
+    g.contract_in_ensures = is_ensures;
+    let cout: CGExpr = cg_gen_expr(g, clause.kids[0]);
+    g = cout.g;
+    g.fact_names = saved_fact_names;
+    g.fact_los = saved_fact_los;
+    g.fact_his = saved_fact_his;
+    g.check_keys = saved_check_keys;
+    g.no_bounds_checks = saved_no_bounds;
+    g.no_overflow_checks = saved_no_overflow;
+    g.contract_in_ensures = saved_in_ensures;
+    if guard_site {
+        g = cg_emit(g, "if (__forge_contract_site != NULL) {");
+        g.indent = g.indent + 1;
+    }
+    g = cg_emit(g, "forge_contract_ctx = " + msg_code + ";");
+    g = cg_emit(g, "if (!(" + cout.code + ")) { forge_fail(" + msg_code + ", FORGE_FAIL_CONTRACT); }");
+    g = cg_emit(g, "forge_contract_ctx = NULL;");
+    if guard_site {
+        g.indent = g.indent - 1;
+        g = cg_emit(g, "}");
+    }
+    return g;
+}
+
 // Param nodes of a FuncDef as "name:type" entries.
 fn cg_param_entries(fn_node: Node) -> [str] {
     let mut out: [str] = [];
@@ -1797,6 +1924,18 @@ fn cg_c_sig_named(g: HCodegen, fn_node: Node, fname: str) -> str {
             plist = plist + ", " + one;
         }
         i = i + 1;
+    }
+    // Contracts v1: a requires function takes a hidden blame
+    // site (NULL = proved at the call site). main has no
+    // caller to pass one; its requires is checked at entry.
+    // Impl methods carry no clauses, so fname main is the only
+    // exclusion needed here.
+    if fname != "main" && contract_clause(fn_node, 55).kind == 55 {
+        if plist == "" {
+            plist = "const char *__forge_contract_site";
+        } else {
+            plist = plist + ", const char *__forge_contract_site";
+        }
     }
     let mut ret: str = "void";
     if fn_node.sval != "never" {
@@ -5183,7 +5322,7 @@ fn cg_index_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
         // allocates): no own step; the receiving site frees it
         // (is_fresh_str(Index on str) is True).
         let mut read: str = "";
-        if g.no_bounds_checks {
+        if g.no_bounds_checks || e.has_nul {
             read = "forge_str_at_fast(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
         } else {
             read = "forge_str_at(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
@@ -5199,7 +5338,7 @@ fn cg_index_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
         // the element is already owned, no own step.
         let sname: str = cg_struct_type_name(g, et);
         let mut read: str = "";
-        if g.no_bounds_checks {
+        if g.no_bounds_checks || e.has_nul {
             read = "forge_" + sname + "_get_fast(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
         } else {
             read = "forge_" + sname + "_get(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
@@ -5209,7 +5348,7 @@ fn cg_index_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
     // Direct read (explicit bounds check in safe mode, as in the
     // array/fn branches) + own step for owned element types.
     let mut check: str = "";
-    if !g.no_bounds_checks {
+    if !g.no_bounds_checks && !e.has_nul {
         check = "if (__forge_idx" + itoa(n) + " < 0 || __forge_idx" + itoa(n) + " >= __forge_base" + itoa(n) + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); ";
     }
     let elem_c: str = cg_c_type(g, et);
@@ -5233,7 +5372,7 @@ fn cg_index_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
         if own != "" {
             own = own + " ";
         }
-    } else if !g.no_bounds_checks {
+    } else if !g.no_bounds_checks && !e.has_nul {
         // Scalar element (int/float/bool — arrays of fixed ints
         // are checker-rejected, so GET_FN always has an entry).
         if et == "int" {
@@ -5349,6 +5488,10 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         return CGExpr { g: g, code: "false" };
     }
     if e.kind == 34 {
+        // Contracts v1: result names __forge_ret inside ensures.
+        if e.name == "result" && g.contract_in_ensures {
+            return CGExpr { g: g, code: "__forge_ret" };
+        }
         // Bare enum variant: payload-less enum -> bare name;
         // payload enum, payload-less variant -> tagged struct;
         // payload variant as a value -> error (write V(v)).
@@ -5496,7 +5639,11 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
                 g = iout.g;
                 let fa_pure: bool = !cg_subtree_has_call(idxnode.kids[0]) && !cg_subtree_has_call(idxnode.kids[1]);
                 // Fix 1 B0: --no-bounds-checks reads the slot direct.
-                if g.no_bounds_checks {
+                // Contracts v1: a contract-proved base index does too
+                // (has_nul tag; loop-proof does not tag this shape
+                // in Python either — its covered check is in the
+                // Index branch, not FieldAccess).
+                if g.no_bounds_checks || idxnode.has_nul {
                     return CGExpr { g: g, code: "(" + aout.code + ").data[" + iout.code + "]." + e.name };
                 }
                 let fa_key: str = cg_cache_key(["fa", aout.code, iout.code, e.name]);
@@ -5555,7 +5702,8 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
                 g = cg_cache_add(g, key);
             }
             // Fix 1 B0: --no-bounds-checks takes the fast path.
-            if g.no_bounds_checks {
+            // Contracts v1: a contract-proved str index does too.
+            if g.no_bounds_checks || e.has_nul {
                 return CGExpr { g: g, code: "forge_str_at_fast(" + bout.code + ", " + iout.code + ")" };
             }
             return CGExpr { g: g, code: "forge_str_at(" + bout.code + ", " + iout.code + ")" };
@@ -5639,6 +5787,11 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         }
         // Scalar element (codegen.py:3800): a pure repeat in this
         // statement reads the slot directly, no bounds check.
+        // A contract/loop proof elides the bounds check, not
+        // the unsupported-element rejection below.
+        if !g.no_bounds_checks && et != "int" && et != "float" && et != "bool" && et != "str" && !cg_is_enum_type(g, et) {
+            fail("unsupported index element type " + et);
+        }
         let idx_pure2: bool = !cg_subtree_has_call(e.kids[0]) && !cg_subtree_has_call(e.kids[1]);
         let key2: str = cg_cache_key(["arr", bout.code, iout.code]);
         if idx_pure2 && cg_cache_has(g, key2) {
@@ -6041,7 +6194,8 @@ fn cg_str_index_cmp(g0: HCodegen, e: Node) -> CGExpr {
         let tn: str = "__forge_sc" + itoa(n) + "n0";
         decls = decls + "const char *" + ts + " = " + bout.code + "; long long " + ti + " = " + iout.code + "; ";
         // Fix 1 B0: --no-bounds-checks skips the inline check.
-        if !g.no_bounds_checks {
+        // Contracts v1: a contract-proved index skips it too.
+        if !g.no_bounds_checks && !node0.has_nul {
             decls = decls + "long long " + tn + " = (long long)strlen(" + ts + "); if (" + ti + " < 0 || " + ti + " >= " + tn + ") forge_fail(\"string index out of bounds\", FORGE_FAIL_BOUNDS); ";
         }
         cmp0 = ts + "[" + ti + "]";
@@ -6058,7 +6212,7 @@ fn cg_str_index_cmp(g0: HCodegen, e: Node) -> CGExpr {
         let tn: str = "__forge_sc" + itoa(n) + "n1";
         decls = decls + "const char *" + ts + " = " + bout.code + "; long long " + ti + " = " + iout.code + "; ";
         // Fix 1 B0: --no-bounds-checks skips the inline check.
-        if !g.no_bounds_checks {
+        if !g.no_bounds_checks && !node1.has_nul {
             decls = decls + "long long " + tn + " = (long long)strlen(" + ts + "); if (" + ti + " < 0 || " + ti + " >= " + tn + ") forge_fail(\"string index out of bounds\", FORGE_FAIL_BOUNDS); ";
         }
         cmp1 = ts + "[" + ti + "]";
@@ -7444,6 +7598,11 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         }
         return CGExpr { g: g, code: callee + ".fn(" + callee + ".env" + suffix + ")" };
     }
+    // Contracts v1: hidden blame-site argument (NULL when proved).
+    let site_arg: str = cg_contract_site_arg(g, e);
+    if site_arg != "" {
+        push(arg_codes, site_arg);
+    }
     return CGExpr { g: g, code: call_name + "(" + join(arg_codes, ", ") + ")" };
 }
 
@@ -8129,6 +8288,11 @@ fn cg_tc_can_split_return(g: HCodegen, e: Node, ret_type: str) -> bool {
     if g.debug {
         return false;
     }
+    // Contracts v1: the split frees locals before the call and
+    // returns directly, leaving no point to check ensures.
+    if len(g.contract_ensures) > 0 {
+        return false;
+    }
     if ret_type == "void" {
         return false;
     }
@@ -8238,6 +8402,10 @@ fn cg_tc_emit_split_return(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         j = j + 1;
     }
     g = cg_emit_free_owned(g);
+    let site_arg: str = cg_contract_site_arg(g, e);
+    if site_arg != "" {
+        push(temp_names, site_arg);
+    }
     let call_code: str = call_name + "(" + join(temp_names, ", ") + ")";
     // Top-500 #70: a second Return in this block reuses the
     // declaration above (assigns); the first one declares it.
@@ -9449,6 +9617,15 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 g = cg_emit(g, copy);
             }
         }
+        // Contracts v1: ensures at every return, after
+        // __forge_ret is bound and owned, before locals are
+        // freed (params and result both alive). A proved
+        // return carries the has_nul tag and skips the check.
+        if len(g.contract_ensures) > 0 && !st.has_nul {
+            let ens_clause: Node = g.contract_ensures[0];
+            let ens_msg: str = cg_c_str_literal("contract failed: " + ens_clause.name + " broke its ensures (" + ens_clause.sval + ")", false);
+            g = cg_emit_contract_check(g, ens_clause, ens_msg, true, false);
+        }
         g = cg_emit_free_owned(g);
         // #47 backtraces: pop this frame on return. The value is
         // already bound to __forge_ret (and owned) above, so a call
@@ -9852,6 +10029,10 @@ fn cg_gen_lambda_trampoline(g0: HCodegen, lid: int) -> HCodegen {
     let params: [str] = fn_type_params(ft);
     let ret: str = fn_type_ret(ft);
     g.current_ret = ret;
+    // Contracts v1: a lambda body is not the enclosing
+    // function's ensures scope.
+    g.contract_ensures = cg_trunc_node(g.contract_ensures, 0);
+    g.contract_in_ensures = false;
     g.moved_fields = cg_trunc_str(g.moved_fields, 0);
     g.drop_receiver = "";
     g.defer_conds = cg_trunc_bool(g.defer_conds, 0);
@@ -10085,6 +10266,26 @@ fn cg_gen_func_named(g0: HCodegen, fn_node: Node, fname: str) -> HCodegen {
     g.check_keys = cg_trunc_str(g.check_keys, 0);
     g.let_names = cg_trunc_str(g.let_names, 0);
     g.let_starts = cg_trunc_int(g.let_starts, 0);
+    // Contracts v1: current ensures (display name stamped on
+    // the clause node copy) and requires intervals seeding the
+    // overflow facts, so a check the clause proves is elided.
+    g.contract_ensures = cg_trunc_node(g.contract_ensures, 0);
+    g.contract_in_ensures = false;
+    let ens_clause0: Node = contract_clause(fn_node, 56);
+    if ens_clause0.kind == 56 {
+        let mut ens_named: Node = ens_clause0;
+        ens_named.name = split_tparams(fn_node.name)[0];
+        push(g.contract_ensures, ens_named);
+    }
+    let req_clause0: Node = contract_clause(fn_node, 55);
+    if req_clause0.kind == 55 {
+        let intervals: ContractIntervals = contract_requires_intervals(req_clause0);
+        let mut ii: int = 0;
+        while ii < len(intervals.names) {
+            g = cg_facts_set(g, intervals.names[ii], intervals.los[ii], intervals.his[ii]);
+            ii = ii + 1;
+        }
+    }
     // Owned parameters own their copy after copy-on-call.
     let params: [str] = cg_param_entries(fn_node);
     let mut i: int = 0;
@@ -10131,6 +10332,17 @@ fn cg_gen_func_named(g0: HCodegen, fn_node: Node, fname: str) -> HCodegen {
         g = cg_emit(g, "forge_args_global.data = forge_args_global.len ? (char **)malloc(sizeof(char *) * (size_t)forge_args_global.len) : NULL;");
         g = cg_emit(g, "for (long long __forge_arg_i = 0; __forge_arg_i < forge_args_global.len; __forge_arg_i++) forge_args_global.data[__forge_arg_i] = forge_copy_str(__forge_argv[__forge_arg_i + 1]);");
     }
+    // Contracts v1: requires at entry. The hidden site is
+    // NULL when the call site was proved; main checks with a
+    // generic entry blame.
+    if req_clause0.kind == 55 {
+        if fname == "main" {
+            let req_msg: str = cg_c_str_literal("contract failed: caller broke requires of main (" + req_clause0.sval + ") at entry", false);
+            g = cg_emit_contract_check(g, req_clause0, req_msg, false, false);
+        } else {
+            g = cg_emit_contract_check(g, req_clause0, "__forge_contract_site", false, true);
+        }
+    }
     let body: Node = fn_node.kids[len(fn_node.kids) - 1];
     g = cg_gen_block(g, body, cg_subst(g, fn_node.sval));
     if fname == "main" {
@@ -10157,6 +10369,8 @@ fn cg_gen_func_named(g0: HCodegen, fn_node: Node, fname: str) -> HCodegen {
     g.current_fn = "";
     g.current_fn_idx = -2;
     g.drop_receiver = "";
+    g.contract_ensures = cg_trunc_node(g.contract_ensures, 0);
+    g.contract_in_ensures = false;
     return g;
 }
 
@@ -10261,6 +10475,14 @@ fn cg_emit_lambda_support(g0: HCodegen) -> HCodegen {
             }
             pj = pj + 1;
         }
+        let wrap_site: str = cg_contract_generic_site_arg(g, name, "indirect call");
+        if wrap_site != "" {
+            if args == "" {
+                args = wrap_site;
+            } else {
+                args = args + ", " + wrap_site;
+            }
+        }
         g = cg_emit(g, "static " + cg_c_type(g, ret) + " __forge_wrap_" + name + "(" + sig + ") {");
         g = cg_emit(g, "    (void)__forge_env;");
         if ret == "void" {
@@ -10291,6 +10513,20 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
         g = cg_emit_raw(g, "#define FORGE_DEBUG 1");
     } else {
         g = cg_emit_raw(g, "#define FORGE_DEBUG 0");
+    }
+    // Contracts v1: the runtime context exists only when the
+    // program actually carries a clause; contract-free
+    // programs emit no contract residue.
+    let mut has_contracts: bool = false;
+    let mut hci: int = 0;
+    while hci < len(prog.kids) {
+        if prog.kids[hci].kind == 2 && contract_has_clause(prog.kids[hci]) {
+            has_contracts = true;
+        }
+        hci = hci + 1;
+    }
+    if has_contracts {
+        g = cg_emit_raw(g, "#define FORGE_CONTRACTS 1");
     }
     if g.freestanding {
         g = cg_emit_raw(g, cg_freestanding_header());
@@ -10815,10 +11051,15 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
     while wi < len(g.spawn_names) {
         let nm: str = g.spawn_names[wi];
         g = cg_emit(g, "static void *forge_thread_" + nm + "(void *arg) {");
+        let spawn_site: str = cg_contract_generic_site_arg(g, nm, "spawn");
         if g.spawn_argc[wi] > 0 {
-            g = cg_emit(g, "    long long v = *(long long *)arg; memset(arg, 0, sizeof(long long)); free(arg); forge_in_task = 1; " + nm + "(v); return NULL;");
+            let mut spawn_args: str = "v";
+            if spawn_site != "" {
+                spawn_args = spawn_args + ", " + spawn_site;
+            }
+            g = cg_emit(g, "    long long v = *(long long *)arg; memset(arg, 0, sizeof(long long)); free(arg); forge_in_task = 1; " + nm + "(" + spawn_args + "); return NULL;");
         } else {
-            g = cg_emit(g, "    (void)arg; forge_in_task = 1; " + nm + "(); return NULL;");
+            g = cg_emit(g, "    (void)arg; forge_in_task = 1; " + nm + "(" + spawn_site + "); return NULL;");
         }
         g = cg_emit(g, "}");
         wi = wi + 1;
@@ -11219,5 +11460,9 @@ fn codegen_program(prog: Node, inf: HInfer, freestanding: bool, no_bounds_checks
     g = cg_collect_instantiations(g, p);
     g = cg_collect(g, p);
     g = cg_fix1_run(g, p);
+    // Contracts v1: tag proved Call/Return/Index/BinOp nodes
+    // on codegen's own expanded tree (the checker analyzed
+    // its own copy for the dump counts).
+    contract_analyze(p);
     return cg_generate(g, p);
 }

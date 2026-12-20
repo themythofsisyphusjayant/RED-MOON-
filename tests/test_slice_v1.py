@@ -20,10 +20,10 @@ EXPECTED = "20\n30\n2\n99\n99\n30\n"
 CASES = [
     ("slice_of out of bounds",
      "import \"slice.fg\";\nfn main() {\n  let a = [1, 2];\n  let s = slice_of(a, 1, 2);\n}\n",
-     "slice out of bounds"),
+     "caller broke requires of slice_of"),
     ("slice_get out of bounds",
      "import \"slice.fg\";\nfn main() {\n  let a = [1, 2];\n  let s = slice_of(a, 0, 2);\n  println(slice_get(s, 2));\n}\n",
-     "slice index out of bounds"),
+     "caller broke requires of slice_get"),
 ]
 
 

@@ -1,0 +1,881 @@
+"""Contracts v1: the tiny prover and the contract analysis.
+
+The prover is deliberately tiny — interval/difference facts only,
+no SMT, no dependent types. It discharges a clause (or a bounds /
+division check) only when the facts in scope prove it by
+difference constraints over terms: variables, len(x), field reads
+(s.len, result.ok), index reads (xs[i]) and integer literals,
+with +offset forms (x + 3, s.off + i is two terms and widens to
+not-proved). Facts come from the caller's own requires, dominating
+if/while guards, early-exit guards, for-loop bounds and
+let/assign equalities. Soundness rule: widen to "not proved",
+never guess "proved" — a not-proved clause stays a runtime check.
+
+The analysis walks every function once (generic templates counted
+once; instantiations marked for codegen but not counted), marks
+proved Call/Return/Index/BinOp nodes with _contract_proved, and
+produces the --dump-contracts counts. The hosted checker mirrors
+this file (examples/selfhost_check.fg, contract_* functions);
+the two must agree byte-for-byte on dump output and on which
+checks are elided.
+"""
+
+from . import ast_nodes as A
+from .pretty import fmt_expr
+
+INT_MIN = -(2 ** 63)
+INT_MAX = 2 ** 63 - 1
+
+
+def clause_text(expr):
+    """Canonical clause text for blame messages: the formatter's
+    expression rendering, so the message shows the promise as
+    fmt would write it."""
+    return fmt_expr(expr)
+
+
+def requires_msg(display_name, expr, site):
+    return (f"contract failed: caller broke requires of "
+            f"{display_name} ({clause_text(expr)}) at {site}")
+
+
+def ensures_msg(display_name, expr):
+    return (f"contract failed: {display_name} broke its ensures "
+            f"({clause_text(expr)})")
+
+
+def display_name(fn):
+    """Function name as written (generic specs carry the origin)."""
+    return getattr(fn, "contract_origin", None) or fn.name
+
+
+# ------------------------------------------------------------------
+# Terms and linear forms. A form is (term, offset): value =
+# term + offset. The constant term is "0". subst maps a parameter
+# name (or "len(param)") to a form, and subst_bool maps a name to
+# a bool literal.
+# ------------------------------------------------------------------
+
+def render_term(expr, subst=None):
+    """Syntactic term string for an expression, with parameter
+    names substituted by their plain-variable forms."""
+    subst = subst or {}
+    if isinstance(expr, A.Var):
+        form = subst.get(expr.name)
+        if form is not None and form[1] == 0 and form[0] != "0":
+            return form[0]
+        return expr.name
+    if isinstance(expr, A.IntLit):
+        return str(expr.value)
+    if isinstance(expr, A.BoolLit):
+        return "true" if expr.value else "false"
+    if isinstance(expr, A.FieldAccess):
+        return render_term(expr.base, subst) + "." + expr.field
+    if isinstance(expr, A.TupleIndex):
+        return render_term(expr.base, subst) + "." + str(expr.index)
+    if isinstance(expr, A.Index):
+        return (render_term(expr.base, subst) + "["
+                + render_term(expr.index, subst) + "]")
+    if isinstance(expr, A.Call) and expr.name == "len" and len(expr.args) == 1:
+        return "len(" + render_term(expr.args[0], subst) + ")"
+    if isinstance(expr, A.UnaryOp):
+        return expr.op + render_term(expr.expr, subst)
+    if isinstance(expr, A.BinOp):
+        return ("(" + render_term(expr.left, subst) + " " + expr.op
+                + " " + render_term(expr.right, subst) + ")")
+    return fmt_expr(expr)
+
+
+def linear_form(expr, subst=None):
+    """(term, offset) for expr, or None when it is not a term
+    plus a literal offset."""
+    subst = subst or {}
+    if isinstance(expr, A.IntLit):
+        return ("0", expr.value)
+    if isinstance(expr, A.UnaryOp) and expr.op == "-":
+        inner = linear_form(expr.expr, subst)
+        if inner is not None and inner[0] == "0":
+            return ("0", -inner[1])
+        return None
+    if isinstance(expr, A.Var):
+        if expr.name in subst:
+            return subst[expr.name]
+        return (expr.name, 0)
+    if isinstance(expr, A.Call) and expr.name == "len" and len(expr.args) == 1:
+        arg = expr.args[0]
+        if isinstance(arg, A.Var) and ("len(" + arg.name + ")") in subst:
+            return subst["len(" + arg.name + ")"]
+        if isinstance(arg, A.ArrayLit):
+            return ("0", len(arg.elems))
+        if isinstance(arg, A.StrLit):
+            return ("0", len(arg.value))
+        return ("len(" + render_term(arg, subst) + ")", 0)
+    if isinstance(expr, (A.FieldAccess, A.TupleIndex, A.Index)):
+        return (render_term(expr, subst), 0)
+    if isinstance(expr, A.BinOp) and expr.op in ("+", "-"):
+        left = linear_form(expr.left, subst)
+        right = linear_form(expr.right, subst)
+        if left is None or right is None:
+            return None
+        if expr.op == "+" and right[0] == "0":
+            return (left[0], left[1] + right[1])
+        if expr.op == "+" and left[0] == "0":
+            return (right[0], right[1] + left[1])
+        if expr.op == "-" and right[0] == "0":
+            return (left[0], left[1] - right[1])
+        return None
+    return None
+
+
+def build_subst(params, args):
+    """Parameter -> form substitution for a call (or a return,
+    with params=[("result", ret)]). Also records len(param) and
+    bool-literal bindings."""
+    subst = {}
+    subst_bool = {}
+    for (pname, _pt), arg in zip(params, args):
+        if arg is None:
+            continue
+        form = linear_form(arg)
+        if form is not None:
+            subst[pname] = form
+        if isinstance(arg, A.BoolLit):
+            subst_bool[pname] = arg.value
+        if isinstance(arg, A.ArrayLit):
+            subst["len(" + pname + ")"] = ("0", len(arg.elems))
+        elif isinstance(arg, A.StrLit):
+            subst["len(" + pname + ")"] = ("0", len(arg.value))
+        else:
+            subst["len(" + pname + ")"] = (
+                "len(" + render_term(arg) + ")", 0)
+    return subst, subst_bool
+
+
+# ------------------------------------------------------------------
+# Difference constraints. An edge (a, b, c) means a - b <= c.
+# ------------------------------------------------------------------
+
+_NEG_OP = {"<": ">=", "<=": ">", ">": "<=", ">=": "<",
+           "==": "!=", "!=": "=="}
+
+
+def _comparison_edges(op, left, right, edges, diseqs):
+    """Record left <op> right (forms) as constraint edges."""
+    lt, lo = left
+    rt, ro = right
+    if op == "<":
+        edges.append((lt, rt, ro - lo - 1))
+    elif op == "<=":
+        edges.append((lt, rt, ro - lo))
+    elif op == ">":
+        edges.append((rt, lt, lo - ro - 1))
+    elif op == ">=":
+        edges.append((rt, lt, lo - ro))
+    elif op == "==":
+        edges.append((lt, rt, ro - lo))
+        edges.append((rt, lt, lo - ro))
+    elif op == "!=":
+        diseqs.append((left, right))
+
+
+def _collect_facts(expr, truth, subst, edges, diseqs, bool_facts):
+    if isinstance(expr, A.BinOp) and expr.op == "&&":
+        if truth:
+            _collect_facts(expr.left, True, subst, edges, diseqs, bool_facts)
+            _collect_facts(expr.right, True, subst, edges, diseqs, bool_facts)
+        return
+    if isinstance(expr, A.BinOp) and expr.op == "||":
+        if not truth:
+            _collect_facts(expr.left, False, subst, edges, diseqs, bool_facts)
+            _collect_facts(expr.right, False, subst, edges, diseqs, bool_facts)
+        return
+    if isinstance(expr, A.UnaryOp) and expr.op == "!":
+        _collect_facts(expr.expr, not truth, subst, edges, diseqs, bool_facts)
+        return
+    if isinstance(expr, A.BinOp) and expr.op in _NEG_OP:
+        op = expr.op if truth else _NEG_OP[expr.op]
+        left = linear_form(expr.left, subst)
+        right = linear_form(expr.right, subst)
+        if left is not None and right is not None:
+            _comparison_edges(op, left, right, edges, diseqs)
+        return
+    if isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex)):
+        bool_facts.add((render_term(expr, subst), truth))
+
+
+class Prover:
+    """Difference-constraint closure over one fact set. Facts are
+    (expr, truth, subst) triples; subst may be None."""
+
+    def __init__(self, facts):
+        edges = []
+        self.diseqs = []
+        self.bool_facts = set()
+        for expr, truth, subst in facts:
+            _collect_facts(expr, truth, subst or {}, edges,
+                           self.diseqs, self.bool_facts)
+        # len(x) >= 0 is inherent for every len term in play.
+        terms = {"0"}
+        for a, b, _c in edges:
+            terms.add(a)
+            terms.add(b)
+        for term in list(terms):
+            if term.startswith("len("):
+                edges.append(("0", term, 0))
+        self.dist = {}
+        for a, b, c in edges:
+            key = (a, b)
+            if key not in self.dist or c < self.dist[key]:
+                self.dist[key] = c
+        for t in terms:
+            self.dist[(t, t)] = min(0, self.dist.get((t, t), 0))
+        # Floyd-Warshall over the (small) term set.
+        nodes = list(terms)
+        for k in nodes:
+            for i in nodes:
+                dik = self.dist.get((i, k))
+                if dik is None:
+                    continue
+                for j in nodes:
+                    dkj = self.dist.get((k, j))
+                    if dkj is None:
+                        continue
+                    cand = dik + dkj
+                    if (i, j) not in self.dist or cand < self.dist[(i, j)]:
+                        self.dist[(i, j)] = cand
+        # A negative cycle means the facts are inconsistent: the
+        # program point is dead, so anything is proved there.
+        self.inconsistent = any(
+            self.dist.get((t, t), 0) < 0 for t in nodes)
+
+    def _le(self, left, right):
+        """left <= right (forms) implied by the facts?"""
+        if self.inconsistent:
+            return True
+        lt, lo = left
+        rt, ro = right
+        if lt == rt:
+            return lo <= ro
+        bound = self.dist.get((lt, rt))
+        return bound is not None and bound <= ro - lo
+
+    def interval(self, form):
+        """(lo, hi) bounds for a form; None for an open end."""
+        if form is None:
+            return (None, None)
+        term, off = form
+        if term == "0":
+            return (off, off)
+        hi_edge = self.dist.get((term, "0"))
+        lo_edge = self.dist.get(("0", term))
+        hi = hi_edge + off if hi_edge is not None else None
+        lo = -lo_edge + off if lo_edge is not None else None
+        return (lo, hi)
+
+    def prove(self, expr, truth=True, subst=None, subst_bool=None):
+        subst = subst or {}
+        subst_bool = subst_bool or {}
+        if self.inconsistent:
+            return True
+        if isinstance(expr, A.BinOp) and expr.op == "&&":
+            if truth:
+                return (self.prove(expr.left, True, subst, subst_bool)
+                        and self.prove(expr.right, True, subst, subst_bool))
+            return (self.prove(expr.left, False, subst, subst_bool)
+                    or self.prove(expr.right, False, subst, subst_bool))
+        if isinstance(expr, A.BinOp) and expr.op == "||":
+            if truth:
+                return (self.prove(expr.left, True, subst, subst_bool)
+                        or self.prove(expr.right, True, subst, subst_bool))
+            return (self.prove(expr.left, False, subst, subst_bool)
+                    and self.prove(expr.right, False, subst, subst_bool))
+        if isinstance(expr, A.UnaryOp) and expr.op == "!":
+            return self.prove(expr.expr, not truth, subst, subst_bool)
+        if isinstance(expr, A.BoolLit):
+            return expr.value == truth
+        if isinstance(expr, A.BinOp) and expr.op in _NEG_OP:
+            op = expr.op if truth else _NEG_OP[expr.op]
+            # Bool equality against a literal / substituted bool.
+            for side, other in ((expr.left, expr.right),
+                                (expr.right, expr.left)):
+                if isinstance(side, A.BoolLit) and isinstance(
+                        other, (A.Var, A.FieldAccess, A.TupleIndex)):
+                    got = self._bool_value(other, subst, subst_bool)
+                    if got is not None:
+                        return (got == side.value) if op == "==" else \
+                            (got != side.value) if op == "!=" else False
+            left = linear_form(expr.left, subst)
+            right = linear_form(expr.right, subst)
+            if left is None or right is None:
+                if op == "==" and render_term(expr.left, subst) == \
+                        render_term(expr.right, subst):
+                    return True
+                return False
+            if op == "<":
+                return self._le((left[0], left[1] + 1), right)
+            if op == "<=":
+                return self._le(left, right)
+            if op == ">":
+                return self._le((right[0], right[1] + 1), left)
+            if op == ">=":
+                return self._le(right, left)
+            if op == "==":
+                return self._le(left, right) and self._le(right, left)
+            if op == "!=":
+                if self._le((left[0], left[1] + 1), right) or \
+                        self._le((right[0], right[1] + 1), left):
+                    return True
+                # An identical disequality fact proves the goal:
+                # b != 0 in scope proves a callee's b != 0 (and a
+                # divisor nonzero), even though no interval
+                # separation exists. Same term pair and same
+                # offset difference, either orientation.
+                for dl, dr in self.diseqs:
+                    if dl[0] == left[0] and dr[0] == right[0] and \
+                            dl[1] - dr[1] == left[1] - right[1]:
+                        return True
+                    if dl[0] == right[0] and dr[0] == left[0] and \
+                            dl[1] - dr[1] == right[1] - left[1]:
+                        return True
+                return False
+            return False
+        if isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex)):
+            got = self._bool_value(expr, subst, subst_bool)
+            return got is not None and got == truth
+        return False
+
+    def _bool_value(self, expr, subst, subst_bool):
+        if isinstance(expr, A.Var) and expr.name in subst_bool:
+            return subst_bool[expr.name]
+        term = render_term(expr, subst)
+        if (term, True) in self.bool_facts:
+            return True
+        if (term, False) in self.bool_facts:
+            return False
+        return None
+
+
+def prove_with_facts(facts, expr, subst=None, subst_bool=None):
+    return Prover(facts).prove(expr, True, subst, subst_bool)
+
+
+def provably_false(expr, subst=None, subst_bool=None):
+    """The clause is false under every assignment (used for the
+    default-argument check at definition time)."""
+    return Prover([]).prove(expr, False, subst, subst_bool)
+
+
+def requires_interval_facts(expr):
+    """(var, lo, hi) intervals a requires clause proves about its
+    parameters, for seeding codegen's overflow facts. Only plain
+    variable terms with a literal bound on at least one side."""
+    if expr is None:
+        return []
+    prover = Prover([(expr, True, None)])
+    out = []
+    seen = set()
+    for (a, b) in prover.dist:
+        for term in (a, b):
+            if term == "0" or term in seen:
+                continue
+            if not all(ch.isalnum() or ch == "_" for ch in term):
+                continue
+            seen.add(term)
+            lo, hi = prover.interval((term, 0))
+            if lo is not None or hi is not None:
+                out.append((term, lo, hi))
+    return out
+
+
+# ------------------------------------------------------------------
+# Analysis: walk functions, mark proved nodes, count dump sites.
+# ------------------------------------------------------------------
+
+def _root_var(expr):
+    while isinstance(expr, (A.FieldAccess, A.TupleIndex, A.Index)):
+        expr = expr.base
+    return expr.name if isinstance(expr, A.Var) else None
+
+
+def _assigned_vars(node, out=None):
+    if out is None:
+        out = set()
+    if isinstance(node, A.Assign):
+        out.add(node.name)
+    elif isinstance(node, A.Let):
+        out.add(node.name)
+    elif isinstance(node, (A.IndexAssign, A.FieldAssign)):
+        root = _root_var(node.base if isinstance(node, A.IndexAssign)
+                         else node.target)
+        if root:
+            out.add(root)
+    elif isinstance(node, A.For):
+        out.add(node.name)
+    elif isinstance(node, A.NamedExpr):
+        out.add(node.name)
+    elif isinstance(node, A.Call) and node.name == "push" and node.args:
+        root = _root_var(node.args[0])
+        if root:
+            out.add(root)
+    if isinstance(node, (list, tuple)):
+        for x in node:
+            _assigned_vars(x, out)
+    elif hasattr(node, "__dict__"):
+        for v in vars(node).values():
+            if isinstance(v, (list, tuple)) or hasattr(v, "__dict__"):
+                _assigned_vars(v, out)
+    return out
+
+
+def _has_call(node):
+    if isinstance(node, (A.Call, A.MethodCall, A.IndirectCall)):
+        if isinstance(node, A.Call) and node.name == "len":
+            return any(_has_call(a) for a in node.args)
+        return True
+    if isinstance(node, (list, tuple)):
+        return any(_has_call(x) for x in node)
+    if hasattr(node, "__dict__"):
+        return any(_has_call(v) for v in vars(node).values()
+                   if isinstance(v, (list, tuple))
+                   or hasattr(v, "__dict__"))
+    return False
+
+
+def _fact_vars(expr, subst):
+    out = set()
+    if isinstance(expr, A.Var):
+        form = (subst or {}).get(expr.name)
+        if form is not None:
+            root = form[0].split(".")[0].split("[")[0]
+            if root.startswith("len("):
+                root = root[4:].split(".")[0].split("[")[0].split(")")[0]
+            out.add(root)
+        else:
+            out.add(expr.name)
+    if isinstance(expr, (list, tuple)):
+        for x in expr:
+            out |= _fact_vars(x, subst)
+    elif hasattr(expr, "__dict__"):
+        for v in vars(expr).values():
+            if isinstance(v, (list, tuple)) or hasattr(v, "__dict__"):
+                out |= _fact_vars(v, subst)
+    return out
+
+
+def _fact_has_len_or_field(expr):
+    if isinstance(expr, A.FieldAccess):
+        return True
+    if isinstance(expr, A.Call) and expr.name == "len":
+        return True
+    if isinstance(expr, (list, tuple)):
+        return any(_fact_has_len_or_field(x) for x in expr)
+    if hasattr(expr, "__dict__"):
+        return any(_fact_has_len_or_field(v) for v in vars(expr).values()
+                   if isinstance(v, (list, tuple))
+                   or hasattr(v, "__dict__"))
+    return False
+
+
+def _drop_facts(facts, assigned, call_invalidates):
+    out = []
+    for expr, truth, subst in facts:
+        if assigned and _fact_vars(expr, subst) & assigned:
+            continue
+        if call_invalidates and _fact_has_len_or_field(expr):
+            continue
+        out.append((expr, truth, subst))
+    return out
+
+
+def _stmt_exits(stmt):
+    if isinstance(stmt, A.Return):
+        return True
+    if isinstance(stmt, A.Block):
+        return bool(stmt.stmts) and _stmt_exits(stmt.stmts[-1])
+    if isinstance(stmt, A.ExprStmt) and isinstance(stmt.expr, A.Call):
+        return stmt.expr.name in ("fail", "fail_compile")
+    if isinstance(stmt, A.If):
+        return (stmt.els is not None and _stmt_exits(stmt.then)
+                and _stmt_exits(stmt.els))
+    if isinstance(stmt, A.Match):
+        return bool(stmt.arms) and all(
+            _stmt_exits(body) for _pat, body in stmt.arms)
+    return False
+
+
+class ContractAnalysis:
+    def __init__(self, program):
+        self.program = program
+        self.funcs = {fn.name: fn for fn in program.funcs}
+        # name -> [requires_proved, requires_runtime,
+        #          ensures_proved, ensures_runtime]
+        self.counts = {}
+        self.order = []
+        for fn in program.funcs:
+            if getattr(fn, "type_params", None) or \
+                    not getattr(fn, "contract_origin", None):
+                if (getattr(fn, "requires", None) is not None
+                        or getattr(fn, "ensures", None) is not None) \
+                        and fn.name not in self.counts:
+                    self.counts[fn.name] = [0, 0, 0, 0]
+                    self.order.append(fn)
+
+    def run(self):
+        for fn in self.program.funcs:
+            if getattr(fn, "is_extern", False) or fn.body is None:
+                continue
+            self._walk_fn(fn)
+        return self
+
+    def dump_lines(self):
+        lines = []
+        for fn in self.order:
+            rp, rr, ep, er = self.counts[fn.name]
+            if fn.requires is not None:
+                lines.append(
+                    f"fn {fn.name} requires: PROVED at {rp} call "
+                    f"sites, RUNTIME at {rr}")
+            if fn.ensures is not None:
+                lines.append(
+                    f"fn {fn.name} ensures: PROVED at {ep} return "
+                    f"sites, RUNTIME at {er}")
+        return lines
+
+    # -- walking ---------------------------------------------------
+
+    def _counted(self, fn):
+        return not getattr(fn, "contract_origin", None)
+
+    def _walk_fn(self, fn):
+        facts = []
+        if getattr(fn, "requires", None) is not None:
+            facts.append((fn.requires, True, None))
+        self._walk_block(fn.body, facts, fn, self._counted(fn))
+
+    def _walk_block(self, block, facts, fn, counted):
+        for stmt in block.stmts:
+            facts = self._walk_stmt(stmt, facts, fn, counted)
+        return facts
+
+    def _walk_stmt(self, stmt, facts, fn, counted):
+        if isinstance(stmt, A.Block):
+            return self._walk_block(stmt, facts, fn, counted)
+        if isinstance(stmt, A.Scope):
+            return self._walk_block(stmt.body, facts, fn, counted)
+        if isinstance(stmt, A.If):
+            self._walk_expr(stmt.cond, facts, fn, counted)
+            then_facts = facts + [(stmt.cond, True, None)]
+            self._walk_block(stmt.then, then_facts, fn, counted)
+            if stmt.els is not None:
+                else_facts = facts + [(stmt.cond, False, None)]
+                self._walk_block(stmt.els, else_facts, fn, counted)
+            assigned = _assigned_vars(stmt.then)
+            if stmt.els is not None:
+                assigned |= _assigned_vars(stmt.els)
+            called = _has_call(stmt.then) or (
+                stmt.els is not None and _has_call(stmt.els))
+            after = _drop_facts(facts, assigned, called)
+            if stmt.els is None and _stmt_exits(stmt.then):
+                after = after + [(stmt.cond, False, None)]
+            elif stmt.els is not None and _stmt_exits(stmt.els) \
+                    and not _stmt_exits(stmt.then):
+                after = after + [(stmt.cond, True, None)]
+            return after
+        if isinstance(stmt, A.While):
+            self._walk_expr(stmt.cond, facts, fn, counted)
+            assigned = _assigned_vars(stmt.body)
+            body_facts = _drop_facts(facts, assigned, False)
+            body_facts = body_facts + [(stmt.cond, True, None)]
+            self._walk_block(stmt.body, body_facts, fn, counted)
+            after = _drop_facts(facts, assigned, _has_call(stmt.body))
+            return after + [(stmt.cond, False, None)]
+        if isinstance(stmt, A.For):
+            self._walk_expr(stmt.expr, facts, fn, counted)
+            assigned = _assigned_vars(stmt.body) | {stmt.name}
+            body_facts = _drop_facts(facts, assigned, False)
+            body_facts = body_facts + self._for_facts(stmt)
+            self._walk_block(stmt.body, body_facts, fn, counted)
+            return _drop_facts(facts, assigned, _has_call(stmt.body))
+        if isinstance(stmt, A.Match):
+            self._walk_expr(stmt.expr, facts, fn, counted)
+            assigned = set()
+            called = False
+            for _pat, body in stmt.arms:
+                self._walk_block(body, list(facts), fn, counted)
+                assigned |= _assigned_vars(body)
+                called = called or _has_call(body)
+            return _drop_facts(facts, assigned, called)
+        if isinstance(stmt, A.Spawn):
+            for arg in stmt.call.args:
+                self._walk_expr(arg, facts, fn, counted)
+            return _drop_facts(facts, set(), True)
+        if isinstance(stmt, A.Defer):
+            # The deferred call runs at block exit, not here: its
+            # requires is always runtime-checked (guard facts at
+            # the defer statement may not hold at exit).
+            call = stmt.call
+            if isinstance(call, A.Call):
+                for arg in call.args:
+                    self._walk_expr(arg, facts, fn, counted)
+                self._count_call(call, counted, proved=False)
+            else:
+                self._walk_expr(call, facts, fn, counted)
+            return facts
+        if isinstance(stmt, A.Return):
+            extra = []
+            if stmt.expr is not None:
+                self._walk_expr(stmt.expr, facts, fn, counted)
+                extra = self._return_call_ensures(stmt.expr)
+            if fn is not None and getattr(fn, "ensures", None) is not None:
+                subst, subst_bool = build_subst(
+                    [("result", fn.ret)], [stmt.expr])
+                proved = prove_with_facts(
+                    facts + extra, fn.ensures, subst, subst_bool)
+                if proved:
+                    stmt._contract_proved = True
+                if counted:
+                    slot = self.counts[display_name(fn)]
+                    slot[2 if proved else 3] += 1
+            return facts
+        if isinstance(stmt, (A.Let, A.Assign)):
+            self._walk_expr(stmt.expr, facts, fn, counted)
+            after = _drop_facts(facts, {stmt.name}, _has_call(stmt.expr))
+            if linear_form(stmt.expr) is not None:
+                eq = A.BinOp("==", A.Var(stmt.name, stmt.line, stmt.col),
+                             stmt.expr, stmt.line, stmt.col)
+                after = after + [(eq, True, None)]
+            if isinstance(stmt.expr, (A.ArrayLit, A.StrLit)):
+                n = len(stmt.expr.elems) if isinstance(
+                    stmt.expr, A.ArrayLit) else len(stmt.expr.value)
+                eq = A.BinOp(
+                    "==",
+                    A.Call("len", [A.Var(stmt.name, stmt.line,
+                                         stmt.col)],
+                           stmt.line, stmt.col),
+                    A.IntLit(n, stmt.line, stmt.col),
+                    stmt.line, stmt.col)
+                after = after + [(eq, True, None)]
+            return after
+        # Generic statement: walk every expression inside, then
+        # invalidate what it assigns / calls.
+        self._walk_generic(stmt, facts, fn, counted)
+        return _drop_facts(facts, _assigned_vars(stmt), _has_call(stmt))
+
+    def _for_facts(self, stmt):
+        var = A.Var(stmt.name, stmt.line, stmt.col)
+        line, col = stmt.line, stmt.col
+        facts = []
+        expr = stmt.expr
+        if isinstance(expr, A.RangeLit):
+            facts.append((A.BinOp(">=", var, expr.start, line, col),
+                          True, None))
+            facts.append((A.BinOp("<", var, expr.end, line, col),
+                          True, None))
+        elif isinstance(expr, A.Call) and expr.name == "range" \
+                and len(expr.args) == 2:
+            facts.append((A.BinOp(">=", var, expr.args[0], line, col),
+                          True, None))
+            facts.append((A.BinOp("<", var, expr.args[1], line, col),
+                          True, None))
+        else:
+            zero = A.IntLit(0, line, col)
+            facts.append((A.BinOp(">=", var, zero, line, col), True, None))
+            length = A.Call("len", [expr], line, col)
+            facts.append((A.BinOp("<", var, length, line, col), True, None))
+        return facts
+
+    def _return_call_ensures(self, expr):
+        """`return f(args);` — f's ensures is a fact about the
+        returned value, with result/params substituted."""
+        if not isinstance(expr, A.Call):
+            return []
+        callee = self.funcs.get(expr.name)
+        if callee is None or getattr(callee, "ensures", None) is None:
+            return []
+        resolved = self._resolved_args(expr, callee)
+        if resolved is None:
+            return []
+        subst, _sb = build_subst(
+            list(callee.params) + [("result", callee.ret)],
+            list(resolved) + [expr])
+        # result maps to the call term itself; the goal's result
+        # form is the same term, so equalities chain through it.
+        subst["result"] = (render_term(expr), 0)
+        return [(callee.ensures, True, subst)]
+
+    def _resolved_args(self, call, callee):
+        return A.resolve_call_args(
+            call.args, callee.params,
+            getattr(callee, "defaults", None),
+            getattr(callee, "variadic", -1), call.line, call.col)
+
+    def _count_call(self, call, counted, proved):
+        callee = self.funcs.get(call.name)
+        if callee is None or getattr(callee, "requires", None) is None:
+            return
+        if counted:
+            slot = self.counts[display_name(callee)]
+            slot[0 if proved else 1] += 1
+
+    def _walk_generic(self, node, facts, fn, counted):
+        if isinstance(node, (list, tuple)):
+            for x in node:
+                self._walk_generic(x, facts, fn, counted)
+        elif hasattr(node, "__dict__"):
+            if isinstance(node, (A.Call, A.MethodCall, A.IndirectCall,
+                                 A.Index, A.BinOp, A.Lambda)):
+                self._walk_expr(node, facts, fn, counted)
+                return
+            for v in vars(node).values():
+                if isinstance(v, (list, tuple)) \
+                        or hasattr(v, "__dict__"):
+                    self._walk_generic(v, facts, fn, counted)
+
+    def _walk_expr(self, expr, facts, fn, counted):
+        if expr is None:
+            return
+        if isinstance(expr, A.Lambda):
+            # Captures carry no facts in v1; calls inside still
+            # count, returns are the lambda's own (fn=None, so a
+            # lambda return is never an ensures site).
+            self._walk_block(expr.body, [], None, counted)
+            return
+        if isinstance(expr, A.Call):
+            if expr.name == "try_call":
+                for arg in expr.args[1:]:
+                    self._walk_expr(arg, facts, fn, counted)
+                return
+            for arg in expr.args:
+                self._walk_expr(arg, facts, fn, counted)
+            callee = self.funcs.get(expr.name)
+            if callee is not None and \
+                    getattr(callee, "requires", None) is not None:
+                resolved = self._resolved_args(expr, callee)
+                proved = False
+                if resolved is not None:
+                    subst, subst_bool = build_subst(
+                        callee.params, resolved)
+                    proved = prove_with_facts(
+                        facts, callee.requires, subst, subst_bool)
+                if proved:
+                    expr._contract_proved = True
+                self._count_call(expr, counted, proved)
+            return
+        if isinstance(expr, A.Index):
+            self._walk_expr(expr.base, facts, fn, counted)
+            self._walk_expr(expr.index, facts, fn, counted)
+            prover = Prover(facts)
+            idx = linear_form(expr.index)
+            length = ("len(" + render_term(expr.base) + ")", 0)
+            if idx is not None \
+                    and prover.prove(
+                        A.BinOp(">=", expr.index,
+                                A.IntLit(0, expr.line, expr.col),
+                                expr.line, expr.col)) \
+                    and prover._le((idx[0], idx[1] + 1), length):
+                expr._contract_proved = True
+            return
+        if isinstance(expr, A.BinOp):
+            self._walk_expr(expr.left, facts, fn, counted)
+            self._walk_expr(expr.right, facts, fn, counted)
+            if expr.op in ("/", "%"):
+                prover = Prover(facts)
+                divisor = linear_form(expr.right)
+                dividend = linear_form(expr.left)
+                if divisor is not None and prover.prove(
+                        A.BinOp("!=", expr.right,
+                                A.IntLit(0, expr.line, expr.col),
+                                expr.line, expr.col)):
+                    # Plain C division also traps on INT_MIN / -1;
+                    # elide only when that corner is proved away
+                    # too. b != 0 alone keeps forge_div (named v1
+                    # limit: the div-zero check inside it is not
+                    # separable from the overflow corner).
+                    corner = prover.prove(
+                        A.BinOp("!=", expr.right,
+                                A.IntLit(-1, expr.line, expr.col),
+                                expr.line, expr.col))
+                    if not corner and dividend is not None:
+                        lo, _hi = prover.interval(dividend)
+                        corner = lo is not None and lo > INT_MIN
+                    if corner:
+                        expr._contract_proved = True
+            return
+        # Generic expression: recurse into child expressions.
+        for v in vars(expr).values():
+            if isinstance(v, (list, tuple)):
+                for x in v:
+                    if hasattr(x, "__dict__"):
+                        self._walk_expr(x, facts, fn, counted)
+            elif hasattr(v, "__dict__"):
+                self._walk_expr(v, facts, fn, counted)
+
+
+def result_in_body_error(fn):
+    """'result' used in a contracted function's body is a named
+    error (it names the return value in ensures only). A local
+    binding named result (let/for/match/lambda param) shadows
+    legitimately from its introduction point. Returns
+    (message, line, col) or None."""
+    msg = ("'result' is only available in an ensures clause "
+           "(rename the variable in the function body)")
+
+    def walk(node, shadowed):
+        if isinstance(node, A.Var):
+            if node.name == "result" and "result" not in shadowed:
+                return (msg, node.line, node.col)
+            return None
+        if isinstance(node, A.Block):
+            scope = set(shadowed)
+            for stmt in node.stmts:
+                err = walk(stmt, scope)
+                if err is not None:
+                    return err
+                if isinstance(stmt, A.Let):
+                    scope.add(stmt.name)
+            return None
+        if isinstance(node, A.Lambda):
+            inner = set(shadowed) | {n for n, _t in node.params}
+            return walk(node.body, inner)
+        if isinstance(node, A.NestedFn):
+            inner = set(shadowed) | {n for n, _t in node.params}
+            return walk(node.body, inner)
+        if isinstance(node, A.For):
+            err = walk(node.expr, shadowed)
+            if err is not None:
+                return err
+            return walk(node.body, set(shadowed) | {node.name})
+        if isinstance(node, A.Match):
+            err = walk(node.expr, shadowed)
+            if err is not None:
+                return err
+            for pat, body in node.arms:
+                inner = set(shadowed)
+                if getattr(pat, "binding", None):
+                    inner.add(pat.binding)
+                for _fname, fp in (getattr(pat, "fields", None) or []):
+                    if getattr(fp, "kind", None) == "binding":
+                        inner.add(fp.value)
+                err = walk(body, inner)
+                if err is not None:
+                    return err
+            return None
+        if isinstance(node, A.Assign) and node.name == "result" \
+                and "result" not in shadowed:
+            return (msg, node.line, node.col)
+        if isinstance(node, (list, tuple)):
+            for x in node:
+                err = walk(x, shadowed)
+                if err is not None:
+                    return err
+            return None
+        if hasattr(node, "__dict__"):
+            for v in vars(node).values():
+                if isinstance(v, (list, tuple)) \
+                        or hasattr(v, "__dict__"):
+                    err = walk(v, shadowed)
+                    if err is not None:
+                        return err
+        return None
+
+    return walk(fn.body, set())

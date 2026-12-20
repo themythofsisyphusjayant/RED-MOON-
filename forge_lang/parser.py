@@ -270,6 +270,64 @@ class Parser:
     def _d(tok):
         return "end of file" if tok.kind == "EOF" else repr(tok.value)
 
+    def parse_contract_clauses(self, context=None):
+        """Contracts v1: `requires <expr>` / `ensures <expr>`
+        clauses between the return type and the body. Returns
+        (requires, ensures, ensures_token). Only top-level
+        functions may carry contracts in v1; every other
+        context (methods, lambdas, nested functions, extern
+        functions, trait methods) gets a named error. Each
+        clause at most once, requires before ensures; join
+        conditions with &&. Clause expressions are pure
+        (ast_nodes.contract_purity_error). `invariant` is a
+        reserved word: struct/loop invariants are v2."""
+        requires = None
+        ensures = None
+        ensures_tok = None
+        while (self.at_kw("requires") or self.at_kw("ensures")
+               or self.at_kw("invariant")):
+            kw = self.peek()
+            if kw.value == "invariant":
+                raise ForgeError(
+                    "invariant clauses are not supported in v1 "
+                    "(the word is reserved for a future version)",
+                    kw.line, kw.col)
+            if context == "placement":
+                raise ForgeError(
+                    "requires/ensures clauses belong between a "
+                    "function's return type and its body",
+                    kw.line, kw.col)
+            if context is not None:
+                raise ForgeError(
+                    f"contracts are not supported in {context} in v1",
+                    kw.line, kw.col)
+            self.next()
+            if kw.value == "requires" and requires is not None:
+                raise ForgeError(
+                    "duplicate requires clause in v1 "
+                    "(join conditions with &&)",
+                    kw.line, kw.col)
+            if kw.value == "ensures" and ensures is not None:
+                raise ForgeError(
+                    "duplicate ensures clause in v1 "
+                    "(join conditions with &&)",
+                    kw.line, kw.col)
+            if kw.value == "requires" and ensures is not None:
+                raise ForgeError(
+                    "requires must come before ensures",
+                    kw.line, kw.col)
+            expr = self.parse_expr()
+            err = A.contract_purity_error(
+                expr, allow_result=(kw.value == "ensures"))
+            if err is not None:
+                raise ForgeError(err[0], err[1], err[2])
+            if kw.value == "requires":
+                requires = expr
+            else:
+                ensures = expr
+                ensures_tok = kw
+        return requires, ensures, ensures_tok
+
     def parse_program(self):
         imports = []
         funcs = []
@@ -310,6 +368,11 @@ class Parser:
                 raise ForgeError(
                     "comptime if is only allowed inside functions in v1",
                     t.line, t.col)
+            elif (self.at_kw("requires") or self.at_kw("ensures")
+                    or self.at_kw("invariant")):
+                # Contracts v1: clause keywords only belong
+                # between a function's return type and its body.
+                self.parse_contract_clauses(context="placement")
             else:
                 funcs.append(self.parse_func())
         return A.Program(imports, funcs, structs, enums, traits, impls,
@@ -384,6 +447,7 @@ class Parser:
         if self.at_op("->"):
             self.next()
             ret = self.parse_type()
+        self.parse_contract_clauses(context="extern functions")
         self.expect_op(";")
         return A.FuncDef(name.value, params, ret, A.Block([]),
                          kw.line, kw.col, is_extern=True)
@@ -591,6 +655,7 @@ class Parser:
             if self.at_op("->"):
                 self.next()
                 ret = self.parse_type()
+            self.parse_contract_clauses(context="trait methods")
             self.expect_op(";")
             methods.append((mname.value, params, ret, mname.line, mname.col))
         self.expect_op("}")
@@ -760,10 +825,18 @@ class Parser:
         if self.at_op("->"):
             self.next()
             ret = self.parse_type()
+        requires, ensures, ensures_tok = self.parse_contract_clauses(
+            context=None if allow_defaults else "methods")
+        if ensures is not None and ret == "void":
+            raise ForgeError(
+                f"ensures clause on void function '{name.value}' "
+                f"(there is no result to promise about)",
+                ensures_tok.line, ensures_tok.col)
         body = self.parse_block()
         return A.FuncDef(name.value, params, ret, body, kw.line, kw.col,
                          type_params=type_params, defaults=defaults,
-                         variadic=variadic)
+                         variadic=variadic,
+                         requires=requires, ensures=ensures)
 
     def parse_block(self):
         self.expect_op("{")
@@ -804,6 +877,10 @@ class Parser:
                     f"'for' loop (labels attach to loops only in v1)",
                     name_tok.line, name_tok.col)
             label = name_tok.value
+        if (self.at_kw("requires") or self.at_kw("ensures")
+                or self.at_kw("invariant")):
+            # Contracts v1: clauses are not statements.
+            self.parse_contract_clauses(context="placement")
         # Top-500 #70: `comptime if <pred> { } else { }`. `comptime`
         # stays an ordinary identifier everywhere else: only
         # `comptime` immediately followed by `if` at statement
@@ -845,6 +922,7 @@ class Parser:
                     name.line, name.col)
             self.next()
             ret = self.parse_type()
+            self.parse_contract_clauses(context="nested functions")
             body = self.parse_block()
             return A.NestedFn(name.value, params, ret, body, kw.line,
                               kw.col, type_params=type_params)
@@ -1209,6 +1287,7 @@ class Parser:
             if self.at_op("->"):
                 self.next()
                 ret = self.parse_type()
+            self.parse_contract_clauses(context="lambdas")
             body = self.parse_block()
             return A.Lambda(params, ret, body, kw.line, kw.col)
         if tok.kind == "IDENT":

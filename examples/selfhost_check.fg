@@ -6541,6 +6541,10 @@ fn check_func(c0: HChecker, fn_node: Node, file: str) -> HChecker {
     if fn_node.sval != "void" && !hc_valid_type(c, fn_node.sval, ftp) {
         fail_at(fn_node.line, fn_node.col, "unknown return type '" + fn_node.sval + "'" + suggest(fn_node.sval, type_name_cands(c)));
     }
+    // Contracts v1: validate clauses before the crash-handler
+    // shape checks and the generic early-return, mirroring
+    // Python _check_contracts placement.
+    c = contract_check_func(c, fn_node);
     if sp[0] == "crash_handler" {
         // Top-500 #60 (stage B): the freestanding crash hook. A
         // top-level fn with this name IS the hook, so its shape
@@ -6638,6 +6642,15 @@ fn check_func(c0: HChecker, fn_node: Node, file: str) -> HChecker {
     // must diverge and must not return; any other non-void
     // function must end with a return (or diverge).
     let ret: str = fn_node.sval;
+    if sp[0] == "main" && contract_clause(fn_node, 56).kind == 56 {
+        let mut main_ends_return: bool = false;
+        if len(body.kids) > 0 && body.kids[len(body.kids) - 1].kind == 17 {
+            main_ends_return = true;
+        }
+        if !main_ends_return {
+            fail_at(fn_node.line, fn_node.col, "main with an ensures clause must end with an explicit return in v1");
+        }
+    }
     if ret == "never" {
         if node_has_return(body) {
             fail_at(fn_node.line, fn_node.col, "never function '" + sp[0] + "' cannot return; its body must diverge instead");
@@ -12647,6 +12660,2061 @@ fn resolve_nestedfn_prog(prog: Node) -> Node {
 
 // Set a checker's Target fields from the CLI facts, validating
 // the target name (mirrors forge_lang/checker.py make_target).
+// ---------- contracts v1 ----------
+// Hosted mirror of forge_lang/contracts.py plus the contract
+// validation in forge_lang/checker.py (_check_contracts,
+// _reject_contracts_on_generators, _reject_contracts_on_backend).
+// The prover is deliberately tiny: difference constraints over
+// terms (variables, len(x), field reads, index reads, integer
+// literals) with +offset forms. Soundness rule: widen to
+// "not proved", never guess "proved" — a not-proved clause
+// stays a runtime check. Overflow in the prover's own int
+// arithmetic widens the same way: an edge whose bound would
+// underflow int64 is dropped, a bound that would overflow is
+// capped at INT_MAX (a weaker edge), and a goal threshold
+// that overflows is decided by its sign. A literal whose
+// magnitude does not fit int64 widens its form to not-proved
+// (the Python prover uses arbitrary precision there; the
+// hosted one stays sound by proving less).
+//
+// The Contract* structs live in selfhost_infer.fg, NOT here:
+// several hold Nodes, and the codegen emits per-struct array
+// helpers in struct-registration order with no forward
+// declarations (the #47 latent bug), so a struct containing a
+// Node must be defined in a file merged AFTER selfhost_parse.fg.
+// Clause nodes are kinds 55 (Requires) / 56 (Ensures) in a
+// FuncDef's kids, between the Param nodes and the body Block;
+// kids = [expr], sval = canonical clause text. Proved
+// Call/Return/Index/BinOp nodes are tagged has_nul = true
+// through the parent kids array (the loop-proof tagger's
+// mechanism; has_nul is free on those kinds), and codegen
+// reads the tag as the proof. The analysis runs in
+// check_program (dump counts) and again in codegen_program
+// (tags on codegen's own expanded tree); it is idempotent.
+
+fn contract_int_min() -> int {
+    return -9223372036854775807 - 1;
+}
+
+fn contract_int_max() -> int {
+    return 9223372036854775807;
+}
+
+// The clause node of the given kind (55 requires / 56 ensures)
+// on a FuncDef, or a kind-0 dummy when absent.
+fn contract_clause(fn_node: Node, kind: int) -> Node {
+    let mut i: int = 0;
+    while i < len(fn_node.kids) {
+        if fn_node.kids[i].kind == kind {
+            return fn_node.kids[i];
+        }
+        i = i + 1;
+    }
+    return new_node(0, 0, 0);
+}
+
+fn contract_has_clause(fn_node: Node) -> bool {
+    return contract_clause(fn_node, 55).kind == 55 || contract_clause(fn_node, 56).kind == 56;
+}
+
+// Param nodes of a FuncDef, in declared order.
+fn contract_params(fn_node: Node) -> [Node] {
+    let mut out: [Node] = [];
+    let mut i: int = 0;
+    while i < len(fn_node.kids) {
+        if fn_node.kids[i].kind == 43 {
+            push(out, fn_node.kids[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn contract_empty_subst() -> ContractSubst {
+    return ContractSubst { names: [], terms: [], offs: [], bool_names: [], bool_vals: [] };
+}
+
+fn contract_subst_lookup(subst: ContractSubst, name: str) -> ContractForm {
+    let mut i: int = len(subst.names) - 1;
+    while i >= 0 {
+        if subst.names[i] == name {
+            return ContractForm { ok: true, term: subst.terms[i], off: subst.offs[i] };
+        }
+        i = i - 1;
+    }
+    return ContractForm { ok: false, term: "", off: 0 };
+}
+
+// -1 absent, 0 false, 1 true.
+fn contract_subst_bool_lookup(subst: ContractSubst, name: str) -> int {
+    let mut i: int = len(subst.bool_names) - 1;
+    while i >= 0 {
+        if subst.bool_names[i] == name {
+            if subst.bool_vals[i] {
+                return 1;
+            }
+            return 0;
+        }
+        i = i - 1;
+    }
+    return -1;
+}
+
+// True when an IntLit node's magnitude fits int64 exactly, so
+// its ival is the true value (parse_int_lit saturates above
+// INT_MAX). A folded negative default carries sval "-5" and
+// ival -5; the sign is stripped before the magnitude check.
+fn contract_int_lit_exact(e: Node) -> bool {
+    let digs: str = int_lit_digits(e);
+    if digs != "" {
+        return dec_le(digs, "9223372036854775807");
+    }
+    let mut raw: str = "";
+    let mut i: int = 0;
+    while i < len(e.sval) {
+        let ch: str = substr(e.sval, i, 1);
+        if ch != "_" && ch != "-" {
+            raw = raw + ch;
+        }
+        i = i + 1;
+    }
+    if len(raw) < 3 {
+        return true;
+    }
+    let p: str = substr(raw, 1, 1);
+    let mut digits: str = substr(raw, 2, len(raw) - 2);
+    let mut j: int = 0;
+    while j + 1 < len(digits) && substr(digits, j, 1) == "0" {
+        j = j + 1;
+    }
+    digits = substr(digits, j, len(digits) - j);
+    if p == "x" || p == "X" {
+        if len(digits) < 16 {
+            return true;
+        }
+        return len(digits) == 16 && digit_val(substr(digits, 0, 1)) <= 7;
+    }
+    if p == "b" || p == "B" {
+        return len(digits) <= 63;
+    }
+    if p == "o" || p == "O" {
+        if len(digits) < 21 {
+            return true;
+        }
+        return len(digits) == 21 && digit_val(substr(digits, 0, 1)) <= 7;
+    }
+    return true;
+}
+
+// Syntactic term string for an expression (contracts.py
+// render_term), with parameter names substituted by their
+// plain-variable forms. Unsupported shapes render with their
+// position, so distinct nodes never collide into a false
+// syntactic-equality proof.
+fn contract_render_term(e: Node, subst: ContractSubst) -> str {
+    if e.kind == 34 {
+        let f: ContractForm = contract_subst_lookup(subst, e.name);
+        if f.ok && f.off == 0 && f.term != "0" {
+            return f.term;
+        }
+        return e.name;
+    }
+    if e.kind == 25 {
+        if contract_int_lit_exact(e) {
+            return itoa(e.ival);
+        }
+        return "lit:" + e.sval;
+    }
+    if e.kind == 28 {
+        if e.bval {
+            return "true";
+        }
+        return "false";
+    }
+    if e.kind == 32 {
+        return contract_render_term(e.kids[0], subst) + "." + e.name;
+    }
+    if e.kind == 37 {
+        return contract_render_term(e.kids[0], subst) + "." + itoa(e.ival);
+    }
+    if e.kind == 36 {
+        return contract_render_term(e.kids[0], subst) + "[" + contract_render_term(e.kids[1], subst) + "]";
+    }
+    if e.kind == 35 {
+        let mut out: str = e.name + "(";
+        let mut i: int = 0;
+        while i < len(e.kids) {
+            if i > 0 {
+                out = out + ", ";
+            }
+            out = out + contract_render_term(e.kids[i], subst);
+            i = i + 1;
+        }
+        return out + ")";
+    }
+    if e.kind == 41 {
+        return e.name + contract_render_term(e.kids[0], subst);
+    }
+    if e.kind == 40 {
+        return "(" + contract_render_term(e.kids[0], subst) + " " + e.name + " " + contract_render_term(e.kids[1], subst) + ")";
+    }
+    if e.kind == 27 {
+        return "str" + itoa(len(e.sval)) + ":" + e.sval;
+    }
+    if e.kind == 26 {
+        return "float:" + e.sval;
+    }
+    if e.kind == 29 || e.kind == 30 {
+        let mut out2: str = "[";
+        if e.kind == 30 {
+            out2 = "(";
+        }
+        let mut i2: int = 0;
+        while i2 < len(e.kids) {
+            if i2 > 0 {
+                out2 = out2 + ", ";
+            }
+            out2 = out2 + contract_render_term(e.kids[i2], subst);
+            i2 = i2 + 1;
+        }
+        if e.kind == 30 {
+            return out2 + ")";
+        }
+        return out2 + "]";
+    }
+    if e.kind == 54 {
+        return e.name + ": " + contract_render_term(e.kids[0], subst);
+    }
+    return "node" + itoa(e.kind) + ":" + itoa(e.line) + ":" + itoa(e.col);
+}
+
+// Checked offset addition: ok=false on overflow (widen).
+fn contract_add_off(a: int, b: int) -> ContractForm {
+    if b > 0 && a > contract_int_max() - b {
+        return ContractForm { ok: false, term: "", off: 0 };
+    }
+    if b < 0 && a < contract_int_min() - b {
+        return ContractForm { ok: false, term: "", off: 0 };
+    }
+    return ContractForm { ok: true, term: "", off: a + b };
+}
+
+// (term, offset) for an expression, or ok=false when it is
+// not a term plus a literal offset (contracts.py linear_form).
+fn contract_linear_form(e: Node, subst: ContractSubst) -> ContractForm {
+    if e.kind == 25 {
+        if contract_int_lit_exact(e) {
+            return ContractForm { ok: true, term: "0", off: e.ival };
+        }
+        return ContractForm { ok: false, term: "", off: 0 };
+    }
+    if e.kind == 41 && e.name == "-" && len(e.kids) == 1 {
+        let kid: Node = e.kids[0];
+        if kid.kind == 25 && int_text_is_min_mag(int_lit_digits(kid)) {
+            return ContractForm { ok: true, term: "0", off: contract_int_min() };
+        }
+        let inner: ContractForm = contract_linear_form(kid, subst);
+        if inner.ok && inner.term == "0" && inner.off != contract_int_min() {
+            return ContractForm { ok: true, term: "0", off: 0 - inner.off };
+        }
+        return ContractForm { ok: false, term: "", off: 0 };
+    }
+    if e.kind == 34 {
+        let f: ContractForm = contract_subst_lookup(subst, e.name);
+        if f.ok {
+            return f;
+        }
+        return ContractForm { ok: true, term: e.name, off: 0 };
+    }
+    if e.kind == 35 && e.name == "len" && len(e.kids) == 1 {
+        let arg: Node = e.kids[0];
+        if arg.kind == 34 {
+            let f2: ContractForm = contract_subst_lookup(subst, "len(" + arg.name + ")");
+            if f2.ok {
+                return f2;
+            }
+        }
+        if arg.kind == 29 {
+            return ContractForm { ok: true, term: "0", off: len(arg.kids) };
+        }
+        if arg.kind == 27 {
+            return ContractForm { ok: true, term: "0", off: len(arg.sval) };
+        }
+        return ContractForm { ok: true, term: "len(" + contract_render_term(arg, subst) + ")", off: 0 };
+    }
+    if e.kind == 32 || e.kind == 37 || e.kind == 36 {
+        return ContractForm { ok: true, term: contract_render_term(e, subst), off: 0 };
+    }
+    if e.kind == 40 && (e.name == "+" || e.name == "-") {
+        let left: ContractForm = contract_linear_form(e.kids[0], subst);
+        let right: ContractForm = contract_linear_form(e.kids[1], subst);
+        if !left.ok || !right.ok {
+            return ContractForm { ok: false, term: "", off: 0 };
+        }
+        if e.name == "+" && right.term == "0" {
+            let s: ContractForm = contract_add_off(left.off, right.off);
+            if s.ok {
+                return ContractForm { ok: true, term: left.term, off: s.off };
+            }
+            return s;
+        }
+        if e.name == "+" && left.term == "0" {
+            let s2: ContractForm = contract_add_off(right.off, left.off);
+            if s2.ok {
+                return ContractForm { ok: true, term: right.term, off: s2.off };
+            }
+            return s2;
+        }
+        if e.name == "-" && right.term == "0" && right.off != contract_int_min() {
+            let s3: ContractForm = contract_add_off(left.off, 0 - right.off);
+            if s3.ok {
+                return ContractForm { ok: true, term: left.term, off: s3.off };
+            }
+            return s3;
+        }
+        return ContractForm { ok: false, term: "", off: 0 };
+    }
+    return ContractForm { ok: false, term: "", off: 0 };
+}
+
+// Parameter -> form substitution for a call (or a return, with
+// names = ["result"]). present[i] = false skips a parameter
+// (a defaultless slot in the default-vs-requires check, a
+// bare return). Also records len(param) and bool literals.
+fn contract_build_subst(names: [str], args: [Node], present: [bool]) -> ContractSubst {
+    let mut subst: ContractSubst = contract_empty_subst();
+    let empty: ContractSubst = contract_empty_subst();
+    let mut i: int = 0;
+    while i < len(names) && i < len(args) {
+        if i < len(present) && present[i] {
+            let arg: Node = args[i];
+            let form: ContractForm = contract_linear_form(arg, empty);
+            if form.ok {
+                push(subst.names, names[i]);
+                push(subst.terms, form.term);
+                push(subst.offs, form.off);
+            }
+            if arg.kind == 28 {
+                push(subst.bool_names, names[i]);
+                push(subst.bool_vals, arg.bval);
+            }
+            push(subst.names, "len(" + names[i] + ")");
+            if arg.kind == 29 {
+                push(subst.terms, "0");
+                push(subst.offs, len(arg.kids));
+            } else if arg.kind == 27 {
+                push(subst.terms, "0");
+                push(subst.offs, len(arg.sval));
+            } else {
+                push(subst.terms, "len(" + contract_render_term(arg, empty) + ")");
+                push(subst.offs, 0);
+            }
+        }
+        i = i + 1;
+    }
+    return subst;
+}
+
+fn contract_prover_new() -> ContractProver {
+    return ContractProver { terms: [], da: [], db: [], dc: [], dlt: [], dlo: [], drt: [], dro: [], bool_terms: [], bool_vals: [], inconsistent: false };
+}
+
+fn contract_prover_add_term(p0: ContractProver, term: str) -> ContractProver {
+    let mut p: ContractProver = p0;
+    if !str_in_arr(term, p.terms) {
+        push(p.terms, term);
+    }
+    return p;
+}
+
+// Record edge a - b <= c, keeping the tightest bound.
+fn contract_prover_add_edge(p0: ContractProver, a: str, b: str, c: int) -> ContractProver {
+    let mut p: ContractProver = contract_prover_add_term(p0, a);
+    p = contract_prover_add_term(p, b);
+    let mut i: int = 0;
+    while i < len(p.da) {
+        if p.da[i] == a && p.db[i] == b {
+            if c < p.dc[i] {
+                p.dc[i] = c;
+            }
+            return p;
+        }
+        i = i + 1;
+    }
+    push(p.da, a);
+    push(p.db, b);
+    push(p.dc, c);
+    return p;
+}
+
+// Edge bound ro - lo + adj with overflow widening: ok=false
+// when the true bound underflows int64 (drop the edge —
+// weaker, sound); capped at INT_MAX on overflow (weaker).
+fn contract_edge_bound(ro: int, lo: int, adj: int) -> ContractForm {
+    // bound = ro - lo + adj; adj is 0 or -1.
+    if lo < 0 && ro > contract_int_max() + lo {
+        return ContractForm { ok: true, term: "", off: contract_int_max() };
+    }
+    if lo > 0 && ro < contract_int_min() + lo {
+        return ContractForm { ok: false, term: "", off: 0 };
+    }
+    let mut bound: int = ro - lo;
+    if adj < 0 {
+        if bound == contract_int_min() {
+            return ContractForm { ok: false, term: "", off: 0 };
+        }
+        bound = bound + adj;
+    }
+    return ContractForm { ok: true, term: "", off: bound };
+}
+
+// Record left <op> right (forms) as constraint edges.
+fn contract_comparison_edges(p0: ContractProver, op: str, left: ContractForm, right: ContractForm) -> ContractProver {
+    let mut p: ContractProver = p0;
+    if op == "!=" {
+        push(p.dlt, left.term);
+        push(p.dlo, left.off);
+        push(p.drt, right.term);
+        push(p.dro, right.off);
+        return p;
+    }
+    if op == "<" {
+        let b: ContractForm = contract_edge_bound(right.off, left.off, -1);
+        if b.ok {
+            p = contract_prover_add_edge(p, left.term, right.term, b.off);
+        }
+        return p;
+    }
+    if op == "<=" {
+        let b2: ContractForm = contract_edge_bound(right.off, left.off, 0);
+        if b2.ok {
+            p = contract_prover_add_edge(p, left.term, right.term, b2.off);
+        }
+        return p;
+    }
+    if op == ">" {
+        let b3: ContractForm = contract_edge_bound(left.off, right.off, -1);
+        if b3.ok {
+            p = contract_prover_add_edge(p, right.term, left.term, b3.off);
+        }
+        return p;
+    }
+    if op == ">=" {
+        let b4: ContractForm = contract_edge_bound(left.off, right.off, 0);
+        if b4.ok {
+            p = contract_prover_add_edge(p, right.term, left.term, b4.off);
+        }
+        return p;
+    }
+    if op == "==" {
+        let b5: ContractForm = contract_edge_bound(right.off, left.off, 0);
+        if b5.ok {
+            p = contract_prover_add_edge(p, left.term, right.term, b5.off);
+        }
+        let b6: ContractForm = contract_edge_bound(left.off, right.off, 0);
+        if b6.ok {
+            p = contract_prover_add_edge(p, right.term, left.term, b6.off);
+        }
+        return p;
+    }
+    return p;
+}
+
+fn contract_neg_op(op: str) -> str {
+    if op == "<" { return ">="; }
+    if op == "<=" { return ">"; }
+    if op == ">" { return "<="; }
+    if op == ">=" { return "<"; }
+    if op == "==" { return "!="; }
+    if op == "!=" { return "=="; }
+    return "";
+}
+
+fn contract_collect_facts(p0: ContractProver, e: Node, truth: bool, subst: ContractSubst) -> ContractProver {
+    let mut p: ContractProver = p0;
+    if e.kind == 40 && e.name == "&&" {
+        if truth {
+            p = contract_collect_facts(p, e.kids[0], true, subst);
+            p = contract_collect_facts(p, e.kids[1], true, subst);
+        }
+        return p;
+    }
+    if e.kind == 40 && e.name == "||" {
+        if !truth {
+            p = contract_collect_facts(p, e.kids[0], false, subst);
+            p = contract_collect_facts(p, e.kids[1], false, subst);
+        }
+        return p;
+    }
+    if e.kind == 41 && e.name == "!" {
+        return contract_collect_facts(p, e.kids[0], !truth, subst);
+    }
+    if e.kind == 40 && contract_neg_op(e.name) != "" {
+        let mut op: str = e.name;
+        if !truth {
+            op = contract_neg_op(e.name);
+        }
+        let left: ContractForm = contract_linear_form(e.kids[0], subst);
+        let right: ContractForm = contract_linear_form(e.kids[1], subst);
+        if left.ok && right.ok {
+            p = contract_comparison_edges(p, op, left, right);
+        }
+        return p;
+    }
+    if e.kind == 34 || e.kind == 32 || e.kind == 37 {
+        push(p.bool_terms, contract_render_term(e, subst));
+        push(p.bool_vals, truth);
+    }
+    return p;
+}
+
+fn contract_dist_get(p: ContractProver, a: str, b: str) -> ContractForm {
+    let mut i: int = 0;
+    while i < len(p.da) {
+        if p.da[i] == a && p.db[i] == b {
+            return ContractForm { ok: true, term: "", off: p.dc[i] };
+        }
+        i = i + 1;
+    }
+    return ContractForm { ok: false, term: "", off: 0 };
+}
+
+// Difference-constraint closure over one fact set.
+fn contract_prover_from_facts(facts: [ContractFact]) -> ContractProver {
+    let mut p: ContractProver = contract_prover_new();
+    p = contract_prover_add_term(p, "0");
+    let mut i: int = 0;
+    while i < len(facts) {
+        p = contract_collect_facts(p, facts[i].expr, facts[i].truth, facts[i].subst);
+        i = i + 1;
+    }
+    // len(x) >= 0 is inherent for every len term in play.
+    let terms0: [str] = p.terms;
+    let mut ti: int = 0;
+    while ti < len(terms0) {
+        if starts_with(terms0[ti], "len(") {
+            p = contract_prover_add_edge(p, "0", terms0[ti], 0);
+        }
+        ti = ti + 1;
+    }
+    let mut si: int = 0;
+    while si < len(p.terms) {
+        let self_edge: ContractForm = contract_dist_get(p, p.terms[si], p.terms[si]);
+        if !self_edge.ok || self_edge.off > 0 {
+            p = contract_prover_add_edge(p, p.terms[si], p.terms[si], 0);
+        }
+        si = si + 1;
+    }
+    // Floyd-Warshall over the (small) term set. A candidate
+    // sum that would overflow caps at INT_MAX (weaker); one
+    // that would underflow is skipped (dropping a path bound
+    // is weaker, hence sound).
+    let nodes: [str] = p.terms;
+    let mut k: int = 0;
+    while k < len(nodes) {
+        let mut a: int = 0;
+        while a < len(nodes) {
+            let dik: ContractForm = contract_dist_get(p, nodes[a], nodes[k]);
+            if dik.ok {
+                let mut b: int = 0;
+                while b < len(nodes) {
+                    let dkj: ContractForm = contract_dist_get(p, nodes[k], nodes[b]);
+                    if dkj.ok {
+                        let mut skip: bool = false;
+                        let mut cand: int = 0;
+                        if dkj.off > 0 && dik.off > contract_int_max() - dkj.off {
+                            cand = contract_int_max();
+                        } else if dkj.off < 0 && dik.off < contract_int_min() - dkj.off {
+                            skip = true;
+                        } else {
+                            cand = dik.off + dkj.off;
+                        }
+                        if !skip {
+                            let cur: ContractForm = contract_dist_get(p, nodes[a], nodes[b]);
+                            if !cur.ok || cand < cur.off {
+                                p = contract_prover_add_edge(p, nodes[a], nodes[b], cand);
+                            }
+                        }
+                    }
+                    b = b + 1;
+                }
+            }
+            a = a + 1;
+        }
+        k = k + 1;
+    }
+    // A negative cycle means the facts are inconsistent: the
+    // program point is dead, so anything is proved there.
+    let mut ci: int = 0;
+    while ci < len(nodes) {
+        let self_edge2: ContractForm = contract_dist_get(p, nodes[ci], nodes[ci]);
+        if self_edge2.ok && self_edge2.off < 0 {
+            p.inconsistent = true;
+        }
+        ci = ci + 1;
+    }
+    return p;
+}
+
+// left <= right (forms) implied by the facts?
+fn contract_le(p: ContractProver, left: ContractForm, right: ContractForm) -> bool {
+    if p.inconsistent {
+        return true;
+    }
+    if left.term == right.term {
+        return left.off <= right.off;
+    }
+    let bound: ContractForm = contract_dist_get(p, left.term, right.term);
+    if !bound.ok {
+        return false;
+    }
+    // bound <= right.off - left.off, overflow by sign: a
+    // threshold above INT_MAX accepts any bound; one below
+    // INT_MIN accepts none.
+    if left.off < 0 && right.off > contract_int_max() + left.off {
+        return true;
+    }
+    if left.off > 0 && right.off < contract_int_min() + left.off {
+        return false;
+    }
+    return bound.off <= right.off - left.off;
+}
+
+fn contract_sat_add(a: int, b: int) -> int {
+    if b > 0 && a > contract_int_max() - b {
+        return contract_int_max();
+    }
+    if b < 0 && a < contract_int_min() - b {
+        return contract_int_min();
+    }
+    return a + b;
+}
+
+// (lo, hi) bounds for a form; has_lo/has_hi false for an
+// open end. Saturating at the int64 ends weakens the bound.
+fn contract_interval(p: ContractProver, form: ContractForm) -> ContractBounds {
+    let mut out: ContractBounds = ContractBounds { has_lo: false, lo: 0, has_hi: false, hi: 0 };
+    if !form.ok {
+        return out;
+    }
+    if form.term == "0" {
+        out.has_lo = true;
+        out.lo = form.off;
+        out.has_hi = true;
+        out.hi = form.off;
+        return out;
+    }
+    let hi_edge: ContractForm = contract_dist_get(p, form.term, "0");
+    if hi_edge.ok {
+        out.has_hi = true;
+        out.hi = contract_sat_add(hi_edge.off, form.off);
+    }
+    let lo_edge: ContractForm = contract_dist_get(p, "0", form.term);
+    if lo_edge.ok {
+        out.has_lo = true;
+        if lo_edge.off == contract_int_min() {
+            out.lo = contract_int_max();
+        } else {
+            out.lo = contract_sat_add(0 - lo_edge.off, form.off);
+        }
+    }
+    return out;
+}
+
+// -1 unknown, 0 false, 1 true.
+fn contract_bool_value(p: ContractProver, e: Node, subst: ContractSubst) -> int {
+    if e.kind == 34 {
+        let got: int = contract_subst_bool_lookup(subst, e.name);
+        if got >= 0 {
+            return got;
+        }
+    }
+    let term: str = contract_render_term(e, subst);
+    let mut i: int = 0;
+    let mut out: int = -1;
+    while i < len(p.bool_terms) {
+        if p.bool_terms[i] == term {
+            if p.bool_vals[i] {
+                out = 1;
+            } else {
+                out = 0;
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn contract_prove(p: ContractProver, e: Node, truth: bool, subst: ContractSubst) -> bool {
+    if p.inconsistent {
+        return true;
+    }
+    if e.kind == 40 && e.name == "&&" {
+        if truth {
+            return contract_prove(p, e.kids[0], true, subst) && contract_prove(p, e.kids[1], true, subst);
+        }
+        return contract_prove(p, e.kids[0], false, subst) || contract_prove(p, e.kids[1], false, subst);
+    }
+    if e.kind == 40 && e.name == "||" {
+        if truth {
+            return contract_prove(p, e.kids[0], true, subst) || contract_prove(p, e.kids[1], true, subst);
+        }
+        return contract_prove(p, e.kids[0], false, subst) && contract_prove(p, e.kids[1], false, subst);
+    }
+    if e.kind == 41 && e.name == "!" {
+        return contract_prove(p, e.kids[0], !truth, subst);
+    }
+    if e.kind == 28 {
+        return e.bval == truth;
+    }
+    if e.kind == 40 && contract_neg_op(e.name) != "" {
+        let mut op: str = e.name;
+        if !truth {
+            op = contract_neg_op(e.name);
+        }
+        // Bool equality against a literal / substituted bool.
+        let mut side_i: int = 0;
+        while side_i < 2 {
+            let mut side: Node = e.kids[0];
+            let mut other: Node = e.kids[1];
+            if side_i == 1 {
+                side = e.kids[1];
+                other = e.kids[0];
+            }
+            if side.kind == 28 && (other.kind == 34 || other.kind == 32 || other.kind == 37) {
+                let got: int = contract_bool_value(p, other, subst);
+                if got >= 0 {
+                    let got_b: bool = got == 1;
+                    if op == "==" {
+                        return got_b == side.bval;
+                    }
+                    if op == "!=" {
+                        return got_b != side.bval;
+                    }
+                    return false;
+                }
+            }
+            side_i = side_i + 1;
+        }
+        let left: ContractForm = contract_linear_form(e.kids[0], subst);
+        let right: ContractForm = contract_linear_form(e.kids[1], subst);
+        if !left.ok || !right.ok {
+            if op == "==" && contract_render_term(e.kids[0], subst) == contract_render_term(e.kids[1], subst) {
+                return true;
+            }
+            return false;
+        }
+        if op == "<" {
+            let lf: ContractForm = contract_add_off(left.off, 1);
+            if !lf.ok {
+                return false;
+            }
+            return contract_le(p, ContractForm { ok: true, term: left.term, off: lf.off }, right);
+        }
+        if op == "<=" {
+            return contract_le(p, left, right);
+        }
+        if op == ">" {
+            let rf: ContractForm = contract_add_off(right.off, 1);
+            if !rf.ok {
+                return false;
+            }
+            return contract_le(p, ContractForm { ok: true, term: right.term, off: rf.off }, left);
+        }
+        if op == ">=" {
+            return contract_le(p, right, left);
+        }
+        if op == "==" {
+            return contract_le(p, left, right) && contract_le(p, right, left);
+        }
+        if op == "!=" {
+            let lf2: ContractForm = contract_add_off(left.off, 1);
+            if lf2.ok && contract_le(p, ContractForm { ok: true, term: left.term, off: lf2.off }, right) {
+                return true;
+            }
+            let rf2: ContractForm = contract_add_off(right.off, 1);
+            if rf2.ok && contract_le(p, ContractForm { ok: true, term: right.term, off: rf2.off }, left) {
+                return true;
+            }
+            // An identical disequality fact proves the goal:
+            // b != 0 in scope proves a callee's b != 0 (and a
+            // divisor nonzero), even though no interval
+            // separation exists. Same term pair and same
+            // offset difference, either orientation. Offset
+            // differences are compared overflow-safely: equal
+            // differences with the same term pair are checked
+            // as dl.off - left.off == dr.off - right.off via
+            // the edge-bound helper's sign discipline — here
+            // both sides must be exact, so overflow widens.
+            let mut di: int = 0;
+            while di < len(p.dlt) {
+                if p.dlt[di] == left.term && p.drt[di] == right.term {
+                    let a1: ContractForm = contract_edge_bound(p.dlo[di], left.off, 0);
+                    let a2: ContractForm = contract_edge_bound(p.dro[di], right.off, 0);
+                    if a1.ok && a2.ok && a1.off == a2.off && a1.off != contract_int_max() {
+                        return true;
+                    }
+                    if p.dlo[di] == left.off && p.dro[di] == right.off {
+                        return true;
+                    }
+                }
+                if p.dlt[di] == right.term && p.drt[di] == left.term {
+                    let b1: ContractForm = contract_edge_bound(p.dlo[di], right.off, 0);
+                    let b2: ContractForm = contract_edge_bound(p.dro[di], left.off, 0);
+                    if b1.ok && b2.ok && b1.off == b2.off && b1.off != contract_int_max() {
+                        return true;
+                    }
+                    if p.dlo[di] == right.off && p.dro[di] == left.off {
+                        return true;
+                    }
+                }
+                di = di + 1;
+            }
+            return false;
+        }
+        return false;
+    }
+    if e.kind == 34 || e.kind == 32 || e.kind == 37 {
+        let got2: int = contract_bool_value(p, e, subst);
+        if got2 < 0 {
+            return false;
+        }
+        return (got2 == 1) == truth;
+    }
+    return false;
+}
+
+fn contract_prove_with_facts(facts: [ContractFact], e: Node, subst: ContractSubst) -> bool {
+    return contract_prove(contract_prover_from_facts(facts), e, true, subst);
+}
+
+// The clause is false under every assignment (used for the
+// default-argument check at definition time).
+fn contract_provably_false(e: Node, subst: ContractSubst) -> bool {
+    let facts: [ContractFact] = [];
+    return contract_prove(contract_prover_from_facts(facts), e, false, subst);
+}
+
+// Intervals a requires clause proves about its parameters,
+// for seeding codegen's overflow facts. Only plain variable
+// terms with a literal bound on at least one side; open ends
+// clamp to INT_MIN / INT_MAX.
+fn contract_requires_intervals(clause: Node) -> ContractIntervals {
+    let mut out: ContractIntervals = ContractIntervals { names: [], los: [], his: [] };
+    if clause.kind != 55 {
+        return out;
+    }
+    let facts: [ContractFact] = [ContractFact { expr: clause.kids[0], truth: true, subst: contract_empty_subst() }];
+    let p: ContractProver = contract_prover_from_facts(facts);
+    let mut seen: [str] = [];
+    let mut i: int = 0;
+    while i < len(p.da) {
+        let mut side_i: int = 0;
+        while side_i < 2 {
+            let mut term: str = p.da[i];
+            if side_i == 1 {
+                term = p.db[i];
+            }
+            if term != "0" && !str_in_arr(term, seen) {
+                push(seen, term);
+                let mut plain: bool = len(term) > 0;
+                let mut ci: int = 0;
+                while ci < len(term) {
+                    let ch: str = substr(term, ci, 1);
+                    let alnum: bool = is_alpha(ch) || is_digit(ch) || ch == "_";
+                    if !alnum {
+                        plain = false;
+                    }
+                    ci = ci + 1;
+                }
+                if plain {
+                    let b: ContractBounds = contract_interval(p, ContractForm { ok: true, term: term, off: 0 });
+                    if b.has_lo || b.has_hi {
+                        push(out.names, term);
+                        if b.has_lo {
+                            push(out.los, b.lo);
+                        } else {
+                            push(out.los, contract_int_min());
+                        }
+                        if b.has_hi {
+                            push(out.his, b.hi);
+                        } else {
+                            push(out.his, contract_int_max());
+                        }
+                    }
+                }
+            }
+            side_i = side_i + 1;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// ---------- analysis: walk, mark proved nodes, count sites ----------
+
+fn contract_root_var(e: Node) -> str {
+    let mut cur: Node = e;
+    while cur.kind == 32 || cur.kind == 37 || cur.kind == 36 {
+        cur = cur.kids[0];
+    }
+    if cur.kind == 34 {
+        return cur.name;
+    }
+    return "";
+}
+
+fn contract_assigned_vars(n: Node, out0: [str]) -> [str] {
+    let mut out: [str] = out0;
+    if n.kind == 11 || n.kind == 10 || n.kind == 16 || n.kind == 51 {
+        if !str_in_arr(n.name, out) {
+            push(out, n.name);
+        }
+    }
+    if n.kind == 12 || n.kind == 13 {
+        let root: str = contract_root_var(n.kids[0]);
+        if root != "" && !str_in_arr(root, out) {
+            push(out, root);
+        }
+    }
+    if n.kind == 35 && n.name == "push" && len(n.kids) > 0 {
+        let root2: str = contract_root_var(n.kids[0]);
+        if root2 != "" && !str_in_arr(root2, out) {
+            push(out, root2);
+        }
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        out = contract_assigned_vars(n.kids[i], out);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn contract_has_call(n: Node) -> bool {
+    if n.kind == 35 && n.name == "len" {
+        let mut i: int = 0;
+        while i < len(n.kids) {
+            if contract_has_call(n.kids[i]) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+    if n.kind == 35 || n.kind == 33 || n.kind == 46 {
+        return true;
+    }
+    let mut i2: int = 0;
+    while i2 < len(n.kids) {
+        if contract_has_call(n.kids[i2]) {
+            return true;
+        }
+        i2 = i2 + 1;
+    }
+    return false;
+}
+
+fn contract_root_of_term(term: str) -> str {
+    let mut root: str = term;
+    if starts_with(root, "len(") {
+        root = substr(root, 4, len(root) - 4);
+    }
+    let mut i: int = 0;
+    while i < len(root) {
+        let ch: str = substr(root, i, 1);
+        if ch == "." || ch == "[" || ch == ")" {
+            return substr(root, 0, i);
+        }
+        i = i + 1;
+    }
+    return root;
+}
+
+fn contract_fact_vars(e: Node, subst: ContractSubst, out0: [str]) -> [str] {
+    let mut out: [str] = out0;
+    if e.kind == 34 {
+        let f: ContractForm = contract_subst_lookup(subst, e.name);
+        let mut root: str = e.name;
+        if f.ok {
+            root = contract_root_of_term(f.term);
+        }
+        if !str_in_arr(root, out) {
+            push(out, root);
+        }
+    }
+    let mut i: int = 0;
+    while i < len(e.kids) {
+        out = contract_fact_vars(e.kids[i], subst, out);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn contract_fact_has_len_or_field(e: Node) -> bool {
+    if e.kind == 32 {
+        return true;
+    }
+    if e.kind == 35 && e.name == "len" {
+        return true;
+    }
+    let mut i: int = 0;
+    while i < len(e.kids) {
+        if contract_fact_has_len_or_field(e.kids[i]) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn contract_drop_facts(facts: [ContractFact], assigned: [str], call_invalidates: bool) -> [ContractFact] {
+    let mut out: [ContractFact] = [];
+    let mut i: int = 0;
+    while i < len(facts) {
+        let mut drop: bool = false;
+        if len(assigned) > 0 {
+            let vars: [str] = contract_fact_vars(facts[i].expr, facts[i].subst, []);
+            let mut vi: int = 0;
+            while vi < len(vars) {
+                if str_in_arr(vars[vi], assigned) {
+                    drop = true;
+                }
+                vi = vi + 1;
+            }
+        }
+        if call_invalidates && contract_fact_has_len_or_field(facts[i].expr) {
+            drop = true;
+        }
+        if !drop {
+            push(out, facts[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn contract_stmt_exits(stmt: Node) -> bool {
+    if stmt.kind == 17 {
+        return true;
+    }
+    if stmt.kind == 9 {
+        if len(stmt.kids) == 0 {
+            return false;
+        }
+        return contract_stmt_exits(stmt.kids[len(stmt.kids) - 1]);
+    }
+    if stmt.kind == 24 && len(stmt.kids) > 0 && stmt.kids[0].kind == 35 {
+        return stmt.kids[0].name == "fail" || stmt.kids[0].name == "fail_compile";
+    }
+    if stmt.kind == 14 {
+        if len(stmt.kids) < 3 {
+            return false;
+        }
+        return contract_stmt_exits(stmt.kids[1]) && contract_stmt_exits(stmt.kids[2]);
+    }
+    if stmt.kind == 20 {
+        if len(stmt.kids) < 2 {
+            return false;
+        }
+        let mut i: int = 1;
+        while i < len(stmt.kids) {
+            if !contract_stmt_exits(stmt.kids[i].kids[0]) {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+    return false;
+}
+
+// Top-level FuncDef by base name, or a kind-0 dummy.
+fn contract_find_fn(prog: Node, name: str) -> Node {
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 2 && split_tparams(n.name)[0] == name {
+            return n;
+        }
+        i = i + 1;
+    }
+    return new_node(0, 0, 0);
+}
+
+// Resolve a call's args to declared parameter order
+// (ast_nodes.resolve_call_args), without failing: ok=false
+// when the args cannot be resolved (the checker rejects
+// those first; a generic template body is not checked
+// concretely, so the analysis must widen, not error).
+fn contract_resolved_args(call: Node, callee: Node) -> ContractArgs {
+    let params: [Node] = contract_params(callee);
+    let mut var_idx: int = -1;
+    let mut pi: int = 0;
+    while pi < len(params) {
+        if params[pi].bval {
+            var_idx = pi;
+        }
+        pi = pi + 1;
+    }
+    let mut has_named: bool = false;
+    let mut ai: int = 0;
+    while ai < len(call.kids) {
+        if call.kids[ai].kind == 54 {
+            has_named = true;
+        }
+        ai = ai + 1;
+    }
+    if var_idx < 0 && !has_named && len(call.kids) >= len(params) {
+        return ContractArgs { ok: true, args: call.kids };
+    }
+    let mut resolved: [Node] = [];
+    let mut has_value: [bool] = [];
+    let mut ri: int = 0;
+    while ri < len(params) {
+        push(resolved, new_node(0, 0, 0));
+        push(has_value, false);
+        ri = ri + 1;
+    }
+    let mut pos: int = 0;
+    let mut seen_named: bool = false;
+    let mut pack: [Node] = [];
+    let mut ci: int = 0;
+    while ci < len(call.kids) {
+        let a: Node = call.kids[ci];
+        if a.kind == 54 {
+            seen_named = true;
+            if var_idx >= 0 && a.name == params[var_idx].name {
+                return ContractArgs { ok: false, args: [] };
+            }
+            let mut idx: int = -1;
+            let mut qi: int = 0;
+            while qi < len(params) {
+                if params[qi].name == a.name {
+                    idx = qi;
+                }
+                qi = qi + 1;
+            }
+            if idx < 0 || has_value[idx] {
+                return ContractArgs { ok: false, args: [] };
+            }
+            resolved[idx] = a.kids[0];
+            has_value[idx] = true;
+        } else {
+            if seen_named {
+                return ContractArgs { ok: false, args: [] };
+            }
+            if var_idx >= 0 && pos >= var_idx {
+                push(pack, a);
+            } else if pos < len(params) {
+                if has_value[pos] {
+                    return ContractArgs { ok: false, args: [] };
+                }
+                resolved[pos] = a;
+                has_value[pos] = true;
+            }
+            pos = pos + 1;
+        }
+        ci = ci + 1;
+    }
+    let mut fi: int = 0;
+    while fi < len(params) {
+        if fi != var_idx && !has_value[fi] {
+            if len(params[fi].kids) > 0 {
+                resolved[fi] = params[fi].kids[0];
+                has_value[fi] = true;
+            } else {
+                return ContractArgs { ok: false, args: [] };
+            }
+        }
+        fi = fi + 1;
+    }
+    if var_idx >= 0 {
+        let mut pk: Node = new_node(29, call.line, call.col);
+        if len(pack) > 0 {
+            pk = new_node(29, pack[0].line, pack[0].col);
+        }
+        let pt: str = params[var_idx].sval;
+        if starts_with(pt, "[") && substr(pt, len(pt) - 1, 1) == "]" {
+            pk.sval = pt;
+        }
+        pk.kids = pack;
+        resolved[var_idx] = pk;
+    }
+    return ContractArgs { ok: true, args: resolved };
+}
+
+fn contract_param_names(fn_node: Node) -> [str] {
+    let params: [Node] = contract_params(fn_node);
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(params) {
+        push(out, params[i].name);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn contract_all_present(n: int) -> [bool] {
+    let mut out: [bool] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(out, true);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn contract_mark(state0: ContractState, node: Node) -> ContractState {
+    let mut state: ContractState = state0;
+    push(state.mark_kinds, node.kind);
+    push(state.mark_lines, node.line);
+    push(state.mark_cols, node.col);
+    return state;
+}
+
+fn contract_count_call(state0: ContractState, call: Node, proved: bool) -> ContractState {
+    let mut state: ContractState = state0;
+    if !state.counted {
+        return state;
+    }
+    let mut i: int = 0;
+    while i < len(state.counts.names) {
+        if state.counts.names[i] == call.name {
+            if proved {
+                state.counts.rp[i] = state.counts.rp[i] + 1;
+            } else {
+                state.counts.rr[i] = state.counts.rr[i] + 1;
+            }
+            return state;
+        }
+        i = i + 1;
+    }
+    return state;
+}
+
+// `return f(args);` — f's ensures is a fact about the
+// returned value, with result/params substituted.
+fn contract_return_call_ensures(state: ContractState, e: Node) -> [ContractFact] {
+    let mut out: [ContractFact] = [];
+    if e.kind != 35 {
+        return out;
+    }
+    let callee: Node = contract_find_fn(state.prog, e.name);
+    if callee.kind != 2 {
+        return out;
+    }
+    let ens_clause: Node = contract_clause(callee, 56);
+    if ens_clause.kind != 56 {
+        return out;
+    }
+    let resolved: ContractArgs = contract_resolved_args(e, callee);
+    if !resolved.ok {
+        return out;
+    }
+    let mut names: [str] = contract_param_names(callee);
+    push(names, "result");
+    let mut args: [Node] = resolved.args;
+    push(args, e);
+    let mut subst: ContractSubst = contract_build_subst(names, args, contract_all_present(len(names)));
+    // result maps to the call term itself; the goal's result
+    // form is the same term, so equalities chain through it.
+    push(subst.names, "result");
+    push(subst.terms, contract_render_term(e, contract_empty_subst()));
+    push(subst.offs, 0);
+    push(out, ContractFact { expr: ens_clause.kids[0], truth: true, subst: subst });
+    return out;
+}
+
+fn contract_for_facts(stmt: Node) -> [ContractFact] {
+    let mut out: [ContractFact] = [];
+    let mut var: Node = new_node(34, stmt.line, stmt.col);
+    var.name = stmt.name;
+    let expr: Node = stmt.kids[0];
+    let empty: ContractSubst = contract_empty_subst();
+    if expr.kind == 38 {
+        let mut ge: Node = new_node(40, stmt.line, stmt.col);
+        ge.name = ">=";
+        ge.kids = [var, expr.kids[0]];
+        push(out, ContractFact { expr: ge, truth: true, subst: empty });
+        let mut lt: Node = new_node(40, stmt.line, stmt.col);
+        lt.name = "<";
+        lt.kids = [var, expr.kids[1]];
+        push(out, ContractFact { expr: lt, truth: true, subst: empty });
+    } else if expr.kind == 35 && expr.name == "range" && len(expr.kids) == 2 {
+        let mut ge2: Node = new_node(40, stmt.line, stmt.col);
+        ge2.name = ">=";
+        ge2.kids = [var, expr.kids[0]];
+        push(out, ContractFact { expr: ge2, truth: true, subst: empty });
+        let mut lt2: Node = new_node(40, stmt.line, stmt.col);
+        lt2.name = "<";
+        lt2.kids = [var, expr.kids[1]];
+        push(out, ContractFact { expr: lt2, truth: true, subst: empty });
+    } else {
+        let mut zero: Node = new_node(25, stmt.line, stmt.col);
+        zero.sval = "0";
+        let mut ge3: Node = new_node(40, stmt.line, stmt.col);
+        ge3.name = ">=";
+        ge3.kids = [var, zero];
+        push(out, ContractFact { expr: ge3, truth: true, subst: empty });
+        let mut len_call: Node = new_node(35, stmt.line, stmt.col);
+        len_call.name = "len";
+        len_call.kids = [expr];
+        let mut lt3: Node = new_node(40, stmt.line, stmt.col);
+        lt3.name = "<";
+        lt3.kids = [var, len_call];
+        push(out, ContractFact { expr: lt3, truth: true, subst: empty });
+    }
+    return out;
+}
+
+fn contract_walk_block(state0: ContractState, blk: Node, facts0: [ContractFact]) -> ContractWalk {
+    let mut state: ContractState = state0;
+    let mut facts: [ContractFact] = facts0;
+    let mut i: int = 0;
+    while i < len(blk.kids) {
+        let out: ContractWalk = contract_walk_stmt(state, blk.kids[i], facts);
+        state = out.state;
+        facts = out.facts;
+        i = i + 1;
+    }
+    return ContractWalk { facts: facts, state: state };
+}
+
+fn contract_walk_generic(state0: ContractState, node: Node, facts: [ContractFact]) -> ContractState {
+    let mut state: ContractState = state0;
+    if node.kind == 35 || node.kind == 33 || node.kind == 46 || node.kind == 36 || node.kind == 40 || node.kind == 47 {
+        return contract_walk_expr(state, node, facts);
+    }
+    let mut i: int = 0;
+    while i < len(node.kids) {
+        state = contract_walk_generic(state, node.kids[i], facts);
+        i = i + 1;
+    }
+    return state;
+}
+
+fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) -> ContractWalk {
+    let mut state: ContractState = state0;
+    if stmt.kind == 9 {
+        return contract_walk_block(state, stmt, facts);
+    }
+    if stmt.kind == 22 {
+        return contract_walk_block(state, stmt.kids[0], facts);
+    }
+    if stmt.kind == 14 {
+        state = contract_walk_expr(state, stmt.kids[0], facts);
+        let mut then_facts: [ContractFact] = facts;
+        push(then_facts, ContractFact { expr: stmt.kids[0], truth: true, subst: contract_empty_subst() });
+        let then_out: ContractWalk = contract_walk_block(state, stmt.kids[1], then_facts);
+        state = then_out.state;
+        if len(stmt.kids) > 2 {
+            let mut else_facts: [ContractFact] = facts;
+            push(else_facts, ContractFact { expr: stmt.kids[0], truth: false, subst: contract_empty_subst() });
+            let else_out: ContractWalk = contract_walk_block(state, stmt.kids[2], else_facts);
+            state = else_out.state;
+        }
+        let mut assigned: [str] = contract_assigned_vars(stmt.kids[1], []);
+        if len(stmt.kids) > 2 {
+            assigned = contract_assigned_vars(stmt.kids[2], assigned);
+        }
+        let mut called: bool = contract_has_call(stmt.kids[1]);
+        if len(stmt.kids) > 2 && contract_has_call(stmt.kids[2]) {
+            called = true;
+        }
+        let mut after: [ContractFact] = contract_drop_facts(facts, assigned, called);
+        if len(stmt.kids) < 3 && contract_stmt_exits(stmt.kids[1]) {
+            push(after, ContractFact { expr: stmt.kids[0], truth: false, subst: contract_empty_subst() });
+        } else if len(stmt.kids) > 2 && contract_stmt_exits(stmt.kids[2]) && !contract_stmt_exits(stmt.kids[1]) {
+            push(after, ContractFact { expr: stmt.kids[0], truth: true, subst: contract_empty_subst() });
+        }
+        return ContractWalk { facts: after, state: state };
+    }
+    if stmt.kind == 15 {
+        state = contract_walk_expr(state, stmt.kids[0], facts);
+        let assigned2: [str] = contract_assigned_vars(stmt.kids[1], []);
+        let mut body_facts: [ContractFact] = contract_drop_facts(facts, assigned2, false);
+        push(body_facts, ContractFact { expr: stmt.kids[0], truth: true, subst: contract_empty_subst() });
+        let body_out: ContractWalk = contract_walk_block(state, stmt.kids[1], body_facts);
+        state = body_out.state;
+        let mut after2: [ContractFact] = contract_drop_facts(facts, assigned2, contract_has_call(stmt.kids[1]));
+        push(after2, ContractFact { expr: stmt.kids[0], truth: false, subst: contract_empty_subst() });
+        return ContractWalk { facts: after2, state: state };
+    }
+    if stmt.kind == 16 {
+        state = contract_walk_expr(state, stmt.kids[0], facts);
+        let mut assigned3: [str] = contract_assigned_vars(stmt.kids[1], []);
+        if !str_in_arr(stmt.name, assigned3) {
+            push(assigned3, stmt.name);
+        }
+        let mut body_facts2: [ContractFact] = contract_drop_facts(facts, assigned3, false);
+        let for_facts: [ContractFact] = contract_for_facts(stmt);
+        let mut ffi: int = 0;
+        while ffi < len(for_facts) {
+            push(body_facts2, for_facts[ffi]);
+            ffi = ffi + 1;
+        }
+        let body_out2: ContractWalk = contract_walk_block(state, stmt.kids[1], body_facts2);
+        state = body_out2.state;
+        return ContractWalk { facts: contract_drop_facts(facts, assigned3, contract_has_call(stmt.kids[1])), state: state };
+    }
+    if stmt.kind == 20 {
+        state = contract_walk_expr(state, stmt.kids[0], facts);
+        let mut assigned4: [str] = [];
+        let mut called2: bool = false;
+        let mut ai: int = 1;
+        while ai < len(stmt.kids) {
+            let arm_body: Node = stmt.kids[ai].kids[0];
+            let arm_out: ContractWalk = contract_walk_block(state, arm_body, facts);
+            state = arm_out.state;
+            assigned4 = contract_assigned_vars(arm_body, assigned4);
+            if contract_has_call(arm_body) {
+                called2 = true;
+            }
+            ai = ai + 1;
+        }
+        return ContractWalk { facts: contract_drop_facts(facts, assigned4, called2), state: state };
+    }
+    if stmt.kind == 21 {
+        let call: Node = stmt.kids[0];
+        let mut ai2: int = 0;
+        while ai2 < len(call.kids) {
+            state = contract_walk_expr(state, call.kids[ai2], facts);
+            ai2 = ai2 + 1;
+        }
+        let none_assigned: [str] = [];
+        return ContractWalk { facts: contract_drop_facts(facts, none_assigned, true), state: state };
+    }
+    if stmt.kind == 23 {
+        // The deferred call runs at block exit, not here: its
+        // requires is always runtime-checked (guard facts at
+        // the defer statement may not hold at exit).
+        let call2: Node = stmt.kids[0];
+        if call2.kind == 35 {
+            let mut ai3: int = 0;
+            while ai3 < len(call2.kids) {
+                state = contract_walk_expr(state, call2.kids[ai3], facts);
+                ai3 = ai3 + 1;
+            }
+            state = contract_count_call(state, call2, false);
+        } else {
+            state = contract_walk_expr(state, call2, facts);
+        }
+        return ContractWalk { facts: facts, state: state };
+    }
+    if stmt.kind == 17 {
+        let mut extra: [ContractFact] = [];
+        if len(stmt.kids) > 0 {
+            state = contract_walk_expr(state, stmt.kids[0], facts);
+            extra = contract_return_call_ensures(state, stmt.kids[0]);
+        }
+        if state.has_ensures {
+            let mut names: [str] = ["result"];
+            let mut args: [Node] = [];
+            let mut present: [bool] = [false];
+            if len(stmt.kids) > 0 {
+                push(args, stmt.kids[0]);
+                present[0] = true;
+            } else {
+                push(args, new_node(0, 0, 0));
+            }
+            let subst: ContractSubst = contract_build_subst(names, args, present);
+            let mut all_facts: [ContractFact] = facts;
+            let mut ei: int = 0;
+            while ei < len(extra) {
+                push(all_facts, extra[ei]);
+                ei = ei + 1;
+            }
+            let proved: bool = contract_prove_with_facts(all_facts, state.current_ensures.kids[0], subst);
+            if proved {
+                state = contract_mark(state, stmt);
+            }
+            if state.counted {
+                let mut ci: int = 0;
+                while ci < len(state.counts.names) {
+                    if state.counts.names[ci] == state.current_name {
+                        if proved {
+                            state.counts.ep[ci] = state.counts.ep[ci] + 1;
+                        } else {
+                            state.counts.er[ci] = state.counts.er[ci] + 1;
+                        }
+                    }
+                    ci = ci + 1;
+                }
+            }
+        }
+        return ContractWalk { facts: facts, state: state };
+    }
+    if stmt.kind == 10 || stmt.kind == 11 {
+        state = contract_walk_expr(state, stmt.kids[0], facts);
+        let mut assigned5: [str] = [stmt.name];
+        let mut after3: [ContractFact] = contract_drop_facts(facts, assigned5, contract_has_call(stmt.kids[0]));
+        let empty: ContractSubst = contract_empty_subst();
+        if contract_linear_form(stmt.kids[0], empty).ok {
+            let mut var: Node = new_node(34, stmt.line, stmt.col);
+            var.name = stmt.name;
+            let mut eq: Node = new_node(40, stmt.line, stmt.col);
+            eq.name = "==";
+            eq.kids = [var, stmt.kids[0]];
+            push(after3, ContractFact { expr: eq, truth: true, subst: empty });
+        }
+        if stmt.kids[0].kind == 29 || stmt.kids[0].kind == 27 {
+            let mut n: int = len(stmt.kids[0].sval);
+            if stmt.kids[0].kind == 29 {
+                n = len(stmt.kids[0].kids);
+            }
+            let mut var2: Node = new_node(34, stmt.line, stmt.col);
+            var2.name = stmt.name;
+            let mut len_call: Node = new_node(35, stmt.line, stmt.col);
+            len_call.name = "len";
+            len_call.kids = [var2];
+            let mut lit: Node = new_node(25, stmt.line, stmt.col);
+            lit.ival = n;
+            lit.sval = itoa(n);
+            let mut eq2: Node = new_node(40, stmt.line, stmt.col);
+            eq2.name = "==";
+            eq2.kids = [len_call, lit];
+            push(after3, ContractFact { expr: eq2, truth: true, subst: empty });
+        }
+        return ContractWalk { facts: after3, state: state };
+    }
+    state = contract_walk_generic(state, stmt, facts);
+    return ContractWalk { facts: contract_drop_facts(facts, contract_assigned_vars(stmt, []), contract_has_call(stmt)), state: state };
+}
+
+fn contract_walk_expr(state0: ContractState, e: Node, facts: [ContractFact]) -> ContractState {
+    let mut state: ContractState = state0;
+    if e.kind == 47 {
+        // Captures carry no facts in v1; calls inside still
+        // count, returns are the lambda's own (has_ensures
+        // cleared, so a lambda return is never an ensures site).
+        let saved_ensures: Node = state.current_ensures;
+        let saved_has: bool = state.has_ensures;
+        state.has_ensures = false;
+        state.current_ensures = new_node(0, 0, 0);
+        let no_facts: [ContractFact] = [];
+        let out: ContractWalk = contract_walk_block(state, e.kids[len(e.kids) - 1], no_facts);
+        state = out.state;
+        state.current_ensures = saved_ensures;
+        state.has_ensures = saved_has;
+        return state;
+    }
+    if e.kind == 35 {
+        if e.name == "try_call" {
+            let mut ai: int = 1;
+            while ai < len(e.kids) {
+                state = contract_walk_expr(state, e.kids[ai], facts);
+                ai = ai + 1;
+            }
+            return state;
+        }
+        let mut ai2: int = 0;
+        while ai2 < len(e.kids) {
+            state = contract_walk_expr(state, e.kids[ai2], facts);
+            ai2 = ai2 + 1;
+        }
+        let callee: Node = contract_find_fn(state.prog, e.name);
+        if callee.kind == 2 {
+            let req_clause: Node = contract_clause(callee, 55);
+            if req_clause.kind == 55 {
+                let resolved: ContractArgs = contract_resolved_args(e, callee);
+                let mut proved: bool = false;
+                if resolved.ok {
+                    let names: [str] = contract_param_names(callee);
+                    let subst: ContractSubst = contract_build_subst(names, resolved.args, contract_all_present(len(names)));
+                    proved = contract_prove_with_facts(facts, req_clause.kids[0], subst);
+                }
+                if proved {
+                    state = contract_mark(state, e);
+                }
+                state = contract_count_call(state, e, proved);
+            }
+        }
+        return state;
+    }
+    if e.kind == 36 {
+        state = contract_walk_expr(state, e.kids[0], facts);
+        state = contract_walk_expr(state, e.kids[1], facts);
+        let empty: ContractSubst = contract_empty_subst();
+        let idx: ContractForm = contract_linear_form(e.kids[1], empty);
+        if idx.ok {
+            let p: ContractProver = contract_prover_from_facts(facts);
+            let mut zero: Node = new_node(25, e.line, e.col);
+            zero.sval = "0";
+            let mut ge: Node = new_node(40, e.line, e.col);
+            ge.name = ">=";
+            ge.kids = [e.kids[1], zero];
+            let length: ContractForm = ContractForm { ok: true, term: "len(" + contract_render_term(e.kids[0], empty) + ")", off: 0 };
+            let idx1: ContractForm = contract_add_off(idx.off, 1);
+            if contract_prove(p, ge, true, empty) && idx1.ok && contract_le(p, ContractForm { ok: true, term: idx.term, off: idx1.off }, length) {
+                state = contract_mark(state, e);
+            }
+        }
+        return state;
+    }
+    if e.kind == 40 {
+        state = contract_walk_expr(state, e.kids[0], facts);
+        state = contract_walk_expr(state, e.kids[1], facts);
+        if e.name == "/" || e.name == "%" {
+            let empty2: ContractSubst = contract_empty_subst();
+            let p2: ContractProver = contract_prover_from_facts(facts);
+            let divisor: ContractForm = contract_linear_form(e.kids[1], empty2);
+            let dividend: ContractForm = contract_linear_form(e.kids[0], empty2);
+            let mut zero2: Node = new_node(25, e.line, e.col);
+            zero2.sval = "0";
+            let mut ne: Node = new_node(40, e.line, e.col);
+            ne.name = "!=";
+            ne.kids = [e.kids[1], zero2];
+            if divisor.ok && contract_prove(p2, ne, true, empty2) {
+                // Plain C division also traps on INT_MIN / -1;
+                // elide only when that corner is proved away
+                // too. b != 0 alone keeps forge_div (named v1
+                // limit: the div-zero check inside it is not
+                // separable from the overflow corner).
+                let mut neg_one: Node = new_node(41, e.line, e.col);
+                neg_one.name = "-";
+                let mut one: Node = new_node(25, e.line, e.col);
+                one.ival = 1;
+                one.sval = "1";
+                neg_one.kids = [one];
+                let mut ne2: Node = new_node(40, e.line, e.col);
+                ne2.name = "!=";
+                ne2.kids = [e.kids[1], neg_one];
+                let mut corner: bool = contract_prove(p2, ne2, true, empty2);
+                if !corner && dividend.ok {
+                    let b: ContractBounds = contract_interval(p2, dividend);
+                    corner = b.has_lo && b.lo > contract_int_min();
+                }
+                if corner {
+                    state = contract_mark(state, e);
+                }
+            }
+        }
+        return state;
+    }
+    let mut i: int = 0;
+    while i < len(e.kids) {
+        state = contract_walk_expr(state, e.kids[i], facts);
+        i = i + 1;
+    }
+    return state;
+}
+
+// Tag proved nodes in one function body by (kind, line, col)
+// through the parent kids array, whose buffer is shared with
+// the program tree (the loop-proof tagger's mechanism).
+fn contract_tag_node(node: Node, state: ContractState) -> int {
+    let mut tagged: int = 0;
+    let mut i: int = 0;
+    while i < len(node.kids) {
+        let mut c: Node = node.kids[i];
+        let mut mi: int = 0;
+        while mi < len(state.mark_kinds) {
+            if state.mark_kinds[mi] == c.kind && state.mark_lines[mi] == c.line && state.mark_cols[mi] == c.col {
+                c.has_nul = true;
+                // A contract proof makes any loop-proof R5
+                // guard on this node redundant (Python emits
+                // neither check nor guard when proved).
+                c.sval = "";
+                node.kids[i] = c;
+                tagged = tagged + 1;
+            }
+            mi = mi + 1;
+        }
+        tagged = tagged + contract_tag_node(c, state);
+        i = i + 1;
+    }
+    return tagged;
+}
+
+fn contract_walk_fn(state0: ContractState, fn_node: Node, display: str) -> ContractState {
+    let mut state: ContractState = state0;
+    state.current_name = display;
+    let ens_clause: Node = contract_clause(fn_node, 56);
+    state.current_ensures = ens_clause;
+    state.has_ensures = ens_clause.kind == 56;
+    state.counted = true;
+    state.mark_kinds = trunc_int(state.mark_kinds, 0);
+    state.mark_lines = trunc_int(state.mark_lines, 0);
+    state.mark_cols = trunc_int(state.mark_cols, 0);
+    let mut facts: [ContractFact] = [];
+    let req_clause: Node = contract_clause(fn_node, 55);
+    if req_clause.kind == 55 {
+        push(facts, ContractFact { expr: req_clause.kids[0], truth: true, subst: contract_empty_subst() });
+    }
+    let body: Node = fn_node.kids[len(fn_node.kids) - 1];
+    let out: ContractWalk = contract_walk_block(state, body, facts);
+    state = out.state;
+    contract_tag_node(body, state);
+    return state;
+}
+
+// Run the analysis over a program: count dump sites and tag
+// proved nodes. Generic templates are walked (and counted)
+// once; impl methods are walked for the calls inside them.
+// Returns the counts for --dump-contracts.
+fn contract_analyze(prog: Node) -> ContractCounts {
+    let mut counts: ContractCounts = ContractCounts { names: [], has_req: [], has_ens: [], rp: [], rr: [], ep: [], er: [] };
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 2 && contract_has_clause(n) {
+            let display: str = split_tparams(n.name)[0];
+            if !str_in_arr(display, counts.names) {
+                push(counts.names, display);
+                push(counts.has_req, contract_clause(n, 55).kind == 55);
+                push(counts.has_ens, contract_clause(n, 56).kind == 56);
+                push(counts.rp, 0);
+                push(counts.rr, 0);
+                push(counts.ep, 0);
+                push(counts.er, 0);
+            }
+        }
+        i = i + 1;
+    }
+    let mut state: ContractState = ContractState { prog: prog, counts: counts, mark_kinds: [], mark_lines: [], mark_cols: [], current_name: "", current_ensures: new_node(0, 0, 0), has_ensures: false, counted: true };
+    i = 0;
+    while i < len(prog.kids) {
+        let n2: Node = prog.kids[i];
+        if n2.kind == 2 && !n2.bval && len(n2.kids) > 0 {
+            state = contract_walk_fn(state, n2, split_tparams(n2.name)[0]);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(prog.kids) {
+        let n3: Node = prog.kids[i];
+        if n3.kind == 6 {
+            let mut j: int = 0;
+            while j < len(n3.kids) {
+                state = contract_walk_fn(state, n3.kids[j], n3.name + "__" + n3.kids[j].name);
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return state.counts;
+}
+
+fn contract_dump(counts: ContractCounts) -> int {
+    let mut i: int = 0;
+    while i < len(counts.names) {
+        if counts.has_req[i] {
+            eprintln("fn " + counts.names[i] + " requires: PROVED at " + itoa(counts.rp[i]) + " call sites, RUNTIME at " + itoa(counts.rr[i]));
+        }
+        if counts.has_ens[i] {
+            eprintln("fn " + counts.names[i] + " ensures: PROVED at " + itoa(counts.ep[i]) + " return sites, RUNTIME at " + itoa(counts.er[i]));
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// ---------- validation (checker.py _check_contracts) ----------
+
+// 'result' used in a contracted function's body is a named
+// error (it names the return value in ensures only). A local
+// binding named result (let/for/match/lambda param) shadows
+// legitimately from its introduction point. Returns
+// [line, col] of the first misuse, or [].
+fn contract_result_in_body(node: Node, shadowed: [str]) -> [int] {
+    if node.kind == 34 && node.name == "result" && !str_in_arr("result", shadowed) {
+        return [node.line, node.col];
+    }
+    if node.kind == 11 && node.name == "result" && !str_in_arr("result", shadowed) {
+        return [node.line, node.col];
+    }
+    if node.kind == 9 {
+        let mut scope: [str] = shadowed;
+        let mut i: int = 0;
+        while i < len(node.kids) {
+            let err: [int] = contract_result_in_body(node.kids[i], scope);
+            if len(err) > 0 {
+                return err;
+            }
+            if node.kids[i].kind == 10 {
+                push(scope, node.kids[i].name);
+            }
+            i = i + 1;
+        }
+        return [];
+    }
+    if node.kind == 47 || node.kind == 53 {
+        let mut inner: [str] = shadowed;
+        let mut i2: int = 0;
+        while i2 < len(node.kids) - 1 {
+            if node.kids[i2].kind == 43 {
+                push(inner, node.kids[i2].name);
+            }
+            i2 = i2 + 1;
+        }
+        return contract_result_in_body(node.kids[len(node.kids) - 1], inner);
+    }
+    if node.kind == 16 {
+        let err2: [int] = contract_result_in_body(node.kids[0], shadowed);
+        if len(err2) > 0 {
+            return err2;
+        }
+        let mut inner2: [str] = shadowed;
+        push(inner2, node.name);
+        return contract_result_in_body(node.kids[1], inner2);
+    }
+    if node.kind == 20 {
+        let err3: [int] = contract_result_in_body(node.kids[0], shadowed);
+        if len(err3) > 0 {
+            return err3;
+        }
+        let mut ai: int = 1;
+        while ai < len(node.kids) {
+            let arm: Node = node.kids[ai];
+            let mut inner3: [str] = shadowed;
+            if arm.sval != "" {
+                push(inner3, arm.sval);
+            }
+            let mut fi: int = 1;
+            while fi < len(arm.kids) {
+                if arm.kids[fi].label == "binding" {
+                    push(inner3, arm.kids[fi].sval);
+                }
+                fi = fi + 1;
+            }
+            let err4: [int] = contract_result_in_body(arm.kids[0], inner3);
+            if len(err4) > 0 {
+                return err4;
+            }
+            ai = ai + 1;
+        }
+        return [];
+    }
+    let mut i3: int = 0;
+    while i3 < len(node.kids) {
+        let err5: [int] = contract_result_in_body(node.kids[i3], shadowed);
+        if len(err5) > 0 {
+            return err5;
+        }
+        i3 = i3 + 1;
+    }
+    return [];
+}
+
+// Validate one function's contract clauses: reserved names,
+// default-vs-requires, clause types (params and result in
+// scope, type parameters allowed so a generic template's
+// clauses are checked before instantiation), and result
+// misuse in the body. Runs before the generic early-return
+// so both compilers reject identically. The clause check
+// runs in a fresh scope over a snapshot, so it cannot
+// consume/move parameters or leak bindings into the body.
+fn contract_check_func(c0: HChecker, fn_node: Node) -> HChecker {
+    let req_clause: Node = contract_clause(fn_node, 55);
+    let ens_clause: Node = contract_clause(fn_node, 56);
+    if req_clause.kind != 55 && ens_clause.kind != 56 {
+        return c0;
+    }
+    let display: str = split_tparams(fn_node.name)[0];
+    if display == "crash_handler" {
+        fail_at(fn_node.line, fn_node.col, "contracts are not supported on crash_handler in v1 (the hook signature is fixed)");
+    }
+    if fn_node.bval {
+        fail_at(fn_node.line, fn_node.col, "contracts are not supported in extern functions in v1");
+    }
+    let params: [Node] = contract_params(fn_node);
+    let mut pi: int = 0;
+    while pi < len(params) {
+        if params[pi].name == "result" {
+            fail_at(fn_node.line, fn_node.col, "'result' cannot be a parameter name in a contracted function (it names the return value in ensures)");
+        }
+        if params[pi].name == "__forge_contract_site" && req_clause.kind == 55 {
+            fail_at(fn_node.line, fn_node.col, "'__forge_contract_site' is a reserved parameter name in a function with requires");
+        }
+        pi = pi + 1;
+    }
+    if req_clause.kind == 55 {
+        let mut any_default: bool = false;
+        let mut names: [str] = [];
+        let mut args: [Node] = [];
+        let mut present: [bool] = [];
+        let mut di: int = 0;
+        while di < len(params) {
+            push(names, params[di].name);
+            if len(params[di].kids) > 0 {
+                any_default = true;
+                push(args, params[di].kids[0]);
+                push(present, true);
+            } else {
+                push(args, new_node(0, 0, 0));
+                push(present, false);
+            }
+            di = di + 1;
+        }
+        if any_default {
+            let subst: ContractSubst = contract_build_subst(names, args, present);
+            if contract_provably_false(req_clause.kids[0], subst) {
+                fail_at(fn_node.line, fn_node.col, "default argument violates requires of '" + display + "' (" + req_clause.sval + ")");
+            }
+        }
+    }
+    let mut c: HChecker = checker_snapshot(c0);
+    c.var_names = trunc_str(c.var_names, 0);
+    c.var_types = trunc_str(c.var_types, 0);
+    c.var_moved = trunc_bool(c.var_moved, 0);
+    c.var_mut = trunc_bool(c.var_mut, 0);
+    c.var_pinned = trunc_bool(c.var_pinned, 0);
+    c.moved_fields = trunc_str(c.moved_fields, 0);
+    c.moved_field_target = "";
+    c.unres_names = trunc_str(c.unres_names, 0);
+    c.unres_lines = trunc_int(c.unres_lines, 0);
+    c.unres_cols = trunc_int(c.unres_cols, 0);
+    c.for_iter_roots = trunc_str(c.for_iter_roots, 0);
+    c.for_iter_paths = trunc_str(c.for_iter_paths, 0);
+    c.for_iter_scopes = trunc_int(c.for_iter_scopes, 0);
+    c.loop_depth = 0;
+    c.branch_depth = 0;
+    c.loop_vars = trunc_str(c.loop_vars, 0);
+    c.label_names = trunc_str(c.label_names, 0);
+    c.scope_marks = trunc_int(c.scope_marks, 0);
+    c.pinned_base_depth = 0;
+    c.pinned_observe = 0;
+    c.field_base_depth = 0;
+    c.pinned_write_root = "";
+    c.lam_boundaries = trunc_int(c.lam_boundaries, 0);
+    c.lam_caps = trunc_str(c.lam_caps, 0);
+    c.ret_type = fn_node.sval;
+    let mut qi: int = 0;
+    while qi < len(params) {
+        c = env_declare(c, params[qi].name, params[qi].sval);
+        qi = qi + 1;
+    }
+    if ens_clause.kind == 56 {
+        c = env_declare(c, "result", fn_node.sval);
+    }
+    if req_clause.kind == 55 {
+        let out: COut = check_expr(c, req_clause.kids[0]);
+        c = out.c;
+        if out.typ != "bool" {
+            fail_at(req_clause.kids[0].line, req_clause.kids[0].col, "requires clause of '" + display + "' must be bool, got " + out.typ);
+        }
+    }
+    if ens_clause.kind == 56 {
+        let out2: COut = check_expr(c, ens_clause.kids[0]);
+        c = out2.c;
+        if out2.typ != "bool" {
+            fail_at(ens_clause.kids[0].line, ens_clause.kids[0].col, "ensures clause of '" + display + "' must be bool, got " + out2.typ);
+        }
+    }
+    if len(fn_node.kids) > 0 {
+        let body: Node = fn_node.kids[len(fn_node.kids) - 1];
+        if body.kind == 9 {
+            let err: [int] = contract_result_in_body(body, []);
+            if len(err) > 0 {
+                fail_at(err[0], err[1], "'result' is only available in an ensures clause (rename the variable in the function body)");
+            }
+        }
+    }
+    return c0;
+}
+
+// Named error for contracts on a generator function: the
+// desugar would have to decide whether the clause binds the
+// constructor or each step, so v1 rejects it outright. Runs
+// before the generator desugar in both check_program and
+// compile_to_c.
+fn contract_reject_generators(prog: Node) -> int {
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 2 && contract_has_clause(n) && starts_with(n.sval, "Generator<") {
+            fail_at(n.line, n.col, "contracts are not supported on generator functions in v1");
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn contract_reachable_walk(node: Node, prog: Node, seen0: [str], work0: [str]) -> [str] {
+    let mut work: [str] = work0;
+    if node.kind == 35 {
+        if node.name == "try_call" && len(node.kids) > 0 && node.kids[0].kind == 34 {
+            push(work, node.kids[0].name);
+        } else {
+            push(work, node.name);
+        }
+    }
+    if node.kind == 34 && contract_find_fn(prog, node.name).kind == 2 {
+        push(work, node.name);
+    }
+    let mut i: int = 0;
+    while i < len(node.kids) {
+        work = contract_reachable_walk(node.kids[i], prog, seen0, work);
+        i = i + 1;
+    }
+    return work;
+}
+
+// big32/WASM have no contract runtime in v1: a contracted
+// function reachable from main is a named rejection, never a
+// silently dropped clause. An unused contracted stdlib
+// function does not break the backend. (The hosted driver
+// defers non-native targets to Python; this guards direct
+// check_program callers and keeps the verdict identical.)
+fn contract_reject_backend(c: HChecker, prog: Node) -> int {
+    if c.target != "big32" && c.target != "wasm" {
+        return 0;
+    }
+    let mut contracted: [str] = [];
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 2 && contract_has_clause(n) {
+            push(contracted, split_tparams(n.name)[0]);
+        }
+        i = i + 1;
+    }
+    if len(contracted) == 0 {
+        return 0;
+    }
+    let mut seen: [str] = [];
+    let mut work: [str] = [];
+    if contract_find_fn(prog, "main").kind == 2 {
+        push(work, "main");
+    } else {
+        let mut wi: int = 0;
+        while wi < len(prog.kids) {
+            if prog.kids[wi].kind == 2 {
+                push(work, split_tparams(prog.kids[wi].name)[0]);
+            }
+            wi = wi + 1;
+        }
+    }
+    while len(work) > 0 {
+        let name: str = work[len(work) - 1];
+        work = trunc_str(work, len(work) - 1);
+        if !str_in_arr(name, seen) {
+            push(seen, name);
+            let fn_node: Node = contract_find_fn(prog, name);
+            if fn_node.kind == 2 && len(fn_node.kids) > 0 {
+                let body: Node = fn_node.kids[len(fn_node.kids) - 1];
+                if body.kind == 9 {
+                    work = contract_reachable_walk(body, prog, seen, work);
+                }
+            }
+        }
+    }
+    i = 0;
+    while i < len(prog.kids) {
+        let n2: Node = prog.kids[i];
+        if n2.kind == 2 {
+            let display: str = split_tparams(n2.name)[0];
+            if str_in_arr(display, contracted) && str_in_arr(display, seen) {
+                fail_at(n2.line, n2.col, "contracts are not supported on the " + c.target + " backend in v1 (function '" + display + "' has a contract); use the native backend");
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+
 fn ct_set_target(c0: HChecker, target: str, mode: str, debug: bool) -> HChecker {
     let mut c: HChecker = c0;
     c.target = target;
@@ -12667,7 +14735,7 @@ fn ct_set_target(c0: HChecker, target: str, mode: str, debug: bool) -> HChecker 
     return c;
 }
 
-fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, target: str, mode: str, debug: bool) -> bool {
+fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, target: str, mode: str, debug: bool) -> bool {
     let mut p: Node = expand_aliases_prog(prog);
     let mut c: HChecker = new_checker();
     c.freestanding = freestanding;
@@ -12681,6 +14749,7 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
     // comptime, in both check_program and compile_to_c, so a
     // walrus or a yield inside a comptime branch is a named
     // error here, not silently desugared away).
+    contract_reject_generators(p);
     p = resolve_generators_prog(c, p);
     // Top-500 #72: desugar walrus (`name := expr`) before
     // checking, so the checker/infer/codegen see only ordinary
@@ -12701,6 +14770,7 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
     // boundary (load_merged records them; test harnesses pass []).
     c.fn_files = fn_files;
     c = collect_defs(c, p);
+    contract_reject_backend(c, p);
     let mut i: int = 0;
     while i < len(p.kids) {
         let n: Node = p.kids[i];
@@ -12734,6 +14804,14 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
     // ordinary checks).
     if dump_tail_calls {
         c = tc_dump(c, p);
+    }
+    // Contracts v1: proof analysis + --dump-contracts. Runs
+    // on every check so proved nodes are tagged for codegen
+    // when the same tree flows there; codegen re-runs it on
+    // its own expanded tree.
+    let contract_counts: ContractCounts = contract_analyze(p);
+    if dump_contracts {
+        contract_dump(contract_counts);
     }
     return true;
 }

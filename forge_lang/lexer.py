@@ -7,7 +7,11 @@ KEYWORDS = {"fn", "let", "mut", "if", "else", "while", "for", "in",
             "return", "true", "false", "import", "as", "struct",
             "enum", "match", "spawn", "extern", "break", "continue",
             "trait", "impl", "type", "newtype", "opaque", "readonly",
-            "defer", "yield"}
+            "defer", "yield",
+            # Contracts v1: clause keywords. `invariant` is
+            # reserved from day one (struct/loop invariants are
+            # v2); using it is a named parse error.
+            "requires", "ensures", "invariant"}
 TWO_CHAR = {"==", "!=", "<=", ">=", "&&", "||", "->", "=>", "<<", ">>", "..", ":="}
 ONE_CHAR = set("+-*/%<>=!;,:(){}[].?&|^~")
 

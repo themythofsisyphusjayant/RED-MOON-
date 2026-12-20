@@ -45,6 +45,15 @@ static void forge_free_str(char *p);
 #define FORGE_FAIL_DIVZERO 5
 #define FORGE_FAIL_BOUNDS 6
 #define FORGE_FAIL_OOM 7
+#define FORGE_FAIL_CONTRACT 8
+/* Contracts v1: while a requires/ensures clause is being
+   evaluated, this points at the blame message. Any forge_fail
+   inside the clause (bounds, div-zero, overflow) is reported as
+   that contract failure, never as the inner fault and never
+   caught by try_call (forge_fail ignores the handler stack). */
+#ifdef FORGE_CONTRACTS
+static __thread const char *forge_contract_ctx = NULL;
+#endif
 static void forge_fail(const char *msg, int code);
 /* Socket portability: Winsock sockets are 64-bit SOCKET handles, not
    ints; INVALID_SOCKET is not -1; close() is closesocket(); and
@@ -220,6 +229,12 @@ static void forge_handler_truncate_bt(ForgeHandler *h) {
 }
 
 static void forge_fail(const char *msg, int code) {
+#ifdef FORGE_CONTRACTS
+    if (forge_contract_ctx) {
+        msg = forge_contract_ctx;
+        code = FORGE_FAIL_CONTRACT;
+    }
+#endif
     (void)code;
     fprintf(stderr, "qasida: runtime error: %s\n", msg);
 #if FORGE_DEBUG

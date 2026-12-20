@@ -106,6 +106,40 @@ Output:
 twice 21 = 42
 ```
 
+### Contracts
+
+A top-level function may carry `requires` / `ensures` clauses
+between its return type and its body (`examples/contracts_demo.fg`):
+
+```qasida
+fn at(xs: [int], i: int) -> int
+    requires i >= 0 && i < len(xs)
+    ensures result == xs[i]
+{
+    return xs[i];
+}
+```
+
+`requires` is the caller's promise, checked at entry in safe
+mode; `ensures` is the callee's promise about `result`, checked
+at every return. A broken promise aborts with blame — "caller
+broke requires of at (...) at file:line" or "at broke its
+ensures (...)". Clause expressions are pure (parameters,
+`result` in `ensures`, literals, arithmetic, comparisons,
+`len(...)`, field and index reads; no calls). A deliberately
+tiny prover discharges the sites it can prove from literals,
+guards, and the caller's own contract, and elides the bounds /
+division checks a clause proves; `qasida check
+--dump-contracts` lists proved vs runtime sites. Fast mode
+strips the runtime checks entirely: promises are trusted, not
+checked. A kept contract proves only the promise that was
+written, not the promise that should have been written — this
+is not a verified language. v1 limits: top-level functions
+only (no methods, closures, nested or extern functions),
+`invariant` and `old(...)` are reserved for a later version,
+and big32/WASM/CUDA reject reachable contracted functions by
+name instead of dropping clauses silently.
+
 One warning from experience: do not name a function `double`
 (or `float`, `int`, `char`, ...). Those are C keywords, and
 the compiler rejects them with "is a C keyword ... rename it"

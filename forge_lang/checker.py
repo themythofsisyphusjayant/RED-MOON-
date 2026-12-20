@@ -170,11 +170,14 @@ def make_target(target, mode="safe", debug=False, freestanding=False):
 
 class Checker:
     def __init__(self, program, freestanding=False, dump_error_sets=False,
-                 target=None, dump_tail_calls=False):
+                 target=None, dump_tail_calls=False, dump_contracts=False):
         self.program = program
         self.freestanding = freestanding
         self.dump_error_sets = dump_error_sets  # Top-500 #50: print
         self.dump_tail_calls = dump_tail_calls  # Top-500 #78: print
+        self.dump_contracts = dump_contracts  # Contracts v1: print
+        # proved/runtime contract sites to stderr after checking
+        # (qasida check --dump-contracts).
         # tail calls in tail position to stderr after checking
         # (qasida check --dump-tail-calls).
         self.tail_calls = []  # Top-500 #78: (fn name, line, col, callee)
@@ -1166,6 +1169,7 @@ class Checker:
         # Reject it before the generator desugar runs, with a
         # named error, instead of letting the desugar miscompile it.
         self._reject_parallel_in_generators()
+        self._reject_contracts_on_generators()
         # Top-500 #74: generator desugar (checker-side state machine).
         # Runs before the walrus/comptime splicing in _check_stmts
         # and before the original_funcs snapshot below, so the
@@ -1190,6 +1194,7 @@ class Checker:
                 raise ForgeError("fn main() must take no arguments", main.line, main.col)
             if main.ret not in ("int", "void"):
                 raise ForgeError("fn main() must return int or nothing", main.line, main.col)
+        self._reject_contracts_on_backend()
         for fn in original_funcs:
             self.check_func(fn)
         # Append every generic instantiation found during checking, so
@@ -1210,6 +1215,15 @@ class Checker:
         # Walks already-checked bodies and, when the dump flag is
         # set, prints every user call in tail position to stderr.
         self._analyze_tail_calls()
+        # Contracts v1: prover analysis (marks proved checks for
+        # codegen) and the --dump-contracts report. Runs on every
+        # check so elision marks exist for emit/build too.
+        from .contracts import ContractAnalysis
+        analysis = ContractAnalysis(self.program).run()
+        if self.dump_contracts:
+            import sys
+            for line in analysis.dump_lines():
+                sys.stderr.write(line + "\n")
         return self.program
 
     # ------------------------------------------------------------------
@@ -2024,6 +2038,7 @@ class Checker:
         mangled = fn.name + "_" + "_".join(mangle_type(bindings[p]) for p in (fn.type_params or []))
         spec = copy.deepcopy(fn)
         spec.name = mangled
+        spec.contract_origin = fn.name
         spec.type_params = []
         spec.params = [(n, substitute_type(t, bindings)) for n, t in fn.params]
         spec.ret = substitute_type(fn.ret, bindings)
@@ -2076,6 +2091,151 @@ class Checker:
                 for v in vars(node).values():
                     walk(v)
         walk(block)
+
+    # ------------------------------------------------------------------
+    # Contracts v1.
+    # ------------------------------------------------------------------
+
+    def _reject_contracts_on_generators(self):
+        """Named error for contracts on a generator function: the
+        desugar would have to decide whether the clause binds the
+        constructor or each step, so v1 rejects it outright."""
+        for fn in self.program.funcs:
+            if getattr(fn, "requires", None) is None and \
+                    getattr(fn, "ensures", None) is None:
+                continue
+            if (fn.ret or "").startswith("Generator<"):
+                raise ForgeError(
+                    "contracts are not supported on generator "
+                    "functions in v1",
+                    fn.line, fn.col)
+
+    def _reject_contracts_on_backend(self):
+        """big32/WASM/CUDA have no contract runtime in v1: a
+        contracted function reachable from main is a named
+        rejection, never a silently dropped clause. An unused
+        contracted stdlib function does not break the backend."""
+        if self.target.target not in ("big32", "wasm", "cuda"):
+            return
+        contracted = {fn.name for fn in self.program.funcs
+                      if getattr(fn, "requires", None) is not None
+                      or getattr(fn, "ensures", None) is not None}
+        if not contracted:
+            return
+        # Reachability from main over direct calls, spawn,
+        # try_call callees and bare fn-value names.
+        seen = set()
+        work = ["main"] if "main" in self.funcs else list(self.funcs)
+        while work:
+            name = work.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            fn = self.funcs.get(name)
+            if fn is None or fn.body is None:
+                continue
+            stack = [fn.body]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, A.Call):
+                    if node.name == "try_call" and node.args and \
+                            isinstance(node.args[0], A.Var):
+                        work.append(node.args[0].name)
+                    else:
+                        work.append(node.name)
+                elif isinstance(node, A.Var) and node.name in self.funcs:
+                    work.append(node.name)
+                if isinstance(node, (list, tuple)):
+                    stack.extend(node)
+                elif hasattr(node, "__dict__"):
+                    for v in vars(node).values():
+                        if isinstance(v, (list, tuple)) \
+                                or hasattr(v, "__dict__"):
+                            stack.append(v)
+        for fn in self.program.funcs:
+            if fn.name in contracted and fn.name in seen:
+                raise ForgeError(
+                    f"contracts are not supported on the "
+                    f"{self.target.target} backend in v1 "
+                    f"(function '{fn.name}' has a contract); "
+                    f"use the native backend",
+                    fn.line, fn.col)
+
+    def _check_contracts(self, fn):
+        """Validate a function's contract clauses: reserved
+        names, default-vs-requires, clause types (params and
+        result in scope, type parameters allowed so a generic
+        template's clauses are checked before instantiation),
+        and result misuse in the body. Runs before the generic
+        early-return so both compilers reject identically."""
+        requires = getattr(fn, "requires", None)
+        ensures = getattr(fn, "ensures", None)
+        if requires is None and ensures is None:
+            return
+        if fn.name == "crash_handler":
+            raise ForgeError(
+                "contracts are not supported on crash_handler "
+                "in v1 (the hook signature is fixed)",
+                fn.line, fn.col)
+        if getattr(fn, "is_extern", False):
+            raise ForgeError(
+                "contracts are not supported in extern functions in v1",
+                fn.line, fn.col)
+        for pn, _pt in fn.params:
+            if pn == "result":
+                raise ForgeError(
+                    "'result' cannot be a parameter name in a "
+                    "contracted function (it names the return "
+                    "value in ensures)",
+                    fn.line, fn.col)
+            if pn == "__forge_contract_site" and requires is not None:
+                raise ForgeError(
+                    "'__forge_contract_site' is a reserved "
+                    "parameter name in a function with requires",
+                    fn.line, fn.col)
+        from .contracts import build_subst, clause_text, \
+            provably_false, result_in_body_error
+        if requires is not None:
+            defaults = getattr(fn, "defaults", None)
+            if defaults and any(d is not None for d in defaults):
+                subst, subst_bool = build_subst(fn.params, defaults)
+                if provably_false(requires, subst, subst_bool):
+                    raise ForgeError(
+                        f"default argument violates requires of "
+                        f"'{fn.name}' ({clause_text(requires)})",
+                        fn.line, fn.col)
+        saved = (self.scopes, self.current_ret, self.current_fn,
+                 self.current_file, self.moved, self.moved_fields,
+                 self.pinned, self.unresolved)
+        try:
+            scope = {n: (t, False) for n, t in fn.params}
+            if ensures is not None:
+                scope["result"] = (fn.ret, False)
+            self.scopes = [scope]
+            self.current_ret = fn.ret
+            self.current_fn = fn
+            self.current_file = getattr(fn, "file", "")
+            self.moved = set()
+            self.moved_fields = set()
+            self.pinned = set()
+            self.unresolved = {}
+            for clause, kind in ((requires, "requires"),
+                                 (ensures, "ensures")):
+                if clause is None:
+                    continue
+                t = self.check_expr(clause)
+                if t != "bool":
+                    raise ForgeError(
+                        f"{kind} clause of '{fn.name}' must be "
+                        f"bool, got {t}",
+                        clause.line, clause.col)
+        finally:
+            (self.scopes, self.current_ret, self.current_fn,
+             self.current_file, self.moved, self.moved_fields,
+             self.pinned, self.unresolved) = saved
+        err = result_in_body_error(fn)
+        if err is not None:
+            raise ForgeError(err[0], err[1], err[2])
 
     def check_func(self, fn):
         # Save outer state: checking a generic instantiation can happen
@@ -2159,6 +2319,7 @@ class Checker:
                 raise ForgeError(f"unknown return type '{fn.ret}'"
                                  f"{suggest(fn.ret, list(SCALARS) + list(self.structs) + list(self.enums))}",
                                  fn.line, fn.col)
+            self._check_contracts(fn)
             if fn.name == "crash_handler":
                 # Top-500 #60 (stage B): the freestanding crash
                 # hook. A top-level fn with this name IS the hook,
@@ -2200,6 +2361,16 @@ class Checker:
             self.scopes = [{n: (t, False) for n, t in fn.params}]
             self.unresolved = {}
             self.check_block(fn.body)
+            if fn.name == "main" and getattr(fn, "ensures", None) is not None:
+                # Contracts v1: main's fall-off-the-end return 0
+                # has no return site to check ensures at, so a
+                # contracted main must return explicitly.
+                if not fn.body.stmts or not isinstance(
+                        fn.body.stmts[-1], A.Return):
+                    raise ForgeError(
+                        "main with an ensures clause must end with "
+                        "an explicit return in v1",
+                        fn.line, fn.col)
             if self.unresolved:
                 # An empty array literal no use in this function
                 # constrained: inference found no element type.
@@ -5735,8 +5906,9 @@ class Checker:
 
 
 def check(program, require_main=True, freestanding=False, dump_error_sets=False,
-          target=None, dump_tail_calls=False):
+          target=None, dump_tail_calls=False, dump_contracts=False):
     Checker(program, freestanding,
             dump_error_sets=dump_error_sets,
             target=target,
-            dump_tail_calls=dump_tail_calls).check(require_main=require_main)
+            dump_tail_calls=dump_tail_calls,
+            dump_contracts=dump_contracts).check(require_main=require_main)

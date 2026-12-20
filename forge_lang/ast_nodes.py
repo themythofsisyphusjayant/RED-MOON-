@@ -57,6 +57,15 @@ class FuncDef:
     # stripped. Last field (after defaults) so positional
     # construction in generators.py keeps working.
     variadic: int = -1
+    # Contracts v1: the requires/ensures clause expressions
+    # (None when absent). After variadic so positional
+    # construction in generators.py keeps working. Generic
+    # instantiations deepcopy the FuncDef, so specs carry the
+    # clauses; contract_origin (stamped on specs by the
+    # checker) keeps blame messages naming the function as
+    # written, not the mangled instantiation.
+    requires: object = None
+    ensures: object = None
 
 
 @dataclass
@@ -694,3 +703,54 @@ class UnaryOp:
     expr: object
     line: int
     col: int
+
+
+# ------------------------------------------------------------------
+# Contracts v1: contract-expression purity. A clause may mention
+# parameters (and `result` in ensures), literals, arithmetic,
+# comparisons, &&/||/!, len(...), field reads and index reads —
+# nothing else. No user calls, no IO, no mutation, no spawn, no
+# `?`. Checked at parse time in both compilers so no later
+# transform can desugar an impure form into an accepted one.
+# Returns (message, line, col) for the first violation, or None.
+# ------------------------------------------------------------------
+
+_CONTRACT_BINOPS = {"+", "-", "*", "/", "%",
+                    "==", "!=", "<", "<=", ">", ">=",
+                    "&&", "||"}
+
+
+def contract_purity_error(expr, allow_result):
+    if isinstance(expr, (IntLit, FloatLit, StrLit, BoolLit)):
+        return None
+    if isinstance(expr, Var):
+        if expr.name == "result" and not allow_result:
+            return ("'result' is only available in an ensures clause",
+                    expr.line, expr.col)
+        return None
+    if isinstance(expr, BinOp):
+        if expr.op not in _CONTRACT_BINOPS:
+            return ("contract expression must be pure in v1",
+                    expr.line, expr.col)
+        return (contract_purity_error(expr.left, allow_result)
+                or contract_purity_error(expr.right, allow_result))
+    if isinstance(expr, UnaryOp):
+        if expr.op not in ("-", "!"):
+            return ("contract expression must be pure in v1",
+                    expr.line, expr.col)
+        return contract_purity_error(expr.expr, allow_result)
+    if isinstance(expr, Call):
+        # len(...) is the one pure builtin a clause may use.
+        if expr.name != "len" or len(expr.args) != 1:
+            return ("contract expression must be pure in v1",
+                    expr.line, expr.col)
+        return contract_purity_error(expr.args[0], allow_result)
+    if isinstance(expr, FieldAccess):
+        return contract_purity_error(expr.base, allow_result)
+    if isinstance(expr, TupleIndex):
+        return contract_purity_error(expr.base, allow_result)
+    if isinstance(expr, Index):
+        return (contract_purity_error(expr.base, allow_result)
+                or contract_purity_error(expr.index, allow_result))
+    return ("contract expression must be pure in v1",
+            getattr(expr, "line", 0), getattr(expr, "col", 0))
