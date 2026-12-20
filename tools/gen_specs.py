@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Generate specs/stdlib.md: the contracted stdlib surface,
+readable without reading the bodies.
+
+Specs separation (slice 3 of the Rattle programme, 20 Dec
+2026): every top-level stdlib function carrying a contract
+(`requires` / `ensures`) and/or a declared effect level gets
+one entry in specs/stdlib.md — signature, clauses, declared
+level, and the inferred effect level — so the promise a
+caller relies on can be read in one place. The file is
+GENERATED from the .fg sources; tests/test_specs_v1.py
+regenerates it and byte-compares, so specs cannot silently
+drift from source.
+
+Extraction uses the real parser (forge_lang.parser), not
+regex: clause expressions are rendered back with the
+formatter's fmt_expr, so what the spec shows is what the
+checker parsed. The inferred level comes from running the
+checker + effect analysis on the module standalone (the
+same summaries `qasida check --dump-effects` prints); a
+module that does not check standalone (e.g. it relies on
+an importer for a name) is reported as `unknown` rather
+than guessed — and if it later starts checking, the spec
+changes and the drift test forces a regeneration.
+
+Output is deterministic: modules and functions sorted by
+name, no timestamps, no absolute paths.
+
+Usage:
+    python3 tools/gen_specs.py            # rewrite specs/stdlib.md
+    python3 tools/gen_specs.py --check    # exit 1 if specs/ is stale
+    python3 tools/gen_specs.py --stdout   # print, write nothing
+"""
+import argparse
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from forge_lang.parser import parse          # noqa: E402
+from forge_lang.pretty import fmt_expr, fmt_params  # noqa: E402
+
+STDLIB_DIR = os.path.join(ROOT, "forge_lang", "stdlib")
+SPECS_PATH = os.path.join(ROOT, "specs", "stdlib.md")
+REGEN_CMD = "python3 tools/gen_specs.py"
+
+HEADER = """# Qasida stdlib specs — contracted functions
+
+<!-- GENERATED FILE — DO NOT EDIT.
+     Regenerate with: python3 tools/gen_specs.py
+     tests/test_specs_v1.py regenerates this file and
+     byte-compares it, so a hand edit (or a source change
+     without regeneration) fails the test suite. -->
+
+Every top-level standard-library function that carries a
+contract (`requires` / `ensures`) or a declared effect
+level, extracted from `forge_lang/stdlib/*.fg` so the
+promise can be read without reading the body.
+
+- `requires` is the caller's promise, checked at entry in
+  safe mode; breaking it blames the caller.
+- `ensures` is the callee's promise about `result`,
+  checked at every return; breaking it blames the callee.
+- The inferred effect level (`total` < `never_panics` <
+  `unconfined`) is what effect inference proves about the
+  body standalone: `total` never panics, does no IO and
+  terminates; `never_panics` cannot panic but may do IO
+  or loop; `unconfined` is the conservative default when
+  a panic source is unproved. `unknown` means the module
+  does not check standalone, so no level is claimed.
+  Ambient out-of-memory / stack overflow are outside the
+  ladder. A kept contract proves only the promise that
+  was written — this is a checked promise, not a proof
+  that the function computes the right answer.
+
+Functions without contracts or a declared level are not
+listed; their inferred levels are available per module
+via `qasida check --dump-effects <file>`.
+"""
+
+
+def collect(stdlib_dir=STDLIB_DIR):
+    """[(module, fn)] for every top-level stdlib function with
+    a contract clause or a declared effect, sorted by
+    (module, name). Parse failures propagate: a stdlib file
+    the parser cannot read is a bug, not a spec to skip."""
+    entries = []
+    for name in sorted(os.listdir(stdlib_dir)):
+        if not name.endswith(".fg"):
+            continue
+        path = os.path.join(stdlib_dir, name)
+        with open(path, encoding="utf-8") as f:
+            prog = parse(f.read())
+        for fn in prog.funcs:
+            if getattr(fn, "is_extern", False):
+                continue
+            if (fn.requires is not None or fn.ensures is not None
+                    or fn.effect is not None):
+                entries.append((name, fn))
+    entries.sort(key=lambda e: (e[0], e[1].name))
+    return entries
+
+
+def inferred_levels(module_path):
+    """{fn name: level name} from checking one module
+    standalone, or None if it does not check standalone.
+    Same summaries --dump-effects prints (Checker runs the
+    effect analysis on every check)."""
+    from forge_lang.checker import Checker, make_target
+    from forge_lang.compiler import load_program
+    from forge_lang.effects import LEVEL_NAMES
+    from forge_lang.errors import ForgeError
+    try:
+        program = load_program(module_path)
+        checker = Checker(program, target=make_target("native"))
+        checker.check(require_main=False)
+    except ForgeError:
+        return None
+    return {name: LEVEL_NAMES[level]
+            for name, level in checker.effect_levels.items()}
+
+
+def signature(fn):
+    type_params = ""
+    if fn.type_params:
+        type_params = "<" + ", ".join(fn.type_params) + ">"
+    params = fmt_params(fn.params, fn.defaults, fn.variadic)
+    ret = f" -> {fn.ret}" if fn.ret != "void" else ""
+    return f"fn {fn.name}{type_params}({params}){ret}"
+
+
+def render(entries, stdlib_dir=STDLIB_DIR):
+    levels_by_module = {}
+    for module, _fn in entries:
+        if module not in levels_by_module:
+            levels_by_module[module] = inferred_levels(
+                os.path.join(stdlib_dir, module))
+    lines = [HEADER]
+    lines.append(f"{len(entries)} contracted/declared "
+                 f"function(s) in "
+                 f"{len(levels_by_module)} module(s).\n")
+    current = None
+    for module, fn in entries:
+        if module != current:
+            current = module
+            lines.append(f"## `forge_lang/stdlib/{module}`\n")
+        lines.append(f"### `{fn.name}`\n")
+        lines.append("```qasida")
+        lines.append(signature(fn))
+        if fn.requires is not None:
+            lines.append(f"    requires {fmt_expr(fn.requires)}")
+        if fn.ensures is not None:
+            lines.append(f"    ensures {fmt_expr(fn.ensures)}")
+        if fn.effect is not None:
+            lines.append(f"    effect {fn.effect}")
+        lines.append("```\n")
+        levels = levels_by_module[module]
+        if levels is None or fn.name not in levels:
+            inferred = "unknown (module does not check standalone)"
+        else:
+            inferred = f"`{levels[fn.name]}`"
+        declared = f"`{fn.effect}`" if fn.effect else "none"
+        lines.append(f"- Declared effect: {declared}")
+        lines.append(f"- Inferred effect: {inferred}\n")
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def generate(stdlib_dir=STDLIB_DIR):
+    return render(collect(stdlib_dir), stdlib_dir)
+
+
+def check(specs_path=SPECS_PATH, stdlib_dir=STDLIB_DIR):
+    """(ok, message): byte-compare committed specs against a
+    fresh regeneration. The message names the first
+    differing line so the drift is visible, not just felt."""
+    fresh = generate(stdlib_dir)
+    if not os.path.exists(specs_path):
+        return False, f"{specs_path} does not exist; run: {REGEN_CMD}"
+    with open(specs_path, encoding="utf-8") as f:
+        committed = f.read()
+    if committed == fresh:
+        return True, "specs up to date"
+    old = committed.splitlines()
+    new = fresh.splitlines()
+    for i, (a, b) in enumerate(zip(old, new), 1):
+        if a != b:
+            return False, (f"specs drift at line {i}:\n"
+                           f"  committed: {a}\n"
+                           f"  generated: {b}\n"
+                           f"regenerate with: {REGEN_CMD}")
+    return False, (f"specs drift: committed {len(old)} lines, "
+                   f"generated {len(new)} lines; "
+                   f"regenerate with: {REGEN_CMD}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--check", action="store_true",
+                    help="exit 1 if specs/stdlib.md is stale")
+    ap.add_argument("--stdout", action="store_true",
+                    help="print the generated specs, write nothing")
+    args = ap.parse_args(argv)
+    if args.check:
+        ok, message = check()
+        print(message)
+        return 0 if ok else 1
+    text = generate()
+    if args.stdout:
+        print(text, end="")
+        return 0
+    os.makedirs(os.path.dirname(SPECS_PATH), exist_ok=True)
+    with open(SPECS_PATH, "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"wrote {os.path.relpath(SPECS_PATH, ROOT)} "
+          f"({len(collect())} entries)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

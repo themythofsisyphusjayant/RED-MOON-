@@ -179,6 +179,21 @@ calls widen to `unconfined`, and a generic function gets one
 template summary. This is a checked promise about panic/IO
 reachability, not a verified language.
 
+### Reading the specs
+
+You do not have to read a stdlib body to know its
+promise. `specs/stdlib.md` collects every contracted or
+effect-declared stdlib function — signature, clauses,
+declared and inferred effect levels — in one generated
+file. It is extracted from the sources by
+`python3 tools/gen_specs.py`, never hand-edited: the
+test suite regenerates it and byte-compares, so if a
+contract changes and the specs are not regenerated, the
+tests fail instead of the specs quietly lying. After
+changing a contracted stdlib function, rerun
+`python3 tools/gen_specs.py` and commit the result with
+the source change.
+
 One warning from experience: do not name a function `double`
 (or `float`, `int`, `char`, ...). Those are C keywords, and
 the compiler rejects them with "is a C keyword ... rename it"

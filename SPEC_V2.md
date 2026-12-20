@@ -212,6 +212,26 @@ Declarations are top-level only in v1; methods, generics
 (one template summary), and closures are inferred under the
 rules in the design brief.
 
+### 6d. Specs separation
+
+The contracted standard-library surface lives apart from
+the code: `specs/stdlib.md` lists every top-level stdlib
+function carrying a contract or a declared effect level —
+signature, `requires`/`ensures` clauses, declared level
+and inferred level — so the promise can be read without
+reading the body. It is generated from the `.fg` sources
+by `python3 tools/gen_specs.py` (real parser, clause text
+rendered by the formatter, inferred levels from the same
+analysis `--dump-effects` prints; a module that does not
+check standalone is listed as `unknown`, never guessed).
+Do not hand-edit it: `tests/test_specs_v1.py` regenerates
+the file and byte-compares it, so a source change without
+regeneration, or a hand edit, fails the test suite.
+Regenerate after changing any contracted stdlib function
+with `python3 tools/gen_specs.py` (`--check` verifies
+without writing). Only top-level functions are listed,
+matching the v1 contract/effect declaration scope.
+
 ## 7. What v2 deliberately lacks (next phases)
 
 Generics (which `Option`/`Result` depend on), concurrency
