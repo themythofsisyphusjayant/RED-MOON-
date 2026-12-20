@@ -8,6 +8,43 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Agent skill v1 (20 Dec 2026): `skills/qasida/SKILL.md`
+  teaches AI models to write correct Qasida — run/check/fmt
+  commands (hosted compiler default, `--python` first for
+  the Python compiler, `--dump-contracts`/`--dump-effects`,
+  fast mode promises trusted), the core rules and verified
+  gotchas (no null/coercion, immutable parameters, `println`
+  cannot print arrays/structs, float `%.6g`, no `str + int`,
+  no string `<` — `str_compare`, `&&` short-circuits,
+  `assert` needs a message, `write_file`'s result must be
+  bound, `read_line` returns `""` at EOF, `push` growth is
+  copy-on-write), contracts (`requires`/`ensures`/`effect`
+  clause order, caller/callee blame, pure clauses,
+  top-level-only v1, big32/WASM/CUDA rejection), the effect
+  ladder, `specs/stdlib.md` regeneration, the hosted
+  compiler's cwd-relative stdlib-import gap named honestly,
+  and the verified-checkpoint workflow. Every complete
+  example is machine-checked: `tests/test_agent_skill_v1.py`
+  extracts the 13 fenced `qasida` programs, runs each under
+  both compilers against pinned `// expect:` stdout (plus
+  exit/stderr/stdin pins), `fmt --check`s them, and
+  counts/skips the 2 declared `qasida-fragment` blocks
+  (fragments may not hide a `main`). Examples cover
+  hello/main, functions/generics/lambda, defaults/named/
+  variadic, control flow, arrays, strings, structs/methods,
+  enums/match, `Result`/`?`, contracts+effect, file IO,
+  stdin/`parse_int`/`assert`, and `fail`. No language
+  semantics or compiler change. Own test 64/64 ALL PASS
+  both compilers; corpus 99/99; regression 62/62;
+  full suite not rerun to completion (no compiler/stdlib
+  change; baseline 230/238 hosted on the parent tree;
+  partial run 40 pass of 42 logged files, fails only the
+  known `test_checked_casts_v1` and a 600s harness timeout
+  on the known-flake `run_tests.py`); bootstrap/ASan not
+  applicable (no hosted `.fg` or codegen change).
+  Pointers from README and `docs/TOUR.md`. Top-500 HAVE stays 428/500 — the
+  agent skill is not a catalog item.
+
 - Specs separation v1 (20 Dec 2026): the contracted
   stdlib surface now lives apart from the code in
   `specs/stdlib.md` — every top-level stdlib function

@@ -97,7 +97,7 @@ qasida build examples/benchmark.fg -o bench
 python3 forge.py test   # full test suite
 ```
 
-New to programming? Start here, in simple words: [docs/HIGH_SCHOOL_GUIDE.md](docs/HIGH_SCHOOL_GUIDE.md). For a guided tour of the language, see [docs/TOUR.md](docs/TOUR.md).
+New to programming? Start here, in simple words: [docs/HIGH_SCHOOL_GUIDE.md](docs/HIGH_SCHOOL_GUIDE.md). For a guided tour of the language, see [docs/TOUR.md](docs/TOUR.md). Writing Qasida with an AI agent? Point it at [skills/qasida/SKILL.md](skills/qasida/SKILL.md) — the in-repo agent skill: verified examples (extracted and run under both compilers by `tests/test_agent_skill_v1.py`), the gotchas that break model-written code, contracts/effect levels, and the verified-checkpoint workflow.
 
 ## Language in 30 seconds
 

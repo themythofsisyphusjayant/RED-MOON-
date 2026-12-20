@@ -372,6 +372,9 @@ aborts. Declare the interface first with WIT
 ## Where next
 
 - The full reference: `docs/BOOK.md`, `SPEC_V2.md`.
+- Writing Qasida with an AI agent: `skills/qasida/SKILL.md`
+  — verified examples, gotchas, contracts/effect levels,
+  and the verified-checkpoint workflow.
 - Packages: `qasida pkg init / publish / add` — see
   `docs/ECOSYSTEM.md` (30 seed packages).
 - The HTTP server, ML stack, and big32 RISC-V backend: also in
