@@ -14480,6 +14480,8 @@ fn assurance_analyze(state: EffectState, counts: ContractCounts, dump: bool) -> 
         let mut rr: int = 0;
         let mut ep: int = 0;
         let mut er: int = 0;
+        let mut res_req: str = "";
+        let mut res_ens: str = "";
         let mut ci: int = 0;
         while ci < len(counts.names) {
             if counts.names[ci] == state.names[i] {
@@ -14487,6 +14489,8 @@ fn assurance_analyze(state: EffectState, counts: ContractCounts, dump: bool) -> 
                 rr = counts.rr[ci];
                 ep = counts.ep[ci];
                 er = counts.er[ci];
+                res_req = counts.res_req[ci];
+                res_ens = counts.res_ens[ci];
             }
             ci = ci + 1;
         }
@@ -14497,9 +14501,9 @@ fn assurance_analyze(state: EffectState, counts: ContractCounts, dump: bool) -> 
             }
             if tail == "" && level == "proved" && has_req && rr > 0 {
                 if rr == 1 {
-                    tail = "1 requires call site is runtime-checked (witness: requires PROVED at " + itoa(rp) + " call sites, RUNTIME at " + itoa(rr) + ")";
+                    tail = "1 requires call site is runtime-checked (witness: requires PROVED at " + itoa(rp) + " call sites, RUNTIME at " + itoa(rr) + ")" + res_req;
                 } else {
-                    tail = itoa(rr) + " requires call sites are runtime-checked (witness: requires PROVED at " + itoa(rp) + " call sites, RUNTIME at " + itoa(rr) + ")";
+                    tail = itoa(rr) + " requires call sites are runtime-checked (witness: requires PROVED at " + itoa(rp) + " call sites, RUNTIME at " + itoa(rr) + ")" + res_req;
                 }
             }
             if tail == "" && level == "proved" && has_req && rp + rr == 0 {
@@ -14507,9 +14511,9 @@ fn assurance_analyze(state: EffectState, counts: ContractCounts, dump: bool) -> 
             }
             if tail == "" && level == "proved" && has_ens && er > 0 {
                 if er == 1 {
-                    tail = "1 ensures return site is runtime-checked (witness: ensures PROVED at " + itoa(ep) + " return sites, RUNTIME at " + itoa(er) + ")";
+                    tail = "1 ensures return site is runtime-checked (witness: ensures PROVED at " + itoa(ep) + " return sites, RUNTIME at " + itoa(er) + ")" + res_ens;
                 } else {
-                    tail = itoa(er) + " ensures return sites are runtime-checked (witness: ensures PROVED at " + itoa(ep) + " return sites, RUNTIME at " + itoa(er) + ")";
+                    tail = itoa(er) + " ensures return sites are runtime-checked (witness: ensures PROVED at " + itoa(ep) + " return sites, RUNTIME at " + itoa(er) + ")" + res_ens;
                 }
             }
             if tail == "" && level == "proved" && has_ens && ep + er == 0 {
@@ -15516,6 +15520,465 @@ fn contract_provably_false(e: Node, subst: ContractSubst) -> bool {
     return contract_prove(contract_prover_from_facts(facts), e, false, subst);
 }
 
+
+// ---------- counterexample errors v1 ----------
+// Hosted mirror of contracts.py counterexample_suffix: when a
+// clause is not proved where proof is required (assurance
+// proved residue) or is provably false as written (default
+// argument vs requires), show concrete values WHERE the
+// prover's facts support them. Certain (every atom
+// exact-known, clause false on those values), possible
+// (consistent with every known fact, may not be reachable),
+// or the honest no-counterexample suffix. Bounded search:
+// <= 6 atoms, <= 50000 assignments, magnitudes <= 10^9.
+// Every shown assignment is machine-checked by evaluating
+// the clause on the values.
+
+fn ce_none() -> str {
+    return "; no counterexample found; not proved";
+}
+
+fn ce_add_atom(state0: CeAtoms, e: Node, is_bool: bool) -> CeAtoms {
+    let mut state: CeAtoms = state0;
+    let label: str = contract_render_term(e, contract_empty_subst());
+    let mut i: int = 0;
+    while i < len(state.labels) {
+        if state.labels[i] == label {
+            if is_bool {
+                state.bools[i] = true;
+            }
+            return state;
+        }
+        i = i + 1;
+    }
+    push(state.labels, label);
+    push(state.nodes, e);
+    push(state.bools, is_bool);
+    return state;
+}
+
+fn ce_walk_inner(state0: CeAtoms, e: Node) -> CeAtoms {
+    let mut state: CeAtoms = state0;
+    if e.kind == 36 {
+        state = ce_walk(state, e.kids[1], false);
+        state = ce_walk_inner(state, e.kids[0]);
+    } else if e.kind == 32 || e.kind == 37 {
+        state = ce_walk_inner(state, e.kids[0]);
+    } else if e.kind == 35 {
+        let mut i: int = 0;
+        while i < len(e.kids) {
+            state = ce_walk_inner(state, e.kids[i]);
+            i = i + 1;
+        }
+    }
+    return state;
+}
+
+fn ce_walk(state0: CeAtoms, e: Node, bool_ctx: bool) -> CeAtoms {
+    let mut state: CeAtoms = state0;
+    if e.kind == 25 {
+        if !contract_int_lit_exact(e) || e.ival > 1000000000 || e.ival < 0 - 1000000000 {
+            state.supported = false;
+        } else {
+            let mut found: bool = false;
+            let mut i: int = 0;
+            while i < len(state.lits) {
+                if state.lits[i] == e.ival {
+                    found = true;
+                }
+                i = i + 1;
+            }
+            if !found {
+                push(state.lits, e.ival);
+            }
+        }
+        return state;
+    }
+    if e.kind == 28 {
+        return state;
+    }
+    if e.kind == 40 {
+        if e.name == "&&" || e.name == "||" {
+            state = ce_walk(state, e.kids[0], true);
+            state = ce_walk(state, e.kids[1], true);
+        } else if e.name == "<" || e.name == "<=" || e.name == ">" || e.name == ">=" || e.name == "==" || e.name == "!=" {
+            state = ce_walk(state, e.kids[0], e.kids[1].kind == 28);
+            state = ce_walk(state, e.kids[1], e.kids[0].kind == 28);
+        } else if e.name == "+" || e.name == "-" || e.name == "*" || e.name == "/" || e.name == "%" {
+            state = ce_walk(state, e.kids[0], false);
+            state = ce_walk(state, e.kids[1], false);
+        } else {
+            state.supported = false;
+        }
+        return state;
+    }
+    if e.kind == 41 {
+        if e.name == "!" {
+            state = ce_walk(state, e.kids[0], true);
+        } else if e.name == "-" {
+            state = ce_walk(state, e.kids[0], false);
+        } else {
+            state.supported = false;
+        }
+        return state;
+    }
+    if e.kind == 34 || e.kind == 32 || e.kind == 37 || e.kind == 36 {
+        state = ce_add_atom(state, e, bool_ctx);
+        state = ce_walk_inner(state, e);
+        return state;
+    }
+    if e.kind == 35 && (e.name == "len" || e.name == "old") && len(e.kids) == 1 {
+        state = ce_add_atom(state, e, false);
+        state = ce_walk_inner(state, e.kids[0]);
+        return state;
+    }
+    state.supported = false;
+    return state;
+}
+
+// Evaluate a clause on atom values: [tag, value], tag 0
+// invalid, 1 int, 2 bool. Division truncates toward zero
+// (C semantics, matching the Python mirror); overflow
+// guards invalidate the assignment.
+fn ce_eval(e: Node, labels: [str], vals: [int], bools: [bool]) -> [int] {
+    if e.kind == 25 {
+        return [1, e.ival];
+    }
+    if e.kind == 28 {
+        if e.bval {
+            return [2, 1];
+        }
+        return [2, 0];
+    }
+    if e.kind == 34 || e.kind == 32 || e.kind == 37 || e.kind == 36 || (e.kind == 35 && (e.name == "len" || e.name == "old")) {
+        let label: str = contract_render_term(e, contract_empty_subst());
+        let mut i: int = 0;
+        while i < len(labels) {
+            if labels[i] == label {
+                if bools[i] {
+                    return [2, vals[i]];
+                }
+                return [1, vals[i]];
+            }
+            i = i + 1;
+        }
+        return [0, 0];
+    }
+    if e.kind == 41 {
+        let v: [int] = ce_eval(e.kids[0], labels, vals, bools);
+        if v[0] == 0 {
+            return v;
+        }
+        if e.name == "!" {
+            if v[1] == 0 {
+                return [2, 1];
+            }
+            return [2, 0];
+        }
+        if e.name == "-" {
+            return [1, 0 - v[1]];
+        }
+        return [0, 0];
+    }
+    if e.kind == 40 {
+        let left: [int] = ce_eval(e.kids[0], labels, vals, bools);
+        let right: [int] = ce_eval(e.kids[1], labels, vals, bools);
+        if left[0] == 0 || right[0] == 0 {
+            return [0, 0];
+        }
+        if e.name == "&&" {
+            if left[1] != 0 && right[1] != 0 {
+                return [2, 1];
+            }
+            return [2, 0];
+        }
+        if e.name == "||" {
+            if left[1] != 0 || right[1] != 0 {
+                return [2, 1];
+            }
+            return [2, 0];
+        }
+        if e.name == "<" {
+            if left[1] < right[1] { return [2, 1]; }
+            return [2, 0];
+        }
+        if e.name == "<=" {
+            if left[1] <= right[1] { return [2, 1]; }
+            return [2, 0];
+        }
+        if e.name == ">" {
+            if left[1] > right[1] { return [2, 1]; }
+            return [2, 0];
+        }
+        if e.name == ">=" {
+            if left[1] >= right[1] { return [2, 1]; }
+            return [2, 0];
+        }
+        if e.name == "==" {
+            if left[1] == right[1] { return [2, 1]; }
+            return [2, 0];
+        }
+        if e.name == "!=" {
+            if left[1] != right[1] { return [2, 1]; }
+            return [2, 0];
+        }
+        let mut out: int = 0;
+        if e.name == "+" {
+            if (left[1] > 0 && right[1] > 4000000000000000000 - left[1]) || (left[1] < 0 && right[1] < 0 - 4000000000000000000 - left[1]) {
+                return [0, 0];
+            }
+            out = left[1] + right[1];
+        } else if e.name == "-" {
+            if (right[1] < 0 && left[1] > 4000000000000000000 + right[1]) || (right[1] > 0 && left[1] < 0 - 4000000000000000000 + right[1]) {
+                return [0, 0];
+            }
+            out = left[1] - right[1];
+        } else if e.name == "*" {
+            let mut aa: int = left[1];
+            if aa < 0 { aa = 0 - aa; }
+            let mut bb: int = right[1];
+            if bb < 0 { bb = 0 - bb; }
+            if aa != 0 && bb > 4000000000000000000 / aa {
+                return [0, 0];
+            }
+            out = left[1] * right[1];
+        } else if e.name == "/" {
+            if right[1] == 0 {
+                return [0, 0];
+            }
+            out = left[1] / right[1];
+        } else if e.name == "%" {
+            if right[1] == 0 {
+                return [0, 0];
+            }
+            out = left[1] % right[1];
+        } else {
+            return [0, 0];
+        }
+        if out > 4000000000000000000 || out < 0 - 4000000000000000000 {
+            return [0, 0];
+        }
+        return [1, out];
+    }
+    return [0, 0];
+}
+
+fn ce_push_cand(cands0: [int], v: int) -> [int] {
+    let mut cands: [int] = cands0;
+    let mut i: int = 0;
+    while i < len(cands) {
+        if cands[i] == v {
+            return cands;
+        }
+        i = i + 1;
+    }
+    push(cands, v);
+    return cands;
+}
+
+fn counterexample_suffix(clause: Node, facts: [ContractFact], subst: ContractSubst) -> str {
+    let mut atoms: CeAtoms = CeAtoms { labels: [], nodes: [], bools: [], lits: [], supported: true };
+    atoms = ce_walk(atoms, clause, true);
+    if !atoms.supported || len(atoms.labels) > 6 {
+        return ce_none();
+    }
+    let prover: ContractProver = contract_prover_from_facts(facts);
+    if prover.inconsistent {
+        return ce_none();
+    }
+    let n: int = len(atoms.labels);
+    let mut cand_vals: [int] = [];
+    let mut cand_off: [int] = [];
+    let mut cand_len: [int] = [];
+    let mut form_terms: [str] = [];
+    let mut form_offs: [int] = [];
+    let mut form_ok: [bool] = [];
+    let mut atom_bools: [bool] = [];
+    let mut all_exact: bool = true;
+    let mut ai: int = 0;
+    while ai < n {
+        let node: Node = atoms.nodes[ai];
+        let known_bool: int = contract_bool_value(prover, node, subst);
+        push(cand_off, len(cand_vals));
+        if atoms.bools[ai] || known_bool >= 0 {
+            push(atom_bools, true);
+            push(form_terms, "");
+            push(form_offs, 0);
+            push(form_ok, false);
+            if known_bool >= 0 {
+                push(cand_vals, known_bool);
+                push(cand_len, 1);
+            } else {
+                all_exact = false;
+                push(cand_vals, 0);
+                push(cand_vals, 1);
+                push(cand_len, 2);
+            }
+        } else {
+            push(atom_bools, false);
+            let form: ContractForm = contract_linear_form(node, subst);
+            push(form_terms, form.term);
+            push(form_offs, form.off);
+            push(form_ok, form.ok);
+            let mut bounds: ContractBounds = contract_interval(prover, form);
+            if form.ok && starts_with(form.term, "len(") {
+                if !bounds.has_lo || bounds.lo < 0 {
+                    bounds.has_lo = true;
+                    bounds.lo = 0;
+                }
+            }
+            if bounds.has_lo && bounds.has_hi && bounds.lo == bounds.hi {
+                if bounds.lo > 1000000000 || bounds.lo < 0 - 1000000000 {
+                    return ce_none();
+                }
+                push(cand_vals, bounds.lo);
+                push(cand_len, 1);
+            } else {
+                all_exact = false;
+                let mut cands: [int] = [];
+                cands = ce_push_cand(cands, 0);
+                cands = ce_push_cand(cands, 1);
+                cands = ce_push_cand(cands, 0 - 1);
+                if bounds.has_lo && bounds.lo <= 1000000000 && bounds.lo >= 0 - 1000000000 {
+                    cands = ce_push_cand(cands, bounds.lo);
+                }
+                if bounds.has_hi && bounds.hi <= 1000000000 && bounds.hi >= 0 - 1000000000 {
+                    cands = ce_push_cand(cands, bounds.hi);
+                }
+                let mut li: int = 0;
+                while li < len(atoms.lits) && li < 8 {
+                    cands = ce_push_cand(cands, atoms.lits[li] - 1);
+                    cands = ce_push_cand(cands, atoms.lits[li]);
+                    cands = ce_push_cand(cands, atoms.lits[li] + 1);
+                    li = li + 1;
+                }
+                // Insertion sort ascending, then interval filter.
+                let mut si: int = 1;
+                while si < len(cands) {
+                    let mut sj: int = si;
+                    while sj > 0 && cands[sj - 1] > cands[sj] {
+                        let tmp: int = cands[sj - 1];
+                        cands[sj - 1] = cands[sj];
+                        cands[sj] = tmp;
+                        sj = sj - 1;
+                    }
+                    si = si + 1;
+                }
+                let mut kept: int = 0;
+                let mut ci: int = 0;
+                while ci < len(cands) {
+                    if (!bounds.has_lo || cands[ci] >= bounds.lo) && (!bounds.has_hi || cands[ci] <= bounds.hi) {
+                        push(cand_vals, cands[ci]);
+                        kept = kept + 1;
+                    }
+                    ci = ci + 1;
+                }
+                if kept == 0 {
+                    return ce_none();
+                }
+                push(cand_len, kept);
+            }
+        }
+        ai = ai + 1;
+    }
+    let mut idx: [int] = [];
+    let mut ii: int = 0;
+    while ii < n {
+        push(idx, 0);
+        ii = ii + 1;
+    }
+    let mut combos: int = 0;
+    while true {
+        if combos >= 50000 {
+            return ce_none();
+        }
+        combos = combos + 1;
+        let mut vals: [int] = [];
+        let mut vi: int = 0;
+        while vi < n {
+            push(vals, cand_vals[cand_off[vi] + idx[vi]]);
+            vi = vi + 1;
+        }
+        let mut consistent: bool = true;
+        let mut pi: int = 0;
+        while pi < n && consistent {
+            let mut pj: int = 0;
+            while pj < n && consistent {
+                if form_ok[pi] && form_ok[pj] {
+                    let bound: ContractForm = contract_dist_get(prover, form_terms[pi], form_terms[pj]);
+                    if bound.ok && (vals[pi] - form_offs[pi]) - (vals[pj] - form_offs[pj]) > bound.off {
+                        consistent = false;
+                    }
+                }
+                pj = pj + 1;
+            }
+            pi = pi + 1;
+        }
+        let mut di: int = 0;
+        while di < len(prover.dlt) && consistent {
+            let mut li2: int = 0 - 1;
+            let mut lj2: int = 0 - 1;
+            let mut ki: int = 0;
+            while ki < n {
+                if form_ok[ki] && form_terms[ki] == prover.dlt[di] && li2 < 0 {
+                    li2 = ki;
+                }
+                if form_ok[ki] && form_terms[ki] == prover.drt[di] && lj2 < 0 {
+                    lj2 = ki;
+                }
+                ki = ki + 1;
+            }
+            if li2 >= 0 && lj2 >= 0 && vals[li2] - form_offs[li2] + prover.dlo[di] == vals[lj2] - form_offs[lj2] + prover.dro[di] {
+                consistent = false;
+            }
+            di = di + 1;
+        }
+        if consistent {
+            let got: [int] = ce_eval(clause, atoms.labels, vals, atom_bools);
+            if got[0] == 2 && got[1] == 0 {
+                let mut shown: str = "";
+                let mut si2: int = 0;
+                while si2 < n {
+                    if si2 > 0 {
+                        shown = shown + ", ";
+                    }
+                    shown = shown + atoms.labels[si2] + " = ";
+                    if atom_bools[si2] {
+                        if vals[si2] != 0 {
+                            shown = shown + "true";
+                        } else {
+                            shown = shown + "false";
+                        }
+                    } else {
+                        shown = shown + itoa(vals[si2]);
+                    }
+                    si2 = si2 + 1;
+                }
+                if all_exact {
+                    if shown == "" {
+                        return "; counterexample: the clause is false as written";
+                    }
+                    return "; counterexample: " + shown;
+                }
+                return "; possible counterexample: " + shown + " (consistent with the known facts; the prover cannot rule it out)";
+            }
+        }
+        let mut pos: int = n - 1;
+        while pos >= 0 {
+            idx[pos] = idx[pos] + 1;
+            if idx[pos] < cand_len[pos] {
+                break;
+            }
+            idx[pos] = 0;
+            pos = pos - 1;
+        }
+        if pos < 0 {
+            return ce_none();
+        }
+    }
+    return ce_none();
+}
+
 // Intervals a requires clause proves about its parameters,
 // for seeding codegen's overflow facts. Only plain variable
 // terms with a literal bound on at least one side; open ends
@@ -15898,6 +16361,29 @@ fn contract_mark_aux(state0: ContractState, node: Node, aux: int) -> ContractSta
     push(state.mark_lines, node.line);
     push(state.mark_cols, node.col);
     push(state.mark_aux, aux);
+    return state;
+}
+
+// Counterexamples v1: keep the first counted runtime
+// site's counterexample suffix per clause.
+fn contract_record_residue(state0: ContractState, name: str, is_req: bool, clause: Node, facts: [ContractFact], subst: ContractSubst) -> ContractState {
+    let mut state: ContractState = state0;
+    if !state.counted {
+        return state;
+    }
+    let mut i: int = 0;
+    while i < len(state.counts.names) {
+        if state.counts.names[i] == name {
+            if is_req && state.counts.res_req[i] == "" {
+                state.counts.res_req[i] = counterexample_suffix(clause, facts, subst);
+            }
+            if !is_req && state.counts.res_ens[i] == "" {
+                state.counts.res_ens[i] = counterexample_suffix(clause, facts, subst);
+            }
+            return state;
+        }
+        i = i + 1;
+    }
     return state;
 }
 
@@ -16430,6 +16916,20 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
                 ai3 = ai3 + 1;
             }
             state = contract_count_call(state, call2, false);
+            let dcallee: Node = contract_find_fn(state.prog, call2.name);
+            if dcallee.kind == 2 {
+                let dreq: Node = contract_clause(dcallee, 55);
+                if dreq.kind == 55 {
+                    let dresolved: ContractArgs = contract_resolved_args(call2, dcallee);
+                    let mut dsubst: ContractSubst = contract_empty_subst();
+                    if dresolved.ok {
+                        let dnames: [str] = contract_param_names(dcallee);
+                        dsubst = contract_build_subst(dnames, dresolved.args, contract_all_present(len(dnames)));
+                    }
+                    let no_facts: [ContractFact] = [];
+                    state = contract_record_residue(state, split_tparams(dcallee.name)[0], true, dreq.kids[0], no_facts, dsubst);
+                }
+            }
         } else {
             state = contract_walk_expr(state, call2, facts);
         }
@@ -16473,6 +16973,9 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
                         }
                     }
                     ci = ci + 1;
+                }
+                if !proved {
+                    state = contract_record_residue(state, state.current_name, false, state.current_ensures.kids[0], all_facts, subst);
                 }
             }
         }
@@ -16669,15 +17172,19 @@ fn contract_walk_expr(state0: ContractState, e: Node, facts: [ContractFact]) -> 
             if req_clause.kind == 55 {
                 let resolved: ContractArgs = contract_resolved_args(e, callee);
                 let mut proved: bool = false;
+                let mut subst2: ContractSubst = contract_empty_subst();
                 if resolved.ok {
                     let names: [str] = contract_param_names(callee);
-                    let subst: ContractSubst = contract_build_subst(names, resolved.args, contract_all_present(len(names)));
-                    proved = contract_prove_with_facts(facts, req_clause.kids[0], subst);
+                    subst2 = contract_build_subst(names, resolved.args, contract_all_present(len(names)));
+                    proved = contract_prove_with_facts(facts, req_clause.kids[0], subst2);
                 }
                 if proved {
                     state = contract_mark(state, e);
                 }
                 state = contract_count_call(state, e, proved);
+                if !proved {
+                    state = contract_record_residue(state, split_tparams(callee.name)[0], true, req_clause.kids[0], facts, subst2);
+                }
             }
         }
         return state;
@@ -16897,7 +17404,7 @@ fn contract_walk_fn(state0: ContractState, fn_node: Node, display: str) -> Contr
 // once; impl methods are walked for the calls inside them.
 // Returns the counts for --dump-contracts.
 fn contract_analyze(prog: Node) -> ContractCounts {
-    let mut counts: ContractCounts = ContractCounts { names: [], has_req: [], has_ens: [], rp: [], rr: [], ep: [], er: [], inv_names: [], inv_p: [], inv_r: [] };
+    let mut counts: ContractCounts = ContractCounts { names: [], has_req: [], has_ens: [], rp: [], rr: [], ep: [], er: [], inv_names: [], inv_p: [], inv_r: [], res_req: [], res_ens: [] };
     // Invariants v1: struct registry + invariant counts in
     // declaration order.
     let mut st_names: [str] = [];
@@ -16949,6 +17456,8 @@ fn contract_analyze(prog: Node) -> ContractCounts {
                 push(counts.rr, 0);
                 push(counts.ep, 0);
                 push(counts.er, 0);
+                push(counts.res_req, "");
+                push(counts.res_ens, "");
             }
         }
         i = i + 1;
@@ -17136,7 +17645,8 @@ fn contract_check_func(c0: HChecker, fn_node: Node) -> HChecker {
         if any_default {
             let subst: ContractSubst = contract_build_subst(names, args, present);
             if contract_provably_false(req_clause.kids[0], subst) {
-                fail_at(fn_node.line, fn_node.col, "default argument violates requires of '" + display + "' (" + req_clause.sval + ")");
+                let no_facts2: [ContractFact] = [];
+                fail_at(fn_node.line, fn_node.col, "default argument violates requires of '" + display + "' (" + req_clause.sval + ")" + counterexample_suffix(req_clause.kids[0], no_facts2, subst));
             }
         }
     }

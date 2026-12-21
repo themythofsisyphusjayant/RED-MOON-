@@ -295,7 +295,7 @@ fn import_source(path: str, dir: str) -> str {
 // program returns the previously emitted C verbatim, skipping
 // load + check + infer + codegen. See speed/step6_design.md.
 //
-// CACHE EPOCH RULE: bump the "step6i" literal in cache_prefix (and
+// CACHE EPOCH RULE: bump the "step6j" literal in cache_prefix (and
 // the seed constants in cache_seeds) on ANY change to the hosted
 // compiler sources. A stale epoch can serve C from an older
 // compiler. The version string is the backstop; the epoch is the
@@ -390,10 +390,11 @@ fn cache_digits_only(s: str) -> bool {
 // K1/K2 seeds, folding the freestanding flag, mode, and the Fix 1
 // B0 measurement toggles in so different flags never share a cache
 // filename. Bump the seed constants with the epoch (see the rule above).
-// (Epoch step6i, Capability effects: hosted compiler
-// gained `capabilities <set>` clauses + `capabilities
-// <set>;` directives + `--dump-capabilities`. Epoch
-// step6h was Assurance levels, step6g File-level effect
+// (Epoch step6j, Counterexample errors: hosted compiler
+// gained counterexample suffixes on assurance-residue and
+// default-argument errors plus runtime blame values. Epoch
+// step6i was Capability effects, step6h Assurance levels,
+// step6g File-level effect
 // defaults, step6f Old/new v1, step6e Invariants v1,
 // step6d Contracts v1.)
 // #47 backtraces: debug joins the mix (dbg*16) so a debug compile
@@ -421,12 +422,12 @@ fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflo
     if debug {
         dbg = 1;
     }
-    let mut k1: int = cache_mix(18660554, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 1000003);
-    let mut k2: int = cache_mix(507056864, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 999983);
+    let mut k1: int = cache_mix(18660555, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 1000003);
+    let mut k2: int = cache_mix(507056865, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 999983);
     return [k1, k2];
 }
 
-// Fingerprint prefix: version + epoch + flags. Bump "step6i" on
+// Fingerprint prefix: version + epoch + flags. Bump "step6j" on
 // ANY hosted-compiler change (see the rule above).
 // #47 backtraces: the debug flag joins the prefix (|dbg=0/1) so
 // old entries (no dbg segment) miss and debug/release entries
@@ -448,7 +449,7 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
     if debug {
         dbg = 1;
     }
-    return "QASIDA6|2.4.0|step6i|fs=" + itoa(fs) + "|mode=" + mode + "|nb=" + itoa(nb) + "|no=" + itoa(no) + "|dbg=" + itoa(dbg) + "|";
+    return "QASIDA6|2.4.0|step6j|fs=" + itoa(fs) + "|mode=" + mode + "|nb=" + itoa(nb) + "|no=" + itoa(no) + "|dbg=" + itoa(dbg) + "|";
 }
 
 // Best-effort file write for cache files: try the write, and if

@@ -522,6 +522,301 @@ def provably_false(expr, subst=None, subst_bool=None):
     return Prover([]).prove(expr, False, subst, subst_bool)
 
 
+# ------------------------------------------------------------------
+# Counterexample errors v1: when a clause is not proved where
+# proof is required (assurance `proved` residue) or is provably
+# false as written (default argument vs requires), show concrete
+# values WHERE the prover's facts support them. Three honest
+# outcomes, never fabricated values:
+#   certain  every atom exact-known and the clause false on
+#            those values ("counterexample: i = 5, len(xs) = 3")
+#   possible values consistent with every fact the prover
+#            holds that make the clause false, at least one
+#            atom not exact-known ("possible counterexample:
+#            ... (consistent with the known facts; the prover
+#            cannot rule it out)") — may not be reachable
+#   none     the bounded search found nothing ("no
+#            counterexample found; not proved")
+# Candidates come only from facts and the clause (exact values,
+# interval bounds, 0/1/-1, clause literals +-1). The search is
+# bounded (<= 6 atoms, <= 50000 assignments, magnitudes
+# <= 10^9 so the hosted mirror's int64 arithmetic cannot
+# overflow); float/string clauses and non-len/old calls widen
+# to "none". Every shown assignment is machine-checked here:
+# the clause is evaluated on the values and must be false.
+# The hosted checker mirrors this (counterexample_* in
+# examples/selfhost_check.fg); messages are byte-identical.
+# ------------------------------------------------------------------
+
+_CE_MAX_ATOMS = 6
+_CE_MAX_COMBOS = 50000
+_CE_MAX_MAG = 1000000000
+_CE_NONE = "; no counterexample found; not proved"
+
+
+def _ce_atoms(clause):
+    """(atoms, literals, supported): atoms are [label, expr,
+    is_bool] in first-appearance order, deduplicated by label;
+    literals are distinct int literals in appearance order."""
+    atoms = []
+    by_label = {}
+    literals = []
+    supported = [True]
+
+    def add_atom(expr, is_bool):
+        label = render_term(expr)
+        if label in by_label:
+            if is_bool:
+                by_label[label][2] = True
+            return
+        atom = [label, expr, is_bool]
+        by_label[label] = atom
+        atoms.append(atom)
+
+    def walk_inner(expr):
+        # Index subexpressions inside an atom are atoms of
+        # their own (xs[i] shows i too when it is a variable
+        # chain); the atom itself is recorded first.
+        if isinstance(expr, A.Index):
+            walk(expr.index, False)
+            walk_inner(expr.base)
+        elif isinstance(expr, (A.FieldAccess, A.TupleIndex)):
+            walk_inner(expr.base)
+        elif isinstance(expr, A.Call):
+            for a in expr.args:
+                walk_inner(a)
+
+    def walk(expr, bool_ctx):
+        if isinstance(expr, A.IntLit):
+            if abs(expr.value) > _CE_MAX_MAG:
+                supported[0] = False
+            elif expr.value not in literals:
+                literals.append(expr.value)
+            return
+        if isinstance(expr, A.BoolLit):
+            return
+        if isinstance(expr, A.BinOp):
+            if expr.op in ("&&", "||"):
+                walk(expr.left, True)
+                walk(expr.right, True)
+            elif expr.op in _NEG_OP:
+                lb = isinstance(expr.left, A.BoolLit)
+                rb = isinstance(expr.right, A.BoolLit)
+                walk(expr.left, rb)
+                walk(expr.right, lb)
+            elif expr.op in ("+", "-", "*", "/", "%"):
+                walk(expr.left, False)
+                walk(expr.right, False)
+            else:
+                supported[0] = False
+            return
+        if isinstance(expr, A.UnaryOp):
+            if expr.op == "!":
+                walk(expr.expr, True)
+            elif expr.op == "-":
+                walk(expr.expr, False)
+            else:
+                supported[0] = False
+            return
+        if isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex,
+                             A.Index)):
+            add_atom(expr, bool_ctx)
+            walk_inner(expr)
+            return
+        if isinstance(expr, A.Call) and expr.name in ("len", "old") \
+                and len(expr.args) == 1:
+            add_atom(expr, False)
+            walk_inner(expr.args[0])
+            return
+        supported[0] = False
+
+    walk(clause, True)
+    return atoms, literals, supported[0]
+
+
+def _ce_eval(expr, env):
+    """Evaluate a clause on atom values; None when the
+    assignment is invalid (div/mod by zero, overflow guard,
+    unsupported shape)."""
+    if isinstance(expr, A.IntLit):
+        return expr.value
+    if isinstance(expr, A.BoolLit):
+        return expr.value
+    if isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex,
+                         A.Index)) or (
+            isinstance(expr, A.Call)
+            and expr.name in ("len", "old")):
+        return env.get(render_term(expr))
+    if isinstance(expr, A.UnaryOp):
+        v = _ce_eval(expr.expr, env)
+        if v is None:
+            return None
+        if expr.op == "!":
+            return not v
+        if expr.op == "-":
+            return -v
+        return None
+    if isinstance(expr, A.BinOp):
+        if expr.op in ("&&", "||"):
+            left = _ce_eval(expr.left, env)
+            right = _ce_eval(expr.right, env)
+            if left is None or right is None:
+                return None
+            return bool(left and right) if expr.op == "&&" \
+                else bool(left or right)
+        left = _ce_eval(expr.left, env)
+        right = _ce_eval(expr.right, env)
+        if left is None or right is None:
+            return None
+        if expr.op == "+":
+            out = left + right
+        elif expr.op == "-":
+            out = left - right
+        elif expr.op == "*":
+            out = left * right
+        elif expr.op in ("/", "%"):
+            if right == 0:
+                return None
+            q = abs(left) // abs(right)
+            if (left < 0) != (right < 0):
+                q = -q
+            out = q if expr.op == "/" else left - q * right
+        elif expr.op == "<":
+            return left < right
+        elif expr.op == "<=":
+            return left <= right
+        elif expr.op == ">":
+            return left > right
+        elif expr.op == ">=":
+            return left >= right
+        elif expr.op == "==":
+            return left == right
+        elif expr.op == "!=":
+            return left != right
+        else:
+            return None
+        if abs(out) > 4 * 10 ** 18:
+            return None
+        return out
+    return None
+
+
+def counterexample_suffix(clause, facts, subst=None,
+                          subst_bool=None):
+    """The counterexample suffix for one unproved/false clause
+    site (see the block comment above)."""
+    subst = subst or {}
+    subst_bool = subst_bool or {}
+    atoms, literals, supported = _ce_atoms(clause)
+    if not supported or len(atoms) > _CE_MAX_ATOMS:
+        return _CE_NONE
+    prover = Prover(facts)
+    if prover.inconsistent:
+        # Dead program point: the prover proves everything
+        # there, so no honest counterexample exists.
+        return _CE_NONE
+    cand_lists = []
+    forms = []
+    all_exact = True
+    for label, expr, is_bool in atoms:
+        known_bool = prover._bool_value(expr, subst, subst_bool)
+        if is_bool or known_bool is not None:
+            forms.append(None)
+            if known_bool is not None:
+                cand_lists.append([known_bool])
+            else:
+                all_exact = False
+                cand_lists.append([False, True])
+            continue
+        form = linear_form(expr, subst)
+        forms.append(form)
+        lo, hi = prover.interval(form)
+        if form is not None and form[0].startswith("len("):
+            lo = 0 if lo is None else max(lo, 0)
+        if lo is not None and hi is not None and lo == hi:
+            if abs(lo) > _CE_MAX_MAG:
+                return _CE_NONE
+            cand_lists.append([lo])
+            continue
+        all_exact = False
+        cands = {0, 1, -1}
+        if lo is not None and abs(lo) <= _CE_MAX_MAG:
+            cands.add(lo)
+        if hi is not None and abs(hi) <= _CE_MAX_MAG:
+            cands.add(hi)
+        for lit in literals[:8]:
+            cands.update((lit - 1, lit, lit + 1))
+        cand_lists.append(sorted(
+            v for v in cands
+            if (lo is None or v >= lo) and (hi is None or v <= hi)))
+        if not cand_lists[-1]:
+            return _CE_NONE
+
+    def consistent(values):
+        # Pairwise difference constraints and disequalities
+        # over the shown atoms: a possible counterexample must
+        # respect every fact the prover holds.
+        for i, form_i in enumerate(forms):
+            if form_i is None:
+                continue
+            for j, form_j in enumerate(forms):
+                if form_j is None:
+                    continue
+                bound = prover.dist.get((form_i[0], form_j[0]))
+                if bound is not None and (
+                        (values[i] - form_i[1])
+                        - (values[j] - form_j[1])) > bound:
+                    return False
+        for dl, dr in prover.diseqs:
+            li = lj = None
+            for k, form in enumerate(forms):
+                if form is not None and form[0] == dl[0] and li is None:
+                    li = k
+                if form is not None and form[0] == dr[0] and lj is None:
+                    lj = k
+            if li is not None and lj is not None and (
+                    values[li] - forms[li][1] + dl[1]
+                    == values[lj] - forms[lj][1] + dr[1]):
+                return False
+        return True
+
+    # Bounded product search, atom order, candidates ascending
+    # (bool false before true): deterministic in both compilers.
+    n = len(atoms)
+    idx = [0] * n
+    combos = 0
+    while True:
+        if combos >= _CE_MAX_COMBOS:
+            return _CE_NONE
+        combos += 1
+        values = [cand_lists[k][idx[k]] for k in range(n)]
+        if consistent(values):
+            env = {atoms[k][0]: values[k] for k in range(n)}
+            if _ce_eval(clause, env) is False:
+                shown = ", ".join(
+                    f"{atoms[k][0]} = "
+                    f"{'true' if values[k] is True else 'false' if values[k] is False else values[k]}"
+                    for k in range(n))
+                if all_exact:
+                    if not shown:
+                        return ("; counterexample: the clause is "
+                                "false as written")
+                    return f"; counterexample: {shown}"
+                return (f"; possible counterexample: {shown} "
+                        f"(consistent with the known facts; the "
+                        f"prover cannot rule it out)")
+        # Advance the odometer (last atom fastest).
+        pos = n - 1
+        while pos >= 0:
+            idx[pos] += 1
+            if idx[pos] < len(cand_lists[pos]):
+                break
+            idx[pos] = 0
+            pos -= 1
+        if pos < 0:
+            return _CE_NONE
+
+
 def requires_interval_facts(expr):
     """(var, lo, hi) intervals a requires clause proves about its
     parameters, for seeding codegen's overflow facts. Only plain
@@ -677,6 +972,10 @@ class ContractAnalysis:
         # name -> [requires_proved, requires_runtime,
         #          ensures_proved, ensures_runtime]
         self.counts = {}
+        # Counterexamples v1: name -> {"requires": suffix,
+        # "ensures": suffix} for the FIRST counted runtime-
+        # residue site of each clause, for assurance errors.
+        self.residue = {}
         self.order = []
         for fn in program.funcs:
             if getattr(fn, "type_params", None) or \
@@ -920,6 +1219,21 @@ class ContractAnalysis:
                 for arg in call.args:
                     self._walk_expr(arg, facts, fn, counted)
                 self._count_call(call, counted, proved=False)
+                callee = self.funcs.get(call.name)
+                if counted and callee is not None and getattr(
+                        callee, "requires", None) is not None:
+                    resolved = self._resolved_args(call, callee)
+                    if resolved is not None:
+                        subst, subst_bool = build_subst(
+                            callee.params, resolved)
+                    else:
+                        subst, subst_bool = {}, {}
+                    # Guard facts may not hold at block exit:
+                    # the suffix uses no facts (possible, never
+                    # certain from here).
+                    self._record_residue(
+                        display_name(callee), "requires",
+                        callee.requires, [], subst, subst_bool)
             else:
                 self._walk_expr(call, facts, fn, counted)
             return facts
@@ -938,6 +1252,11 @@ class ContractAnalysis:
                 if counted:
                     slot = self.counts[display_name(fn)]
                     slot[2 if proved else 3] += 1
+                    if not proved:
+                        self._record_residue(
+                            display_name(fn), "ensures",
+                            fn.ensures, facts + extra,
+                            subst, subst_bool)
             return facts
         if isinstance(stmt, (A.Let, A.Assign)):
             self._walk_expr(stmt.expr, facts, fn, counted)
@@ -1100,6 +1419,15 @@ class ContractAnalysis:
             getattr(callee, "defaults", None),
             getattr(callee, "variadic", -1), call.line, call.col)
 
+    def _record_residue(self, name, kind, clause, facts,
+                        subst, subst_bool):
+        """Counterexamples v1: keep the first counted runtime
+        site's counterexample suffix per clause."""
+        slot = self.residue.setdefault(name, {})
+        if kind not in slot:
+            slot[kind] = counterexample_suffix(
+                clause, facts, subst, subst_bool)
+
     def _count_call(self, call, counted, proved):
         callee = self.funcs.get(call.name)
         if callee is None or getattr(callee, "requires", None) is None:
@@ -1180,6 +1508,12 @@ class ContractAnalysis:
                 if proved:
                     expr._contract_proved = True
                 self._count_call(expr, counted, proved)
+                if counted and not proved:
+                    if resolved is None:
+                        subst, subst_bool = {}, {}
+                    self._record_residue(
+                        display_name(callee), "requires",
+                        callee.requires, facts, subst, subst_bool)
             return
         if isinstance(expr, A.Index):
             self._walk_expr(expr.base, facts, fn, counted)

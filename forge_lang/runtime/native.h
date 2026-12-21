@@ -54,6 +54,132 @@ static void forge_free_str(char *p);
 #ifdef FORGE_CONTRACTS
 static __thread const char *forge_contract_ctx = NULL;
 #endif
+/* Counterexample errors v1: runtime blame values. Codegen
+   builds the blame message in this buffer before evaluating
+   the clause (forge_contract_ctx points at it, so a fault
+   inside the clause reports the values too): the static
+   blame string plus " [atom = value, ...]" for the clause's
+   atoms. Ints/bools/floats in full, arrays as len(...) only
+   (never dumped), strings as the first 32 chars (non-
+   printable/quote/backslash shown as '?') with "..." and
+   the total length when longer. Manual formatting (no
+   snprintf) so native and freestanding spell values
+   identically; float spelling is decimal with up to 6
+   fractional digits (trailing zeros trimmed), scientific
+   outside [0.0001, 1e15). The buffer truncates silently at
+   1023 chars. Fast mode emits none of this. */
+#ifdef FORGE_CONTRACTS
+static __thread char forge_blame_buf[1024];
+static __thread int forge_blame_len = 0;
+static __thread int forge_blame_count = 0;
+static void forge_blame_putc(char c) {
+    if (forge_blame_len < 1023) {
+        forge_blame_buf[forge_blame_len++] = c;
+        forge_blame_buf[forge_blame_len] = '\0';
+    }
+}
+static void forge_blame_puts(const char *s) {
+    while (*s) forge_blame_putc(*s++);
+}
+static void forge_blame_reset(const char *msg) {
+    forge_blame_len = 0;
+    forge_blame_count = 0;
+    forge_blame_buf[0] = '\0';
+    forge_blame_puts(msg);
+}
+static void forge_blame_sep(const char *label) {
+    forge_blame_puts(forge_blame_count ? ", " : " [");
+    forge_blame_count++;
+    forge_blame_puts(label);
+    forge_blame_puts(" = ");
+}
+static void forge_blame_done(void) {
+    if (forge_blame_count) forge_blame_putc(']');
+}
+static void forge_blame_uint(unsigned long long v) {
+    char tmp[24];
+    int n = 0;
+    if (v == 0) { forge_blame_putc('0'); return; }
+    while (v) { tmp[n++] = (char)('0' + (v % 10)); v /= 10; }
+    while (n) forge_blame_putc(tmp[--n]);
+}
+static void forge_blame_int(const char *label, long long v) {
+    forge_blame_sep(label);
+    if (v < 0) {
+        forge_blame_putc('-');
+        forge_blame_uint((unsigned long long)(-(v + 1)) + 1);
+    } else {
+        forge_blame_uint((unsigned long long)v);
+    }
+}
+static void forge_blame_bool(const char *label, int v) {
+    forge_blame_sep(label);
+    forge_blame_puts(v ? "true" : "false");
+}
+static void forge_blame_frac6(long long frac) {
+    char tmp[8];
+    int i;
+    if (!frac) return;
+    forge_blame_putc('.');
+    for (i = 5; i >= 0; i--) { tmp[i] = (char)('0' + (frac % 10)); frac /= 10; }
+    tmp[6] = '\0';
+    for (i = 5; i > 0 && tmp[i] == '0'; i--) tmp[i] = '\0';
+    forge_blame_puts(tmp);
+}
+static void forge_blame_float(const char *label, double v) {
+    double a;
+    forge_blame_sep(label);
+    if (v != v) { forge_blame_puts("nan"); return; }
+    if (v > 1.7976931348623157e308) { forge_blame_puts("inf"); return; }
+    if (v < -1.7976931348623157e308) { forge_blame_puts("-inf"); return; }
+    if (v < 0) { forge_blame_putc('-'); a = -v; } else { a = v; }
+    if (a == 0) { forge_blame_putc('0'); return; }
+    if (a >= 1e15 || a < 0.0001) {
+        int e = 0;
+        long long ip, frac;
+        while (a >= 10) { a /= 10; e++; }
+        while (a < 1) { a *= 10; e--; }
+        ip = (long long)a;
+        frac = (long long)((a - (double)ip) * 1000000 + 0.5);
+        if (frac >= 1000000) { ip++; frac = 0; }
+        if (ip >= 10) { ip = 1; e++; }
+        forge_blame_uint((unsigned long long)ip);
+        forge_blame_frac6(frac);
+        forge_blame_putc('e');
+        forge_blame_putc(e < 0 ? '-' : '+');
+        if (e < 0) e = -e;
+        if (e < 10) forge_blame_putc('0');
+        forge_blame_uint((unsigned long long)e);
+        return;
+    }
+    {
+        long long ip = (long long)a;
+        long long frac = (long long)((a - (double)ip) * 1000000 + 0.5);
+        if (frac >= 1000000) { ip++; frac = 0; }
+        forge_blame_uint((unsigned long long)ip);
+        forge_blame_frac6(frac);
+    }
+}
+static void forge_blame_str(const char *label, const char *s) {
+    long long n = 0, i;
+    forge_blame_sep(label);
+    if (!s) s = "";
+    while (s[n]) n++;
+    forge_blame_putc('"');
+    for (i = 0; i < n && i < 32; i++) {
+        char c = s[i];
+        if (c < 32 || c > 126 || c == '"' || c == '\\') c = '?';
+        forge_blame_putc(c);
+    }
+    if (n > 32) {
+        forge_blame_puts("...\" (len ");
+        forge_blame_uint((unsigned long long)n);
+        forge_blame_putc(')');
+    } else {
+        forge_blame_putc('"');
+    }
+}
+#endif
 static void forge_fail(const char *msg, int code);
 /* Socket portability: Winsock sockets are 64-bit SOCKET handles, not
    ints; INVALID_SOCKET is not -1; close() is closesocket(); and

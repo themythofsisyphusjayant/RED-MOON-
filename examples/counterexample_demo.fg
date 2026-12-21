@@ -1,0 +1,39 @@
+// Counterexample errors: when proof is required but the
+// prover cannot discharge a clause, the error shows values
+// where it can construct them. Declaring `assurance proved`
+// on `at` below and calling it as main does would fail with
+//   function 'at' declares assurance proved but 1 requires
+//   call site is runtime-checked (witness: requires PROVED
+//   at 1 call sites, RUNTIME at 1); possible counterexample:
+//   i = 9, len(xs) = 3 (consistent with the known facts;
+//   the prover cannot rule it out)
+// because a guard like i < 10 does not prove i < len(xs). A call
+// the facts pin down exactly, like at(xs, 5) on a 2-element
+// list, reports a certain `counterexample: i = 5,
+// len(xs) = 2` instead; when the bounded search finds
+// nothing it says `no counterexample found; not proved`.
+// At runtime, a broken contract blames with the actual
+// values: calling at(xs, 5) here would abort with
+//   contract failed: caller broke requires of at
+//   (i >= 0 && i < len(xs)) at counterexample_demo.fg:NN
+//   [i = 5, len(xs) = 3]
+// Arrays are shown as len(...) only, strings truncated to
+// 32 chars with their total length. Fast mode strips the
+// checks and the values together.
+
+fn at(xs: [int], i: int) -> int
+    requires i >= 0 && i < len(xs)
+    ensures result == xs[i]
+    effect total
+{
+    return xs[i];
+}
+
+fn main() -> int {
+    let xs: [int] = [10, 20, 30];
+    let i: int = 1;
+    if i >= 0 && i < 10 && i < len(xs) {
+        println(at(xs, i));
+    }
+    return 0;
+}

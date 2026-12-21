@@ -311,6 +311,21 @@ struct ContractCounts {
     inv_names: [str];
     inv_p: [int];
     inv_r: [int];
+    // Counterexamples v1: first counted runtime-residue
+    // site's counterexample suffix per clause ("" if none).
+    res_req: [str];
+    res_ens: [str];
+}
+
+// Counterexamples v1: clause atoms in first-appearance
+// order (parallel arrays), distinct int literals, and
+// whether the clause shape is supported at all.
+struct CeAtoms {
+    labels: [str];
+    nodes: [Node];
+    bools: [bool];
+    lits: [int];
+    supported: bool;
 }
 
 struct ContractState {

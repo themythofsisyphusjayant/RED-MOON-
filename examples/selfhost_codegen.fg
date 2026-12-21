@@ -1940,6 +1940,136 @@ fn cg_chain_len(chain: Node) -> int {
     return n;
 }
 
+
+// Counterexamples v1: forge_blame_* calls showing the clause
+// atoms' actual values (ints/bools/floats in full, arrays as
+// len only, strings truncated by the runtime helper).
+// Index-read atoms are not shown (evaluating one for display
+// could itself fault); struct/enum/fn/tuple atoms are
+// skipped. Atom order and labels match the static
+// counterexample constructor (ce_walk). Returns the lines
+// joined by "\n" in CGExpr.code ("" when nothing showable).
+// The caller must already have set the clause context
+// (contract_ensures / contract_in_ensures, cleared facts),
+// exactly as for generating the clause itself.
+fn cg_blame_lines(g0: HCodegen, clause: Node) -> CGExpr {
+    let mut g: HCodegen = g0;
+    let mut type_names: [str] = [];
+    let mut type_vals: [str] = [];
+    if clause.kind == 58 {
+        let mut si: int = 0;
+        while si < len(g.struct_names) {
+            if g.struct_names[si] == clause.name {
+                let parts: [str] = infer_parse_fields(g.struct_fields[si]);
+                let mut pi: int = 0;
+                while pi < len(parts) {
+                    let kv: [str] = infer_split_param(parts[pi]);
+                    if len(kv) == 2 {
+                        push(type_names, kv[0]);
+                        push(type_vals, kv[1]);
+                    }
+                    pi = pi + 1;
+                }
+            }
+            si = si + 1;
+        }
+    } else {
+        let mut fi: int = 0;
+        while fi < len(g.func_names) {
+            if g.func_names[fi] == g.current_fn {
+                let entries: [str] = infer_parse_params(g.func_params[fi]);
+                let mut pi2: int = 0;
+                while pi2 < len(entries) {
+                    let kv2: [str] = infer_split_param(entries[pi2]);
+                    if len(kv2) == 2 {
+                        push(type_names, kv2[0]);
+                        push(type_vals, kv2[1]);
+                    }
+                    pi2 = pi2 + 1;
+                }
+            }
+            fi = fi + 1;
+        }
+        push(type_names, "result");
+        push(type_vals, g.current_ret);
+    }
+    let mut atoms: CeAtoms = CeAtoms { labels: [], nodes: [], bools: [], lits: [], supported: true };
+    atoms = ce_walk(atoms, clause.kids[0], true);
+    let mut lines: [str] = [];
+    let mut seen: [str] = [];
+    let mut ai: int = 0;
+    while ai < len(atoms.labels) {
+        let atom: Node = atoms.nodes[ai];
+        let label: str = atoms.labels[ai];
+        ai = ai + 1;
+        if atom.kind == 36 {
+            continue;
+        }
+        let mut typ: str = "";
+        if atom.kind == 35 && atom.name == "len" {
+            typ = "int";
+        } else if contract_is_old(atom) {
+            let inner: Node = atom.kids[0];
+            if inner.kind == 34 {
+                let mut ti: int = 0;
+                while ti < len(type_names) {
+                    if type_names[ti] == inner.name {
+                        typ = type_vals[ti];
+                    }
+                    ti = ti + 1;
+                }
+            }
+            if typ == "" {
+                typ = cg_expr_type(g, inner);
+            }
+        } else if atom.kind == 34 {
+            let mut ti2: int = 0;
+            while ti2 < len(type_names) {
+                if type_names[ti2] == atom.name {
+                    typ = type_vals[ti2];
+                }
+                ti2 = ti2 + 1;
+            }
+            if typ == "" {
+                typ = cg_expr_type(g, atom);
+            }
+        } else {
+            typ = cg_expr_type(g, atom);
+        }
+        let mut show_label: str = label;
+        let mut is_array: bool = false;
+        if cg_is_array_type(g, typ) {
+            show_label = "len(" + label + ")";
+            typ = "int";
+            is_array = true;
+        }
+        if typ != "int" && typ != "i8" && typ != "i16" && typ != "i32" && typ != "u8" && typ != "u16" && typ != "u32" && typ != "bool" && typ != "float" && typ != "str" {
+            continue;
+        }
+        if str_in_arr(show_label, seen) {
+            continue;
+        }
+        push(seen, show_label);
+        let aout: CGExpr = cg_gen_expr(g, atom);
+        g = aout.g;
+        let mut code: str = aout.code;
+        if is_array {
+            code = "(" + code + ").len";
+        }
+        let lit: str = cg_c_str_literal(show_label, false);
+        if typ == "bool" {
+            push(lines, "forge_blame_bool(" + lit + ", (int)(" + code + "));");
+        } else if typ == "float" {
+            push(lines, "forge_blame_float(" + lit + ", (double)(" + code + "));");
+        } else if typ == "str" {
+            push(lines, "forge_blame_str(" + lit + ", " + code + ");");
+        } else {
+            push(lines, "forge_blame_int(" + lit + ", (long long)(" + code + "));");
+        }
+    }
+    return CGExpr { g: g, code: join(lines, "\n") };
+}
+
 fn cg_emit_contract_check(g0: HCodegen, clause: Node, msg_code: str, is_ensures: bool, guard_site: bool) -> HCodegen {
     let mut g: HCodegen = g0;
     let saved_fact_names: [str] = g.fact_names;
@@ -1964,6 +2094,8 @@ fn cg_emit_contract_check(g0: HCodegen, clause: Node, msg_code: str, is_ensures:
     }
     let cout: CGExpr = cg_gen_expr(g, clause.kids[0]);
     g = cout.g;
+    let bout: CGExpr = cg_blame_lines(g, clause);
+    g = bout.g;
     g.contract_ensures = saved_ensures;
     g.fact_names = saved_fact_names;
     g.fact_los = saved_fact_los;
@@ -1976,8 +2108,21 @@ fn cg_emit_contract_check(g0: HCodegen, clause: Node, msg_code: str, is_ensures:
         g = cg_emit(g, "if (__forge_contract_site != NULL) {");
         g.indent = g.indent + 1;
     }
-    g = cg_emit(g, "forge_contract_ctx = " + msg_code + ";");
-    g = cg_emit(g, "if (!(" + cout.code + ")) { forge_fail(" + msg_code + ", FORGE_FAIL_CONTRACT); }");
+    if bout.code != "" {
+        g = cg_emit(g, "forge_blame_reset(" + msg_code + ");");
+        let blines: [str] = split(bout.code, "\n");
+        let mut bi: int = 0;
+        while bi < len(blines) {
+            g = cg_emit(g, blines[bi]);
+            bi = bi + 1;
+        }
+        g = cg_emit(g, "forge_blame_done();");
+        g = cg_emit(g, "forge_contract_ctx = forge_blame_buf;");
+        g = cg_emit(g, "if (!(" + cout.code + ")) { forge_fail(forge_blame_buf, FORGE_FAIL_CONTRACT); }");
+    } else {
+        g = cg_emit(g, "forge_contract_ctx = " + msg_code + ";");
+        g = cg_emit(g, "if (!(" + cout.code + ")) { forge_fail(" + msg_code + ", FORGE_FAIL_CONTRACT); }");
+    }
     g = cg_emit(g, "forge_contract_ctx = NULL;");
     if guard_site {
         g.indent = g.indent - 1;
@@ -6050,6 +6195,8 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
             g.no_overflow_checks = false;
             let cout: CGExpr = cg_gen_expr(g, cl.kids[0]);
             g = cout.g;
+            let bout: CGExpr = cg_blame_lines(g, cl);
+            g = bout.g;
             g.contract_ensures = saved_ensures;
             g.contract_in_ensures = saved_in_ensures;
             g.fact_names = saved_fact_names;
@@ -6058,6 +6205,11 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
             g.check_keys = saved_check_keys;
             g.no_bounds_checks = saved_no_bounds;
             g.no_overflow_checks = saved_no_overflow;
+            if bout.code != "" {
+                let blines2: [str] = split(bout.code, "\n");
+                let seq: str = "forge_blame_reset(" + msg + "); " + join(blines2, " ") + " forge_blame_done();";
+                return CGExpr { g: g, code: "({ " + cg_c_type(g, conc) + " " + temp + " = " + compound + "; " + seq + " forge_contract_ctx = forge_blame_buf; if (!(" + cout.code + ")) { forge_fail(forge_blame_buf, FORGE_FAIL_CONTRACT); } forge_contract_ctx = NULL; " + temp + "; })" };
+            }
             return CGExpr { g: g, code: "({ " + cg_c_type(g, conc) + " " + temp + " = " + compound + "; forge_contract_ctx = " + msg + "; if (!(" + cout.code + ")) { forge_fail(" + msg + ", FORGE_FAIL_CONTRACT); } forge_contract_ctx = NULL; " + temp + "; })" };
         }
         return CGExpr { g: g, code: compound };

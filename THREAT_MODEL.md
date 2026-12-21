@@ -3,7 +3,9 @@
 Written 21 Dec 2026, against RED-MOON- main `1e4c66f5`
 (file-level effect defaults); assurance levels added the
 same day against `6f4672c1` (threat model), capability
-effects against `fec3e078` (assurance levels). This document
+effects against `fec3e078` (assurance levels),
+counterexample errors against `3cd52e90` (capability
+effects). This document
 states what
 Qasida's safety machinery does and does not guarantee, what
 you have to trust for those guarantees to mean anything, and
@@ -112,6 +114,25 @@ Non-goals).
   constrains panics, not capabilities. Ceilings are
   erased at runtime and still enforced by the checker in
   fast mode; they describe safe-mode semantics.
+- **Counterexample errors show values, honestly labelled.**
+  An assurance `proved` residue error or a default
+  argument provably violating `requires` carries concrete
+  values where the interval prover can construct them: a
+  certain `counterexample:` (every atom exact-known at
+  the site, clause false on those values), a labelled
+  `possible counterexample:` (consistent with every known
+  fact, may not be reachable — it is a statement about
+  the prover's knowledge, not about the program), or
+  `no counterexample found; not proved` from the bounded
+  search. Values are never fabricated: a shown assignment
+  is evaluated against the clause before printing.
+  Runtime contract/invariant blame carries the clause
+  atoms' actual values (ints/bools/floats in full, arrays
+  as `len(...)` only, strings truncated to 32 chars with
+  their length). That is a disclosure surface: blame
+  output can contain user data (a string prefix, numbers)
+  wherever stderr is logged — treat contract-failure logs
+  accordingly. Fast mode strips checks and values.
 - **No null, no implicit conversion, immutable by
   default.** If a program type-checks, its types mean what
   they say; absence is `Option` / `Result`, casts are

@@ -2394,7 +2394,8 @@ class Checker:
                     "parameter name in a function with requires",
                     fn.line, fn.col)
         from .contracts import build_subst, clause_text, \
-            provably_false, result_in_body_error
+            counterexample_suffix, provably_false, \
+            result_in_body_error
         if requires is not None:
             defaults = getattr(fn, "defaults", None)
             if defaults and any(d is not None for d in defaults):
@@ -2402,7 +2403,9 @@ class Checker:
                 if provably_false(requires, subst, subst_bool):
                     raise ForgeError(
                         f"default argument violates requires of "
-                        f"'{fn.name}' ({clause_text(requires)})",
+                        f"'{fn.name}' ({clause_text(requires)})"
+                        + counterexample_suffix(
+                            requires, [], subst, subst_bool),
                         fn.line, fn.col)
         saved = (self.scopes, self.current_ret, self.current_fn,
                  self.current_file, self.moved, self.moved_fields,

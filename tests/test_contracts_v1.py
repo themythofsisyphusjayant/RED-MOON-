@@ -185,7 +185,8 @@ ERROR_CASES = [
      "contracts are not supported in extern functions in v1"),
     ("default violates requires",
      "fn f(x: int = -1) -> int\n    requires x > 0\n{\n    return x;\n}\nfn main() -> int { return f(); }\n",
-     "default argument violates requires of 'f' (x > 0)"),
+     "default argument violates requires of 'f' (x > 0); "
+     "counterexample: x = -1"),
     ("clause not bool",
      "fn f(x: int) -> int\n    requires x\n{\n    return x;\n}\nfn main() -> int { return f(1); }\n",
      "requires clause of 'f' must be bool, got int"),

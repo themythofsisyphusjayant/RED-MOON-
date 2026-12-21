@@ -145,14 +145,17 @@ ERROR_CASES = [
      "    return 0;\n}\n",
      "function 'at' declares assurance proved but 1 requires "
      "call site is runtime-checked (witness: requires "
-     "PROVED at 0 call sites, RUNTIME at 1)"),
+     "PROVED at 0 call sites, RUNTIME at 1); "
+     "counterexample: i = 5, len(xs) = 2"),
     ("proved with runtime ensures residue",
      "fn f(x: int) -> int\n    ensures result >= 0\n"
      "    assurance proved\n{\n    return x;\n}\n"
      "fn main() -> int { println(f(1)); return 0; }\n",
      "function 'f' declares assurance proved but 1 ensures "
      "return site is runtime-checked (witness: ensures "
-     "PROVED at 0 return sites, RUNTIME at 1)"),
+     "PROVED at 0 return sites, RUNTIME at 1); possible "
+     "counterexample: result = -1 (consistent with the "
+     "known facts; the prover cannot rule it out)"),
     ("proved with no counted call site (no vacuous proof)",
      "fn at(xs: [int], i: int) -> int\n"
      "    requires i >= 0 && i < len(xs)\n"

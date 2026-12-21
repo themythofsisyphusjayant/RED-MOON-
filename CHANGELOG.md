@@ -8,6 +8,34 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Counterexample errors (21 Dec 2026, both compilers):
+  when a clause is not proved where proof is required
+  (assurance `proved` requires/ensures residue) or is
+  provably false as written (default argument violating
+  `requires`), the checker error shows concrete values
+  where the interval prover can construct them, from its
+  facts only (no SMT solver): a certain
+  `counterexample: i = 5, len(xs) = 2` (every atom
+  exact-known, clause false on those values), a labelled
+  `possible counterexample: x = 10 (consistent with the
+  known facts; the prover cannot rule it out)` (consistent
+  with intervals/difference constraints/disequalities/bool
+  facts, may not be reachable), or the honest
+  `no counterexample found; not proved` (bounded search:
+  <= 6 atoms, <= 50000 assignments, magnitudes <= 10^9;
+  float/string clauses widen to it). Values are never
+  fabricated — a shown assignment is evaluated against
+  the clause first. Runtime contract/invariant blame now
+  carries the clause atoms' actual values
+  (`[i = 5, len(xs) = 3]`): ints/bools/floats in full,
+  arrays as `len(...)` only (never dumped), strings as
+  the first 32 chars with `...` and the total length,
+  index-read atoms not shown; a fault inside the clause
+  reports the same values. Fast mode strips checks and
+  values together. Messages and emitted C byte-identical
+  in both compilers; cache epoch step6i -> step6j.
+  Demo: `examples/counterexample_demo.fg`.
+
 - Capability effects (21 Dec 2026, both compilers): every
   function has an inferred capability set over six IO
   domains — `clock`, `console`, `file`, `machine`, `net`,

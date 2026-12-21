@@ -126,9 +126,12 @@ class AssuranceAnalysis:
             sites = ("1 requires call site is"
                      if rr == 1 else
                      f"{rr} requires call sites are")
+            # Counterexamples v1: first residue site's values.
+            suffix = self.contracts.residue.get(
+                key, {}).get("requires", "")
             return (f"{sites} runtime-checked (witness: "
                     f"requires PROVED at {rp} call sites, "
-                    f"RUNTIME at {rr})")
+                    f"RUNTIME at {rr}){suffix}")
         if has_req and rp + rr == 0:
             return ("its requires has no counted call site "
                     "in this program (witness: requires "
@@ -137,9 +140,11 @@ class AssuranceAnalysis:
             sites = ("1 ensures return site is"
                      if er == 1 else
                      f"{er} ensures return sites are")
+            suffix = self.contracts.residue.get(
+                key, {}).get("ensures", "")
             return (f"{sites} runtime-checked (witness: "
                     f"ensures PROVED at {ep} return sites, "
-                    f"RUNTIME at {er})")
+                    f"RUNTIME at {er}){suffix}")
         if has_ens and ep + er == 0:
             return ("its ensures has no counted return site "
                     "in this program (witness: ensures "

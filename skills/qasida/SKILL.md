@@ -596,6 +596,22 @@ not capabilities; a ceiling is a compile-time promise,
 not a sandbox (domains only, not files/hosts or
 read-vs-write).
 
+Counterexample errors: an assurance `proved` residue
+error or a default argument provably violating `requires`
+ends with values where the interval prover can construct
+them — certain `counterexample: i = 5, len(xs) = 2`
+(every atom exact-known, clause false on those values),
+labelled `possible counterexample: x = 10 (consistent
+with the known facts; the prover cannot rule it out)`
+(may not be reachable; do not report it as a failing
+call), or `no counterexample found; not proved` (bounded
+search, not a proof). Runtime contract/invariant blame
+carries the clause atoms' actual values in brackets
+(`[i = 5, len(xs) = 3]`): ints/bools/floats in full,
+arrays as `len(...)` only, strings truncated to 32 chars
+with total length, index-read atoms not shown. Fast mode
+strips checks and values together.
+
 ```qasida
 // expect: hello world
 // expect: 10

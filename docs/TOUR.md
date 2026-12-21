@@ -441,6 +441,36 @@ FFI or fast mode from doing what the declaration did not
 foresee — an unknown callee is exactly why inference
 widens to all six.
 
+### Counterexample errors
+
+When proof is required but the prover cannot discharge a
+clause, the error shows values where it can construct
+them (`examples/counterexample_demo.fg`). An assurance
+`proved` residue error and a default argument that
+provably violates `requires` end with one of:
+
+- `counterexample: i = 5, len(xs) = 2` — certain: every
+  value is pinned by the facts at that site and the clause
+  is false on them; the site as written will fail.
+- `possible counterexample: x = 10 (consistent with the
+  known facts; the prover cannot rule it out)` — values
+  consistent with everything the prover knows that break
+  the clause. It may not be reachable in the program; it
+  shows what a guard would have to rule out.
+- `no counterexample found; not proved` — the bounded
+  search (interval facts and clause literals only, no SMT
+  solver) found nothing. That is not a proof either.
+
+At runtime, a broken contract or invariant blames with
+the actual values:
+`contract failed: caller broke requires of at
+(i >= 0 && i < len(xs)) at prog.fg:7 [i = 5, len(xs) = 3]`.
+Ints, bools and floats are shown in full, arrays as
+`len(...)` only (never dumped), strings as their first
+32 characters with `...` and the total length when
+longer. Fast mode strips the checks and the values
+together.
+
 ### Reading the specs
 
 You do not have to read a stdlib body to know its

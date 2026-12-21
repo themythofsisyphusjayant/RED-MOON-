@@ -2396,24 +2396,102 @@ class Codegen:
              self.no_overflow_checks, self._in_ensures,
              self._inv_base, self._inv_fields) = saved
 
+    def blame_value_lines(self, clause, ensures=False,
+                          inv_base=None, inv_fields=None,
+                          blame_types=None):
+        """Counterexamples v1: forge_blame_* calls showing the
+        clause atoms' actual values (ints/bools/floats in
+        full, arrays as len only, strings truncated by the
+        runtime helper). Index-read atoms are not shown
+        (evaluating one for display could itself fault);
+        struct/enum/fn/tuple atoms have no cheap safe
+        spelling and are skipped. Atom order and labels match
+        the static counterexample constructor."""
+        from .contracts import _ce_atoms, is_old_call
+        blame_types = blame_types or {}
+        lines = []
+        seen = set()
+        for label, atom, _is_bool in _ce_atoms(clause)[0]:
+            if isinstance(atom, A.Index):
+                continue
+            if isinstance(atom, A.Call) and atom.name == "len":
+                typ = "int"
+            elif is_old_call(atom):
+                inner = atom.args[0]
+                typ = blame_types.get(
+                    getattr(inner, "name", None),
+                    self.expr_type(inner))
+            elif isinstance(atom, A.Var):
+                typ = blame_types.get(atom.name,
+                                      self.expr_type(atom))
+            else:
+                typ = self.expr_type(atom)
+            show_label = label
+            if self.is_array_type(typ):
+                show_label = f"len({label})"
+                typ = "int"
+                code = self.contract_clause_code(
+                    atom, ensures=ensures, inv_base=inv_base,
+                    inv_fields=inv_fields)
+                code = f"({code}).len"
+            elif typ in ("int", "i8", "i16", "i32", "u8", "u16",
+                         "u32", "bool", "float", "str"):
+                code = self.contract_clause_code(
+                    atom, ensures=ensures, inv_base=inv_base,
+                    inv_fields=inv_fields)
+            else:
+                continue
+            if show_label in seen:
+                continue
+            seen.add(show_label)
+            lit = self.c_str_literal(show_label)
+            if typ == "bool":
+                lines.append(
+                    f"forge_blame_bool({lit}, (int)({code}));")
+            elif typ == "float":
+                lines.append(
+                    f"forge_blame_float({lit}, (double)({code}));")
+            elif typ == "str":
+                lines.append(f"forge_blame_str({lit}, {code});")
+            else:
+                lines.append(
+                    f"forge_blame_int({lit}, (long long)({code}));")
+        return lines
+
     def emit_contract_check(self, clause, msg_code, ensures=False,
                             guard_site=False, inv_base=None,
-                            inv_fields=None):
+                            inv_fields=None, blame_types=None):
         """Emit one runtime contract check (safe mode only). The
         clause is evaluated with forge_contract_ctx set, so a
         fault inside it (bounds/div/overflow) reports as this
-        contract failure."""
+        contract failure. Counterexamples v1: the blame
+        message carries the clause atoms' actual values,
+        built before the clause runs so an inner fault
+        reports them too."""
         if self.mode != "safe":
             return
         code = self.contract_clause_code(
             clause, ensures=ensures, inv_base=inv_base,
             inv_fields=inv_fields)
+        blame = self.blame_value_lines(
+            clause, ensures=ensures, inv_base=inv_base,
+            inv_fields=inv_fields, blame_types=blame_types)
         if guard_site:
             self.emit("if (__forge_contract_site != NULL) {")
             self.indent += 1
-        self.emit(f"forge_contract_ctx = {msg_code};")
-        self.emit(f"if (!({code})) {{ forge_fail({msg_code}, "
-                  f"FORGE_FAIL_CONTRACT); }}")
+        if blame:
+            self.emit(f"forge_blame_reset({msg_code});")
+            for line in blame:
+                self.emit(line)
+            self.emit("forge_blame_done();")
+            self.emit("forge_contract_ctx = forge_blame_buf;")
+            self.emit(f"if (!({code})) {{ "
+                      f"forge_fail(forge_blame_buf, "
+                      f"FORGE_FAIL_CONTRACT); }}")
+        else:
+            self.emit(f"forge_contract_ctx = {msg_code};")
+            self.emit(f"if (!({code})) {{ forge_fail({msg_code}, "
+                      f"FORGE_FAIL_CONTRACT); }}")
         self.emit("forge_contract_ctx = NULL;")
         if guard_site:
             self.indent -= 1
@@ -2448,7 +2526,8 @@ class Codegen:
             base_code = self.gen_expr(node)
             self.emit_contract_check(
                 sd.invariant, msg, inv_base=base_code,
-                inv_fields={f for f, _t in sd.fields})
+                inv_fields={f for f, _t in sd.fields},
+                blame_types=dict(sd.fields))
 
     @staticmethod
     def _chain_prefixes(node):
@@ -2564,11 +2643,13 @@ class Codegen:
                 self.emit_contract_check(
                     fn.requires,
                     self.c_str_literal(requires_msg(
-                        display_name(fn), fn.requires, "entry")))
+                        display_name(fn), fn.requires, "entry")),
+                    blame_types=dict(fn.params))
             else:
                 self.emit_contract_check(
                     fn.requires, "__forge_contract_site",
-                    guard_site=True)
+                    guard_site=True,
+                    blame_types=dict(fn.params))
         # Old/new v1: entry snapshots for old(expr) in ensures,
         # after the requires check (caller blame first), safe
         # mode only — fast mode strips the residue, snapshots
@@ -4199,7 +4280,10 @@ class Codegen:
                         fn_obj.ensures,
                         self.c_str_literal(ensures_msg(
                             display_name(fn_obj), fn_obj.ensures)),
-                        ensures=True)
+                        ensures=True,
+                        blame_types=dict(
+                            list(fn_obj.params)
+                            + [("result", fn_obj.ret)]))
                 self.emit_free_owned()
                 # #47 backtraces: pop this frame on return. The
                 # value is already bound to __forge_ret (and
@@ -5030,6 +5114,21 @@ class Codegen:
                 clause = self.contract_clause_code(
                     sd.invariant, inv_base=temp,
                     inv_fields={f for f, _t in sd.fields})
+                blame = self.blame_value_lines(
+                    sd.invariant, inv_base=temp,
+                    inv_fields={f for f, _t in sd.fields},
+                    blame_types=dict(sd.fields))
+                if blame:
+                    seq = " ".join(
+                        [f"forge_blame_reset({msg});"] + blame
+                        + ["forge_blame_done();"])
+                    return (f"({{ {cname} {temp} = {compound}; "
+                            f"{seq} "
+                            f"forge_contract_ctx = forge_blame_buf; "
+                            f"if (!({clause})) {{ "
+                            f"forge_fail(forge_blame_buf, "
+                            f"FORGE_FAIL_CONTRACT); }} "
+                            f"forge_contract_ctx = NULL; {temp}; }})")
                 return (f"({{ {cname} {temp} = {compound}; "
                         f"forge_contract_ctx = {msg}; "
                         f"if (!({clause})) {{ forge_fail({msg}, "

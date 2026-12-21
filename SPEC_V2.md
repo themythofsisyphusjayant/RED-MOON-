@@ -409,6 +409,36 @@ compile-time promise, not a sandbox: it names domains,
 not files/hosts or read-vs-write, and ambient runtime
 counters are outside the set by definition.
 
+### 6d2. Counterexample errors
+
+When a clause is not proved where proof is required — an
+assurance `proved` requires/ensures residue error — or is
+provably false as written — a default argument violating
+`requires` — the checker error ends with a counterexample
+suffix built only from the interval prover's facts (no SMT
+solver): `; counterexample: i = 5, len(xs) = 2` when every
+clause atom is exact-known at the first residue site and
+the clause is false on those values; `; possible
+counterexample: x = 10 (consistent with the known facts;
+the prover cannot rule it out)` when values consistent
+with every known fact (intervals, difference constraints,
+disequalities, bool facts) break the clause but at least
+one atom is not exact-known — such values may not be
+reachable; or `; no counterexample found; not proved`
+when the bounded search (at most 6 atoms, 50000
+assignments, magnitudes at most 10^9; float/string clauses
+widen to this) finds nothing. Values are never fabricated:
+a shown assignment is evaluated against the clause before
+it is printed. At runtime, contract and invariant blame
+carries the clause atoms' actual values in brackets —
+ints, bools and floats in full, arrays as `len(...)` only,
+strings as the first 32 characters with `...` and the
+total length when longer, index-read atoms not shown —
+including when a fault inside the clause is reported as
+the contract failure. Fast mode strips the checks and the
+values together. Messages and emitted C are
+byte-identical in both compilers.
+
 ### 6e. Specs separation
 
 The contracted standard-library surface lives apart from
