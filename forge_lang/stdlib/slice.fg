@@ -1,3 +1,4 @@
+capabilities none;
 assurance contracted;
 
 struct Slice {

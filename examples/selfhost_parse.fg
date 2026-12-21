@@ -47,6 +47,15 @@
 // top-level non-extern FuncDefs as a kind-59 kid with
 // sval = "default:<level>" (only when the fn has no own
 // assurance clause), like the kind-57 effect stamp.
+// 60 Capabilities (capability effects): sval = "none" /
+// "partial" / canonical comma-joined domain list (clock,
+// console, file, machine, net, process), kids = []; sits
+// after any effect clause, before any assurance clause.
+// File-level defaults: a top-of-file `capabilities <set>;`
+// directive is stamped onto the file's own top-level
+// non-extern FuncDefs as a kind-60 kid with sval =
+// "default:<set>" (only when the fn has no own
+// capabilities clause), like the kind-57 effect stamp.
 import "selfhost_lex.fg";
 
 struct Node {
@@ -1404,8 +1413,116 @@ fn contract_check_pure_old(e: Node, allow_result: bool, kind: str, in_old: bool)
     return 0;
 }
 
+// Capability effects: parse the set after a `capabilities`
+// clause/directive keyword: `none`, `partial` (clause only;
+// the directive caller turns it into the named opt-out
+// error), or a comma list of domain names. The returned
+// dummy node's sval is "none" / "partial" / the canonical
+// comma-joined list. Mirrors parser.py
+// parse_capability_list, messages included.
+fn parse_capability_list(p0: HParser, directive: bool) -> POut {
+    let mut p: HParser = p0;
+    let mut noun: str = "capabilities clause";
+    if directive {
+        noun = "file capabilities default";
+    }
+    if peek_kind(p) != 3 {
+        fail_at(peek_line(p), peek_col(p), "capabilities clause needs a capability list (clock, console, file, machine, net, or process, or none, or partial to opt out of a file capabilities default)");
+    }
+    let mut names: [str] = [];
+    let mut done: bool = false;
+    while !done {
+        if peek_kind(p) != 3 {
+            fail_at(peek_line(p), peek_col(p), noun + " needs a capability name after ','");
+        }
+        let tok: TOut = expect_ident(p);
+        p = tok.p;
+        if tok.text == "none" || tok.text == "partial" {
+            if len(names) > 0 || (peek_kind(p) == 5 && peek(p) == ",") {
+                if tok.text == "partial" {
+                    fail_at(tok.line, tok.col, "capabilities partial is a per-function opt-out from a file capabilities default and cannot be combined with other capabilities");
+                }
+                fail_at(tok.line, tok.col, "capabilities none cannot be combined with other capabilities");
+            }
+            let mut dummy: Node = new_node(60, tok.line, tok.col);
+            dummy.sval = tok.text;
+            return POut { p: p, n: dummy };
+        }
+        if tok.text != "clock" && tok.text != "console" && tok.text != "file" && tok.text != "machine" && tok.text != "net" && tok.text != "process" {
+            let mut expected: str = "clock, console, file, machine, net, process, none, or partial";
+            if directive {
+                expected = "clock, console, file, machine, net, process, or none";
+            }
+            fail_at(tok.line, tok.col, "unknown capability '" + tok.text + "' (expected " + expected + ")");
+        }
+        let mut dup: bool = false;
+        let mut di: int = 0;
+        while di < len(names) {
+            if names[di] == tok.text {
+                dup = true;
+            }
+            di = di + 1;
+        }
+        if dup {
+            fail_at(tok.line, tok.col, "duplicate capability '" + tok.text + "' in " + noun + " in v1");
+        }
+        push(names, tok.text);
+        if peek_kind(p) == 5 && peek(p) == "," {
+            let comma: TOut = expect_op(p, ",");
+            p = comma.p;
+        } else {
+            done = true;
+        }
+    }
+    let canon: [str] = ["clock", "console", "file", "machine", "net", "process"];
+    let mut out: str = "";
+    let mut ci: int = 0;
+    while ci < len(canon) {
+        let mut present: bool = false;
+        let mut ni: int = 0;
+        while ni < len(names) {
+            if names[ni] == canon[ci] {
+                present = true;
+            }
+            ni = ni + 1;
+        }
+        if present {
+            if out != "" {
+                out = out + ",";
+            }
+            out = out + canon[ci];
+        }
+        ci = ci + 1;
+    }
+    let mut dummy2: Node = new_node(60, 0, 0);
+    dummy2.sval = out;
+    return POut { p: p, n: dummy2 };
+}
+
+// True when the tokens ahead spell a file capabilities
+// directive: `capabilities IDENT (, IDENT)* ;` (the
+// semicolon distinguishes it from a misplaced clause).
+fn capabilities_directive_ahead(p: HParser) -> bool {
+    if !at_kw(p, "capabilities") {
+        return false;
+    }
+    let mut i: int = 1;
+    if peek_kind_at(p, i) != 3 {
+        return false;
+    }
+    i = i + 1;
+    while peek_kind_at(p, i) == 5 && peek_at(p, i) == "," {
+        if peek_kind_at(p, i + 1) != 3 {
+            return false;
+        }
+        i = i + 2;
+    }
+    return peek_kind_at(p, i) == 5 && peek_at(p, i) == ";";
+}
+
 // Parse `requires <expr>` / `ensures <expr>` /
-// `effect <level>` / `assurance <level>` clauses between a
+// `effect <level>` / `capabilities <set>` /
+// `assurance <level>` clauses between a
 // function's return type and its body, in
 // that pinned order. context is "" for a
 // top-level function (clauses allowed), "placement" where a clause
@@ -1421,10 +1538,11 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
     let mut have_requires: bool = false;
     let mut have_ensures: bool = false;
     let mut have_effect: bool = false;
+    let mut have_capabilities: bool = false;
     let mut have_assurance: bool = false;
     let mut ensures_line: int = 0;
     let mut ensures_col: int = 0;
-    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "assurance") {
+    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_kw(p, "assurance") {
         let kw_text: str = peek(p);
         let kw_line: int = peek_line(p);
         let kw_col: int = peek_col(p);
@@ -1435,6 +1553,9 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
             if kw_text == "effect" {
                 fail_at(kw_line, kw_col, "effect clauses belong between a function's return type and its body");
             }
+            if kw_text == "capabilities" {
+                fail_at(kw_line, kw_col, "capabilities clauses belong between a function's return type and its body");
+            }
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses belong between a function's return type and its body");
             }
@@ -1443,6 +1564,9 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
         if context != "" {
             if kw_text == "effect" {
                 fail_at(kw_line, kw_col, "effect clauses are not supported in " + context + " in v1");
+            }
+            if kw_text == "capabilities" {
+                fail_at(kw_line, kw_col, "capabilities clauses are not supported in " + context + " in v1");
             }
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses are not supported in " + context + " in v1");
@@ -1460,6 +1584,9 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
         if kw_text == "effect" && have_effect {
             fail_at(kw_line, kw_col, "duplicate effect clause in v1");
         }
+        if kw_text == "capabilities" && have_capabilities {
+            fail_at(kw_line, kw_col, "duplicate capabilities clause in v1");
+        }
         if kw_text == "assurance" && have_assurance {
             fail_at(kw_line, kw_col, "duplicate assurance clause in v1");
         }
@@ -1475,6 +1602,9 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
         if kw_text == "ensures" && have_effect {
             fail_at(kw_line, kw_col, "ensures must come before effect");
         }
+        if (kw_text == "requires" || kw_text == "ensures" || kw_text == "effect") && have_capabilities {
+            fail_at(kw_line, kw_col, kw_text + " must come before capabilities");
+        }
         if kw_text == "effect" {
             if peek_kind(p) != 3 {
                 fail_at(peek_line(p), peek_col(p), "effect clause needs a level (total, never_panics, or unconfined, or partial to opt out of a file effect default)");
@@ -1488,6 +1618,15 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
             let mut eclause: Node = new_node(57, kw_line, kw_col);
             eclause.sval = lv.text;
             push(clauses, eclause);
+            continue;
+        }
+        if kw_text == "capabilities" {
+            let caps: POut = parse_capability_list(p, false);
+            p = caps.p;
+            have_capabilities = true;
+            let mut cclause: Node = new_node(60, kw_line, kw_col);
+            cclause.sval = caps.n.sval;
+            push(clauses, cclause);
             continue;
         }
         if kw_text == "assurance" {
@@ -1928,7 +2067,7 @@ fn parse_stmt(p0: HParser) -> POut {
         label = nm.text;
     }
     // Contracts v1: clauses are not statements.
-    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "assurance") {
+    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_kw(p, "assurance") {
         let clauses: POut = parse_contract_clauses(p, "placement");
         p = clauses.p;
     }
@@ -2731,6 +2870,11 @@ fn parse_program(p0: HParser) -> POut {
     // Assurance levels: one `assurance <level>;` directive,
     // same shape and stamping as the file effect default.
     let mut assurance_default: str = "";
+    // Capability effects: one `capabilities <set>;`
+    // directive, same shape and stamping as the file
+    // effect default ("" = no directive, "none" = empty
+    // set, else the canonical comma-joined list).
+    let mut capabilities_default: str = "";
     let mut seen_decl: bool = false;
     while !at_eof(p) {
         if at_kw(p, "import") {
@@ -2853,9 +2997,37 @@ fn parse_program(p0: HParser) -> POut {
             assurance_default = lv.text;
             continue;
         }
+        // Capability effects file default directive:
+        // `capabilities <set>;` (the semicolon distinguishes
+        // it from a misplaced clause).
+        if capabilities_directive_ahead(p) {
+            let kw: TOut = expect_kw(p, "capabilities");
+            p = kw.p;
+            let caps: POut = parse_capability_list(p, true);
+            p = caps.p;
+            let s: TOut = expect_op(p, ";");
+            p = s.p;
+            if caps.n.sval == "partial" {
+                fail_at(kw.line, kw.col, "capabilities partial is a per-function opt-out from a file capabilities default, not a file capabilities default itself");
+            }
+            if capabilities_default != "" {
+                fail_at(kw.line, kw.col, "duplicate file capabilities default in v1");
+            }
+            if seen_decl {
+                let mut shown: str = caps.n.sval;
+                if shown == "none" {
+                    shown = "none";
+                } else {
+                    shown = join(split(shown, ","), ", ");
+                }
+                fail_at(kw.line, kw.col, "file capabilities default must come before any declaration (put 'capabilities " + shown + ";' at the top of the file, among the imports)");
+            }
+            capabilities_default = caps.n.sval;
+            continue;
+        }
         // Contracts v1: clause keywords only belong between a
         // function's return type and its body.
-        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "assurance") {
+        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_kw(p, "assurance") {
             let clauses: POut = parse_contract_clauses(p, "placement");
             p = clauses.p;
         }
@@ -2866,10 +3038,11 @@ fn parse_program(p0: HParser) -> POut {
     }
     // Stamp the file defaults onto this file's own top-level
     // non-extern functions that carry no own clause, as
-    // kind-57 (effect) / kind-59 (assurance) kids (sval
-    // "default:<level>") before the body Block, effect stamp
-    // first; validate `effect partial` / `assurance partial`
-    // opt-outs. Methods live in impl kids and are never
+    // kind-57 (effect) / kind-60 (capabilities) / kind-59
+    // (assurance) kids (sval "default:<value>") before the
+    // body Block, effect stamp first; validate `effect
+    // partial` / `capabilities partial` / `assurance
+    // partial` opt-outs. Methods live in impl kids and are never
     // stamped (the v1 declaration scope); generated
     // generator fns are built later without clause kids, so
     // they stay exempt.
@@ -2877,11 +3050,15 @@ fn parse_program(p0: HParser) -> POut {
     while si < len(funcs) {
         let mut fn_node: Node = funcs[si];
         let mut own_effect: str = "";
+        let mut own_capabilities: str = "";
         let mut own_assurance: str = "";
         let mut ki: int = 0;
         while ki < len(fn_node.kids) {
             if fn_node.kids[ki].kind == 57 {
                 own_effect = fn_node.kids[ki].sval;
+            }
+            if fn_node.kids[ki].kind == 60 {
+                own_capabilities = fn_node.kids[ki].sval;
             }
             if fn_node.kids[ki].kind == 59 {
                 own_assurance = fn_node.kids[ki].sval;
@@ -2894,11 +3071,19 @@ fn parse_program(p0: HParser) -> POut {
         if own_assurance == "partial" && assurance_default == "" {
             fail_at(fn_node.line, fn_node.col, "assurance partial needs a file assurance default in the same file (add 'assurance <level>;' at the top of the file, or declare a level instead)");
         }
+        if own_capabilities == "partial" && capabilities_default == "" {
+            fail_at(fn_node.line, fn_node.col, "capabilities partial needs a file capabilities default in the same file (add 'capabilities <set>;' at the top of the file, or declare a set instead)");
+        }
         let mut stamps: [Node] = [];
         if effect_default != "" && own_effect == "" && !fn_node.bval {
             let mut stamp: Node = new_node(57, fn_node.line, fn_node.col);
             stamp.sval = "default:" + effect_default;
             push(stamps, stamp);
+        }
+        if capabilities_default != "" && own_capabilities == "" && !fn_node.bval {
+            let mut stamp3: Node = new_node(60, fn_node.line, fn_node.col);
+            stamp3.sval = "default:" + capabilities_default;
+            push(stamps, stamp3);
         }
         if assurance_default != "" && own_assurance == "" && !fn_node.bval {
             let mut stamp2: Node = new_node(59, fn_node.line, fn_node.col);

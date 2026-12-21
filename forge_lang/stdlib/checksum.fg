@@ -1,3 +1,5 @@
+capabilities none;
+
 // Qasida — checksums (roadmap item 57).
 // Import with: import "checksum.fg";
 // Byte-array API: bytes are [int] values 0-255, because Qasida

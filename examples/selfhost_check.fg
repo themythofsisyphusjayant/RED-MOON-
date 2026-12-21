@@ -12789,6 +12789,16 @@ fn resolve_nestedfn_prog(prog: Node) -> Node {
 // sval "default:<level>"; `effect partial` opts one fn out.
 // The dump shows the effective (= inferred) level plus the
 // governing source (declared/file-default/opt-out/inferred).
+// Capability effects ride the same walker: inferred set
+// (clock/console/file/machine/net/process) = union over
+// direct builtins and callees; unknown shapes (extern,
+// indirect, try_call, unknown-receiver method) widen to
+// all six; spawn joins process plus the spawned set. A
+// declared `capabilities <set>` clause / file default
+// (kind-60 kid, `capabilities partial` opt-out) narrower
+// than inferred errors with a witness chain. total implies
+// the empty set; never_panics constrains panics, not
+// capabilities; declared unconfined imposes no ceiling.
 // Runs after contract_analyze in check_program so proved
 // Call/Return/Index/BinOp nodes carry has_nul tags (the
 // contract proof marks; read as proof only on those kinds).
@@ -12828,6 +12838,150 @@ fn effect_builtin_level(name: str) -> int {
         return 2;
     }
     return -1;
+}
+
+// Capability effects: builtin -> domain, mirroring
+// BUILTIN_CAPABILITY in effects.py. "" = no capability
+// (pure, panic-only, or ambient runtime counters). There
+// is no env/random builtin, so no env/random capability.
+fn effect_builtin_capability(name: str) -> str {
+    if name == "clock_micros" {
+        return "clock";
+    }
+    if name == "print" || name == "println" || name == "eprintln" || name == "read_line" {
+        return "console";
+    }
+    if name == "read_file" || name == "try_read_file" || name == "read_bytes" || name == "try_read_bytes" || name == "write_file" || name == "write_bytes" || name == "file_exists" || name == "is_dir" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "mkdir" || name == "readdir" || name == "try_readdir" || name == "rename" || name == "symlink" || name == "readlink" || name == "try_readlink" || name == "chmod" || name == "chown" || name == "mmap_open" || name == "mmap_get" || name == "mmap_set" || name == "mmap_close" || name == "mmap_grow" || name == "mmap_get32" || name == "mmap_set32" {
+        return "file";
+    }
+    if name == "peek32" || name == "poke32" || name == "csr_read" || name == "csr_write" || name == "csr_set" || name == "csr_clear" || name == "ecall" || name == "ecall3" || name == "asm" {
+        return "machine";
+    }
+    if name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" {
+        return "net";
+    }
+    if name == "run_command" || name == "args" || name == "parallel_dot" || name == "parallel_matmul" {
+        return "process";
+    }
+    return "";
+}
+
+fn effect_cap_all() -> str {
+    return "clock,console,file,machine,net,process";
+}
+
+// Sets are canonical comma-joined strings ("" = empty).
+fn effect_cap_has(set: str, cap: str) -> bool {
+    if set == "" {
+        return false;
+    }
+    let parts: [str] = split(set, ",");
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] == cap {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn effect_cap_union(a: str, b: str) -> str {
+    let canon: [str] = ["clock", "console", "file", "machine", "net", "process"];
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(canon) {
+        if effect_cap_has(a, canon[i]) || effect_cap_has(b, canon[i]) {
+            if out != "" {
+                out = out + ",";
+            }
+            out = out + canon[i];
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn effect_cap_format(set: str) -> str {
+    if set == "" {
+        return "[]";
+    }
+    return "[" + join(split(set, ","), ", ") + "]";
+}
+
+fn effect_cap_summary(state: EffectState, key: str) -> str {
+    let mut i: int = 0;
+    while i < len(state.names) {
+        if state.names[i] == key {
+            return state.cap_sets[i];
+        }
+        i = i + 1;
+    }
+    return effect_cap_all();
+}
+
+// Record a direct capability leaf (builtin or unknown-call
+// shape) in body order and join its set into the walk.
+fn effect_cap_leaf(state0: EffectState, caps: str, text: str, node: Node) -> EffectState {
+    let mut state: EffectState = state0;
+    state.caps = effect_cap_union(state.caps, caps);
+    push(state.walk_cap_events, "leaf~" + text + "~" + itoa(node.line) + "~" + itoa(node.col) + "~" + caps);
+    return state;
+}
+
+// Record a callee edge for witness chains and join the
+// callee's current summary.
+fn effect_cap_call(state0: EffectState, key: str) -> EffectState {
+    let mut state: EffectState = state0;
+    state.caps = effect_cap_union(state.caps, effect_cap_summary(state, key));
+    push(state.walk_cap_events, "call~" + key);
+    return state;
+}
+
+// Witness chain search: depth-first over body-order
+// capability events, first leaf exercising `cap` wins.
+// Returns [chain-or-"", visited-so-far] (visited is a
+// "~"-joined key list; recursion terminates on it).
+fn effect_cap_search(state: EffectState, key: str, cap: str, visited0: str, path: str) -> [str] {
+    let mut visited: str = visited0;
+    if visited != "" {
+        let seen: [str] = split(visited, "~");
+        let mut si: int = 0;
+        while si < len(seen) {
+            if seen[si] == key {
+                return ["", visited];
+            }
+            si = si + 1;
+        }
+        visited = visited + "~" + key;
+    } else {
+        visited = key;
+    }
+    let idx: int = effect_entry_index(state, key);
+    if idx < 0 || state.cap_events[idx] == "" {
+        return ["", visited];
+    }
+    let events: [str] = split(state.cap_events[idx], ";");
+    let mut i: int = 0;
+    while i < len(events) {
+        let parts: [str] = split(events[i], "~");
+        if len(parts) == 5 && parts[0] == "leaf" {
+            if effect_cap_has(parts[4], cap) {
+                return [path + " -> " + parts[1] + " at " + parts[2] + ":" + parts[3], visited];
+            }
+        }
+        if len(parts) == 2 && parts[0] == "call" {
+            if effect_cap_has(effect_cap_summary(state, parts[1]), cap) {
+                let found: [str] = effect_cap_search(state, parts[1], cap, visited, path + " -> " + parts[1]);
+                visited = found[1];
+                if found[0] != "" {
+                    return [found[0], visited];
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return ["", visited];
 }
 
 // Builtin return types for local type tracking, mirroring
@@ -12909,6 +13063,7 @@ fn effect_note_binding(state0: EffectState, t: str, node: Node) -> EffectState {
     if method_sig(state.c, t, "drop") != "" {
         let key: str = t + "__drop";
         state = effect_add_callee(state, key);
+        state = effect_cap_call(state, key);
         state = effect_join(state, effect_summary(state, key), "drop hook '" + key + "'", node);
     }
     return state;
@@ -13271,6 +13426,7 @@ fn effect_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
     if name == "try_call" {
         state = effect_walk_args(state, n, 1, facts);
         state = effect_join(state, 2, "call to 'try_call'", n);
+        state = effect_cap_leaf(state, effect_cap_all(), "try_call", n);
         return EffectOut { state: state, typ: "?" };
     }
     if name == "assert" {
@@ -13314,8 +13470,10 @@ fn effect_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
         state = effect_walk_args(state, n, 0, facts);
         if func_is_extern(state.c, name) {
             state = effect_join(state, 2, "call to '" + name + "'", n);
+            state = effect_cap_leaf(state, effect_cap_all(), name, n);
         } else {
             state = effect_add_callee(state, name);
+            state = effect_cap_call(state, name);
             state = effect_join(state, effect_summary(state, name), "call to '" + name + "'", n);
             let callee: Node = contract_find_fn(state.prog, name);
             if callee.kind == 2 && contract_clause(callee, 55).kind == 55 && !n.has_nul {
@@ -13328,13 +13486,19 @@ fn effect_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
     if bl >= 0 {
         state = effect_walk_args(state, n, 0, facts);
         state = effect_join(state, bl, "call to '" + name + "'", n);
+        let cap: str = effect_builtin_capability(name);
+        if cap != "" {
+            state = effect_cap_leaf(state, cap, name, n);
+        }
         return EffectOut { state: state, typ: effect_builtin_ret(name) };
     }
     state = effect_walk_args(state, n, 0, facts);
     if effect_loc_lookup(state, name) != "" {
         state = effect_join(state, 2, "indirect call", n);
+        state = effect_cap_leaf(state, effect_cap_all(), "indirect call", n);
     } else {
         state = effect_join(state, 2, "call to '" + name + "'", n);
+        state = effect_cap_leaf(state, effect_cap_all(), "call to '" + name + "'", n);
     }
     return EffectOut { state: state, typ: "?" };
 }
@@ -13358,10 +13522,12 @@ fn effect_method_call(state0: EffectState, n: Node, facts: [ContractFact]) -> Ef
     if sig != "" {
         let key: str = bt + "__" + n.name;
         state = effect_add_callee(state, key);
+        state = effect_cap_call(state, key);
         state = effect_join(state, effect_summary(state, key), "method call '" + n.name + "'", n);
         return EffectOut { state: state, typ: es_sig_ret(sig) };
     }
     state = effect_join(state, 2, "method call '" + n.name + "'", n);
+    state = effect_cap_leaf(state, effect_cap_all(), "method call '" + n.name + "'", n);
     return EffectOut { state: state, typ: "?" };
 }
 
@@ -13565,6 +13731,7 @@ fn effect_expr(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
     if n.kind == 46 {
         state = effect_walk_args(state, n, 0, facts);
         state = effect_join(state, 2, "indirect call", n);
+        state = effect_cap_leaf(state, effect_cap_all(), "indirect call", n);
         return EffectOut { state: state, typ: "?" };
     }
     // Anything else: walk children generically.
@@ -13713,8 +13880,18 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
     }
     if n.kind == 21 {
         state = effect_join(state, 2, "spawn operation", n);
+        state = effect_cap_leaf(state, "process", "spawn operation", n);
         let call: Node = n.kids[0];
         state = effect_walk_args(state, call, 0, facts);
+        // The spawned function's IO happens because the
+        // spawner asked for it: join its set. An extern or
+        // unknown spawn target widens to all.
+        if func_sig(state.c, call.name) != "" && !func_is_extern(state.c, call.name) {
+            state = effect_add_callee(state, call.name);
+            state = effect_cap_call(state, call.name);
+        } else {
+            state = effect_cap_leaf(state, effect_cap_all(), "spawn operation", n);
+        }
         let no_assigned: [str] = [];
         return EffectWalk { state: state, facts: contract_drop_facts(facts, no_assigned, true) };
     }
@@ -13816,6 +13993,8 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
 fn effect_walk_fn(state0: EffectState, fn_node: Node, threshold: int) -> EffectState {
     let mut state: EffectState = state0;
     state.level = 0;
+    state.caps = "";
+    state.walk_cap_events = trunc_str(state.walk_cap_events, 0);
     state.callees = trunc_str(state.callees, 0);
     state.threshold = threshold;
     state.witness = "";
@@ -13894,8 +14073,8 @@ fn effect_set_edges(state0: EffectState, key: str) -> EffectState {
     return state;
 }
 
-fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> EffectState {
-    let mut state: EffectState = EffectState { prog: prog, c: c, names: [], nodes: [], levels: [], declared: [], sources: [], externs: [], edges: [], level: 0, callees: [], threshold: -1, witness: "", loc_names: [], loc_typs: [], marks: [], has_ensures: false };
+fn effect_analyze(c: HChecker, prog: Node, dump: bool, dump_caps: bool) -> EffectState {
+    let mut state: EffectState = EffectState { prog: prog, c: c, names: [], nodes: [], levels: [], declared: [], sources: [], externs: [], edges: [], cap_sets: [], cap_declared: [], cap_sources: [], cap_events: [], level: 0, caps: "", walk_cap_events: [], callees: [], threshold: -1, witness: "", loc_names: [], loc_typs: [], marks: [], has_ensures: false };
     // Entries in dump order: functions, then methods.
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -13933,6 +14112,41 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> EffectState {
                 } else {
                     push(state.levels, 0);
                 }
+                // Capability ceiling: kind-60 clause kid,
+                // "partial" opt-out, "default:<set>" stamp,
+                // "none" = empty ceiling.
+                let capc: Node = contract_clause(n, 60);
+                if capc.kind == 60 && capc.sval == "partial" {
+                    push(state.cap_declared, "");
+                    push(state.cap_sources, "opt-out");
+                } else {
+                    if capc.kind == 60 && starts_with(capc.sval, "default:") {
+                        let mut dflt: str = substr(capc.sval, 8, len(capc.sval) - 8);
+                        if dflt == "none" {
+                            dflt = "";
+                        }
+                        push(state.cap_declared, dflt);
+                        push(state.cap_sources, "file-default");
+                    } else {
+                        if capc.kind == 60 {
+                            let mut own: str = capc.sval;
+                            if own == "none" {
+                                own = "";
+                            }
+                            push(state.cap_declared, own);
+                            push(state.cap_sources, "declared");
+                        } else {
+                            push(state.cap_declared, "");
+                            push(state.cap_sources, "inferred");
+                        }
+                    }
+                }
+                if n.bval {
+                    push(state.cap_sets, effect_cap_all());
+                } else {
+                    push(state.cap_sets, "");
+                }
+                push(state.cap_events, "");
             }
         }
         i = i + 1;
@@ -13952,6 +14166,10 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> EffectState {
                     push(state.sources, "inferred");
                     push(state.externs, false);
                     push(state.levels, 0);
+                    push(state.cap_declared, "");
+                    push(state.cap_sources, "inferred");
+                    push(state.cap_sets, "");
+                    push(state.cap_events, "");
                 }
                 j = j + 1;
             }
@@ -13986,8 +14204,18 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> EffectState {
         state = effect_walk_fn(state, state.nodes[idx], -1);
         let key: str = state.names[idx];
         state = effect_set_edges(state, key);
+        state.cap_events[idx] = join(state.walk_cap_events, ";");
+        let mut grew: bool = false;
         if state.level > state.levels[idx] {
             state.levels[idx] = state.level;
+            grew = true;
+        }
+        let merged_caps: str = effect_cap_union(state.cap_sets[idx], state.caps);
+        if merged_caps != state.cap_sets[idx] {
+            state.cap_sets[idx] = merged_caps;
+            grew = true;
+        }
+        if grew {
             let mut ei: int = 0;
             while ei < len(state.edges) {
                 let parts: [str] = split(state.edges[ei], "~");
@@ -14006,6 +14234,7 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> EffectState {
         let mut bi: int = 0;
         while bi < len(state.levels) {
             state.levels[bi] = 2;
+            state.cap_sets[bi] = effect_cap_all();
             bi = bi + 1;
         }
     } else {
@@ -14089,10 +14318,52 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> EffectState {
         }
         di = di + 1;
     }
+    // Capability ceilings: a declared/default set narrower
+    // than the inferred set is an error naming the first
+    // missing capability (canonical order) with a witness
+    // chain to the leaf that exercises it.
+    let canon: [str] = ["clock", "console", "file", "machine", "net", "process"];
+    let mut ci: int = 0;
+    while ci < len(state.names) {
+        if state.cap_sources[ci] == "declared" || state.cap_sources[ci] == "file-default" {
+            let mut missing: str = "";
+            let mut mi: int = 0;
+            while mi < len(canon) {
+                if missing == "" && effect_cap_has(state.cap_sets[ci], canon[mi]) && !effect_cap_has(state.cap_declared[ci], canon[mi]) {
+                    missing = canon[mi];
+                }
+                mi = mi + 1;
+            }
+            if missing != "" {
+                let found: [str] = effect_cap_search(state, state.names[ci], missing, "", state.names[ci]);
+                let mut witness: str = found[0];
+                if witness == "" {
+                    witness = "inference bound reached";
+                }
+                let fn_node: Node = state.nodes[ci];
+                if state.cap_sources[ci] == "file-default" {
+                    fail_at(fn_node.line, fn_node.col, "function '" + state.names[ci] + "' falls under the file capabilities default " + effect_cap_format(state.cap_declared[ci]) + " but its inferred capabilities include " + missing + " (witness: " + witness + ")");
+                }
+                fail_at(fn_node.line, fn_node.col, "function '" + state.names[ci] + "' declares capabilities " + effect_cap_format(state.cap_declared[ci]) + " but its inferred capabilities include " + missing + " (witness: " + witness + ")");
+            }
+        }
+        ci = ci + 1;
+    }
     if dump {
         let mut oi: int = 0;
         while oi < len(state.names) {
             eprintln("fn " + state.names[oi] + ": " + effect_level_name(state.levels[oi]) + " (" + state.sources[oi] + ")");
+            oi = oi + 1;
+        }
+    }
+    if dump_caps {
+        let mut oi: int = 0;
+        while oi < len(state.names) {
+            if state.cap_sources[oi] == "declared" || state.cap_sources[oi] == "file-default" {
+                eprintln("fn " + state.names[oi] + ": " + effect_cap_format(state.cap_sets[oi]) + " (" + state.cap_sources[oi] + " " + effect_cap_format(state.cap_declared[oi]) + ")");
+            } else {
+                eprintln("fn " + state.names[oi] + ": " + effect_cap_format(state.cap_sets[oi]) + " (" + state.cap_sources[oi] + ")");
+            }
             oi = oi + 1;
         }
     }
@@ -17024,6 +17295,12 @@ fn contract_reject_generators(prog: Node) -> int {
         if n.kind == 2 && starts_with(n.sval, "Generator<") && contract_clause(n, 59).kind == 59 && !starts_with(contract_clause(n, 59).sval, "default:") {
             fail_at(n.line, n.col, "assurance clauses are not supported on generator functions in v1");
         }
+        // Same for an own capabilities clause; a file-default
+        // stamp (sval "default:<set>") is exempt, like the
+        // effect stamp above.
+        if n.kind == 2 && starts_with(n.sval, "Generator<") && contract_clause(n, 60).kind == 60 && !starts_with(contract_clause(n, 60).sval, "default:") {
+            fail_at(n.line, n.col, "capabilities clauses are not supported on generator functions in v1");
+        }
         i = i + 1;
     }
     return 0;
@@ -17323,7 +17600,7 @@ fn ct_set_target(c0: HChecker, target: str, mode: str, debug: bool) -> HChecker 
     return c;
 }
 
-fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, target: str, mode: str, debug: bool) -> bool {
+fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, dump_capabilities: bool, target: str, mode: str, debug: bool) -> bool {
     let mut p: Node = expand_aliases_prog(prog);
     let mut c: HChecker = new_checker();
     c.freestanding = freestanding;
@@ -17406,7 +17683,7 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
     // --dump-effects. Runs after contract_analyze so proved
     // nodes carry their has_nul tags; erased at runtime, so
     // codegen never reads the summaries.
-    let effect_state: EffectState = effect_analyze(c, p, dump_effects);
+    let effect_state: EffectState = effect_analyze(c, p, dump_effects, dump_capabilities);
     // Assurance levels: declared levels checked against the
     // contract counts and effect summaries above, plus
     // --dump-assurance. Erased at runtime like effects.

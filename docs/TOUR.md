@@ -365,13 +365,91 @@ adoption is `contracted` where a clause already exists
 (`slice.fg` whole, plus the contracted functions in
 `bisect`/`operator`/`counter`/`decimal`).
 
+### Capability effects
+
+Effect levels say whether a function may do IO at all;
+capabilities say which IO (`examples/capabilities_demo.fg`).
+Every function has an inferred set over six domains —
+`clock`, `console`, `file`, `machine`, `net`, `process` —
+the union of the builtins it calls and the sets of the
+functions it calls. There is no `env` or `random`
+capability because there is no such builtin; `machine`
+covers the raw builtins (`peek32`/`poke32`, CSR access,
+`ecall`, `asm`) so kernel-path code can state its surface
+honestly. Unknown callees widen to all six, never silently
+capability-free: extern (FFI) calls, indirect/fn-value
+calls, `try_call`, and unknown-receiver method calls.
+`spawn` joins `process` plus the spawned function's set.
+
+```qasida
+capabilities none;
+
+fn clamp(x: int, lo: int, hi: int) -> int {
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn greet(name: str)
+    effect never_panics
+    capabilities console
+{
+    println("hello", name);
+}
+
+fn main() -> int
+    capabilities partial
+{
+    greet("world");
+    println(clamp(99, 0, 10));
+    return 0;
+}
+```
+
+A ceiling is declared with a `capabilities` clause after
+any `effect` clause and before any `assurance` clause
+(`capabilities none`, or a comma list), or for a whole
+file with `capabilities none;` at the top (among the
+imports, before the first declaration), holding every
+top-level function defined in that file to the set unless
+it declares its own or opts out with
+`capabilities partial` — the file-effect-default shape,
+including import isolation and the method/extern/
+generator exemption. A declared set narrower than the
+inferred set is a checker error naming the first missing
+capability and a witness chain to the builtin that
+exercises it (`f -> g -> read_file at 3:5`); declaring a
+wider set is allowed. `qasida check --dump-capabilities`
+lists every function's inferred set with its governing
+ceiling, byte-identically in both compilers. Ceilings are
+erased at runtime and still enforced by the checker in
+fast mode.
+
+The ladder interaction is exact: `total` implies the
+empty set, `never_panics` constrains panics and not
+capabilities (`write_file` is `never_panics` + `file`),
+and declared `unconfined` imposes no ceiling by itself.
+A ceiling is a checked promise, not a sandbox: `file`
+does not say which files or read-vs-write, ambient
+runtime counters (`alloc_count`, `last_errno`) are
+outside the set by definition, and nothing here stops
+FFI or fast mode from doing what the declaration did not
+foresee — an unknown callee is exactly why inference
+widens to all six.
+
 ### Reading the specs
 
 You do not have to read a stdlib body to know its
 promise. `specs/stdlib.md` collects every contracted,
-effect-declared or assurance-declared stdlib function —
+effect-declared, assurance-declared or
+capability-declared stdlib function —
 signature, clauses, declared and inferred effect levels,
-declared assurance level — and every invariant struct, in
+declared assurance level, declared and inferred
+capability sets — and every invariant struct, in
 one generated file. It is extracted from the sources by
 `python3 tools/gen_specs.py`, never hand-edited: the
 test suite regenerates it and byte-compares, so if a

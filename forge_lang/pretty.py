@@ -155,12 +155,20 @@ class Formatter:
 
     def fmt_program(self, prog):
         if getattr(prog, "effect_default", None) is not None \
+                or getattr(prog, "capabilities_default", None) \
+                is not None \
                 or getattr(prog, "assurance_default", None) is not None:
-            # File-level effect/assurance defaults: canonical
-            # position is the first lines, before the imports
-            # (effect first, then assurance).
+            # File-level effect/capabilities/assurance
+            # defaults: canonical position is the first
+            # lines, before the imports (effect, then
+            # capabilities, then assurance).
             if getattr(prog, "effect_default", None) is not None:
                 self.emit(0, f"effect {prog.effect_default};")
+            if getattr(prog, "capabilities_default", None) \
+                    is not None:
+                caps = prog.capabilities_default
+                shown = ", ".join(caps) if caps else "none"
+                self.emit(0, f"capabilities {shown};")
             if getattr(prog, "assurance_default", None) is not None:
                 self.emit(0, f"assurance {prog.assurance_default};")
             if prog.imports or prog.structs or prog.funcs \
@@ -228,11 +236,13 @@ class Formatter:
             elif getattr(fn, "requires", None) is not None \
                     or getattr(fn, "ensures", None) is not None \
                     or getattr(fn, "effect", None) is not None \
+                    or getattr(fn, "capabilities", None) is not None \
                     or getattr(fn, "assurance", None) is not None:
-                # Contracts v1 + effect/assurance levels: one
-                # clause per line, indented, fixed order
-                # (requires, ensures, effect, assurance),
-                # between the signature and the body.
+                # Contracts v1 + effect/capability/assurance
+                # levels: one clause per line, indented,
+                # fixed order (requires, ensures, effect,
+                # capabilities, assurance), between the
+                # signature and the body.
                 self.emit(0, f"fn {fn.name}{tp}({params}){ret}")
                 if fn.requires is not None:
                     self.emit(1, f"requires {fmt_expr(fn.requires)}")
@@ -240,6 +250,15 @@ class Formatter:
                     self.emit(1, f"ensures {fmt_expr(fn.ensures)}")
                 if getattr(fn, "effect", None) is not None:
                     self.emit(1, f"effect {fn.effect}")
+                if getattr(fn, "capabilities", None) is not None:
+                    caps = fn.capabilities
+                    if caps == "partial":
+                        shown = "partial"
+                    elif caps:
+                        shown = ", ".join(caps)
+                    else:
+                        shown = "none"
+                    self.emit(1, f"capabilities {shown}")
                 if getattr(fn, "assurance", None) is not None:
                     self.emit(1, f"assurance {fn.assurance}")
                 self.emit(0, "{")

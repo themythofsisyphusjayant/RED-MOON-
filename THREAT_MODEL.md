@@ -2,7 +2,8 @@
 
 Written 21 Dec 2026, against RED-MOON- main `1e4c66f5`
 (file-level effect defaults); assurance levels added the
-same day against `6f4672c1` (threat model). This document
+same day against `6f4672c1` (threat model), capability
+effects against `fec3e078` (assurance levels). This document
 states what
 Qasida's safety machinery does and does not guarantee, what
 you have to trust for those guarantees to mean anything, and
@@ -11,13 +12,13 @@ contracts / effect-levels work (contracts `36a1eb53`,
 effects `e0584c4b`, specs separation `3bb8ae17`, agent skill
 `c78f0a8e`, fast compile `27df13cf`, invariants `541eb73e`,
 old/new `48f847d1`, file-level effects `1e4c66f5`, this
-document `6f4672c1`).
+document `6f4672c1`, assurance levels `fec3e078`).
 
 Plain version first: **Qasida is a checked-promise language,
 not a verified language.** In safe mode (the default) the
 promises you write — `requires` / `ensures` contracts,
 struct `invariant` clauses, effect levels, assurance
-levels — are enforced:
+levels, capability ceilings — are enforced:
 proved at compile time where a small prover can prove them,
 runtime-checked with blame everywhere else. Nothing here is
 a proof assistant, there are no dependent types, and the
@@ -95,6 +96,22 @@ Non-goals).
   and must not borrow SPARK's authority. Levels are
   erased at runtime and still enforced by the checker in
   fast mode.
+- **Capability ceilings are checked at compile time.**
+  Every function has an inferred capability set over six
+  IO domains (`clock`, `console`, `file`, `machine`,
+  `net`, `process`), the union over its direct builtins
+  and its callees; unknown callee shapes (extern,
+  indirect, `try_call`, unknown-receiver method) widen
+  to all six, and `spawn` joins `process` plus the
+  spawned function's set. Declaring a narrower set than
+  inferred — per function, or for a whole file with a
+  top-of-file `capabilities <set>;` default — is a
+  checker error naming the first missing capability and
+  a witness chain to the builtin that exercises it.
+  `total` implies the empty set; `never_panics`
+  constrains panics, not capabilities. Ceilings are
+  erased at runtime and still enforced by the checker in
+  fast mode; they describe safe-mode semantics.
 - **No null, no implicit conversion, immutable by
   default.** If a program type-checks, its types mean what
   they say; absence is `Option` / `Result`, casts are
@@ -146,9 +163,21 @@ Non-goals).
   sockets/HTTP, environment, and process builtins are
   unconfined unless the program itself refrains; an
   `unconfined` effect level is a description, not a cage.
-  There is no capability system and no claim that running
-  untrusted Qasida source is safe — the compiler itself
-  reads files, runs `cc`, and writes binaries.
+  Capability ceilings are compile-time declarations
+  checked against inference, not runtime enforcement:
+  they name IO domains, not which files or hosts, not
+  read-vs-write (no split in v1), and ambient runtime
+  counters (`alloc_count`, `last_errno`,
+  `panicked_tasks`) are outside the set by definition.
+  There is no `env` or `random` capability because no
+  such builtin exists — but `http_get` reads proxy
+  environment variables internally (counted under
+  `net`), and FFI/fast mode can do anything the
+  declaration did not foresee, which is exactly why an
+  unknown callee widens inference to all six. No claim
+  that running untrusted Qasida source is safe — the
+  compiler itself reads files, runs `cc`, and writes
+  binaries.
 - **No data-race-freedom claim.** `spawn` / `scope`
   structured concurrency exists (spawn a void function
   taking 0 or 1 `int` argument; `scope` joins at the
@@ -336,13 +365,16 @@ source, its commit is cited.
    `old(p) == p` for scalar parameters; other `old()` terms
    are runtime-checked, not proved.
 7. **Methods are exempt from file defaults and cannot
-   carry contracts.** File-level effect and assurance
-   defaults govern top-level non-extern functions only;
+   carry contracts.** File-level effect, assurance and
+   capabilities defaults govern top-level non-extern
+   functions only;
    methods, externs, closures, and generator functions
    are inferred/undeclared-only (file effects `1e4c66f5`;
-   assurance levels follow the same scope). A method-heavy
-   module under `effect total;` or
-   `assurance contracted;` therefore has its methods
+   assurance and capability levels follow the same scope).
+   A method-heavy
+   module under `effect total;`,
+   `assurance contracted;` or `capabilities none;`
+   therefore has its methods
    described by inference in the dump, not held to the
    file's promise.
 8. **`try_call` returning a struct fails C compilation.**
@@ -424,6 +456,10 @@ source, its commit is cited.
   function's declared assurance level and source, with
   the contract-site counts and inferred effect level the
   claim stands on.
+- `python3 forge.py check --dump-capabilities prog.fg` —
+  every function's inferred capability set and governing
+  ceiling (`declared` / `file-default` / `opt-out` /
+  `inferred`).
 - `python3 forge.py --python check prog.fg` — the same
   check through the reference compiler; dumps are
   byte-identical between compilers, and a disagreement is
@@ -435,6 +471,7 @@ source, its commit is cited.
   `tests/test_contracts_v1.py`, `test_effects_v1.py`,
   `test_invariants_v1.py`, `test_oldnew_v1.py`,
   `test_file_effects_v1.py`, `test_assurance_v1.py`,
+  `test_capabilities_v1.py`,
   `test_agent_skill_v1.py`
   (extracts and runs every skill example under both
   compilers). Each landed green under both compilers at

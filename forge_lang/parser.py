@@ -270,13 +270,105 @@ class Parser:
     def _d(tok):
         return "end of file" if tok.kind == "EOF" else repr(tok.value)
 
+    # Capability effects: the six IO domains, canonical
+    # order (mirrors CAPABILITIES in effects.py).
+    CAPABILITY_NAMES = ("clock", "console", "file",
+                        "machine", "net", "process")
+
+    def parse_capability_list(self, directive=False):
+        """Capability effects: parse the set after a
+        `capabilities` clause/directive keyword: `none`,
+        `partial` (clause only; the directive caller turns
+        it into the named opt-out error), or a comma list
+        of domain names. Returns a list in canonical order
+        ([] for none) or "partial"."""
+        noun = ("file capabilities default" if directive
+                else "capabilities clause")
+        tok = self.peek()
+        if tok.kind != "IDENT":
+            raise ForgeError(
+                "capabilities clause needs a capability list "
+                "(clock, console, file, machine, net, or "
+                "process, or none, or partial to opt out of "
+                "a file capabilities default)",
+                tok.line, tok.col)
+        names = []
+        while True:
+            tok = self.peek()
+            if tok.kind != "IDENT":
+                raise ForgeError(
+                    f"{noun} needs a capability name after ','",
+                    tok.line, tok.col)
+            self.next()
+            if tok.value in ("none", "partial"):
+                if names or (self.peek().kind == "OP"
+                             and self.peek().value == ","):
+                    if tok.value == "partial":
+                        raise ForgeError(
+                            "capabilities partial is a "
+                            "per-function opt-out from a file "
+                            "capabilities default and cannot "
+                            "be combined with other "
+                            "capabilities",
+                            tok.line, tok.col)
+                    raise ForgeError(
+                        "capabilities none cannot be "
+                        "combined with other capabilities",
+                        tok.line, tok.col)
+                return "partial" if tok.value == "partial" else []
+            if tok.value not in self.CAPABILITY_NAMES:
+                expected = ("clock, console, file, machine, "
+                            "net, process, or none"
+                            if directive else
+                            "clock, console, file, machine, "
+                            "net, process, none, or partial")
+                raise ForgeError(
+                    f"unknown capability '{tok.value}' "
+                    f"(expected {expected})",
+                    tok.line, tok.col)
+            if tok.value in names:
+                raise ForgeError(
+                    f"duplicate capability '{tok.value}' "
+                    f"in {noun} in v1",
+                    tok.line, tok.col)
+            names.append(tok.value)
+            if self.peek().kind == "OP" \
+                    and self.peek().value == ",":
+                self.next()
+                continue
+            break
+        return [c for c in self.CAPABILITY_NAMES if c in names]
+
+    def _capabilities_directive_ahead(self):
+        """True when the tokens ahead spell a file
+        capabilities directive: `capabilities IDENT
+        (, IDENT)* ;` (the semicolon distinguishes it from
+        a misplaced clause, which keeps the placement
+        error)."""
+        if not self.at_kw("capabilities"):
+            return False
+        i = 1
+        if self.peek(i).kind != "IDENT":
+            return False
+        i += 1
+        while self.peek(i).kind == "OP" \
+                and self.peek(i).value == ",":
+            if self.peek(i + 1).kind != "IDENT":
+                return False
+            i += 2
+        return self.peek(i).kind == "OP" \
+            and self.peek(i).value == ";"
+
     def parse_contract_clauses(self, context=None):
-        """Contracts v1 + effect levels + assurance levels:
+        """Contracts v1 + effect levels + capability
+        effects + assurance levels:
         `requires <expr>` / `ensures <expr>` /
-        `effect <level>` / `assurance <level>` clauses
+        `effect <level>` / `capabilities <set>` /
+        `assurance <level>` clauses
         between the return type and the body, in that pinned
         order, each at most once. Returns (requires, ensures,
-        ensures_token, effect, assurance). Only top-level
+        ensures_token, effect, capabilities, assurance).
+        Only top-level
         functions may
         carry clauses in v1; every other context (methods,
         lambdas, nested functions, extern functions, trait
@@ -289,9 +381,11 @@ class Parser:
         ensures = None
         ensures_tok = None
         effect = None
+        capabilities = None
         assurance = None
         while (self.at_kw("requires") or self.at_kw("ensures")
                or self.at_kw("invariant") or self.at_kw("effect")
+               or self.at_kw("capabilities")
                or self.at_kw("assurance")):
             kw = self.peek()
             if kw.value == "invariant":
@@ -303,6 +397,11 @@ class Parser:
                 if kw.value == "effect":
                     raise ForgeError(
                         "effect clauses belong between a "
+                        "function's return type and its body",
+                        kw.line, kw.col)
+                if kw.value == "capabilities":
+                    raise ForgeError(
+                        "capabilities clauses belong between a "
                         "function's return type and its body",
                         kw.line, kw.col)
                 if kw.value == "assurance":
@@ -318,6 +417,11 @@ class Parser:
                 if kw.value == "effect":
                     raise ForgeError(
                         f"effect clauses are not supported in "
+                        f"{context} in v1",
+                        kw.line, kw.col)
+                if kw.value == "capabilities":
+                    raise ForgeError(
+                        f"capabilities clauses are not supported in "
                         f"{context} in v1",
                         kw.line, kw.col)
                 if kw.value == "assurance":
@@ -343,6 +447,11 @@ class Parser:
                 raise ForgeError(
                     "duplicate effect clause in v1",
                     kw.line, kw.col)
+            if kw.value == "capabilities" \
+                    and capabilities is not None:
+                raise ForgeError(
+                    "duplicate capabilities clause in v1",
+                    kw.line, kw.col)
             if kw.value == "assurance" and assurance is not None:
                 raise ForgeError(
                     "duplicate assurance clause in v1",
@@ -363,6 +472,11 @@ class Parser:
                 raise ForgeError(
                     "ensures must come before effect",
                     kw.line, kw.col)
+            if kw.value in ("requires", "ensures", "effect") \
+                    and capabilities is not None:
+                raise ForgeError(
+                    f"{kw.value} must come before capabilities",
+                    kw.line, kw.col)
             if kw.value == "effect":
                 tok = self.peek()
                 if tok.kind != "IDENT":
@@ -381,6 +495,9 @@ class Parser:
                         f"unconfined, or partial)",
                         tok.line, tok.col)
                 effect = tok.value
+                continue
+            if kw.value == "capabilities":
+                capabilities = self.parse_capability_list()
                 continue
             if kw.value == "assurance":
                 tok = self.peek()
@@ -411,7 +528,8 @@ class Parser:
             else:
                 ensures = expr
                 ensures_tok = kw
-        return requires, ensures, ensures_tok, effect, assurance
+        return (requires, ensures, ensures_tok, effect,
+                capabilities, assurance)
 
     def parse_program(self):
         imports = []
@@ -433,6 +551,11 @@ class Parser:
         # directive, same shape and stamping as the file
         # effect default above.
         assurance_default = None
+        # Capability effects: one `capabilities <set>;`
+        # directive, same shape and stamping as the file
+        # effect default above (None = no directive, [] =
+        # `capabilities none;`).
+        capabilities_default = None
         seen_decl = False
         while self.peek().kind != "EOF":
             if self.at_kw("import"):
@@ -542,9 +665,40 @@ class Parser:
                         "among the imports)",
                         kw.line, kw.col)
                 assurance_default = tok.value
+            elif self._capabilities_directive_ahead():
+                # Capability effects file default directive:
+                # `capabilities <set>;` (the semicolon is
+                # what distinguishes it from a misplaced
+                # clause, which keeps the placement error
+                # below).
+                kw = self.next()
+                caps = self.parse_capability_list(directive=True)
+                self.expect_op(";")
+                if caps == "partial":
+                    raise ForgeError(
+                        "capabilities partial is a "
+                        "per-function opt-out from a file "
+                        "capabilities default, not a file "
+                        "capabilities default itself",
+                        kw.line, kw.col)
+                if capabilities_default is not None:
+                    raise ForgeError(
+                        "duplicate file capabilities default "
+                        "in v1",
+                        kw.line, kw.col)
+                if seen_decl:
+                    shown = ", ".join(caps) if caps else "none"
+                    raise ForgeError(
+                        "file capabilities default must come "
+                        "before any declaration (put "
+                        f"'capabilities {shown};' at the top "
+                        "of the file, among the imports)",
+                        kw.line, kw.col)
+                capabilities_default = caps
             elif (self.at_kw("requires") or self.at_kw("ensures")
                     or self.at_kw("invariant")
                     or self.at_kw("effect")
+                    or self.at_kw("capabilities")
                     or self.at_kw("assurance")):
                 # Contracts v1: clause keywords only belong
                 # between a function's return type and its body.
@@ -569,13 +723,23 @@ class Parser:
                     "<level>;' at the top of the file, or "
                     "declare a level instead)",
                     fn.line, fn.col)
+            if getattr(fn, "capabilities", None) == "partial" \
+                    and capabilities_default is None:
+                raise ForgeError(
+                    "capabilities partial needs a file "
+                    "capabilities default in the same file "
+                    "(add 'capabilities <set>;' at the top "
+                    "of the file, or declare a set instead)",
+                    fn.line, fn.col)
             if not getattr(fn, "is_extern", False):
                 fn.file_effect = effect_default
                 fn.file_assurance = assurance_default
+                fn.file_capabilities = capabilities_default
         return A.Program(imports, funcs, structs, enums, traits, impls,
                          aliases, newtypes,
                          effect_default=effect_default,
-                         assurance_default=assurance_default)
+                         assurance_default=assurance_default,
+                         capabilities_default=capabilities_default)
 
     def parse_enum(self):
         kw = self.expect_kw("enum")
@@ -1058,7 +1222,8 @@ class Parser:
         if self.at_op("->"):
             self.next()
             ret = self.parse_type()
-        requires, ensures, ensures_tok, effect, assurance = \
+        (requires, ensures, ensures_tok, effect,
+         capabilities, assurance) = \
             self.parse_contract_clauses(
             context=None if allow_defaults else "methods")
         if ensures is not None and ret == "void":
@@ -1071,6 +1236,7 @@ class Parser:
                          type_params=type_params, defaults=defaults,
                          variadic=variadic,
                          requires=requires, ensures=ensures, effect=effect,
+                         capabilities=capabilities,
                          assurance=assurance)
 
     def parse_block(self):
@@ -1115,6 +1281,7 @@ class Parser:
         if (self.at_kw("requires") or self.at_kw("ensures")
                 or self.at_kw("invariant")
                 or self.at_kw("effect")
+                or self.at_kw("capabilities")
                 or self.at_kw("assurance")):
             # Contracts v1: clauses are not statements.
             self.parse_contract_clauses(context="placement")

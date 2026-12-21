@@ -37,6 +37,23 @@ and stay inferred-only (the v1 declaration scope). The dump
 shows the effective (= inferred) level plus its governing
 source: declared / file-default / opt-out / inferred.
 
+Capability effects (21 Dec 2026) ride the same walker: a
+function's inferred capability set (which IO domains it may
+touch: clock, console, file, machine, net, process) is the
+union over its direct builtins and its callees, computed by
+the same fixpoint. Unknown callee shapes (extern, indirect,
+try_call, unknown-receiver method, unclassified builtin)
+widen to all six, never silently capability-free; spawn
+joins process plus the spawned function's set. A declared
+`capabilities <set>` clause (or file `capabilities <set>;`
+default, `capabilities partial` opt-out) narrower than the
+inferred set is a checker error with a witness chain to the
+builtin or unknown shape that exercises the missing domain.
+`total` implies the empty set; `never_panics` constrains
+panics, not capabilities; declared `unconfined` imposes no
+capability ceiling, and an inferred unconfined level from a
+panic source does not widen the set. Erased at runtime.
+
 The hosted checker mirrors this file (examples/selfhost_check.fg,
 effect_* functions); the two must agree byte-for-byte on dump
 output and on declared-vs-inferred error messages.
@@ -91,6 +108,57 @@ BUILTIN_LEVEL = {
     "csr_clear": 2, "ecall": 2, "ecall3": 2, "asm": 2,
     "parallel_dot": 2, "parallel_matmul": 2,
 }
+
+# Capability effects: the six IO domains, canonical order
+# (dump, errors and fmt all use it), mirrored in the hosted
+# checker (effect_builtin_capability). Derived from the real
+# builtin surface: there is no env or random builtin, so
+# there is no env/random capability (http_get's internal
+# proxy-environment lookup rides under net). Builtins absent
+# from BUILTIN_CAPABILITY exercise no capability: pure
+# computation, panic-only helpers (fail/assert/parse_*/
+# substr/abs -- panics are the ladder's fact), and ambient
+# runtime counters (alloc_count, last_errno,
+# panicked_tasks, weak_*, try_alloc).
+CAPABILITIES = ("clock", "console", "file", "machine",
+                "net", "process")
+BUILTIN_CAPABILITY = {
+    "clock_micros": "clock",
+    "print": "console", "println": "console",
+    "eprintln": "console", "read_line": "console",
+    "read_file": "file", "try_read_file": "file",
+    "read_bytes": "file", "try_read_bytes": "file",
+    "write_file": "file", "write_bytes": "file",
+    "file_exists": "file", "is_dir": "file",
+    "stat_mode": "file", "stat_uid": "file",
+    "stat_gid": "file", "mkdir": "file",
+    "readdir": "file", "try_readdir": "file",
+    "rename": "file", "symlink": "file",
+    "readlink": "file", "try_readlink": "file",
+    "chmod": "file", "chown": "file",
+    "mmap_open": "file", "mmap_get": "file",
+    "mmap_set": "file", "mmap_close": "file",
+    "mmap_grow": "file", "mmap_get32": "file",
+    "mmap_set32": "file",
+    "peek32": "machine", "poke32": "machine",
+    "csr_read": "machine", "csr_write": "machine",
+    "csr_set": "machine", "csr_clear": "machine",
+    "ecall": "machine", "ecall3": "machine", "asm": "machine",
+    "http_get": "net", "http_listen": "net",
+    "http_accept": "net", "http_read_request": "net",
+    "http_respond": "net", "http_respond_status": "net",
+    "http_close": "net",
+    "run_command": "process", "args": "process",
+    "parallel_dot": "process", "parallel_matmul": "process",
+}
+ALL_CAPABILITIES = frozenset(CAPABILITIES)
+
+
+def format_cap_set(caps):
+    """Canonical set rendering: [console, file], [] empty."""
+    return "[" + ", ".join(c for c in CAPABILITIES
+                            if c in caps) + "]"
+
 
 # Builtin return types for the walker's local type tracking
 # (only the int/float/str/bool/array distinctions matter).
@@ -225,6 +293,14 @@ class EffectAnalysis:
         # keep the spec node for its clause presence.
         self.spec_funcs = {fn.name: fn for fn in program.funcs}
         self.summaries = {}
+        # Capability effects: inferred set per entry, plus
+        # the body-order capability events of its last walk
+        # (leaf builtin/unknown shapes and callee edges) for
+        # witness chains. Events depend only on static call
+        # resolution, never on summaries, so the last walk's
+        # events are the final ones.
+        self.cap_summaries = {}
+        self.cap_events = {}
         self.callees = {}
         self.bound_hit = False
         self.drop_structs = {
@@ -242,6 +318,12 @@ class EffectAnalysis:
     def run(self):
         for key, fn in self.entries:
             self.summaries[key] = 2 if getattr(fn, "is_extern", False) else 0
+            # Extern FFI can do anything: all capabilities,
+            # never silently capability-free.
+            self.cap_summaries[key] = (
+                set(ALL_CAPABILITIES)
+                if getattr(fn, "is_extern", False) else set())
+            self.cap_events[key] = []
             self.callees[key] = set()
         callers = {}
         worklist = deque(key for key, fn in self.entries
@@ -257,10 +339,16 @@ class EffectAnalysis:
                 break
             level, callees = self._walk_fn(self.funcs[key], -1)
             self.callees[key] = callees
+            self.cap_events[key] = self._cap_events
             for callee in callees:
                 callers.setdefault(callee, set()).add(key)
-            if level > self.summaries[key]:
+            grew = level > self.summaries[key]
+            if grew:
                 self.summaries[key] = level
+            if not self._caps <= self.cap_summaries[key]:
+                self.cap_summaries[key] |= self._caps
+                grew = True
+            if grew:
                 for caller in callers.get(key, ()):
                     if caller not in in_worklist:
                         worklist.append(caller)
@@ -268,9 +356,11 @@ class EffectAnalysis:
         if self.bound_hit:
             for key in self.summaries:
                 self.summaries[key] = 2
+                self.cap_summaries[key] = set(ALL_CAPABILITIES)
         else:
             self._taint_cycles()
         self._check_declared()
+        self._check_capabilities()
         return self
 
     def _taint_cycles(self):
@@ -352,12 +442,105 @@ class EffectAnalysis:
                 f"({self._governing(fn)[0]})"
                 for key, fn in self.entries]
 
+    # -- capability effects ------------------------------------
+
+    def _cap_governing(self, fn):
+        """(source, ceiling-set-or-None): where the
+        capability ceiling governing this function came
+        from, in the file-effects vocabulary. An own clause
+        wins over the file default; `capabilities partial`
+        is an explicit opt-out; no stamp and no clause (or
+        an exempt shape: method, extern, generated
+        generator fn) is inferred-only."""
+        declared = getattr(fn, "capabilities", None)
+        if declared == "partial":
+            return "opt-out", None
+        if declared is not None:
+            return "declared", set(declared)
+        file_default = getattr(fn, "file_capabilities", None)
+        if file_default is not None:
+            return "file-default", set(file_default)
+        return "inferred", None
+
+    def _check_capabilities(self):
+        for key, fn in self.entries:
+            source, ceiling = self._cap_governing(fn)
+            if ceiling is None:
+                continue
+            missing = [c for c in CAPABILITIES
+                       if c in self.cap_summaries[key]
+                       and c not in ceiling]
+            if not missing:
+                continue
+            cap = missing[0]
+            witness = self._cap_witness(key, cap)
+            if witness is None:
+                witness = "inference bound reached"
+            if source == "file-default":
+                raise ForgeError(
+                    f"function '{key}' falls under the "
+                    f"file capabilities default "
+                    f"{format_cap_set(ceiling)} but its "
+                    f"inferred capabilities include {cap} "
+                    f"(witness: {witness})",
+                    fn.line, fn.col)
+            raise ForgeError(
+                f"function '{key}' declares capabilities "
+                f"{format_cap_set(ceiling)} but its "
+                f"inferred capabilities include {cap} "
+                f"(witness: {witness})",
+                fn.line, fn.col)
+
+    def _cap_witness(self, key, cap):
+        """Witness chain key -> ... -> callee -> leaf for
+        `cap`: depth-first over body-order capability
+        events, first leaf exercising the capability wins.
+        The visited set makes recursion/mutual recursion
+        terminate; a callee whose subtree was fully explored
+        without the leaf cannot gain one via another path."""
+        visited = set()
+
+        def search(k, path):
+            if k in visited:
+                return None
+            visited.add(k)
+            for kind, name, line, col, caps in \
+                    self.cap_events.get(k, []):
+                if kind == "leaf":
+                    if cap in caps:
+                        return " -> ".join(
+                            path + [f"{name} at {line}:{col}"])
+                elif cap in self.cap_summaries.get(name, ()):
+                    found = search(name, path + [name])
+                    if found is not None:
+                        return found
+            return None
+
+        return search(key, [key])
+
+    def cap_dump_lines(self):
+        # Inferred set (the evidence) plus the governing
+        # source and, where a ceiling governs, the ceiling.
+        lines = []
+        for key, fn in self.entries:
+            source, ceiling = self._cap_governing(fn)
+            shown = format_cap_set(self.cap_summaries[key])
+            if ceiling is not None:
+                lines.append(
+                    f"fn {key}: {shown} ({source} "
+                    f"{format_cap_set(ceiling)})")
+            else:
+                lines.append(f"fn {key}: {shown} ({source})")
+        return lines
+
     # -- per-function walk ---------------------------------------
     # threshold: witness mode records the first contribution
     # strictly above it. Returns (level, callees[, witness]).
 
     def _walk_fn(self, fn, threshold, want_witness=False):
         self._level = 0
+        self._caps = set()
+        self._cap_events = []
         self._callees = set()
         self._threshold = threshold
         self._witness = None
@@ -391,10 +574,27 @@ class EffectAnalysis:
             self._witness = (f"{witness} at "
                              f"{node.line}:{node.col}")
 
+    def _cap_leaf(self, caps, text, node):
+        """Record a direct capability leaf (builtin or
+        unknown-call shape) in body order and join its set
+        into the walk's inferred capabilities."""
+        self._caps |= caps
+        self._cap_events.append(
+            ("leaf", text, node.line, node.col, frozenset(caps)))
+
+    def _cap_call(self, key):
+        """Record a callee edge for witness chains and join
+        the callee's current summary (the fixpoint rewalks
+        callers when a summary grows)."""
+        self._caps |= self.cap_summaries.get(
+            key, ALL_CAPABILITIES)
+        self._cap_events.append(("call", key, 0, 0, None))
+
     def _note_binding_type(self, t, node):
         if t in self.drop_structs:
             key = f"{t}__drop"
             self._callees.add(key)
+            self._cap_call(key)
             self._join(self.summaries.get(key, 2),
                        f"drop hook '{key}'", node)
 
@@ -507,6 +707,8 @@ class EffectAnalysis:
         if isinstance(stmt, A.For):
             if isinstance(stmt, A.ParallelFor):
                 self._join(2, "parallel for loop", stmt)
+                self._cap_leaf({"process"},
+                               "parallel for loop", stmt)
             it = self._walk_expr(stmt.expr, facts)
             assigned = _assigned_vars(stmt.body) | {stmt.name}
             body_facts = _drop_facts(facts, assigned, False)
@@ -541,8 +743,23 @@ class EffectAnalysis:
             return _drop_facts(facts, assigned, called)
         if isinstance(stmt, A.Spawn):
             self._join(2, "spawn operation", stmt)
+            self._cap_leaf({"process"}, "spawn operation", stmt)
             for arg in stmt.call.args:
                 self._walk_expr(arg, facts)
+            # The spawned function's IO happens because the
+            # spawner asked for it: join its set (and record
+            # the edge for witness chains). An extern or
+            # unknown spawn target widens to all.
+            callee = self.spec_funcs.get(stmt.call.name)
+            if callee is not None and not getattr(
+                    callee, "is_extern", False):
+                key = self.alias.get(stmt.call.name,
+                                     stmt.call.name)
+                self._callees.add(key)
+                self._cap_call(key)
+            else:
+                self._cap_leaf(ALL_CAPABILITIES,
+                               "spawn operation", stmt)
             return _drop_facts(facts, set(), True)
         if isinstance(stmt, A.Defer):
             self._walk_expr(stmt.call, facts)
@@ -730,6 +947,8 @@ class EffectAnalysis:
             for a in expr.args:
                 self._walk_expr(a, facts)
             self._join(2, "indirect call", expr)
+            self._cap_leaf(ALL_CAPABILITIES,
+                           "indirect call", expr)
             return "?"
         # Anything else: walk children generically.
         self._walk_generic(expr, facts)
@@ -910,6 +1129,7 @@ class EffectAnalysis:
             for a in expr.args[1:]:
                 self._walk_expr(a, facts)
             self._join(2, "call to 'try_call'", expr)
+            self._cap_leaf(ALL_CAPABILITIES, "try_call", expr)
             return "?"
         if name == "assert":
             if expr.args:
@@ -944,8 +1164,10 @@ class EffectAnalysis:
             key = self.alias.get(name, name)
             if getattr(callee, "is_extern", False):
                 self._join(2, f"call to '{name}'", expr)
+                self._cap_leaf(ALL_CAPABILITIES, name, expr)
             else:
                 self._callees.add(key)
+                self._cap_call(key)
                 self._join(self.summaries.get(key, 2),
                            f"call to '{key}'", expr)
                 if getattr(callee, "requires", None) is not None \
@@ -962,6 +1184,9 @@ class EffectAnalysis:
                 self._walk_expr(a, facts)
             self._join(BUILTIN_LEVEL[name], f"call to '{name}'",
                        expr)
+            cap = BUILTIN_CAPABILITY.get(name)
+            if cap is not None:
+                self._cap_leaf({cap}, name, expr)
             return BUILTIN_RET.get(name, "void")
         # Indirect call through a fn-typed variable, or an
         # unknown callee: the callee's level is unknown in v1.
@@ -969,8 +1194,12 @@ class EffectAnalysis:
             self._walk_expr(a, facts)
         if self._lookup(name) is not None:
             self._join(2, "indirect call", expr)
+            self._cap_leaf(ALL_CAPABILITIES,
+                           "indirect call", expr)
         else:
             self._join(2, f"call to '{name}'", expr)
+            self._cap_leaf(ALL_CAPABILITIES,
+                           f"call to '{name}'", expr)
         return "?"
 
     def _method_call(self, expr, facts):
@@ -985,8 +1214,11 @@ class EffectAnalysis:
         if methods is not None and expr.method in methods:
             key = f"{bt}__{expr.method}"
             self._callees.add(key)
+            self._cap_call(key)
             self._join(self.summaries.get(key, 2),
                        f"method call '{expr.method}'", expr)
             return methods[expr.method][1]
         self._join(2, f"method call '{expr.method}'", expr)
+        self._cap_leaf(ALL_CAPABILITIES,
+                       f"method call '{expr.method}'", expr)
         return "?"

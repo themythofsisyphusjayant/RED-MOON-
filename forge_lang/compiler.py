@@ -106,7 +106,8 @@ def compile_source(source, mode="safe", freestanding=False,
 def compile_file(path, mode="safe", require_main=True, debug=False, freestanding=False,
                  no_bounds_checks=False, no_overflow_checks=False, dump_error_sets=False,
                  target="native", dump_tail_calls=False, dump_contracts=False,
-                 dump_effects=False, dump_assurance=False):
+                 dump_effects=False, dump_assurance=False,
+                 dump_capabilities=False):
     # #47 backtraces: debug builds need the native preamble
     # (stderr + the shadow stack), which freestanding has not got.
     if debug and freestanding:
@@ -119,6 +120,7 @@ def compile_file(path, mode="safe", require_main=True, debug=False, freestanding
           dump_contracts=dump_contracts,
           dump_effects=dump_effects,
           dump_assurance=dump_assurance,
+          dump_capabilities=dump_capabilities,
           target=make_target(target, mode=mode, debug=debug,
                              freestanding=freestanding))
     types = infer_types(program)

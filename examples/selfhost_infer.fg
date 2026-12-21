@@ -373,7 +373,22 @@ struct EffectState {
     sources: [str];
     externs: [bool];
     edges: [str];
+    // Capability effects: inferred capability set per
+    // entry as a canonical comma-joined string ("console,
+    // file"; "" = empty), the governing ceiling in the
+    // same encoding ("" with cap_sources "declared" /
+    // "file-default" means `capabilities none`), its
+    // source, and the body-order capability events of the
+    // last walk per entry ("leaf~text~line~col~caps" /
+    // "call~key", "~"-joined) for witness chains.
+    cap_sets: [str];
+    cap_declared: [str];
+    cap_sources: [str];
+    cap_events: [str];
     level: int;
+    // Capability set + events of the walk in progress.
+    caps: str;
+    walk_cap_events: [str];
     callees: [str];
     threshold: int;
     witness: str;

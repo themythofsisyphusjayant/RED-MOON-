@@ -1,3 +1,5 @@
+capabilities none;
+
 // Qasida — decimal arithmetic (Top-500 #164).
 // Import with: import "decimal.fg";
 // A decimal type for exact money-style math. money.fg stores

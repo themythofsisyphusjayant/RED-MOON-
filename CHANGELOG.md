@@ -8,6 +8,60 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Capability effects (21 Dec 2026, both compilers): every
+  function has an inferred capability set over six IO
+  domains — `clock`, `console`, `file`, `machine`, `net`,
+  `process` — derived from the real builtin surface (no
+  `env`/`random` capability: no such builtin exists;
+  `http_get`'s internal proxy-environment lookup rides
+  under `net`), computed as the union over direct builtins
+  and callees by the effect walker's fixpoint, recursion
+  included. Unknown callee shapes (extern FFI, indirect/
+  fn-value calls, `try_call`, unknown-receiver methods)
+  widen to all six, never silently capability-free;
+  `spawn` joins `process` plus the spawned function's
+  set. A function may declare a ceiling with a
+  `capabilities none` / `capabilities console, file`
+  clause after any `effect` clause and before any
+  `assurance` clause, or a whole file may open with
+  `capabilities <set>;` holding every top-level
+  non-extern function defined in that file to the set
+  unless it declares its own or opts out with
+  `capabilities partial` (not a set; named errors as a
+  directive or without a file default; duplicate/late
+  directives, unknown/duplicate capabilities and
+  clause-order violations named; bare `capabilities file`
+  without the semicolon keeps a placement error). A
+  declared set narrower than inferred is a checker error
+  naming the first missing capability and a witness chain
+  (`f -> g -> read_file at 3:5`); declaring wider is
+  allowed. Defaults never leak across imports (stamped at
+  parse time); methods, externs, closures and generator
+  functions are exempt from declarations but inferred and
+  dumped. `total` implies the empty set; `never_panics`
+  constrains panics, not capabilities; declared
+  `unconfined` imposes no ceiling, and an inferred
+  `unconfined` level from a panic source does not widen
+  the set. `qasida check --dump-capabilities` prints each
+  inferred set with its governing ceiling,
+  byte-identically in both compilers. Erased at runtime;
+  checker still enforces in fast mode; cache epoch
+  step6h -> step6i. Stdlib: 3618 of 3751 counted top-level
+  functions are capability-free (643/644 modules check
+  standalone; `dataset.fg` has a pre-existing undefined
+  `rand_next`); adoption whole-file where already true,
+  no body changes, 0 opt-outs: `capabilities none;` on
+  slice/bisect/operator/counter/decimal/checksum/
+  binsearch/base64 (60 governed), `capabilities console;`
+  on stdio, `capabilities file;` on dirs, `capabilities
+  clock;` on sleep (11 files, 77 governed).
+  `specs/stdlib.md` regenerated (190 entries; generator
+  extended). THREAT_MODEL.md, docs/TOUR.md, SPEC_V2.md,
+  README and the agent skill state what a ceiling does
+  and does not guarantee (compile-time promise, not a
+  sandbox; domains, not files/hosts or read-vs-write).
+  Gates: own test 99 checks ALL PASS both compilers, bootstrap 7/7 byte-identical, corpus 99/99, regression 62/62, fuzz 96/96 agree, ASan program-side leak-clean both compilers (compiler-side not run, batch 1-2 timeout precedent), fmt idempotent, adjacent contracts/effects/file-effects/assurance/invariants/old-new/specs (26 checks)/agent-skill ALL PASS, full suite hosted 235/244 with exactly the 7 known pre-existing big32/read_line failures (identical fail set to the parent assurance suite) plus 2 preexec_fn spawn flakes (errclass/errtimeout) cleared 4x rerun each; zero new failures. HAVE stays 428/500.
+
 - Assurance levels (21 Dec 2026, both compilers): a
   function may declare `assurance checked` / `contracted`
   / `proved` after any `effect` clause, or a whole file

@@ -1,3 +1,5 @@
+capabilities console;
+
 // Qasida — standard streams (Top-500 #192).
 // Import with: import "stdio.fg";
 // stdin reading plus stderr writes: read_line() reads one line

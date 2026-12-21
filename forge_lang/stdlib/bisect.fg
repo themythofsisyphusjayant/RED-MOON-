@@ -1,3 +1,5 @@
+capabilities none;
+
 fn bi_left_int(xs: [int], x: int) -> int {
     let mut lo: int = 0;
     let mut hi: int = len(xs);

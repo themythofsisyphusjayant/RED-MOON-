@@ -350,15 +350,77 @@ the rightness of the clause, or invariant residue. No
 stdlib function declares `proved`; stdlib adoption is
 `contracted` where a clause already exists.
 
+### 6d2. Capability effects
+
+A top-level function may declare a capability ceiling —
+`capabilities none` or a comma list over the six IO
+domains `clock`, `console`, `file`, `machine`, `net`,
+`process` (canonical order) — between its return type and
+body, after any `requires`/`ensures`/`effect` clauses and
+before any `assurance` clause (that order is pinned), or
+a whole file may open with `capabilities <set>;` among
+the imports, before the first declaration, holding every
+top-level non-extern function defined in that file to the
+set unless it declares its own set or opts out with
+`capabilities partial` (not a set; a named error without
+a file default, and as a directive). Defaults never leak
+across imports. Methods, externs, closures, nested
+functions, trait methods and generator functions reject
+a capabilities clause by name and are exempt from a file
+default (the v1 declaration scope); generics are judged
+once, on the template. Duplicate or unknown capability
+names, and `none`/`partial` combined with other names,
+are named errors. There is no `env` or `random`
+capability: no such builtin exists (`http_get`'s internal
+proxy-environment lookup rides under `net`).
+
+Inference is universal and only widens: a function's
+inferred set is the union of the capabilities of the
+builtins it calls directly and the inferred sets of its
+callees (direct calls, known-receiver method calls, drop
+hooks), by the same fixpoint as effect levels, recursion
+and mutual recursion included. Unknown callee shapes —
+extern calls, indirect/fn-value calls, `try_call`,
+unknown-receiver method calls, unclassified builtins —
+widen to all six, never silently capability-free; an
+extern declaration's own inferred set is all six.
+`spawn f(...)` joins `process` plus `f`'s set;
+`parallel for` joins `process` plus its body's set. A
+lambda body's capabilities belong to the lambda; calling
+it is an indirect call. A declared set narrower than the
+inferred set is a checker error naming the function, the
+declared set, the first missing capability in canonical
+order, and a witness chain through callees to the builtin
+or unknown shape that exercises it; declaring a wider
+set is allowed. `total` implies the empty set;
+`never_panics` constrains panics, not capabilities;
+declared `unconfined` imposes no ceiling by itself, and
+an inferred `unconfined` level from a panic source does
+not widen the set. A capabilities clause is not an
+effect promise and does not satisfy assurance `proved`.
+`qasida check --dump-capabilities` prints one
+`fn name: [set] (source)` line per function and method
+to stderr — inferred set always shown, governing ceiling
+named where one governs — byte-identically in both
+compilers. Ceilings are erased at runtime, the checker
+enforces declarations in fast mode too, and they describe
+safe-mode semantics in both modes. A ceiling is a
+compile-time promise, not a sandbox: it names domains,
+not files/hosts or read-vs-write, and ambient runtime
+counters are outside the set by definition.
+
 ### 6e. Specs separation
 
 The contracted standard-library surface lives apart from
 the code: `specs/stdlib.md` lists every top-level stdlib
 function carrying a contract, a declared effect level, a
 governing file effect default, a declared assurance
-level, or a governing file assurance default —
+level, a governing file assurance default, a declared
+capability ceiling, or a governing file capabilities
+default —
 signature, `requires`/`ensures` clauses, declared and
-inferred effect levels, declared assurance level — and
+inferred effect levels, declared assurance level,
+declared and inferred capability sets — and
 every struct carrying an
 `invariant` clause, so the promise can be read without
 reading the body. It is generated from the `.fg` sources

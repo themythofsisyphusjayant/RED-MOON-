@@ -1,3 +1,5 @@
+capabilities clock;
+
 fn sleep_reached(deadline_us: int, now_us: int) -> bool {
     return now_us >= deadline_us;
 }

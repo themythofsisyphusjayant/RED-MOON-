@@ -188,7 +188,8 @@ def make_target(target, mode="safe", debug=False, freestanding=False):
 class Checker:
     def __init__(self, program, freestanding=False, dump_error_sets=False,
                  target=None, dump_tail_calls=False, dump_contracts=False,
-                 dump_effects=False, dump_assurance=False):
+                 dump_effects=False, dump_assurance=False,
+                 dump_capabilities=False):
         self.program = program
         self.freestanding = freestanding
         self.dump_error_sets = dump_error_sets  # Top-500 #50: print
@@ -200,6 +201,10 @@ class Checker:
         self.dump_assurance = dump_assurance  # Assurance
         # levels: print declared levels + evidence counts to
         # stderr after checking (--dump-assurance).
+        self.dump_capabilities = dump_capabilities
+        # Capability effects: print inferred capability
+        # sets + governing ceilings to stderr after checking
+        # (--dump-capabilities).
         # proved/runtime contract sites to stderr after checking
         # (qasida check --dump-contracts).
         # tail calls in tail position to stderr after checking
@@ -1293,9 +1298,18 @@ class Checker:
             self.program, self.structs, self.method_types,
             self.enum_variants, self.enum_payloads).run()
         self.effect_levels = effects.summaries
+        from .effects import CAPABILITIES as _CAPS
+        self.capability_sets = {
+            key: [c for c in _CAPS
+                  if c in effects.cap_summaries[key]]
+            for key in effects.cap_summaries}
         if self.dump_effects:
             import sys
             for line in effects.dump_lines():
+                sys.stderr.write(line + "\n")
+        if self.dump_capabilities:
+            import sys
+            for line in effects.cap_dump_lines():
                 sys.stderr.write(line + "\n")
         # Assurance levels: declared levels checked against
         # the contract counts and effect summaries above
@@ -2202,6 +2216,11 @@ class Checker:
                     raise ForgeError(
                         "assurance clauses are not supported on "
                         "generator functions in v1",
+                        fn.line, fn.col)
+                if getattr(fn, "capabilities", None) is not None:
+                    raise ForgeError(
+                        "capabilities clauses are not supported "
+                        "on generator functions in v1",
                         fn.line, fn.col)
 
     def _reject_contracts_on_backend(self):
@@ -6122,12 +6141,14 @@ class Checker:
 
 def check(program, require_main=True, freestanding=False, dump_error_sets=False,
           target=None, dump_tail_calls=False, dump_contracts=False,
-          dump_effects=False, dump_assurance=False):
+          dump_effects=False, dump_assurance=False,
+          dump_capabilities=False):
     Checker(program, freestanding,
             dump_error_sets=dump_error_sets,
             target=target,
             dump_tail_calls=dump_tail_calls,
             dump_contracts=dump_contracts,
             dump_effects=dump_effects,
-            dump_assurance=dump_assurance).check(
+            dump_assurance=dump_assurance,
+            dump_capabilities=dump_capabilities).check(
                 require_main=require_main)

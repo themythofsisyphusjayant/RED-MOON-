@@ -1,3 +1,5 @@
+capabilities none;
+
 // Qasida — base64 + hex (roadmap item 63).
 // Import with: import "base64.fg";
 // Byte-array API ([int] 0-255), same reason as checksum.fg:

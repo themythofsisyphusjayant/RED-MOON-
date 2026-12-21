@@ -1,3 +1,5 @@
+capabilities none;
+
 // Qasida — binary search (library program item 130).
 // Import with: import "binsearch.fg";
 // Binary search, lower bound and upper bound over

@@ -100,6 +100,10 @@ def main():
                     or getattr(fn, "file_effect", None) is not None
                     or getattr(fn, "assurance", None) is not None
                     or getattr(fn, "file_assurance", None)
+                    is not None
+                    or getattr(fn, "capabilities", None)
+                    is not None
+                    or getattr(fn, "file_capabilities", None)
                     is not None):
                 contracted.append(fn.name)
         for sd in prog.structs:
@@ -111,7 +115,7 @@ def main():
           f"stdlib functions + {len(invariant_structs)} invariant "
           f"structs == {len(entries)} spec entries",
           len(contracted) + len(invariant_structs) == len(entries)
-          and len(contracted) >= 126 and len(invariant_structs) >= 4,
+          and len(contracted) >= 190 and len(invariant_structs) >= 4,
           f"contracted={contracted} structs={invariant_structs}")
     check("invariant structs are listed with clause text",
           all(f"### `{name}`" in committed
@@ -153,6 +157,24 @@ def main():
     check("assurance: no stdlib proved declaration",
           "assurance proved" not in committed
           and "Declared assurance: `proved`" not in committed)
+    # Capability adoption is listed honestly: whole-file
+    # defaults (none/console/file/clock), inferred sets from
+    # the real analysis.
+    check("capabilities: slice_len none (file default)",
+          "Declared capabilities: `none` (file default)"
+          in entry("slice_len")
+          and "Inferred capabilities: `none`"
+          in entry("slice_len"))
+    check("capabilities: std_warn console (file default)",
+          "Declared capabilities: `console` (file default)"
+          in entry("std_warn")
+          and "Inferred capabilities: `console`"
+          in entry("std_warn"))
+    check("capabilities: dir_create file (file default)",
+          "Declared capabilities: `file` (file default)"
+          in entry("dir_create")
+          and "Inferred capabilities: `file`"
+          in entry("dir_create"))
 
     with tempfile.TemporaryDirectory() as td:
         # Negative: mutate a source copy; regeneration must

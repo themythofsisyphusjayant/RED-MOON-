@@ -9,9 +9,13 @@ a governing file effect default (`effect <level>;` at the
 top of its file; `effect partial` opt-outs included), and
 every function carrying a declared assurance level or a
 governing file assurance default (`assurance <level>;`;
-assurance levels slice, 21 Dec 2026) gets
+assurance levels slice, 21 Dec 2026), and every function
+carrying a declared capability ceiling or a governing
+file capabilities default (`capabilities <set>;`;
+capability effects slice, 21 Dec 2026) gets
 one entry in specs/stdlib.md — signature, clauses, declared
-level, and the inferred effect level — so the promise a
+level, the inferred effect level, and the declared/inferred
+capability sets — so the promise a
 caller relies on can be read in one place. The file is
 GENERATED from the .fg sources; tests/test_specs_v1.py
 regenerates it and byte-compares, so specs cannot silently
@@ -61,7 +65,9 @@ HEADER = """# Qasida stdlib specs — contracted functions and invariant structs
 Every top-level standard-library function that carries a
 contract (`requires` / `ensures`), a declared effect
 level, a governing file effect default, a declared
-assurance level, or a governing file assurance default,
+assurance level, a governing file assurance default, a
+declared capability ceiling, or a governing file
+capabilities default,
 and every struct that carries an `invariant`
 clause, extracted from `forge_lang/stdlib/*.fg` so the
 promise can be read without reading the body.
@@ -107,6 +113,21 @@ declared / file-default / opt-out / inferred).
   `assurance partial` as the per-function opt-out.
   `qasida check --dump-assurance <file>` lists each
   function's level with its evidence counts.
+- Capability ceilings (`capabilities clock, console, file,
+  machine, net, process`, or `capabilities none`) state
+  which IO domains a function may touch, inferred as the
+  union over its builtins and callees (unknown callees —
+  extern, indirect, `try_call` — widen to all six). A
+  declared set narrower than the inferred set is a checker
+  error with a witness chain. `total` implies the empty
+  set; `never_panics` constrains panics, not capabilities.
+  A file may open with `capabilities <set>;` like the
+  effect default, with `capabilities partial` as the
+  per-function opt-out. `qasida check
+  --dump-capabilities <file>` lists each function's
+  inferred set with its governing ceiling. A ceiling is a
+  compile-time promise, not a sandbox: it says which
+  domains, not which files/hosts, and not read-vs-write.
 
 - `old(expr)` inside `ensures` snapshots expr's entry
   value (scalar shapes only in v1, e.g. `old(len(xs))`,
@@ -140,6 +161,10 @@ def collect(stdlib_dir=STDLIB_DIR):
                     or getattr(fn, "file_effect", None) is not None
                     or getattr(fn, "assurance", None) is not None
                     or getattr(fn, "file_assurance", None)
+                    is not None
+                    or getattr(fn, "capabilities", None)
+                    is not None
+                    or getattr(fn, "file_capabilities", None)
                     is not None):
                 entries.append((name, fn))
     entries.sort(key=lambda e: (e[0], e[1].name))
@@ -164,10 +189,11 @@ def collect_structs(stdlib_dir=STDLIB_DIR):
 
 
 def inferred_levels(module_path):
-    """{fn name: level name} from checking one module
-    standalone, or None if it does not check standalone.
-    Same summaries --dump-effects prints (Checker runs the
-    effect analysis on every check)."""
+    """({fn name: level name}, {fn name: [capability]}) from
+    checking one module standalone, or (None, None) if it
+    does not check standalone. Same summaries
+    --dump-effects / --dump-capabilities print (Checker
+    runs the effect analysis on every check)."""
     from forge_lang.checker import Checker, make_target
     from forge_lang.compiler import load_program
     from forge_lang.effects import LEVEL_NAMES
@@ -177,9 +203,10 @@ def inferred_levels(module_path):
         checker = Checker(program, target=make_target("native"))
         checker.check(require_main=False)
     except ForgeError:
-        return None
-    return {name: LEVEL_NAMES[level]
-            for name, level in checker.effect_levels.items()}
+        return None, None
+    levels = {name: LEVEL_NAMES[level]
+              for name, level in checker.effect_levels.items()}
+    return levels, dict(checker.capability_sets)
 
 
 def signature(fn):
@@ -195,9 +222,11 @@ def render(entries, stdlib_dir=STDLIB_DIR, struct_entries=None):
     if struct_entries is None:
         struct_entries = collect_structs(stdlib_dir)
     levels_by_module = {}
+    caps_by_module = {}
     for module, _fn in entries:
         if module not in levels_by_module:
-            levels_by_module[module] = inferred_levels(
+            (levels_by_module[module],
+             caps_by_module[module]) = inferred_levels(
                 os.path.join(stdlib_dir, module))
     lines = [HEADER]
     lines.append(f"{len(entries)} contracted/declared "
@@ -218,6 +247,15 @@ def render(entries, stdlib_dir=STDLIB_DIR, struct_entries=None):
             lines.append(f"    ensures {fmt_expr(fn.ensures)}")
         if fn.effect is not None:
             lines.append(f"    effect {fn.effect}")
+        if getattr(fn, "capabilities", None) is not None:
+            caps = fn.capabilities
+            if caps == "partial":
+                shown = "partial"
+            elif caps:
+                shown = ", ".join(caps)
+            else:
+                shown = "none"
+            lines.append(f"    capabilities {shown}")
         if getattr(fn, "assurance", None) is not None:
             lines.append(f"    assurance {fn.assurance}")
         lines.append("```\n")
@@ -248,7 +286,34 @@ def render(entries, stdlib_dir=STDLIB_DIR, struct_entries=None):
             declared_a = f"`{fn.file_assurance}` (file default)"
         else:
             declared_a = "none"
-        lines.append(f"- Declared assurance: {declared_a}\n")
+        lines.append(f"- Declared assurance: {declared_a}")
+        if getattr(fn, "capabilities", None) == "partial":
+            fc = fn.file_capabilities
+            shown_fc = ", ".join(fc) if fc else "none"
+            declared_c = (f"opt-out (`capabilities partial`; "
+                          f"the file default `{shown_fc}` "
+                          f"does not apply)")
+        elif getattr(fn, "capabilities", None) is not None:
+            shown_c = (", ".join(fn.capabilities)
+                       if fn.capabilities else "none")
+            declared_c = f"`{shown_c}`"
+        elif getattr(fn, "file_capabilities", None) is not None:
+            fc = fn.file_capabilities
+            shown_fc = ", ".join(fc) if fc else "none"
+            declared_c = f"`{shown_fc}` (file default)"
+        else:
+            declared_c = "none"
+        lines.append(f"- Declared capabilities: {declared_c}")
+        caps_map = caps_by_module[module]
+        if caps_map is None or fn.name not in caps_map:
+            inferred_c = ("unknown (module does not check "
+                          "standalone)")
+        elif caps_map[fn.name]:
+            inferred_c = ("`" + ", ".join(caps_map[fn.name])
+                          + "`")
+        else:
+            inferred_c = "`none`"
+        lines.append(f"- Inferred capabilities: {inferred_c}\n")
     current = None
     for module, sd in struct_entries:
         if module != current:

@@ -1,3 +1,5 @@
+capabilities file;
+
 // dirs.fg — Top-500 #181: mkdir and readdir ("The known missing pair").
 //
 // Directory creation and listing on top of the filesystem-slice

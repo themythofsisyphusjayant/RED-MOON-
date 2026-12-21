@@ -26,6 +26,13 @@ class Program:
     # top-level functions (FuncDef.file_assurance) exactly
     # like effect_default above.
     assurance_default: object = None
+    # Capability effects: the `capabilities <set>;`
+    # directive at the top of this file (a list of domain
+    # names in canonical order, [] for `capabilities
+    # none;`) or None, stamped onto the file's own
+    # top-level functions (FuncDef.file_capabilities)
+    # exactly like effect_default above.
+    capabilities_default: object = None
 
 
 @dataclass
@@ -106,6 +113,16 @@ class FuncDef:
     # on top-level non-extern functions, like file_effect.
     assurance: object = None
     file_assurance: object = None
+    # Capability effects: the declared ceiling (a list of
+    # domain names in canonical order, [] for
+    # `capabilities none`, or "partial" for the
+    # per-function opt-out from a file capabilities
+    # default) or None; file_capabilities is the defining
+    # file's `capabilities <set>;` directive stamped by
+    # the parser on top-level non-extern functions, like
+    # file_effect.
+    capabilities: object = None
+    file_capabilities: object = None
 
 
 @dataclass

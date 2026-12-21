@@ -1,3 +1,5 @@
+capabilities none;
+
 struct Counter {
     keys: [int];
     vals: [int];

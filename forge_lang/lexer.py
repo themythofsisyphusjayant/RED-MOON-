@@ -16,8 +16,12 @@ KEYWORDS = {"fn", "let", "mut", "if", "else", "while", "for", "in",
             # identifiers everywhere else). Assurance levels:
             # `assurance` clause/directive keyword (checked/
             # contracted/proved stay ordinary identifiers).
+            # Capability effects: `capabilities` clause/
+            # directive keyword (the domain names clock/
+            # console/file/machine/net/process, plus none/
+            # partial, stay ordinary identifiers).
             "requires", "ensures", "invariant", "effect",
-            "assurance"}
+            "assurance", "capabilities"}
 TWO_CHAR = {"==", "!=", "<=", ">=", "&&", "||", "->", "=>", "<<", ">>", "..", ":="}
 ONE_CHAR = set("+-*/%<>=!;,:(){}[].?&|^~")
 

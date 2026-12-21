@@ -99,7 +99,7 @@ fn has_prefix(src: str, i: int, pat: str) -> bool {
 }
 
 fn is_keyword(text: str) -> bool {
-    return text == "fn" || text == "let" || text == "mut" || text == "if" || text == "else" || text == "while" || text == "for" || text == "in" || text == "return" || text == "true" || text == "false" || text == "import" || text == "as" || text == "struct" || text == "enum" || text == "match" || text == "spawn" || text == "extern" || text == "break" || text == "continue" || text == "trait" || text == "impl" || text == "type" || text == "newtype" || text == "opaque" || text == "readonly" || text == "defer" || text == "yield" || text == "requires" || text == "ensures" || text == "invariant" || text == "effect" || text == "assurance";
+    return text == "fn" || text == "let" || text == "mut" || text == "if" || text == "else" || text == "while" || text == "for" || text == "in" || text == "return" || text == "true" || text == "false" || text == "import" || text == "as" || text == "struct" || text == "enum" || text == "match" || text == "spawn" || text == "extern" || text == "break" || text == "continue" || text == "trait" || text == "impl" || text == "type" || text == "newtype" || text == "opaque" || text == "readonly" || text == "defer" || text == "yield" || text == "requires" || text == "ensures" || text == "invariant" || text == "effect" || text == "assurance" || text == "capabilities";
 }
 
 fn is_two_op(text: str) -> bool {

@@ -9,7 +9,9 @@
 Every top-level standard-library function that carries a
 contract (`requires` / `ensures`), a declared effect
 level, a governing file effect default, a declared
-assurance level, or a governing file assurance default,
+assurance level, a governing file assurance default, a
+declared capability ceiling, or a governing file
+capabilities default,
 and every struct that carries an `invariant`
 clause, extracted from `forge_lang/stdlib/*.fg` so the
 promise can be read without reading the body.
@@ -55,6 +57,21 @@ declared / file-default / opt-out / inferred).
   `assurance partial` as the per-function opt-out.
   `qasida check --dump-assurance <file>` lists each
   function's level with its evidence counts.
+- Capability ceilings (`capabilities clock, console, file,
+  machine, net, process`, or `capabilities none`) state
+  which IO domains a function may touch, inferred as the
+  union over its builtins and callees (unknown callees —
+  extern, indirect, `try_call` — widen to all six). A
+  declared set narrower than the inferred set is a checker
+  error with a witness chain. `total` implies the empty
+  set; `never_panics` constrains panics, not capabilities.
+  A file may open with `capabilities <set>;` like the
+  effect default, with `capabilities partial` as the
+  per-function opt-out. `qasida check
+  --dump-capabilities <file>` lists each function's
+  inferred set with its governing ceiling. A ceiling is a
+  compile-time promise, not a sandbox: it says which
+  domains, not which files/hosts, and not read-vs-write.
 
 - `old(expr)` inside `ensures` snapshots expr's entry
   value (scalar shapes only in v1, e.g. `old(len(xs))`,
@@ -66,7 +83,7 @@ declared / file-default / opt-out / inferred).
   Inside functions taking the struct, the prover may use
   the invariant as a fact.
 
-126 contracted/declared function(s) in 32 module(s); 4 invariant struct(s).
+190 contracted/declared function(s) in 38 module(s); 4 invariant struct(s).
 
 ## `forge_lang/stdlib/atomicfile.fg`
 
@@ -79,6 +96,8 @@ fn atomic_write(path: str, content: str) -> bool
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ### `atomic_write_bytes`
 
@@ -89,8 +108,170 @@ fn atomic_write_bytes(path: str, data: [int]) -> bool
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
+
+## `forge_lang/stdlib/base64.fg`
+
+### `b64_decode`
+
+```qasida
+fn b64_decode(s: str) -> [int]
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `b64_encode`
+
+```qasida
+fn b64_encode(data: [int]) -> str
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `b64_val`
+
+```qasida
+fn b64_val(c: str) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `hex_decode`
+
+```qasida
+fn hex_decode(s: str) -> [int]
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `hex_encode`
+
+```qasida
+fn hex_encode(data: [int]) -> str
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `hex_val`
+
+```qasida
+fn hex_val(c: str) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+## `forge_lang/stdlib/binsearch.fg`
+
+### `bs_binary_search`
+
+```qasida
+fn bs_binary_search(xs: [int], target: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `bs_binary_search_f`
+
+```qasida
+fn bs_binary_search_f(xs: [float], target: float) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `bs_lower_bound`
+
+```qasida
+fn bs_lower_bound(xs: [int], target: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `bs_lower_bound_f`
+
+```qasida
+fn bs_lower_bound_f(xs: [float], target: float) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `bs_upper_bound`
+
+```qasida
+fn bs_upper_bound(xs: [int], target: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `bs_upper_bound_f`
+
+```qasida
+fn bs_upper_bound_f(xs: [float], target: float) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/bisect.fg`
+
+### `bi_cmp_str`
+
+```qasida
+fn bi_cmp_str(a: str, b: str) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `bi_insort_int`
 
@@ -103,6 +284,8 @@ fn bi_insort_int(xs: [int], x: int) -> [int]
 - Declared effect: none
 - Inferred effect: `unconfined`
 - Declared assurance: `contracted`
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `bi_insort_str`
 
@@ -115,6 +298,68 @@ fn bi_insort_str(xs: [str], x: str) -> [str]
 - Declared effect: none
 - Inferred effect: `unconfined`
 - Declared assurance: `contracted`
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `bi_left_int`
+
+```qasida
+fn bi_left_int(xs: [int], x: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `bi_left_str`
+
+```qasida
+fn bi_left_str(xs: [str], x: str) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `bi_rank`
+
+```qasida
+fn bi_rank(c: str) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `bi_right_int`
+
+```qasida
+fn bi_right_int(xs: [int], x: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `bi_right_str`
+
+```qasida
+fn bi_right_str(xs: [str], x: str) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/changelog.fg`
 
@@ -127,6 +372,8 @@ fn changelog_count(changes: [str]) -> int
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `changelog_entry`
 
@@ -137,6 +384,46 @@ fn changelog_entry(version: str, date: str, changes: [str]) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
+
+## `forge_lang/stdlib/checksum.fg`
+
+### `adler32_bytes`
+
+```qasida
+fn adler32_bytes(data: [int]) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `crc32_bytes`
+
+```qasida
+fn crc32_bytes(data: [int]) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `fnv1a_bytes`
+
+```qasida
+fn fnv1a_bytes(data: [int]) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/complex.fg`
 
@@ -149,6 +436,8 @@ fn cx_abs2(a: Cx) -> float
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `cx_add`
 
@@ -159,6 +448,8 @@ fn cx_add(a: Cx, b: Cx) -> Cx
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `cx_conj`
 
@@ -169,6 +460,8 @@ fn cx_conj(a: Cx) -> Cx
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `cx_mul`
 
@@ -179,6 +472,8 @@ fn cx_mul(a: Cx, b: Cx) -> Cx
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `cx_new`
 
@@ -189,6 +484,8 @@ fn cx_new(re: float, im: float) -> Cx
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `cx_scale`
 
@@ -199,6 +496,8 @@ fn cx_scale(a: Cx, s: float) -> Cx
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `cx_sub`
 
@@ -209,6 +508,8 @@ fn cx_sub(a: Cx, b: Cx) -> Cx
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/compose.fg`
 
@@ -221,6 +522,8 @@ fn compose<A, B, C>(f: fn(B) -> C, g: fn(A) -> B) -> fn(A) -> C
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `compose3`
 
@@ -231,8 +534,34 @@ fn compose3<A, B, C, D>(f: fn(C) -> D, g: fn(B) -> C, h: fn(A) -> B) -> fn(A) ->
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/counter.fg`
+
+### `counter_distinct`
+
+```qasida
+fn counter_distinct(c: Counter) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `counter_get`
+
+```qasida
+fn counter_get(c: Counter, k: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `counter_inc`
 
@@ -245,6 +574,32 @@ fn counter_inc(c: Counter, k: int) -> Counter
 - Declared effect: none
 - Inferred effect: `unconfined`
 - Declared assurance: `contracted`
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `counter_new`
+
+```qasida
+fn counter_new() -> Counter
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `counter_total`
+
+```qasida
+fn counter_total(c: Counter) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/curry.fg`
 
@@ -257,6 +612,8 @@ fn curry<A, B, C>(f: fn(A, B) -> C, x: A) -> fn(B) -> C
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `curry_last`
 
@@ -267,6 +624,8 @@ fn curry_last<A, B, C>(f: fn(A, B) -> C, y: B) -> fn(A) -> C
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/dbg.fg`
 
@@ -279,6 +638,8 @@ fn dbg_bool(name: str, v: bool) -> bool
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `dbg_float`
 
@@ -289,6 +650,8 @@ fn dbg_float(name: str, v: float) -> float
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `dbg_int`
 
@@ -299,6 +662,8 @@ fn dbg_int(name: str, v: int) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `dbg_str`
 
@@ -309,6 +674,8 @@ fn dbg_str(name: str, v: str) -> str
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ## `forge_lang/stdlib/decimal.fg`
 
@@ -323,6 +690,190 @@ fn dec_abs(n: int) -> int
 - Declared effect: none
 - Inferred effect: `unconfined`
 - Declared assurance: `contracted`
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_add`
+
+```qasida
+fn dec_add(a: Dec, b: Dec) -> Dec
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_cmp`
+
+```qasida
+fn dec_cmp(a: Dec, b: Dec) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_digits`
+
+```qasida
+fn dec_digits(s: str) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_div`
+
+```qasida
+fn dec_div(a: Dec, b: Dec) -> Dec
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_from_int`
+
+```qasida
+fn dec_from_int(n: int) -> Dec
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_int_str`
+
+```qasida
+fn dec_int_str(n: int) -> str
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_mul`
+
+```qasida
+fn dec_mul(a: Dec, b: Dec) -> Dec
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_parse`
+
+```qasida
+fn dec_parse(s: str) -> Dec
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_scale`
+
+```qasida
+fn dec_scale() -> int
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_sub`
+
+```qasida
+fn dec_sub(a: Dec, b: Dec) -> Dec
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `dec_to_string`
+
+```qasida
+fn dec_to_string(d: Dec) -> str
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+## `forge_lang/stdlib/dirs.fg`
+
+### `dir_create`
+
+```qasida
+fn dir_create(path: str) -> bool
+```
+
+- Declared effect: none
+- Inferred effect: `never_panics`
+- Declared assurance: none
+- Declared capabilities: `file` (file default)
+- Inferred capabilities: `file`
+
+### `dir_create_all`
+
+```qasida
+fn dir_create_all(path: str) -> bool
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `file` (file default)
+- Inferred capabilities: `file`
+
+### `dir_list`
+
+```qasida
+fn dir_list(path: str) -> [str]
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `file` (file default)
+- Inferred capabilities: `file`
+
+### `dir_sort_names`
+
+```qasida
+fn dir_sort_names(names: [str]) -> [str]
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `file` (file default)
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/docgen.fg`
 
@@ -335,6 +886,8 @@ fn doc_api_index(name: str, sig: str) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `doc_fn_markdown`
 
@@ -345,6 +898,8 @@ fn doc_fn_markdown(name: str, sig: str, desc: str) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `doc_summary`
 
@@ -355,6 +910,8 @@ fn doc_summary(name: str, desc: str) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/docgen2.fg`
 
@@ -367,6 +924,8 @@ fn dg2_doc_with_example(name: str, sig: str, desc: str, example: str) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `dg2_example`
 
@@ -377,6 +936,8 @@ fn dg2_example(name: str, code: str) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `dg2_resolve_links`
 
@@ -387,6 +948,8 @@ fn dg2_resolve_links(text: str, names: [str]) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `dg2_xref`
 
@@ -397,6 +960,8 @@ fn dg2_xref(name: str) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/docgenhtml.fg`
 
@@ -409,6 +974,8 @@ fn dh_fn_page(name: str, sig: str, desc: str) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `dh_index_item`
 
@@ -419,6 +986,8 @@ fn dh_index_item(name: str, sig: str) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `dh_page`
 
@@ -429,6 +998,8 @@ fn dh_page(title: str, body: str) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/errcode.fg`
 
@@ -441,6 +1012,8 @@ fn err_code(e: ErrCode) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `err_from_code`
 
@@ -451,6 +1024,8 @@ fn err_from_code(code: int) -> ErrCode
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `err_message`
 
@@ -461,6 +1036,8 @@ fn err_message(e: ErrCode) -> str
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `err_name`
 
@@ -471,6 +1048,8 @@ fn err_name(e: ErrCode) -> str
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `read_bytes_err`
 
@@ -481,6 +1060,8 @@ fn read_bytes_err(path: str) -> Result<[int], ErrCode>
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ### `read_file_err`
 
@@ -491,6 +1072,8 @@ fn read_file_err(path: str) -> Result<str, ErrCode>
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ### `write_bytes_err`
 
@@ -501,6 +1084,8 @@ fn write_bytes_err(path: str, data: [int]) -> Result<bool, ErrCode>
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ### `write_file_err`
 
@@ -511,6 +1096,8 @@ fn write_file_err(path: str, content: str) -> Result<bool, ErrCode>
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ## `forge_lang/stdlib/errexplain.fg`
 
@@ -523,6 +1110,8 @@ fn explain_error(code: str) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `has_explanation`
 
@@ -533,6 +1122,8 @@ fn has_explanation(code: str) -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `known_codes`
 
@@ -543,6 +1134,8 @@ fn known_codes() -> [str]
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/fileperms.fg`
 
@@ -555,6 +1148,8 @@ fn perm_chown(path: str, uid: int, gid: int) -> ErrCode
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ### `perm_gid`
 
@@ -565,6 +1160,8 @@ fn perm_gid(path: str) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ### `perm_is_dir`
 
@@ -575,6 +1172,8 @@ fn perm_is_dir(path: str) -> bool
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ### `perm_mode`
 
@@ -585,6 +1184,8 @@ fn perm_mode(path: str) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ### `perm_set`
 
@@ -595,6 +1196,8 @@ fn perm_set(path: str, mode: int) -> ErrCode
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ### `perm_uid`
 
@@ -605,6 +1208,8 @@ fn perm_uid(path: str) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ## `forge_lang/stdlib/functools.fg`
 
@@ -617,6 +1222,8 @@ fn ft_const<A>(v: A) -> fn(int) -> A
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ft_flip`
 
@@ -627,6 +1234,8 @@ fn ft_flip<A, B, C>(f: fn(A, B) -> C) -> fn(B, A) -> C
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ft_identity`
 
@@ -637,6 +1246,8 @@ fn ft_identity<T>(x: T) -> T
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ft_partial_int`
 
@@ -647,6 +1258,8 @@ fn ft_partial_int(f: fn(int, int) -> int, a: int) -> fn(int) -> int
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ft_pipe`
 
@@ -657,6 +1270,8 @@ fn ft_pipe<A, B, C>(f: fn(A) -> B, g: fn(B) -> C) -> fn(A) -> C
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/geo.fg`
 
@@ -669,6 +1284,8 @@ fn geo_cos(x: float) -> float
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `geo_haversine_km`
 
@@ -679,6 +1296,8 @@ fn geo_haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `geo_in_box`
 
@@ -689,6 +1308,8 @@ fn geo_in_box(lat: float, lon: float, lat_min: float, lat_max: float, lon_min: f
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `geo_rad`
 
@@ -699,6 +1320,8 @@ fn geo_rad(deg: float) -> float
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `geo_sin`
 
@@ -709,6 +1332,8 @@ fn geo_sin(x: float) -> float
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/guard.fg`
 
@@ -721,6 +1346,8 @@ fn guard_false(cond: bool, msg: str) -> Result<int, str>
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `guard_ok`
 
@@ -731,6 +1358,8 @@ fn guard_ok(r: Result<int, str>) -> Result<int, str>
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `guard_positive`
 
@@ -741,6 +1370,8 @@ fn guard_positive(n: int, msg: str) -> Result<int, str>
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `guard_true`
 
@@ -751,6 +1382,8 @@ fn guard_true(cond: bool, msg: str) -> Result<int, str>
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/links.fg`
 
@@ -763,6 +1396,8 @@ fn link_create(target: str, linkpath: str) -> bool
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ### `link_read`
 
@@ -773,6 +1408,8 @@ fn link_read(linkpath: str) -> Result<str, int>
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
 
 ## `forge_lang/stdlib/log.fg`
 
@@ -785,6 +1422,8 @@ fn log_debug(msg: str) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `log_error`
 
@@ -795,6 +1434,8 @@ fn log_error(msg: str) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `log_info`
 
@@ -805,6 +1446,8 @@ fn log_info(msg: str) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `log_warn`
 
@@ -815,6 +1458,8 @@ fn log_warn(msg: str) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `logger_log`
 
@@ -825,6 +1470,8 @@ fn logger_log(lg: Logger, level: int, msg: str) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `logger_new`
 
@@ -835,6 +1482,8 @@ fn logger_new(level: int) -> Logger
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/logfmt.fg`
 
@@ -847,6 +1496,8 @@ fn lf_emit(min_level: int, level: int, msg: str, k1: str, v1: str) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `lf_format`
 
@@ -857,6 +1508,8 @@ fn lf_format(level: int, msg: str, k1: str, v1: str) -> str
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `lf_format2`
 
@@ -867,6 +1520,8 @@ fn lf_format2(level: int, msg: str, k1: str, v1: str, k2: str, v2: str) -> str
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `lf_level_name`
 
@@ -877,6 +1532,8 @@ fn lf_level_name(level: int) -> str
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/logrot.fg`
 
@@ -889,6 +1546,8 @@ fn lr_add(r: LogRot, line: str) -> LrOut
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `lr_len`
 
@@ -899,6 +1558,8 @@ fn lr_len(r: LogRot) -> int
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `lr_lines`
 
@@ -909,6 +1570,8 @@ fn lr_lines(r: LogRot) -> [str]
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `lr_new`
 
@@ -919,6 +1582,8 @@ fn lr_new(max_lines: int) -> LogRot
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/naninf.fg`
 
@@ -931,6 +1596,8 @@ fn ni_classify(x: float) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ni_is_finite`
 
@@ -941,6 +1608,8 @@ fn ni_is_finite(x: float) -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ni_is_inf`
 
@@ -951,6 +1620,8 @@ fn ni_is_inf(x: float) -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ni_is_nan`
 
@@ -961,6 +1632,8 @@ fn ni_is_nan(x: float) -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ni_sign`
 
@@ -971,8 +1644,46 @@ fn ni_sign(x: float) -> int
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/operator.fg`
+
+### `op_add`
+
+```qasida
+fn op_add(a: int, b: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `op_and`
+
+```qasida
+fn op_and(a: bool, b: bool) -> bool
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `op_concat`
+
+```qasida
+fn op_concat(a: str, b: str) -> str
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `op_div`
 
@@ -985,6 +1696,20 @@ fn op_div(a: int, b: int) -> int
 - Declared effect: none
 - Inferred effect: `unconfined`
 - Declared assurance: `contracted`
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `op_eq`
+
+```qasida
+fn op_eq(a: int, b: int) -> bool
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `op_getitem_int`
 
@@ -998,6 +1723,8 @@ fn op_getitem_int(xs: [int], i: int) -> int
 - Declared effect: none
 - Inferred effect: `total`
 - Declared assurance: `contracted`
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `op_getitem_str`
 
@@ -1011,6 +1738,32 @@ fn op_getitem_str(xs: [str], i: int) -> str
 - Declared effect: none
 - Inferred effect: `total`
 - Declared assurance: `contracted`
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `op_gt`
+
+```qasida
+fn op_gt(a: int, b: int) -> bool
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `op_lt`
+
+```qasida
+fn op_lt(a: int, b: int) -> bool
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `op_mod`
 
@@ -1023,6 +1776,68 @@ fn op_mod(a: int, b: int) -> int
 - Declared effect: none
 - Inferred effect: `unconfined`
 - Declared assurance: `contracted`
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `op_mul`
+
+```qasida
+fn op_mul(a: int, b: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `op_neg`
+
+```qasida
+fn op_neg(a: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `op_not`
+
+```qasida
+fn op_not(a: bool) -> bool
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `op_or`
+
+```qasida
+fn op_or(a: bool, b: bool) -> bool
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
+
+### `op_sub`
+
+```qasida
+fn op_sub(a: int, b: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/option.fg`
 
@@ -1035,6 +1850,8 @@ fn opt_some<T>(v: T) -> Option<T>
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `opt_value_or`
 
@@ -1045,6 +1862,8 @@ fn opt_value_or<T>(o: Option<T>, fallback: T) -> T
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/physics2d.fg`
 
@@ -1057,6 +1876,8 @@ fn phys_aabb_hit(ax: float, ay: float, aw: float, ah: float, bx: float, by: floa
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `phys_floor_bounce`
 
@@ -1067,6 +1888,8 @@ fn phys_floor_bounce(b: Body, restitution: float) -> Body
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `phys_new`
 
@@ -1077,6 +1900,8 @@ fn phys_new(x: float, y: float, vx: float, vy: float) -> Body
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `phys_step`
 
@@ -1087,6 +1912,8 @@ fn phys_step(b: Body, dt: float, gravity: float) -> Body
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/result.fg`
 
@@ -1099,6 +1926,8 @@ fn result_value_or<T, E>(r: Result<T, E>, fallback: T) -> T
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/sentinel.fg`
 
@@ -1111,6 +1940,8 @@ fn is_eof_read(r: Result<str, ErrCode>) -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `is_not_found`
 
@@ -1121,6 +1952,8 @@ fn is_not_found(e: ErrCode) -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `is_sentinel`
 
@@ -1131,6 +1964,8 @@ fn is_sentinel(e: ErrCode) -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `is_timeout`
 
@@ -1141,6 +1976,8 @@ fn is_timeout(e: ErrCode) -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `sent_not_found`
 
@@ -1151,6 +1988,8 @@ fn sent_not_found() -> ErrCode
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `sent_timeout`
 
@@ -1161,6 +2000,8 @@ fn sent_timeout() -> ErrCode
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `sentinel_name`
 
@@ -1171,6 +2012,106 @@ fn sentinel_name(e: ErrCode) -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
+
+## `forge_lang/stdlib/sleep.fg`
+
+### `sleep_deadline_add`
+
+```qasida
+fn sleep_deadline_add(deadline_us: int, ms: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `clock` (file default)
+- Inferred capabilities: `none`
+
+### `sleep_elapsed_since`
+
+```qasida
+fn sleep_elapsed_since(start_us: int, now_us: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `clock` (file default)
+- Inferred capabilities: `none`
+
+### `sleep_for_ms`
+
+```qasida
+fn sleep_for_ms(ms: int, now_us: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `clock` (file default)
+- Inferred capabilities: `none`
+
+### `sleep_now_deadline`
+
+```qasida
+fn sleep_now_deadline(ms: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `clock` (file default)
+- Inferred capabilities: `clock`
+
+### `sleep_poll`
+
+```qasida
+fn sleep_poll(deadline_us: int, now_us: int, step_us: int) -> (bool, int)
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `clock` (file default)
+- Inferred capabilities: `none`
+
+### `sleep_reached`
+
+```qasida
+fn sleep_reached(deadline_us: int, now_us: int) -> bool
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `clock` (file default)
+- Inferred capabilities: `none`
+
+### `sleep_remaining`
+
+```qasida
+fn sleep_remaining(deadline_us: int, now_us: int) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `clock` (file default)
+- Inferred capabilities: `none`
+
+### `sleep_status`
+
+```qasida
+fn sleep_status(deadline_us: int, now_us: int) -> str
+```
+
+- Declared effect: none
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: `clock` (file default)
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/slice.fg`
 
@@ -1185,6 +2126,8 @@ fn slice_get(s: Slice, i: int) -> int
 - Declared effect: none
 - Inferred effect: `unconfined`
 - Declared assurance: `contracted` (file default)
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `slice_len`
 
@@ -1196,6 +2139,8 @@ fn slice_len(s: Slice) -> int
 - Declared effect: none
 - Inferred effect: `total`
 - Declared assurance: `contracted` (file default)
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `slice_of`
 
@@ -1208,6 +2153,8 @@ fn slice_of(arr: [int], off: int, len: int) -> Slice
 - Declared effect: none
 - Inferred effect: `unconfined`
 - Declared assurance: `contracted` (file default)
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `slice_set`
 
@@ -1220,6 +2167,8 @@ fn slice_set(s: Slice, i: int, v: int) -> Slice
 - Declared effect: none
 - Inferred effect: `unconfined`
 - Declared assurance: `contracted` (file default)
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ### `slice_sub`
 
@@ -1232,6 +2181,8 @@ fn slice_sub(s: Slice, off: int, len: int) -> Slice
 - Declared effect: none
 - Inferred effect: `unconfined`
 - Declared assurance: `contracted` (file default)
+- Declared capabilities: `none` (file default)
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/sso.fg`
 
@@ -1244,6 +2195,8 @@ fn ss_cap(s: Sso) -> int
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ss_inline`
 
@@ -1254,6 +2207,8 @@ fn ss_inline(s: Sso) -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ss_len`
 
@@ -1264,6 +2219,8 @@ fn ss_len(s: Sso) -> int
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `ss_new`
 
@@ -1274,6 +2231,70 @@ fn ss_new(s: str) -> Sso
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
+
+## `forge_lang/stdlib/stdio.fg`
+
+### `std_error`
+
+```qasida
+fn std_error(msg: str) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `never_panics`
+- Declared assurance: none
+- Declared capabilities: `console` (file default)
+- Inferred capabilities: `console`
+
+### `std_parse_int`
+
+```qasida
+fn std_parse_int(s: str) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `console` (file default)
+- Inferred capabilities: `none`
+
+### `std_read_int`
+
+```qasida
+fn std_read_int() -> int
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: `console` (file default)
+- Inferred capabilities: `console`
+
+### `std_read_line`
+
+```qasida
+fn std_read_line() -> str
+```
+
+- Declared effect: none
+- Inferred effect: `never_panics`
+- Declared assurance: none
+- Declared capabilities: `console` (file default)
+- Inferred capabilities: `console`
+
+### `std_warn`
+
+```qasida
+fn std_warn(msg: str) -> int
+```
+
+- Declared effect: none
+- Inferred effect: `never_panics`
+- Declared assurance: none
+- Declared capabilities: `console` (file default)
+- Inferred capabilities: `console`
 
 ## `forge_lang/stdlib/test.fg`
 
@@ -1286,6 +2307,8 @@ fn check(name: str, cond: bool) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `check_close`
 
@@ -1296,6 +2319,8 @@ fn check_close(name: str, got: float, want: float, tol: float) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `check_eq_int`
 
@@ -1306,6 +2331,8 @@ fn check_eq_int(name: str, got: int, want: int) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ### `check_eq_str`
 
@@ -1316,6 +2343,8 @@ fn check_eq_str(name: str, got: str, want: str) -> int
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `console`
 
 ## `forge_lang/stdlib/version_info.fg`
 
@@ -1328,6 +2357,8 @@ fn feature_freestanding() -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `feature_gc`
 
@@ -1338,6 +2369,8 @@ fn feature_gc() -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `feature_self_hosted`
 
@@ -1348,6 +2381,8 @@ fn feature_self_hosted() -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `feature_wasm`
 
@@ -1358,6 +2393,8 @@ fn feature_wasm() -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `version_at_least`
 
@@ -1368,6 +2405,8 @@ fn version_at_least(maj: int, min: int) -> bool
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `version_code`
 
@@ -1378,6 +2417,8 @@ fn version_code() -> int
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `version_major`
 
@@ -1388,6 +2429,8 @@ fn version_major() -> int
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `version_minor`
 
@@ -1398,6 +2441,8 @@ fn version_minor() -> int
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `version_patch`
 
@@ -1408,6 +2453,8 @@ fn version_patch() -> int
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ### `version_string`
 
@@ -1418,6 +2465,8 @@ fn version_string() -> str
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
 - Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
 
 ## `forge_lang/stdlib/color.fg` — invariant structs
 

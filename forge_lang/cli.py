@@ -82,6 +82,9 @@ def main(argv=None):
             # Assurance levels: print declared levels + evidence.
             p.add_argument("--dump-assurance", action="store_true",
                            help="print assurance levels to stderr after checking")
+            # Capability effects: print inferred sets + ceilings.
+            p.add_argument("--dump-capabilities", action="store_true",
+                           help="print capability sets to stderr after checking")
             # Top-500 #70: the target `comptime if` resolves
             # against (default native, like `build`).
             p.add_argument("--target", choices=["native", "big32", "wasm", "cuda"],
@@ -202,6 +205,7 @@ def main(argv=None):
                          dump_contracts=args.dump_contracts,
                          dump_effects=args.dump_effects,
                          dump_assurance=args.dump_assurance,
+                         dump_capabilities=args.dump_capabilities,
                          target=args.target)
             print("ok: no errors")
             return 0

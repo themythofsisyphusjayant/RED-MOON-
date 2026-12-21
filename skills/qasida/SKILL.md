@@ -570,6 +570,63 @@ adoption is `contracted` only). The names are Qasida's
 own, not SPARK's Bronze/Silver/Gold/Platinum — do not
 claim SPARK guarantees for them.
 
+Capability effects state which IO a function may do:
+every function has an inferred set over `clock`,
+`console`, `file`, `machine`, `net`, `process` (no
+`env`/`random` — no such builtin), the union over its
+builtins and callees. Unknown callees (extern, indirect,
+`try_call`, unknown-receiver method) widen to all six,
+never silently capability-free; `spawn` joins `process`
+plus the spawned function's set. Declare a ceiling with
+a `capabilities` clause after any `effect` clause and
+before any `assurance` clause (`capabilities none` or a
+comma list), or for a whole file with
+`capabilities none;` at the top with
+`capabilities partial` as the per-function opt-out;
+defaults never leak across imports, methods/externs/
+generators are exempt and inferred-only. A declared set
+narrower than inferred is a checker error naming the
+first missing capability and a witness chain
+(`f -> g -> read_file at 3:5`); wider is allowed.
+`check --dump-capabilities` lists inferred sets with
+governing ceilings byte-identically in both compilers.
+Erased at runtime, still enforced in fast mode. `total`
+implies the empty set; `never_panics` constrains panics,
+not capabilities; a ceiling is a compile-time promise,
+not a sandbox (domains only, not files/hosts or
+read-vs-write).
+
+```qasida
+// expect: hello world
+// expect: 10
+capabilities none;
+
+fn clamp(x: int, lo: int, hi: int) -> int {
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn greet(name: str)
+    effect never_panics
+    capabilities console
+{
+    println("hello", name);
+}
+
+fn main() -> int
+    capabilities partial
+{
+    greet("world");
+    println(clamp(99, 0, 10));
+    return 0;
+}
+```
+
 ```qasida
 // expect: 20
 assurance contracted;
