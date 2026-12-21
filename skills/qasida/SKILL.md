@@ -10,7 +10,9 @@ via C. The compiler is self-hosted (written in Qasida) and is
 the default; a Python reference compiler is the fallback. This
 file is the short, verified path to code that compiles first
 time. Deeper references: `docs/TOUR.md`, `SPEC_V2.md`,
-`docs/BOOK.md`, `specs/stdlib.md` (contracted stdlib surface).
+`docs/BOOK.md`, `specs/stdlib.md` (contracted stdlib surface),
+`THREAT_MODEL.md` (guarantees, trusted base, known holes —
+read before claiming a safety property).
 
 Every complete program below is extracted and run under both
 compilers by `tests/test_agent_skill_v1.py`; the `// expect:`

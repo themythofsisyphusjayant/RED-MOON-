@@ -81,10 +81,9 @@ total = 6
 ```
 
 `if` / `else if` / `else`, `while`, `for v in array`, and
-`break` (innermost loop). There is no `continue` — restructure
-with `if`/`break` instead. A non-void function must end its
-body with a `return`; the compiler says so and tells you the
-fix.
+`break` / `continue` (innermost loop). A non-void function
+must end its body with a `return`; the compiler says so and
+tells you the fix.
 
 ## 4. Functions
 
@@ -486,5 +485,8 @@ aborts. Declare the interface first with WIT
 - The HTTP server, ML stack, and big32 RISC-V backend: also in
   `docs/ECOSYSTEM.md`.
 - Safe-mode cost, measured: `docs/BENCHMARKS_SAFETY.md`.
+- What the safety machinery does and does not guarantee:
+  `THREAT_MODEL.md` (repo root) — trusted base, known holes,
+  non-goals.
 - Errors that end with a fix: try misspelling a variable — the
   compiler suggests the name you meant.

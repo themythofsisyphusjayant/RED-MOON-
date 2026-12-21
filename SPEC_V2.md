@@ -78,10 +78,14 @@ runtime string allocation and reports a clear error instead.
 * Casts: `int as float` and `float as int` (truncation) only.
 * Array literals: `[1, 2, 3]`, `[1.0, 2.5]`; all elements must
   have the same type. Arrays are shared by reference on assignment,
-  like Python lists: assigning an array does not copy its elements.
-  Nested arrays share the same way: `m[i]` is a shared row, so
-  `let row = m[i]; row[j] = v;` mutates the matrix, and `m[i][j] = v`
-  assigns through it.
+  like Python lists: assigning an array does not copy its elements,
+  and index assignment `xs[i] = v` is visible through every alias.
+  Growth is the exception: `push(xs, v)` is copy-on-write, so
+  aliases and callers do not see a pushed array grow (their `len`
+  is unchanged) — push on the owning `let mut` variable, or return
+  the array. Nested arrays share the same way: `m[i]` is a shared
+  row, so `let row = m[i]; row[j] = v;` mutates the matrix, and
+  `m[i][j] = v` assigns through it.
 
 ## 4. Builtins
 

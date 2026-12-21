@@ -8,6 +8,39 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Threat model (21 Dec 2026, docs only): THREAT_MODEL.md at
+  the repo root states what the contracts / invariants /
+  effect-levels machinery does and does not guarantee —
+  checked promises in safe mode (proved where the prover
+  proves, runtime-checked with blame elsewhere), fast mode
+  trusting promises, no proof assistant / dependent types /
+  verified backend, no sandboxing — enumerates the trusted
+  base (Python reference compiler, hosted compiler and
+  exactly what bootstrap 7/7 emit identity does and does
+  not prove, cc + emitted C including the fortify-off
+  hosted build, runtime preamble, Step-6 cache epoch,
+  stdlib + specs drift test, selective push apparatus,
+  Linux-x86_64-only hosted binary with no recorded raised-
+  ISA requirement and no verified portable rebuild,
+  big32/WASM/CUDA named rejections and wrapping
+  arithmetic), names the known holes current at 1e4c66f5
+  (compiler-side ASan incomplete, hosted generic and
+  cwd-relative-import gaps, INT_MIN/-1 division corner
+  staying runtime-checked, invariant FFI/shared-array
+  holes, snapshot-safe-only old(), methods exempt from
+  file defaults and contract-free, try_call struct-return
+  C failure, duplicate-name hosted fallthrough, WASM/big32
+  wrapping, the 7 known suite fails by name), environment
+  assumptions, how to verify claims (dump flags, specs
+  drift, both compilers), and explicit non-goals (not for
+  untrusted code, not security audited). Linked from
+  README (Modes, Layout, Links), docs/TOUR.md Where next,
+  and the agent skill's deeper references. Also fixes two
+  probe-verified doc staleness items from the agent-skill
+  slice: SPEC_V2.md now states push copy-on-write semantics
+  beside shared-by-reference arrays, and docs/TOUR.md no
+  longer claims there is no `continue`. No compiler,
+  semantics, stdlib, or specs change; HAVE stays 428/500.
 - File-level effect defaults (21 Dec 2026, both compilers):
   a file may open with `effect total;` (or `never_panics` /
   `unconfined`), among the imports and before the first
