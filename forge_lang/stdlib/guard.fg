@@ -24,6 +24,8 @@
 // for this pure-library slice.
 // Verified 24 Nov 2026 (Sprint Day 4).
 
+effect total;
+
 import "result.fg";
 
 fn guard_true(cond: bool, msg: str) -> Result<int, str> {

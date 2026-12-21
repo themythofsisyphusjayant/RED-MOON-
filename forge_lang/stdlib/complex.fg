@@ -2,6 +2,8 @@
 // Import with: import "complex.fg";
 // Struct + functions; no operator overloading in Qasida.
 
+effect total;
+
 struct Cx {
     re: float;
     im: float;

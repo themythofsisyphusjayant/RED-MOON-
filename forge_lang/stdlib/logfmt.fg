@@ -8,6 +8,8 @@
 // filtered. v1 limits: string values only (ints need the
 // caller to format them first); no timestamps in the line.
 
+effect never_panics;
+
 fn lf_level_name(level: int) -> str {
     if level == 0 {
         return "DEBUG";

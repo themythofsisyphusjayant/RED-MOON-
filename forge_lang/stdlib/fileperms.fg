@@ -23,6 +23,8 @@
 // stat_* builtins each return one field; perm_chown to another
 // user's uid fails EPERM unless running as root.
 
+effect never_panics;
+
 import "errcode.fg";
 
 fn perm_mode(path: str) -> int {

@@ -7,6 +7,8 @@
 // v1 limits: a capacity model only — no real stack
 // allocation is performed here.
 
+effect total;
+
 struct Sso {
     text: str;
     is_inline: bool;

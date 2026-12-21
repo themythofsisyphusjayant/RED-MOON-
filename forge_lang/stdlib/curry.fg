@@ -12,6 +12,8 @@
 // Verified 21 Nov 2026 (closures slice): curry_demo.fg under
 // both compilers + independent Python replica.
 
+effect total;
+
 fn curry<A, B, C>(f: fn(A, B) -> C, x: A) -> fn(B) -> C {
     return fn(y: B) -> C { return f(x, y); };
 }

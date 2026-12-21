@@ -6,6 +6,8 @@
 // forge_lang/docgen.py is a separate compiler tool, not this
 // module — no overlap.
 
+effect total;
+
 fn doc_fn_markdown(name: str, sig: str, desc: str) -> str {
     return "# " + name + "\n\n`" + sig + "`\n\n" + desc;
 }

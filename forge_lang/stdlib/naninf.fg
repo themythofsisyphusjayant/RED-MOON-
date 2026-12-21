@@ -8,6 +8,8 @@
 // names the class. Overflow of 1e308 * 10.0 yields infinity and
 // 0.0 / 0.0 yields NaN on both compilers, matching C %.6g.
 
+effect total;
+
 fn ni_is_nan(x: float) -> bool {
     return x != x;
 }

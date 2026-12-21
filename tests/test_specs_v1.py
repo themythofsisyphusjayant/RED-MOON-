@@ -96,7 +96,8 @@ def main():
             if getattr(fn, "is_extern", False):
                 continue
             if (fn.requires is not None or fn.ensures is not None
-                    or fn.effect is not None):
+                    or fn.effect is not None
+                    or getattr(fn, "file_effect", None) is not None):
                 contracted.append(fn.name)
         for sd in prog.structs:
             if getattr(sd, "invariant", None) is not None:
@@ -107,7 +108,7 @@ def main():
           f"stdlib functions + {len(invariant_structs)} invariant "
           f"structs == {len(entries)} spec entries",
           len(contracted) + len(invariant_structs) == len(entries)
-          and len(contracted) >= 13 and len(invariant_structs) >= 4,
+          and len(contracted) >= 126 and len(invariant_structs) >= 4,
           f"contracted={contracted} structs={invariant_structs}")
     check("invariant structs are listed with clause text",
           all(f"### `{name}`" in committed

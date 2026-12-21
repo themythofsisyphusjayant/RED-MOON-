@@ -4,6 +4,8 @@
 // gravity is a constant downward acceleration; the floor is y=0
 // with a restitution bounce; AABB overlap is axis-aligned only.
 
+effect total;
+
 struct Body {
     x: float;
     y: float;

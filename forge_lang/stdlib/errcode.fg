@@ -9,6 +9,8 @@
 // maps anything else to Unknown; http_get / mmap failures have no
 // fallible try_ variant yet, so their errno is not observable here.
 
+effect never_panics;
+
 import "result.fg";
 
 enum ErrCode {

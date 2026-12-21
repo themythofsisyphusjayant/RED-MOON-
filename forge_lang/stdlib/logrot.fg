@@ -6,6 +6,8 @@
 // fresh buffer with the new line. Callers persist `rotated`
 // wherever they keep archives; no filesystem in v1.
 
+effect total;
+
 struct LogRot {
     lines: [str];
     max_lines: int;

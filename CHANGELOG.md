@@ -8,6 +8,58 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- File-level effect defaults (21 Dec 2026, both compilers):
+  a file may open with `effect total;` (or `never_panics` /
+  `unconfined`), among the imports and before the first
+  declaration, holding every top-level non-extern function
+  defined in that file to the level exactly as if it carried
+  the clause — including `main` and generic templates —
+  unless it declares its own level or opts out with
+  `effect partial` (not a fourth level; a named error as a
+  directive or without a file default). A default stronger
+  than the inferred level is the same witness error in
+  file-default words ("function 'main' falls under the file
+  effect default total but its inferred effect is
+  never_panics (witness: call to 'println' ...)"), so an IO
+  `main` under a `total` default must opt out; a weaker or
+  equal default is a ceiling only and callers still join
+  the inferred summary. Defaults never leak across imports
+  (stamped onto the file's own functions at parse time,
+  before the merge; an imported file's own default is
+  enforced on its own functions). Methods, externs,
+  closures and generator functions are exempt and stay
+  inferred-only, matching the v1 declaration scope.
+  `--dump-effects` now prints `fn name: level (source)` on
+  every line — effective (= inferred) level plus governing
+  source `declared` / `file-default` / `opt-out` /
+  `inferred`, byte-identically in both compilers (pinned
+  dumps in the effects/invariants/old-new tests updated;
+  levels unchanged). Erased at runtime; the checker still
+  enforces defaults in fast mode. Stdlib adoption, chosen
+  from a real per-module scan (643 modules): 27 files gain
+  a directive whole — 19 `effect total;` (77 functions) and
+  8 `effect never_panics;` (36 functions), 113 functions
+  governed, 0 opt-outs, no body changes; `specs/stdlib.md`
+  regenerated (126 function entries; generator and drift
+  test extended to file-default-governed functions). Also
+  fixes the invariants entry's leftover GATES_PLACEHOLDER
+  with its verified gate numbers. Cache epoch bumped
+  step6f -> step6g. Demo examples/file_effects_demo.fg.
+  Gates: own test 54 checks ALL PASS both compilers,
+  bootstrap 7/7 byte-identical, corpus 99/99, regression
+  62/62, fuzz 96/96, contracts/effects/invariants/old-new/
+  specs/agent-skill ALL PASS, hosted suite 234/242 and
+  python suite 234/242 (7 known fails only in each;
+  run_tests.py spawn-output interleaving flake in both
+  suites passed on rerun in both modes; hosted suite
+  interrupted by a runtime restart at 106 files and
+  resumed skipping logged files), ASan program-side
+  leak-clean both compilers (compiler-side not run,
+  batch-1 timeout precedent), fmt clean on demo. Hosted
+  binary rebuilt cc -O1 fortify-off (26,433,856 bytes, md5
+  987b4427f186134af2437aae43579ac0, bin/ + forge_lang/bin/).
+  Top-500 HAVE stays 428/500.
+
 - Old/new v1 (21 Dec 2026, both compilers): `old(expr)`
   inside an `ensures` clause snapshots expr's entry value
   (value copy taken at entry in safe mode, after the
@@ -93,7 +145,15 @@ without a major version bump (see docs/STABILITY.md).
   (`x = x + 1`, `a.balance = a.balance - 8`) no longer
   adds the inconsistent equality fact that proved
   anything. Cache epoch bumped step6d -> step6e. Demo
-  examples/invariants_demo.fg. GATES_PLACEHOLDER
+  examples/invariants_demo.fg.
+  Gates: own test 59 checks ALL PASS both compilers,
+  bootstrap 7/7 byte-identical, corpus 99/99, regression
+  62/62, fuzz 96/96, contracts/effects/specs/agent-skill
+  ALL PASS, hosted suite 233/240 and python suite 232/240
+  (7 known fails only; python threads_refcount flake
+  passed 4/4 reruns), ASan program-side leak-clean both
+  compilers (compiler-side not run, batch-1 timeout
+  precedent), fmt clean on demo.
   Top-500 HAVE stays 428/500.
 
 - Fast compile target + baseline (20 Dec 2026):

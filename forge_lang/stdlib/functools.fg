@@ -1,3 +1,5 @@
+effect total;
+
 fn ft_identity<T>(x: T) -> T {
     return x;
 }

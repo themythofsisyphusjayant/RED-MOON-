@@ -11,6 +11,8 @@
 // v1 limits: single-level anchors only, no section
 // numbering, no link checking beyond the known-name list.
 
+effect total;
+
 import "docgen.fg";
 
 fn dg2_example(name: str, code: str) -> str {

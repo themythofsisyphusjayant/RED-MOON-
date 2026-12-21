@@ -367,6 +367,10 @@ struct EffectState {
     nodes: [Node];
     levels: [int];
     declared: [str];
+    // Governing source per entry (file-level defaults):
+    // "declared" / "file-default" / "opt-out" / "inferred",
+    // parallel to names/declared; printed by --dump-effects.
+    sources: [str];
     externs: [bool];
     edges: [str];
     level: int;

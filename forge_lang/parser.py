@@ -346,15 +346,17 @@ class Parser:
                 if tok.kind != "IDENT":
                     raise ForgeError(
                         "effect clause needs a level (total, "
-                        "never_panics, or unconfined)",
+                        "never_panics, or unconfined, or "
+                        "partial to opt out of a file effect "
+                        "default)",
                         tok.line, tok.col)
                 self.next()
                 if tok.value not in ("total", "never_panics",
-                                     "unconfined"):
+                                     "unconfined", "partial"):
                     raise ForgeError(
                         f"unknown effect level '{tok.value}' "
-                        f"(expected total, never_panics, or "
-                        f"unconfined)",
+                        f"(expected total, never_panics, "
+                        f"unconfined, or partial)",
                         tok.line, tok.col)
                 effect = tok.value
                 continue
@@ -379,6 +381,14 @@ class Parser:
         impls = []
         aliases = []
         newtypes = []
+        # File-level effect defaults: one `effect <level>;`
+        # directive among the imports, before the first
+        # declaration. Stamped onto this file's own
+        # top-level functions at the end of the parse, so
+        # the import merge cannot leak it into (or out of)
+        # other files.
+        effect_default = None
+        seen_decl = False
         while self.peek().kind != "EOF":
             if self.at_kw("import"):
                 self.next()
@@ -389,18 +399,25 @@ class Parser:
                 imports.append(tok.value)
                 self.expect_op(";")
             elif self.at_kw("struct"):
+                seen_decl = True
                 structs.append(self.parse_struct())
             elif self.at_kw("enum"):
+                seen_decl = True
                 enums.append(self.parse_enum())
             elif self.at_kw("trait"):
+                seen_decl = True
                 traits.append(self.parse_trait())
             elif self.at_kw("impl"):
+                seen_decl = True
                 impls.append(self.parse_impl())
             elif self.at_kw("type"):
+                seen_decl = True
                 aliases.append(self.parse_alias())
             elif self.at_kw("newtype"):
+                seen_decl = True
                 newtypes.append(self.parse_newtype())
             elif self.at_kw("extern"):
+                seen_decl = True
                 funcs.append(self.parse_extern())
             elif (self.peek().kind == "IDENT" and self.peek().value == "comptime"
                     and self.peek(1).kind == "KEYWORD" and self.peek(1).value == "if"):
@@ -410,6 +427,41 @@ class Parser:
                 raise ForgeError(
                     "comptime if is only allowed inside functions in v1",
                     t.line, t.col)
+            elif self.at_kw("effect") and self.peek(1).kind == "IDENT" \
+                    and self.peek(2).kind == "OP" \
+                    and self.peek(2).value == ";":
+                # File-level effect default directive:
+                # `effect <level>;` (the semicolon is what
+                # distinguishes it from a misplaced clause,
+                # which keeps the placement error below).
+                kw = self.next()
+                tok = self.next()
+                self.next()  # ';'
+                if tok.value == "partial":
+                    raise ForgeError(
+                        "effect partial is a per-function "
+                        "opt-out from a file effect default, "
+                        "not a file effect default itself",
+                        tok.line, tok.col)
+                if tok.value not in ("total", "never_panics",
+                                     "unconfined"):
+                    raise ForgeError(
+                        f"unknown effect level '{tok.value}' "
+                        f"(expected total, never_panics, or "
+                        f"unconfined)",
+                        tok.line, tok.col)
+                if effect_default is not None:
+                    raise ForgeError(
+                        "duplicate file effect default in v1",
+                        kw.line, kw.col)
+                if seen_decl:
+                    raise ForgeError(
+                        "file effect default must come before "
+                        "any declaration (put 'effect "
+                        f"{tok.value};' at the top of the file, "
+                        "among the imports)",
+                        kw.line, kw.col)
+                effect_default = tok.value
             elif (self.at_kw("requires") or self.at_kw("ensures")
                     or self.at_kw("invariant")
                     or self.at_kw("effect")):
@@ -417,9 +469,22 @@ class Parser:
                 # between a function's return type and its body.
                 self.parse_contract_clauses(context="placement")
             else:
+                seen_decl = True
                 funcs.append(self.parse_func())
+        for fn in funcs:
+            if getattr(fn, "effect", None) == "partial" \
+                    and effect_default is None:
+                raise ForgeError(
+                    "effect partial needs a file effect "
+                    "default in the same file (add 'effect "
+                    "<level>;' at the top of the file, or "
+                    "declare a level instead)",
+                    fn.line, fn.col)
+            if not getattr(fn, "is_extern", False):
+                fn.file_effect = effect_default
         return A.Program(imports, funcs, structs, enums, traits, impls,
-                         aliases, newtypes)
+                         aliases, newtypes,
+                         effect_default=effect_default)
 
     def parse_enum(self):
         kw = self.expect_kw("enum")

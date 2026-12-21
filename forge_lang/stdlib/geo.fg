@@ -5,6 +5,8 @@
 // radians inside. Bounding-box test is axis-aligned only, and
 // boxes crossing the antimeridian are not handled.
 
+effect total;
+
 fn geo_rad(deg: float) -> float {
     return deg * 3.141592653589793 / 180.0;
 }

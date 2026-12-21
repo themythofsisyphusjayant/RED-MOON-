@@ -7,6 +7,8 @@
 // That keeps test output quiet on success, the way
 // the language's own suite behaves.
 
+effect never_panics;
+
 fn check(name: str, cond: bool) -> int {
     if cond == false {
         println("FAIL:", name);

@@ -13,6 +13,8 @@
 // the target (a dangling symlink is legal); readlink on a
 // non-symlink fails (EINVAL on Linux).
 
+effect never_panics;
+
 import "result.fg";
 
 fn link_create(target: str, linkpath: str) -> bool {

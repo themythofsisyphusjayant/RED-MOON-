@@ -6,6 +6,8 @@
 // so write it as a literal with a dummy of the right type:
 //   let n: Option<int> = Option { present: false, value: 0 };
 
+effect total;
+
 struct Option<T> {
     present: bool;
     value: T;

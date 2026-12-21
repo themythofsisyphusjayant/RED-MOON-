@@ -277,7 +277,7 @@ def main():
         r = run(FORGE + prefix + ["check", "--dump-effects", path],
                 ROOT)
         check(f"inc total with old snapshot ({mode})",
-              r.returncode == 0 and "fn inc: total" in r.stderr,
+              r.returncode == 0 and "fn inc: total (declared)" in r.stderr,
               f"rc={r.returncode} err={r.stderr[:160]!r}")
 
     print("fatal blame (both compilers)")

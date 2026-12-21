@@ -154,6 +154,14 @@ class Formatter:
                                     for line in text.split("\n")))
 
     def fmt_program(self, prog):
+        if getattr(prog, "effect_default", None) is not None:
+            # File-level effect default: canonical position
+            # is the first line, before the imports.
+            self.emit(0, f"effect {prog.effect_default};")
+            if prog.imports or prog.structs or prog.funcs \
+                    or prog.enums or prog.traits or prog.impls \
+                    or prog.aliases or prog.newtypes:
+                self.emit(0)
         for imp in prog.imports:
             self.emit(0, f'import {escape_str(imp)};')
         if prog.imports and (prog.structs or prog.funcs or prog.enums):

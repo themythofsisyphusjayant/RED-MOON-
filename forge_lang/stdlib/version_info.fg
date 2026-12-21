@@ -4,6 +4,8 @@
 // (roadmap #120): the version this tree ships, and which
 // backends/capabilities are present in this build.
 // version_code packs major/minor/patch as M*10000 + m*100 + p.
+effect total;
+
 fn version_major() -> int {
     return 2;
 }

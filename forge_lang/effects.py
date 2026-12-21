@@ -25,6 +25,18 @@ on T widens); instantiations are not dumped separately and
 callers join the template summary. Methods are inferred and
 dumped as Struct__method; declarations are top-level only.
 
+File-level defaults: a file may open with `effect <level>;`,
+which holds every top-level non-extern function defined in
+that file to the level exactly as if it carried the clause,
+unless it declares its own level or opts out with
+`effect partial`. The parser stamps the default onto the
+file's own functions (FuncDef.file_effect) before the import
+merge, so defaults never leak across imports. Methods,
+externs and generated generator functions carry no stamp
+and stay inferred-only (the v1 declaration scope). The dump
+shows the effective (= inferred) level plus its governing
+source: declared / file-default / opt-out / inferred.
+
 The hosted checker mirrors this file (examples/selfhost_check.fg,
 effect_* functions); the two must agree byte-for-byte on dump
 output and on declared-vs-inferred error messages.
@@ -291,26 +303,54 @@ class EffectAnalysis:
             if self.summaries[key] < 1:
                 self.summaries[key] = 1
 
+    def _governing(self, fn):
+        """(source, level-or-None): where the promise
+        governing this function came from. An own level
+        clause wins over the file default; `effect partial`
+        is an explicit opt-out; no stamp and no clause (or
+        an exempt shape: method, extern, generated
+        generator fn) is inferred-only."""
+        declared = getattr(fn, "effect", None)
+        if declared == "partial":
+            return "opt-out", None
+        if declared is not None:
+            return "declared", declared
+        file_default = getattr(fn, "file_effect", None)
+        if file_default is not None:
+            return "file-default", file_default
+        return "inferred", None
+
     def _check_declared(self):
         for key, fn in self.entries:
-            declared = getattr(fn, "effect", None)
-            if declared is None:
+            source, governing = self._governing(fn)
+            if governing is None:
                 continue
-            if LEVELS[declared] < self.summaries[key]:
+            if LEVELS[governing] < self.summaries[key]:
                 _level, _callees, witness = self._walk_fn(
-                    fn, LEVELS[declared], want_witness=True)
+                    fn, LEVELS[governing], want_witness=True)
                 if witness is None:
                     witness = "inference bound reached"
+                if source == "file-default":
+                    raise ForgeError(
+                        f"function '{key}' falls under the "
+                        f"file effect default {governing} "
+                        f"but its inferred effect is "
+                        f"{LEVEL_NAMES[self.summaries[key]]} "
+                        f"(witness: {witness})",
+                        fn.line, fn.col)
                 raise ForgeError(
-                    f"function '{key}' declares effect {declared} "
+                    f"function '{key}' declares effect {governing} "
                     f"but its inferred effect is "
                     f"{LEVEL_NAMES[self.summaries[key]]} "
                     f"(witness: {witness})",
                     fn.line, fn.col)
 
     def dump_lines(self):
-        return [f"fn {key}: {LEVEL_NAMES[self.summaries[key]]}"
-                for key, _fn in self.entries]
+        # Effective level (= inferred, the strongest proved)
+        # plus the governing source, one shape on every line.
+        return [f"fn {key}: {LEVEL_NAMES[self.summaries[key]]} "
+                f"({self._governing(fn)[0]})"
+                for key, fn in self.entries]
 
     # -- per-function walk ---------------------------------------
     # threshold: witness mode records the first contribution

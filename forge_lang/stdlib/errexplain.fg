@@ -7,6 +7,8 @@
 // today emits no E-codes and its messages are plain text; this table
 // labels the real messages, it does not hook the compiler. Fixed
 // table of 10 codes; no per-error suggestions beyond the write-up.
+effect total;
+
 fn explain_error(code: str) -> str {
     if code == "E0001" {
         return "E0001: type mismatch\nWhat went wrong: a value of one type was used where another type was expected.\nWhy: Qasida checks types before running; an int is not a str, and a Result<str, _> is not a plain str.\nFix: convert the value to the expected type, or change the declared type to match the value.\nCompiler says: cannot assign <type> to <type> variable '<name>'";

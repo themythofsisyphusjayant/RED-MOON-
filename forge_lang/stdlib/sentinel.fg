@@ -9,6 +9,8 @@
 // Unknown would mislabel real errors; is_eof_read (ok + empty value)
 // cannot tell a zero-byte file from EOF; only Timeout and NotFound
 // have ErrCode sentinels so far.
+effect total;
+
 import "result.fg";
 import "errcode.fg";
 

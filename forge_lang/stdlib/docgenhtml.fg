@@ -7,6 +7,8 @@
 // forge_lang/docgen.py is a separate compiler tool, not this
 // module — no overlap.
 
+effect total;
+
 fn dh_fn_page(name: str, sig: str, desc: str) -> str {
     return "<h1>" + name + "</h1>\n<pre>" + sig + "</pre>\n<p>" + desc + "</p>";
 }

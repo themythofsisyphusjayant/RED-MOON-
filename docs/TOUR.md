@@ -231,11 +231,53 @@ Declaring a stronger level than the one inferred is a
 checker error naming the function, the declared vs inferred
 level, and the first witness (the call or operation that
 widened it); declaring a weaker level is allowed.
+
+A whole file can state its promise once
+(`examples/file_effects_demo.fg`):
+
+```qasida
+effect total;
+
+fn clamp(x: int, lo: int, hi: int) -> int {
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn main() -> int
+    effect partial
+{
+    println(clamp(99, 0, 10));
+    return 0;
+}
+```
+
+`effect total;` at the top of the file (among the imports,
+before the first declaration) holds every top-level
+function defined in that file to `total`, exactly as if
+each carried the clause — a new function that prints or
+indexes unproved fails the check with a witness until it
+opts out with `effect partial` or declares its own level.
+An IO `main` under a `total` default must opt out, as
+above. Defaults never leak across imports: an imported
+file keeps its own default (or none), and yours never
+reaches into it. Methods, externs and generator functions
+are exempt and stay inferred-only.
+
 `qasida check --dump-effects` lists every function's
-inferred level byte-identically in both compilers. Levels
-are erased at runtime — no code, no cost, no behaviour
-change — and describe safe-mode semantics in both modes.
-Ambient failures (out of memory, stack overflow) are outside
+effective (= inferred) level plus where its governing
+promise came from — `fn clamp: total (file-default)`,
+`fn main: never_panics (opt-out)`, `fn at: total
+(declared)`, `fn raw: unconfined (inferred)` — byte-
+identically in both compilers. Levels are erased at
+runtime — no code, no cost, no behaviour change — the
+checker still enforces them in fast mode, and they
+describe safe-mode semantics in both modes. Ambient
+failures (out of memory, stack overflow) are outside
 the ladder. v1 limits: declarations on top-level functions
 only (methods are inferred and dumped as `Struct__method`
 but cannot declare), fn types carry no level so indirect

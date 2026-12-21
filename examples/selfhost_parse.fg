@@ -29,6 +29,13 @@
 // the Param nodes and the body Block (last kid).
 // 57 Effect (effect levels): sval = level name, kids = [];
 // sits after any contract clauses, before the body Block.
+// File-level defaults: a top-of-file `effect <level>;`
+// directive is stamped by parse_program onto the file's own
+// top-level non-extern FuncDefs as a kind-57 kid with
+// sval = "default:<level>" (only when the fn has no own
+// effect clause), before any import merge, so defaults
+// never leak across files. `effect partial` (the opt-out)
+// stamps as sval = "partial".
 // 58 Invariant (invariants v1): kids = [expr], sval =
 // canonical clause text; last kid of a StructDef, after the
 // Field nodes.
@@ -1448,12 +1455,12 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
         }
         if kw_text == "effect" {
             if peek_kind(p) != 3 {
-                fail_at(peek_line(p), peek_col(p), "effect clause needs a level (total, never_panics, or unconfined)");
+                fail_at(peek_line(p), peek_col(p), "effect clause needs a level (total, never_panics, or unconfined, or partial to opt out of a file effect default)");
             }
             let lv: TOut = expect_ident(p);
             p = lv.p;
-            if lv.text != "total" && lv.text != "never_panics" && lv.text != "unconfined" {
-                fail_at(lv.line, lv.col, "unknown effect level '" + lv.text + "' (expected total, never_panics, or unconfined)");
+            if lv.text != "total" && lv.text != "never_panics" && lv.text != "unconfined" && lv.text != "partial" {
+                fail_at(lv.line, lv.col, "unknown effect level '" + lv.text + "' (expected total, never_panics, unconfined, or partial)");
             }
             have_effect = true;
             let mut eclause: Node = new_node(57, kw_line, kw_col);
@@ -2680,6 +2687,11 @@ fn parse_program(p0: HParser) -> POut {
     let mut impls: [Node] = [];
     let mut aliases: [Node] = [];
     let mut newtypes: [Node] = [];
+    // File-level effect default: one `effect <level>;`
+    // directive among the imports, before the first
+    // declaration (mirrors forge_lang/parser.py).
+    let mut effect_default: str = "";
+    let mut seen_decl: bool = false;
     while !at_eof(p) {
         if at_kw(p, "import") {
             let kw: TOut = expect_kw(p, "import");
@@ -2697,42 +2709,49 @@ fn parse_program(p0: HParser) -> POut {
             continue;
         }
         if at_kw(p, "struct") {
+            seen_decl = true;
             let s: POut = parse_struct(p);
             p = s.p;
             push(structs, s.n);
             continue;
         }
         if at_kw(p, "enum") {
+            seen_decl = true;
             let e: POut = parse_enum(p);
             p = e.p;
             push(enums, e.n);
             continue;
         }
         if at_kw(p, "trait") {
+            seen_decl = true;
             let t: POut = parse_trait(p);
             p = t.p;
             push(traits, t.n);
             continue;
         }
         if at_kw(p, "impl") {
+            seen_decl = true;
             let im: POut = parse_impl(p);
             p = im.p;
             push(impls, im.n);
             continue;
         }
         if at_kw(p, "type") {
+            seen_decl = true;
             let a: POut = parse_alias(p);
             p = a.p;
             push(aliases, a.n);
             continue;
         }
         if at_kw(p, "newtype") {
+            seen_decl = true;
             let nt: POut = parse_newtype(p);
             p = nt.p;
             push(newtypes, nt.n);
             continue;
         }
         if at_kw(p, "extern") {
+            seen_decl = true;
             let e: POut = parse_extern(p);
             p = e.p;
             push(funcs, e.n);
@@ -2743,15 +2762,80 @@ fn parse_program(p0: HParser) -> POut {
         if peek_kind(p) == 3 && peek(p) == "comptime" && peek_kind_at(p, 1) == 4 && peek_at(p, 1) == "if" {
             fail_at(peek_line(p), peek_col(p), "comptime if is only allowed inside functions in v1");
         }
+        // File-level effect default directive: `effect
+        // <level>;` (the semicolon distinguishes it from a
+        // misplaced clause, which keeps the placement error).
+        if at_kw(p, "effect") && peek_kind_at(p, 1) == 3 && peek_kind_at(p, 2) == 5 && peek_at(p, 2) == ";" {
+            let kw: TOut = expect_kw(p, "effect");
+            p = kw.p;
+            let lv: TOut = expect_ident(p);
+            p = lv.p;
+            let s: TOut = expect_op(p, ";");
+            p = s.p;
+            if lv.text == "partial" {
+                fail_at(lv.line, lv.col, "effect partial is a per-function opt-out from a file effect default, not a file effect default itself");
+            }
+            if lv.text != "total" && lv.text != "never_panics" && lv.text != "unconfined" {
+                fail_at(lv.line, lv.col, "unknown effect level '" + lv.text + "' (expected total, never_panics, or unconfined)");
+            }
+            if effect_default != "" {
+                fail_at(kw.line, kw.col, "duplicate file effect default in v1");
+            }
+            if seen_decl {
+                fail_at(kw.line, kw.col, "file effect default must come before any declaration (put 'effect " + lv.text + ";' at the top of the file, among the imports)");
+            }
+            effect_default = lv.text;
+            continue;
+        }
         // Contracts v1: clause keywords only belong between a
         // function's return type and its body.
         if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") {
             let clauses: POut = parse_contract_clauses(p, "placement");
             p = clauses.p;
         }
+        seen_decl = true;
         let f: POut = parse_func(p, true);
         p = f.p;
         push(funcs, f.n);
+    }
+    // Stamp the file default onto this file's own top-level
+    // non-extern functions that carry no own effect clause,
+    // as a kind-57 kid (sval "default:<level>") before the
+    // body Block; validate `effect partial` opt-outs.
+    // Methods live in impl kids and are never stamped (the
+    // v1 declaration scope); generated generator fns are
+    // built later without clause kids, so they stay exempt.
+    let mut si: int = 0;
+    while si < len(funcs) {
+        let mut fn_node: Node = funcs[si];
+        let mut own_effect: str = "";
+        let mut ki: int = 0;
+        while ki < len(fn_node.kids) {
+            if fn_node.kids[ki].kind == 57 {
+                own_effect = fn_node.kids[ki].sval;
+            }
+            ki = ki + 1;
+        }
+        if own_effect == "partial" && effect_default == "" {
+            fail_at(fn_node.line, fn_node.col, "effect partial needs a file effect default in the same file (add 'effect <level>;' at the top of the file, or declare a level instead)");
+        }
+        if effect_default != "" && own_effect == "" && !fn_node.bval {
+            let mut stamp: Node = new_node(57, fn_node.line, fn_node.col);
+            stamp.sval = "default:" + effect_default;
+            let mut kids2: [Node] = [];
+            let mut kj: int = 0;
+            while kj + 1 < len(fn_node.kids) {
+                push(kids2, fn_node.kids[kj]);
+                kj = kj + 1;
+            }
+            push(kids2, stamp);
+            if len(fn_node.kids) > 0 {
+                push(kids2, fn_node.kids[len(fn_node.kids) - 1]);
+            }
+            fn_node.kids = kids2;
+            funcs[si] = fn_node;
+        }
+        si = si + 1;
     }
     let mut kids: [Node] = [];
     let mut i: int = 0;

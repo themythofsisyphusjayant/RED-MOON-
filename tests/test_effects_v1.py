@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Effect levels v1: total / never_panics / unconfined,
+(dump lines carry the governing source since file-level
+effect defaults: declared / file-default / opt-out /
+inferred; levels pinned here are unchanged),
 inferred for every function, declared with an `effect`
 clause between signature and body (after requires/ensures),
 checked where declared, erased at runtime.
@@ -24,11 +27,11 @@ FAILURES = []
 
 DEMO_EXPECTED = "20\n10\nhello jayant\n60\n"
 DEMO_DUMP = (
-    "fn at: total\n"
-    "fn clamp: total\n"
-    "fn greet: never_panics\n"
-    "fn sum: unconfined\n"
-    "fn main: unconfined\n"
+    "fn at: total (declared)\n"
+    "fn clamp: total (declared)\n"
+    "fn greet: never_panics (declared)\n"
+    "fn sum: unconfined (declared)\n"
+    "fn main: unconfined (inferred)\n"
 )
 
 # One program pinning the whole ladder: total (proved index,
@@ -107,20 +110,20 @@ fn main() -> int {
 }
 """
 DUMP_EXPECTED = (
-    "fn puts: unconfined\n"
-    "fn at: total\n"
-    "fn ident: total\n"
-    "fn greet: never_panics\n"
-    "fn spin: never_panics\n"
-    "fn count: never_panics\n"
-    "fn raw: unconfined\n"
-    "fn weaker: total\n"
-    "fn worker: never_panics\n"
-    "fn spawner: unconfined\n"
-    "fn indirect: unconfined\n"
-    "fn main: never_panics\n"
-    "fn Counter__get: total\n"
-    "fn Counter__show: never_panics\n"
+    "fn puts: unconfined (inferred)\n"
+    "fn at: total (declared)\n"
+    "fn ident: total (declared)\n"
+    "fn greet: never_panics (declared)\n"
+    "fn spin: never_panics (inferred)\n"
+    "fn count: never_panics (inferred)\n"
+    "fn raw: unconfined (inferred)\n"
+    "fn weaker: total (declared)\n"
+    "fn worker: never_panics (inferred)\n"
+    "fn spawner: unconfined (inferred)\n"
+    "fn indirect: unconfined (inferred)\n"
+    "fn main: never_panics (inferred)\n"
+    "fn Counter__get: total (inferred)\n"
+    "fn Counter__show: never_panics (inferred)\n"
 )
 
 # Contracts interaction: proved division is total; an
@@ -160,12 +163,12 @@ fn main() -> int {
 }
 """
 CONTRACT_DUMP = (
-    "fn div_by: total\n"
-    "fn caller_proved: total\n"
-    "fn caller_unproved: unconfined\n"
-    "fn bad_ensures: unconfined\n"
-    "fn good_ensures: total\n"
-    "fn main: never_panics\n"
+    "fn div_by: total (declared)\n"
+    "fn caller_proved: total (declared)\n"
+    "fn caller_unproved: unconfined (inferred)\n"
+    "fn bad_ensures: unconfined (inferred)\n"
+    "fn good_ensures: total (declared)\n"
+    "fn main: never_panics (inferred)\n"
 )
 
 # Erasure: the same program with and without declarations
@@ -231,10 +234,10 @@ ERROR_CASES = [
      "duplicate effect clause in v1"),
     ("unknown effect level",
      "fn f(x: int) -> int\n    effect pure\n{\n    return x;\n}\nfn main() -> int { return f(1); }\n",
-     "unknown effect level 'pure' (expected total, never_panics, or unconfined)"),
+     "unknown effect level 'pure' (expected total, never_panics, unconfined, or partial)"),
     ("missing effect level",
      "fn f(x: int) -> int\n    effect\n{\n    return x;\n}\nfn main() -> int { return f(1); }\n",
-     "effect clause needs a level (total, never_panics, or unconfined)"),
+     "effect clause needs a level (total, never_panics, or unconfined, or partial to opt out of a file effect default)"),
     ("method effect clause",
      "struct S { v: int }\nimpl S {\n    fn get(s: S) -> int\n        effect total\n    {\n        return s.v;\n    }\n}\nfn main() -> int { return 0; }\n",
      "effect clauses are not supported in methods in v1"),
@@ -334,10 +337,10 @@ def main():
                        "    if r.ok {\n        return 1;\n    }\n    return 0;\n}\n"
                        "fn main() -> int { return tried(); }\n",
                        "tried.fg")
-    tried_expected = ("fn tried: unconfined\n"
-                      "fn main: unconfined\n"
-                      "fn result_value_or: total\n"
-                      "fn guard_target: never_panics\n")
+    tried_expected = ("fn tried: unconfined (inferred)\n"
+                      "fn main: unconfined (inferred)\n"
+                      "fn result_value_or: total (file-default)\n"
+                      "fn guard_target: never_panics (inferred)\n")
     for mode, prefix in (("hosted", []), ("python", ["--python"])):
         r = run(FORGE + prefix + ["check", "--dump-effects", tried], ROOT)
         check(f"try_call dump exact ({mode})",
@@ -403,7 +406,7 @@ def main():
     r3 = run(FORGE + ["check", "--dump-effects", path], ROOT)
     check("dump prints after cache fill",
           r3.returncode == 0
-          and r3.stderr == "fn f: never_panics\nfn main: never_panics\n",
+          and r3.stderr == "fn f: never_panics (declared)\nfn main: never_panics (inferred)\n",
           f"rc={r3.returncode} err={r3.stderr[:160]!r}")
 
     print()

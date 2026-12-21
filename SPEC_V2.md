@@ -257,21 +257,42 @@ unconfined` between its return type and body, after any
 `requires`/`ensures` clauses (that order is pinned).
 Declaring stronger than inferred is a checker error naming
 the function, declared vs inferred, and a witness;
-declaring weaker is allowed. `qasida check --dump-effects`
-prints one `fn name: level` line per function (methods as
-`Struct__method`, externs `unconfined`) to stderr,
-byte-identically in both compilers. Levels are erased at
-runtime and describe safe-mode semantics in both modes;
-ambient out-of-memory/stack-overflow are outside the ladder.
-Declarations are top-level only in v1; methods, generics
-(one template summary), and closures are inferred under the
-rules in the design brief.
+declaring weaker is allowed. A file may open with a
+file-level default, `effect total;` (or `never_panics` /
+`unconfined`), among the imports and before the first
+declaration: it holds every top-level non-extern function
+defined in that file to the level exactly as if it carried
+the clause, unless the function declares its own level or
+opts out with `effect partial` (not a level; a named error
+without a file default, and as a directive). A default
+stronger than inferred is the same witness error
+("falls under the file effect default ..."); a weaker or
+equal default is a ceiling only — callers still join the
+inferred summary. Defaults never leak across imports:
+each file's directive governs only its own functions, and
+an imported file's default is enforced on its own
+functions. Methods, externs, closures and generator
+functions are exempt (no clause or opt-out exists for them
+in v1) and stay inferred-only. `qasida check
+--dump-effects` prints one `fn name: level (source)` line
+per function to stderr, byte-identically in both
+compilers, where the level is the effective (= inferred)
+level and source is `declared`, `file-default`, `opt-out`
+or `inferred` (methods as `Struct__method`, externs
+`unconfined (inferred)`). Levels are erased at runtime,
+the checker enforces declarations and defaults in fast
+mode too, and levels describe safe-mode semantics in both
+modes; ambient out-of-memory/stack-overflow are outside
+the ladder. Declarations are top-level only in v1;
+methods, generics (one template summary), and closures
+are inferred under the rules in the design brief.
 
 ### 6d. Specs separation
 
 The contracted standard-library surface lives apart from
 the code: `specs/stdlib.md` lists every top-level stdlib
-function carrying a contract or a declared effect level —
+function carrying a contract, a declared effect level, or
+a governing file effect default —
 signature, `requires`/`ensures` clauses, declared level
 and inferred level — and every struct carrying an
 `invariant` clause, so the promise can be read without

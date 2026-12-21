@@ -497,13 +497,47 @@ panic reachable; IO, loops, recursion allowed) <
 source is unproved). Inference only widens. Declaring a
 stronger level than inferred is a checker error naming the
 declared vs inferred level and the first witness; declaring
-weaker is allowed. `check --dump-effects` lists every
-function (`fn name: level`, methods as `Struct__method`)
-byte-identically in both compilers. Levels are erased at
-runtime and describe safe-mode semantics in both modes;
-ambient out-of-memory/stack-overflow are outside the ladder.
-Declarations are top-level only in v1; methods are inferred
-and dumped but cannot declare.
+weaker is allowed. A file may open with `effect total;`
+(or `never_panics` / `unconfined`), among the imports and
+before the first declaration: every top-level non-extern
+function defined in that file is held to the level as if
+it carried the clause, unless it declares its own level
+or opts out with `effect partial` (not a level; an error
+without a file default). An IO `main` under a `total`
+default must opt out. Defaults never leak across imports.
+Methods, externs and generator functions are exempt and
+inferred-only. `check --dump-effects` lists every
+function as `fn name: level (source)` — source is
+`declared`, `file-default`, `opt-out` or `inferred`,
+methods as `Struct__method` — byte-identically in both
+compilers. Levels are erased at runtime, still enforced
+by the checker in fast mode, and describe safe-mode
+semantics in both modes; ambient out-of-memory/stack-
+overflow are outside the ladder. Declarations are
+top-level only in v1; methods are inferred and dumped
+but cannot declare.
+
+```qasida
+// expect: 10
+effect total;
+
+fn clamp(x: int, lo: int, hi: int) -> int {
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn main() -> int
+    effect partial
+{
+    println(clamp(99, 0, 10));
+    return 0;
+}
+```
 
 File IO. Bind `write_file`'s result; guard `read_file`:
 

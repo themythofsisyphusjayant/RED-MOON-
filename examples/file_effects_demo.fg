@@ -1,0 +1,35 @@
+effect total;
+
+fn clamp(x: int, lo: int, hi: int) -> int {
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn at(xs: [int], i: int) -> int
+    requires i >= 0 && i < len(xs)
+{
+    return xs[i];
+}
+
+fn greet(name: str)
+    effect partial
+{
+    println("hello " + name);
+}
+
+fn main() -> int
+    effect partial
+{
+    let xs: [int] = [10, 20, 30];
+    println(clamp(99, 0, 10));
+    if 1 < len(xs) {
+        println(at(xs, 1));
+    }
+    greet("jayant");
+    return 0;
+}

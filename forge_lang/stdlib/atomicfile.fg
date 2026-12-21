@@ -17,6 +17,8 @@
 // fsync/durability guarantee — atomic here means
 // rename-atomic, not crash-durable.
 
+effect never_panics;
+
 fn atomic_write(path: str, content: str) -> bool {
     let tmp: str = path + ".tmp";
     let ok: bool = write_file(tmp, content);

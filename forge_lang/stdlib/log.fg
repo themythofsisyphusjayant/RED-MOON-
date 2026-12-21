@@ -6,6 +6,8 @@
 // the clock is available via clock_micros for callers
 // that want to add their own timing.
 
+effect never_panics;
+
 fn log_debug(msg: str) -> int {
     println("[DEBUG]", msg);
     return 0;

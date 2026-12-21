@@ -11,6 +11,15 @@ class Program:
     impls: list = None  # [ImplDef]
     aliases: list = None  # [AliasDef]
     newtypes: list = None  # [NewtypeDef]
+    # File-level effect defaults: the `effect <level>;`
+    # directive at the top of this file ("total" /
+    # "never_panics" / "unconfined") or None. Last field so
+    # positional construction keeps working. The parser also
+    # stamps it onto the file's own top-level functions
+    # (FuncDef.file_effect) before any import merge, so a
+    # merged program's Program node carries no default and
+    # isolation falls out of the stamp.
+    effect_default: object = None
 
 
 @dataclass
@@ -75,6 +84,14 @@ class FuncDef:
     # so positional construction keeps working; generic
     # instantiations deepcopy it with the clauses.
     effect: object = None
+    # File-level effect defaults: the level of the defining
+    # file's `effect <level>;` directive, stamped by the
+    # parser on top-level non-extern functions (None when
+    # the file has no directive; methods, externs and the
+    # generated generator constructor/step never carry it).
+    # `effect` may also be "partial": the per-function
+    # opt-out from this default, not a level.
+    file_effect: object = None
 
 
 @dataclass

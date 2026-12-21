@@ -5,6 +5,8 @@
 // write any CHANGELOG file, and it does not parse versions
 // (see semver.fg for that).
 
+effect total;
+
 fn changelog_entry(version: str, date: str, changes: [str]) -> str {
     let mut out: str = "## " + version + " (" + date + ")";
     for c in changes {

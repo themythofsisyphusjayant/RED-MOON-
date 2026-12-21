@@ -11661,9 +11661,17 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
         fail_at(fn_node.line, fn_node.col, "generator '" + g.fn_name + "' needs a step function named '" + step_name + "' but one already exists; rename it");
     }
     // Seed the scope with the params (slots 1.. for ints).
+    // Only Param kids (43) are params: a file-default stamp
+    // (kind 57, sval "default:<level>") may sit before the
+    // body — generator fns are exempt from the default, so
+    // the stamp is dropped here, not read as a parameter.
     let mut pi: int = 0;
     while pi + 1 < len(fn_node.kids) {
         let p: Node = fn_node.kids[pi];
+        if p.kind != 43 {
+            pi = pi + 1;
+            continue;
+        }
         if !g_is_gen_elem(p.sval) {
             fail_at(fn_node.line, fn_node.col, "generator parameter '" + p.name + "' has type " + p.sval + "; only int, str, and bool parameters are supported in v1");
         }
@@ -11719,6 +11727,10 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     pi = 0;
     while pi + 1 < len(fn_node.kids) {
         let p: Node = fn_node.kids[pi];
+        if p.kind != 43 {
+            pi = pi + 1;
+            continue;
+        }
         let b: GBinding = g_lookup(g, p.name);
         let vo: GNodeOut = g_var(g, p.name, fn_node.line, fn_node.col);
         g = vo.g;
@@ -11796,7 +11808,9 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     let mut ckids: [Node] = [];
     pi = 0;
     while pi + 1 < len(fn_node.kids) {
-        push(ckids, fn_node.kids[pi]);
+        if fn_node.kids[pi].kind == 43 {
+            push(ckids, fn_node.kids[pi]);
+        }
         pi = pi + 1;
     }
     push(ckids, cbody);
@@ -12770,6 +12784,11 @@ fn resolve_nestedfn_prog(prog: Node) -> Node {
 // strongest level it can prove and only ever widens; a
 // declared level stronger than the inferred one is a checker
 // error naming the first witness above the declared level.
+// File-level defaults: the parser stamps `effect <level>;`
+// onto the file's own top-level fns as a kind-57 kid with
+// sval "default:<level>"; `effect partial` opts one fn out.
+// The dump shows the effective (= inferred) level plus the
+// governing source (declared/file-default/opt-out/inferred).
 // Runs after contract_analyze in check_program so proved
 // Call/Return/Index/BinOp nodes carry has_nul tags (the
 // contract proof marks; read as proof only on those kinds).
@@ -13876,7 +13895,7 @@ fn effect_set_edges(state0: EffectState, key: str) -> EffectState {
 }
 
 fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> int {
-    let mut state: EffectState = EffectState { prog: prog, c: c, names: [], nodes: [], levels: [], declared: [], externs: [], edges: [], level: 0, callees: [], threshold: -1, witness: "", loc_names: [], loc_typs: [], marks: [], has_ensures: false };
+    let mut state: EffectState = EffectState { prog: prog, c: c, names: [], nodes: [], levels: [], declared: [], sources: [], externs: [], edges: [], level: 0, callees: [], threshold: -1, witness: "", loc_names: [], loc_typs: [], marks: [], has_ensures: false };
     // Entries in dump order: functions, then methods.
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -13887,10 +13906,26 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> int {
                 push(state.names, key);
                 push(state.nodes, n);
                 let eff: Node = contract_clause(n, 57);
-                if eff.kind == 57 {
-                    push(state.declared, eff.sval);
-                } else {
+                if eff.kind == 57 && eff.sval == "partial" {
+                    // effect partial: explicit opt-out from
+                    // the file default; no governing level.
                     push(state.declared, "");
+                    push(state.sources, "opt-out");
+                } else {
+                    if eff.kind == 57 && starts_with(eff.sval, "default:") {
+                        // File-level default stamped by the
+                        // parser onto this file's own fns.
+                        push(state.declared, substr(eff.sval, 8, len(eff.sval) - 8));
+                        push(state.sources, "file-default");
+                    } else {
+                        if eff.kind == 57 {
+                            push(state.declared, eff.sval);
+                            push(state.sources, "declared");
+                        } else {
+                            push(state.declared, "");
+                            push(state.sources, "inferred");
+                        }
+                    }
                 }
                 push(state.externs, n.bval);
                 if n.bval {
@@ -13914,6 +13949,7 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> int {
                     push(state.names, key);
                     push(state.nodes, m);
                     push(state.declared, "");
+                    push(state.sources, "inferred");
                     push(state.externs, false);
                     push(state.levels, 0);
                 }
@@ -14046,6 +14082,9 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> int {
                 witness = "inference bound reached";
             }
             let fn_node: Node = state.nodes[di];
+            if state.sources[di] == "file-default" {
+                fail_at(fn_node.line, fn_node.col, "function '" + state.names[di] + "' falls under the file effect default " + declared + " but its inferred effect is " + effect_level_name(state.levels[di]) + " (witness: " + witness + ")");
+            }
             fail_at(fn_node.line, fn_node.col, "function '" + state.names[di] + "' declares effect " + declared + " but its inferred effect is " + effect_level_name(state.levels[di]) + " (witness: " + witness + ")");
         }
         di = di + 1;
@@ -14053,7 +14092,7 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> int {
     if dump {
         let mut oi: int = 0;
         while oi < len(state.names) {
-            eprintln("fn " + state.names[oi] + ": " + effect_level_name(state.levels[oi]));
+            eprintln("fn " + state.names[oi] + ": " + effect_level_name(state.levels[oi]) + " (" + state.sources[oi] + ")");
             oi = oi + 1;
         }
     }
@@ -16769,7 +16808,10 @@ fn contract_reject_generators(prog: Node) -> int {
         if n.kind == 2 && starts_with(n.sval, "Generator<") && contract_has_clause(n) {
             fail_at(n.line, n.col, "contracts are not supported on generator functions in v1");
         }
-        if n.kind == 2 && starts_with(n.sval, "Generator<") && contract_clause(n, 57).kind == 57 {
+        // A file-default stamp (sval "default:<level>") is
+        // not an own clause: generator fns are exempt from
+        // the file default, like methods and externs.
+        if n.kind == 2 && starts_with(n.sval, "Generator<") && contract_clause(n, 57).kind == 57 && !starts_with(contract_clause(n, 57).sval, "default:") {
             fail_at(n.line, n.col, "effect clauses are not supported on generator functions in v1");
         }
         i = i + 1;

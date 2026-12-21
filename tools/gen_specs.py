@@ -4,7 +4,9 @@ readable without reading the bodies.
 
 Specs separation (slice 3 of the Rattle programme, 20 Dec
 2026): every top-level stdlib function carrying a contract
-(`requires` / `ensures`) and/or a declared effect level gets
+(`requires` / `ensures`), a declared effect level, and/or
+a governing file effect default (`effect <level>;` at the
+top of its file; `effect partial` opt-outs included) gets
 one entry in specs/stdlib.md — signature, clauses, declared
 level, and the inferred effect level — so the promise a
 caller relies on can be read in one place. The file is
@@ -54,8 +56,9 @@ HEADER = """# Qasida stdlib specs — contracted functions and invariant structs
      without regeneration) fails the test suite. -->
 
 Every top-level standard-library function that carries a
-contract (`requires` / `ensures`) or a declared effect
-level, and every struct that carries an `invariant`
+contract (`requires` / `ensures`), a declared effect
+level, or a governing file effect default, and every
+struct that carries an `invariant`
 clause, extracted from `forge_lang/stdlib/*.fg` so the
 promise can be read without reading the body.
 
@@ -75,9 +78,17 @@ promise can be read without reading the body.
   was written — this is a checked promise, not a proof
   that the function computes the right answer.
 
-Functions without contracts or a declared level are not
-listed; their inferred levels are available per module
-via `qasida check --dump-effects <file>`.
+Functions without contracts, a declared level or a file
+effect default are not listed; their inferred levels are
+available per module via `qasida check --dump-effects
+<file>` (which also prints each level's governing source:
+declared / file-default / opt-out / inferred).
+
+- A file may open with `effect <level>;`: every top-level
+  function defined in that file is held to the level
+  unless it declares its own level or opts out with
+  `effect partial`. Entries below name the file default
+  where it governs; an opt-out entry says so.
 
 - `old(expr)` inside `ensures` snapshots expr's entry
   value (scalar shapes only in v1, e.g. `old(len(xs))`,
@@ -107,7 +118,8 @@ def collect(stdlib_dir=STDLIB_DIR):
             if getattr(fn, "is_extern", False):
                 continue
             if (fn.requires is not None or fn.ensures is not None
-                    or fn.effect is not None):
+                    or fn.effect is not None
+                    or getattr(fn, "file_effect", None) is not None):
                 entries.append((name, fn))
     entries.sort(key=lambda e: (e[0], e[1].name))
     return entries
@@ -191,7 +203,16 @@ def render(entries, stdlib_dir=STDLIB_DIR, struct_entries=None):
             inferred = "unknown (module does not check standalone)"
         else:
             inferred = f"`{levels[fn.name]}`"
-        declared = f"`{fn.effect}`" if fn.effect else "none"
+        if fn.effect == "partial":
+            declared = (f"opt-out (`effect partial`; the file "
+                        f"default `{fn.file_effect}` does not "
+                        f"apply)")
+        elif fn.effect:
+            declared = f"`{fn.effect}`"
+        elif getattr(fn, "file_effect", None):
+            declared = f"`{fn.file_effect}` (file default)"
+        else:
+            declared = "none"
         lines.append(f"- Declared effect: {declared}")
         lines.append(f"- Inferred effect: {inferred}\n")
     current = None

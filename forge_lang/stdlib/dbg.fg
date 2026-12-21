@@ -5,6 +5,8 @@
 // inline. v1 limits: int, float, str and bool only; no
 // pretty-printing of arrays or structs (print elements).
 
+effect never_panics;
+
 fn dbg_int(name: str, v: int) -> int {
     println(name, "=", v);
     return v;

@@ -186,10 +186,10 @@ fn main() -> int {
 }
 """
 EFFECTS_EXPECTED = (
-    "fn make: unconfined\n"
-    "fn make_lit: total\n"
-    "fn get: total\n"
-    "fn main: never_panics\n"
+    "fn make: unconfined (inferred)\n"
+    "fn make_lit: total (inferred)\n"
+    "fn get: total (inferred)\n"
+    "fn main: never_panics (inferred)\n"
 )
 
 

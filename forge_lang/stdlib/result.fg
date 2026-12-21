@@ -6,6 +6,8 @@
 // of the right type, because Forge has no null and struct fields
 // must be initialised.
 
+effect total;
+
 struct Result<T, E> {
     ok: bool;
     value: T;

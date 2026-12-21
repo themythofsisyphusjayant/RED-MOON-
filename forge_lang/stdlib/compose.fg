@@ -11,6 +11,8 @@
 // Verified 21 Nov 2026 (closures slice): compose_demo.fg under
 // both compilers + independent Python replica.
 
+effect total;
+
 fn compose<A, B, C>(f: fn(B) -> C, g: fn(A) -> B) -> fn(A) -> C {
     return fn(x: A) -> C { return f(g(x)); };
 }
