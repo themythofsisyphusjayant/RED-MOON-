@@ -9,6 +9,7 @@ fn counter_new() -> Counter {
 
 fn counter_inc(c: Counter, k: int) -> Counter
     ensures len(result.keys) >= old(len(c.keys)) && len(result.keys) <= old(len(c.keys)) + 1
+    assurance contracted
 {
     let mut keys: [int] = [];
     let mut vals: [int] = [];

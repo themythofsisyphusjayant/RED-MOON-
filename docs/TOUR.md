@@ -284,13 +284,95 @@ calls widen to `unconfined`, and a generic function gets one
 template summary. This is a checked promise about panic/IO
 reachability, not a verified language.
 
+### Assurance levels
+
+Contracts and effect levels each answer one question;
+an assurance level states how much evidence stands behind
+a function's promises in total (`examples/assurance_demo.fg`).
+The ladder is `checked < contracted < proved`, named for
+what Qasida actually checks — deliberately not SPARK's
+Bronze/Silver/Gold/Platinum, whose guarantees are stronger
+than anything here:
+
+- `checked`: the function type-checks and, in safe mode,
+  its arithmetic/indexing/division are runtime-checked.
+  Every compiling function qualifies, so this is an honest
+  floor, not a promise: no contract is required and the
+  function may panic, do IO, or diverge.
+- `contracted`: the function carries a `requires` and/or
+  `ensures` clause, runtime-checked in safe mode wherever
+  the prover does not discharge it. Runtime residue is
+  allowed — that is what separates it from `proved`.
+- `proved`: contracted, plus a governing effect promise
+  of `total` or `never_panics`, plus zero runtime residue
+  for the declared clauses at counted sites (each clause
+  present needs at least one counted site — no vacuous
+  proof), plus no uncounted call shape (`spawn`,
+  `try_call`, or a bare fn-value reference) reaching it
+  in this program.
+
+```qasida
+assurance contracted;
+
+fn at(xs: [int], i: int) -> int
+    requires i >= 0 && i < len(xs)
+    ensures result == xs[i]
+    effect total
+    assurance proved
+{
+    return xs[i];
+}
+
+fn main() -> int
+    assurance partial
+{
+    let xs: [int] = [10, 20, 30];
+    if 1 < len(xs) {
+        println(at(xs, 1));
+    }
+    return 0;
+}
+```
+
+A level is declared with an `assurance` clause after any
+`effect` clause, or for a whole file with
+`assurance contracted;` at the top (among the imports,
+before the first declaration), holding every top-level
+function defined in that file to the level unless it
+declares its own or opts out with `assurance partial` —
+the file-effect-default shape, including import isolation
+and the method/extern/generator exemption. A declaration
+the evidence does not meet is a checker error naming the
+first witness (the missing clause, the runtime-checked
+sites, the missing effect promise, the uncounted call);
+declaring a weaker level than the evidence supports is
+allowed. `qasida check --dump-assurance` lists every
+function's level and source with the evidence counts it
+stands on, byte-identically in both compilers. Levels are
+erased at runtime and still enforced by the checker in
+fast mode.
+
+`proved` is program-relative, and that is the point:
+adding a caller that cannot prove the `requires`, or a
+`spawn`/`try_call`/fn-value use, breaks the declaration
+in that program, with a witness. It claims nothing about
+callers outside the program (a future caller breaking
+`requires` still meets the runtime entry check), nothing
+about whether the clause is the right property, and it
+does not count invariant residue. No stdlib function
+declares `proved` for exactly that reason; the stdlib
+adoption is `contracted` where a clause already exists
+(`slice.fg` whole, plus the contracted functions in
+`bisect`/`operator`/`counter`/`decimal`).
+
 ### Reading the specs
 
 You do not have to read a stdlib body to know its
-promise. `specs/stdlib.md` collects every contracted or
-effect-declared stdlib function — signature, clauses,
-declared and inferred effect levels — and every invariant
-struct, in one generated file. It is extracted from the sources by
+promise. `specs/stdlib.md` collects every contracted,
+effect-declared or assurance-declared stdlib function —
+signature, clauses, declared and inferred effect levels,
+declared assurance level — and every invariant struct, in
+one generated file. It is extracted from the sources by
 `python3 tools/gen_specs.py`, never hand-edited: the
 test suite regenerates it and byte-compares, so if a
 contract changes and the specs are not regenerated, the

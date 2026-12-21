@@ -6,7 +6,10 @@ Specs separation (slice 3 of the Rattle programme, 20 Dec
 2026): every top-level stdlib function carrying a contract
 (`requires` / `ensures`), a declared effect level, and/or
 a governing file effect default (`effect <level>;` at the
-top of its file; `effect partial` opt-outs included) gets
+top of its file; `effect partial` opt-outs included), and
+every function carrying a declared assurance level or a
+governing file assurance default (`assurance <level>;`;
+assurance levels slice, 21 Dec 2026) gets
 one entry in specs/stdlib.md — signature, clauses, declared
 level, and the inferred effect level — so the promise a
 caller relies on can be read in one place. The file is
@@ -57,8 +60,9 @@ HEADER = """# Qasida stdlib specs — contracted functions and invariant structs
 
 Every top-level standard-library function that carries a
 contract (`requires` / `ensures`), a declared effect
-level, or a governing file effect default, and every
-struct that carries an `invariant`
+level, a governing file effect default, a declared
+assurance level, or a governing file assurance default,
+and every struct that carries an `invariant`
 clause, extracted from `forge_lang/stdlib/*.fg` so the
 promise can be read without reading the body.
 
@@ -89,6 +93,20 @@ declared / file-default / opt-out / inferred).
   unless it declares its own level or opts out with
   `effect partial`. Entries below name the file default
   where it governs; an opt-out entry says so.
+- Assurance levels (`checked` < `contracted` < `proved`)
+  state how much evidence stands behind a function's
+  promises: `checked` is type/safe-mode runtime checks
+  only, `contracted` carries a clause (runtime residue
+  allowed), `proved` additionally has a governing
+  `total`/`never_panics` effect promise and zero runtime
+  residue at counted contract sites in the program being
+  checked. `proved` is program-relative, so no stdlib
+  function declares it; stdlib adoption is `contracted`
+  where a clause already exists. A file may open with
+  `assurance <level>;` like the effect default, with
+  `assurance partial` as the per-function opt-out.
+  `qasida check --dump-assurance <file>` lists each
+  function's level with its evidence counts.
 
 - `old(expr)` inside `ensures` snapshots expr's entry
   value (scalar shapes only in v1, e.g. `old(len(xs))`,
@@ -119,7 +137,10 @@ def collect(stdlib_dir=STDLIB_DIR):
                 continue
             if (fn.requires is not None or fn.ensures is not None
                     or fn.effect is not None
-                    or getattr(fn, "file_effect", None) is not None):
+                    or getattr(fn, "file_effect", None) is not None
+                    or getattr(fn, "assurance", None) is not None
+                    or getattr(fn, "file_assurance", None)
+                    is not None):
                 entries.append((name, fn))
     entries.sort(key=lambda e: (e[0], e[1].name))
     return entries
@@ -197,6 +218,8 @@ def render(entries, stdlib_dir=STDLIB_DIR, struct_entries=None):
             lines.append(f"    ensures {fmt_expr(fn.ensures)}")
         if fn.effect is not None:
             lines.append(f"    effect {fn.effect}")
+        if getattr(fn, "assurance", None) is not None:
+            lines.append(f"    assurance {fn.assurance}")
         lines.append("```\n")
         levels = levels_by_module[module]
         if levels is None or fn.name not in levels:
@@ -214,7 +237,18 @@ def render(entries, stdlib_dir=STDLIB_DIR, struct_entries=None):
         else:
             declared = "none"
         lines.append(f"- Declared effect: {declared}")
-        lines.append(f"- Inferred effect: {inferred}\n")
+        lines.append(f"- Inferred effect: {inferred}")
+        if getattr(fn, "assurance", None) == "partial":
+            declared_a = (f"opt-out (`assurance partial`; the "
+                          f"file default `{fn.file_assurance}` "
+                          f"does not apply)")
+        elif getattr(fn, "assurance", None):
+            declared_a = f"`{fn.assurance}`"
+        elif getattr(fn, "file_assurance", None):
+            declared_a = f"`{fn.file_assurance}` (file default)"
+        else:
+            declared_a = "none"
+        lines.append(f"- Declared assurance: {declared_a}\n")
     current = None
     for module, sd in struct_entries:
         if module != current:

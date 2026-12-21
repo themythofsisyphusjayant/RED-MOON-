@@ -77,7 +77,7 @@ fn usage_top() -> str {
 // missing required file errors.
 fn usage_for(cmd: str) -> str {
     if cmd == "check" {
-        return "usage: qasida check [-h] [--mode {safe,fast}] [--freestanding]\n                    [--dump-error-sets] [--dump-tail-calls] [--dump-contracts]\n                    [--dump-effects] [--target {native,big32,wasm}]\n                    file";
+        return "usage: qasida check [-h] [--mode {safe,fast}] [--freestanding]\n                    [--dump-error-sets] [--dump-tail-calls] [--dump-contracts]\n                    [--dump-effects] [--dump-assurance]\n                    [--target {native,big32,wasm}]\n                    file";
     }
     if cmd == "emit" {
         return "usage: qasida emit [-h] [--mode {safe,fast}] [--freestanding] file";
@@ -97,7 +97,7 @@ fn help_text(cmd: str) -> str {
         return "usage: qasida [-h] [--version]\n              {check,emit,run,test,fmt,doc,lsp,repl,pkg,build,emit-big32,emit-cuda,emit-wasm,stack}\n              ...\n\nQasida compiler\n\npositional arguments:\n  {check,emit,run,test,fmt,doc,lsp,repl,pkg,build,emit-big32,emit-cuda,emit-wasm,stack}\n\noptions:\n  -h, --help            show this help message and exit\n  --version             show program's version number and exit";
     }
     if cmd == "check" {
-        return "usage: qasida check [-h] [--mode {safe,fast}] [--freestanding]\n                    [--dump-error-sets] [--dump-tail-calls] [--dump-contracts]\n                    [--dump-effects] [--target {native,big32,wasm}]\n                    file\n\npositional arguments:\n  file\n\noptions:\n  -h, --help            show this help message and exit\n  --mode {safe,fast}\n  --freestanding        build without libc/OS: no files, sockets, threads,\n                      clock, print, or strings/arrays (freestanding v1)\n  --dump-error-sets     print inferred error sets to stderr after checking\n  --dump-tail-calls     print tail calls to stderr after checking\n  --dump-contracts      print contract proof sites to stderr after checking\n  --dump-effects        print inferred effect levels to stderr after checking\n  --target {native,big32,wasm}\n                        check against this target's facts (comptime if\n                        resolution)";
+        return "usage: qasida check [-h] [--mode {safe,fast}] [--freestanding]\n                    [--dump-error-sets] [--dump-tail-calls] [--dump-contracts]\n                    [--dump-effects] [--dump-assurance]\n                    [--target {native,big32,wasm}]\n                    file\n\npositional arguments:\n  file\n\noptions:\n  -h, --help            show this help message and exit\n  --mode {safe,fast}\n  --freestanding        build without libc/OS: no files, sockets, threads,\n                      clock, print, or strings/arrays (freestanding v1)\n  --dump-error-sets     print inferred error sets to stderr after checking\n  --dump-tail-calls     print tail calls to stderr after checking\n  --dump-contracts      print contract proof sites to stderr after checking\n  --dump-effects        print inferred effect levels to stderr after checking\n  --dump-assurance      print assurance levels to stderr after checking\n  --target {native,big32,wasm}\n                        check against this target's facts (comptime if\n                        resolution)";
     }
     if cmd == "emit" {
         return "usage: qasida emit [-h] [--mode {safe,fast}] [--freestanding] file\n\npositional arguments:\n  file\n\noptions:\n  -h, --help          show this help message and exit\n  --mode {safe,fast}\n  --freestanding      build without libc/OS: no files, sockets, threads,\n                      clock, print, or strings/arrays (freestanding v1)";
@@ -295,7 +295,7 @@ fn import_source(path: str, dir: str) -> str {
 // program returns the previously emitted C verbatim, skipping
 // load + check + infer + codegen. See speed/step6_design.md.
 //
-// CACHE EPOCH RULE: bump the "step6g" literal in cache_prefix (and
+// CACHE EPOCH RULE: bump the "step6h" literal in cache_prefix (and
 // the seed constants in cache_seeds) on ANY change to the hosted
 // compiler sources. A stale epoch can serve C from an older
 // compiler. The version string is the backstop; the epoch is the
@@ -390,10 +390,11 @@ fn cache_digits_only(s: str) -> bool {
 // K1/K2 seeds, folding the freestanding flag, mode, and the Fix 1
 // B0 measurement toggles in so different flags never share a cache
 // filename. Bump the seed constants with the epoch (see the rule above).
-// (Epoch step6g, File-level effect defaults: hosted compiler
-// gained `effect <level>;` directives + `effect partial`
-// opt-outs. Epoch step6f was Old/new v1, step6e Invariants
-// v1, step6d Contracts v1.)
+// (Epoch step6h, Assurance levels: hosted compiler gained
+// `assurance <level>` clauses + `assurance <level>;`
+// directives + `--dump-assurance`. Epoch step6g was
+// File-level effect defaults, step6f Old/new v1, step6e
+// Invariants v1, step6d Contracts v1.)
 // #47 backtraces: debug joins the mix (dbg*16) so a debug compile
 // gets a DIFFERENT cache filename from a release compile of the
 // same source — otherwise a debug store would clobber the release
@@ -419,12 +420,12 @@ fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflo
     if debug {
         dbg = 1;
     }
-    let mut k1: int = cache_mix(18660552, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 1000003);
-    let mut k2: int = cache_mix(507056862, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 999983);
+    let mut k1: int = cache_mix(18660553, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 1000003);
+    let mut k2: int = cache_mix(507056863, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 999983);
     return [k1, k2];
 }
 
-// Fingerprint prefix: version + epoch + flags. Bump "step6g" on
+// Fingerprint prefix: version + epoch + flags. Bump "step6h" on
 // ANY hosted-compiler change (see the rule above).
 // #47 backtraces: the debug flag joins the prefix (|dbg=0/1) so
 // old entries (no dbg segment) miss and debug/release entries
@@ -446,7 +447,7 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
     if debug {
         dbg = 1;
     }
-    return "QASIDA6|2.4.0|step6g|fs=" + itoa(fs) + "|mode=" + mode + "|nb=" + itoa(nb) + "|no=" + itoa(no) + "|dbg=" + itoa(dbg) + "|";
+    return "QASIDA6|2.4.0|step6h|fs=" + itoa(fs) + "|mode=" + mode + "|nb=" + itoa(nb) + "|no=" + itoa(no) + "|dbg=" + itoa(dbg) + "|";
 }
 
 // Best-effort file write for cache files: try the write, and if
@@ -889,7 +890,7 @@ fn load_merged(path: str, fp_box: [str], freestanding: bool, mode: str, no_bound
 // anything the lookup computed (see the design doc,
 // speed/step6_design.md §9). The manifest is stored alongside
 // the entry so the next run can find it.
-fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, target: str) -> str {
+fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, target: str) -> str {
     // Top-500 #50: a dump run must not take the Step-6
     // cache hit — the cached C is returned without running
     // check, so the dump would never print. The C itself
@@ -897,8 +898,9 @@ fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool
     // Top-500 #78: same for --dump-tail-calls.
     // Contracts v1: same for --dump-contracts.
     // Effect levels: same for --dump-effects.
+    // Assurance levels: same for --dump-assurance.
     let mut hit: str = "";
-    if !dump_error_sets && !dump_tail_calls && !dump_contracts && !dump_effects {
+    if !dump_error_sets && !dump_tail_calls && !dump_contracts && !dump_effects && !dump_assurance {
         hit = cache_manifest_lookup(path, freestanding, mode, no_bounds_checks, no_overflow_checks, debug);
     }
     if hit != "" {
@@ -934,7 +936,7 @@ fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool
     // run_infer and codegen_program all see the same resolved
     // program (the hosted driver's one-mutated-program rule).
     merged = resolve_comptime_prog(c0, merged);
-    let ok: bool = check_program(merged, freestanding, fn_files, dump_error_sets, dump_tail_calls, dump_contracts, dump_effects, target, mode, debug);
+    let ok: bool = check_program(merged, freestanding, fn_files, dump_error_sets, dump_tail_calls, dump_contracts, dump_effects, dump_assurance, target, mode, debug);
     if !ok {
         fail_compile("check failed");
     }
@@ -1210,7 +1212,7 @@ fn cmd_run(argv: [str]) -> int {
         }
         prog_args = rest;
     }
-    let c: str = compile_to_c(file, false, mode, no_bounds_checks, no_overflow_checks, false, false, false, false, false, "native");
+    let c: str = compile_to_c(file, false, mode, no_bounds_checks, no_overflow_checks, false, false, false, false, false, false, "native");
     let stamp: str = itoa(clock_micros());
     let c_path: str = "/tmp/qasida_run_" + stamp + ".c";
     let prog: str = "/tmp/qasida_run_" + stamp;
@@ -1302,6 +1304,7 @@ fn cmd_check_emit_build(argv: [str], cmd: str) -> int {
     let mut dump_tail_calls: bool = false;
     let mut dump_contracts: bool = false;
     let mut dump_effects: bool = false;
+    let mut dump_assurance: bool = false;
     let mut file: str = "";
     let mut have_file: bool = false;
     let mut unknowns: [str] = [];
@@ -1346,6 +1349,12 @@ fn cmd_check_emit_build(argv: [str], cmd: str) -> int {
             // Effect levels: check-only, same shape as above.
             if tok == "--dump-effects" && cmd == "check" {
                 dump_effects = true;
+                i = i + 1;
+                continue;
+            }
+            // Assurance levels: check-only, same shape.
+            if tok == "--dump-assurance" && cmd == "check" {
+                dump_assurance = true;
                 i = i + 1;
                 continue;
             }
@@ -1513,7 +1522,7 @@ fn cmd_check_emit_build(argv: [str], cmd: str) -> int {
     if cmd == "check" && target != "native" {
         fail_compile("--target is not supported by the hosted driver yet");
     }
-    let c: str = compile_to_c(file, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, dump_error_sets, dump_tail_calls, dump_contracts, dump_effects, target);
+    let c: str = compile_to_c(file, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, dump_error_sets, dump_tail_calls, dump_contracts, dump_effects, dump_assurance, target);
     if cmd == "check" {
         println("ok: no errors");
         return 0;

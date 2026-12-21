@@ -1,0 +1,34 @@
+assurance contracted;
+
+fn at(xs: [int], i: int) -> int
+    requires i >= 0 && i < len(xs)
+    ensures result == xs[i]
+    effect total
+    assurance proved
+{
+    return xs[i];
+}
+
+fn clamp(x: int, lo: int, hi: int) -> int
+    requires lo <= hi
+    ensures result >= lo && result <= hi
+{
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn main() -> int
+    assurance partial
+{
+    let xs: [int] = [10, 20, 30];
+    if 1 < len(xs) {
+        println(at(xs, 1));
+    }
+    println(clamp(99, 0, 10));
+    return 0;
+}

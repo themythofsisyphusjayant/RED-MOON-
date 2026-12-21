@@ -1,6 +1,6 @@
 ---
 name: qasida
-description: Write, check, run, and debug Qasida (.fg) programs in this repo — syntax, gotchas that break model-written code, contracts/effect levels, specs, and the verified-checkpoint workflow. Use whenever creating or editing .fg files or stdlib modules.
+description: Write, check, run, and debug Qasida (.fg) programs in this repo — syntax, gotchas that break model-written code, contracts/effect/assurance levels, specs, and the verified-checkpoint workflow. Use whenever creating or editing .fg files or stdlib modules.
 ---
 
 # Qasida for AI agents
@@ -31,6 +31,7 @@ python3 forge.py --python run prog.fg   # Python compiler; --python first
 python3 forge.py check prog.fg          # type-check only
 python3 forge.py check --dump-contracts prog.fg   # proved vs runtime sites
 python3 forge.py check --dump-effects prog.fg     # inferred effect levels
+python3 forge.py check --dump-assurance prog.fg   # assurance levels + evidence
 python3 forge.py build prog.fg -o prog  # native binary
 python3 forge.py fmt prog.fg            # format; fmt --check to verify
 python3 forge.py run prog.fg --mode fast  # unchecked, see Modes
@@ -541,6 +542,58 @@ fn main() -> int
 }
 ```
 
+Assurance levels state how much evidence stands behind a
+function's promises: `checked` (type-checks, safe-mode
+runtime checks only — every compiling function qualifies,
+so it is a floor, not a promise) < `contracted` (carries
+a `requires`/`ensures` clause, runtime residue allowed) <
+`proved` (contracted, plus a governing `total` or
+`never_panics` effect promise, plus zero runtime residue
+at counted contract sites with at least one counted site
+per clause present, plus no uncounted call shape —
+`spawn`, `try_call`, bare fn-value reference — reaching
+it in this program). Declare with an `assurance` clause
+after any `effect` clause, or for a whole file with
+`assurance contracted;` at the top (among the imports,
+before the first declaration) with `assurance partial`
+as the per-function opt-out; defaults never leak across
+imports, and methods/externs/generators are exempt and
+dump as undeclared. A declaration the evidence does not
+meet is a checker error naming the first witness;
+declaring weaker is allowed. `check --dump-assurance`
+lists level, source, and evidence counts byte-identically
+in both compilers. Erased at runtime, still enforced in
+fast mode. `proved` is program-relative: a new caller
+that cannot prove the `requires` breaks it in that
+program, so never declare `proved` in a library (stdlib
+adoption is `contracted` only). The names are Qasida's
+own, not SPARK's Bronze/Silver/Gold/Platinum — do not
+claim SPARK guarantees for them.
+
+```qasida
+// expect: 20
+assurance contracted;
+
+fn at(xs: [int], i: int) -> int
+    requires i >= 0 && i < len(xs)
+    ensures result == xs[i]
+    effect total
+    assurance proved
+{
+    return xs[i];
+}
+
+fn main() -> int
+    assurance partial
+{
+    let xs: [int] = [10, 20, 30];
+    if 1 < len(xs) {
+        println(at(xs, 1));
+    }
+    return 0;
+}
+```
+
 File IO. Bind `write_file`'s result; guard `read_file`:
 
 ```qasida
@@ -630,7 +683,8 @@ imported by file name: `import "result.fg";`. Before writing
 a helper, check whether a module already provides it; before
 calling one, read its signature in the source. The
 contracted surface — signatures, `requires`/`ensures`,
-declared/inferred effect levels, and invariant structs,
+declared/inferred effect levels, declared assurance
+levels, and invariant structs,
 readable without the bodies — is generated into
 `specs/stdlib.md`. Do not hand-edit that file: after
 changing any contracted stdlib function or invariant
@@ -662,8 +716,9 @@ language/stdlib change:
    push a whole local tree over the remote.
 
 Honest status, so you do not overclaim: the Top-500 catalog
-stands at HAVE 428/500; contracts, effect levels, defaults,
-named arguments, and variadic parameters are v1,
+stands at HAVE 428/500; contracts, effect levels,
+assurance levels, defaults, named arguments, and variadic
+parameters are v1,
 top-level-only features with the named rejections above;
 big32/WASM reject contracted functions (and several other
 features) by name; the hosted compiler's stdlib-import

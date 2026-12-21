@@ -20,6 +20,12 @@ class Program:
     # merged program's Program node carries no default and
     # isolation falls out of the stamp.
     effect_default: object = None
+    # Assurance levels: the `assurance <level>;` directive
+    # at the top of this file ("checked" / "contracted" /
+    # "proved") or None, stamped onto the file's own
+    # top-level functions (FuncDef.file_assurance) exactly
+    # like effect_default above.
+    assurance_default: object = None
 
 
 @dataclass
@@ -92,6 +98,14 @@ class FuncDef:
     # `effect` may also be "partial": the per-function
     # opt-out from this default, not a level.
     file_effect: object = None
+    # Assurance levels: the declared level ("checked" /
+    # "contracted" / "proved", or "partial" for the
+    # per-function opt-out from a file assurance default)
+    # or None; file_assurance is the defining file's
+    # `assurance <level>;` directive stamped by the parser
+    # on top-level non-extern functions, like file_effect.
+    assurance: object = None
+    file_assurance: object = None
 
 
 @dataclass

@@ -271,11 +271,13 @@ class Parser:
         return "end of file" if tok.kind == "EOF" else repr(tok.value)
 
     def parse_contract_clauses(self, context=None):
-        """Contracts v1 + effect levels: `requires <expr>` /
-        `ensures <expr>` / `effect <level>` clauses between
-        the return type and the body, in that pinned order,
-        each at most once. Returns (requires, ensures,
-        ensures_token, effect). Only top-level functions may
+        """Contracts v1 + effect levels + assurance levels:
+        `requires <expr>` / `ensures <expr>` /
+        `effect <level>` / `assurance <level>` clauses
+        between the return type and the body, in that pinned
+        order, each at most once. Returns (requires, ensures,
+        ensures_token, effect, assurance). Only top-level
+        functions may
         carry clauses in v1; every other context (methods,
         lambdas, nested functions, extern functions, trait
         methods) gets a named error. Join contract conditions
@@ -287,8 +289,10 @@ class Parser:
         ensures = None
         ensures_tok = None
         effect = None
+        assurance = None
         while (self.at_kw("requires") or self.at_kw("ensures")
-               or self.at_kw("invariant") or self.at_kw("effect")):
+               or self.at_kw("invariant") or self.at_kw("effect")
+               or self.at_kw("assurance")):
             kw = self.peek()
             if kw.value == "invariant":
                 raise ForgeError(
@@ -301,6 +305,11 @@ class Parser:
                         "effect clauses belong between a "
                         "function's return type and its body",
                         kw.line, kw.col)
+                if kw.value == "assurance":
+                    raise ForgeError(
+                        "assurance clauses belong between a "
+                        "function's return type and its body",
+                        kw.line, kw.col)
                 raise ForgeError(
                     "requires/ensures clauses belong between a "
                     "function's return type and its body",
@@ -309,6 +318,11 @@ class Parser:
                 if kw.value == "effect":
                     raise ForgeError(
                         f"effect clauses are not supported in "
+                        f"{context} in v1",
+                        kw.line, kw.col)
+                if kw.value == "assurance":
+                    raise ForgeError(
+                        f"assurance clauses are not supported in "
                         f"{context} in v1",
                         kw.line, kw.col)
                 raise ForgeError(
@@ -328,6 +342,14 @@ class Parser:
             if kw.value == "effect" and effect is not None:
                 raise ForgeError(
                     "duplicate effect clause in v1",
+                    kw.line, kw.col)
+            if kw.value == "assurance" and assurance is not None:
+                raise ForgeError(
+                    "duplicate assurance clause in v1",
+                    kw.line, kw.col)
+            if kw.value != "assurance" and assurance is not None:
+                raise ForgeError(
+                    f"{kw.value} must come before assurance",
                     kw.line, kw.col)
             if kw.value == "requires" and ensures is not None:
                 raise ForgeError(
@@ -360,6 +382,25 @@ class Parser:
                         tok.line, tok.col)
                 effect = tok.value
                 continue
+            if kw.value == "assurance":
+                tok = self.peek()
+                if tok.kind != "IDENT":
+                    raise ForgeError(
+                        "assurance clause needs a level (checked, "
+                        "contracted, or proved, or "
+                        "partial to opt out of a file assurance "
+                        "default)",
+                        tok.line, tok.col)
+                self.next()
+                if tok.value not in ("checked", "contracted",
+                                     "proved", "partial"):
+                    raise ForgeError(
+                        f"unknown assurance level '{tok.value}' "
+                        f"(expected checked, contracted, "
+                        f"proved, or partial)",
+                        tok.line, tok.col)
+                assurance = tok.value
+                continue
             expr = self.parse_expr()
             err = A.contract_purity_error(
                 expr, allow_result=(kw.value == "ensures"))
@@ -370,7 +411,7 @@ class Parser:
             else:
                 ensures = expr
                 ensures_tok = kw
-        return requires, ensures, ensures_tok, effect
+        return requires, ensures, ensures_tok, effect, assurance
 
     def parse_program(self):
         imports = []
@@ -388,6 +429,10 @@ class Parser:
         # the import merge cannot leak it into (or out of)
         # other files.
         effect_default = None
+        # Assurance levels: one `assurance <level>;`
+        # directive, same shape and stamping as the file
+        # effect default above.
+        assurance_default = None
         seen_decl = False
         while self.peek().kind != "EOF":
             if self.at_kw("import"):
@@ -462,9 +507,45 @@ class Parser:
                         "among the imports)",
                         kw.line, kw.col)
                 effect_default = tok.value
+            elif self.at_kw("assurance") and self.peek(1).kind == "IDENT" \
+                    and self.peek(2).kind == "OP" \
+                    and self.peek(2).value == ";":
+                # File-level assurance default directive:
+                # `assurance <level>;` (the semicolon is what
+                # distinguishes it from a misplaced clause,
+                # which keeps the placement error below).
+                kw = self.next()
+                tok = self.next()
+                self.next()  # ';'
+                if tok.value == "partial":
+                    raise ForgeError(
+                        "assurance partial is a per-function "
+                        "opt-out from a file assurance default, "
+                        "not a file assurance default itself",
+                        tok.line, tok.col)
+                if tok.value not in ("checked", "contracted",
+                                     "proved"):
+                    raise ForgeError(
+                        f"unknown assurance level '{tok.value}' "
+                        f"(expected checked, contracted, or "
+                        f"proved)",
+                        tok.line, tok.col)
+                if assurance_default is not None:
+                    raise ForgeError(
+                        "duplicate file assurance default in v1",
+                        kw.line, kw.col)
+                if seen_decl:
+                    raise ForgeError(
+                        "file assurance default must come before "
+                        "any declaration (put 'assurance "
+                        f"{tok.value};' at the top of the file, "
+                        "among the imports)",
+                        kw.line, kw.col)
+                assurance_default = tok.value
             elif (self.at_kw("requires") or self.at_kw("ensures")
                     or self.at_kw("invariant")
-                    or self.at_kw("effect")):
+                    or self.at_kw("effect")
+                    or self.at_kw("assurance")):
                 # Contracts v1: clause keywords only belong
                 # between a function's return type and its body.
                 self.parse_contract_clauses(context="placement")
@@ -480,11 +561,21 @@ class Parser:
                     "<level>;' at the top of the file, or "
                     "declare a level instead)",
                     fn.line, fn.col)
+            if getattr(fn, "assurance", None) == "partial" \
+                    and assurance_default is None:
+                raise ForgeError(
+                    "assurance partial needs a file assurance "
+                    "default in the same file (add 'assurance "
+                    "<level>;' at the top of the file, or "
+                    "declare a level instead)",
+                    fn.line, fn.col)
             if not getattr(fn, "is_extern", False):
                 fn.file_effect = effect_default
+                fn.file_assurance = assurance_default
         return A.Program(imports, funcs, structs, enums, traits, impls,
                          aliases, newtypes,
-                         effect_default=effect_default)
+                         effect_default=effect_default,
+                         assurance_default=assurance_default)
 
     def parse_enum(self):
         kw = self.expect_kw("enum")
@@ -967,7 +1058,8 @@ class Parser:
         if self.at_op("->"):
             self.next()
             ret = self.parse_type()
-        requires, ensures, ensures_tok, effect = self.parse_contract_clauses(
+        requires, ensures, ensures_tok, effect, assurance = \
+            self.parse_contract_clauses(
             context=None if allow_defaults else "methods")
         if ensures is not None and ret == "void":
             raise ForgeError(
@@ -978,7 +1070,8 @@ class Parser:
         return A.FuncDef(name.value, params, ret, body, kw.line, kw.col,
                          type_params=type_params, defaults=defaults,
                          variadic=variadic,
-                         requires=requires, ensures=ensures, effect=effect)
+                         requires=requires, ensures=ensures, effect=effect,
+                         assurance=assurance)
 
     def parse_block(self):
         self.expect_op("{")
@@ -1021,7 +1114,8 @@ class Parser:
             label = name_tok.value
         if (self.at_kw("requires") or self.at_kw("ensures")
                 or self.at_kw("invariant")
-                or self.at_kw("effect")):
+                or self.at_kw("effect")
+                or self.at_kw("assurance")):
             # Contracts v1: clauses are not statements.
             self.parse_contract_clauses(context="placement")
         # Top-500 #70: `comptime if <pred> { } else { }`. `comptime`

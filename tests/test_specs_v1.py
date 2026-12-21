@@ -97,7 +97,10 @@ def main():
                 continue
             if (fn.requires is not None or fn.ensures is not None
                     or fn.effect is not None
-                    or getattr(fn, "file_effect", None) is not None):
+                    or getattr(fn, "file_effect", None) is not None
+                    or getattr(fn, "assurance", None) is not None
+                    or getattr(fn, "file_assurance", None)
+                    is not None):
                 contracted.append(fn.name)
         for sd in prog.structs:
             if getattr(sd, "invariant", None) is not None:
@@ -137,6 +140,19 @@ def main():
           "Inferred effect: `total`" in entry("slice_len"))
     check("inferred: op_div unconfined (honest, unproved corner)",
           "Inferred effect: `unconfined`" in entry("op_div"))
+    # Assurance adoption is listed honestly: slice.fg whole
+    # under a file default, per-function clauses elsewhere,
+    # and no stdlib proved (program-relative).
+    check("assurance: slice_len contracted (file default)",
+          "Declared assurance: `contracted` (file default)"
+          in entry("slice_len"))
+    check("assurance: op_div contracted (declared clause)",
+          "assurance contracted" in entry("op_div")
+          and "Declared assurance: `contracted`"
+          in entry("op_div"))
+    check("assurance: no stdlib proved declaration",
+          "assurance proved" not in committed
+          and "Declared assurance: `proved`" not in committed)
 
     with tempfile.TemporaryDirectory() as td:
         # Negative: mutate a source copy; regeneration must

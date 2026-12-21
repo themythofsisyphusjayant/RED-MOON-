@@ -17,6 +17,7 @@ fn dec_scale() -> int {
 
 fn dec_abs(n: int) -> int
     ensures result >= 0 && (result == old(n) || result == 0 - old(n))
+    assurance contracted
 {
     if n < 0 {
         return 0 - n;

@@ -188,7 +188,7 @@ def make_target(target, mode="safe", debug=False, freestanding=False):
 class Checker:
     def __init__(self, program, freestanding=False, dump_error_sets=False,
                  target=None, dump_tail_calls=False, dump_contracts=False,
-                 dump_effects=False):
+                 dump_effects=False, dump_assurance=False):
         self.program = program
         self.freestanding = freestanding
         self.dump_error_sets = dump_error_sets  # Top-500 #50: print
@@ -197,6 +197,9 @@ class Checker:
         self.dump_effects = dump_effects  # Effect levels: print
         # inferred effect levels to stderr after checking
         # (qasida check --dump-effects).
+        self.dump_assurance = dump_assurance  # Assurance
+        # levels: print declared levels + evidence counts to
+        # stderr after checking (--dump-assurance).
         # proved/runtime contract sites to stderr after checking
         # (qasida check --dump-contracts).
         # tail calls in tail position to stderr after checking
@@ -1294,6 +1297,18 @@ class Checker:
             import sys
             for line in effects.dump_lines():
                 sys.stderr.write(line + "\n")
+        # Assurance levels: declared levels checked against
+        # the contract counts and effect summaries above
+        # (after both, so the evidence exists) and the
+        # --dump-assurance report. Runs on every check;
+        # erased at runtime, no codegen change.
+        from .assurance import AssuranceAnalysis
+        assurance = AssuranceAnalysis(
+            self.program, analysis, effects).run()
+        if self.dump_assurance:
+            import sys
+            for line in assurance.dump_lines():
+                sys.stderr.write(line + "\n")
         return self.program
 
     # ------------------------------------------------------------------
@@ -2181,6 +2196,11 @@ class Checker:
                 if getattr(fn, "effect", None) is not None:
                     raise ForgeError(
                         "effect clauses are not supported on "
+                        "generator functions in v1",
+                        fn.line, fn.col)
+                if getattr(fn, "assurance", None) is not None:
+                    raise ForgeError(
+                        "assurance clauses are not supported on "
                         "generator functions in v1",
                         fn.line, fn.col)
 
@@ -6102,10 +6122,12 @@ class Checker:
 
 def check(program, require_main=True, freestanding=False, dump_error_sets=False,
           target=None, dump_tail_calls=False, dump_contracts=False,
-          dump_effects=False):
+          dump_effects=False, dump_assurance=False):
     Checker(program, freestanding,
             dump_error_sets=dump_error_sets,
             target=target,
             dump_tail_calls=dump_tail_calls,
             dump_contracts=dump_contracts,
-            dump_effects=dump_effects).check(require_main=require_main)
+            dump_effects=dump_effects,
+            dump_assurance=dump_assurance).check(
+                require_main=require_main)

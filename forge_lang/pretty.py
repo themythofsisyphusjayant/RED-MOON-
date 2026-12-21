@@ -154,10 +154,15 @@ class Formatter:
                                     for line in text.split("\n")))
 
     def fmt_program(self, prog):
-        if getattr(prog, "effect_default", None) is not None:
-            # File-level effect default: canonical position
-            # is the first line, before the imports.
-            self.emit(0, f"effect {prog.effect_default};")
+        if getattr(prog, "effect_default", None) is not None \
+                or getattr(prog, "assurance_default", None) is not None:
+            # File-level effect/assurance defaults: canonical
+            # position is the first lines, before the imports
+            # (effect first, then assurance).
+            if getattr(prog, "effect_default", None) is not None:
+                self.emit(0, f"effect {prog.effect_default};")
+            if getattr(prog, "assurance_default", None) is not None:
+                self.emit(0, f"assurance {prog.assurance_default};")
             if prog.imports or prog.structs or prog.funcs \
                     or prog.enums or prog.traits or prog.impls \
                     or prog.aliases or prog.newtypes:
@@ -222,10 +227,12 @@ class Formatter:
                 self.emit(0, f"extern fn {fn.name}({params}){ret};")
             elif getattr(fn, "requires", None) is not None \
                     or getattr(fn, "ensures", None) is not None \
-                    or getattr(fn, "effect", None) is not None:
-                # Contracts v1 + effect levels: one clause per
-                # line, indented, fixed order (requires, ensures,
-                # effect), between the signature and the body.
+                    or getattr(fn, "effect", None) is not None \
+                    or getattr(fn, "assurance", None) is not None:
+                # Contracts v1 + effect/assurance levels: one
+                # clause per line, indented, fixed order
+                # (requires, ensures, effect, assurance),
+                # between the signature and the body.
                 self.emit(0, f"fn {fn.name}{tp}({params}){ret}")
                 if fn.requires is not None:
                     self.emit(1, f"requires {fmt_expr(fn.requires)}")
@@ -233,6 +240,8 @@ class Formatter:
                     self.emit(1, f"ensures {fmt_expr(fn.ensures)}")
                 if getattr(fn, "effect", None) is not None:
                     self.emit(1, f"effect {fn.effect}")
+                if getattr(fn, "assurance", None) is not None:
+                    self.emit(1, f"assurance {fn.assurance}")
                 self.emit(0, "{")
                 self.fmt_block(fn.body, 1)
                 self.emit(0, "}")

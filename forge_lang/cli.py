@@ -28,6 +28,8 @@ Contract clauses (requires/ensures) are checked at runtime in safe
 mode; fast mode strips them — promises are trusted, not checked.
 Effect clauses (effect total/never_panics/unconfined) are checked
 against inference at compile time and erased at runtime.
+Assurance clauses (assurance checked/contracted/proved) are checked
+against the contract/effect evidence at compile time and erased too.
 """
 
 import argparse
@@ -77,6 +79,9 @@ def main(argv=None):
             # Effect levels: print inferred levels to stderr.
             p.add_argument("--dump-effects", action="store_true",
                            help="print inferred effect levels to stderr after checking")
+            # Assurance levels: print declared levels + evidence.
+            p.add_argument("--dump-assurance", action="store_true",
+                           help="print assurance levels to stderr after checking")
             # Top-500 #70: the target `comptime if` resolves
             # against (default native, like `build`).
             p.add_argument("--target", choices=["native", "big32", "wasm", "cuda"],
@@ -196,6 +201,7 @@ def main(argv=None):
                          dump_tail_calls=args.dump_tail_calls,
                          dump_contracts=args.dump_contracts,
                          dump_effects=args.dump_effects,
+                         dump_assurance=args.dump_assurance,
                          target=args.target)
             print("ok: no errors")
             return 0

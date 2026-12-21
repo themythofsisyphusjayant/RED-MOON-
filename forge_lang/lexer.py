@@ -13,8 +13,11 @@ KEYWORDS = {"fn", "let", "mut", "if", "else", "while", "for", "in",
             # (loop invariants remain a future version).
             # Effect levels: `effect` clause keyword (the level
             # names total/never_panics/unconfined stay ordinary
-            # identifiers everywhere else).
-            "requires", "ensures", "invariant", "effect"}
+            # identifiers everywhere else). Assurance levels:
+            # `assurance` clause/directive keyword (checked/
+            # contracted/proved stay ordinary identifiers).
+            "requires", "ensures", "invariant", "effect",
+            "assurance"}
 TWO_CHAR = {"==", "!=", "<=", ">=", "&&", "||", "->", "=>", "<<", ">>", "..", ":="}
 ONE_CHAR = set("+-*/%<>=!;,:(){}[].?&|^~")
 

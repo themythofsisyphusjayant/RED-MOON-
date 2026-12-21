@@ -8,6 +8,60 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Assurance levels (21 Dec 2026, both compilers): a
+  function may declare `assurance checked` / `contracted`
+  / `proved` after any `effect` clause, or a whole file
+  may open with `assurance <level>;` holding every
+  top-level non-extern function defined in that file to
+  the level unless it declares its own or opts out with
+  `assurance partial` (not a level; named errors as a
+  directive or without a file default; duplicate/late
+  directives, unknown levels and clause-order violations
+  named; bare `assurance proved` without the semicolon
+  keeps a placement error). The levels are named for
+  Qasida's actual evidence, deliberately not SPARK's
+  Bronze/Silver/Gold/Platinum: `checked` is type-checking
+  plus safe-mode runtime checks only (every compiling
+  function qualifies — a floor, not a promise),
+  `contracted` carries a `requires`/`ensures` clause with
+  runtime residue allowed, and `proved` additionally
+  requires a governing `total`/`never_panics` effect
+  promise, zero runtime residue at counted contract sites
+  with at least one counted site per clause present (no
+  vacuous proof), and no uncounted call shape (`spawn`,
+  `try_call`, bare fn-value reference) reaching it in this
+  program. `proved` is program-relative and claims
+  nothing about clause rightness, outside callers, or
+  invariant residue. A declaration the evidence does not
+  meet is a checker error naming the first witness
+  (clause, requires residue, ensures residue, effect
+  promise, uncounted shape — in that pinned order);
+  declaring weaker is allowed. Defaults never leak across
+  imports (stamped at parse time); methods, externs,
+  closures and generator functions are exempt/undeclared.
+  `qasida check --dump-assurance` prints each level with
+  its source and evidence counts, byte-identically in both
+  compilers. Erased at runtime; checker still enforces in
+  fast mode; cache epoch step6g -> step6h. Stdlib adoption
+  where already true, no body changes: `slice.fg` gains
+  `assurance contracted;` whole (5 functions) and the 8
+  already-contracted functions in bisect/operator/counter/
+  decimal gain the clause (13 adopted, 0 opt-outs); no
+  stdlib `proved` (program-relative) and no `checked`
+  directive (noise). `specs/stdlib.md` regenerated (126
+  entries; generator and drift test extended).
+  THREAT_MODEL.md, docs/TOUR.md, SPEC_V2.md, README and
+  the agent skill state what each level does and does not
+  guarantee. Gates: own test 92 checks ALL PASS both
+  compilers, bootstrap 7/7 byte-identical, corpus 99/99,
+  regression 62/62, fuzz 96/96 agree, ASan program-side
+  leak-clean both compilers (compiler-side not run, batch
+  1-2 timeout precedent), fmt idempotent, full suite hosted
+  234/243 with exactly the 7 known pre-existing
+  big32/read_line failures plus 2 spawn flakes
+  (errclass/errtimeout, preexec_fn) cleared 4x rerun each;
+  zero new failures. Demo
+  examples/assurance_demo.fg. HAVE stays 428/500.
 - Threat model (21 Dec 2026, docs only): THREAT_MODEL.md at
   the repo root states what the contracts / invariants /
   effect-levels machinery does and does not guarantee —

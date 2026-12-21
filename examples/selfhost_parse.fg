@@ -39,6 +39,14 @@
 // 58 Invariant (invariants v1): kids = [expr], sval =
 // canonical clause text; last kid of a StructDef, after the
 // Field nodes.
+// 59 Assurance (assurance levels): sval = level name
+// (checked/contracted/proved/partial), kids = []; sits
+// after any contract/effect clauses, before the body Block.
+// File-level defaults: a top-of-file `assurance <level>;`
+// directive is stamped by parse_program onto the file's own
+// top-level non-extern FuncDefs as a kind-59 kid with
+// sval = "default:<level>" (only when the fn has no own
+// assurance clause), like the kind-57 effect stamp.
 import "selfhost_lex.fg";
 
 struct Node {
@@ -1396,8 +1404,9 @@ fn contract_check_pure_old(e: Node, allow_result: bool, kind: str, in_old: bool)
     return 0;
 }
 
-// Parse `requires <expr>` / `ensures <expr>` / `effect <level>`
-// clauses between a function's return type and its body, in
+// Parse `requires <expr>` / `ensures <expr>` /
+// `effect <level>` / `assurance <level>` clauses between a
+// function's return type and its body, in
 // that pinned order. context is "" for a
 // top-level function (clauses allowed), "placement" where a clause
 // keyword is simply misplaced, or the context name ("methods",
@@ -1412,9 +1421,10 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
     let mut have_requires: bool = false;
     let mut have_ensures: bool = false;
     let mut have_effect: bool = false;
+    let mut have_assurance: bool = false;
     let mut ensures_line: int = 0;
     let mut ensures_col: int = 0;
-    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") {
+    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "assurance") {
         let kw_text: str = peek(p);
         let kw_line: int = peek_line(p);
         let kw_col: int = peek_col(p);
@@ -1425,11 +1435,17 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
             if kw_text == "effect" {
                 fail_at(kw_line, kw_col, "effect clauses belong between a function's return type and its body");
             }
+            if kw_text == "assurance" {
+                fail_at(kw_line, kw_col, "assurance clauses belong between a function's return type and its body");
+            }
             fail_at(kw_line, kw_col, "requires/ensures clauses belong between a function's return type and its body");
         }
         if context != "" {
             if kw_text == "effect" {
                 fail_at(kw_line, kw_col, "effect clauses are not supported in " + context + " in v1");
+            }
+            if kw_text == "assurance" {
+                fail_at(kw_line, kw_col, "assurance clauses are not supported in " + context + " in v1");
             }
             fail_at(kw_line, kw_col, "contracts are not supported in " + context + " in v1");
         }
@@ -1443,6 +1459,12 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
         }
         if kw_text == "effect" && have_effect {
             fail_at(kw_line, kw_col, "duplicate effect clause in v1");
+        }
+        if kw_text == "assurance" && have_assurance {
+            fail_at(kw_line, kw_col, "duplicate assurance clause in v1");
+        }
+        if kw_text != "assurance" && have_assurance {
+            fail_at(kw_line, kw_col, kw_text + " must come before assurance");
         }
         if kw_text == "requires" && have_ensures {
             fail_at(kw_line, kw_col, "requires must come before ensures");
@@ -1466,6 +1488,21 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
             let mut eclause: Node = new_node(57, kw_line, kw_col);
             eclause.sval = lv.text;
             push(clauses, eclause);
+            continue;
+        }
+        if kw_text == "assurance" {
+            if peek_kind(p) != 3 {
+                fail_at(peek_line(p), peek_col(p), "assurance clause needs a level (checked, contracted, or proved, or partial to opt out of a file assurance default)");
+            }
+            let lv: TOut = expect_ident(p);
+            p = lv.p;
+            if lv.text != "checked" && lv.text != "contracted" && lv.text != "proved" && lv.text != "partial" {
+                fail_at(lv.line, lv.col, "unknown assurance level '" + lv.text + "' (expected checked, contracted, proved, or partial)");
+            }
+            have_assurance = true;
+            let mut aclause: Node = new_node(59, kw_line, kw_col);
+            aclause.sval = lv.text;
+            push(clauses, aclause);
             continue;
         }
         let ex: POut = parse_expr(p);
@@ -1891,7 +1928,7 @@ fn parse_stmt(p0: HParser) -> POut {
         label = nm.text;
     }
     // Contracts v1: clauses are not statements.
-    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") {
+    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "assurance") {
         let clauses: POut = parse_contract_clauses(p, "placement");
         p = clauses.p;
     }
@@ -2691,6 +2728,9 @@ fn parse_program(p0: HParser) -> POut {
     // directive among the imports, before the first
     // declaration (mirrors forge_lang/parser.py).
     let mut effect_default: str = "";
+    // Assurance levels: one `assurance <level>;` directive,
+    // same shape and stamping as the file effect default.
+    let mut assurance_default: str = "";
     let mut seen_decl: bool = false;
     while !at_eof(p) {
         if at_kw(p, "import") {
@@ -2787,9 +2827,35 @@ fn parse_program(p0: HParser) -> POut {
             effect_default = lv.text;
             continue;
         }
+        // File-level assurance default directive:
+        // `assurance <level>;` (the semicolon distinguishes
+        // it from a misplaced clause, which keeps the
+        // placement error below).
+        if at_kw(p, "assurance") && peek_kind_at(p, 1) == 3 && peek_kind_at(p, 2) == 5 && peek_at(p, 2) == ";" {
+            let kw: TOut = expect_kw(p, "assurance");
+            p = kw.p;
+            let lv: TOut = expect_ident(p);
+            p = lv.p;
+            let s: TOut = expect_op(p, ";");
+            p = s.p;
+            if lv.text == "partial" {
+                fail_at(lv.line, lv.col, "assurance partial is a per-function opt-out from a file assurance default, not a file assurance default itself");
+            }
+            if lv.text != "checked" && lv.text != "contracted" && lv.text != "proved" {
+                fail_at(lv.line, lv.col, "unknown assurance level '" + lv.text + "' (expected checked, contracted, or proved)");
+            }
+            if assurance_default != "" {
+                fail_at(kw.line, kw.col, "duplicate file assurance default in v1");
+            }
+            if seen_decl {
+                fail_at(kw.line, kw.col, "file assurance default must come before any declaration (put 'assurance " + lv.text + ";' at the top of the file, among the imports)");
+            }
+            assurance_default = lv.text;
+            continue;
+        }
         // Contracts v1: clause keywords only belong between a
         // function's return type and its body.
-        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") {
+        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "assurance") {
             let clauses: POut = parse_contract_clauses(p, "placement");
             p = clauses.p;
         }
@@ -2798,37 +2864,59 @@ fn parse_program(p0: HParser) -> POut {
         p = f.p;
         push(funcs, f.n);
     }
-    // Stamp the file default onto this file's own top-level
-    // non-extern functions that carry no own effect clause,
-    // as a kind-57 kid (sval "default:<level>") before the
-    // body Block; validate `effect partial` opt-outs.
-    // Methods live in impl kids and are never stamped (the
-    // v1 declaration scope); generated generator fns are
-    // built later without clause kids, so they stay exempt.
+    // Stamp the file defaults onto this file's own top-level
+    // non-extern functions that carry no own clause, as
+    // kind-57 (effect) / kind-59 (assurance) kids (sval
+    // "default:<level>") before the body Block, effect stamp
+    // first; validate `effect partial` / `assurance partial`
+    // opt-outs. Methods live in impl kids and are never
+    // stamped (the v1 declaration scope); generated
+    // generator fns are built later without clause kids, so
+    // they stay exempt.
     let mut si: int = 0;
     while si < len(funcs) {
         let mut fn_node: Node = funcs[si];
         let mut own_effect: str = "";
+        let mut own_assurance: str = "";
         let mut ki: int = 0;
         while ki < len(fn_node.kids) {
             if fn_node.kids[ki].kind == 57 {
                 own_effect = fn_node.kids[ki].sval;
+            }
+            if fn_node.kids[ki].kind == 59 {
+                own_assurance = fn_node.kids[ki].sval;
             }
             ki = ki + 1;
         }
         if own_effect == "partial" && effect_default == "" {
             fail_at(fn_node.line, fn_node.col, "effect partial needs a file effect default in the same file (add 'effect <level>;' at the top of the file, or declare a level instead)");
         }
+        if own_assurance == "partial" && assurance_default == "" {
+            fail_at(fn_node.line, fn_node.col, "assurance partial needs a file assurance default in the same file (add 'assurance <level>;' at the top of the file, or declare a level instead)");
+        }
+        let mut stamps: [Node] = [];
         if effect_default != "" && own_effect == "" && !fn_node.bval {
             let mut stamp: Node = new_node(57, fn_node.line, fn_node.col);
             stamp.sval = "default:" + effect_default;
+            push(stamps, stamp);
+        }
+        if assurance_default != "" && own_assurance == "" && !fn_node.bval {
+            let mut stamp2: Node = new_node(59, fn_node.line, fn_node.col);
+            stamp2.sval = "default:" + assurance_default;
+            push(stamps, stamp2);
+        }
+        if len(stamps) > 0 {
             let mut kids2: [Node] = [];
             let mut kj: int = 0;
             while kj + 1 < len(fn_node.kids) {
                 push(kids2, fn_node.kids[kj]);
                 kj = kj + 1;
             }
-            push(kids2, stamp);
+            let mut ks: int = 0;
+            while ks < len(stamps) {
+                push(kids2, stamps[ks]);
+                ks = ks + 1;
+            }
             if len(fn_node.kids) > 0 {
                 push(kids2, fn_node.kids[len(fn_node.kids) - 1]);
             }

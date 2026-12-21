@@ -13894,7 +13894,7 @@ fn effect_set_edges(state0: EffectState, key: str) -> EffectState {
     return state;
 }
 
-fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> int {
+fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> EffectState {
     let mut state: EffectState = EffectState { prog: prog, c: c, names: [], nodes: [], levels: [], declared: [], sources: [], externs: [], edges: [], level: 0, callees: [], threshold: -1, witness: "", loc_names: [], loc_typs: [], marks: [], has_ensures: false };
     // Entries in dump order: functions, then methods.
     let mut i: int = 0;
@@ -14095,6 +14095,210 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool) -> int {
             eprintln("fn " + state.names[oi] + ": " + effect_level_name(state.levels[oi]) + " (" + state.sources[oi] + ")");
             oi = oi + 1;
         }
+    }
+    return state;
+}
+
+// ---------- assurance levels ----------
+// Hosted mirror of forge_lang/assurance.py. Levels:
+// checked < contracted < proved, named for the evidence
+// Qasida actually computes (not SPARK's names/guarantees).
+// checked: type-checks, safe-mode runtime checks only.
+// contracted: a requires/ensures clause present, runtime
+// residue allowed. proved: contracted, plus a governing
+// effect promise of total/never_panics (verified by
+// effect_analyze above), plus zero runtime residue at
+// counted contract sites with at least one counted site
+// per clause present (no vacuous proof), plus no uncounted
+// call shape (spawn / try_call / bare fn-value reference)
+// reaching it in this program. `proved` is program-
+// relative; it does not claim the clause is the right
+// property or anything about callers outside the program.
+// Declarations: clause after `effect`, file directive
+// `assurance <level>;` stamped as a kind-59 kid
+// ("default:<level>"), `assurance partial` opts out.
+// Methods/externs/generator fns are exempt and dump as
+// undeclared. Witness order pinned: clause presence,
+// requires residue, ensures residue, effect promise
+// (residue first, so an unproved ensures is named as
+// residue, not masked by the effect shortfall it causes),
+// uncounted call shape. Erased at runtime.
+
+// [source, level]: governing assurance promise of a
+// FuncDef node; level "" when opt-out or undeclared.
+fn assurance_governing(fn_node: Node) -> [str] {
+    let clause: Node = contract_clause(fn_node, 59);
+    if clause.kind == 59 && clause.sval == "partial" {
+        return ["opt-out", ""];
+    }
+    if clause.kind == 59 && starts_with(clause.sval, "default:") {
+        return ["file-default", substr(clause.sval, 8, len(clause.sval) - 8)];
+    }
+    if clause.kind == 59 {
+        return ["declared", clause.sval];
+    }
+    return ["inferred", ""];
+}
+
+// True when node reaches target by the given uncounted
+// shape ("spawn call" / "try_call call" /
+// "fn-value reference"). Bare name references count even
+// if a local shadows the name (conservative; the Python
+// scan is the same).
+fn assurance_reaches(node: Node, target: str, shape: str) -> bool {
+    if shape == "spawn call" && node.kind == 21 && len(node.kids) > 0 && node.kids[0].kind == 35 && node.kids[0].name == target {
+        return true;
+    }
+    if shape == "try_call call" && node.kind == 35 && node.name == "try_call" && len(node.kids) > 0 && node.kids[0].kind == 34 && node.kids[0].name == target {
+        return true;
+    }
+    if shape == "fn-value reference" && node.kind == 34 && node.name == target {
+        return true;
+    }
+    let mut i: int = 0;
+    while i < len(node.kids) {
+        if assurance_reaches(node.kids[i], target, shape) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// [shape, container] of the first uncounted call shape
+// reaching target (pinned shape order, entry bodies in
+// dump order), or ["", ""] when none.
+fn assurance_uncounted(state: EffectState, target: str) -> [str] {
+    let shapes: [str] = ["spawn call", "try_call call", "fn-value reference"];
+    let mut si: int = 0;
+    while si < len(shapes) {
+        let mut i: int = 0;
+        while i < len(state.names) {
+            let fn_node: Node = state.nodes[i];
+            if len(fn_node.kids) > 0 {
+                let body: Node = fn_node.kids[len(fn_node.kids) - 1];
+                if body.kind == 9 && assurance_reaches(body, target, shapes[si]) {
+                    return [shapes[si], state.names[i]];
+                }
+            }
+            i = i + 1;
+        }
+        si = si + 1;
+    }
+    return ["", ""];
+}
+
+// Check declared assurance levels against the contract
+// counts and effect summaries; print --dump-assurance
+// lines (level, source, evidence counts) when dump.
+fn assurance_analyze(state: EffectState, counts: ContractCounts, dump: bool) -> int {
+    // Two passes: every declaration is checked before any
+    // dump line prints (the Python analysis raises before
+    // printing, and the two must agree on failure output).
+    let mut pass: int = 0;
+    while pass < 2 {
+    let mut i: int = 0;
+    while i < len(state.names) {
+        let fn_node: Node = state.nodes[i];
+        let gov: [str] = assurance_governing(fn_node);
+        let source: str = gov[0];
+        let level: str = gov[1];
+        let has_req: bool = contract_clause(fn_node, 55).kind == 55;
+        let has_ens: bool = contract_clause(fn_node, 56).kind == 56;
+        let mut rp: int = 0;
+        let mut rr: int = 0;
+        let mut ep: int = 0;
+        let mut er: int = 0;
+        let mut ci: int = 0;
+        while ci < len(counts.names) {
+            if counts.names[ci] == state.names[i] {
+                rp = counts.rp[ci];
+                rr = counts.rr[ci];
+                ep = counts.ep[ci];
+                er = counts.er[ci];
+            }
+            ci = ci + 1;
+        }
+        if pass == 0 && (level == "contracted" || level == "proved") {
+            let mut tail: str = "";
+            if !has_req && !has_ens {
+                tail = "has no requires/ensures clause (witness: no contract clause)";
+            }
+            if tail == "" && level == "proved" && has_req && rr > 0 {
+                if rr == 1 {
+                    tail = "1 requires call site is runtime-checked (witness: requires PROVED at " + itoa(rp) + " call sites, RUNTIME at " + itoa(rr) + ")";
+                } else {
+                    tail = itoa(rr) + " requires call sites are runtime-checked (witness: requires PROVED at " + itoa(rp) + " call sites, RUNTIME at " + itoa(rr) + ")";
+                }
+            }
+            if tail == "" && level == "proved" && has_req && rp + rr == 0 {
+                tail = "its requires has no counted call site in this program (witness: requires PROVED at 0 call sites, RUNTIME at 0)";
+            }
+            if tail == "" && level == "proved" && has_ens && er > 0 {
+                if er == 1 {
+                    tail = "1 ensures return site is runtime-checked (witness: ensures PROVED at " + itoa(ep) + " return sites, RUNTIME at " + itoa(er) + ")";
+                } else {
+                    tail = itoa(er) + " ensures return sites are runtime-checked (witness: ensures PROVED at " + itoa(ep) + " return sites, RUNTIME at " + itoa(er) + ")";
+                }
+            }
+            if tail == "" && level == "proved" && has_ens && ep + er == 0 {
+                tail = "its ensures has no counted return site in this program (witness: ensures PROVED at 0 return sites, RUNTIME at 0)";
+            }
+            if tail == "" && level == "proved" {
+                let elevel: str = state.declared[i];
+                if elevel == "" {
+                    let eclause: Node = contract_clause(fn_node, 57);
+                    if eclause.kind == 57 && eclause.sval == "partial" {
+                        tail = "opts out of its file effect default (witness: effect partial)";
+                    } else {
+                        tail = "has no governing effect promise (witness: no effect clause or file effect default)";
+                    }
+                } else {
+                    if elevel == "unconfined" {
+                        tail = "its governing effect promise is unconfined (witness: effect unconfined)";
+                    }
+                }
+            }
+            if tail == "" && level == "proved" {
+                let unc: [str] = assurance_uncounted(state, state.names[i]);
+                if unc[0] != "" {
+                    tail = "it is reached by an uncounted call site (witness: " + unc[0] + " in '" + unc[1] + "')";
+                }
+            }
+            if tail != "" {
+                if source == "file-default" {
+                    fail_at(fn_node.line, fn_node.col, "function '" + state.names[i] + "' falls under the file assurance default " + level + " but " + tail);
+                }
+                fail_at(fn_node.line, fn_node.col, "function '" + state.names[i] + "' declares assurance " + level + " but " + tail);
+            }
+        }
+        if pass == 1 && dump {
+            let mut shown: str = level;
+            if shown == "" {
+                if source == "opt-out" {
+                    shown = "checked";
+                } else {
+                    shown = "undeclared";
+                }
+            }
+            let mut evidence: str = "";
+            if has_req {
+                evidence = "requires PROVED " + itoa(rp) + " RUNTIME " + itoa(rr);
+            }
+            if has_ens {
+                if evidence != "" {
+                    evidence = evidence + ", ";
+                }
+                evidence = evidence + "ensures PROVED " + itoa(ep) + " RUNTIME " + itoa(er);
+            }
+            if evidence == "" {
+                evidence = "no contract clause";
+            }
+            eprintln("fn " + state.names[i] + ": " + shown + " (" + source + ") " + evidence + ", effect " + effect_level_name(state.levels[i]) + " (" + state.sources[i] + ")");
+        }
+        i = i + 1;
+    }
+    pass = pass + 1;
     }
     return 0;
 }
@@ -16814,6 +17018,12 @@ fn contract_reject_generators(prog: Node) -> int {
         if n.kind == 2 && starts_with(n.sval, "Generator<") && contract_clause(n, 57).kind == 57 && !starts_with(contract_clause(n, 57).sval, "default:") {
             fail_at(n.line, n.col, "effect clauses are not supported on generator functions in v1");
         }
+        // Same for an own assurance clause; a file-default
+        // stamp (sval "default:<level>") is exempt, like
+        // the effect stamp above.
+        if n.kind == 2 && starts_with(n.sval, "Generator<") && contract_clause(n, 59).kind == 59 && !starts_with(contract_clause(n, 59).sval, "default:") {
+            fail_at(n.line, n.col, "assurance clauses are not supported on generator functions in v1");
+        }
         i = i + 1;
     }
     return 0;
@@ -17113,7 +17323,7 @@ fn ct_set_target(c0: HChecker, target: str, mode: str, debug: bool) -> HChecker 
     return c;
 }
 
-fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, target: str, mode: str, debug: bool) -> bool {
+fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, target: str, mode: str, debug: bool) -> bool {
     let mut p: Node = expand_aliases_prog(prog);
     let mut c: HChecker = new_checker();
     c.freestanding = freestanding;
@@ -17196,6 +17406,10 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
     // --dump-effects. Runs after contract_analyze so proved
     // nodes carry their has_nul tags; erased at runtime, so
     // codegen never reads the summaries.
-    effect_analyze(c, p, dump_effects);
+    let effect_state: EffectState = effect_analyze(c, p, dump_effects);
+    // Assurance levels: declared levels checked against the
+    // contract counts and effect summaries above, plus
+    // --dump-assurance. Erased at runtime like effects.
+    assurance_analyze(effect_state, contract_counts, dump_assurance);
     return true;
 }

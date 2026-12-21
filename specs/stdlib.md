@@ -8,8 +8,9 @@
 
 Every top-level standard-library function that carries a
 contract (`requires` / `ensures`), a declared effect
-level, or a governing file effect default, and every
-struct that carries an `invariant`
+level, a governing file effect default, a declared
+assurance level, or a governing file assurance default,
+and every struct that carries an `invariant`
 clause, extracted from `forge_lang/stdlib/*.fg` so the
 promise can be read without reading the body.
 
@@ -40,6 +41,20 @@ declared / file-default / opt-out / inferred).
   unless it declares its own level or opts out with
   `effect partial`. Entries below name the file default
   where it governs; an opt-out entry says so.
+- Assurance levels (`checked` < `contracted` < `proved`)
+  state how much evidence stands behind a function's
+  promises: `checked` is type/safe-mode runtime checks
+  only, `contracted` carries a clause (runtime residue
+  allowed), `proved` additionally has a governing
+  `total`/`never_panics` effect promise and zero runtime
+  residue at counted contract sites in the program being
+  checked. `proved` is program-relative, so no stdlib
+  function declares it; stdlib adoption is `contracted`
+  where a clause already exists. A file may open with
+  `assurance <level>;` like the effect default, with
+  `assurance partial` as the per-function opt-out.
+  `qasida check --dump-assurance <file>` lists each
+  function's level with its evidence counts.
 
 - `old(expr)` inside `ensures` snapshots expr's entry
   value (scalar shapes only in v1, e.g. `old(len(xs))`,
@@ -63,6 +78,7 @@ fn atomic_write(path: str, content: str) -> bool
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `atomic_write_bytes`
 
@@ -72,6 +88,7 @@ fn atomic_write_bytes(path: str, data: [int]) -> bool
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/bisect.fg`
 
@@ -80,20 +97,24 @@ fn atomic_write_bytes(path: str, data: [int]) -> bool
 ```qasida
 fn bi_insort_int(xs: [int], x: int) -> [int]
     ensures len(result) == old(len(xs)) + 1
+    assurance contracted
 ```
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+- Declared assurance: `contracted`
 
 ### `bi_insort_str`
 
 ```qasida
 fn bi_insort_str(xs: [str], x: str) -> [str]
     ensures len(result) == old(len(xs)) + 1
+    assurance contracted
 ```
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+- Declared assurance: `contracted`
 
 ## `forge_lang/stdlib/changelog.fg`
 
@@ -105,6 +126,7 @@ fn changelog_count(changes: [str]) -> int
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `changelog_entry`
 
@@ -114,6 +136,7 @@ fn changelog_entry(version: str, date: str, changes: [str]) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/complex.fg`
 
@@ -125,6 +148,7 @@ fn cx_abs2(a: Cx) -> float
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `cx_add`
 
@@ -134,6 +158,7 @@ fn cx_add(a: Cx, b: Cx) -> Cx
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `cx_conj`
 
@@ -143,6 +168,7 @@ fn cx_conj(a: Cx) -> Cx
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `cx_mul`
 
@@ -152,6 +178,7 @@ fn cx_mul(a: Cx, b: Cx) -> Cx
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `cx_new`
 
@@ -161,6 +188,7 @@ fn cx_new(re: float, im: float) -> Cx
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `cx_scale`
 
@@ -170,6 +198,7 @@ fn cx_scale(a: Cx, s: float) -> Cx
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `cx_sub`
 
@@ -179,6 +208,7 @@ fn cx_sub(a: Cx, b: Cx) -> Cx
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/compose.fg`
 
@@ -190,6 +220,7 @@ fn compose<A, B, C>(f: fn(B) -> C, g: fn(A) -> B) -> fn(A) -> C
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `compose3`
 
@@ -199,6 +230,7 @@ fn compose3<A, B, C, D>(f: fn(C) -> D, g: fn(B) -> C, h: fn(A) -> B) -> fn(A) ->
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/counter.fg`
 
@@ -207,10 +239,12 @@ fn compose3<A, B, C, D>(f: fn(C) -> D, g: fn(B) -> C, h: fn(A) -> B) -> fn(A) ->
 ```qasida
 fn counter_inc(c: Counter, k: int) -> Counter
     ensures len(result.keys) >= old(len(c.keys)) && len(result.keys) <= old(len(c.keys)) + 1
+    assurance contracted
 ```
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+- Declared assurance: `contracted`
 
 ## `forge_lang/stdlib/curry.fg`
 
@@ -222,6 +256,7 @@ fn curry<A, B, C>(f: fn(A, B) -> C, x: A) -> fn(B) -> C
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `curry_last`
 
@@ -231,6 +266,7 @@ fn curry_last<A, B, C>(f: fn(A, B) -> C, y: B) -> fn(A) -> C
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/dbg.fg`
 
@@ -242,6 +278,7 @@ fn dbg_bool(name: str, v: bool) -> bool
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `dbg_float`
 
@@ -251,6 +288,7 @@ fn dbg_float(name: str, v: float) -> float
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `dbg_int`
 
@@ -260,6 +298,7 @@ fn dbg_int(name: str, v: int) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `dbg_str`
 
@@ -269,6 +308,7 @@ fn dbg_str(name: str, v: str) -> str
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/decimal.fg`
 
@@ -277,10 +317,12 @@ fn dbg_str(name: str, v: str) -> str
 ```qasida
 fn dec_abs(n: int) -> int
     ensures result >= 0 && (result == old(n) || result == 0 - old(n))
+    assurance contracted
 ```
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+- Declared assurance: `contracted`
 
 ## `forge_lang/stdlib/docgen.fg`
 
@@ -292,6 +334,7 @@ fn doc_api_index(name: str, sig: str) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `doc_fn_markdown`
 
@@ -301,6 +344,7 @@ fn doc_fn_markdown(name: str, sig: str, desc: str) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `doc_summary`
 
@@ -310,6 +354,7 @@ fn doc_summary(name: str, desc: str) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/docgen2.fg`
 
@@ -321,6 +366,7 @@ fn dg2_doc_with_example(name: str, sig: str, desc: str, example: str) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `dg2_example`
 
@@ -330,6 +376,7 @@ fn dg2_example(name: str, code: str) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `dg2_resolve_links`
 
@@ -339,6 +386,7 @@ fn dg2_resolve_links(text: str, names: [str]) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `dg2_xref`
 
@@ -348,6 +396,7 @@ fn dg2_xref(name: str) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/docgenhtml.fg`
 
@@ -359,6 +408,7 @@ fn dh_fn_page(name: str, sig: str, desc: str) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `dh_index_item`
 
@@ -368,6 +418,7 @@ fn dh_index_item(name: str, sig: str) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `dh_page`
 
@@ -377,6 +428,7 @@ fn dh_page(title: str, body: str) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/errcode.fg`
 
@@ -388,6 +440,7 @@ fn err_code(e: ErrCode) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `err_from_code`
 
@@ -397,6 +450,7 @@ fn err_from_code(code: int) -> ErrCode
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `err_message`
 
@@ -406,6 +460,7 @@ fn err_message(e: ErrCode) -> str
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `err_name`
 
@@ -415,6 +470,7 @@ fn err_name(e: ErrCode) -> str
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `read_bytes_err`
 
@@ -424,6 +480,7 @@ fn read_bytes_err(path: str) -> Result<[int], ErrCode>
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `read_file_err`
 
@@ -433,6 +490,7 @@ fn read_file_err(path: str) -> Result<str, ErrCode>
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `write_bytes_err`
 
@@ -442,6 +500,7 @@ fn write_bytes_err(path: str, data: [int]) -> Result<bool, ErrCode>
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `write_file_err`
 
@@ -451,6 +510,7 @@ fn write_file_err(path: str, content: str) -> Result<bool, ErrCode>
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/errexplain.fg`
 
@@ -462,6 +522,7 @@ fn explain_error(code: str) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `has_explanation`
 
@@ -471,6 +532,7 @@ fn has_explanation(code: str) -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `known_codes`
 
@@ -480,6 +542,7 @@ fn known_codes() -> [str]
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/fileperms.fg`
 
@@ -491,6 +554,7 @@ fn perm_chown(path: str, uid: int, gid: int) -> ErrCode
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `perm_gid`
 
@@ -500,6 +564,7 @@ fn perm_gid(path: str) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `perm_is_dir`
 
@@ -509,6 +574,7 @@ fn perm_is_dir(path: str) -> bool
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `perm_mode`
 
@@ -518,6 +584,7 @@ fn perm_mode(path: str) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `perm_set`
 
@@ -527,6 +594,7 @@ fn perm_set(path: str, mode: int) -> ErrCode
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `perm_uid`
 
@@ -536,6 +604,7 @@ fn perm_uid(path: str) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/functools.fg`
 
@@ -547,6 +616,7 @@ fn ft_const<A>(v: A) -> fn(int) -> A
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ft_flip`
 
@@ -556,6 +626,7 @@ fn ft_flip<A, B, C>(f: fn(A, B) -> C) -> fn(B, A) -> C
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ft_identity`
 
@@ -565,6 +636,7 @@ fn ft_identity<T>(x: T) -> T
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ft_partial_int`
 
@@ -574,6 +646,7 @@ fn ft_partial_int(f: fn(int, int) -> int, a: int) -> fn(int) -> int
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ft_pipe`
 
@@ -583,6 +656,7 @@ fn ft_pipe<A, B, C>(f: fn(A) -> B, g: fn(B) -> C) -> fn(A) -> C
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/geo.fg`
 
@@ -594,6 +668,7 @@ fn geo_cos(x: float) -> float
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `geo_haversine_km`
 
@@ -603,6 +678,7 @@ fn geo_haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `geo_in_box`
 
@@ -612,6 +688,7 @@ fn geo_in_box(lat: float, lon: float, lat_min: float, lat_max: float, lon_min: f
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `geo_rad`
 
@@ -621,6 +698,7 @@ fn geo_rad(deg: float) -> float
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `geo_sin`
 
@@ -630,6 +708,7 @@ fn geo_sin(x: float) -> float
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/guard.fg`
 
@@ -641,6 +720,7 @@ fn guard_false(cond: bool, msg: str) -> Result<int, str>
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `guard_ok`
 
@@ -650,6 +730,7 @@ fn guard_ok(r: Result<int, str>) -> Result<int, str>
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `guard_positive`
 
@@ -659,6 +740,7 @@ fn guard_positive(n: int, msg: str) -> Result<int, str>
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `guard_true`
 
@@ -668,6 +750,7 @@ fn guard_true(cond: bool, msg: str) -> Result<int, str>
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/links.fg`
 
@@ -679,6 +762,7 @@ fn link_create(target: str, linkpath: str) -> bool
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `link_read`
 
@@ -688,6 +772,7 @@ fn link_read(linkpath: str) -> Result<str, int>
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/log.fg`
 
@@ -699,6 +784,7 @@ fn log_debug(msg: str) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `log_error`
 
@@ -708,6 +794,7 @@ fn log_error(msg: str) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `log_info`
 
@@ -717,6 +804,7 @@ fn log_info(msg: str) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `log_warn`
 
@@ -726,6 +814,7 @@ fn log_warn(msg: str) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `logger_log`
 
@@ -735,6 +824,7 @@ fn logger_log(lg: Logger, level: int, msg: str) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `logger_new`
 
@@ -744,6 +834,7 @@ fn logger_new(level: int) -> Logger
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/logfmt.fg`
 
@@ -755,6 +846,7 @@ fn lf_emit(min_level: int, level: int, msg: str, k1: str, v1: str) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `lf_format`
 
@@ -764,6 +856,7 @@ fn lf_format(level: int, msg: str, k1: str, v1: str) -> str
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `lf_format2`
 
@@ -773,6 +866,7 @@ fn lf_format2(level: int, msg: str, k1: str, v1: str, k2: str, v2: str) -> str
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `lf_level_name`
 
@@ -782,6 +876,7 @@ fn lf_level_name(level: int) -> str
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/logrot.fg`
 
@@ -793,6 +888,7 @@ fn lr_add(r: LogRot, line: str) -> LrOut
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `lr_len`
 
@@ -802,6 +898,7 @@ fn lr_len(r: LogRot) -> int
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `lr_lines`
 
@@ -811,6 +908,7 @@ fn lr_lines(r: LogRot) -> [str]
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `lr_new`
 
@@ -820,6 +918,7 @@ fn lr_new(max_lines: int) -> LogRot
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/naninf.fg`
 
@@ -831,6 +930,7 @@ fn ni_classify(x: float) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ni_is_finite`
 
@@ -840,6 +940,7 @@ fn ni_is_finite(x: float) -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ni_is_inf`
 
@@ -849,6 +950,7 @@ fn ni_is_inf(x: float) -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ni_is_nan`
 
@@ -858,6 +960,7 @@ fn ni_is_nan(x: float) -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ni_sign`
 
@@ -867,6 +970,7 @@ fn ni_sign(x: float) -> int
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/operator.fg`
 
@@ -875,10 +979,12 @@ fn ni_sign(x: float) -> int
 ```qasida
 fn op_div(a: int, b: int) -> int
     requires b != 0
+    assurance contracted
 ```
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+- Declared assurance: `contracted`
 
 ### `op_getitem_int`
 
@@ -886,10 +992,12 @@ fn op_div(a: int, b: int) -> int
 fn op_getitem_int(xs: [int], i: int) -> int
     requires i >= 0 && i < len(xs)
     ensures result == xs[i]
+    assurance contracted
 ```
 
 - Declared effect: none
 - Inferred effect: `total`
+- Declared assurance: `contracted`
 
 ### `op_getitem_str`
 
@@ -897,20 +1005,24 @@ fn op_getitem_int(xs: [int], i: int) -> int
 fn op_getitem_str(xs: [str], i: int) -> str
     requires i >= 0 && i < len(xs)
     ensures result == xs[i]
+    assurance contracted
 ```
 
 - Declared effect: none
 - Inferred effect: `total`
+- Declared assurance: `contracted`
 
 ### `op_mod`
 
 ```qasida
 fn op_mod(a: int, b: int) -> int
     requires b != 0
+    assurance contracted
 ```
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+- Declared assurance: `contracted`
 
 ## `forge_lang/stdlib/option.fg`
 
@@ -922,6 +1034,7 @@ fn opt_some<T>(v: T) -> Option<T>
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `opt_value_or`
 
@@ -931,6 +1044,7 @@ fn opt_value_or<T>(o: Option<T>, fallback: T) -> T
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/physics2d.fg`
 
@@ -942,6 +1056,7 @@ fn phys_aabb_hit(ax: float, ay: float, aw: float, ah: float, bx: float, by: floa
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `phys_floor_bounce`
 
@@ -951,6 +1066,7 @@ fn phys_floor_bounce(b: Body, restitution: float) -> Body
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `phys_new`
 
@@ -960,6 +1076,7 @@ fn phys_new(x: float, y: float, vx: float, vy: float) -> Body
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `phys_step`
 
@@ -969,6 +1086,7 @@ fn phys_step(b: Body, dt: float, gravity: float) -> Body
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/result.fg`
 
@@ -980,6 +1098,7 @@ fn result_value_or<T, E>(r: Result<T, E>, fallback: T) -> T
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/sentinel.fg`
 
@@ -991,6 +1110,7 @@ fn is_eof_read(r: Result<str, ErrCode>) -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `is_not_found`
 
@@ -1000,6 +1120,7 @@ fn is_not_found(e: ErrCode) -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `is_sentinel`
 
@@ -1009,6 +1130,7 @@ fn is_sentinel(e: ErrCode) -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `is_timeout`
 
@@ -1018,6 +1140,7 @@ fn is_timeout(e: ErrCode) -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `sent_not_found`
 
@@ -1027,6 +1150,7 @@ fn sent_not_found() -> ErrCode
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `sent_timeout`
 
@@ -1036,6 +1160,7 @@ fn sent_timeout() -> ErrCode
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `sentinel_name`
 
@@ -1045,6 +1170,7 @@ fn sentinel_name(e: ErrCode) -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/slice.fg`
 
@@ -1058,6 +1184,7 @@ fn slice_get(s: Slice, i: int) -> int
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+- Declared assurance: `contracted` (file default)
 
 ### `slice_len`
 
@@ -1068,6 +1195,7 @@ fn slice_len(s: Slice) -> int
 
 - Declared effect: none
 - Inferred effect: `total`
+- Declared assurance: `contracted` (file default)
 
 ### `slice_of`
 
@@ -1079,6 +1207,7 @@ fn slice_of(arr: [int], off: int, len: int) -> Slice
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+- Declared assurance: `contracted` (file default)
 
 ### `slice_set`
 
@@ -1090,6 +1219,7 @@ fn slice_set(s: Slice, i: int, v: int) -> Slice
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+- Declared assurance: `contracted` (file default)
 
 ### `slice_sub`
 
@@ -1101,6 +1231,7 @@ fn slice_sub(s: Slice, off: int, len: int) -> Slice
 
 - Declared effect: none
 - Inferred effect: `unconfined`
+- Declared assurance: `contracted` (file default)
 
 ## `forge_lang/stdlib/sso.fg`
 
@@ -1112,6 +1243,7 @@ fn ss_cap(s: Sso) -> int
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ss_inline`
 
@@ -1121,6 +1253,7 @@ fn ss_inline(s: Sso) -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ss_len`
 
@@ -1130,6 +1263,7 @@ fn ss_len(s: Sso) -> int
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `ss_new`
 
@@ -1139,6 +1273,7 @@ fn ss_new(s: str) -> Sso
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/test.fg`
 
@@ -1150,6 +1285,7 @@ fn check(name: str, cond: bool) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `check_close`
 
@@ -1159,6 +1295,7 @@ fn check_close(name: str, got: float, want: float, tol: float) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `check_eq_int`
 
@@ -1168,6 +1305,7 @@ fn check_eq_int(name: str, got: int, want: int) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ### `check_eq_str`
 
@@ -1177,6 +1315,7 @@ fn check_eq_str(name: str, got: str, want: str) -> int
 
 - Declared effect: `never_panics` (file default)
 - Inferred effect: `never_panics`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/version_info.fg`
 
@@ -1188,6 +1327,7 @@ fn feature_freestanding() -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `feature_gc`
 
@@ -1197,6 +1337,7 @@ fn feature_gc() -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `feature_self_hosted`
 
@@ -1206,6 +1347,7 @@ fn feature_self_hosted() -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `feature_wasm`
 
@@ -1215,6 +1357,7 @@ fn feature_wasm() -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `version_at_least`
 
@@ -1224,6 +1367,7 @@ fn version_at_least(maj: int, min: int) -> bool
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `version_code`
 
@@ -1233,6 +1377,7 @@ fn version_code() -> int
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `version_major`
 
@@ -1242,6 +1387,7 @@ fn version_major() -> int
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `version_minor`
 
@@ -1251,6 +1397,7 @@ fn version_minor() -> int
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `version_patch`
 
@@ -1260,6 +1407,7 @@ fn version_patch() -> int
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ### `version_string`
 
@@ -1269,6 +1417,7 @@ fn version_string() -> str
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
 
 ## `forge_lang/stdlib/color.fg` — invariant structs
 

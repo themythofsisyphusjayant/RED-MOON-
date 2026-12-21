@@ -291,14 +291,75 @@ the ladder. Declarations are top-level only in v1;
 methods, generics (one template summary), and closures
 are inferred under the rules in the design brief.
 
-### 6d. Specs separation
+### 6d. Assurance levels
+
+A top-level function may declare an assurance level —
+`assurance checked`, `assurance contracted`, or
+`assurance proved` — between its return type and body,
+after any `requires`/`ensures`/`effect` clauses (that
+order is pinned), or a whole file may open with
+`assurance <level>;` among the imports, before the first
+declaration, holding every top-level non-extern function
+defined in that file to the level unless it declares its
+own level or opts out with `assurance partial` (not a
+level; a named error without a file default, and as a
+directive). Defaults never leak across imports. Methods,
+externs, closures, nested functions, trait methods and
+generator functions reject an assurance clause by name
+and are exempt from a file default (the v1 declaration
+scope); generics are judged once, on the template.
+
+The levels are exact claims about evidence the checker
+already computes, named for that evidence (not SPARK's
+Bronze/Silver/Gold/Platinum, whose guarantees Qasida does
+not make). `checked`: the function type-checks and its
+safe-mode arithmetic/indexing/division are runtime-
+checked; every compiling function qualifies, so it is a
+floor, not a promise. `contracted`: the function carries
+a `requires` and/or `ensures` clause, runtime-checked in
+safe mode wherever the prover does not discharge it;
+runtime residue is allowed, and a struct `invariant`
+alone does not count in v1. `proved`: contracted, plus a
+governing effect promise of `total` or `never_panics`
+(own clause or file effect default, already verified by
+effect inference; `effect partial` and `unconfined` do
+not count), plus zero runtime residue for the declared
+clauses at counted contract sites with at least one
+counted site per clause present (no vacuous proof), plus
+no uncounted call shape (`spawn`, `try_call`, or a bare
+fn-value reference) reaching it in this program. A
+declaration the evidence does not meet is a checker error
+naming the function, the level, and the first witness in
+pinned order (clause presence, requires residue, ensures
+residue, effect promise, uncounted call shape);
+declaring a weaker level is allowed. `qasida check
+--dump-assurance` prints one `fn name: level (source)`
+line per function and method to stderr, with the
+per-clause proved/runtime counts and the inferred effect
+level and source as evidence, byte-identically in both
+compilers; undeclared functions and exempt shapes dump
+as `undeclared (inferred)`, an opt-out as
+`checked (opt-out)`. Levels are erased at runtime, the
+checker enforces declarations in fast mode too, and they
+describe safe-mode evidence in both modes. `proved` is
+program-relative: it claims every counted site in this
+program is discharged and no semantic panic is reachable
+under the precondition (ambient OOM/stack failure
+excluded), nothing about callers outside the program,
+the rightness of the clause, or invariant residue. No
+stdlib function declares `proved`; stdlib adoption is
+`contracted` where a clause already exists.
+
+### 6e. Specs separation
 
 The contracted standard-library surface lives apart from
 the code: `specs/stdlib.md` lists every top-level stdlib
-function carrying a contract, a declared effect level, or
-a governing file effect default —
-signature, `requires`/`ensures` clauses, declared level
-and inferred level — and every struct carrying an
+function carrying a contract, a declared effect level, a
+governing file effect default, a declared assurance
+level, or a governing file assurance default —
+signature, `requires`/`ensures` clauses, declared and
+inferred effect levels, declared assurance level — and
+every struct carrying an
 `invariant` clause, so the promise can be read without
 reading the body. It is generated from the `.fg` sources
 by `python3 tools/gen_specs.py` (real parser, clause text

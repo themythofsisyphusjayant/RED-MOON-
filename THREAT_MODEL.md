@@ -1,19 +1,23 @@
 # Threat model — Qasida
 
 Written 21 Dec 2026, against RED-MOON- main `1e4c66f5`
-(file-level effect defaults). This document states what
+(file-level effect defaults); assurance levels added the
+same day against `6f4672c1` (threat model). This document
+states what
 Qasida's safety machinery does and does not guarantee, what
 you have to trust for those guarantees to mean anything, and
 the known holes, named. It is the honest companion to the
 contracts / effect-levels work (contracts `36a1eb53`,
 effects `e0584c4b`, specs separation `3bb8ae17`, agent skill
 `c78f0a8e`, fast compile `27df13cf`, invariants `541eb73e`,
-old/new `48f847d1`, file-level effects `1e4c66f5`).
+old/new `48f847d1`, file-level effects `1e4c66f5`, this
+document `6f4672c1`).
 
 Plain version first: **Qasida is a checked-promise language,
 not a verified language.** In safe mode (the default) the
 promises you write — `requires` / `ensures` contracts,
-struct `invariant` clauses, effect levels — are enforced:
+struct `invariant` clauses, effect levels, assurance
+levels — are enforced:
 proved at compile time where a small prover can prove them,
 runtime-checked with blame everywhere else. Nothing here is
 a proof assistant, there are no dependent types, and the
@@ -69,6 +73,28 @@ Non-goals).
   runtime; they describe safe-mode semantics in both modes.
   Ambient out-of-memory and stack overflow are outside the
   ladder: a `total` function can still die of those.
+- **Assurance levels are checked against the evidence.**
+  A function (or a whole file, with `assurance <level>;`)
+  may declare `checked < contracted < proved`.
+  `checked` claims only type-checking plus safe-mode
+  runtime checks — every compiling function qualifies, so
+  it is a floor, not a promise. `contracted` requires a
+  `requires`/`ensures` clause, runtime-checked wherever
+  the prover does not discharge it; residue is allowed.
+  `proved` additionally requires a governing
+  `total`/`never_panics` effect promise, zero runtime
+  residue at counted contract sites (at least one counted
+  site per clause present — no vacuous proof), and no
+  uncounted call shape (`spawn`, `try_call`, bare
+  fn-value reference) reaching it in this program. A
+  declaration the evidence does not meet is a checker
+  error naming the first witness; `--dump-assurance`
+  prints each level with its evidence counts. The names
+  are Qasida's own, deliberately not SPARK's
+  Bronze/Silver/Gold/Platinum: the guarantees are narrower
+  and must not borrow SPARK's authority. Levels are
+  erased at runtime and still enforced by the checker in
+  fast mode.
 - **No null, no implicit conversion, immutable by
   default.** If a program type-checks, its types mean what
   they say; absence is `Option` / `Result`, casts are
@@ -91,6 +117,21 @@ Non-goals).
   reject contract/effect clauses by name, so code in those
   shapes carries no written promise (methods are still
   effect-inferred and dumped).
+- **`proved` is program-relative, not a property of the
+  function text.** It claims that in the program being
+  checked, every counted contract site is discharged at
+  compile time and no semantic panic is reachable under
+  the precondition. Adding a caller that cannot prove the
+  `requires`, or a `spawn`/`try_call`/fn-value use, breaks
+  the declaration in that program — by design, with a
+  witness. It says nothing about callers outside the
+  program (a future caller breaking `requires` still meets
+  the runtime entry check; elision is per proved site,
+  never deletion), nothing about whether the clause is
+  the right property, and it does not count invariant
+  residue. For that reason no stdlib function declares
+  `proved`: a library cannot control its callers'
+  evidence. Stdlib adoption is `contracted` only.
 - **Fast mode trusts promises.** `--mode fast` is an
   explicit opt-in for hot code already validated in safe
   mode: unchecked arithmetic/indexing, and contract and
@@ -183,7 +224,7 @@ to hold. This is the whole list, as far as we know it:
    incomplete (Known holes).
 6. **The Step-6 emitted-C cache** (`/tmp/qasida_cache`,
    hosted compiler). Cache keys carry a version + epoch
-   literal (currently `step6g`, bumped on any hosted
+   literal (currently `step6h`, bumped on any hosted
    compiler change) plus flags and file fingerprints. A
    stale epoch can serve C emitted by an older compiler;
    the epoch bump rule and stale-cache probes in the slice
@@ -294,13 +335,16 @@ source, its commit is cited.
    `old()` is rejected with the rest. The prover seeds only
    `old(p) == p` for scalar parameters; other `old()` terms
    are runtime-checked, not proved.
-7. **Methods are exempt from file effect defaults and
-   cannot carry contracts.** File-level defaults govern
-   top-level non-extern functions only; methods, externs,
-   closures, and generator functions are inferred-only
-   (file effects `1e4c66f5`). A method-heavy module under
-   `effect total;` therefore has its methods described by
-   inference in the dump, not held to the file's promise.
+7. **Methods are exempt from file defaults and cannot
+   carry contracts.** File-level effect and assurance
+   defaults govern top-level non-extern functions only;
+   methods, externs, closures, and generator functions
+   are inferred/undeclared-only (file effects `1e4c66f5`;
+   assurance levels follow the same scope). A method-heavy
+   module under `effect total;` or
+   `assurance contracted;` therefore has its methods
+   described by inference in the dump, not held to the
+   file's promise.
 8. **`try_call` returning a struct fails C compilation.**
    Pre-existing, verified with a plain struct, with or
    without invariants (invariants `541eb73e`). It fails
@@ -376,6 +420,10 @@ source, its commit is cited.
 - `python3 forge.py check --dump-effects prog.fg` — every
   function's inferred level and governing source
   (`declared` / `file-default` / `opt-out` / `inferred`).
+- `python3 forge.py check --dump-assurance prog.fg` — every
+  function's declared assurance level and source, with
+  the contract-site counts and inferred effect level the
+  claim stands on.
 - `python3 forge.py --python check prog.fg` — the same
   check through the reference compiler; dumps are
   byte-identical between compilers, and a disagreement is
@@ -386,7 +434,8 @@ source, its commit is cited.
 - The slice tests name their surfaces:
   `tests/test_contracts_v1.py`, `test_effects_v1.py`,
   `test_invariants_v1.py`, `test_oldnew_v1.py`,
-  `test_file_effects_v1.py`, `test_agent_skill_v1.py`
+  `test_file_effects_v1.py`, `test_assurance_v1.py`,
+  `test_agent_skill_v1.py`
   (extracts and runs every skill example under both
   compilers). Each landed green under both compilers at
   its commit, cited at the top of this document.
@@ -419,8 +468,9 @@ source, its commit is cited.
   flag.
 - **Not a Rust/Go replacement, kernel language, browser
   language, or ML-ecosystem rival** (README). The Top-500
-  catalog stands at HAVE 428/500; contracts and effect
-  levels are positioning and safety work, not catalog
+  catalog stands at HAVE 428/500; contracts, effect
+  levels and assurance levels are positioning and safety
+  work, not catalog
   items, and this document does not move that count.
 - **Not finished.** v1 limits above (top-level-only
   clauses, snapshot-safe `old()`, method exemption, the

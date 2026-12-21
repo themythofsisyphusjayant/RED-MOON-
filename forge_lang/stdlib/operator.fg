@@ -12,12 +12,14 @@ fn op_mul(a: int, b: int) -> int {
 
 fn op_div(a: int, b: int) -> int
     requires b != 0
+    assurance contracted
 {
     return a / b;
 }
 
 fn op_mod(a: int, b: int) -> int
     requires b != 0
+    assurance contracted
 {
     return a % b;
 }
@@ -57,6 +59,7 @@ fn op_concat(a: str, b: str) -> str {
 fn op_getitem_int(xs: [int], i: int) -> int
     requires i >= 0 && i < len(xs)
     ensures result == xs[i]
+    assurance contracted
 {
     return xs[i];
 }
@@ -64,6 +67,7 @@ fn op_getitem_int(xs: [int], i: int) -> int
 fn op_getitem_str(xs: [str], i: int) -> str
     requires i >= 0 && i < len(xs)
     ensures result == xs[i]
+    assurance contracted
 {
     return xs[i];
 }

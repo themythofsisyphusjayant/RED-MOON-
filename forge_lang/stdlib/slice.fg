@@ -1,3 +1,5 @@
+assurance contracted;
+
 struct Slice {
     arr: [int];
     off: int;
