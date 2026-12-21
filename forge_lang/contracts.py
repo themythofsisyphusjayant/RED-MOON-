@@ -94,6 +94,94 @@ def display_name(fn):
 
 
 # ------------------------------------------------------------------
+# Old/new v1: old(expr) in ensures snapshots expr's entry value.
+# The snapshot is a value copy of a snapshot-safe type (checker
+# enforced: scalars and structs/tuples/enums of scalars — a
+# shallow copy of an array/str-bearing value would alias mutable
+# state, so those are named rejections, not snapshots).
+# ------------------------------------------------------------------
+
+def is_old_call(expr):
+    return (isinstance(expr, A.Call) and expr.name == "old"
+            and len(expr.args) == 1)
+
+
+def old_exprs(ensures):
+    """Distinct old(...) inner expressions of an ensures clause,
+    deduplicated by canonical text, first-appearance order.
+    These are the entry snapshots codegen emits."""
+    out = []
+    seen = set()
+
+    def walk(node):
+        if is_old_call(node):
+            key = clause_text(node.args[0])
+            if key not in seen:
+                seen.add(key)
+                out.append(node.args[0])
+            return
+        if isinstance(node, (list, tuple)):
+            for x in node:
+                walk(x)
+        elif hasattr(node, "__dict__"):
+            for v in vars(node).values():
+                if isinstance(v, (list, tuple)) \
+                        or hasattr(v, "__dict__"):
+                    walk(v)
+
+    if ensures is not None:
+        walk(ensures)
+    return out
+
+
+def _expr_vars(expr, out=None):
+    if out is None:
+        out = set()
+    if isinstance(expr, A.Var):
+        out.add(expr.name)
+    if isinstance(expr, (list, tuple)):
+        for x in expr:
+            _expr_vars(x, out)
+    elif hasattr(expr, "__dict__"):
+        for v in vars(expr).values():
+            if isinstance(v, (list, tuple)) \
+                    or hasattr(v, "__dict__"):
+                _expr_vars(v, out)
+    return out
+
+
+def old_is_stable(expr, param_names):
+    """expr's value cannot change between entry and return:
+    built from parameters by field/tuple reads and arithmetic,
+    with no index read (alias element mutation) and no len()
+    (push grows the local header). Only then may the prover
+    seed old(expr) == expr."""
+    if isinstance(expr, A.Index):
+        return False
+    if isinstance(expr, A.Call):
+        return False
+    if isinstance(expr, A.Var):
+        return expr.name in param_names
+    if isinstance(expr, (list, tuple)):
+        return all(old_is_stable(x, param_names) for x in expr)
+    if hasattr(expr, "__dict__"):
+        return all(old_is_stable(v, param_names)
+                   for v in vars(expr).values()
+                   if isinstance(v, (list, tuple))
+                   or hasattr(v, "__dict__"))
+    return True
+
+
+def _subst_applies(expr, subst):
+    """A call-site substitution maps one of expr's variables:
+    old(param) in a callee ensures then denotes the argument's
+    value at the call, i.e. the substituted form itself."""
+    if not subst:
+        return False
+    return bool(_expr_vars(expr) & set(subst))
+
+
+# ------------------------------------------------------------------
 # Terms and linear forms. A form is (term, offset): value =
 # term + offset. The constant term is "0". subst maps a parameter
 # name (or "len(param)") to a form, and subst_bool maps a name to
@@ -113,9 +201,26 @@ def render_term(expr, subst=None):
         return str(expr.value)
     if isinstance(expr, A.BoolLit):
         return "true" if expr.value else "false"
+    if is_old_call(expr):
+        if _subst_applies(expr.args[0], subst):
+            return render_term(expr.args[0], subst)
+        return "old(" + render_term(expr.args[0], subst) + ")"
     if isinstance(expr, A.FieldAccess):
+        if is_old_call(expr.base):
+            # old(p).x is old(p.x): the snapshot is a value copy.
+            inner = A.FieldAccess(expr.base.args[0], expr.field,
+                                  expr.line, expr.col)
+            if _subst_applies(inner, subst):
+                return render_term(inner, subst)
+            return "old(" + render_term(inner, subst) + ")"
         return render_term(expr.base, subst) + "." + expr.field
     if isinstance(expr, A.TupleIndex):
+        if is_old_call(expr.base):
+            inner = A.TupleIndex(expr.base.args[0], expr.index,
+                                 expr.line, expr.col)
+            if _subst_applies(inner, subst):
+                return render_term(inner, subst)
+            return "old(" + render_term(inner, subst) + ")"
         return render_term(expr.base, subst) + "." + str(expr.index)
     if isinstance(expr, A.Index):
         return (render_term(expr.base, subst) + "["
@@ -154,6 +259,10 @@ def linear_form(expr, subst=None):
         if isinstance(arg, A.StrLit):
             return ("0", len(arg.value))
         return ("len(" + render_term(arg, subst) + ")", 0)
+    if is_old_call(expr):
+        if _subst_applies(expr.args[0], subst):
+            return linear_form(expr.args[0], subst)
+        return (render_term(expr, subst), 0)
     if isinstance(expr, (A.FieldAccess, A.TupleIndex, A.Index)):
         return (render_term(expr, subst), 0)
     if isinstance(expr, A.BinOp) and expr.op in ("+", "-"):
@@ -243,7 +352,8 @@ def _collect_facts(expr, truth, subst, edges, diseqs, bool_facts):
         if left is not None and right is not None:
             _comparison_edges(op, left, right, edges, diseqs)
         return
-    if isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex)):
+    if isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex)) \
+            or is_old_call(expr):
         bool_facts.add((render_term(expr, subst), truth))
 
 
@@ -342,8 +452,10 @@ class Prover:
             # Bool equality against a literal / substituted bool.
             for side, other in ((expr.left, expr.right),
                                 (expr.right, expr.left)):
-                if isinstance(side, A.BoolLit) and isinstance(
-                        other, (A.Var, A.FieldAccess, A.TupleIndex)):
+                if isinstance(side, A.BoolLit) and (
+                        isinstance(other, (A.Var, A.FieldAccess,
+                                           A.TupleIndex))
+                        or is_old_call(other)):
                     got = self._bool_value(other, subst, subst_bool)
                     if got is not None:
                         return (got == side.value) if op == "==" else \
@@ -383,7 +495,8 @@ class Prover:
                         return True
                 return False
             return False
-        if isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex)):
+        if isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex)) \
+                or is_old_call(expr):
             got = self._bool_value(expr, subst, subst_bool)
             return got is not None and got == truth
         return False
@@ -473,7 +586,7 @@ def _assigned_vars(node, out=None):
 
 def _has_call(node):
     if isinstance(node, (A.Call, A.MethodCall, A.IndirectCall)):
-        if isinstance(node, A.Call) and node.name == "len":
+        if isinstance(node, A.Call) and node.name in ("len", "old"):
             return any(_has_call(a) for a in node.args)
         return True
     if isinstance(node, (list, tuple)):
@@ -618,6 +731,20 @@ class ContractAnalysis:
                 ptype, A.Var(pname, fn.line, fn.col))
             if fact is not None:
                 facts.append(fact)
+        # Old/new v1: a stable snapshot equals its expression
+        # at every point (params immutable, field reads of a
+        # struct param cannot change). Index/len snapshots get
+        # no such fact: alias mutation and push change them.
+        if getattr(fn, "ensures", None) is not None:
+            param_names = {n for n, _t in fn.params}
+            for inner in old_exprs(fn.ensures):
+                if old_is_stable(inner, param_names):
+                    eq = A.BinOp(
+                        "==",
+                        A.Call("old", [inner], inner.line,
+                               inner.col),
+                        inner, inner.line, inner.col)
+                    facts.append((eq, True, None))
         self._walk_block(fn.body, facts, fn, self._counted(fn))
 
     def _walk_block(self, block, facts, fn, counted):

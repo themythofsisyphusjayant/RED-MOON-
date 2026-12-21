@@ -419,7 +419,34 @@ Contract rules that matter:
   is an error.
 - Clause expressions are pure: parameters, `result` (in
   `ensures`), literals, arithmetic, comparisons, `len(...)`,
-  field/index reads. No calls, no `old(...)`.
+  field/index reads. No calls. Inside `ensures` only,
+  `old(expr)` snapshots expr's entry value so `result` can
+  be promised against it (`ensures result == old(len(xs)) + 1`).
+  Snapshot-safe types only in v1 (scalars and structs of
+  scalars): `old(xs)` on an array, `old(s)` on a string and
+  structs containing them are named rejections — snapshot
+  `old(len(xs))`, `old(xs[i])` or `old(a.balance)` instead.
+  `old()` in `requires`/the body, `old(result)` and nested
+  `old(old(x))` are named errors; fast mode strips
+  snapshots with the contract checks.
+
+```qasida
+// expect: 4
+// expect: 3
+fn grow(xs: [int], v: int) -> int
+    ensures result == old(len(xs)) + 1
+{
+    push(xs, v);
+    return len(xs);
+}
+
+fn main() -> int {
+    let xs: [int] = [10, 20, 30];
+    println(grow(xs, 40));
+    println(len(xs));
+    return 0;
+}
+```
 - A struct may carry one `invariant` clause after its
   fields: a pure bool expression over the fields by bare
   name (`result` is not available; generic structs reject

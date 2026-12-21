@@ -22,7 +22,7 @@ fn slice_get(s: Slice, i: int) -> int
 
 fn slice_set(s: Slice, i: int, v: int) -> Slice
     requires i >= 0 && i < s.len
-    ensures result.len == s.len
+    ensures result.len == old(s.len)
 {
     let mut a = s.arr;
     a[s.off + i] = v;

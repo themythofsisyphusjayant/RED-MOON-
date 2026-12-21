@@ -295,7 +295,7 @@ fn import_source(path: str, dir: str) -> str {
 // program returns the previously emitted C verbatim, skipping
 // load + check + infer + codegen. See speed/step6_design.md.
 //
-// CACHE EPOCH RULE: bump the "step6e" literal in cache_prefix (and
+// CACHE EPOCH RULE: bump the "step6f" literal in cache_prefix (and
 // the seed constants in cache_seeds) on ANY change to the hosted
 // compiler sources. A stale epoch can serve C from an older
 // compiler. The version string is the backstop; the epoch is the
@@ -390,9 +390,9 @@ fn cache_digits_only(s: str) -> bool {
 // K1/K2 seeds, folding the freestanding flag, mode, and the Fix 1
 // B0 measurement toggles in so different flags never share a cache
 // filename. Bump the seed constants with the epoch (see the rule above).
-// (Epoch step6e, Invariants v1: hosted compiler gained
-// struct invariant clauses, construction/assignment checks,
-// and invariant prover facts. Epoch step6d was Contracts v1.)
+// (Epoch step6f, Old/new v1: hosted compiler gained old()
+// entry snapshots in ensures. Epoch step6e was Invariants v1,
+// step6d was Contracts v1.)
 // #47 backtraces: debug joins the mix (dbg*16) so a debug compile
 // gets a DIFFERENT cache filename from a release compile of the
 // same source — otherwise a debug store would clobber the release
@@ -423,7 +423,7 @@ fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflo
     return [k1, k2];
 }
 
-// Fingerprint prefix: version + epoch + flags. Bump "step6e" on
+// Fingerprint prefix: version + epoch + flags. Bump "step6f" on
 // ANY hosted-compiler change (see the rule above).
 // #47 backtraces: the debug flag joins the prefix (|dbg=0/1) so
 // old entries (no dbg segment) miss and debug/release entries
@@ -445,7 +445,7 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
     if debug {
         dbg = 1;
     }
-    return "QASIDA6|2.4.0|step6e|fs=" + itoa(fs) + "|mode=" + mode + "|nb=" + itoa(nb) + "|no=" + itoa(no) + "|dbg=" + itoa(dbg) + "|";
+    return "QASIDA6|2.4.0|step6f|fs=" + itoa(fs) + "|mode=" + mode + "|nb=" + itoa(nb) + "|no=" + itoa(no) + "|dbg=" + itoa(dbg) + "|";
 }
 
 // Best-effort file write for cache files: try the write, and if

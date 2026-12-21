@@ -189,6 +189,9 @@ class Codegen:
         self.func_contracts = {fn.name: fn for fn in program.funcs}
         self._current_contract_fn = None
         self._in_ensures = False
+        # Old/new v1: canonical old(expr) text -> snapshot temp
+        # name, for the function being generated.
+        self._old_temps = {}
         # Invariants v1: invariant struct defs by name, and the
         # clause-generation mapping (bare field name -> field
         # read on _inv_base) while an invariant clause is being
@@ -2169,6 +2172,7 @@ class Codegen:
         self.current_fn = fn_lambda_name(lid)
         self._current_contract_fn = None
         self._in_ensures = False
+        self._old_temps = {}
         self.moved_fields = set()
         self.drop_receiver = None
         self._check_cache = {}
@@ -2465,6 +2469,7 @@ class Codegen:
         self.current_fn = fn.name
         self._current_contract_fn = fn
         self._in_ensures = False
+        self._old_temps = {}
         self.moved_fields = set()
         # Destructor hooks (Top-500 #33): a drop method's own
         # receiver parameter must not hook on its return free,
@@ -2564,6 +2569,27 @@ class Codegen:
                 self.emit_contract_check(
                     fn.requires, "__forge_contract_site",
                     guard_site=True)
+        # Old/new v1: entry snapshots for old(expr) in ensures,
+        # after the requires check (caller blame first), safe
+        # mode only — fast mode strips the residue, snapshots
+        # included. A fault while snapshotting is the ensures
+        # contract failure (callee blame) via forge_contract_ctx.
+        # Snapshot types are value types (checker-enforced), so
+        # the temp owns nothing and needs no free.
+        if self.mode == "safe" and \
+                getattr(fn, "ensures", None) is not None:
+            from .contracts import clause_text, display_name, \
+                ensures_msg, old_exprs
+            msg = self.c_str_literal(ensures_msg(
+                display_name(fn), fn.ensures))
+            for i, inner in enumerate(old_exprs(fn.ensures)):
+                temp = f"__forge_old_{i}"
+                self._old_temps[clause_text(inner)] = temp
+                code = self.contract_clause_code(inner)
+                self.emit(f"forge_contract_ctx = {msg};")
+                self.emit(f"{c_type(self.expr_type(inner))} "
+                          f"{temp} = {code};")
+                self.emit("forge_contract_ctx = NULL;")
         self.gen_block(fn.body, fn.ret)
         if fn.name == "main":
             self._emit_defer_frame(self.defer_stack[0], fn.ret)
@@ -5531,6 +5557,10 @@ class Codegen:
             # can be written through its parameter), so it ends any
             # duplicate-check run inside this expression.
             self._check_cache = {}
+            if expr.name == "old" and self._in_ensures:
+                # Old/new v1: read the entry snapshot temp.
+                from .contracts import clause_text
+                return self._old_temps[clause_text(expr.args[0])]
             if expr.name == "len":
                 arg = expr.args[0]
                 code = self.gen_expr(arg)

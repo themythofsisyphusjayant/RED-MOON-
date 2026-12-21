@@ -2186,6 +2186,11 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
         return h;
     }
     if e.kind == 35 {
+        // Old/new v1: old(expr) has expr's type.
+        if e.name == "old" && len(e.kids) == 1 {
+            h = infer_walk_expr(h, e.kids[0]);
+            return infer_set(h, e, infer_type_of(h, e.kids[0]));
+        }
         // Call: name = fn, kids = [args].
         let vi: int = infer_table_find(h.variant_names, e.name);
         if vi >= 0 {

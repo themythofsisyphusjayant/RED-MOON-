@@ -204,6 +204,37 @@ WASM and big32 backends keep every check; elimination is a
 native-codegen optimization only. Measured cost of the remaining
 checks: see docs/BENCHMARKS_SAFETY.md.
 
+### Old/new snapshots in ensures
+
+Inside an `ensures` clause, `old(expr)` denotes expr's
+value at function entry: a snapshot (value copy) taken in
+safe mode after the `requires` check, read by the clause at
+every return, so `result` can be promised against the entry
+state — `ensures result == old(len(xs)) + 1`,
+`ensures result.balance == old(a.balance) + amount`. A
+fault while snapshotting is the ensures contract failure
+(callee blame). Only snapshot-safe types may be snapshotted
+in v1: scalars (int/float/bool/fixed ints) and
+structs/tuples/enums built only from those. An array, a
+string, or any value containing one is a named checker
+rejection, because a shallow copy would alias mutable
+state (element mutation through an alias is visible);
+snapshot a scalar instead (`old(len(xs))`, `old(xs[i])`,
+`old(s.field)`). `old()` in `requires`, in the body or in
+an invariant clause, `old(result)`, nested `old(old(x))`,
+an impure snapshot expression, and defining a function
+named `old` are named errors; methods cannot carry
+contracts in v1, so there is no `old(self.field)` yet. The
+prover seeds `old(expr) == expr` for stable snapshots
+(parameters and field reads of them — not index or `len`
+snapshots, which alias mutation and `push` can change).
+`--dump-contracts` output shape is unchanged. A snapshot
+allocates nothing; its expression's panic sources count
+for effect levels like the clause's. Fast mode strips
+snapshots with the contract residue. Native and
+freestanding runtime-check; big32/WASM/CUDA reject
+reachable contracted functions by name, as for contracts.
+
 ### 6c. Effect levels
 
 Every function has an inferred effect level: `total` (never
@@ -216,7 +247,8 @@ Inference is conservative and only widens; contract-proved
 bounds/division sites and proved `requires` call sites
 discharge their panic source, while an unproved `requires`
 check is the caller's panic source and an unproved `ensures`
-check is the callee's; an unproved invariant check
+check is the callee's (an `old(...)` snapshot's panic
+sources likewise); an unproved invariant check
 (construction or mutation site) is likewise a panic source
 in the function containing the site, and a proved site is
 free. A top-level function may declare

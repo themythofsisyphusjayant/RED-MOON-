@@ -15,7 +15,9 @@ fn dec_scale() -> int {
     return 10000;
 }
 
-fn dec_abs(n: int) -> int {
+fn dec_abs(n: int) -> int
+    ensures result >= 0 && (result == old(n) || result == 0 - old(n))
+{
     if n < 0 {
         return 0 - n;
     }

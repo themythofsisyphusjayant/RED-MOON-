@@ -32,13 +32,63 @@ Functions without contracts or a declared level are not
 listed; their inferred levels are available per module
 via `qasida check --dump-effects <file>`.
 
+- `old(expr)` inside `ensures` snapshots expr's entry
+  value (scalar shapes only in v1, e.g. `old(len(xs))`,
+  `old(xs[i])`, `old(s.field)`), so `result` can be promised
+  against what the caller passed in.
 - `invariant` is a struct's promise about its own fields,
   checked at construction and after field mutation in
   safe mode; breaking it blames the site that broke it.
   Inside functions taking the struct, the prover may use
   the invariant as a fact.
 
-9 contracted/declared function(s) in 2 module(s); 4 invariant struct(s).
+13 contracted/declared function(s) in 5 module(s); 4 invariant struct(s).
+
+## `forge_lang/stdlib/bisect.fg`
+
+### `bi_insort_int`
+
+```qasida
+fn bi_insort_int(xs: [int], x: int) -> [int]
+    ensures len(result) == old(len(xs)) + 1
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+
+### `bi_insort_str`
+
+```qasida
+fn bi_insort_str(xs: [str], x: str) -> [str]
+    ensures len(result) == old(len(xs)) + 1
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+
+## `forge_lang/stdlib/counter.fg`
+
+### `counter_inc`
+
+```qasida
+fn counter_inc(c: Counter, k: int) -> Counter
+    ensures len(result.keys) >= old(len(c.keys)) && len(result.keys) <= old(len(c.keys)) + 1
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
+
+## `forge_lang/stdlib/decimal.fg`
+
+### `dec_abs`
+
+```qasida
+fn dec_abs(n: int) -> int
+    ensures result >= 0 && (result == old(n) || result == 0 - old(n))
+```
+
+- Declared effect: none
+- Inferred effect: `unconfined`
 
 ## `forge_lang/stdlib/operator.fg`
 
@@ -123,7 +173,7 @@ fn slice_of(arr: [int], off: int, len: int) -> Slice
 ```qasida
 fn slice_set(s: Slice, i: int, v: int) -> Slice
     requires i >= 0 && i < s.len
-    ensures result.len == s.len
+    ensures result.len == old(s.len)
 ```
 
 - Declared effect: none

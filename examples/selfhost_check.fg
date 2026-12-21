@@ -193,6 +193,9 @@ struct HChecker {
     es_callees: [str];
     es_verdicts: bool;
     es_bound_hit: bool;
+    // Old/new v1: clause being checked ("requires"/"ensures"
+    // or ""), so check_call allows old(...) only in ensures.
+    contract_clause: str;
 }
 
 struct COut {
@@ -201,7 +204,7 @@ struct COut {
 }
 
 fn new_checker() -> HChecker {
-    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false };
+    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "" };
 }
 
 // Last index of a one-char string in s, or -1 (Top-500 #48:
@@ -3772,8 +3775,102 @@ fn check_indirect_call(c0: HChecker, n: Node) -> COut {
     return check_indirect_args(c, n, callee.typ, "indirect call", 1);
 }
 
+// Old/new v1: a type whose value copy is a sound entry
+// snapshot (checker.py _snapshot_safe mirror). seen is a
+// "~"-joined list of types on the recursion path.
+fn hc_snapshot_safe(c: HChecker, t: str, seen: str) -> bool {
+    if t == "int" || t == "float" || t == "bool" || t == "i8" || t == "i16" || t == "i32" || t == "u8" || t == "u16" || t == "u32" || t == "u64" {
+        return true;
+    }
+    if seen != "" && str_in_arr(t, split(seen, "~")) {
+        return false;
+    }
+    let mut seen2: str = t;
+    if seen != "" {
+        seen2 = seen + "~" + t;
+    }
+    if is_tuple(t) {
+        let elems: [str] = tuple_elems(t);
+        let mut i: int = 0;
+        while i < len(elems) {
+            if !hc_snapshot_safe(c, elems[i], seen2) {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+    let sp: [str] = split_tparams(t);
+    let mut args: [str] = [];
+    if sp[1] != "" {
+        args = split(sp[1], "~");
+    }
+    let mut si: int = 0;
+    while si < len(c.struct_names) {
+        if c.struct_names[si] == sp[0] {
+            let mut tps: [str] = [];
+            if c.struct_tparams[si] != "" {
+                tps = split(c.struct_tparams[si], "~");
+            }
+            if c.struct_fields[si] == "" {
+                return true;
+            }
+            let fields: [str] = split(c.struct_fields[si], "~");
+            let mut j: int = 0;
+            while j < len(fields) {
+                let kv: [str] = split(fields[j], ":");
+                if len(kv) != 2 {
+                    return false;
+                }
+                if !hc_snapshot_safe(c, substitute_type(kv[1], tps, args), seen2) {
+                    return false;
+                }
+                j = j + 1;
+            }
+            return true;
+        }
+        si = si + 1;
+    }
+    let mut ei: int = 0;
+    while ei < len(c.enum_names) {
+        if c.enum_names[ei] == sp[0] {
+            let mut tps2: [str] = [];
+            if c.enum_tparams[ei] != "" {
+                tps2 = split(c.enum_tparams[ei], "~");
+            }
+            let vs: [str] = split(c.enum_variants[ei], "~");
+            let mut j2: int = 0;
+            while j2 < len(vs) {
+                let kv2: [str] = split(vs[j2], ":");
+                if len(kv2) == 2 && kv2[1] != "" && !hc_snapshot_safe(c, substitute_type(kv2[1], tps2, args), seen2) {
+                    return false;
+                }
+                j2 = j2 + 1;
+            }
+            return true;
+        }
+        ei = ei + 1;
+    }
+    return false;
+}
+
 fn check_call(c0: HChecker, n: Node) -> COut {
     let mut c: HChecker = c0;
+    if n.name == "old" {
+        // Old/new v1 (checker.py check_call mirror).
+        if c.contract_clause != "ensures" {
+            fail_at(n.line, n.col, "'old()' is only available in an ensures clause (it snapshots a parameter's entry value)");
+        }
+        if len(n.kids) != 1 {
+            fail_at(n.line, n.col, "old() takes exactly one argument");
+        }
+        let a: COut = check_expr(c, n.kids[0]);
+        c = a.c;
+        if !hc_snapshot_safe(c, a.typ, "") {
+            fail_at(n.line, n.col, "old() cannot snapshot a value of type " + a.typ + " in v1 (a shallow copy would alias mutable state; snapshot a scalar instead, e.g. old(len(xs)), old(xs[i]) or old(s.field))");
+        }
+        return COut { c: c, typ: a.typ };
+    }
     // Statement-only builtins are not values (Python check_call
     // checks STMT_BUILTINS first, before anything else).
     if is_stmt_builtin(n.name) {
@@ -6468,6 +6565,9 @@ fn check_func(c0: HChecker, fn_node: Node, file: str) -> HChecker {
     // branches below; a lambda clears it, like Python's
     // current_fn = None).
     c.current_fn = sp[0];
+    if sp[0] == "old" {
+        fail_at(fn_node.line, fn_node.col, "'old' is reserved for ensures snapshots and cannot be a function name in v1");
+    }
     // Parameter and return types must name real value types
     // (Python check_func): validated even for externs and
     // generic templates, against the function's own type params.
@@ -13187,6 +13287,9 @@ fn effect_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
     if name == "move" && len(n.kids) > 0 {
         return effect_expr(state, n.kids[0], facts);
     }
+    if name == "old" && len(n.kids) == 1 {
+        return effect_expr(state, n.kids[0], facts);
+    }
     let sig: str = func_sig(state.c, name);
     if sig != "" {
         state = effect_walk_args(state, n, 0, facts);
@@ -13268,6 +13371,28 @@ fn effect_depth_proved(enc: str, depth: int) -> bool {
         i = i + 1;
     }
     return false;
+}
+
+// Bounds proved by the facts in scope (effects.py
+// _index_proved mirror; a snapshot index old(xs[i]) under
+// requires i < len(xs) is the motivating case).
+fn effect_index_proved(n: Node, facts: [ContractFact]) -> bool {
+    if len(facts) == 0 {
+        return false;
+    }
+    let mut zero: Node = new_node(25, n.line, n.col);
+    zero.ival = 0;
+    zero.sval = "0";
+    let mut ge: Node = new_node(40, n.line, n.col);
+    ge.name = ">=";
+    ge.kids = [n.kids[1], zero];
+    let mut lenc: Node = new_node(35, n.line, n.col);
+    lenc.name = "len";
+    lenc.kids = [n.kids[0]];
+    let mut lt: Node = new_node(40, n.line, n.col);
+    lt.name = "<";
+    lt.kids = [n.kids[1], lenc];
+    return effect_prove(ge, facts) && effect_prove(lt, facts);
 }
 
 fn effect_expr(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut {
@@ -13369,7 +13494,7 @@ fn effect_expr(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
         state = b.state;
         let ix: EffectOut = effect_expr(state, n.kids[1], facts);
         state = ix.state;
-        if !n.has_nul {
+        if !n.has_nul && !effect_index_proved(n, facts) {
             state = effect_join(state, 2, "index operation", n);
         }
         return EffectOut { state: state, typ: effect_elem_type(b.typ) };
@@ -13694,6 +13819,19 @@ fn effect_walk_fn(state0: EffectState, fn_node: Node, threshold: int) -> EffectS
     let req: Node = contract_clause(fn_node, 55);
     if req.kind == 55 {
         push(facts, effect_fact(req.kids[0], true));
+    }
+    // Old/new v1: entry snapshots evaluate at entry; their
+    // panic sources are the callee's, proved against requires.
+    // The snapshot allocates nothing (value types only).
+    let ens: Node = contract_clause(fn_node, 56);
+    if ens.kind == 56 {
+        let inners: [Node] = contract_old_exprs(ens.kids[0], []);
+        let mut oi: int = 0;
+        while oi < len(inners) {
+            let oo: EffectOut = effect_expr(state, inners[oi], facts);
+            state = oo.state;
+            oi = oi + 1;
+        }
     }
     if len(fn_node.kids) > 0 {
         let body: Node = fn_node.kids[len(fn_node.kids) - 1];
@@ -14073,6 +14211,83 @@ fn contract_int_lit_exact(e: Node) -> bool {
 // plain-variable forms. Unsupported shapes render with their
 // position, so distinct nodes never collide into a false
 // syntactic-equality proof.
+// Old/new v1 helpers (contracts.py mirror).
+fn contract_is_old(e: Node) -> bool {
+    return e.kind == 35 && e.name == "old" && len(e.kids) == 1;
+}
+
+fn contract_expr_vars(e: Node, out0: [str]) -> [str] {
+    let mut out: [str] = out0;
+    if e.kind == 34 && !str_in_arr(e.name, out) {
+        push(out, e.name);
+    }
+    let mut i: int = 0;
+    while i < len(e.kids) {
+        out = contract_expr_vars(e.kids[i], out);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn contract_subst_applies(e: Node, subst: ContractSubst) -> bool {
+    let vars: [str] = contract_expr_vars(e, []);
+    let mut i: int = 0;
+    while i < len(vars) {
+        if str_in_arr(vars[i], subst.names) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Distinct old(...) inner expressions, deduplicated by
+// canonical text, first-appearance order.
+fn contract_old_exprs(e: Node, out0: [Node]) -> [Node] {
+    let mut out: [Node] = out0;
+    if contract_is_old(e) {
+        let key: str = contract_expr_text(e.kids[0], 0);
+        let mut found: bool = false;
+        let mut i: int = 0;
+        while i < len(out) {
+            if contract_expr_text(out[i], 0) == key {
+                found = true;
+            }
+            i = i + 1;
+        }
+        if !found {
+            push(out, e.kids[0]);
+        }
+        return out;
+    }
+    let mut j: int = 0;
+    while j < len(e.kids) {
+        out = contract_old_exprs(e.kids[j], out);
+        j = j + 1;
+    }
+    return out;
+}
+
+fn contract_old_stable(e: Node, param_names: [str]) -> bool {
+    if e.kind == 36 {
+        return false;
+    }
+    if e.kind == 35 {
+        return false;
+    }
+    if e.kind == 34 {
+        return str_in_arr(e.name, param_names);
+    }
+    let mut i: int = 0;
+    while i < len(e.kids) {
+        if !contract_old_stable(e.kids[i], param_names) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
 fn contract_render_term(e: Node, subst: ContractSubst) -> str {
     if e.kind == 34 {
         let f: ContractForm = contract_subst_lookup(subst, e.name);
@@ -14093,10 +14308,34 @@ fn contract_render_term(e: Node, subst: ContractSubst) -> str {
         }
         return "false";
     }
+    if contract_is_old(e) {
+        if contract_subst_applies(e.kids[0], subst) {
+            return contract_render_term(e.kids[0], subst);
+        }
+        return "old(" + contract_render_term(e.kids[0], subst) + ")";
+    }
     if e.kind == 32 {
+        if contract_is_old(e.kids[0]) {
+            let mut inner: Node = new_node(32, e.line, e.col);
+            inner.name = e.name;
+            inner.kids = [e.kids[0].kids[0]];
+            if contract_subst_applies(inner, subst) {
+                return contract_render_term(inner, subst);
+            }
+            return "old(" + contract_render_term(inner, subst) + ")";
+        }
         return contract_render_term(e.kids[0], subst) + "." + e.name;
     }
     if e.kind == 37 {
+        if contract_is_old(e.kids[0]) {
+            let mut inner2: Node = new_node(37, e.line, e.col);
+            inner2.ival = e.ival;
+            inner2.kids = [e.kids[0].kids[0]];
+            if contract_subst_applies(inner2, subst) {
+                return contract_render_term(inner2, subst);
+            }
+            return "old(" + contract_render_term(inner2, subst) + ")";
+        }
         return contract_render_term(e.kids[0], subst) + "." + itoa(e.ival);
     }
     if e.kind == 36 {
@@ -14203,6 +14442,12 @@ fn contract_linear_form(e: Node, subst: ContractSubst) -> ContractForm {
             return ContractForm { ok: true, term: "0", off: len(arg.sval) };
         }
         return ContractForm { ok: true, term: "len(" + contract_render_term(arg, subst) + ")", off: 0 };
+    }
+    if contract_is_old(e) {
+        if contract_subst_applies(e.kids[0], subst) {
+            return contract_linear_form(e.kids[0], subst);
+        }
+        return ContractForm { ok: true, term: contract_render_term(e, subst), off: 0 };
     }
     if e.kind == 32 || e.kind == 37 || e.kind == 36 {
         return ContractForm { ok: true, term: contract_render_term(e, subst), off: 0 };
@@ -14423,7 +14668,7 @@ fn contract_collect_facts(p0: ContractProver, e: Node, truth: bool, subst: Contr
         }
         return p;
     }
-    if e.kind == 34 || e.kind == 32 || e.kind == 37 {
+    if e.kind == 34 || e.kind == 32 || e.kind == 37 || contract_is_old(e) {
         push(p.bool_terms, contract_render_term(e, subst));
         push(p.bool_vals, truth);
     }
@@ -14643,7 +14888,7 @@ fn contract_prove(p: ContractProver, e: Node, truth: bool, subst: ContractSubst)
                 side = e.kids[1];
                 other = e.kids[0];
             }
-            if side.kind == 28 && (other.kind == 34 || other.kind == 32 || other.kind == 37) {
+            if side.kind == 28 && (other.kind == 34 || other.kind == 32 || other.kind == 37 || contract_is_old(other)) {
                 let got: int = contract_bool_value(p, other, subst);
                 if got >= 0 {
                     let got_b: bool = got == 1;
@@ -14736,7 +14981,7 @@ fn contract_prove(p: ContractProver, e: Node, truth: bool, subst: ContractSubst)
         }
         return false;
     }
-    if e.kind == 34 || e.kind == 32 || e.kind == 37 {
+    if e.kind == 34 || e.kind == 32 || e.kind == 37 || contract_is_old(e) {
         let got2: int = contract_bool_value(p, e, subst);
         if got2 < 0 {
             return false;
@@ -14854,7 +15099,7 @@ fn contract_assigned_vars(n: Node, out0: [str]) -> [str] {
 }
 
 fn contract_has_call(n: Node) -> bool {
-    if n.kind == 35 && n.name == "len" {
+    if n.kind == 35 && (n.name == "len" || n.name == "old") {
         let mut i: int = 0;
         while i < len(n.kids) {
             if contract_has_call(n.kids[i]) {
@@ -16103,6 +16348,29 @@ fn contract_walk_fn(state0: ContractState, fn_node: Node, display: str) -> Contr
         }
         ppi = ppi + 1;
     }
+    // Old/new v1: a stable snapshot equals its expression.
+    if ens_clause.kind == 56 {
+        let mut pnames: [str] = [];
+        let mut ni: int = 0;
+        while ni < len(params) {
+            push(pnames, params[ni].name);
+            ni = ni + 1;
+        }
+        let inners: [Node] = contract_old_exprs(ens_clause.kids[0], []);
+        let mut oi: int = 0;
+        while oi < len(inners) {
+            if contract_old_stable(inners[oi], pnames) {
+                let mut oldc: Node = new_node(35, inners[oi].line, inners[oi].col);
+                oldc.name = "old";
+                oldc.kids = [inners[oi]];
+                let mut eq: Node = new_node(40, inners[oi].line, inners[oi].col);
+                eq.name = "==";
+                eq.kids = [oldc, inners[oi]];
+                push(facts, ContractFact { expr: eq, truth: true, subst: contract_empty_subst() });
+            }
+            oi = oi + 1;
+        }
+    }
     let body: Node = fn_node.kids[len(fn_node.kids) - 1];
     let out: ContractWalk = contract_walk_block(state, body, facts);
     state = out.state;
@@ -16393,15 +16661,19 @@ fn contract_check_func(c0: HChecker, fn_node: Node) -> HChecker {
         c = env_declare(c, "result", fn_node.sval);
     }
     if req_clause.kind == 55 {
+        c.contract_clause = "requires";
         let out: COut = check_expr(c, req_clause.kids[0]);
         c = out.c;
+        c.contract_clause = "";
         if out.typ != "bool" {
             fail_at(req_clause.kids[0].line, req_clause.kids[0].col, "requires clause of '" + display + "' must be bool, got " + out.typ);
         }
     }
     if ens_clause.kind == 56 {
+        c.contract_clause = "ensures";
         let out2: COut = check_expr(c, ens_clause.kids[0]);
         c = out2.c;
+        c.contract_clause = "";
         if out2.typ != "bool" {
             fail_at(ens_clause.kids[0].line, ens_clause.kids[0].col, "ensures clause of '" + display + "' must be bool, got " + out2.typ);
         }

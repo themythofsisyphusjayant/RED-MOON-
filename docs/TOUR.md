@@ -135,10 +135,37 @@ strips the runtime checks entirely: promises are trusted, not
 checked. A kept contract proves only the promise that was
 written, not the promise that should have been written — this
 is not a verified language. v1 limits: top-level functions
-only (no methods, closures, nested or extern functions),
-`old(...)` is reserved for a later version, and
+only (no methods, closures, nested or extern functions), and
 big32/WASM/CUDA reject reachable contracted functions by
 name instead of dropping clauses silently.
+
+Inside `ensures`, `old(expr)` snapshots expr's entry value,
+so `result` can be promised against what the caller passed
+in (`examples/oldnew_demo.fg`):
+
+```qasida
+fn grow(xs: [int], v: int) -> int
+    ensures result == old(len(xs)) + 1
+{
+    push(xs, v);
+    return len(xs);
+}
+```
+
+The snapshot is a value copy taken at entry, after the
+`requires` check; a fault while snapshotting (say
+`old(xs[i])` out of bounds) is the ensures failure. Only
+snapshot-safe types may be snapshotted in v1 — scalars and
+structs/tuples/enums of scalars. `old(xs)` on an array (or
+`old(s)` on a string, or a struct containing one) is a named
+rejection: a shallow copy would alias mutable state, since
+element mutation through an alias is visible. Snapshot a
+scalar instead: `old(len(xs))`, `old(xs[i])`,
+`old(acct.balance)`. `old()` in `requires` or the body,
+`old(result)` and nested `old(old(x))` are named errors.
+The prover seeds `old(x) == x` for stable snapshots; fast
+mode strips snapshots with the rest of the contract
+residue.
 
 ### Invariants
 

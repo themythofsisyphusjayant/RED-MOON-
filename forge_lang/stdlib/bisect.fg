@@ -88,7 +88,9 @@ fn bi_right_str(xs: [str], x: str) -> int {
     return lo;
 }
 
-fn bi_insort_int(xs: [int], x: int) -> [int] {
+fn bi_insort_int(xs: [int], x: int) -> [int]
+    ensures len(result) == old(len(xs)) + 1
+{
     let at: int = bi_right_int(xs, x);
     let mut out: [int] = [];
     let mut i: int = 0;
@@ -104,7 +106,9 @@ fn bi_insort_int(xs: [int], x: int) -> [int] {
     return out;
 }
 
-fn bi_insort_str(xs: [str], x: str) -> [str] {
+fn bi_insort_str(xs: [str], x: str) -> [str]
+    ensures len(result) == old(len(xs)) + 1
+{
     let at: int = bi_right_str(xs, x);
     let mut out: [str] = [];
     let mut i: int = 0;

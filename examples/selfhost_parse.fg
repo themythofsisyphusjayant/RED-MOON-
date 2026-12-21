@@ -1317,10 +1317,19 @@ fn contract_expr_text(e: Node, parent_prec: int) -> str {
 // literally named result in an invariant). kind is "contract"
 // or "invariant"; only the blame wording differs.
 fn contract_check_pure(e: Node, allow_result: bool, kind: str) -> int {
+    return contract_check_pure_old(e, allow_result, kind, false);
+}
+
+// Old/new v1: old(expr) only in ensures, never nested, and
+// result has no entry value inside it (ast_nodes.py mirror).
+fn contract_check_pure_old(e: Node, allow_result: bool, kind: str, in_old: bool) -> int {
     if e.kind == 25 || e.kind == 26 || e.kind == 27 || e.kind == 28 {
         return 0;
     }
     if e.kind == 34 {
+        if e.name == "result" && in_old {
+            fail_at(e.line, e.col, "old(result) is not supported in v1 (result has no entry value)");
+        }
         if e.name == "result" && !allow_result {
             if kind == "invariant" {
                 fail_at(e.line, e.col, "'result' is not available in an invariant clause");
@@ -1333,31 +1342,47 @@ fn contract_check_pure(e: Node, allow_result: bool, kind: str) -> int {
         if e.name != "+" && e.name != "-" && e.name != "*" && e.name != "/" && e.name != "%" && e.name != "==" && e.name != "!=" && e.name != "<" && e.name != "<=" && e.name != ">" && e.name != ">=" && e.name != "&&" && e.name != "||" {
             fail_at(e.line, e.col, kind + " expression must be pure in v1");
         }
-        contract_check_pure(e.kids[0], allow_result, kind);
-        contract_check_pure(e.kids[1], allow_result, kind);
+        contract_check_pure_old(e.kids[0], allow_result, kind, in_old);
+        contract_check_pure_old(e.kids[1], allow_result, kind, in_old);
         return 0;
     }
     if e.kind == 41 {
         if e.name != "-" && e.name != "!" {
             fail_at(e.line, e.col, kind + " expression must be pure in v1");
         }
-        contract_check_pure(e.kids[0], allow_result, kind);
+        contract_check_pure_old(e.kids[0], allow_result, kind, in_old);
         return 0;
     }
     if e.kind == 35 {
+        if e.name == "old" {
+            if kind == "invariant" {
+                fail_at(e.line, e.col, "'old()' is not available in an invariant clause");
+            }
+            if in_old {
+                fail_at(e.line, e.col, "nested old() is not supported in v1 (old(old(x)))");
+            }
+            if !allow_result {
+                fail_at(e.line, e.col, "'old()' is only available in an ensures clause (it snapshots a parameter's entry value)");
+            }
+            if len(e.kids) != 1 {
+                fail_at(e.line, e.col, "old() takes exactly one argument");
+            }
+            contract_check_pure_old(e.kids[0], false, kind, true);
+            return 0;
+        }
         if e.name != "len" || len(e.kids) != 1 {
             fail_at(e.line, e.col, kind + " expression must be pure in v1");
         }
-        contract_check_pure(e.kids[0], allow_result, kind);
+        contract_check_pure_old(e.kids[0], allow_result, kind, in_old);
         return 0;
     }
     if e.kind == 32 || e.kind == 37 {
-        contract_check_pure(e.kids[0], allow_result, kind);
+        contract_check_pure_old(e.kids[0], allow_result, kind, in_old);
         return 0;
     }
     if e.kind == 36 {
-        contract_check_pure(e.kids[0], allow_result, kind);
-        contract_check_pure(e.kids[1], allow_result, kind);
+        contract_check_pure_old(e.kids[0], allow_result, kind, in_old);
+        contract_check_pure_old(e.kids[1], allow_result, kind, in_old);
         return 0;
     }
     fail_at(e.line, e.col, kind + " expression must be pure in v1");

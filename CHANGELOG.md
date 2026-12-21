@@ -8,6 +8,56 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Old/new v1 (21 Dec 2026, both compilers): `old(expr)`
+  inside an `ensures` clause snapshots expr's entry value
+  (value copy taken at entry in safe mode, after the
+  `requires` check), so `result` can be promised against
+  what the caller passed in — `ensures result ==
+  old(len(xs)) + 1`, `ensures result.balance ==
+  old(a.balance) + amount`. A fault while snapshotting is
+  the ensures contract failure (callee blame). Only
+  snapshot-safe types may be snapshotted in v1: scalars
+  and structs/tuples/enums of scalars. Arrays, strings and
+  values containing them are named rejections — probed
+  21 Dec: element mutation through an alias is visible
+  (`ys[0] = 99` rewrites `xs[0]`), so a shallow `old(xs)`
+  would not be an entry value at all; snapshot a scalar
+  instead (`old(len(xs))`, `old(xs[i])`, `old(s.field)`).
+  Named rejections: `old()` in `requires`/the body/an
+  invariant clause, `old(result)`, nested `old(old(x))`,
+  wrong arity, impure snapshot expression, defining `fn
+  old`. Methods still cannot carry contracts, so no
+  `old(self.field)` yet. The prover seeds `old(expr) ==
+  expr` for stable snapshots (parameters and their field
+  reads; not index/`len` snapshots, which alias mutation
+  and `push` change); `--dump-contracts` shape unchanged.
+  Snapshots allocate nothing and do not falsely deny
+  `total`/`never_panics`; the snapshot expression's own
+  panic sources count like the clause's. Fast mode strips
+  snapshots with the contract residue. Native and
+  freestanding runtime-check; big32/WASM/CUDA named
+  rejection via the contracted-function rule. Stdlib
+  adoption: 5 functions carry `old(...)` ensures
+  (bi_insort_int, bi_insort_str, counter_inc, dec_abs new;
+  slice_set strengthened), 13 contracted stdlib functions
+  in `specs/stdlib.md` (regenerated; drift test updated).
+  Cache epoch bumped step6e -> step6f. Demo
+  examples/oldnew_demo.fg.
+  Gates: own test 57 checks ALL PASS both compilers,
+  bootstrap 7/7 byte-identical, corpus 99/99, regression
+  62/62, fuzz 96/96,
+  contracts/effects/invariants/specs/agent-
+  skill/bisect/slice ALL PASS, hosted suite 234/241 and
+  python suite 233/241 (7 known fails only; python
+  gpu_matmul hit its 900s internal timeout under CPU
+  starvation and passed 4/4 reruns), ASan program-side
+  leak-clean both compilers (compiler-side not run,
+  batch-1 timeout precedent), fmt clean on demo. Hosted
+  binary rebuilt cc -O1 fortify-off (26,401,080 bytes, md5
+  e5a726556690f065618d94ca7890d996, bin/ +
+  forge_lang/bin/).
+  Top-500 HAVE stays 428/500.
+
 - Invariants v1 (21 Dec 2026, both compilers): a struct may
   carry one `invariant` clause after its fields — a pure
   bool expression over the fields by bare name (same purity

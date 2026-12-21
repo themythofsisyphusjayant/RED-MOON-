@@ -2293,6 +2293,35 @@ class Checker:
                         f"use the native backend",
                         sd.line, sd.col)
 
+    def _snapshot_safe(self, t, seen=None):
+        """Old/new v1: a type whose value copy is a sound entry
+        snapshot — scalars, and structs/tuples/enums built only
+        from snapshot-safe parts. Arrays, str and anything
+        containing them alias mutable/owned state under a
+        shallow copy (element mutation through an alias is
+        visible), so old() of those is a named rejection."""
+        if t in ("int", "float", "bool", "i8", "i16", "i32",
+                 "u8", "u16", "u32", "u64"):
+            return True
+        if seen is None:
+            seen = set()
+        if t in seen:
+            return False
+        seen = seen | {t}
+        if is_tuple_type(t):
+            return all(self._snapshot_safe(e, seen)
+                       for e in tuple_elems(t))
+        fields = self.struct_fields_for(t)
+        if fields is not None:
+            return all(self._snapshot_safe(ft, seen)
+                       for ft in fields.values())
+        info = self.enum_info_for(t)
+        if info is not None:
+            _base, variants = info
+            return all(pt is None or self._snapshot_safe(pt, seen)
+                       for _tag, pt in variants.values())
+        return False
+
     def _check_contracts(self, fn):
         """Validate a function's contract clauses: reserved
         names, default-vs-requires, clause types (params and
@@ -2355,7 +2384,13 @@ class Checker:
                                  (ensures, "ensures")):
                 if clause is None:
                     continue
-                t = self.check_expr(clause)
+                # Old/new v1: check_call reads this to allow
+                # old(...) only inside ensures.
+                self._contract_clause = kind
+                try:
+                    t = self.check_expr(clause)
+                finally:
+                    self._contract_clause = None
                 if t != "bool":
                     raise ForgeError(
                         f"{kind} clause of '{fn.name}' must be "
@@ -2379,6 +2414,11 @@ class Checker:
                  self._for_iterables, self._lambda_frames, self.label_stack,
                  self._loop_var_entries, self._loop_info)
         try:
+            if fn.name == "old":
+                raise ForgeError("'old' is reserved for ensures "
+                                 "snapshots and cannot be a "
+                                 "function name in v1",
+                                 fn.line, fn.col)
             if fn.name in C_KEYWORDS:
                 raise ForgeError(f"'{fn.name}' is a C keyword and cannot be used as a "
                                  f"function name; rename it", fn.line, fn.col)
@@ -5091,6 +5131,29 @@ class Checker:
         return True
 
     def check_call(self, call):
+        if call.name == "old":
+            # Old/new v1: old(expr) snapshots expr's entry
+            # value; ensures only (purity already rejected it
+            # in requires/invariant at parse time; this catches
+            # the function body and any other context).
+            if getattr(self, "_contract_clause", None) != "ensures":
+                raise ForgeError(
+                    "'old()' is only available in an ensures "
+                    "clause (it snapshots a parameter's entry "
+                    "value)", call.line, call.col)
+            if len(call.args) != 1:
+                raise ForgeError("old() takes exactly one argument",
+                                 call.line, call.col)
+            t = self.check_expr(call.args[0])
+            if not self._snapshot_safe(t):
+                raise ForgeError(
+                    f"old() cannot snapshot a value of type {t} "
+                    f"in v1 (a shallow copy would alias mutable "
+                    f"state; snapshot a scalar instead, e.g. "
+                    f"old(len(xs)), old(xs[i]) or old(s.field))",
+                    call.line, call.col)
+            call.concrete_type = t
+            return t
         if call.name in STMT_BUILTINS:
             raise ForgeError(f"'{call.name}' can only be used as a statement, not as a value",
                              call.line, call.col)

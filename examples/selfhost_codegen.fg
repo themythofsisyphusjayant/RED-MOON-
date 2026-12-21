@@ -121,6 +121,9 @@ struct HCodegen {
     contract_reqs: [str];
     contract_ensures: [Node];
     contract_in_ensures: bool;
+    // Old/new v1: canonical old(expr) texts of the current
+    // function, in snapshot order (temp __forge_old_<index>).
+    old_keys: [str];
     // Invariants v1: invariant clause node per struct name
     // (parallel arrays; clause name = struct, sval = text).
     inv_names: [str];
@@ -658,7 +661,7 @@ fn cg_map_put_first(m0: CGStrMap, key: str, val: int) -> CGStrMap {
 }
 
 fn cg_new(inf: HInfer) -> HCodegen {
-    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], contract_reqs: [], contract_ensures: [], contract_in_ensures: false, inv_names: [], inv_clauses: [], struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
+    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], contract_reqs: [], contract_ensures: [], contract_in_ensures: false, old_keys: [], inv_names: [], inv_clauses: [], struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
     // Speed step 4: pre-sized buckets (funcs ~419 in the
     // codegen wrap; structs gain concrete mangled names during
     // generation, so the struct map starts at 2048). The array
@@ -2192,6 +2195,12 @@ fn cg_is_fresh_struct(g: HCodegen, e: Node) -> bool {
         return false;
     }
     if e.kind == 35 {
+        if e.name == "old" {
+            // Old/new v1: old(...) reads the entry snapshot temp
+            // (__forge_old_N), a borrowed value like a variable —
+            // never fresh storage (Python func_ret has no "old").
+            return false;
+        }
         if e.name == "move" || e.name == "try_alloc" || e.name == "try_read_file" || e.name == "try_read_bytes" || e.name == "try_readdir" || e.name == "try_readlink" || e.name == "try_call" {
             // Top-500 #46: same fresh-Result rule as try_alloc
             // (Python codegen.py is_fresh_struct) — the
@@ -2364,6 +2373,10 @@ fn cg_is_fresh_fn(g: HCodegen, e: Node) -> bool {
 // closure returning an enum is treated as shared there.
 fn cg_is_fresh_enum(g: HCodegen, e: Node) -> bool {
     if e.kind == 35 {
+        if e.name == "old" {
+            // Old/new v1: snapshot temp read, never fresh.
+            return false;
+        }
         let v: [str] = cg_variant_lookup(g, e.name);
         if v[0] == "1" {
             return true;
@@ -6927,6 +6940,19 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
     // A call may mutate shared state, so it ends any
     // duplicate-check run inside this expression (codegen.py:4073).
     g = cg_cache_clear(g);
+    if e.name == "old" && g.contract_in_ensures && len(e.kids) == 1 {
+        // Old/new v1: read the entry snapshot temp.
+        let key: str = contract_expr_text(e.kids[0], 0);
+        let mut oi: int = 0;
+        while oi < len(g.old_keys) {
+            if g.old_keys[oi] == key {
+                return CGExpr { g: g, code: "__forge_old_" + itoa(oi) };
+            }
+            oi = oi + 1;
+        }
+        fail("old() snapshot temp missing for " + key);
+        return CGExpr { g: g, code: "" };
+    }
     if e.name == "len" {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = aout.g;
@@ -10180,6 +10206,7 @@ fn cg_gen_lambda_trampoline(g0: HCodegen, lid: int) -> HCodegen {
     // function's ensures scope.
     g.contract_ensures = cg_trunc_node(g.contract_ensures, 0);
     g.contract_in_ensures = false;
+    g.old_keys = cg_trunc_str(g.old_keys, 0);
     g.moved_fields = cg_trunc_str(g.moved_fields, 0);
     g.drop_receiver = "";
     g.defer_conds = cg_trunc_bool(g.defer_conds, 0);
@@ -10418,6 +10445,7 @@ fn cg_gen_func_named(g0: HCodegen, fn_node: Node, fname: str) -> HCodegen {
     // overflow facts, so a check the clause proves is elided.
     g.contract_ensures = cg_trunc_node(g.contract_ensures, 0);
     g.contract_in_ensures = false;
+    g.old_keys = cg_trunc_str(g.old_keys, 0);
     let ens_clause0: Node = contract_clause(fn_node, 56);
     if ens_clause0.kind == 56 {
         let mut ens_named: Node = ens_clause0;
@@ -10488,6 +10516,46 @@ fn cg_gen_func_named(g0: HCodegen, fn_node: Node, fname: str) -> HCodegen {
             g = cg_emit_contract_check(g, req_clause0, req_msg, false, false);
         } else {
             g = cg_emit_contract_check(g, req_clause0, "__forge_contract_site", false, true);
+        }
+    }
+    // Old/new v1: entry snapshots for old(expr) in ensures,
+    // after the requires check. A fault while snapshotting is
+    // the ensures contract failure via forge_contract_ctx.
+    // Snapshot types are value types, so no free is needed.
+    if ens_clause0.kind == 56 {
+        let inners: [Node] = contract_old_exprs(ens_clause0.kids[0], []);
+        if len(inners) > 0 {
+            let ens_msg: str = cg_c_str_literal("contract failed: " + split_tparams(fn_node.name)[0] + " broke its ensures (" + ens_clause0.sval + ")", false);
+            let mut oi: int = 0;
+            while oi < len(inners) {
+                push(g.old_keys, contract_expr_text(inners[oi], 0));
+                let mut clause_wrap: Node = new_node(56, inners[oi].line, inners[oi].col);
+                clause_wrap.kids = [inners[oi]];
+                let saved_facts_n: [str] = g.fact_names;
+                let saved_facts_lo: [int] = g.fact_los;
+                let saved_facts_hi: [int] = g.fact_his;
+                let saved_keys: [str] = g.check_keys;
+                let saved_nb: bool = g.no_bounds_checks;
+                let saved_no: bool = g.no_overflow_checks;
+                g.fact_names = cg_trunc_str(g.fact_names, 0);
+                g.fact_los = cg_trunc_int(g.fact_los, 0);
+                g.fact_his = cg_trunc_int(g.fact_his, 0);
+                g.check_keys = cg_trunc_str(g.check_keys, 0);
+                g.no_bounds_checks = false;
+                g.no_overflow_checks = false;
+                let sout: CGExpr = cg_gen_expr(g, inners[oi]);
+                g = sout.g;
+                g.fact_names = saved_facts_n;
+                g.fact_los = saved_facts_lo;
+                g.fact_his = saved_facts_hi;
+                g.check_keys = saved_keys;
+                g.no_bounds_checks = saved_nb;
+                g.no_overflow_checks = saved_no;
+                g = cg_emit(g, "forge_contract_ctx = " + ens_msg + ";");
+                g = cg_emit(g, cg_c_type(g, cg_expr_type(g, inners[oi])) + " __forge_old_" + itoa(oi) + " = " + sout.code + ";");
+                g = cg_emit(g, "forge_contract_ctx = NULL;");
+                oi = oi + 1;
+            }
         }
     }
     let body: Node = fn_node.kids[len(fn_node.kids) - 1];

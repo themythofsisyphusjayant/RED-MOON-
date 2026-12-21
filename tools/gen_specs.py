@@ -79,6 +79,10 @@ Functions without contracts or a declared level are not
 listed; their inferred levels are available per module
 via `qasida check --dump-effects <file>`.
 
+- `old(expr)` inside `ensures` snapshots expr's entry
+  value (scalar shapes only in v1, e.g. `old(len(xs))`,
+  `old(xs[i])`, `old(s.field)`), so `result` can be promised
+  against what the caller passed in.
 - `invariant` is a struct's promise about its own fields,
   checked at construction and after field mutation in
   safe mode; breaking it blames the site that broke it.

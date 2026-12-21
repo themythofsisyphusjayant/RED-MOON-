@@ -328,6 +328,15 @@ class EffectAnalysis:
         facts = []
         if getattr(fn, "requires", None) is not None:
             facts.append((fn.requires, True, None))
+        # Old/new v1: entry snapshots evaluate at entry, so
+        # their panic sources (index/div/overflow) are the
+        # callee's, proved against requires like the clause.
+        # The snapshot itself allocates nothing (value types
+        # only), so it never denies total/never_panics alone.
+        if getattr(fn, "ensures", None) is not None:
+            from .contracts import old_exprs
+            for inner in old_exprs(fn.ensures):
+                self._walk_expr(inner, facts)
         if fn.body is not None:
             self._walk_block(fn.body, facts)
         if want_witness:
@@ -641,7 +650,8 @@ class EffectAnalysis:
         if isinstance(expr, A.Index):
             bt = self._walk_expr(expr.base, facts)
             self._walk_expr(expr.index, facts)
-            if not getattr(expr, "_contract_proved", False):
+            if not getattr(expr, "_contract_proved", False) \
+                    and not self._index_proved(expr, facts):
                 self._join(2, "index operation", expr)
             return _elem_type(bt)
         if isinstance(expr, A.RangeLit):
@@ -833,8 +843,25 @@ class EffectAnalysis:
         lo, _hi = self._interval(left, facts)
         return lo is not None and lo > INT_MIN
 
+    def _index_proved(self, expr, facts):
+        """Bounds proved by the facts in scope (a snapshot
+        index old(xs[i]) under requires i < len(xs) is the
+        motivating case; body indexes are usually marked by
+        the contract analysis already)."""
+        if not facts:
+            return False
+        prover = self._prover(facts)
+        zero = A.IntLit(0, expr.line, expr.col)
+        length = A.Call("len", [expr.base], expr.line, expr.col)
+        return (prover.prove(A.BinOp(">=", expr.index, zero,
+                                     expr.line, expr.col))
+                and prover.prove(A.BinOp("<", expr.index, length,
+                                         expr.line, expr.col)))
+
     def _call(self, expr, facts):
         name = expr.name
+        if name == "old" and len(expr.args) == 1:
+            return self._walk_expr(expr.args[0], facts)
         if name in self.enum_variants:
             for a in expr.args:
                 self._walk_expr(a, facts)

@@ -42,6 +42,9 @@ EXPECTED_NINE = [
     "op_div", "op_mod", "op_getitem_int", "op_getitem_str",
     "slice_of", "slice_get", "slice_set", "slice_sub",
     "slice_len",
+    # Old/new v1 adoption: ensures comparing result to an
+    # entry snapshot.
+    "bi_insort_int", "bi_insort_str", "counter_inc", "dec_abs",
 ]
 
 
@@ -104,18 +107,19 @@ def main():
           f"stdlib functions + {len(invariant_structs)} invariant "
           f"structs == {len(entries)} spec entries",
           len(contracted) + len(invariant_structs) == len(entries)
-          and len(contracted) >= 9 and len(invariant_structs) >= 4,
+          and len(contracted) >= 13 and len(invariant_structs) >= 4,
           f"contracted={contracted} structs={invariant_structs}")
     check("invariant structs are listed with clause text",
           all(f"### `{name}`" in committed
               for name in ("Slice", "Rat", "Rgb", "SemVer"))
           and "invariant den > 0;" in committed)
-    check("the nine contracted stdlib functions are listed",
+    check("the contracted stdlib functions are listed",
           all(f"### `{name}`" in committed
               for name in EXPECTED_NINE))
     check("clause text present (op_div requires, slice_len ensures)",
           "requires b != 0" in committed
-          and "ensures result == s.len" in committed)
+          and "ensures result == s.len" in committed
+          and "ensures len(result) == old(len(xs)) + 1" in committed)
 
     # Inferred levels are the real inference, honestly
     # pinned: proved index/length reads are total; op_div

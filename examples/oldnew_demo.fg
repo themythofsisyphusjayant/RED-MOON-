@@ -1,0 +1,40 @@
+struct Account {
+    balance: int;
+    cap: int;
+    invariant balance >= 0 && balance <= cap;
+}
+
+fn deposit(a: Account, amount: int) -> Account
+    requires amount >= 0 && a.balance + amount <= a.cap
+    ensures result.balance == old(a.balance) + amount && result.cap == old(a).cap
+{
+    return Account { balance: a.balance + amount, cap: a.cap };
+}
+
+fn grow(xs: [int], v: int) -> int
+    ensures result == old(len(xs)) + 1
+{
+    push(xs, v);
+    return len(xs);
+}
+
+fn bump_first(xs: [int]) -> int
+    requires len(xs) > 0
+    ensures result == old(xs[0]) + 1
+{
+    xs[0] = xs[0] + 1;
+    return xs[0];
+}
+
+fn main() -> int {
+    let acct: Account = Account { balance: 50, cap: 100 };
+    let richer: Account = deposit(acct, 20);
+    println(richer.balance);
+    println(richer.cap);
+    let xs: [int] = [10, 20, 30];
+    println(grow(xs, 40));
+    println(len(xs));
+    println(bump_first(xs));
+    println(xs[0]);
+    return 0;
+}

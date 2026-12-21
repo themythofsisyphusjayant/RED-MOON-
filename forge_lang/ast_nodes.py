@@ -729,15 +729,24 @@ _CONTRACT_BINOPS = {"+", "-", "*", "/", "%",
                     "&&", "||"}
 
 
-def contract_purity_error(expr, allow_result, kind="contract"):
+def contract_purity_error(expr, allow_result, kind="contract",
+                          in_old=False):
     # kind is "contract" (requires/ensures) or "invariant"
     # (struct invariant clause); the purity rules are identical,
     # only the blame wording differs. For an invariant,
     # allow_result is true only when a field is literally named
     # result (the parser knows the fields by then).
+    # Old/new v1: old(expr) is allowed only in an ensures clause
+    # (allow_result true, kind "contract"), never nested, and
+    # result has no entry value inside it. The snapshot type
+    # restriction is the checker's (it knows the types).
     if isinstance(expr, (IntLit, FloatLit, StrLit, BoolLit)):
         return None
     if isinstance(expr, Var):
+        if expr.name == "result" and in_old:
+            return ("old(result) is not supported in v1 "
+                    "(result has no entry value)",
+                    expr.line, expr.col)
         if expr.name == "result" and not allow_result:
             if kind == "invariant":
                 return ("'result' is not available in an "
@@ -749,25 +758,49 @@ def contract_purity_error(expr, allow_result, kind="contract"):
         if expr.op not in _CONTRACT_BINOPS:
             return (f"{kind} expression must be pure in v1",
                     expr.line, expr.col)
-        return (contract_purity_error(expr.left, allow_result, kind)
-                or contract_purity_error(expr.right, allow_result, kind))
+        return (contract_purity_error(expr.left, allow_result, kind,
+                                      in_old)
+                or contract_purity_error(expr.right, allow_result,
+                                         kind, in_old))
     if isinstance(expr, UnaryOp):
         if expr.op not in ("-", "!"):
             return (f"{kind} expression must be pure in v1",
                     expr.line, expr.col)
-        return contract_purity_error(expr.expr, allow_result, kind)
+        return contract_purity_error(expr.expr, allow_result, kind,
+                                     in_old)
     if isinstance(expr, Call):
+        if expr.name == "old":
+            if kind == "invariant":
+                return ("'old()' is not available in an "
+                        "invariant clause", expr.line, expr.col)
+            if in_old:
+                return ("nested old() is not supported in v1 "
+                        "(old(old(x)))", expr.line, expr.col)
+            if not allow_result:
+                return ("'old()' is only available in an ensures "
+                        "clause (it snapshots a parameter's entry "
+                        "value)", expr.line, expr.col)
+            if len(expr.args) != 1:
+                return ("old() takes exactly one argument",
+                        expr.line, expr.col)
+            return contract_purity_error(expr.args[0], False, kind,
+                                         in_old=True)
         # len(...) is the one pure builtin a clause may use.
         if expr.name != "len" or len(expr.args) != 1:
             return (f"{kind} expression must be pure in v1",
                     expr.line, expr.col)
-        return contract_purity_error(expr.args[0], allow_result, kind)
+        return contract_purity_error(expr.args[0], allow_result, kind,
+                                     in_old)
     if isinstance(expr, FieldAccess):
-        return contract_purity_error(expr.base, allow_result, kind)
+        return contract_purity_error(expr.base, allow_result, kind,
+                                     in_old)
     if isinstance(expr, TupleIndex):
-        return contract_purity_error(expr.base, allow_result, kind)
+        return contract_purity_error(expr.base, allow_result, kind,
+                                     in_old)
     if isinstance(expr, Index):
-        return (contract_purity_error(expr.base, allow_result, kind)
-                or contract_purity_error(expr.index, allow_result, kind))
+        return (contract_purity_error(expr.base, allow_result, kind,
+                                      in_old)
+                or contract_purity_error(expr.index, allow_result,
+                                         kind, in_old))
     return (f"{kind} expression must be pure in v1",
             getattr(expr, "line", 0), getattr(expr, "col", 0))
