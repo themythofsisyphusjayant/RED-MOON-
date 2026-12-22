@@ -1,9 +1,3 @@
-// Qasida — minimal JSON-schema / enum constrained decoding helpers (Phase C).
-// Import with: import "json_schema_gen.fg";
-//
-// Masks logits against allowed token IDs for grammar-constrained tool calling
-// and validates minimal flat JSON object outputs against required key lists.
-
 fn jsg_mask_logits(logits: [float], allowed: [int]) -> [float] {
     let n: int = len(logits);
     let mut keep: [bool] = [];

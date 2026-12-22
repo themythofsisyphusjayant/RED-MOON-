@@ -1,12 +1,3 @@
-// Qasida — Single-binary zero-copy mmap SLM forward demo (Phase C).
-//
-// Usage:
-//   python3 forge.py run examples/slm_mmap_demo.fg -- <model.safetensors> <file_bytes> <steps>
-//
-// Loads a tiny Llama-style transformer (RMSNorm -> projection -> SiLU ->
-// lm_head) directly from an mmap'd `.safetensors` checkpoint, runs greedy
-// token streaming, and prints generated token IDs plus latency.
-
 import "safetensors.fg";
 import "json_schema_gen.fg";
 
@@ -18,7 +9,7 @@ fn slm_rmsnorm(x: [float], w: [float]) -> [float] {
         ss = ss + x[i] * x[i];
         i = i + 1;
     }
-    let inv: float = 1.0 / sqrt(ss / (n as float) + 0.00001);
+    let inv: float = 1.0 / sqrt(ss / n as float + 1e-05);
     let mut out: [float] = [];
     let mut j: int = 0;
     while j < n {
@@ -78,18 +69,15 @@ fn main() -> int {
     let steps: int = parse_int(argv[2]);
     let vocab: int = 8;
     let dim: int = 4;
-
     let map_id: int = mmap_open(path);
     let hlen: int = st_header_len(map_id, file_len);
     let header: str = st_header_json(map_id, file_len);
     let data_base: int = 8 + hlen;
-
     let emb: [float] = st_load_tensor_as_float(map_id, st_find_tensor(header, "tok_emb", data_base, file_len), file_len);
     let norm_w: [float] = st_load_tensor_as_float(map_id, st_find_tensor(header, "norm_w", data_base, file_len), file_len);
     let ffn_w: [float] = st_load_tensor_as_float(map_id, st_find_tensor(header, "ffn_w", data_base, file_len), file_len);
     let lm_head: [float] = st_load_tensor_as_float(map_id, st_find_tensor(header, "lm_head", data_base, file_len), file_len);
     mmap_close(map_id);
-
     let t0: int = clock_micros();
     let mut tok: int = 0;
     let mut s: int = 0;

@@ -112,7 +112,22 @@ def _test_method_contracts(td):
         )
 
 
+def _test_strip_main_ignores_comments_and_strings():
+    sys.path.insert(0, REPO)
+    from forge_lang.verify import _strip_existing_main
+    src = (
+        '// Example: fn main() { return 0; }\n'
+        'fn msg() -> str { return "fn main()"; }\n'
+        'fn main() -> int { return 0; }\n'
+    )
+    out = _strip_existing_main(src)
+    assert '// Example: fn main() { return 0; }' in out, out
+    assert '"fn main()"' in out, out
+    assert 'fn __qf_user_main() -> int' in out, out
+
+
 def main():
+    _test_strip_main_ignores_comments_and_strings()
     with tempfile.TemporaryDirectory(prefix="qasida_verify_") as td:
         _test_verify_catches_bug_and_passes_valid(td)
         _test_method_contracts(td)

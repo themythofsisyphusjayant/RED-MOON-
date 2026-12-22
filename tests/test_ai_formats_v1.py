@@ -26,9 +26,11 @@ def _run(*cmd, cwd=REPO):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
 
 
-def _write_safetensors(path, tensors):
+def _write_safetensors(path, tensors, metadata=None):
     """Write a real Hugging Face safetensors file from [(name, dtype, shape, raw_bytes)]."""
     header = {}
+    if metadata:
+        header["__metadata__"] = metadata
     payload = bytearray()
     for name, dtype, shape, raw in tensors:
         start = len(payload)
@@ -72,9 +74,9 @@ def _write_gguf_v3(path, q8_vals, q4_vals, f32_vals):
     f32_raw = struct.pack(f"<{len(f32_vals)}f", *f32_vals)
 
     out = bytearray()
-    # Magic "GGUF", version 3, tensor_count=3, kv_count=2
+    # Magic "GGUF", version 3, tensor_count=3, kv_count=3
     out.extend(b"GGUF")
-    out.extend(struct.pack("<IQQ", 3, 3, 2))
+    out.extend(struct.pack("<IQQ", 3, 3, 3))
     # KV 1: string metadata
     out.extend(gguf_str("general.architecture"))
     out.extend(struct.pack("<I", 8))  # STRING
@@ -83,6 +85,9 @@ def _write_gguf_v3(path, q8_vals, q4_vals, f32_vals):
     out.extend(gguf_str("general.tags_len"))
     out.extend(struct.pack("<IIQ", 9, 4, 2))  # ARRAY of UINT32, len 2
     out.extend(struct.pack("<II", 7, 9))
+    # KV 3: custom general.alignment = 64 (UINT32)
+    out.extend(gguf_str("general.alignment"))
+    out.extend(struct.pack("<II", 4, 64))
 
     # Align data offsets within data blob.
     off_f32 = 0
@@ -98,9 +103,9 @@ def _write_gguf_v3(path, q8_vals, q4_vals, f32_vals):
         out.extend(struct.pack("<IQ", 1, n_elem))
         out.extend(struct.pack("<IQ", gtype, off))
 
-    rem = len(out) % 32
+    rem = len(out) % 64
     if rem:
-        out.extend(b"\x00" * (32 - rem))
+        out.extend(b"\x00" * (64 - rem))
     out.extend(f32_raw)
     out.extend(q8_raw)
     out.extend(q4_raw)
@@ -118,7 +123,7 @@ def _test_safetensors_and_gguf(td):
         ("t_f32", "F32", [4], struct.pack("<4f", *f32_vals)),
         ("t_f16", "F16", [4], struct.pack("<4e", *f16_vals)),
         ("t_bf16", "BF16", [2], struct.pack("<2H", *[_f32_to_bf16_u16(v) for v in bf16_vals])),
-    ])
+    ], metadata={"t_f32": "decoy", "note": '{"t_f32":{"dtype":"F16"}}'})
 
     q8_vals = [(i - 16) * 0.25 for i in range(32)]
     q4_vals = [((i % 15) - 7) * 0.5 for i in range(32)]
@@ -173,7 +178,7 @@ def _test_safetensors_and_gguf(td):
         assert lines[0] == "[1.5, -2.25, 0, 3.75]", (label, lines)
         assert lines[1] == "[0.5, -1, 2.5, 0]", (label, lines)
         assert lines[2] == "[1, -4]", (label, lines)
-        assert lines[3:6] == ["3", "3", "2"], (label, lines)
+        assert lines[3:6] == ["3", "3", "3"], (label, lines)
         assert lines[6] == "[0.25, -1.5, 4, 0]", (label, lines)
         assert math.isclose(float(lines[7]), q8_exp[0], abs_tol=1e-4), (label, lines[7], q8_exp[0])
         assert math.isclose(float(lines[8]), q8_exp[16], abs_tol=1e-4), (label, lines[8], q8_exp[16])

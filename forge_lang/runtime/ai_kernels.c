@@ -77,6 +77,7 @@ void qas_f32_matvec(const float *w, const float *x, float *out,
 
 void qas_f32_matmul(const float *a, const float *b, float *c,
                     int64_t m, int64_t n, int64_t k) {
+    if (m <= 0 || n <= 0 || k <= 0) return;
 #ifdef QAS_USE_CBLAS
     cblas_sgemm(101, 111, 111, (int)m, (int)n, (int)k,
                 1.0f, a, (int)k, b, (int)n, 0.0f, c, (int)n);

@@ -96,10 +96,23 @@ def _test_wit_manifest():
     assert m["imports"] == []
 
 
+def _test_lsp_diag_cache():
+    from forge_lang.lsp import diagnostics_for
+    GLOBAL_CACHE.clear()
+    src = "fn main() -> int { return 0; }\n"
+    d1 = diagnostics_for(src, "file:///tmp/cache_probe.fg")
+    assert d1 == [] and GLOBAL_CACHE.misses == 1
+    d2 = diagnostics_for(src, "file:///tmp/cache_probe.fg")
+    assert d2 == [] and GLOBAL_CACHE.hits == 1
+    d3 = diagnostics_for("fn main() -> int { return \"oops\"; }\n", "file:///tmp/cache_probe.fg")
+    assert len(d3) == 1 and GLOBAL_CACHE.misses == 2
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="qasida_cache_") as td:
         _test_cache_and_invalidation(td)
     _test_cache_speedup_and_mcp()
+    _test_lsp_diag_cache()
     _test_wit_manifest()
     print("incremental_cache_v1: all checks passed")
 

@@ -98,9 +98,28 @@ def _harness_preamble(seed):
 
 
 def _strip_existing_main(source):
-    """Rename user `fn main` so the fuzz harness owns the entry point."""
-    import re
-    return re.sub(r"\bfn\s+main\s*\(", "fn __qf_user_main(", source)
+    """Rename user `fn main` using the lexer so comments/strings stay untouched."""
+    from .lexer import tokenize
+    try:
+        toks = tokenize(source)
+    except ForgeError:
+        return source
+    lines = source.splitlines(keepends=True)
+    line_offsets = [0]
+    for ln in lines:
+        line_offsets.append(line_offsets[-1] + len(ln))
+    replacements = []
+    for i in range(len(toks) - 2):
+        t0, t1, t2 = toks[i], toks[i + 1], toks[i + 2]
+        if (t0.kind == "KEYWORD" and t0.value == "fn"
+                and t1.kind == "IDENT" and t1.value == "main"
+                and t2.kind == "OP" and t2.value == "("):
+            start = line_offsets[t1.line - 1] + (t1.col - 1)
+            replacements.append((start, start + 4))
+    out = source
+    for start, end in reversed(replacements):
+        out = out[:start] + "__qf_user_main" + out[end:]
+    return out
 
 
 def _gen_single_harness(source, fn, trials, seed):
@@ -162,20 +181,23 @@ def _parse_last_input(stderr_text):
 
 
 def _fuzz_function(source, source_dir, fn, trials, seed):
+    import threading
+    lock = globals().setdefault("_BUILD_LOCK", threading.Lock())
     with tempfile.TemporaryDirectory(prefix="qasida_fuzz_") as td:
         src_path = os.path.join(td, "harness.fg")
         exe_path = os.path.join(td, "harness")
         with open(src_path, "w", encoding="utf-8") as f:
             f.write(_gen_single_harness(source, fn, trials, seed))
-        # Ensure relative imports next to the original file still resolve.
+        # Ensure relative imports next to the original file still resolve safely.
         env_cwd = source_dir or os.getcwd()
         try:
-            old_cwd = os.getcwd()
-            os.chdir(env_cwd)
-            try:
-                build(src_path, exe_path, mode="safe")
-            finally:
-                os.chdir(old_cwd)
+            with lock:
+                old_cwd = os.getcwd()
+                os.chdir(env_cwd)
+                try:
+                    build(src_path, exe_path, mode="safe")
+                finally:
+                    os.chdir(old_cwd)
         except ForgeError as e:
             return {
                 "function": fn.name,

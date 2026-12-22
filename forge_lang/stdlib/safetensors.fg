@@ -1,17 +1,3 @@
-// Qasida — zero-copy mmap safetensors loader (Phase C).
-// Import with: import "safetensors.fg";
-//
-// Reads Hugging Face `.safetensors` files directly via `mmap_open`
-// (no pickle, zero deserialization code execution, bounds-checked offsets):
-//   [0..8)             uint64 LE header_len (N)
-//   [8..8 + N)         UTF-8 JSON header mapping tensor names to
-//                      {"dtype": "F32"|"F16"|"BF16", "shape": [...], "data_offsets": [start, end]}
-//   [8 + N .. EOF)     contiguous little-endian tensor payloads
-//
-// Note: `mmap_open` currently maps O_RDWR in native.h, so checkpoint
-// files must be writable by the current user until a read-only mapping
-// builtin is added.
-
 struct StTensorInfo {
     name: str;
     dtype: str;
@@ -116,17 +102,102 @@ fn st_parse_int_at(s: str, start: int) -> int {
     return parse_int(digits);
 }
 
+fn st_skip_json_str(s: str, qpos: int) -> int {
+    let n: int = len(s);
+    let mut i: int = qpos + 1;
+    while i < n {
+        let ch: str = substr(s, i, 1);
+        if ch == "\\" {
+            i = i + 2;
+        } else {
+            if ch == "\"" {
+                return i;
+            }
+            i = i + 1;
+        }
+    }
+    return -1;
+}
+
+fn st_find_top_level_obj(header: str, target: str) -> int {
+    let n: int = len(header);
+    let mut depth: int = 0;
+    let mut i: int = 0;
+    let mut expect_key: bool = false;
+    while i < n {
+        let ch: str = substr(header, i, 1);
+        if ch == "\"" {
+            let endq: int = st_skip_json_str(header, i);
+            if endq < 0 {
+                return -1;
+            }
+            if depth == 1 && expect_key {
+                let kname: str = substr(header, i + 1, endq - i - 1);
+                let after: int = st_skip_ws(header, endq + 1);
+                if after < n && substr(header, after, 1) == ":" {
+                    let vstart: int = st_skip_ws(header, after + 1);
+                    if kname == target && kname != "__metadata__" && vstart < n && substr(header, vstart, 1) == "{" {
+                        return vstart;
+                    }
+                    expect_key = false;
+                    i = after + 1;
+                } else {
+                    expect_key = false;
+                    i = endq + 1;
+                }
+            } else {
+                i = endq + 1;
+            }
+        } else {
+            if ch == "{" {
+                depth = depth + 1;
+                if depth == 1 {
+                    expect_key = true;
+                }
+            } else if ch == "}" {
+                depth = depth - 1;
+            } else if ch == "," && depth == 1 {
+                expect_key = true;
+            }
+            i = i + 1;
+        }
+    }
+    return -1;
+}
+
+fn st_find_matching_brace(s: str, open_pos: int) -> int {
+    let n: int = len(s);
+    let mut depth: int = 0;
+    let mut i: int = open_pos;
+    while i < n {
+        let ch: str = substr(s, i, 1);
+        if ch == "\"" {
+            let endq: int = st_skip_json_str(s, i);
+            if endq < 0 {
+                return -1;
+            }
+            i = endq + 1;
+        } else {
+            if ch == "{" {
+                depth = depth + 1;
+            } else if ch == "}" {
+                depth = depth - 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            i = i + 1;
+        }
+    }
+    return -1;
+}
+
 fn st_find_tensor(header: str, name: str, data_base: int, file_len: int) -> StTensorInfo {
-    let key: str = "\"" + name + "\"";
-    let kpos: int = st_find_substr(header, key, 0);
-    if kpos < 0 {
+    let obj_start: int = st_find_top_level_obj(header, name);
+    if obj_start < 0 {
         fail("safetensors: tensor not found: " + name);
     }
-    let obj_start: int = st_find_substr(header, "{", kpos + len(key));
-    if obj_start < 0 {
-        fail("safetensors: malformed tensor entry: " + name);
-    }
-    let obj_end: int = st_find_substr(header, "}", obj_start);
+    let obj_end: int = st_find_matching_brace(header, obj_start);
     if obj_end < 0 {
         fail("safetensors: unterminated tensor entry: " + name);
     }
@@ -160,14 +231,14 @@ fn st_find_tensor(header: str, name: str, data_base: int, file_len: int) -> StTe
 }
 
 fn st_decode_f32_bits(bits: int) -> float {
-    let sign: int = (bits >> 31) & 1;
-    let exp_bits: int = (bits >> 23) & 255;
+    let sign: int = bits >> 31 & 1;
+    let exp_bits: int = bits >> 23 & 255;
     let mant: int = bits & 8388607;
     if exp_bits == 0 {
         if mant == 0 {
             return 0.0;
         }
-        let sub: float = (mant as float) * pow(2.0, -149.0);
+        let sub: float = mant as float * pow(2.0, -149.0);
         if sign == 1 {
             return 0.0 - sub;
         }
@@ -182,7 +253,7 @@ fn st_decode_f32_bits(bits: int) -> float {
         }
         return 1.0 / 0.0;
     }
-    let val: float = (1.0 + (mant as float) / 8388608.0) * pow(2.0, (exp_bits - 127) as float);
+    let val: float = (1.0 + mant as float / 8388608.0) * pow(2.0, (exp_bits - 127) as float);
     if sign == 1 {
         return 0.0 - val;
     }
@@ -190,14 +261,14 @@ fn st_decode_f32_bits(bits: int) -> float {
 }
 
 fn st_decode_f16_bits(bits: int) -> float {
-    let sign: int = (bits >> 15) & 1;
-    let exp_bits: int = (bits >> 10) & 31;
+    let sign: int = bits >> 15 & 1;
+    let exp_bits: int = bits >> 10 & 31;
     let mant: int = bits & 1023;
     if exp_bits == 0 {
         if mant == 0 {
             return 0.0;
         }
-        let sub: float = (mant as float) * pow(2.0, -24.0);
+        let sub: float = mant as float * pow(2.0, -24.0);
         if sign == 1 {
             return 0.0 - sub;
         }
@@ -212,7 +283,7 @@ fn st_decode_f16_bits(bits: int) -> float {
         }
         return 1.0 / 0.0;
     }
-    let val: float = (1.0 + (mant as float) / 1024.0) * pow(2.0, (exp_bits - 15) as float);
+    let val: float = (1.0 + mant as float / 1024.0) * pow(2.0, (exp_bits - 15) as float);
     if sign == 1 {
         return 0.0 - val;
     }
@@ -246,7 +317,7 @@ fn st_read_f16_slice(map_id: int, abs_offset: int, count: int, file_len: int) ->
         let p: int = abs_offset + i * 2;
         let lo: int = mmap_get(map_id, p);
         let hi: int = mmap_get(map_id, p + 1);
-        push(out, st_decode_f16_bits(lo | (hi << 8)));
+        push(out, st_decode_f16_bits(lo | hi << 8));
         i = i + 1;
     }
     return out;
@@ -262,7 +333,7 @@ fn st_read_bf16_slice(map_id: int, abs_offset: int, count: int, file_len: int) -
         let p: int = abs_offset + i * 2;
         let lo: int = mmap_get(map_id, p);
         let hi: int = mmap_get(map_id, p + 1);
-        push(out, st_decode_bf16_bits(lo | (hi << 8)));
+        push(out, st_decode_bf16_bits(lo | hi << 8));
         i = i + 1;
     }
     return out;

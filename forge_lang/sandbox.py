@@ -195,13 +195,11 @@ def apply_sandbox_shim(c_source, allowed_caps):
     hook_idx = c_source.find(_MAIN_HOOK, main_idx)
     if hook_idx < 0:
         raise ForgeError("--sandbox could not locate main() startup hook")
-    semi_idx = c_source.find(";", hook_idx)
     # Find the end of the `forge_copy_str(...);` statement in the argv loop.
     call_end = c_source.find("forge_copy_str(__forge_argv[__forge_arg_i + 1]);", hook_idx)
     if call_end < 0:
         raise ForgeError("--sandbox could not locate argv init end in main()")
     insert_at = call_end + len("forge_copy_str(__forge_argv[__forge_arg_i + 1]);")
-    _ = semi_idx
     helper = _sandbox_helper_c(allowed_caps)
     return (
         c_source[:main_idx]

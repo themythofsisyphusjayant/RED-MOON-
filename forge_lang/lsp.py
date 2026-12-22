@@ -260,25 +260,31 @@ def _merge_imports_for_check(prog, uri):
 
 
 def diagnostics_for(text, uri=None):
-    """Return a list of LSP diagnostic dicts (0-based lines)."""
-    try:
-        prog = Parser(tokenize(text)).parse_program()
-        merged = prog
-        if prog.imports:
-            merged, missing = _merge_imports_for_check(prog, uri)
-            if missing is not None:
-                return _single_diag(f"import not found: {missing}")
+    """Return a list of LSP diagnostic dicts (0-based lines), incrementally cached."""
+    from .cache import GLOBAL_CACHE
+    base_dir = os.path.dirname(_uri_to_path(uri)) if uri else os.getcwd()
+
+    def _compute():
         try:
-            Checker(merged).check()
+            prog = Parser(tokenize(text)).parse_program()
+            merged = prog
+            if prog.imports:
+                merged, missing = _merge_imports_for_check(prog, uri)
+                if missing is not None:
+                    return _single_diag(f"import not found: {missing}")
+            try:
+                Checker(merged).check()
+            except ForgeError as e:
+                if "must define fn main" in str(e):
+                    return []
+                raise
+            return []
         except ForgeError as e:
-            if "must define fn main" in str(e):
-                return []
-            raise
-        return []
-    except ForgeError as e:
-        return _single_diag(str(e), e.line, e.col)
-    except Exception as e:  # noqa: BLE001 - never crash the editor on a weird file
-        return _single_diag(f"qasida: {e}")
+            return _single_diag(str(e), e.line, e.col)
+        except Exception as e:  # noqa: BLE001 - never crash the editor on a weird file
+            return _single_diag(f"qasida: {e}")
+
+    return GLOBAL_CACHE.lsp_diagnostics(uri, text, base_dir, _compute)
 
 
 def _repair_for_dot_completion(text, line):

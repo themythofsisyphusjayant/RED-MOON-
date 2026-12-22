@@ -1,11 +1,3 @@
-// Qasida — zero-copy mmap GGUF v2/v3 loader & Q8_0/Q4_0 dequantizer (Phase C).
-// Import with: import "gguf.fg";
-//
-// Supports GGUF magic "GGUF" (0x46554747), versions 2 and 3, KV metadata
-// walking, aligned tensor data offset computation (default 32-byte alignment),
-// and pure-Qasida decoding for GGML types:
-//   0 = F32, 1 = F16, 2 = Q4_0 (32 weights / 18 bytes), 8 = Q8_0 (32 weights / 34 bytes).
-
 import "safetensors.fg";
 
 struct GgufTensor {
@@ -32,7 +24,7 @@ fn gguf_read_u16_le(map_id: int, pos: int, file_len: int) -> int {
     if pos < 0 || pos + 2 > file_len {
         fail("gguf: u16 read out of bounds");
     }
-    return mmap_get(map_id, pos) | (mmap_get(map_id, pos + 1) << 8);
+    return mmap_get(map_id, pos) | mmap_get(map_id, pos + 1) << 8;
 }
 
 fn gguf_read_u32_le(map_id: int, pos: int, file_len: int) -> int {
@@ -134,12 +126,26 @@ fn gguf_parse_header(map_id: int, file_len: int) -> GgufHeader {
     let n_tensors: int = gguf_read_u64_le(map_id, 8, file_len);
     let n_kv: int = gguf_read_u64_le(map_id, 16, file_len);
     let mut pos: int = 24;
+    let mut alignment: int = 32;
     let mut kvi: int = 0;
     while kvi < n_kv {
         let k: GgufStrRead = gguf_read_string(map_id, pos, file_len);
         pos = k.next_pos;
         let vtype: int = gguf_read_u32_le(map_id, pos, file_len);
-        pos = gguf_skip_value(map_id, pos + 4, vtype, file_len);
+        let vpos: int = pos + 4;
+        if k.text == "general.alignment" {
+            let mut aln: int = 0;
+            if vtype == 4 {
+                aln = gguf_read_u32_le(map_id, vpos, file_len);
+            } else if vtype == 10 {
+                aln = gguf_read_u64_le(map_id, vpos, file_len);
+            }
+            if aln <= 0 || (aln & aln - 1) != 0 {
+                fail("gguf: invalid general.alignment (expected positive power of 2)");
+            }
+            alignment = aln;
+        }
+        pos = gguf_skip_value(map_id, vpos, vtype, file_len);
         kvi = kvi + 1;
     }
     let mut tensors: [GgufTensor] = [];
@@ -163,7 +169,7 @@ fn gguf_parse_header(map_id: int, file_len: int) -> GgufHeader {
         push(tensors, GgufTensor { name: name_r.text, ggml_type: gtype, elem_count: elem_count, offset: toff });
         ti = ti + 1;
     }
-    let data_base: int = gguf_align_up(pos, 32);
+    let data_base: int = gguf_align_up(pos, alignment);
     if data_base > file_len {
         fail("gguf: aligned data section past end of file");
     }
@@ -193,7 +199,7 @@ fn gguf_dequant_q8_0(map_id: int, abs_off: int, elem_count: int, file_len: int) 
         let mut i: int = 0;
         while i < 32 {
             let q: int = gguf_signed_i8(mmap_get(map_id, base + 2 + i));
-            push(out, (q as float) * scale);
+            push(out, q as float * scale);
             i = i + 1;
         }
         b = b + 1;
@@ -218,14 +224,14 @@ fn gguf_dequant_q4_0(map_id: int, abs_off: int, elem_count: int, file_len: int) 
         while i < 16 {
             let packed: int = mmap_get(map_id, base + 2 + i);
             let lo: int = (packed & 15) - 8;
-            push(out, (lo as float) * scale);
+            push(out, lo as float * scale);
             i = i + 1;
         }
         let mut j: int = 0;
         while j < 16 {
             let packed2: int = mmap_get(map_id, base + 2 + j);
-            let hi: int = ((packed2 >> 4) & 15) - 8;
-            push(out, (hi as float) * scale);
+            let hi: int = (packed2 >> 4 & 15) - 8;
+            push(out, hi as float * scale);
             j = j + 1;
         }
         b = b + 1;
