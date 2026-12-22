@@ -38,7 +38,7 @@ tests/test_dispatch_parity_v1.py):
 import os
 
 CORE_COMMANDS = ("check", "emit", "run", "build")
-DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "repl", "pkg", "test", "stack",
+DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "repl", "pkg", "test", "stack",
                      "emit-big32", "emit-cuda", "emit-wasm")
 ALL_COMMANDS = CORE_COMMANDS + DEFERRED_COMMANDS
 
@@ -99,6 +99,10 @@ def _decide_core_token(cmd, argv, i):
     tok = argv[i]
     if tok in ("-V", "--version"):
         return ("python", f"version flag inside {cmd}"), i + 1
+    # S1 capability diff is Python-only (hosted deferred).
+    if cmd == "check" and (tok == "--capability-diff"
+                           or tok.startswith("--capability-diff=")):
+        return ("python", "--capability-diff (deferred in hosted)"), i + 1
     if tok == "--mode" or tok.startswith("--mode="):
         val, nxt = _mode_value(argv, i)
         if val == "fast" and cmd != "check":
@@ -111,8 +115,6 @@ def _decide_core_token(cmd, argv, i):
         return None, nxt
     if cmd == "build" and (tok in ("--shared", "--wit") or tok.startswith("--wit=")):
         return ("python", f"{tok.split('=', 1)[0]} (deferred in hosted)"), i + 1
-    if cmd == "check" and (tok == "--error-format" or tok.startswith("--error-format=")):
-        return ("python", "--error-format (Python-only)"), _flag_value(argv, i)
     if _is_ffi_or_blas_flag(cmd, tok):
         return ("python", f"{tok} (FFI/BLAS flag, Python-only)"), i + 1
     if tok in ("-o", "--output", "--keep-c", "--wit", "--stack-top"):
