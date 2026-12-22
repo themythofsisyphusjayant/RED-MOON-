@@ -40,6 +40,20 @@ What Qasida is **not**: a Rust or Go replacement, a kernel language, a browser l
 | Library program | 398 complete / 9 partial / 93 to build of 500 (79.6%, 27 Nov 2026) |
 | License | MIT |
 
+## What's new — 22 Dec 2026
+
+A full day of verified landings on `main`, aimed at one direction: making Qasida safe for an AI-human team to build with, where authority growth and prompt injection are caught by the checker, not by review luck.
+
+- **S1 Capability diff.** `qasida check --capability-diff OLD.fg NEW.fg` compares each function's effective authority and flags a patch when authority grows — a function gains a capability, a new IO function appears, or a ceiling widens even if unused. Narrowing and pure additions never flag. Verified: 10/10 authority-widening patches flagged, 0 false flags.
+- **S2 `Untrusted<T>` + endorsement gate.** `qasida check --untrusted file.fg` taint-tracks external data (HTTP, files, argv, request bodies, LLM/tool output) through variables, transforms, containers, helper returns, and control flow. Consequential sinks — running commands, writing/renaming files, responding over HTTP — are checker errors unless the value passes `endorse(value, validator)`, the only declassifier. Printing untrusted data stays legal. Verified: 30/30 injection payloads blocked, 0 reach a sink; 6/6 legitimate flows pass. Honest limit: this stops control hijack, not persuasion.
+- **Top-500 #107: overloading by arity and type** (both compilers). Ambiguous calls are errors, an overloaded function used as a value is rejected, and method/extern overloading is refused — conservative by design. Formatter idempotent.
+- **Agent tooling (Phase A/B).** JSON diagnostics with stable E-codes, `check_multi`, a graph IR, a stdio MCP server, `--sandbox` (Landlock/seccomp, defence-in-depth — not a proof of isolation), and `verify --fuzz` / `--smt`.
+- **ML loading (Phase C).** mmap safetensors/GGUF loaders with f32/Q8_0/Q4_0 kernels and an SLM demo, hardened in a follow-up audit pass — parsing untrusted model files is new attack surface and is treated that way.
+- **Incremental cache (Phase D).** Warm compiles are dramatically faster via a content cache; invalidation correctness is the standing risk and is covered by cache tests whenever the compiler or stdlib changes.
+- **Compiler quality.** Atomic print (one `printf` per statement, fixing a thread-interleaving race), monolith decomposition, complexity hotspots eliminated under a ratchet, full LSP (rename, symbols, semantic tokens), FFI/BLAS, docgen JSON, and CI hardening — strict-proof test hermeticity, a tools job (Ruff/Bandit/Semgrep), and macOS runner-starvation fixes so cancelled jobs no longer masquerade as failures.
+
+What this does **not** claim: Qasida is a checked-promise language, not a verified one (see [THREAT_MODEL.md](THREAT_MODEL.md)). The sandbox, taint gate, and capability ceilings are compile-time and defence-in-depth controls, each with stated limits.
+
 ## What's new in 2.4.0
 
 Released 27 Nov 2026 — [v2.4.0](https://github.com/themythofsisyphusjayant/RED-MOON-/releases/tag/v2.4.0) · `pip install qasida`
