@@ -400,12 +400,24 @@ def _cc_flags(mode, portable=False):
 
 def build(source_path, output_path, mode="safe", keep_c=None, debug=False, freestanding=False,
           no_bounds_checks=False, no_overflow_checks=False, portable=False,
-          link_libs=(), lib_dirs=(), include_dirs=(), blas=False):
+          link_libs=(), lib_dirs=(), include_dirs=(), blas=False, sandbox=False,
+          sandbox_caps=None):
+    if sandbox and freestanding:
+        raise ForgeError("--sandbox is not supported with --freestanding")
     c_source, _ = compile_file(source_path, mode=mode, debug=debug, freestanding=freestanding,
                                no_bounds_checks=no_bounds_checks,
                                no_overflow_checks=no_overflow_checks)
     if (blas or os.environ.get("QASIDA_BLAS") == "1") and not freestanding:
         c_source = _apply_blas_shim(c_source)
+    if sandbox:
+        from .sandbox import (
+            apply_sandbox_shim,
+            effective_sandbox_caps,
+            parse_sandbox_caps,
+        )
+        caps = (parse_sandbox_caps(sandbox_caps) if sandbox_caps is not None
+                else effective_sandbox_caps(source_path, mode=mode))
+        c_source = apply_sandbox_shim(c_source, caps)
     if keep_c:
         with open(keep_c, "w", encoding="utf-8") as f:
             f.write(c_source)

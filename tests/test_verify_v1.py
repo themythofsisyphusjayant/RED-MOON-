@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Tests for Qasida Phase B contract verifier (`qasida verify`) and impl-method contracts."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FORGE = os.path.join(REPO, "forge.py")
+
+
+def _run_forge(*args):
+    return subprocess.run(
+        [sys.executable, FORGE, *args],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _write(td, name, content):
+    path = os.path.join(td, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return path
+
+
+def _test_verify_catches_bug_and_passes_valid(td):
+    good = _write(td, "good.fg", (
+        "fn safe_abs(x: int) -> int\n"
+        "    requires x > -1000000 && x < 1000000\n"
+        "    ensures result >= 0\n"
+        "{\n"
+        "    if x < 0 { return -x; }\n"
+        "    return x;\n"
+        "}\n"
+    ))
+    rg = _run_forge("verify", "--fuzz", "--smt", "--trials", "32", "--proof-report", "json", good)
+    assert rg.returncode == 0, f"expected ok, got {rg.returncode}: {rg.stdout} {rg.stderr}"
+    rep = json.loads(rg.stdout)
+    assert rep["schema_version"] == "1.0"
+    assert rep["ok"] is True
+    assert rep["fuzz"][0]["status"] == "passed"
+    assert rep["fuzz"][0]["tested"] == 32
+    assert rep["smt"] is not None and "available" in rep["smt"]
+
+    bad = _write(td, "bad.fg", (
+        "fn broken_nonneg(x: int) -> int\n"
+        "    requires x >= -5\n"
+        "    ensures result >= 0\n"
+        "{\n"
+        "    return x + 1;\n"
+        "}\n"
+    ))
+    rb = _run_forge("verify", "--fuzz", "--trials", "32", "--proof-report", "json", bad)
+    assert rb.returncode == 1, f"expected counterexample exit 1, got {rb.returncode}: {rb.stdout}"
+    brep = json.loads(rb.stdout)
+    assert brep["ok"] is False
+    fr = brep["fuzz"][0]
+    assert fr["status"] == "counterexample", fr
+    assert "x" in fr["inputs"], fr
+    assert int(fr["inputs"]["x"]) < -1, fr
+
+
+def _test_method_contracts(td):
+    ok_src = _write(td, "method_ok.fg", (
+        "struct Counter { val: int }\n"
+        "trait Step { fn bump(delta: int) -> int; }\n"
+        "impl Step for Counter {\n"
+        "    fn bump(c: Counter, delta: int) -> int\n"
+        "        requires delta > 0\n"
+        "        ensures result > c.val\n"
+        "    {\n"
+        "        return c.val + delta;\n"
+        "    }\n"
+        "}\n"
+        "fn call_opaque(s: opaque Step, d: int) -> int { return s.bump(d); }\n"
+        "fn main() -> int {\n"
+        "    let c = Counter { val: 10 };\n"
+        "    println(c.bump(5));\n"
+        "    let o: opaque Step = Counter { val: 20 };\n"
+        "    println(call_opaque(o, 7));\n"
+        "    return 0;\n"
+        "}\n"
+    ))
+    bad_req = _write(td, "method_bad_req.fg", (
+        "struct Counter { val: int }\n"
+        "impl Counter {\n"
+        "    fn get(c: Counter) -> int\n"
+        "        requires c.val > 0\n"
+        "    {\n"
+        "        return c.val;\n"
+        "    }\n"
+        "}\n"
+        "fn main() -> int {\n"
+        "    let c = Counter { val: -1 };\n"
+        "    println(c.get());\n"
+        "    return 0;\n"
+        "}\n"
+    ))
+    for label, prefix in (("hosted", ()), ("python", ("--python",))):
+        rp = _run_forge(*prefix, "run", ok_src)
+        assert rp.returncode == 0 and rp.stdout.strip().splitlines() == ["15", "27"], (
+            label, rp.stdout, rp.stderr
+        )
+        rb = _run_forge(*prefix, "run", bad_req)
+        assert rb.returncode != 0 and "contract failed: caller broke requires of Counter__get" in rb.stderr, (
+            label, rb.stderr
+        )
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="qasida_verify_") as td:
+        _test_verify_catches_bug_and_passes_valid(td)
+        _test_method_contracts(td)
+    print("verify_v1: all checks passed")
+
+
+if __name__ == "__main__":
+    main()

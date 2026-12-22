@@ -758,6 +758,7 @@ class CodegenExprMixin:
             call = f"{mangled}({recv_code}"
             if arg_codes:
                 call += ", " + ", ".join(arg_codes)
+            call += self._opaque_contract_suffix(mangled, expr)
             call += ")"
             parts.append(f"case {i}: {{")
             if ret != "void":
@@ -770,6 +771,11 @@ class CodegenExprMixin:
             parts.append(f"__forge_mret{n};")
         parts.append("})")
         return " ".join(parts)
+
+    def _opaque_contract_suffix(self, mangled, expr):
+        site = self._contract_site_arg(
+            A.Call(mangled, [expr.base] + list(expr.args), expr.line, expr.col))
+        return f", {site}" if site is not None else ""
 
 
     def _gen_indirect_call(self, expr):

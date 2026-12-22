@@ -1381,7 +1381,12 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
                 push(g.func_defaults, "");
                 push(g.func_variadic, "");
                 push(g.func_extern, false);
-                push(g.contract_reqs, "");
+                let req_clause: Node = contract_clause(m, 55);
+                if req_clause.kind == 55 {
+                    push(g.contract_reqs, req_clause.sval);
+                } else {
+                    push(g.contract_reqs, "");
+                }
                 g.maps[0] = cg_map_put(g.maps[0], sname + "__" + m.name, len(g.func_names) - 1);
                 j = j + 1;
             }
@@ -6616,6 +6621,12 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
             if len(arg_codes) > 0 {
                 call = call + ", " + join(arg_codes, ", ");
             }
+            let mut tc: Node = new_node(0, e.line, e.col);
+            tc.name = mangled;
+            let site_arg: str = cg_contract_site_arg(g, tc);
+            if site_arg != "" {
+                call = call + ", " + site_arg;
+            }
             call = call + ")";
             push(parts, "case " + itoa(j) + ": {");
             if ret != "void" {
@@ -11010,6 +11021,15 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
         }
         if prog.kids[hci].kind == 3 && contract_clause(prog.kids[hci], 58).kind == 58 {
             has_contracts = true;
+        }
+        if prog.kids[hci].kind == 6 {
+            let mut hmj: int = 0;
+            while hmj < len(prog.kids[hci].kids) {
+                if contract_has_clause(prog.kids[hci].kids[hmj]) {
+                    has_contracts = true;
+                }
+                hmj = hmj + 1;
+            }
         }
         hci = hci + 1;
     }

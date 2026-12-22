@@ -1210,6 +1210,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             if main.ret not in ("int", "void"):
                 raise ForgeError("fn main() must return int or nothing", main.line, main.col)
         self._reject_contracts_on_backend()
+        self._reject_opaques_on_backend()
         for fn in original_funcs:
             self.check_func(fn)
         # Append every generic instantiation found during checking, so
@@ -1353,6 +1354,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         self._register_funcs_multi(original_funcs, require_main, errors)
         try:
             self._reject_contracts_on_backend()
+            self._reject_opaques_on_backend()
         except ForgeError as e:
             errors.append(e)
         for fn in original_funcs:
@@ -2259,6 +2261,18 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                         "capabilities clauses are not supported "
                         "on generator functions in v1",
                         fn.line, fn.col)
+
+    def _reject_opaques_on_backend(self):
+        """big32 and WASM do not support opaque types in v1; reject them
+        before freestanding body checks can mask the named error."""
+        if self.target.target not in ("big32", "wasm"):
+            return
+        from .opaques import find_opaques
+        opaques = find_opaques(self.program)
+        if opaques:
+            raise ForgeError(
+                f"{self.target.target}: opaque types are not supported in v1 "
+                f"(found {opaques[0]})")
 
     def _reject_contracts_on_backend(self):
         """big32/WASM/CUDA have no contract runtime in v1: a

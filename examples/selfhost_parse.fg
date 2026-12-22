@@ -1571,7 +1571,9 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses are not supported in " + context + " in v1");
             }
-            fail_at(kw_line, kw_col, "contracts are not supported in " + context + " in v1");
+            if context != "methods" {
+                fail_at(kw_line, kw_col, "contracts are not supported in " + context + " in v1");
+            }
         }
         let kw: TOut = expect_kw(p, kw_text);
         p = kw.p;

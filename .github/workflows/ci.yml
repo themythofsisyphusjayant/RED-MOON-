@@ -15,7 +15,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libblas3
       - name: Lint and Python 3.10 syntax check
         run: |
-          ruff check forge_lang/ forge.py tools/check_stdlib.py tests/test_ffi_flags_v1.py tests/test_blas_v1.py tests/test_str_order_v1.py tests/test_print_arrays_v1.py tests/test_agent_tooling_v1.py
+          ruff check forge_lang/ forge.py tools/check_stdlib.py tests/test_ffi_flags_v1.py tests/test_blas_v1.py tests/test_str_order_v1.py tests/test_print_arrays_v1.py tests/test_agent_tooling_v1.py tests/test_sandbox_v1.py tests/test_verify_v1.py
           ruff check --target-version py310 --select E9 forge_lang/ forge.py tools/ tests/
       - name: Type check (forge_lang)
         run: mypy
@@ -48,6 +48,8 @@ jobs:
           python3 tests/test_str_order_v1.py
           python3 tests/test_print_arrays_v1.py
           python3 tests/test_agent_tooling_v1.py
+          python3 tests/test_sandbox_v1.py
+          python3 tests/test_verify_v1.py
           python3 tests/test_comp_v1.py
           python3 tests/test_library_day_20261222.py
       - name: Bootstrap parity (Python vs hosted emit)

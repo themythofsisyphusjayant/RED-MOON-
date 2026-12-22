@@ -26,6 +26,23 @@ PRED_NOUNS = {
 PRED_NAMES = ("target", "arch", "os", "mode", "debug", "freestanding")
 
 
+def _check_contract_context(context, kw):
+    """Validate placement/context for contract, effect, capability, and assurance clauses."""
+    if context == "placement":
+        noun = kw.value if kw.value in ("effect", "capabilities", "assurance") else "requires/ensures"
+        raise ForgeError(
+            f"{noun} clauses belong between a function's return type and its body",
+            kw.line, kw.col)
+    if kw.value in ("effect", "capabilities", "assurance"):
+        raise ForgeError(
+            f"{kw.value} clauses are not supported in {context} in v1",
+            kw.line, kw.col)
+    if context != "methods":
+        raise ForgeError(
+            f"contracts are not supported in {context} in v1",
+            kw.line, kw.col)
+
+
 class Parser:
     def __init__(self, tokens):
         self.toks = tokens
@@ -393,45 +410,8 @@ class Parser:
                     "invariant clauses belong inside a struct "
                     "declaration, after its fields",
                     kw.line, kw.col)
-            if context == "placement":
-                if kw.value == "effect":
-                    raise ForgeError(
-                        "effect clauses belong between a "
-                        "function's return type and its body",
-                        kw.line, kw.col)
-                if kw.value == "capabilities":
-                    raise ForgeError(
-                        "capabilities clauses belong between a "
-                        "function's return type and its body",
-                        kw.line, kw.col)
-                if kw.value == "assurance":
-                    raise ForgeError(
-                        "assurance clauses belong between a "
-                        "function's return type and its body",
-                        kw.line, kw.col)
-                raise ForgeError(
-                    "requires/ensures clauses belong between a "
-                    "function's return type and its body",
-                    kw.line, kw.col)
             if context is not None:
-                if kw.value == "effect":
-                    raise ForgeError(
-                        f"effect clauses are not supported in "
-                        f"{context} in v1",
-                        kw.line, kw.col)
-                if kw.value == "capabilities":
-                    raise ForgeError(
-                        f"capabilities clauses are not supported in "
-                        f"{context} in v1",
-                        kw.line, kw.col)
-                if kw.value == "assurance":
-                    raise ForgeError(
-                        f"assurance clauses are not supported in "
-                        f"{context} in v1",
-                        kw.line, kw.col)
-                raise ForgeError(
-                    f"contracts are not supported in {context} in v1",
-                    kw.line, kw.col)
+                _check_contract_context(context, kw)
             self.next()
             if kw.value == "requires" and requires is not None:
                 raise ForgeError(

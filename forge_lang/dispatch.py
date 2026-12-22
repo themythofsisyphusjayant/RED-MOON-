@@ -38,7 +38,7 @@ tests/test_dispatch_parity_v1.py):
 import os
 
 CORE_COMMANDS = ("check", "emit", "run", "build")
-DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "repl", "pkg", "test", "stack",
+DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg", "test", "stack",
                      "emit-big32", "emit-cuda", "emit-wasm")
 ALL_COMMANDS = CORE_COMMANDS + DEFERRED_COMMANDS
 
@@ -76,8 +76,8 @@ def _is_ffi_or_blas_flag(cmd, tok):
     if cmd not in ("build", "run"):
         return False
     return (
-        tok in ("--blas", "-l", "--link", "-L", "--lib-dir", "-I", "--include-dir")
-        or tok.startswith(("--link=", "--lib-dir=", "--include-dir="))
+        tok in ("--blas", "--sandbox", "--sandbox-caps", "-l", "--link", "-L", "--lib-dir", "-I", "--include-dir")
+        or tok.startswith(("--link=", "--lib-dir=", "--include-dir=", "--sandbox-caps="))
         or (tok.startswith(("-l", "-L", "-I")) and len(tok) > 2)
     )
 

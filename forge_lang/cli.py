@@ -135,6 +135,10 @@ def main(argv=None):
                    help="add a C header search directory")
     p.add_argument("--blas", action="store_true",
                    help="accelerate parallel_matmul via system CBLAS (cblas_dgemm)")
+    p.add_argument("--sandbox", action="store_true",
+                   help="enforce declared/inferred capabilities via Linux Landlock/seccomp-BPF")
+    p.add_argument("--sandbox-caps", default=None,
+                   help="explicit comma-separated OS sandbox capability ceiling (e.g. console,file or none)")
     p.add_argument("program_args", nargs=argparse.REMAINDER, default=[])
     sub.add_parser("test")
     p = sub.add_parser("fmt")
@@ -151,6 +155,18 @@ def main(argv=None):
                    default="native")
     p.add_argument("--json", action="store_true", default=True,
                    help="emit semantic program graph as JSON (default)")
+    p = sub.add_parser("verify")
+    p.add_argument("file")
+    p.add_argument("--fuzz", action="store_true",
+                   help="run native property-based fuzz harnesses derived from contracts")
+    p.add_argument("--smt", action="store_true",
+                   help="enable opt-in Z3 SMT escalation when z3-solver is installed")
+    p.add_argument("--trials", type=int, default=64,
+                   help="fuzz trials per contracted function (default: 64)")
+    p.add_argument("--seed", type=int, default=1337,
+                   help="deterministic seed for contract fuzzing (default: 1337)")
+    p.add_argument("--proof-report", choices=["text", "json"], default="text",
+                   help="proof report output format (default: text)")
     sub.add_parser("lsp")
     sub.add_parser("mcp")
     sub.add_parser("repl")
@@ -189,6 +205,10 @@ def main(argv=None):
                    help="add a C header search directory")
     p.add_argument("--blas", action="store_true",
                    help="accelerate parallel_matmul via system CBLAS (cblas_dgemm)")
+    p.add_argument("--sandbox", action="store_true",
+                   help="enforce declared/inferred capabilities via Linux Landlock/seccomp-BPF")
+    p.add_argument("--sandbox-caps", default=None,
+                   help="explicit comma-separated OS sandbox capability ceiling (e.g. console,file or none)")
     p.add_argument("--shared", action="store_true",
                    help="build a shared library (.so) for Python ctypes, no main required")
     p = sub.add_parser("emit-big32")
@@ -288,17 +308,7 @@ def _cmd_build(args):
         print(f"built cuda: {out} (+ {out}.cu) (needs a CUDA GPU to run)")
         return 0
     if args.shared:
-        if args.debug:
-            raise ForgeError("--debug is not supported with --shared")
-        from forge_lang.compiler import build_shared
-        out = args.output or (os.path.splitext(args.file)[0] + ".so")
-        build_shared(args.file, out, mode=args.mode, portable=args.portable,
-                     link_libs=args.link_libs, lib_dirs=args.lib_dirs,
-                     include_dirs=args.include_dirs, blas=args.blas)
-        print(f"built shared library: {out} (mode={args.mode}"
-              f"{', portable' if args.portable else ''}"
-              f"{', blas' if args.blas else ''})")
-        return 0
+        return _build_shared_cmd(args)
     out = args.output or os.path.splitext(args.file)[0]
     build(args.file, out, mode=args.mode, keep_c=args.keep_c,
           debug=args.debug, freestanding=args.freestanding,
@@ -306,11 +316,29 @@ def _cmd_build(args):
           no_overflow_checks=args.no_overflow_checks,
           portable=args.portable,
           link_libs=args.link_libs, lib_dirs=args.lib_dirs,
-          include_dirs=args.include_dirs, blas=args.blas)
+          include_dirs=args.include_dirs, blas=args.blas,
+          sandbox=args.sandbox, sandbox_caps=args.sandbox_caps)
     print(f"built: {out} (mode={args.mode}"
           f"{', freestanding' if args.freestanding else ''}"
           f"{', no-bounds-checks' if args.no_bounds_checks else ''}"
           f"{', no-overflow-checks' if args.no_overflow_checks else ''}"
+          f"{', portable' if args.portable else ''}"
+          f"{', blas' if args.blas else ''}"
+          f"{', sandbox' if args.sandbox else ''})")
+    return 0
+
+
+def _build_shared_cmd(args):
+    if args.debug:
+        raise ForgeError("--debug is not supported with --shared")
+    if args.sandbox:
+        raise ForgeError("--sandbox is not supported with --shared")
+    from forge_lang.compiler import build_shared
+    out = args.output or (os.path.splitext(args.file)[0] + ".so")
+    build_shared(args.file, out, mode=args.mode, portable=args.portable,
+                 link_libs=args.link_libs, lib_dirs=args.lib_dirs,
+                 include_dirs=args.include_dirs, blas=args.blas)
+    print(f"built shared library: {out} (mode={args.mode}"
           f"{', portable' if args.portable else ''}"
           f"{', blas' if args.blas else ''})")
     return 0
@@ -323,6 +351,15 @@ def _cmd_run(args):
                                no_overflow_checks=args.no_overflow_checks)
     if args.blas or os.environ.get("QASIDA_BLAS") == "1":
         c_source = _apply_blas_shim(c_source)
+    if args.sandbox:
+        from forge_lang.sandbox import (
+            apply_sandbox_shim,
+            effective_sandbox_caps,
+            parse_sandbox_caps,
+        )
+        caps = (parse_sandbox_caps(args.sandbox_caps) if args.sandbox_caps is not None
+                else effective_sandbox_caps(args.file, mode=args.mode))
+        c_source = apply_sandbox_shim(c_source, caps)
     with tempfile.TemporaryDirectory(prefix="forge2_run_") as td:
         c_path = os.path.join(td, "prog.c")
         exe = os.path.join(td, "prog")
@@ -502,10 +539,24 @@ def _cmd_test(_args):
     return proc.returncode
 
 
+def _cmd_verify(args):
+    from forge_lang.verify import format_verify_report, verify_file
+    report = verify_file(
+        args.file,
+        fuzz=args.fuzz,
+        smt=args.smt,
+        trials=args.trials,
+        seed=args.seed,
+    )
+    print(format_verify_report(report, fmt=args.proof_report), end="")
+    return 0 if report["ok"] else 1
+
+
 _CMD_HANDLERS = {
     "fmt": _cmd_fmt,
     "doc": _cmd_doc,
     "graph": _cmd_graph,
+    "verify": _cmd_verify,
     "lsp": _cmd_lsp,
     "mcp": _cmd_mcp,
     "repl": _cmd_repl,
