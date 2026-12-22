@@ -9,14 +9,16 @@ that calls this module's main(). Also runnable directly:
 Usage:
     qasida run examples/qasida_demo.fg
     qasida --version
-    qasida check <file.fg> [--mode safe|fast] [--target native|big32|wasm]
+    qasida check <file.fg> [--mode safe|fast] [--target native|big32|wasm] [--error-format text|json]
     qasida build <file.fg> [-o out] [--mode safe|fast] [--keep-c out.c]
     qasida run   <file.fg> [--mode safe|fast] [-- program args...]
     qasida emit  <file.fg> [--mode safe|fast]
+    qasida graph <file.fg> [--mode safe|fast] [--target native|big32|wasm|cuda] [--json]
     qasida stack <file.fg> [--mode safe|fast] [--limit N]
     qasida test
     qasida fmt <file.fg> [--check]
     qasida lsp
+    qasida mcp
     qasida repl
     qasida pkg <init|add|build|run|test|list> ...
 Safe mode (default): checked int arithmetic + bounds-checked indexing,
@@ -33,6 +35,7 @@ against the contract/effect evidence at compile time and erased too.
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -98,6 +101,9 @@ def main(argv=None):
                            default="native",
                            help="check against this target's facts "
                                 "(comptime if resolution)")
+            p.add_argument("--error-format", choices=["text", "json"],
+                           default="text",
+                           help="diagnostic output format (default: text)")
         if name == "emit":
             # Fix 1 B0 measurement toggles: hidden (help=SUPPRESS),
             # NOT on `check` (DESIGN.md §5).
@@ -133,7 +139,15 @@ def main(argv=None):
     p.add_argument("file")
     p.add_argument("--format", choices=["md", "json"], default="md",
                    help="output format (default: md)")
+    p = sub.add_parser("graph")
+    p.add_argument("file")
+    p.add_argument("--mode", choices=["safe", "fast"], default="safe")
+    p.add_argument("--target", choices=["native", "big32", "wasm", "cuda"],
+                   default="native")
+    p.add_argument("--json", action="store_true", default=True,
+                   help="emit semantic program graph as JSON (default)")
     sub.add_parser("lsp")
+    sub.add_parser("mcp")
     sub.add_parser("repl")
     p = sub.add_parser("pkg")
     p.add_argument("pkg_args", nargs=argparse.REMAINDER, default=[])
@@ -322,45 +336,23 @@ def _cmd_run(args):
         return proc.returncode
 
 
-def _dispatch_cmd(args):
-    if args.cmd == "fmt":
-        from forge_lang.pretty import format_file
-        formatted = format_file(args.file)
-        with open(args.file, encoding="utf-8") as f:
-            original = f.read()
-        if args.check:
-            if formatted == original:
-                print(f"ok: {args.file} is formatted")
-                return 0
-            print(f"would reformat: {args.file}")
-            return 1
-        with open(args.file, "w", encoding="utf-8") as f:
-            f.write(formatted)
-        print(f"formatted: {args.file}")
-        return 0
-    if args.cmd == "doc":
-        from forge_lang.docgen import docs_for_file
-        print(docs_for_file(args.file, fmt=args.format), end="")
-        return 0
-    if args.cmd == "lsp":
-        from forge_lang.lsp import serve
-        return serve()
-    if args.cmd == "repl":
-        from forge_lang.repl import repl_loop
-        return repl_loop()
-    if args.cmd == "pkg":
-        from forge_lang.pkg import dispatch
-        # pkg runs test programs as `python3 <this file> run <path>`,
-        # which works both from a checkout and from an installed wheel.
-        return dispatch(list(args.pkg_args), os.path.abspath(__file__), os.getcwd())
-    if args.cmd == "check":
-        if getattr(args, "capability_diff", None):
-            from forge_lang.capdiff import capability_diff
-            flagged, lines = capability_diff(
-                args.capability_diff, args.file)
-            for line in lines:
-                print(line, file=sys.stderr if flagged else sys.stdout)
-            return 1 if flagged else 0
+def _json_error_payload(file_path, diagnostics):
+    return {
+        "ok": len(diagnostics) == 0,
+        "file": file_path,
+        "error_count": len(diagnostics),
+        "diagnostics": diagnostics,
+    }
+
+
+def _cmd_check(args):
+    if getattr(args, "capability_diff", None):
+        from forge_lang.capdiff import capability_diff
+        flagged, lines = capability_diff(args.capability_diff, args.file)
+        for line in lines:
+            print(line, file=sys.stderr if flagged else sys.stdout)
+        return 1 if flagged else 0
+    if args.error_format != "json":
         compile_file(args.file, mode=args.mode, freestanding=args.freestanding,
                      dump_error_sets=args.dump_error_sets,
                      dump_tail_calls=args.dump_tail_calls,
@@ -371,56 +363,159 @@ def _dispatch_cmd(args):
                      target=args.target)
         print("ok: no errors")
         return 0
-    if args.cmd == "emit":
-        c_source, _ = compile_file(args.file, mode=args.mode, freestanding=args.freestanding,
-                                   no_bounds_checks=args.no_bounds_checks,
-                                   no_overflow_checks=args.no_overflow_checks)
-        print(c_source)
-        return 0
-    if args.cmd == "stack":
-        from forge_lang.stackusage import format_report, measure
-        report = measure(args.file, mode=args.mode,
-                         limit=args.limit,
-                         freestanding=args.freestanding)
-        print(format_report(report), end="")
-        return 0
-    if args.cmd == "emit-big32":
-        from forge_lang.compiler import compile_file_rv
-        asm, _ = compile_file_rv(args.file)
-        print(asm, end="")
-        return 0
-    if args.cmd == "emit-cuda":
-        # GPU backend (Phase 1): the real AST-walking generator
-        # (codegen_cuda), not the old substring gate + canned
-        # program. Loads, checks (cuda target) and infers first,
-        # like emit-big32/emit-wasm.
-        from forge_lang.compiler import compile_file_cuda
-        cuda, _ = compile_file_cuda(args.file)
-        out = args.output or (os.path.splitext(args.file)[0] + ".cu")
-        with open(out, "w", encoding="utf-8") as f:
-            f.write(cuda)
-        print(f"built cuda: {out} ({len(cuda)} bytes) — needs a CUDA GPU + nvcc to run")
-        return 0
-    if args.cmd == "emit-wasm":
-        from forge_lang.compiler import compile_file_wasm
-        wasm, _ = compile_file_wasm(args.file, wit_path=args.wit)
-        out = args.output or (os.path.splitext(args.file)[0] + ".wasm")
-        with open(out, "wb") as f:
-            f.write(wasm)
-        print(f"built wasm: {out} ({len(wasm)} bytes)")
-        return 0
-    if args.cmd == "build":
-        return _cmd_build(args)
-    if args.cmd == "test":
-        suite = os.path.join(REPO_ROOT, "tests", "run_tests.py")
-        if not os.path.exists(suite):
-            raise ForgeError("the test suite ships only with a source checkout "
-                             "(clone https://github.com/themythofsisyphusjayant/RED-MOON-)")
-        proc = subprocess.run([sys.executable, suite], cwd=REPO_ROOT, check=False)
-        return proc.returncode
-    if args.cmd == "run":
-        return _cmd_run(args)
-    raise ForgeError(f"unknown command: {args.cmd}")
+    from forge_lang.checker import check_multi
+    from forge_lang.compiler import load_program
+    try:
+        prog = load_program(args.file)
+    except ForgeError as e:
+        print(json.dumps(_json_error_payload(args.file, [e.to_dict(args.file)]), indent=2))
+        return 1
+    except FileNotFoundError:
+        err = ForgeError(f"file not found: {args.file}", code="E001")
+        print(json.dumps(_json_error_payload(args.file, [err.to_dict(args.file)]), indent=2))
+        return 1
+    except OSError as e:
+        err = ForgeError(str(e), code="E001")
+        print(json.dumps(_json_error_payload(args.file, [err.to_dict(args.file)]), indent=2))
+        return 1
+    _eff, _cap, errors = check_multi(
+        prog, require_main=True, freestanding=args.freestanding,
+        target=args.target, mode=args.mode,
+    )
+    diags = [e.to_dict(args.file) for e in errors]
+    print(json.dumps(_json_error_payload(args.file, diags), indent=2))
+    return 0 if not errors else 1
+
+
+def _cmd_fmt(args):
+    from forge_lang.pretty import format_file
+    formatted = format_file(args.file)
+    with open(args.file, encoding="utf-8") as f:
+        original = f.read()
+    if args.check:
+        if formatted == original:
+            print(f"ok: {args.file} is formatted")
+            return 0
+        print(f"would reformat: {args.file}")
+        return 1
+    with open(args.file, "w", encoding="utf-8") as f:
+        f.write(formatted)
+    print(f"formatted: {args.file}")
+    return 0
+
+
+def _cmd_doc(args):
+    from forge_lang.docgen import docs_for_file
+    print(docs_for_file(args.file, fmt=args.format), end="")
+    return 0
+
+
+def _cmd_graph(args):
+    from forge_lang.graph import graph_for_file
+    print(graph_for_file(args.file, mode=args.mode, target=args.target), end="")
+    return 0
+
+
+def _cmd_lsp(_args):
+    from forge_lang.lsp import serve
+    return serve()
+
+
+def _cmd_mcp(_args):
+    from forge_lang.mcp_server import serve
+    return serve()
+
+
+def _cmd_repl(_args):
+    from forge_lang.repl import repl_loop
+    return repl_loop()
+
+
+def _cmd_pkg(args):
+    from forge_lang.pkg import dispatch
+    # pkg runs test programs as `python3 <this file> run <path>`,
+    # which works both from a checkout and from an installed wheel.
+    return dispatch(list(args.pkg_args), os.path.abspath(__file__), os.getcwd())
+
+
+def _cmd_emit(args):
+    c_source, _ = compile_file(args.file, mode=args.mode, freestanding=args.freestanding,
+                               no_bounds_checks=args.no_bounds_checks,
+                               no_overflow_checks=args.no_overflow_checks)
+    print(c_source)
+    return 0
+
+
+def _cmd_stack(args):
+    from forge_lang.stackusage import format_report, measure
+    report = measure(args.file, mode=args.mode, limit=args.limit,
+                     freestanding=args.freestanding)
+    print(format_report(report), end="")
+    return 0
+
+
+def _cmd_emit_big32(args):
+    from forge_lang.compiler import compile_file_rv
+    asm, _ = compile_file_rv(args.file)
+    print(asm, end="")
+    return 0
+
+
+def _cmd_emit_cuda(args):
+    # GPU backend (Phase 1): the real AST-walking generator (codegen_cuda).
+    from forge_lang.compiler import compile_file_cuda
+    cuda, _ = compile_file_cuda(args.file)
+    out = args.output or (os.path.splitext(args.file)[0] + ".cu")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(cuda)
+    print(f"built cuda: {out} ({len(cuda)} bytes) — needs a CUDA GPU + nvcc to run")
+    return 0
+
+
+def _cmd_emit_wasm(args):
+    from forge_lang.compiler import compile_file_wasm
+    wasm, _ = compile_file_wasm(args.file, wit_path=args.wit)
+    out = args.output or (os.path.splitext(args.file)[0] + ".wasm")
+    with open(out, "wb") as f:
+        f.write(wasm)
+    print(f"built wasm: {out} ({len(wasm)} bytes)")
+    return 0
+
+
+def _cmd_test(_args):
+    suite = os.path.join(REPO_ROOT, "tests", "run_tests.py")
+    if not os.path.exists(suite):
+        raise ForgeError("the test suite ships only with a source checkout "
+                         "(clone https://github.com/themythofsisyphusjayant/RED-MOON-)")
+    proc = subprocess.run([sys.executable, suite], cwd=REPO_ROOT, check=False)
+    return proc.returncode
+
+
+_CMD_HANDLERS = {
+    "fmt": _cmd_fmt,
+    "doc": _cmd_doc,
+    "graph": _cmd_graph,
+    "lsp": _cmd_lsp,
+    "mcp": _cmd_mcp,
+    "repl": _cmd_repl,
+    "pkg": _cmd_pkg,
+    "check": _cmd_check,
+    "emit": _cmd_emit,
+    "stack": _cmd_stack,
+    "emit-big32": _cmd_emit_big32,
+    "emit-cuda": _cmd_emit_cuda,
+    "emit-wasm": _cmd_emit_wasm,
+    "build": _cmd_build,
+    "test": _cmd_test,
+    "run": _cmd_run,
+}
+
+
+def _dispatch_cmd(args):
+    handler = _CMD_HANDLERS.get(args.cmd)
+    if handler is None:
+        raise ForgeError(f"unknown command: {args.cmd}")
+    return handler(args)
 
 
 if __name__ == "__main__":
