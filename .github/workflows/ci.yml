@@ -1,5 +1,12 @@
 name: Forge CI
 on: [push, pull_request]
+# Superseded pushes must not compete for scarce macOS runners: on 22 Dec 2026
+# four runs queued 8 macOS jobs at once, GitHub never acquired runners for
+# them (capacity constraints, 0 steps, cancelled after ~15 min) and every
+# run showed failure despite all executed jobs passing.
+concurrency:
+  group: forge-ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -78,6 +85,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.10", "3.12"]
+        exclude:
+          # One macOS leg is enough smoke coverage (3.10 syntax is already
+          # gated on Ubuntu via ruff --target-version py310); halving macOS
+          # demand halves the chance a capacity-starved queue cancels us.
+          - os: macos-latest
+            python-version: "3.10"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
