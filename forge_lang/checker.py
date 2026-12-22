@@ -3394,174 +3394,187 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         return t
 
     def _check_expr_inner(self, expr):
-        if isinstance(expr, A.NamedExpr):
-            # Top-500 #72: a walrus reaching check_expr was not in
-            # a legal if/while condition position — the desugar
-            # removes every legal one before check_expr sees it.
-            raise ForgeError("walrus ':=' is only allowed in if/while conditions in v1",
+        handler = _EXPR_CHECKERS.get(type(expr))
+        if handler is not None:
+            return handler(self, expr)
+        raise ForgeError(f"unsupported expression {type(expr).__name__}", expr.line, expr.col)
+
+    def _check_expr_named_expr(self, expr):
+        # Top-500 #72: a walrus reaching check_expr was not in
+        # a legal if/while condition position — the desugar
+        # removes every legal one before check_expr sees it.
+        raise ForgeError("walrus ':=' is only allowed in if/while conditions in v1",
+                         expr.line, expr.col)
+
+
+    def _check_expr_int_lit(self, expr):
+        return "int"
+
+
+    def _check_expr_float_lit(self, expr):
+        return "float"
+
+
+    def _check_expr_str_lit(self, expr):
+        return "str"
+
+
+    def _check_expr_bool_lit(self, expr):
+        return "bool"
+
+
+    def _check_expr_var(self, expr):
+        if expr.name in self.moved:
+            raise ForgeError(f"use of moved value '{expr.name}'", expr.line, expr.col)
+        if (expr.name in self.pinned and self._in_pinned_base == 0
+                and self._pinned_write_root != expr.name
+                and self._pinned_observe == 0):
+            # A whole-value use of a pinned binding would move
+            # or copy it. Uses inside a field/index access are
+            # decided by the outermost access (a scalar leaf
+            # is a plain read; an owned leaf is a copy), and
+            # in-place writes and read-only observations
+            # (len, refcount, for-iteration) are exempt.
+            raise ForgeError(f"use of pinned value '{expr.name}' "
+                             f"(pin forbids moving or copying it; "
+                             f"change it in place through its fields "
+                             f"or indexes)", expr.line, expr.col)
+        if self._in_field_base == 0:
+            # A whole-value use after a field move is unsafe
+            # (a copy would re-own the moved field); field
+            # accesses themselves go through the FieldAccess
+            # branch, which skips this check while it walks
+            # the base (move v2).
+            moved_field = sorted(p for p in self.moved_fields
+                                 if p.startswith(expr.name + "."))
+            if moved_field:
+                raise ForgeError(f"use of value '{expr.name}' with moved field "
+                                 f"'{moved_field[0]}'", expr.line, expr.col)
+        if (expr.name not in self.enum_variants
+                and not any(expr.name in scope for scope in self.scopes)
+                and expr.name in self.funcs):
+            # A bare function name in value position is a fn
+            # value (Top-500 #103, FN-C1).
+            expr.is_fn_value = True
+            return self._fn_value_type(expr.name, expr.line, expr.col)
+        # Capture recording (Top-500 #101, CL-C2): a name
+        # resolving to a scope outside an enclosing lambda's
+        # boundary is a capture of that lambda — and of every
+        # lambda frame between it and the binding (the
+        # transitive chain nested lambdas need: the inner
+        # lambda reads the value through the outer env).
+        self._record_capture(expr.name)
+        return self.lookup(expr.name, expr.line, expr.col)[0]
+
+
+    def _check_expr_array_lit(self, expr):
+        if not expr.elems:
+            return "[?]"
+        t0 = self.check_expr(expr.elems[0])
+        for e in expr.elems[1:]:
+            te = self.check_expr(e)
+            if te == t0:
+                continue
+            # Empty-literal holes unify with a concrete
+            # sibling type (either direction); anything else
+            # is still a genuine element-type mismatch.
+            if matches_up_to_unknown(te, t0):
+                continue
+            if matches_up_to_unknown(t0, te):
+                t0 = te
+                continue
+            raise ForgeError("array literal elements must all have the same type",
+                             e.line, e.col)
+        return f"[{t0}]"
+
+
+    def _check_expr_tuple_lit(self, expr):
+        # Heterogeneous by design: each element keeps its own
+        # type, and the literal's type joins them in order.
+        types = [self.check_expr(e) for e in expr.elems]
+        return f"({', '.join(types)})"
+
+
+    def _check_expr_tuple_index(self, expr):
+        outermost = self._in_pinned_base == 0
+        self._in_pinned_base += 1
+        try:
+            bt = self.check_expr(expr.base)
+        finally:
+            self._in_pinned_base -= 1
+        if not is_tuple_type(bt):
+            raise ForgeError(f"tuple index .{expr.index} needs a tuple value, "
+                             f"got {bt}", expr.line, expr.col)
+        elems = tuple_elems(bt)
+        if expr.index >= len(elems):
+            raise ForgeError(f"tuple index .{expr.index} out of range for "
+                             f"{bt} ({len(elems)} elements)",
                              expr.line, expr.col)
-        if isinstance(expr, A.IntLit):
-            return "int"
-        if isinstance(expr, A.FloatLit):
-            return "float"
-        if isinstance(expr, A.StrLit):
-            return "str"
-        if isinstance(expr, A.BoolLit):
-            return "bool"
-        if isinstance(expr, A.Var):
-            if expr.name in self.moved:
-                raise ForgeError(f"use of moved value '{expr.name}'", expr.line, expr.col)
-            if (expr.name in self.pinned and self._in_pinned_base == 0
-                    and self._pinned_write_root != expr.name
-                    and self._pinned_observe == 0):
-                # A whole-value use of a pinned binding would move
-                # or copy it. Uses inside a field/index access are
-                # decided by the outermost access (a scalar leaf
-                # is a plain read; an owned leaf is a copy), and
-                # in-place writes and read-only observations
-                # (len, refcount, for-iteration) are exempt.
-                raise ForgeError(f"use of pinned value '{expr.name}' "
-                                 f"(pin forbids moving or copying it; "
-                                 f"change it in place through its fields "
-                                 f"or indexes)", expr.line, expr.col)
-            if self._in_field_base == 0:
-                # A whole-value use after a field move is unsafe
-                # (a copy would re-own the moved field); field
-                # accesses themselves go through the FieldAccess
-                # branch, which skips this check while it walks
-                # the base (move v2).
-                moved_field = sorted(p for p in self.moved_fields
-                                     if p.startswith(expr.name + "."))
-                if moved_field:
-                    raise ForgeError(f"use of value '{expr.name}' with moved field "
-                                     f"'{moved_field[0]}'", expr.line, expr.col)
-            if (expr.name not in self.enum_variants
-                    and not any(expr.name in scope for scope in self.scopes)
-                    and expr.name in self.funcs):
-                # A bare function name in value position is a fn
-                # value (Top-500 #103, FN-C1).
-                expr.is_fn_value = True
-                return self._fn_value_type(expr.name, expr.line, expr.col)
-            # Capture recording (Top-500 #101, CL-C2): a name
-            # resolving to a scope outside an enclosing lambda's
-            # boundary is a capture of that lambda — and of every
-            # lambda frame between it and the binding (the
-            # transitive chain nested lambdas need: the inner
-            # lambda reads the value through the outer env).
-            self._record_capture(expr.name)
-            return self.lookup(expr.name, expr.line, expr.col)[0]
-        if isinstance(expr, A.ArrayLit):
-            if not expr.elems:
-                return "[?]"
-            t0 = self.check_expr(expr.elems[0])
-            for e in expr.elems[1:]:
-                te = self.check_expr(e)
-                if te == t0:
-                    continue
-                # Empty-literal holes unify with a concrete
-                # sibling type (either direction); anything else
-                # is still a genuine element-type mismatch.
-                if matches_up_to_unknown(te, t0):
-                    continue
-                if matches_up_to_unknown(t0, te):
-                    t0 = te
-                    continue
-                raise ForgeError("array literal elements must all have the same type",
-                                 e.line, e.col)
-            return f"[{t0}]"
-        if isinstance(expr, A.TupleLit):
-            # Heterogeneous by design: each element keeps its own
-            # type, and the literal's type joins them in order.
-            types = [self.check_expr(e) for e in expr.elems]
-            return f"({', '.join(types)})"
-        if isinstance(expr, A.TupleIndex):
-            outermost = self._in_pinned_base == 0
-            self._in_pinned_base += 1
-            try:
-                bt = self.check_expr(expr.base)
-            finally:
-                self._in_pinned_base -= 1
-            if not is_tuple_type(bt):
-                raise ForgeError(f"tuple index .{expr.index} needs a tuple value, "
-                                 f"got {bt}", expr.line, expr.col)
-            elems = tuple_elems(bt)
-            if expr.index >= len(elems):
-                raise ForgeError(f"tuple index .{expr.index} out of range for "
-                                 f"{bt} ({len(elems)} elements)",
+        root = self._access_root(expr)
+        if (outermost and self._pinned_observe == 0
+                and self._pinned_write_root != root
+                and root in self.pinned
+                and self._is_owned_type(elems[expr.index])):
+            raise ForgeError(f"use of pinned value '{root}' "
+                             f"(pin forbids moving or copying it; "
+                             f"change it in place through its fields "
+                             f"or indexes)", expr.line, expr.col)
+        return elems[expr.index]
+
+
+    def _check_expr_range_lit(self, expr):
+        st = self.check_expr(expr.start)
+        et = self.check_expr(expr.end)
+        if st != "int" or et != "int":
+            raise ForgeError(f"range endpoints must be int, got {st} and {et}",
+                             expr.line, expr.col)
+        return "range"
+
+
+    def _check_expr_struct_lit(self, expr):
+        if expr.name not in self.structs:
+            raise ForgeError(f"undefined struct '{expr.name}'", expr.line, expr.col)
+        template_fields = self.structs[expr.name]
+        params = self.struct_params.get(expr.name, [])
+        provided = {}
+        for fname, fexpr in expr.fields:
+            if fname not in template_fields:
+                raise ForgeError(f"struct '{expr.name}' has no field '{fname}'",
                                  expr.line, expr.col)
-            root = self._access_root(expr)
-            if (outermost and self._pinned_observe == 0
-                    and self._pinned_write_root != root
-                    and root in self.pinned
-                    and self._is_owned_type(elems[expr.index])):
-                raise ForgeError(f"use of pinned value '{root}' "
-                                 f"(pin forbids moving or copying it; "
-                                 f"change it in place through its fields "
-                                 f"or indexes)", expr.line, expr.col)
-            return elems[expr.index]
-        if isinstance(expr, A.RangeLit):
-            st = self.check_expr(expr.start)
-            et = self.check_expr(expr.end)
-            if st != "int" or et != "int":
-                raise ForgeError(f"range endpoints must be int, got {st} and {et}",
+            if fname in provided:
+                raise ForgeError(f"duplicate field '{fname}' in struct literal",
                                  expr.line, expr.col)
-            return "range"
-        if isinstance(expr, A.StructLit):
-            if expr.name not in self.structs:
-                raise ForgeError(f"undefined struct '{expr.name}'", expr.line, expr.col)
-            template_fields = self.structs[expr.name]
-            params = self.struct_params.get(expr.name, [])
-            provided = {}
-            for fname, fexpr in expr.fields:
-                if fname not in template_fields:
-                    raise ForgeError(f"struct '{expr.name}' has no field '{fname}'",
-                                     expr.line, expr.col)
-                if fname in provided:
-                    raise ForgeError(f"duplicate field '{fname}' in struct literal",
-                                     expr.line, expr.col)
-                provided[fname] = self.check_expr(fexpr)
-                if (not params and isinstance(fexpr, A.Var)
-                        and self._is_concrete_array(template_fields[fname])):
-                    # An unresolved array stored into a concretely
-                    # typed field resolves to the field's type.
-                    if self._resolve_empty(fexpr.name, template_fields[fname]):
-                        provided[fname] = template_fields[fname]
-            missing = [f for f in template_fields if f not in provided]
-            if missing:
-                raise ForgeError(f"struct literal '{expr.name}' is missing field(s): "
-                                 f"{', '.join(missing)}", expr.line, expr.col)
-            if params:
-                # Infer the concrete type from the field values.
-                bindings = {}
-                for fname, ftype in template_fields.items():
-                    if not unify(ftype, provided[fname], bindings, params):
-                        raise ForgeError(f"field '{fname}' of '{expr.name}' must match {ftype}, "
-                                         f"got {provided[fname]}", expr.line, expr.col)
-                missing_p = [p for p in params if p not in bindings]
-                if missing_p:
-                    raise ForgeError(f"could not infer type parameter(s) {', '.join(missing_p)} "
-                                     f"for struct '{expr.name}'", expr.line, expr.col)
-                concrete = expr.name + "<" + ", ".join(bindings[p] for p in params) + ">"
-                fields = {f: substitute_type(ft, bindings) for f, ft in template_fields.items()}
-                self.struct_instantiations[concrete] = fields
-                expr.concrete_type = concrete
-                # Re-check field types against the concrete fields
-                # (unify already ensured the type-param fields match;
-                # concrete fields must match exactly, except empty arrays).
-                for fname, ftype in fields.items():
-                    if provided[fname] != ftype:
-                        fexpr = dict(expr.fields)[fname]
-                        if not (isinstance(fexpr, A.ArrayLit) and not fexpr.elems
-                                and ftype.startswith("[") and not (is_sized_array(ftype) and sized_len(ftype) > 0)) \
-                                and not self.accepts(provided[fname], ftype, fexpr) \
-                                and not self._sized_literal_ok(fexpr, ftype):
-                            raise ForgeError(f"field '{fname}' of '{expr.name}' must be {ftype}, "
-                                             f"got {provided[fname]}", expr.line, expr.col)
-                return concrete
-            fields = template_fields
+            provided[fname] = self.check_expr(fexpr)
+            if (not params and isinstance(fexpr, A.Var)
+                    and self._is_concrete_array(template_fields[fname])):
+                # An unresolved array stored into a concretely
+                # typed field resolves to the field's type.
+                if self._resolve_empty(fexpr.name, template_fields[fname]):
+                    provided[fname] = template_fields[fname]
+        missing = [f for f in template_fields if f not in provided]
+        if missing:
+            raise ForgeError(f"struct literal '{expr.name}' is missing field(s): "
+                             f"{', '.join(missing)}", expr.line, expr.col)
+        if params:
+            # Infer the concrete type from the field values.
+            bindings = {}
+            for fname, ftype in template_fields.items():
+                if not unify(ftype, provided[fname], bindings, params):
+                    raise ForgeError(f"field '{fname}' of '{expr.name}' must match {ftype}, "
+                                     f"got {provided[fname]}", expr.line, expr.col)
+            missing_p = [p for p in params if p not in bindings]
+            if missing_p:
+                raise ForgeError(f"could not infer type parameter(s) {', '.join(missing_p)} "
+                                 f"for struct '{expr.name}'", expr.line, expr.col)
+            concrete = expr.name + "<" + ", ".join(bindings[p] for p in params) + ">"
+            fields = {f: substitute_type(ft, bindings) for f, ft in template_fields.items()}
+            self.struct_instantiations[concrete] = fields
+            expr.concrete_type = concrete
+            # Re-check field types against the concrete fields
+            # (unify already ensured the type-param fields match;
+            # concrete fields must match exactly, except empty arrays).
             for fname, ftype in fields.items():
                 if provided[fname] != ftype:
-                    # Empty array literal, like in let, takes the field type.
                     fexpr = dict(expr.fields)[fname]
                     if not (isinstance(fexpr, A.ArrayLit) and not fexpr.elems
                             and ftype.startswith("[") and not (is_sized_array(ftype) and sized_len(ftype) > 0)) \
@@ -3569,178 +3582,210 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                             and not self._sized_literal_ok(fexpr, ftype):
                         raise ForgeError(f"field '{fname}' of '{expr.name}' must be {ftype}, "
                                          f"got {provided[fname]}", expr.line, expr.col)
-            expr.concrete_type = expr.name
-            return expr.name
-        if isinstance(expr, A.FieldAccess):
-            path = self._field_path(expr)
-            if (path is not None and path in self.moved_fields
-                    and path != self._moved_field_target):
-                raise ForgeError(f"use of moved value '{path}'", expr.line, expr.col)
-            if (path is not None and self._in_field_base == 0
-                    and path != self._moved_field_target):
-                # A whole-value use of a struct one of whose
-                # fields moved away (Top-500 #40): copying the
-                # struct would re-own the moved field, so the
-                # intermediate path is dead too. Only the
-                # outermost access is a whole-value use — a
-                # deeper access is a sibling-field read, decided
-                # by its own exact check above.
-                moved_field = sorted(p for p in self.moved_fields
-                                     if p.startswith(path + "."))
-                if moved_field:
-                    raise ForgeError(f"use of value '{path}' with moved field "
-                                     f"'{moved_field[0]}'", expr.line, expr.col)
-            outermost = self._in_pinned_base == 0
-            self._in_field_base += 1
-            self._in_pinned_base += 1
-            try:
-                bt = self.check_expr(expr.base)
-            finally:
-                self._in_field_base -= 1
-                self._in_pinned_base -= 1
-            fields = self.struct_fields_for(bt)
-            if fields is None:
-                raise ForgeError(f"cannot access a field on a non-struct value of type {bt}",
-                                 expr.line, expr.col)
-            if expr.field not in fields:
-                raise ForgeError(f"struct '{bt}' has no field '{expr.field}'",
-                                 expr.line, expr.col)
-            root = self._access_root(expr)
-            if (outermost and self._pinned_observe == 0
-                    and self._pinned_write_root != root
-                    and root in self.pinned
-                    and self._is_owned_type(fields[expr.field])):
-                # Reading an owned field out of a pinned struct
-                # would copy the hold; a scalar field is a plain
-                # read and stays allowed.
-                raise ForgeError(f"use of pinned value '{root}' "
-                                 f"(pin forbids moving or copying it; "
-                                 f"change it in place through its fields "
-                                 f"or indexes)", expr.line, expr.col)
-            return fields[expr.field]
-        if isinstance(expr, A.Index):
-            outermost = self._in_pinned_base == 0
-            self._in_pinned_base += 1
-            try:
-                bt = self.check_expr(expr.base)
-            finally:
-                self._in_pinned_base -= 1
-            if bt == "str":
-                if self.check_expr(expr.index) != "int":
-                    raise ForgeError("string index must be int", expr.line, expr.col)
-                root = self._access_root(expr)
-                if (outermost and self._pinned_observe == 0
-                        and self._pinned_write_root != root
-                        and root in self.pinned):
-                    # Indexing a pinned string materializes a new
-                    # str (one char); read it before pinning.
-                    raise ForgeError(f"use of pinned value '{root}' "
-                                     f"(pin forbids moving or copying it; "
-                                     f"change it in place through its fields "
-                                     f"or indexes)", expr.line, expr.col)
-                return "str"
-            et = elem_type(bt)
-            if et is None:
-                raise ForgeError(f"cannot index a non-array value of type {bt}",
-                                 expr.line, expr.col)
-            if self.check_expr(expr.index) != "int":
-                raise ForgeError("array index must be int", expr.line, expr.col)
-            root = self._access_root(expr)
-            if (outermost and self._pinned_observe == 0
-                    and self._pinned_write_root != root
-                    and root in self.pinned
-                    and self._is_owned_type(et)):
-                # Reading an owned element out of a pinned array
-                # would copy the hold; a scalar element is a
-                # plain read and stays allowed.
-                raise ForgeError(f"use of pinned value '{root}' "
-                                 f"(pin forbids moving or copying it; "
-                                 f"change it in place through its fields "
-                                 f"or indexes)", expr.line, expr.col)
-            return et
-        if isinstance(expr, A.Cast):
-            t = self.check_expr(expr.expr)
-            if not self.valid_type(expr.target) or expr.target == "void":
-                raise ForgeError(f"unknown cast target '{expr.target}'", expr.line, expr.col)
-            if (t, expr.target) in (("int", "float"), ("float", "int")):
-                return expr.target
-            # Casts between int types (int counts as i64): widening
-            # is free, narrowing is range-checked at runtime.
-            # Identity casts stay rejected (t != target).
-            if is_int_type(t) and is_int_type(expr.target) and t != expr.target:
-                return expr.target
-            # Fixed-width integers convert to and from float like
-            # int does (a truncating C cast from float).
-            if is_int_type(t) and expr.target == "float":
-                return expr.target
-            if t == "float" and is_int_type(expr.target):
-                return expr.target
-            # A member value casts into its union: `5 as int | str`.
-            # The reverse (union to member) is unsafe and rejected:
-            # narrow with match instead.
-            if is_union_type(expr.target) and t in union_members(expr.target):
-                return expr.target
-            # Newtype crossings, both directions, to the newtype's
-            # own underlying type only (chains resolve: B = A = int
-            # allows B <-> int and A <-> int; B <-> A needs two
-            # casts, via int).
-            targets = getattr(self, "newtype_targets", {})
-            if t in targets and self.underlying_newtype(t) == expr.target:
-                return expr.target
-            if expr.target in targets and self.underlying_newtype(expr.target) == t:
-                return expr.target
-            raise ForgeError(f"cannot cast {t} to {expr.target}", expr.line, expr.col)
-        if isinstance(expr, A.Try):
-            t = self.check_expr(expr.expr)
-            ret = self.current_ret
-            g = parse_generic(t)
-            rg = parse_generic(ret)
-            if g is not None and g[0] == "Option" and rg is not None and rg[0] == "Option":
-                fields = self.struct_fields_for(t)
-                if not fields or fields.get("present") != "bool" or "value" not in fields:
-                    raise ForgeError("? for Option needs a struct with present: bool and value fields",
-                                     expr.line, expr.col)
-                expr.kind = "Option"
-                expr.value_type = g[1][0]
-                expr.ret_type = ret
-                return g[1][0]
-            if g is not None and g[0] == "Result" and rg is not None and rg[0] == "Result":
-                if g[1][1] != rg[1][1]:
-                    raise ForgeError(f"? error type mismatch: expression is Result<_, {g[1][1]}> "
-                                     f"but function returns Result<_, {rg[1][1]}>",
-                                     expr.line, expr.col)
-                fields = self.struct_fields_for(t)
-                if not fields or fields.get("ok") != "bool" or "value" not in fields or "error" not in fields:
-                    raise ForgeError("? for Result needs a struct with ok: bool, value, error fields",
-                                     expr.line, expr.col)
-                expr.kind = "Result"
-                expr.value_type = g[1][0]
-                expr.ret_type = ret
-                expr.error_type = g[1][1]
-                return g[1][0]
-            raise ForgeError(f"? needs an Option or Result value whose type matches "
-                             f"the function's return type {ret}, got {t}",
+            return concrete
+        fields = template_fields
+        for fname, ftype in fields.items():
+            if provided[fname] != ftype:
+                # Empty array literal, like in let, takes the field type.
+                fexpr = dict(expr.fields)[fname]
+                if not (isinstance(fexpr, A.ArrayLit) and not fexpr.elems
+                        and ftype.startswith("[") and not (is_sized_array(ftype) and sized_len(ftype) > 0)) \
+                        and not self.accepts(provided[fname], ftype, fexpr) \
+                        and not self._sized_literal_ok(fexpr, ftype):
+                    raise ForgeError(f"field '{fname}' of '{expr.name}' must be {ftype}, "
+                                     f"got {provided[fname]}", expr.line, expr.col)
+        expr.concrete_type = expr.name
+        return expr.name
+
+
+    def _check_expr_field_access(self, expr):
+        path = self._field_path(expr)
+        if (path is not None and path in self.moved_fields
+                and path != self._moved_field_target):
+            raise ForgeError(f"use of moved value '{path}'", expr.line, expr.col)
+        if (path is not None and self._in_field_base == 0
+                and path != self._moved_field_target):
+            # A whole-value use of a struct one of whose
+            # fields moved away (Top-500 #40): copying the
+            # struct would re-own the moved field, so the
+            # intermediate path is dead too. Only the
+            # outermost access is a whole-value use — a
+            # deeper access is a sibling-field read, decided
+            # by its own exact check above.
+            moved_field = sorted(p for p in self.moved_fields
+                                 if p.startswith(path + "."))
+            if moved_field:
+                raise ForgeError(f"use of value '{path}' with moved field "
+                                 f"'{moved_field[0]}'", expr.line, expr.col)
+        outermost = self._in_pinned_base == 0
+        self._in_field_base += 1
+        self._in_pinned_base += 1
+        try:
+            bt = self.check_expr(expr.base)
+        finally:
+            self._in_field_base -= 1
+            self._in_pinned_base -= 1
+        fields = self.struct_fields_for(bt)
+        if fields is None:
+            raise ForgeError(f"cannot access a field on a non-struct value of type {bt}",
                              expr.line, expr.col)
-        if isinstance(expr, A.UnaryOp):
-            t = self.check_expr(expr.expr)
-            if expr.op == "-" and (t in ("int", "float") or is_fixed_int(t)):
-                return t
-            if expr.op == "!" and t == "bool":
-                return "bool"
-            if expr.op == "~" and (t == "int" or is_fixed_int(t)):
-                return t
-            raise ForgeError(f"operator '{expr.op}' does not apply to {t}", expr.line, expr.col)
-        if isinstance(expr, A.BinOp):
-            return self.check_binop(expr)
-        if isinstance(expr, A.MethodCall):
-            return self.check_method_call(expr)
-        if isinstance(expr, A.IndirectCall):
-            return self.check_indirect_call(expr)
-        if isinstance(expr, A.Lambda):
-            return self.check_lambda(expr)
-        if isinstance(expr, A.Call):
-            return self.check_call(expr)
-        raise ForgeError(f"unsupported expression {type(expr).__name__}", expr.line, expr.col)
+        if expr.field not in fields:
+            raise ForgeError(f"struct '{bt}' has no field '{expr.field}'",
+                             expr.line, expr.col)
+        root = self._access_root(expr)
+        if (outermost and self._pinned_observe == 0
+                and self._pinned_write_root != root
+                and root in self.pinned
+                and self._is_owned_type(fields[expr.field])):
+            # Reading an owned field out of a pinned struct
+            # would copy the hold; a scalar field is a plain
+            # read and stays allowed.
+            raise ForgeError(f"use of pinned value '{root}' "
+                             f"(pin forbids moving or copying it; "
+                             f"change it in place through its fields "
+                             f"or indexes)", expr.line, expr.col)
+        return fields[expr.field]
+
+
+    def _check_expr_index(self, expr):
+        outermost = self._in_pinned_base == 0
+        self._in_pinned_base += 1
+        try:
+            bt = self.check_expr(expr.base)
+        finally:
+            self._in_pinned_base -= 1
+        if bt == "str":
+            if self.check_expr(expr.index) != "int":
+                raise ForgeError("string index must be int", expr.line, expr.col)
+            root = self._access_root(expr)
+            if (outermost and self._pinned_observe == 0
+                    and self._pinned_write_root != root
+                    and root in self.pinned):
+                # Indexing a pinned string materializes a new
+                # str (one char); read it before pinning.
+                raise ForgeError(f"use of pinned value '{root}' "
+                                 f"(pin forbids moving or copying it; "
+                                 f"change it in place through its fields "
+                                 f"or indexes)", expr.line, expr.col)
+            return "str"
+        et = elem_type(bt)
+        if et is None:
+            raise ForgeError(f"cannot index a non-array value of type {bt}",
+                             expr.line, expr.col)
+        if self.check_expr(expr.index) != "int":
+            raise ForgeError("array index must be int", expr.line, expr.col)
+        root = self._access_root(expr)
+        if (outermost and self._pinned_observe == 0
+                and self._pinned_write_root != root
+                and root in self.pinned
+                and self._is_owned_type(et)):
+            # Reading an owned element out of a pinned array
+            # would copy the hold; a scalar element is a
+            # plain read and stays allowed.
+            raise ForgeError(f"use of pinned value '{root}' "
+                             f"(pin forbids moving or copying it; "
+                             f"change it in place through its fields "
+                             f"or indexes)", expr.line, expr.col)
+        return et
+
+
+    def _check_expr_cast(self, expr):
+        t = self.check_expr(expr.expr)
+        if not self.valid_type(expr.target) or expr.target == "void":
+            raise ForgeError(f"unknown cast target '{expr.target}'", expr.line, expr.col)
+        if (t, expr.target) in (("int", "float"), ("float", "int")):
+            return expr.target
+        # Casts between int types (int counts as i64): widening
+        # is free, narrowing is range-checked at runtime.
+        # Identity casts stay rejected (t != target).
+        if is_int_type(t) and is_int_type(expr.target) and t != expr.target:
+            return expr.target
+        # Fixed-width integers convert to and from float like
+        # int does (a truncating C cast from float).
+        if is_int_type(t) and expr.target == "float":
+            return expr.target
+        if t == "float" and is_int_type(expr.target):
+            return expr.target
+        # A member value casts into its union: `5 as int | str`.
+        # The reverse (union to member) is unsafe and rejected:
+        # narrow with match instead.
+        if is_union_type(expr.target) and t in union_members(expr.target):
+            return expr.target
+        # Newtype crossings, both directions, to the newtype's
+        # own underlying type only (chains resolve: B = A = int
+        # allows B <-> int and A <-> int; B <-> A needs two
+        # casts, via int).
+        targets = getattr(self, "newtype_targets", {})
+        if t in targets and self.underlying_newtype(t) == expr.target:
+            return expr.target
+        if expr.target in targets and self.underlying_newtype(expr.target) == t:
+            return expr.target
+        raise ForgeError(f"cannot cast {t} to {expr.target}", expr.line, expr.col)
+
+
+    def _check_expr_try(self, expr):
+        t = self.check_expr(expr.expr)
+        ret = self.current_ret
+        g = parse_generic(t)
+        rg = parse_generic(ret)
+        if g is not None and g[0] == "Option" and rg is not None and rg[0] == "Option":
+            fields = self.struct_fields_for(t)
+            if not fields or fields.get("present") != "bool" or "value" not in fields:
+                raise ForgeError("? for Option needs a struct with present: bool and value fields",
+                                 expr.line, expr.col)
+            expr.kind = "Option"
+            expr.value_type = g[1][0]
+            expr.ret_type = ret
+            return g[1][0]
+        if g is not None and g[0] == "Result" and rg is not None and rg[0] == "Result":
+            if g[1][1] != rg[1][1]:
+                raise ForgeError(f"? error type mismatch: expression is Result<_, {g[1][1]}> "
+                                 f"but function returns Result<_, {rg[1][1]}>",
+                                 expr.line, expr.col)
+            fields = self.struct_fields_for(t)
+            if not fields or fields.get("ok") != "bool" or "value" not in fields or "error" not in fields:
+                raise ForgeError("? for Result needs a struct with ok: bool, value, error fields",
+                                 expr.line, expr.col)
+            expr.kind = "Result"
+            expr.value_type = g[1][0]
+            expr.ret_type = ret
+            expr.error_type = g[1][1]
+            return g[1][0]
+        raise ForgeError(f"? needs an Option or Result value whose type matches "
+                         f"the function's return type {ret}, got {t}",
+                         expr.line, expr.col)
+
+
+    def _check_expr_unary_op(self, expr):
+        t = self.check_expr(expr.expr)
+        if expr.op == "-" and (t in ("int", "float") or is_fixed_int(t)):
+            return t
+        if expr.op == "!" and t == "bool":
+            return "bool"
+        if expr.op == "~" and (t == "int" or is_fixed_int(t)):
+            return t
+        raise ForgeError(f"operator '{expr.op}' does not apply to {t}", expr.line, expr.col)
+
+
+    def _check_expr_bin_op(self, expr):
+        return self.check_binop(expr)
+
+
+    def _check_expr_method_call(self, expr):
+        return self.check_method_call(expr)
+
+
+    def _check_expr_indirect_call(self, expr):
+        return self.check_indirect_call(expr)
+
+
+    def _check_expr_lambda(self, expr):
+        return self.check_lambda(expr)
+
+
+    def _check_expr_call(self, expr):
+        return self.check_call(expr)
+
 
     def check_lambda(self, expr):
         """Check a lambda expression (Top-500 #101, CL-C1).
@@ -4170,3 +4215,28 @@ def check(program, require_main=True, freestanding=False, dump_error_sets=False,
             dump_assurance=dump_assurance,
             dump_capabilities=dump_capabilities).check(
                 require_main=require_main)
+
+
+_EXPR_CHECKERS = {
+    A.NamedExpr: Checker._check_expr_named_expr,
+    A.IntLit: Checker._check_expr_int_lit,
+    A.FloatLit: Checker._check_expr_float_lit,
+    A.StrLit: Checker._check_expr_str_lit,
+    A.BoolLit: Checker._check_expr_bool_lit,
+    A.Var: Checker._check_expr_var,
+    A.ArrayLit: Checker._check_expr_array_lit,
+    A.TupleLit: Checker._check_expr_tuple_lit,
+    A.TupleIndex: Checker._check_expr_tuple_index,
+    A.RangeLit: Checker._check_expr_range_lit,
+    A.StructLit: Checker._check_expr_struct_lit,
+    A.FieldAccess: Checker._check_expr_field_access,
+    A.Index: Checker._check_expr_index,
+    A.Cast: Checker._check_expr_cast,
+    A.Try: Checker._check_expr_try,
+    A.UnaryOp: Checker._check_expr_unary_op,
+    A.BinOp: Checker._check_expr_bin_op,
+    A.MethodCall: Checker._check_expr_method_call,
+    A.IndirectCall: Checker._check_expr_indirect_call,
+    A.Lambda: Checker._check_expr_lambda,
+    A.Call: Checker._check_expr_call,
+}

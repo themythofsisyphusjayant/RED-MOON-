@@ -79,11 +79,19 @@ Measured on Linux x86_64 (5-run median, single-threaded plain loops in every lan
 
 *\*Note on `fib`:* Qasida's safe-mode `forge_add(fib(n-1), fib(n-2))` triggers a different GCC `-O2` optimization path on recursive calls than plain `+` (notice Qasida fast mode is 35,529 µs vs. C's 32,563 µs). Do **not** read `fib` as "Qasida is 4× faster than C in general." On `matmul`, Qasida matches C within ~1.7% at identical flags (`1,659` vs `1,664 µs` portable; `1,072` vs `1,054 µs` native). On `array_sum`, Qasida fast matches C (`1,979` vs `2,035 µs`), while safe mode pays ~1.38× (`2,816 µs`) for runtime checks not elided by the loop prover.
 
-## Opt-in BLAS (`--blas`, `libblas.so.3` reference CBLAS)
+## Opt-in BLAS (`--blas`, `libopenblas.so.0` and reference `libblas.so.3`)
+
+### OpenBLAS (`libopenblas0-pthread 0.3.26`, 5-run median, warmed up)
+
+| Matrix size | Default (`forge_parallel_matmul`, 4 threads) | `--blas` (`cblas_dgemm`, OpenBLAS) | Speedup | Match |
+|---|---:|---:|---:|---|
+| 64×64 | 382 µs | **64 µs** | **5.97×** | `47.375` == `47.375` |
+| 256×256 | 7,216 µs | **516 µs** | **13.98×** | `189.625` == `189.625` |
+| 512×512 | 92,260 µs | **3,108 µs** | **29.68×** | `381.625` == `381.625` |
+
+### Reference BLAS (`libblas.so.3`, prior run without OpenBLAS)
 
 | Matrix size | Default (`forge_parallel_matmul`, 4 threads) | `--blas` (`cblas_dgemm`, reference BLAS) | Match |
 |---|---:|---:|---|
 | 64×64 | 433 µs | **226 µs** (1.9× faster) | `23.15` == `23.15` |
 | 256×256 | 18,323 µs | **15,199 µs** (1.2× faster) | `100.68` == `100.68` |
-
-Installing OpenBLAS (`libopenblas0` / `libopenblas.so.0`) is automatically picked up by `--blas` for multi-threaded BLAS throughput. (Not installed in the benchmark VM — numbers above use Debian/Ubuntu reference `libblas.so.3`.)

@@ -299,6 +299,32 @@ function activate(context) {
           });
       },
     }),
+    vscode.languages.registerDocumentSemanticTokensProvider(
+      "qasida",
+      {
+        provideDocumentSemanticTokens(document) {
+          if (!client) return new vscode.SemanticTokens(new Uint32Array(0));
+          return client.semanticTokens(document.uri.toString()).then((res) => {
+            const arr = res && Array.isArray(res.data) ? res.data : [];
+            return new vscode.SemanticTokens(new Uint32Array(arr));
+          });
+        },
+      },
+      new vscode.SemanticTokensLegend(
+        [
+          "keyword",
+          "type",
+          "function",
+          "enum",
+          "struct",
+          "interface",
+          "variable",
+          "string",
+          "number",
+        ],
+        []
+      )
+    ),
     vscode.commands.registerCommand("qasida.runFile", () =>
       runInTerminal(`${executable()} run`)
     ),

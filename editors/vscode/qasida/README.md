@@ -25,6 +25,7 @@ and only one should own them.
   - Document formatting (`forge_lang/pretty.py`)
   - In-document references (token-accurate, skipping strings and comments)
   - Cross-file rename (`prepareRename` + `rename` across open documents and resolved imports)
+  - Semantic highlighting (`textDocument/semanticTokens/full`)
 - **Commands** (Command Palette, with a `.fg` file open):
   - `Qasida: Run Current File` — `qasida run <file>`
   - `Qasida: Check Current File` — `qasida check <file>`
@@ -59,7 +60,7 @@ VS Code.
 
 ## Notes and limits (honest)
 
-- Semantic highlighting is not implemented yet (and cross-file rename covers open documents plus resolved imports, not unopened workspace files that aren't imported).
+- Cross-file rename covers open documents plus resolved imports (not unopened workspace files that aren't imported).
 - The extension has no bundled dependencies: the LSP client is plain
   Node in `lsp-client.js`, so there is nothing to `npm install`.
 - Marketplace publishing is not done: the publisher here (`qasida`)

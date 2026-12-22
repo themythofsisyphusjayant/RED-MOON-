@@ -593,6 +593,76 @@ def rename_for(docs, uri, line, character, new_name):
     return {"changes": changes} if changes else None
 
 
+_SEMANTIC_TOKEN_TYPES = [
+    "keyword", "type", "function", "enum", "struct",
+    "interface", "variable", "string", "number",
+]
+_SEMANTIC_TYPE_IDX = {name: i for i, name in enumerate(_SEMANTIC_TOKEN_TYPES)}
+_SCALAR_TYPES = frozenset(("int", "float", "bool", "str", "void", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"))
+
+
+def _collect_semantic_names(text):
+    prog = _parse_safe(text)
+    if prog is None:
+        return {}, set()
+    kinds = {}
+    for fn in list(prog.funcs or []) + _all_methods(prog):
+        kinds[fn.name] = "function"
+    for sd in (prog.structs or []):
+        kinds[sd.name] = "struct"
+    for ed in (prog.enums or []):
+        kinds[ed.name] = "enum"
+    for td in (prog.traits or []):
+        kinds[td.name] = "interface"
+    for td in list(prog.aliases or []) + list(prog.newtypes or []):
+        kinds[td.name] = "type"
+    return kinds, set()
+
+
+def _classify_semantic_token(tok, decl_kinds):
+    if tok.kind == "STR":
+        return "string", len(str(tok.value)) + 2
+    if tok.kind in ("INT", "FLOAT"):
+        return "number", len(str(tok.value))
+    if tok.kind == "IDENT":
+        val = str(tok.value)
+        if val in decl_kinds:
+            return decl_kinds[val], len(val)
+        if val in BUILTINS:
+            return "function", len(val)
+        if val in _SCALAR_TYPES:
+            return "type", len(val)
+        if val in KEYWORDS:
+            return "keyword", len(val)
+        return "variable", len(val)
+    if tok.kind in KEYWORDS or (isinstance(tok.value, str) and tok.value in KEYWORDS):
+        return "keyword", len(str(tok.value))
+    return None, 0
+
+
+def semantic_tokens_for(text):
+    """Return LSP SemanticTokens delta-encoded payload for `text`."""
+    try:
+        toks = tokenize(text)
+    except Exception:  # noqa: BLE001 - invalid token stream during editing
+        return {"data": []}
+    decl_kinds, _ = _collect_semantic_names(text)
+    data = []
+    prev_line = 0
+    prev_col = 0
+    for tok in toks:
+        ttype, length = _classify_semantic_token(tok, decl_kinds)
+        if ttype is None or length <= 0:
+            continue
+        ln = max(0, tok.line - 1)
+        col = max(0, tok.col - 1)
+        dline = ln - prev_line
+        dcol = col - prev_col if dline == 0 else col
+        data.extend((dline, dcol, length, _SEMANTIC_TYPE_IDX[ttype], 0))
+        prev_line, prev_col = ln, col
+    return {"data": data}
+
+
 def read_message(stream):
     headers = {}
     while True:
@@ -626,6 +696,10 @@ _CAPABILITIES = {
     "documentFormattingProvider": True,
     "referencesProvider": True,
     "renameProvider": {"prepareProvider": True},
+    "semanticTokensProvider": {
+        "legend": {"tokenTypes": _SEMANTIC_TOKEN_TYPES, "tokenModifiers": []},
+        "full": True,
+    },
 }
 
 
@@ -635,7 +709,7 @@ def _handle_request(method, params, docs):
     line, char = pos.get("line", 0), pos.get("character", 0)
     handlers = {
         "initialize": lambda: {"capabilities": _CAPABILITIES,
-                               "serverInfo": {"name": "qasida-lsp", "version": "0.3.0"}},
+                               "serverInfo": {"name": "qasida-lsp", "version": "0.4.0"}},
         "textDocument/completion": lambda: {
             "isIncomplete": False,
             "items": completions_for(docs.get(uri, ""), pos.get("line"), pos.get("character"), uri),
@@ -648,6 +722,7 @@ def _handle_request(method, params, docs):
         "textDocument/references": lambda: references_for(docs.get(uri, ""), line, char, uri),
         "textDocument/prepareRename": lambda: prepare_rename_for(docs.get(uri, ""), line, char),
         "textDocument/rename": lambda: rename_for(docs, uri, line, char, params.get("newName", "")),
+        "textDocument/semanticTokens/full": lambda: semantic_tokens_for(docs.get(uri, "")),
     }
     fn = handlers.get(method)
     return fn() if fn is not None else None

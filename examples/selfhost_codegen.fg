@@ -7926,9 +7926,106 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
 // mid-line ("worker doneworker done 2\n 1", CI dad09b8
 // scope_demo); a single printf is locked by libc, so the
 // line lands whole. Mirrors codegen.py gen_print.
+fn cg_is_prim_arr_print(t: str) -> bool {
+    return t == "[int]" || t == "[float]" || t == "[bool]" || t == "[str]";
+}
+
+fn cg_gen_print_prim_array(g0: HCodegen, arg: Node, t: str, code: str) -> HCodegen {
+    let mut g: HCodegen = g0;
+    g.assign_counter = g.assign_counter + 1;
+    let ns: str = itoa(g.assign_counter);
+    let mut arr_t: str = "ForgeIntArray";
+    let mut free_fn: str = "forge_int_array_free";
+    let mut elem_stmt: str = "printf(\"%lld\", __forge_pa" + ns + ".data[__forge_pi" + ns + "]);";
+    if t == "[float]" {
+        arr_t = "ForgeFloatArray";
+        free_fn = "forge_float_array_free";
+        elem_stmt = "printf(\"%.6g\", __forge_pa" + ns + ".data[__forge_pi" + ns + "]);";
+    } else if t == "[bool]" {
+        arr_t = "ForgeBoolArray";
+        free_fn = "forge_bool_array_free";
+        elem_stmt = "printf(\"%s\", __forge_pa" + ns + ".data[__forge_pi" + ns + "] ? \"true\" : \"false\");";
+    } else if t == "[str]" {
+        arr_t = "ForgeStrArray";
+        free_fn = "forge_str_array_free";
+        elem_stmt = "printf(\"\\\"%s\\\"\", __forge_pa" + ns + ".data[__forge_pi" + ns + "]);";
+    }
+    g = cg_emit(g, arr_t + " __forge_pa" + ns + " = " + code + ";");
+    g = cg_emit(g, "printf(\"[\");");
+    g = cg_emit(g, "for (long long __forge_pi" + ns + " = 0; __forge_pi" + ns + " < __forge_pa" + ns + ".len; __forge_pi" + ns + "++) {");
+    g = cg_emit(g, "    if (__forge_pi" + ns + " > 0) printf(\", \");");
+    g = cg_emit(g, "    " + elem_stmt);
+    g = cg_emit(g, "}");
+    g = cg_emit(g, "printf(\"]\");");
+    if cg_is_fresh_array(g, arg) {
+        g = cg_emit(g, free_fn + "(__forge_pa" + ns + ");");
+    }
+    return g;
+}
+
+fn cg_gen_print_with_arrays(g0: HCodegen, call: Node, newline: bool) -> HCodegen {
+    let mut g: HCodegen = g0;
+    g = cg_emit(g, "{");
+    g.indent = g.indent + 1;
+    let mut idx: int = 0;
+    while idx < len(call.kids) {
+        if idx > 0 {
+            g = cg_emit(g, "printf(\" \");");
+        }
+        let arg: Node = call.kids[idx];
+        let t: str = cg_expr_type(g, arg);
+        let aout: CGExpr = cg_gen_expr(g, arg);
+        g = aout.g;
+        let code: str = aout.code;
+        if cg_is_prim_arr_print(t) {
+            g = cg_gen_print_prim_array(g, arg, t, code);
+        } else if t == "int" {
+            g = cg_emit(g, "printf(\"%lld\", " + code + ");");
+        } else if t == "i8" || t == "i16" || t == "i32" {
+            g = cg_emit(g, "printf(\"%lld\", (long long)(" + code + "));");
+        } else if t == "u8" || t == "u16" || t == "u32" || t == "u64" {
+            g = cg_emit(g, "printf(\"%llu\", (unsigned long long)(" + code + "));");
+        } else if t == "float" {
+            g = cg_emit(g, "printf(\"%.6g\", " + code + ");");
+        } else if t == "bool" {
+            g = cg_emit(g, "printf(\"%s\", " + code + " ? \"true\" : \"false\");");
+        } else if t == "str" {
+            if cg_is_fresh_str(g, arg) {
+                g.assign_counter = g.assign_counter + 1;
+                let ns: str = itoa(g.assign_counter);
+                g = cg_emit(g, "char *__forge_print" + ns + " = " + code + ";");
+                g = cg_emit(g, "printf(\"%s\", __forge_print" + ns + ");");
+                g = cg_emit(g, "forge_free_str(__forge_print" + ns + ");");
+            } else {
+                g = cg_emit(g, "printf(\"%s\", " + code + ");");
+            }
+        } else {
+            fail("cannot print a value of type " + t);
+        }
+        idx = idx + 1;
+    }
+    if newline {
+        g = cg_emit(g, "printf(\"\\n\");");
+    }
+    g.indent = g.indent - 1;
+    g = cg_emit(g, "}");
+    return g;
+}
+
 fn cg_gen_print(g0: HCodegen, call: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     let newline: bool = call.name == "println";
+    let mut ai: int = 0;
+    let mut has_arr: bool = false;
+    while ai < len(call.kids) {
+        if cg_is_prim_arr_print(cg_expr_type(g, call.kids[ai])) {
+            has_arr = true;
+        }
+        ai = ai + 1;
+    }
+    if has_arr {
+        return cg_gen_print_with_arrays(g, call, newline);
+    }
     let mut fmts: [str] = [];
     let mut codes: [str] = [];
     let mut binds: [str] = [];

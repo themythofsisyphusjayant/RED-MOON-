@@ -439,229 +439,233 @@ def _build(cwd, mode, portable=False):
     return 0, out
 
 
+def _dispatch_add(cwd, rest, _forge_path):
+    if not rest:
+        print("usage: qasida pkg add <path-to-package> or <name@version>", file=sys.stderr)
+        return 1
+    if "@" in rest[0] and not os.path.exists(rest[0]):
+        return cmd_add_registry(cwd, rest[0])
+    return cmd_add(cwd, rest[0])
+
+
+def _dispatch_publish_remote(cwd, rest, _forge_path):
+    if not rest:
+        print("usage: qasida pkg publish-remote <url> [--token TOKEN]", file=sys.stderr)
+        return 1
+    token, ok = _flag_value(rest, "--token")
+    if not ok:
+        return 1
+    if "--token" in rest:
+        print("qasida pkg: WARNING: --token passes the registry "
+              "token on the command line (visible in process lists) "
+              "— prefer FORGE_REGISTRY_TOKEN", file=sys.stderr)
+    if token is None:
+        token = os.environ.get("FORGE_REGISTRY_TOKEN")
+    return cmd_publish_remote(cwd, rest[0], token=token)
+
+
+def _dispatch_add_remote(cwd, rest, _forge_path):
+    if len(rest) < 2:
+        print("usage: qasida pkg add-remote <url> name@version", file=sys.stderr)
+        return 1
+    return cmd_add_remote(cwd, rest[0], rest[1])
+
+
+def _dispatch_list_remote(_cwd, rest, _forge_path, suffix="/api/packages", label="registry"):
+    if not rest:
+        print(f"usage: qasida pkg list-{'static' if 'static' in label else 'remote'} <url>", file=sys.stderr)
+        return 1
+    status, body = _http_json(rest[0].rstrip("/") + suffix)
+    if status != 200:
+        print(f"qasida pkg: {label} unreachable ({status})", file=sys.stderr)
+        return 1
+    for pkg in json.loads(body).get("packages", []):
+        print(f"{pkg['name']} {', '.join(pkg['versions'])}")
+    return 0
+
+
+def _dispatch_add_static(cwd, rest, _forge_path):
+    if len(rest) < 2 or "@" not in rest[1]:
+        print("usage: qasida pkg add-static <base_url> name@version", file=sys.stderr)
+        return 1
+    base, spec = rest[0].rstrip("/"), rest[1]
+    name, version = spec.split("@", 1)
+    status, body = _http_json(f"{base}/packages.json")
+    if status != 200:
+        print(f"qasida pkg: static registry unreachable ({status})", file=sys.stderr)
+        return 1
+    try:
+        manifest = json.loads(body)
+    except ValueError:
+        raise ForgeError(f"qasida pkg: invalid packages.json from {base}") from None
+    files, hashes = None, None
+    for pkg in manifest.get("packages", []):
+        if pkg["name"] == name:
+            files = pkg.get("files", {}).get(version)
+            hashes = (pkg.get("hashes") or {}).get(version)
+    if files is None:
+        print(f"qasida pkg: {spec} not in static registry", file=sys.stderr)
+        return 1
+    if not hashes:
+        print(f"qasida pkg: WARNING: static registry at {base} "
+              f"sent no file hashes for {spec} — vendoring unverified files", file=sys.stderr)
+    return _vendor_static_files(cwd, base, spec, name, version, files, hashes)
+
+
+def _vendor_static_files(cwd, base, spec, name, version, files, hashes):
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="forge_static_")
+    try:
+        pkg_dir = os.path.join(tmp, name)
+        os.makedirs(os.path.join(pkg_dir, "src"))
+        with open(os.path.join(pkg_dir, "forge.toml"), "w", encoding="utf-8") as f:
+            f.write(f"[package]\nname = \"{name}\"\nversion = \"{version}\"\n")
+        for fname in files:
+            if not _safe_fetch_name(fname):
+                print(f"qasida pkg: refusing unsafe file name {fname!r} from static registry", file=sys.stderr)
+                return 1
+            status, raw = _http_bytes(f"{base}/packages/{name}/{version}/{fname}")
+            if status != 200:
+                print(f"qasida pkg: could not fetch {fname} ({status})", file=sys.stderr)
+                return 1
+            if not _verify_hash(fname, raw, hashes, f"{base} {spec}"):
+                return 1
+            with open(os.path.join(pkg_dir, "src", fname), "wb") as f:
+                f.write(raw)
+        return cmd_add(cwd, pkg_dir)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _dispatch_build(cwd, rest, _forge_path):
+    mode_v, ok = _flag_value(rest, "--mode")
+    if not ok:
+        return 1
+    rc, _out = _build(cwd, mode_v or "safe", portable="--portable" in rest)
+    return rc
+
+
+def _dispatch_run(cwd, rest, _forge_path):
+    if "--" in rest:
+        idx = rest.index("--")
+        before, prog_args = rest[:idx], rest[idx + 1:]
+    else:
+        before, prog_args = rest, rest
+    mode_v, ok = _flag_value(before, "--mode")
+    if not ok:
+        return 1
+    rc, out = _build(cwd, mode_v or "safe", portable="--portable" in before)
+    if rc != 0:
+        return rc
+    return subprocess.run([out] + prog_args, check=False).returncode
+
+
+def _dispatch_test(cwd, _rest, forge_path):
+    test_dir = os.path.join(cwd, "tests")
+    files = sorted(f for f in os.listdir(test_dir) if f.endswith(".fg")) if os.path.isdir(test_dir) else []
+    if not files:
+        print("no tests")
+        return 0
+    failures = []
+    for fn in files:
+        proc = subprocess.run([sys.executable, forge_path, "run", os.path.join(test_dir, fn)],
+                              capture_output=True, text=True, cwd=cwd, check=False)
+        if proc.returncode != 0:
+            failures.append(fn)
+            print(f"FAIL {fn}\n{proc.stdout}{proc.stderr}")
+        else:
+            print(f"PASS {fn}")
+    if failures:
+        print(f"qasida pkg test: {len(failures)} failure(s)")
+        return 1
+    print(f"qasida pkg test: all {len(files)} test(s) passed")
+    return 0
+
+
+def _dispatch_list(cwd, _rest, _forge_path):
+    _mp, _text, pkg, deps = read_manifest(cwd)
+    print(f"{pkg.get('name', '?')} {pkg.get('version', '?')}")
+    for k, v in deps.items():
+        print(f"  {k} = {v}")
+    return 0
+
+
+def _dispatch_lock(cwd, _rest, _forge_path):
+    _mp, _text, pkg, _deps = read_manifest(cwd)
+    lock = {"package": pkg.get("name", "?"), "dependencies": {}}
+    vendor_dir = os.path.join(cwd, "vendor")
+    if os.path.isdir(vendor_dir):
+        for dep in sorted(os.listdir(vendor_dir)):
+            dep_dir = os.path.join(vendor_dir, dep)
+            if not os.path.isdir(dep_dir):
+                continue
+            lock["dependencies"][dep] = {}
+            for fn in sorted(os.listdir(dep_dir)):
+                if fn.endswith(".fg"):
+                    with open(os.path.join(dep_dir, fn), "rb") as f:
+                        lock["dependencies"][dep][fn] = hashlib.sha256(f.read()).hexdigest()
+    with open(os.path.join(cwd, "forge.lock"), "w", encoding="utf-8") as f:
+        json.dump(lock, f, indent=2)
+        f.write("\n")
+    print(f"wrote forge.lock ({len(lock['dependencies'])} dependencies)")
+    return 0
+
+
+def _dispatch_verify(cwd, _rest, _forge_path):
+    lock_path = os.path.join(cwd, "forge.lock")
+    if not os.path.exists(lock_path):
+        print("qasida pkg: no forge.lock (run 'qasida pkg lock' first)", file=sys.stderr)
+        return 1
+    with open(lock_path, encoding="utf-8") as f:
+        lock = json.load(f)
+    bad = []
+    for dep, files in lock.get("dependencies", {}).items():
+        for fn, want in files.items():
+            path = os.path.join(cwd, "vendor", dep, fn)
+            if not os.path.exists(path):
+                bad.append(f"{dep}/{fn} missing")
+                continue
+            with open(path, "rb") as vf:
+                got = hashlib.sha256(vf.read()).hexdigest()
+            if got != want:
+                bad.append(f"{dep}/{fn} changed")
+    if bad:
+        for b in bad:
+            print(f"MISMATCH {b}")
+        return 1
+    print("forge.lock verified: all vendored files match")
+    return 0
+
+
+_PKG_COMMANDS = {
+    "init": lambda cwd, rest, _fp: cmd_init(cwd, rest[0] if rest else None),
+    "add": _dispatch_add,
+    "publish": lambda cwd, _rest, _fp: cmd_publish(cwd),
+    "serve": lambda cwd, rest, _fp: cmd_serve(cwd, rest),
+    "publish-remote": _dispatch_publish_remote,
+    "add-remote": _dispatch_add_remote,
+    "list-remote": lambda cwd, rest, fp: _dispatch_list_remote(cwd, rest, fp),
+    "list-static": lambda cwd, rest, fp: _dispatch_list_remote(cwd, rest, fp, "/packages.json", "static registry"),
+    "add-static": _dispatch_add_static,
+    "build": _dispatch_build,
+    "run": _dispatch_run,
+    "test": _dispatch_test,
+    "list": _dispatch_list,
+    "lock": _dispatch_lock,
+    "verify": _dispatch_verify,
+}
+
+
 def dispatch(argv, forge_path, cwd):
     if not argv:
         print("usage: qasida pkg <init|add|build|run|test|list> ...", file=sys.stderr)
         return 1
-    cmd = argv[0]
-    rest = argv[1:]
-    try:
-        if cmd == "init":
-            return cmd_init(cwd, rest[0] if rest else None)
-        if cmd == "add":
-            if not rest:
-                print("usage: qasida pkg add <path-to-package> or <name@version>", file=sys.stderr)
-                return 1
-            if "@" in rest[0] and not os.path.exists(rest[0]):
-                return cmd_add_registry(cwd, rest[0])
-            return cmd_add(cwd, rest[0])
-        if cmd == "publish":
-            return cmd_publish(cwd)
-        if cmd == "serve":
-            return cmd_serve(cwd, rest)
-        if cmd == "publish-remote":
-            if not rest:
-                print("usage: qasida pkg publish-remote <url> [--token TOKEN]", file=sys.stderr)
-                return 1
-            token, ok = _flag_value(rest, "--token")
-            if not ok:
-                return 1
-            if "--token" in rest:
-                print("qasida pkg: WARNING: --token passes the registry "
-                      "token on the command line (visible in process lists) "
-                      "— prefer FORGE_REGISTRY_TOKEN", file=sys.stderr)
-            if token is None:
-                token = os.environ.get("FORGE_REGISTRY_TOKEN")
-            return cmd_publish_remote(cwd, rest[0], token=token)
-        if cmd == "add-remote":
-            if len(rest) < 2:
-                print("usage: qasida pkg add-remote <url> name@version", file=sys.stderr)
-                return 1
-            return cmd_add_remote(cwd, rest[0], rest[1])
-        if cmd == "list-remote":
-            if not rest:
-                print("usage: qasida pkg list-remote <url>", file=sys.stderr)
-                return 1
-            status, body = _http_json(rest[0].rstrip("/") + "/api/packages")
-            if status != 200:
-                print(f"qasida pkg: registry unreachable ({status})", file=sys.stderr)
-                return 1
-            for pkg in json.loads(body).get("packages", []):
-                print(f"{pkg['name']} {', '.join(pkg['versions'])}")
-            return 0
-        if cmd == "list-static":
-            if not rest:
-                print("usage: qasida pkg list-static <base_url>", file=sys.stderr)
-                return 1
-            status, body = _http_json(rest[0].rstrip("/") + "/packages.json")
-            if status != 200:
-                print(f"qasida pkg: static registry unreachable ({status})", file=sys.stderr)
-                return 1
-            for pkg in json.loads(body).get("packages", []):
-                print(f"{pkg['name']} {', '.join(pkg['versions'])}")
-            return 0
-        if cmd == "add-static":
-            if len(rest) < 2:
-                print("usage: qasida pkg add-static <base_url> name@version", file=sys.stderr)
-                return 1
-            base, spec = rest[0].rstrip("/"), rest[1]
-            if "@" not in spec:
-                print("usage: qasida pkg add-static <base_url> name@version", file=sys.stderr)
-                return 1
-            name, version = spec.split("@", 1)
-            status, body = _http_json(f"{base}/packages.json")
-            if status != 200:
-                print(f"qasida pkg: static registry unreachable ({status})", file=sys.stderr)
-                return 1
-            try:
-                manifest = json.loads(body)
-            except ValueError:
-                raise ForgeError(
-                    f"qasida pkg: invalid packages.json from {base}") from None
-            files = None
-            hashes = None
-            for pkg in manifest.get("packages", []):
-                if pkg["name"] == name:
-                    files = pkg.get("files", {}).get(version)
-                    hashes = (pkg.get("hashes") or {}).get(version)
-            if files is None:
-                print(f"qasida pkg: {spec} not in static registry", file=sys.stderr)
-                return 1
-            if not hashes:
-                # Backward compatible with manifests that predate the
-                # "hashes" field: warn loudly and proceed.
-                print(f"qasida pkg: WARNING: static registry at {base} "
-                      f"sent no file hashes for {spec} — vendoring "
-                      "unverified files", file=sys.stderr)
-            # Vendor via the same path as a local package.
-            import tempfile
-            tmp = tempfile.mkdtemp(prefix="forge_static_")
-            try:
-                pkg_dir = os.path.join(tmp, name)
-                os.makedirs(os.path.join(pkg_dir, "src"))
-                with open(os.path.join(pkg_dir, "forge.toml"), "w", encoding="utf-8") as f:
-                    f.write(f"[package]\nname = \"{name}\"\nversion = \"{version}\"\n")
-                for fname in files:
-                    if not _safe_fetch_name(fname):
-                        print(f"qasida pkg: refusing unsafe file name "
-                              f"{fname!r} from static registry", file=sys.stderr)
-                        return 1
-                    status, raw = _http_bytes(f"{base}/packages/{name}/{version}/{fname}")
-                    if status != 200:
-                        print(f"qasida pkg: could not fetch {fname} ({status})", file=sys.stderr)
-                        return 1
-                    if not _verify_hash(fname, raw, hashes, f"{base} {spec}"):
-                        return 1
-                    with open(os.path.join(pkg_dir, "src", fname), "wb") as f:
-                        f.write(raw)
-                return cmd_add(cwd, pkg_dir)
-            finally:
-                shutil.rmtree(tmp, ignore_errors=True)
-        if cmd == "build":
-            mode = "safe"
-            mode_v, ok = _flag_value(rest, "--mode")
-            if not ok:
-                return 1
-            if mode_v is not None:
-                mode = mode_v
-            portable = "--portable" in rest
-            rc, _out = _build(cwd, mode, portable=portable)
-            return rc
-        if cmd == "run":
-            mode = "safe"
-            portable = False
-            prog_args = rest
-            if "--" in rest:
-                idx = rest.index("--")
-                prog_args = rest[idx + 1:]
-                before = rest[:idx]
-            else:
-                before = rest
-            mode_v, ok = _flag_value(before, "--mode")
-            if not ok:
-                return 1
-            if mode_v is not None:
-                mode = mode_v
-            portable = "--portable" in before
-            rc, out = _build(cwd, mode, portable=portable)
-            if rc != 0:
-                return rc
-            proc = subprocess.run([out] + prog_args, check=False)
-            return proc.returncode
-        if cmd == "test":
-            test_dir = os.path.join(cwd, "tests")
-            files = sorted(f for f in os.listdir(test_dir)
-                           if f.endswith(".fg")) if os.path.isdir(test_dir) else []
-            if not files:
-                print("no tests")
-                return 0
-            failures = []
-            for fn in files:
-                path = os.path.join(test_dir, fn)
-                proc = subprocess.run([sys.executable, forge_path, "run", path],
-                                      capture_output=True, text=True, cwd=cwd,
-                                      check=False)
-                if proc.returncode != 0:
-                    failures.append(fn)
-                    print(f"FAIL {fn}\n{proc.stdout}{proc.stderr}")
-                else:
-                    print(f"PASS {fn}")
-            if failures:
-                print(f"qasida pkg test: {len(failures)} failure(s)")
-                return 1
-            print(f"qasida pkg test: all {len(files)} test(s) passed")
-            return 0
-        if cmd == "list":
-            _mp, _text, pkg, deps = read_manifest(cwd)
-            print(f"{pkg.get('name', '?')} {pkg.get('version', '?')}")
-            for k, v in deps.items():
-                print(f"  {k} = {v}")
-            return 0
-        if cmd == "lock":
-            _mp, _text, pkg, deps = read_manifest(cwd)
-            lock = {"package": pkg.get("name", "?"), "dependencies": {}}
-            vendor_dir = os.path.join(cwd, "vendor")
-            if os.path.isdir(vendor_dir):
-                for dep in sorted(os.listdir(vendor_dir)):
-                    dep_dir = os.path.join(vendor_dir, dep)
-                    if not os.path.isdir(dep_dir):
-                        continue
-                    lock["dependencies"][dep] = {}
-                    for fn in sorted(os.listdir(dep_dir)):
-                        if fn.endswith(".fg"):
-                            with open(os.path.join(dep_dir, fn), "rb") as f:
-                                lock["dependencies"][dep][fn] = hashlib.sha256(f.read()).hexdigest()
-            with open(os.path.join(cwd, "forge.lock"), "w", encoding="utf-8") as f:
-                json.dump(lock, f, indent=2)
-                f.write("\n")
-            print(f"wrote forge.lock ({len(lock['dependencies'])} dependencies)")
-            return 0
-        if cmd == "verify":
-            lock_path = os.path.join(cwd, "forge.lock")
-            if not os.path.exists(lock_path):
-                print("qasida pkg: no forge.lock (run 'qasida pkg lock' first)", file=sys.stderr)
-                return 1
-            with open(lock_path, encoding="utf-8") as f:
-                lock = json.load(f)
-            bad = []
-            for dep, files in lock.get("dependencies", {}).items():
-                for fn, want in files.items():
-                    path = os.path.join(cwd, "vendor", dep, fn)
-                    if not os.path.exists(path):
-                        bad.append(f"{dep}/{fn} missing")
-                        continue
-                    with open(path, "rb") as vf:
-                        got = hashlib.sha256(vf.read()).hexdigest()
-                    if got != want:
-                        bad.append(f"{dep}/{fn} changed")
-            if bad:
-                for b in bad:
-                    print(f"MISMATCH {b}")
-                return 1
-            print("forge.lock verified: all vendored files match")
-            return 0
-        print(f"qasida pkg: unknown subcommand '{cmd}'", file=sys.stderr)
+    handler = _PKG_COMMANDS.get(argv[0])
+    if handler is None:
+        print(f"qasida pkg: unknown subcommand '{argv[0]}'", file=sys.stderr)
         return 1
+    try:
+        return handler(cwd, argv[1:], forge_path)
     except ForgeError as e:
         print(f"qasida: error: {e}", file=sys.stderr)
         return 1

@@ -1623,279 +1623,301 @@ class RVGen:
 
     # ---------- statements ----------
     def gen_stmt(self, stmt):
-        if isinstance(stmt, A.Block):
-            self.gen_block(stmt)
-            return
-        if isinstance(stmt, A.Scope):
-            # No threads on big32: a scope without spawn runs as its
-            # block, and a spawn inside still fails as before.
-            self.gen_block(stmt.body)
-            return
-        if isinstance(stmt, A.Let):
-            t = stmt.ann if stmt.ann else self.expr_type(stmt.expr)
-            if t in self.struct_layout:
-                fields = self.struct_layout[t]
-                if isinstance(stmt.expr, A.StructLit):
-                    if stmt.expr.name != t:
-                        raise ForgeError(
-                            f"struct literal type {stmt.expr.name} does not match {t}")
-                    base = self.alloc_slot()
-                    for _ in range(len(fields) - 1):
-                        self.alloc_slot()
-                    self.env[-1][stmt.name] = (base, t)
-                    vals = {}
-                    for fname, fexpr in stmt.expr.fields:
-                        vals[fname] = fexpr
-                    for k, (fname, _ft) in enumerate(fields):
-                        if fname not in vals:
-                            raise ForgeError(f"struct literal missing field {fname}")
-                        r = self.gen_expr(vals[fname])
-                        self.emit(f"    sw {r}, {self.slot_off(base + k)}(s0)")
-                        self.free_reg(r)
-                    return
-                if isinstance(stmt.expr, A.Var):
-                    sbase, st = self.lookup(stmt.expr.name)
-                    if st != t:
-                        raise ForgeError("struct copy type mismatch on big32")
-                    base = self.alloc_slot()
-                    for _ in range(len(fields) - 1):
-                        self.alloc_slot()
-                    self.env[-1][stmt.name] = (base, t)
-                    for k in range(len(fields)):
-                        r = self.alloc()
-                        self.emit(f"    lw {r}, {self.slot_off(sbase + k)}(s0)")
-                        self.emit(f"    sw {r}, {self.slot_off(base + k)}(s0)")
-                        self.free_reg(r)
-                    return
-                raise ForgeError(
-                    "struct variables on big32 come from literals or copies (v1)")
-            r = self.gen_expr(stmt.expr)
-            slot = self.alloc_slot()
-            self.env[-1][stmt.name] = (slot, t)
-            self.emit(f"    sw {r}, {self.slot_off(slot)}(s0)")
-            self.free_reg(r)
-            return
-        if isinstance(stmt, A.Assign):
-            slot, t = self.lookup(stmt.name)
-            if t in self.struct_layout:
-                if not isinstance(stmt.expr, A.Var):
+        handler = _RV_STMT_HANDLERS.get(type(stmt))
+        if handler is not None:
+            return handler(self, stmt)
+        raise ForgeError(f"unsupported statement {type(stmt).__name__} on big32")
+
+    def _gen_stmt_block(self, stmt):
+        self.gen_block(stmt)
+
+
+    def _gen_stmt_scope(self, stmt):
+        # No threads on big32: a scope without spawn runs as its
+        # block, and a spawn inside still fails as before.
+        self.gen_block(stmt.body)
+
+
+    def _gen_stmt_let(self, stmt):
+        t = stmt.ann if stmt.ann else self.expr_type(stmt.expr)
+        if t in self.struct_layout:
+            fields = self.struct_layout[t]
+            if isinstance(stmt.expr, A.StructLit):
+                if stmt.expr.name != t:
                     raise ForgeError(
-                        "struct assignment on big32 copies a struct variable (v1)")
+                        f"struct literal type {stmt.expr.name} does not match {t}")
+                base = self.alloc_slot()
+                for _ in range(len(fields) - 1):
+                    self.alloc_slot()
+                self.env[-1][stmt.name] = (base, t)
+                vals = {}
+                for fname, fexpr in stmt.expr.fields:
+                    vals[fname] = fexpr
+                for k, (fname, _ft) in enumerate(fields):
+                    if fname not in vals:
+                        raise ForgeError(f"struct literal missing field {fname}")
+                    r = self.gen_expr(vals[fname])
+                    self.emit(f"    sw {r}, {self.slot_off(base + k)}(s0)")
+                    self.free_reg(r)
+                return
+            if isinstance(stmt.expr, A.Var):
                 sbase, st = self.lookup(stmt.expr.name)
                 if st != t:
                     raise ForgeError("struct copy type mismatch on big32")
-                for k in range(len(self.struct_layout[t])):
+                base = self.alloc_slot()
+                for _ in range(len(fields) - 1):
+                    self.alloc_slot()
+                self.env[-1][stmt.name] = (base, t)
+                for k in range(len(fields)):
                     r = self.alloc()
                     self.emit(f"    lw {r}, {self.slot_off(sbase + k)}(s0)")
-                    self.emit(f"    sw {r}, {self.slot_off(slot + k)}(s0)")
+                    self.emit(f"    sw {r}, {self.slot_off(base + k)}(s0)")
                     self.free_reg(r)
                 return
-            r = self.gen_expr(stmt.expr)
-            self.emit(f"    sw {r}, {self.slot_off(slot)}(s0)")
-            self.free_reg(r)
-            return
-        if isinstance(stmt, A.IndexAssign):
-            base = stmt.base.base
-            if not isinstance(base, A.Var):
-                raise ForgeError("index assignment target must be a variable on big32")
-            slot, _t = self.lookup(base.name)
-            if _t == "str":
-                raise ForgeError("cannot assign to a string index on big32")
-            if _t.startswith("[") and _t.endswith("]") and _t[1:-1] in self.struct_layout:
-                raise ForgeError("arrays of structs are not supported on big32 (v1)")
-            ptr = self.alloc()
-            self.emit(f"    lw {ptr}, {self.slot_off(slot)}(s0)")
-            idx = self.gen_expr(stmt.base.index)
-            val = self.gen_expr(stmt.expr)
-            addr = self.alloc()
-            self.emit(f"    addi {addr}, {ptr}, 4")
-            self.emit(f"    slli {idx}, {idx}, 2")
-            self.emit(f"    add {addr}, {addr}, {idx}")
-            self.emit(f"    sw {val}, 0({addr})")
-            for r in (addr, val, idx, ptr):
+            raise ForgeError(
+                "struct variables on big32 come from literals or copies (v1)")
+        r = self.gen_expr(stmt.expr)
+        slot = self.alloc_slot()
+        self.env[-1][stmt.name] = (slot, t)
+        self.emit(f"    sw {r}, {self.slot_off(slot)}(s0)")
+        self.free_reg(r)
+        return
+
+
+    def _gen_stmt_assign(self, stmt):
+        slot, t = self.lookup(stmt.name)
+        if t in self.struct_layout:
+            if not isinstance(stmt.expr, A.Var):
+                raise ForgeError(
+                    "struct assignment on big32 copies a struct variable (v1)")
+            sbase, st = self.lookup(stmt.expr.name)
+            if st != t:
+                raise ForgeError("struct copy type mismatch on big32")
+            for k in range(len(self.struct_layout[t])):
+                r = self.alloc()
+                self.emit(f"    lw {r}, {self.slot_off(sbase + k)}(s0)")
+                self.emit(f"    sw {r}, {self.slot_off(slot + k)}(s0)")
                 self.free_reg(r)
             return
-        if isinstance(stmt, A.FieldAssign):
-            fa = stmt.target
-            if not isinstance(fa.base, A.Var):
-                raise ForgeError("field assignment base must be a variable on big32")
-            base, t = self.lookup(fa.base.name)
-            if t not in self.struct_layout:
-                raise ForgeError("field assignment on a non-struct variable on big32")
-            fields = self.struct_layout[t]
-            idx = None
-            for k, (fname, _ft) in enumerate(fields):
-                if fname == fa.field:
-                    idx = k
-            if idx is None:
-                raise ForgeError(f"struct {t} has no field {fa.field}")
-            r = self.gen_expr(stmt.expr)
-            self.emit(f"    sw {r}, {self.slot_off(base + idx)}(s0)")
+        r = self.gen_expr(stmt.expr)
+        self.emit(f"    sw {r}, {self.slot_off(slot)}(s0)")
+        self.free_reg(r)
+        return
+
+
+    def _gen_stmt_index_assign(self, stmt):
+        base = stmt.base.base
+        if not isinstance(base, A.Var):
+            raise ForgeError("index assignment target must be a variable on big32")
+        slot, _t = self.lookup(base.name)
+        if _t == "str":
+            raise ForgeError("cannot assign to a string index on big32")
+        if _t.startswith("[") and _t.endswith("]") and _t[1:-1] in self.struct_layout:
+            raise ForgeError("arrays of structs are not supported on big32 (v1)")
+        ptr = self.alloc()
+        self.emit(f"    lw {ptr}, {self.slot_off(slot)}(s0)")
+        idx = self.gen_expr(stmt.base.index)
+        val = self.gen_expr(stmt.expr)
+        addr = self.alloc()
+        self.emit(f"    addi {addr}, {ptr}, 4")
+        self.emit(f"    slli {idx}, {idx}, 2")
+        self.emit(f"    add {addr}, {addr}, {idx}")
+        self.emit(f"    sw {val}, 0({addr})")
+        for r in (addr, val, idx, ptr):
             self.free_reg(r)
-            return
-        if isinstance(stmt, A.Match):
-            et = self.expr_type(stmt.expr)
-            # Top-500 #69: int/bool value patterns lower on big32
-            # (integer compares already exist). String/struct
-            # patterns and enum/union matches stay rejected — no
-            # strcmp helper and no enum support in v1.
-            if et not in ("int", "bool"):
-                if et == "str" or et in self.struct_layout:
-                    raise ForgeError(f"match on {et} is not supported on big32 (v1)",
-                                     stmt.line, stmt.col)
-                raise ForgeError("match/enums are not supported on big32 (v1)")
-            for pat, _body in stmt.arms:
+
+
+    def _gen_stmt_field_assign(self, stmt):
+        fa = stmt.target
+        if not isinstance(fa.base, A.Var):
+            raise ForgeError("field assignment base must be a variable on big32")
+        base, t = self.lookup(fa.base.name)
+        if t not in self.struct_layout:
+            raise ForgeError("field assignment on a non-struct variable on big32")
+        fields = self.struct_layout[t]
+        idx = None
+        for k, (fname, _ft) in enumerate(fields):
+            if fname == fa.field:
+                idx = k
+        if idx is None:
+            raise ForgeError(f"struct {t} has no field {fa.field}")
+        r = self.gen_expr(stmt.expr)
+        self.emit(f"    sw {r}, {self.slot_off(base + idx)}(s0)")
+        self.free_reg(r)
+
+
+    def _gen_stmt_match(self, stmt):
+        et = self.expr_type(stmt.expr)
+        # Top-500 #69: int/bool value patterns lower on big32
+        # (integer compares already exist). String/struct
+        # patterns and enum/union matches stay rejected — no
+        # strcmp helper and no enum support in v1.
+        if et not in ("int", "bool"):
+            if et == "str" or et in self.struct_layout:
+                raise ForgeError(f"match on {et} is not supported on big32 (v1)",
+                                 stmt.line, stmt.col)
+            raise ForgeError("match/enums are not supported on big32 (v1)")
+        for pat, _body in stmt.arms:
+            if pat.kind == "lit_int":
+                if pat.value < -(2 ** 31) or pat.value > 2 ** 31 - 1:
+                    raise ForgeError(f"int pattern {pat.value} does not fit in "
+                                     f"32 bits on big32", pat.line, pat.col)
+            elif pat.kind not in ("lit_bool", "wildcard"):
+                raise ForgeError(f"match on {et} is not supported on big32 (v1)",
+                                 pat.line, pat.col)
+        # Evaluate the scrutinee once into a register, held
+        # across the arms (the allocator never reuses a live
+        # register, so arm bodies cannot clobber it).
+        scrut = self.gen_expr(stmt.expr)
+        end = self.label("matchend")
+        for pat, body in stmt.arms:
+            if pat.kind == "wildcard":
+                self.gen_block(body)
+            else:
+                nxt = self.label("matcharm")
                 if pat.kind == "lit_int":
-                    if pat.value < -(2 ** 31) or pat.value > 2 ** 31 - 1:
-                        raise ForgeError(f"int pattern {pat.value} does not fit in "
-                                         f"32 bits on big32", pat.line, pat.col)
-                elif pat.kind not in ("lit_bool", "wildcard"):
-                    raise ForgeError(f"match on {et} is not supported on big32 (v1)",
-                                     pat.line, pat.col)
-            # Evaluate the scrutinee once into a register, held
-            # across the arms (the allocator never reuses a live
-            # register, so arm bodies cannot clobber it).
-            scrut = self.gen_expr(stmt.expr)
-            end = self.label("matchend")
-            for pat, body in stmt.arms:
-                if pat.kind == "wildcard":
-                    self.gen_block(body)
+                    lit = self.gen_expr(A.IntLit(pat.value, pat.line, pat.col))
                 else:
-                    nxt = self.label("matcharm")
-                    if pat.kind == "lit_int":
-                        lit = self.gen_expr(A.IntLit(pat.value, pat.line, pat.col))
-                    else:
-                        lit = self.gen_expr(A.BoolLit(pat.value, pat.line, pat.col))
-                    tmp = self.alloc()
-                    self.emit(f"    xor {tmp}, {scrut}, {lit}")
-                    self.free_reg(lit)
-                    self.emit(f"    bne {tmp}, zero, {nxt}")
-                    self.free_reg(tmp)
-                    self.gen_block(body)
-                    self.emit(f"    j {end}")
-                    self.emit(f"{nxt}:")
-            self.free_reg(scrut)
-            self.emit(f"{end}:")
-            return
-        if isinstance(stmt, A.Spawn):
-            raise ForgeError("spawn/threads are not supported on big32 (v1)")
-        if isinstance(stmt, A.If):
-            els = self.label("else")
-            end = self.label("endif")
-            cond = self.gen_expr(stmt.cond)
-            self.emit(f"    beq {cond}, zero, {els}")
-            self.free_reg(cond)
-            self.gen_block(stmt.then)
-            self.emit(f"    j {end}")
-            self.emit(f"{els}:")
-            if stmt.els is not None:
-                self.gen_block(stmt.els)
-            self.emit(f"{end}:")
-            return
-        if isinstance(stmt, A.Break):
-            if not self.loop_ends:
-                raise ForgeError("big32: break outside a loop", stmt.line, stmt.col)
-            # Top-500 #62: a labeled break jumps to the named loop's
-            # end label; big32 has no owned-frame cleanup, so the
-            # jump is the whole story.
-            if getattr(stmt, "label", None) is not None:
-                self.emit(f"    j {self.loop_ends[self._rv_loop_target(stmt.label, stmt)]}")
-            else:
-                self.emit(f"    j {self.loop_ends[-1]}")
-            return
-        if isinstance(stmt, A.Continue):
-            if not self.loop_conts:
-                raise ForgeError("big32: continue outside a loop", stmt.line, stmt.col)
-            if getattr(stmt, "label", None) is not None:
-                self.emit(f"    j {self.loop_conts[self._rv_loop_target(stmt.label, stmt)]}")
-            else:
-                self.emit(f"    j {self.loop_conts[-1]}")
-            return
-        if isinstance(stmt, A.While):
-            cond_l = self.label("while")
-            end = self.label("wend")
-            self.emit(f"{cond_l}:")
-            cond = self.gen_expr(stmt.cond)
-            self.emit(f"    beq {cond}, zero, {end}")
-            self.free_reg(cond)
-            self.loop_ends.append(end)
-            self.loop_conts.append(cond_l)
-            self.loop_labels.append(getattr(stmt, "label", None))
-            self.gen_block(stmt.body)
-            self.loop_labels.pop()
-            self.loop_conts.pop()
-            self.loop_ends.pop()
-            self.emit(f"    j {cond_l}")
-            self.emit(f"{end}:")
-            return
-        if isinstance(stmt, A.For):
-            self.gen_for(stmt)
-            return
-        if isinstance(stmt, A.Return):
-            if stmt.expr is not None:
-                r = self.gen_expr(stmt.expr)
-                self.emit(f"    mv a0, {r}")
-                self.free_reg(r)
-            if self.cur_fn == "main":
-                self.emit_halt()
-            else:
-                self.emit(f"    j {self.epilogue}")
-            return
-        if isinstance(stmt, A.ExprStmt):
-            call = stmt.expr
-            if isinstance(call, A.Call) and call.name in ("print", "println"):
-                self.gen_print(call)
-                return
-            if isinstance(call, A.Call) and call.name == "assert":
-                cond = self.gen_expr(call.args[0])
-                ok = self.label("assert_ok")
-                self.emit(f"    bne {cond}, zero, {ok}")
-                self.free_reg(cond)
-                # Crash dump (Top-500 #60): snapshot the register
-                # file at the failure, then print the message and
-                # the dump, then halt with a0 = 1. The message is
-                # evaluated AFTER the snapshot so no print/helper
-                # call can clobber the registers being dumped.
-                self.ensure_crash_strings()
-                for ln in self.crash_snapshot_lines():
-                    self.emit(ln)
-                for ln in self.crash_hook_lines(CRASH_CODE_ASSERT):
-                    self.emit(ln)
-                msg = self.gen_expr(call.args[1])
-                for ln in self.crash_print_msg_lines(f"    mv a0, {msg}"):
-                    self.emit(ln)
-                self.free_reg(msg)
-                self.emit("    jal ra, forge_crash_dump")
-                self.emit("    li a0, 1")
-                self.emit_halt()
-                self.emit(f"{ok}:")
-                return
-            if isinstance(call, A.Call) and call.name == "fail":
-                # Crash dump (Top-500 #60): snapshot first, then
-                # the message, then the dump, then halt with a0 = 1.
-                self.ensure_crash_strings()
-                for ln in self.crash_snapshot_lines():
-                    self.emit(ln)
-                for ln in self.crash_hook_lines(CRASH_CODE_USER):
-                    self.emit(ln)
-                msg = self.gen_expr(call.args[0])
-                for ln in self.crash_print_msg_lines(f"    mv a0, {msg}"):
-                    self.emit(ln)
-                self.free_reg(msg)
-                self.emit("    jal ra, forge_crash_dump")
-                self.emit("    li a0, 1")
-                self.emit_halt()
-                return
-            if isinstance(call, A.Call) and call.name in ("fail_compile", "eprintln"):
-                # Slice 5 driver builtins write to stderr; big32 has
-                # no OS/stderr in v1.
-                raise ForgeError(f"builtin {call.name}() is not supported on big32 (v1)")
-            if isinstance(call, A.Call) and call.name == "push":
-                raise ForgeError("push (dynamic growth) is not supported on big32 (v1)")
+                    lit = self.gen_expr(A.BoolLit(pat.value, pat.line, pat.col))
+                tmp = self.alloc()
+                self.emit(f"    xor {tmp}, {scrut}, {lit}")
+                self.free_reg(lit)
+                self.emit(f"    bne {tmp}, zero, {nxt}")
+                self.free_reg(tmp)
+                self.gen_block(body)
+                self.emit(f"    j {end}")
+                self.emit(f"{nxt}:")
+        self.free_reg(scrut)
+        self.emit(f"{end}:")
+
+
+    def _gen_stmt_spawn(self, stmt):
+        raise ForgeError("spawn/threads are not supported on big32 (v1)")
+
+
+    def _gen_stmt_if(self, stmt):
+        els = self.label("else")
+        end = self.label("endif")
+        cond = self.gen_expr(stmt.cond)
+        self.emit(f"    beq {cond}, zero, {els}")
+        self.free_reg(cond)
+        self.gen_block(stmt.then)
+        self.emit(f"    j {end}")
+        self.emit(f"{els}:")
+        if stmt.els is not None:
+            self.gen_block(stmt.els)
+        self.emit(f"{end}:")
+
+
+    def _gen_stmt_break(self, stmt):
+        if not self.loop_ends:
+            raise ForgeError("big32: break outside a loop", stmt.line, stmt.col)
+        # Top-500 #62: a labeled break jumps to the named loop's
+        # end label; big32 has no owned-frame cleanup, so the
+        # jump is the whole story.
+        if getattr(stmt, "label", None) is not None:
+            self.emit(f"    j {self.loop_ends[self._rv_loop_target(stmt.label, stmt)]}")
+        else:
+            self.emit(f"    j {self.loop_ends[-1]}")
+
+
+    def _gen_stmt_continue(self, stmt):
+        if not self.loop_conts:
+            raise ForgeError("big32: continue outside a loop", stmt.line, stmt.col)
+        if getattr(stmt, "label", None) is not None:
+            self.emit(f"    j {self.loop_conts[self._rv_loop_target(stmt.label, stmt)]}")
+        else:
+            self.emit(f"    j {self.loop_conts[-1]}")
+
+
+    def _gen_stmt_while(self, stmt):
+        cond_l = self.label("while")
+        end = self.label("wend")
+        self.emit(f"{cond_l}:")
+        cond = self.gen_expr(stmt.cond)
+        self.emit(f"    beq {cond}, zero, {end}")
+        self.free_reg(cond)
+        self.loop_ends.append(end)
+        self.loop_conts.append(cond_l)
+        self.loop_labels.append(getattr(stmt, "label", None))
+        self.gen_block(stmt.body)
+        self.loop_labels.pop()
+        self.loop_conts.pop()
+        self.loop_ends.pop()
+        self.emit(f"    j {cond_l}")
+        self.emit(f"{end}:")
+
+
+    def _gen_stmt_for(self, stmt):
+        self.gen_for(stmt)
+
+
+    def _gen_stmt_return(self, stmt):
+        if stmt.expr is not None:
             r = self.gen_expr(stmt.expr)
+            self.emit(f"    mv a0, {r}")
             self.free_reg(r)
+        if self.cur_fn == "main":
+            self.emit_halt()
+        else:
+            self.emit(f"    j {self.epilogue}")
+
+
+    def _gen_stmt_expr_stmt(self, stmt):
+        call = stmt.expr
+        if isinstance(call, A.Call) and call.name in ("print", "println"):
+            self.gen_print(call)
             return
-        raise ForgeError(f"unsupported statement {type(stmt).__name__} on big32")
+        if isinstance(call, A.Call) and call.name == "assert":
+            cond = self.gen_expr(call.args[0])
+            ok = self.label("assert_ok")
+            self.emit(f"    bne {cond}, zero, {ok}")
+            self.free_reg(cond)
+            # Crash dump (Top-500 #60): snapshot the register
+            # file at the failure, then print the message and
+            # the dump, then halt with a0 = 1. The message is
+            # evaluated AFTER the snapshot so no print/helper
+            # call can clobber the registers being dumped.
+            self.ensure_crash_strings()
+            for ln in self.crash_snapshot_lines():
+                self.emit(ln)
+            for ln in self.crash_hook_lines(CRASH_CODE_ASSERT):
+                self.emit(ln)
+            msg = self.gen_expr(call.args[1])
+            for ln in self.crash_print_msg_lines(f"    mv a0, {msg}"):
+                self.emit(ln)
+            self.free_reg(msg)
+            self.emit("    jal ra, forge_crash_dump")
+            self.emit("    li a0, 1")
+            self.emit_halt()
+            self.emit(f"{ok}:")
+            return
+        if isinstance(call, A.Call) and call.name == "fail":
+            # Crash dump (Top-500 #60): snapshot first, then
+            # the message, then the dump, then halt with a0 = 1.
+            self.ensure_crash_strings()
+            for ln in self.crash_snapshot_lines():
+                self.emit(ln)
+            for ln in self.crash_hook_lines(CRASH_CODE_USER):
+                self.emit(ln)
+            msg = self.gen_expr(call.args[0])
+            for ln in self.crash_print_msg_lines(f"    mv a0, {msg}"):
+                self.emit(ln)
+            self.free_reg(msg)
+            self.emit("    jal ra, forge_crash_dump")
+            self.emit("    li a0, 1")
+            self.emit_halt()
+            return
+        if isinstance(call, A.Call) and call.name in ("fail_compile", "eprintln"):
+            # Slice 5 driver builtins write to stderr; big32 has
+            # no OS/stderr in v1.
+            raise ForgeError(f"builtin {call.name}() is not supported on big32 (v1)")
+        if isinstance(call, A.Call) and call.name == "push":
+            raise ForgeError("push (dynamic growth) is not supported on big32 (v1)")
+        r = self.gen_expr(stmt.expr)
+        self.free_reg(r)
+        return
+
 
     def gen_for(self, stmt):
         # for v in range(n) { ... }
@@ -2565,3 +2587,22 @@ def generate_rv(program, types, stack_top=None):
     gen = RVGen(program, types,
                 stack_top=stack_top if stack_top is not None else SP_START)
     return gen.generate()
+
+
+_RV_STMT_HANDLERS = {
+    A.Block: RVGen._gen_stmt_block,
+    A.Scope: RVGen._gen_stmt_scope,
+    A.Let: RVGen._gen_stmt_let,
+    A.Assign: RVGen._gen_stmt_assign,
+    A.IndexAssign: RVGen._gen_stmt_index_assign,
+    A.FieldAssign: RVGen._gen_stmt_field_assign,
+    A.Match: RVGen._gen_stmt_match,
+    A.Spawn: RVGen._gen_stmt_spawn,
+    A.If: RVGen._gen_stmt_if,
+    A.Break: RVGen._gen_stmt_break,
+    A.Continue: RVGen._gen_stmt_continue,
+    A.While: RVGen._gen_stmt_while,
+    A.For: RVGen._gen_stmt_for,
+    A.Return: RVGen._gen_stmt_return,
+    A.ExprStmt: RVGen._gen_stmt_expr_stmt,
+}

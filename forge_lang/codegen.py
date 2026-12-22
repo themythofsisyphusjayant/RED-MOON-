@@ -1656,9 +1656,46 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         return sorted(out, key=lambda t: t.count("["))
 
     def generate(self):
-        # Fix 1 B1: loop-proof hoisting analysis (loopproof.py).
-        # Total by construction; any unexpected failure means no
-        # proofs (checks stay) rather than a broken compile.
+        self._run_generate_analyses()
+        self.lines.append(f"#define FORGE_DEBUG {1 if self.debug else 0}")
+        if self.mode == "safe" and (any(
+                getattr(fn, "requires", None) is not None
+                or getattr(fn, "ensures", None) is not None
+                for fn in self.program.funcs)
+                or self.struct_invariants):
+            self.lines.append("#define FORGE_CONTRACTS 1")
+        self.lines.append(FREESTANDING_HEADER if self.freestanding else HEADER)
+        self._run_ivdep_analysis()
+        if self.no_bounds_checks:
+            self.lines.append("/* qasida: no-bounds-checks */")
+        if self.no_overflow_checks:
+            self.lines.append("/* qasida: no-overflow-checks */")
+        self._emit_fn_typedefs()
+        self.structs = {
+            sd.name: dict(sd.fields)
+            for sd in (getattr(self.program, "structs", None) or [])
+            if not getattr(sd, "type_params", None)
+        }
+        self._emit_enums_and_unions()
+        opaque_traits = self._emit_composite_types()
+        self._emit_struct_array_helpers()
+        self._emit_func_prototypes()
+        self._emit_opaque_helpers(opaque_traits)
+        self._emit_spawn_wrappers()
+        self.emit_lambda_support()
+        for fn in self.program.funcs:
+            if getattr(fn, "type_params", None) or getattr(fn, "is_extern", False):
+                continue
+            self.gen_func(fn)
+        if self.freestanding and "main" in [f.name for f in self.program.funcs]:
+            self.emit("__attribute__((noreturn)) void _start(void) {")
+            self.emit("    long long code = qasida_main();")
+            self.emit('    __asm__ volatile ("syscall" :: "a" (231L), "D" (code) : "rcx", "r11", "memory");')
+            self.emit("    __builtin_unreachable();")
+            self.emit("}")
+        return "\n".join(self.lines)
+
+    def _run_generate_analyses(self):
         self._fix1_covered = set()
         self._fix1_guards = {}
         self._fix1_plain = set()
@@ -1677,23 +1714,8 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self._fix1_guards = {}
             self._fix1_plain = set()
             self._fix1_idx_guards = {}
-        # #47 backtraces: the debug flag is a single #define at the
-        # very top of the emitted C, before either header; the
-        # preamble machinery reads it with #if FORGE_DEBUG.
-        self.lines.append(f"#define FORGE_DEBUG {1 if self.debug else 0}")
-        # Contracts v1: the runtime context exists only when a
-        # safe-mode program actually carries a clause; fast mode
-        # and contract-free programs emit no contract residue.
-        if self.mode == "safe" and (any(
-                getattr(fn, "requires", None) is not None
-                or getattr(fn, "ensures", None) is not None
-                for fn in self.program.funcs)
-                or self.struct_invariants):
-            self.lines.append("#define FORGE_CONTRACTS 1")
-        self.lines.append(FREESTANDING_HEADER if self.freestanding else HEADER)
-        # Fix 2 ivdep: non-aliasing loop proofs (loopproof.py).
-        # Total by construction; any unexpected failure means no
-        # pragmas rather than a broken compile.
+
+    def _run_ivdep_analysis(self):
         self._ivdep_loops = set()
         try:
             from .loopproof import analyze_ivdep
@@ -1702,63 +1724,36 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             from .loopproof import handle_proof_error
             handle_proof_error("generate:analyze_ivdep", exc)
             self._ivdep_loops = set()
-        # Fix 1 B0 traceability: the emitted C records which
-        # measurement toggles were on (top comment, §5).
-        if self.no_bounds_checks:
-            self.lines.append("/* qasida: no-bounds-checks */")
-        if self.no_overflow_checks:
-            self.lines.append("/* qasida: no-overflow-checks */")
-        # Function-value typedefs (Top-500 #103, closures #101):
-        # one trampoline typedef + one closure-struct typedef per
-        # distinct fn type, inner types first, emitted here — after
-        # the header, before enums, structs, unions, tuples and
-        # array structs — because every one of those can reference
-        # a fn type through c_type. The trampoline takes the env
-        # pointer first; the closure struct is what c_type
-        # returns for a fn type.
+
+    def _emit_fn_typedefs(self):
         from .fntypes import find_fn_types, fn_c_name, fn_closure_name, fn_parts
         for ft in find_fn_types(self.program, list(self._types.values())):
             params, ret = fn_parts(ft)
             sig_params = ", ".join(["void *"] + [self._c_type(p) for p in params])
             self.emit(f"typedef {self._c_type(ret)} (*{fn_c_name(ft)})({sig_params});")
             self.emit(f"typedef struct {{ {fn_c_name(ft)} fn; void *env; }} {fn_closure_name(ft)};")
-        # Skip generic templates: only concrete structs are emitted.
-        # self.structs is built from program.structs, which includes
-        # templates; rebuild it from concrete structs only.
-        concrete_structs = {}
-        for sd in (getattr(self.program, "structs", None) or []):
-            if getattr(sd, "type_params", None):
-                continue
-            concrete_structs[sd.name] = dict(sd.fields)
-        self.structs = concrete_structs
-        # Enums: non-payload enums as C enums; payload enums as
-        # tag+union structs, one per concrete type.
+
+    def _emit_enums_and_unions(self):
         for name, variants in self.enums.items():
             _params, payloads, _vs = self.enum_templates.get(name, ([], {}, variants))
             if any(p is not None for p in payloads.values()):
                 continue
             self.emit(f"typedef enum {{ {', '.join(variants)} }} {name};")
-        concrete_enums = self.collect_enum_types()
-        for t in sorted(concrete_enums):
+        for t in sorted(self.collect_enum_types()):
             info = self.enum_concrete_info(t)
             if info is None:
                 continue
             base, variant_info = info
             _params, payloads, _vs = self.enum_templates[base]
             if not any(p is not None for p in payloads.values()):
-                # Non-payload generic enum: alias the base C enum.
-                from .generics import mangle_type
                 if "<" in t:
                     self.emit(f"typedef {base} {mangle_type(t)};")
                 continue
-            from .generics import mangle_type
             cname = mangle_type(t)
             self.emit(f"typedef struct {cname} {cname};")
             self.emit(f"struct {cname} {{ int tag;")
-            union_fields = []
-            for v, (tag, pt) in variant_info.items():
-                if pt is not None:
-                    union_fields.append(f"{self._c_type(pt)} payload_{v};")
+            union_fields = [f"{self._c_type(pt)} payload_{v};"
+                            for v, (_tag, pt) in variant_info.items() if pt is not None]
             if union_fields:
                 self.emit("    union {")
                 for uf in union_fields:
@@ -1769,8 +1764,6 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self.lines.append("")
         for name in self.structs:
             self.emit(f"typedef struct {name} {name};")
-        # Union types: one tag+payload struct per distinct union
-        # spelling, payload fields by member index (_0, _1, ...).
         from .unions import find_unions
         union_types = find_unions(self.program)
         if self.freestanding:
@@ -1778,8 +1771,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 if union_str_index(ut) is not None:
                     raise ForgeError(
                         f"unions with str members need the hosted runtime "
-                        f"(not in freestanding v1); union '{ut}' has one",
-                        0, 0)
+                        f"(not in freestanding v1); union '{ut}' has one", 0, 0)
         for ut in union_types:
             cname = union_c_name(ut)
             self.emit(f"typedef struct {cname} {cname};")
@@ -1791,66 +1783,56 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self.emit("};")
         if union_types:
             self.lines.append("")
-        # Ranges: a lazy start/end pair, no array. The struct is
-        # emitted unconditionally (it is two longs, and range
-        # values may appear anywhere a scalar can).
         self.emit("typedef struct { long long start; long long end; } ForgeRange;")
         self.lines.append("")
-        # Composite bodies (structs, tuples, opaques) in
-        # dependency order: a value field needs its type
-        # complete, so a struct with a tuple field needs that
-        # tuple first, a tuple with a struct element needs
-        # that struct first, and so on. Forward references
-        # between structs (A has a B field, B defined later)
-        # work for the same reason. Arrays hold pointers, so
-        # they never force an order. A cycle (a struct
-        # containing itself through tuples) is infinitely
-        # sized and fails here with a clear error.
+
+    def _collect_tuple_types(self):
         from .tuples import find_tuples
-        tuple_types = find_tuples(self.program, list(self._types.values()))
-        # weak_upgrade returns (bool, [int]); a builtin call's
-        # return type is spelled nowhere, so the tuple walk
-        # never sees it — union it in explicitly when any
-        # weak call exists.
         from .weaks import uses_weak
+        tuple_types = find_tuples(self.program, list(self._types.values()))
         if uses_weak(self.program) and "(bool, [int])" not in tuple_types:
             tuple_types.append("(bool, [int])")
         if self.freestanding:
             for tt in tuple_types:
                 for e in tuple_elems(tt):
-                    # Nested tuples are separate entries in
-                    # tuple_types, so their elements are checked
-                    # at their own level.
                     if e == "str" or self.is_array_type(e):
                         raise ForgeError(
                             f"tuples with str/array elements need the hosted runtime "
-                            f"(not in freestanding v1); tuple '{tt}' has one",
-                            0, 0)
+                            f"(not in freestanding v1); tuple '{tt}' has one", 0, 0)
+        return tuple_types
+
+    def _topo_sort_composites(self, nodes):
+        body_names = {cname for _kind, cname, _deps in nodes}
+        emitted = set()
+        order = []
+        remaining = list(nodes)
+        while remaining:
+            picked = None
+            for node in remaining:
+                _kind, _cname, ftypes = node
+                deps = {self._c_type(ft) for ft in ftypes if self._c_type(ft) in body_names}
+                if deps <= emitted:
+                    picked = node
+                    break
+            if picked is None:
+                cycle = ", ".join(c for _k, c, _d in remaining)
+                raise ForgeError(f"cyclic type definition involving {cycle}; "
+                                 f"a type cannot contain itself by value", 0, 0)
+            remaining.remove(picked)
+            emitted.add(picked[1])
+            order.append(picked)
+        return order
+
+    def _emit_composite_types(self):
+        tuple_types = self._collect_tuple_types()
         opaque_traits = []
         for idf in (getattr(self.program, "impls", None) or []):
-            if getattr(idf, "trait", None) is not None \
-                    and idf.trait not in opaque_traits:
+            if getattr(idf, "trait", None) is not None and idf.trait not in opaque_traits:
                 opaque_traits.append(idf.trait)
         for tt in tuple_types:
             self.emit(f"typedef struct {tuple_c_name(tt)} {tuple_c_name(tt)};")
         for trait in opaque_traits:
             self.emit(f"typedef struct Opaque_{trait} Opaque_{trait};")
-        # Array typedefs before composite bodies (fix track:
-        # nested arrays as struct fields). A struct body holds
-        # array fields BY VALUE (ForgeArray_...), so their
-        # typedefs must precede the body — the old order emitted
-        # them after the bodies, and `[[int]]` (or `[Point]`)
-        # fields failed with "unknown type name". Per-struct
-        # array typedefs first (nested typedefs reference them),
-        # then nested array typedefs innermost-first. The
-        # per-struct helpers stay after the bodies (they access
-        # fields, so they need complete struct types); only the
-        # typedef lines move. All forward declarations above
-        # precede this block, so tuple/opaque element pointers
-        # are declared. Residual, documented: enum payload
-        # structs with nested-array payloads still need their
-        # typedef before the enum section, which precedes this
-        # block — that corner is not covered here.
         for name in self.structs:
             self.emit(f"typedef struct {{ {name} *data; long long len; long long cap; "
                       f"long long *ref; }} ForgeArray_{name};")
@@ -1861,72 +1843,39 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                       f"long long cap; long long *ref; }} {self._c_type(t)};")
         if self.structs or nested_early:
             self.lines.append("")
-        nodes = []
-        for name, fields in self.structs.items():
-            nodes.append(("struct", name, list(fields.values())))
-        for tt in tuple_types:
-            nodes.append(("tuple", tuple_c_name(tt), tuple_elems(tt)))
-        for trait in opaque_traits:
-            nodes.append(("opaque", f"Opaque_{trait}",
-                          impls_for_trait(self.program, trait)))
-        body_names = {cname for _kind, cname, _deps in nodes}
-        emitted = set()
-        order = []
-        remaining = list(nodes)
-        while remaining:
-            picked = None
-            for node in remaining:
-                _kind, cname, ftypes = node
-                deps = set()
-                for ft in ftypes:
-                    ct = self._c_type(ft)
-                    if ct in body_names:
-                        deps.add(ct)
-                if deps <= emitted:
-                    picked = node
-                    break
-            if picked is None:
-                cycle = ", ".join(c for _k, c, _d in remaining)
-                raise ForgeError(f"cyclic type definition involving {cycle}; "
-                                 f"a type cannot contain itself by value",
-                                 0, 0)
-            remaining.remove(picked)
-            emitted.add(picked[1])
-            order.append(picked)
-        struct_fields = {name: fields for name, fields in self.structs.items()}
+        nodes = [("struct", name, list(fields.values())) for name, fields in self.structs.items()]
+        nodes += [("tuple", tuple_c_name(tt), tuple_elems(tt)) for tt in tuple_types]
+        nodes += [("opaque", f"Opaque_{trait}", impls_for_trait(self.program, trait))
+                  for trait in opaque_traits]
+        order = self._topo_sort_composites(nodes)
         for kind, cname, ftypes in order:
-            if kind == "struct":
-                self.emit(f"struct {cname} {{")
-                for fname, ftype in struct_fields[cname].items():
-                    self.emit(f"    {self._c_type(ftype)} {fname};")
-                self.emit("};")
-            elif kind == "tuple":
-                self.emit(f"struct {cname} {{")
-                for i, e in enumerate(ftypes):
-                    self.emit(f"    {self._c_type(e)} _{i};")
-                self.emit("};")
-            else:
-                trait = cname[len("Opaque_"):]
-                impls = impls_for_trait(self.program, trait)
-                self.emit(f"struct {cname} {{ long long tag;")
-                self.emit("    union {")
-                for i, st in enumerate(impls):
-                    self.emit(f"        {st} _{i};")
-                self.emit("    } payload;")
-                self.emit("};")
+            self._emit_composite_body(kind, cname, ftypes)
         if order:
             self.lines.append("")
-        # Per-struct array types and helpers: a [Point] value is a
-        # ForgeArray_Point (same refcounted layout as scalar arrays).
-        # Element get returns an independently owned copy; set frees
-        # the old element before storing; push appends as-is (the
-        # caller owns the value first, mirroring str push).
-        # Freestanding (Top-500 #39): arrays of structs cannot exist
-        # (every array value is rejected at check time), so these
-        # heap-array helpers are dead code — and they break the
-        # build, because they use memset/free/size_t, none of which
-        # exists under the freestanding header. Skip them; a plain
-        # struct value is a stack value and needs none of this.
+        return opaque_traits
+
+    def _emit_composite_body(self, kind, cname, ftypes):
+        if kind == "struct":
+            self.emit(f"struct {cname} {{")
+            for fname, ftype in self.structs[cname].items():
+                self.emit(f"    {self._c_type(ftype)} {fname};")
+            self.emit("};")
+        elif kind == "tuple":
+            self.emit(f"struct {cname} {{")
+            for i, e in enumerate(ftypes):
+                self.emit(f"    {self._c_type(e)} _{i};")
+            self.emit("};")
+        else:
+            trait = cname[len("Opaque_"):]
+            impls = impls_for_trait(self.program, trait)
+            self.emit(f"struct {cname} {{ long long tag;")
+            self.emit("    union {")
+            for i, st in enumerate(impls):
+                self.emit(f"        {st} _{i};")
+            self.emit("    } payload;")
+            self.emit("};")
+
+    def _emit_struct_array_helpers(self):
         for name in (self.structs if not self.freestanding else ()):
             arr_t = f"ForgeArray_{name}"
             self.emit(f"static void forge_{name}_array_free({arr_t} a) {{")
@@ -1939,58 +1888,66 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self.emit("        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);")
             self.emit("    }")
             self.emit("}")
-            for suffix, check in (("", True), ("_fast", False)):
-                self.emit(f"static {name} forge_{name}_get{suffix}({arr_t} a, long long i) {{")
-                if check:
-                    self.emit('    if (i < 0 || i >= a.len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS);')
-                self.emit(f"    {name} v = a.data[i];")
-                own_code = self.struct_own_code("v", name)
-                if own_code:
-                    self.emit(f"    {own_code}")
-                self.emit("    return v;")
-                self.emit("}")
-                self.emit(f"static void forge_{name}_set{suffix}({arr_t} *a, long long i, {name} v) {{")
-                if check:
-                    self.emit('    if (i < 0 || i >= a->len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS);')
-                old_free = self.struct_free_code("a->data[i]", name)
-                if old_free:
-                    self.emit(f"    {old_free}")
-                self.emit("    a->data[i] = v;")
-                self.emit("}")
-            self.emit(f"static void forge_{name}_push({arr_t} *a, {name} v) {{")
-            own = self.struct_own_code("nd[i]", name)
-            self.emit("    if (a->ref && *a->ref > 1) {")
-            self.emit("        /* Copy-on-write (fix track): this array is")
-            self.emit("           shared, so growing it in place would")
-            self.emit("           realloc the shared buffer and leave the")
-            self.emit("           other holders dangling — the two-sided")
-            self.emit("           probe double-freed in realloc. Detach")
-            self.emit("           first, mirroring FORGE_ARRAY_HELPERS:")
-            self.emit("           fresh buffer, copy slots gaining")
-            self.emit("           ownership of their fields each (the")
-            self.emit("           struct free path frees one hold per")
-            self.emit("           slot, so the inc keeps the counts")
-            self.emit("           exact), drop this holder's count on")
-            self.emit("           the old buffer without freeing it. */")
-            self.emit("        long long oc = a->cap ? a->cap : 4;")
-            self.emit(f"        {name} *nd = ({name} *)malloc(sizeof({name}) * (size_t)oc);")
-            self.emit('        if (!nd) forge_fail("out of memory", FORGE_FAIL_OOM);')
-            self.emit("        for (long long i = 0; i < a->len; i++) {")
-            self.emit(f"            nd[i] = a->data[i];{(' ' + own) if own else ''}")
-            self.emit("        }")
-            self.emit("        (*a->ref)--;")
-            self.emit("        a->data = nd; a->cap = oc; a->ref = forge_arr_ref_new();")
-            self.emit("    }")
-            self.emit("    if (a->len >= a->cap) {")
-            self.emit("        long long nc = a->cap ? a->cap * 2 : 4;")
-            self.emit(f"        {name} *nd = ({name} *)realloc(a->data, sizeof({name}) * (size_t)nc);")
-            self.emit('        if (!nd) forge_fail("out of memory", FORGE_FAIL_OOM);')
-            self.emit("        a->data = nd; a->cap = nc;")
-            self.emit("    }")
-            self.emit("    a->data[a->len++] = v;")
-            self.emit("}")
+            self._emit_struct_get_set(name, arr_t)
+            self._emit_struct_push(name, arr_t)
         if self.structs:
             self.lines.append("")
+
+    def _emit_struct_get_set(self, name, arr_t):
+        for suffix, check in (("", True), ("_fast", False)):
+            self.emit(f"static {name} forge_{name}_get{suffix}({arr_t} a, long long i) {{")
+            if check:
+                self.emit('    if (i < 0 || i >= a.len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS);')
+            self.emit(f"    {name} v = a.data[i];")
+            own_code = self.struct_own_code("v", name)
+            if own_code:
+                self.emit(f"    {own_code}")
+            self.emit("    return v;")
+            self.emit("}")
+            self.emit(f"static void forge_{name}_set{suffix}({arr_t} *a, long long i, {name} v) {{")
+            if check:
+                self.emit('    if (i < 0 || i >= a->len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS);')
+            old_free = self.struct_free_code("a->data[i]", name)
+            if old_free:
+                self.emit(f"    {old_free}")
+            self.emit("    a->data[i] = v;")
+            self.emit("}")
+
+    def _emit_struct_push(self, name, arr_t):
+        self.emit(f"static void forge_{name}_push({arr_t} *a, {name} v) {{")
+        own = self.struct_own_code("nd[i]", name)
+        self.emit("    if (a->ref && *a->ref > 1) {")
+        self.emit("        /* Copy-on-write (fix track): this array is")
+        self.emit("           shared, so growing it in place would")
+        self.emit("           realloc the shared buffer and leave the")
+        self.emit("           other holders dangling — the two-sided")
+        self.emit("           probe double-freed in realloc. Detach")
+        self.emit("           first, mirroring FORGE_ARRAY_HELPERS:")
+        self.emit("           fresh buffer, copy slots gaining")
+        self.emit("           ownership of their fields each (the")
+        self.emit("           struct free path frees one hold per")
+        self.emit("           slot, so the inc keeps the counts")
+        self.emit("           exact), drop this holder's count on")
+        self.emit("           the old buffer without freeing it. */")
+        self.emit("        long long oc = a->cap ? a->cap : 4;")
+        self.emit(f"        {name} *nd = ({name} *)malloc(sizeof({name}) * (size_t)oc);")
+        self.emit('        if (!nd) forge_fail("out of memory", FORGE_FAIL_OOM);')
+        self.emit("        for (long long i = 0; i < a->len; i++) {")
+        self.emit(f"            nd[i] = a->data[i];{(' ' + own) if own else ''}")
+        self.emit("        }")
+        self.emit("        (*a->ref)--;")
+        self.emit("        a->data = nd; a->cap = oc; a->ref = forge_arr_ref_new();")
+        self.emit("    }")
+        self.emit("    if (a->len >= a->cap) {")
+        self.emit("        long long nc = a->cap ? a->cap * 2 : 4;")
+        self.emit(f"        {name} *nd = ({name} *)realloc(a->data, sizeof({name}) * (size_t)nc);")
+        self.emit('        if (!nd) forge_fail("out of memory", FORGE_FAIL_OOM);')
+        self.emit("        a->data = nd; a->cap = nc;")
+        self.emit("    }")
+        self.emit("    a->data[a->len++] = v;")
+        self.emit("}")
+
+    def _emit_func_prototypes(self):
         for fn in self.program.funcs:
             if getattr(fn, "type_params", None):
                 continue
@@ -1998,9 +1955,8 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 sig = self.c_sig_extern(fn) if getattr(fn, "is_extern", False) else self.c_sig(fn)
                 self.emit(f"{sig};")
         self.lines.append("")
-        # Opaque copy/free helpers, one per trait with
-        # implementations: both dispatch on the tag, reusing the
-        # struct own/free code for the active implementation.
+
+    def _emit_opaque_helpers(self, opaque_traits):
         for trait in opaque_traits:
             impls = impls_for_trait(self.program, trait)
             cname = f"Opaque_{trait}"
@@ -2028,13 +1984,13 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self.emit("}")
         if opaque_traits:
             self.lines.append("")
-        # Thread wrappers for every spawned function (collected once).
+
+    def _emit_spawn_wrappers(self):
         spawns = []
         for fn in self.program.funcs:
-            if getattr(fn, "type_params", None):
+            if getattr(fn, "type_params", None) or getattr(fn, "is_extern", False):
                 continue
-            if not getattr(fn, "is_extern", False):
-                self.collect_spawns(fn.body, spawns)
+            self.collect_spawns(fn.body, spawns)
         seen_wrappers = set()
         for call in spawns:
             if call.name in seen_wrappers:
@@ -2052,26 +2008,6 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 self.emit("}")
         if seen_wrappers:
             self.lines.append("")
-        # Closure support (Top-500 #101): env structs, env-free
-        # functions, wrappers, trampolines — after prototypes,
-        # before function bodies.
-        self.emit_lambda_support()
-        for fn in self.program.funcs:
-            if getattr(fn, "type_params", None):
-                continue
-            if getattr(fn, "is_extern", False):
-                continue
-            self.gen_func(fn)
-        if self.freestanding and "main" in [f.name for f in self.program.funcs]:
-            # x86_64 Linux entry: no CRT, no libc. _start calls the
-            # program's main and exits with its value via the raw
-            # exit_group syscall (231, code in rdi).
-            self.emit("__attribute__((noreturn)) void _start(void) {")
-            self.emit("    long long code = qasida_main();")
-            self.emit('    __asm__ volatile ("syscall" :: "a" (231L), "D" (code) : "rcx", "r11", "memory");')
-            self.emit("    __builtin_unreachable();")
-            self.emit("}")
-        return "\n".join(self.lines)
 
     def c_sig_extern(self, fn):
         # C ABI types: Forge int is long long internally, but a real
@@ -3072,8 +3008,71 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         self._emit_defer_frame(self.defer_stack[-1], ret_type)
         self.defer_stack.pop()
 
+    def _gen_print_prim_array(self, arg, t, code):
+        self.assign_counter += 1
+        n = self.assign_counter
+        arr_t = {"[int]": "ForgeIntArray", "[float]": "ForgeFloatArray",
+                 "[bool]": "ForgeBoolArray", "[str]": "ForgeStrArray"}[t]
+        free_fn = {"[int]": "forge_int_array_free", "[float]": "forge_float_array_free",
+                   "[bool]": "forge_bool_array_free", "[str]": "forge_str_array_free"}[t]
+        elem_stmt = {
+            "[int]": f'printf("%lld", __forge_pa{n}.data[__forge_pi{n}]);',
+            "[float]": f'printf("%.6g", __forge_pa{n}.data[__forge_pi{n}]);',
+            "[bool]": f'printf("%s", __forge_pa{n}.data[__forge_pi{n}] ? "true" : "false");',
+            "[str]": f'printf("\\"%s\\"", __forge_pa{n}.data[__forge_pi{n}]);',
+        }[t]
+        self.emit(f"{arr_t} __forge_pa{n} = {code};")
+        self.emit('printf("[");')
+        self.emit(f"for (long long __forge_pi{n} = 0; __forge_pi{n} < __forge_pa{n}.len; __forge_pi{n}++) {{")
+        self.emit(f'    if (__forge_pi{n} > 0) printf(", ");')
+        self.emit(f"    {elem_stmt}")
+        self.emit("}")
+        self.emit('printf("]");')
+        if self.is_fresh_array(arg):
+            self.emit(f"{free_fn}(__forge_pa{n});")
+
+    def _gen_print_with_arrays(self, call, newline):
+        self.emit("{")
+        self.indent += 1
+        for i, arg in enumerate(call.args):
+            if i > 0:
+                self.emit('printf(" ");')
+            t = self.expr_type(arg)
+            code = self.gen_expr(arg)
+            if t in ("[int]", "[float]", "[bool]", "[str]"):
+                self._gen_print_prim_array(arg, t, code)
+            elif t == "int":
+                self.emit(f'printf("%lld", {code});')
+            elif is_fixed_int(t):
+                if t in ("i8", "i16", "i32"):
+                    self.emit(f'printf("%lld", (long long)({code}));')
+                else:
+                    self.emit(f'printf("%llu", (unsigned long long)({code}));')
+            elif t == "float":
+                self.emit(f'printf("%.6g", {code});')
+            elif t == "bool":
+                self.emit(f'printf("%s", {code} ? "true" : "false");')
+            elif t == "str":
+                if self.is_fresh_str(arg):
+                    self.assign_counter += 1
+                    n = self.assign_counter
+                    self.emit(f"char *__forge_print{n} = {code};")
+                    self.emit(f'printf("%s", __forge_print{n});')
+                    self.emit(f"forge_free_str(__forge_print{n});")
+                else:
+                    self.emit(f'printf("%s", {code});')
+            else:
+                raise ForgeError(f"cannot print a value of type {t}", call.line, call.col)
+        if newline:
+            self.emit('printf("\\n");')
+        self.indent -= 1
+        self.emit("}")
+
     def gen_print(self, call):
         newline = call.name == "println"
+        if any(self.expr_type(a) in ("[int]", "[float]", "[bool]", "[str]") for a in call.args):
+            self._gen_print_with_arrays(call, newline)
+            return
         # Atomic print: one printf for the whole statement.
         # Per-arg printf let spawned threads interleave mid-line
         # ("worker doneworker done 2\n 1", CI dad09b8 scope_demo).

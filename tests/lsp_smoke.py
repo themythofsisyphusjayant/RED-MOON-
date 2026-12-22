@@ -232,6 +232,15 @@ def main():
         assert len(ren["changes"][uri]) == 2 and len(ren["changes"][other_uri]) == 1
         assert ren["changes"][other_uri][0]["newText"] == "job"
 
+        # Semantic tokens returns delta-encoded tuples of 5 ints.
+        assert caps.get("semanticTokensProvider"), f"missing semanticTokensProvider in {caps}"
+        send(proc, {"jsonrpc": "2.0", "id": 20, "method": "textDocument/semanticTokens/full",
+                    "params": {"textDocument": {"uri": uri}}})
+        sem = wait_for(proc, lambda m: m.get("id") == 20)["result"]
+        assert sem and isinstance(sem.get("data"), list) and len(sem["data"]) >= 10, \
+            f"bad semanticTokens payload: {sem}"
+        assert len(sem["data"]) % 5 == 0, f"semanticTokens not multiple of 5: {len(sem['data'])}"
+
         # Broken file produces did-you-mean diagnostic.
         send(proc, {"jsonrpc": "2.0", "method": "textDocument/didChange",
                     "params": {"textDocument": {"uri": uri, "version": 2},
@@ -250,7 +259,7 @@ def main():
     finally:
         if proc.poll() is None:
             proc.kill()
-    print("PASS: LSP smoke test passed (diagnostics, completion, dot-completion, hover, definition, documentSymbol, workspaceSymbol, references, prepareRename, cross-file rename, formatting)")
+    print("PASS: LSP smoke test passed (diagnostics, completion, dot-completion, hover, definition, documentSymbol, workspaceSymbol, references, prepareRename, cross-file rename, semanticTokens, formatting)")
     return 0
 
 

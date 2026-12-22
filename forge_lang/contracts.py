@@ -1139,230 +1139,255 @@ class ContractAnalysis:
         return out
 
     def _walk_stmt(self, stmt, facts, fn, counted):
-        if isinstance(stmt, A.Block):
-            return self._walk_block(stmt, facts, fn, counted)
-        if isinstance(stmt, A.Scope):
-            return self._walk_block(stmt.body, facts, fn, counted)
-        if isinstance(stmt, A.If):
-            self._walk_expr(stmt.cond, facts, fn, counted)
-            then_facts = facts + [(stmt.cond, True, None)]
-            self._walk_block(stmt.then, then_facts, fn, counted)
-            if stmt.els is not None:
-                else_facts = facts + [(stmt.cond, False, None)]
-                self._walk_block(stmt.els, else_facts, fn, counted)
-            assigned = _assigned_vars(stmt.then)
-            if stmt.els is not None:
-                assigned |= _assigned_vars(stmt.els)
-            called = _has_call(stmt.then) or (
-                stmt.els is not None and _has_call(stmt.els))
-            after = _drop_facts(facts, assigned, called)
-            if stmt.els is None and _stmt_exits(stmt.then):
-                after = after + [(stmt.cond, False, None)]
-            elif stmt.els is not None and _stmt_exits(stmt.els) \
-                    and not _stmt_exits(stmt.then):
-                after = after + [(stmt.cond, True, None)]
-            return after
-        if isinstance(stmt, A.While):
-            self._walk_expr(stmt.cond, facts, fn, counted)
-            assigned = _assigned_vars(stmt.body)
-            body_facts = _drop_facts(facts, assigned, False)
-            body_facts = body_facts + [(stmt.cond, True, None)]
-            self._walk_block(stmt.body, body_facts, fn, counted)
-            after = _drop_facts(facts, assigned, _has_call(stmt.body))
-            return after + [(stmt.cond, False, None)]
-        if isinstance(stmt, A.For):
-            self._walk_expr(stmt.expr, facts, fn, counted)
-            iter_t = self._expr_type(stmt.expr)
-            if iter_t.startswith("[") and iter_t.endswith("]"):
-                self._types[stmt.name] = \
-                    iter_t[1:-1].split(";")[0].strip()
-            assigned = _assigned_vars(stmt.body) | {stmt.name}
-            body_facts = _drop_facts(facts, assigned, False)
-            body_facts = body_facts + self._for_facts(stmt)
-            self._walk_block(stmt.body, body_facts, fn, counted)
-            return _drop_facts(facts, assigned, _has_call(stmt.body))
-        if isinstance(stmt, A.Match):
-            self._walk_expr(stmt.expr, facts, fn, counted)
-            assigned = set()
-            called = False
-            for _pat, body in stmt.arms:
-                saved_types = self._types
-                self._types = dict(saved_types)
-                if getattr(_pat, "binding", None):
-                    self._types.pop(_pat.binding, None)
-                for _fname, _fp in (getattr(_pat, "fields", None)
-                                    or []):
-                    if getattr(_fp, "kind", None) == "binding":
-                        self._types.pop(_fp.value, None)
-                self._walk_block(body, list(facts), fn, counted)
-                self._types = saved_types
-                assigned |= _assigned_vars(body)
-                called = called or _has_call(body)
-            return _drop_facts(facts, assigned, called)
-        if isinstance(stmt, A.Spawn):
-            for arg in stmt.call.args:
-                self._walk_expr(arg, facts, fn, counted)
-            return _drop_facts(facts, set(), True)
-        if isinstance(stmt, A.Defer):
-            # The deferred call runs at block exit, not here: its
-            # requires is always runtime-checked (guard facts at
-            # the defer statement may not hold at exit).
-            call = stmt.call
-            if isinstance(call, A.Call):
-                for arg in call.args:
-                    self._walk_expr(arg, facts, fn, counted)
-                self._count_call(call, counted, proved=False)
-                callee = self.funcs.get(call.name)
-                if counted and callee is not None and getattr(
-                        callee, "requires", None) is not None:
-                    resolved = self._resolved_args(call, callee)
-                    if resolved is not None:
-                        subst, subst_bool = build_subst(
-                            callee.params, resolved)
-                    else:
-                        subst, subst_bool = {}, {}
-                    # Guard facts may not hold at block exit:
-                    # the suffix uses no facts (possible, never
-                    # certain from here).
-                    self._record_residue(
-                        display_name(callee), "requires",
-                        callee.requires, [], subst, subst_bool)
-            else:
-                self._walk_expr(call, facts, fn, counted)
-            return facts
-        if isinstance(stmt, A.Return):
-            extra = []
-            if stmt.expr is not None:
-                self._walk_expr(stmt.expr, facts, fn, counted)
-                extra = self._return_call_ensures(stmt.expr)
-            if fn is not None and getattr(fn, "ensures", None) is not None:
-                subst, subst_bool = build_subst(
-                    [("result", fn.ret)], [stmt.expr])
-                proved = prove_with_facts(
-                    facts + extra, fn.ensures, subst, subst_bool)
-                if proved:
-                    stmt._contract_proved = True
-                if counted:
-                    slot = self.counts[display_name(fn)]
-                    slot[2 if proved else 3] += 1
-                    if not proved:
-                        self._record_residue(
-                            display_name(fn), "ensures",
-                            fn.ensures, facts + extra,
-                            subst, subst_bool)
-            return facts
-        if isinstance(stmt, (A.Let, A.Assign)):
-            self._walk_expr(stmt.expr, facts, fn, counted)
-            after = _drop_facts(facts, {stmt.name}, _has_call(stmt.expr))
-            # x = x + 1 must not add the inconsistent equality
-            # x == x + 1 (it would prove anything); same for a
-            # shadowing let whose rhs reads the outer x.
-            if (linear_form(stmt.expr) is not None
-                    and stmt.name not in _fact_vars(stmt.expr, None)):
-                eq = A.BinOp("==", A.Var(stmt.name, stmt.line, stmt.col),
-                             stmt.expr, stmt.line, stmt.col)
-                after = after + [(eq, True, None)]
-            if isinstance(stmt.expr, (A.ArrayLit, A.StrLit)):
-                n = len(stmt.expr.elems) if isinstance(
-                    stmt.expr, A.ArrayLit) else len(stmt.expr.value)
-                eq = A.BinOp(
-                    "==",
-                    A.Call("len", [A.Var(stmt.name, stmt.line,
-                                         stmt.col)],
-                           stmt.line, stmt.col),
-                    A.IntLit(n, stmt.line, stmt.col),
-                    stmt.line, stmt.col)
-                after = after + [(eq, True, None)]
-            # Invariants v1: track the binding type; a value of
-            # invariant-struct type carries the invariant as a
-            # fact from here (construction was checked, or the
-            # value is valid by induction).
-            if isinstance(stmt, A.Let):
-                bind_t = stmt.ann or self._expr_type(stmt.expr)
-                if bind_t:
-                    self._types[stmt.name] = bind_t
-                else:
-                    self._types.pop(stmt.name, None)
-            else:
-                bind_t = self._types.get(stmt.name, "")
-            fact = self._inv_fact(
-                bind_t, A.Var(stmt.name, stmt.line, stmt.col))
-            if fact is not None:
-                after = after + [fact]
-            return after
-        if isinstance(stmt, A.FieldAssign):
-            # Invariants v1: after the assignment, every
-            # struct-typed container prefix of the target path
-            # is re-checked (innermost first in codegen). A
-            # site is proved from facts not mentioning the root
-            # plus the assigned-field equality.
-            self._walk_expr(stmt.expr, facts, fn, counted)
-            prefixes = self._prefix_types(stmt.target)
-            root = _root_var(stmt.target)
-            if prefixes is None or root is None:
-                return _drop_facts(facts, _assigned_vars(stmt),
-                                   _has_call(stmt))
-            containers = prefixes[:-1]
-            base_facts = _drop_facts(facts, {root}, False)
-            # The equality target == rhs is only sound when
-            # rhs does not read the root: a.balance =
-            # a.balance - 8 would otherwise give the prover
-            # the inconsistent fact a.balance ==
-            # a.balance - 8, which proves anything.
-            if (linear_form(stmt.expr) is not None
-                    and root not in _fact_vars(stmt.expr, None)):
-                import copy
-                eq = A.BinOp("==", copy.deepcopy(stmt.target),
-                             stmt.expr, stmt.line, stmt.col)
-                base_facts = base_facts + [(eq, True, None)]
-            for depth, node, ptype in containers:
-                sd = self._inv_sd(ptype)
-                if sd is None:
-                    continue
-                goal = rewrite_invariant(
-                    sd.invariant, node, {f for f, _t in sd.fields})
-                proved = prove_with_facts(base_facts, goal)
-                if proved:
-                    proved_depths = getattr(
-                        stmt, "_inv_proved_depths", None)
-                    if proved_depths is None:
-                        proved_depths = set()
-                        stmt._inv_proved_depths = proved_depths
-                    proved_depths.add(depth)
-                self._count_inv(sd.name, proved, counted)
-            after = _drop_facts(facts, {root}, _has_call(stmt.expr))
-            for depth, node, ptype in containers:
-                fact = self._inv_fact(ptype, node)
-                if fact is not None:
-                    after = after + [fact]
-            return after
-        if isinstance(stmt, A.IndexAssign):
-            # Invariants v1: a.items[i] = v mutates through the
-            # field, so the container structs are re-checked
-            # (always runtime in v1, never elided).
-            self._walk_expr(stmt.base.index, facts, fn, counted)
-            self._walk_expr(stmt.expr, facts, fn, counted)
-            chain = stmt.base.base
-            prefixes = self._prefix_types(chain) \
-                if isinstance(chain, (A.Var, A.FieldAccess)) else None
-            root = _root_var(chain)
-            if prefixes is None or root is None:
-                return _drop_facts(facts, _assigned_vars(stmt),
-                                   _has_call(stmt))
-            for depth, node, ptype in prefixes:
-                sd = self._inv_sd(ptype)
-                if sd is not None:
-                    self._count_inv(sd.name, False, counted)
-            after = _drop_facts(facts, {root}, _has_call(stmt))
-            for depth, node, ptype in prefixes:
-                fact = self._inv_fact(ptype, node)
-                if fact is not None:
-                    after = after + [fact]
-            return after
-        # Generic statement: walk every expression inside, then
-        # invalidate what it assigns / calls.
+        handler = _CONTRACT_STMT_HANDLERS.get(type(stmt))
+        if handler is not None:
+            return handler(self, stmt, facts, fn, counted)
         self._walk_generic(stmt, facts, fn, counted)
         return _drop_facts(facts, _assigned_vars(stmt), _has_call(stmt))
+
+    def _walk_stmt_block(self, stmt, facts, fn, counted):
+        return self._walk_block(stmt, facts, fn, counted)
+
+
+    def _walk_stmt_scope(self, stmt, facts, fn, counted):
+        return self._walk_block(stmt.body, facts, fn, counted)
+
+
+    def _walk_stmt_if(self, stmt, facts, fn, counted):
+        self._walk_expr(stmt.cond, facts, fn, counted)
+        then_facts = facts + [(stmt.cond, True, None)]
+        self._walk_block(stmt.then, then_facts, fn, counted)
+        if stmt.els is not None:
+            else_facts = facts + [(stmt.cond, False, None)]
+            self._walk_block(stmt.els, else_facts, fn, counted)
+        assigned = _assigned_vars(stmt.then)
+        if stmt.els is not None:
+            assigned |= _assigned_vars(stmt.els)
+        called = _has_call(stmt.then) or (
+            stmt.els is not None and _has_call(stmt.els))
+        after = _drop_facts(facts, assigned, called)
+        if stmt.els is None and _stmt_exits(stmt.then):
+            after = after + [(stmt.cond, False, None)]
+        elif stmt.els is not None and _stmt_exits(stmt.els) \
+                and not _stmt_exits(stmt.then):
+            after = after + [(stmt.cond, True, None)]
+        return after
+
+
+    def _walk_stmt_while(self, stmt, facts, fn, counted):
+        self._walk_expr(stmt.cond, facts, fn, counted)
+        assigned = _assigned_vars(stmt.body)
+        body_facts = _drop_facts(facts, assigned, False)
+        body_facts = body_facts + [(stmt.cond, True, None)]
+        self._walk_block(stmt.body, body_facts, fn, counted)
+        after = _drop_facts(facts, assigned, _has_call(stmt.body))
+        return after + [(stmt.cond, False, None)]
+
+
+    def _walk_stmt_for(self, stmt, facts, fn, counted):
+        self._walk_expr(stmt.expr, facts, fn, counted)
+        iter_t = self._expr_type(stmt.expr)
+        if iter_t.startswith("[") and iter_t.endswith("]"):
+            self._types[stmt.name] = \
+                iter_t[1:-1].split(";")[0].strip()
+        assigned = _assigned_vars(stmt.body) | {stmt.name}
+        body_facts = _drop_facts(facts, assigned, False)
+        body_facts = body_facts + self._for_facts(stmt)
+        self._walk_block(stmt.body, body_facts, fn, counted)
+        return _drop_facts(facts, assigned, _has_call(stmt.body))
+
+
+    def _walk_stmt_match(self, stmt, facts, fn, counted):
+        self._walk_expr(stmt.expr, facts, fn, counted)
+        assigned = set()
+        called = False
+        for _pat, body in stmt.arms:
+            saved_types = self._types
+            self._types = dict(saved_types)
+            if getattr(_pat, "binding", None):
+                self._types.pop(_pat.binding, None)
+            for _fname, _fp in (getattr(_pat, "fields", None)
+                                or []):
+                if getattr(_fp, "kind", None) == "binding":
+                    self._types.pop(_fp.value, None)
+            self._walk_block(body, list(facts), fn, counted)
+            self._types = saved_types
+            assigned |= _assigned_vars(body)
+            called = called or _has_call(body)
+        return _drop_facts(facts, assigned, called)
+
+
+    def _walk_stmt_spawn(self, stmt, facts, fn, counted):
+        for arg in stmt.call.args:
+            self._walk_expr(arg, facts, fn, counted)
+        return _drop_facts(facts, set(), True)
+
+
+    def _walk_stmt_defer(self, stmt, facts, fn, counted):
+        # The deferred call runs at block exit, not here: its
+        # requires is always runtime-checked (guard facts at
+        # the defer statement may not hold at exit).
+        call = stmt.call
+        if isinstance(call, A.Call):
+            for arg in call.args:
+                self._walk_expr(arg, facts, fn, counted)
+            self._count_call(call, counted, proved=False)
+            callee = self.funcs.get(call.name)
+            if counted and callee is not None and getattr(
+                    callee, "requires", None) is not None:
+                resolved = self._resolved_args(call, callee)
+                if resolved is not None:
+                    subst, subst_bool = build_subst(
+                        callee.params, resolved)
+                else:
+                    subst, subst_bool = {}, {}
+                # Guard facts may not hold at block exit:
+                # the suffix uses no facts (possible, never
+                # certain from here).
+                self._record_residue(
+                    display_name(callee), "requires",
+                    callee.requires, [], subst, subst_bool)
+        else:
+            self._walk_expr(call, facts, fn, counted)
+        return facts
+
+
+    def _walk_stmt_return(self, stmt, facts, fn, counted):
+        extra = []
+        if stmt.expr is not None:
+            self._walk_expr(stmt.expr, facts, fn, counted)
+            extra = self._return_call_ensures(stmt.expr)
+        if fn is not None and getattr(fn, "ensures", None) is not None:
+            subst, subst_bool = build_subst(
+                [("result", fn.ret)], [stmt.expr])
+            proved = prove_with_facts(
+                facts + extra, fn.ensures, subst, subst_bool)
+            if proved:
+                stmt._contract_proved = True
+            if counted:
+                slot = self.counts[display_name(fn)]
+                slot[2 if proved else 3] += 1
+                if not proved:
+                    self._record_residue(
+                        display_name(fn), "ensures",
+                        fn.ensures, facts + extra,
+                        subst, subst_bool)
+        return facts
+
+
+    def _walk_stmt_let(self, stmt, facts, fn, counted):
+        self._walk_expr(stmt.expr, facts, fn, counted)
+        after = _drop_facts(facts, {stmt.name}, _has_call(stmt.expr))
+        # x = x + 1 must not add the inconsistent equality
+        # x == x + 1 (it would prove anything); same for a
+        # shadowing let whose rhs reads the outer x.
+        if (linear_form(stmt.expr) is not None
+                and stmt.name not in _fact_vars(stmt.expr, None)):
+            eq = A.BinOp("==", A.Var(stmt.name, stmt.line, stmt.col),
+                         stmt.expr, stmt.line, stmt.col)
+            after = after + [(eq, True, None)]
+        if isinstance(stmt.expr, (A.ArrayLit, A.StrLit)):
+            n = len(stmt.expr.elems) if isinstance(
+                stmt.expr, A.ArrayLit) else len(stmt.expr.value)
+            eq = A.BinOp(
+                "==",
+                A.Call("len", [A.Var(stmt.name, stmt.line,
+                                     stmt.col)],
+                       stmt.line, stmt.col),
+                A.IntLit(n, stmt.line, stmt.col),
+                stmt.line, stmt.col)
+            after = after + [(eq, True, None)]
+        # Invariants v1: track the binding type; a value of
+        # invariant-struct type carries the invariant as a
+        # fact from here (construction was checked, or the
+        # value is valid by induction).
+        if isinstance(stmt, A.Let):
+            bind_t = stmt.ann or self._expr_type(stmt.expr)
+            if bind_t:
+                self._types[stmt.name] = bind_t
+            else:
+                self._types.pop(stmt.name, None)
+        else:
+            bind_t = self._types.get(stmt.name, "")
+        fact = self._inv_fact(
+            bind_t, A.Var(stmt.name, stmt.line, stmt.col))
+        if fact is not None:
+            after = after + [fact]
+        return after
+
+
+    def _walk_stmt_field_assign(self, stmt, facts, fn, counted):
+        # Invariants v1: after the assignment, every
+        # struct-typed container prefix of the target path
+        # is re-checked (innermost first in codegen). A
+        # site is proved from facts not mentioning the root
+        # plus the assigned-field equality.
+        self._walk_expr(stmt.expr, facts, fn, counted)
+        prefixes = self._prefix_types(stmt.target)
+        root = _root_var(stmt.target)
+        if prefixes is None or root is None:
+            return _drop_facts(facts, _assigned_vars(stmt),
+                               _has_call(stmt))
+        containers = prefixes[:-1]
+        base_facts = _drop_facts(facts, {root}, False)
+        # The equality target == rhs is only sound when
+        # rhs does not read the root: a.balance =
+        # a.balance - 8 would otherwise give the prover
+        # the inconsistent fact a.balance ==
+        # a.balance - 8, which proves anything.
+        if (linear_form(stmt.expr) is not None
+                and root not in _fact_vars(stmt.expr, None)):
+            import copy
+            eq = A.BinOp("==", copy.deepcopy(stmt.target),
+                         stmt.expr, stmt.line, stmt.col)
+            base_facts = base_facts + [(eq, True, None)]
+        for depth, node, ptype in containers:
+            sd = self._inv_sd(ptype)
+            if sd is None:
+                continue
+            goal = rewrite_invariant(
+                sd.invariant, node, {f for f, _t in sd.fields})
+            proved = prove_with_facts(base_facts, goal)
+            if proved:
+                proved_depths = getattr(
+                    stmt, "_inv_proved_depths", None)
+                if proved_depths is None:
+                    proved_depths = set()
+                    stmt._inv_proved_depths = proved_depths
+                proved_depths.add(depth)
+            self._count_inv(sd.name, proved, counted)
+        after = _drop_facts(facts, {root}, _has_call(stmt.expr))
+        for depth, node, ptype in containers:
+            fact = self._inv_fact(ptype, node)
+            if fact is not None:
+                after = after + [fact]
+        return after
+
+
+    def _walk_stmt_index_assign(self, stmt, facts, fn, counted):
+        # Invariants v1: a.items[i] = v mutates through the
+        # field, so the container structs are re-checked
+        # (always runtime in v1, never elided).
+        self._walk_expr(stmt.base.index, facts, fn, counted)
+        self._walk_expr(stmt.expr, facts, fn, counted)
+        chain = stmt.base.base
+        prefixes = self._prefix_types(chain) \
+            if isinstance(chain, (A.Var, A.FieldAccess)) else None
+        root = _root_var(chain)
+        if prefixes is None or root is None:
+            return _drop_facts(facts, _assigned_vars(stmt),
+                               _has_call(stmt))
+        for depth, node, ptype in prefixes:
+            sd = self._inv_sd(ptype)
+            if sd is not None:
+                self._count_inv(sd.name, False, counted)
+        after = _drop_facts(facts, {root}, _has_call(stmt))
+        for depth, node, ptype in prefixes:
+            fact = self._inv_fact(ptype, node)
+            if fact is not None:
+                after = after + [fact]
+        return after
+
 
     def _for_facts(self, stmt):
         var = A.Var(stmt.name, stmt.line, stmt.col)
@@ -1626,3 +1651,20 @@ def result_in_body_error(fn):
         return None
 
     return walk(fn.body, set())
+
+
+_CONTRACT_STMT_HANDLERS = {
+    A.Block: ContractAnalysis._walk_stmt_block,
+    A.Scope: ContractAnalysis._walk_stmt_scope,
+    A.If: ContractAnalysis._walk_stmt_if,
+    A.While: ContractAnalysis._walk_stmt_while,
+    A.For: ContractAnalysis._walk_stmt_for,
+    A.Match: ContractAnalysis._walk_stmt_match,
+    A.Spawn: ContractAnalysis._walk_stmt_spawn,
+    A.Defer: ContractAnalysis._walk_stmt_defer,
+    A.Return: ContractAnalysis._walk_stmt_return,
+    A.Let: ContractAnalysis._walk_stmt_let,
+    A.Assign: ContractAnalysis._walk_stmt_let,
+    A.FieldAssign: ContractAnalysis._walk_stmt_field_assign,
+    A.IndexAssign: ContractAnalysis._walk_stmt_index_assign,
+}

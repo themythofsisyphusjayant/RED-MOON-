@@ -840,247 +840,261 @@ class WasmGen:
         raise ForgeError(f"wasm: statement {type(stmt).__name__} is not supported in v1")
 
     def gen_expr(self, expr):
-        if isinstance(expr, A.MethodCall):
-            raise ForgeError("wasm: trait method calls are not supported "
-                             "in v1", expr.line, expr.col)
-        if isinstance(expr, A.IntLit):
-            return b"\x42" + sleb(int(expr.value))
-        if isinstance(expr, A.FloatLit):
-            import struct as _struct
-            return b"\x44" + _struct.pack("<d", float(expr.value))
-        if isinstance(expr, A.StrLit):
-            return i32_const(self.lit_addr[expr.value])
-        if isinstance(expr, A.BoolLit):
-            return b"\x41" + sleb(1 if expr.value else 0)
-        if isinstance(expr, A.Var):
-            return b"\x20" + uleb(self.lookup(expr.name))
-        if isinstance(expr, A.ArrayLit):
-            # Top-500 #106: a synthetic pack literal carries its
-            # declared element type (the infer table never saw
-            # it); a parsed literal uses the table as before.
-            elem_type = getattr(expr, "elem_type", None)
-            if elem_type is not None:
-                t = f"[{elem_type}]"
-            else:
-                t = self.expr_type(expr)
-            if not (t.startswith("[") and t.endswith("]")):
-                raise ForgeError(f"wasm: array literal of type {t} is not supported")
-            etype = t[1:-1]
-            if etype not in ("int", "float", "bool", "str"):
-                raise ForgeError(f"wasm: array element type {etype} is not supported")
-            esize = elem_size(etype)
-            n = len(expr.elems)
-            h = self.new_local(I32)
-            d = self.new_local(I32)
-            out = bytearray()
-            out += i32_const(4) + call_fn(self.helper_index["alloc"]) + local_set(h)
-            out += i32_const(8 + n * esize) + call_fn(self.helper_index["alloc"]) + local_set(d)
-            out += local_get(h) + local_get(d) + i32_store()
-            out += local_get(d) + i32_const(n) + i32_store()
-            out += local_get(d) + i32_const(4) + b"\x6a" + i32_const(n) + i32_store()
-            for i, e in enumerate(expr.elems):
-                out += local_get(d) + i32_const(8 + i * esize) + b"\x6a"
-                out += self.gen_expr(e)
-                if etype == "int":
-                    out += i64_store()
-                elif etype == "float":
-                    out += f64_store()
-                else:
-                    out += i32_store()
-            out += local_get(h)
-            return bytes(out)
-        if isinstance(expr, A.Index):
-            btype = self.expr_type(expr.base)
-            if btype == "str":
-                # str value = pointer to [len:i32][bytes...]. Indexing
-                # returns a fresh 1-char string: alloc 5 bytes, store
-                # len 1, copy the byte. Bounds check traps like arrays.
-                p = self.new_local(I32)
-                ix = self.new_local(I32)
-                outp = self.new_local(I32)
-                out = bytearray()
-                out += self.gen_expr(expr.base) + local_set(p)
-                out += self.gen_expr(expr.index) + b"\xa7" + local_set(ix)  # i32.wrap_i64
-                out += local_get(ix) + local_get(p) + i32_load() + b"\x4f"  # i32.ge_u
-                out += IF + EMPTY + UNREACHABLE + END
-                out += i32_const(5) + call_fn(self.helper_index["alloc"]) + local_set(outp)
-                out += local_get(outp) + i32_const(1) + i32_store()
-                out += local_get(outp) + i32_const(4) + b"\x6a"
-                out += local_get(p) + i32_const(4) + b"\x6a" + local_get(ix) + b"\x6a"
-                out += i32_load8_u() + i32_store8()
-                out += local_get(outp)
-                return bytes(out)
-            if not (btype.startswith("[") and btype.endswith("]")):
-                raise ForgeError(f"wasm: indexing non-array {btype}")
-            etype = btype[1:-1]
-            if etype not in ("int", "float", "bool", "str"):
-                raise ForgeError(f"wasm: array element type {etype} is not supported")
-            esize = elem_size(etype)
-            h = self.new_local(I32)
-            d = self.new_local(I32)
-            ix = self.new_local(I32)
-            out = bytearray()
-            out += self.gen_expr(expr.base) + local_set(h)
-            out += local_get(h) + i32_load() + local_set(d)
-            out += self.gen_expr(expr.index) + b"\xa7" + local_set(ix)  # i32.wrap_i64
-            out += local_get(ix) + local_get(d) + i32_load() + b"\x4f"  # i32.ge_u
-            out += IF + EMPTY + UNREACHABLE + END
-            out += local_get(d) + i32_const(8) + b"\x6a"
-            out += local_get(ix) + i32_const(esize) + b"\x6c" + b"\x6a"
+        handler = _WASM_EXPR_HANDLERS.get(type(expr))
+        if handler is not None:
+            return handler(self, expr)
+        raise ForgeError(f"wasm: expression {type(expr).__name__} is not supported in v1")
+
+    def _gen_expr_method_call(self, expr):
+        raise ForgeError("wasm: trait method calls are not supported "
+                         "in v1", expr.line, expr.col)
+
+
+    def _gen_expr_int_lit(self, expr):
+        return b"\x42" + sleb(int(expr.value))
+
+
+    def _gen_expr_float_lit(self, expr):
+        import struct as _struct
+        return b"\x44" + _struct.pack("<d", float(expr.value))
+
+
+    def _gen_expr_str_lit(self, expr):
+        return i32_const(self.lit_addr[expr.value])
+
+
+    def _gen_expr_bool_lit(self, expr):
+        return b"\x41" + sleb(1 if expr.value else 0)
+
+
+    def _gen_expr_var(self, expr):
+        return b"\x20" + uleb(self.lookup(expr.name))
+
+
+    def _gen_expr_array_lit(self, expr):
+        # Top-500 #106: a synthetic pack literal carries its
+        # declared element type (the infer table never saw
+        # it); a parsed literal uses the table as before.
+        elem_type = getattr(expr, "elem_type", None)
+        if elem_type is not None:
+            t = f"[{elem_type}]"
+        else:
+            t = self.expr_type(expr)
+        if not (t.startswith("[") and t.endswith("]")):
+            raise ForgeError(f"wasm: array literal of type {t} is not supported")
+        etype = t[1:-1]
+        if etype not in ("int", "float", "bool", "str"):
+            raise ForgeError(f"wasm: array element type {etype} is not supported")
+        esize = elem_size(etype)
+        n = len(expr.elems)
+        h = self.new_local(I32)
+        d = self.new_local(I32)
+        out = bytearray()
+        out += i32_const(4) + call_fn(self.helper_index["alloc"]) + local_set(h)
+        out += i32_const(8 + n * esize) + call_fn(self.helper_index["alloc"]) + local_set(d)
+        out += local_get(h) + local_get(d) + i32_store()
+        out += local_get(d) + i32_const(n) + i32_store()
+        out += local_get(d) + i32_const(4) + b"\x6a" + i32_const(n) + i32_store()
+        for i, e in enumerate(expr.elems):
+            out += local_get(d) + i32_const(8 + i * esize) + b"\x6a"
+            out += self.gen_expr(e)
             if etype == "int":
-                out += i64_load()
+                out += i64_store()
             elif etype == "float":
-                out += f64_load()
+                out += f64_store()
             else:
-                out += i32_load()
+                out += i32_store()
+        out += local_get(h)
+        return bytes(out)
+
+
+    def _gen_expr_index(self, expr):
+        btype = self.expr_type(expr.base)
+        if btype == "str":
+            # str value = pointer to [len:i32][bytes...]. Indexing
+            # returns a fresh 1-char string: alloc 5 bytes, store
+            # len 1, copy the byte. Bounds check traps like arrays.
+            p = self.new_local(I32)
+            ix = self.new_local(I32)
+            outp = self.new_local(I32)
+            out = bytearray()
+            out += self.gen_expr(expr.base) + local_set(p)
+            out += self.gen_expr(expr.index) + b"\xa7" + local_set(ix)  # i32.wrap_i64
+            out += local_get(ix) + local_get(p) + i32_load() + b"\x4f"  # i32.ge_u
+            out += IF + EMPTY + UNREACHABLE + END
+            out += i32_const(5) + call_fn(self.helper_index["alloc"]) + local_set(outp)
+            out += local_get(outp) + i32_const(1) + i32_store()
+            out += local_get(outp) + i32_const(4) + b"\x6a"
+            out += local_get(p) + i32_const(4) + b"\x6a" + local_get(ix) + b"\x6a"
+            out += i32_load8_u() + i32_store8()
+            out += local_get(outp)
             return bytes(out)
-        if isinstance(expr, A.UnaryOp):
-            inner = self.gen_expr(expr.expr)
-            if expr.op == "-":
-                if self.expr_type(expr.expr) == "float":
-                    return inner + b"\x9a"  # f64.neg
-                # WASM has no integer neg: 0 - x.
-                return b"\x42\x00" + inner + b"\x7d"  # i64.const 0, x, i64.sub
-            if expr.op == "!":
-                return inner + b"\x45"  # i32.eqz
-            if expr.op == "~":
-                # WASM has no bitwise not: x xor -1.
-                return inner + b"\x42\x7f" + b"\x85"  # i64.const -1, i64.xor
-            raise ForgeError(f"wasm: unary {expr.op} is not supported in v1")
-        if isinstance(expr, A.BinOp):
-            lt = self.expr_type(expr.left)
-            if lt == "str":
-                left = self.gen_expr(expr.left)
-                right = self.gen_expr(expr.right)
-                if expr.op == "+":
-                    return left + right + call_fn(self.helper_index["str_concat"])
-                if expr.op == "==":
-                    return left + right + call_fn(self.helper_index["str_eq"])
-                if expr.op == "!=":
-                    return (left + right + call_fn(self.helper_index["str_eq"])
-                            + b"\x45")  # i32.eqz
-                raise ForgeError(f"wasm: operator {expr.op} on str is not supported")
-            if lt.startswith("["):
-                raise ForgeError("wasm: binary op on arrays is not supported")
+        if not (btype.startswith("[") and btype.endswith("]")):
+            raise ForgeError(f"wasm: indexing non-array {btype}")
+        etype = btype[1:-1]
+        if etype not in ("int", "float", "bool", "str"):
+            raise ForgeError(f"wasm: array element type {etype} is not supported")
+        esize = elem_size(etype)
+        h = self.new_local(I32)
+        d = self.new_local(I32)
+        ix = self.new_local(I32)
+        out = bytearray()
+        out += self.gen_expr(expr.base) + local_set(h)
+        out += local_get(h) + i32_load() + local_set(d)
+        out += self.gen_expr(expr.index) + b"\xa7" + local_set(ix)  # i32.wrap_i64
+        out += local_get(ix) + local_get(d) + i32_load() + b"\x4f"  # i32.ge_u
+        out += IF + EMPTY + UNREACHABLE + END
+        out += local_get(d) + i32_const(8) + b"\x6a"
+        out += local_get(ix) + i32_const(esize) + b"\x6c" + b"\x6a"
+        if etype == "int":
+            out += i64_load()
+        elif etype == "float":
+            out += f64_load()
+        else:
+            out += i32_load()
+        return bytes(out)
+
+
+    def _gen_expr_unary_op(self, expr):
+        inner = self.gen_expr(expr.expr)
+        if expr.op == "-":
+            if self.expr_type(expr.expr) == "float":
+                return inner + b"\x9a"  # f64.neg
+            # WASM has no integer neg: 0 - x.
+            return b"\x42\x00" + inner + b"\x7d"  # i64.const 0, x, i64.sub
+        if expr.op == "!":
+            return inner + b"\x45"  # i32.eqz
+        if expr.op == "~":
+            # WASM has no bitwise not: x xor -1.
+            return inner + b"\x42\x7f" + b"\x85"  # i64.const -1, i64.xor
+        raise ForgeError(f"wasm: unary {expr.op} is not supported in v1")
+
+
+    def _gen_expr_bin_op(self, expr):
+        lt = self.expr_type(expr.left)
+        if lt == "str":
             left = self.gen_expr(expr.left)
             right = self.gen_expr(expr.right)
-            if lt == "int":
-                ops = {"+": 0x7C, "-": 0x7D, "*": 0x7E, "/": 0x7F, "%": 0x81,
-                       "==": 0x51, "!=": 0x52, "<": 0x53, ">": 0x55, "<=": 0x57, ">=": 0x59,
-                       "&": 0x83, "|": 0x84, "^": 0x85, "<<": 0x86, ">>": 0x87}
-            elif lt == "float":
-                ops = {"+": 0xA0, "-": 0xA1, "*": 0xA2, "/": 0xA3,
-                       "==": 0x61, "!=": 0x62, "<": 0x63, ">": 0x64, "<=": 0x65, ">=": 0x66}
-            elif lt == "bool":
-                ops = {"&&": 0x71, "||": 0x72, "==": 0x46, "!=": 0x47}
-            else:
-                raise ForgeError(f"wasm: binary op on {lt} is not supported in v1")
-            if expr.op not in ops:
-                raise ForgeError(f"wasm: operator {expr.op} on {lt} is not supported in v2")
-            return left + right + bytes([ops[expr.op]])
-        if isinstance(expr, A.Cast):
-            inner = self.gen_expr(expr.expr)
-            src = self.expr_type(expr.expr)
-            if src == "int" and expr.target == "float":
-                return inner + b"\xb9"  # f64.convert_i64_s
-            if src == "float" and expr.target == "int":
-                return inner + b"\xb0"  # i64.trunc_f64_s
-            raise ForgeError(f"wasm: cast {src} -> {expr.target} is not supported in v2")
-        if isinstance(expr, A.Call):
-            if expr.name == "len":
-                t = self.expr_type(expr.args[0])
-                if t == "str":
-                    return self.gen_expr(expr.args[0]) + i32_load() + b"\xad"  # extend_u
-                if t.startswith("[") and t.endswith("]"):
-                    return (self.gen_expr(expr.args[0]) + i32_load() + i32_load()
-                            + b"\xad")
-                raise ForgeError(f"wasm: len() of {t} is not supported")
-            if expr.name in ("print", "println", "push", "fail", "assert"):
-                raise ForgeError(f"wasm: {expr.name}() is statement-only")
-            if expr.name == "run_command":
-                # Slice 5 driver builtin: needs a shell; WASM has none.
-                raise ForgeError("wasm: run_command() needs a shell, "
-                                 "which WASM does not expose")
-            if expr.name == "panicked_tasks":
-                # Top-500 #44: needs the hosted thread runtime; WASM
-                # has no threads in v1.
-                raise ForgeError("wasm: panicked_tasks() needs threads, "
-                                 "which WASM does not expose")
-            if expr.name == "last_errno":
-                # Top-500 #46: needs the hosted errno record; WASM
-                # has no errno in v1.
-                raise ForgeError("wasm: last_errno() needs errno, "
-                                 "which WASM does not expose")
-            if expr.name in ("try_read_file", "try_read_bytes"):
-                # Top-500 #46: needs the hosted filesystem; WASM
-                # has no filesystem in v1.
-                raise ForgeError(f"wasm: {expr.name}() needs the hosted "
-                                 "filesystem, which WASM does not expose")
-            if expr.name in ("mkdir", "readdir", "try_readdir", "rename", "symlink", "readlink", "try_readlink", "chmod", "chown", "stat_mode", "stat_uid", "stat_gid", "is_dir"):
-                # Filesystem slice: needs the hosted filesystem;
-                # WASM has no filesystem in v1.
-                raise ForgeError(f"wasm: {expr.name}() needs the hosted "
-                                 "filesystem, which WASM does not expose")
-            if expr.name == "str_compare":
-                # Filesystem slice FS-X1: needs strcmp; WASM has
-                # no string runtime in v1.
-                raise ForgeError("wasm: str_compare() needs strcmp, "
-                                 "which WASM does not expose")
-            if expr.name in ("peek32", "poke32"):
-                raise ForgeError(f"wasm: {expr.name}() needs raw memory addresses, "
-                                 f"which WASM does not expose")
-            if expr.name == "fence":
-                # Top-500 #83: WASM is single-threaded — there is no
-                # other thread for a fence to order against.
-                # Documented no-op: emit nothing, so one program
-                # compiles on all three backends. (The checker
-                # already rejected fence() as a value, so this branch
-                # only ever runs in statement position.)
-                if len(expr.args) != 0:
-                    raise ForgeError("fence() takes no arguments "
-                                     "(v1: single full barrier)",
-                                     expr.line, expr.col)
-                return b""
-            if expr.name == "asm":
-                # Top-500 #81: WASM has no assembly to inline into.
-                raise ForgeError("wasm: asm() needs inline assembly, "
-                                 "which WASM does not expose")
-            if expr.name in ("csr_read", "csr_write", "csr_set", "csr_clear", "ecall", "ecall3"):
-                raise ForgeError(f"wasm: {expr.name}() needs RISC-V CSRs/ecall "
-                                 f"(big32 target only)")
-            if expr.name in ("wrapping_add", "wrapping_sub", "wrapping_mul"):
-                # i64 arithmetic wraps by spec in WASM.
-                op = {"wrapping_add": b"\x7c", "wrapping_sub": b"\x7d",
-                      "wrapping_mul": b"\x7e"}[expr.name]
-                return (self.gen_expr(expr.args[0]) +
-                        self.gen_expr(expr.args[1]) + op)
-            if expr.name == "wrapping_neg":
-                # No i64.neg opcode: 0 - x.
-                return (b"\x42\x00" + self.gen_expr(expr.args[0]) + b"\x7d")
-            if expr.name not in self.func_index:
-                raise ForgeError(f"wasm: call to '{expr.name}' is not supported in v1 "
-                                 f"(builtins, structs, and enums are out)")
-            # Top-500 #104/#105: reorder named args to declared
-            # order and fill missing trailing args with the
-            # callee's default literals before emitting the call.
-            # Top-500 #106: bundle a variadic callee's extra
-            # args into the pack ArrayLit.
-            fn = next((f for f in self.funcs if f.name == expr.name), None)
-            if fn is not None:
-                defaults = getattr(fn, "defaults", None) or [None] * len(fn.params)
-                resolved = A.resolve_call_args(expr.args, fn.params, defaults,
-                                               getattr(fn, "variadic", -1),
-                                               expr.line, expr.col)
-                args = resolved if resolved is not None else list(expr.args)
-            else:
-                args = list(expr.args)
-            out = bytearray()
-            for a in args:
-                out += self.gen_expr(a)
-            out += b"\x10" + uleb(self.func_index[expr.name])
-            return bytes(out)
-        raise ForgeError(f"wasm: expression {type(expr).__name__} is not supported in v1")
+            if expr.op == "+":
+                return left + right + call_fn(self.helper_index["str_concat"])
+            if expr.op == "==":
+                return left + right + call_fn(self.helper_index["str_eq"])
+            if expr.op == "!=":
+                return (left + right + call_fn(self.helper_index["str_eq"])
+                        + b"\x45")  # i32.eqz
+            raise ForgeError(f"wasm: operator {expr.op} on str is not supported")
+        if lt.startswith("["):
+            raise ForgeError("wasm: binary op on arrays is not supported")
+        left = self.gen_expr(expr.left)
+        right = self.gen_expr(expr.right)
+        if lt == "int":
+            ops = {"+": 0x7C, "-": 0x7D, "*": 0x7E, "/": 0x7F, "%": 0x81,
+                   "==": 0x51, "!=": 0x52, "<": 0x53, ">": 0x55, "<=": 0x57, ">=": 0x59,
+                   "&": 0x83, "|": 0x84, "^": 0x85, "<<": 0x86, ">>": 0x87}
+        elif lt == "float":
+            ops = {"+": 0xA0, "-": 0xA1, "*": 0xA2, "/": 0xA3,
+                   "==": 0x61, "!=": 0x62, "<": 0x63, ">": 0x64, "<=": 0x65, ">=": 0x66}
+        elif lt == "bool":
+            ops = {"&&": 0x71, "||": 0x72, "==": 0x46, "!=": 0x47}
+        else:
+            raise ForgeError(f"wasm: binary op on {lt} is not supported in v1")
+        if expr.op not in ops:
+            raise ForgeError(f"wasm: operator {expr.op} on {lt} is not supported in v2")
+        return left + right + bytes([ops[expr.op]])
+
+
+    def _gen_expr_cast(self, expr):
+        inner = self.gen_expr(expr.expr)
+        src = self.expr_type(expr.expr)
+        if src == "int" and expr.target == "float":
+            return inner + b"\xb9"  # f64.convert_i64_s
+        if src == "float" and expr.target == "int":
+            return inner + b"\xb0"  # i64.trunc_f64_s
+        raise ForgeError(f"wasm: cast {src} -> {expr.target} is not supported in v2")
+
+
+    def _gen_expr_call(self, expr):
+        if expr.name == "len":
+            return self._gen_wasm_len(expr)
+        err = _WASM_UNSUPPORTED_BUILTINS.get(expr.name)
+        if err is not None:
+            raise ForgeError(err.format(name=expr.name))
+        if expr.name == "fence":
+            if len(expr.args) != 0:
+                raise ForgeError("fence() takes no arguments "
+                                 "(v1: single full barrier)",
+                                 expr.line, expr.col)
+            return b""
+        if expr.name in ("wrapping_add", "wrapping_sub", "wrapping_mul"):
+            op = {"wrapping_add": b"\x7c", "wrapping_sub": b"\x7d",
+                  "wrapping_mul": b"\x7e"}[expr.name]
+            return (self.gen_expr(expr.args[0]) +
+                    self.gen_expr(expr.args[1]) + op)
+        if expr.name == "wrapping_neg":
+            return (b"\x42\x00" + self.gen_expr(expr.args[0]) + b"\x7d")
+        if expr.name not in self.func_index:
+            raise ForgeError(f"wasm: call to '{expr.name}' is not supported in v1 "
+                             f"(builtins, structs, and enums are out)")
+        fn = next((f for f in self.funcs if f.name == expr.name), None)
+        if fn is not None:
+            defaults = getattr(fn, "defaults", None) or [None] * len(fn.params)
+            resolved = A.resolve_call_args(expr.args, fn.params, defaults,
+                                           getattr(fn, "variadic", -1),
+                                           expr.line, expr.col)
+            args = resolved if resolved is not None else list(expr.args)
+        else:
+            args = list(expr.args)
+        out = bytearray()
+        for a in args:
+            out += self.gen_expr(a)
+        out += b"\x10" + uleb(self.func_index[expr.name])
+        return bytes(out)
+
+    def _gen_wasm_len(self, expr):
+        t = self.expr_type(expr.args[0])
+        if t == "str":
+            return self.gen_expr(expr.args[0]) + i32_load() + b"\xad"  # extend_u
+        if t.startswith("[") and t.endswith("]"):
+            return (self.gen_expr(expr.args[0]) + i32_load() + i32_load()
+                    + b"\xad")
+        raise ForgeError(f"wasm: len() of {t} is not supported")
+
 
 
 def generate_wasm(program, types):
     return WasmGen(program, types).gen()
+
+
+_WASM_EXPR_HANDLERS = {
+    A.MethodCall: WasmGen._gen_expr_method_call,
+    A.IntLit: WasmGen._gen_expr_int_lit,
+    A.FloatLit: WasmGen._gen_expr_float_lit,
+    A.StrLit: WasmGen._gen_expr_str_lit,
+    A.BoolLit: WasmGen._gen_expr_bool_lit,
+    A.Var: WasmGen._gen_expr_var,
+    A.ArrayLit: WasmGen._gen_expr_array_lit,
+    A.Index: WasmGen._gen_expr_index,
+    A.UnaryOp: WasmGen._gen_expr_unary_op,
+    A.BinOp: WasmGen._gen_expr_bin_op,
+    A.Cast: WasmGen._gen_expr_cast,
+    A.Call: WasmGen._gen_expr_call,
+}
+
+_WASM_UNSUPPORTED_BUILTINS = {
+    **dict.fromkeys(("print", "println", "push", "fail", "assert"),
+                    "wasm: {name}() is statement-only"),
+    "run_command": "wasm: run_command() needs a shell, which WASM does not expose",
+    "panicked_tasks": "wasm: panicked_tasks() needs threads, which WASM does not expose",
+    "last_errno": "wasm: last_errno() needs errno, which WASM does not expose",
+    **dict.fromkeys((
+        "try_read_file", "try_read_bytes", "mkdir", "readdir", "try_readdir",
+        "rename", "symlink", "readlink", "try_readlink", "chmod", "chown",
+        "stat_mode", "stat_uid", "stat_gid", "is_dir",
+    ), "wasm: {name}() needs the hosted filesystem, which WASM does not expose"),
+    "str_compare": "wasm: str_compare() needs strcmp, which WASM does not expose",
+    "peek32": "wasm: peek32() needs raw memory addresses, which WASM does not expose",
+    "poke32": "wasm: poke32() needs raw memory addresses, which WASM does not expose",
+    "asm": "wasm: asm() needs inline assembly, which WASM does not expose",
+    **dict.fromkeys(("csr_read", "csr_write", "csr_set", "csr_clear", "ecall", "ecall3"),
+                    "wasm: {name}() needs RISC-V CSRs/ecall (big32 target only)"),
+}

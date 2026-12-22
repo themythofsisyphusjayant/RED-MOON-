@@ -260,6 +260,13 @@ class LspClient {
     }).catch(() => null);
   }
 
+  semanticTokens(uri) {
+    if (!this.started) return Promise.resolve({ data: [] });
+    return this._request("textDocument/semanticTokens/full", {
+      textDocument: { uri },
+    }).catch(() => ({ data: [] }));
+  }
+
   stop() {
     if (!this.child) return Promise.resolve();
     this.stopping = true;
