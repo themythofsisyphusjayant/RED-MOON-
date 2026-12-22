@@ -175,6 +175,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         # is real (ES-C7) and distinct from TOP.
         self.error_sets = {}
         self.value_sets = {}
+        self.effect_levels = {}
+        self.capability_sets = {}
         # Deferred match verdicts (ES-C5): id(stmt) -> (fn name, base
         # enum, seen arm patterns, has_wildcard). Recorded in phase 1;
         # the verdict is issued by the post-fixpoint walk.
@@ -1272,6 +1274,101 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             for line in assurance.dump_lines():
                 sys.stderr.write(line + "\n")
         return self.program
+
+    def _prepare_declarations(self):
+        """Collect type/impl/trait declarations and desugar generators."""
+        self.collect_aliases()
+        self.collect_newtypes()
+        self.collect_impls()
+        self.expand_aliases()
+        self.check_structs()
+        self.check_enums()
+        self.validate_alias_targets()
+        self.validate_newtype_targets()
+        self.check_traits()
+        self._reject_parallel_in_generators()
+        self._reject_contracts_on_generators()
+        from .generators import resolve_generators
+        resolve_generators(self.program, self.structs, self.struct_params,
+                           self.target, self.freestanding)
+
+    def _register_funcs_multi(self, original_funcs, require_main, errors):
+        """Register functions into self.funcs while collecting declaration errors."""
+        for fn in original_funcs:
+            if fn.name in self.funcs:
+                errors.append(ForgeError(f"duplicate function '{fn.name}'", fn.line, fn.col))
+                continue
+            if fn.name in BUILTINS:
+                errors.append(ForgeError(f"'{fn.name}' is a builtin and cannot be redefined", fn.line, fn.col))
+                continue
+            self.funcs[fn.name] = fn
+        if require_main and "main" not in self.funcs:
+            errors.append(ForgeError("a Forge program must define fn main()"))
+        if "main" in self.funcs:
+            main = self.funcs["main"]
+            if main.params:
+                errors.append(ForgeError("fn main() must take no arguments", main.line, main.col))
+            if main.ret not in ("int", "void"):
+                errors.append(ForgeError("fn main() must return int or nothing", main.line, main.col))
+
+    def _append_instantiations(self):
+        """Append generic instantiations discovered during checking."""
+        for inst in self.func_instantiations.values():
+            if inst not in self.program.funcs:
+                self.program.funcs.append(inst)
+        for ctype, fields in self.struct_instantiations.items():
+            from . import ast_nodes as _A
+            self.program.structs.append(
+                _A.StructDef(mangle_type(ctype), list(fields.items()), 0, 0))
+
+    def _run_post_passes(self):
+        """Run error-set, tail-call, contract, effect, and assurance analyses."""
+        self._infer_error_sets()
+        self._analyze_tail_calls()
+        from .contracts import ContractAnalysis
+        analysis = ContractAnalysis(self.program).run()
+        from .effects import CAPABILITIES as _CAPS
+        from .effects import EffectAnalysis
+        effects = EffectAnalysis(
+            self.program, self.structs, self.method_types,
+            self.enum_variants, self.enum_payloads).run()
+        self.effect_levels = effects.summaries
+        self.capability_sets = {
+            key: [c for c in _CAPS if c in effects.cap_summaries[key]]
+            for key in effects.cap_summaries}
+        from .assurance import AssuranceAnalysis
+        AssuranceAnalysis(self.program, analysis, effects).run()
+
+    def check_multi(self, require_main=True, max_errors=20):
+        """Non-fatal check collecting up to max_errors ForgeError diagnostics.
+
+        Returns (effect_levels, capability_sets, errors).
+        """
+        errors = []
+        try:
+            self._prepare_declarations()
+        except ForgeError as e:
+            return {}, {}, [e]
+        original_funcs = list(self.program.funcs)
+        self._register_funcs_multi(original_funcs, require_main, errors)
+        try:
+            self._reject_contracts_on_backend()
+        except ForgeError as e:
+            errors.append(e)
+        for fn in original_funcs:
+            if len(errors) >= max_errors:
+                break
+            try:
+                self.check_func(fn)
+            except ForgeError as e:
+                errors.append(e)
+        if not errors:
+            self._append_instantiations()
+            try:
+                self._run_post_passes()
+            except ForgeError as e:
+                errors.append(e)
+        return dict(self.effect_levels), dict(self.capability_sets), errors[:max_errors]
 
     # ------------------------------------------------------------------
     # Top-500 #50: inferred error sets (option A, ES-C1–ES-C9).
@@ -4215,6 +4312,15 @@ def check(program, require_main=True, freestanding=False, dump_error_sets=False,
             dump_assurance=dump_assurance,
             dump_capabilities=dump_capabilities).check(
                 require_main=require_main)
+
+
+def check_multi(program, require_main=True, freestanding=False,
+                target="native", mode="safe", max_errors=20):
+    """Non-fatal checker entry point returning (effect_levels, capability_sets, errors)."""
+    tgt = (make_target(target, mode=mode, freestanding=freestanding)
+           if isinstance(target, str) else target)
+    return Checker(program, freestanding, target=tgt).check_multi(
+        require_main=require_main, max_errors=max_errors)
 
 
 _EXPR_CHECKERS = {

@@ -29,6 +29,9 @@ From the repo root (this matters, see the import warning):
 python3 forge.py run prog.fg            # hosted compiler (default)
 python3 forge.py --python run prog.fg   # Python compiler; --python first
 python3 forge.py check prog.fg          # type-check only
+python3 forge.py check --error-format json prog.fg # multi-error JSON + E-codes
+python3 forge.py graph --json prog.fg   # semantic graph (contracts, effects, calls)
+python3 forge.py mcp                    # zero-dep stdio MCP server (10 tools)
 python3 forge.py check --dump-contracts prog.fg   # proved vs runtime sites
 python3 forge.py check --dump-effects prog.fg     # inferred effect levels
 python3 forge.py check --dump-assurance prog.fg   # assurance levels + evidence
@@ -36,6 +39,11 @@ python3 forge.py build prog.fg -o prog  # native binary
 python3 forge.py fmt prog.fg            # format; fmt --check to verify
 python3 forge.py run prog.fg --mode fast  # unchecked, see Modes
 ```
+
+**Agent tool loop (prefer over guessing from source):**
+1. Inspect structure, contracts, effects, and call graph in one call with `python3 forge.py graph --json <file.fg>` (or MCP tool `qasida_graph`).
+2. Check edits with `python3 forge.py check --error-format json <file.fg>` (or MCP tool `qasida_check`) — returns all recoverable errors across functions with stable `E001`–`E901` codes, line/col ranges, and hints.
+3. For editor-grade queries without a persistent LSP client, run `python3 forge.py mcp` and call `qasida_symbols`, `qasida_hover`, `qasida_definition`, `qasida_references`, `qasida_rename`, `qasida_verify`, `qasida_doc`, or `qasida_fmt`.
 
 Program arguments: `python3 forge.py run prog.fg -- a b`,
 read with `args() -> [str]`.
