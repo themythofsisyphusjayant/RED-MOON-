@@ -117,7 +117,7 @@ def _ovl_enc(text):
         elif ch in _OVL_ESCAPES:
             out.append(_OVL_ESCAPES[ch])
         else:
-            out.append("_x%02x" % ord(ch))
+            out.append(f"_x{ord(ch):02x}")
     return "".join(out)
 
 
@@ -133,7 +133,7 @@ def _ovl_norm_type(t, tparams):
             while j < len(t) and (t[j].isalnum() or t[j] == "_"):
                 j += 1
             tok = t[i:j]
-            out.append("$%d" % tparams.index(tok) if tok in tparams else tok)
+            out.append(f"${tparams.index(tok)}" if tok in tparams else tok)
             i = j
         else:
             out.append(t[i])
