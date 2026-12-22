@@ -72,6 +72,52 @@ def _flag_value(argv, i):
     return i + 2 if i + 1 < len(argv) else i + 1
 
 
+def _is_ffi_or_blas_flag(cmd, tok):
+    if cmd not in ("build", "run"):
+        return False
+    return (
+        tok in ("--blas", "-l", "--link", "-L", "--lib-dir", "-I", "--include-dir")
+        or tok.startswith(("--link=", "--lib-dir=", "--include-dir="))
+        or (tok.startswith(("-l", "-L", "-I")) and len(tok) > 2)
+    )
+
+
+def _target_value(argv, i):
+    tok = argv[i]
+    if tok.startswith("--target="):
+        return tok[len("--target="):], i + 1
+    if i + 1 < len(argv):
+        return argv[i + 1], i + 2
+    return "", i + 1
+
+
+def _decide_core_token(cmd, argv, i):
+    """Evaluate one token in the flag region of a core command.
+
+    Returns (result_tuple_or_None, next_index).
+    """
+    tok = argv[i]
+    if tok in ("-V", "--version"):
+        return ("python", f"version flag inside {cmd}"), i + 1
+    if tok == "--mode" or tok.startswith("--mode="):
+        val, nxt = _mode_value(argv, i)
+        if val == "fast" and cmd != "check":
+            return ("python", f"--mode fast ({cmd} is safe-only in hosted)"), nxt
+        return None, nxt
+    if cmd in ("build", "check") and tok.startswith("--target"):
+        val, nxt = _target_value(argv, i)
+        if val and val != "native":
+            return ("python", f"--target {val}"), nxt
+        return None, nxt
+    if cmd == "build" and (tok in ("--shared", "--wit") or tok.startswith("--wit=")):
+        return ("python", f"{tok.split('=', 1)[0]} (deferred in hosted)"), i + 1
+    if _is_ffi_or_blas_flag(cmd, tok):
+        return ("python", f"{tok} (FFI/BLAS flag, Python-only)"), i + 1
+    if tok in ("-o", "--output", "--keep-c", "--wit", "--stack-top"):
+        return None, _flag_value(argv, i)
+    return None, i + 1
+
+
 def _decide_core(argv):
     """Dispatch for argv[0] in check/emit/run/build.
 
@@ -83,62 +129,21 @@ def _decide_core(argv):
     i = 1
     while i < len(argv):
         tok = argv[i]
-        if tok == "--":
+        if tok == "--" or (cmd == "run" and not tok.startswith("-")):
             break
-        if cmd == "run" and not tok.startswith("-"):
-            break  # first positional: the file; rest are program args
-        if tok in ("-V", "--version"):
-            return "python", f"version flag inside {cmd}"
-        if tok == "--mode" or tok.startswith("--mode="):
-            val, i = _mode_value(argv, i)
-            if val == "fast" and cmd != "check":
-                return "python", f"--mode fast ({cmd} is safe-only in hosted)"
-            continue
-        # Top-500 #70: `check --target` resolves comptime ifs
-        # against that target; non-native targets are Python-only
-        # (the hosted driver evaluates native only).
-        if cmd in ("build", "check") and (tok == "--target" or
-                                          tok.startswith("--target=")):
-            if tok.startswith("--target="):
-                val, i = tok[len("--target="):], i + 1
-            else:
-                val, i = (argv[i + 1], i + 2) if i + 1 < len(argv) else ("", i + 1)
-            if val and val != "native":
-                return "python", f"--target {val}"
-            continue
-        # #47 backtraces: --debug is implemented in the hosted
-        # driver now, so build --debug routes to hosted.
-        if cmd == "build" and tok in ("--shared", "--wit"):
-            return "python", f"{tok} (deferred in hosted)"
-        if cmd == "build" and tok.startswith("--wit="):
-            return "python", "--wit (deferred in hosted)"
-        if cmd in ("build", "run") and (
-            tok in ("--blas", "-l", "--link", "-L", "--lib-dir", "-I", "--include-dir")
-            or tok.startswith(("--link=", "--lib-dir=", "--include-dir="))
-            or (tok.startswith(("-l", "-L", "-I")) and len(tok) > 2)
-        ):
-            return "python", f"{tok} (FFI/BLAS flag, Python-only)"
-        if tok in ("-o", "--output", "--keep-c", "--wit", "--stack-top"):
-            i = _flag_value(argv, i)
-            continue
-        if tok.startswith(("--output=", "--keep-c=", "--wit=", "--stack-top=")):
-            i += 1
-            continue
-        i += 1
+        hit, i = _decide_core_token(cmd, argv, i)
+        if hit is not None:
+            return hit
     return "hosted", f"core {cmd}"
 
 
-def _decide(argv):
-    """Return ("hosted", reason) or ("python", reason) for argv."""
-    if not argv:
-        return "hosted", "no-args"
+def _decide_header_form(argv):
+    """Handle bare --version, -V, version, -h, --help, and leading flags."""
     first = argv[0]
     if first == "--version":
         return "hosted", "--version"
     if first == "-V":
-        if len(argv) == 1:
-            return "hosted", "bare -V"
-        return "python", "-V with trailing args (argparse corner)"
+        return ("hosted", "bare -V") if len(argv) == 1 else ("python", "-V with trailing args (argparse corner)")
     if first == "version":
         if len(argv) == 1:
             return "hosted", "bare version"
@@ -149,6 +154,17 @@ def _decide(argv):
         return "hosted", "top-level help"
     if first.startswith("-"):
         return "python", "unknown top-level flag (argparse corner)"
+    return None
+
+
+def _decide(argv):
+    """Return ("hosted", reason) or ("python", reason) for argv."""
+    if not argv:
+        return "hosted", "no-args"
+    header = _decide_header_form(argv)
+    if header is not None:
+        return header
+    first = argv[0]
     if first in CORE_COMMANDS:
         if first in ("build", "run") and os.environ.get("QASIDA_BLAS") == "1":
             return "python", "QASIDA_BLAS=1 (Python-only)"
@@ -157,9 +173,6 @@ def _decide(argv):
         if len(argv) == 2 and argv[1] in ("-h", "--help"):
             return "hosted", f"{first} --help"
         return "python", f"{first} deferred in hosted"
-    # Unknown subcommand: hosted reproduces argparse's invalid-choice
-    # error for the bare form and with --help; anything longer is
-    # unprobed, so stay with Python.
     if len(argv) == 1:
         return "hosted", "unknown subcommand"
     if len(argv) == 2 and argv[1] in ("-h", "--help"):

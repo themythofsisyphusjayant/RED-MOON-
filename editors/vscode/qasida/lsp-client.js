@@ -236,6 +236,30 @@ class LspClient {
       .catch(() => []);
   }
 
+  workspaceSymbols(query) {
+    if (!this.started) return Promise.resolve([]);
+    return this._request("workspace/symbol", { query: query || "" })
+      .then((result) => (Array.isArray(result) ? result : []))
+      .catch(() => []);
+  }
+
+  prepareRename(uri, line, character) {
+    if (!this.started) return Promise.resolve(null);
+    return this._request("textDocument/prepareRename", {
+      textDocument: { uri },
+      position: { line, character },
+    }).catch(() => null);
+  }
+
+  rename(uri, line, character, newName) {
+    if (!this.started) return Promise.resolve(null);
+    return this._request("textDocument/rename", {
+      textDocument: { uri },
+      position: { line, character },
+      newName,
+    }).catch(() => null);
+  }
+
   stop() {
     if (!this.child) return Promise.resolve();
     this.stopping = true;

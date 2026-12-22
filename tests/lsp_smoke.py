@@ -197,6 +197,41 @@ def main():
         assert len(edits) == 1 and "fn main() -> int" in edits[0]["newText"], \
             f"bad formatting edits: {edits}"
 
+        # Workspace symbols search across open docs.
+        send(proc, {"jsonrpc": "2.0", "id": 16, "method": "workspace/symbol",
+                    "params": {"query": "sum_p"}})
+        wsyms = wait_for(proc, lambda m: m.get("id") == 16)["result"]
+        assert any(s["name"] == "sum_point" for s in wsyms), f"bad workspace/symbol: {wsyms}"
+
+        # prepareRename allows identifier, rejects keyword.
+        send(proc, {"jsonrpc": "2.0", "id": 17, "method": "textDocument/prepareRename",
+                    "params": {"textDocument": {"uri": uri},
+                               "position": {"line": 14, "character": 4}}})
+        prep = wait_for(proc, lambda m: m.get("id") == 17)["result"]
+        assert prep is not None and prep["placeholder"] == "worker", f"bad prepareRename: {prep}"
+        send(proc, {"jsonrpc": "2.0", "id": 18, "method": "textDocument/prepareRename",
+                    "params": {"textDocument": {"uri": uri},
+                               "position": {"line": 14, "character": 0}}})
+        prep_kw = wait_for(proc, lambda m: m.get("id") == 18)["result"]
+        assert prep_kw is None, f"keyword should not be renameable: {prep_kw}"
+
+        # Cross-file rename across two open documents.
+        other_uri = "file:///caller.fg"
+        send(proc, {"jsonrpc": "2.0", "method": "textDocument/didOpen",
+                    "params": {"textDocument": {"uri": other_uri, "languageId": "qasida",
+                                                "version": 1,
+                                                "text": "fn main() { worker(2); }\n"}}})
+        wait_for(proc, lambda m: m.get("method") == "textDocument/publishDiagnostics")
+        send(proc, {"jsonrpc": "2.0", "id": 19, "method": "textDocument/rename",
+                    "params": {"textDocument": {"uri": uri},
+                               "position": {"line": 14, "character": 4},
+                               "newName": "job"}})
+        ren = wait_for(proc, lambda m: m.get("id") == 19)["result"]
+        assert ren is not None and uri in ren["changes"] and other_uri in ren["changes"], \
+            f"expected cross-file rename changes, got {ren}"
+        assert len(ren["changes"][uri]) == 2 and len(ren["changes"][other_uri]) == 1
+        assert ren["changes"][other_uri][0]["newText"] == "job"
+
         # Broken file produces did-you-mean diagnostic.
         send(proc, {"jsonrpc": "2.0", "method": "textDocument/didChange",
                     "params": {"textDocument": {"uri": uri, "version": 2},
@@ -215,7 +250,7 @@ def main():
     finally:
         if proc.poll() is None:
             proc.kill()
-    print("PASS: LSP smoke test passed (diagnostics, completion, dot-completion, hover, definition, documentSymbol, references, formatting)")
+    print("PASS: LSP smoke test passed (diagnostics, completion, dot-completion, hover, definition, documentSymbol, workspaceSymbol, references, prepareRename, cross-file rename, formatting)")
     return 0
 
 

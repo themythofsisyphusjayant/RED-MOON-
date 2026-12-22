@@ -23,7 +23,11 @@ from .fixedints import (
     fixed_range,
     is_fixed_int,
 )
+from .fntypes import is_fn_type
+from .generics import mangle_type, parse_generic
 from .opaques import impls_for_trait, is_opaque_type, opaque_c_name, opaque_trait
+from .readonly import is_readonly, readonly_inner
+from .sizedarrays import is_sized_array, sized_elem, sized_len
 
 # tuple_c_name has exactly one definition (.tuples) and one import
 # here; local re-imports that shadowed it were removed 22 Dec 2026.
@@ -1065,8 +1069,6 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
 
     def is_array_type(self, t):
         t = self.resolve_newtype(t)
-        from .readonly import is_readonly, readonly_inner
-        from .sizedarrays import is_sized_array, sized_elem
         if is_readonly(t):
             return self.is_array_type(readonly_inner(t))
         if is_sized_array(t):
@@ -1074,7 +1076,6 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         if not (t.startswith("[") and t.endswith("]")):
             return False
         inner = t[1:-1]
-        from .fntypes import is_fn_type
         return (inner in ("int", "float", "bool", "str")
                 or is_fn_type(inner)
                 or self.is_struct_type(inner) or self.is_array_type(inner))
@@ -1082,8 +1083,6 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
     def array_free_code(self, var_code, typ):
         """C statements freeing the array value var_code of type typ
         (refcounted; nested arrays free element arrays first)."""
-        from .readonly import is_readonly, readonly_inner
-        from .sizedarrays import is_sized_array, sized_elem
         if is_readonly(typ):
             typ = readonly_inner(typ)
         if is_sized_array(typ):
@@ -1095,7 +1094,6 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             return f"{fn}({var_code});"
         if self.is_struct_type(inner):
             return f"forge_{self.struct_type_name(inner)}_array_free({var_code});"
-        from .fntypes import is_fn_type
         if is_fn_type(inner):
             # Array of closure values: free each element's env
             # (a NULL env is a no-op in forge_closure_release),
@@ -1119,7 +1117,6 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
 
     def struct_type_name(self, t):
         if "<" in t:
-            from .generics import mangle_type
             return mangle_type(t)
         return t
 
@@ -1127,16 +1124,13 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         targets = self.newtype_targets
         if t in targets:
             return self.resolve_newtype(targets[t])
-        from .readonly import is_readonly, readonly_inner
         if is_readonly(t):
             return f"readonly {self.resolve_newtype(readonly_inner(t))}"
         if t.startswith("[") and t.endswith("]"):
-            from .sizedarrays import is_sized_array, sized_elem, sized_len
             if is_sized_array(t):
                 return f"[{self.resolve_newtype(sized_elem(t))}; {sized_len(t)}]"
             return "[" + self.resolve_newtype(t[1:-1]) + "]"
         if "<" in t:
-            from .generics import parse_generic
             g = parse_generic(t)
             if g is not None:
                 base, args = g

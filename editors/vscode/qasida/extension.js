@@ -231,6 +231,74 @@ function activate(context) {
           );
       },
     }),
+    vscode.languages.registerWorkspaceSymbolProvider({
+      provideWorkspaceSymbols(query) {
+        if (!client) return [];
+        return client.workspaceSymbols(query).then((syms) =>
+          syms.map(
+            (s) =>
+              new vscode.SymbolInformation(
+                s.name,
+                s.kind,
+                "",
+                new vscode.Location(
+                  vscode.Uri.parse(s.location.uri),
+                  new vscode.Range(
+                    s.location.range.start.line,
+                    s.location.range.start.character,
+                    s.location.range.end.line,
+                    s.location.range.end.character
+                  )
+                )
+              )
+          )
+        );
+      },
+    }),
+    vscode.languages.registerRenameProvider("qasida", {
+      prepareRename(document, position) {
+        if (!client) return null;
+        return client
+          .prepareRename(document.uri.toString(), position.line, position.character)
+          .then((res) => {
+            if (!res || !res.range) return null;
+            return {
+              range: new vscode.Range(
+                res.range.start.line,
+                res.range.start.character,
+                res.range.end.line,
+                res.range.end.character
+              ),
+              placeholder: res.placeholder,
+            };
+          });
+      },
+      provideRenameEdits(document, position, newName) {
+        if (!client) return null;
+        return client
+          .rename(document.uri.toString(), position.line, position.character, newName)
+          .then((we) => {
+            if (!we || !we.changes) return null;
+            const edit = new vscode.WorkspaceEdit();
+            for (const [uri, edits] of Object.entries(we.changes)) {
+              const target = vscode.Uri.parse(uri);
+              for (const e of edits) {
+                edit.replace(
+                  target,
+                  new vscode.Range(
+                    e.range.start.line,
+                    e.range.start.character,
+                    e.range.end.line,
+                    e.range.end.character
+                  ),
+                  e.newText
+                );
+              }
+            }
+            return edit;
+          });
+      },
+    }),
     vscode.commands.registerCommand("qasida.runFile", () =>
       runInTerminal(`${executable()} run`)
     ),

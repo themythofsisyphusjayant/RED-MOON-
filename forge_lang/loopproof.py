@@ -201,24 +201,29 @@ def _children(node):
     literals (B2: check.fg's `args[0]` in `COut { ..., typ:
     args[0] }` was covered by hosted but invisible to Python).
     """
-    if isinstance(node, (list, tuple)):
+    nt = type(node)
+    if nt is list or nt is tuple:
         for item in node:
-            if hasattr(item, "__dataclass_fields__"):
+            it = type(item)
+            if "__dataclass_fields__" in it.__dict__:
                 yield item
-            elif isinstance(item, (list, tuple)):
+            elif it is list or it is tuple:
                 yield from _children(item)
         return
-    if not hasattr(node, "__dataclass_fields__"):
+    fields = nt.__dict__.get("__dataclass_fields__")
+    if fields is None:
         return
-    for f in node.__dataclass_fields__:
+    for f in fields:
         v = getattr(node, f, None)
-        if isinstance(v, (list, tuple)):
+        vt = type(v)
+        if vt is list or vt is tuple:
             for item in v:
-                if hasattr(item, "__dataclass_fields__"):
+                it = type(item)
+                if "__dataclass_fields__" in it.__dict__:
                     yield item
-                elif isinstance(item, (list, tuple)):
+                elif it is list or it is tuple:
                     yield from _children(item)
-        elif hasattr(v, "__dataclass_fields__"):
+        elif "__dataclass_fields__" in vt.__dict__:
             yield v
 
 

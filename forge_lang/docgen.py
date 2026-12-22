@@ -190,65 +190,73 @@ def _render_fn_md(fn, heading="##"):
     return "".join(lines)
 
 
+def _render_defaults_md(data):
+    notes = [
+        f"{label}: `{data[key]}`"
+        for label, key in (
+            ("effect", "file_effect"),
+            ("capabilities", "file_capabilities"),
+            ("assurance", "file_assurance"),
+        )
+        if data[key]
+    ]
+    return f"Module defaults: {', '.join(notes)}\n\n" if notes else ""
+
+
+def _render_simple_def_md(heading, doc):
+    return f"{heading}\n{doc}\n\n" if doc else f"{heading}\n\n"
+
+
+def _render_struct_md(sd):
+    gen = f"<{', '.join(sd['type_params'])}>" if sd["type_params"] else ""
+    parts = [f"## struct {sd['name']}{gen}\n"]
+    if sd["doc"]:
+        parts.append(sd["doc"] + "\n")
+    parts.extend(f"- `{fld['name']}: {fld['type']}`\n" for fld in sd["fields"])
+    if sd["invariant"] is not None:
+        parts.append(f"- `invariant`: `{sd['invariant']}`\n")
+    parts.append("\n")
+    return "".join(parts)
+
+
+def _render_enum_md(ed):
+    gen = f"<{', '.join(ed['type_params'])}>" if ed["type_params"] else ""
+    variants = [
+        f"{v['name']}({v['payload']})" if v["payload"] else v["name"]
+        for v in ed["variants"]
+    ]
+    head = f"## enum {ed['name']}{gen}\n"
+    body = f"{ed['doc']}\n" if ed["doc"] else ""
+    return f"{head}{body}Variants: {', '.join(variants)}\n\n"
+
+
+def _render_trait_md(td):
+    parts = [f"## trait {td['name']}\n"]
+    if td["doc"]:
+        parts.append(td["doc"] + "\n")
+    parts.extend(f"- `{m['signature']}`\n" for m in td["methods"])
+    parts.append("\n")
+    return "".join(parts)
+
+
+def _render_impl_md(idf):
+    target = f"{idf['trait']} for {idf['struct']}" if idf["trait"] else idf["struct"]
+    return f"## impl {target}\n\n" + "".join(_render_fn_md(m, heading="###") for m in idf["methods"])
+
+
 def generate_docs(source, fmt="md"):
     """Generate documentation in Markdown ('md') or JSON ('json')."""
     data = extract_doc_items(source)
     if fmt == "json":
         return json.dumps(data, indent=2) + "\n"
-    out = []
-    header_notes = []
-    if data["file_effect"]:
-        header_notes.append(f"effect: `{data['file_effect']}`")
-    if data["file_capabilities"]:
-        header_notes.append(f"capabilities: `{data['file_capabilities']}`")
-    if data["file_assurance"]:
-        header_notes.append(f"assurance: `{data['file_assurance']}`")
-    if header_notes:
-        out.append("Module defaults: " + ", ".join(header_notes) + "\n\n")
-    for ad in data["aliases"]:
-        out.append(f"## type {ad['name']} = {ad['target']}\n")
-        if ad["doc"]:
-            out.append(ad["doc"] + "\n")
-        out.append("\n")
-    for nd in data["newtypes"]:
-        out.append(f"## newtype {nd['name']} = {nd['target']}\n")
-        if nd["doc"]:
-            out.append(nd["doc"] + "\n")
-        out.append("\n")
-    for sd in data["structs"]:
-        gen = f"<{', '.join(sd['type_params'])}>" if sd["type_params"] else ""
-        out.append(f"## struct {sd['name']}{gen}\n")
-        if sd["doc"]:
-            out.append(sd["doc"] + "\n")
-        for fld in sd["fields"]:
-            out.append(f"- `{fld['name']}: {fld['type']}`\n")
-        if sd["invariant"] is not None:
-            out.append(f"- `invariant`: `{sd['invariant']}`\n")
-        out.append("\n")
-    for ed in data["enums"]:
-        gen = f"<{', '.join(ed['type_params'])}>" if ed["type_params"] else ""
-        out.append(f"## enum {ed['name']}{gen}\n")
-        if ed["doc"]:
-            out.append(ed["doc"] + "\n")
-        parts = [
-            f"{v['name']}({v['payload']})" if v["payload"] else v["name"]
-            for v in ed["variants"]
-        ]
-        out.append(f"Variants: {', '.join(parts)}\n\n")
-    for td in data["traits"]:
-        out.append(f"## trait {td['name']}\n")
-        if td["doc"]:
-            out.append(td["doc"] + "\n")
-        for m in td["methods"]:
-            out.append(f"- `{m['signature']}`\n")
-        out.append("\n")
-    for fn in data["functions"]:
-        out.append(_render_fn_md(fn))
-    for idf in data["impls"]:
-        target = f"{idf['trait']} for {idf['struct']}" if idf["trait"] else idf["struct"]
-        out.append(f"## impl {target}\n\n")
-        for m in idf["methods"]:
-            out.append(_render_fn_md(m, heading="###"))
+    out = [_render_defaults_md(data)]
+    out.extend(_render_simple_def_md(f"## type {a['name']} = {a['target']}", a["doc"]) for a in data["aliases"])
+    out.extend(_render_simple_def_md(f"## newtype {n['name']} = {n['target']}", n["doc"]) for n in data["newtypes"])
+    out.extend(_render_struct_md(sd) for sd in data["structs"])
+    out.extend(_render_enum_md(ed) for ed in data["enums"])
+    out.extend(_render_trait_md(td) for td in data["traits"])
+    out.extend(_render_fn_md(fn) for fn in data["functions"])
+    out.extend(_render_impl_md(idf) for idf in data["impls"])
     return "".join(out)
 
 

@@ -59,15 +59,25 @@ scalar single-process 1079 → 385; tensor 549 → 283.
 
 ## Cross-language update (22 Dec 2026, `tools/bench_vs/run_bench.py`)
 
-Measured on Linux x86_64 (`Qasida` default **safe** mode `-O2 -march=native`, `C` `cc -O2`, `Rust` `rustc -O`, `Go` `go build`, `Python` `python3`; median of 3 runs, all results verified identical):
+Measured on Linux x86_64 (5-run median, single-threaded plain loops in every language — `matmul.fg` does **not** use `parallel_matmul`; all results verified identical):
 
-| Task | Qasida (safe) | C (`-O2`) | Rust (`-O`) | Go | Python |
-|---|---:|---:|---:|---:|---:|
-| `fib` | **7,811 µs** | 31,755 µs | 33,746 µs | 67,155 µs | 2,264,992 µs |
-| `array_sum` | 3,318 µs | 2,103 µs | **1,934 µs** | 2,161 µs | 334,932 µs |
-| `matmul` | **1,088 µs** | 1,579 µs | 2,927 µs | 5,245 µs | 931,604 µs |
+### Apples-to-apples portable (`-O2`, no `-march=native`)
 
-*Note:* Qasida compiles with `-march=native` in safe mode by default while C/Rust/Go use their standard flags above, and Qasida's `matmul` uses `parallel_matmul` (4 threads) vs. single-threaded loops in the others. Use `--portable` for apples-to-apples non-native builds.
+| Task | Qasida safe (`--portable`) | Qasida fast (`--portable`) | C (`cc -O2`) | Rust (`rustc -O`) | Go (`go build`) | Python 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| `fib` | **8,384 µs**\* | 35,529 µs | 32,563 µs | 35,231 µs | 66,491 µs | 2,160,628 µs |
+| `array_sum` | 2,816 µs | **1,979 µs** | 2,035 µs | 2,200 µs | 2,224 µs | 333,002 µs |
+| `matmul` | **1,659 µs** | 1,696 µs | 1,664 µs | 2,732 µs | 3,573 µs | 937,725 µs |
+
+### Native (`-O2 -march=native`)
+
+| Task | Qasida safe (default) | C (`cc -O2 -march=native`) |
+|---|---:|---:|
+| `fib` | **7,643 µs**\* | 38,518 µs |
+| `array_sum` | 3,207 µs | **2,113 µs** |
+| `matmul` | 1,072 µs | **1,054 µs** |
+
+*\*Note on `fib`:* Qasida's safe-mode `forge_add(fib(n-1), fib(n-2))` triggers a different GCC `-O2` optimization path on recursive calls than plain `+` (notice Qasida fast mode is 35,529 µs vs. C's 32,563 µs). Do **not** read `fib` as "Qasida is 4× faster than C in general." On `matmul`, Qasida matches C within ~1.7% at identical flags (`1,659` vs `1,664 µs` portable; `1,072` vs `1,054 µs` native). On `array_sum`, Qasida fast matches C (`1,979` vs `2,035 µs`), while safe mode pays ~1.38× (`2,816 µs`) for runtime checks not elided by the loop prover.
 
 ## Opt-in BLAS (`--blas`, `libblas.so.3` reference CBLAS)
 
@@ -76,4 +86,4 @@ Measured on Linux x86_64 (`Qasida` default **safe** mode `-O2 -march=native`, `C
 | 64×64 | 433 µs | **226 µs** (1.9× faster) | `23.15` == `23.15` |
 | 256×256 | 18,323 µs | **15,199 µs** (1.2× faster) | `100.68` == `100.68` |
 
-Installing OpenBLAS (`libopenblas.so.0`) is automatically picked up by `--blas` for multi-threaded BLAS throughput.
+Installing OpenBLAS (`libopenblas0` / `libopenblas.so.0`) is automatically picked up by `--blas` for multi-threaded BLAS throughput. (Not installed in the benchmark VM — numbers above use Debian/Ubuntu reference `libblas.so.3`.)

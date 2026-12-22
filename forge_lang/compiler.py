@@ -192,49 +192,58 @@ def _blas_link_args():
     return ["-lblas"]
 
 
+def _build_cc_link_args(flags, *, freestanding, include_dirs, lib_dirs,
+                        link_libs, use_blas, mingw, have_ssl, no_ssl):
+    """Build normalized C compiler flags, standard libs, and extra link args."""
+    out_flags = list(flags)
+    for inc in include_dirs:
+        out_flags.extend(["-I", inc])
+    if not freestanding:
+        if no_ssl:
+            out_flags.append("-DFORGE_NO_OPENSSL")
+        elif have_ssl and mingw:
+            out_flags.append("-DFORGE_HAVE_OPENSSL")
+    libs = ["-lm", "-lws2_32"] if mingw else ["-lm"]
+    extra_link = []
+    for ld in lib_dirs:
+        extra_link.extend(["-L", ld])
+    extra_link.extend(f"-l{lib}" for lib in link_libs)
+    if use_blas and not freestanding:
+        extra_link.extend(_blas_link_args())
+    return out_flags, libs, extra_link
+
+
 def _compile_c(flags, output_path, c_path, *, freestanding=False,
                print_warnings=False, link_libs=(), lib_dirs=(),
                include_dirs=(), blas=False):
     """Invoke the C compiler with shared OpenSSL fallback and error reporting."""
     cc_bin = _cc()
-    mingw = "mingw" in cc_bin
     have_ssl = os.environ.get("QASIDA_HAVE_OPENSSL") == "1"
     no_ssl = os.environ.get("QASIDA_NO_OPENSSL") == "1"
-    use_blas = blas or os.environ.get("QASIDA_BLAS") == "1"
-    flags = list(flags)
-    for inc in include_dirs:
-        flags.extend(["-I", inc])
-    if not freestanding:
-        if no_ssl:
-            flags.append("-DFORGE_NO_OPENSSL")
-        elif have_ssl and mingw:
-            flags.append("-DFORGE_HAVE_OPENSSL")
-    libs = ["-lm", "-lws2_32"] if mingw else ["-lm"]
-    extra_link = []
-    for ld in lib_dirs:
-        extra_link.extend(["-L", ld])
-    for lib in link_libs:
-        extra_link.append(f"-l{lib}")
-    if use_blas and not freestanding:
-        extra_link.extend(_blas_link_args())
+    flags, libs, extra_link = _build_cc_link_args(
+        flags, freestanding=freestanding, include_dirs=include_dirs,
+        lib_dirs=lib_dirs, link_libs=link_libs,
+        use_blas=blas or os.environ.get("QASIDA_BLAS") == "1",
+        mingw="mingw" in cc_bin, have_ssl=have_ssl, no_ssl=no_ssl,
+    )
+    base_cmd = flags + ["-o", output_path, c_path]
     # A missing cc binary is a configuration error, not a
     # traceback: say which compiler was looked for (audit item 9).
     try:
         if freestanding:
-            result = subprocess.run(flags + ["-o", output_path, c_path] + extra_link,
+            result = subprocess.run(base_cmd + extra_link,
                                     capture_output=True, text=True, check=False)
         elif no_ssl:
-            result = subprocess.run(flags + ["-o", output_path, c_path] + libs + extra_link,
+            result = subprocess.run(base_cmd + libs + extra_link,
                                     capture_output=True, text=True, check=False)
         else:
-            result = subprocess.run(
-                flags + ["-o", output_path, c_path] + libs + ["-lssl", "-lcrypto"] + extra_link,
-                capture_output=True, text=True, check=False)
+            ssl_args = libs + ["-lssl", "-lcrypto"] + extra_link
+            result = subprocess.run(base_cmd + ssl_args,
+                                    capture_output=True, text=True, check=False)
             if (result.returncode != 0 and not have_ssl
                     and "cannot find -lssl" in result.stderr):
-                result = subprocess.run(
-                    flags + ["-o", output_path, c_path] + libs + extra_link,
-                    capture_output=True, text=True, check=False)
+                result = subprocess.run(base_cmd + libs + extra_link,
+                                        capture_output=True, text=True, check=False)
     except FileNotFoundError as err:
         raise ForgeError(
             f"C compiler '{cc_bin}' not found (set QASIDA_CC to your compiler)"
