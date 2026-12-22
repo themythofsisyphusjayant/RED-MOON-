@@ -286,7 +286,7 @@ def build_subst(params, args):
     bool-literal bindings."""
     subst = {}
     subst_bool = {}
-    for (pname, _pt), arg in zip(params, args):
+    for (pname, _pt), arg in zip(params, args, strict=False):
         if arg is None:
             continue
         form = linear_form(arg)

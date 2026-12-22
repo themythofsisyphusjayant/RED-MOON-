@@ -116,7 +116,7 @@ class Infer:
             if is_tuple_type(expected):
                 elems = tuple_elems(expected)
                 if len(elems) == len(expr.elems):
-                    for e, et in zip(expr.elems, elems):
+                    for e, et in zip(expr.elems, elems, strict=True):
                         if isinstance(e, (A.ArrayLit, A.TupleLit)):
                             self.fill_lit(e, et)
                         else:
@@ -197,7 +197,7 @@ class Infer:
             if g:
                 params = self.enum_params.get(base, [])
                 if len(params) == len(g[1]):
-                    bindings = dict(zip(params, g[1]))
+                    bindings = dict(zip(params, g[1], strict=True))
             for pat, body in stmt.arms:
                 if pat.kind == "variant" and pat.binding:
                     pt = self.enum_payloads.get(base, {}).get(pat.value)
@@ -360,7 +360,7 @@ class Infer:
                 sigs = self.trait_sigs.get(opaque_trait(rt), {})
                 if expr.method in sigs:
                     params, ret = sigs[expr.method]
-                    for arg, (_pn, pt) in zip(expr.args, params):
+                    for arg, (_pn, pt) in zip(expr.args, params, strict=False):
                         from .tuples import is_tuple_type as _is_tup
                         if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
                             self.fill_lit(arg, pt)
@@ -372,7 +372,7 @@ class Infer:
                 return self.set(expr, "int")
             fn = self.funcs.get(mangle(rt, expr.method)) if rt in self.structs else None
             if fn:
-                for arg, (_pn, pt) in zip(expr.args, fn.params[1:]):
+                for arg, (_pn, pt) in zip(expr.args, fn.params[1:], strict=False):
                     from .tuples import is_tuple_type as _is_tup
                     if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
                         self.fill_lit(arg, pt)
@@ -391,7 +391,7 @@ class Infer:
             parts = fn_parts(ct)
             if parts is not None:
                 params, ret = parts
-                for arg, pt in zip(expr.args, params):
+                for arg, pt in zip(expr.args, params, strict=False):
                     if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
                         self.fill_lit(arg, pt)
                     else:

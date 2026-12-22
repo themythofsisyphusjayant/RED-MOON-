@@ -85,6 +85,41 @@ def _proof_call(label, default, fn, *args):
         return default
 
 
+# Swallowed-exception audit (22 Dec 2026 library day): the list-
+# returning proofs (h1/h1d/h2/r1, loop-runs, reset-fact) are safe
+# under _proof_call — a failure yields the default and no elision
+# is recorded. The incremental scans (_scan_r_uses/_scan_o1_uses/
+# _scan_o1_cond) mutate covered/plain/guards as they go, and
+# covered.add precedes its paired guard append in _try_r2/_try_r3/
+# _try_r5, so a mid-scan failure could keep partial elisions —
+# in the worst case an elided check without its guard. Those
+# sites run through _scan_guarded: snapshot the four result
+# containers, roll back on exception, so proof failure always
+# keeps every runtime check. analyze_program/analyze_ivdep do
+# the same per function.
+def _snapshot(covered, guards, plain, idx_guards):
+    return (set(covered), {k: list(v) for k, v in guards.items()},
+            set(plain), dict(idx_guards))
+
+
+def _rollback(snap, covered, guards, plain, idx_guards):
+    covered.clear(); covered.update(snap[0])
+    guards.clear(); guards.update({k: list(v) for k, v in snap[1].items()})
+    plain.clear(); plain.update(snap[2])
+    idx_guards.clear(); idx_guards.update(snap[3])
+
+
+def _scan_guarded(label, fn, covered, guards, plain, idx_guards):
+    """Run an incremental proof scan; on exception roll back every
+    elision it recorded (proof failure => runtime checks stay)."""
+    snap = _snapshot(covered, guards, plain, idx_guards)
+    try:
+        fn()
+    except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
+        _rollback(snap, covered, guards, plain, idx_guards)
+        handle_proof_error(label, exc)
+
+
 # ------------------------------------------------------------------
 # small helpers
 # ------------------------------------------------------------------
@@ -1780,7 +1815,8 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
             # BinOp(s) with the pre-loop env.
             loop_runs[id(stmt)] = _proof_call(
                 "loop-runs-while", False, _loop_runs_entry, stmt, env)
-            _proof_call("scan-o1-cond", None, _scan_o1_cond, stmt, env, plain)
+            _scan_guarded("scan-o1-cond", lambda stmt=stmt, env=env: _scan_o1_cond(stmt, env, plain),
+                        covered, guards, plain, idx_guards)
             # Recurse into the body on the loop-body env.
             benv = _body_env(stmt, stmts, pos, env)
             _analyze_block(stmt.body.stmts, benv, covered, guards,
@@ -1809,10 +1845,12 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
         elif isinstance(stmt, A.If):
             # B2: scan the condition (evaluated once, current env),
             # then analyse each arm with the condition's facts.
-            _proof_call("scan-r-if", None, _scan_r_uses, stmt.cond, env, loops,
-                        covered, guards, plain, idx_guards, loop_runs)
+            _scan_guarded("scan-r-if", lambda stmt=stmt, env=env: _scan_r_uses(stmt.cond, env, loops,
+                        covered, guards, plain, idx_guards, loop_runs),
+                        covered, guards, plain, idx_guards)
             # B3: same site for the O1 scan.
-            _proof_call("scan-o1-if", None, _scan_o1_uses, stmt.cond, env, plain)
+            _scan_guarded("scan-o1-if", lambda stmt=stmt, env=env: _scan_o1_uses(stmt.cond, env, plain),
+                        covered, guards, plain, idx_guards)
             # B3 (O1-S2b): post-reset union fact, read on the
             # pre-If env; applied after the arms drop idx's
             # interval.
@@ -1835,16 +1873,20 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
             if reset is not None:
                 env.set_interval(reset[0], reset[1])
         elif isinstance(stmt, A.Let):
-            _proof_call("scan-r-let", None, _scan_r_uses, stmt, env, loops,
-                        covered, guards, plain, idx_guards, loop_runs)
-            _proof_call("scan-o1-let", None, _scan_o1_uses, stmt, env, plain)
+            _scan_guarded("scan-r-let", lambda stmt=stmt, env=env: _scan_r_uses(stmt, env, loops,
+                        covered, guards, plain, idx_guards, loop_runs),
+                        covered, guards, plain, idx_guards)
+            _scan_guarded("scan-o1-let", lambda stmt=stmt, env=env: _scan_o1_uses(stmt, env, plain),
+                        covered, guards, plain, idx_guards)
             _apply_let(stmt, env)
             # Nested blocks inside the init expr cannot exist
             # (exprs hold no blocks), nothing to recurse into.
         elif isinstance(stmt, A.Assign):
-            _proof_call("scan-r-assign", None, _scan_r_uses, stmt, env, loops,
-                        covered, guards, plain, idx_guards, loop_runs)
-            _proof_call("scan-o1-assign", None, _scan_o1_uses, stmt, env, plain)
+            _scan_guarded("scan-r-assign", lambda stmt=stmt, env=env: _scan_r_uses(stmt, env, loops,
+                        covered, guards, plain, idx_guards, loop_runs),
+                        covered, guards, plain, idx_guards)
+            _scan_guarded("scan-o1-assign", lambda stmt=stmt, env=env: _scan_o1_uses(stmt, env, plain),
+                        covered, guards, plain, idx_guards)
             rhs_iv = _interval(stmt.expr, env)
             mf = _mod_fact(stmt.expr, env)
             env.set_interval(stmt.name, rhs_iv)
@@ -1860,9 +1902,11 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
             # Any other statement: scan its own expressions, recurse
             # into nested blocks on copies, then drop intervals of
             # vars it writes.
-            _proof_call("scan-r-stmt", None, _scan_r_uses, stmt, env, loops,
-                        covered, guards, plain, idx_guards, loop_runs)
-            _proof_call("scan-o1-stmt", None, _scan_o1_uses, stmt, env, plain)
+            _scan_guarded("scan-r-stmt", lambda stmt=stmt, env=env: _scan_r_uses(stmt, env, loops,
+                        covered, guards, plain, idx_guards, loop_runs),
+                        covered, guards, plain, idx_guards)
+            _scan_guarded("scan-o1-stmt", lambda stmt=stmt, env=env: _scan_o1_uses(stmt, env, plain),
+                        covered, guards, plain, idx_guards)
             for child in _children(stmt):
                 if isinstance(child, A.Block):
                     _analyze_block(child.stmts, env.copy(), covered,
@@ -1986,6 +2030,7 @@ def analyze_program(program):
         body = getattr(fn, "body", None)
         if body is None:
             continue
+        snap = _snapshot(covered, guards, plain, idx_guards)
         try:
             env = _Env()
             for pname, ptype in (getattr(fn, "params", None) or []):
@@ -2000,6 +2045,8 @@ def analyze_program(program):
         except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
             # Totality: a failure in one function must never break
             # compilation of the rest (its loops simply keep checks).
+            # Roll back any elisions recorded before the failure.
+            _rollback(snap, covered, guards, plain, idx_guards)
             handle_proof_error(f"analyze_program:{getattr(fn, 'name', '?')}", exc)
             continue
     # De-dup guard lists, preserving order.
@@ -2304,6 +2351,7 @@ def analyze_ivdep(program):
         body = getattr(fn, "body", None)
         if body is None:
             continue
+        snap = set(out)
         try:
             fresh, let_nodes = _ivdep_fresh_names(fn)
             for node in _walk(body):
@@ -2311,6 +2359,8 @@ def analyze_ivdep(program):
                         and _ivdep_loop_ok(node, fresh, let_nodes):
                     out.add(id(node))
         except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
+            out.clear()
+            out.update(snap)
             handle_proof_error(f"analyze_ivdep:{getattr(fn, 'name', '?')}", exc)
             continue
     return out

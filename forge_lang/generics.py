@@ -130,14 +130,14 @@ def unify(pattern, actual, bindings, type_params):
         if len(p_params) != len(a_params):
             return False
         return (all(unify(pp, ap, bindings, type_params)
-                    for pp, ap in zip(p_params, a_params))
+                    for pp, ap in zip(p_params, a_params, strict=True))
                 and unify(p_ret, a_ret, bindings, type_params))
     g1 = parse_generic(pattern)
     g2 = parse_generic(actual)
     if g1 is not None or g2 is not None:
         if g1 is None or g2 is None or g1[0] != g2[0] or len(g1[1]) != len(g2[1]):
             return False
-        return all(unify(a, b, bindings, type_params) for a, b in zip(g1[1], g2[1]))
+        return all(unify(a, b, bindings, type_params) for a, b in zip(g1[1], g2[1], strict=True))
     if pattern.startswith("[") and actual.startswith("["):
         return unify(pattern[1:-1], actual[1:-1], bindings, type_params)
     return pattern == actual

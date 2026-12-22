@@ -68,7 +68,7 @@ def matches_up_to_unknown(value, expected):
         ve, ee = tuple_elems(value), tuple_elems(expected)
         return (len(ve) == len(ee)
                 and all(matches_up_to_unknown(v, e)
-                        for v, e in zip(ve, ee)))
+                        for v, e in zip(ve, ee, strict=True)))
     return value == "?"
 
 SCALARS = {"int", "float", "bool", "str", "range",
@@ -411,7 +411,7 @@ class Checker:
                 return None
             if "?" in args:
                 return None
-            bindings = dict(zip(params, args))
+            bindings = dict(zip(params, args, strict=True))
             info = {}
             for i, v in enumerate(self.enums[base]):
                 pt = self.enum_payloads[base][v]
@@ -442,7 +442,7 @@ class Checker:
             params = self.struct_params.get(base, [])
             if len(args) != len(params):
                 return None
-            bindings = dict(zip(params, args))
+            bindings = dict(zip(params, args, strict=True))
             return {f: substitute_type(ft, bindings)
                     for f, ft in self.structs[base].items()}
         return None
@@ -955,7 +955,7 @@ class Checker:
                 raise ForgeError(f"method '{call.method}' on 'range' takes "
                                  f"{len(params)} arguments, got {len(call.args)}",
                                  call.line, call.col)
-            for arg, pt in zip(call.args, params):
+            for arg, pt in zip(call.args, params, strict=True):
                 at = self.check_expr(arg)
                 if at != pt:
                     raise ForgeError(f"method '{call.method}' on 'range' expects "
@@ -977,7 +977,7 @@ class Checker:
                 raise ForgeError(f"method '{call.method}' on '{rt}' takes "
                                  f"{len(params)} arguments, got {len(call.args)}",
                                  call.line, call.col)
-            for arg, (_pn, pt) in zip(call.args, params):
+            for arg, (_pn, pt) in zip(call.args, params, strict=True):
                 at = self.check_expr(arg)
                 if not self.accepts(at, pt, arg):
                     raise ForgeError(f"method '{call.method}' on '{rt}' expects "
@@ -996,7 +996,7 @@ class Checker:
             raise ForgeError(f"method '{call.method}' on '{rt}' takes "
                              f"{len(params)} arguments, got {len(call.args)}",
                              call.line, call.col)
-        for arg, (_pn, pt) in zip(call.args, params):
+        for arg, (_pn, pt) in zip(call.args, params, strict=True):
             at = self.check_expr(arg)
             if not self.accepts(at, pt, arg):
                 raise ForgeError(f"method '{call.method}' on '{rt}' expects "
@@ -1797,7 +1797,7 @@ class Checker:
                         if g is not None and base:
                             params = self.enum_params.get(base, [])
                             if len(params) == len(g[1]):
-                                pt = substitute_type(pt, dict(zip(params, g[1])))
+                                pt = substitute_type(pt, dict(zip(params, g[1], strict=True)))
                     kind, enum = self._es_kind_of_type(pt) if pt else ("other", "")
                     self._es_scopes.append({pat.binding: (pt or "?", kind, enum, None)})
                     self._es_walk_block(body)
@@ -2483,7 +2483,7 @@ class Checker:
             # too (no literal can match it).
             defaults = getattr(fn, "defaults", None)
             if defaults:
-                for (pn, pt), d in zip(fn.params, defaults):
+                for (pn, pt), d in zip(fn.params, defaults, strict=True):
                     if d is None:
                         continue
                     # A negative literal parses as unary minus over
@@ -4432,7 +4432,7 @@ class Checker:
                 params = self.enum_params.get(base, [])
                 if len(args) == len(params):
                     payloads = self.enum_payloads.get(base, {})
-                    bindings = dict(zip(params, args))
+                    bindings = dict(zip(params, args, strict=True))
                     return any(
                         pt is not None
                         and self._heap_backed(
@@ -4940,7 +4940,7 @@ class Checker:
         if len(call.args) != len(params):
             raise ForgeError(f"{what} takes {len(params)} argument(s), "
                              f"got {len(call.args)}", call.line, call.col)
-        for i, (arg, pt) in enumerate(zip(call.args, params)):
+        for i, (arg, pt) in enumerate(zip(call.args, params, strict=True)):
             t = self.check_expr(arg)
             if (isinstance(arg, A.Var)
                     and self._resolve_empty(arg.name, pt)):
@@ -5939,7 +5939,7 @@ class Checker:
                     # will be re-checked then with concrete types).
                     bindings = {}
                     ok = True
-                    for i, ((pn, pt), a) in enumerate(zip(fn.params, args)):
+                    for i, ((pn, pt), a) in enumerate(zip(fn.params, args, strict=False)):
                         if i == variadic:
                             continue
                         t = self.check_expr(a)
@@ -5960,7 +5960,7 @@ class Checker:
                     # the concrete call is resolved when the caller is instantiated.
                     return substitute_type(fn.ret, bindings)
                 bindings = {}
-                for i, ((pn, pt), a) in enumerate(zip(fn.params, args)):
+                for i, ((pn, pt), a) in enumerate(zip(fn.params, args, strict=False)):
                     if i == variadic:
                         continue
                     t = self.check_expr(a)
@@ -5991,7 +5991,7 @@ class Checker:
                 arg_types = [self.check_expr(a) for a in args]
                 bindings = {}
                 ok = True
-                for (pn, pt), t in zip(fn.params, arg_types):
+                for (pn, pt), t in zip(fn.params, arg_types, strict=False):
                     if not unify(pt, t, bindings, type_params):
                         ok = False
                 if not ok:
@@ -6006,7 +6006,7 @@ class Checker:
                     raise ForgeError("generic function cannot be called with an abstract type",
                                      call.line, call.col)
             bindings = {}
-            for (pn, pt), t in zip(fn.params, arg_types):
+            for (pn, pt), t in zip(fn.params, arg_types, strict=False):
                 if not unify(pt, t, bindings, type_params):
                     raise ForgeError(f"argument '{pn}' of '{call.name}' must match {pt}, got {t}",
                                      call.line, call.col)
@@ -6020,7 +6020,7 @@ class Checker:
                 return spec.ret
             # Recursive instantiation in progress: return substituted ret.
             return substitute_type(fn.ret, bindings)
-        for i, (arg, (pn, pt)) in enumerate(zip(args, fn.params)):
+        for i, (arg, (pn, pt)) in enumerate(zip(args, fn.params, strict=False)):
             if variadic >= 0 and i == variadic:
                 # The pack slot is checked element-wise below.
                 continue

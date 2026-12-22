@@ -578,7 +578,7 @@ class _GenTransform:
         return type. Best-effort: None when it cannot be bound."""
         bindings = {}
         params = getattr(fn, "type_params", None) or []
-        for (_n, pt), arg in zip(fn.params, call.args):
+        for (_n, pt), arg in zip(fn.params, call.args, strict=False):
             if pt in params and pt not in bindings:
                 at = self.prove_type(arg)
                 if at is not None:
@@ -598,7 +598,7 @@ class _GenTransform:
             params = self.struct_params.get(base, [])
             if len(params) != len(args):
                 return None
-            bindings = dict(zip(params, args))
+            bindings = dict(zip(params, args, strict=True))
             return {f: substitute_type(ft, bindings)
                     for f, ft in self.structs[base].items()}
         if t in self.structs:

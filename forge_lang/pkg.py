@@ -290,7 +290,7 @@ def _http_bytes(url, method="GET", body=None, token=None):
     except urllib.error.HTTPError as e:
         return e.code, e.read(_MAX_HTTP_BODY + 1)
     except urllib.error.URLError as e:
-        raise ForgeError(f"qasida pkg: could not reach {url}: {e.reason}")
+        raise ForgeError(f"qasida pkg: could not reach {url}: {e.reason}") from None
 
 
 def _http_json(url, method="GET", body=None, token=None):
@@ -372,7 +372,7 @@ def cmd_add_remote(cwd, url, spec):
         manifest = json.loads(body)
     except ValueError:
         raise ForgeError(
-            f"qasida pkg: invalid manifest from {url} for {name}@{version}")
+            f"qasida pkg: invalid manifest from {url} for {name}@{version}") from None
     files = manifest.get("files", [])
     hashes = manifest.get("hashes")
     if not hashes:
@@ -517,7 +517,7 @@ def dispatch(argv, forge_path, cwd):
                 manifest = json.loads(body)
             except ValueError:
                 raise ForgeError(
-                    f"qasida pkg: invalid packages.json from {base}")
+                    f"qasida pkg: invalid packages.json from {base}") from None
             files = None
             hashes = None
             for pkg in manifest.get("packages", []):
