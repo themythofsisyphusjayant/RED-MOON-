@@ -6,7 +6,7 @@ Jayant delegated the design pick ("Pick whatever is best"); all-A from the brief
 
 Gates: bootstrap 7/7 byte-identical x2 (rebuild + verify; binary md5 abc051811c31634daf1e88a02592235f, 27,894,712 bytes, installed bin/ + forge_lang/bin/; first cc -O1 attempt OOM-killed under memory pressure, retry clean); corpus 99/99; regression 62/62; fuzz sets ALL PASS (fv, closure, fs, tc, lf, es + 16 own tests incl. overload, both compilers); ASan program-side 4/4 leak-clean (main + demo, hosted + python); fmt idempotent on demo and on copies of touched selfhost files; complexity ratchet PASS after extracting grouping/spawn/http helpers (no baseline change). Full suite hosted 238/248 and python 240/248 as logged under severe memory pressure: the 7 known pre-existing fails in both, plus hosted errclass/errtimeout preexec stack-raise flakes and the complexity-ratchet fail — all three rerun clean after the fix — and python gpu_matmul timing out under memory pressure (600 s suite cap, then its internal 900 s cap on rerun; hosted passed it in 343 s — environment timeout, no overload involvement). Parity 124/124 + bench unrunnable (inputs gone — #104/#105/#106 precedent; substitutes corpus/fuzz/regression + bootstrap byte-identity).
 
-Push: COMMIT_SHA (selective push, parent df882640 (rebased onto the split-compiler main)).
+Push: 58fdc08e (16-file selective push, parent df882640, rebased onto the split-compiler main; verified by API read-back, changed set == allowlist).
 
 Counts: HAVE 429, PARTIAL 6, GAP 65, to build 71.
 Arithmetic from the 22 Dec library-track entry (HAVE 428, PARTIAL 6, GAP 66, to build 72): 1 GAP-to-HAVE (#107); 428 + 1 = 429; 66 - 1 = 65; 72 - 1 = 71 (429 + 6 + 65 = 500). HAVE 429 of 500 = 85.8%.
