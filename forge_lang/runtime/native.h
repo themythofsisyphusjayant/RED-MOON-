@@ -929,14 +929,20 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
 }
 
 static char *forge_join(ForgeStrArray arr, const char *sep) {
+    /* Cursor + memcpy (22 Dec 2026): strcat rescanned the buffer
+       on every piece, O(n^2) on many pieces. The buffer is still
+       exact-sized (1 + sum of piece+sep lengths); the cursor
+       writes each byte once. Empty array -> empty string. */
     size_t sl = strlen(sep), total = 1;
     for (long long i = 0; i < arr.len; i++) total += strlen(arr.data[i]) + sl;
     char *buf = (char *)malloc(total);
-    buf[0] = '\0';
+    char *cur = buf;
     for (long long i = 0; i < arr.len; i++) {
-        if (i) strcat(buf, sep);
-        strcat(buf, arr.data[i]);
+        if (i) { memcpy(cur, sep, sl); cur += sl; }
+        size_t n = strlen(arr.data[i]);
+        memcpy(cur, arr.data[i], n); cur += n;
     }
+    *cur = '\0';
     return buf;
 }
 

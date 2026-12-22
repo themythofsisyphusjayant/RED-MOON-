@@ -7924,11 +7924,18 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
     return CGExpr { g: g, code: call_name + "(" + join(arg_codes, ", ") + ")" };
 }
 
-// gen_print (codegen.py:3530): one printf per arg, a printf(" ")
-// between args, printf("\n") at the end iff println.
+// gen_print: one printf for the whole statement (atomic
+// print). Per-arg printf let spawned threads interleave
+// mid-line ("worker doneworker done 2\n 1", CI dad09b8
+// scope_demo); a single printf is locked by libc, so the
+// line lands whole. Mirrors codegen.py gen_print.
 fn cg_gen_print(g0: HCodegen, call: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     let newline: bool = call.name == "println";
+    let mut fmts: [str] = [];
+    let mut codes: [str] = [];
+    let mut binds: [str] = [];
+    let mut frees: [str] = [];
     let mut idx: int = 0;
     while idx < len(call.kids) {
         let arg: Node = call.kids[idx];
@@ -7937,16 +7944,22 @@ fn cg_gen_print(g0: HCodegen, call: Node) -> HCodegen {
         g = aout.g;
         let code: str = aout.code;
         if t == "int" {
-            g = cg_emit(g, "printf(\"%lld\", " + code + ");");
+            push(fmts, "%lld");
+            push(codes, code);
         } else if t == "i8" || t == "i16" || t == "i32" {
-            g = cg_emit(g, "printf(\"%lld\", (long long)(" + code + "));");
+            push(fmts, "%lld");
+            push(codes, "(long long)(" + code + ")");
         } else if t == "u8" || t == "u16" || t == "u32" || t == "u64" {
-            g = cg_emit(g, "printf(\"%llu\", (unsigned long long)(" + code + "));");
+            push(fmts, "%llu");
+            push(codes, "(unsigned long long)(" + code + ")");
         } else if t == "float" {
-            g = cg_emit(g, "printf(\"%.6g\", " + code + ");");
+            push(fmts, "%.6g");
+            push(codes, code);
         } else if t == "bool" {
-            g = cg_emit(g, "printf(\"%s\", " + code + " ? \"true\" : \"false\");");
+            push(fmts, "%s");
+            push(codes, code + " ? \"true\" : \"false\"");
         } else if t == "str" {
+            push(fmts, "%s");
             if cg_is_fresh_str(g, arg) {
                 // A fresh str temp (a call/concat result) is
                 // owned once by this statement: bind it, print
@@ -7955,21 +7968,32 @@ fn cg_gen_print(g0: HCodegen, call: Node) -> HCodegen {
                 // program-side ASan check, Top-500 #101).
                 g.assign_counter = g.assign_counter + 1;
                 let n: int = g.assign_counter;
-                g = cg_emit(g, "{ char *__forge_print" + itoa(n) + " = " + code + "; printf(\"%s\", __forge_print" + itoa(n) + "); forge_free_str(__forge_print" + itoa(n) + "); }");
+                push(binds, "char *__forge_print" + itoa(n) + " = " + code + ";");
+                push(codes, "__forge_print" + itoa(n));
+                push(frees, "forge_free_str(__forge_print" + itoa(n) + ");");
             } else {
-                g = cg_emit(g, "printf(\"%s\", " + code + ");");
+                push(codes, code);
             }
         } else {
             fail("cannot print a value of type " + t);
         }
-        if idx < len(call.kids) - 1 {
-            g = cg_emit(g, "printf(\" \");");
-        }
         idx = idx + 1;
     }
+    let mut fmt: str = join(fmts, " ");
     if newline {
-        g = cg_emit(g, "printf(\"\\n\");");
+        fmt = fmt + "\\n";
     }
+    let mut stmt: str = "printf(\"" + fmt + "\"";
+    let mut ci: int = 0;
+    while ci < len(codes) {
+        stmt = stmt + ", " + codes[ci];
+        ci = ci + 1;
+    }
+    stmt = stmt + ");";
+    if len(binds) > 0 {
+        stmt = "{ " + join(binds, " ") + " " + stmt + " " + join(frees, " ") + " }";
+    }
+    g = cg_emit(g, stmt);
     return g;
 }
 

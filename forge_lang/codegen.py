@@ -21,6 +21,8 @@ from .opaques import (is_opaque_type, opaque_trait, opaque_c_name,
                       impls_for_trait)
 from .fixedints import (is_fixed_int, is_int_type, fixed_range,
                         FIXED_WIDTHS, FIXED_C_TYPES)
+# tuple_c_name has exactly one definition (.tuples) and one import
+# here; local re-imports that shadowed it were removed 22 Dec 2026.
 from .tuples import is_tuple_type, tuple_elems, tuple_c_name
 
 C_SCALAR = {"int": "long long", "float": "double", "bool": "bool", "str": "char *", "void": "void",
@@ -66,7 +68,7 @@ def c_type(t):
     # apart. The map is set by Codegen.__init__ (the compiler is
     # single-threaded and every compilation builds a Codegen).
     t = _resolve_newtype(t)
-    from .fntypes import is_fn_type, fn_c_name, fn_closure_name
+    from .fntypes import is_fn_type, fn_closure_name
     if is_fn_type(t):
         # A fn value is a closure struct {fn, env}, named by its
         # typedef (Top-500 #101); the trampoline typedef
@@ -83,7 +85,7 @@ def c_type(t):
     if is_readonly(t):
         # A view shares the underlying array's C layout.
         return c_type(readonly_inner(t))
-    from .tuples import is_tuple_type, tuple_c_name
+    from .tuples import is_tuple_type
     if is_tuple_type(t):
         return tuple_c_name(t)
     if t.startswith("[") and t.endswith("]"):
@@ -998,7 +1000,7 @@ class Codegen:
         arg_codes = self._call_arg_codes(
             self._default_filled_call(expr, params), params)
         temp_names = []
-        for (_pn, pt), code in zip(params, arg_codes):
+        for (_pn, pt), code in zip(params, arg_codes, strict=True):
             self.assign_counter += 1
             n = self.assign_counter
             temp = f"__forge_tcarg{n}"
@@ -1580,7 +1582,7 @@ class Codegen:
             params, payloads, variants = self.enum_templates[base]
             if len(args) != len(params) or "?" in args:
                 return None
-            bindings = dict(zip(params, args))
+            bindings = dict(zip(params, args, strict=True))
             return base, {v: (i, substitute_type(payloads[v], bindings) if payloads[v] is not None else None)
                           for i, v in enumerate(variants)}
         return None
@@ -1812,7 +1814,7 @@ class Codegen:
         # they never force an order. A cycle (a struct
         # containing itself through tuples) is infinitely
         # sized and fails here with a clear error.
-        from .tuples import find_tuples, tuple_elems, tuple_c_name
+        from .tuples import find_tuples, tuple_elems
         tuple_types = find_tuples(self.program, list(self._types.values()))
         # weak_upgrade returns (bool, [int]); a builtin call's
         # return type is spelled nowhere, so the tuple walk
@@ -4563,21 +4565,36 @@ class Codegen:
 
     def gen_print(self, call):
         newline = call.name == "println"
-        for idx, arg in enumerate(call.args):
+        # Atomic print: one printf for the whole statement.
+        # Per-arg printf let spawned threads interleave mid-line
+        # ("worker doneworker done 2\n 1", CI dad09b8 scope_demo).
+        # A single printf call is locked by libc, so the line
+        # lands whole; args still evaluate before the call.
+        fmts = []
+        codes = []
+        binds = []
+        frees = []
+        for arg in call.args:
             t = self.expr_type(arg)
             code = self.gen_expr(arg)
             if t == "int":
-                self.emit(f'printf("%lld", {code});')
+                fmts.append("%lld")
+                codes.append(code)
             elif is_fixed_int(t):
                 if t in ("i8", "i16", "i32"):
-                    self.emit(f'printf("%lld", (long long)({code}));')
+                    fmts.append("%lld")
+                    codes.append(f"(long long)({code})")
                 else:
-                    self.emit(f'printf("%llu", (unsigned long long)({code}));')
+                    fmts.append("%llu")
+                    codes.append(f"(unsigned long long)({code})")
             elif t == "float":
-                self.emit(f'printf("%.6g", {code});')
+                fmts.append("%.6g")
+                codes.append(code)
             elif t == "bool":
-                self.emit(f'printf("%s", {code} ? "true" : "false");')
+                fmts.append("%s")
+                codes.append(f'{code} ? "true" : "false"')
             elif t == "str":
+                fmts.append("%s")
                 if self.is_fresh_str(arg):
                     # A fresh str temp (a call/concat result) is
                     # owned once by this statement: bind it, print
@@ -4586,15 +4603,19 @@ class Codegen:
                     # program-side ASan check, Top-500 #101).
                     self.assign_counter += 1
                     n = self.assign_counter
-                    self.emit(f'{{ char *__forge_print{n} = {code}; printf("%s", __forge_print{n}); forge_free_str(__forge_print{n}); }}')
+                    binds.append(f"char *__forge_print{n} = {code};")
+                    codes.append(f"__forge_print{n}")
+                    frees.append(f"forge_free_str(__forge_print{n});")
                 else:
-                    self.emit(f'printf("%s", {code});')
+                    codes.append(code)
             else:
                 raise ForgeError(f"cannot print a value of type {t}", call.line, call.col)
-            if idx < len(call.args) - 1:
-                self.emit('printf(" ");')
-        if newline:
-            self.emit('printf("\\n");')
+        fmt = " ".join(fmts) + ("\\n" if newline else "")
+        args = "".join(f", {c}" for c in codes)
+        stmt = f'printf("{fmt}"{args});'
+        if binds:
+            stmt = "{ " + " ".join(binds) + " " + stmt + " " + " ".join(frees) + " }"
+        self.emit(stmt)
 
     def _is_simple_lvalue(self, expr):
         """True for a Var, or a FieldAccess/TupleIndex/Index rooted
@@ -4710,7 +4731,7 @@ class Codegen:
         """
         from .fntypes import is_fn_type
         arg_codes = []
-        for a, (_pn, pt) in zip(expr.args, params):
+        for a, (_pn, pt) in zip(expr.args, params, strict=False):
             code = self.gen_expr(a)
             if self.expr_type(a) == "never":
                 code = self.never_wrap(code, pt)
@@ -5561,7 +5582,7 @@ class Codegen:
                                 for (m, params, ret, _l, _c) in td.methods}
                 params, ret = sigs[expr.method]
                 arg_codes = []
-                for a, (_pn, pt) in zip(expr.args, params):
+                for a, (_pn, pt) in zip(expr.args, params, strict=True):
                     code = self.gen_expr(a)
                     if pt == "str" and not self.is_fresh_str(a):
                         code = f"forge_copy_str({code})"
