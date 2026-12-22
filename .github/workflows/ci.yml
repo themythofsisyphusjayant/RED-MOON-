@@ -10,20 +10,49 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies
         # tools/simulate_cuda.py needs numpy (half-precision matmul).
-        # Everything else in the suite is stdlib.
-        run: pip install numpy
-      - name: Compiler test suite
+        # ruff and mypy enforce lint, py3.10 syntax, and typing gates.
+        run: pip install numpy ruff mypy
+      - name: Lint and Python 3.10 syntax check
+        run: |
+          ruff check forge_lang/ forge.py
+          ruff check --target-version py310 --select E9 forge_lang/ forge.py tools/ tests/
+      - name: Type check (forge_lang)
+        run: mypy
+      - name: Specs drift check
+        run: python3 tools/gen_specs.py --check
+      - name: Compiler test suite (strict proofs)
+        env:
+          QASIDA_STRICT_PROOFS: "1"
         run: python3 forge.py test
+      - name: Core standalone regression tests
+        env:
+          QASIDA_STRICT_PROOFS: "1"
+        run: |
+          python3 tests/test_runtime_extract_v1.py
+          python3 tests/test_pkg_remote_v1.py
+          python3 tests/test_specs_v1.py
+          python3 tests/test_effects_v1.py
+          python3 tests/test_loopproof_negative_v1.py
+          python3 tests/test_agent_skill_v1.py
+          python3 tests/lsp_smoke.py
+          python3 tests/test_fences_v1.py
       - name: Bootstrap parity (Python vs hosted emit)
         # The hosted binary embeds the C runtime header at build time,
         # so any change to forge_lang/runtime/*.h or the emitter makes
         # Python output diverge until the binary is rebuilt
         # (tools/bootstrap_check.py --rebuild, a release-time step).
         run: python3 tools/bootstrap_check.py
-      - name: Formatter check
+      - name: Formatter check (advisory — existing corpus has legacy formatting)
         run: |
+          unfmt=0
           for f in examples/*.fg forge_lang/stdlib/*.fg; do
-            python3 forge.py fmt "$f" --check || echo "unformatted: $f"
+            if ! python3 forge.py fmt "$f" --check >/dev/null 2>&1; then
+              echo "unformatted: $f"
+              unfmt=$((unfmt + 1))
+            fi
           done
+          echo "advisory: $unfmt unformatted file(s)"
       - name: Ecosystem example
+        env:
+          QASIDA_STRICT_PROOFS: "1"
         run: python3 forge.py run examples/ecosystem/word_stats.fg

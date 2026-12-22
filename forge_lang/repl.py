@@ -20,8 +20,8 @@ import subprocess
 import sys
 import tempfile
 
-from .errors import ForgeError
 from .compiler import compile_file
+from .errors import ForgeError
 
 
 def build_program(defs, expr=None):
@@ -50,7 +50,6 @@ def run_program(source):
         # importing the CLI's argparse machinery here.
         from .compiler import _cc_flags as _cff
         from .compiler import compile_file as _cf
-        from .errors import ForgeError as _FE
         c_source, _ = _cf(src)
         c_path = os.path.join(td, "prog.c")
         exe = os.path.join(td, "prog")
@@ -61,13 +60,13 @@ def run_program(source):
         # hardcoded "cc" instead of honoring QASIDA_CC.
         try:
             cc = subprocess.run(_cff("safe") + ["-o", exe, c_path, "-lm"],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, check=False)
         except FileNotFoundError:
             return 1, "", ("C compiler 'cc' not found "
                            "(set QASIDA_CC to your compiler)\n")
         if cc.returncode != 0:
             return 1, "", f"C compiler failed:\n{cc.stderr}"
-        proc = subprocess.run([exe], capture_output=True, text=True)
+        proc = subprocess.run([exe], capture_output=True, text=True, check=False)
         return proc.returncode, proc.stdout, proc.stderr
 
 

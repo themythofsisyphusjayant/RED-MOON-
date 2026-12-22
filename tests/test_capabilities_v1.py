@@ -663,13 +663,13 @@ def main():
             ROOT, "forge_lang", "stdlib", "*.fg"))):
         with open(path) as f:
             text = f.read()
-        m = re.search(r"^capabilities ([a-z, ]+);", text, re.M)
+        m = re.search(r"^capabilities ([a-z, ]+);", text, re.MULTILINE)
         if m:
             directive_files.append(
                 (os.path.basename(path), m.group(1)))
-            governed += len(re.findall(r"^fn ", text, re.M))
+            governed += len(re.findall(r"^fn ", text, re.MULTILINE))
         clauses += len(re.findall(r"^    capabilities ",
-                                  text, re.M))
+                                  text, re.MULTILINE))
     check("11 stdlib files carry a capabilities directive "
           "(77 functions governed)",
           directive_files == ADOPT_FILES

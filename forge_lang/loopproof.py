@@ -50,7 +50,9 @@ stay). It never raises on user code; generate() additionally
 treats any unexpected failure as "no proofs".
 """
 
+import os
 import re
+import sys
 
 from . import ast_nodes as A
 
@@ -59,6 +61,28 @@ FAIL_MSG = 'forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS)'
 # Interval magnitudes are capped so the Python analysis and the
 # hosted Qasida mirror agree exactly (Qasida ints are 64-bit).
 _CAP = 1 << 40
+
+
+def handle_proof_error(label, exc):
+    """Centralized handler for proof-pass exceptions.
+
+    End-user builds stay total (keep runtime checks on failure), while
+    QASIDA_STRICT_PROOFS=1 re-raises so tests/CI catch internal compiler
+    bugs and QASIDA_DEBUG_PROOFS=1 logs the failure to stderr.
+    """
+    if os.environ.get("QASIDA_STRICT_PROOFS") == "1":
+        raise exc
+    if os.environ.get("QASIDA_DEBUG_PROOFS") == "1":
+        print(f"qasida: loopproof warning ({label}): {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+
+
+def _proof_call(label, default, fn, *args):
+    try:
+        return fn(*args)
+    except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
+        handle_proof_error(label, exc)
+        return default
 
 
 # ------------------------------------------------------------------
@@ -77,10 +101,7 @@ def _is_len_of(node, arr):
     """len(a) in either spelling: len(a) or a.len()."""
     if isinstance(node, A.Call) and node.name == "len" and len(node.args) == 1:
         return _is_var(node.args[0], arr)
-    if isinstance(node, A.MethodCall) and node.method == "len" \
-            and not node.args and _is_var(node.base, arr):
-        return True
-    return False
+    return bool(isinstance(node, A.MethodCall) and node.method == "len" and not node.args and _is_var(node.base, arr))
 
 
 def _c_expr(node):
@@ -193,11 +214,7 @@ def _write_sites(node, name):
     """Assign/Let/For nodes in `node`'s subtree that bind `name`."""
     out = []
     for n in _walk(node):
-        if isinstance(n, A.Assign) and n.name == name:
-            out.append(n)
-        elif isinstance(n, A.Let) and n.name == name:
-            out.append(n)
-        elif isinstance(n, A.For) and n.name == name:
+        if isinstance(n, A.Assign) and n.name == name or isinstance(n, A.Let) and n.name == name or isinstance(n, A.For) and n.name == name:
             out.append(n)
     return out
 
@@ -368,9 +385,7 @@ def _interval(node, env):
 def _is_len_call(node):
     if isinstance(node, A.Call) and node.name == "len" and len(node.args) == 1:
         return True
-    if isinstance(node, A.MethodCall) and node.method == "len" and not node.args:
-        return True
-    return False
+    return bool(isinstance(node, A.MethodCall) and node.method == "len" and not node.args)
 
 
 # B2: condition facts for If-arm narrowing (mirrors codegen.py
@@ -596,7 +611,7 @@ def _loop_counter_facts(stmt, stmts, pos, env):
                 return None
             if _entry_stale(stmts, _k, pos, ctr):
                 return None
-            elo, ehi = _interval(w.expr, env)
+            _elo, ehi = _interval(w.expr, env)
             if ehi is None:
                 return None
             if ehi <= l_lo:
@@ -806,9 +821,7 @@ def _array_ok(body, arr):
         return False
     if _has_push(body):
         return False
-    if _has_spawn_or_defer(body):
-        return False
-    return True
+    return not _has_spawn_or_defer(body)
 
 
 def _guard_for_bound(kind, arr, bound, entry_lit, env):
@@ -863,7 +876,7 @@ def _try_h1(stmt, stmts, pos, env):
     if not _counter_discipline(body, ctr, "+"):
         return []
     # Bound form.
-    if isinstance(bound_expr, A.Call) or isinstance(bound_expr, A.MethodCall):
+    if isinstance(bound_expr, (A.Call, A.MethodCall)):
         bound_kind = "len"
     elif _is_intlit(bound_expr):
         bound_kind = "lit"
@@ -915,9 +928,8 @@ def _candidate_arrays(body, ctr):
             rec(node.base.base)
             return
         if isinstance(node, A.Index) and isinstance(node.base, A.Var) \
-                and _is_var(node.index, ctr):
-            if node.base.name not in out:
-                out.append(node.base.name)
+                and _is_var(node.index, ctr) and node.base.name not in out:
+            out.append(node.base.name)
         for c in _children(node):
             rec(c)
 
@@ -1247,7 +1259,7 @@ def _try_r1(stmt, stmts, pos, env):
             for sp, s in enumerate(body.stmts):
                 if sp < p_inc or sp > p_reset:
                     uses = _collect_uses(
-                        s, arr, lambda ix: _is_var(ix, idx))
+                        s, arr, lambda ix, _idx=idx: _is_var(ix, _idx))
                     ids.extend(id(u) for u in uses)
             if ids:
                 guard = f"if ({wcode} > ({arr}).len) {FAIL_MSG};"
@@ -1438,7 +1450,7 @@ def _try_r2(ix, env, loops, covered, guards, plain, idx_guards,
     ctx = _loop_ctx(loops, arr, env)
     if ctx is None:
         return False
-    loop, body = ctx
+    _loop, body = ctx
     if isinstance(nnode, A.Var) and _write_sites(body, nnode.name):
         return False
     covered.add(id(ix))
@@ -1517,7 +1529,7 @@ def _try_r3(ix, env, loops, covered, guards, plain, idx_guards,
     ctx = _loop_ctx(loops, arr, env)
     if ctx is None:
         return False
-    loop, body = ctx
+    _loop, body = ctx
     if isinstance(nnode, A.Var) and _write_sites(body, nnode.name):
         return False
     ncode = _c_expr(nnode)
@@ -1568,7 +1580,7 @@ def _try_r5(ix, env, loops, covered, guards, plain, idx_guards,
         return False
     guard = f"if ({hi} >= ({arr}).len) {FAIL_MSG};"
     if loops:
-        loop, body = loops[-1], loops[-1].body
+        body = loops[-1].body
         if not _array_ok(body, arr):
             return False
         covered.add(id(ix))
@@ -1650,9 +1662,7 @@ def _o1_plain(node, env):
     alo, _ahi = _interval(node.left, env)
     contains_neg1 = (dlo is None or dlo <= -1) \
         and (dhi is None or dhi >= -1)
-    if alo is None and contains_neg1:
-        return False
-    return True
+    return not (alo is None and contains_neg1)
 
 
 def _scan_o1_uses(node, env, plain):
@@ -1676,9 +1686,8 @@ def _scan_o1_uses(node, env, plain):
         _scan_o1_uses(node.base.index, env, plain)
         _scan_o1_uses(node.base.base, env, plain)
         return
-    if isinstance(node, (A.BinOp, A.UnaryOp)):
-        if _o1_plain(node, env):
-            plain.add(id(node))
+    if isinstance(node, (A.BinOp, A.UnaryOp)) and _o1_plain(node, env):
+        plain.add(id(node))
     for c in _children(node):
         _scan_o1_uses(c, env, plain)
 
@@ -1753,37 +1762,25 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
         loop_runs = {}
     for pos, stmt in enumerate(stmts):
         if isinstance(stmt, A.While):
-            triples = []
-            try:
-                triples = _try_h1(stmt, stmts, pos, env)
-                if not triples:
-                    triples = _try_h1d(stmt, stmts, pos, env)
-            except Exception:
-                triples = []
+            def _try_h1_pair(s=stmt, st=stmts, p=pos, e=env):
+                return _try_h1(s, st, p, e) or _try_h1d(s, st, p, e)
+            triples = _proof_call("h1/h1d", [], _try_h1_pair)
             for ids, g in triples:
                 covered.update(ids)
                 if g is not None:
                     guards.setdefault(id(stmt), []).append(g)
             # B2 R1 (independent shape — a loop can be H1 and R1).
-            try:
-                for ids, g in _try_r1(stmt, stmts, pos, env):
-                    covered.update(ids)
-                    if g is not None:
-                        guards.setdefault(id(stmt), []).append(g)
-            except Exception:
-                pass
+            for ids, g in _proof_call("r1-while", [], _try_r1, stmt, stmts, pos, env):
+                covered.update(ids)
+                if g is not None:
+                    guards.setdefault(id(stmt), []).append(g)
             # Fix 2 (b): record whether this loop provably runs
             # >= 1 iteration at first entry (env at the loop
             # statement). Fix 2 (a2): scan the cond's bound
             # BinOp(s) with the pre-loop env.
-            try:
-                loop_runs[id(stmt)] = _loop_runs_entry(stmt, env)
-            except Exception:
-                loop_runs[id(stmt)] = False
-            try:
-                _scan_o1_cond(stmt, env, plain)
-            except Exception:
-                pass
+            loop_runs[id(stmt)] = _proof_call(
+                "loop-runs-while", False, _loop_runs_entry, stmt, env)
+            _proof_call("scan-o1-cond", None, _scan_o1_cond, stmt, env, plain)
             # Recurse into the body on the loop-body env.
             benv = _body_env(stmt, stmts, pos, env)
             _analyze_block(stmt.body.stmts, benv, covered, guards,
@@ -1791,27 +1788,18 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
             # Post-loop counter fact (R4) + stale intervals.
             _apply_loop_exit(stmt, stmts, pos, env)
         elif isinstance(stmt, A.For):
-            triples = []
-            try:
-                triples = _try_h2(stmt, env)
-            except Exception:
-                triples = []
+            triples = _proof_call("h2", [], _try_h2, stmt, env)
             for ids, g in triples:
                 covered.update(ids)
                 if g is not None:
                     guards.setdefault(id(stmt), []).append(g)
-            try:
-                for ids, g in _try_r1(stmt, stmts, pos, env):
-                    covered.update(ids)
-                    if g is not None:
-                        guards.setdefault(id(stmt), []).append(g)
-            except Exception:
-                pass
+            for ids, g in _proof_call("r1-for", [], _try_r1, stmt, stmts, pos, env):
+                covered.update(ids)
+                if g is not None:
+                    guards.setdefault(id(stmt), []).append(g)
             # Fix 2 (b): entry verdict for the For loop.
-            try:
-                loop_runs[id(stmt)] = _loop_runs_entry(stmt, env)
-            except Exception:
-                loop_runs[id(stmt)] = False
+            loop_runs[id(stmt)] = _proof_call(
+                "loop-runs-for", False, _loop_runs_entry, stmt, env)
             benv = _body_env(stmt, stmts, pos, env)
             _analyze_block(stmt.body.stmts, benv, covered, guards,
                            plain, idx_guards, loops + [stmt], loop_runs)
@@ -1821,23 +1809,14 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
         elif isinstance(stmt, A.If):
             # B2: scan the condition (evaluated once, current env),
             # then analyse each arm with the condition's facts.
-            try:
-                _scan_r_uses(stmt.cond, env, loops, covered, guards,
-                             plain, idx_guards, loop_runs)
-            except Exception:
-                pass
+            _proof_call("scan-r-if", None, _scan_r_uses, stmt.cond, env, loops,
+                        covered, guards, plain, idx_guards, loop_runs)
             # B3: same site for the O1 scan.
-            try:
-                _scan_o1_uses(stmt.cond, env, plain)
-            except Exception:
-                pass
+            _proof_call("scan-o1-if", None, _scan_o1_uses, stmt.cond, env, plain)
             # B3 (O1-S2b): post-reset union fact, read on the
             # pre-If env; applied after the arms drop idx's
             # interval.
-            try:
-                reset = _reset_fact(stmt, env)
-            except Exception:
-                reset = None
+            reset = _proof_call("reset-fact", None, _reset_fact, stmt, env)
             then_env = env.copy()
             fact = _cond_fact_lp(stmt.cond, env, True)
             if fact is not None:
@@ -1856,28 +1835,16 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
             if reset is not None:
                 env.set_interval(reset[0], reset[1])
         elif isinstance(stmt, A.Let):
-            try:
-                _scan_r_uses(stmt, env, loops, covered, guards, plain,
-                             idx_guards, loop_runs)
-            except Exception:
-                pass
-            try:
-                _scan_o1_uses(stmt, env, plain)
-            except Exception:
-                pass
+            _proof_call("scan-r-let", None, _scan_r_uses, stmt, env, loops,
+                        covered, guards, plain, idx_guards, loop_runs)
+            _proof_call("scan-o1-let", None, _scan_o1_uses, stmt, env, plain)
             _apply_let(stmt, env)
             # Nested blocks inside the init expr cannot exist
             # (exprs hold no blocks), nothing to recurse into.
         elif isinstance(stmt, A.Assign):
-            try:
-                _scan_r_uses(stmt, env, loops, covered, guards, plain,
-                             idx_guards, loop_runs)
-            except Exception:
-                pass
-            try:
-                _scan_o1_uses(stmt, env, plain)
-            except Exception:
-                pass
+            _proof_call("scan-r-assign", None, _scan_r_uses, stmt, env, loops,
+                        covered, guards, plain, idx_guards, loop_runs)
+            _proof_call("scan-o1-assign", None, _scan_o1_uses, stmt, env, plain)
             rhs_iv = _interval(stmt.expr, env)
             mf = _mod_fact(stmt.expr, env)
             env.set_interval(stmt.name, rhs_iv)
@@ -1893,15 +1860,9 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
             # Any other statement: scan its own expressions, recurse
             # into nested blocks on copies, then drop intervals of
             # vars it writes.
-            try:
-                _scan_r_uses(stmt, env, loops, covered, guards, plain,
-                             idx_guards, loop_runs)
-            except Exception:
-                pass
-            try:
-                _scan_o1_uses(stmt, env, plain)
-            except Exception:
-                pass
+            _proof_call("scan-r-stmt", None, _scan_r_uses, stmt, env, loops,
+                        covered, guards, plain, idx_guards, loop_runs)
+            _proof_call("scan-o1-stmt", None, _scan_o1_uses, stmt, env, plain)
             for child in _children(stmt):
                 if isinstance(child, A.Block):
                     _analyze_block(child.stmts, env.copy(), covered,
@@ -2036,14 +1997,15 @@ def analyze_program(program):
             loop_runs = {}
             _analyze_block(body.stmts, env, covered, guards, plain,
                            idx_guards, loop_runs=loop_runs)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
             # Totality: a failure in one function must never break
             # compilation of the rest (its loops simply keep checks).
+            handle_proof_error(f"analyze_program:{getattr(fn, 'name', '?')}", exc)
             continue
     # De-dup guard lists, preserving order.
-    for k in guards:
+    for k, items in guards.items():
         seen = []
-        for g in guards[k]:
+        for g in items:
             if g not in seen:
                 seen.append(g)
         guards[k] = seen
@@ -2316,9 +2278,8 @@ def _ivdep_loop_ok(loop, fresh, let_nodes):
         return False
     # IV-G5b: every other Var in the index is not written in the body.
     for n in _walk(idx):
-        if isinstance(n, A.Var) and n.name != v:
-            if _write_sites(body, n.name):
-                return False
+        if isinstance(n, A.Var) and n.name != v and _write_sites(body, n.name):
+            return False
     # IV-G11: no cross-iteration scalar writes. Every Assign in the
     # body is the increment, or targets a name whose exactly one Let
     # in the whole function sits inside this body subtree.
@@ -2349,6 +2310,7 @@ def analyze_ivdep(program):
                 if isinstance(node, A.While) \
                         and _ivdep_loop_ok(node, fresh, let_nodes):
                     out.add(id(node))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
+            handle_proof_error(f"analyze_ivdep:{getattr(fn, 'name', '?')}", exc)
             continue
     return out

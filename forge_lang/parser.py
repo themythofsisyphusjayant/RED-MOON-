@@ -4,9 +4,9 @@ Precedence: || -> && -> == != -> < <= > >= -> + - -> * / % -> unary -> postfix -
 Postfix: indexing a[i], cast expr as float
 """
 
+from . import ast_nodes as A
 from .errors import ForgeError
 from .lexer import tokenize
-from . import ast_nodes as A
 
 # Top-500 #70 (comptime if): the fixed predicate set. Valued atoms
 # compare a compile-time fact against one of the listed values;

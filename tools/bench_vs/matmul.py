@@ -1,4 +1,5 @@
 import time
+
 n = 128
 a = [1.0] * (n * n)
 b = [2.0] * (n * n)

@@ -40,8 +40,10 @@ which compiles the emitted .cu with gcc and runs each "thread"
 serially. Real GPU execution is the pending Kaggle gate.
 """
 
-from .errors import ForgeError
+import math
+
 from . import ast_nodes as A
+from .errors import ForgeError
 
 THREADS_PER_BLOCK = 256
 
@@ -112,7 +114,7 @@ class _Kernel:
         self.scalars = []
 
     def kernel_name(self):
-        return "__forge_kernel_%d" % self.index
+        return f"__forge_kernel_{self.index}"
 
     def param_list(self):
         """C parameter declarations, in launch order."""
@@ -120,19 +122,19 @@ class _Kernel:
         for name, t, access in self.arrays:
             elem = ARRAY_ELEM_C_TYPE[t]
             const = "const " if access == "read" else ""
-            parts.append("%s%s *%s" % (const, elem, name))
+            parts.append(f"{const}{elem} *{name}")
         for name, t in self.scalars:
-            parts.append("%s %s" % (SCALAR_C_TYPE[t], name))
-        parts.append("long long __forge_start_%d" % self.index)
-        parts.append("long long __forge_end_%d" % self.index)
+            parts.append(f"{SCALAR_C_TYPE[t]} {name}")
+        parts.append(f"long long __forge_start_{self.index}")
+        parts.append(f"long long __forge_end_{self.index}")
         return ", ".join(parts)
 
     def arg_list(self, dev_names):
         """C launch arguments (device pointers + scalars + bounds)."""
         args = [dev_names[name] for name, _t, _a in self.arrays]
         args += [name for name, _t in self.scalars]
-        args.append("__forge_start_%d" % self.index)
-        args.append("__forge_end_%d" % self.index)
+        args.append(f"__forge_start_{self.index}")
+        args.append(f"__forge_end_{self.index}")
         return ", ".join(args)
 
 
@@ -234,8 +236,8 @@ class CudaGen:
         if t in ("int", "float", "bool", "void", "[int]", "[float]"):
             return
         self._err(
-            "type '%s' is not supported by the CUDA backend in v1 "
-            "(int, float, bool, [int], [float] only)" % t, node)
+            f"type '{t}' is not supported by the CUDA backend in v1 "
+            "(int, float, bool, [int], [float] only)", node)
 
     def _collect_lets(self, node, ftypes, fn):
         """Record every `let` in the function (in source order).
@@ -247,14 +249,13 @@ class CudaGen:
         if isinstance(node, A.Let):
             t = node.ann if node.ann is not None else self._expr_type(node.expr, ftypes, fn)
             if t is None:
-                self._err("could not determine the type of '%s'" % node.name, node)
+                self._err(f"could not determine the type of '{node.name}'", node)
             self._check_type_supported(t, node)
             if node.name in ftypes and ftypes[node.name] != t:
                 self._err(
-                    "variable '%s' is declared with two different types "
-                    "in one function ('%s' and '%s'); shadowing with a "
-                    "different type is not supported in v1"
-                    % (node.name, ftypes[node.name], t), node)
+                    f"variable '{node.name}' is declared with two different types "
+                    f"in one function ('{ftypes[node.name]}' and '{t}'); shadowing with a "
+                    "different type is not supported in v1", node)
             ftypes[node.name] = t
         for v in vars(node).values():
             if isinstance(v, list):
@@ -310,7 +311,7 @@ class CudaGen:
                 return
             t = ftypes.get(name)
             if t is None:
-                self._err("could not determine the type of '%s'" % name, node)
+                self._err(f"could not determine the type of '{name}'", node)
             if _is_array_type(t):
                 prev = free_arrays.get(name)
                 if prev is None:
@@ -322,8 +323,8 @@ class CudaGen:
                     free_scalars.append(name)
             else:
                 self._err(
-                    "variable '%s' has type '%s', which cannot be passed "
-                    "to a kernel in v1" % (name, t), node)
+                    f"variable '{name}' has type '{t}', which cannot be passed "
+                    "to a kernel in v1", node)
 
         def walk_expr(expr):
             if isinstance(expr, A.Var):
@@ -455,13 +456,13 @@ class CudaGen:
             if t is None:
                 t = self.types.get(id(node))
             if t is None:
-                self._err("could not determine the type of '%s'" % node.name, node)
+                self._err(f"could not determine the type of '{node.name}'", node)
             return t
         if isinstance(node, A.Index):
             bt = self._expr_type(node.base, ftypes, fn)
             et = _elem_type(bt)
             if et is None:
-                self._err("cannot index a value of type '%s'" % bt, node)
+                self._err(f"cannot index a value of type '{bt}'", node)
             return et
         if isinstance(node, A.BinOp):
             if node.op in ("<", "<=", ">", ">=", "==", "!=", "&&", "||",
@@ -471,12 +472,12 @@ class CudaGen:
             rt = self._expr_type(node.right, ftypes, fn)
             if lt != rt:
                 self._err(
-                    "mixed-type arithmetic ('%s' and '%s') is not "
-                    "supported by the CUDA backend in v1" % (lt, rt), node)
+                    f"mixed-type arithmetic ('{lt}' and '{rt}') is not "
+                    "supported by the CUDA backend in v1", node)
             if lt not in ("int", "float"):
                 self._err(
-                    "arithmetic on type '%s' is not supported by the "
-                    "CUDA backend in v1" % lt, node)
+                    f"arithmetic on type '{lt}' is not supported by the "
+                    "CUDA backend in v1", node)
             return lt
         if isinstance(node, A.UnaryOp):
             if node.op == "!":
@@ -493,8 +494,7 @@ class CudaGen:
             if node.name in self.funcs:
                 return self.funcs[node.name].ret
             self._err(
-                "builtin '%s' is not supported by the CUDA backend in v1"
-                % node.name, node)
+                f"builtin '{node.name}' is not supported by the CUDA backend in v1", node)
         if isinstance(node, A.ArrayLit):
             # Top-500 #106: a synthetic pack literal carries its
             # declared element type (an empty pack has no element
@@ -502,14 +502,14 @@ class CudaGen:
             # from its first element as before.
             elem_type = getattr(node, "elem_type", None)
             if elem_type is not None:
-                return "[%s]" % elem_type
+                return f"[{elem_type}]"
             if not node.elems:
                 return None  # empty literal: type comes from the annotation
             et = self._expr_type(node.elems[0], ftypes, fn)
-            return "[%s]" % et
+            return f"[{et}]"
         self._err(
-            "expression of type '%s' is not supported by the CUDA "
-            "backend in v1" % type(node).__name__, node)
+            f"expression of type '{type(node).__name__}' is not supported by the CUDA "
+            "backend in v1", node)
 
     # ------------------------------------------------------------------
     # C emission. `mode` is "host" or "kernel". The emitter keeps a
@@ -527,7 +527,7 @@ class CudaGen:
         self.out.append("    " * self.indent + line)
 
     def _c_float(self, v):
-        if v != v or v in (float("inf"), float("-inf")):
+        if not math.isfinite(v):
             raise ForgeError("cuda: non-finite float literal is not supported")
         return repr(float(v))
 
@@ -543,7 +543,7 @@ class CudaGen:
             elif ch == "\t":
                 out.append("\\t")
             elif ord(ch) < 32:
-                out.append("\\x%02x" % ord(ch))
+                out.append(f"\\x{ord(ch):02x}")
             else:
                 out.append(ch)
         out.append('"')
@@ -553,7 +553,7 @@ class CudaGen:
         for scope in reversed(self.scopes):
             if name in scope:
                 return scope[name]
-        self._err("undefined variable '%s'" % name, node)
+        self._err(f"undefined variable '{name}'", node)
 
     def _fill_args(self, call):
         """Top-500 #104/#105: the call's args in declared parameter
@@ -573,7 +573,7 @@ class CudaGen:
 
     def gen_expr(self, node, mode):
         if isinstance(node, A.IntLit):
-            return "%dLL" % node.value
+            return f"{node.value}LL"
         if isinstance(node, A.FloatLit):
             return self._c_float(node.value)
         if isinstance(node, A.BoolLit):
@@ -587,8 +587,8 @@ class CudaGen:
             t = self._lookup(node.name, node)
             if mode == "kernel" and _is_array_type(t):
                 self._err(
-                    "array '%s' cannot be used as a value inside a kernel "
-                    "in v1 (index it instead)" % node.name, node)
+                    f"array '{node.name}' cannot be used as a value inside a kernel "
+                    "in v1 (index it instead)", node)
             if mode == "kernel" and t == "str":
                 self._err("strings are not supported inside 'parallel "
                           "for' in v1", node)
@@ -601,31 +601,31 @@ class CudaGen:
                     "nested arrays)", node)
             bt = self._lookup(node.base.name, node.base)
             if not _is_array_type(bt):
-                self._err("cannot index a value of type '%s'" % bt, node)
+                self._err(f"cannot index a value of type '{bt}'", node)
             idx = self.gen_expr(node.index, mode)
             if mode == "kernel":
-                return "%s[%s]" % (node.base.name, idx)
-            return "%s.data[%s]" % (node.base.name, idx)
+                return f"{node.base.name}[{idx}]"
+            return f"{node.base.name}.data[{idx}]"
         if isinstance(node, A.BinOp):
             op = {"and": "&&", "or": "||"}.get(node.op, node.op)
             left = self.gen_expr(node.left, mode)
             right = self.gen_expr(node.right, mode)
-            return "(%s %s %s)" % (left, op, right)
+            return f"({left} {op} {right})"
         if isinstance(node, A.UnaryOp):
             inner = self.gen_expr(node.expr, mode)
             if node.op == "!":
-                return "(!%s)" % inner
-            return "(-%s)" % inner
+                return f"(!{inner})"
+            return f"(-{inner})"
         if isinstance(node, A.Cast):
             inner = self.gen_expr(node.expr, mode)
             if node.target == "int":
-                return "((long long)(%s))" % inner
+                return f"((long long)({inner}))"
             if node.target == "float":
-                return "((double)(%s))" % inner
+                return f"((double)({inner}))"
             if node.target == "bool":
-                return "((bool)(%s))" % inner
-            self._err("cast to '%s' is not supported by the CUDA "
-                      "backend in v1" % node.target, node)
+                return f"((bool)({inner}))"
+            self._err(f"cast to '{node.target}' is not supported by the CUDA "
+                      "backend in v1", node)
         if isinstance(node, A.Call):
             if node.name == "len":
                 if mode == "kernel":
@@ -633,16 +633,16 @@ class CudaGen:
                               "v1 (pass the length as a scalar)", node)
                 if len(node.args) != 1 or not isinstance(node.args[0], A.Var):
                     self._err("len() takes one array variable in v1", node)
-                return "%s.len" % node.args[0].name
+                return f"{node.args[0].name}.len"
             if node.name in self.funcs:
                 if mode == "kernel":
                     self._err("function calls are not supported inside "
                               "'parallel for' in v1", node)
                 args = ", ".join(self.gen_expr(a, mode)
                                  for a in self._fill_args(node))
-                return "%s(%s)" % (node.name, args)
-            self._err("builtin '%s' is not supported by the CUDA "
-                      "backend in v1" % node.name, node)
+                return f"{node.name}({args})"
+            self._err(f"builtin '{node.name}' is not supported by the CUDA "
+                      "backend in v1", node)
         if isinstance(node, A.ArrayLit):
             if mode == "kernel":
                 self._err("array literals (heap allocation) are not "
@@ -657,14 +657,14 @@ class CudaGen:
             # and rejects taking the address of a temporary array
             # (v2 hardware run, 29 Nov 2026). _emit drains the hoist
             # just before the statement that uses this literal.
-            name = "__qasida_lit_%d" % self.lit_counter
+            name = f"__qasida_lit_{self.lit_counter}"
             self.lit_counter += 1
             self.pending_hoists.append(
-                "static const %s %s[] = {%s};" % (elem, name, vals))
-            return "%s(%s, %d)" % (ARRAY_FROM[et], name, len(node.elems))
+                f"static const {elem} {name}[] = {{{vals}}};")
+            return f"{ARRAY_FROM[et]}({name}, {len(node.elems)})"
         self._err(
-            "expression of type '%s' is not supported by the CUDA "
-            "backend in v1" % type(node).__name__, node)
+            f"expression of type '{type(node).__name__}' is not supported by the CUDA "
+            "backend in v1", node)
 
     def _scope_flat(self):
         flat = {}
@@ -690,42 +690,40 @@ class CudaGen:
             t = stmt.ann if stmt.ann is not None else self._expr_type(
                 stmt.expr, self._scope_flat(), self.fn)
             if t is None:
-                self._err("could not determine the type of '%s'" % stmt.name, stmt)
+                self._err(f"could not determine the type of '{stmt.name}'", stmt)
             self._check_type_supported(t, stmt)
             if mode == "kernel" and _is_array_type(t):
                 self._err(
-                    "array-typed local '%s' is not supported inside "
+                    f"array-typed local '{stmt.name}' is not supported inside "
                     "'parallel for' in v1 (arrays live outside the "
-                    "kernel; index them instead)" % stmt.name, stmt)
+                    "kernel; index them instead)", stmt)
             if mode == "kernel" and t == "str":
                 self._err("strings are not supported inside 'parallel "
                           "for' in v1", stmt)
             if getattr(stmt, "rebind", False):
                 # Top-500 #494: a same-scope rebind lowers to Assign,
                 # not a second C declaration (which would not compile).
-                self._emit("%s = %s;" % (stmt.name, self.gen_expr(stmt.expr, mode)))
+                self._emit(f"{stmt.name} = {self.gen_expr(stmt.expr, mode)};")
                 return
             if _is_array_type(t):
                 if mode == "kernel":
-                    self._err("array-typed local '%s' is not supported "
-                              "inside 'parallel for' in v1" % stmt.name, stmt)
+                    self._err(f"array-typed local '{stmt.name}' is not supported "
+                              "inside 'parallel for' in v1", stmt)
                 if self.fn.name == "main" and len(self.scopes) == 2:
                     # Top-level array in main: freed at the end of main.
                     self.fn_arrays.append((stmt.name, t))
                 self.scopes[-1][stmt.name] = t
-                self._emit("%s %s = %s;" % (
-                    ARRAY_C_TYPE[t], stmt.name, self.gen_expr(stmt.expr, mode)))
+                self._emit(f"{ARRAY_C_TYPE[t]} {stmt.name} = {self.gen_expr(stmt.expr, mode)};")
                 return
             self.scopes[-1][stmt.name] = t
-            self._emit("%s %s = %s;" % (
-                SCALAR_C_TYPE[t], stmt.name, self.gen_expr(stmt.expr, mode)))
+            self._emit(f"{SCALAR_C_TYPE[t]} {stmt.name} = {self.gen_expr(stmt.expr, mode)};")
             return
         if isinstance(stmt, A.Assign):
             t = self._lookup(stmt.name, stmt)
             if mode == "kernel" and _is_array_type(t):
-                self._err("array '%s' cannot be assigned inside a kernel "
-                          "in v1" % stmt.name, stmt)
-            self._emit("%s = %s;" % (stmt.name, self.gen_expr(stmt.expr, mode)))
+                self._err(f"array '{stmt.name}' cannot be assigned inside a kernel "
+                          "in v1", stmt)
+            self._emit(f"{stmt.name} = {self.gen_expr(stmt.expr, mode)};")
             return
         if isinstance(stmt, A.IndexAssign):
             base = stmt.base
@@ -736,13 +734,13 @@ class CudaGen:
                           "through by the CUDA backend in v1", stmt)
             bt = self._lookup(base.name, base)
             if not _is_array_type(bt):
-                self._err("cannot index-assign a value of type '%s'" % bt, stmt)
+                self._err(f"cannot index-assign a value of type '{bt}'", stmt)
             # Rebuild the full index chain text (base[idx] / base.data[idx]).
             target = self.gen_expr(stmt.base, mode)
-            self._emit("%s = %s;" % (target, self.gen_expr(stmt.expr, mode)))
+            self._emit(f"{target} = {self.gen_expr(stmt.expr, mode)};")
             return
         if isinstance(stmt, A.If):
-            self._emit("if (%s) " % self.gen_expr(stmt.cond, mode))
+            self._emit(f"if ({self.gen_expr(stmt.cond, mode)}) ")
             # gen_block emits its own braces; strip the trailing space form.
             self.out[-1] = self.out[-1].rstrip()
             self.gen_block(stmt.then, mode)
@@ -752,7 +750,7 @@ class CudaGen:
                 self.gen_block(stmt.els, mode)
             return
         if isinstance(stmt, A.While):
-            self._emit("while (%s) " % self.gen_expr(stmt.cond, mode))
+            self._emit(f"while ({self.gen_expr(stmt.cond, mode)}) ")
             self.out[-1] = self.out[-1].rstrip()
             self.gen_block(stmt.body, mode)
             return
@@ -778,12 +776,12 @@ class CudaGen:
             if isinstance(call, A.Call) and call.name in self.funcs:
                 if self.funcs[call.name].ret != "void":
                     self._err(
-                        "discarding the return value of '%s' is not "
+                        f"discarding the return value of '{call.name}' is not "
                         "supported by the CUDA backend in v1 (bind it "
-                        "with let)" % call.name, stmt)
+                        "with let)", stmt)
                 args = ", ".join(self.gen_expr(a, mode)
                                  for a in self._fill_args(call))
-                self._emit("%s(%s);" % (call.name, args))
+                self._emit(f"{call.name}({args});")
                 return
             self._err(
                 "a bare expression statement is not supported by the CUDA "
@@ -792,7 +790,7 @@ class CudaGen:
             if stmt.expr is None:
                 self._emit("return;")
             else:
-                self._emit("return %s;" % self.gen_expr(stmt.expr, mode))
+                self._emit(f"return {self.gen_expr(stmt.expr, mode)};")
             return
         if isinstance(stmt, A.Break):
             self._emit("break;")
@@ -807,8 +805,8 @@ class CudaGen:
             self.gen_block(stmt.body, mode)
             return
         self._err(
-            "statement of type '%s' is not supported by the CUDA "
-            "backend in v1" % type(stmt).__name__, stmt)
+            f"statement of type '{type(stmt).__name__}' is not supported by the CUDA "
+            "backend in v1", stmt)
 
     def _gen_print(self, call):
         newline = call.name == "println"
@@ -817,15 +815,15 @@ class CudaGen:
                 self._emit('printf(" ");')
             t = self._expr_type(arg, self._scope_flat(), self.fn)
             if t == "float":
-                self._emit('printf("%%.17g", %s);' % self.gen_expr(arg, "host"))
+                self._emit('printf("%.17g", {});'.format(self.gen_expr(arg, "host")))
             elif t == "int":
-                self._emit('printf("%%lld", %s);' % self.gen_expr(arg, "host"))
+                self._emit('printf("%lld", {});'.format(self.gen_expr(arg, "host")))
             elif t == "bool":
-                self._emit('printf("%%s", %s ? "true" : "false");' % self.gen_expr(arg, "host"))
+                self._emit('printf("%s", {} ? "true" : "false");'.format(self.gen_expr(arg, "host")))
             elif t == "str":
-                self._emit('printf("%%s", %s);' % self.gen_expr(arg, "host"))
+                self._emit('printf("%s", {});'.format(self.gen_expr(arg, "host")))
             else:
-                self._err("println cannot print a value of type '%s' in v1" % t, call)
+                self._err(f"println cannot print a value of type '{t}' in v1", call)
         if newline:
             self._emit('printf("\\n");')
 
@@ -836,8 +834,7 @@ class CudaGen:
             end = self.gen_expr(expr.end, mode)
             self._emit("{")
             self.indent += 1
-            self._emit("for (long long %s = %s; %s < %s; %s++) {" % (
-                stmt.name, start, stmt.name, end, stmt.name))
+            self._emit(f"for (long long {stmt.name} = {start}; {stmt.name} < {end}; {stmt.name}++) {{")
             self.indent += 1
             self.scopes.append({stmt.name: "int"})
             for s in stmt.body.stmts:
@@ -858,8 +855,7 @@ class CudaGen:
                 self._err("range() takes 1 or 2 arguments in v1", expr)
             self._emit("{")
             self.indent += 1
-            self._emit("for (long long %s = %s; %s < %s; %s++) {" % (
-                stmt.name, start, stmt.name, end, stmt.name))
+            self._emit(f"for (long long {stmt.name} = {start}; {stmt.name} < {end}; {stmt.name}++) {{")
             self.indent += 1
             self.scopes.append({stmt.name: "int"})
             for s in stmt.body.stmts:
@@ -878,18 +874,18 @@ class CudaGen:
         arr_t = self._expr_type(expr, self._scope_flat(), self.fn)
         et = _elem_type(arr_t)
         if et is None:
-            self._err("for loop needs an array or range, got '%s'" % arr_t, stmt)
+            self._err(f"for loop needs an array or range, got '{arr_t}'", stmt)
         if et not in SCALAR_C_TYPE:
-            self._err("array iteration over element type '%s' is not "
-                      "supported by the CUDA backend in v1" % et, stmt)
+            self._err(f"array iteration over element type '{et}' is not "
+                      "supported by the CUDA backend in v1", stmt)
         arr = self.gen_expr(expr, mode)
-        tmp = "__forge_i_%d" % self._tmp_counter
+        tmp = f"__forge_i_{self._tmp_counter}"
         self._tmp_counter += 1
         self._emit("{")
         self.indent += 1
-        self._emit("for (long long %s = 0; %s < %s.len; %s++) {" % (tmp, tmp, arr, tmp))
+        self._emit(f"for (long long {tmp} = 0; {tmp} < {arr}.len; {tmp}++) {{")
         self.indent += 1
-        self._emit("%s %s = %s.data[%s];" % (SCALAR_C_TYPE[et], stmt.name, arr, tmp))
+        self._emit(f"{SCALAR_C_TYPE[et]} {stmt.name} = {arr}.data[{tmp}];")
         self.scopes.append({stmt.name: et})
         for s in stmt.body.stmts:
             self.gen_stmt(s, mode)
@@ -904,12 +900,10 @@ class CudaGen:
     # Kernels + launches.
     # ------------------------------------------------------------------
     def _gen_kernel(self, kernel):
-        self.out.append("__global__ void %s(%s) {" % (
-            kernel.kernel_name(), kernel.param_list()))
+        self.out.append(f"__global__ void {kernel.kernel_name()}({kernel.param_list()}) {{")
         self.indent = 1
-        self._emit("long long %s = __forge_start_%d + (long long)blockIdx.x * (long long)blockDim.x + (long long)threadIdx.x;" % (
-            kernel.loop_var, kernel.index))
-        self._emit("if (%s >= __forge_end_%d) return;" % (kernel.loop_var, kernel.index))
+        self._emit(f"long long {kernel.loop_var} = __forge_start_{kernel.index} + (long long)blockIdx.x * (long long)blockDim.x + (long long)threadIdx.x;")
+        self._emit(f"if ({kernel.loop_var} >= __forge_end_{kernel.index}) return;")
         # Kernel-mode scopes: loop var + params.
         self.scopes = [{kernel.loop_var: "int"}]
         for name, t, _a in kernel.arrays:
@@ -932,33 +926,28 @@ class CudaGen:
         k = kernel.index
         self._emit("{")
         self.indent += 1
-        self._emit("long long __forge_start_%d = %s;" % (k, self.gen_expr(kernel.start, "host")))
-        self._emit("long long __forge_end_%d = %s;" % (k, self.gen_expr(kernel.end, "host")))
+        self._emit(f"long long __forge_start_{k} = {self.gen_expr(kernel.start, 'host')};")
+        self._emit(f"long long __forge_end_{k} = {self.gen_expr(kernel.end, 'host')};")
         dev_names = {}
         for name, t, access in kernel.arrays:
             elem = ARRAY_ELEM_C_TYPE[t]
-            dev = "__forge_d_%s_%d" % (name, k)
+            dev = f"__forge_d_{name}_{k}"
             dev_names[name] = dev
-            self._emit("%s *%s = NULL;" % (elem, dev))
-            self._emit("FORGE_CUDA_CHECK(cudaMalloc((void **)&%s, sizeof(%s) * (%s.len > 0 ? %s.len : 1)));" % (
-                dev, elem, name, name))
+            self._emit(f"{elem} *{dev} = NULL;")
+            self._emit(f"FORGE_CUDA_CHECK(cudaMalloc((void **)&{dev}, sizeof({elem}) * ({name}.len > 0 ? {name}.len : 1)));")
             if access in ("read", "both"):
-                self._emit("FORGE_CUDA_CHECK(cudaMemcpy(%s, %s.data, sizeof(%s) * %s.len, cudaMemcpyHostToDevice));" % (
-                    dev, name, elem, name))
-        self._emit("int __forge_blocks_%d = (int)(((__forge_end_%d - __forge_start_%d) + 255) / %d);" % (
-            k, k, k, THREADS_PER_BLOCK))
-        self._emit("if (__forge_blocks_%d < 1) __forge_blocks_%d = 1;" % (k, k))
-        self._emit("%s<<<__forge_blocks_%d, %d>>>(%s);" % (
-            kernel.kernel_name(), k, THREADS_PER_BLOCK, kernel.arg_list(dev_names)))
+                self._emit(f"FORGE_CUDA_CHECK(cudaMemcpy({dev}, {name}.data, sizeof({elem}) * {name}.len, cudaMemcpyHostToDevice));")
+        self._emit(f"int __forge_blocks_{k} = (int)(((__forge_end_{k} - __forge_start_{k}) + 255) / {THREADS_PER_BLOCK});")
+        self._emit(f"if (__forge_blocks_{k} < 1) __forge_blocks_{k} = 1;")
+        self._emit(f"{kernel.kernel_name()}<<<__forge_blocks_{k}, {THREADS_PER_BLOCK}>>>({kernel.arg_list(dev_names)});")
         self._emit("FORGE_CUDA_CHECK(cudaGetLastError());")
         self._emit("FORGE_CUDA_CHECK(cudaDeviceSynchronize());")
         for name, t, access in kernel.arrays:
             elem = ARRAY_ELEM_C_TYPE[t]
             dev = dev_names[name]
             if access in ("write", "both"):
-                self._emit("FORGE_CUDA_CHECK(cudaMemcpy(%s.data, %s, sizeof(%s) * %s.len, cudaMemcpyDeviceToHost));" % (
-                    name, dev, elem, name))
-            self._emit("FORGE_CUDA_CHECK(cudaFree(%s));" % dev)
+                self._emit(f"FORGE_CUDA_CHECK(cudaMemcpy({name}.data, {dev}, sizeof({elem}) * {name}.len, cudaMemcpyDeviceToHost));")
+            self._emit(f"FORGE_CUDA_CHECK(cudaFree({dev}));")
         self.indent -= 1
         self._emit("}")
 
@@ -972,7 +961,7 @@ class CudaGen:
             return SCALAR_C_TYPE[t]
         if t in ARRAY_C_TYPE:
             return ARRAY_C_TYPE[t]
-        self._err("type '%s' is not supported by the CUDA backend in v1" % t, node)
+        self._err(f"type '{t}' is not supported by the CUDA backend in v1", node)
 
     def _gen_function(self, fn):
         self.fn = fn
@@ -985,9 +974,9 @@ class CudaGen:
             header = "int main(void)"
         else:
             params = ", ".join(
-                "%s %s" % (self._c_func_type(pt, fn), pn) for pn, pt in fn.params)
-            header = "%s %s(%s)" % (self._c_func_type(fn.ret, fn), fn.name, params)
-        self.out.append("%s {" % header)
+                f"{self._c_func_type(pt, fn)} {pn}" for pn, pt in fn.params)
+            header = f"{self._c_func_type(fn.ret, fn)} {fn.name}({params})"
+        self.out.append(f"{header} {{")
         self.indent = 1
         self.scopes = [{pn: pt for pn, pt in fn.params}]
         self.scopes.append({})
@@ -996,7 +985,7 @@ class CudaGen:
         self.scopes.pop()
         if fn.name == "main":
             for name, t in self.fn_arrays:
-                self._emit("%s(%s);" % (ARRAY_FREE[t], name))
+                self._emit(f"{ARRAY_FREE[t]}({name});")
             self._emit("return 0;")
         self.indent = 0
         self.out.append("}")
@@ -1015,9 +1004,8 @@ class CudaGen:
                 continue
             fn = self.funcs[name]
             params = ", ".join(
-                "%s %s" % (self._c_func_type(pt, fn), pn) for pn, pt in fn.params)
-            self.out.append("%s %s(%s);" % (
-                self._c_func_type(fn.ret, fn), fn.name, params))
+                f"{self._c_func_type(pt, fn)} {pn}" for pn, pt in fn.params)
+            self.out.append(f"{self._c_func_type(fn.ret, fn)} {fn.name}({params});")
         if len(self.reachable) > 1:
             self.out.append("")
         # main last (helpers first, so the file reads top-down).

@@ -32,8 +32,7 @@ HOSTED_DEFAULT = os.path.join(REPO_ROOT, "bin", "qasida-hosted")
 # import before main() runs, and it pulls in just forge_lang/__init__
 # (__version__) + stdlib, never the compiler.
 sys.path.insert(0, REPO_ROOT)
-from forge_lang.dispatch import _decide, _log_dispatch  # noqa: E402
-
+from forge_lang.dispatch import _decide, _log_dispatch
 
 
 def _hosted_bin():
@@ -102,8 +101,8 @@ def main():
         return _run_python(argv, reason)
     hosted = _hosted_bin()
     if not (os.path.isfile(hosted) and os.access(hosted, os.X_OK)):
-        print("qasida: warning: hosted compiler not found at %s; "
-              "using Python fallback" % hosted, file=sys.stderr)
+        print(f"qasida: warning: hosted compiler not found at {hosted}; "
+              "using Python fallback", file=sys.stderr)
         _log_dispatch("python", "hosted binary missing", argv)
         return _run_python(argv, "hosted binary missing")
     orig_kb = _raise_hosted_stack()
@@ -123,8 +122,8 @@ def main():
 
 def _run_python(argv, reason):
     sys.path.insert(0, REPO_ROOT)
-    from forge_lang.cli import main as py_main  # noqa: E402
-    from forge_lang import __version__ as VERSION  # noqa: E402
+    from forge_lang import __version__ as VERSION
+    from forge_lang.cli import main as py_main
     # VERSION stays importable from here (forge_lang/__init__.py
     # __version__ is the single source of truth).
     _ = VERSION

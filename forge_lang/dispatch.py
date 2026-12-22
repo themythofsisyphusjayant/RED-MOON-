@@ -49,7 +49,7 @@ def _log_dispatch(route, reason, argv):
         return
     try:
         with open(path, "a", encoding="utf-8") as f:
-            f.write("%s\t%s\t%s\n" % (route, reason, " ".join(argv)))
+            f.write("{}\t{}\t{}\n".format(route, reason, " ".join(argv)))
     except OSError:
         pass
 
@@ -88,11 +88,11 @@ def _decide_core(argv):
         if cmd == "run" and not tok.startswith("-"):
             break  # first positional: the file; rest are program args
         if tok in ("-V", "--version"):
-            return "python", "version flag inside %s" % cmd
+            return "python", f"version flag inside {cmd}"
         if tok == "--mode" or tok.startswith("--mode="):
             val, i = _mode_value(argv, i)
             if val == "fast" and cmd != "check":
-                return "python", "--mode fast (%s is safe-only in hosted)" % cmd
+                return "python", f"--mode fast ({cmd} is safe-only in hosted)"
             continue
         # Top-500 #70: `check --target` resolves comptime ifs
         # against that target; non-native targets are Python-only
@@ -104,12 +104,12 @@ def _decide_core(argv):
             else:
                 val, i = (argv[i + 1], i + 2) if i + 1 < len(argv) else ("", i + 1)
             if val and val != "native":
-                return "python", "--target %s" % val
+                return "python", f"--target {val}"
             continue
         # #47 backtraces: --debug is implemented in the hosted
         # driver now, so build --debug routes to hosted.
         if cmd == "build" and tok in ("--shared", "--wit"):
-            return "python", "%s (deferred in hosted)" % tok
+            return "python", f"{tok} (deferred in hosted)"
         if cmd == "build" and tok.startswith("--wit="):
             return "python", "--wit (deferred in hosted)"
         if tok in ("-o", "--output", "--keep-c", "--wit", "--stack-top"):
@@ -119,7 +119,7 @@ def _decide_core(argv):
             i += 1
             continue
         i += 1
-    return "hosted", "core %s" % cmd
+    return "hosted", f"core {cmd}"
 
 
 def _decide(argv):
@@ -147,8 +147,8 @@ def _decide(argv):
         return _decide_core(argv)
     if first in DEFERRED_COMMANDS:
         if len(argv) == 2 and argv[1] in ("-h", "--help"):
-            return "hosted", "%s --help" % first
-        return "python", "%s deferred in hosted" % first
+            return "hosted", f"{first} --help"
+        return "python", f"{first} deferred in hosted"
     # Unknown subcommand: hosted reproduces argparse's invalid-choice
     # error for the bare form and with --help; anything longer is
     # unprobed, so stay with Python.

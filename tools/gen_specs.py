@@ -47,8 +47,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from forge_lang.parser import parse          # noqa: E402
-from forge_lang.pretty import fmt_expr, fmt_params  # noqa: E402
+from forge_lang.parser import parse
+from forge_lang.pretty import fmt_expr, fmt_params
 
 STDLIB_DIR = os.path.join(ROOT, "forge_lang", "stdlib")
 SPECS_PATH = os.path.join(ROOT, "specs", "stdlib.md")

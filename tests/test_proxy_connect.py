@@ -74,7 +74,7 @@ class TLSServer(threading.Thread):
         while not self.stop_flag:
             try:
                 raw, _ = self.sock.accept()
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 return
@@ -134,7 +134,7 @@ class ProxyServer(threading.Thread):
         while not self.stop_flag:
             try:
                 conn, _ = self.sock.accept()
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 return

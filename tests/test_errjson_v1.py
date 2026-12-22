@@ -166,7 +166,6 @@ def check(name, ok, detail=""):
 def main():
     failures = []
     demo = os.path.join(ROOT, "examples", "errjson_demo.fg")
-    lib = os.path.join(ROOT, "forge_lang", "stdlib", "errjson.fg")
     with tempfile.TemporaryDirectory() as td:
         _run_all(td, failures, demo)
     # fmt strips // comments, so the lib (which keeps its header) is

@@ -212,7 +212,6 @@ def main():
 
 def _run_all(td, failures):
     demo = os.path.join(ROOT, "examples", "foreach_demo.fg")
-    lib = os.path.join(ROOT, "forge_lang", "stdlib", "foreach.fg")
     for mode, prefix in (("hosted", []), ("python", ["--python"])):
         r = run([sys.executable, os.path.join(ROOT, "forge.py")] + prefix +
                 ["run", demo], ROOT)

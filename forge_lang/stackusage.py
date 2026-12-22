@@ -129,7 +129,7 @@ def measure(path, mode="safe", limit=DEFAULT_LIMIT, freestanding=False):
                  "-c", c_path, "-o", os.path.join(td, "prog.o")]
         if os.environ.get("QASIDA_NO_OPENSSL") == "1":
             flags.append("-DFORGE_NO_OPENSSL")
-        cc = subprocess.run(flags, capture_output=True, text=True, cwd=td)
+        cc = subprocess.run(flags, capture_output=True, text=True, cwd=td, check=False)
         if cc.returncode != 0:
             raise ForgeError(f"C compiler failed:\n{cc.stderr}")
         su_path = os.path.join(td, "prog.su")
@@ -205,8 +205,8 @@ def format_report(report):
     """Render a measurement as the `qasida stack` text report."""
     lines = [
         f"stack usage for {report['file']}",
-        "measured at -O0 (no inlining); optimized builds may inline "
-        "small functions and shrink frames",
+        ("measured at -O0 (no inlining); optimized builds may inline "
+         "small functions and shrink frames"),
     ]
     for label, size, qual in report["functions"]:
         lines.append(f"  {label}: {size} bytes ({qual})")

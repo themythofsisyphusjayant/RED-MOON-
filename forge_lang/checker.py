@@ -13,18 +13,22 @@ import copy
 import difflib
 from dataclasses import dataclass
 
-from .errors import ForgeError
 from . import ast_nodes as A
-from .generics import (parse_generic, mangle_type, substitute_type,
-                       unify, contains_type_param)
-from .fntypes import is_fn_type, fn_parts, fn_type_string
-from .unions import (is_union_type, union_members, UNION_MEMBERS_V1)
+from .errors import ForgeError
+from .fixedints import fixed_range, is_fixed_int, is_int_type, literal_value
+from .fntypes import fn_parts, fn_type_string, is_fn_type
+from .generics import (
+    contains_type_param,
+    mangle_type,
+    parse_generic,
+    substitute_type,
+    unify,
+)
 from .opaques import is_opaque_type, opaque_trait
-from .fixedints import (is_fixed_int, is_int_type, fixed_range,
-                        literal_value)
-from .sizedarrays import is_sized_array, sized_len
 from .readonly import is_readonly, readonly_inner
+from .sizedarrays import is_sized_array, sized_len
 from .tuples import is_tuple_type, tuple_elems
+from .unions import UNION_MEMBERS_V1, is_union_type, union_members
 
 
 def type_matches(value, expected):
@@ -65,9 +69,7 @@ def matches_up_to_unknown(value, expected):
         return (len(ve) == len(ee)
                 and all(matches_up_to_unknown(v, e)
                         for v, e in zip(ve, ee)))
-    if value == "?":
-        return True
-    return False
+    return value == "?"
 
 SCALARS = {"int", "float", "bool", "str", "range",
            "i8", "i16", "i32", "u8", "u16", "u32", "u64", "never"}
@@ -800,9 +802,7 @@ class Checker:
                 # inside them expand like fn-declaration types.
                 node.params = [(n, expand(t)) for n, t in node.params]
                 node.ret = expand(node.ret)
-            elif isinstance(node, A.Cast):
-                node.target = expand(node.target)
-            elif isinstance(node, A.NewtypeDef):
+            elif isinstance(node, (A.Cast, A.NewtypeDef)):
                 node.target = expand(node.target)
             elif isinstance(node, A.StructLit):
                 target = aliases.get(node.name)
@@ -1054,9 +1054,7 @@ class Checker:
         # Empty-literal holes (Top-500 fix track): a value type
         # carrying `[?]` holes matches the expected type where
         # every hole sits in a dynamic-array/tuple position.
-        if value != "?" and matches_up_to_unknown(value, expected):
-            return True
-        return False
+        return bool(value != "?" and matches_up_to_unknown(value, expected))
 
     def _expr_diverges(self, e):
         """True when evaluating e necessarily diverges: it
@@ -1161,8 +1159,7 @@ class Checker:
         is rejected. Non-literal elements (variables of a sized
         type) still go through `accepts`.
         """
-        from .sizedarrays import (contains_sized, is_sized_array,
-                                  sized_elem, sized_len)
+        from .sizedarrays import contains_sized, is_sized_array, sized_elem, sized_len
         if not isinstance(expr, A.ArrayLit):
             return False
         if is_sized_array(expected):
@@ -2042,9 +2039,7 @@ class Checker:
         elif isinstance(expr, A.Index):
             self._tc_walk_expr(expr.base, False, fn_name)
             self._tc_walk_expr(expr.index, False, fn_name)
-        elif isinstance(expr, A.TupleIndex):
-            self._tc_walk_expr(expr.base, False, fn_name)
-        elif isinstance(expr, A.FieldAccess):
+        elif isinstance(expr, (A.TupleIndex, A.FieldAccess)):
             self._tc_walk_expr(expr.base, False, fn_name)
         elif isinstance(expr, A.Cast):
             self._tc_walk_expr(expr.expr, False, fn_name)
@@ -2089,9 +2084,7 @@ class Checker:
                 self._tc_walk_stmts(stmt.stmts, tail_ctx and last, fn_name)
             elif isinstance(stmt, A.Scope):
                 self._tc_walk_stmts(stmt.body.stmts, False, fn_name)
-            elif isinstance(stmt, A.Let):
-                self._tc_walk_expr(stmt.expr, False, fn_name)
-            elif isinstance(stmt, A.Assign):
+            elif isinstance(stmt, (A.Let, A.Assign)):
                 self._tc_walk_expr(stmt.expr, False, fn_name)
             elif isinstance(stmt, A.IndexAssign):
                 self._tc_walk_expr(stmt.base, False, fn_name)
@@ -2099,9 +2092,7 @@ class Checker:
             elif isinstance(stmt, A.FieldAssign):
                 self._tc_walk_expr(stmt.target, False, fn_name)
                 self._tc_walk_expr(stmt.expr, False, fn_name)
-            elif isinstance(stmt, A.Spawn):
-                self._tc_walk_expr(stmt.call, False, fn_name)
-            elif isinstance(stmt, A.Defer):
+            elif isinstance(stmt, (A.Spawn, A.Defer)):
                 self._tc_walk_expr(stmt.call, False, fn_name)
             # Break / Continue: nothing to walk. NestedFn / ComptimeIf /
             # Yield / NamedExpr are resolved during checking and are
@@ -2162,9 +2153,7 @@ class Checker:
                 self._substitute_let_ann(stmt.then, bindings)
                 if stmt.els is not None:
                     self._substitute_let_ann(stmt.els, bindings)
-            elif isinstance(stmt, A.While):
-                self._substitute_let_ann(stmt.body, bindings)
-            elif isinstance(stmt, A.For):
+            elif isinstance(stmt, (A.While, A.For)):
                 self._substitute_let_ann(stmt.body, bindings)
             elif isinstance(stmt, A.Match):
                 for _pat, body in stmt.arms:
@@ -2393,9 +2382,13 @@ class Checker:
                     "'__forge_contract_site' is a reserved "
                     "parameter name in a function with requires",
                     fn.line, fn.col)
-        from .contracts import build_subst, clause_text, \
-            counterexample_suffix, provably_false, \
-            result_in_body_error
+        from .contracts import (
+            build_subst,
+            clause_text,
+            counterexample_suffix,
+            provably_false,
+            result_in_body_error,
+        )
         if requires is not None:
             defaults = getattr(fn, "defaults", None)
             if defaults and any(d is not None for d in defaults):
@@ -2985,9 +2978,7 @@ class Checker:
                 self._nestedfn_forbidden_scan(stmt.then.stmts, where)
                 if stmt.els is not None:
                     self._nestedfn_forbidden_scan(stmt.els.stmts, where)
-            elif isinstance(stmt, A.While):
-                self._nestedfn_forbidden_scan(stmt.body.stmts, where)
-            elif isinstance(stmt, A.For):
+            elif isinstance(stmt, (A.While, A.For)):
                 self._nestedfn_forbidden_scan(stmt.body.stmts, where)
             elif isinstance(stmt, A.Match):
                 for _pat, body in stmt.arms:
@@ -3105,14 +3096,13 @@ class Checker:
                     "array literals (heap allocation) are not supported "
                     "inside 'parallel for' in v1",
                     node.line, node.col)
-            if isinstance(node, A.Assign):
-                if node.name not in inside:
-                    raise ForgeError(
-                        "parallel for body must not write to "
-                        f"'{node.name}' (a variable from outside the "
-                        "loop; one thread's write would race the others "
-                        "— write to an array element instead)",
-                        node.line, node.col)
+            if isinstance(node, A.Assign) and node.name not in inside:
+                raise ForgeError(
+                    "parallel for body must not write to "
+                    f"'{node.name}' (a variable from outside the "
+                    "loop; one thread's write would race the others "
+                    "— write to an array element instead)",
+                    node.line, node.col)
             if isinstance(node, (A.Break, A.Continue)):
                 kind = "break" if isinstance(node, A.Break) else "continue"
                 label = getattr(node, "label", None)
@@ -3762,12 +3752,11 @@ class Checker:
                         finally:
                             self.branch_depth -= 1
                     match_results.append((set(self.moved), set(self.moved_fields), set(self.pinned)))
-                if not has_wildcard:
-                    if not (et == "bool"
-                            and seen == {("lit_bool", True), ("lit_bool", False)}):
-                        raise ForgeError(
-                            f"match on {et} is not exhaustive; a '_' arm is required",
-                            stmt.line, stmt.col)
+                if not has_wildcard and not (et == "bool"
+                        and seen == {("lit_bool", True), ("lit_bool", False)}):
+                    raise ForgeError(
+                        f"match on {et} is not exhaustive; a '_' arm is required",
+                        stmt.line, stmt.col)
                 self.moved, self.moved_fields, self.pinned = self._join_moved(
                     match_before_moved, match_before_fields, match_before_pinned, match_results)
                 return

@@ -5,12 +5,12 @@ from dataclasses import dataclass
 class Program:
     imports: list  # [path string]
     funcs: list
-    structs: list = None  # [StructDef]; None for old call sites
-    enums: list = None  # [EnumDef]
-    traits: list = None  # [TraitDef]
-    impls: list = None  # [ImplDef]
-    aliases: list = None  # [AliasDef]
-    newtypes: list = None  # [NewtypeDef]
+    structs: list | None = None  # [StructDef]; None for old call sites
+    enums: list | None = None  # [EnumDef]
+    traits: list | None = None  # [TraitDef]
+    impls: list | None = None  # [ImplDef]
+    aliases: list | None = None  # [AliasDef]
+    newtypes: list | None = None  # [NewtypeDef]
     # File-level effect defaults: the `effect <level>;`
     # directive at the top of this file ("total" /
     # "never_panics" / "unconfined") or None. Last field so
@@ -41,7 +41,7 @@ class StructDef:
     fields: list  # [(name, type)]
     line: int
     col: int
-    type_params: list = None  # [param name] for generic structs
+    type_params: list | None = None  # [param name] for generic structs
     # Invariants v1: the invariant clause expression (None when
     # absent), a pure bool expression over the fields by bare
     # name. Last field so positional construction keeps working.
@@ -54,8 +54,8 @@ class EnumDef:
     variants: list  # [variant name]
     line: int
     col: int
-    type_params: list = None
-    variant_payloads: dict = None  # variant -> payload type or None
+    type_params: list | None = None
+    variant_payloads: dict | None = None  # variant -> payload type or None
 
 
 @dataclass
@@ -67,7 +67,7 @@ class FuncDef:
     line: int
     col: int
     is_extern: bool = False
-    type_params: list = None  # [param name] for generic functions
+    type_params: list | None = None  # [param name] for generic functions
     # Source file this function was defined in, stamped
     # by compiler.load_program ("" for compile_source,
     # which has no file). Powers --debug #line output.
@@ -75,7 +75,7 @@ class FuncDef:
     # Top-500 #104: default argument expressions, parallel to
     # params (None or the literal AST node). Last field on
     # purpose: generators.py builds FuncDef positionally.
-    defaults: list = None
+    defaults: list | None = None
     # Top-500 #106: index of the variadic parameter (`...T`),
     # or -1 when the function has none. The variadic param's
     # entry in params carries the array type ("[T]"); the
@@ -142,7 +142,7 @@ class NestedFn:
     body: object
     line: int
     col: int
-    type_params: list = None
+    type_params: list | None = None
 
 
 @dataclass
@@ -161,8 +161,8 @@ class Pattern:
     """
     kind: str
     value: object = None
-    fields: list = None
-    binding: str = None  # payload binding for variant patterns, None when absent
+    fields: list | None = None
+    binding: str | None = None  # payload binding for variant patterns, None when absent
     line: int = 0
     col: int = 0
 
@@ -212,10 +212,10 @@ class Try:
     expr: object
     line: int
     col: int
-    kind: str = None  # "Option" or "Result", set by checker
-    value_type: str = None
-    ret_type: str = None
-    error_type: str = None
+    kind: str | None = None  # "Option" or "Result", set by checker
+    value_type: str | None = None
+    ret_type: str | None = None
+    error_type: str | None = None
 
 
 @dataclass
@@ -269,7 +269,7 @@ class Pred:
     kind: str
     op: str = ""
     value: object = None
-    kids: list = None
+    kids: list | None = None
     line: int = 0
     col: int = 0
 
@@ -370,7 +370,6 @@ class ParallelFor(For):
     round-trips the `parallel` keyword.
     """
 
-    pass
 
 
 @dataclass
@@ -483,7 +482,7 @@ class ArrayLit:
     # pack's elements may be int literals for a `...float` pack
     # (first-element derivation would say "[int]"), and an
     # empty pack has no element at all.
-    elem_type: str = None
+    elem_type: str | None = None
 
 
 @dataclass
@@ -499,7 +498,7 @@ class StructLit:
     fields: list  # [(field_name, expr)]
     line: int
     col: int
-    concrete_type: str = None  # set by checker: base name or "Base<args>"
+    concrete_type: str | None = None  # set by checker: base name or "Base<args>"
 
 
 @dataclass
@@ -550,8 +549,8 @@ class Lambda:
     body: object
     line: int
     col: int
-    captures: list = None
-    fn_type: str = None
+    captures: list | None = None
+    fn_type: str | None = None
 
 
 @dataclass
@@ -628,13 +627,11 @@ def resolve_call_args(args, params, defaults, variadic=-1, line=0, col=0):
                 pos += 1
         # Positional args beyond the fixed params are the pack.
         pack = []
-        pos = 0
-        for a in args:
+        for pos, a in enumerate(args):
             if isinstance(a, NamedArg):
                 break
             if pos >= n_fixed:
                 pack.append(a)
-            pos += 1
         for i in range(n_fixed):
             if resolved[i] is None:
                 d = defaults[i]
@@ -683,11 +680,11 @@ class Call:
     args: list
     line: int
     col: int
-    concrete_type: str = None  # set by checker for enum constructions
-    fn_type: str = None  # set by checker for indirect calls through
+    concrete_type: str | None = None  # set by checker for enum constructions
+    fn_type: str | None = None  # set by checker for indirect calls through
     # a fn-typed variable (Top-500 #103): the callee's fn type,
     # which codegen uses for the argument-ownership loop.
-    trycall_fn_type: str = None  # set by checker for try_call
+    trycall_fn_type: str | None = None  # set by checker for try_call
     # (Top-500 #48): the callee's fn type. Deliberately NOT
     # fn_type — is_fresh_str/is_fresh_fn read fn_type and would
     # wrongly treat try_call as returning R instead of Result.
@@ -703,7 +700,7 @@ class IndirectCall:
     args: list
     line: int
     col: int
-    fn_type: str = None
+    fn_type: str | None = None
 
 
 @dataclass
@@ -792,13 +789,13 @@ def contract_purity_error(expr, allow_result, kind="contract",
         return None
     if isinstance(expr, Var):
         if expr.name == "result" and in_old:
-            return ("old(result) is not supported in v1 "
-                    "(result has no entry value)",
+            return (("old(result) is not supported in v1 "
+                     "(result has no entry value)"),
                     expr.line, expr.col)
         if expr.name == "result" and not allow_result:
             if kind == "invariant":
-                return ("'result' is not available in an "
-                        "invariant clause", expr.line, expr.col)
+                return (("'result' is not available in an "
+                         "invariant clause"), expr.line, expr.col)
             return ("'result' is only available in an ensures clause",
                     expr.line, expr.col)
         return None
@@ -819,15 +816,15 @@ def contract_purity_error(expr, allow_result, kind="contract",
     if isinstance(expr, Call):
         if expr.name == "old":
             if kind == "invariant":
-                return ("'old()' is not available in an "
-                        "invariant clause", expr.line, expr.col)
+                return (("'old()' is not available in an "
+                         "invariant clause"), expr.line, expr.col)
             if in_old:
-                return ("nested old() is not supported in v1 "
-                        "(old(old(x)))", expr.line, expr.col)
+                return (("nested old() is not supported in v1 "
+                         "(old(old(x)))"), expr.line, expr.col)
             if not allow_result:
-                return ("'old()' is only available in an ensures "
-                        "clause (it snapshots a parameter's entry "
-                        "value)", expr.line, expr.col)
+                return (("'old()' is only available in an ensures "
+                         "clause (it snapshots a parameter's entry "
+                         "value)"), expr.line, expr.col)
             if len(expr.args) != 1:
                 return ("old() takes exactly one argument",
                         expr.line, expr.col)

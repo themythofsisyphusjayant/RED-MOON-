@@ -32,7 +32,6 @@ Usage:
 
 import argparse
 import re
-import sys
 
 
 def parse_text(path):

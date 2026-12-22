@@ -66,8 +66,8 @@ Value representations:
     msg) does the same when c is false.
 """
 
-from .errors import ForgeError
 from . import ast_nodes as A
+from .errors import ForgeError
 
 
 def uleb(n):
@@ -961,7 +961,7 @@ class WasmGen:
                             + b"\x45")  # i32.eqz
                 raise ForgeError(f"wasm: operator {expr.op} on str is not supported")
             if lt.startswith("["):
-                raise ForgeError(f"wasm: binary op on arrays is not supported")
+                raise ForgeError("wasm: binary op on arrays is not supported")
             left = self.gen_expr(expr.left)
             right = self.gen_expr(expr.right)
             if lt == "int":

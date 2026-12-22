@@ -1,6 +1,7 @@
 """Lexer for Qasida. Tokens carry line/column for readable errors."""
 
 from dataclasses import dataclass
+
 from .errors import ForgeError
 
 KEYWORDS = {"fn", "let", "mut", "if", "else", "while", "for", "in",

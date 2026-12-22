@@ -31,7 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-from forge_lang.compiler import compile_file  # noqa: E402
+from forge_lang.compiler import compile_file
 
 PROG = """fn weak_worker(w: int) {
     let mut i = 0;

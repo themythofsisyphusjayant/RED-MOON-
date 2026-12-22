@@ -321,7 +321,7 @@ def find_fn_types(program, extra_types=None):
     for ed in getattr(program, "enums", None) or []:
         if getattr(ed, "type_params", None):
             continue
-        for _v, pt in (getattr(ed, "variant_payloads", None) or {}).items():
+        for pt in (getattr(ed, "variant_payloads", None) or {}).values():
             add(pt)
     for t in extra_types or []:
         add(t)

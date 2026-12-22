@@ -7,7 +7,6 @@ definition as its description. It does not need the file to check
 """
 from .lexer import tokenize
 from .parser import Parser
-from . import ast_nodes as A
 
 
 def _leading_comments(source, line):

@@ -42,8 +42,8 @@ import subprocess
 import sys
 from urllib.parse import urlparse
 
-from .errors import ForgeError
 from .compiler import build as forge_build
+from .errors import ForgeError
 
 # Client-side cap on registry response bodies (item 4/G): a malicious or
 # broken registry cannot make the client buffer unbounded data.
@@ -55,7 +55,7 @@ _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "localhost."}
 
 # netlocs already warned about for http:// + token, so a single command
 # that makes several requests warns once per registry.
-_warned_http_token_hosts = set()
+_warned_http_token_hosts: set[str] = set()
 
 
 def _flag_value(rest, flag):
@@ -271,8 +271,8 @@ def _http_bytes(url, method="GET", body=None, token=None):
     ForgeError (clean error, no traceback) on a guard violation, an
     over-cap body, or an unreachable host.
     """
-    import urllib.request
     import urllib.error
+    import urllib.request
     _check_url(url)
     _check_token_for_url(url, token)
     data = json.dumps(body).encode() if body is not None else None
@@ -586,7 +586,7 @@ def dispatch(argv, forge_path, cwd):
             rc, out = _build(cwd, mode, portable=portable)
             if rc != 0:
                 return rc
-            proc = subprocess.run([out] + prog_args)
+            proc = subprocess.run([out] + prog_args, check=False)
             return proc.returncode
         if cmd == "test":
             test_dir = os.path.join(cwd, "tests")
@@ -599,7 +599,8 @@ def dispatch(argv, forge_path, cwd):
             for fn in files:
                 path = os.path.join(test_dir, fn)
                 proc = subprocess.run([sys.executable, forge_path, "run", path],
-                                      capture_output=True, text=True, cwd=cwd)
+                                      capture_output=True, text=True, cwd=cwd,
+                                      check=False)
                 if proc.returncode != 0:
                     failures.append(fn)
                     print(f"FAIL {fn}\n{proc.stdout}{proc.stderr}")
@@ -649,8 +650,8 @@ def dispatch(argv, forge_path, cwd):
                     if not os.path.exists(path):
                         bad.append(f"{dep}/{fn} missing")
                         continue
-                    with open(path, "rb") as f:
-                        got = hashlib.sha256(f.read()).hexdigest()
+                    with open(path, "rb") as vf:
+                        got = hashlib.sha256(vf.read()).hexdigest()
                     if got != want:
                         bad.append(f"{dep}/{fn} changed")
             if bad:

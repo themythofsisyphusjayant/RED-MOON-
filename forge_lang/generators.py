@@ -31,7 +31,7 @@ untouched.
 
 from . import ast_nodes as A
 from .errors import ForgeError
-from .fntypes import is_fn_type, fn_parts
+from .fntypes import fn_parts, is_fn_type
 
 
 def _fn_type_params(t):
@@ -328,9 +328,7 @@ class _GenTransform:
             elif isinstance(s, A.For):
                 self._scan_expr(s.expr, in_lambda)
                 scan_stmts(s.body.stmts, in_lambda)
-            elif isinstance(s, A.Let):
-                self._scan_expr(s.expr, in_lambda)
-            elif isinstance(s, A.Assign):
+            elif isinstance(s, (A.Let, A.Assign)):
                 self._scan_expr(s.expr, in_lambda)
             elif isinstance(s, A.IndexAssign):
                 self._scan_expr(s.base, in_lambda)
@@ -1472,8 +1470,8 @@ class _GenTransform:
     def _rewrite_stmt_generic(self, s):
         """Best-effort expression rewrite for statement shapes the
         splitter does not know: recurse into dataclass fields."""
-        import dataclasses
         import copy
+        import dataclasses
         if not dataclasses.is_dataclass(s):
             return s
         out = copy.copy(s)

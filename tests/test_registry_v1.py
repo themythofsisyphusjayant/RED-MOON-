@@ -35,8 +35,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-from forge_lang.registry_server import (  # noqa: E402
-    MAX_BODY_BYTES, make_handler, serve,
+from forge_lang.registry_server import (
+    MAX_BODY_BYTES,
+    make_handler,
+    serve,
 )
 
 TOKEN = "test-token-123"

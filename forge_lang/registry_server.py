@@ -241,7 +241,7 @@ def make_handler(root, token=None):
                     if not safe_name(fname) or not fname.endswith(".fg"):
                         continue
                     if not isinstance(text, str):
-                        raise ValueError("file content must be text")
+                        raise TypeError("file content must be text")
                     final = _contained(version_dir, "src", fname)
                     fd, tmp = tempfile.mkstemp(dir=src_dir, prefix=".publish-")
                     try:
@@ -254,7 +254,7 @@ def make_handler(root, token=None):
                         except OSError:
                             pass
                         raise
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError):
                 # Failed publish leaves nothing behind.
                 shutil.rmtree(version_dir, ignore_errors=True)
                 self._json({"error": "publish failed"}, 400)

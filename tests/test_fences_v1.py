@@ -177,8 +177,9 @@ def main():
           f"rc={r.returncode} err={r.stderr.strip()[:120]!r}")
     if r.returncode == 0 and os.path.exists(spath):
         s = open(spath).read()
-        check(".s contains 'fence' twice", s.count("    fence\n") == 2,
-              f"count={s.count('    fence\n')}")
+        fence_count = s.count("    fence\n")
+        check(".s contains 'fence' twice", fence_count == 2,
+              f"count={fence_count}")
     if r.returncode == 0 and os.path.exists(hexpath):
         words = {w.strip().lower() for w in open(hexpath) if w.strip()}
         check(".hex has fence encoding 0x0ff0000f", "0ff0000f" in words)

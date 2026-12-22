@@ -25,8 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-from forge_lang import dispatch as D  # noqa: E402
-from forge_lang import launcher as L  # noqa: E402
+from forge_lang import dispatch as D
+from forge_lang import launcher as L
 
 _spec = importlib.util.spec_from_file_location(
     "forge_shim", os.path.join(ROOT, "forge.py"))

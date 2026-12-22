@@ -289,7 +289,7 @@ def has_disasm_call(path, symbol):
     """True when objdump -d shows a call to <symbol> in path."""
     r = subprocess.run(["objdump", "-d", path], capture_output=True,
                        text=True, timeout=30)
-    return f"call" in r.stdout and f"<{symbol}>" in r.stdout
+    return "call" in r.stdout and f"<{symbol}>" in r.stdout
 
 
 def parse_native_dump(stderr_text, msg):

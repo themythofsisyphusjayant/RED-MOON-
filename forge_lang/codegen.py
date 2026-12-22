@@ -13,17 +13,21 @@ shared by reference on assignment, like Python lists.
 
 import os
 
-from .errors import ForgeError
 from . import ast_nodes as A
-from .unions import (is_union_type, union_members, union_c_name,
-                     union_str_index)
-from .opaques import (is_opaque_type, opaque_trait, opaque_c_name,
-                      impls_for_trait)
-from .fixedints import (is_fixed_int, is_int_type, fixed_range,
-                        FIXED_WIDTHS, FIXED_C_TYPES)
+from .errors import ForgeError
+from .fixedints import (
+    FIXED_C_TYPES,
+    FIXED_WIDTHS,
+    fixed_range,
+    is_fixed_int,
+    is_int_type,
+)
+from .opaques import impls_for_trait, is_opaque_type, opaque_c_name, opaque_trait
+
 # tuple_c_name has exactly one definition (.tuples) and one import
 # here; local re-imports that shadowed it were removed 22 Dec 2026.
-from .tuples import is_tuple_type, tuple_elems, tuple_c_name
+from .tuples import is_tuple_type, tuple_c_name, tuple_elems
+from .unions import is_union_type, union_c_name, union_members, union_str_index
 
 C_SCALAR = {"int": "long long", "float": "double", "bool": "bool", "str": "char *", "void": "void",
             "never": "char", "range": "ForgeRange"}
@@ -62,13 +66,14 @@ HEADER = _load_runtime_header("native.h")
 FREESTANDING_HEADER = _load_runtime_header("freestanding.h")
 
 
-def c_type(t):
+def c_type(t, newtype_map=None):
     # Newtypes map to their underlying C type: a newtype value IS
     # its underlying value at runtime; only the checker keeps them
-    # apart. The map is set by Codegen.__init__ (the compiler is
-    # single-threaded and every compilation builds a Codegen).
-    t = _resolve_newtype(t)
-    from .fntypes import is_fn_type, fn_closure_name
+    # apart. Callers pass the compilation's newtype map explicitly
+    # (Codegen._c_type supplies self.newtype_targets) so concurrent
+    # compilations cannot clobber each other.
+    t = _resolve_newtype(t, newtype_map)
+    from .fntypes import fn_closure_name, is_fn_type
     if is_fn_type(t):
         # A fn value is a closure struct {fn, env}, named by its
         # typedef (Top-500 #101); the trampoline typedef
@@ -84,7 +89,7 @@ def c_type(t):
     from .readonly import is_readonly, readonly_inner
     if is_readonly(t):
         # A view shares the underlying array's C layout.
-        return c_type(readonly_inner(t))
+        return c_type(readonly_inner(t), newtype_map)
     from .tuples import is_tuple_type
     if is_tuple_type(t):
         return tuple_c_name(t)
@@ -94,7 +99,7 @@ def c_type(t):
             # v1 representation is the dynamic array of the same
             # element type; the size lives in the type, not the C
             # layout, so every downstream use sees the dynamic form.
-            return c_type(f"[{sized_elem(t)}]")
+            return c_type(f"[{sized_elem(t)}]", newtype_map)
         inner = t[1:-1]
         if inner in ARRAY_STRUCT:
             return ARRAY_STRUCT[inner]
@@ -111,7 +116,7 @@ def c_type(t):
             return f"ForgeArray_{fn_closure_name(inner)}"
         if inner.startswith("["):
             # Nested array: ForgeArray_<inner C array type>.
-            return f"ForgeArray_{c_type(inner)}"
+            return f"ForgeArray_{c_type(inner, newtype_map)}"
         if "<" in inner:
             from .generics import mangle_type
             return f"ForgeArray_{mangle_type(inner)}"
@@ -129,26 +134,23 @@ def elem_of(arr_type):
     return array_elem(arr_type) if arr_type.startswith("[") else "int"
 
 
-_NEWTYPE_MAP = {}
-
-
-def _resolve_newtype(t):
-    if t in _NEWTYPE_MAP:
-        return _resolve_newtype(_NEWTYPE_MAP[t])
+def _resolve_newtype(t, newtype_map=None):
+    if newtype_map and t in newtype_map:
+        return _resolve_newtype(newtype_map[t], newtype_map)
     from .readonly import is_readonly, readonly_inner
     if is_readonly(t):
-        return f"readonly {_resolve_newtype(readonly_inner(t))}"
+        return f"readonly {_resolve_newtype(readonly_inner(t), newtype_map)}"
     if t.startswith("[") and t.endswith("]"):
         from .sizedarrays import is_sized_array, sized_elem, sized_len
         if is_sized_array(t):
-            return f"[{_resolve_newtype(sized_elem(t))}; {sized_len(t)}]"
-        return "[" + _resolve_newtype(t[1:-1]) + "]"
+            return f"[{_resolve_newtype(sized_elem(t), newtype_map)}; {sized_len(t)}]"
+        return "[" + _resolve_newtype(t[1:-1], newtype_map) + "]"
     if "<" in t:
         from .generics import parse_generic
         g = parse_generic(t)
         if g is not None:
             base, args = g
-            return base + "<" + ", ".join(_resolve_newtype(a) for a in args) + ">"
+            return base + "<" + ", ".join(_resolve_newtype(a, newtype_map) for a in args) + ">"
     return t
 
 
@@ -212,8 +214,6 @@ class Codegen:
                         for sd in (getattr(program, "structs", None) or [])}
         self.newtype_targets = {nd.name: nd.target
                                 for nd in (getattr(program, "newtypes", None) or [])}
-        global _NEWTYPE_MAP
-        _NEWTYPE_MAP = dict(self.newtype_targets)
         self.enums = {ed.name: list(ed.variants)
                       for ed in (getattr(program, "enums", None) or [])}
         self.enum_templates = {}
@@ -299,6 +299,10 @@ class Codegen:
         # from joining any thread twice.
         self.scope_stack = []
         self.scope_counter = 0
+
+    def _c_type(self, t):
+        """Lower a Qasida type name to its C type using this instance's newtypes."""
+        return c_type(t, self.newtype_targets)
 
     @property
     def _bounds_on(self):
@@ -504,7 +508,7 @@ class Codegen:
                 self.assign_counter += 1
                 n = self.assign_counter
                 copy = self.union_copy_stmt(f"__forge_arg{n}", pt)
-                return (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+                return (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                         f"{copy} __forge_arg{n};}})")
             return code
         if self.is_enum_type(pt):
@@ -512,30 +516,30 @@ class Codegen:
                 self.assign_counter += 1
                 n = self.assign_counter
                 copy = self.enum_copy_stmt(f"__forge_arg{n}", pt)
-                return (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+                return (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                         f"{copy} __forge_arg{n};}})")
             return code
         if self.is_array_type(pt) and not self.is_fresh_array(arg):
             self.assign_counter += 1
             n = self.assign_counter
-            return (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+            return (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                     f"forge_arr_inc(__forge_arg{n}.ref); __forge_arg{n};}})")
         if self.is_struct_type(pt) and not self.is_fresh_struct(arg):
             self.assign_counter += 1
             n = self.assign_counter
             own = self.struct_own_code(f"__forge_arg{n}", pt)
-            return (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+            return (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                     f"{own} __forge_arg{n};}})")
         if is_tuple_type(pt) and not self.is_fresh_tuple(arg):
             self.assign_counter += 1
             n = self.assign_counter
             own = self.tuple_own_code(f"__forge_arg{n}", pt)
-            return (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+            return (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                     f"{own} __forge_arg{n};}})")
         if is_fn_type(pt) and not self.is_fresh_fn(arg):
             self.assign_counter += 1
             n = self.assign_counter
-            return (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+            return (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                     f"forge_closure_inc(__forge_arg{n}.env); __forge_arg{n};}})")
         return code
 
@@ -548,9 +552,7 @@ class Codegen:
             if expr.name == "move":
                 return True
             rt = self.func_ret.get(expr.name)
-            if rt and self.enum_concrete_info(rt) is not None:
-                return True
-            return False
+            return bool(rt and self.enum_concrete_info(rt) is not None)
         if isinstance(expr, A.MethodCall):
             from .traits import mangle
             struct_t = self.expr_type(expr.base)
@@ -573,8 +575,8 @@ class Codegen:
         the base's own type predicate (leak follow-ups §3c). Each
         call goes to a strictly smaller AST node, so the mutual
         recursion with the is_fresh_* predicates terminates."""
-        from .tuples import is_tuple_type
         from .fntypes import is_fn_type
+        from .tuples import is_tuple_type
         t = self.expr_type(expr)
         if self.is_array_type(t):
             return self.is_fresh_array(expr)
@@ -679,7 +681,7 @@ class Codegen:
     def int_cast_code(self, value_code, from_type, to_type):
         """Cast between int types: free when widening, checked
         when narrowing (a value outside the target range fails)."""
-        ct = c_type(to_type)
+        ct = self._c_type(to_type)
         if to_type == "int":
             tlo, thi = (-9223372036854775808, 9223372036854775807)
         else:
@@ -712,7 +714,7 @@ class Codegen:
         check too). The upper bound is exclusive: max+1 is a
         power of two for every int width, so it is exactly
         representable as a double."""
-        ct = c_type(to_type)
+        ct = self._c_type(to_type)
         if self.mode != "safe":
             return f"({ct})({value_code})"
         if to_type == "int":
@@ -731,7 +733,7 @@ class Codegen:
         """Wrap a never-typed value with a dummy of the expected
         C type: the diverging call never returns, so the dummy
         never runs, but C needs a value of the right type here."""
-        return f"({{ {code}; ({c_type(expected)})0; }})"
+        return f"({{ {code}; ({self._c_type(expected)})0; }})"
 
     def is_fresh_union(self, expr):
         """A union value fresh from its producer (no copy needed)."""
@@ -776,7 +778,7 @@ class Codegen:
                 self.assign_counter += 1
                 n = self.assign_counter
                 own = self.struct_own_code(f"__forge_op{n}", value_type)
-                return (f"({{{c_type(value_type)} __forge_op{n} = {code}; "
+                return (f"({{{self._c_type(value_type)} __forge_op{n} = {code}; "
                         f"{own} {self.opaque_wrap(f'__forge_op{n}', value_type, opaque_type)};}})")
             return self.opaque_wrap(code, value_type, opaque_type)
         if value_type == opaque_type and not self.is_fresh_union(expr):
@@ -816,7 +818,7 @@ class Codegen:
             return None
         if self.func_ret.get(fname) != "void":
             return None
-        from .tuples import tuple_elems, is_tuple_type
+        from .tuples import is_tuple_type, tuple_elems
         seen = set()
 
         def ownable(t):
@@ -858,7 +860,7 @@ class Codegen:
         n = self.assign_counter
         tmp = f"__forge_drop{n}"
         own = self.struct_own_code(tmp, resolved)
-        self.emit(f"{{ {c_type(resolved)} {tmp} = {name}; {own} "
+        self.emit(f"{{ {self._c_type(resolved)} {tmp} = {name}; {own} "
                   f"{fname}({tmp}); }}")
 
     def _emit_free_one(self, name, typ):
@@ -985,10 +987,7 @@ class Codegen:
         if is_union_type(ret_type) and self.expr_type(expr) == ret_type \
                 and not self.is_fresh_union(expr):
             return False
-        if self.is_enum_type(ret_type) and self.expr_type(expr) == ret_type \
-                and not self.is_fresh_enum(expr):
-            return False
-        return True
+        return not (self.is_enum_type(ret_type) and self.expr_type(expr) == ret_type and not self.is_fresh_enum(expr))
 
     def _tc_emit_split_return(self, stmt, ret_type):
         """Emit the temp split for `return <call>;` (see above).
@@ -1004,7 +1003,7 @@ class Codegen:
             self.assign_counter += 1
             n = self.assign_counter
             temp = f"__forge_tcarg{n}"
-            self.emit(f"{c_type(pt)} {temp} = {code};")
+            self.emit(f"{self._c_type(pt)} {temp} = {code};")
             temp_names.append(temp)
         self.emit_free_owned()
         site = self._contract_site_arg(expr)
@@ -1016,7 +1015,7 @@ class Codegen:
         if self._ret_declared_stack and self._ret_declared_stack[-1]:
             self.emit(f"__forge_ret = {call_code};")
         else:
-            self.emit(f"{c_type(ret_type)} __forge_ret = {call_code};")
+            self.emit(f"{self._c_type(ret_type)} __forge_ret = {call_code};")
             if self._ret_declared_stack:
                 self._ret_declared_stack[-1] = True
         self.emit("return __forge_ret;")
@@ -1065,8 +1064,8 @@ class Codegen:
 
     def is_array_type(self, t):
         t = self.resolve_newtype(t)
-        from .sizedarrays import is_sized_array, sized_elem
         from .readonly import is_readonly, readonly_inner
+        from .sizedarrays import is_sized_array, sized_elem
         if is_readonly(t):
             return self.is_array_type(readonly_inner(t))
         if is_sized_array(t):
@@ -1082,8 +1081,8 @@ class Codegen:
     def array_free_code(self, var_code, typ):
         """C statements freeing the array value var_code of type typ
         (refcounted; nested arrays free element arrays first)."""
-        from .sizedarrays import is_sized_array, sized_elem
         from .readonly import is_readonly, readonly_inner
+        from .sizedarrays import is_sized_array, sized_elem
         if is_readonly(typ):
             typ = readonly_inner(typ)
         if is_sized_array(typ):
@@ -1189,8 +1188,8 @@ class Codegen:
         """C statements making a tuple value independently owned:
         copy str elements, gain array references, recurse into
         nested struct/tuple elements (mirrors struct_own_code)."""
-        from .tuples import tuple_elems, is_tuple_type
         from .fntypes import is_fn_type
+        from .tuples import is_tuple_type, tuple_elems
         parts = []
         for i, et in enumerate(tuple_elems(t)):
             code = f"{var_code}._{i}"
@@ -1224,8 +1223,8 @@ class Codegen:
     def tuple_free_code(self, var_code, t):
         """C statements freeing a tuple value's owned elements
         (mirrors struct_free_code)."""
-        from .tuples import tuple_elems, is_tuple_type
         from .fntypes import is_fn_type
+        from .tuples import is_tuple_type, tuple_elems
         parts = []
         for i, et in enumerate(tuple_elems(t)):
             code = f"{var_code}._{i}"
@@ -1387,9 +1386,7 @@ class Codegen:
                 # ASan catches.)
                 return True
             rt = self.func_ret.get(expr.name)
-            if rt and self.is_struct_type(rt):
-                return True
-            return False
+            return bool(rt and self.is_struct_type(rt))
         if isinstance(expr, A.Index) and self.is_struct_type(self.expr_type(expr)):
             # A struct-array get already returns an owned copy.
             return True
@@ -1422,8 +1419,8 @@ class Codegen:
         if t == "str":
             return 'forge_copy_str("")'
         if self.is_array_type(t):
-            return f"({c_type(t)}){{NULL, 0, 0, forge_arr_ref_new()}}"
-        return f"({c_type(t)}){{0}}"
+            return f"({self._c_type(t)}){{NULL, 0, 0, forge_arr_ref_new()}}"
+        return f"({self._c_type(t)}){{0}}"
 
     def is_fresh_array(self, expr):
         """True if the expression creates a fresh array (ref=1, sole owner)."""
@@ -1432,9 +1429,7 @@ class Codegen:
         if isinstance(expr, A.Call):
             if expr.name in ("range", "split", "parallel_matmul", "args", "move", "read_bytes", "readdir"):
                 return True
-            if self.func_ret.get(expr.name) and self.is_array_type(self.func_ret[expr.name]):
-                return True
-            return False
+            return bool(self.func_ret.get(expr.name) and self.is_array_type(self.func_ret[expr.name]))
         if isinstance(expr, A.Index):
             # The §3 wrap owns an element out of a fresh base.
             return self._is_fresh_base(expr.base)
@@ -1507,7 +1502,7 @@ class Codegen:
         fresh (its env is allocated ref=1); a bare function name
         is NULL-env; a call returning a fn type is fresh; move()
         transfers its hold."""
-        from .fntypes import is_fn_type, fn_parts
+        from .fntypes import fn_parts, is_fn_type
         if isinstance(expr, A.Lambda):
             return True
         if isinstance(expr, A.Var):
@@ -1552,9 +1547,7 @@ class Codegen:
                 self.collect_spawns(stmt.then, out)
                 if stmt.els is not None:
                     self.collect_spawns(stmt.els, out)
-            elif isinstance(stmt, A.While):
-                self.collect_spawns(stmt.body, out)
-            elif isinstance(stmt, A.For):
+            elif isinstance(stmt, (A.While, A.For)):
                 self.collect_spawns(stmt.body, out)
             elif isinstance(stmt, A.Match):
                 for _pat, body in stmt.arms:
@@ -1618,8 +1611,8 @@ class Codegen:
             # Add t and every nested array prefix it contains.
             # Sized sizes are stripped first: the C layout is the
             # dynamic form, so only dynamic types get typedefs.
-            from .sizedarrays import normalize_sized
             from .fntypes import is_fn_type
+            from .sizedarrays import normalize_sized
             t = normalize_sized(t)
             while t.startswith("[") and t.endswith("]"):
                 inner = t[1:-1]
@@ -1682,7 +1675,9 @@ class Codegen:
             self._fix1_guards = guards
             self._fix1_plain = plain
             self._fix1_idx_guards = idx_guards
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
+            from .loopproof import handle_proof_error
+            handle_proof_error("generate:analyze_program", exc)
             self._fix1_covered = set()
             self._fix1_guards = {}
             self._fix1_plain = set()
@@ -1708,7 +1703,9 @@ class Codegen:
         try:
             from .loopproof import analyze_ivdep
             self._ivdep_loops = analyze_ivdep(self.program)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
+            from .loopproof import handle_proof_error
+            handle_proof_error("generate:analyze_ivdep", exc)
             self._ivdep_loops = set()
         # Fix 1 B0 traceability: the emitted C records which
         # measurement toggles were on (top comment, §5).
@@ -1724,11 +1721,11 @@ class Codegen:
         # a fn type through c_type. The trampoline takes the env
         # pointer first; the closure struct is what c_type
         # returns for a fn type.
-        from .fntypes import find_fn_types, fn_parts, fn_c_name, fn_closure_name
+        from .fntypes import find_fn_types, fn_c_name, fn_closure_name, fn_parts
         for ft in find_fn_types(self.program, list(self._types.values())):
             params, ret = fn_parts(ft)
-            sig_params = ", ".join(["void *"] + [c_type(p) for p in params])
-            self.emit(f"typedef {c_type(ret)} (*{fn_c_name(ft)})({sig_params});")
+            sig_params = ", ".join(["void *"] + [self._c_type(p) for p in params])
+            self.emit(f"typedef {self._c_type(ret)} (*{fn_c_name(ft)})({sig_params});")
             self.emit(f"typedef struct {{ {fn_c_name(ft)} fn; void *env; }} {fn_closure_name(ft)};")
         # Skip generic templates: only concrete structs are emitted.
         # self.structs is built from program.structs, which includes
@@ -1766,7 +1763,7 @@ class Codegen:
             union_fields = []
             for v, (tag, pt) in variant_info.items():
                 if pt is not None:
-                    union_fields.append(f"{c_type(pt)} payload_{v};")
+                    union_fields.append(f"{self._c_type(pt)} payload_{v};")
             if union_fields:
                 self.emit("    union {")
                 for uf in union_fields:
@@ -1865,8 +1862,8 @@ class Codegen:
         nested_early = self.collect_nested_array_types()
         from .sizedarrays import array_elem as _array_elem
         for t in nested_early:
-            self.emit(f"typedef struct {{ {c_type(_array_elem(t))} *data; long long len; "
-                      f"long long cap; long long *ref; }} {c_type(t)};")
+            self.emit(f"typedef struct {{ {self._c_type(_array_elem(t))} *data; long long len; "
+                      f"long long cap; long long *ref; }} {self._c_type(t)};")
         if self.structs or nested_early:
             self.lines.append("")
         nodes = []
@@ -1887,7 +1884,7 @@ class Codegen:
                 _kind, cname, ftypes = node
                 deps = set()
                 for ft in ftypes:
-                    ct = c_type(ft)
+                    ct = self._c_type(ft)
                     if ct in body_names:
                         deps.add(ct)
                 if deps <= emitted:
@@ -1906,12 +1903,12 @@ class Codegen:
             if kind == "struct":
                 self.emit(f"struct {cname} {{")
                 for fname, ftype in struct_fields[cname].items():
-                    self.emit(f"    {c_type(ftype)} {fname};")
+                    self.emit(f"    {self._c_type(ftype)} {fname};")
                 self.emit("};")
             elif kind == "tuple":
                 self.emit(f"struct {cname} {{")
                 for i, e in enumerate(ftypes):
-                    self.emit(f"    {c_type(e)} _{i};")
+                    self.emit(f"    {self._c_type(e)} _{i};")
                 self.emit("};")
             else:
                 trait = cname[len("Opaque_"):]
@@ -2090,7 +2087,7 @@ class Codegen:
                 return "int"
             if t == "str":
                 return "const char *"
-            return c_type(t)
+            return self._c_type(t)
         params = ", ".join(f"{ct(pt)} {pn}" for pn, pt in fn.params)
         return f"{ct(fn.ret)} {fn.name}({params if params else 'void'})"
 
@@ -2098,7 +2095,7 @@ class Codegen:
         self.lines.append(("    " * self.indent) + text if text else "")
 
     def c_sig(self, fn):
-        params = ", ".join(f"{c_type(pt)} {pn}" for pn, pt in fn.params)
+        params = ", ".join(f"{self._c_type(pt)} {pn}" for pn, pt in fn.params)
         # Contracts v1: a requires function takes a hidden blame
         # site (NULL = proved at the call site) in safe mode.
         # Fast mode strips it with the checks. main has no caller
@@ -2109,7 +2106,7 @@ class Codegen:
             params = params + ", " + site if params else site
         # A never function never returns, so its C signature is
         # void: no value is ever produced to declare.
-        ret = "void" if fn.ret == "never" else c_type(fn.ret)
+        ret = "void" if fn.ret == "never" else self._c_type(fn.ret)
         return f"{ret} {fn.name}({params if params else 'void'})"
 
     @staticmethod
@@ -2168,9 +2165,8 @@ class Codegen:
         lambdas. The trampoline's own parameters seed the body's
         shadow frame, so a parameter shadows a capture of the
         same name."""
-        from .fntypes import (fn_parts, fn_env_name, fn_lambda_name,
-                              is_fn_type)
-        params, ret = fn_parts(lam.fn_type)
+        from .fntypes import fn_env_name, fn_lambda_name, fn_parts, is_fn_type
+        _params, ret = fn_parts(lam.fn_type)
         self.current_fn = fn_lambda_name(lid)
         self._current_contract_fn = None
         self._in_ensures = False
@@ -2203,8 +2199,8 @@ class Codegen:
                     or self.is_enum_type(pt):
                 self.owned_stack[0][pn] = pt
         sig_params = ", ".join(["void *__forge_env"]
-                               + [f"{c_type(pt)} {pn}" for pn, pt in lam.params])
-        self.emit(f"static {c_type(ret)} {fn_lambda_name(lid)}({sig_params}) {{")
+                               + [f"{self._c_type(pt)} {pn}" for pn, pt in lam.params])
+        self.emit(f"static {self._c_type(ret)} {fn_lambda_name(lid)}({sig_params}) {{")
         self.indent += 1
         # #47 backtraces: push the trampoline's frame on entry
         # (debug only). The frame is named for the trampoline's C
@@ -2256,8 +2252,14 @@ class Codegen:
         prototypes (trampolines and wrappers call user functions)
         and before the function bodies (which reference the
         trampolines and wrappers)."""
-        from .fntypes import (find_lambdas, fn_env_name, fn_lambda_name,
-                              fn_wrap_name, fn_env_free_name, fn_parts)
+        from .fntypes import (
+            find_lambdas,
+            fn_env_free_name,
+            fn_env_name,
+            fn_lambda_name,
+            fn_parts,
+            fn_wrap_name,
+        )
         lambdas = find_lambdas(self.program)
         self._lambda_ids = {id(lam): i for i, lam in enumerate(lambdas)}
         # Enclosing function per lambda (for #line file info), in
@@ -2295,7 +2297,7 @@ class Codegen:
         for lid, lam in enumerate(lambdas):
             env_t = fn_env_name(lid)
             members = ["long long ref", "void (*drop)(void *)"]
-            members += [f"{c_type(ct)} {name}"
+            members += [f"{self._c_type(ct)} {name}"
                         for name, ct in (lam.captures or [])]
             self.emit(f"typedef struct {{ {'; '.join(members)}; }} {env_t};")
             free_name = fn_env_free_name(lid)
@@ -2315,8 +2317,8 @@ class Codegen:
         # above this block).
         for lid, lam in enumerate(lambdas):
             params, ret = fn_parts(lam.fn_type)
-            sig_params = ", ".join(["void *"] + [c_type(pt) for pt in params])
-            self.emit(f"static {c_type(ret)} {fn_lambda_name(lid)}({sig_params});")
+            sig_params = ", ".join(["void *"] + [self._c_type(pt) for pt in params])
+            self.emit(f"static {self._c_type(ret)} {fn_lambda_name(lid)}({sig_params});")
         # Wrappers: a bare function used as a value needs a
         # trampoline-shaped entry point (env first, ignored).
         for name in uses:
@@ -2324,8 +2326,8 @@ class Codegen:
             ret = self.func_ret[name]
             wrap = fn_wrap_name(name)
             sig_params = ", ".join(["void *__forge_env"]
-                                   + [f"{c_type(pt)} {pn}" for pn, pt in params])
-            self.emit(f"static {c_type(ret)} {wrap}({sig_params}) {{")
+                                   + [f"{self._c_type(pt)} {pn}" for pn, pt in params])
+            self.emit(f"static {self._c_type(ret)} {wrap}({sig_params}) {{")
             self.emit("    (void)__forge_env;")
             args = ", ".join(pn for pn, _pt in params)
             site = self._generic_site_arg(name, "indirect call")
@@ -2353,8 +2355,9 @@ class Codegen:
             return None
         if getattr(call, "_contract_proved", False):
             return "NULL"
-        from .contracts import display_name, requires_msg
         import os
+
+        from .contracts import display_name, requires_msg
         if self.current_file:
             site = f"{os.path.basename(self.current_file)}:{call.line}"
         else:
@@ -2661,8 +2664,7 @@ class Codegen:
         # the temp owns nothing and needs no free.
         if self.mode == "safe" and \
                 getattr(fn, "ensures", None) is not None:
-            from .contracts import clause_text, display_name, \
-                ensures_msg, old_exprs
+            from .contracts import clause_text, display_name, ensures_msg, old_exprs
             msg = self.c_str_literal(ensures_msg(
                 display_name(fn), fn.ensures))
             for i, inner in enumerate(old_exprs(fn.ensures)):
@@ -2670,7 +2672,7 @@ class Codegen:
                 self._old_temps[clause_text(inner)] = temp
                 code = self.contract_clause_code(inner)
                 self.emit(f"forge_contract_ctx = {msg};")
-                self.emit(f"{c_type(self.expr_type(inner))} "
+                self.emit(f"{self._c_type(self.expr_type(inner))} "
                           f"{temp} = {code};")
                 self.emit("forge_contract_ctx = NULL;")
         self.gen_block(fn.body, fn.ret)
@@ -2841,9 +2843,7 @@ class Codegen:
             # plain C % on that pair is still UB, so exclude it).
             if not (ri[1] < 0 or ri[0] > 0):
                 return False
-            if li[0] == self.INT_MIN and ri[0] <= -1 <= ri[1]:
-                return False
-            return True
+            return not (li[0] == self.INT_MIN and ri[0] <= -1 <= ri[1])
         else:
             return False
         return self.INT_MIN <= lo and hi <= self.INT_MAX
@@ -2861,10 +2861,7 @@ class Codegen:
         last = stmts[-1]
         if isinstance(last, (A.Return, A.Break, A.Continue)):
             return True
-        if (isinstance(last, A.ExprStmt) and isinstance(last.expr, A.Call)
-                and last.expr.name in ("fail", "fail_compile")):
-            return True
-        return False
+        return bool(isinstance(last, A.ExprStmt) and isinstance(last.expr, A.Call) and last.expr.name in ("fail", "fail_compile"))
 
     def _str_index_cmp(self, expr):
         """Specialized `s[i] == "a"` / `s[i] == s[j]` / `!=` variants.
@@ -3139,7 +3136,7 @@ class Codegen:
                 expr = self.opaque_convert(expr, self.expr_type(stmt.expr),
                                            t, stmt.expr)
                 self.owned_add(stmt.name, t)
-                self.emit(f"{c_type(t)} {stmt.name} = {expr};")
+                self.emit(f"{self._c_type(t)} {stmt.name} = {expr};")
                 self.emit(f"int {self.moved_flag(stmt.name)} = 0;")
                 return
             elif is_union_type(t):
@@ -3154,10 +3151,10 @@ class Codegen:
                     self.assign_counter += 1
                     n = self.assign_counter
                     copy = self.union_copy_stmt(f"__forge_let{n}", t)
-                    expr = (f"({{{c_type(t)} __forge_let{n} = {expr}; "
+                    expr = (f"({{{self._c_type(t)} __forge_let{n} = {expr}; "
                             f"{copy} __forge_let{n};}})")
                 self.owned_add(stmt.name, t)
-                self.emit(f"{c_type(t)} {stmt.name} = {expr};")
+                self.emit(f"{self._c_type(t)} {stmt.name} = {expr};")
                 self.emit(f"int {self.moved_flag(stmt.name)} = 0;")
                 return
             elif self.is_enum_type(t):
@@ -3169,17 +3166,17 @@ class Codegen:
                     self.assign_counter += 1
                     n = self.assign_counter
                     copy = self.enum_copy_stmt(f"__forge_let{n}", t)
-                    expr = (f"({{{c_type(t)} __forge_let{n} = {expr}; "
+                    expr = (f"({{{self._c_type(t)} __forge_let{n} = {expr}; "
                             f"{copy} __forge_let{n};}})")
                 self.owned_add(stmt.name, t)
-                self.emit(f"{c_type(t)} {stmt.name} = {expr};")
+                self.emit(f"{self._c_type(t)} {stmt.name} = {expr};")
                 self.emit(f"int {self.moved_flag(stmt.name)} = 0;")
                 return
             elif self.is_array_type(t):
                 # Fresh arrays are taken as-is (ref=1); shared arrays
                 # gain a reference for this new owner.
                 self.owned_add(stmt.name, t)
-                self.emit(f"{c_type(t)} {stmt.name} = {expr};")
+                self.emit(f"{self._c_type(t)} {stmt.name} = {expr};")
                 self.emit(f"int {self.moved_flag(stmt.name)} = 0;")
                 if not self.is_fresh_array(stmt.expr):
                     self.emit(f"forge_arr_inc({stmt.name}.ref);")
@@ -3188,7 +3185,7 @@ class Codegen:
                 # Fresh structs (literal/call) are already owned;
                 # shared structs gain independent fields for this owner.
                 self.owned_add(stmt.name, t)
-                self.emit(f"{c_type(t)} {stmt.name} = {expr};")
+                self.emit(f"{self._c_type(t)} {stmt.name} = {expr};")
                 self.emit(f"int {self.moved_flag(stmt.name)} = 0;")
                 if not self.is_fresh_struct(stmt.expr):
                     self.emit_struct_own(stmt.name, t)
@@ -3197,7 +3194,7 @@ class Codegen:
                 # Fresh tuples (literal/call) are already owned;
                 # shared tuples gain independent elements for this owner.
                 self.owned_add(stmt.name, t)
-                self.emit(f"{c_type(t)} {stmt.name} = {expr};")
+                self.emit(f"{self._c_type(t)} {stmt.name} = {expr};")
                 self.emit(f"int {self.moved_flag(stmt.name)} = 0;")
                 if not self.is_fresh_tuple(stmt.expr):
                     self.emit_tuple_own(stmt.name, t)
@@ -3207,12 +3204,12 @@ class Codegen:
                 # return, move) are taken as-is; a shared closure
                 # gains an env reference for this new owner (#101).
                 self.owned_add(stmt.name, t)
-                self.emit(f"{c_type(t)} {stmt.name} = {expr};")
+                self.emit(f"{self._c_type(t)} {stmt.name} = {expr};")
                 self.emit(f"int {self.moved_flag(stmt.name)} = 0;")
                 if not self.is_fresh_fn(stmt.expr):
                     self.emit(f"forge_closure_inc({stmt.name}.env);")
                 return
-            self.emit(f"{c_type(t)} {stmt.name} = {expr};")
+            self.emit(f"{self._c_type(t)} {stmt.name} = {expr};")
             return
         if isinstance(stmt, A.Assign):
             from .fntypes import is_fn_type
@@ -3232,7 +3229,7 @@ class Codegen:
                 n = self.assign_counter
                 temp = f"__forge_assign{n}"
                 converted = self.opaque_convert(expr, et, vt, stmt.expr)
-                self.emit(f"{c_type(vt)} {temp} = {converted};")
+                self.emit(f"{self._c_type(vt)} {temp} = {converted};")
                 if self.owned_contains(stmt.name):
                     self.emit_guarded(stmt.name, f"forge_free_{opaque_c_name(vt)}({stmt.name});")
                 self.emit(f"{stmt.name} = {temp};")
@@ -3250,7 +3247,7 @@ class Codegen:
                 if et in union_members(vt):
                     copy_str = et == "str" and not self.is_fresh_str(stmt.expr)
                     expr = self.union_wrap(expr, et, vt, copy_str=copy_str)
-                self.emit(f"{c_type(vt)} {temp} = {expr};")
+                self.emit(f"{self._c_type(vt)} {temp} = {expr};")
                 if et == vt and not self.is_fresh_union(stmt.expr):
                     copy = self.union_copy_stmt(temp, vt)
                     if copy:
@@ -3267,7 +3264,7 @@ class Codegen:
                 self.assign_counter += 1
                 n = self.assign_counter
                 temp = f"__forge_assign{n}"
-                self.emit(f"{c_type(vt)} {temp} = {expr};")
+                self.emit(f"{self._c_type(vt)} {temp} = {expr};")
                 if et == vt and not self.is_fresh_enum(stmt.expr):
                     copy = self.enum_copy_stmt(temp, vt)
                     if copy:
@@ -3295,7 +3292,7 @@ class Codegen:
                 # then take the new one, gaining a reference if shared.
                 n = self.assign_counter
                 self.assign_counter += 1
-                self.emit(f"{c_type(et)} __forge_assign{n} = {expr};")
+                self.emit(f"{self._c_type(et)} __forge_assign{n} = {expr};")
                 if self.owned_contains(stmt.name):
                     self.emit_guarded(stmt.name, self.array_free_code(stmt.name, et))
                 self.emit(f"{stmt.name} = __forge_assign{n};")
@@ -3309,7 +3306,7 @@ class Codegen:
                 # then free the old struct and take the new one.
                 n = self.assign_counter
                 self.assign_counter += 1
-                self.emit(f"{c_type(et)} __forge_assign{n} = {expr};")
+                self.emit(f"{self._c_type(et)} __forge_assign{n} = {expr};")
                 if not self.is_fresh_struct(stmt.expr):
                     self.emit_struct_own(f"__forge_assign{n}", et)
                 if self.owned_contains(stmt.name):
@@ -3324,7 +3321,7 @@ class Codegen:
                 # ownership on the temp and tuple frees on the old.
                 n = self.assign_counter
                 self.assign_counter += 1
-                self.emit(f"{c_type(et)} __forge_assign{n} = {expr};")
+                self.emit(f"{self._c_type(et)} __forge_assign{n} = {expr};")
                 if not self.is_fresh_tuple(stmt.expr):
                     self.emit_tuple_own(f"__forge_assign{n}", et)
                 if self.owned_contains(stmt.name):
@@ -3338,7 +3335,7 @@ class Codegen:
                 # old value's env, then take the new one (#101).
                 n = self.assign_counter
                 self.assign_counter += 1
-                self.emit(f"{c_type(et)} __forge_assign{n} = {expr};")
+                self.emit(f"{self._c_type(et)} __forge_assign{n} = {expr};")
                 if not self.is_fresh_fn(stmt.expr):
                     self.emit(f"forge_closure_inc(__forge_assign{n}.env);")
                 if self.owned_contains(stmt.name):
@@ -3386,7 +3383,7 @@ class Codegen:
                     val = self.union_wrap(val, vt, ft, copy_str=copy_str)
                 self.assign_counter += 1
                 n = self.assign_counter
-                self.emit(f"{c_type(ft)} __forge_fa{n} = {val};")
+                self.emit(f"{self._c_type(ft)} __forge_fa{n} = {val};")
                 if vt == ft and not self.is_fresh_union(stmt.expr):
                     copy = self.union_copy_stmt(f"__forge_fa{n}", ft)
                     if copy:
@@ -3401,7 +3398,7 @@ class Codegen:
                 # freeing the old field value.
                 self.assign_counter += 1
                 n = self.assign_counter
-                self.emit(f"{c_type(ft)} __forge_fa{n} = {val};")
+                self.emit(f"{self._c_type(ft)} __forge_fa{n} = {val};")
                 if self.expr_type(stmt.expr) == ft and not self.is_fresh_enum(stmt.expr):
                     copy = self.enum_copy_stmt(f"__forge_fa{n}", ft)
                     if copy:
@@ -3413,7 +3410,7 @@ class Codegen:
             elif self.is_array_type(ft):
                 self.assign_counter += 1
                 n = self.assign_counter
-                self.emit(f"{c_type(ft)} __forge_fa{n} = {val};")
+                self.emit(f"{self._c_type(ft)} __forge_fa{n} = {val};")
                 if not self.is_fresh_array(stmt.expr):
                     self.emit(f"forge_arr_inc(__forge_fa{n}.ref);")
                 if not field_moved:
@@ -3422,7 +3419,7 @@ class Codegen:
             elif self.is_struct_type(ft):
                 self.assign_counter += 1
                 n = self.assign_counter
-                self.emit(f"{c_type(ft)} __forge_fa{n} = {val};")
+                self.emit(f"{self._c_type(ft)} __forge_fa{n} = {val};")
                 if not self.is_fresh_struct(stmt.expr):
                     self.emit_struct_own(f"__forge_fa{n}", ft)
                 if not field_moved:
@@ -3431,7 +3428,7 @@ class Codegen:
             elif is_tuple_type(ft):
                 self.assign_counter += 1
                 n = self.assign_counter
-                self.emit(f"{c_type(ft)} __forge_fa{n} = {val};")
+                self.emit(f"{self._c_type(ft)} __forge_fa{n} = {val};")
                 if not self.is_fresh_tuple(stmt.expr):
                     self.emit_tuple_own(f"__forge_fa{n}", ft)
                 if not field_moved:
@@ -3443,7 +3440,7 @@ class Codegen:
                 # then take the new value (Top-500 #101).
                 self.assign_counter += 1
                 n = self.assign_counter
-                self.emit(f"{c_type(ft)} __forge_fa{n} = {val};")
+                self.emit(f"{self._c_type(ft)} __forge_fa{n} = {val};")
                 if not self.is_fresh_fn(stmt.expr):
                     self.emit(f"forge_closure_inc(__forge_fa{n}.env);")
                 if not field_moved:
@@ -3473,7 +3470,7 @@ class Codegen:
                 # array is a shared reference, so storing through a
                 # temp still mutates the shared buffer.
                 inner_code = self.gen_expr(base)
-                inner_t = c_type(self.expr_type(base))
+                inner_t = self._c_type(self.expr_type(base))
                 tmp = f"__forge_base{self.assign_counter}"
                 self.assign_counter += 1
                 self.emit(f"{inner_t} {tmp} = {inner_code};")
@@ -3497,7 +3494,7 @@ class Codegen:
                 if not self.is_fresh_struct(stmt.expr):
                     tmp = f"__forge_setv{self.assign_counter}"
                     self.assign_counter += 1
-                    self.emit(f"{c_type(et)} {tmp} = {val};")
+                    self.emit(f"{self._c_type(et)} {tmp} = {val};")
                     self.emit_struct_own(tmp, et)
                     val = tmp
                 # Fix 1 B1: a loop-proof-covered write uses the fast
@@ -3514,12 +3511,12 @@ class Codegen:
                 if not isinstance(base, A.Var) and not base_is_temp:
                     btmp = f"__forge_sb{self.assign_counter}"
                     self.assign_counter += 1
-                    self.emit(f"{c_type(self.expr_type(stmt.base.base))} {btmp} = {base_code};")
+                    self.emit(f"{self._c_type(self.expr_type(stmt.base.base))} {btmp} = {base_code};")
                     base_code = btmp
                 if not self.is_fresh_array(stmt.expr):
                     tmp = f"__forge_seta{self.assign_counter}"
                     self.assign_counter += 1
-                    self.emit(f"{c_type(et)} {tmp} = {val};")
+                    self.emit(f"{self._c_type(et)} {tmp} = {val};")
                     self.emit(f"forge_arr_inc({tmp}.ref);")
                     val = tmp
                 itmp = f"__forge_si{self.assign_counter}"
@@ -3540,7 +3537,7 @@ class Codegen:
                 if not self.is_fresh_fn(stmt.expr):
                     tmp = f"__forge_setf{self.assign_counter}"
                     self.assign_counter += 1
-                    self.emit(f"{c_type(et)} {tmp} = {val};")
+                    self.emit(f"{self._c_type(et)} {tmp} = {val};")
                     self.emit(f"forge_closure_inc({tmp}.env);")
                     val = tmp
                 itmp = f"__forge_si{self.assign_counter}"
@@ -3603,7 +3600,7 @@ class Codegen:
                 temp = f"__forge_match{n}"
                 self.emit("{")
                 self.indent += 1
-                self.emit(f"{c_type(et)} {temp} = {self.gen_expr(stmt.expr)};")
+                self.emit(f"{self._c_type(et)} {temp} = {self.gen_expr(stmt.expr)};")
                 # A fresh scrutinee's temp is the sole owner of its
                 # payload: free it at match end (leak follow-ups).
                 # A shared scrutinee's temp is a borrowed view.
@@ -3636,7 +3633,7 @@ class Codegen:
                         payload_code = f"{temp}.payload._{midx}"
                         if pat.value == "str":
                             payload_code = f"forge_copy_str({payload_code})"
-                        self.emit(f"{c_type(pat.value)} {pat.binding} = {payload_code};")
+                        self.emit(f"{self._c_type(pat.value)} {pat.binding} = {payload_code};")
                         if pat.value == "str" or self.is_array_type(pat.value) or self.is_struct_type(pat.value) \
                                 or is_tuple_type(pat.value) or is_union_type(pat.value) or is_opaque_type(pat.value):
                             self.emit(f"int {self.moved_flag(pat.binding)} = 0;")
@@ -3674,7 +3671,7 @@ class Codegen:
                 temp = f"__forge_match{n}"
                 self.emit("{")
                 self.indent += 1
-                self.emit(f"{c_type(et)} {temp} = {self.gen_expr(stmt.expr)};")
+                self.emit(f"{self._c_type(et)} {temp} = {self.gen_expr(stmt.expr)};")
                 scrutinee_fresh = (et == "str" and self.is_fresh_str(stmt.expr)) or \
                     (self.is_struct_type(et) and self.is_fresh_struct(stmt.expr))
                 fields = self.structs.get(self.struct_type_name(et), {}) \
@@ -3709,7 +3706,7 @@ class Codegen:
                                     fcode = f"{temp}.{fname}"
                                     if ft == "str":
                                         fcode = f"forge_copy_str({fcode})"
-                                    self.emit(f"{c_type(ft)} {fp.value} = {fcode};")
+                                    self.emit(f"{self._c_type(ft)} {fp.value} = {fcode};")
                                     if ft == "str" or self.is_array_type(ft) or self.is_struct_type(ft) \
                                             or is_tuple_type(ft) or is_union_type(ft) or is_opaque_type(ft):
                                         self.emit(f"int {self.moved_flag(fp.value)} = 0;")
@@ -3758,7 +3755,7 @@ class Codegen:
                     temp = f"__forge_match{n}"
                     self.emit("{")
                     self.indent += 1
-                    self.emit(f"{c_type(et)} {temp} = {self.gen_expr(stmt.expr)};")
+                    self.emit(f"{self._c_type(et)} {temp} = {self.gen_expr(stmt.expr)};")
                     target = temp
                 else:
                     target = self.gen_expr(stmt.expr)
@@ -3794,7 +3791,7 @@ class Codegen:
             temp = f"__forge_match{n}"
             self.emit("{")
             self.indent += 1
-            self.emit(f"{c_type(et)} {temp} = {self.gen_expr(stmt.expr)};")
+            self.emit(f"{self._c_type(et)} {temp} = {self.gen_expr(stmt.expr)};")
             # A fresh scrutinee's temp is the sole owner of its
             # payload: free it at match end (leak follow-ups).
             # A shared scrutinee's temp is a borrowed view.
@@ -3825,7 +3822,7 @@ class Codegen:
                         payload_code = f"{temp}.payload.payload_{pat.value}"
                         if pt == "str":
                             payload_code = f"forge_copy_str({payload_code})"
-                        self.emit(f"{c_type(pt)} {pat.binding} = {payload_code};")
+                        self.emit(f"{self._c_type(pt)} {pat.binding} = {payload_code};")
                         if pt == "str" or self.is_array_type(pt) or self.is_struct_type(pt) \
                                 or is_tuple_type(pt) or is_union_type(pt) or is_opaque_type(pt):
                             self.emit(f"int {self.moved_flag(pat.binding)} = 0;")
@@ -4102,7 +4099,7 @@ class Codegen:
             # (the sole hold); a shared iterable's temp is a
             # borrowed view and the frame stays empty.
             self.owned_stack.append({})
-            self.emit(f"{c_type(arr_type)} {arr_tmp} = {self.gen_expr(stmt.expr)};")
+            self.emit(f"{self._c_type(arr_type)} {arr_tmp} = {self.gen_expr(stmt.expr)};")
             if self.is_fresh_array(stmt.expr):
                 self.owned_add(arr_tmp, arr_type)
                 self.emit(f"int {self.moved_flag(arr_tmp)} = 0;")
@@ -4110,7 +4107,7 @@ class Codegen:
             self.indent += 1
             # Borrowed element view (like str loop vars): the array
             # owns the fields; uses that need ownership copy on use.
-            self.emit(f"{c_type(et)} {stmt.name} = {arr_tmp}.data[{idx}];")
+            self.emit(f"{self._c_type(et)} {stmt.name} = {arr_tmp}.data[{idx}];")
             self.owned_stack.append({})
             self.loop_frames.append(len(self.owned_stack) - 1)
             self.loop_labels.append(getattr(stmt, "label", None))
@@ -4235,7 +4232,7 @@ class Codegen:
                 if self._ret_declared_stack and self._ret_declared_stack[-1]:
                     self.emit(f"__forge_ret = {ret_code};")
                 else:
-                    self.emit(f"{c_type(ret_type)} __forge_ret = {ret_code};")
+                    self.emit(f"{self._c_type(ret_type)} __forge_ret = {ret_code};")
                     if self._ret_declared_stack:
                         self._ret_declared_stack[-1] = True
                 if self.is_array_type(ret_type) and not self.is_fresh_array(stmt.expr):
@@ -4348,7 +4345,7 @@ class Codegen:
                     if not self.is_fresh_struct(call.args[1]):
                         tmp = f"__forge_pushv{self.assign_counter}"
                         self.assign_counter += 1
-                        self.emit(f"{c_type(et)} {tmp} = {val};")
+                        self.emit(f"{self._c_type(et)} {tmp} = {val};")
                         self.emit_struct_own(tmp, et)
                         val = tmp
                     self.emit(f"forge_{self.struct_type_name(et)}_push(&{var_code}, {val});")
@@ -4360,13 +4357,13 @@ class Codegen:
                     if not self.is_fresh_array(call.args[1]):
                         tmp = f"__forge_pusha{self.assign_counter}"
                         self.assign_counter += 1
-                        self.emit(f"{c_type(et)} {tmp} = {val};")
+                        self.emit(f"{self._c_type(et)} {tmp} = {val};")
                         self.emit(f"forge_arr_inc({tmp}.ref);")
                         val = tmp
                     ptr = f"__forge_pp{self.assign_counter}"
                     self.assign_counter += 1
-                    self.emit(f"{c_type(self.expr_type(call.args[0]))} *{ptr} = &{var_code};")
-                    elem_c = c_type(et)
+                    self.emit(f"{self._c_type(self.expr_type(call.args[0]))} *{ptr} = &{var_code};")
+                    elem_c = self._c_type(et)
                     # Copy-on-write (batch-18 gap): the scalar push
                     # helpers detach a shared array before growing
                     # it, but this inline path used to realloc the
@@ -4412,7 +4409,7 @@ class Codegen:
                     if not self.is_fresh_fn(call.args[1]):
                         tmp = f"__forge_pushf{self.assign_counter}"
                         self.assign_counter += 1
-                        self.emit(f"{c_type(et)} {tmp} = {val};")
+                        self.emit(f"{self._c_type(et)} {tmp} = {val};")
                         self.emit(f"forge_closure_inc({tmp}.env);")
                         val = tmp
                     ptr = f"__forge_pf{self.assign_counter}"
@@ -4425,8 +4422,8 @@ class Codegen:
                     self.assign_counter += 1
                     ncap = f"__forge_pfc{self.assign_counter}"
                     self.assign_counter += 1
-                    elem_c = c_type(et)
-                    self.emit(f"{c_type(self.expr_type(call.args[0]))} *{ptr} = &{var_code};")
+                    elem_c = self._c_type(et)
+                    self.emit(f"{self._c_type(self.expr_type(call.args[0]))} *{ptr} = &{var_code};")
                     self.emit(f"if ({ptr}->ref && *{ptr}->ref > 1) {{")
                     self.emit(f"    long long {ocap} = {ptr}->cap ? {ptr}->cap : 4;")
                     self.emit(f"    {elem_c} *{nbuf} = ({elem_c} *)malloc(sizeof({elem_c}) * (size_t){ocap});")
@@ -4682,7 +4679,7 @@ class Codegen:
                 binds.append(f"char *{temp} = {arg_codes[i]};")
                 frees.append(f"forge_free_str({temp});")
             else:
-                binds.append(f"{c_type(t)} {temp} = {arg_codes[i]};")
+                binds.append(f"{self._c_type(t)} {temp} = {arg_codes[i]};")
                 frees.append(self.array_free_code(temp, t))
             use[i] = temp
         self.assign_counter += 1
@@ -4690,7 +4687,7 @@ class Codegen:
         call = parts[0]
         for i, code in enumerate(use):
             call += code + parts[i + 1]
-        return ("({ " + " ".join(binds) + f" {c_type(self.expr_type(expr))} __forge_res{rn} = {call}; "
+        return ("({ " + " ".join(binds) + f" {self._c_type(self.expr_type(expr))} __forge_res{rn} = {call}; "
                 + " ".join(frees) + f" __forge_res{rn}; }})")
 
     def _default_filled_call(self, expr, params):
@@ -4749,7 +4746,7 @@ class Codegen:
                     self.assign_counter += 1
                     n = self.assign_counter
                     copy = self.union_copy_stmt(f"__forge_arg{n}", pt)
-                    code = (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+                    code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                             f"{copy} __forge_arg{n};}})")
             elif self.is_enum_type(pt):
                 if self.expr_type(a) == pt and not self.is_fresh_enum(a):
@@ -4758,7 +4755,7 @@ class Codegen:
                     self.assign_counter += 1
                     n = self.assign_counter
                     copy = self.enum_copy_stmt(f"__forge_arg{n}", pt)
-                    code = (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+                    code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                             f"{copy} __forge_arg{n};}})")
             elif pt == "str" and not self.is_fresh_str(a):
                 code = f"forge_copy_str({code})"
@@ -4766,28 +4763,28 @@ class Codegen:
                 # Shared array argument: callee gains a reference.
                 self.assign_counter += 1
                 n = self.assign_counter
-                code = (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+                code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                         f"forge_arr_inc(__forge_arg{n}.ref); __forge_arg{n};}})")
             elif self.is_struct_type(pt) and not self.is_fresh_struct(a):
                 # Shared struct argument: callee gains independent fields.
                 self.assign_counter += 1
                 n = self.assign_counter
                 own = self.struct_own_code(f"__forge_arg{n}", pt)
-                code = (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+                code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                         f"{own} __forge_arg{n};}})")
             elif is_tuple_type(pt) and not self.is_fresh_tuple(a):
                 # Shared tuple argument: callee gains independent elements.
                 self.assign_counter += 1
                 n = self.assign_counter
                 own = self.tuple_own_code(f"__forge_arg{n}", pt)
-                code = (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+                code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                         f"{own} __forge_arg{n};}})")
             elif is_fn_type(pt) and not self.is_fresh_fn(a):
                 # Shared closure argument: callee gains an env
                 # reference (Top-500 #101).
                 self.assign_counter += 1
                 n = self.assign_counter
-                code = (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+                code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                         f"forge_closure_inc(__forge_arg{n}.env); __forge_arg{n};}})")
             arg_codes.append(code)
         if len(expr.args) > len(params):
@@ -4824,7 +4821,7 @@ class Codegen:
                     f"long long __forge_idx{n} = {idx}; "
                     f"char * __forge_elem{n} = {read}; "
                     f"forge_free_str(__forge_base{n}); __forge_elem{n}; }})")
-        arr_t = c_type(base_t)
+        arr_t = self._c_type(base_t)
         free_base = self.array_free_code(f"__forge_base{n}", base_t)
         if self.is_struct_type(et):
             # forge_<S>_get bounds-checks (safe) and deep-copies:
@@ -4834,7 +4831,7 @@ class Codegen:
                     else f"forge_{self.struct_type_name(et)}_get_fast(__forge_base{n}, __forge_idx{n})")
             return (f"({{ {arr_t} __forge_base{n} = {base}; "
                     f"long long __forge_idx{n} = {idx}; "
-                    f"{c_type(et)} __forge_elem{n} = {read}; "
+                    f"{self._c_type(et)} __forge_elem{n} = {read}; "
                     f"{free_base} __forge_elem{n}; }})")
         # Direct read (explicit bounds check in safe mode, as in
         # the array/fn branches) + own step for owned element types.
@@ -4843,7 +4840,7 @@ class Codegen:
                      f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); ")
         else:
             check = ""
-        elem_c = c_type(et)
+        elem_c = self._c_type(et)
         if et == "str":
             # The element is BORROWED: forge_str_get returns
             # a.data[i] directly (it does NOT copy — the design's
@@ -4886,8 +4883,8 @@ class Codegen:
         base = self.gen_expr(expr.base)
         self.assign_counter += 1
         n = self.assign_counter
-        base_c = c_type(base_t)
-        field_c = c_type(ft)
+        base_c = self._c_type(base_t)
+        field_c = self._c_type(ft)
         own = self.closure_own_code(f"__forge_field{n}", ft)
         if own:
             own = own + " "
@@ -4944,13 +4941,13 @@ class Codegen:
                     if payload_type is not None:
                         raise ForgeError(f"variant '{expr.name}' has a payload; write {expr.name}(value)")
                     et = self.expr_type(expr)
-                    return f"({c_type(et)}){{ .tag = {tag} }}"
+                    return f"({self._c_type(et)}){{ .tag = {tag} }}"
             if getattr(expr, "is_fn_value", False):
                 # A bare function name used as a value is the closure
                 # literal {wrapper, NULL} (Top-500 #101): the wrapper
                 # is the trampoline-compatible entry point, and a
                 # NULL env needs no refcount.
-                from .fntypes import fn_wrap_name, fn_closure_name
+                from .fntypes import fn_closure_name, fn_wrap_name
                 ft = self.expr_type(expr)
                 return f"({fn_closure_name(ft)}){{ {fn_wrap_name(expr.name)}, NULL }}"
             cap = self._capture_code(expr.name)
@@ -4967,8 +4964,12 @@ class Codegen:
             # capture that is itself an outer lambda's capture reads
             # through the outer env, and a name shadowed at the
             # creation point reads the local.
-            from .fntypes import (fn_lambda_name, fn_env_name,
-                                  fn_env_free_name, fn_closure_name)
+            from .fntypes import (
+                fn_closure_name,
+                fn_env_free_name,
+                fn_env_name,
+                fn_lambda_name,
+            )
             lid = self._lambda_ids[id(expr)]
             ft = expr.fn_type
             if not expr.captures:
@@ -4993,7 +4994,7 @@ class Codegen:
         if isinstance(expr, A.TupleLit):
             from .fntypes import is_fn_type
             t = self.expr_type(expr)
-            cname = c_type(t)
+            cname = self._c_type(t)
             elems = tuple_elems(t)
             parts = []
             for i, eexpr in enumerate(expr.elems):
@@ -5012,7 +5013,7 @@ class Codegen:
                         self.assign_counter += 1
                         n = self.assign_counter
                         copy = self.union_copy_stmt(f"__forge_arg{n}", et)
-                        code = (f"({{{c_type(et)} __forge_arg{n} = {code}; "
+                        code = (f"({{{self._c_type(et)} __forge_arg{n} = {code}; "
                                 f"{copy} __forge_arg{n};}})")
                 elif self.is_enum_type(et):
                     if self.expr_type(eexpr) == et and not self.is_fresh_enum(eexpr):
@@ -5021,7 +5022,7 @@ class Codegen:
                         self.assign_counter += 1
                         n = self.assign_counter
                         copy = self.enum_copy_stmt(f"__forge_arg{n}", et)
-                        code = (f"({{{c_type(et)} __forge_arg{n} = {code}; "
+                        code = (f"({{{self._c_type(et)} __forge_arg{n} = {code}; "
                                 f"{copy} __forge_arg{n};}})")
                 elif is_opaque_type(et):
                     code = self.opaque_convert(code, self.expr_type(eexpr),
@@ -5029,33 +5030,33 @@ class Codegen:
                 elif self.is_array_type(et) and not self.is_fresh_array(eexpr):
                     self.assign_counter += 1
                     n = self.assign_counter
-                    code = (f"({{{c_type(et)} __forge_arg{n} = {code}; "
+                    code = (f"({{{self._c_type(et)} __forge_arg{n} = {code}; "
                             f"forge_arr_inc(__forge_arg{n}.ref); __forge_arg{n};}})")
                 elif self.is_struct_type(et) and not self.is_fresh_struct(eexpr):
                     self.assign_counter += 1
                     n = self.assign_counter
                     own = self.struct_own_code(f"__forge_arg{n}", et)
-                    code = (f"({{{c_type(et)} __forge_arg{n} = {code}; "
+                    code = (f"({{{self._c_type(et)} __forge_arg{n} = {code}; "
                             f"{own} __forge_arg{n};}})")
                 elif is_tuple_type(et) and not self.is_fresh_tuple(eexpr):
                     self.assign_counter += 1
                     n = self.assign_counter
                     own = self.tuple_own_code(f"__forge_arg{n}", et)
-                    code = (f"({{{c_type(et)} __forge_arg{n} = {code}; "
+                    code = (f"({{{self._c_type(et)} __forge_arg{n} = {code}; "
                             f"{own} __forge_arg{n};}})")
                 elif is_fn_type(et) and not self.is_fresh_fn(eexpr):
                     # Shared closure stored in a tuple: tuple gains
                     # an env reference (Top-500 #101).
                     self.assign_counter += 1
                     n = self.assign_counter
-                    code = (f"({{{c_type(et)} __forge_arg{n} = {code}; "
+                    code = (f"({{{self._c_type(et)} __forge_arg{n} = {code}; "
                             f"forge_closure_inc(__forge_arg{n}.env); __forge_arg{n};}})")
                 parts.append(code)
             return f"({cname}){{ {', '.join(parts)} }}"
         if isinstance(expr, A.StructLit):
             from .fntypes import is_fn_type
             concrete = getattr(expr, "concrete_type", None) or expr.name
-            cname = c_type(concrete)
+            cname = self._c_type(concrete)
             fields = self.structs.get(cname, self.structs.get(expr.name, {}))
             parts = []
             for fname, fexpr in expr.fields:
@@ -5076,7 +5077,7 @@ class Codegen:
                         self.assign_counter += 1
                         n = self.assign_counter
                         copy = self.union_copy_stmt(f"__forge_arg{n}", ft)
-                        code = (f"({{{c_type(ft)} __forge_arg{n} = {code}; "
+                        code = (f"({{{self._c_type(ft)} __forge_arg{n} = {code}; "
                                 f"{copy} __forge_arg{n};}})")
                 elif ft and self.is_enum_type(ft):
                     if self.expr_type(fexpr) == ft and not self.is_fresh_enum(fexpr):
@@ -5086,34 +5087,34 @@ class Codegen:
                         self.assign_counter += 1
                         n = self.assign_counter
                         copy = self.enum_copy_stmt(f"__forge_arg{n}", ft)
-                        code = (f"({{{c_type(ft)} __forge_arg{n} = {code}; "
+                        code = (f"({{{self._c_type(ft)} __forge_arg{n} = {code}; "
                                 f"{copy} __forge_arg{n};}})")
                 elif ft and self.is_array_type(ft) and not self.is_fresh_array(fexpr):
                     # Shared array stored in a struct: struct gains a reference.
                     self.assign_counter += 1
                     n = self.assign_counter
-                    code = (f"({{{c_type(ft)} __forge_arg{n} = {code}; "
+                    code = (f"({{{self._c_type(ft)} __forge_arg{n} = {code}; "
                             f"forge_arr_inc(__forge_arg{n}.ref); __forge_arg{n};}})")
                 elif ft and self.is_struct_type(ft) and not self.is_fresh_struct(fexpr):
                     # Shared nested struct stored in a struct: gain independent fields.
                     self.assign_counter += 1
                     n = self.assign_counter
                     own = self.struct_own_code(f"__forge_arg{n}", ft)
-                    code = (f"({{{c_type(ft)} __forge_arg{n} = {code}; "
+                    code = (f"({{{self._c_type(ft)} __forge_arg{n} = {code}; "
                             f"{own} __forge_arg{n};}})")
                 elif ft and is_tuple_type(ft) and not self.is_fresh_tuple(fexpr):
                     # Shared tuple stored in a struct: gain independent elements.
                     self.assign_counter += 1
                     n = self.assign_counter
                     own = self.tuple_own_code(f"__forge_arg{n}", ft)
-                    code = (f"({{{c_type(ft)} __forge_arg{n} = {code}; "
+                    code = (f"({{{self._c_type(ft)} __forge_arg{n} = {code}; "
                             f"{own} __forge_arg{n};}})")
                 elif ft and is_fn_type(ft) and not self.is_fresh_fn(fexpr):
                     # Shared closure stored in a struct: struct gains
                     # an env reference (Top-500 #101).
                     self.assign_counter += 1
                     n = self.assign_counter
-                    code = (f"({{{c_type(ft)} __forge_arg{n} = {code}; "
+                    code = (f"({{{self._c_type(ft)} __forge_arg{n} = {code}; "
                             f"forge_closure_inc(__forge_arg{n}.env); __forge_arg{n};}})")
                 parts.append(f".{fname} = {code}")
             compound = f"({cname}){{ {', '.join(parts)} }}"
@@ -5169,7 +5170,7 @@ class Codegen:
                     and self.is_struct_type(self.expr_type(expr.base))):
                 # Direct field read from a struct-array element: no
                 # full owned copy, so no leaked sibling fields.
-                arr_t = c_type(self.expr_type(expr.base.base))
+                arr_t = self._c_type(self.expr_type(expr.base.base))
                 arr = self.gen_expr(expr.base.base)
                 idx = self.gen_expr(expr.base.index)
                 if self._bounds_on_for(expr.base):
@@ -5205,8 +5206,8 @@ class Codegen:
                                  "(annotate the variable or use non-empty literal)",
                                  expr.line, expr.col)
             et = elem_of(arr_type)
-            struct = c_type(arr_type)
-            elem_c = c_type(et)
+            struct = self._c_type(arr_type)
+            elem_c = self._c_type(et)
             tmp = f"__forge_arr{self.arr_counter}"
             self.arr_counter += 1
             n = len(expr.elems)
@@ -5287,7 +5288,7 @@ class Codegen:
                     key = ("arr", base, idx)
                     if idx_pure and key in self._check_cache:
                         return f"({base}).data[{idx}]"
-                    arr_t = c_type(self.expr_type(expr.base))
+                    arr_t = self._c_type(self.expr_type(expr.base))
                     tmp_a = f"__forge_ia{self.arr_counter}"
                     tmp_i = f"__forge_ii{self.arr_counter}"
                     self.arr_counter += 1
@@ -5309,7 +5310,7 @@ class Codegen:
                     key = ("arr", base, idx)
                     if idx_pure and key in self._check_cache:
                         return f"({base}).data[{idx}]"
-                    arr_t = c_type(self.expr_type(expr.base))
+                    arr_t = self._c_type(self.expr_type(expr.base))
                     tmp_a = f"__forge_ia{self.arr_counter}"
                     tmp_i = f"__forge_ii{self.arr_counter}"
                     self.arr_counter += 1
@@ -5363,8 +5364,8 @@ class Codegen:
             inner = self.gen_expr(expr.expr)
             inner_type = self.expr_type(expr.expr)
             ret_type = getattr(expr, "ret_type", None) or self.func_ret.get(self.current_fn, "void")
-            c_inner = c_type(inner_type)
-            c_ret = c_type(ret_type)
+            c_inner = self._c_type(inner_type)
+            c_ret = self._c_type(ret_type)
             temp = f"__forge_try{n}"
             if expr.kind == "Option":
                 if ret_type == inner_type:
@@ -5441,8 +5442,8 @@ class Codegen:
                 n = self.assign_counter
                 self.assign_counter += 1
                 m = self.assign_counter
-                lt = c_type(self.expr_type(expr.left))
-                rt = c_type(self.expr_type(expr.right))
+                lt = self._c_type(self.expr_type(expr.left))
+                rt = self._c_type(self.expr_type(expr.right))
                 l = self.gen_expr(expr.left)
                 r = self.gen_expr(expr.right)
                 if expr.op == "==":
@@ -5589,13 +5590,13 @@ class Codegen:
                     elif self.is_array_type(pt) and not self.is_fresh_array(a):
                         self.assign_counter += 1
                         n = self.assign_counter
-                        code = (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+                        code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                                 f"forge_arr_inc(__forge_arg{n}.ref); __forge_arg{n};}})")
                     elif self.is_struct_type(pt) and not self.is_fresh_struct(a):
                         self.assign_counter += 1
                         n = self.assign_counter
                         own = self.struct_own_code(f"__forge_arg{n}", pt)
-                        code = (f"({{{c_type(pt)} __forge_arg{n} = {code}; "
+                        code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                                 f"{own} __forge_arg{n};}})")
                     arg_codes.append(code)
                 self.loop_counter += 1
@@ -5604,7 +5605,7 @@ class Codegen:
                 cname = opaque_c_name(struct_t)
                 parts = [f"({{{cname} {recv} = {self.gen_expr(expr.base)};"]
                 if ret != "void":
-                    parts.append(f"{c_type(ret)} __forge_mret{n};")
+                    parts.append(f"{self._c_type(ret)} __forge_mret{n};")
                 parts.append(f"switch ({recv}.tag) {{")
                 for i, st in enumerate(impls):
                     mangled = mangle(st, expr.method)
@@ -5613,7 +5614,7 @@ class Codegen:
                     # copy of the payload, never the caller's own.
                     own = self.struct_own_code(f"__forge_mrecv{n}_{i}", st)
                     if own:
-                        recv_code = (f"({{{c_type(st)} __forge_mrecv{n}_{i} = "
+                        recv_code = (f"({{{self._c_type(st)} __forge_mrecv{n}_{i} = "
                                      f"{recv}.payload._{i}; {own} "
                                      f"__forge_mrecv{n}_{i};}})")
                     else:
@@ -5669,7 +5670,7 @@ class Codegen:
                 return f"{callee_code}.fn({callee_code}.env{', ' if args else ''}{args})"
             self.assign_counter += 1
             n = self.assign_counter
-            ct = c_type(self.expr_type(expr.callee))
+            ct = self._c_type(self.expr_type(expr.callee))
             return (f"({{ {ct} __forge_fn{n} = {self.gen_expr(expr.callee)}; "
                     f"__forge_fn{n}.fn(__forge_fn{n}.env{', ' if args else ''}{args}); }})")
         if isinstance(expr, A.Call):
@@ -5803,7 +5804,7 @@ class Codegen:
                 self.assign_counter += 1
                 n = self.assign_counter
                 n_code = self.gen_expr(expr.args[0])
-                rt = c_type("Result<[int], str>")
+                rt = self._c_type("Result<[int], str>")
                 empty = "(ForgeIntArray){NULL, 0, 0, forge_arr_ref_new()}"
                 err = (f"({rt}){{ .ok = false, .value = {empty}, "
                        f".error = forge_copy_str(\"%s\") }}")
@@ -5843,7 +5844,7 @@ class Codegen:
                 self.assign_counter += 1
                 n = self.assign_counter
                 p_code = self.gen_expr(expr.args[0])
-                rt = c_type("Result<str, int>")
+                rt = self._c_type("Result<str, int>")
                 # Builtin-arg temp leak fix (§13): free a fresh path
                 # buffer before yielding — the Result .value is an
                 # independent buffer in every arm. A borrowed path
@@ -5883,7 +5884,7 @@ class Codegen:
                 self.assign_counter += 1
                 n = self.assign_counter
                 p_code = self.gen_expr(expr.args[0])
-                rt = c_type("Result<[int], int>")
+                rt = self._c_type("Result<[int], int>")
                 # Builtin-arg temp leak fix (§13): free a fresh path
                 # buffer before yielding — see try_read_file.
                 pfree = (f"forge_free_str(__forge_p{n}); "
@@ -5952,7 +5953,7 @@ class Codegen:
                                      "(bad callee type)",
                                      expr.line, expr.col)
                 ret = parts[1]
-                rt = c_type(getattr(expr, "concrete_type", None)
+                rt = self._c_type(getattr(expr, "concrete_type", None)
                             or f"Result<{ret}, str>")
                 dummy = self._dummy_value(ret)
                 self.assign_counter += 1
@@ -5966,7 +5967,7 @@ class Codegen:
                     f"ForgeHandler __forge_h{n}; "
                     f"forge_handler_push(&__forge_h{n}); "
                     f"if (setjmp(__forge_h{n}.jb) == 0) {{ "
-                    f"{c_type(ret)} __forge_v{n} = {call_code}; "
+                    f"{self._c_type(ret)} __forge_v{n} = {call_code}; "
                     f"forge_handler_pop(); "
                     f"__forge_trycall{n} = ({rt}){{ .ok = true, .value = __forge_v{n}, .error = forge_copy_str(\"\") }}; }} "
                     f"else {{ "
@@ -5995,7 +5996,7 @@ class Codegen:
                 self.assign_counter += 1
                 n = self.assign_counter
                 p_code = self.gen_expr(expr.args[0])
-                rt = c_type("Result<[str], int>")
+                rt = self._c_type("Result<[str], int>")
                 # Builtin-arg temp leak fix (§13): free a fresh path
                 # buffer before yielding — see try_read_file.
                 pfree = (f"forge_free_str(__forge_p{n}); "
@@ -6050,7 +6051,7 @@ class Codegen:
                 self.assign_counter += 1
                 n = self.assign_counter
                 p_code = self.gen_expr(expr.args[0])
-                rt = c_type("Result<str, int>")
+                rt = self._c_type("Result<str, int>")
                 # Builtin-arg temp leak fix (§13): free a fresh path
                 # buffer before yielding — see try_read_file.
                 pfree = (f"forge_free_str(__forge_p{n}); "
@@ -6132,7 +6133,7 @@ class Codegen:
                 if not self.is_fresh_array(data):
                     self.assign_counter += 1
                     n = self.assign_counter
-                    data_code = (f"({{{c_type(self.expr_type(data))} __forge_arg{n} = {data_code}; "
+                    data_code = (f"({{{self._c_type(self.expr_type(data))} __forge_arg{n} = {data_code}; "
                                  f"forge_arr_inc(__forge_arg{n}.ref); __forge_arg{n};}})")
                 return self._builtin_call(expr, ["forge_write_bytes(", ", ", ")"],
                                           [path_code, data_code], skip=(1,))
@@ -6217,10 +6218,10 @@ class Codegen:
                 if self.is_fresh_array(expr.args[0]):
                     self.assign_counter += 1
                     m = self.assign_counter
-                    return (f"({{ {c_type(at)} __forge_arg{n} = {code}; "
+                    return (f"({{ {self._c_type(at)} __forge_arg{n} = {code}; "
                             f"long long __forge_res{m} = __forge_arg{n}.ref ? *__forge_arg{n}.ref : 0; "
                             f"{self.array_free_code(f'__forge_arg{n}', at)} __forge_res{m}; }})")
-                return (f"({{{c_type(at)} __forge_arg{n} = {code}; "
+                return (f"({{{self._c_type(at)} __forge_arg{n} = {code}; "
                         f"__forge_arg{n}.ref ? *__forge_arg{n}.ref : 0;}})")
             if expr.name == "move":
                 # Transfer, not copy: the freshness helpers make
@@ -6318,7 +6319,7 @@ class Codegen:
                 if payload_type is None and not any(p is not None for p in self.enum_templates[enum_name][1].values()):
                     # Non-payload enum: bare constant, call syntax is sugar.
                     return expr.name
-                cname = c_type(concrete)
+                cname = self._c_type(concrete)
                 if not expr.args:
                     return f"({cname}){{ .tag = {tag} }}"
                 arg_code = self.gen_expr(expr.args[0])

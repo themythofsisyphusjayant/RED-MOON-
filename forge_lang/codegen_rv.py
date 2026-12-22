@@ -79,8 +79,8 @@ Calling convention (documented, see README "Forge on big32"):
 
 import struct
 
-from .errors import ForgeError
 from . import ast_nodes as A
+from .errors import ForgeError
 
 UART = 0x10000000
 STATIC_BASE = 0x1000
@@ -1353,12 +1353,12 @@ class RVGen:
             h.append("    li a5, 0")
             h.append("fp_scale_down:")
             h.append("    mv a0, s1")
-            h.append(f"    li a1, 1092616192")
+            h.append("    li a1, 1092616192")
             h.append("    li a2, 3")
             h.append("    jal ra, forge_fcmp")
             h.append("    beq a0, zero, fp_scale_up")
             h.append("    mv a0, s1")
-            h.append(f"    li a1, 1092616192")
+            h.append("    li a1, 1092616192")
             h.append("    jal ra, forge_fdiv")
             h.append("    mv s1, a0")
             h.append("    addi a3, a3, 1")
@@ -1368,12 +1368,12 @@ class RVGen:
             h.append("    j fp_flush0")
             h.append("fp_scale_up:")
             h.append("    mv a0, s1")
-            h.append(f"    li a1, 1065353216")
+            h.append("    li a1, 1065353216")
             h.append("    li a2, 0")
             h.append("    jal ra, forge_fcmp")
             h.append("    beq a0, zero, fp_digits")
             h.append("    mv a0, s1")
-            h.append(f"    li a1, 1092616192")
+            h.append("    li a1, 1092616192")
             h.append("    jal ra, forge_fmul")
             h.append("    mv s1, a0")
             h.append("    addi a3, a3, -1")
@@ -1396,7 +1396,7 @@ class RVGen:
             h.append("    mv a0, s1")
             h.append("    mv a1, a7")
             h.append("    jal ra, forge_fsub")
-            h.append(f"    li a1, 1092616192")
+            h.append("    li a1, 1092616192")
             h.append("    jal ra, forge_fmul")
             h.append("    mv s1, a0")
             h.append("    addi a5, a5, -1")

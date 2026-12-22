@@ -38,3 +38,16 @@ include = ["forge_lang*"]
 forge_lang = ["stdlib/*.fg", "bin/qasida-hosted", "runtime/*.h"]
 # runtime/*.h: the C runtime headers extracted from codegen.py (audit fix
 # 05a7f4fb) — codegen loads them at import time, so the wheel must ship them.
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+# SIM102 is purely stylistic and merging multi-line guarded AST checks often
+# hurts readability; keep it ignored while enforcing bug/hygiene/typing rules.
+ignore = ["SIM102"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+files = ["forge_lang"]

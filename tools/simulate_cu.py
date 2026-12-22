@@ -39,7 +39,6 @@ Kaggle (see ~/workspace/goals/qasida-on-gpu/PHASE1_LAUNCH.md).
 """
 import argparse
 import os
-import re
 import subprocess
 import sys
 import tempfile

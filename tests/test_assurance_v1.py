@@ -609,11 +609,11 @@ def main():
             ROOT, "forge_lang", "stdlib", "*.fg"))):
         with open(path) as f:
             text = f.read()
-        if re.search(r"^assurance contracted;", text, re.M):
+        if re.search(r"^assurance contracted;", text, re.MULTILINE):
             directive_files.append(os.path.basename(path))
-            governed += len(re.findall(r"^fn ", text, re.M))
+            governed += len(re.findall(r"^fn ", text, re.MULTILINE))
         clauses += len(re.findall(r"^    assurance contracted$",
-                                  text, re.M))
+                                  text, re.MULTILINE))
         proved_or_checked += len(re.findall(
             r"assurance (proved|checked)\b", text))
     check("1 stdlib file carries an assurance directive "

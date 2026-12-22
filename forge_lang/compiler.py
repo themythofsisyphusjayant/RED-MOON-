@@ -5,12 +5,12 @@ import subprocess
 import sys
 import tempfile
 
-from .errors import ForgeError
-from .parser import parse
-from .checker import check
-from .infer import infer_types
-from .codegen import generate
 from . import ast_nodes as A
+from .checker import check
+from .codegen import generate
+from .errors import ForgeError
+from .infer import infer_types
+from .parser import parse
 
 
 def _cc():
@@ -65,15 +65,12 @@ def load_program(path, seen=None):
     all_aliases = list(prog.aliases or [])
     all_newtypes = list(prog.newtypes or [])
     for imp in prog.imports:
-        # Stdlib lookup: in-package first (forge_lang/stdlib/ — works
-        # both from a checkout and from an installed wheel), then the
-        # legacy repo-root stdlib/ as a fallback for old checkouts.
+        # Stdlib lookup: in-package forge_lang/stdlib/ (works both
+        # from a checkout and from an installed wheel).
         candidates = [
             os.path.join(base, imp),
             os.path.join(os.getcwd(), imp),
             os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                         "stdlib", os.path.basename(imp)),
-            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                          "stdlib", os.path.basename(imp)),
         ]
         found = next((c for c in candidates if os.path.exists(c)), None)
@@ -129,6 +126,54 @@ def compile_file(path, mode="safe", require_main=True, debug=False, freestanding
                     no_overflow_checks=no_overflow_checks), program
 
 
+def _compile_c(flags, output_path, c_path, *, freestanding=False,
+               print_warnings=False):
+    """Invoke the C compiler with shared OpenSSL fallback and error reporting."""
+    cc_bin = _cc()
+    mingw = "mingw" in cc_bin
+    have_ssl = os.environ.get("QASIDA_HAVE_OPENSSL") == "1"
+    no_ssl = os.environ.get("QASIDA_NO_OPENSSL") == "1"
+    if not freestanding:
+        if no_ssl:
+            flags = flags + ["-DFORGE_NO_OPENSSL"]
+        elif have_ssl and mingw:
+            flags = flags + ["-DFORGE_HAVE_OPENSSL"]
+    libs = ["-lm", "-lws2_32"] if mingw else ["-lm"]
+    # A missing cc binary is a configuration error, not a
+    # traceback: say which compiler was looked for (audit item 9).
+    try:
+        if freestanding:
+            result = subprocess.run(flags + ["-o", output_path, c_path],
+                                    capture_output=True, text=True, check=False)
+        elif no_ssl:
+            result = subprocess.run(flags + ["-o", output_path, c_path] + libs,
+                                    capture_output=True, text=True, check=False)
+        else:
+            result = subprocess.run(
+                flags + ["-o", output_path, c_path] + libs + ["-lssl", "-lcrypto"],
+                capture_output=True, text=True, check=False)
+            if (result.returncode != 0 and not have_ssl
+                    and "cannot find -lssl" in result.stderr):
+                result = subprocess.run(
+                    flags + ["-o", output_path, c_path] + libs,
+                    capture_output=True, text=True, check=False)
+    except FileNotFoundError as err:
+        raise ForgeError(
+            f"C compiler '{cc_bin}' not found (set QASIDA_CC to your compiler)"
+        ) from err
+    if result.returncode != 0:
+        # Fix 3: no silent fallback when cc rejects -march=native
+        # (e.g. a cross compiler or TinyCC). Name the remedy.
+        msg = f"C compiler failed:\n{result.stderr}"
+        if "march" in result.stderr:
+            msg += ("\n(if your compiler does not support -march=native, "
+                    "retry with --portable)")
+        raise ForgeError(msg)
+    if print_warnings and result.stderr.strip():
+        print(result.stderr, file=sys.stderr)
+    return result
+
+
 def build_shared(source_path, output_path, mode="safe", portable=False):
     """Compile a Qasida library (no main required) to a .so for Python ctypes."""
     c_source, _ = compile_file(source_path, mode=mode, require_main=False)
@@ -141,25 +186,7 @@ def build_shared(source_path, output_path, mode="safe", portable=False):
         # helper (audit item 10), pinned to "safe": the -O level
         # stays -O2 in both modes (this fix does not change it).
         flags = _cc_flags("safe", portable=portable) + ["-shared", "-fPIC"]
-        # A missing cc binary is a configuration error, not a
-        # traceback: say which compiler was looked for (audit item 9).
-        try:
-            result = subprocess.run(flags + ["-o", output_path, c_path, "-lm", "-lssl", "-lcrypto"],
-                                    capture_output=True, text=True)
-            if result.returncode != 0 and "cannot find -lssl" in result.stderr:
-                result = subprocess.run(flags + ["-o", output_path, c_path, "-lm"],
-                                        capture_output=True, text=True)
-        except FileNotFoundError:
-            raise ForgeError("C compiler '%s' not found "
-                             "(set QASIDA_CC to your compiler)" % _cc())
-        if result.returncode != 0:
-            # Fix 3: no silent fallback when cc rejects -march=native
-            # (e.g. a cross compiler or TinyCC). Name the remedy.
-            msg = f"C compiler failed:\n{result.stderr}"
-            if "march" in result.stderr:
-                msg += ("\n(if your compiler does not support -march=native, "
-                        "retry with --portable)")
-            raise ForgeError(msg)
+        _compile_c(flags, output_path, c_path)
     finally:
         try:
             os.unlink(c_path)
@@ -170,8 +197,8 @@ def build_shared(source_path, output_path, mode="safe", portable=False):
 
 def compile_file_rv(path, freestanding=False, stack_top=None):
     """Forge source -> big32 RISC-V assembly (no C, no x86)."""
-    from .codegen_rv import generate_rv
     from .checker import make_target
+    from .codegen_rv import generate_rv
     program = load_program(path)
     check(program, freestanding=freestanding,
           target=make_target("big32", freestanding=freestanding))
@@ -186,13 +213,13 @@ def compile_file_wasm(path, wit_path=None):
     that file before code generation: the world is the interface
     contract, and any mismatch fails the build.
     """
-    from .codegen_wasm import generate_wasm
     from .checker import make_target
+    from .codegen_wasm import generate_wasm
     program = load_program(path)
     check(program, target=make_target("wasm"))
     types = infer_types(program)
     if wit_path is not None:
-        from .wit import parse_wit, check_world
+        from .wit import check_world, parse_wit
         with open(wit_path, encoding="utf-8") as f:
             world = parse_wit(f.read())
         check_world(world, program.funcs)
@@ -208,8 +235,8 @@ def compile_file_cuda(path, mode="safe", freestanding=False):
     code. The .cu is NOT compiled here (this VM has no nvcc);
     build_cuda below invokes nvcc where one exists.
     """
-    from .codegen_cuda import generate_cuda
     from .checker import make_target
+    from .codegen_cuda import generate_cuda
     program = load_program(path)
     check(program, freestanding=freestanding,
           target=make_target("cuda", mode=mode, freestanding=freestanding))
@@ -245,14 +272,13 @@ def build_cuda(source_path, output_path, mode="safe", keep_cu=None):
              "-gencode", "arch=compute_89,code=sm_89"]
     try:
         result = subprocess.run(flags + ["-o", output_path, cu_path],
-                                capture_output=True, text=True)
-    except FileNotFoundError:
+                                capture_output=True, text=True, check=False)
+    except FileNotFoundError as err:
         raise ForgeError(
-            "nvcc not found (looked for '%s'; set QASIDA_NVCC to its path). "
+            f"nvcc not found (looked for '{_nvcc()}'; set QASIDA_NVCC to its path). "
             "This machine has no CUDA toolchain — the .cu was still written "
-            "to %s; build it on a machine with a CUDA GPU (e.g. Kaggle) "
-            "with: nvcc -O2 -fmad=false %s -o %s"
-            % (_nvcc(), cu_path, cu_path, output_path))
+            f"to {cu_path}; build it on a machine with a CUDA GPU (e.g. Kaggle) "
+            f"with: nvcc -O2 -fmad=false {cu_path} -o {output_path}") from err
     if result.returncode != 0:
         raise ForgeError(f"nvcc failed:\n{result.stdout}{result.stderr}")
     if result.stderr.strip():
@@ -315,41 +341,8 @@ def build(source_path, output_path, mode="safe", keep_c=None, debug=False, frees
             # cannot link under -nostdlib). -nostdlib is the link
             # half; -ffreestanding is the compile half.
             flags = [f for f in flags if f != "-pthread"] + ["-nostdlib", "-ffreestanding"]
-        have_ssl = os.environ.get("QASIDA_HAVE_OPENSSL") == "1"
-        no_ssl = os.environ.get("QASIDA_NO_OPENSSL") == "1"
-        if no_ssl:
-            flags = flags + ["-DFORGE_NO_OPENSSL"]
-        elif have_ssl and _is_mingw():
-            flags = flags + ["-DFORGE_HAVE_OPENSSL"]
-        libs = ["-lm", "-lws2_32"] if _is_mingw() else ["-lm"]
-        # A missing cc binary is a configuration error, not a
-        # traceback: say which compiler was looked for (audit item 9).
-        try:
-            if freestanding:
-                result = subprocess.run(flags + ["-o", output_path, c_path],
-                                        capture_output=True, text=True)
-            elif no_ssl:
-                result = subprocess.run(flags + ["-o", output_path, c_path] + libs,
-                                        capture_output=True, text=True)
-            else:
-                result = subprocess.run(flags + ["-o", output_path, c_path] + libs + ["-lssl", "-lcrypto"],
-                                        capture_output=True, text=True)
-                if result.returncode != 0 and not have_ssl and "cannot find -lssl" in result.stderr:
-                    result = subprocess.run(flags + ["-o", output_path, c_path] + libs,
-                                            capture_output=True, text=True)
-        except FileNotFoundError:
-            raise ForgeError("C compiler '%s' not found "
-                             "(set QASIDA_CC to your compiler)" % _cc())
-        if result.returncode != 0:
-            # Fix 3: no silent fallback when cc rejects -march=native
-            # (e.g. a cross compiler or TinyCC). Name the remedy.
-            msg = f"C compiler failed:\n{result.stderr}"
-            if "march" in result.stderr:
-                msg += ("\n(if your compiler does not support -march=native, "
-                        "retry with --portable)")
-            raise ForgeError(msg)
-        if result.stderr.strip():
-            print(result.stderr, file=sys.stderr)
+        _compile_c(flags, output_path, c_path,
+                   freestanding=freestanding, print_warnings=True)
     finally:
         if cleanup:
             try:

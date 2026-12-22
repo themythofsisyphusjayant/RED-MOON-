@@ -197,7 +197,6 @@ def main():
 
 def _run_all(td, failures):
     demo = os.path.join(ROOT, "examples", "errtimeout_demo.fg")
-    lib = os.path.join(ROOT, "forge_lang", "stdlib", "errtimeout.fg")
     for mode, prefix, hosted in (("hosted", [], True),
                                  ("python", ["--python"], False)):
         r = run([sys.executable, os.path.join(ROOT, "forge.py")] + prefix +

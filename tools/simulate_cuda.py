@@ -47,6 +47,7 @@ def cuda_matmul(a, b, n):
 
 import math
 
+
 def cuda_embedding(tokens, emb, posemb, d, use_pos=True):
     out = []
     for pos, tok in enumerate(tokens):

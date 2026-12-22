@@ -1,4 +1,5 @@
 import time
+
 xs = []
 x = 42
 for _ in range(1000000):

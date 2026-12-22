@@ -370,9 +370,9 @@ def main():
         with open(path) as f:
             text = f.read()
         if re.search(r"^effect (total|never_panics);", text,
-                     re.M):
+                     re.MULTILINE):
             adopted.append(os.path.basename(path))
-            governed += len(re.findall(r"^fn ", text, re.M))
+            governed += len(re.findall(r"^fn ", text, re.MULTILINE))
             opt_outs += len(re.findall(r"effect partial", text))
     check("27 stdlib files carry a file effect default",
           len(adopted) == 27, f"adopted={adopted}")

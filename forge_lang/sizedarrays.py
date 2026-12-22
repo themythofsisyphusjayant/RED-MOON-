@@ -21,7 +21,6 @@ is part of the type. v1 semantics, all checked:
   sized programs with named errors.
 """
 
-import re
 
 
 def _split_top_level_semicolon(inner):

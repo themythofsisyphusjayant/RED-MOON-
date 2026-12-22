@@ -1,4 +1,6 @@
-import sys, time
+import sys
+import time
+
 sys.setrecursionlimit(10000)
 def fib(n):
     if n < 2: return n

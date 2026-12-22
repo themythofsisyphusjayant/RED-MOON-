@@ -373,7 +373,7 @@ class Prover:
         for a, b, _c in edges:
             terms.add(a)
             terms.add(b)
-        for term in list(terms):
+        for term in terms:
             if term.startswith("len("):
                 edges.append(("0", term, 0))
         self.dist = {}
@@ -463,10 +463,7 @@ class Prover:
             left = linear_form(expr.left, subst)
             right = linear_form(expr.right, subst)
             if left is None or right is None:
-                if op == "==" and render_term(expr.left, subst) == \
-                        render_term(expr.right, subst):
-                    return True
-                return False
+                return bool(op == "==" and render_term(expr.left, subst) == render_term(expr.right, subst))
             if op == "<":
                 return self._le((left[0], left[1] + 1), right)
             if op == "<=":
@@ -852,18 +849,14 @@ def _root_var(expr):
 def _assigned_vars(node, out=None):
     if out is None:
         out = set()
-    if isinstance(node, A.Assign):
-        out.add(node.name)
-    elif isinstance(node, A.Let):
+    if isinstance(node, (A.Assign, A.Let)):
         out.add(node.name)
     elif isinstance(node, (A.IndexAssign, A.FieldAssign)):
         root = _root_var(node.base if isinstance(node, A.IndexAssign)
                          else node.target)
         if root:
             out.add(root)
-    elif isinstance(node, A.For):
-        out.add(node.name)
-    elif isinstance(node, A.NamedExpr):
+    elif isinstance(node, (A.For, A.NamedExpr)):
         out.add(node.name)
     elif isinstance(node, A.Call) and node.name == "push" and node.args:
         root = _root_var(node.args[0])

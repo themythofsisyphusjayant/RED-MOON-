@@ -25,8 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-from forge_lang import codegen  # noqa: E402
-from forge_lang.compiler import compile_file  # noqa: E402
+from forge_lang import codegen
+from forge_lang.compiler import compile_file
 
 
 def _unescape_qasida(lit):
@@ -49,7 +49,7 @@ def _unescape_qasida(lit):
 def _fg_string(path, fn_name):
     src = open(path, encoding="utf-8").read()
     m = re.search(r"fn %s\(\) -> str \{\s*return \"((?:\\.|[^\"\\])*)\";\s*\}"
-                  % fn_name, src, re.S)
+                  % fn_name, src, re.DOTALL)
     assert m, f"{fn_name} not found in {path}"
     return _unescape_qasida(m.group(1))
 

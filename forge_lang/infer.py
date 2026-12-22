@@ -209,9 +209,7 @@ class Infer:
                         self.scopes.pop()
                 else:
                     self.walk_block(body)
-        elif isinstance(stmt, A.Spawn):
-            self.walk_expr(stmt.call)
-        elif isinstance(stmt, A.Defer):
+        elif isinstance(stmt, (A.Spawn, A.Defer)):
             self.walk_expr(stmt.call)
         elif isinstance(stmt, A.FieldAssign):
             self.walk_expr(stmt.target)
@@ -343,7 +341,7 @@ class Infer:
             # Literal adaptation mirrors the checker: a fitting
             # literal takes the other operand's fixed type.
             if lt != rt and expr.op not in ("<<", ">>"):
-                from .fixedints import is_fixed_int, fixed_range, literal_value
+                from .fixedints import fixed_range, is_fixed_int, literal_value
                 for fixed_t, lit_expr in ((lt, expr.right), (rt, expr.left)):
                     if is_fixed_int(fixed_t):
                         v = literal_value(lit_expr)
@@ -355,8 +353,8 @@ class Infer:
         if isinstance(expr, A.MethodCall):
             # Receiver type -> mangled function (the checker already
             # validated the call; this only assigns its type).
-            from .traits import mangle
             from .opaques import is_opaque_type, opaque_trait
+            from .traits import mangle
             rt = self.walk_expr(expr.base)
             if is_opaque_type(rt):
                 sigs = self.trait_sigs.get(opaque_trait(rt), {})

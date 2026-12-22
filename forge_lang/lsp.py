@@ -15,10 +15,11 @@ extension that launches `qasida lsp` is in editors/vscode/forge/.
 import json
 import sys
 
+from .checker import BUILTINS, Checker
 from .errors import ForgeError
-from .lexer import tokenize, KEYWORDS as LEXER_KEYWORDS
+from .lexer import KEYWORDS as LEXER_KEYWORDS
+from .lexer import tokenize
 from .parser import Parser
-from .checker import Checker, BUILTINS
 
 # Completions come from the same sources the compiler uses, so
 # they cannot drift stale: lexer keywords plus `scope` (a
@@ -52,7 +53,7 @@ def diagnostics_for(text):
             "source": "forge",
             "message": str(e),
         }]
-    except Exception as e:  # never crash the editor on a weird file
+    except Exception as e:  # noqa: BLE001 - never crash the editor on a weird file
         return [{
             "range": {"start": {"line": 0, "character": 0},
                       "end": {"line": 0, "character": 1}},
@@ -78,7 +79,7 @@ def completions_for(text):
             if sd.name not in seen:
                 items.append({"label": sd.name, "kind": 22, "detail": "struct"})
                 seen.add(sd.name)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - partial/invalid buffer during typing
         pass
     return items
 
@@ -122,9 +123,9 @@ def serve(in_stream=None, out_stream=None):
         msg_id = msg.get("id")
         params = msg.get("params") or {}
 
-        def respond(result):
-            if msg_id is not None:
-                send_message(out_stream, {"jsonrpc": "2.0", "id": msg_id,
+        def respond(result, _msg_id=msg_id):
+            if _msg_id is not None:
+                send_message(out_stream, {"jsonrpc": "2.0", "id": _msg_id,
                                           "result": result})
 
         def notify(notif_method, notif_params):

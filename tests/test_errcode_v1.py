@@ -430,7 +430,6 @@ def _unlink_written():
 
 def main():
     failures = []
-    demo = os.path.join(ROOT, "examples", "errcode_demo.fg")
     _unlink_written()
     try:
         with tempfile.TemporaryDirectory() as td:

@@ -340,8 +340,9 @@ def main():
     # and the formatted version must still check.
     if ROOT not in sys.path:
         sys.path.insert(0, ROOT)
-    from forge_lang.pretty import format_source
     import glob
+
+    from forge_lang.pretty import format_source
     for path in sorted(glob.glob("examples/**/*.fg", recursive=True)
                        + glob.glob("forge_lang/stdlib/*.fg")):
         try:

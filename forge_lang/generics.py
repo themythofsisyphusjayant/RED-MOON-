@@ -72,7 +72,7 @@ def split_top_level(s):
 
 def mangle_type(t):
     """Map a Forge type string to a valid C identifier fragment."""
-    from .fntypes import is_fn_type, fn_mangle
+    from .fntypes import fn_mangle, is_fn_type
     if is_fn_type(t):
         # A fn type inside a generic instantiation (Box<fn(int) ->
         # int>) mangles to its typedef name (Top-500 #103).
@@ -90,7 +90,7 @@ def substitute_type(t, bindings):
     """Replace type parameters in t using bindings {param: concrete}."""
     if t in bindings:
         return bindings[t]
-    from .fntypes import is_fn_type, fn_parts
+    from .fntypes import fn_parts, is_fn_type
     if is_fn_type(t):
         # A fn type may mention type params (generic map needs
         # fn(T) -> T); substitute inside each param and the ret.
@@ -118,7 +118,7 @@ def unify(pattern, actual, bindings, type_params):
             return bindings[pattern] == actual
         bindings[pattern] = actual
         return True
-    from .fntypes import is_fn_type, fn_parts
+    from .fntypes import fn_parts, is_fn_type
     if is_fn_type(pattern) or is_fn_type(actual):
         # Fn types unify structurally: same arity, each param and
         # the ret unify in turn. A fn type never unifies with a
@@ -146,7 +146,7 @@ def unify(pattern, actual, bindings, type_params):
 def contains_type_param(t, type_params):
     if t in type_params:
         return True
-    from .fntypes import is_fn_type, fn_parts
+    from .fntypes import fn_parts, is_fn_type
     if is_fn_type(t):
         params, ret = fn_parts(t)
         return (any(contains_type_param(p, type_params) for p in params)

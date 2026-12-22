@@ -49,16 +49,22 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer, SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import (
+    BaseHTTPRequestHandler,
+    HTTPServer,
+    SimpleHTTPRequestHandler,
+    ThreadingHTTPServer,
+)
+from typing import ClassVar
 from urllib.parse import unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-from forge_lang import pkg as pkgmod  # noqa: E402
-from forge_lang.errors import ForgeError  # noqa: E402
-from forge_lang.registry_server import make_handler  # noqa: E402
+from forge_lang import pkg as pkgmod
+from forge_lang.errors import ForgeError
+from forge_lang.registry_server import make_handler
 
 LIB_FG = 'fn libval() -> int {\n    return 42;\n}\n'
 UTIL_FG = 'fn utilval() -> int {\n    return 7;\n}\n'
@@ -228,7 +234,7 @@ def _start_serve_thread(argv, cwd):
 
 class RecordingHandler(BaseHTTPRequestHandler):
     """Records every request (headers included); always answers 200."""
-    seen = []
+    seen: ClassVar[list] = []
 
     def log_message(self, *args):
         pass

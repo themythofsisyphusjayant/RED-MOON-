@@ -62,9 +62,16 @@ output and on declared-vs-inferred error messages.
 from collections import deque
 
 from . import ast_nodes as A
-from .contracts import (INT_MAX, INT_MIN, Prover, _assigned_vars,
-                        _drop_facts, _has_call, _stmt_exits,
-                        linear_form)
+from .contracts import (
+    INT_MAX,
+    INT_MIN,
+    Prover,
+    _assigned_vars,
+    _drop_facts,
+    _has_call,
+    _stmt_exits,
+    linear_form,
+)
 from .errors import ForgeError
 
 LEVELS = {"total": 0, "never_panics": 1, "unconfined": 2}
@@ -390,8 +397,7 @@ class EffectAnalysis:
                 if out_deg[caller] == 0:
                     queue.append(caller)
         for key in remaining:
-            if self.summaries[key] < 1:
-                self.summaries[key] = 1
+            self.summaries[key] = max(self.summaries[key], 1)
 
     def _governing(self, fn):
         """(source, level-or-None): where the promise
@@ -567,8 +573,7 @@ class EffectAnalysis:
         return self._level, self._callees
 
     def _join(self, level, witness, node):
-        if level > self._level:
-            self._level = level
+        self._level = max(self._level, level)
         if (self._witness is None and level > self._threshold
                 and witness is not None):
             self._witness = (f"{witness} at "
@@ -803,10 +808,9 @@ class EffectAnalysis:
             # Invariants v1: unproved container checks panic.
             self._walk_generic(stmt, facts)
             if isinstance(stmt, A.FieldAssign):
-                chain, containers = stmt.target, None
+                chain = stmt.target
             else:
                 chain = stmt.base.base
-                containers = chain
             prefixes = self._inv_prefixes(chain)
             if prefixes is not None:
                 proved = getattr(stmt, "_inv_proved_depths", set())
@@ -1016,11 +1020,9 @@ class EffectAnalysis:
             return (lo is not None and hi is not None
                     and lo >= target_range[0]
                     and hi <= target_range[1])
-        if inner_t == "float" and target_range is not None:
-            return False
         # Newtype / bool / other scalar crossings carry no
         # checked conversion in codegen.
-        return True
+        return not (inner_t == "float" and target_range is not None)
 
     def _neg_safe(self, expr, t, facts):
         if t != "int":

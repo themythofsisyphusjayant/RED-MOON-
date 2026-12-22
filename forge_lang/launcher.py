@@ -37,7 +37,7 @@ def _hosted_bin():
 
 
 def _run_python(argv, reason):
-    from forge_lang.cli import main as py_main  # noqa: E402
+    from forge_lang.cli import main as py_main
     return py_main(argv)
 
 
@@ -63,8 +63,8 @@ def main(argv=None):
         return _run_python(argv, "non-Linux platform")
     hosted = _hosted_bin()
     if not os.path.isfile(hosted):
-        print("qasida: warning: hosted compiler not found at %s; "
-              "using Python fallback" % hosted, file=sys.stderr)
+        print(f"qasida: warning: hosted compiler not found at {hosted}; "
+              "using Python fallback", file=sys.stderr)
         _log_dispatch("python", "hosted binary missing", argv)
         return _run_python(argv, "hosted binary missing")
     if not os.access(hosted, os.X_OK):
@@ -73,8 +73,8 @@ def main(argv=None):
         except OSError:
             pass
     if not os.access(hosted, os.X_OK):
-        print("qasida: warning: hosted compiler at %s is not executable; "
-              "using Python fallback" % hosted, file=sys.stderr)
+        print(f"qasida: warning: hosted compiler at {hosted} is not executable; "
+              "using Python fallback", file=sys.stderr)
         _log_dispatch("python", "hosted binary not executable", argv)
         return _run_python(argv, "hosted binary not executable")
     os.execv(hosted, [hosted] + argv)

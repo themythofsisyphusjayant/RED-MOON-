@@ -8,10 +8,10 @@ Only the language constructs in SPEC_V2.md are supported; a file
 that does not parse is left untouched and the parse error is
 reported by the caller.
 """
+from . import ast_nodes as A
 from .errors import ForgeError
 from .lexer import tokenize
 from .parser import Parser
-from . import ast_nodes as A
 
 PREC = {"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5,
         "==": 6, "!=": 6,

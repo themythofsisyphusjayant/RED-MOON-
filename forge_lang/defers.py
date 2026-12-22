@@ -15,9 +15,8 @@ def find_defers(program):
         for s in getattr(block, "stmts", []) or []:
             if isinstance(s, A.Defer):
                 return True
-            if isinstance(s, A.Block):
-                if walk_block(s):
-                    return True
+            if isinstance(s, A.Block) and walk_block(s):
+                return True
             for attr in ("body", "then", "els"):
                 b = getattr(s, attr, None)
                 if b is not None and walk_block(b):
@@ -30,7 +29,6 @@ def find_defers(program):
     for fn in getattr(program, "funcs", []) or []:
         if getattr(fn, "type_params", None):
             continue
-        if getattr(fn, "body", None) is not None:
-            if walk_block(fn.body):
-                return True
+        if getattr(fn, "body", None) is not None and walk_block(fn.body):
+            return True
     return False
