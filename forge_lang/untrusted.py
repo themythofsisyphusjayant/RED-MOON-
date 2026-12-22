@@ -162,22 +162,9 @@ class _Analysis:
             for stmt in node.stmts:
                 self.walk(stmt, env, control)
             return
-        if isinstance(node, A.Let):
-            labels = self.expr_labels(node.expr, env, control)
-            env[node.name] = labels | control
-            return
-        if isinstance(node, A.Assign):
-            labels = self.expr_labels(node.expr, env, control)
-            env[node.name] = env.get(node.name, set()) | labels \
-                | control
-            return
-        if isinstance(node, (A.IndexAssign, A.FieldAssign)):
-            labels = self.expr_labels(node.expr, env, control)
-            base = node.base if isinstance(node, A.IndexAssign) \
-                else node.target
-            root = _root_var(base)
-            if root:
-                env[root] = env.get(root, set()) | labels | control
+        if isinstance(node, (A.Let, A.Assign, A.IndexAssign,
+                             A.FieldAssign)):
+            self._walk_assign(node, env, control)
             return
         if isinstance(node, A.If):
             cond = self.expr_labels(node.cond, env, control)
@@ -224,6 +211,19 @@ class _Analysis:
                     self.walk(child, env, control)
                 else:
                     self.expr_labels(child, env, control)
+
+    def _walk_assign(self, node, env, control):
+        labels = self.expr_labels(node.expr, env, control) | control
+        if isinstance(node, A.Let):
+            env[node.name] = labels
+        elif isinstance(node, A.Assign):
+            env[node.name] = env.get(node.name, set()) | labels
+        else:
+            base = node.base if isinstance(node, A.IndexAssign) \
+                else node.target
+            root = _root_var(base)
+            if root:
+                env[root] = env.get(root, set()) | labels
 
     def run(self):
         # Fixpoint over summaries; violations from the last pass
