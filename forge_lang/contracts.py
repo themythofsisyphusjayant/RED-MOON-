@@ -846,49 +846,84 @@ def _root_var(expr):
     return expr.name if isinstance(expr, A.Var) else None
 
 
-def _assigned_vars(node, out=None):
-    if out is None:
-        out = set()
-    if isinstance(node, (A.Assign, A.Let)):
+_SCALAR_TYPES = (int, float, str, bool, type(None))
+_ASSIGN_NAME_NODES = (A.Assign, A.Let, A.For, A.NamedExpr)
+_SEQ_TYPES = (list, tuple)
+
+
+def _record_assigned_target(node, nt, out):
+    if nt in _ASSIGN_NAME_NODES:
         out.add(node.name)
-    elif isinstance(node, (A.IndexAssign, A.FieldAssign)):
-        root = _root_var(node.base if isinstance(node, A.IndexAssign)
-                         else node.target)
+    elif nt is A.IndexAssign:
+        root = _root_var(node.base)
         if root:
             out.add(root)
-    elif isinstance(node, (A.For, A.NamedExpr)):
-        out.add(node.name)
-    elif isinstance(node, A.Call) and node.name == "push" and node.args:
+    elif nt is A.FieldAssign:
+        root = _root_var(node.target)
+        if root:
+            out.add(root)
+    elif nt is A.Call and node.name == "push" and node.args:
         root = _root_var(node.args[0])
         if root:
             out.add(root)
-    if isinstance(node, (list, tuple)):
+
+
+def _assigned_vars(node, out=None):
+    if out is None:
+        out = set()
+    nt = type(node)
+    if nt in _SCALAR_TYPES:
+        return out
+    if nt in _SEQ_TYPES:
         for x in node:
             _assigned_vars(x, out)
-    elif hasattr(node, "__dict__"):
-        for v in vars(node).values():
-            if isinstance(v, (list, tuple)) or hasattr(v, "__dict__"):
+        return out
+    _record_assigned_target(node, nt, out)
+    d = getattr(node, "__dict__", None)
+    if d is not None:
+        for v in d.values():
+            if type(v) not in _SCALAR_TYPES:
                 _assigned_vars(v, out)
     return out
 
 
 def _has_call(node):
-    if isinstance(node, (A.Call, A.MethodCall, A.IndirectCall)):
-        if isinstance(node, A.Call) and node.name in ("len", "old"):
-            return any(_has_call(a) for a in node.args)
+    nt = type(node)
+    if nt in _SCALAR_TYPES:
+        return False
+    if nt is list or nt is tuple:
+        for x in node:
+            if _has_call(x):
+                return True
+        return False
+    if nt is A.Call:
+        if node.name in ("len", "old"):
+            for a in node.args:
+                if _has_call(a):
+                    return True
+            return False
         return True
-    if isinstance(node, (list, tuple)):
-        return any(_has_call(x) for x in node)
-    if hasattr(node, "__dict__"):
-        return any(_has_call(v) for v in vars(node).values()
-                   if isinstance(v, (list, tuple))
-                   or hasattr(v, "__dict__"))
+    if nt is A.MethodCall or nt is A.IndirectCall:
+        return True
+    d = getattr(node, "__dict__", None)
+    if d is not None:
+        for v in d.values():
+            if type(v) not in _SCALAR_TYPES and _has_call(v):
+                return True
     return False
 
 
-def _fact_vars(expr, subst):
-    out = set()
-    if isinstance(expr, A.Var):
+def _fact_vars(expr, subst, out=None):
+    if out is None:
+        out = set()
+    et = type(expr)
+    if et in _SCALAR_TYPES:
+        return out
+    if et is list or et is tuple:
+        for x in expr:
+            _fact_vars(x, subst, out)
+        return out
+    if et is A.Var:
         form = (subst or {}).get(expr.name)
         if form is not None:
             root = form[0].split(".")[0].split("[")[0]
@@ -897,27 +932,33 @@ def _fact_vars(expr, subst):
             out.add(root)
         else:
             out.add(expr.name)
-    if isinstance(expr, (list, tuple)):
-        for x in expr:
-            out |= _fact_vars(x, subst)
-    elif hasattr(expr, "__dict__"):
-        for v in vars(expr).values():
-            if isinstance(v, (list, tuple)) or hasattr(v, "__dict__"):
-                out |= _fact_vars(v, subst)
+        return out
+    d = getattr(expr, "__dict__", None)
+    if d is not None:
+        for v in d.values():
+            if type(v) not in _SCALAR_TYPES:
+                _fact_vars(v, subst, out)
     return out
 
 
 def _fact_has_len_or_field(expr):
-    if isinstance(expr, A.FieldAccess):
+    et = type(expr)
+    if et in _SCALAR_TYPES:
+        return False
+    if et is list or et is tuple:
+        for x in expr:
+            if _fact_has_len_or_field(x):
+                return True
+        return False
+    if et is A.FieldAccess:
         return True
-    if isinstance(expr, A.Call) and expr.name == "len":
+    if et is A.Call and expr.name == "len":
         return True
-    if isinstance(expr, (list, tuple)):
-        return any(_fact_has_len_or_field(x) for x in expr)
-    if hasattr(expr, "__dict__"):
-        return any(_fact_has_len_or_field(v) for v in vars(expr).values()
-                   if isinstance(v, (list, tuple))
-                   or hasattr(v, "__dict__"))
+    d = getattr(expr, "__dict__", None)
+    if d is not None:
+        for v in d.values():
+            if type(v) not in _SCALAR_TYPES and _fact_has_len_or_field(v):
+                return True
     return False
 
 

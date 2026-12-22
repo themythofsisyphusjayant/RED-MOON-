@@ -47,9 +47,13 @@ class Parser:
     def __init__(self, tokens):
         self.toks = tokens
         self.pos = 0
+        self._last = len(tokens) - 1
 
     def peek(self, k=0):
-        return self.toks[min(self.pos + k, len(self.toks) - 1)]
+        idx = self.pos + k
+        if idx >= self._last:
+            return self.toks[self._last]
+        return self.toks[idx]
 
     def next(self):
         tok = self.toks[self.pos]

@@ -334,3 +334,29 @@ def check_world(world, program_funcs):
             raise ForgeError(
                 f"function {name!r} is not declared in the world's exports "
                 f"(add it to the world or remove it from the program)", 0, 0)
+
+
+def world_manifest(wit_text):
+    """Return a deterministic component-interface manifest dict for a WIT world.
+
+    Describes parsed exports/imports honestly; binary component-model encoding
+    remains False until an external component validator (wasm-tools/wasmtime)
+    is available in CI.
+    """
+    world = parse_wit(wit_text)
+
+    def _fn_entry(wf):
+        return {
+            "name": wf.name,
+            "params": [{"name": n, "type": repr(t)} for n, t in wf.params],
+            "result": repr(wf.ret) if wf.ret is not None else None,
+        }
+
+    return {
+        "schema_version": "1.0",
+        "world": world.name,
+        "target_abi": "wasi-component-preview",
+        "binary_component_encoding": False,
+        "exports": [_fn_entry(wf) for wf in world.exports],
+        "imports": [_fn_entry(wf) for wf in world.imports],
+    }

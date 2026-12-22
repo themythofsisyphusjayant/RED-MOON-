@@ -9,11 +9,9 @@ import json
 import sys
 
 from . import __version__ as VERSION
-from .checker import check_multi
-from .compiler import load_program
+from .cache import GLOBAL_CACHE
 from .docgen import docs_for_file
 from .errors import ForgeError
-from .graph import build_graph
 from .lsp import (
     _path_to_uri,
     definition_for,
@@ -155,24 +153,15 @@ def _read_text(path):
 
 
 def _tool_check(args):
-    path = args["path"]
-    mode = args.get("mode", "safe")
-    target = args.get("target", "native")
-    try:
-        prog = load_program(path)
-    except ForgeError as e:
-        return {"ok": False, "file": path, "error_count": 1, "diagnostics": [e.to_dict(path)]}
-    _eff, _cap, errors = check_multi(prog, require_main=False, target=target, mode=mode)
-    return {
-        "ok": len(errors) == 0,
-        "file": path,
-        "error_count": len(errors),
-        "diagnostics": [e.to_dict(path) for e in errors],
-    }
+    return GLOBAL_CACHE.check(
+        args["path"],
+        mode=args.get("mode", "safe"),
+        target=args.get("target", "native"),
+    )
 
 
 def _tool_verify(args):
-    g = build_graph(args["path"])
+    g = GLOBAL_CACHE.graph(args["path"])
     contracts = [
         {
             "name": f["name"],
@@ -224,7 +213,7 @@ def _tool_rename(args):
 
 _TOOL_HANDLERS = {
     "qasida_check": _tool_check,
-    "qasida_graph": lambda a: build_graph(a["path"], target=a.get("target", "native")),
+    "qasida_graph": lambda a: GLOBAL_CACHE.graph(a["path"], target=a.get("target", "native")),
     "qasida_verify": _tool_verify,
     "qasida_doc": lambda a: docs_for_file(a["path"], fmt=a.get("format", "json")),
     "qasida_fmt": lambda a: format_file(a["path"]),
