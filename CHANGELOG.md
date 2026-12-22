@@ -8,6 +8,32 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Library-track day (22 Dec 2026, 10 items; HAVE stays 428/500):
+  (1) CI-red fix: print/println emit ONE printf with a combined
+  format in both compilers (per-arg printf let spawned threads
+  interleave mid-line — the dad09b8 scope_demo failure; landed
+  51bb0cc4, CI green). (2) tuple_c_name triple definition
+  deduped to the single .tuples import. (3) loopproof
+  swallowed-exception audit: incremental proof scans and the
+  per-function analysis snapshot/roll back on exception, so
+  proof failure always keeps the runtime check (a mid-scan
+  failure could previously keep partial elisions, and
+  covered.add precedes its guard append). (4) subprocess
+  PLW1510 x18 audited: returncode was already inspected at
+  every site; now explicit check=False. (5) zip B905 x29:
+  strict=True x18 where lengths are pre-checked/invariant,
+  strict=False x11 where truncation is intentional (defaults/
+  variadic/best-effort inference). (6) Unused imports F401 x5
+  removed. (7) B023 closure loop-var binds x3. (8) forge_join
+  O(n^2) strcat -> cursor+memcpy. (9) CI tools job
+  (non-blocking Ruff real-bug rules + Bandit + Semgrep) and a
+  complexity ratchet (tools/complexity_ratchet.py + baseline:
+  fail only on growth past baseline or a new function over
+  complexity 20). (10) B904 raise-from x7 (`from None` on
+  user-facing ForgeErrors). Own tests test_atomic_print_v1.py
+  + test_library_day_20261222.py; bootstrap 7/7. #107
+  overloading untouched (design pick pending).
+
 - Counterexample errors (21 Dec 2026, both compilers):
   when a clause is not proved where proof is required
   (assurance `proved` requires/ensures residue) or is

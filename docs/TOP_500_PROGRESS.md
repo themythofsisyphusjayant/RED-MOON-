@@ -1,5 +1,25 @@
 # Top-500 program tracker
 
+## Library-track day — 22 Dec 2026 (10 fix/library items, 0 Top-500 flips)
+
+Jayant unparked library work 22 Dec; #107 overloading untouched
+(design pick pending). Items: (1) atomic print CI fix (one
+printf per print/println, both compilers; 51bb0cc4, CI green);
+(2) tuple_c_name dedupe; (3) loopproof swallowed-exception
+audit with snapshot/rollback so proof failure keeps runtime
+checks; (4) subprocess check=False audit x18; (5) zip strict
+x29 (18 True / 11 intentional False); (6) F401 x5; (7) B023
+x3; (8) forge_join cursor+memcpy; (9) CI tools job
+(non-blocking Ruff/Bandit/Semgrep) + complexity ratchet;
+(10) B904 x7. Hosted binary rebuilt, bootstrap 7/7
+byte-identical. No catalog flip: these are fixes/tooling, not
+Top-500 features.
+
+Counts: HAVE 428, PARTIAL 6, GAP 66, to build 72.
+Arithmetic: 0 flips; 428 + 0 = 428; 66 - 0 = 66; 72 - 0 = 72
+(428 + 6 + 66 = 500). HAVE 428 of 500 = 85.6%.
+
+
 The user ordered (31 Oct 2026) that all 500 items in
 docs/TOP_500_FEATURES.md be added to Qasida.
 

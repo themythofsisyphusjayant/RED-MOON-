@@ -56,3 +56,36 @@ jobs:
         env:
           QASIDA_STRICT_PROOFS: "1"
         run: python3 forge.py run examples/ecosystem/word_stats.fg
+  tools:
+    # Established-tools reporting (22 Dec 2026 library day, from the
+    # 21 Dec tools review: Ruff/Bandit/Semgrep, zero confirmed
+    # security vulnerabilities, complexity the real signal).
+    # NON-BLOCKING while baselines settle: every step reports but
+    # cannot fail the workflow. (Ruff's default rules already gate
+    # in the test job; here Ruff runs the real-bug selection
+    # F401/F811/B023/B905/B904/PLW1510, clean as of 22 Dec.)
+    # The complexity ratchet fails its step only if a function
+    # grows past tools/complexity_baseline.json or a new function
+    # exceeds complexity 20. Promote steps to blocking one at a
+    # time once they have a green track record.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tools (pinned to the 21 Dec review versions)
+        run: pip install ruff==0.17.8 bandit==1.9.4 semgrep==1.190.0
+      - name: Ruff real-bug rules
+        continue-on-error: true
+        run: ruff check forge.py forge_lang --select F401,F811,B023,B905,B904,PLW1510 --statistics
+      - name: Complexity ratchet
+        continue-on-error: true
+        run: python3 tools/complexity_ratchet.py
+      - name: Bandit (medium+)
+        continue-on-error: true
+        run: bandit -r forge.py forge_lang -ll
+      - name: Semgrep python + security-audit
+        continue-on-error: true
+        run: semgrep scan --config p/python --config p/security-audit forge.py forge_lang
