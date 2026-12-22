@@ -44,6 +44,10 @@ def check(label, cond, detail=""):
 # --- 3. loopproof rollback -------------------------------------
 from forge_lang import loopproof  # noqa: E402
 
+# CI runs this step with QASIDA_STRICT_PROOFS=1; the rollback checks
+# below exercise the non-strict path, so clear it (restored after).
+_saved_strict = os.environ.pop("QASIDA_STRICT_PROOFS", None)
+
 covered, guards, plain, idx_guards = {1}, {7: ["g0"]}, {2}, {3: "ig0"}
 
 
@@ -96,6 +100,9 @@ finally:
     loopproof._analyze_block = orig
 check("analyze rollback", cov == set() and grd == {} and pln == set()
       and idxg == {}, f"{cov} {grd} {pln} {idxg}")
+
+if _saved_strict is not None:
+    os.environ["QASIDA_STRICT_PROOFS"] = _saved_strict
 
 # --- 2. tuple_c_name single import -----------------------------
 src = open(os.path.join(ROOT, "forge_lang", "codegen.py"),
