@@ -1,0 +1,94 @@
+// Qasida — minimal JSON-schema / enum constrained decoding helpers (Phase C).
+// Import with: import "json_schema_gen.fg";
+//
+// Masks logits against allowed token IDs for grammar-constrained tool calling
+// and validates minimal flat JSON object outputs against required key lists.
+
+fn jsg_mask_logits(logits: [float], allowed: [int]) -> [float] {
+    let n: int = len(logits);
+    let mut keep: [bool] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(keep, false);
+        i = i + 1;
+    }
+    let mut j: int = 0;
+    while j < len(allowed) {
+        let tid: int = allowed[j];
+        if tid >= 0 && tid < n {
+            keep[tid] = true;
+        }
+        j = j + 1;
+    }
+    let mut out: [float] = [];
+    let mut k: int = 0;
+    while k < n {
+        if keep[k] {
+            push(out, logits[k]);
+        } else {
+            push(out, -1.0 / 0.0);
+        }
+        k = k + 1;
+    }
+    return out;
+}
+
+fn jsg_argmax(logits: [float]) -> int {
+    if len(logits) == 0 {
+        fail("jsg_argmax: empty logits");
+    }
+    let mut best_i: int = 0;
+    let mut best_v: float = logits[0];
+    let mut i: int = 1;
+    while i < len(logits) {
+        if logits[i] > best_v {
+            best_v = logits[i];
+            best_i = i;
+        }
+        i = i + 1;
+    }
+    return best_i;
+}
+
+fn jsg_contains_str(hay: str, needle: str) -> bool {
+    let hn: int = len(hay);
+    let nn: int = len(needle);
+    if nn == 0 || nn > hn {
+        return false;
+    }
+    let mut i: int = 0;
+    while i + nn <= hn {
+        if substr(hay, i, nn) == needle {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn jsg_validate_required_keys(json_text: str, required_keys: [str]) -> bool {
+    let t: str = trim(json_text);
+    if !starts_with(t, "{") || !ends_with(t, "}") {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(required_keys) {
+        let needle: str = "\"" + required_keys[i] + "\":";
+        if !jsg_contains_str(t, needle) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn jsg_in_enum(value: str, choices: [str]) -> bool {
+    let mut i: int = 0;
+    while i < len(choices) {
+        if value == choices[i] {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}

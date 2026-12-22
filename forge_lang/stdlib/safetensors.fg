@@ -1,0 +1,294 @@
+// Qasida — zero-copy mmap safetensors loader (Phase C).
+// Import with: import "safetensors.fg";
+//
+// Reads Hugging Face `.safetensors` files directly via `mmap_open`
+// (no pickle, zero deserialization code execution, bounds-checked offsets):
+//   [0..8)             uint64 LE header_len (N)
+//   [8..8 + N)         UTF-8 JSON header mapping tensor names to
+//                      {"dtype": "F32"|"F16"|"BF16", "shape": [...], "data_offsets": [start, end]}
+//   [8 + N .. EOF)     contiguous little-endian tensor payloads
+//
+// Note: `mmap_open` currently maps O_RDWR in native.h, so checkpoint
+// files must be writable by the current user until a read-only mapping
+// builtin is added.
+
+struct StTensorInfo {
+    name: str;
+    dtype: str;
+    start: int;
+    end: int;
+    data_base: int;
+}
+
+fn st_byte_to_char(b: int) -> str {
+    if b >= 32 && b <= 126 {
+        return substr(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", b - 32, 1);
+    }
+    if b == 10 {
+        return "\n";
+    }
+    if b == 13 {
+        return "\r";
+    }
+    if b == 9 {
+        return "\t";
+    }
+    return "?";
+}
+
+fn st_read_u64_le(map_id: int, offset: int, file_len: int) -> int {
+    if offset < 0 || offset + 8 > file_len {
+        fail("safetensors: header length out of bounds");
+    }
+    let lo: int = mmap_get32(map_id, offset);
+    let hi: int = mmap_get32(map_id, offset + 4);
+    if hi > 2147483647 {
+        fail("safetensors: uint64 exceeds signed 64-bit range");
+    }
+    return lo + hi * 4294967296;
+}
+
+fn st_header_len(map_id: int, file_len: int) -> int {
+    let hlen: int = st_read_u64_le(map_id, 0, file_len);
+    if hlen <= 0 || 8 + hlen > file_len {
+        fail("safetensors: invalid header length");
+    }
+    return hlen;
+}
+
+fn st_header_json(map_id: int, file_len: int) -> str {
+    let hlen: int = st_header_len(map_id, file_len);
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < hlen {
+        out = out + st_byte_to_char(mmap_get(map_id, 8 + i));
+        i = i + 1;
+    }
+    return trim(out);
+}
+
+fn st_skip_ws(s: str, pos: int) -> int {
+    let n: int = len(s);
+    let mut i: int = pos;
+    while i < n {
+        let ch: str = substr(s, i, 1);
+        if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" {
+            i = i + 1;
+        } else {
+            return i;
+        }
+    }
+    return i;
+}
+
+fn st_find_substr(hay: str, needle: str, start: int) -> int {
+    let hn: int = len(hay);
+    let nn: int = len(needle);
+    if nn == 0 || start < 0 || start + nn > hn {
+        return -1;
+    }
+    let mut i: int = start;
+    while i + nn <= hn {
+        if substr(hay, i, nn) == needle {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn st_parse_int_at(s: str, start: int) -> int {
+    let n: int = len(s);
+    let mut i: int = st_skip_ws(s, start);
+    let mut digits: str = "";
+    while i < n {
+        let ch: str = substr(s, i, 1);
+        if ch == "0" || ch == "1" || ch == "2" || ch == "3" || ch == "4" || ch == "5" || ch == "6" || ch == "7" || ch == "8" || ch == "9" {
+            digits = digits + ch;
+            i = i + 1;
+        } else {
+            i = n;
+        }
+    }
+    if digits == "" {
+        fail("safetensors: expected integer offset in header");
+    }
+    return parse_int(digits);
+}
+
+fn st_find_tensor(header: str, name: str, data_base: int, file_len: int) -> StTensorInfo {
+    let key: str = "\"" + name + "\"";
+    let kpos: int = st_find_substr(header, key, 0);
+    if kpos < 0 {
+        fail("safetensors: tensor not found: " + name);
+    }
+    let obj_start: int = st_find_substr(header, "{", kpos + len(key));
+    if obj_start < 0 {
+        fail("safetensors: malformed tensor entry: " + name);
+    }
+    let obj_end: int = st_find_substr(header, "}", obj_start);
+    if obj_end < 0 {
+        fail("safetensors: unterminated tensor entry: " + name);
+    }
+    let entry: str = substr(header, obj_start, obj_end - obj_start + 1);
+    let dt_key: int = st_find_substr(entry, "\"dtype\"", 0);
+    if dt_key < 0 {
+        fail("safetensors: missing dtype for tensor: " + name);
+    }
+    let dt_colon: int = st_find_substr(entry, ":", dt_key + 7);
+    let dt_q1: int = st_find_substr(entry, "\"", dt_colon + 1);
+    let dt_q2: int = st_find_substr(entry, "\"", dt_q1 + 1);
+    if dt_q1 < 0 || dt_q2 < 0 {
+        fail("safetensors: malformed dtype for tensor: " + name);
+    }
+    let dtype: str = substr(entry, dt_q1 + 1, dt_q2 - dt_q1 - 1);
+    let off_key: int = st_find_substr(entry, "\"data_offsets\"", 0);
+    if off_key < 0 {
+        fail("safetensors: missing data_offsets for tensor: " + name);
+    }
+    let br_open: int = st_find_substr(entry, "[", off_key + 14);
+    let comma: int = st_find_substr(entry, ",", br_open + 1);
+    if br_open < 0 || comma < 0 {
+        fail("safetensors: malformed data_offsets for tensor: " + name);
+    }
+    let start: int = st_parse_int_at(entry, br_open + 1);
+    let end: int = st_parse_int_at(entry, comma + 1);
+    if start < 0 || end < start || data_base + end > file_len {
+        fail("safetensors: tensor offsets out of bounds: " + name);
+    }
+    return StTensorInfo { name: name, dtype: dtype, start: start, end: end, data_base: data_base };
+}
+
+fn st_decode_f32_bits(bits: int) -> float {
+    let sign: int = (bits >> 31) & 1;
+    let exp_bits: int = (bits >> 23) & 255;
+    let mant: int = bits & 8388607;
+    if exp_bits == 0 {
+        if mant == 0 {
+            return 0.0;
+        }
+        let sub: float = (mant as float) * pow(2.0, -149.0);
+        if sign == 1 {
+            return 0.0 - sub;
+        }
+        return sub;
+    }
+    if exp_bits == 255 {
+        if mant != 0 {
+            return 0.0 / 0.0;
+        }
+        if sign == 1 {
+            return -1.0 / 0.0;
+        }
+        return 1.0 / 0.0;
+    }
+    let val: float = (1.0 + (mant as float) / 8388608.0) * pow(2.0, (exp_bits - 127) as float);
+    if sign == 1 {
+        return 0.0 - val;
+    }
+    return val;
+}
+
+fn st_decode_f16_bits(bits: int) -> float {
+    let sign: int = (bits >> 15) & 1;
+    let exp_bits: int = (bits >> 10) & 31;
+    let mant: int = bits & 1023;
+    if exp_bits == 0 {
+        if mant == 0 {
+            return 0.0;
+        }
+        let sub: float = (mant as float) * pow(2.0, -24.0);
+        if sign == 1 {
+            return 0.0 - sub;
+        }
+        return sub;
+    }
+    if exp_bits == 31 {
+        if mant != 0 {
+            return 0.0 / 0.0;
+        }
+        if sign == 1 {
+            return -1.0 / 0.0;
+        }
+        return 1.0 / 0.0;
+    }
+    let val: float = (1.0 + (mant as float) / 1024.0) * pow(2.0, (exp_bits - 15) as float);
+    if sign == 1 {
+        return 0.0 - val;
+    }
+    return val;
+}
+
+fn st_decode_bf16_bits(bits: int) -> float {
+    return st_decode_f32_bits((bits & 65535) << 16);
+}
+
+fn st_read_f32_slice(map_id: int, abs_offset: int, count: int, file_len: int) -> [float] {
+    if abs_offset < 0 || count < 0 || abs_offset + count * 4 > file_len {
+        fail("safetensors: f32 slice out of bounds");
+    }
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < count {
+        push(out, st_decode_f32_bits(mmap_get32(map_id, abs_offset + i * 4)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn st_read_f16_slice(map_id: int, abs_offset: int, count: int, file_len: int) -> [float] {
+    if abs_offset < 0 || count < 0 || abs_offset + count * 2 > file_len {
+        fail("safetensors: f16 slice out of bounds");
+    }
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < count {
+        let p: int = abs_offset + i * 2;
+        let lo: int = mmap_get(map_id, p);
+        let hi: int = mmap_get(map_id, p + 1);
+        push(out, st_decode_f16_bits(lo | (hi << 8)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn st_read_bf16_slice(map_id: int, abs_offset: int, count: int, file_len: int) -> [float] {
+    if abs_offset < 0 || count < 0 || abs_offset + count * 2 > file_len {
+        fail("safetensors: bf16 slice out of bounds");
+    }
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < count {
+        let p: int = abs_offset + i * 2;
+        let lo: int = mmap_get(map_id, p);
+        let hi: int = mmap_get(map_id, p + 1);
+        push(out, st_decode_bf16_bits(lo | (hi << 8)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn st_load_tensor_as_float(map_id: int, info: StTensorInfo, file_len: int) -> [float] {
+    let nbytes: int = info.end - info.start;
+    let abs_off: int = info.data_base + info.start;
+    if info.dtype == "F32" {
+        if nbytes % 4 != 0 {
+            fail("safetensors: F32 tensor byte size not divisible by 4");
+        }
+        return st_read_f32_slice(map_id, abs_off, nbytes / 4, file_len);
+    }
+    if info.dtype == "F16" {
+        if nbytes % 2 != 0 {
+            fail("safetensors: F16 tensor byte size not divisible by 2");
+        }
+        return st_read_f16_slice(map_id, abs_off, nbytes / 2, file_len);
+    }
+    if info.dtype == "BF16" {
+        if nbytes % 2 != 0 {
+            fail("safetensors: BF16 tensor byte size not divisible by 2");
+        }
+        return st_read_bf16_slice(map_id, abs_off, nbytes / 2, file_len);
+    }
+    fail("safetensors: unsupported dtype: " + info.dtype);
+    return [];
+}

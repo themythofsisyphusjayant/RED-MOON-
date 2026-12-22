@@ -1,0 +1,108 @@
+// Qasida — Single-binary zero-copy mmap SLM forward demo (Phase C).
+//
+// Usage:
+//   python3 forge.py run examples/slm_mmap_demo.fg -- <model.safetensors> <file_bytes> <steps>
+//
+// Loads a tiny Llama-style transformer (RMSNorm -> projection -> SiLU ->
+// lm_head) directly from an mmap'd `.safetensors` checkpoint, runs greedy
+// token streaming, and prints generated token IDs plus latency.
+
+import "safetensors.fg";
+import "json_schema_gen.fg";
+
+fn slm_rmsnorm(x: [float], w: [float]) -> [float] {
+    let n: int = len(x);
+    let mut ss: float = 0.0;
+    let mut i: int = 0;
+    while i < n {
+        ss = ss + x[i] * x[i];
+        i = i + 1;
+    }
+    let inv: float = 1.0 / sqrt(ss / (n as float) + 0.00001);
+    let mut out: [float] = [];
+    let mut j: int = 0;
+    while j < n {
+        push(out, x[j] * inv * w[j]);
+        j = j + 1;
+    }
+    return out;
+}
+
+fn slm_matvec(w: [float], x: [float], rows: int, cols: int) -> [float] {
+    let mut out: [float] = [];
+    let mut r: int = 0;
+    while r < rows {
+        let base: int = r * cols;
+        let mut acc: float = 0.0;
+        let mut c: int = 0;
+        while c < cols {
+            acc = acc + w[base + c] * x[c];
+            c = c + 1;
+        }
+        push(out, acc);
+        r = r + 1;
+    }
+    return out;
+}
+
+fn slm_silu(x: [float]) -> [float] {
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < len(x) {
+        let v: float = x[i];
+        push(out, v / (1.0 + exp(0.0 - v)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn slm_embed(tok_emb: [float], tok: int, dim: int) -> [float] {
+    let base: int = tok * dim;
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < dim {
+        push(out, tok_emb[base + i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) < 3 {
+        eprintln("usage: slm_mmap_demo <model.safetensors> <file_bytes> <steps>");
+        return 2;
+    }
+    let path: str = argv[0];
+    let file_len: int = parse_int(argv[1]);
+    let steps: int = parse_int(argv[2]);
+    let vocab: int = 8;
+    let dim: int = 4;
+
+    let map_id: int = mmap_open(path);
+    let hlen: int = st_header_len(map_id, file_len);
+    let header: str = st_header_json(map_id, file_len);
+    let data_base: int = 8 + hlen;
+
+    let emb: [float] = st_load_tensor_as_float(map_id, st_find_tensor(header, "tok_emb", data_base, file_len), file_len);
+    let norm_w: [float] = st_load_tensor_as_float(map_id, st_find_tensor(header, "norm_w", data_base, file_len), file_len);
+    let ffn_w: [float] = st_load_tensor_as_float(map_id, st_find_tensor(header, "ffn_w", data_base, file_len), file_len);
+    let lm_head: [float] = st_load_tensor_as_float(map_id, st_find_tensor(header, "lm_head", data_base, file_len), file_len);
+    mmap_close(map_id);
+
+    let t0: int = clock_micros();
+    let mut tok: int = 0;
+    let mut s: int = 0;
+    while s < steps {
+        let x: [float] = slm_embed(emb, tok, dim);
+        let xn: [float] = slm_rmsnorm(x, norm_w);
+        let h: [float] = slm_silu(slm_matvec(ffn_w, xn, dim, dim));
+        let logits: [float] = slm_matvec(lm_head, h, vocab, dim);
+        tok = jsg_argmax(logits);
+        println(tok);
+        s = s + 1;
+    }
+    let dt: int = clock_micros() - t0;
+    println(dt);
+    return 0;
+}

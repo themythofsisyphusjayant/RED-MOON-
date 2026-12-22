@@ -1,0 +1,264 @@
+// Qasida — zero-copy mmap GGUF v2/v3 loader & Q8_0/Q4_0 dequantizer (Phase C).
+// Import with: import "gguf.fg";
+//
+// Supports GGUF magic "GGUF" (0x46554747), versions 2 and 3, KV metadata
+// walking, aligned tensor data offset computation (default 32-byte alignment),
+// and pure-Qasida decoding for GGML types:
+//   0 = F32, 1 = F16, 2 = Q4_0 (32 weights / 18 bytes), 8 = Q8_0 (32 weights / 34 bytes).
+
+import "safetensors.fg";
+
+struct GgufTensor {
+    name: str;
+    ggml_type: int;
+    elem_count: int;
+    offset: int;
+}
+
+struct GgufHeader {
+    version: int;
+    tensor_count: int;
+    kv_count: int;
+    data_base: int;
+    tensors: [GgufTensor];
+}
+
+struct GgufStrRead {
+    text: str;
+    next_pos: int;
+}
+
+fn gguf_read_u16_le(map_id: int, pos: int, file_len: int) -> int {
+    if pos < 0 || pos + 2 > file_len {
+        fail("gguf: u16 read out of bounds");
+    }
+    return mmap_get(map_id, pos) | (mmap_get(map_id, pos + 1) << 8);
+}
+
+fn gguf_read_u32_le(map_id: int, pos: int, file_len: int) -> int {
+    if pos < 0 || pos + 4 > file_len {
+        fail("gguf: u32 read out of bounds");
+    }
+    return mmap_get32(map_id, pos);
+}
+
+fn gguf_read_u64_le(map_id: int, pos: int, file_len: int) -> int {
+    return st_read_u64_le(map_id, pos, file_len);
+}
+
+fn gguf_read_string(map_id: int, pos: int, file_len: int) -> GgufStrRead {
+    let slen: int = gguf_read_u64_le(map_id, pos, file_len);
+    let base: int = pos + 8;
+    if slen < 0 || base + slen > file_len {
+        fail("gguf: string out of bounds");
+    }
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < slen {
+        out = out + st_byte_to_char(mmap_get(map_id, base + i));
+        i = i + 1;
+    }
+    return GgufStrRead { text: out, next_pos: base + slen };
+}
+
+fn gguf_scalar_size(vtype: int) -> int {
+    if vtype == 0 || vtype == 1 || vtype == 7 {
+        return 1;
+    }
+    if vtype == 2 || vtype == 3 {
+        return 2;
+    }
+    if vtype == 4 || vtype == 5 || vtype == 6 {
+        return 4;
+    }
+    if vtype == 10 || vtype == 11 || vtype == 12 {
+        return 8;
+    }
+    return -1;
+}
+
+fn gguf_skip_value(map_id: int, pos: int, vtype: int, file_len: int) -> int {
+    if vtype == 8 {
+        let slen: int = gguf_read_u64_le(map_id, pos, file_len);
+        let nxt: int = pos + 8 + slen;
+        if slen < 0 || nxt > file_len {
+            fail("gguf: metadata string out of bounds");
+        }
+        return nxt;
+    }
+    if vtype == 9 {
+        let etype: int = gguf_read_u32_le(map_id, pos, file_len);
+        let count: int = gguf_read_u64_le(map_id, pos + 4, file_len);
+        let mut cur: int = pos + 12;
+        if etype == 8 {
+            let mut j: int = 0;
+            while j < count {
+                cur = gguf_skip_value(map_id, cur, 8, file_len);
+                j = j + 1;
+            }
+            return cur;
+        }
+        let esz: int = gguf_scalar_size(etype);
+        if esz < 0 || count < 0 || cur + count * esz > file_len {
+            fail("gguf: metadata array out of bounds");
+        }
+        return cur + count * esz;
+    }
+    let sz: int = gguf_scalar_size(vtype);
+    if sz < 0 || pos + sz > file_len {
+        fail("gguf: unknown or truncated metadata value type");
+    }
+    return pos + sz;
+}
+
+fn gguf_align_up(offset: int, align: int) -> int {
+    let rem: int = offset % align;
+    if rem == 0 {
+        return offset;
+    }
+    return offset + (align - rem);
+}
+
+fn gguf_parse_header(map_id: int, file_len: int) -> GgufHeader {
+    if file_len < 24 {
+        fail("gguf: file too short");
+    }
+    let magic: int = gguf_read_u32_le(map_id, 0, file_len);
+    if magic != 1179993927 {
+        fail("gguf: invalid magic header (expected GGUF)");
+    }
+    let ver: int = gguf_read_u32_le(map_id, 4, file_len);
+    if ver != 2 && ver != 3 {
+        fail("gguf: unsupported version (expected 2 or 3)");
+    }
+    let n_tensors: int = gguf_read_u64_le(map_id, 8, file_len);
+    let n_kv: int = gguf_read_u64_le(map_id, 16, file_len);
+    let mut pos: int = 24;
+    let mut kvi: int = 0;
+    while kvi < n_kv {
+        let k: GgufStrRead = gguf_read_string(map_id, pos, file_len);
+        pos = k.next_pos;
+        let vtype: int = gguf_read_u32_le(map_id, pos, file_len);
+        pos = gguf_skip_value(map_id, pos + 4, vtype, file_len);
+        kvi = kvi + 1;
+    }
+    let mut tensors: [GgufTensor] = [];
+    let mut ti: int = 0;
+    while ti < n_tensors {
+        let name_r: GgufStrRead = gguf_read_string(map_id, pos, file_len);
+        pos = name_r.next_pos;
+        let n_dims: int = gguf_read_u32_le(map_id, pos, file_len);
+        pos = pos + 4;
+        let mut elem_count: int = 1;
+        let mut di: int = 0;
+        while di < n_dims {
+            let dim: int = gguf_read_u64_le(map_id, pos, file_len);
+            elem_count = elem_count * dim;
+            pos = pos + 8;
+            di = di + 1;
+        }
+        let gtype: int = gguf_read_u32_le(map_id, pos, file_len);
+        let toff: int = gguf_read_u64_le(map_id, pos + 4, file_len);
+        pos = pos + 12;
+        push(tensors, GgufTensor { name: name_r.text, ggml_type: gtype, elem_count: elem_count, offset: toff });
+        ti = ti + 1;
+    }
+    let data_base: int = gguf_align_up(pos, 32);
+    if data_base > file_len {
+        fail("gguf: aligned data section past end of file");
+    }
+    return GgufHeader { version: ver, tensor_count: n_tensors, kv_count: n_kv, data_base: data_base, tensors: tensors };
+}
+
+fn gguf_signed_i8(b: int) -> int {
+    if b >= 128 {
+        return b - 256;
+    }
+    return b;
+}
+
+fn gguf_dequant_q8_0(map_id: int, abs_off: int, elem_count: int, file_len: int) -> [float] {
+    if elem_count < 0 || elem_count % 32 != 0 {
+        fail("gguf: Q8_0 elem_count must be divisible by 32");
+    }
+    let blocks: int = elem_count / 32;
+    if abs_off < 0 || abs_off + blocks * 34 > file_len {
+        fail("gguf: Q8_0 tensor out of bounds");
+    }
+    let mut out: [float] = [];
+    let mut b: int = 0;
+    while b < blocks {
+        let base: int = abs_off + b * 34;
+        let scale: float = st_decode_f16_bits(gguf_read_u16_le(map_id, base, file_len));
+        let mut i: int = 0;
+        while i < 32 {
+            let q: int = gguf_signed_i8(mmap_get(map_id, base + 2 + i));
+            push(out, (q as float) * scale);
+            i = i + 1;
+        }
+        b = b + 1;
+    }
+    return out;
+}
+
+fn gguf_dequant_q4_0(map_id: int, abs_off: int, elem_count: int, file_len: int) -> [float] {
+    if elem_count < 0 || elem_count % 32 != 0 {
+        fail("gguf: Q4_0 elem_count must be divisible by 32");
+    }
+    let blocks: int = elem_count / 32;
+    if abs_off < 0 || abs_off + blocks * 18 > file_len {
+        fail("gguf: Q4_0 tensor out of bounds");
+    }
+    let mut out: [float] = [];
+    let mut b: int = 0;
+    while b < blocks {
+        let base: int = abs_off + b * 18;
+        let scale: float = st_decode_f16_bits(gguf_read_u16_le(map_id, base, file_len));
+        let mut i: int = 0;
+        while i < 16 {
+            let packed: int = mmap_get(map_id, base + 2 + i);
+            let lo: int = (packed & 15) - 8;
+            push(out, (lo as float) * scale);
+            i = i + 1;
+        }
+        let mut j: int = 0;
+        while j < 16 {
+            let packed2: int = mmap_get(map_id, base + 2 + j);
+            let hi: int = ((packed2 >> 4) & 15) - 8;
+            push(out, (hi as float) * scale);
+            j = j + 1;
+        }
+        b = b + 1;
+    }
+    return out;
+}
+
+fn gguf_find_tensor(hdr: GgufHeader, name: str) -> GgufTensor {
+    let mut i: int = 0;
+    while i < len(hdr.tensors) {
+        if hdr.tensors[i].name == name {
+            return hdr.tensors[i];
+        }
+        i = i + 1;
+    }
+    fail("gguf: tensor not found: " + name);
+    return GgufTensor { name: "", ggml_type: -1, elem_count: 0, offset: 0 };
+}
+
+fn gguf_load_tensor(map_id: int, hdr: GgufHeader, t: GgufTensor, file_len: int) -> [float] {
+    let abs_off: int = hdr.data_base + t.offset;
+    if t.ggml_type == 0 {
+        return st_read_f32_slice(map_id, abs_off, t.elem_count, file_len);
+    }
+    if t.ggml_type == 1 {
+        return st_read_f16_slice(map_id, abs_off, t.elem_count, file_len);
+    }
+    if t.ggml_type == 2 {
+        return gguf_dequant_q4_0(map_id, abs_off, t.elem_count, file_len);
+    }
+    if t.ggml_type == 8 {
+        return gguf_dequant_q8_0(map_id, abs_off, t.elem_count, file_len);
+    }
+    fail("gguf: unsupported ggml_type");
+    return [];
+}

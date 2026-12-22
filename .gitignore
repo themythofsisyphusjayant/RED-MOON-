@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 *.c
+!forge_lang/runtime/ai_kernels.c
 bench
 fib
 *.o

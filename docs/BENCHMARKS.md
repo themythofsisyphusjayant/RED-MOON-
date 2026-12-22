@@ -95,3 +95,26 @@ Measured on Linux x86_64 (5-run median, single-threaded plain loops in every lan
 |---|---:|---:|---|
 | 64×64 | 433 µs | **226 µs** (1.9× faster) | `23.15` == `23.15` |
 | 256×256 | 18,323 µs | **15,199 µs** (1.2× faster) | `100.68` == `100.68` |
+
+## Phase C native AI kernels (`forge_lang/runtime/ai_kernels.c`, 22 Dec 2026)
+
+Measured on Linux x86_64 (`cc -O3 -march=native`, `libopenblas0-pthread 0.3.26`, warmed up, 5-run median for matmul / 10-run median for matvec):
+
+### `f32` matmul (`qas_f32_matmul` scalar vs `cblas_sgemm` OpenBLAS)
+
+| Matrix size | Scalar `f32` | OpenBLAS `cblas_sgemm` | Speedup vs scalar `f32` | Speedup vs `f64` OpenBLAS above | Match |
+|---|---:|---:|---:|---:|---|
+| 64×64 | 39.2 µs | **15.7 µs** | 2.49× | 4.08× | `0.2408` == `0.2408` |
+| 256×256 | 2,127.7 µs | **126.7 µs** | 16.80× | 4.07× | `0.2374` == `0.2374` |
+| 512×512 | 20,793.6 µs | **741.6 µs** | **28.04×** | **4.19×** | `0.1241` == `0.1241` |
+
+### `1024×1024` matvec (`f32` vs `Q8_0` vs `Q4_0`)
+
+| Kernel | Weight bytes | Compression vs `f32` | Median latency | `out[0]` |
+|---|---:|---:|---:|---:|
+| `f32` scalar | 4,194,304 B | 1.00× | 1,598.0 µs | `-0.7200` |
+| `f32` OpenBLAS (`cblas_sgemv`) | 4,194,304 B | 1.00× | **94.7 µs** (16.87×) | `-0.7200` |
+| `Q8_0` portable scalar | 1,114,112 B | **3.76× smaller** | 1,557.8 µs | `-0.7226` |
+| `Q4_0` portable scalar | 589,824 B | **7.11× smaller** | 1,313.1 µs | `-0.7207` |
+
+*Honest note:* portable scalar `Q8_0`/`Q4_0` kernels achieve full GGML memory compression (`3.76×` / `7.11×`) and slightly beat scalar `f32`, but do **not** yet include hand-tuned AVX2/NEON integer dot-product intrinsics, so OpenBLAS `cblas_sgemv` (`94.7 µs`) remains far faster for unquantized CPU matvec. Real external SLM checkpoints (e.g. SmolLM/Qwen GGUF) and `llama.cpp` head-to-head comparisons are **not** run in this offline CI VM.
