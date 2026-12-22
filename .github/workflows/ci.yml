@@ -37,6 +37,7 @@ jobs:
           python3 tests/test_specs_v1.py
           python3 tests/test_effects_v1.py
           python3 tests/test_capability_diff_v1.py
+          python3 tests/test_untrusted_v1.py
           python3 tests/test_loopproof_negative_v1.py
           python3 tests/test_agent_skill_v1.py
           python3 tests/lsp_smoke.py

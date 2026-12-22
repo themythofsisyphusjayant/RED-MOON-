@@ -95,6 +95,11 @@ def main(argv=None):
                            default=None,
                            help="flag if this file's authority grew "
                                 "vs OLD (exit 1 on growth)")
+            # S2 untrusted gate: prompt-injection taint check.
+            p.add_argument("--untrusted", action="store_true",
+                           help="flag if untrusted data reaches a "
+                                "consequential sink without "
+                                "endorse(...) (exit 1 on reach)")
             # Top-500 #70: the target `comptime if` resolves
             # against (default native, like `build`).
             p.add_argument("--target", choices=["native", "big32", "wasm", "cuda"],
@@ -349,6 +354,12 @@ def _cmd_check(args):
     if getattr(args, "capability_diff", None):
         from forge_lang.capdiff import capability_diff
         flagged, lines = capability_diff(args.capability_diff, args.file)
+        for line in lines:
+            print(line, file=sys.stderr if flagged else sys.stdout)
+        return 1 if flagged else 0
+    if getattr(args, "untrusted", False):
+        from forge_lang.untrusted import check_untrusted
+        flagged, lines = check_untrusted(args.file)
         for line in lines:
             print(line, file=sys.stderr if flagged else sys.stdout)
         return 1 if flagged else 0

@@ -1,0 +1,26 @@
+// Qasida Untrusted stdlib (S2): values from web/tool/LLM/pasted
+// text, and the endorsement gate. Import with:
+//   import "untrusted.fg";
+//   let raw: Untrusted<str> = untrusted(http_get(url), "web");
+//   let cmd: str = endorse(raw, is_allowlisted);
+//   println(run_command(cmd));
+// `qasida check --untrusted file.fg` proves no untrusted value
+// reaches a consequential sink (command, file write, send)
+// without passing endorse(...). Printing untrusted data is a
+// data position and stays legal. Endorsement is the auditable
+// point where a deterministic validator vouches for the value;
+// it stops control hijack, not persuasion of a human reader.
+
+struct Untrusted<T> {
+    value: T;
+    origin: str;
+}
+
+fn untrusted<T>(v: T, origin: str) -> Untrusted<T> {
+    return Untrusted { value: v, origin: origin };
+}
+
+fn endorse<T>(u: Untrusted<T>, validator: fn(T) -> bool) -> T {
+    assert(validator(u.value), "endorsement validator rejected value");
+    return u.value;
+}
