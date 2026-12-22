@@ -33,6 +33,11 @@ struct HInfer {
     fn_names: [str];
     fn_rets: [str];
     fn_params: [str];
+    // Top-500 #107: per-function default presence ("1"/"0"
+    // "~"-joined, parallel to params) and variadic element
+    // type ("" when none), for overload candidate matching.
+    fn_defaults: [str];
+    fn_variadic: [str];
     struct_names: [str];
     struct_fields: [str];
     // Type params per struct ("T~E" or ""), parallel to
@@ -437,7 +442,7 @@ fn infer_new() -> HInfer {
         push(ms, -1);
         i = i + 1;
     }
-    return HInfer { fn_names: [], fn_rets: [], fn_params: [], struct_names: [], struct_fields: [], struct_tparams: [], variant_names: [], variant_enums: [], enum_names: [], enum_tparams: [], payload_keys: [], payload_types: [], trait_names: [], trait_methods: [], map_keys: mk, map_vals: mv, map_seq: ms, map_cap: 1024, map_len: 0, scope_names: [], scope_types: [], scope_marks: [], scope_len: 0, current_ret: "void", in_template: false, current_fn: "", current_fn_idx: -2, unres_names: [], unres_keys: [], cap_boundaries: [], cap_caps: [], cap_keys: [], cap_vals: [], fn_uses: [] };
+    return HInfer { fn_names: [], fn_rets: [], fn_params: [], fn_defaults: [], fn_variadic: [], struct_names: [], struct_fields: [], struct_tparams: [], variant_names: [], variant_enums: [], enum_names: [], enum_tparams: [], payload_keys: [], payload_types: [], trait_names: [], trait_methods: [], map_keys: mk, map_vals: mv, map_seq: ms, map_cap: 1024, map_len: 0, scope_names: [], scope_types: [], scope_marks: [], scope_len: 0, current_ret: "void", in_template: false, current_fn: "", current_fn_idx: -2, unres_names: [], unres_keys: [], cap_boundaries: [], cap_caps: [], cap_keys: [], cap_vals: [], fn_uses: [] };
 }
 
 // First index of needle in hay (needle may be multi-char), or -1.
@@ -1263,6 +1268,30 @@ fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
             push(h.fn_names, n.name);
             push(h.fn_rets, n.sval);
             push(h.fn_params, enc);
+            // Top-500 #107: default presence + variadic elem.
+            let mut denc: str = "";
+            let mut velem: str = "";
+            let mut dj: int = 0;
+            while dj < len(n.kids) {
+                let dk: Node = n.kids[dj];
+                if dk.kind == 43 {
+                    let mut one: str = "0";
+                    if len(dk.kids) > 0 {
+                        one = "1";
+                    }
+                    if denc == "" {
+                        denc = one;
+                    } else {
+                        denc = denc + "~" + one;
+                    }
+                    if dk.bval {
+                        velem = substr(dk.sval, 1, len(dk.sval) - 2);
+                    }
+                }
+                dj = dj + 1;
+            }
+            push(h.fn_defaults, denc);
+            push(h.fn_variadic, velem);
         }
         if n.kind == 3 {
             // StructDef: name (may carry "<T,U>"), kids are Field
@@ -1340,6 +1369,12 @@ fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
             push(h.trait_methods, enc);
         }
         if n.kind == 6 {
+            // Top-500 #107: record trait impls for the
+            // overload matcher's opaque arm.
+            if n.sval != "" {
+                push(h.trait_names, "impl:" + n.name);
+                push(h.trait_methods, n.sval);
+            }
             // ImplDef (4c): register each method under its mangled
             // name (Struct__method), so MethodCall return types
             // resolve and Call lookups find them, as in Python
@@ -1364,6 +1399,8 @@ fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
                 push(h.fn_names, n.name + "__" + m.name);
                 push(h.fn_rets, m.sval);
                 push(h.fn_params, enc);
+                push(h.fn_defaults, "");
+                push(h.fn_variadic, "");
                 j = j + 1;
             }
         }
@@ -1883,6 +1920,65 @@ fn infer_resolve_call_kids(kids: [Node], params: [str]) -> [Node] {
     return supplied;
 }
 
+// Top-500 #107: candidate set for a name from the infer
+// tables (definitions were renamed by ovl_rename_prog in
+// run_infer, so overload members carry mangled names).
+fn ovl_cands_infer(h: HInfer, name: str) -> [OvlCand] {
+    let mut out: [OvlCand] = [];
+    let prefix: str = ovl_group_prefix(name);
+    let mut i: int = 0;
+    while i < len(h.fn_names) {
+        let sp: [str] = split_tparams(h.fn_names[i]);
+        if starts_with(sp[0], prefix) {
+            let entries: [str] = infer_parse_params(h.fn_params[i]);
+            let mut params: [str] = [];
+            let mut pnames: [str] = [];
+            let mut j: int = 0;
+            while j < len(entries) {
+                let kv: [str] = infer_split_param(entries[j]);
+                push(pnames, kv[0]);
+                if len(kv) >= 2 {
+                    push(params, kv[1]);
+                } else {
+                    push(params, "int");
+                }
+                j = j + 1;
+            }
+            let mut defs: [bool] = [];
+            let mut dent: [str] = [];
+            if h.fn_defaults[i] != "" {
+                dent = split(h.fn_defaults[i], "~");
+            }
+            let mut d: int = 0;
+            while d < len(params) {
+                push(defs, d < len(dent) && dent[d] == "1");
+                d = d + 1;
+            }
+            let mut tparams: [str] = [];
+            if sp[1] != "" {
+                tparams = split(sp[1], "~");
+            }
+            push(out, OvlCand { mangled: sp[0], params: params, pnames: pnames, defs: defs, variadic: h.fn_variadic[i], tparams: tparams, ret: h.fn_rets[i], is_extern: false });
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// "Struct~Trait" impl pairs, encoded in the trait tables
+// by infer_build_tables as ("impl:Struct", trait).
+fn ovl_impl_pairs_infer(h: HInfer) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(h.trait_names) {
+        if starts_with(h.trait_names[i], "impl:") {
+            push(out, substr(h.trait_names[i], 5, len(h.trait_names[i]) - 5) + "~" + h.trait_methods[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
 fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
     let mut h: HInfer = h0;
     // Top-500 #105: a named argument types as its value.
@@ -2236,6 +2332,68 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
             return infer_set(h, e, h.variant_enums[vi]);
         }
         if e.name != "print" && e.name != "println" && e.name != "push" && e.name != "fail" && e.name != "fail_compile" && e.name != "eprintln" {
+            // Top-500 #107: overload call — walk supplied args
+            // once, match candidates on their types, then
+            // walk against the chosen candidate's params
+            // (fill/resolve-empty) and take its return type.
+            // The checker already proved exactly one match;
+            // a non-unique result here (template walk) falls
+            // through to the ordinary paths below.
+            let ovl_icands: [OvlCand] = ovl_cands_infer(h, e.name);
+            if len(ovl_icands) > 0 {
+                let mut itypes: [str] = [];
+                let mut ii: int = 0;
+                while ii < len(e.kids) {
+                    let a: Node = e.kids[ii];
+                    let mut expr: Node = a;
+                    if a.kind == 54 {
+                        expr = a.kids[0];
+                    }
+                    h = infer_walk_expr(h, expr);
+                    push(itypes, infer_type_of(h, expr));
+                    ii = ii + 1;
+                }
+                let imatches: [int] = ovl_match_indices(ovl_impl_pairs_infer(h), ovl_icands, e.kids, itypes);
+                if len(imatches) == 1 {
+                    let cand: OvlCand = ovl_icands[imatches[0]];
+                    let shape: OvlShape = ovl_shape(cand, e.kids);
+                    let mut bound: [str] = [];
+                    if len(cand.tparams) > 0 {
+                        bound = ovl_bindings(cand, e.kids, itypes);
+                    }
+                    let mut j: int = 0;
+                    while j < len(cand.params) {
+                        let ai: int = shape.supplied[j];
+                        if ai >= 0 {
+                            let a: Node = e.kids[ai];
+                            let mut expr: Node = a;
+                            if a.kind == 54 {
+                                expr = a.kids[0];
+                            }
+                            let mut want: str = cand.params[j];
+                            if len(bound) > 0 {
+                                want = substitute_type(want, cand.tparams, bound);
+                            }
+                            h = infer_walk_arg(h, expr, want);
+                        }
+                        j = j + 1;
+                    }
+                    let mut k: int = 0;
+                    while k < len(shape.pack) {
+                        let mut want: str = cand.variadic;
+                        if len(bound) > 0 {
+                            want = substitute_type(want, cand.tparams, bound);
+                        }
+                        h = infer_walk_arg(h, e.kids[shape.pack[k]], want);
+                        k = k + 1;
+                    }
+                    if len(bound) > 0 {
+                        return infer_set(h, e, substitute_type(cand.ret, cand.tparams, bound));
+                    }
+                    return infer_set(h, e, cand.ret);
+                }
+                return infer_set(h, e, "int");
+            }
             let found: [str] = infer_fn_lookup(h, e.name);
             if found[0] == "1" {
                 let params: [str] = infer_parse_params(found[2]);
@@ -2503,6 +2661,9 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
 // is the output.
 fn run_infer(prog: Node) -> HInfer {
     let mut p: Node = expand_aliases_prog(prog);
+    // Top-500 #107: rename overload definitions (idempotent;
+    // the checker already validated the set).
+    p = ovl_rename_prog(p);
     let mut h: HInfer = infer_new();
     h = infer_build_tables(h, p);
     let mut i: int = 0;

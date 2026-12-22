@@ -4738,6 +4738,11 @@ fn cg_collect_walk(g0: HCodegen, node: Node) -> HCodegen {
     if node.kind == 21 {
         if len(node.kids) > 0 && node.kids[0].kind == 35 {
             let mut nm: str = node.kids[0].name;
+            // Top-500 #107: spawn resolves the overload set.
+            let ovl_spick: OvlPick = ovl_pick_spawn_codegen(g, node.kids[0]);
+            if ovl_spick.ok {
+                nm = ovl_spick.cand.mangled;
+            }
             let tf: [str] = cg_template_lookup(g, nm);
             if tf[0] == "1" {
                 let b: CGBind = cg_generic_bindings(g, tf, nm, node.kids[0]);
@@ -7095,6 +7100,142 @@ fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
     return out;
 }
 
+// Top-500 #107: overload candidate set / resolution for
+// codegen. Definitions were renamed by ovl_rename_prog in
+// codegen_program; call sites keep the original name and
+// are re-resolved here from the argument types (the
+// checker already proved exactly one exact match).
+struct OvlPick {
+    ok: bool;
+    cand: OvlCand;
+}
+
+fn ovl_cands_codegen(g: HCodegen, name: str) -> [OvlCand] {
+    let mut out: [OvlCand] = [];
+    let prefix: str = ovl_group_prefix(name);
+    let mut i: int = 0;
+    while i < len(g.func_names) {
+        let sp: [str] = split_tparams(g.func_names[i]);
+        if starts_with(sp[0], prefix) {
+            let entries: [str] = infer_parse_params(g.func_params[i]);
+            let mut params: [str] = [];
+            let mut pnames: [str] = [];
+            let mut j: int = 0;
+            while j < len(entries) {
+                let kv: [str] = infer_split_param(entries[j]);
+                push(pnames, kv[0]);
+                if len(kv) >= 2 {
+                    push(params, kv[1]);
+                } else {
+                    push(params, "int");
+                }
+                j = j + 1;
+            }
+            let mut defs: [bool] = [];
+            let mut dent: [str] = [];
+            if g.func_defaults[i] != "" {
+                dent = split(g.func_defaults[i], "~");
+            }
+            let mut d: int = 0;
+            while d < len(params) {
+                push(defs, d < len(dent) && dent[d] != "");
+                d = d + 1;
+            }
+            let mut tparams: [str] = [];
+            if sp[1] != "" {
+                tparams = split(sp[1], "~");
+            }
+            push(out, OvlCand { mangled: sp[0], params: params, pnames: pnames, defs: defs, variadic: g.func_variadic[i], tparams: tparams, ret: g.func_rets[i], is_extern: g.func_extern[i] });
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ovl_impl_pairs_codegen(g: HCodegen) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(g.impl_structs) {
+        push(out, g.impl_structs[i] + "~" + g.impl_traits[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ovl_pick_codegen(g: HCodegen, e: Node) -> OvlPick {
+    let cands: [OvlCand] = ovl_cands_codegen(g, e.name);
+    let empty: OvlCand = OvlCand { mangled: "", params: [], pnames: [], defs: [], variadic: "", tparams: [], ret: "void", is_extern: false };
+    if len(cands) == 0 {
+        return OvlPick { ok: false, cand: empty };
+    }
+    let mut types: [str] = [];
+    let mut i: int = 0;
+    while i < len(e.kids) {
+        let a: Node = e.kids[i];
+        let mut expr: Node = a;
+        if a.kind == 54 {
+            expr = a.kids[0];
+        }
+        push(types, cg_expr_type(g, expr));
+        i = i + 1;
+    }
+    let matches: [int] = ovl_match_indices(ovl_impl_pairs_codegen(g), cands, e.kids, types);
+    if len(matches) != 1 {
+        return OvlPick { ok: false, cand: empty };
+    }
+    return OvlPick { ok: true, cand: cands[matches[0]] };
+}
+
+// Spawn-shape pick: void, exact parameter count (0 or 1),
+// int parameter (generic candidate unifies with int).
+fn ovl_pick_spawn_codegen(g: HCodegen, call: Node) -> OvlPick {
+    let cands: [OvlCand] = ovl_cands_codegen(g, call.name);
+    let empty: OvlCand = OvlCand { mangled: "", params: [], pnames: [], defs: [], variadic: "", tparams: [], ret: "void", is_extern: false };
+    let mut found: int = -1;
+    let mut count: int = 0;
+    let mut i: int = 0;
+    while i < len(cands) {
+        let cand: OvlCand = cands[i];
+        if len(cand.params) == len(call.kids) {
+            if len(cand.tparams) > 0 {
+                let mut bnames: [str] = cand.tparams;
+                let mut btypes: [str] = [];
+                let mut bq: int = 0;
+                while bq < len(bnames) {
+                    push(btypes, "?");
+                    bq = bq + 1;
+                }
+                let mut sok: bool = true;
+                if len(call.kids) == 1 {
+                    let u: UOut = unify(cand.params[0], "int", bnames, btypes);
+                    sok = u.ok;
+                    bnames = u.names;
+                    btypes = u.types;
+                }
+                let mut bq2: int = 0;
+                while sok && bq2 < len(btypes) {
+                    if btypes[bq2] == "?" {
+                        sok = false;
+                    }
+                    bq2 = bq2 + 1;
+                }
+                if sok && substitute_type(cand.ret, bnames, btypes) == "void" {
+                    found = i;
+                    count = count + 1;
+                }
+            } else if cand.ret == "void" && (len(call.kids) == 0 || cand.params[0] == "int") {
+                found = i;
+                count = count + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if count != 1 {
+        return OvlPick { ok: false, cand: empty };
+    }
+    return OvlPick { ok: true, cand: cands[found] };
+}
+
 fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     // A call may mutate shared state, so it ends any
@@ -7795,12 +7936,23 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
     // (4d; discovered by the collect pre-pass) with substituted
     // param types for conversion.
     let mut call_name: str = e.name;
-    let found: [str] = cg_fn_lookup(g, e.name);
+    // Top-500 #107: resolve the overload set to its mangled
+    // candidate; every lookup below then uses that name.
+    let mut lookup_name: str = e.name;
+    let ovl_ccands: [OvlCand] = ovl_cands_codegen(g, e.name);
+    if len(ovl_ccands) > 0 {
+        let pick: OvlPick = ovl_pick_codegen(g, e);
+        if pick.ok {
+            lookup_name = pick.cand.mangled;
+            call_name = pick.cand.mangled;
+        }
+    }
+    let found: [str] = cg_fn_lookup(g, lookup_name);
     let mut params: [str] = infer_parse_params(found[2]);
     // An indirect call through a fn-typed variable goes through
     // the closure struct: .fn with .env first (Top-500 #101).
     let mut indirect: bool = false;
-    if found[0] == "0" {
+    if found[0] == "0" && len(ovl_ccands) == 0 {
         // Indirect call through a fn-typed variable (Top-500
         // #103, FN-C2): the variable's fn type gives the param
         // types for per-arg ownership conversion. A same-named
@@ -7833,13 +7985,14 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
     // (found[2] is empty for a template — it lives in the
     // template table, not func_names); a plain call against the
     // found params.
-    let tf: [str] = cg_template_lookup(g, e.name);
+    let tf: [str] = cg_template_lookup(g, lookup_name);
     let mut re: Node = e;
+    re.name = lookup_name;
     if tf[0] == "1" {
         let tparams: [str] = infer_parse_params(tf[2]);
-        let rkids: [Node] = cg_resolve_call_kids(g, e, tparams);
+        let rkids: [Node] = cg_resolve_call_kids(g, re, tparams);
         re.kids = rkids;
-        let b: CGBind = cg_generic_bindings(g, tf, e.name, re);
+        let b: CGBind = cg_generic_bindings(g, tf, lookup_name, re);
         if !b.ok {
             fail("could not infer type parameter(s) for '" + e.name + "'");
         }
@@ -7881,7 +8034,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         }
         params = sub_params;
     } else {
-        let rkids: [Node] = cg_resolve_call_kids(g, e, params);
+        let rkids: [Node] = cg_resolve_call_kids(g, re, params);
         re.kids = rkids;
     }
     // The resolved kids are already full-arity (named args
@@ -7925,7 +8078,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         return CGExpr { g: g, code: callee + ".fn(" + callee + ".env" + suffix + ")" };
     }
     // Contracts v1: hidden blame-site argument (NULL when proved).
-    let site_arg: str = cg_contract_site_arg(g, e);
+    let site_arg: str = cg_contract_site_arg(g, re);
     if site_arg != "" {
         push(arg_codes, site_arg);
     }
@@ -8582,6 +8735,11 @@ fn cg_gen_spawn(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let call: Node = st.kids[0];
     let mut spawn_name: str = call.name;
+    // Top-500 #107: spawn resolves the overload set.
+    let ovl_spick2: OvlPick = ovl_pick_spawn_codegen(g, call);
+    if ovl_spick2.ok {
+        spawn_name = ovl_spick2.cand.mangled;
+    }
     let tf: [str] = cg_template_lookup(g, spawn_name);
     if tf[0] == "1" {
         let b: CGBind = cg_generic_bindings(g, tf, spawn_name, call);
@@ -8998,11 +9156,11 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 g = cg_emit_guarded(g, st.name, fc.code);
             }
             g = cg_emit(g, st.name + " = __forge_assign" + itoa(n) + ";");
+            g = cg_owned_add(g, st.name, et);
+            g = cg_emit(g, cg_moved_flag(st.name) + " = 0;");
             if !cg_is_fresh_array(g, rhs) {
                 g = cg_emit(g, "forge_arr_inc(" + st.name + ".ref);");
             }
-            g = cg_owned_add(g, st.name, et);
-            g = cg_emit(g, cg_moved_flag(st.name) + " = 0;");
         } else if cg_is_struct_type(g, et) {
             // Evaluate into a temp, make it independently owned
             // (so freeing the old value cannot free the new one),
@@ -10644,6 +10802,13 @@ fn cg_gen_func(g0: HCodegen, fn_node: Node) -> HCodegen {
 // more than a handful of segments.
 fn cg_fn_file(g0: HCodegen, fname: str) -> str {
     let mut name: str = fname;
+    // Top-500 #107: an overload's mangled name (or its
+    // __inst__ instantiation) resolves to the original
+    // name's file entry.
+    let ovl_orig: str = ovl_original_name(name);
+    if ovl_orig != "" {
+        name = ovl_orig;
+    }
     let mut guard: int = 0;
     while guard < 64 {
         let mut i: int = 0;
@@ -11742,7 +11907,12 @@ fn cg_generic_bindings(g: HCodegen, tmpl: [str], base: str, call: Node) -> CGBin
         }
         q = q + 1;
     }
+    // Top-500 #107: a generic overload's instantiation
+    // takes an __inst__ marker (checker.py parity).
     let mut mangled: str = base + "_";
+    if ovl_is_mangled(base) {
+        mangled = base + "__inst__";
+    }
     let mut m: int = 0;
     while m < len(types) {
         if m > 0 {
@@ -11872,11 +12042,29 @@ fn cg_collect_inst_walk(g0: HCodegen, prog: Node, node: Node) -> HCodegen {
         i = i + 1;
     }
     if node.kind == 35 {
-        let tf: [str] = cg_template_lookup(g, node.name);
-        if tf[0] == "1" {
-            let b: CGBind = cg_generic_bindings(g, tf, node.name, node);
-            if b.ok {
-                g = cg_register_inst(g, prog, node.name, b);
+        // Top-500 #107: an overload call resolving to a
+        // generic candidate registers that candidate's
+        // instantiation under its mangled base name, with
+        // kids resolved against the candidate first.
+        let ovl_pick: OvlPick = ovl_pick_codegen(g, node);
+        if ovl_pick.ok && len(ovl_pick.cand.tparams) > 0 {
+            let tf2: [str] = cg_template_lookup(g, ovl_pick.cand.mangled);
+            if tf2[0] == "1" {
+                let mut re2: Node = node;
+                re2.name = ovl_pick.cand.mangled;
+                re2.kids = cg_resolve_call_kids(g, re2, infer_parse_params(tf2[2]));
+                let b2: CGBind = cg_generic_bindings(g, tf2, ovl_pick.cand.mangled, re2);
+                if b2.ok {
+                    g = cg_register_inst(g, prog, ovl_pick.cand.mangled, b2);
+                }
+            }
+        } else {
+            let tf: [str] = cg_template_lookup(g, node.name);
+            if tf[0] == "1" {
+                let b: CGBind = cg_generic_bindings(g, tf, node.name, node);
+                if b.ok {
+                    g = cg_register_inst(g, prog, node.name, b);
+                }
             }
         }
     }
@@ -11953,6 +12141,8 @@ fn cg_fix1_run(g0: HCodegen, prog: Node) -> HCodegen {
 // Entry point: infer + generate, mode safe.
 fn codegen_program(prog: Node, inf: HInfer, freestanding: bool, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, main_path: str, fn_files: [str]) -> str {
     let mut p: Node = expand_aliases_prog(prog);
+    // Top-500 #107: rename overload definitions (idempotent).
+    p = ovl_rename_prog(p);
     let mut g: HCodegen = cg_new(inf);
     g.freestanding = freestanding;
     g.no_bounds_checks = no_bounds_checks;

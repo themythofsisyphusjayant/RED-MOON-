@@ -17,7 +17,12 @@ from .checker_call import CheckerCallMixin
 from .checker_common import (
     BUILTINS,
     C_KEYWORDS,
+    OVL_PREFIX,
     SCALARS,
+    _ovl_candidates,
+    _ovl_identity,
+    _ovl_mangle,
+    _ovl_sig,
     cast_hint,
     elem_type,
     suggest,
@@ -184,6 +189,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         self._es_fn_table = {}  # name -> FuncDef (built in the 2nd pass)
         self._es_bound_hit = False  # worklist bound hit: summaries widened
         self.funcs = {}
+        self.overload_groups = {}
         self.structs = {}  # name -> {field: type}
         self.struct_params = {}  # name -> [type params]
         self.enums = {}  # name -> [variants]
@@ -1022,6 +1028,9 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             fn = self.funcs.get(e.name)
             if fn is not None and fn.ret == "never":
                 return True
+            group = self.overload_groups.get(e.name)
+            if group and all(f.ret == "never" for f in group):
+                return True
         for v in vars(e).values():
             if isinstance(v, list):
                 for item in v:
@@ -1195,12 +1204,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         resolve_generators(self.program, self.structs, self.struct_params,
                            self.target, self.freestanding)
         original_funcs = list(self.program.funcs)
-        for fn in original_funcs:
-            if fn.name in self.funcs:
-                raise ForgeError(f"duplicate function '{fn.name}'", fn.line, fn.col)
-            if fn.name in BUILTINS:
-                raise ForgeError(f"'{fn.name}' is a builtin and cannot be redefined", fn.line, fn.col)
-            self.funcs[fn.name] = fn
+        self._collect_overload_groups(original_funcs)
         if require_main and "main" not in self.funcs:
             raise ForgeError("a Forge program must define fn main()")
         if "main" in self.funcs:
@@ -1295,14 +1299,10 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
 
     def _register_funcs_multi(self, original_funcs, require_main, errors):
         """Register functions into self.funcs while collecting declaration errors."""
-        for fn in original_funcs:
-            if fn.name in self.funcs:
-                errors.append(ForgeError(f"duplicate function '{fn.name}'", fn.line, fn.col))
-                continue
-            if fn.name in BUILTINS:
-                errors.append(ForgeError(f"'{fn.name}' is a builtin and cannot be redefined", fn.line, fn.col))
-                continue
-            self.funcs[fn.name] = fn
+        try:
+            self._collect_overload_groups(original_funcs)
+        except ForgeError as e:
+            errors.append(e)
         if require_main and "main" not in self.funcs:
             errors.append(ForgeError("a Forge program must define fn main()"))
         if "main" in self.funcs:
@@ -2175,9 +2175,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             # Recursive call with the same instantiation: the copy is
             # being checked; its return type is already known.
             return None
-        mangled = fn.name + "_" + "_".join(mangle_type(bindings[p]) for p in (fn.type_params or []))
+        joiner = "__inst__" if fn.name.startswith(OVL_PREFIX) else "_"
+        mangled = fn.name + joiner + "_".join(mangle_type(bindings[p]) for p in (fn.type_params or []))
         spec = copy.deepcopy(fn)
         spec.name = mangled
+        spec.overload_name = None
         spec.contract_origin = fn.name
         spec.type_params = []
         spec.params = [(n, substitute_type(t, bindings)) for n, t in fn.params]
@@ -2622,7 +2624,9 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 return
             if self.current_type_params:
                 # Generic template: body is checked only on instantiation,
-                # when every type parameter is concrete.
+                # when every type parameter is concrete. Top-500 #107:
+                # abstract-arg overload calls are a named v1 limit.
+                self._ovl_scan_generic_body(fn)
                 return
             self.current_ret = fn.ret
             self.current_fn = fn
@@ -3504,6 +3508,408 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                              expr.line, expr.col)
         return t
 
+    def _func_display_names(self):
+        names = [n for n in self.funcs if not n.startswith(OVL_PREFIX)]
+        return names + list(self.overload_groups)
+
+    def _ovl_sized_match(self, expr, t, pt):
+        """Pure (no re-check) sized-literal match for candidate
+        filtering; element types come from the prechecked
+        literal type, literal elements adapt as usual."""
+        from .sizedarrays import contains_sized, is_sized_array, sized_elem
+        if not isinstance(expr, A.ArrayLit):
+            return False
+        if is_sized_array(pt):
+            if len(expr.elems) != sized_len(pt):
+                return False
+            elem = sized_elem(pt)
+        elif pt.startswith("[") and pt.endswith("]") \
+                and contains_sized(pt[1:-1]):
+            elem = pt[1:-1]
+        else:
+            return False
+        elem_t = t[1:-1] if t.startswith("[") and t.endswith("]") else "?"
+        return all(self._ovl_arg_matches(e, elem_t, elem)
+                   for e in expr.elems)
+
+    def _ovl_arg_matches(self, expr, t, pt):
+        """Would the singleton argument loop accept t for pt?
+        (Exact, or an existing coercion: union wrap, readonly
+        view, never, int-literal adaptation, empty-array hole,
+        placeholder fill, sized literal.)"""
+        if t == pt:
+            return True
+        if isinstance(expr, A.ArrayLit) and not expr.elems \
+                and pt.startswith("[") \
+                and not (is_sized_array(pt) and sized_len(pt) > 0):
+            return True
+        if self.fill_placeholder(t, pt) == pt:
+            return True
+        if self.accepts(t, pt, expr):
+            return True
+        return self._ovl_sized_match(expr, t, pt)
+
+    def _ovl_shape(self, fn, call):
+        """Resolve the call shape against one candidate.
+        Returns (supplied, pack) where supplied maps param
+        index -> call-arg index and pack is the list of
+        call-arg indices forming the variadic pack, or None
+        when the shape cannot match this candidate (unknown
+        named arg, missing required, over-arity, ...)."""
+        params = fn.params
+        n = len(params)
+        variadic = getattr(fn, "variadic", -1)
+        defaults = getattr(fn, "defaults", None) or [None] * n
+        pos = []
+        named = {}
+        for i, a in enumerate(call.args):
+            if isinstance(a, A.NamedArg):
+                named[a.name] = i
+            else:
+                pos.append(i)
+        supplied = {}
+        pack = []
+        if variadic >= 0:
+            for j, ai in enumerate(pos):
+                if j < variadic:
+                    supplied[j] = ai
+                else:
+                    pack.append(ai)
+        else:
+            if len(pos) > n:
+                return None
+            for j, ai in enumerate(pos):
+                supplied[j] = ai
+        for pname, ai in named.items():
+            idx = None
+            for j, (pn, _pt) in enumerate(params):
+                if pn == pname:
+                    idx = j
+                    break
+            if idx is None or idx == variadic or idx in supplied:
+                return None
+            supplied[idx] = ai
+        for j in range(n):
+            if j == variadic or j in supplied:
+                continue
+            if defaults[j] is None:
+                return None
+        return supplied, pack
+
+    def _ovl_candidate(self, fn, call, types):
+        """(bindings or None) when fn matches the call exactly,
+        else None. Generic candidates match by unification
+        with every type parameter bound (the singleton generic
+        rule); concrete candidates by _ovl_arg_matches."""
+        shape = self._ovl_shape(fn, call)
+        if shape is None:
+            return None
+        supplied, pack = shape
+        variadic = getattr(fn, "variadic", -1)
+        tparams = list(getattr(fn, "type_params", None) or [])
+        elem = None
+        if variadic >= 0:
+            elem = fn.params[variadic][1]
+            elem = elem[1:-1] if elem.startswith("[") \
+                and elem.endswith("]") else elem
+        if tparams:
+            bindings = {}
+            for j, ai in supplied.items():
+                if not unify(fn.params[j][1], types[ai], bindings, tparams):
+                    return None
+            for ai in pack:
+                t = types[ai]
+                # An array argument never matches a pack (F3).
+                if elem in tparams and t.startswith("["):
+                    return None
+                if t == "[" + elem + "]" and not elem.startswith("["):
+                    return None
+                if not unify(elem, t, bindings, tparams):
+                    return None
+            if any(tp not in bindings for tp in tparams):
+                return None
+            return bindings
+        for j, ai in supplied.items():
+            a = call.args[ai]
+            expr = a.expr if isinstance(a, A.NamedArg) else a
+            if not self._ovl_arg_matches(expr, types[ai], fn.params[j][1]):
+                return None
+        for ai in pack:
+            a = call.args[ai]
+            t = types[ai]
+            if t == "[" + elem + "]" and not elem.startswith("["):
+                return None
+            if not self._ovl_arg_matches(a, t, elem):
+                return None
+        return {}
+
+    def _collect_overload_groups(self, original_funcs):
+        # Top-500 #107: group definitions by original name.
+        # A name with 2+ definitions is an overload set when
+        # every identity (arity/parameter types, return type
+        # excluded) differs; same identity, a second main, or
+        # any extern in the set keeps the existing duplicate
+        # error. Members are renamed to their mangled names
+        # so every downstream name table stays unique.
+        for sd in (getattr(self.program, "structs", None) or []):
+            base = sd.name.split("<")[0]
+            if "qasida_ovl" in base:
+                raise ForgeError(
+                    f"'{base}' contains 'qasida_ovl', which is reserved "
+                    "for overload mangling in v1; rename it",
+                    sd.line, sd.col)
+        groups = {}
+        group_order = []
+        for fn in original_funcs:
+            orig = getattr(fn, "overload_name", None) or fn.name
+            if "qasida_ovl" in orig and not getattr(fn, "overload_name", None):
+                raise ForgeError(
+                    f"'{orig}' contains 'qasida_ovl', which is reserved "
+                    "for overload mangling in v1; rename it",
+                    fn.line, fn.col)
+            if orig in BUILTINS:
+                raise ForgeError(f"'{orig}' is a builtin and cannot be redefined", fn.line, fn.col)
+            if orig not in groups:
+                groups[orig] = []
+                group_order.append(orig)
+            groups[orig].append(fn)
+        for orig in group_order:
+            group = groups[orig]
+            if len(group) == 1:
+                self.funcs[group[0].name] = group[0]
+                continue
+            if orig == "main" or any(getattr(fn, "is_extern", False)
+                                     for fn in group):
+                raise ForgeError(f"duplicate function '{orig}'",
+                                 group[1].line, group[1].col)
+            seen = {}
+            for fn in group:
+                ident = _ovl_identity(fn)
+                if ident in seen:
+                    raise ForgeError(f"duplicate function '{orig}'",
+                                     fn.line, fn.col)
+                seen[ident] = fn
+                if getattr(fn, "requires", None) is not None \
+                        or getattr(fn, "ensures", None) is not None:
+                    raise ForgeError(
+                        f"contracts are not supported on overloaded "
+                        f"function '{orig}' in v1 (the contract prover "
+                        "resolves callees by name); move the clause to "
+                        "a non-overloaded helper",
+                        fn.line, fn.col)
+            self.overload_groups[orig] = group
+            for fn in group:
+                fn.overload_name = orig
+                fn.name = _ovl_mangle(orig, fn)
+                self.funcs[fn.name] = fn
+
+    def _check_spawn_overload(self, stmt, call):
+        if call.name not in self.overload_groups:
+            return False
+        # Top-500 #107: spawn resolves the overload set
+        # by the spawn shape (void, 0 or 1 int argument).
+        if any(isinstance(a, A.NamedArg) for a in call.args):
+            raise ForgeError("named arguments are not supported in "
+                             "spawn in v1",
+                             stmt.line, stmt.col)
+        if len(call.args) > 1:
+            raise ForgeError("spawn: function must take 0 or 1 int argument",
+                             stmt.line, stmt.col)
+        if call.args and self.check_expr(call.args[0]) != "int":
+            raise ForgeError("spawn: argument must be int", stmt.line, stmt.col)
+        group = self.overload_groups[call.name]
+        matches = []
+        for cand in group:
+            if len(cand.params) != len(call.args):
+                continue
+            tparams = list(getattr(cand, "type_params", None) or [])
+            if tparams:
+                bindings = {}
+                ok = True
+                if call.args:
+                    ok = unify(cand.params[0][1], "int",
+                               bindings, tparams)
+                if not ok or any(tp not in bindings
+                                 for tp in tparams):
+                    continue
+                if substitute_type(cand.ret, bindings) != "void":
+                    continue
+                matches.append((cand, bindings))
+            elif cand.ret == "void" and (not call.args
+                    or cand.params[0][1] == "int"):
+                matches.append((cand, {}))
+        if not matches:
+            raise ForgeError(
+                f"no overload of '{call.name}' matches spawn; "
+                f"candidates: {_ovl_candidates(call.name, group)}",
+                stmt.line, stmt.col)
+        if len(matches) > 1:
+            matched = "; ".join(_ovl_sig(call.name, c)
+                                 for c, _b in matches)
+            raise ForgeError(
+                f"spawn of '{call.name}' is ambiguous; matching "
+                f"overloads: {matched}; candidates: "
+                f"{_ovl_candidates(call.name, group)}",
+                stmt.line, stmt.col)
+        cand, bindings = matches[0]
+        if bindings:
+            spec = self.instantiate_func(cand, bindings,
+                                         stmt.line, stmt.col)
+            call.name = spec.name if spec is not None else cand.name
+        else:
+            call.name = cand.name
+        return True
+
+    def _ovl_reject_fn_value(self, expr):
+        if (expr.name not in self.enum_variants
+                and not any(expr.name in scope for scope in self.scopes)
+                and expr.name in self.overload_groups):
+            raise ForgeError(
+                f"overloaded function '{expr.name}' cannot be used "
+                "as a value in v1 (there is no overload-selection "
+                f"syntax); call it directly; candidates: "
+                f"{_ovl_candidates(expr.name, self.overload_groups[expr.name])}",
+                expr.line, expr.col)
+
+    def _ovl_reject_try_call(self, call, callee):
+        if isinstance(callee, A.Var) \
+                and callee.name in self.overload_groups \
+                and not any(callee.name in scope for scope in self.scopes):
+            raise ForgeError(
+                f"overloaded function '{callee.name}' cannot be "
+                "used as a value in v1 (there is no "
+                "overload-selection syntax); candidates: "
+                f"{_ovl_candidates(callee.name, self.overload_groups[callee.name])}",
+                call.line, call.col)
+
+    def _ovl_scan_generic_body(self, fn):
+        """Reject overloaded calls with abstract arguments in a
+        generic template body (mirror of hosted
+        ovl_check_generic_body). Param-derived variables only:
+        a Var whose declared parameter type mentions a type
+        parameter, anywhere inside a supplied argument."""
+        if not self.overload_groups:
+            return
+        tparams = set(self.current_type_params)
+        abstract_vars = {pn for pn, pt in fn.params
+                         if _type_tokens(pt) & tparams}
+        if not abstract_vars:
+            return
+
+        def expr_abstract(e):
+            if isinstance(e, A.Var):
+                return e.name in abstract_vars
+            for v in vars(e).values():
+                if isinstance(v, list):
+                    if any(hasattr(x, "__dict__") and expr_abstract(x)
+                           for x in v):
+                        return True
+                elif hasattr(v, "__dict__") and expr_abstract(v):
+                    return True
+            return False
+
+        def walk(node):
+            if isinstance(node, A.Call) \
+                    and node.name in self.overload_groups:
+                for a in node.args:
+                    expr = a.expr if isinstance(a, A.NamedArg) else a
+                    if expr_abstract(expr):
+                        raise ForgeError(
+                            f"overloaded call to '{node.name}' with an "
+                            "abstract type argument is not supported "
+                            "inside a generic function in v1; "
+                            f"candidates: {_ovl_candidates(node.name, self.overload_groups[node.name])}",
+                            node.line, node.col)
+            for v in vars(node).values():
+                if isinstance(v, list):
+                    for x in v:
+                        if hasattr(x, "__dict__"):
+                            walk(x)
+                elif hasattr(v, "__dict__"):
+                    walk(v)
+
+        walk(fn.body)
+
+    def _check_overload_call(self, call):
+        name = call.name
+        group = self.overload_groups[name]
+        # Candidate-independent structural errors keep their
+        # #105 messages.
+        seen_named = False
+        seen_names = set()
+        for a in call.args:
+            if isinstance(a, A.NamedArg):
+                if a.name in seen_names:
+                    raise ForgeError(f"parameter '{a.name}' supplied twice",
+                                     a.line, a.col)
+                seen_names.add(a.name)
+                seen_named = True
+            elif seen_named:
+                raise ForgeError("positional argument after named arguments",
+                                 a.line, a.col)
+        types = []
+        for a in call.args:
+            expr = a.expr if isinstance(a, A.NamedArg) else a
+            types.append(self.check_expr(expr))
+        if self.current_type_params:
+            abstract = [t for t in types
+                        if any(tok in self.current_type_params
+                               for tok in _type_tokens(t))]
+            if abstract:
+                raise ForgeError(
+                    f"overloaded call to '{name}' with an abstract "
+                    "type argument is not supported inside a generic "
+                    f"function in v1; candidates: "
+                    f"{_ovl_candidates(name, group)}",
+                    call.line, call.col)
+        matches = []
+        for fn in group:
+            bindings = self._ovl_candidate(fn, call, types)
+            if bindings is not None:
+                matches.append((fn, bindings))
+        if not matches:
+            shown = ", ".join(types) if types else ""
+            raise ForgeError(
+                f"no overload of '{name}' matches ({shown}); "
+                f"candidates: {_ovl_candidates(name, group)}",
+                call.line, call.col)
+        if len(matches) > 1:
+            matched = "; ".join(_ovl_sig(name, fn) for fn, _b in matches)
+            raise ForgeError(
+                f"call to '{name}' is ambiguous; matching overloads: "
+                f"{matched}; candidates: {_ovl_candidates(name, group)}",
+                call.line, call.col)
+        fn, bindings = matches[0]
+        # Chosen: apply the singleton loop's side effects
+        # (empty-array resolution, placeholder stamp) once.
+        supplied, pack = self._ovl_shape(fn, call)
+        variadic = getattr(fn, "variadic", -1)
+        elem = None
+        if variadic >= 0:
+            elem = fn.params[variadic][1]
+            elem = elem[1:-1] if elem.startswith("[") \
+                and elem.endswith("]") else elem
+        slots = [(ai, fn.params[j][1]) for j, ai in supplied.items()]
+        slots += [(ai, elem) for ai in pack]
+        for ai, pt in slots:
+            a = call.args[ai]
+            expr = a.expr if isinstance(a, A.NamedArg) else a
+            want = substitute_type(pt, bindings) if bindings else pt
+            if isinstance(expr, A.Var):
+                self._resolve_empty(expr.name, want)
+            if self.fill_placeholder(types[ai], want) != types[ai] \
+                    and isinstance(expr, A.Call):
+                expr.concrete_type = want
+        if bindings:
+            spec = self.instantiate_func(fn, bindings, call.line, call.col)
+            if spec is not None:
+                call.name = spec.name
+                return spec.ret
+            call.name = fn.name
+            return substitute_type(fn.ret, bindings)
+        call.name = fn.name
+        return fn.ret
+
     def _check_expr_inner(self, expr):
         handler = _EXPR_CHECKERS.get(type(expr))
         if handler is not None:
@@ -3561,6 +3967,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             if moved_field:
                 raise ForgeError(f"use of value '{expr.name}' with moved field "
                                  f"'{moved_field[0]}'", expr.line, expr.col)
+        self._ovl_reject_fn_value(expr)
         if (expr.name not in self.enum_variants
                 and not any(expr.name in scope for scope in self.scopes)
                 and expr.name in self.funcs):

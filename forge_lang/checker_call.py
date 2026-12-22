@@ -505,6 +505,7 @@ class CheckerCallMixin:
             raise ForgeError("try_call() takes a bare function name and 0 or 1 "
                              "arguments (v1 arity 0-or-1)", call.line, call.col)
         callee = call.args[0]
+        self._ovl_reject_try_call(call, callee)
         if not isinstance(callee, A.Var) \
                 or any(callee.name in scope for scope in self.scopes) \
                 or callee.name not in self.funcs:
@@ -843,6 +844,8 @@ class CheckerCallMixin:
 
 
     def _check_call_user_fn(self, call):
+        if call.name in self.overload_groups:
+            return self._check_overload_call(call)
         fn = self.funcs.get(call.name)
         if fn is None:
             return self._check_indirect_var_call(call)
@@ -865,7 +868,7 @@ class CheckerCallMixin:
                 break
         if var_type is None:
             raise ForgeError(f"undefined function '{call.name}'"
-                             f"{suggest(call.name, list(self.funcs) + list(BUILTINS))}",
+                             f"{suggest(call.name, self._func_display_names() + list(BUILTINS))}",
                              call.line, call.col)
         if not is_fn_type(var_type):
             raise ForgeError(f"calling '{call.name}' (type {var_type}) — "

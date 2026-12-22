@@ -8,6 +8,30 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Overloading by arity and type, Top-500 #107 (22 Dec 2026,
+  both compilers; Jayant delegated the design pick, all-A):
+  top-level functions may share a name when arity and/or
+  parameter types differ. Matching is exact after defaults
+  (#104), named arguments (#105) and variadic packing
+  (#106) are resolved per candidate; zero matches and
+  two-or-more matches are checker errors listing every
+  candidate signature — no specificity ranking, never a
+  silent first pick. Ambiguity through existing coercions
+  (int-literal adaptation, defaults/variadic overlap,
+  readonly view, union wrap, never) is an error. Return
+  type is not part of identity. Generic overloads
+  participate; mangling `__qasida_ovl__...` with the
+  marker reserved in fn/struct names and `__inst__`
+  generic instantiations cannot collide with generic or
+  method mangling. Methods, lambdas/nested fns, externs,
+  trait methods, builtins, a second `main` and fn-type
+  values keep their existing duplicate/named errors;
+  contracts on an overload member and abstract-arg
+  overload calls inside a generic template are named v1
+  limits. Own test `tests/test_overload_v1.py` 38/38 both
+  compilers; demo `examples/overload_demo.fg`. HAVE
+  429/500.
+
 - Library-track day (22 Dec 2026, 10 items; HAVE stays 428/500):
   (1) CI-red fix: print/println emit ONE printf with a combined
   format in both compilers (per-arg printf let spawned threads

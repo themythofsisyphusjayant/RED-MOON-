@@ -483,10 +483,12 @@ class CheckerStmtMixin:
                              "(not in freestanding v1)",
                              stmt.line, stmt.col)
         call = stmt.call
+        if self._check_spawn_overload(stmt, call):
+            return
         fn = self.funcs.get(call.name)
         if fn is None:
             raise ForgeError(f"spawn: undefined function '{call.name}'"
-                             f"{suggest(call.name, self.funcs)}",
+                             f"{suggest(call.name, self._func_display_names())}",
                              stmt.line, stmt.col)
         if fn.ret != "void":
             raise ForgeError("spawn: function must return void", stmt.line, stmt.col)

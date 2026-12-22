@@ -403,13 +403,12 @@ source, its commit is cited.
    without invariants (invariants `541eb73e`). It fails
    loudly at the `cc` step rather than silently, but it is
    a hole in the surface.
-9. **Duplicate function names: hosted falls through to a
-   C error.** The Python checker errors cleanly on a
-   duplicate definition; the hosted compiler lets it reach
-   the C compiler, which reports it in C terms (agent skill
-   `c78f0a8e`: one definition per name, no overloading).
-   Still true as documented in the skill; not re-probed for
-   this document.
+9. **Duplicate function names.** Closed by #107
+   overloading (22 Dec 2026): both checkers group same-name
+   top-level definitions into an overload set and error
+   cleanly (`duplicate function 'f'`) on a same-signature
+   duplicate, a second `main`, or an extern in the set;
+   hosted no longer falls through to a C error here.
 10. **Safe-mode arithmetic wraps on WASM and big32.** The
     checked-arithmetic guarantee is a native-backend
     guarantee. WASM and big32 wrap on integer overflow by

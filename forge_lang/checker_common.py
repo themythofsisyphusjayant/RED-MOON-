@@ -70,3 +70,115 @@ def elem_type(arr_type):
     return arr_type[1:-1] if arr_type.startswith("[") else None
 
 
+# Top-500 #107: overloading by arity and parameter types
+# (all-A design). Exact-match only after #104 defaults, #105
+# named args and #106 variadic packing are resolved per
+# candidate; a call matching two candidates through an
+# existing coercion (int-literal adaptation, readonly view,
+# union wrap, never, empty-array hole) is an ambiguity error,
+# never a silent first pick. Return type is not part of an
+# overload's identity. Each overload definition is renamed
+# to a distinctly mangled name at collect time and the
+# checker rewrites each call to the chosen mangled name
+# (the generic-instantiation precedent), so infer/codegen
+# and every downstream table see unique names.
+#
+# Mangling: __qasida_ovl__<enc(name)>__<ntparams>__<nparams>
+# followed by one __p<enc(type)> segment per parameter
+# (__v<enc(elem-array-type)> for the variadic parameter).
+# enc() escapes every non-alphanumeric character as
+# _<letter> (or _x<hex>), so it is injective, contains no
+# "__", and never contains "_" followed by a non-escape
+# letter. Type parameters are normalised by position
+# ($0, $1, ...) before encoding, so f<T>(x: T) and
+# f<U>(x: U) are the same overload identity (a duplicate).
+# Collision proof: the marker "qasida_ovl" is reserved --
+# any function or struct name containing it is a named
+# checker error -- so no user function, generic
+# instantiation (name_T...: building the prefix would need
+# a base name containing the marker) or method mangling
+# (Struct__method: likewise) can produce an overload name.
+# A generic overload's instantiation appends
+# __inst__<bindings> instead of _<bindings>: "inst" is not
+# a valid parameter segment (segments start p/v), so an
+# instantiation name is never a concrete overload name.
+OVL_PREFIX = "__qasida_ovl__"
+_OVL_ESCAPES = {"_": "_u", "[": "_a", "]": "_z", "<": "_l",
+                ">": "_g", ",": "_c", " ": "_s", "(": "_p",
+                ")": "_q", "-": "_m", ";": "_n", "|": "_v",
+                ".": "_d", "?": "_w", "$": "_y", "*": "_t"}
+
+
+def _ovl_enc(text):
+    out = []
+    for ch in text:
+        if ch.isalnum():
+            out.append(ch)
+        elif ch in _OVL_ESCAPES:
+            out.append(_OVL_ESCAPES[ch])
+        else:
+            out.append("_x%02x" % ord(ch))
+    return "".join(out)
+
+
+def _ovl_norm_type(t, tparams):
+    """Type spelling with type params replaced by $index."""
+    if not tparams:
+        return t
+    out = []
+    i = 0
+    while i < len(t):
+        if t[i].isalnum() or t[i] == "_":
+            j = i
+            while j < len(t) and (t[j].isalnum() or t[j] == "_"):
+                j += 1
+            tok = t[i:j]
+            out.append("$%d" % tparams.index(tok) if tok in tparams else tok)
+            i = j
+        else:
+            out.append(t[i])
+            i += 1
+    return "".join(out)
+
+
+def _ovl_identity(fn):
+    """Overload identity: (type-param count, parameter types
+    with a variadic marker). Return type excluded (F1)."""
+    tparams = list(getattr(fn, "type_params", None) or [])
+    variadic = getattr(fn, "variadic", -1)
+    return (len(tparams),
+            tuple(("..." if i == variadic else "")
+                  + _ovl_norm_type(pt, tparams)
+                  for i, (_pn, pt) in enumerate(fn.params)))
+
+
+def _ovl_mangle(name, fn):
+    tparams = list(getattr(fn, "type_params", None) or [])
+    variadic = getattr(fn, "variadic", -1)
+    parts = [OVL_PREFIX + _ovl_enc(name), str(len(tparams)),
+             str(len(fn.params))]
+    for i, (_pn, pt) in enumerate(fn.params):
+        seg = ("v" if i == variadic else "p") + _ovl_enc(
+            _ovl_norm_type(pt, tparams))
+        parts.append(seg)
+    return "__".join(parts)
+
+
+def _ovl_sig(name, fn):
+    """Full candidate signature for overload errors (F7)."""
+    tparams = list(getattr(fn, "type_params", None) or [])
+    variadic = getattr(fn, "variadic", -1)
+    params = []
+    for i, (pn, pt) in enumerate(fn.params):
+        if i == variadic:
+            elem = pt[1:-1] if pt.startswith("[") and pt.endswith("]") else pt
+            params.append(f"{pn}: ...{elem}")
+        else:
+            params.append(f"{pn}: {pt}")
+    generic = ("<" + ", ".join(tparams) + ">") if tparams else ""
+    return f"{name}{generic}({', '.join(params)}) -> {fn.ret}"
+
+
+def _ovl_candidates(name, group):
+    return "; ".join(_ovl_sig(name, fn) for fn in group)
+

@@ -71,9 +71,16 @@ outside the repo tree. Run from the repo root, or use
   There are no char literals and no dict/map literals.
 - `fn main() -> int` (return an exit code) or `fn main()`
   (void). A non-void function must end its body with `return`.
-- One definition per name: there is no overloading. Do not
-  name a function a C keyword (`double`, `float`, `int`, …);
-  the checker rejects it with a rename message.
+- Overloading (#107): top-level functions may share a name
+  when arity and/or parameter types differ; matching is
+  exact after defaults/named/variadic resolution, and a
+  call matching two overloads is an ambiguity error (no
+  ranking). Return type is not part of identity. Methods,
+  lambdas, nested fns, externs and trait methods cannot
+  overload in v1; an overloaded name cannot be used as a
+  fn value. Do not name a function a C keyword (`double`,
+  `float`, `int`, …); the checker rejects it with a rename
+  message.
 - Types: `int` (64-bit), `float` (64-bit), `bool`, `str`,
   `[T]` arrays (nesting works: `[[int]]`), structs, enums,
   generic `fn f<T>(...)` and `struct S<T> { ... }`.

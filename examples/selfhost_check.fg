@@ -196,6 +196,11 @@ struct HChecker {
     // Old/new v1: clause being checked ("requires"/"ensures"
     // or ""), so check_call allows old(...) only in ensures.
     contract_clause: str;
+    // Top-500 #107: chosen overload per call site
+    // ("fn~line~col~name" -> mangled name), recorded by
+    // check_call for the analyses that walk calls by name.
+    ovl_sites: [str];
+    ovl_chosen: [str];
 }
 
 struct COut {
@@ -204,7 +209,7 @@ struct COut {
 }
 
 fn new_checker() -> HChecker {
-    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "" };
+    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "", ovl_sites: [], ovl_chosen: [] };
 }
 
 // Last index of a one-char string in s, or -1 (Top-500 #48:
@@ -229,6 +234,12 @@ fn hc_find_last(s: str, ch: str) -> int {
 // methods are recorded as Struct__method.
 fn hc_func_file(c: HChecker, name: str) -> str {
     let mut nm: str = name;
+    // Top-500 #107: an overload's mangled name resolves to
+    // the original name's file entry.
+    let ovl_orig: str = ovl_original_name(nm);
+    if ovl_orig != "" {
+        nm = ovl_orig;
+    }
     let mut guard: int = 0;
     while guard < 64 {
         let mut i: int = 0;
@@ -2256,6 +2267,738 @@ fn split_tparams(full: str) -> [str] {
     return [base, enc];
 }
 
+// ---------- Top-500 #107: overloading by arity and type ----------
+// All-A design, mirror of forge_lang/checker.py: exact-match
+// only after #104 defaults, #105 named args and #106
+// variadic packing are resolved per candidate; a call
+// matching two candidates through an existing coercion is
+// an ambiguity error, never a silent first pick. Return
+// type is not part of an overload's identity. The rename
+// pass (ovl_rename_prog, run by check_program / run_infer /
+// codegen_program on their alias-expanded trees) renames
+// each overload definition to its mangled name
+// __qasida_ovl__<enc(name)>__<ntparams>__<nparams>__p<enc(t)>
+// ... (__v<enc(t)> for the variadic parameter), so every
+// name table stays unique; call sites keep the original
+// name and each pass re-resolves the candidate set from
+// the mangled-name prefix (the #105/#106 Option-B shape).
+// enc() escapes every non-alphanumeric as _<letter> (or
+// _x<hex>): injective, no "__", no "_" before a non-escape
+// letter. Type params normalise by position ($0, $1, ...).
+// The marker "qasida_ovl" is reserved (named error in any
+// function/struct name), so no user function, generic
+// instantiation (name_T...) or method mangling
+// (Struct__method) can produce an overload name; a generic
+// overload's instantiation appends __inst__<bindings>
+// ("inst" is not a valid p/v parameter segment).
+
+struct OvlCand {
+    mangled: str;
+    params: [str];
+    pnames: [str];
+    defs: [bool];
+    variadic: str;
+    tparams: [str];
+    ret: str;
+    is_extern: bool;
+}
+
+struct OvlShape {
+    ok: bool;
+    supplied: [int];
+    pack: [int];
+}
+
+fn ovl_prefix() -> str {
+    return "__qasida_ovl__";
+}
+
+fn ovl_contains(s: str, sub: str) -> bool {
+    if len(sub) == 0 {
+        return true;
+    }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn ovl_is_alnum(ch: str) -> bool {
+    return ovl_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", ch);
+}
+
+fn ovl_enc(text: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(text) {
+        let ch: str = substr(text, i, 1);
+        if ovl_is_alnum(ch) {
+            out = out + ch;
+        } else if ch == "_" {
+            out = out + "_u";
+        } else if ch == "[" {
+            out = out + "_a";
+        } else if ch == "]" {
+            out = out + "_z";
+        } else if ch == "<" {
+            out = out + "_l";
+        } else if ch == ">" {
+            out = out + "_g";
+        } else if ch == "," {
+            out = out + "_c";
+        } else if ch == " " {
+            out = out + "_s";
+        } else if ch == "(" {
+            out = out + "_p";
+        } else if ch == ")" {
+            out = out + "_q";
+        } else if ch == "-" {
+            out = out + "_m";
+        } else if ch == ";" {
+            out = out + "_n";
+        } else if ch == "|" {
+            out = out + "_v";
+        } else if ch == "." {
+            out = out + "_d";
+        } else if ch == "?" {
+            out = out + "_w";
+        } else if ch == "$" {
+            out = out + "_y";
+        } else if ch == "*" {
+            out = out + "_t";
+        } else {
+            out = out + "_x" + ch;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ovl_dec(enc: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(enc) {
+        let ch: str = substr(enc, i, 1);
+        if ch == "_" && i + 1 < len(enc) {
+            let e: str = substr(enc, i + 1, 1);
+            if e == "u" {
+                out = out + "_";
+            } else if e == "a" {
+                out = out + "[";
+            } else if e == "z" {
+                out = out + "]";
+            } else if e == "l" {
+                out = out + "<";
+            } else if e == "g" {
+                out = out + ">";
+            } else if e == "c" {
+                out = out + ",";
+            } else if e == "s" {
+                out = out + " ";
+            } else if e == "p" {
+                out = out + "(";
+            } else if e == "q" {
+                out = out + ")";
+            } else if e == "m" {
+                out = out + "-";
+            } else if e == "n" {
+                out = out + ";";
+            } else if e == "v" {
+                out = out + "|";
+            } else if e == "d" {
+                out = out + ".";
+            } else if e == "w" {
+                out = out + "?";
+            } else if e == "y" {
+                out = out + "$";
+            } else if e == "t" {
+                out = out + "*";
+            } else {
+                out = out + e;
+            }
+            i = i + 2;
+        } else {
+            out = out + ch;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn ovl_norm_type(t: str, tparams: [str]) -> str {
+    if len(tparams) == 0 {
+        return t;
+    }
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(t) {
+        let ch: str = substr(t, i, 1);
+        if ovl_is_alnum(ch) || ch == "_" {
+            let mut j: int = i;
+            while j < len(t) && (ovl_is_alnum(substr(t, j, 1)) || substr(t, j, 1) == "_") {
+                j = j + 1;
+            }
+            let tok: str = substr(t, i, j - i);
+            let mut idx: int = -1;
+            let mut q: int = 0;
+            while q < len(tparams) {
+                if tparams[q] == tok {
+                    idx = q;
+                }
+                q = q + 1;
+            }
+            if idx >= 0 {
+                out = out + "$" + itoa(idx);
+            } else {
+                out = out + tok;
+            }
+            i = j;
+        } else {
+            out = out + ch;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn ovl_group_prefix(name: str) -> str {
+    return ovl_prefix() + ovl_enc(name) + "__";
+}
+
+fn ovl_is_mangled(name: str) -> bool {
+    return starts_with(name, ovl_prefix());
+}
+
+// Original name inside a mangled overload name, or "".
+fn ovl_original_name(mangled: str) -> str {
+    if !ovl_is_mangled(mangled) {
+        return "";
+    }
+    let rest: str = substr(mangled, len(ovl_prefix()), len(mangled) - len(ovl_prefix()));
+    let mut i: int = 0;
+    while i + 1 < len(rest) {
+        if substr(rest, i, 2) == "__" {
+            return ovl_dec(substr(rest, 0, i));
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// Parameter types / names / defaults / variadic marker of a
+// FuncDef node, for the rename pass.
+fn ovl_node_cand(name: str, n: Node) -> OvlCand {
+    let sp: [str] = split_tparams(n.name);
+    let mut tparams: [str] = [];
+    if sp[1] != "" {
+        tparams = split(sp[1], "~");
+    }
+    let mut params: [str] = [];
+    let mut pnames: [str] = [];
+    let mut defs: [bool] = [];
+    let mut variadic: str = "";
+    let mut j: int = 0;
+    while j < len(n.kids) {
+        let k: Node = n.kids[j];
+        if k.kind == 43 {
+            push(params, k.sval);
+            push(pnames, k.name);
+            push(defs, len(k.kids) > 0);
+            if k.bval {
+                variadic = substr(k.sval, 1, len(k.sval) - 2);
+            }
+        }
+        j = j + 1;
+    }
+    return OvlCand { mangled: "", params: params, pnames: pnames, defs: defs, variadic: variadic, tparams: tparams, ret: n.sval, is_extern: n.bval };
+}
+
+fn ovl_identity(cand: OvlCand) -> str {
+    let mut out: str = itoa(len(cand.tparams));
+    let mut i: int = 0;
+    while i < len(cand.params) {
+        out = out + "|";
+        if cand.variadic != "" && i == len(cand.params) - 1 {
+            out = out + "...";
+        }
+        out = out + ovl_norm_type(cand.params[i], cand.tparams);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ovl_mangle(name: str, cand: OvlCand) -> str {
+    let mut out: str = ovl_prefix() + ovl_enc(name) + "__" + itoa(len(cand.tparams)) + "__" + itoa(len(cand.params));
+    let mut i: int = 0;
+    while i < len(cand.params) {
+        let mut seg: str = "p";
+        if cand.variadic != "" && i == len(cand.params) - 1 {
+            seg = "v";
+        }
+        out = out + "__" + seg + ovl_enc(ovl_norm_type(cand.params[i], cand.tparams));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ovl_sig(name: str, cand: OvlCand) -> str {
+    let mut out: str = name;
+    if len(cand.tparams) > 0 {
+        out = out + "<" + join(cand.tparams, ", ") + ">";
+    }
+    out = out + "(";
+    let mut i: int = 0;
+    while i < len(cand.params) {
+        if i > 0 {
+            out = out + ", ";
+        }
+        if cand.variadic != "" && i == len(cand.params) - 1 {
+            out = out + cand.pnames[i] + ": ..." + cand.variadic;
+        } else {
+            out = out + cand.pnames[i] + ": " + cand.params[i];
+        }
+        i = i + 1;
+    }
+    return out + ") -> " + cand.ret;
+}
+
+fn ovl_candidates(name: str, cands: [OvlCand]) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(cands) {
+        if i > 0 {
+            out = out + "; ";
+        }
+        out = out + ovl_sig(name, cands[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+// Rename overload definitions to mangled names (see header).
+// Idempotent: already-mangled definitions are skipped.
+// Duplicate identity / second main / extern in a set /
+// contracts on an overload / reserved marker / builtin
+// redefinition are named errors here, mirroring Python.
+fn ovl_rename_prog(prog: Node) -> Node {
+    let mut p: Node = prog;
+    let mut i: int = 0;
+    while i < len(p.kids) {
+        let n: Node = p.kids[i];
+        if n.kind == 3 {
+            let base: str = split_tparams(n.name)[0];
+            if ovl_contains(base, "qasida_ovl") {
+                fail_at(n.line, n.col, "'" + base + "' contains 'qasida_ovl', which is reserved for overload mangling in v1; rename it");
+            }
+        }
+        i = i + 1;
+    }
+    // Base names in program order, with counts.
+    let mut bases: [str] = [];
+    i = 0;
+    while i < len(p.kids) {
+        let n: Node = p.kids[i];
+        if n.kind == 2 {
+            let base: str = split_tparams(n.name)[0];
+            if !ovl_is_mangled(base) {
+                if ovl_contains(base, "qasida_ovl") {
+                    fail_at(n.line, n.col, "'" + base + "' contains 'qasida_ovl', which is reserved for overload mangling in v1; rename it");
+                }
+                if str_in_arr(base, builtin_names()) {
+                    fail_at(n.line, n.col, "'" + base + "' is a builtin and cannot be redefined");
+                }
+                if !str_in_arr(base, bases) {
+                    push(bases, base);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    let mut bi: int = 0;
+    while bi < len(bases) {
+        let base: str = bases[bi];
+        // Indices of this name's definitions.
+        let mut idxs: [int] = [];
+        i = 0;
+        while i < len(p.kids) {
+            let n: Node = p.kids[i];
+            if n.kind == 2 && split_tparams(n.name)[0] == base {
+                push(idxs, i);
+            }
+            i = i + 1;
+        }
+        if len(idxs) > 1 {
+            let second: Node = p.kids[idxs[1]];
+            if base == "main" {
+                fail_at(second.line, second.col, "duplicate function 'main'");
+            }
+            let mut idents: [str] = [];
+            let mut q: int = 0;
+            while q < len(idxs) {
+                let n: Node = p.kids[idxs[q]];
+                if n.bval {
+                    fail_at(second.line, second.col, "duplicate function '" + base + "'");
+                }
+                let cand: OvlCand = ovl_node_cand(base, n);
+                let ident: str = ovl_identity(cand);
+                if str_in_arr(ident, idents) {
+                    fail_at(n.line, n.col, "duplicate function '" + base + "'");
+                }
+                push(idents, ident);
+                if contract_clause(n, 55).kind == 55 || contract_clause(n, 56).kind == 56 {
+                    fail_at(n.line, n.col, "contracts are not supported on overloaded function '" + base + "' in v1 (the contract prover resolves callees by name); move the clause to a non-overloaded helper");
+                }
+                q = q + 1;
+            }
+            q = 0;
+            while q < len(idxs) {
+                let mut n: Node = p.kids[idxs[q]];
+                let cand: OvlCand = ovl_node_cand(base, n);
+                let mut new_name: str = ovl_mangle(base, cand);
+                if len(cand.tparams) > 0 {
+                    new_name = new_name + "<" + join(cand.tparams, ",") + ">";
+                }
+                n.name = new_name;
+                p.kids[idxs[q]] = n;
+                q = q + 1;
+            }
+        }
+        bi = bi + 1;
+    }
+    return p;
+}
+
+// Candidate set for a name from the checker tables.
+fn ovl_cands_checker(c: HChecker, name: str) -> [OvlCand] {
+    let mut out: [OvlCand] = [];
+    let prefix: str = ovl_group_prefix(name);
+    let mut i: int = 0;
+    while i < len(c.func_names) {
+        if starts_with(c.func_names[i], prefix) {
+            let sig: str = c.func_sigs[i];
+            let mut ai: int = -1;
+            let mut j: int = 0;
+            while j + 1 < len(sig) {
+                if substr(sig, j, 2) == "=>" {
+                    ai = j;
+                }
+                j = j + 1;
+            }
+            let param_part: str = substr(sig, 0, ai);
+            let ret: str = substr(sig, ai + 2, len(sig) - ai - 2);
+            let mut params: [str] = [];
+            if param_part != "" {
+                params = split(param_part, "~");
+            }
+            let mut pnames: [str] = [];
+            if c.func_pnames[i] != "" {
+                pnames = split(c.func_pnames[i], "~");
+            }
+            let mut defs: [bool] = [];
+            let mut dent: [str] = [];
+            if c.func_defaults[i] != "" {
+                dent = split(c.func_defaults[i], "~");
+            }
+            let mut d: int = 0;
+            while d < len(params) {
+                push(defs, d < len(dent) && dent[d] != "");
+                d = d + 1;
+            }
+            let mut tparams: [str] = [];
+            if c.func_tparams[i] != "" {
+                tparams = split(c.func_tparams[i], "~");
+            }
+            push(out, OvlCand { mangled: c.func_names[i], params: params, pnames: pnames, defs: defs, variadic: c.func_variadic[i], tparams: tparams, ret: ret, is_extern: c.func_extern[i] });
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// "Struct~Trait" impl pairs from the checker tables, for
+// the opaque-accepts arm of the matcher.
+fn ovl_impl_pairs_checker(c: HChecker) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(c.impl_structs) {
+        push(out, c.impl_structs[i] + "~" + c.impl_traits[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ovl_accepts(impls: [str], got: str, want: str) -> bool {
+    if type_matches(got, want) {
+        return true;
+    }
+    if got == "never" {
+        return true;
+    }
+    if starts_with(want, "opaque ") {
+        let tname: str = substr(want, 7, len(want) - 7);
+        if str_in_arr(got + "~" + tname, impls) {
+            return true;
+        }
+    }
+    if is_readonly(want) {
+        return got == want || got == readonly_inner(want);
+    }
+    if got != "?" && matches_up_to_unknown(got, want) {
+        return true;
+    }
+    return false;
+}
+
+fn ovl_sized_match(impls: [str], expr: Node, t: str, pt: str) -> bool {
+    if expr.kind != 29 {
+        return false;
+    }
+    let mut elem: str = "";
+    if is_sized_array(pt) {
+        if len(expr.kids) != sized_len(pt) {
+            return false;
+        }
+        elem = elem_type(pt);
+    } else if is_array(pt) && contains_sized(substr(pt, 1, len(pt) - 2)) {
+        elem = substr(pt, 1, len(pt) - 2);
+    } else {
+        return false;
+    }
+    let mut elem_t: str = "?";
+    if is_array(t) {
+        elem_t = substr(t, 1, len(t) - 2);
+    }
+    let mut i: int = 0;
+    while i < len(expr.kids) {
+        if !ovl_arg_matches(impls, expr.kids[i], elem_t, elem) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn ovl_arg_matches(impls: [str], expr: Node, t: str, pt: str) -> bool {
+    if t == pt {
+        return true;
+    }
+    if expr.kind == 29 && len(expr.kids) == 0 && starts_with(pt, "[") && !(is_sized_array(pt) && sized_len(pt) > 0) {
+        return true;
+    }
+    if fill_placeholder(t, pt) == pt {
+        return true;
+    }
+    if ovl_accepts(impls, t, pt) {
+        return true;
+    }
+    if literal_fits_fixed(expr, pt) {
+        return true;
+    }
+    return ovl_sized_match(impls, expr, t, pt);
+}
+
+// Resolve the call shape against one candidate (mirror of
+// checker.py _ovl_shape). supplied[j] is the kid index for
+// parameter j or -1; pack holds the variadic kid indices.
+fn ovl_shape(cand: OvlCand, kids: [Node]) -> OvlShape {
+    let n: int = len(cand.params);
+    let mut var_idx: int = -1;
+    if cand.variadic != "" {
+        var_idx = n - 1;
+    }
+    let mut supplied: [int] = [];
+    let mut j: int = 0;
+    while j < n {
+        push(supplied, -1);
+        j = j + 1;
+    }
+    let mut pack: [int] = [];
+    let mut pos_count: int = 0;
+    let mut i: int = 0;
+    while i < len(kids) {
+        let a: Node = kids[i];
+        if a.kind == 54 {
+            let mut idx: int = -1;
+            let mut q: int = 0;
+            while q < len(cand.pnames) {
+                if cand.pnames[q] == a.name {
+                    idx = q;
+                }
+                q = q + 1;
+            }
+            if idx < 0 || idx == var_idx || supplied[idx] >= 0 {
+                return OvlShape { ok: false, supplied: supplied, pack: pack };
+            }
+            supplied[idx] = i;
+        } else {
+            if var_idx >= 0 && pos_count >= var_idx {
+                push(pack, i);
+            } else if pos_count < n {
+                supplied[pos_count] = i;
+            } else {
+                return OvlShape { ok: false, supplied: supplied, pack: pack };
+            }
+            pos_count = pos_count + 1;
+        }
+        i = i + 1;
+    }
+    j = 0;
+    while j < n {
+        if j != var_idx && supplied[j] < 0 && !cand.defs[j] {
+            return OvlShape { ok: false, supplied: supplied, pack: pack };
+        }
+        j = j + 1;
+    }
+    return OvlShape { ok: true, supplied: supplied, pack: pack };
+}
+
+// Bindings for a generic candidate ("?" = unbound), or []
+// when unification fails. Concrete candidates return [].
+fn ovl_bindings(cand: OvlCand, kids: [Node], types: [str]) -> [str] {
+    let shape: OvlShape = ovl_shape(cand, kids);
+    if !shape.ok {
+        return [];
+    }
+    let mut names: [str] = cand.tparams;
+    let mut bound: [str] = [];
+    let mut i: int = 0;
+    while i < len(names) {
+        push(bound, "?");
+        i = i + 1;
+    }
+    let mut j: int = 0;
+    while j < len(cand.params) {
+        let ai: int = shape.supplied[j];
+        if ai >= 0 {
+            let u: UOut = unify(cand.params[j], types[ai], names, bound);
+            if !u.ok {
+                return [];
+            }
+            names = u.names;
+            bound = u.types;
+        }
+        j = j + 1;
+    }
+    let mut k: int = 0;
+    while k < len(shape.pack) {
+        let t: str = types[shape.pack[k]];
+        if str_in_arr(cand.variadic, cand.tparams) && starts_with(t, "[") {
+            return [];
+        }
+        if t == "[" + cand.variadic + "]" && !starts_with(cand.variadic, "[") {
+            return [];
+        }
+        let u: UOut = unify(cand.variadic, t, names, bound);
+        if !u.ok {
+            return [];
+        }
+        names = u.names;
+        bound = u.types;
+        k = k + 1;
+    }
+    return bound;
+}
+
+fn ovl_candidate_matches(impls: [str], cand: OvlCand, kids: [Node], types: [str]) -> bool {
+    let shape: OvlShape = ovl_shape(cand, kids);
+    if !shape.ok {
+        return false;
+    }
+    if len(cand.tparams) > 0 {
+        let bound: [str] = ovl_bindings(cand, kids, types);
+        if len(bound) != len(cand.tparams) {
+            return false;
+        }
+        let mut i: int = 0;
+        while i < len(bound) {
+            if bound[i] == "?" {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+    let mut j: int = 0;
+    while j < len(cand.params) {
+        let ai: int = shape.supplied[j];
+        if ai >= 0 {
+            let a: Node = kids[ai];
+            let mut expr: Node = a;
+            if a.kind == 54 {
+                expr = a.kids[0];
+            }
+            if !ovl_arg_matches(impls, expr, types[ai], cand.params[j]) {
+                return false;
+            }
+        }
+        j = j + 1;
+    }
+    let mut k: int = 0;
+    while k < len(shape.pack) {
+        let ai: int = shape.pack[k];
+        let t: str = types[ai];
+        if t == "[" + cand.variadic + "]" && !starts_with(cand.variadic, "[") {
+            return false;
+        }
+        if !ovl_arg_matches(impls, kids[ai], t, cand.variadic) {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+fn ovl_match_indices(impls: [str], cands: [OvlCand], kids: [Node], types: [str]) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(cands) {
+        if ovl_candidate_matches(impls, cands[i], kids, types) {
+            push(out, i);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// Record / look up the checker's chosen overload per call
+// site, for the error-set / effect / tail-call analyses
+// (they walk call nodes by original name).
+fn ovl_record(c0: HChecker, n: Node, mangled: str) -> HChecker {
+    let mut c: HChecker = c0;
+    let key: str = c.current_fn + "~" + itoa(n.line) + "~" + itoa(n.col) + "~" + n.name;
+    if !str_in_arr(key, c.ovl_sites) {
+        push(c.ovl_sites, key);
+        push(c.ovl_chosen, mangled);
+    }
+    return c;
+}
+
+fn ovl_lookup(c: HChecker, fn_name: str, n: Node) -> str {
+    let key: str = fn_name + "~" + itoa(n.line) + "~" + itoa(n.col) + "~" + n.name;
+    let mut i: int = 0;
+    while i < len(c.ovl_sites) {
+        if c.ovl_sites[i] == key {
+            return c.ovl_chosen[i];
+        }
+        i = i + 1;
+    }
+    // Lambda bodies record under current_fn "" (cleared on
+    // lambda entry); fall back to the bare site key.
+    let key2: str = "~" + itoa(n.line) + "~" + itoa(n.col) + "~" + n.name;
+    i = 0;
+    while i < len(c.ovl_sites) {
+        if c.ovl_sites[i] == key2 {
+            return c.ovl_chosen[i];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
 fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = 0;
@@ -2340,12 +3083,31 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
             // TraitDef: name, kids are FuncDef signature nodes
             // (kind 2, with Param kids + an empty body Block).
             let tname: str = n.name;
+            // Top-500 #107 F5: one signature per trait method
+            // name in v1 (duplicate errors, Python parity).
+            let mut tseen: int = 0;
+            while tseen < len(c.trait_names) {
+                if c.trait_names[tseen] == tname {
+                    fail_at(n.line, n.col, "duplicate trait '" + tname + "'");
+                }
+                tseen = tseen + 1;
+            }
             if is_c_keyword(tname) {
                 fail_at(n.line, n.col, "'" + tname + "' is a C keyword and cannot be used as a trait name");
             }
             let mut j: int = 0;
             while j < len(n.kids) {
                 let m: Node = n.kids[j];
+                let mut mseen: int = 0;
+                while mseen < len(c.trait_names) {
+                    if c.trait_names[mseen] == tname {
+                        let msig: [str] = split(c.trait_sigs[mseen], ":");
+                        if len(msig) >= 1 && msig[0] == m.name {
+                            fail_at(m.line, m.col, "duplicate method '" + m.name + "' in trait '" + tname + "'");
+                        }
+                    }
+                    mseen = mseen + 1;
+                }
                 let mut enc: str = m.name + ":";
                 let mut pi: int = 0;
                 let mut first: bool = true;
@@ -2372,6 +3134,15 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
             // each method must be the struct itself (the receiver).
             let sname: str = n.name;
             if n.sval != "" {
+                // Top-500 #107 F5: duplicate trait impl /
+                // method errors (Python parity).
+                let mut iseen: int = 0;
+                while iseen < len(c.impl_structs) {
+                    if c.impl_structs[iseen] == sname && c.impl_traits[iseen] == n.sval {
+                        fail_at(n.line, n.col, "duplicate impl of trait '" + n.sval + "' for '" + sname + "'");
+                    }
+                    iseen = iseen + 1;
+                }
                 push(c.impl_structs, sname);
                 push(c.impl_traits, n.sval);
             }
@@ -2417,6 +3188,16 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
                     pi = pi + 1;
                 }
                 enc = enc + "=>" + m.sval;
+                let mut dseen: int = 0;
+                while dseen < len(c.method_structs) {
+                    if c.method_structs[dseen] == sname {
+                        let dsig: [str] = split(c.method_sigs[dseen], ":");
+                        if len(dsig) >= 1 && dsig[0] == m.name {
+                            fail_at(m.line, m.col, "duplicate method '" + m.name + "' for struct '" + sname + "'");
+                        }
+                    }
+                    dseen = dseen + 1;
+                }
                 push(c.method_structs, sname);
                 push(c.method_sigs, enc);
                 j = j + 1;
@@ -3057,6 +3838,13 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
         // cannot be values (no instantiation from a bare name);
         // extern functions cannot be values (their C ABI type
         // differs from the Qasida fn type).
+        if !var_known(c, n.name) {
+            // Top-500 #107: no overload-selection syntax in v1.
+            let ovl_vcands: [OvlCand] = ovl_cands_checker(c, n.name);
+            if len(ovl_vcands) > 0 {
+                fail_at(n.line, n.col, "overloaded function '" + n.name + "' cannot be used as a value in v1 (there is no overload-selection syntax); call it directly; candidates: " + ovl_candidates(n.name, ovl_vcands));
+            }
+        }
         if !var_known(c, n.name) && func_sig(c, n.name) != "" {
             if func_tparams(c, n.name) != "" {
                 fail_at(n.line, n.col, "generic function '" + n.name + "' cannot be used as a value; call it (the call instantiates it)");
@@ -3854,6 +4642,190 @@ fn hc_snapshot_safe(c: HChecker, t: str, seen: str) -> bool {
     return false;
 }
 
+// Top-500 #107: overload resolution (checker.py
+// _check_overload_call mirror). Supplied arguments are
+// checked ONCE in call order; each candidate's shape
+// (#104 defaults, #105 named, #106 variadic) is resolved
+// against the prechecked types. Exactly one exact match
+// wins; zero / 2+ matches are errors listing every
+// candidate. The chosen mangled name is recorded for the
+// analyses; infer/codegen re-resolve from the tables.
+fn check_overload_call(c0: HChecker, n: Node, cands: [OvlCand]) -> COut {
+    let mut c: HChecker = c0;
+    let name: str = n.name;
+    let mut seen_named: bool = false;
+    let mut seen_names: [str] = [];
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        let a: Node = n.kids[i];
+        if a.kind == 54 {
+            if str_in_arr(a.name, seen_names) {
+                fail_at(a.line, a.col, "parameter '" + a.name + "' supplied twice");
+            }
+            push(seen_names, a.name);
+            seen_named = true;
+        } else if seen_named {
+            fail_at(a.line, a.col, "positional argument after named arguments");
+        }
+        i = i + 1;
+    }
+    let mut types: [str] = [];
+    i = 0;
+    while i < len(n.kids) {
+        let a: Node = n.kids[i];
+        let mut expr: Node = a;
+        if a.kind == 54 {
+            expr = a.kids[0];
+        }
+        let o: COut = check_expr(c, expr);
+        c = o.c;
+        push(types, o.typ);
+        i = i + 1;
+    }
+    let matches: [int] = ovl_match_indices(ovl_impl_pairs_checker(c), cands, n.kids, types);
+    if len(matches) == 0 {
+        fail_at(n.line, n.col, "no overload of '" + name + "' matches (" + join(types, ", ") + "); candidates: " + ovl_candidates(name, cands));
+    }
+    if len(matches) > 1 {
+        let mut matched: [OvlCand] = [];
+        let mut mi: int = 0;
+        while mi < len(matches) {
+            push(matched, cands[matches[mi]]);
+            mi = mi + 1;
+        }
+        fail_at(n.line, n.col, "call to '" + name + "' is ambiguous; matching overloads: " + ovl_candidates(name, matched) + "; candidates: " + ovl_candidates(name, cands));
+    }
+    let cand: OvlCand = cands[matches[0]];
+    let shape: OvlShape = ovl_shape(cand, n.kids);
+    let mut bound: [str] = [];
+    if len(cand.tparams) > 0 {
+        bound = ovl_bindings(cand, n.kids, types);
+    }
+    // Chosen: apply the singleton loop's empty-array
+    // resolution once, against the chosen parameter types.
+    let mut j: int = 0;
+    while j < len(cand.params) {
+        let ai: int = shape.supplied[j];
+        if ai >= 0 {
+            let a: Node = n.kids[ai];
+            let mut expr: Node = a;
+            if a.kind == 54 {
+                expr = a.kids[0];
+            }
+            if expr.kind == 34 {
+                let mut want: str = cand.params[j];
+                if len(bound) > 0 {
+                    want = substitute_type(want, cand.tparams, bound);
+                }
+                let rr: ResOut = try_resolve_empty(c, expr.name, want);
+                c = rr.c;
+            }
+        }
+        j = j + 1;
+    }
+    let mut k: int = 0;
+    while k < len(shape.pack) {
+        let expr: Node = n.kids[shape.pack[k]];
+        if expr.kind == 34 {
+            let mut want: str = cand.variadic;
+            if len(bound) > 0 {
+                want = substitute_type(want, cand.tparams, bound);
+            }
+            let rr: ResOut = try_resolve_empty(c, expr.name, want);
+            c = rr.c;
+        }
+        k = k + 1;
+    }
+    c = ovl_record(c, n, cand.mangled);
+    if len(bound) > 0 {
+        return COut { c: c, typ: substitute_type(cand.ret, cand.tparams, bound) };
+    }
+    return COut { c: c, typ: cand.ret };
+}
+
+// Top-500 #107: an overloaded call with an abstract type
+// argument inside a generic template is a named v1 limit
+// (Python checks template bodies with current_type_params;
+// hosted templates are checked only on instantiation, so
+// scan the body here: a call to an overload set whose
+// argument mentions a parameter/local of abstract type).
+fn ovl_type_abstract(t: str, tparams: [str]) -> bool {
+    let mut i: int = 0;
+    while i < len(tparams) {
+        if ovl_contains(t, tparams[i]) {
+            // Token-ish check: exact, or delimited.
+            if t == tparams[i] || ovl_contains(t, "<" + tparams[i] + ">") || ovl_contains(t, "<" + tparams[i] + ",") || ovl_contains(t, ", " + tparams[i] + ">") || ovl_contains(t, ", " + tparams[i] + ",") || ovl_contains(t, "[" + tparams[i] + "]") || ovl_contains(t, "(" + tparams[i] + ")") || ovl_contains(t, "(" + tparams[i] + ",") || ovl_contains(t, ", " + tparams[i] + ")") || ovl_contains(t, " " + tparams[i] + " ") || starts_with(t, tparams[i] + " ") {
+                return true;
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn ovl_expr_abstract(n: Node, names: [str], typs: [str], tparams: [str]) -> bool {
+    if n.kind == 34 {
+        let mut i: int = 0;
+        while i < len(names) {
+            if names[i] == n.name {
+                return ovl_type_abstract(typs[i], tparams);
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if ovl_expr_abstract(n.kids[i], names, typs, tparams) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn ovl_scan_generic(c: HChecker, n: Node, names: [str], typs: [str], tparams: [str]) {
+    if n.kind == 35 {
+        let cands: [OvlCand] = ovl_cands_checker(c, n.name);
+        if len(cands) > 0 {
+            let mut i: int = 0;
+            while i < len(n.kids) {
+                let a: Node = n.kids[i];
+                let mut expr: Node = a;
+                if a.kind == 54 {
+                    expr = a.kids[0];
+                }
+                if ovl_expr_abstract(expr, names, typs, tparams) {
+                    fail_at(n.line, n.col, "overloaded call to '" + n.name + "' with an abstract type argument is not supported inside a generic function in v1; candidates: " + ovl_candidates(n.name, cands));
+                }
+                i = i + 1;
+            }
+        }
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        ovl_scan_generic(c, n.kids[i], names, typs, tparams);
+        i = i + 1;
+    }
+}
+
+fn ovl_check_generic_body(c: HChecker, fn_node: Node, tparams: [str]) {
+    let mut names: [str] = [];
+    let mut typs: [str] = [];
+    let mut i: int = 0;
+    while i < len(fn_node.kids) {
+        let k: Node = fn_node.kids[i];
+        if k.kind == 43 {
+            push(names, k.name);
+            push(typs, k.sval);
+        }
+        i = i + 1;
+    }
+    if len(fn_node.kids) > 0 {
+        ovl_scan_generic(c, fn_node.kids[len(fn_node.kids) - 1], names, typs, tparams);
+    }
+}
+
 fn check_call(c0: HChecker, n: Node) -> COut {
     let mut c: HChecker = c0;
     if n.name == "old" {
@@ -3939,6 +4911,13 @@ fn check_call(c0: HChecker, n: Node) -> COut {
             fail_at(n.line, n.col, "variant '" + n.name + "' payload must match " + payload + ", got " + a.typ);
         }
         return COut { c: c, typ: concrete_enum(ven, u.types) };
+    }
+    // Top-500 #107: an overload set wins over a same-named
+    // fn-typed local (singleton parity); enum variants and
+    // builtins keep their precedence above.
+    let ovl_cands: [OvlCand] = ovl_cands_checker(c, n.name);
+    if len(ovl_cands) > 0 {
+        return check_overload_call(c, n, ovl_cands);
     }
     let sig: str = func_sig(c, n.name);
     if sig == "" {
@@ -4411,6 +5390,13 @@ fn check_builtin_call(c0: HChecker, n: Node) -> COut {
             fail_at(n.line, n.col, "try_call() takes a bare function name and 0 or 1 arguments (v1 arity 0-or-1)");
         }
         let callee: Node = n.kids[0];
+        if callee.kind == 34 && !var_known(c, callee.name) {
+            // Top-500 #107: try_call cannot pick an overload.
+            let ovl_tcands: [OvlCand] = ovl_cands_checker(c, callee.name);
+            if len(ovl_tcands) > 0 {
+                fail_at(n.line, n.col, "overloaded function '" + callee.name + "' cannot be used as a value in v1 (there is no overload-selection syntax); candidates: " + ovl_candidates(callee.name, ovl_tcands));
+            }
+        }
         if callee.kind != 34 || var_known(c, callee.name) || func_sig(c, callee.name) == "" || enum_of_variant(c, callee.name) != "" {
             fail_at(n.line, n.col, "try_call() takes a bare function name defined in another file (not a closure, fn-typed variable, or method)");
         }
@@ -6207,6 +7193,76 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
         // Spawn: the function must exist, return void, and take
         // 0 or 1 int arguments.
         let call: Node = n.kids[0];
+        // Top-500 #107: spawn resolves the overload set by
+        // the spawn shape (void, 0 or 1 int argument, exact
+        // parameter count; a generic candidate unifies its
+        // parameter with int and must return void).
+        let ovl_scands: [OvlCand] = ovl_cands_checker(c, call.name);
+        if len(ovl_scands) > 0 {
+            if has_named_arg(call) {
+                fail_at(n.line, n.col, "named arguments are not supported in spawn in v1");
+            }
+            if len(call.kids) > 1 {
+                fail_at(n.line, n.col, "spawn: function must take 0 or 1 int argument");
+            }
+            if len(call.kids) == 1 {
+                let sa: COut = check_expr(c, call.kids[0]);
+                c = sa.c;
+                if sa.typ != "int" {
+                    fail_at(n.line, n.col, "spawn: argument must be int");
+                }
+            }
+            let mut smatches: [int] = [];
+            let mut si: int = 0;
+            while si < len(ovl_scands) {
+                let cand: OvlCand = ovl_scands[si];
+                if len(cand.params) == len(call.kids) {
+                    if len(cand.tparams) > 0 {
+                        let mut bnames: [str] = cand.tparams;
+                        let mut btypes: [str] = [];
+                        let mut bq: int = 0;
+                        while bq < len(bnames) {
+                            push(btypes, "?");
+                            bq = bq + 1;
+                        }
+                        let mut sok: bool = true;
+                        if len(call.kids) == 1 {
+                            let u: UOut = unify(cand.params[0], "int", bnames, btypes);
+                            sok = u.ok;
+                            bnames = u.names;
+                            btypes = u.types;
+                        }
+                        let mut bq2: int = 0;
+                        while sok && bq2 < len(btypes) {
+                            if btypes[bq2] == "?" {
+                                sok = false;
+                            }
+                            bq2 = bq2 + 1;
+                        }
+                        if sok && substitute_type(cand.ret, bnames, btypes) == "void" {
+                            push(smatches, si);
+                        }
+                    } else if cand.ret == "void" && (len(call.kids) == 0 || cand.params[0] == "int") {
+                        push(smatches, si);
+                    }
+                }
+                si = si + 1;
+            }
+            if len(smatches) == 0 {
+                fail_at(n.line, n.col, "no overload of '" + call.name + "' matches spawn; candidates: " + ovl_candidates(call.name, ovl_scands));
+            }
+            if len(smatches) > 1 {
+                let mut smatched: [OvlCand] = [];
+                let mut smi: int = 0;
+                while smi < len(smatches) {
+                    push(smatched, ovl_scands[smatches[smi]]);
+                    smi = smi + 1;
+                }
+                fail_at(n.line, n.col, "spawn of '" + call.name + "' is ambiguous; matching overloads: " + ovl_candidates(call.name, smatched) + "; candidates: " + ovl_candidates(call.name, ovl_scands));
+            }
+            c = ovl_record(c, call, ovl_scands[smatches[0]].mangled);
+            return c;
+        }
         let sig: str = func_sig(c, call.name);
         if sig == "" {
             fail_at(n.line, n.col, "spawn: undefined function '" + call.name + "'");
@@ -6347,6 +7403,22 @@ fn expr_diverges(c: HChecker, e: Node) -> bool {
         }
         if func_ret(c, e.name) == "never" {
             return true;
+        }
+        // Top-500 #107: an overload call diverges only when
+        // every candidate returns never (conservative).
+        let ovl_dcands: [OvlCand] = ovl_cands_checker(c, e.name);
+        if len(ovl_dcands) > 0 {
+            let mut all_never: bool = true;
+            let mut di: int = 0;
+            while di < len(ovl_dcands) {
+                if ovl_dcands[di].ret != "never" {
+                    all_never = false;
+                }
+                di = di + 1;
+            }
+            if all_never {
+                return true;
+            }
         }
     }
     let mut i: int = 0;
@@ -6686,6 +7758,9 @@ fn check_func(c0: HChecker, fn_node: Node, file: str) -> HChecker {
         }
     }
     if sp[1] != "" {
+        // Top-500 #107: abstract-arg overload calls inside a
+        // generic template are a named v1 limit.
+        ovl_check_generic_body(c, fn_node, ftp);
         return c;
     }
     // kids are Param nodes then the body Block (last kid).
@@ -7960,7 +9035,27 @@ fn es_call(c0: HChecker, n: Node) -> ESOut {
         }
         return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
     }
-    let sig: str = func_sig(c, n.name);
+    // Top-500 #107: an overload call resolves to the
+    // checker's chosen candidate (side table); its summary
+    // is keyed by the mangled name like any function.
+    let mut callee_name: str = n.name;
+    let ovl_ecands: [OvlCand] = ovl_cands_checker(c, n.name);
+    if len(ovl_ecands) > 0 {
+        let chosen: str = ovl_lookup(c, c.current_fn, n);
+        if chosen == "" {
+            // No recorded site (e.g. inside a generic
+            // template instantiation): over-approximate TOP.
+            let mut i2: int = 0;
+            while i2 < len(n.kids) {
+                let o2: ESOut = es_expr(c, n.kids[i2]);
+                c = o2.c;
+                i2 = i2 + 1;
+            }
+            return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
+        }
+        callee_name = chosen;
+    }
+    let sig: str = func_sig(c, callee_name);
     if sig != "" {
         // Direct call to a known function.
         let mut i: int = 0;
@@ -7971,8 +9066,8 @@ fn es_call(c0: HChecker, n: Node) -> ESOut {
             push(arg_typs, o.e.typ);
             i = i + 1;
         }
-        push(c.es_callees, n.name);
-        let ret: str = es_call_ret(c, n.name, sig, arg_typs);
+        push(c.es_callees, callee_name);
+        let ret: str = es_call_ret(c, callee_name, sig, arg_typs);
         let kind: str = es_kind_of(c, ret);
         let enm: str = es_enum_of(c, ret);
         if kind == "result" {
@@ -7981,16 +9076,16 @@ fn es_call(c0: HChecker, n: Node) -> ESOut {
             // bodies are never checked); Python narrows
             // per-instantiation. The own test asserts exactly
             // that split.
-            if func_tparams(c, n.name) != "" {
+            if func_tparams(c, callee_name) != "" {
                 return ESOut { c: c, e: ESExpr { typ: ret, kind: "result", enm: enm, set: "TOP" } };
             }
-            return ESOut { c: c, e: ESExpr { typ: ret, kind: "result", enm: enm, set: es_summary_members(c, n.name, "S") } };
+            return ESOut { c: c, e: ESExpr { typ: ret, kind: "result", enm: enm, set: es_summary_members(c, callee_name, "S") } };
         }
         if kind == "enum" {
-            if func_tparams(c, n.name) != "" {
+            if func_tparams(c, callee_name) != "" {
                 return ESOut { c: c, e: ESExpr { typ: ret, kind: "enum", enm: enm, set: "TOP" } };
             }
-            return ESOut { c: c, e: ESExpr { typ: ret, kind: "enum", enm: enm, set: es_summary_members(c, n.name, "V") } };
+            return ESOut { c: c, e: ESExpr { typ: ret, kind: "enum", enm: enm, set: es_summary_members(c, callee_name, "V") } };
         }
         return ESOut { c: c, e: ESExpr { typ: ret, kind: "other", enm: "", set: "TOP" } };
     }
@@ -8468,6 +9563,10 @@ fn es_walk_stmt(c0: HChecker, n: Node) -> HChecker {
 
 fn es_walk_fn(c0: HChecker, fn_node: Node, key: str, verdicts: bool) -> ESFnOut {
     let mut c: HChecker = c0;
+    // Top-500 #107: overload call sites were recorded under
+    // the checking function's name (mangled for an overload
+    // member, method name for a method — check_func parity).
+    c.current_fn = split_tparams(fn_node.name)[0];
     // Reset the per-function walk state. (A bare [] has type
     // [?] and cannot be assigned to a typed field; trunc to 0
     // yields an empty array of the field's element type.)
@@ -8801,7 +9900,16 @@ fn tc_walk_expr(c0: HChecker, n: Node, tail: bool, fn_name: str) -> HChecker {
     let mut c: HChecker = c0;
     if n.kind == 35 {
         if tail && tc_is_user_call(c, n) {
-            eprintln("tail call: fn " + fn_name + " " + itoa(n.line) + ":" + itoa(n.col) + " " + n.name);
+            // Top-500 #107: Python prints the rewritten
+            // (mangled) callee name.
+            let mut shown: str = n.name;
+            if len(ovl_cands_checker(c, n.name)) > 0 {
+                let chosen: str = ovl_lookup(c, fn_name, n);
+                if chosen != "" {
+                    shown = chosen;
+                }
+            }
+            eprintln("tail call: fn " + fn_name + " " + itoa(n.line) + ":" + itoa(n.col) + " " + shown);
         }
         let mut i: int = 0;
         while i < len(n.kids) {
@@ -13465,17 +14573,31 @@ fn effect_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
     if name == "old" && len(n.kids) == 1 {
         return effect_expr(state, n.kids[0], facts);
     }
-    let sig: str = func_sig(state.c, name);
+    // Top-500 #107: resolve to the chosen candidate; an
+    // unrecorded site widens like an unknown callee.
+    let mut eff_name: str = name;
+    let ovl_fcands: [OvlCand] = ovl_cands_checker(state.c, name);
+    if len(ovl_fcands) > 0 {
+        let chosen: str = ovl_lookup(state.c, state.c.current_fn, n);
+        if chosen == "" {
+            state = effect_walk_args(state, n, 0, facts);
+            state = effect_join(state, 2, "call to '" + name + "'", n);
+            state = effect_cap_leaf(state, effect_cap_all(), "call to '" + name + "'", n);
+            return EffectOut { state: state, typ: "?" };
+        }
+        eff_name = chosen;
+    }
+    let sig: str = func_sig(state.c, eff_name);
     if sig != "" {
         state = effect_walk_args(state, n, 0, facts);
-        if func_is_extern(state.c, name) {
+        if func_is_extern(state.c, eff_name) {
             state = effect_join(state, 2, "call to '" + name + "'", n);
             state = effect_cap_leaf(state, effect_cap_all(), name, n);
         } else {
-            state = effect_add_callee(state, name);
-            state = effect_cap_call(state, name);
-            state = effect_join(state, effect_summary(state, name), "call to '" + name + "'", n);
-            let callee: Node = contract_find_fn(state.prog, name);
+            state = effect_add_callee(state, eff_name);
+            state = effect_cap_call(state, eff_name);
+            state = effect_join(state, effect_summary(state, eff_name), "call to '" + name + "'", n);
+            let callee: Node = contract_find_fn(state.prog, eff_name);
             if callee.kind == 2 && contract_clause(callee, 55).kind == 55 && !n.has_nul {
                 state = effect_join(state, 2, "unproved requires of '" + name + "'", n);
             }
@@ -13886,9 +15008,13 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
         // The spawned function's IO happens because the
         // spawner asked for it: join its set. An extern or
         // unknown spawn target widens to all.
-        if func_sig(state.c, call.name) != "" && !func_is_extern(state.c, call.name) {
-            state = effect_add_callee(state, call.name);
-            state = effect_cap_call(state, call.name);
+        let mut spawn_target: str = call.name;
+        if len(ovl_cands_checker(state.c, call.name)) > 0 {
+            spawn_target = ovl_lookup(state.c, state.c.current_fn, call);
+        }
+        if spawn_target != "" && func_sig(state.c, spawn_target) != "" && !func_is_extern(state.c, spawn_target) {
+            state = effect_add_callee(state, spawn_target);
+            state = effect_cap_call(state, spawn_target);
         } else {
             state = effect_cap_leaf(state, effect_cap_all(), "spawn operation", n);
         }
@@ -13992,6 +15118,8 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
 
 fn effect_walk_fn(state0: EffectState, fn_node: Node, threshold: int) -> EffectState {
     let mut state: EffectState = state0;
+    // Top-500 #107: see es_walk_fn.
+    state.c.current_fn = split_tparams(fn_node.name)[0];
     state.level = 0;
     state.caps = "";
     state.walk_cap_events = trunc_str(state.walk_cap_events, 0);
@@ -18144,6 +19272,9 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
     // Top-500 #48: (name, file) pairs for try_call's module
     // boundary (load_merged records them; test harnesses pass []).
     c.fn_files = fn_files;
+    // Top-500 #107: rename overload definitions to mangled
+    // names before the tables are built (idempotent).
+    p = ovl_rename_prog(p);
     c = collect_defs(c, p);
     contract_check_structs(c, p);
     contract_reject_backend(c, p);
