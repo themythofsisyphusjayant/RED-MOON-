@@ -133,6 +133,104 @@ function activate(context) {
       },
       "."
     ),
+    vscode.languages.registerHoverProvider("qasida", {
+      provideHover(document, position) {
+        if (!client) return null;
+        return client
+          .hover(document.uri.toString(), position.line, position.character)
+          .then((res) => {
+            if (!res || !res.contents) return null;
+            const md = new vscode.MarkdownString(
+              typeof res.contents === "string" ? res.contents : res.contents.value
+            );
+            return new vscode.Hover(md);
+          });
+      },
+    }),
+    vscode.languages.registerDefinitionProvider("qasida", {
+      provideDefinition(document, position) {
+        if (!client) return null;
+        return client
+          .definition(document.uri.toString(), position.line, position.character)
+          .then((loc) => {
+            if (!loc || !loc.uri || !loc.range) return null;
+            return new vscode.Location(
+              vscode.Uri.parse(loc.uri),
+              new vscode.Range(
+                loc.range.start.line,
+                loc.range.start.character,
+                loc.range.end.line,
+                loc.range.end.character
+              )
+            );
+          });
+      },
+    }),
+    vscode.languages.registerDocumentSymbolProvider("qasida", {
+      provideDocumentSymbols(document) {
+        if (!client) return [];
+        const toSym = (s) => {
+          const r = new vscode.Range(
+            s.range.start.line,
+            s.range.start.character,
+            s.range.end.line,
+            s.range.end.character
+          );
+          const sr = new vscode.Range(
+            s.selectionRange.start.line,
+            s.selectionRange.start.character,
+            s.selectionRange.end.line,
+            s.selectionRange.end.character
+          );
+          const sym = new vscode.DocumentSymbol(s.name, s.detail || "", s.kind, r, sr);
+          if (Array.isArray(s.children)) sym.children = s.children.map(toSym);
+          return sym;
+        };
+        return client.documentSymbols(document.uri.toString()).then((syms) => syms.map(toSym));
+      },
+    }),
+    vscode.languages.registerDocumentFormattingEditProvider("qasida", {
+      provideDocumentFormattingEdits(document, options) {
+        if (!client) return [];
+        return client
+          .formatting(document.uri.toString(), options)
+          .then((edits) =>
+            edits.map(
+              (e) =>
+                new vscode.TextEdit(
+                  new vscode.Range(
+                    e.range.start.line,
+                    e.range.start.character,
+                    e.range.end.line,
+                    e.range.end.character
+                  ),
+                  e.newText
+                )
+            )
+          );
+      },
+    }),
+    vscode.languages.registerReferenceProvider("qasida", {
+      provideReferences(document, position) {
+        if (!client) return [];
+        return client
+          .references(document.uri.toString(), position.line, position.character)
+          .then((locs) =>
+            locs.map(
+              (loc) =>
+                new vscode.Location(
+                  vscode.Uri.parse(loc.uri),
+                  new vscode.Range(
+                    loc.range.start.line,
+                    loc.range.start.character,
+                    loc.range.end.line,
+                    loc.range.end.character
+                  )
+                )
+            )
+          );
+      },
+    }),
     vscode.commands.registerCommand("qasida.runFile", () =>
       runInTerminal(`${executable()} run`)
     ),

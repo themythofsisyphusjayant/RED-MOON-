@@ -110,6 +110,14 @@ def main(argv=None):
                    help=argparse.SUPPRESS)
     p.add_argument("--no-overflow-checks", action="store_true",
                    help=argparse.SUPPRESS)
+    p.add_argument("-l", "--link", dest="link_libs", action="append", default=[],
+                   help="link against a C library (e.g. -l blas)")
+    p.add_argument("-L", "--lib-dir", dest="lib_dirs", action="append", default=[],
+                   help="add a C library search directory")
+    p.add_argument("-I", "--include-dir", dest="include_dirs", action="append", default=[],
+                   help="add a C header search directory")
+    p.add_argument("--blas", action="store_true",
+                   help="accelerate parallel_matmul via system CBLAS (cblas_dgemm)")
     p.add_argument("program_args", nargs=argparse.REMAINDER, default=[])
     sub.add_parser("test")
     p = sub.add_parser("fmt")
@@ -117,6 +125,8 @@ def main(argv=None):
     p.add_argument("--check", action="store_true")
     p = sub.add_parser("doc")
     p.add_argument("file")
+    p.add_argument("--format", choices=["md", "json"], default="md",
+                   help="output format (default: md)")
     sub.add_parser("lsp")
     sub.add_parser("repl")
     p = sub.add_parser("pkg")
@@ -146,6 +156,14 @@ def main(argv=None):
                    help=argparse.SUPPRESS)
     p.add_argument("--no-overflow-checks", action="store_true",
                    help=argparse.SUPPRESS)
+    p.add_argument("-l", "--link", dest="link_libs", action="append", default=[],
+                   help="link against a C library (e.g. -l blas)")
+    p.add_argument("-L", "--lib-dir", dest="lib_dirs", action="append", default=[],
+                   help="add a C library search directory")
+    p.add_argument("-I", "--include-dir", dest="include_dirs", action="append", default=[],
+                   help="add a C header search directory")
+    p.add_argument("--blas", action="store_true",
+                   help="accelerate parallel_matmul via system CBLAS (cblas_dgemm)")
     p.add_argument("--shared", action="store_true",
                    help="build a shared library (.so) for Python ctypes, no main required")
     p = sub.add_parser("emit-big32")
@@ -249,28 +267,37 @@ def _cmd_build(args):
             raise ForgeError("--debug is not supported with --shared")
         from forge_lang.compiler import build_shared
         out = args.output or (os.path.splitext(args.file)[0] + ".so")
-        build_shared(args.file, out, mode=args.mode, portable=args.portable)
+        build_shared(args.file, out, mode=args.mode, portable=args.portable,
+                     link_libs=args.link_libs, lib_dirs=args.lib_dirs,
+                     include_dirs=args.include_dirs, blas=args.blas)
         print(f"built shared library: {out} (mode={args.mode}"
-              f"{', portable' if args.portable else ''})")
+              f"{', portable' if args.portable else ''}"
+              f"{', blas' if args.blas else ''})")
         return 0
     out = args.output or os.path.splitext(args.file)[0]
     build(args.file, out, mode=args.mode, keep_c=args.keep_c,
           debug=args.debug, freestanding=args.freestanding,
           no_bounds_checks=args.no_bounds_checks,
           no_overflow_checks=args.no_overflow_checks,
-          portable=args.portable)
+          portable=args.portable,
+          link_libs=args.link_libs, lib_dirs=args.lib_dirs,
+          include_dirs=args.include_dirs, blas=args.blas)
     print(f"built: {out} (mode={args.mode}"
           f"{', freestanding' if args.freestanding else ''}"
           f"{', no-bounds-checks' if args.no_bounds_checks else ''}"
           f"{', no-overflow-checks' if args.no_overflow_checks else ''}"
-          f"{', portable' if args.portable else ''})")
+          f"{', portable' if args.portable else ''}"
+          f"{', blas' if args.blas else ''})")
     return 0
 
 
 def _cmd_run(args):
+    from forge_lang.compiler import _apply_blas_shim
     c_source, _ = compile_file(args.file, mode=args.mode,
                                no_bounds_checks=args.no_bounds_checks,
                                no_overflow_checks=args.no_overflow_checks)
+    if args.blas or os.environ.get("QASIDA_BLAS") == "1":
+        c_source = _apply_blas_shim(c_source)
     with tempfile.TemporaryDirectory(prefix="forge2_run_") as td:
         c_path = os.path.join(td, "prog.c")
         exe = os.path.join(td, "prog")
@@ -279,7 +306,9 @@ def _cmd_run(args):
         # Share _cc_flags and _compile_c with compiler.build() so `run`
         # and `build` never drift on warnings, OpenSSL fallback, or errors.
         flags = _cc_flags(args.mode, portable=args.portable)
-        _compile_c(flags, exe, c_path)
+        _compile_c(flags, exe, c_path,
+                   link_libs=args.link_libs, lib_dirs=args.lib_dirs,
+                   include_dirs=args.include_dirs, blas=args.blas)
         prog_args = list(args.program_args)
         if prog_args and prog_args[0] == "--":
             prog_args = prog_args[1:]
@@ -305,7 +334,7 @@ def _dispatch_cmd(args):
         return 0
     if args.cmd == "doc":
         from forge_lang.docgen import docs_for_file
-        print(docs_for_file(args.file), end="")
+        print(docs_for_file(args.file, fmt=args.format), end="")
         return 0
     if args.cmd == "lsp":
         from forge_lang.lsp import serve

@@ -56,3 +56,24 @@ scalar single-process 1079 → 385; tensor 549 → 283.
   examples/cuda/README.md), but no GPU training timing is
   claimed — the GPU training loop is code, not a run, in
   0.5.0 (see CHANGELOG).
+
+## Cross-language update (22 Dec 2026, `tools/bench_vs/run_bench.py`)
+
+Measured on Linux x86_64 (`Qasida` default **safe** mode `-O2 -march=native`, `C` `cc -O2`, `Rust` `rustc -O`, `Go` `go build`, `Python` `python3`; median of 3 runs, all results verified identical):
+
+| Task | Qasida (safe) | C (`-O2`) | Rust (`-O`) | Go | Python |
+|---|---:|---:|---:|---:|---:|
+| `fib` | **7,811 µs** | 31,755 µs | 33,746 µs | 67,155 µs | 2,264,992 µs |
+| `array_sum` | 3,318 µs | 2,103 µs | **1,934 µs** | 2,161 µs | 334,932 µs |
+| `matmul` | **1,088 µs** | 1,579 µs | 2,927 µs | 5,245 µs | 931,604 µs |
+
+*Note:* Qasida compiles with `-march=native` in safe mode by default while C/Rust/Go use their standard flags above, and Qasida's `matmul` uses `parallel_matmul` (4 threads) vs. single-threaded loops in the others. Use `--portable` for apples-to-apples non-native builds.
+
+## Opt-in BLAS (`--blas`, `libblas.so.3` reference CBLAS)
+
+| Matrix size | Default (`forge_parallel_matmul`, 4 threads) | `--blas` (`cblas_dgemm`, reference BLAS) | Match |
+|---|---:|---:|---|
+| 64×64 | 433 µs | **226 µs** (1.9× faster) | `23.15` == `23.15` |
+| 256×256 | 18,323 µs | **15,199 µs** (1.2× faster) | `100.68` == `100.68` |
+
+Installing OpenBLAS (`libopenblas.so.0`) is automatically picked up by `--blas` for multi-threaded BLAS throughput.

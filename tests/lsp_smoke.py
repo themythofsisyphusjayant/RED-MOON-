@@ -1,10 +1,11 @@
 """End-to-end LSP smoke test: drives `forge.py lsp` over stdio with
-framed JSON-RPC and asserts real behaviour (not just importability).
+framed JSON-RPC and asserts real behaviour across all capabilities.
 
-Covers: initialize capabilities, diagnostics for a good program
-(empty) and a broken program (the did-you-mean diagnostic from
-the checker), and completions containing the current keywords
-and builtins (scope, break, http_listen, alloc_count).
+Covers: initialize capabilities, diagnostics (good + broken + did-you-mean),
+completion (keywords/builtins + struct dot-field completion), hover
+(contracts/effect/doc comments), definition (fn + local + struct),
+documentSymbol (outline + children), formatting, references
+(token-accurate, skipping strings/comments), and clean shutdown/exit.
 """
 import json
 import os
@@ -14,7 +15,21 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORGE = os.path.join(ROOT, "forge.py")
 
-GOOD = """fn worker(n: int) {
+GOOD = """// A 2D point.
+struct Point {
+    x: int;
+    y: int;
+}
+
+// Compute sum of point coordinates.
+fn sum_point(p: Point) -> int
+    requires p.x >= 0
+    effect unconfined
+{
+    return p.x + p.y;
+}
+
+fn worker(n: int) {
     println("worker done", n);
 }
 
@@ -22,6 +37,9 @@ fn main() -> int {
     scope {
         spawn worker(1);
     }
+    let p: Point = Point { x: 1, y: 2 };
+    let total: int = sum_point(p);
+    println(total);
     let mut i: int = 0;
     while i < 3 {
         i = i + 1;
@@ -36,6 +54,20 @@ fn main() -> int {
 BROKEN = """fn main() -> int {
     let count: int = 5;
     println(coutn);
+    return 0;
+}
+"""
+
+UNFORMATTED = "fn main()->int{let x:int=1;return x;}\n"
+
+DOT_DOC = """struct Vec {
+    x: float;
+    y: float;
+}
+
+fn main() -> int {
+    let v: Vec = Vec { x: 1.0, y: 2.0 };
+    let z: float = v.
     return 0;
 }
 """
@@ -71,7 +103,7 @@ def wait_for(proc, pred, timeout_msgs=20):
 
 
 def main():
-    proc = subprocess.Popen([sys.executable, FORGE, "lsp"],
+    proc = subprocess.Popen([sys.executable, FORGE, "--python", "lsp"],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             cwd=ROOT)
     try:
@@ -79,17 +111,93 @@ def main():
                     "params": {"capabilities": {}}})
         init = wait_for(proc, lambda m: m.get("id") == 1)
         caps = init["result"]["capabilities"]
-        assert "completionProvider" in caps, f"no completionProvider in {caps}"
+        for cap in ("completionProvider", "hoverProvider", "definitionProvider",
+                    "documentSymbolProvider", "documentFormattingProvider",
+                    "referencesProvider"):
+            assert caps.get(cap), f"missing {cap} in {caps}"
         send(proc, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
         uri = "file:///test.fg"
         send(proc, {"jsonrpc": "2.0", "method": "textDocument/didOpen",
-                    "params": {"textDocument": {"uri": uri, "languageId": "forge",
+                    "params": {"textDocument": {"uri": uri, "languageId": "qasida",
                                                 "version": 1, "text": GOOD}}})
         diag = wait_for(proc, lambda m: m.get("method") == "textDocument/publishDiagnostics")
         assert diag["params"]["diagnostics"] == [], \
             f"good program produced diagnostics: {diag['params']['diagnostics']}"
 
+        # Hover on sum_point call at line 23 (0-based), col 22.
+        send(proc, {"jsonrpc": "2.0", "id": 10, "method": "textDocument/hover",
+                    "params": {"textDocument": {"uri": uri},
+                               "position": {"line": 23, "character": 24}}})
+        hov = wait_for(proc, lambda m: m.get("id") == 10)["result"]
+        assert hov is not None, "hover returned None for sum_point"
+        val = hov["contents"]["value"]
+        assert "fn sum_point(p: Point) -> int" in val, f"bad hover sig: {val}"
+        assert "requires" in val and "unconfined" in val, f"hover missing contract/effect: {val}"
+        assert "Compute sum of point coordinates." in val, f"hover missing doc: {val}"
+
+        # Definition on sum_point call jumps to line 7 (0-based).
+        send(proc, {"jsonrpc": "2.0", "id": 11, "method": "textDocument/definition",
+                    "params": {"textDocument": {"uri": uri},
+                               "position": {"line": 23, "character": 24}}})
+        defn = wait_for(proc, lambda m: m.get("id") == 11)["result"]
+        assert defn is not None and defn["range"]["start"]["line"] == 7, \
+            f"bad definition: {defn}"
+
+        # Document symbols include Point (with x/y children), sum_point, worker, main.
+        send(proc, {"jsonrpc": "2.0", "id": 12, "method": "textDocument/documentSymbol",
+                    "params": {"textDocument": {"uri": uri}}})
+        syms = wait_for(proc, lambda m: m.get("id") == 12)["result"]
+        sym_names = {s["name"] for s in syms}
+        for want in ("Point", "sum_point", "worker", "main"):
+            assert want in sym_names, f"missing symbol {want} in {sym_names}"
+        point_sym = next(s for s in syms if s["name"] == "Point")
+        assert {c["name"] for c in point_sym["children"]} == {"x", "y"}
+
+        # References on `worker` finds definition + spawn call (2 occurrences).
+        send(proc, {"jsonrpc": "2.0", "id": 13, "method": "textDocument/references",
+                    "params": {"textDocument": {"uri": uri},
+                               "position": {"line": 14, "character": 4}}})
+        refs = wait_for(proc, lambda m: m.get("id") == 13)["result"]
+        assert len(refs) == 2, f"expected 2 refs to worker, got {refs}"
+
+        # Completion contains keywords and builtins.
+        send(proc, {"jsonrpc": "2.0", "id": 2, "method": "textDocument/completion",
+                    "params": {"textDocument": {"uri": uri},
+                               "position": {"line": 0, "character": 0}}})
+        comp = wait_for(proc, lambda m: m.get("id") == 2)
+        labels = {item["label"] for item in comp["result"]["items"]}
+        for want in ("scope", "break", "http_listen", "alloc_count",
+                     "parallel_dot", "read_bytes", "sum_point", "Point"):
+            assert want in labels, f"completion missing {want!r}"
+
+        # Dot completion on `v.` returns Vec fields x and y.
+        dot_uri = "file:///dot.fg"
+        send(proc, {"jsonrpc": "2.0", "method": "textDocument/didOpen",
+                    "params": {"textDocument": {"uri": dot_uri, "languageId": "qasida",
+                                                "version": 1, "text": DOT_DOC}}})
+        wait_for(proc, lambda m: m.get("method") == "textDocument/publishDiagnostics")
+        send(proc, {"jsonrpc": "2.0", "id": 14, "method": "textDocument/completion",
+                    "params": {"textDocument": {"uri": dot_uri},
+                               "position": {"line": 7, "character": 21}}})
+        dcomp = wait_for(proc, lambda m: m.get("id") == 14)["result"]["items"]
+        dlabels = {item["label"] for item in dcomp}
+        assert {"x", "y"}.issubset(dlabels), f"dot completion missing fields: {dlabels}"
+
+        # Formatting returns canonical edit.
+        fmt_uri = "file:///fmt.fg"
+        send(proc, {"jsonrpc": "2.0", "method": "textDocument/didOpen",
+                    "params": {"textDocument": {"uri": fmt_uri, "languageId": "qasida",
+                                                "version": 1, "text": UNFORMATTED}}})
+        wait_for(proc, lambda m: m.get("method") == "textDocument/publishDiagnostics")
+        send(proc, {"jsonrpc": "2.0", "id": 15, "method": "textDocument/formatting",
+                    "params": {"textDocument": {"uri": fmt_uri},
+                               "options": {"tabSize": 4, "insertSpaces": True}}})
+        edits = wait_for(proc, lambda m: m.get("id") == 15)["result"]
+        assert len(edits) == 1 and "fn main() -> int" in edits[0]["newText"], \
+            f"bad formatting edits: {edits}"
+
+        # Broken file produces did-you-mean diagnostic.
         send(proc, {"jsonrpc": "2.0", "method": "textDocument/didChange",
                     "params": {"textDocument": {"uri": uri, "version": 2},
                                "contentChanges": [{"text": BROKEN}]}})
@@ -99,15 +207,6 @@ def main():
         assert "Did you mean 'count'?" in diags[0]["message"], \
             f"diagnostic lacks the fix hint: {diags[0]['message']}"
 
-        send(proc, {"jsonrpc": "2.0", "id": 2, "method": "textDocument/completion",
-                    "params": {"textDocument": {"uri": uri},
-                               "position": {"line": 0, "character": 0}}})
-        comp = wait_for(proc, lambda m: m.get("id") == 2)
-        labels = {item["label"] for item in comp["result"]["items"]}
-        for want in ("scope", "break", "http_listen", "alloc_count",
-                     "parallel_dot", "read_bytes"):
-            assert want in labels, f"completion missing {want!r}"
-
         send(proc, {"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})
         wait_for(proc, lambda m: m.get("id") == 3)
         send(proc, {"jsonrpc": "2.0", "method": "exit"})
@@ -116,7 +215,7 @@ def main():
     finally:
         if proc.poll() is None:
             proc.kill()
-    print("PASS: LSP smoke test passed")
+    print("PASS: LSP smoke test passed (diagnostics, completion, dot-completion, hover, definition, documentSymbol, references, formatting)")
     return 0
 
 

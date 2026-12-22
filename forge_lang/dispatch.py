@@ -112,6 +112,12 @@ def _decide_core(argv):
             return "python", f"{tok} (deferred in hosted)"
         if cmd == "build" and tok.startswith("--wit="):
             return "python", "--wit (deferred in hosted)"
+        if cmd in ("build", "run") and (
+            tok in ("--blas", "-l", "--link", "-L", "--lib-dir", "-I", "--include-dir")
+            or tok.startswith(("--link=", "--lib-dir=", "--include-dir="))
+            or (tok.startswith(("-l", "-L", "-I")) and len(tok) > 2)
+        ):
+            return "python", f"{tok} (FFI/BLAS flag, Python-only)"
         if tok in ("-o", "--output", "--keep-c", "--wit", "--stack-top"):
             i = _flag_value(argv, i)
             continue
@@ -144,6 +150,8 @@ def _decide(argv):
     if first.startswith("-"):
         return "python", "unknown top-level flag (argparse corner)"
     if first in CORE_COMMANDS:
+        if first in ("build", "run") and os.environ.get("QASIDA_BLAS") == "1":
+            return "python", "QASIDA_BLAS=1 (Python-only)"
         return _decide_core(argv)
     if first in DEFERRED_COMMANDS:
         if len(argv) == 2 and argv[1] in ("-h", "--help"):

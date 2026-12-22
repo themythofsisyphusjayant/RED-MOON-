@@ -190,6 +190,52 @@ class LspClient {
       .catch(() => []);
   }
 
+  hover(uri, line, character) {
+    if (!this.started) return Promise.resolve(null);
+    return this._request("textDocument/hover", {
+      textDocument: { uri },
+      position: { line, character },
+    }).catch(() => null);
+  }
+
+  definition(uri, line, character) {
+    if (!this.started) return Promise.resolve(null);
+    return this._request("textDocument/definition", {
+      textDocument: { uri },
+      position: { line, character },
+    }).catch(() => null);
+  }
+
+  documentSymbols(uri) {
+    if (!this.started) return Promise.resolve([]);
+    return this._request("textDocument/documentSymbol", {
+      textDocument: { uri },
+    })
+      .then((result) => (Array.isArray(result) ? result : []))
+      .catch(() => []);
+  }
+
+  formatting(uri, options) {
+    if (!this.started) return Promise.resolve([]);
+    return this._request("textDocument/formatting", {
+      textDocument: { uri },
+      options: options || { tabSize: 4, insertSpaces: true },
+    })
+      .then((result) => (Array.isArray(result) ? result : []))
+      .catch(() => []);
+  }
+
+  references(uri, line, character) {
+    if (!this.started) return Promise.resolve([]);
+    return this._request("textDocument/references", {
+      textDocument: { uri },
+      position: { line, character },
+      context: { includeDeclaration: true },
+    })
+      .then((result) => (Array.isArray(result) ? result : []))
+      .catch(() => []);
+  }
+
   stop() {
     if (!this.child) return Promise.resolve();
     this.stopping = true;

@@ -1,12 +1,7 @@
 name: Release
-# Tag a release (v*) and this builds the wheel + sdist, publishes
-# them to PyPI, and creates the GitHub Release for the tag.
-# Needs the PYPI_API_TOKEN secret set in the repo settings
-# (a PyPI API token with Upload packages scope).
-# NOTE: this file cannot reach GitHub through the Contents-API
-# push path (the API refuses workflow files without the workflow
-# scope), so it lands on GitHub with a git push, not with
-# push_forge.py.
+# Tag a release (v*) and this validates quality gates, builds the wheel + sdist,
+# publishes them to PyPI, and creates the GitHub Release for the tag.
+# Needs the PYPI_API_TOKEN secret set in the repo settings.
 on:
   push:
     tags:
@@ -21,11 +16,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Run release quality gates
+        env:
+          QASIDA_STRICT_PROOFS: "1"
+        run: |
+          python3 -m pip install --upgrade ruff mypy build twine
+          ruff check forge_lang/ forge.py
+          ruff check --target-version py310 --select E9 forge_lang/ forge.py tools/ tests/
+          mypy
+          python3 tools/gen_specs.py --check
+          python3 tools/check_stdlib.py
+          python3 tools/bootstrap_check.py
       - name: Build wheel and sdist
         run: |
-          python3 -m pip install --upgrade build twine
           python3 -m build
           python3 -m twine check dist/*
+      - name: Smoke test installed wheel
+        run: |
+          python3 -m venv /tmp/qasida_wheel_venv
+          /tmp/qasida_wheel_venv/bin/pip install dist/*.whl
+          /tmp/qasida_wheel_venv/bin/qasida --version
+          /tmp/qasida_wheel_venv/bin/qasida check examples/hello2.fg
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:

@@ -126,36 +126,114 @@ def compile_file(path, mode="safe", require_main=True, debug=False, freestanding
                     no_overflow_checks=no_overflow_checks), program
 
 
+_BLAS_MATMUL_ORIG = (
+    "static ForgeFloatArray forge_parallel_matmul(ForgeFloatArray a, ForgeFloatArray b, long long n) {\n"
+    "    ForgeFloatArray out;\n"
+    "    out.len = n * n; out.cap = n * n;\n"
+    "    out.data = (double *)malloc(sizeof(double) * (size_t)(n * n > 0 ? n * n : 1));\n"
+    "    if (!out.data) forge_fail(\"out of memory\", FORGE_FAIL_OOM);\n"
+    "    out.ref = forge_arr_ref_new();\n"
+    "    if (n == 0) return out;\n"
+    "    int nthreads = n < 4 ? (int)n : 4;\n"
+    "    pthread_t th[4];\n"
+    "    ForgeMatTask tasks[4];\n"
+    "    long long chunk = (n + nthreads - 1) / nthreads;\n"
+    "    for (int i = 0; i < nthreads; i++) {\n"
+    "        tasks[i].a = a; tasks[i].b = b; tasks[i].out = out; tasks[i].n = n;\n"
+    "        tasks[i].rlo = (long long)i * chunk;\n"
+    "        tasks[i].rhi = tasks[i].rlo + chunk > n ? n : tasks[i].rlo + chunk;\n"
+    "        pthread_create(&th[i], NULL, forge_mat_worker, &tasks[i]);\n"
+    "    }\n"
+    "    for (int i = 0; i < nthreads; i++) pthread_join(th[i], NULL);\n"
+    "    return out;\n"
+    "}"
+)
+
+_BLAS_MATMUL_SHIM = (
+    "extern void cblas_dgemm(int Order, int TransA, int TransB, int M, int N, int K,\n"
+    "                        double alpha, const double *A, int lda,\n"
+    "                        const double *B, int ldb, double beta, double *C, int ldc);\n"
+    "static ForgeFloatArray forge_parallel_matmul(ForgeFloatArray a, ForgeFloatArray b, long long n) {\n"
+    "    if (n < 0 || n > 2147483647LL) forge_fail(\"parallel_matmul: invalid dimension\", FORGE_FAIL_BOUNDS);\n"
+    "    long long sz = n * n;\n"
+    "    if (a.len < sz || b.len < sz) forge_fail(\"parallel_matmul: matrix smaller than n*n\", FORGE_FAIL_BOUNDS);\n"
+    "    ForgeFloatArray out;\n"
+    "    out.len = sz; out.cap = sz;\n"
+    "    out.data = (double *)malloc(sizeof(double) * (size_t)(sz > 0 ? sz : 1));\n"
+    "    if (!out.data) forge_fail(\"out of memory\", FORGE_FAIL_OOM);\n"
+    "    out.ref = forge_arr_ref_new();\n"
+    "    if (n == 0) return out;\n"
+    "    /* CblasRowMajor=101, CblasNoTrans=111 */\n"
+    "    cblas_dgemm(101, 111, 111, (int)n, (int)n, (int)n, 1.0, a.data, (int)n, b.data, (int)n, 0.0, out.data, (int)n);\n"
+    "    return out;\n"
+    "}"
+)
+
+
+def _apply_blas_shim(c_source):
+    """Replace forge_parallel_matmul with a CBLAS dgemm implementation when --blas is enabled."""
+    if _BLAS_MATMUL_ORIG not in c_source:
+        return c_source
+    return c_source.replace(_BLAS_MATMUL_ORIG, _BLAS_MATMUL_SHIM, 1)
+
+
+def _blas_link_args():
+    """Return linker arguments for system CBLAS (OpenBLAS or reference BLAS)."""
+    for candidate in (
+        "/lib/x86_64-linux-gnu/libopenblas.so.0",
+        "/usr/lib/x86_64-linux-gnu/libopenblas.so.0",
+        "/lib/x86_64-linux-gnu/libblas.so.3",
+        "/usr/lib/x86_64-linux-gnu/libblas.so.3",
+        "/usr/lib64/libopenblas.so.0",
+        "/usr/lib64/libblas.so.3",
+    ):
+        if os.path.exists(candidate):
+            return [candidate]
+    return ["-lblas"]
+
+
 def _compile_c(flags, output_path, c_path, *, freestanding=False,
-               print_warnings=False):
+               print_warnings=False, link_libs=(), lib_dirs=(),
+               include_dirs=(), blas=False):
     """Invoke the C compiler with shared OpenSSL fallback and error reporting."""
     cc_bin = _cc()
     mingw = "mingw" in cc_bin
     have_ssl = os.environ.get("QASIDA_HAVE_OPENSSL") == "1"
     no_ssl = os.environ.get("QASIDA_NO_OPENSSL") == "1"
+    use_blas = blas or os.environ.get("QASIDA_BLAS") == "1"
+    flags = list(flags)
+    for inc in include_dirs:
+        flags.extend(["-I", inc])
     if not freestanding:
         if no_ssl:
-            flags = flags + ["-DFORGE_NO_OPENSSL"]
+            flags.append("-DFORGE_NO_OPENSSL")
         elif have_ssl and mingw:
-            flags = flags + ["-DFORGE_HAVE_OPENSSL"]
+            flags.append("-DFORGE_HAVE_OPENSSL")
     libs = ["-lm", "-lws2_32"] if mingw else ["-lm"]
+    extra_link = []
+    for ld in lib_dirs:
+        extra_link.extend(["-L", ld])
+    for lib in link_libs:
+        extra_link.append(f"-l{lib}")
+    if use_blas and not freestanding:
+        extra_link.extend(_blas_link_args())
     # A missing cc binary is a configuration error, not a
     # traceback: say which compiler was looked for (audit item 9).
     try:
         if freestanding:
-            result = subprocess.run(flags + ["-o", output_path, c_path],
+            result = subprocess.run(flags + ["-o", output_path, c_path] + extra_link,
                                     capture_output=True, text=True, check=False)
         elif no_ssl:
-            result = subprocess.run(flags + ["-o", output_path, c_path] + libs,
+            result = subprocess.run(flags + ["-o", output_path, c_path] + libs + extra_link,
                                     capture_output=True, text=True, check=False)
         else:
             result = subprocess.run(
-                flags + ["-o", output_path, c_path] + libs + ["-lssl", "-lcrypto"],
+                flags + ["-o", output_path, c_path] + libs + ["-lssl", "-lcrypto"] + extra_link,
                 capture_output=True, text=True, check=False)
             if (result.returncode != 0 and not have_ssl
                     and "cannot find -lssl" in result.stderr):
                 result = subprocess.run(
-                    flags + ["-o", output_path, c_path] + libs,
+                    flags + ["-o", output_path, c_path] + libs + extra_link,
                     capture_output=True, text=True, check=False)
     except FileNotFoundError as err:
         raise ForgeError(
@@ -174,9 +252,12 @@ def _compile_c(flags, output_path, c_path, *, freestanding=False,
     return result
 
 
-def build_shared(source_path, output_path, mode="safe", portable=False):
+def build_shared(source_path, output_path, mode="safe", portable=False,
+                 link_libs=(), lib_dirs=(), include_dirs=(), blas=False):
     """Compile a Qasida library (no main required) to a .so for Python ctypes."""
     c_source, _ = compile_file(source_path, mode=mode, require_main=False)
+    if blas or os.environ.get("QASIDA_BLAS") == "1":
+        c_source = _apply_blas_shim(c_source)
     fd, c_path = tempfile.mkstemp(suffix=".c", prefix="forge2_")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -186,7 +267,9 @@ def build_shared(source_path, output_path, mode="safe", portable=False):
         # helper (audit item 10), pinned to "safe": the -O level
         # stays -O2 in both modes (this fix does not change it).
         flags = _cc_flags("safe", portable=portable) + ["-shared", "-fPIC"]
-        _compile_c(flags, output_path, c_path)
+        _compile_c(flags, output_path, c_path,
+                   link_libs=link_libs, lib_dirs=lib_dirs,
+                   include_dirs=include_dirs, blas=blas)
     finally:
         try:
             os.unlink(c_path)
@@ -307,10 +390,13 @@ def _cc_flags(mode, portable=False):
 
 
 def build(source_path, output_path, mode="safe", keep_c=None, debug=False, freestanding=False,
-          no_bounds_checks=False, no_overflow_checks=False, portable=False):
+          no_bounds_checks=False, no_overflow_checks=False, portable=False,
+          link_libs=(), lib_dirs=(), include_dirs=(), blas=False):
     c_source, _ = compile_file(source_path, mode=mode, debug=debug, freestanding=freestanding,
                                no_bounds_checks=no_bounds_checks,
                                no_overflow_checks=no_overflow_checks)
+    if (blas or os.environ.get("QASIDA_BLAS") == "1") and not freestanding:
+        c_source = _apply_blas_shim(c_source)
     if keep_c:
         with open(keep_c, "w", encoding="utf-8") as f:
             f.write(c_source)
@@ -342,7 +428,9 @@ def build(source_path, output_path, mode="safe", keep_c=None, debug=False, frees
             # half; -ffreestanding is the compile half.
             flags = [f for f in flags if f != "-pthread"] + ["-nostdlib", "-ffreestanding"]
         _compile_c(flags, output_path, c_path,
-                   freestanding=freestanding, print_warnings=True)
+                   freestanding=freestanding, print_warnings=True,
+                   link_libs=link_libs, lib_dirs=lib_dirs,
+                   include_dirs=include_dirs, blas=blas)
     finally:
         if cleanup:
             try:

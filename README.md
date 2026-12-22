@@ -35,7 +35,7 @@ What Qasida is **not**: a Rust or Go replacement, a kernel language, a browser l
 | Compiler | Self-hosted — the Qasida compiler compiles itself, and is the default since 11 Nov 2026 (Python fallback: `forge.py --python`, or `QASIDA_COMPILER=python`) |
 | Install | `pip install qasida` (PyPI, live since 16 Nov 2026) |
 | Qasida code in repo | 1,406 `.fg` files, ~97,000 lines (counted 27 Nov 2026) |
-| Standard library | 552 modules in `forge_lang/stdlib/` |
+| Standard library | 644 modules in `forge_lang/stdlib/` (644/644 check clean standalone) |
 | Registry packages | 30 in `packages/` |
 | Library program | 398 complete / 9 partial / 93 to build of 500 (79.6%, 27 Nov 2026) |
 | License | MIT |
@@ -265,7 +265,7 @@ python3 tools/simulate_cuda.py                  # CUDA mirrors
 
 ## Standard library
 
-269 modules in `forge_lang/stdlib/`, plus 30 registry packages in `packages/`. A sample of the coverage — every module named here exists in the tree:
+644 modules in `forge_lang/stdlib/`, plus 30 registry packages in `packages/`. A sample of the coverage — every module named here exists in the tree:
 
 | Area | Modules |
 |---|---|
@@ -334,13 +334,14 @@ forge.py              CLI: check / build / run / emit / fmt / doc / lsp / repl /
                       --mode safe|fast, --target native|big32|wasm, --freestanding
 forge_lang/           lexer, parser, checker, inference, C codegen, big32 + WASM codegen, driver
                       (plus the self-hosted Qasida compiler — the default since 11 Nov 2026)
-forge_lang/stdlib/    269 modules: ml, strings, stats, tensor, autograd, nn, regex, http_server, ...
-examples/             362 .fg files: hello2, matrix, benchmark, ML regression, MLP XOR, tiny GPT,
+forge_lang/stdlib/    644 modules: ml, strings, stats, tensor, autograd, nn, regex, http_server, ...
+examples/             768 .fg files: hello2, matrix, benchmark, ML regression, MLP XOR, tiny GPT,
                       big32/, os/, cuda/, trig_demo, selfhost_*
-editors/vscode/qasida/   VS Code extension (LSP client, snippets, grammar)
+editors/vscode/qasida/   VS Code extension (LSP client: diagnostics, completion, hover, definition,
+                         symbols, formatting, references)
 packages/             30 registry packages (units, money, geometry, interest, ...)
 docs/                 HIGH_SCHOOL_GUIDE.md (start here) · TOUR.md · ECOSYSTEM.md · FREESTANDING.md
-                      STABILITY.md · BENCHMARKS.md · LIBRARY_ROADMAP_100.md · TOP_500_PROGRESS.md
+                      STABILITY.md · BENCHMARKS.md · FFI.md · DEBUGGING.md · TOP_500_PROGRESS.md
 figures/              README figures — benchmark_scaling, loss_3d, xor_heatmap, regression_convergence
                       regenerate via scripts/make_figures.py; benchmarks_quant.png and compile_time.png
                       are from the 20 Nov 2026 re-test (blackmoon-iso/quant/run-20261120-24320/)
@@ -373,10 +374,10 @@ flowchart TD
 | Language 2.4.0 | Released 27 Nov 2026, on PyPI; self-hosted compiler is the default |
 | Quant latency (Fixes 1–3) | Complete and verified to the full bar; re-measured 20 Nov, held within noise |
 | Compile speed (Steps 2–6) | Done at 2.2.0, but the 20 Nov re-test shows the codegen case regressed 34% and Python now beats hosted on large emits — under investigation, not yet fixed |
-| Standard library | 552 modules; Top-500 at 398/500 complete (79.6%, 27 Nov 2026) |
+| Standard library | 644 modules (644/644 check clean standalone); Top-500 at 398/500 complete (79.6%, 27 Nov 2026) |
 | big32 backend | Verified programs run identically on x86, Python model, and Verilog; freestanding track in progress toward a bootable kernel |
 | MOON-OS | Separate repo; OS work continues there, in Qasida |
-| VS Code extension | Complete, unpublished (needs a publisher account) |
+| VS Code extension | Complete (diagnostics, completion, dot-completion, hover, definition, symbols, formatting, references); unpublished (needs a publisher account) |
 | Registry | 30 packages live on the public registry (GitHub Pages, read-only static host) — `qasida pkg add-static https://themythofsisyphusjayant.github.io/RED-MOON-/registry-static <name>@<ver>` |
 
 ### Known limits
@@ -388,5 +389,5 @@ Qasida is production-oriented, not a finished Rust/Go/Mojo rival. The public reg
 - **PyPI:** [pypi.org/project/qasida](https://pypi.org/project/qasida/) — `pip install qasida`
 - **Releases:** [github.com/themythofsisyphusjayant/RED-MOON-/releases](https://github.com/themythofsisyphusjayant/RED-MOON-/releases) — latest: [v2.4.0](https://github.com/themythofsisyphusjayant/RED-MOON-/releases/tag/v2.4.0)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
-- **Docs:** [docs/HIGH_SCHOOL_GUIDE.md](docs/HIGH_SCHOOL_GUIDE.md) (start here) · [docs/TOUR.md](docs/TOUR.md) · [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) · [docs/FREESTANDING.md](docs/FREESTANDING.md) · [docs/STABILITY.md](docs/STABILITY.md) · [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · [docs/COMPILE_TIME.md](docs/COMPILE_TIME.md) (compile-time baseline, staged targets, methodology — reproduce with `tools/bench_compile.py`) · [THREAT_MODEL.md](THREAT_MODEL.md) (guarantees, trusted base, known holes)
+- **Docs:** [docs/HIGH_SCHOOL_GUIDE.md](docs/HIGH_SCHOOL_GUIDE.md) (start here) · [docs/TOUR.md](docs/TOUR.md) · [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) · [docs/FREESTANDING.md](docs/FREESTANDING.md) · [docs/FFI.md](docs/FFI.md) · [docs/DEBUGGING.md](docs/DEBUGGING.md) · [docs/STABILITY.md](docs/STABILITY.md) · [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · [docs/COMPILE_TIME.md](docs/COMPILE_TIME.md) (compile-time baseline, staged targets, methodology — reproduce with `tools/bench_compile.py`) · [THREAT_MODEL.md](THREAT_MODEL.md) (guarantees, trusted base, known holes)
 - **OS track:** [MOON-OS](https://github.com/themythofsisyphusjayant/MOON-OS) · **CPU track:** [BIG-32](https://github.com/themythofsisyphusjayant/BIG-32)

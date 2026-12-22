@@ -16,10 +16,14 @@ and only one should own them.
 - **Snippets**: `main`, `fn`, `fnvoid`, `let`, `letmut`, `if`,
   `ifelse`, `while`, `for`, `match`, `struct`, `enum`, `scope`,
   `import`, `println`, `assert`.
-- **Real diagnostics + completion** from the language server
-  (`forge.py lsp`): checker errors appear as red squiggles, and
-  completion offers keywords, builtins, and the file's own functions
-  and structs. No extra setup beyond installing Qasida itself.
+- **Full language server integration** (`forge.py lsp`):
+  - Live diagnostics (including resolvable imports)
+  - Completion (keywords, builtins, local vars, imported symbols, and struct fields/methods after `.`)
+  - Hover (signatures, doc comments, `requires`/`ensures` contracts, `effect`, `capabilities`, `assurance`, struct invariants)
+  - Go-to-definition (functions, structs, enums, traits, impl methods, locals, and imports)
+  - Document outline (`documentSymbol`)
+  - Document formatting (`forge_lang/pretty.py`)
+  - In-document references (token-accurate, skipping strings and comments)
 - **Commands** (Command Palette, with a `.fg` file open):
   - `Qasida: Run Current File` — `qasida run <file>`
   - `Qasida: Check Current File` — `qasida check <file>`
@@ -54,9 +58,7 @@ VS Code.
 
 ## Notes and limits (honest)
 
-- The language server itself is intentionally small: diagnostics and
-  completion only — no hover, rename, or refactor yet (that is a
-  `forge.py lsp` limit, not this extension's).
+- Cross-file rename and semantic highlighting are not implemented yet.
 - The extension has no bundled dependencies: the LSP client is plain
   Node in `lsp-client.js`, so there is nothing to `npm install`.
 - Marketplace publishing is not done: the publisher here (`qasida`)

@@ -232,22 +232,28 @@ static void forge_int_array_free(ForgeIntArray a) {
     pthread_mutex_lock(&forge_weak_mu);
     if (__atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {
         forge_weak_dead_locked(a.ref);
-        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data);
-        if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref);
+        if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); }
+        free(a.data);
+        if (a.ref) { memset(a.ref, 0, sizeof(long long)); }
+        free(a.ref);
         __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);
     }
     pthread_mutex_unlock(&forge_weak_mu);
 }
 static void forge_float_array_free(ForgeFloatArray a) {
-    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
+    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); if (a.ref) { memset(a.ref, 0, sizeof(long long)); } free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
 }
 static void forge_bool_array_free(ForgeBoolArray a) {
-    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
+    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); if (a.ref) { memset(a.ref, 0, sizeof(long long)); } free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
 }
 static void forge_str_array_free(ForgeStrArray a) {
     if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {
         for (long long i = 0; i < a.len; i++) forge_free_str(a.data[i]);
-        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);
+        if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); }
+        free(a.data);
+        if (a.ref) { memset(a.ref, 0, sizeof(long long)); }
+        free(a.ref);
+        __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);
     }
 }
 
@@ -982,7 +988,7 @@ static long long forge_thread_joined[1024];
    task's thread ends just that task and counts one panic here;
    fail() on the main thread still exits the process. A program
    reads the count with the panicked_tasks() builtin after a join. */
-static _Thread_local int forge_in_task = 0;
+static __attribute__((unused)) _Thread_local int forge_in_task = 0;
 static volatile long long forge_panicked_total = 0;
 
 static void forge_join_scope(long long start) {

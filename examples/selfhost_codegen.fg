@@ -6675,11 +6675,8 @@ fn cg_binop_combine(g0: HCodegen, e: Node, left: str, right: str) -> CGExpr {
         // forge_concat, byte-identical.
         return cg_builtin_call(g, e, ["forge_concat(", ", ", ")"], [left, right], -1);
     }
-    if e.name == "==" && lt == "str" {
-        return cg_builtin_call(g, e, ["(strcmp(", ", ", ") == 0)"], [left, right], -1);
-    }
-    if e.name == "!=" && lt == "str" {
-        return cg_builtin_call(g, e, ["(strcmp(", ", ", ") != 0)"], [left, right], -1);
+    if (e.name == "==" || e.name == "!=" || e.name == "<" || e.name == "<=" || e.name == ">" || e.name == ">=") && lt == "str" {
+        return cg_builtin_call(g, e, ["(strcmp(", ", ", ") " + e.name + " 0)"], [left, right], -1);
     }
     if lt == "int" && rt == "int" {
         if e.name == "+" || e.name == "-" || e.name == "*" || e.name == "/" || e.name == "%" {

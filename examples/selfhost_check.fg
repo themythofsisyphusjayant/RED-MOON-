@@ -5011,10 +5011,10 @@ fn binop_combine(c0: HChecker, op: str, lt: str, rt: str, ln: Node, rn: Node, li
         fail_at(line, col, "operator '" + op + "' needs matching int, float, bool, str or enum operands, got " + lt + " and " + rt);
     }
     if op == "<" || op == "<=" || op == ">" || op == ">=" {
-        if (lt == "int" && rt == "int") || (lt == "float" && rt == "float") || (lt == rt && is_fixed_int(lt)) {
+        if (lt == "int" && rt == "int") || (lt == "float" && rt == "float") || (lt == "str" && rt == "str") || (lt == rt && is_fixed_int(lt)) {
             return COut { c: c, typ: "bool" };
         }
-        fail_at(line, col, "operator '" + op + "' needs matching int or float operands, got " + lt + " and " + rt);
+        fail_at(line, col, "operator '" + op + "' needs matching int, float, or str operands, got " + lt + " and " + rt);
     }
     // Bitwise / shifts: ints.
     if op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" {
