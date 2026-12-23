@@ -12,7 +12,6 @@ Combines three verification layers over a Qasida program:
      counterexamples; when absent, reports `available: false` honestly.
 """
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -237,19 +236,8 @@ def _fuzz_function(source, source_dir, fn, trials, seed):
 
 
 def _check_smt(program):
-    if importlib.util.find_spec("z3") is None:
-        return {
-            "available": False,
-            "status": "unavailable",
-            "note": "install z3-solver to enable SMT discharge",
-            "results": [],
-        }
-    return {
-        "available": True,
-        "status": "ready",
-        "note": "z3-solver detected (linear/bool discharge hook enabled)",
-        "results": [],
-    }
+    from .smt import verify_smt
+    return verify_smt(program)
 
 
 def _static_entries(analysis):
@@ -300,6 +288,8 @@ def verify_file(path, *, fuzz=False, smt=False, trials=64, seed=1337):
             fuzz_results.append(_fuzz_function(source, source_dir, fn, trials, seed))
     smt_report = _check_smt(program) if smt else None
     has_failure = any(r["status"] in ("counterexample", "timeout") for r in fuzz_results)
+    if smt_report and smt_report["status"] == "counterexample":
+        has_failure = True
     return {
         "schema_version": "1.0",
         "file": path,
@@ -333,6 +323,9 @@ def format_verify_report(report, fmt="text"):
                 lines.append(f"  fuzz {r['function']}: {r['status']} ({r.get('reason', '')})")
     if report["smt"] is not None:
         lines.append(f"  smt: {report['smt']['status']} ({report['smt']['note']})")
+        for r in report["smt"].get("results", []):
+            extra = f" inputs={r['inputs']}" if "inputs" in r else (f" ({r['reason']})" if "reason" in r else "")
+            lines.append(f"    fn {r['function']}: {r['status']}{extra}")
     return "\n".join(lines) + "\n"
 
 

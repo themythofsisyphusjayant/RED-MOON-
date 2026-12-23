@@ -37,6 +37,10 @@ jobs:
           python3 forge.py --python emit examples/selfhost_cli.fg > qasida_cli.c
           OUT="qasida-hosted-${{ matrix.target }}${{ matrix.ext }}"
           if [[ "${{ matrix.os }}" == windows-* ]]; then
+            # MinGW <stdlib.h> exposes non-standard itoa(int, char*, int),
+            # colliding with selfhost_lex.fg's `fn itoa(n: int) -> str`.
+            # Rename it after runtime includes until selfhost_lex.fg renames it.
+            python3 -c "import pathlib; p=pathlib.Path('qasida_cli.c'); s=p.read_text(encoding='utf-8'); marker='#include <stdlib.h>'; i=s.index(marker)+len(marker); p.write_text(s[:i]+'\n#ifdef _WIN32\n#define itoa qasida_itoa\n#endif\n'+s[i:], encoding='utf-8')"
             gcc -O1 -std=gnu11 -pthread -o "$OUT" qasida_cli.c -lm -lws2_32
           else
             (cc -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -std=gnu11 -pthread -o "$OUT" qasida_cli.c -lm -lssl -lcrypto || \

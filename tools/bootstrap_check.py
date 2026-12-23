@@ -52,7 +52,7 @@ CORPUS = [
 
 def run(args, timeout=600):
     r = subprocess.run(args, cwd=ROOT, capture_output=True, text=True,
-                       timeout=timeout)
+                       timeout=timeout, check=False)
     return r
 
 
@@ -83,7 +83,7 @@ def rebuild():
     cc = subprocess.run(
         ["cc", "-O1", "-std=gnu11", "-pthread", "-o", HOSTED_BIN,
          c_path, "-lm", "-lssl", "-lcrypto"],
-        capture_output=True, text=True, timeout=1800)
+        capture_output=True, text=True, timeout=1800, check=False)
     if cc.returncode != 0:
         print(f"FAIL: cc -O1 hosted binary:\n{cc.stderr[-2000:]}")
         return False
@@ -124,8 +124,10 @@ def main(argv=None):
             failures.append(f"{prog}: hosted emit failed: {rh.stderr[-500:]}")
             print(f"  FAIL {prog}: hosted emit failed")
             continue
-        py = open(py_c, encoding="utf-8").read()
-        ho = open(ho_c, encoding="utf-8").read()
+        with open(py_c, encoding="utf-8") as fp:
+            py = fp.read()
+        with open(ho_c, encoding="utf-8") as fh:
+            ho = fh.read()
         if py == ho:
             print(f"  PASS {prog} ({len(py)} bytes, identical)")
         else:

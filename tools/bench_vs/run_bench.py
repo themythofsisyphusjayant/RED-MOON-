@@ -49,22 +49,22 @@ def build(lang, task, workdir):
     out = os.path.join(workdir, f"{task}_{lang}")
     if lang == "qasida":
         r = subprocess.run([sys.executable, os.path.join(ROOT, "forge.py"), "build",
-                            src, "-o", out], capture_output=True, text=True, cwd=ROOT)
+                            src, "-o", out], capture_output=True, text=True, cwd=ROOT, check=False)
     elif lang == "py":
         return ["python3", src]
     elif lang == "go":
         go = find_tool("GO_BIN", ["go"], ["/tmp/go/bin/go"])
         if not go:
             return None
-        r = subprocess.run([go, "build", "-o", out, src], capture_output=True, text=True)
+        r = subprocess.run([go, "build", "-o", out, src], capture_output=True, text=True, check=False)
     elif lang == "rs":
         rustc = find_tool("RUSTC_BIN", ["rustc"],
                           ["/tmp/cargo/bin/rustc", os.path.expanduser("~/cargo/bin/rustc")])
         if not rustc:
             return None
-        r = subprocess.run([rustc, "-O", "-o", out, src], capture_output=True, text=True)
+        r = subprocess.run([rustc, "-O", "-o", out, src], capture_output=True, text=True, check=False)
     elif lang == "c":
-        r = subprocess.run(["cc", "-O2", "-o", out, src], capture_output=True, text=True)
+        r = subprocess.run(["cc", "-O2", "-o", out, src], capture_output=True, text=True, check=False)
     else:
         return None
     if r.returncode != 0:
@@ -74,7 +74,7 @@ def build(lang, task, workdir):
 
 
 def run_once(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, check=False)
     m = re.search(r"us = (\d+)", r.stdout)
     result = None
     mm = re.search(r"=\s*([-\d.eE+]+)\s+us", r.stdout)

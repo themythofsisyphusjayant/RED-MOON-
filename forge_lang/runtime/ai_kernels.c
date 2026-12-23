@@ -121,6 +121,21 @@ void qas_q8_0_quantize(const float *src, uint8_t *dst, int64_t n) {
     }
 }
 
+#if defined(__AVX2__) && defined(__FMA__)
+#include <immintrin.h>
+
+static inline float qas_hsum256_ps(__m256 v) {
+    __m128 lo = _mm256_castps256_ps128(v);
+    __m128 hi = _mm256_extractf128_ps(v, 1);
+    __m128 s = _mm_add_ps(lo, hi);
+    __m128 shuf = _mm_movehdup_ps(s);
+    __m128 sums = _mm_add_ps(s, shuf);
+    shuf = _mm_movehl_ps(shuf, sums);
+    sums = _mm_add_ss(sums, shuf);
+    return _mm_cvtss_f32(sums);
+}
+#endif
+
 void qas_q8_0_matvec(const uint8_t *w_q8, const float *x, float *out,
                      int64_t rows, int64_t cols) {
     int64_t blocks_per_row = cols / 32;
@@ -128,6 +143,25 @@ void qas_q8_0_matvec(const uint8_t *w_q8, const float *x, float *out,
     for (int64_t r = 0; r < rows; r++) {
         const uint8_t *row = w_q8 + r * row_bytes;
         float sum = 0.0f;
+#if defined(__AVX2__) && defined(__FMA__)
+        __m256 acc = _mm256_setzero_ps();
+        for (int64_t b = 0; b < blocks_per_row; b++) {
+            const uint8_t *blk = row + b * 34;
+            uint16_t dh = (uint16_t)blk[0] | ((uint16_t)blk[1] << 8);
+            __m256 vd = _mm256_set1_ps(qas_f16_to_f32(dh));
+            const uint8_t *qs = blk + 2;
+            const float *xb = x + b * 32;
+            __m256 bacc = _mm256_setzero_ps();
+            for (int i = 0; i < 32; i += 8) {
+                __m128i raw = _mm_loadl_epi64((const __m128i *)(qs + i));
+                __m256 fqs = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(raw));
+                __m256 fx = _mm256_loadu_ps(xb + i);
+                bacc = _mm256_fmadd_ps(fqs, fx, bacc);
+            }
+            acc = _mm256_fmadd_ps(vd, bacc, acc);
+        }
+        sum = qas_hsum256_ps(acc);
+#else
         for (int64_t b = 0; b < blocks_per_row; b++) {
             const uint8_t *blk = row + b * 34;
             uint16_t dh = (uint16_t)blk[0] | ((uint16_t)blk[1] << 8);
@@ -139,6 +173,7 @@ void qas_q8_0_matvec(const uint8_t *w_q8, const float *x, float *out,
             }
             sum += d * bsum;
         }
+#endif
         out[r] = sum;
     }
 }
@@ -178,6 +213,29 @@ void qas_q4_0_matvec(const uint8_t *w_q4, const float *x, float *out,
     for (int64_t r = 0; r < rows; r++) {
         const uint8_t *row = w_q4 + r * row_bytes;
         float sum = 0.0f;
+#if defined(__AVX2__) && defined(__FMA__)
+        const __m256i mask_lo = _mm256_set1_epi32(0x0f);
+        const __m256i offset8 = _mm256_set1_epi32(8);
+        __m256 acc = _mm256_setzero_ps();
+        for (int64_t b = 0; b < blocks_per_row; b++) {
+            const uint8_t *blk = row + b * 18;
+            uint16_t dh = (uint16_t)blk[0] | ((uint16_t)blk[1] << 8);
+            __m256 vd = _mm256_set1_ps(qas_f16_to_f32(dh));
+            const uint8_t *qs = blk + 2;
+            const float *xb = x + b * 32;
+            __m256 bacc = _mm256_setzero_ps();
+            for (int i = 0; i < 16; i += 8) {
+                __m128i raw = _mm_loadl_epi64((const __m128i *)(qs + i));
+                __m256i bytes32 = _mm256_cvtepu8_epi32(raw);
+                __m256i qlo = _mm256_sub_epi32(_mm256_and_si256(bytes32, mask_lo), offset8);
+                __m256i qhi = _mm256_sub_epi32(_mm256_srli_epi32(bytes32, 4), offset8);
+                bacc = _mm256_fmadd_ps(_mm256_cvtepi32_ps(qlo), _mm256_loadu_ps(xb + i), bacc);
+                bacc = _mm256_fmadd_ps(_mm256_cvtepi32_ps(qhi), _mm256_loadu_ps(xb + i + 16), bacc);
+            }
+            acc = _mm256_fmadd_ps(vd, bacc, acc);
+        }
+        sum = qas_hsum256_ps(acc);
+#else
         for (int64_t b = 0; b < blocks_per_row; b++) {
             const uint8_t *blk = row + b * 18;
             uint16_t dh = (uint16_t)blk[0] | ((uint16_t)blk[1] << 8);
@@ -191,6 +249,7 @@ void qas_q4_0_matvec(const uint8_t *w_q4, const float *x, float *out,
             }
             sum += d * bsum;
         }
+#endif
         out[r] = sum;
     }
 }

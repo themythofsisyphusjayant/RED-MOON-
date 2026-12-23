@@ -114,7 +114,9 @@ Measured on Linux x86_64 (`cc -O3 -march=native`, `libopenblas0-pthread 0.3.26`,
 |---|---:|---:|---:|---:|
 | `f32` scalar | 4,194,304 B | 1.00× | 1,598.0 µs | `-0.7200` |
 | `f32` OpenBLAS (`cblas_sgemv`) | 4,194,304 B | 1.00× | **94.7 µs** (16.87×) | `-0.7200` |
-| `Q8_0` portable scalar | 1,114,112 B | **3.76× smaller** | 1,557.8 µs | `-0.7226` |
-| `Q4_0` portable scalar | 589,824 B | **7.11× smaller** | 1,313.1 µs | `-0.7207` |
+| `Q8_0` portable scalar | 1,114,112 B | **3.76× smaller** | 1,609.4 µs | `-0.7226` |
+| `Q8_0` AVX2+FMA (`-mavx2 -mfma`) | 1,114,112 B | **3.76× smaller** | **473.3 µs** (3.40× vs scalar) | `max_diff=1.43e-06` |
+| `Q4_0` portable scalar | 589,824 B | **7.11× smaller** | 1,488.1 µs | `-0.7207` |
+| `Q4_0` AVX2+FMA (`-mavx2 -mfma`) | 589,824 B | **7.11× smaller** | **448.1 µs** (3.32× vs scalar) | `max_diff=1.43e-06` |
 
-*Honest note:* portable scalar `Q8_0`/`Q4_0` kernels achieve full GGML memory compression (`3.76×` / `7.11×`) and slightly beat scalar `f32`, but do **not** yet include hand-tuned AVX2/NEON integer dot-product intrinsics, so OpenBLAS `cblas_sgemv` (`94.7 µs`) remains far faster for unquantized CPU matvec. Real external SLM checkpoints (e.g. SmolLM/Qwen GGUF) and `llama.cpp` head-to-head comparisons are **not** run in this offline CI VM.
+*Honest note:* `Q8_0`/`Q4_0` kernels now include `#if defined(__AVX2__) && defined(__FMA__)` float-FMA SIMD fast paths (15-run median, Intel Xeon @ 2.00 GHz; **3.40×** / **3.32×** faster than portable scalar with `max_diff=1.43e-06`), alongside full GGML memory compression (`3.76×` / `7.11×`). They do **not** yet use AVX2 integer dot-product (`_mm256_madd_epi16`/VNNI) or ARM NEON intrinsics, so OpenBLAS `cblas_sgemv` (`94.7 µs`) remains ~4.7×–5.0× faster for unquantized CPU matvec. Real external SLM checkpoints (e.g. SmolLM/Qwen GGUF) and `llama.cpp` head-to-head comparisons are **not** run in this offline CI VM.

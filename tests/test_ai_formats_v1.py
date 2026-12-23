@@ -253,6 +253,20 @@ def _test_native_ai_kernels(td):
     assert rc.returncode == 0, f"ai_kernels.c compile failed: {rc.stderr}"
 
     libs = [("scalar", ctypes.CDLL(so_scalar))]
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as f:
+            cpuinfo = f.read()
+        has_avx2_fma = "avx2" in cpuinfo and "fma" in cpuinfo
+    except OSError:
+        has_avx2_fma = False
+    if has_avx2_fma:
+        so_avx2 = os.path.join(td, "libai_avx2.so")
+        ra = _run(
+            "cc", "-O3", "-mavx2", "-mfma", "-shared", "-fPIC",
+            AI_KERNELS_C, "-o", so_avx2, "-lm",
+        )
+        assert ra.returncode == 0, f"ai_kernels.c AVX2+FMA compile failed: {ra.stderr}"
+        libs.append(("avx2_fma", ctypes.CDLL(so_avx2)))
     if os.path.exists(OPENBLAS_SO):
         so_blas = os.path.join(td, "libai_blas.so")
         rb = _run(

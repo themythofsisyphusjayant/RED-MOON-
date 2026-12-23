@@ -39,7 +39,7 @@ FLOAT_TASKS = {"matmul", "nested_matmul", "float_loop"}
 
 
 def run(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, timeout=300)
+    return subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, timeout=300, check=False)
 
 
 def build_shipped(task, mode):
@@ -69,7 +69,7 @@ def build_matched(task, mode):
         return None
     r = subprocess.run(["cc", "-O2", "-std=gnu11", "-pthread", "-o", out,
                         c_path, "-lm", "-lssl", "-lcrypto"],
-                       capture_output=True, text=True, timeout=300)
+                       capture_output=True, text=True, timeout=300, check=False)
     if r.returncode != 0:
         print(f"  BUILD FAILED cc/{mode}/{task}:\n{r.stderr[-500:]}")
         return None
@@ -77,7 +77,7 @@ def build_matched(task, mode):
 
 
 def run_once(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, check=False)
     m = re.search(r"us = (\d+)", r.stdout)
     mm = re.search(r"=\s*([-.\d.eE+]+)\s+us", r.stdout)
     return (int(m.group(1)) if m else None,

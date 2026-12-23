@@ -46,6 +46,14 @@ def _test_verify_catches_bug_and_passes_valid(td):
     assert rep["fuzz"][0]["status"] == "passed"
     assert rep["fuzz"][0]["tested"] == 32
     assert rep["smt"] is not None and "available" in rep["smt"]
+    import importlib.util
+    has_z3 = importlib.util.find_spec("z3") is not None
+    if has_z3:
+        assert rep["smt"]["available"] is True, rep["smt"]
+        assert rep["smt"]["results"][0]["status"] == "proved_smt", rep["smt"]
+        assert rep["smt"]["results"][0]["domain"] == "mathematical_int", rep["smt"]
+    else:
+        assert rep["smt"]["available"] is False, rep["smt"]
 
     bad = _write(td, "bad.fg", (
         "fn broken_nonneg(x: int) -> int\n"
@@ -63,6 +71,15 @@ def _test_verify_catches_bug_and_passes_valid(td):
     assert fr["status"] == "counterexample", fr
     assert "x" in fr["inputs"], fr
     assert int(fr["inputs"]["x"]) < -1, fr
+
+    if has_z3:
+        rs = _run_forge("verify", "--smt", "--proof-report", "json", bad)
+        assert rs.returncode == 1, f"expected SMT counterexample exit 1, got {rs.returncode}: {rs.stdout}"
+        srep = json.loads(rs.stdout)
+        assert srep["ok"] is False, srep
+        sr = srep["smt"]["results"][0]
+        assert sr["status"] == "counterexample", sr
+        assert "x" in sr["inputs"] and int(sr["inputs"]["x"]) < -1, sr
 
 
 def _test_method_contracts(td):

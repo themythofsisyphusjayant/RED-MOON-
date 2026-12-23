@@ -63,7 +63,7 @@ def _find_matching(text, start, open_c="(", close_c=")"):
             depth -= 1
             if depth == 0:
                 return i
-    raise ValueError("unbalanced %s in .cu text" % open_c)
+    raise ValueError(f"unbalanced {open_c} in .cu text")
 
 
 def rewrite_launches(src):
@@ -83,38 +83,38 @@ def rewrite_launches(src):
             k -= 1
         name = src[k:j]
         if not name or not (name[0].isalpha() or name[0] == "_"):
-            raise ValueError("launch at offset %d has no kernel name" % j)
+            raise ValueError(f"launch at offset {j} has no kernel name")
         end_cfg = src.find(">>>", j + 3)
         if end_cfg < 0:
-            raise ValueError("launch of %s has no >>>" % name)
+            raise ValueError(f"launch of {name} has no >>>")
         cfg = src[j + 3:end_cfg]
         if cfg.count(",") != 1:
             raise ValueError(
-                "launch of %s needs exactly 'grid, block' (1-D only in v1)" % name)
+                f"launch of {name} needs exactly 'grid, block' (1-D only in v1)")
         grid, block = (part.strip() for part in cfg.split(","))
         if not grid or not block:
-            raise ValueError("launch of %s has an empty grid/block" % name)
+            raise ValueError(f"launch of {name} has an empty grid/block")
         # The argument list follows the >>>.
         p = end_cfg + 3
         while p < n and src[p] in " \t\r\n":
             p += 1
         if p >= n or src[p] != "(":
-            raise ValueError("launch of %s is not followed by (args)" % name)
+            raise ValueError(f"launch of {name} is not followed by (args)")
         close = _find_matching(src, p)
         args = src[p + 1:close]
         # The statement ends at the next ';'.
         semi = src.find(";", close)
         if semi < 0:
-            raise ValueError("launch of %s has no terminating ;" % name)
+            raise ValueError(f"launch of {name} has no terminating ;")
         out.append(src[i:k])
         out.append(
-            "{ forge_dim3 _forge_g = {%s, 1, 1};\n"
-            "  forge_dim3 _forge_b = {%s, 1, 1};\n"
-            "  for (unsigned _forge_bx = 0; _forge_bx < (unsigned)(%s); ++_forge_bx)\n"
-            "    for (unsigned _forge_tx = 0; _forge_tx < (unsigned)(%s); ++_forge_tx) {\n"
+            f"{{ forge_dim3 _forge_g = {{{grid}, 1, 1}};\n"
+            f"  forge_dim3 _forge_b = {{{block}, 1, 1}};\n"
+            f"  for (unsigned _forge_bx = 0; _forge_bx < (unsigned)({grid}); ++_forge_bx)\n"
+            f"    for (unsigned _forge_tx = 0; _forge_tx < (unsigned)({block}); ++_forge_tx) {{\n"
             "      blockIdx.x = _forge_bx; threadIdx.x = _forge_tx;\n"
             "      blockDim = _forge_b; gridDim = _forge_g;\n"
-            "      %s(%s); } }" % (grid, block, grid, block, name, args))
+            f"      {name}({args}); }} }}")
         i = semi + 1
     return "".join(out)
 
@@ -123,7 +123,7 @@ def simulate(cu_path, out_path=None, run=True, defines=None, keep_c=False):
     with open(cu_path, encoding="utf-8") as f:
         src = f.read()
     if "#include <cuda_runtime.h>" not in src:
-        raise ValueError("%s does not include <cuda_runtime.h>" % cu_path)
+        raise ValueError(f"{cu_path} does not include <cuda_runtime.h>")
     src = src.replace("#include <cuda_runtime.h>",
                       STUB_INCLUDE + "\n" + GLOBALS, 1)
     src = rewrite_launches(src)
@@ -137,16 +137,15 @@ def simulate(cu_path, out_path=None, run=True, defines=None, keep_c=False):
            "-I", tool_dir, c_path, "-o", binary, "-lm"]
     for d in (defines or []):
         cmd += ["-D", d]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
         print(res.stdout, end="")
         print(res.stderr, end="", file=sys.stderr)
-        raise SystemExit("gcc failed to compile the simulated .cu "
-                         "(exit %d)" % res.returncode)
+        raise SystemExit(f"gcc failed to compile the simulated .cu (exit {res.returncode})")
     if keep_c:
-        print("simulated C kept at %s" % c_path)
+        print(f"simulated C kept at {c_path}")
     if run:
-        res = subprocess.run([binary], capture_output=True, text=True)
+        res = subprocess.run([binary], capture_output=True, text=True, check=False)
         print(res.stdout, end="")
         if res.stderr:
             print(res.stderr, end="", file=sys.stderr)

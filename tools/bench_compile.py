@@ -78,9 +78,9 @@ def machine_info():
     if cc:
         try:
             out = subprocess.run([cc, "--version"], capture_output=True,
-                                 text=True, timeout=30)
+                                 text=True, timeout=30, check=False)
             info["cc"] = out.stdout.splitlines()[0] if out.stdout else cc
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             info["cc"] = cc
     return info
 
@@ -103,7 +103,7 @@ def command_for(compiler, mode, program, out_path, extra_hosted):
 def run_once(cmd, env=None):
     start = time.perf_counter()
     r = subprocess.run(cmd, cwd=REPO, capture_output=True, timeout=900,
-                       env=env)
+                       env=env, check=False)
     elapsed = time.perf_counter() - start
     return elapsed, r.returncode, len(r.stdout), r.stderr[-500:]
 
@@ -164,7 +164,7 @@ def main():
                     if rc != 0:
                         failures.append((cell, "prime", rc, err))
                         continue
-                elapsed, rc, out_len, err = run_once(cmd, env)
+                elapsed, rc, _out_len, err = run_once(cmd, env)
                 if rc != 0:
                     failures.append((cell, "timed", rc, err))
                     print(f"FAIL {cell} rc={rc}: {err!r}", file=sys.stderr)

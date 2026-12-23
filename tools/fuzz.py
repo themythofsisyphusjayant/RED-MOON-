@@ -513,8 +513,7 @@ class Gen:
         self.env = {p: t for p, t in params}
         self.mut = {p: False for p, _ in params}
         self.alen = {}
-        lines = [f"fn {name}({', '.join(f'{p}: {t}' for p, t in params)})"
-                 f" -> {ret} {{"]
+        lines = [f"fn {name}({', '.join(f'{p}: {t}' for p, t in params)}) -> {ret} {{"]
         lines += self.body(r.randint(1, 3))
         lines.append(f"    return {self.expr_of_type(ret, 2, False)};")
         lines.append("}")
@@ -543,7 +542,7 @@ class Gen:
 
 def run_cmd(argv, timeout):
     try:
-        r = subprocess.run(argv, capture_output=True, text=True,
+        r = subprocess.run(argv, check=False, capture_output=True, text=True,
                            timeout=timeout, cwd=ROOT)
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
