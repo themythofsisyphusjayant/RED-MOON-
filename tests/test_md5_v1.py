@@ -55,13 +55,13 @@ OK_CASES = [
      "  while i < 55 {\n    a55 = a55 + \"a\";\n    a56 = a56 + \"a\";\n    i = i + 1;\n  }\n"
      "  a56 = a56 + \"a\";\n"
      "  println(md5_hex(a55));\n  println(md5_hex(a56));\n}\n",
-     "ef1772b6dff9a122358552954ad0df65\n"
-     "3b0c8ac703f828b04c6c197006d17218\n"),
+     ("ef1772b6dff9a122358552954ad0df65\n"
+     "3b0c8ac703f828b04c6c197006d17218\n")),
 ]
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

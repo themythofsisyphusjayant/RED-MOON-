@@ -84,15 +84,15 @@ OK_CASES = [
      "  println(aug_join(aug_word_swap(" + WORDS + ", 42)));\n"
      "  println(aug_join(aug_word_swap(" + WORDS + ", 42)));\n"
      "  println(aug_join(aug_word_swap(" + WORDS + ", 3)));\n}\n",
-     "the quick brown jumps fox\nthe quick brown jumps fox\n"
-     "the quick fox brown jumps\n"),
+     ("the quick brown jumps fox\nthe quick brown jumps fox\n"
+     "the quick fox brown jumps\n")),
     ("shuffle seed 7 and seed 3 are exact permutations",
      IMP + "fn main() {\n"
      "  println(aug_join(aug_word_shuffle(" + WORDS + ", 7)));\n"
      "  println(aug_join(aug_word_shuffle(" + WORDS + ", 3)));\n"
      "  println(aug_join(aug_word_shuffle(" + WORDS + ", 11)));\n}\n",
-     "brown fox the quick jumps\nquick jumps the brown fox\n"
-     "brown fox quick jumps the\n"),
+     ("brown fox the quick jumps\nquick jumps the brown fox\n"
+     "brown fox quick jumps the\n")),
     ("case flip touches letters only, digits and punctuation stay",
      IMP + "fn main() {\n"
      "  println(aug_case_flip(\"a1B!\", 5));\n"
@@ -152,7 +152,7 @@ BOUNDS_CASES = [
 
 def run(args, cwd):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=ENV)
+                          env=ENV, check=False)
 
 
 TOTAL = [0]

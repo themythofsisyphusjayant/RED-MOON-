@@ -25,6 +25,7 @@ emitted C and rejection messages. Exits 0 only if every
 check passes.
 """
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
@@ -126,192 +127,192 @@ AT_PROVED = (
 
 ERROR_CASES = [
     ("contracted without a clause",
-     "fn f(x: int) -> int\n    assurance contracted\n{\n"
-     "    return x;\n}\nfn main() -> int { return f(1); }\n",
-     "function 'f' declares assurance contracted but has no "
-     "requires/ensures clause (witness: no contract clause)"),
+     ("fn f(x: int) -> int\n    assurance contracted\n{\n"
+     "    return x;\n}\nfn main() -> int { return f(1); }\n"),
+     ("function 'f' declares assurance contracted but has no "
+     "requires/ensures clause (witness: no contract clause)")),
     ("proved without a clause",
-     "fn f(x: int) -> int\n    effect total\n"
+     ("fn f(x: int) -> int\n    effect total\n"
      "    assurance proved\n{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
-     "function 'f' declares assurance proved but has no "
-     "requires/ensures clause (witness: no contract clause)"),
+     "fn main() -> int { return f(1); }\n"),
+     ("function 'f' declares assurance proved but has no "
+     "requires/ensures clause (witness: no contract clause)")),
     ("proved with runtime requires residue",
-     "fn at(xs: [int], i: int) -> int\n"
+     ("fn at(xs: [int], i: int) -> int\n"
      "    requires i >= 0 && i < len(xs)\n"
      "    effect total\n    assurance proved\n{\n"
      "    return xs[i];\n}\nfn main() -> int {\n"
      "    let xs: [int] = [1, 2];\n    println(at(xs, 5));\n"
-     "    return 0;\n}\n",
-     "function 'at' declares assurance proved but 1 requires "
+     "    return 0;\n}\n"),
+     ("function 'at' declares assurance proved but 1 requires "
      "call site is runtime-checked (witness: requires "
      "PROVED at 0 call sites, RUNTIME at 1); "
-     "counterexample: i = 5, len(xs) = 2"),
+     "counterexample: i = 5, len(xs) = 2")),
     ("proved with runtime ensures residue",
-     "fn f(x: int) -> int\n    ensures result >= 0\n"
+     ("fn f(x: int) -> int\n    ensures result >= 0\n"
      "    assurance proved\n{\n    return x;\n}\n"
-     "fn main() -> int { println(f(1)); return 0; }\n",
-     "function 'f' declares assurance proved but 1 ensures "
+     "fn main() -> int { println(f(1)); return 0; }\n"),
+     ("function 'f' declares assurance proved but 1 ensures "
      "return site is runtime-checked (witness: ensures "
      "PROVED at 0 return sites, RUNTIME at 1); possible "
      "counterexample: result = -1 (consistent with the "
-     "known facts; the prover cannot rule it out)"),
+     "known facts; the prover cannot rule it out)")),
     ("proved with no counted call site (no vacuous proof)",
-     "fn at(xs: [int], i: int) -> int\n"
+     ("fn at(xs: [int], i: int) -> int\n"
      "    requires i >= 0 && i < len(xs)\n"
      "    effect total\n    assurance proved\n{\n"
-     "    return xs[i];\n}\nfn main() -> int { return 0; }\n",
-     "function 'at' declares assurance proved but its "
+     "    return xs[i];\n}\nfn main() -> int { return 0; }\n"),
+     ("function 'at' declares assurance proved but its "
      "requires has no counted call site in this program "
-     "(witness: requires PROVED at 0 call sites, RUNTIME at 0)"),
+     "(witness: requires PROVED at 0 call sites, RUNTIME at 0)")),
     ("proved without an effect promise",
-     "fn at(xs: [int], i: int) -> int\n"
+     ("fn at(xs: [int], i: int) -> int\n"
      "    requires i >= 0 && i < len(xs)\n"
      "    assurance proved\n{\n    return xs[i];\n}\n"
      "fn main() -> int {\n    let xs: [int] = [1, 2];\n"
      "    if 1 < len(xs) { println(at(xs, 1)); }\n"
-     "    return 0;\n}\n",
-     "function 'at' declares assurance proved but has no "
+     "    return 0;\n}\n"),
+     ("function 'at' declares assurance proved but has no "
      "governing effect promise (witness: no effect clause "
-     "or file effect default)"),
+     "or file effect default)")),
     ("proved with effect unconfined",
-     "fn at(xs: [int], i: int) -> int\n"
+     ("fn at(xs: [int], i: int) -> int\n"
      "    requires i >= 0 && i < len(xs)\n"
      "    effect unconfined\n    assurance proved\n{\n"
      "    return xs[i];\n}\nfn main() -> int {\n"
      "    let xs: [int] = [1, 2];\n"
      "    if 1 < len(xs) { println(at(xs, 1)); }\n"
-     "    return 0;\n}\n",
-     "function 'at' declares assurance proved but its "
+     "    return 0;\n}\n"),
+     ("function 'at' declares assurance proved but its "
      "governing effect promise is unconfined "
-     "(witness: effect unconfined)"),
+     "(witness: effect unconfined)")),
     ("proved with effect partial opt-out",
-     "effect total;\nfn at(xs: [int], i: int) -> int\n"
+     ("effect total;\nfn at(xs: [int], i: int) -> int\n"
      "    requires i >= 0 && i < len(xs)\n"
      "    effect partial\n    assurance proved\n{\n"
      "    return xs[i];\n}\nfn main() -> int\n"
      "    effect partial\n{\n    let xs: [int] = [1, 2];\n"
      "    if 1 < len(xs) { println(at(xs, 1)); }\n"
-     "    return 0;\n}\n",
-     "function 'at' declares assurance proved but opts out "
-     "of its file effect default (witness: effect partial)"),
+     "    return 0;\n}\n"),
+     ("function 'at' declares assurance proved but opts out "
+     "of its file effect default (witness: effect partial)")),
     ("proved reached by spawn (uncounted site)",
-     "fn worker(n: int)\n    requires n >= 0\n"
+     ("fn worker(n: int)\n    requires n >= 0\n"
      "    effect never_panics\n    assurance proved\n{\n"
      "    println(n);\n}\nfn main() -> int {\n"
      "    worker(1);\n    spawn worker(2);\n"
-     "    return 0;\n}\n",
-     "function 'worker' declares assurance proved but it is "
+     "    return 0;\n}\n"),
+     ("function 'worker' declares assurance proved but it is "
      "reached by an uncounted call site (witness: spawn "
-     "call in 'main')"),
+     "call in 'main')")),
     ("proved reached by fn-value reference (uncounted site)",
      AT_PROVED +
      "fn main() -> int {\n    let xs: [int] = [1, 2];\n"
      "    if 1 < len(xs) { println(at(xs, 1)); }\n"
      "    let g = at;\n    println(g(xs, 0));\n"
      "    return 0;\n}\n",
-     "function 'at' declares assurance proved but it is "
+     ("function 'at' declares assurance proved but it is "
      "reached by an uncounted call site (witness: fn-value "
-     "reference in 'main')"),
+     "reference in 'main')")),
     ("file default contracted, main has no clause",
-     "assurance contracted;\nfn f(x: int) -> int\n"
+     ("assurance contracted;\nfn f(x: int) -> int\n"
      "    requires x >= 0\n{\n    return x;\n}\n"
-     "fn main() -> int { println(f(1)); return 0; }\n",
-     "function 'main' falls under the file assurance "
+     "fn main() -> int { println(f(1)); return 0; }\n"),
+     ("function 'main' falls under the file assurance "
      "default contracted but has no requires/ensures "
-     "clause (witness: no contract clause)"),
+     "clause (witness: no contract clause)")),
     ("duplicate directive",
-     "assurance contracted;\nassurance checked;\n"
+     ("assurance contracted;\nassurance checked;\n"
      "fn main() -> int\n    assurance partial\n{\n"
-     "    return 0;\n}\n",
+     "    return 0;\n}\n"),
      "duplicate file assurance default in v1"),
     ("directive after a declaration",
-     "fn f(x: int) -> int { return x; }\n"
+     ("fn f(x: int) -> int { return x; }\n"
      "assurance contracted;\nfn main() -> int\n"
-     "    assurance partial\n{\n    return f(1);\n}\n",
-     "file assurance default must come before any "
+     "    assurance partial\n{\n    return f(1);\n}\n"),
+     ("file assurance default must come before any "
      "declaration (put 'assurance contracted;' at the top "
-     "of the file, among the imports)"),
+     "of the file, among the imports)")),
     ("unknown directive level",
      "assurance silver;\nfn main() -> int { return 0; }\n",
-     "unknown assurance level 'silver' (expected checked, "
-     "contracted, or proved)"),
+     ("unknown assurance level 'silver' (expected checked, "
+     "contracted, or proved)")),
     ("partial as directive",
      "assurance partial;\nfn main() -> int { return 0; }\n",
-     "assurance partial is a per-function opt-out from a "
+     ("assurance partial is a per-function opt-out from a "
      "file assurance default, not a file assurance "
-     "default itself"),
+     "default itself")),
     ("partial with no file default",
-     "fn f(x: int) -> int\n    assurance partial\n{\n"
-     "    return x;\n}\nfn main() -> int { return f(1); }\n",
-     "assurance partial needs a file assurance default in "
+     ("fn f(x: int) -> int\n    assurance partial\n{\n"
+     "    return x;\n}\nfn main() -> int { return f(1); }\n"),
+     ("assurance partial needs a file assurance default in "
      "the same file (add 'assurance <level>;' at the top "
-     "of the file, or declare a level instead)"),
+     "of the file, or declare a level instead)")),
     ("unknown clause level",
-     "fn f(x: int) -> int\n    assurance gold\n{\n"
-     "    return x;\n}\nfn main() -> int { return f(1); }\n",
-     "unknown assurance level 'gold' (expected checked, "
-     "contracted, proved, or partial)"),
+     ("fn f(x: int) -> int\n    assurance gold\n{\n"
+     "    return x;\n}\nfn main() -> int { return f(1); }\n"),
+     ("unknown assurance level 'gold' (expected checked, "
+     "contracted, proved, or partial)")),
     ("duplicate clause",
-     "fn f(x: int) -> int\n    assurance checked\n"
+     ("fn f(x: int) -> int\n    assurance checked\n"
      "    assurance contracted\n{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
+     "fn main() -> int { return f(1); }\n"),
      "duplicate assurance clause in v1"),
     ("effect after assurance (clause order)",
-     "fn f(x: int) -> int\n    assurance checked\n"
+     ("fn f(x: int) -> int\n    assurance checked\n"
      "    effect total\n{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
+     "fn main() -> int { return f(1); }\n"),
      "effect must come before assurance"),
     ("requires after assurance (clause order)",
-     "fn f(x: int) -> int\n    assurance contracted\n"
+     ("fn f(x: int) -> int\n    assurance contracted\n"
      "    requires x >= 0\n{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
+     "fn main() -> int { return f(1); }\n"),
      "requires must come before assurance"),
     ("clause on a method",
-     "struct S { v: int }\nimpl S {\n"
+     ("struct S { v: int }\nimpl S {\n"
      "    fn get(s: S) -> int\n        assurance checked\n"
      "    {\n        return s.v;\n    }\n}\n"
-     "fn main() -> int { return 0; }\n",
+     "fn main() -> int { return 0; }\n"),
      "assurance clauses are not supported in methods in v1"),
     ("clause on an extern",
-     "extern fn puts(s: str) -> int\n    assurance checked;\n"
-     "fn main() -> int { return 0; }\n",
-     "assurance clauses are not supported in extern "
-     "functions in v1"),
+     ("extern fn puts(s: str) -> int\n    assurance checked;\n"
+     "fn main() -> int { return 0; }\n"),
+     ("assurance clauses are not supported in extern "
+     "functions in v1")),
     ("clause on a lambda",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let f = fn(x: int) -> int assurance checked "
-     "{ return x; };\n    println(f(1));\n    return 0;\n}\n",
+     "{ return x; };\n    println(f(1));\n    return 0;\n}\n"),
      "assurance clauses are not supported in lambdas in v1"),
     ("clause on a nested function",
-     "fn main() -> int {\n    fn helper(x: int) -> int\n"
+     ("fn main() -> int {\n    fn helper(x: int) -> int\n"
      "        assurance checked\n    {\n"
      "        return x;\n    }\n    println(helper(1));\n"
-     "    return 0;\n}\n",
-     "assurance clauses are not supported in nested "
-     "functions in v1"),
+     "    return 0;\n}\n"),
+     ("assurance clauses are not supported in nested "
+     "functions in v1")),
     ("clause on a trait method",
-     "trait T {\n    fn get(x: int) -> int "
-     "assurance checked;\n}\nfn main() -> int { return 0; }\n",
-     "assurance clauses are not supported in trait "
-     "methods in v1"),
+     ("trait T {\n    fn get(x: int) -> int "
+     "assurance checked;\n}\nfn main() -> int { return 0; }\n"),
+     ("assurance clauses are not supported in trait "
+     "methods in v1")),
     ("clause on a generator",
-     "import \"generators.fg\";\nfn gen() -> Generator<int>\n"
+     ("import \"generators.fg\";\nfn gen() -> Generator<int>\n"
      "    assurance checked\n{\n    yield 1;\n}\n"
-     "fn main() -> int { return 0; }\n",
-     "assurance clauses are not supported on generator "
-     "functions in v1"),
+     "fn main() -> int { return 0; }\n"),
+     ("assurance clauses are not supported on generator "
+     "functions in v1")),
     ("partial on a generator",
-     "import \"generators.fg\";\nassurance contracted;\n"
+     ("import \"generators.fg\";\nassurance contracted;\n"
      "fn gen() -> Generator<int>\n    assurance partial\n"
      "{\n    yield 1;\n}\nfn main() -> int\n"
-     "    assurance partial\n{\n    return 0;\n}\n",
-     "assurance clauses are not supported on generator "
-     "functions in v1"),
+     "    assurance partial\n{\n    return 0;\n}\n"),
+     ("assurance clauses are not supported on generator "
+     "functions in v1")),
     ("directive without semicolon keeps placement error",
      "assurance proved\nfn main() -> int { return 0; }\n",
-     "assurance clauses belong between a function's "
-     "return type and its body"),
+     ("assurance clauses belong between a function's "
+     "return type and its body")),
 ]
 
 
@@ -319,7 +320,7 @@ def run(args, cwd, timeout=180):
     env = dict(os.environ)
     env.pop("QASIDA_COMPILER", None)
     return subprocess.run(args, cwd=cwd, capture_output=True,
-                          text=True, env=env, timeout=timeout)
+                          text=True, env=env, timeout=timeout, check=False)
 
 
 def check(name, ok, detail=""):
@@ -477,7 +478,7 @@ def main():
               f"rc={r.returncode} err={r.stderr[:240]!r}")
 
     print("erasure: declarations do not change emitted C")
-    with_decl = write_prog(td, open(demo).read(),
+    with_decl = write_prog(td, pathlib.Path(demo).read_text(encoding="utf-8"),
                            "erase_decl.fg")
     plain = write_prog(
         td,

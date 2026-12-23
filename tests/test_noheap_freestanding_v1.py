@@ -52,7 +52,7 @@ def check(name, cond, detail=""):
 
 def run(args, cwd=None):
     return subprocess.run(args, capture_output=True, text=True,
-                          timeout=120, cwd=cwd or ROOT)
+                          timeout=120, cwd=cwd or ROOT, check=False)
 
 
 def write_prog(d, prog, name="prog.fg"):
@@ -83,7 +83,7 @@ def build_run(name, prog, expected_exit, freestanding=True):
     if not check(f"{name} builds", r.returncode == 0,
                  f"err={r.stderr[:300]!r}"):
         return
-    r2 = subprocess.run([out], capture_output=True, text=True, timeout=30)
+    r2 = subprocess.run([out], capture_output=True, text=True, timeout=30, check=False)
     check(f"{name} exits {expected_exit}", r2.returncode == expected_exit,
           f"rc={r2.returncode} err={r2.stderr[:200]!r}")
 
@@ -114,8 +114,8 @@ REJECT_CASES = [
      "fn f(a: [int]) -> int { return a[0]; }\nfn main() { }\n",
      "variable 'a' has heap-backed type '[int]'", "freestanding"),
     ("struct value carrying a str field",
-     "struct S { name: str }\nfn f(s: S) -> int { return 1; }\n"
-     "fn g(t: S) -> int { return f(t); }\nfn main() { }\n",
+     ("struct S { name: str }\nfn f(s: S) -> int { return 1; }\n"
+     "fn g(t: S) -> int { return f(t); }\nfn main() { }\n"),
      "variable 't' has heap-backed type 'S'", "freestanding"),
     ("enum str payload constructed",
      'enum E { A(str), B }\nfn main() { let e: E = A("hi"); }\n',
@@ -134,15 +134,16 @@ REJECT_CASES = [
      "string literal allocates on the heap", "freestanding"),
 ]
 
-DEMO_PROG = open(DEMO).read()
+with open(DEMO, encoding="utf-8") as _df:
+    DEMO_PROG = _df.read()
 
 ALLOW_CASES = [
     ("demo struct program", DEMO_PROG, 42),
     ("plain struct passed between fns",
-     "struct P { x: int, y: int }\n"
+     ("struct P { x: int, y: int }\n"
      "fn f(p: P) -> int { return p.x; }\n"
      "fn g(q: P) -> int { return f(q); }\n"
-     "fn main() -> int { let p: P = P { x: 40, y: 2 }; return g(p); }\n",
+     "fn main() -> int { let p: P = P { x: 40, y: 2 }; return g(p); }\n"),
      40),
     ("tuple of ints",
      "fn main() -> int { let t: (int, int) = (1, 2); return t.0 + t.1; }\n",
@@ -250,7 +251,7 @@ def main():
             check("ASan build", False, f"cc err={cc.stderr[:300]!r}")
         else:
             r = subprocess.run([bin_path], capture_output=True, text=True,
-                               timeout=30)
+                               timeout=30, check=False)
             ok = (r.returncode == 42
                   and "AddressSanitizer" not in r.stderr)
             check("ASan run clean", ok,

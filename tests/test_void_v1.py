@@ -35,8 +35,8 @@ CASES = [
      "fn f() { println(1); }\nfn main() {\n  let x = f();\n}\n",
      "returns void"),
     ("void method let",
-     "struct S { v: int; }\nimpl S {\n  fn m(s: S) { println(s.v); }\n}\n"
-     "fn main() {\n  let s: S = S { v: 1 };\n  let x = s.m();\n}\n",
+     ("struct S { v: int; }\nimpl S {\n  fn m(s: S) { println(s.v); }\n}\n"
+     "fn main() {\n  let s: S = S { v: 1 };\n  let x = s.m();\n}\n"),
      "returns void"),
     ("void struct field",
      "struct S { v: void; }\nfn main() {\n  println(1);\n}\n",
@@ -66,7 +66,7 @@ CASES = [
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

@@ -103,7 +103,7 @@ OK_CASES = [
 
 def run(args, cwd):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=ENV)
+                          env=ENV, check=False)
 
 
 def check(name, ok, detail=""):

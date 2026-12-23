@@ -15,6 +15,7 @@ Usage:
   python3 tests/test_pngdec2.py
 """
 import os
+import pathlib
 import random
 import struct
 import subprocess
@@ -258,7 +259,7 @@ def run_fg(name, env_extra, timeout=300):
     env.update(env_extra)
     try:
         r = subprocess.run(FORGE + ["run", path], capture_output=True,
-                           text=True, cwd=ROOT, env=env, timeout=timeout)
+                           text=True, cwd=ROOT, env=env, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         return None, f"TIMEOUT after {timeout}s"
     return r, ""
@@ -304,7 +305,7 @@ def main():
             _, _, rgba = reference(stem)
             got_path = f"/tmp/pngdec2_{stem}.rgba"
             ok = os.path.exists(got_path)
-            got = open(got_path, "rb").read() if ok else b""
+            got = pathlib.Path(got_path).read_bytes() if ok else b""
             check(f"pngdec2 {stem} RGBA byte-exact ({label})",
                   ok and got == rgba,
                   f"got {len(got)} bytes, want {len(rgba)}"
@@ -332,7 +333,7 @@ def main():
         _, _, rgba = reference("photo_64x64")
         got_path = "/tmp/pngdec2_demo.rgba"
         ok = os.path.exists(got_path)
-        got = open(got_path, "rb").read() if ok else b""
+        got = pathlib.Path(got_path).read_bytes() if ok else b""
         check(f"pngdec2_demo photo RGBA byte-exact ({label})",
               ok and got == rgba,
               f"got {len(got)} bytes, want {len(rgba)}"

@@ -122,7 +122,7 @@ def build(td, name, src, args):
         f.write(src)
     out = os.path.join(td, name)
     r = subprocess.run(FORGE + args + ["-o", out, p],
-                       capture_output=True, text=True, cwd=ROOT)
+                       capture_output=True, text=True, cwd=ROOT, check=False)
     return r, out, p
 
 
@@ -132,7 +132,7 @@ def main():
         r, out, _ = build(td, "nt", PROG, ["build"])
         check("newtype program builds", r.returncode == 0, r.stderr[-300:])
         if r.returncode == 0:
-            r2 = subprocess.run([out], capture_output=True, text=True)
+            r2 = subprocess.run([out], capture_output=True, text=True, check=False)
             check("newtype results", r2.stdout == "42\n7\nfalse\n3\n9\n",
                   repr(r2.stdout))
         for name, src, needle in CASES:
@@ -141,16 +141,16 @@ def main():
                   (r.stdout + r.stderr), r.stderr[-200:])
         r, _, p = build(td, "nt", PROG, ["build"])
         r = subprocess.run(FORGE + ["fmt", p],
-                           capture_output=True, text=True, cwd=ROOT)
+                           capture_output=True, text=True, cwd=ROOT, check=False)
         check("fmt runs", r.returncode == 0, r.stderr[-200:])
         r = subprocess.run(FORGE + ["fmt", "--check", p],
-                           capture_output=True, text=True, cwd=ROOT)
+                           capture_output=True, text=True, cwd=ROOT, check=False)
         check("fmt idempotent", r.returncode == 0, r.stdout[-200:])
         r2 = subprocess.run(FORGE + ["build", "-o", os.path.join(td, "nt2"), p],
-                            capture_output=True, text=True, cwd=ROOT)
+                            capture_output=True, text=True, cwd=ROOT, check=False)
         if r2.returncode == 0:
             r3 = subprocess.run([os.path.join(td, "nt2")],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, check=False)
             check("formatted program still runs",
                   r3.stdout == "42\n7\nfalse\n3\n9\n", repr(r3.stdout))
         else:

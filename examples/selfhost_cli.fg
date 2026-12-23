@@ -422,13 +422,14 @@ fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflo
     if debug {
         dbg = 1;
     }
-    let mut k1: int = cache_mix(18660556, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 1000003);
-    let mut k2: int = cache_mix(507056866, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 999983);
+    let hl: int = len(cg_header()) + len(cg_freestanding_header());
+    let mut k1: int = cache_mix(27182818, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, hl, 1000003);
+    let mut k2: int = cache_mix(314159265, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, hl, 999983);
     return [k1, k2];
 }
 
-// Fingerprint prefix: version + epoch + flags. Bump "step6j" on
-// ANY hosted-compiler change (see the rule above).
+// Fingerprint prefix: version + epoch + flags + header length.
+// Bump "step6p" on ANY hosted-compiler change (see the rule above).
 // #47 backtraces: the debug flag joins the prefix (|dbg=0/1) so
 // old entries (no dbg segment) miss and debug/release entries
 // never validate against each other.
@@ -449,7 +450,8 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
     if debug {
         dbg = 1;
     }
-    return "QASIDA6|2.4.0|step6o|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|";
+    let hl: int = len(cg_header()) + len(cg_freestanding_header());
+    return "QASIDA6|2.4.0|step6p|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hl=" + qasida_itoa(hl) + "|";
 }
 
 // Best-effort file write for cache files: try the write, and if

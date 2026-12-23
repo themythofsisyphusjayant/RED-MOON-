@@ -22,7 +22,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libblas3
       - name: Lint and Python 3.10 syntax check
         run: |
-          ruff check forge_lang/ forge.py tools/ tests/test_ffi_flags_v1.py tests/test_blas_v1.py tests/test_str_order_v1.py tests/test_print_arrays_v1.py tests/test_agent_tooling_v1.py tests/test_sandbox_v1.py tests/test_verify_v1.py tests/test_ai_formats_v1.py tests/test_incremental_cache_v1.py
+          ruff check forge_lang/ forge.py tools/ examples/flagship_agent_sandbox_demo.py tests/
           ruff check --target-version py310 --select E9 forge_lang/ forge.py tools/ tests/
       - name: Type check (forge_lang)
         run: mypy

@@ -55,7 +55,7 @@ def main():
     for name, expected in EXPECTED.items():
         path = os.path.join("examples", name + ".fg")
         r = subprocess.run(FORGE + ["run", path],
-                           capture_output=True, text=True, cwd=ROOT)
+                           capture_output=True, text=True, cwd=ROOT, check=False)
         check(name + " runs", r.returncode == 0, r.stderr[-200:])
         check(name + " exact output", r.stdout == expected,
               repr(r.stdout))

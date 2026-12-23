@@ -281,7 +281,7 @@ def _http_bytes(url, method="GET", body=None, token=None):
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 — _check_url() validates scheme above
             raw = resp.read(_MAX_HTTP_BODY + 1)
             if len(raw) > _MAX_HTTP_BODY:
                 raise ForgeError(

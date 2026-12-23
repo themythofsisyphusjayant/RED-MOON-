@@ -97,7 +97,7 @@ def run(args, cwd, timeout=120):
     env = dict(os.environ)
     env.pop("QASIDA_COMPILER", None)
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env, timeout=timeout)
+                          env=env, timeout=timeout, check=False)
 
 
 def check(name, ok, detail=""):
@@ -161,11 +161,13 @@ def main():
     check("big32 freestanding builds", r.returncode == 0,
           f"rc={r.returncode} err={r.stderr.strip()[:120]!r}")
     if r.returncode == 0 and os.path.exists(spath):
-        s = open(spath).read()
+        with open(spath, encoding="utf-8") as sf:
+            s = sf.read()
         for ins in ("fence", "fence.i", "wfi", "sfence.vma"):
             check(f".s contains '{ins}'", f"    {ins}\n" in s)
     if r.returncode == 0 and os.path.exists(hexpath):
-        words = {w.strip().lower() for w in open(hexpath) if w.strip()}
+        with open(hexpath, encoding="utf-8") as hf:
+            words = {w.strip().lower() for w in hf if w.strip()}
         for ins, word in (("fence", "0ff0000f"), ("fence.i", "0000100f"),
                           ("wfi", "10500073"), ("sfence.vma", "12000073")):
             check(f".hex has {ins} encoding 0x{word}", word in words)
@@ -274,19 +276,19 @@ def main():
     with open(probe, "w") as f:
         f.write(
             "import sys\n"
-            "sys.path.insert(0, %r)\n"
+            f"sys.path.insert(0, {ROOT!r})\n"
             "from forge_lang.parser import parse\n"
             "from forge_lang.checker import check, make_target\n"
             "from forge_lang.infer import infer_types\n"
             "from forge_lang.codegen_wasm import generate_wasm\n"
-            "prog = parse(open(%r).read())\n"
+            f"prog = parse(open({path!r}).read())\n"
             "check(prog, target=make_target('wasm'), freestanding=True)\n"
             "types = infer_types(prog)\n"
             "try:\n"
             "    generate_wasm(prog, types)\n"
             "    print('NO ERROR')\n"
             "except Exception as e:\n"
-            "    print('ERROR: ' + str(e))\n" % (ROOT, path))
+            "    print('ERROR: ' + str(e))\n")
     r = run([sys.executable, probe], ROOT)
     check("wasm codegen branch fires (direct API probe)",
           "ERROR: wasm: asm() needs inline assembly" in r.stdout,
@@ -297,9 +299,11 @@ def main():
     r = run(FORGE + ["fmt", "--check", path], ROOT)
     check("fmt --check passes on asm code", r.returncode == 0,
           f"rc={r.returncode} err={r.stderr.strip()[:120]!r}")
-    before = open(path).read()
+    with open(path, encoding="utf-8") as pf:
+        before = pf.read()
     r = run(FORGE + ["fmt", path], ROOT)
-    after = open(path).read()
+    with open(path, encoding="utf-8") as pf:
+        after = pf.read()
     check("fmt rewrite is idempotent on asm code",
           r.returncode == 0 and before == after,
           f"rc={r.returncode}")

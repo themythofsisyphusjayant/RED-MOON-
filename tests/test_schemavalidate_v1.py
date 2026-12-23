@@ -56,11 +56,11 @@ OK_CASES = [
      "  println(e[2]);\n"
      "  println(e[3]);\n"
      "}\n",
-     "4\n"
+     ("4\n"
      "field 'id': 'x' is not an int\n"
      "field 'age': 'abc' is not an int\n"
      "field 'score': '1.2.3' is not a float\n"
-     "field 'active': 'yes' is not a bool\n"),
+     "field 'active': 'yes' is not a bool\n")),
     ("wrong column count, short and long",
      IMP + "fn main() {\n"
      + SCHEMA +
@@ -71,8 +71,8 @@ OK_CASES = [
      "  let e2: [str] = schema_validate(s, many);\n"
      "  println(e2[0]);\n"
      "}\n",
-     "column count: got 2, expected 5\n"
-     "column count: got 6, expected 5\n"),
+     ("column count: got 2, expected 5\n"
+     "column count: got 6, expected 5\n")),
     ("int and float edge spellings",
      IMP + "fn main() {\n"
      + SCHEMA +
@@ -105,16 +105,16 @@ OK_CASES = [
      '  println(schema_check_range(s, ["1", "2", "100.01", "true", "red"], "score", 0.0, 100.0));\n'
      '  println(schema_check_range(s, ["1", "2", "-0.5", "true", "red"], "score", 0.0, 100.0));\n'
      "}\n",
-     "\n\nfield 'score': '100.01' is out of range\n"
-     "field 'score': '-0.5' is out of range\n"),
+     ("\n\nfield 'score': '100.01' is out of range\n"
+     "field 'score': '-0.5' is out of range\n")),
     ("range on non-numeric value and unknown field",
      IMP + "fn main() {\n"
      + SCHEMA +
      '  println(schema_check_range(s, ["1", "2", "abc", "true", "red"], "score", 0.0, 100.0));\n'
      '  println(schema_check_range(s, ["1", "2", "3", "true", "red"], "nope", 0.0, 100.0));\n'
      "}\n",
-     "field 'score': 'abc' is not a number\n"
-     "field 'nope' is not in the schema\n"),
+     ("field 'score': 'abc' is not a number\n"
+     "field 'nope' is not in the schema\n")),
     ("len boundaries are inclusive",
      IMP + "fn main() {\n"
      '  let s2: Schema = schema_new(["name"], ["str"]);\n'
@@ -123,8 +123,8 @@ OK_CASES = [
      '  println(schema_check_len(s2, [""], "name", 1, 5));\n'
      '  println(schema_check_len(s2, ["abcde"], "name", 1, 5));\n'
      "}\n",
-     "\nfield 'name': length 6 is out of range [1, 5]\n"
-     "field 'name': length 0 is out of range [1, 5]\n\n"),
+     ("\nfield 'name': length 6 is out of range [1, 5]\n"
+     "field 'name': length 0 is out of range [1, 5]\n\n")),
     ("len on unknown field and short row",
      IMP + "fn main() {\n"
      '  let s2: Schema = schema_new(["name"], ["str"]);\n'
@@ -132,8 +132,8 @@ OK_CASES = [
      "  let empty: [str] = [];\n"
      '  println(schema_check_len(s2, empty, "name", 1, 5));\n'
      "}\n",
-     "field 'nope' is not in the schema\n"
-     "field 'name' is missing from the row\n"),
+     ("field 'nope' is not in the schema\n"
+     "field 'name' is missing from the row\n")),
     ("unknown type errors, str fields always pass",
      IMP + "fn main() {\n"
      '  let sa: Schema = schema_new(["when"], ["date"]);\n'
@@ -155,8 +155,8 @@ OK_CASES = [
      "  println(ea[0]);\n"
      "  println(eb[0]);\n"
      "}\n",
-     "field 'active': 'True' is not a bool\n"
-     "field 'active': '1' is not a bool\n"),
+     ("field 'active': 'True' is not a bool\n"
+     "field 'active': '1' is not a bool\n")),
 ]
 
 # (name, program) — must fail with a nonzero exit.
@@ -173,7 +173,7 @@ def run(args, cwd):
     env = dict(os.environ)
     env["QASIDA_COMPILER"] = "python"
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env)
+                          env=env, check=False)
 
 
 def check(name, ok, detail=""):

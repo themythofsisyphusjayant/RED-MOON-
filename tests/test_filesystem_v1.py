@@ -572,7 +572,7 @@ fn main() -> int {
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):
@@ -582,7 +582,7 @@ def check(name, ok, detail=""):
 
 def _clean_scratch():
     for name in os.listdir("/tmp"):
-        if name.startswith("fs_demo_") or name.startswith("fs_test_"):
+        if name.startswith(("fs_demo_", "fs_test_")):
             path = os.path.join("/tmp", name)
             if os.path.isdir(path):
                 shutil.rmtree(path, ignore_errors=True)

@@ -66,7 +66,7 @@ def run_demo(path, compiler):
         env.pop("QASIDA_COMPILER", None)
     return subprocess.run(
         FORGE + ["run", os.path.join("examples", "jpeg_demo.fg"), path, "pixels"],
-        capture_output=True, text=True, cwd=ROOT, env=env, timeout=600)
+        capture_output=True, text=True, cwd=ROOT, env=env, timeout=600, check=False)
 
 
 def compare_pixels(jpg, compiler):
@@ -101,7 +101,8 @@ def compare_pixels(jpg, compiler):
 def make_16bit_dqt(src, dst):
     """Rewrite the DQT segments of src with Pq=1 (16-bit),
     same quant values. Must decode identically to src."""
-    d = bytearray(open(src, "rb").read())
+    with open(src, "rb") as f:
+        d = bytearray(f.read())
     pos = 2
     out = bytearray(d[:2])
     while pos < len(d):
@@ -132,7 +133,8 @@ def make_16bit_dqt(src, dst):
         else:
             out += d[pos:pos + 2 + ln]
         pos += 2 + ln
-    open(dst, "wb").write(bytes(out))
+    with open(dst, "wb") as f:
+        f.write(bytes(out))
 
 
 def main():

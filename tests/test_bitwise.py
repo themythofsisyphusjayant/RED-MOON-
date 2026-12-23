@@ -61,7 +61,7 @@ def run_native(prog):
     d = tempfile.mkdtemp(prefix="bitwise-test-")
     path = write_prog(d, prog)
     r = subprocess.run(FORGE + ["run", path], capture_output=True,
-                       text=True, timeout=60)
+                       text=True, timeout=60, check=False)
     return r
 
 
@@ -71,11 +71,11 @@ def run_wasm_value(expr):
     path = write_prog(d, f"fn main() -> int {{ return {expr}; }}\n")
     out = os.path.join(d, "prog.wasm")
     r = subprocess.run(FORGE + ["build", path, "--target", "wasm", "-o", out],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=60, check=False)
     if r.returncode != 0:
         return None, r.stderr
     r2 = subprocess.run(["node", os.path.join(ROOT, "tools", "run_wasm.mjs"), out],
-                        capture_output=True, text=True, timeout=60)
+                        capture_output=True, text=True, timeout=60, check=False)
     return r2.stdout.strip(), r2.stderr
 
 
@@ -118,7 +118,7 @@ def main():
         d = tempfile.mkdtemp(prefix="bitwise-check-")
         path = write_prog(d, bad)
         r = subprocess.run(FORGE + ["check", path], capture_output=True,
-                           text=True, timeout=60)
+                           text=True, timeout=60, check=False)
         check(f"checker rejects {name}", r.returncode != 0,
               f"rc={r.returncode} out={r.stdout!r}")
 
@@ -147,13 +147,13 @@ def main():
 """)
         out = os.path.join(d, "prog")
         r = subprocess.run(FORGE + ["build", path, "--target", "big32", "-o", out],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=120, check=False)
         hexpath = out + ".hex"
         if r.returncode != 0 or not os.path.exists(hexpath):
             check("big32 build", False, f"rc={r.returncode} err={r.stderr!r}")
         else:
             r2 = subprocess.run([sys.executable, MODEL, hexpath],
-                                capture_output=True, text=True, timeout=120)
+                                capture_output=True, text=True, timeout=120, check=False)
             uart = ""
             if "uart:\n" in r2.stdout:
                 uart = r2.stdout.split("uart:\n", 1)[1]
@@ -167,11 +167,11 @@ def main():
     d = tempfile.mkdtemp(prefix="bitwise-fmt-")
     path = write_prog(d, "fn main() {\nprintln(12&10);\nprintln(1<<2+3);\n}\n")
     r = subprocess.run(FORGE + ["fmt", path], capture_output=True,
-                       text=True, timeout=60)
+                       text=True, timeout=60, check=False)
     with open(path) as f:
         once = f.read()
     r2 = subprocess.run(FORGE + ["fmt", path], capture_output=True,
-                        text=True, timeout=60)
+                        text=True, timeout=60, check=False)
     with open(path) as f:
         twice = f.read()
     check("fmt keeps ops and is idempotent",

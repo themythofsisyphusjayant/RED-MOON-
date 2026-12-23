@@ -70,27 +70,26 @@ def _gen_matmul_prog(n, seed):
     element of C (one per line)."""
     a = _lcg_values(n * n, seed)
     b = _lcg_values(n * n, seed + 7)
-    return """fn main() -> int {
-    let n = %d;
-    let a = [%s];
-    let b = [%s];
-    let mut out = [%s];
-    parallel for idx in 0..(n * n) {
+    return f"""fn main() -> int {{
+    let n = {n};
+    let a = [{_fmt_floats(a)}];
+    let b = [{_fmt_floats(b)}];
+    let mut out = [{_fmt_floats([0.0] * (n * n))}];
+    parallel for idx in 0..(n * n) {{
         let r = idx / n;
-        let c = idx %% n;
+        let c = idx % n;
         let mut s = 0.0;
-        for k in 0..n {
+        for k in 0..n {{
             s = s + a[r * n + k] * b[k * n + c];
-        }
+        }}
         out[idx] = s;
-    }
-    for i in 0..(n * n) {
+    }}
+    for i in 0..(n * n) {{
         println(out[i]);
-    }
+    }}
     return 0;
-}
-""" % (n, _fmt_floats(a), _fmt_floats(b),
-       _fmt_floats([0.0] * (n * n)))
+}}
+"""
 
 
 def _py_matmul(a, b, n):
@@ -251,12 +250,12 @@ fn main() -> int {
 
 
 def _clear_cache():
-    subprocess.run(["rm", "-rf", "/tmp/qasida_cache"], capture_output=True)
+    subprocess.run(["rm", "-rf", "/tmp/qasida_cache"], capture_output=True, check=False)
 
 
 def _run(cmd, cwd=REPO, timeout=600):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
-                          timeout=timeout)
+                          timeout=timeout, check=False)
 
 
 def _write_prog(tmpdir, name, program):
@@ -295,9 +294,9 @@ def main():
         nonlocal total
         total += 1
         if ok:
-            print("PASS %s" % name)
+            print(f"PASS {name}")
         else:
-            print("FAIL %s %s" % (name, detail))
+            print(f"FAIL {name} {detail}")
             failures.append(name)
 
     tmpdir = tempfile.mkdtemp(prefix="gpu_matmul_test_")
@@ -332,34 +331,32 @@ def main():
     # ---- n=2: known case, native + simulated, exact ----
     rc, out, err = _native_run(DEMO)
     check("n2_native", rc == 0 and out == DEMO_EXPECTED,
-          "rc=%d out=%r err=%s" % (rc, out, err[-200:]))
+          f"rc={rc} out={out!r} err={err[-200:]}")
     if cu is not None:
         rc, out, err = _simulate(os.path.join(tmpdir, "demo.cu"))
         check("n2_simulated", rc == 0 and out == DEMO_EXPECTED,
-              "rc=%d out=%r err=%s" % (rc, out, err[-200:]))
+              f"rc={rc} out={out!r} err={err[-200:]}")
 
     # ---- n=64 and n=256: bit-exact vs the Python f64 reference ----
     for n, seed in ((64, 12345), (256, 999)):
         prog = _gen_matmul_prog(n, seed)
-        path = _write_prog(tmpdir, "matmul_%d" % n, prog)
+        path = _write_prog(tmpdir, f"matmul_{n}", prog)
         a = _lcg_values(n * n, seed)
         b = _lcg_values(n * n, seed + 7)
         ref = _py_matmul(a, b, n)
-        ref17 = "".join("%.17g\n" % v for v in ref)
-        ref6 = "".join("%.6g\n" % v for v in ref)
-        cu_n, err = _emit(path, os.path.join(tmpdir, "matmul_%d.cu" % n))
-        check("n%d_emit_ok" % n, cu_n is not None,
+        ref17 = "".join(f"{v:.17g}\n" for v in ref)
+        ref6 = "".join(f"{v:.6g}\n" for v in ref)
+        cu_n, err = _emit(path, os.path.join(tmpdir, f"matmul_{n}.cu"))
+        check(f"n{n}_emit_ok", cu_n is not None,
               err[-300:] if err else "")
         if cu_n is not None:
             rc, out, err = _simulate(
-                os.path.join(tmpdir, "matmul_%d.cu" % n))
-            check("n%d_simulated_bitexact" % n, rc == 0 and out == ref17,
-                  "rc=%d len(out)=%d len(ref)=%d err=%s"
-                  % (rc, len(out), len(ref17), err[-200:]))
+                os.path.join(tmpdir, f"matmul_{n}.cu"))
+            check(f"n{n}_simulated_bitexact", rc == 0 and out == ref17,
+                  f"rc={rc} len(out)={len(out)} len(ref)={len(ref17)} err={err[-200:]}")
         rc, out, err = _native_run(path)
-        check("n%d_native_6g" % n, rc == 0 and out == ref6,
-              "rc=%d len(out)=%d len(ref)=%d err=%s"
-              % (rc, len(out), len(ref6), err[-200:]))
+        check(f"n{n}_native_6g", rc == 0 and out == ref6,
+              f"rc={rc} len(out)={len(out)} len(ref)={len(ref6)} err={err[-200:]}")
 
     # ---- named errors for every rejected construct ----
     for name, prog, substr in NEG_CASES:
@@ -367,7 +364,7 @@ def main():
         _clear_cache()
         r = _run(["python3", FORGE, "--python", "check", path])
         check(name, r.returncode != 0 and substr in r.stderr,
-              "rc=%d stderr=%r" % (r.returncode, r.stderr[-200:]))
+              f"rc={r.returncode} stderr={r.stderr[-200:]!r}")
 
     # ---- hosted compiler cannot parse `parallel for` in v1 ----
     # Force the hosted dispatch explicitly: the suite runs this
@@ -378,9 +375,9 @@ def main():
     env = dict(os.environ)
     env["QASIDA_COMPILER"] = "hosted"
     r = subprocess.run(["python3", FORGE, "check", DEMO], cwd=REPO,
-                       capture_output=True, text=True, env=env)
+                       capture_output=True, text=True, env=env, check=False)
     check("hosted_rejects_parallel_for", r.returncode != 0,
-          "rc=%d (hosted must fail on parallel for in v1)" % r.returncode)
+          f"rc={r.returncode} (hosted must fail on parallel for in v1)")
 
     # ---- `build --target cuda` without nvcc: .cu written, named error ----
     out_bin = os.path.join(tmpdir, "demo_gpu")
@@ -389,10 +386,12 @@ def main():
               DEMO, "-o", out_bin])
     check("build_cuda_no_nvcc_rc",
           r.returncode != 0 and "nvcc not found" in r.stderr,
-          "rc=%d stderr=%r" % (r.returncode, r.stderr[-200:]))
-    check("build_cuda_no_nvcc_cu_written",
-          os.path.exists(out_bin + ".cu") and
-          "__forge_kernel_0" in open(out_bin + ".cu").read())
+          f"rc={r.returncode} stderr={r.stderr[-200:]!r}")
+    cu_written = False
+    if os.path.exists(out_bin + ".cu"):
+        with open(out_bin + ".cu", encoding="utf-8") as cf:
+            cu_written = "__forge_kernel_0" in cf.read()
+    check("build_cuda_no_nvcc_cu_written", cu_written)
 
     # ---- fmt round-trip: `parallel for` survives the formatter ----
     fmt_copy = os.path.join(tmpdir, "demo_fmt.fg")
@@ -406,12 +405,12 @@ def main():
         formatted = f.read()
     check("fmt_keeps_parallel_for",
           r.returncode == 0 and "parallel for idx in" in formatted,
-          "rc=%d" % r.returncode)
+          f"rc={r.returncode}")
 
     print("---")
-    print("%d/%d passed" % (total - len(failures), total))
+    print(f"{total - len(failures)}/{total} passed")
     if failures:
-        print("FAILURES: %s" % ", ".join(failures))
+        print("FAILURES: {}".format(", ".join(failures)))
         return 1
     print("ALL PASS")
     return 0

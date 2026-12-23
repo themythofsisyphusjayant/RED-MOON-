@@ -19,7 +19,7 @@ EXPECTED = "1\n99\n2\n77\n"
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

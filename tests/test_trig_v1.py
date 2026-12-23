@@ -25,44 +25,44 @@ EXPECTED = ("sin(0) = 0\nsin(pi/6) = 0.5\nsin(pi/4) = 0.707107\n"
 # (name, program, expected stdout) — must run clean.
 OK_CASES = [
     ("sin known values",
-     "fn main() {\n"
+     ("fn main() {\n"
      "  let pi: float = 3.141592653589793;\n"
      "  println(sin(0.0));\n"
      "  println(sin(pi / 6.0));\n"
      "  println(sin(pi / 2.0));\n"
      "  println(sin(0.0 - pi / 2.0));\n"
-     "}\n",
+     "}\n"),
      "0\n0.5\n1\n-1\n"),
     ("cos known values",
-     "fn main() {\n"
+     ("fn main() {\n"
      "  let pi: float = 3.141592653589793;\n"
      "  println(cos(0.0));\n"
      "  println(cos(pi / 3.0));\n"
      "  println(cos(pi));\n"
-     "}\n",
+     "}\n"),
      "1\n0.5\n-1\n"),
     ("tan known values",
-     "fn main() {\n"
+     ("fn main() {\n"
      "  let pi: float = 3.141592653589793;\n"
      "  println(tan(0.0));\n"
      "  println(tan(pi / 4.0));\n"
      "  println(tan(0.0 - pi / 4.0));\n"
      "  println(tan(pi / 3.0));\n"
-     "}\n",
+     "}\n"),
      "0\n1\n-1\n1.73205\n"),
     ("pythagorean identity",
-     "fn main() {\n"
+     ("fn main() {\n"
      "  let pi: float = 3.141592653589793;\n"
      "  let a: float = pi / 5.0;\n"
      "  println(sin(a) * sin(a) + cos(a) * cos(a));\n"
-     "}\n",
+     "}\n"),
      "1\n"),
     ("libm-exact near-zero values",
-     "fn main() {\n"
+     ("fn main() {\n"
      "  let pi: float = 3.141592653589793;\n"
      "  println(sin(pi));\n"
      "  println(cos(pi / 2.0));\n"
-     "}\n",
+     "}\n"),
      "1.22465e-16\n6.12323e-17\n"),
 ]
 
@@ -84,7 +84,7 @@ REJECT_CASES = [
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

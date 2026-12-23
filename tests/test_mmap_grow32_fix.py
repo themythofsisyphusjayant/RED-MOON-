@@ -42,54 +42,54 @@ DEMO_TMPL = (
 
 CASES = [
     ("grow to same size fails",
-     "fn main() {\n  let path = \"{path}\";\n"
+     ("fn main() {\n  let path = \"{path}\";\n"
      "  let ok = write_bytes(path, [1, 2]);\n"
      "  let m = mmap_open(path);\n"
-     "  let n = mmap_grow(m, 2);\n}\n",
+     "  let n = mmap_grow(m, 2);\n}\n"),
      "mmap: new size must be larger than current size"),
     ("grow to smaller size fails",
-     "fn main() {\n  let path = \"{path}\";\n"
+     ("fn main() {\n  let path = \"{path}\";\n"
      "  let ok = write_bytes(path, [1, 2, 3, 4]);\n"
      "  let m = mmap_open(path);\n"
-     "  let n = mmap_grow(m, 3);\n}\n",
+     "  let n = mmap_grow(m, 3);\n}\n"),
      "mmap: new size must be larger than current size"),
     ("get32 past the end fails",
-     "fn main() {\n  let path = \"{path}\";\n"
+     ("fn main() {\n  let path = \"{path}\";\n"
      "  let ok = write_bytes(path, [1, 2, 3, 4, 5, 6, 7, 8]);\n"
      "  let m = mmap_open(path);\n"
-     "  println(mmap_get32(m, 6));\n}\n",
+     "  println(mmap_get32(m, 6));\n}\n"),
      "mmap index out of bounds"),
     ("set32 past the end fails",
-     "fn main() {\n  let path = \"{path}\";\n"
+     ("fn main() {\n  let path = \"{path}\";\n"
      "  let ok = write_bytes(path, [1, 2, 3, 4, 5, 6, 7, 8]);\n"
      "  let m = mmap_open(path);\n"
-     "  mmap_set32(m, 5, 9);\n}\n",
+     "  mmap_set32(m, 5, 9);\n}\n"),
      "mmap index out of bounds"),
     ("get32 on a closed mapping fails",
-     "fn main() {\n  let path = \"{path}\";\n"
+     ("fn main() {\n  let path = \"{path}\";\n"
      "  let ok = write_bytes(path, [1, 2, 3, 4]);\n"
      "  let m = mmap_open(path);\n"
      "  mmap_close(m);\n"
-     "  println(mmap_get32(m, 0));\n}\n",
+     "  println(mmap_get32(m, 0));\n}\n"),
      "mmap: unknown mapping"),
     ("grow on a closed mapping fails",
-     "fn main() {\n  let path = \"{path}\";\n"
+     ("fn main() {\n  let path = \"{path}\";\n"
      "  let ok = write_bytes(path, [1, 2, 3, 4]);\n"
      "  let m = mmap_open(path);\n"
      "  mmap_close(m);\n"
-     "  let n = mmap_grow(m, 8);\n}\n",
+     "  let n = mmap_grow(m, 8);\n}\n"),
      "mmap: unknown mapping"),
     ("get32 with one argument is a compile error",
-     "fn main() {\n  let path = \"{path}\";\n"
+     ("fn main() {\n  let path = \"{path}\";\n"
      "  let ok = write_bytes(path, [1, 2, 3, 4]);\n"
      "  let m = mmap_open(path);\n"
-     "  println(mmap_get32(m));\n}\n",
+     "  println(mmap_get32(m));\n}\n"),
      "mmap_get32() takes a mapping id and a byte offset"),
 ]
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

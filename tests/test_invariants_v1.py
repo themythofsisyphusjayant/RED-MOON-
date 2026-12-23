@@ -197,7 +197,7 @@ def run(args, cwd, timeout=180):
     env = dict(os.environ)
     env.pop("QASIDA_COMPILER", None)
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env, timeout=timeout)
+                          env=env, timeout=timeout, check=False)
 
 
 def check(name, ok, detail=""):

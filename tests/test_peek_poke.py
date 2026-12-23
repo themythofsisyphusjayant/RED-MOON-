@@ -75,13 +75,13 @@ def main():
 """)
         out = os.path.join(d, "prog")
         r = subprocess.run(FORGE + ["build", path, "--target", "big32", "-o", out],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=120, check=False)
         hexpath = out + ".hex"
         if r.returncode != 0 or not os.path.exists(hexpath):
             check("big32 build", False, f"rc={r.returncode} err={r.stderr!r}")
         else:
             r2 = subprocess.run([sys.executable, MODEL, hexpath],
-                                capture_output=True, text=True, timeout=120)
+                                capture_output=True, text=True, timeout=120, check=False)
             uart = ""
             if "uart:\n" in r2.stdout:
                 uart = r2.stdout.split("uart:\n", 1)[1]
@@ -100,7 +100,7 @@ def main():
 }
 """)
     r = subprocess.run(FORGE + ["emit", path], capture_output=True,
-                       text=True, timeout=60)
+                       text=True, timeout=60, check=False)
     check("native C has volatile helpers",
           r.returncode == 0
           and "volatile uint32_t" in r.stdout
@@ -119,7 +119,7 @@ def main():
 """)
     for mode in ("safe", "fast"):
         r = subprocess.run(FORGE + ["run", "--mode", mode, path],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=60, check=False)
         check(f"native guarded poke ({mode})",
               r.returncode == 0 and r.stdout.strip() == "99",
               f"rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
@@ -136,7 +136,7 @@ def main():
         d = tempfile.mkdtemp(prefix="peek-poke-check-")
         path = write_prog(d, bad)
         r = subprocess.run(FORGE + ["check", path], capture_output=True,
-                           text=True, timeout=60)
+                           text=True, timeout=60, check=False)
         check(f"checker rejects {name}", r.returncode != 0,
               f"rc={r.returncode} out={r.stdout!r}")
 
@@ -149,7 +149,7 @@ def main():
         path = write_prog(d, prog)
         out = os.path.join(d, "prog.wasm")
         r = subprocess.run(FORGE + ["build", path, "--target", "wasm", "-o", out],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=60, check=False)
         check(f"wasm rejects {name}",
               r.returncode != 0 and "raw memory" in (r.stdout + r.stderr),
               f"rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")

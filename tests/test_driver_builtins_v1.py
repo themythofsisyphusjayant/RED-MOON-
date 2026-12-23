@@ -40,7 +40,7 @@ def check(name, cond, detail=""):
 
 def run(args, cwd=None):
     return subprocess.run(args, capture_output=True, text=True,
-                          timeout=120, cwd=cwd or ROOT)
+                          timeout=120, cwd=cwd or ROOT, check=False)
 
 
 def write_prog(d, prog, name="prog.fg"):
@@ -58,7 +58,7 @@ def build_run(name, prog, exp_out, exp_err, exp_rc):
     if not check(f"{name} builds", r.returncode == 0,
                  f"err={r.stderr[:300]!r}"):
         return
-    r2 = subprocess.run([out], capture_output=True, text=True, timeout=30)
+    r2 = subprocess.run([out], capture_output=True, text=True, timeout=30, check=False)
     ok = (r2.returncode == exp_rc and r2.stdout == exp_out
           and r2.stderr == exp_err)
     check(f"{name} runs rc={exp_rc} out={exp_out!r} err={exp_err!r}", ok,

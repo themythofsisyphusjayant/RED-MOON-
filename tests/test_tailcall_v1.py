@@ -309,20 +309,20 @@ DUMP_EXPECTED = [
 # `forge.py run` under both compilers. Expected outputs are the
 # SHALLOW-depth values.
 OK_CASES = [
-    ("self_tail", SELF_TAIL % SHALLOW, "%d\n" % SHALLOW, "safe"),
+    ("self_tail", SELF_TAIL % SHALLOW, f"{SHALLOW}\n", "safe"),
     ("mutual", MUTUAL % SHALLOW, "even\n", "safe"),
-    ("fnvalue_entry", FNVALUE_ENTRY % SHALLOW, "%d\n" % SHALLOW, "safe"),
+    ("fnvalue_entry", FNVALUE_ENTRY % SHALLOW, f"{SHALLOW}\n", "safe"),
     ("state_machine", STATE_MACHINE % 10, "1\n", "safe"),
     ("match_arms", MATCH_ARMS % 10, "1\n", "safe"),
-    ("cross_fn", CROSS_FN % SHALLOW, "%d\n" % SHALLOW, "safe"),
-    ("string_arg", STRING_ARG % SHALLOW, "%d\n" % (3 * SHALLOW), "safe"),
-    ("nestedfn_tail", NESTEDFN_TAIL % SHALLOW, "%d\n" % SHALLOW, "safe"),
+    ("cross_fn", CROSS_FN % SHALLOW, f"{SHALLOW}\n", "safe"),
+    ("string_arg", STRING_ARG % SHALLOW, f"{3 * SHALLOW}\n", "safe"),
+    ("nestedfn_tail", NESTEDFN_TAIL % SHALLOW, f"{SHALLOW}\n", "safe"),
     ("void_tail", VOID_TAIL % SHALLOW, "done\n", "safe"),
-    ("frees_self", FREES_SELF % SHALLOW, "%d\n" % (3 * SHALLOW), "safe"),
-    ("frees_arg", FREES_ARG % SHALLOW, "%d\n" % (3 * SHALLOW), "safe"),
+    ("frees_self", FREES_SELF % SHALLOW, f"{3 * SHALLOW}\n", "safe"),
+    ("frees_arg", FREES_ARG % SHALLOW, f"{3 * SHALLOW}\n", "safe"),
     ("indirect_mutual", INDIRECT_MUTUAL % SHALLOW, "even\n", "safe"),
-    ("generic_tail", GENERIC_TAIL % SHALLOW, "%d\n" % (3 * SHALLOW), "safe"),
-    ("fast_mode", SELF_TAIL % SHALLOW, "%d\n" % SHALLOW, "fast"),
+    ("generic_tail", GENERIC_TAIL % SHALLOW, f"{3 * SHALLOW}\n", "safe"),
+    ("fast_mode", SELF_TAIL % SHALLOW, f"{SHALLOW}\n", "fast"),
 ]
 
 # (name, program, expected_stdout, mode, stack_kb)
@@ -331,20 +331,20 @@ OK_CASES = [
 # shape, just slower). idle(10M): 10M mod 3 == 1. step(A, 10M):
 # 10M mod 3 == 1 -> state B -> 1.
 DEPTH_CASES = [
-    ("self_tail", SELF_TAIL % DEPTH, "%d\n" % DEPTH, "safe", 64),
+    ("self_tail", SELF_TAIL % DEPTH, f"{DEPTH}\n", "safe", 64),
     ("mutual", MUTUAL % DEPTH, "even\n", "safe", 64),
-    ("fnvalue_entry", FNVALUE_ENTRY % DEPTH, "%d\n" % DEPTH, "safe", 64),
+    ("fnvalue_entry", FNVALUE_ENTRY % DEPTH, f"{DEPTH}\n", "safe", 64),
     ("state_machine", STATE_MACHINE % DEPTH, "1\n", "safe", 64),
     ("match_arms", MATCH_ARMS % DEPTH, "1\n", "safe", 64),
-    ("cross_fn", CROSS_FN % DEPTH, "%d\n" % DEPTH, "safe", 64),
+    ("cross_fn", CROSS_FN % DEPTH, f"{DEPTH}\n", "safe", 64),
     ("string_arg", STRING_ARG % 100000, "300000\n", "safe", 64),
-    ("nestedfn_tail", NESTEDFN_TAIL % DEPTH, "%d\n" % DEPTH, "safe", 64),
+    ("nestedfn_tail", NESTEDFN_TAIL % DEPTH, f"{DEPTH}\n", "safe", 64),
     ("void_tail", VOID_TAIL % DEPTH, "done\n", "safe", 64),
-    ("frees_self", FREES_SELF % DEPTH, "%d\n" % (3 * DEPTH), "safe", 64),
-    ("frees_arg", FREES_ARG % DEPTH, "%d\n" % (3 * DEPTH), "safe", 64),
+    ("frees_self", FREES_SELF % DEPTH, f"{3 * DEPTH}\n", "safe", 64),
+    ("frees_arg", FREES_ARG % DEPTH, f"{3 * DEPTH}\n", "safe", 64),
     ("indirect_mutual", INDIRECT_MUTUAL % DEPTH, "even\n", "safe", 64),
-    ("generic_tail", GENERIC_TAIL % DEPTH, "%d\n" % (3 * DEPTH), "safe", 64),
-    ("fast_mode", SELF_TAIL % DEPTH, "%d\n" % DEPTH, "fast", 64),
+    ("generic_tail", GENERIC_TAIL % DEPTH, f"{3 * DEPTH}\n", "safe", 64),
+    ("fast_mode", SELF_TAIL % DEPTH, f"{DEPTH}\n", "fast", 64),
 ]
 
 # (name, program, target) — check clean (Python only; the hosted
@@ -358,7 +358,7 @@ BACKEND_CASES = [
 
 def _clear_cache():
     subprocess.run(["rm", "-rf", "/tmp/qasida_cache"],
-                   capture_output=True)
+                   capture_output=True, check=False)
 
 
 def _stack_pin(kb):
@@ -374,7 +374,7 @@ def _run(cmd, cwd, stack_kb=None):
     kw = {}
     if stack_kb is not None:
         kw["preexec_fn"] = _stack_pin(stack_kb)
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+    return subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True,
                           timeout=600, **kw)
 
 
@@ -401,20 +401,20 @@ def _objdump_recursive_calls(bin_path, fn_name):
     """Count `call` sites targeting <fn_name> inside fn_name's own
     objdump block. Returns the count, or -1 when objdump fails."""
     r = subprocess.run(["objdump", "-d", bin_path], capture_output=True,
-                       text=True, timeout=120)
+                       text=True, timeout=120, check=False)
     if r.returncode != 0:
         return -1
     lines = r.stdout.splitlines()
     in_fn = False
     count = 0
     for line in lines:
-        if "<%s>:" % fn_name in line:
+        if f"<{fn_name}>:" in line:
             in_fn = True
             continue
         if in_fn:
             if line.strip() == "":
                 break
-            if "call" in line and "<%s>" % fn_name in line:
+            if "call" in line and f"<{fn_name}>" in line:
                 count += 1
     return count
 
@@ -427,9 +427,9 @@ def main():
         nonlocal total
         total += 1
         if ok:
-            print("PASS %s" % name)
+            print(f"PASS {name}")
         else:
-            print("FAIL %s %s" % (name, detail))
+            print(f"FAIL {name} {detail}")
             failures.append(name)
 
     with tempfile.TemporaryDirectory(prefix="tc78_test_") as tmpdir:
@@ -445,51 +445,47 @@ def main():
                 try:
                     r = _run(cmd, REPO)
                 except subprocess.TimeoutExpired:
-                    check("ok/%s/%s" % (name, compiler), False,
+                    check(f"ok/{name}/{compiler}", False,
                           "(timeout)")
                     continue
-                check("ok/%s/%s" % (name, compiler),
+                check(f"ok/{name}/{compiler}",
                       r.returncode == 0 and r.stdout == expected,
-                      "(rc=%s stdout=%r expected=%r stderr=%r)"
-                      % (r.returncode, r.stdout, expected,
-                         r.stderr[-300:]))
+                      f"(rc={r.returncode} stdout={r.stdout!r} expected={expected!r} stderr={r.stderr[-300:]!r})")
 
         # --- Depth cases (built binaries, 64 KB stack) ---
         for name, program, expected, mode, stack_kb in DEPTH_CASES:
             for compiler in ("hosted", "python"):
                 prog = _write_prog(tmpdir, "depth_" + name, program)
-                out = os.path.join(tmpdir, "bin_%s_%s" % (name, compiler))
+                out = os.path.join(tmpdir, f"bin_{name}_{compiler}")
                 rc, err = _build(prog, out, compiler, mode)
                 if rc != 0:
-                    check("depth/%s/%s" % (name, compiler), False,
-                          "(build rc=%s stderr=%r)" % (rc, err[-300:]))
+                    check(f"depth/{name}/{compiler}", False,
+                          f"(build rc={rc} stderr={err[-300:]!r})")
                     continue
                 try:
                     r = _run([out], tmpdir, stack_kb=stack_kb)
                 except subprocess.TimeoutExpired:
-                    check("depth/%s/%s" % (name, compiler), False,
+                    check(f"depth/{name}/{compiler}", False,
                           "(timeout)")
                     continue
-                check("depth/%s/%s" % (name, compiler),
+                check(f"depth/{name}/{compiler}",
                       r.returncode == 0 and r.stdout == expected,
-                      "(rc=%s stdout=%r expected=%r stderr=%r)"
-                      % (r.returncode, r.stdout, expected,
-                         r.stderr[-300:]))
+                      f"(rc={r.returncode} stdout={r.stdout!r} expected={expected!r} stderr={r.stderr[-300:]!r})")
 
         # --- Negative control: p2 at 10M, built binary, 8 MB stack ---
         for compiler in ("hosted", "python"):
             prog = _write_prog(tmpdir, "neg_p2", NONTAIL % DEPTH)
-            out = os.path.join(tmpdir, "bin_neg_%s" % compiler)
+            out = os.path.join(tmpdir, f"bin_neg_{compiler}")
             rc, err = _build(prog, out, compiler, "safe")
             if rc != 0:
-                check("neg/%s" % compiler, False,
-                      "(build rc=%s stderr=%r)" % (rc, err[-300:]))
+                check(f"neg/{compiler}", False,
+                      f"(build rc={rc} stderr={err[-300:]!r})")
                 continue
             r = _run([out], tmpdir, stack_kb=8 * 1024)
-            check("neg/%s" % compiler,
+            check(f"neg/{compiler}",
                   r.returncode == -11 and r.stdout == "",
                   "(expected SIGSEGV rc=-11 with no output, got "
-                  "rc=%s stdout=%r)" % (r.returncode, r.stdout))
+                  f"rc={r.returncode} stdout={r.stdout!r})")
 
         # --- F6: p2 at 10M via `forge.py run` (hosted route) ---
         # The parent stack is pinned to 8 MB so the assertion holds
@@ -507,9 +503,8 @@ def main():
         if r is not None:
             check("f6/hosted_run",
                   r.returncode != 0 and r.stdout == "",
-                  "(expected a segfault with no output, got rc=%s "
-                  "stdout=%r stderr=%r)"
-                  % (r.returncode, r.stdout, r.stderr[-300:]))
+                  f"(expected a segfault with no output, got rc={r.returncode} "
+                  f"stdout={r.stdout!r} stderr={r.stderr[-300:]!r})")
         # The Python route never raised the stack, so it must
         # segfault identically.
         _clear_cache()
@@ -522,22 +517,21 @@ def main():
         if r is not None:
             check("f6/python_run",
                   r.returncode != 0 and r.stdout == "",
-                  "(expected a segfault with no output, got rc=%s "
-                  "stdout=%r stderr=%r)"
-                  % (r.returncode, r.stdout, r.stderr[-300:]))
+                  f"(expected a segfault with no output, got rc={r.returncode} "
+                  f"stdout={r.stdout!r} stderr={r.stderr[-300:]!r})")
 
         # --- Objdump: 0 recursive call sites in count() ---
         for compiler in ("hosted", "python"):
             prog = _write_prog(tmpdir, "obj_p1", SELF_TAIL % DEPTH)
-            out = os.path.join(tmpdir, "bin_obj_%s" % compiler)
+            out = os.path.join(tmpdir, f"bin_obj_{compiler}")
             rc, err = _build(prog, out, compiler, "safe")
             if rc != 0:
-                check("objdump/%s" % compiler, False,
-                      "(build rc=%s stderr=%r)" % (rc, err[-300:]))
+                check(f"objdump/{compiler}", False,
+                      f"(build rc={rc} stderr={err[-300:]!r})")
                 continue
             n = _objdump_recursive_calls(out, "count")
-            check("objdump/%s" % compiler, n == 0,
-                  "(expected 0 recursive call sites, got %s)" % n)
+            check(f"objdump/{compiler}", n == 0,
+                  f"(expected 0 recursive call sites, got {n})")
 
         # --- Dump cases: check --dump-tail-calls ---
         prog = _write_prog(tmpdir, "dump_prog", DUMP_PROG)
@@ -550,10 +544,9 @@ def main():
             r = _run(cmd, REPO)
             got = [ln for ln in r.stderr.splitlines()
                    if ln.startswith("tail call:")]
-            check("dump/%s" % compiler,
+            check(f"dump/{compiler}",
                   r.returncode == 0 and got == DUMP_EXPECTED,
-                  "(rc=%s got=%r expected=%r)"
-                  % (r.returncode, got, DUMP_EXPECTED))
+                  f"(rc={r.returncode} got={got!r} expected={DUMP_EXPECTED!r})")
 
         # --- Backend cases: check clean under big32/wasm (Python) ---
         for name, program, target in BACKEND_CASES:
@@ -561,15 +554,13 @@ def main():
             _clear_cache()
             r = _run(["python3", FORGE, "--python", "check",
                       "--target", target, prog], REPO)
-            check("backend/%s" % name,
+            check(f"backend/{name}",
                   r.returncode == 0 and r.stdout.strip() == "ok: no errors",
-                  "(rc=%s stdout=%r stderr=%r)"
-                  % (r.returncode, r.stdout, r.stderr[-300:]))
+                  f"(rc={r.returncode} stdout={r.stdout!r} stderr={r.stderr[-300:]!r})")
 
-    print("tailcall: %d/%d PASS"
-          % (total - len(failures), total))
+    print(f"tailcall: {total - len(failures)}/{total} PASS")
     if failures:
-        print("FAILURES: %s" % ", ".join(failures))
+        print("FAILURES: {}".format(", ".join(failures)))
         return 1
     print("ALL PASS")
     return 0

@@ -198,8 +198,8 @@ def _big_stack():
 def run(args, cwd, hosted=False):
     if hosted:
         return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                              preexec_fn=_big_stack)
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+                              preexec_fn=_big_stack, check=False)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

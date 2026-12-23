@@ -47,9 +47,9 @@ def _unescape_qasida(lit):
 
 
 def _fg_string(path, fn_name):
-    src = open(path, encoding="utf-8").read()
-    m = re.search(r"fn %s\(\) -> str \{\s*return \"((?:\\.|[^\"\\])*)\";\s*\}"
-                  % fn_name, src, re.DOTALL)
+    with open(path, encoding="utf-8") as f:
+        src = f.read()
+    m = re.search(rf"fn {fn_name}\(\) -> str \{{\s*return \"((?:\\.|[^\"\\])*)\";\s*\}}", src, re.DOTALL)
     assert m, f"{fn_name} not found in {path}"
     return _unescape_qasida(m.group(1))
 
@@ -57,9 +57,10 @@ def _fg_string(path, fn_name):
 def main():
     failures = []
     rt = os.path.join(ROOT, "forge_lang", "runtime")
-    native = open(os.path.join(rt, "native.h"), encoding="utf-8").read()
-    freestanding = open(os.path.join(rt, "freestanding.h"),
-                        encoding="utf-8").read()
+    with open(os.path.join(rt, "native.h"), encoding="utf-8") as f:
+        native = f.read()
+    with open(os.path.join(rt, "freestanding.h"), encoding="utf-8") as f:
+        freestanding = f.read()
     if codegen.HEADER != native:
         failures.append("codegen.HEADER != forge_lang/runtime/native.h")
     if codegen.FREESTANDING_HEADER != freestanding:

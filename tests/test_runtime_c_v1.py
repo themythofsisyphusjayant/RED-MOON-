@@ -209,7 +209,7 @@ def main():
             ["cc", "-fsanitize=address", "-g", "-O1", "-std=gnu11",
              "-pthread", "-Wno-unused-function", "-I", RT,
              "-o", exe, c_path, "-lm", "-lssl", "-lcrypto"],
-            capture_output=True, text=True)
+            capture_output=True, text=True, check=False)
         if cc.returncode != 0:
             print(f"FAIL: C test did not compile:\n{cc.stderr}")
             return 1
@@ -224,7 +224,7 @@ def main():
                 env.pop("no_proxy", None)
                 env.pop("NO_PROXY", None)
                 r = subprocess.run([exe, name], capture_output=True, text=True,
-                                   env=env, timeout=120)
+                                   env=env, timeout=120, check=False)
                 ok = r.returncode == want_rc
                 if want_err is not None and want_err not in r.stderr:
                     ok = False

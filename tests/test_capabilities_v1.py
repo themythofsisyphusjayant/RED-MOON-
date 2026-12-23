@@ -26,6 +26,7 @@ emitted C and rejection messages. Exits 0 only if every
 check passes.
 """
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
@@ -181,75 +182,75 @@ PROVED_DUMP = (
 
 ERROR_CASES = [
     ("declared narrower, direct builtin",
-     "fn f(path: str) -> str\n    capabilities console\n"
+     ("fn f(path: str) -> str\n    capabilities console\n"
      "{\n    return read_file(path);\n}\n"
-     "fn main() -> int { println(f(\"x\")); return 0; }\n",
-     "function 'f' declares capabilities [console] but its "
+     "fn main() -> int { println(f(\"x\")); return 0; }\n"),
+     ("function 'f' declares capabilities [console] but its "
      "inferred capabilities include file (witness: "
-     "f -> read_file at 4:12)"),
+     "f -> read_file at 4:12)")),
     ("declared narrower, witness chain through callees",
-     "fn load(path: str) -> str {\n"
+     ("fn load(path: str) -> str {\n"
      "    return read_file(path);\n}\n"
      "fn mid(path: str) -> str {\n"
      "    return load(path);\n}\n"
      "fn f(path: str) -> str\n    capabilities console\n"
      "{\n    return mid(path);\n}\n"
-     "fn main() -> int { println(f(\"x\")); return 0; }\n",
-     "function 'f' declares capabilities [console] but its "
+     "fn main() -> int { println(f(\"x\")); return 0; }\n"),
+     ("function 'f' declares capabilities [console] but its "
      "inferred capabilities include file (witness: "
-     "f -> mid -> load -> read_file at 2:12)"),
+     "f -> mid -> load -> read_file at 2:12)")),
     ("file default narrower, IO main",
-     "capabilities none;\nfn main() -> int {\n"
-     "    println(1);\n    return 0;\n}\n",
-     "function 'main' falls under the file capabilities "
+     ("capabilities none;\nfn main() -> int {\n"
+     "    println(1);\n    return 0;\n}\n"),
+     ("function 'main' falls under the file capabilities "
      "default [] but its inferred capabilities include "
-     "console (witness: main -> println at 3:5)"),
+     "console (witness: main -> println at 3:5)")),
     ("extern call widens to all",
-     "extern fn puts(s: str) -> int;\n"
+     ("extern fn puts(s: str) -> int;\n"
      "fn f() -> int\n    capabilities none\n"
      "{\n    return puts(\"x\");\n}\n"
-     "fn main() -> int { return f(); }\n",
-     "function 'f' declares capabilities [] but its "
+     "fn main() -> int { return f(); }\n"),
+     ("function 'f' declares capabilities [] but its "
      "inferred capabilities include clock (witness: "
-     "f -> puts at 5:12)"),
+     "f -> puts at 5:12)")),
     ("indirect call widens to all",
-     "fn f(g: fn(int) -> int, x: int) -> int\n"
+     ("fn f(g: fn(int) -> int, x: int) -> int\n"
      "    capabilities none\n"
      "{\n    return g(x);\n}\n"
      "fn inc(x: int) -> int { return x + 1; }\n"
-     "fn main() -> int { println(f(inc, 1)); return 0; }\n",
-     "function 'f' declares capabilities [] but its "
+     "fn main() -> int { println(f(inc, 1)); return 0; }\n"),
+     ("function 'f' declares capabilities [] but its "
      "inferred capabilities include clock (witness: "
-     "f -> indirect call at 4:12)"),
+     "f -> indirect call at 4:12)")),
     ("try_call widens to all",
-     "import \"result.fg\";\nimport \"bisect.fg\";\n"
+     ("import \"result.fg\";\nimport \"bisect.fg\";\n"
      "fn f() -> int\n    capabilities console\n"
      "{\n    let r: Result<int, str> = "
      "try_call(bi_rank, \"a\");\n"
      "    println(r.ok);\n    return 0;\n}\n"
-     "fn main() -> int { return f(); }\n",
-     "function 'f' declares capabilities [console] but its "
+     "fn main() -> int { return f(); }\n"),
+     ("function 'f' declares capabilities [console] but its "
      "inferred capabilities include clock (witness: "
-     "f -> try_call at 6:31)"),
+     "f -> try_call at 6:31)")),
     ("spawn without process",
-     "fn worker(n: int) {\n    println(n);\n}\n"
+     ("fn worker(n: int) {\n    println(n);\n}\n"
      "fn spawner() -> int\n    capabilities console\n"
      "{\n    spawn worker(1);\n    return 0;\n}\n"
-     "fn main() -> int { return spawner(); }\n",
-     "function 'spawner' declares capabilities [console] "
+     "fn main() -> int { return spawner(); }\n"),
+     ("function 'spawner' declares capabilities [console] "
      "but its inferred capabilities include process "
-     "(witness: spawner -> spawn operation at 7:5)"),
+     "(witness: spawner -> spawn operation at 7:5)")),
     ("spawn joins spawned set",
-     "fn worker(n: int) {\n    println(n);\n}\n"
+     ("fn worker(n: int) {\n    println(n);\n}\n"
      "fn spawner() -> int\n    capabilities process\n"
      "{\n    spawn worker(1);\n    return 0;\n}\n"
-     "fn main() -> int { return spawner(); }\n",
-     "function 'spawner' declares capabilities [process] "
+     "fn main() -> int { return spawner(); }\n"),
+     ("function 'spawner' declares capabilities [process] "
      "but its inferred capabilities include console "
-     "(witness: spawner -> worker -> println at 2:5)"),
-    ("proved without effect promise, capabilities do not "
-     "substitute",
-     "fn at(xs: [int], i: int) -> int\n"
+     "(witness: spawner -> worker -> println at 2:5)")),
+    (("proved without effect promise, capabilities do not "
+     "substitute"),
+     ("fn at(xs: [int], i: int) -> int\n"
      "    requires i >= 0 && i < len(xs)\n"
      "    ensures result == xs[i]\n"
      "    capabilities none\n"
@@ -257,137 +258,137 @@ ERROR_CASES = [
      "{\n    return xs[i];\n}\n"
      "fn main() -> int {\n    let xs: [int] = [1, 2];\n"
      "    if 1 < len(xs) { println(at(xs, 1)); }\n"
-     "    return 0;\n}\n",
-     "function 'at' declares assurance proved but has no "
+     "    return 0;\n}\n"),
+     ("function 'at' declares assurance proved but has no "
      "governing effect promise (witness: no effect clause "
-     "or file effect default)"),
+     "or file effect default)")),
     ("duplicate directive",
-     "capabilities none;\ncapabilities console;\n"
+     ("capabilities none;\ncapabilities console;\n"
      "fn main() -> int\n    capabilities partial\n"
-     "{\n    return 0;\n}\n",
+     "{\n    return 0;\n}\n"),
      "duplicate file capabilities default in v1"),
     ("directive after a declaration",
-     "fn f(x: int) -> int { return x; }\n"
+     ("fn f(x: int) -> int { return x; }\n"
      "capabilities none;\nfn main() -> int\n"
      "    capabilities partial\n"
-     "{\n    return f(1);\n}\n",
-     "file capabilities default must come before any "
+     "{\n    return f(1);\n}\n"),
+     ("file capabilities default must come before any "
      "declaration (put 'capabilities none;' at the top "
-     "of the file, among the imports)"),
+     "of the file, among the imports)")),
     ("unknown directive capability",
      "capabilities env;\nfn main() -> int { return 0; }\n",
-     "unknown capability 'env' (expected clock, console, "
-     "file, machine, net, process, or none)"),
+     ("unknown capability 'env' (expected clock, console, "
+     "file, machine, net, process, or none)")),
     ("partial as directive",
      "capabilities partial;\nfn main() -> int { return 0; }\n",
-     "capabilities partial is a per-function opt-out from "
+     ("capabilities partial is a per-function opt-out from "
      "a file capabilities default, not a file capabilities "
-     "default itself"),
+     "default itself")),
     ("partial with no file default",
-     "fn f(x: int) -> int\n    capabilities partial\n"
+     ("fn f(x: int) -> int\n    capabilities partial\n"
      "{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
-     "capabilities partial needs a file capabilities "
+     "fn main() -> int { return f(1); }\n"),
+     ("capabilities partial needs a file capabilities "
      "default in the same file (add 'capabilities <set>;' "
-     "at the top of the file, or declare a set instead)"),
+     "at the top of the file, or declare a set instead)")),
     ("unknown clause capability",
-     "fn f(x: int) -> int\n    capabilities random\n"
+     ("fn f(x: int) -> int\n    capabilities random\n"
      "{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
-     "unknown capability 'random' (expected clock, console, "
-     "file, machine, net, process, none, or partial)"),
+     "fn main() -> int { return f(1); }\n"),
+     ("unknown capability 'random' (expected clock, console, "
+     "file, machine, net, process, none, or partial)")),
     ("duplicate capability in clause",
-     "fn f(x: int) -> int\n    capabilities file, file\n"
+     ("fn f(x: int) -> int\n    capabilities file, file\n"
      "{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
-     "duplicate capability 'file' in capabilities clause "
-     "in v1"),
+     "fn main() -> int { return f(1); }\n"),
+     ("duplicate capability 'file' in capabilities clause "
+     "in v1")),
     ("none combined with others",
-     "fn f(x: int) -> int\n    capabilities none, file\n"
+     ("fn f(x: int) -> int\n    capabilities none, file\n"
      "{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
-     "capabilities none cannot be combined with other "
-     "capabilities"),
+     "fn main() -> int { return f(1); }\n"),
+     ("capabilities none cannot be combined with other "
+     "capabilities")),
     ("partial combined with others",
-     "capabilities none;\n"
+     ("capabilities none;\n"
      "fn f(x: int) -> int\n    capabilities partial, file\n"
      "{\n    return x;\n}\n"
      "fn main() -> int\n    capabilities partial\n"
-     "{\n    return f(1);\n}\n",
-     "capabilities partial is a per-function opt-out from "
+     "{\n    return f(1);\n}\n"),
+     ("capabilities partial is a per-function opt-out from "
      "a file capabilities default and cannot be combined "
-     "with other capabilities"),
+     "with other capabilities")),
     ("trailing comma",
-     "fn f(x: int) -> int\n    capabilities file,\n"
+     ("fn f(x: int) -> int\n    capabilities file,\n"
      "{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
+     "fn main() -> int { return f(1); }\n"),
      "capabilities clause needs a capability name after ','"),
     ("duplicate clause",
-     "fn f(x: int) -> int\n    capabilities none\n"
+     ("fn f(x: int) -> int\n    capabilities none\n"
      "    capabilities console\n{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
+     "fn main() -> int { return f(1); }\n"),
      "duplicate capabilities clause in v1"),
     ("effect after capabilities (clause order)",
-     "fn f(x: int) -> int\n    capabilities none\n"
+     ("fn f(x: int) -> int\n    capabilities none\n"
      "    effect total\n{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
+     "fn main() -> int { return f(1); }\n"),
      "effect must come before capabilities"),
     ("capabilities after assurance (clause order)",
-     "fn f(x: int) -> int\n    assurance checked\n"
+     ("fn f(x: int) -> int\n    assurance checked\n"
      "    capabilities none\n{\n    return x;\n}\n"
-     "fn main() -> int { return f(1); }\n",
+     "fn main() -> int { return f(1); }\n"),
      "capabilities must come before assurance"),
     ("clause on a method",
-     "struct S { v: int }\nimpl S {\n"
+     ("struct S { v: int }\nimpl S {\n"
      "    fn get(s: S) -> int\n        capabilities none\n"
      "    {\n        return s.v;\n    }\n}\n"
-     "fn main() -> int { return 0; }\n",
-     "capabilities clauses are not supported in methods "
-     "in v1"),
+     "fn main() -> int { return 0; }\n"),
+     ("capabilities clauses are not supported in methods "
+     "in v1")),
     ("clause on an extern",
-     "extern fn puts(s: str) -> int\n"
+     ("extern fn puts(s: str) -> int\n"
      "    capabilities none;\n"
-     "fn main() -> int { return 0; }\n",
-     "capabilities clauses are not supported in extern "
-     "functions in v1"),
+     "fn main() -> int { return 0; }\n"),
+     ("capabilities clauses are not supported in extern "
+     "functions in v1")),
     ("clause on a lambda",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let f = fn(x: int) -> int capabilities none "
      "{ return x; };\n    println(f(1));\n"
-     "    return 0;\n}\n",
-     "capabilities clauses are not supported in lambdas "
-     "in v1"),
+     "    return 0;\n}\n"),
+     ("capabilities clauses are not supported in lambdas "
+     "in v1")),
     ("clause on a nested function",
-     "fn main() -> int {\n    fn helper(x: int) -> int\n"
+     ("fn main() -> int {\n    fn helper(x: int) -> int\n"
      "        capabilities none\n    {\n"
      "        return x;\n    }\n    println(helper(1));\n"
-     "    return 0;\n}\n",
-     "capabilities clauses are not supported in nested "
-     "functions in v1"),
+     "    return 0;\n}\n"),
+     ("capabilities clauses are not supported in nested "
+     "functions in v1")),
     ("clause on a trait method",
-     "trait T {\n    fn get(x: int) -> int "
+     ("trait T {\n    fn get(x: int) -> int "
      "capabilities none;\n}\n"
-     "fn main() -> int { return 0; }\n",
-     "capabilities clauses are not supported in trait "
-     "methods in v1"),
+     "fn main() -> int { return 0; }\n"),
+     ("capabilities clauses are not supported in trait "
+     "methods in v1")),
     ("clause on a generator",
-     "import \"generators.fg\";\nfn gen() -> Generator<int>\n"
+     ("import \"generators.fg\";\nfn gen() -> Generator<int>\n"
      "    capabilities none\n{\n    yield 1;\n}\n"
-     "fn main() -> int { return 0; }\n",
-     "capabilities clauses are not supported on generator "
-     "functions in v1"),
+     "fn main() -> int { return 0; }\n"),
+     ("capabilities clauses are not supported on generator "
+     "functions in v1")),
     ("partial on a generator",
-     "import \"generators.fg\";\ncapabilities none;\n"
+     ("import \"generators.fg\";\ncapabilities none;\n"
      "fn gen() -> Generator<int>\n"
      "    capabilities partial\n{\n    yield 1;\n}\n"
      "fn main() -> int\n    capabilities partial\n"
-     "{\n    return 0;\n}\n",
-     "capabilities clauses are not supported on generator "
-     "functions in v1"),
+     "{\n    return 0;\n}\n"),
+     ("capabilities clauses are not supported on generator "
+     "functions in v1")),
     ("directive without semicolon keeps placement error",
      "capabilities file\nfn main() -> int { return 0; }\n",
-     "capabilities clauses belong between a function's "
-     "return type and its body"),
+     ("capabilities clauses belong between a function's "
+     "return type and its body")),
 ]
 
 
@@ -395,7 +396,7 @@ def run(args, cwd, timeout=180):
     env = dict(os.environ)
     env.pop("QASIDA_COMPILER", None)
     return subprocess.run(args, cwd=cwd, capture_output=True,
-                          text=True, env=env, timeout=timeout)
+                          text=True, env=env, timeout=timeout, check=False)
 
 
 def check(name, ok, detail=""):
@@ -532,7 +533,7 @@ def main():
               f"rc={r.returncode} err={r.stderr[:240]!r}")
 
     print("erasure: declarations do not change emitted C")
-    with_decl = write_prog(td, open(demo).read(),
+    with_decl = write_prog(td, pathlib.Path(demo).read_text(encoding="utf-8"),
                            "erase_decl.fg")
     plain = write_prog(
         td,

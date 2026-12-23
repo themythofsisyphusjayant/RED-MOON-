@@ -44,8 +44,8 @@ OK_CASES = [
      "  println(d.xs[11][0]);\n"
      "  println(d.xs[11][3]);\n"
      "  println(d.ys[11]);\n}\n",
-     "12\n4\n4\nsepal length\npetal width\n5.1\n3.5\n1.4\n0.2\n0\n"
-     "6.3\n1.8\n2\n"),
+     ("12\n4\n4\nsepal length\npetal width\n5.1\n3.5\n1.4\n0.2\n0\n"
+     "6.3\n1.8\n2\n")),
     ("column 0 extraction, all 12 values",
      IMP + "fn main() {\n"
      "  let d: TabData = iris_lite();\n"
@@ -62,8 +62,8 @@ OK_CASES = [
      "  for v in tab_col(d, 3) {\n"
      "    println(v);\n"
      "  }\n}\n",
-     "1.4\n1.4\n1.3\n1.5\n4.7\n4.5\n4.9\n4\n6\n5.1\n5.9\n5.6\n"
-     "0.2\n0.2\n0.2\n0.2\n1.4\n1.5\n1.5\n1.3\n2.5\n1.9\n2.1\n1.8\n"),
+     ("1.4\n1.4\n1.3\n1.5\n4.7\n4.5\n4.9\n4\n6\n5.1\n5.9\n5.6\n"
+     "0.2\n0.2\n0.2\n0.2\n1.4\n1.5\n1.5\n1.3\n2.5\n1.9\n2.1\n1.8\n")),
     ("out-of-range column is empty, mean is 0",
      IMP + "fn main() {\n"
      "  let d: TabData = iris_lite();\n"
@@ -149,7 +149,7 @@ def run(args, cwd):
     env = dict(os.environ)
     env["QASIDA_COMPILER"] = "python"
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env)
+                          env=env, check=False)
 
 
 def check(name, ok, detail=""):

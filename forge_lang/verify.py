@@ -235,9 +235,9 @@ def _fuzz_function(source, source_dir, fn, trials, seed):
         }
 
 
-def _check_smt(program):
+def _check_smt(program, domain="mathematical_int"):
     from .smt import verify_smt
-    return verify_smt(program)
+    return verify_smt(program, domain=domain)
 
 
 def _static_entries(analysis):
@@ -273,7 +273,7 @@ def _static_entries(analysis):
     return entries
 
 
-def verify_file(path, *, fuzz=False, smt=False, trials=64, seed=1337):
+def verify_file(path, *, fuzz=False, smt=False, smt_domain="mathematical_int", trials=64, seed=1337):
     """Verify contracts in `path` and return a deterministic proof report dict."""
     with open(path, encoding="utf-8") as f:
         source = f.read()
@@ -286,7 +286,7 @@ def verify_file(path, *, fuzz=False, smt=False, trials=64, seed=1337):
         source_dir = os.path.dirname(os.path.abspath(path))
         for fn in _fuzzable_funcs(program):
             fuzz_results.append(_fuzz_function(source, source_dir, fn, trials, seed))
-    smt_report = _check_smt(program) if smt else None
+    smt_report = _check_smt(program, domain=smt_domain) if smt else None
     has_failure = any(r["status"] in ("counterexample", "timeout") for r in fuzz_results)
     if smt_report and smt_report["status"] == "counterexample":
         has_failure = True

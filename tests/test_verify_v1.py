@@ -81,6 +81,36 @@ def _test_verify_catches_bug_and_passes_valid(td):
         assert sr["status"] == "counterexample", sr
         assert "x" in sr["inputs"] and int(sr["inputs"]["x"]) < -1, sr
 
+        wrap = _write(td, "wrap.fg", (
+            "fn inc_gt(x: int) -> int\n"
+            "    requires x >= 0\n"
+            "    ensures result > x\n"
+            "{\n"
+            "    return x + 1;\n"
+            "}\n"
+        ))
+        rm = _run_forge("verify", "--smt", "--smt-domain", "mathematical_int", "--proof-report", "json", wrap)
+        assert rm.returncode == 0, (rm.stdout, rm.stderr)
+        assert json.loads(rm.stdout)["smt"]["results"][0]["status"] == "proved_smt"
+
+        rbv = _run_forge("verify", "--smt", "--smt-domain", "bv64", "--proof-report", "json", wrap)
+        assert rbv.returncode == 1, (rbv.stdout, rbv.stderr)
+        bvr = json.loads(rbv.stdout)["smt"]["results"][0]
+        assert bvr["status"] == "counterexample" and bvr["domain"] == "bv64", bvr
+        assert bvr["inputs"]["x"] == (1 << 63) - 1, bvr
+
+        divz = _write(td, "divz.fg", (
+            "fn maybe_div(a: int, b: int) -> int\n"
+            "    ensures result == result\n"
+            "{\n"
+            "    return a / b;\n"
+            "}\n"
+        ))
+        rd = _run_forge("verify", "--smt", "--proof-report", "json", divz)
+        assert rd.returncode == 1, (rd.stdout, rd.stderr)
+        dr = json.loads(rd.stdout)["smt"]["results"][0]
+        assert dr["status"] == "counterexample" and dr["inputs"]["b"] == 0, dr
+
 
 def _test_method_contracts(td):
     ok_src = _write(td, "method_ok.fg", (

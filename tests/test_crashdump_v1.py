@@ -103,7 +103,7 @@ def run(args, cwd, timeout=120):
     env = dict(os.environ)
     env.pop("QASIDA_COMPILER", None)
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env, timeout=timeout)
+                          env=env, timeout=timeout, check=False)
 
 
 def check(name, ok, detail=""):
@@ -288,7 +288,7 @@ fn main() -> int {
 def has_disasm_call(path, symbol):
     """True when objdump -d shows a call to <symbol> in path."""
     r = subprocess.run(["objdump", "-d", path], capture_output=True,
-                       text=True, timeout=30)
+                       text=True, timeout=30, check=False)
     return "call" in r.stdout and f"<{symbol}>" in r.stdout
 
 
@@ -332,7 +332,7 @@ def text_range(path):
     (1st whitespace token).
     """
     r = subprocess.run(["readelf", "-S", path], capture_output=True,
-                       text=True, timeout=30)
+                       text=True, timeout=30, check=False)
     lines = r.stdout.split("\n")
     for i, line in enumerate(lines):
         if ".text" in line and "PROGBITS" in line:
@@ -349,7 +349,7 @@ def text_range(path):
 def text_size(path):
     """The `size` text column (all text sections); None on failure."""
     r = subprocess.run(["size", path], capture_output=True, text=True,
-                       timeout=30)
+                       timeout=30, check=False)
     lines = r.stdout.strip().split("\n")
     if len(lines) >= 2:
         try:
@@ -492,8 +492,8 @@ def main():
         print("native freestanding partial dump (stage C, both compilers)")
         for mode, prefix in (("hosted", []), ("python", ["--python"])):
             for tag, prog, msg in (
-                    ("fail", "fn main() -> int {\n  fail(\"boom\");\n"
-                             "  return 0;\n}\n", "boom"),
+                    ("fail", ("fn main() -> int {\n  fail(\"boom\");\n"
+                             "  return 0;\n}\n"), "boom"),
                     ("overflow", OVF_PROG, "integer overflow")):
                 path = write_prog(td, prog, f"fs_{tag}_C_{mode}.fg")
                 out = os.path.join(td, f"fs_{tag}_C_{mode}")
@@ -578,7 +578,8 @@ def main():
         check("stage B big32 hook builds", r.returncode == 0,
               f"err={r.stderr.strip()[:120]!r}")
         if r.returncode == 0:
-            s = open(spath).read()
+            with open(spath, encoding="utf-8") as sf:
+                s = sf.read()
             check("stage B big32 .s calls the hook",
                   "crash_handler:" in s
                   and "jal ra, crash_handler" in s)
@@ -613,7 +614,8 @@ def main():
         check("stage B big32 no-hook builds", r.returncode == 0,
               f"err={r.stderr.strip()[:120]!r}")
         if r.returncode == 0:
-            s = open(spath).read()
+            with open(spath, encoding="utf-8") as sf:
+                s = sf.read()
             check("stage B big32 no-hook .s has no hook call",
                   "crash_handler" not in s
                   and "jal ra, crash_handler" not in s)
@@ -645,7 +647,8 @@ def main():
         check("big32 no-fail builds", r.returncode == 0,
               f"err={r.stderr.strip()[:120]!r}")
         if r.returncode == 0:
-            s = open(spath).read()
+            with open(spath, encoding="utf-8") as sf:
+                s = sf.read()
             check("big32 no-fail: no crash dump in .s",
                   "forge_crash_dump" not in s and "forge_print_hex" not in s
                   and "qasida: crash" not in s)
@@ -657,7 +660,8 @@ def main():
         check("big32 float-print-only builds", r.returncode == 0,
               f"err={r.stderr.strip()[:120]!r}")
         if r.returncode == 0:
-            s = open(spath).read()
+            with open(spath, encoding="utf-8") as sf:
+                s = sf.read()
             check("big32 float-print-only: no crash dump in .s "
                   "(f2i fail path unreachable, addr 0)",
                   "forge_crash_dump" not in s
@@ -676,12 +680,14 @@ def main():
         check("kernel builds", r.returncode == 0,
               f"err={r.stderr.strip()[:200]!r}")
         if r.returncode == 0:
-            s = open(out + ".s").read()
+            with open(out + ".s", encoding="utf-8") as sf:
+                s = sf.read()
             check("kernel .s has no crash-dump code",
                   "forge_crash_dump" not in s
                   and "forge_print_hex" not in s
                   and "qasida: crash" not in s)
-            src = open(KERNEL).read()
+            with open(KERNEL, encoding="utf-8") as kf:
+                src = kf.read()
             check("kernel calls no fail()/assert() and has no f2i cast",
                   "fail(" not in src and "assert(" not in src
                   and " as int" not in src)

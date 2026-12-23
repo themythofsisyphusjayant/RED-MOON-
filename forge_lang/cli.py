@@ -161,6 +161,9 @@ def main(argv=None):
                    help="run native property-based fuzz harnesses derived from contracts")
     p.add_argument("--smt", action="store_true",
                    help="enable opt-in Z3 SMT escalation when z3-solver is installed")
+    p.add_argument("--smt-domain", choices=["mathematical_int", "bv64"],
+                   default="mathematical_int",
+                   help="Z3 integer domain (default: mathematical_int; bv64 catches int64 wraparound)")
     p.add_argument("--trials", type=int, default=64,
                    help="fuzz trials per contracted function (default: 64)")
     p.add_argument("--seed", type=int, default=1337,
@@ -545,6 +548,7 @@ def _cmd_verify(args):
         args.file,
         fuzz=args.fuzz,
         smt=args.smt,
+        smt_domain=args.smt_domain,
         trials=args.trials,
         seed=args.seed,
     )

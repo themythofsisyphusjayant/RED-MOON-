@@ -27,7 +27,7 @@ DEMO = os.path.join(ROOT, "examples", "backtrace_demo.fg")
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):
@@ -101,22 +101,22 @@ def main():
         # release message). The frame file is the temp program path.
         cases = [
             ("3-deep chain",
-             "fn helper() { fail(\"deep boom\"); }\n"
+             ("fn helper() { fail(\"deep boom\"); }\n"
              "fn middle() { helper(); }\n"
-             "fn main() -> int { middle(); return 0; }\n",
+             "fn main() -> int { middle(); return 0; }\n"),
              [("helper", 1), ("middle", 2), ("main", 3)],
              "qasida: deep boom\n",
              "qasida: deep boom\n"),
             ("fail at top level (single frame)",
-             "fn main() -> int {\n"
+             ("fn main() -> int {\n"
              "  fail(\"solo\");\n"
              "  return 0;\n"
-             "}\n",
+             "}\n"),
              [("main", 2)],
              "qasida: solo\n",
              "qasida: solo\n"),
             ("bounds fault in a helper",
-             "fn get(xs: [int], i: int) -> int {\n"
+             ("fn get(xs: [int], i: int) -> int {\n"
              "  return xs[i];\n"
              "}\n"
              "fn main() -> int {\n"
@@ -124,34 +124,34 @@ def main():
              "  let v: int = get(xs, 5);\n"
              "  println(v);\n"
              "  return 0;\n"
-             "}\n",
+             "}\n"),
              [("get", 2), ("main", 6)],
              "qasida: runtime error: array index out of bounds\n",
              "qasida: runtime error: array index out of bounds\n"),
             ("div-by-zero in a helper",
-             "fn divide(a: int, b: int) -> int {\n"
+             ("fn divide(a: int, b: int) -> int {\n"
              "  return a / b;\n"
              "}\n"
              "fn main() -> int {\n"
              "  println(divide(10, 0));\n"
              "  return 0;\n"
-             "}\n",
+             "}\n"),
              [("divide", 2), ("main", 5)],
              "qasida: runtime error: division by zero\n",
              "qasida: runtime error: division by zero\n"),
             ("assert failure",
-             "fn check(n: int) {\n"
+             ("fn check(n: int) {\n"
              "  assert(n > 0, \"n must be positive\");\n"
              "}\n"
              "fn main() -> int {\n"
              "  check(0);\n"
              "  return 0;\n"
-             "}\n",
+             "}\n"),
              [("check", 2), ("main", 5)],
              "qasida: assertion failed: n must be positive\n",
              "qasida: assertion failed: n must be positive\n"),
             ("recursion depth 5",
-             "fn down(n: int) {\n"
+             ("fn down(n: int) {\n"
              "  if n == 0 {\n"
              "    fail(\"bottom\");\n"
              "  }\n"
@@ -160,7 +160,7 @@ def main():
              "fn main() -> int {\n"
              "  down(4);\n"
              "  return 0;\n"
-             "}\n",
+             "}\n"),
              [("down", 3), ("down", 5), ("down", 5),
               ("down", 5), ("down", 5), ("main", 8)],
              "qasida: bottom\n",

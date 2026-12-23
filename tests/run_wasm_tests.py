@@ -39,12 +39,12 @@ def main():
         out = os.path.join("/tmp", os.path.basename(rel).replace(".fg", ".wasm"))
         proc = subprocess.run([sys.executable, os.path.join(ROOT, "forge.py"),
                                "emit-wasm", src, "-o", out],
-                              capture_output=True, text=True, cwd=ROOT)
+                              capture_output=True, text=True, cwd=ROOT, check=False)
         if proc.returncode != 0:
             failures.append(f"{rel}: emit-wasm failed: {proc.stderr}")
             continue
         proc = subprocess.run(["node", os.path.join(ROOT, "tools", "run_wasm.mjs"), out],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, check=False)
         got = proc.stdout.strip()
         if proc.returncode != 0 or got != expected:
             failures.append(f"{rel}: expected {expected}, got {got!r} err={proc.stderr[:200]}")
@@ -54,12 +54,12 @@ def main():
         proc = subprocess.run([sys.executable, os.path.join(ROOT, "forge.py"),
                                "emit-wasm", src, "--wit", os.path.join(ROOT, wit),
                                "-o", out],
-                              capture_output=True, text=True, cwd=ROOT)
+                              capture_output=True, text=True, cwd=ROOT, check=False)
         if proc.returncode != 0:
             failures.append(f"{rel} ({wit}): emit-wasm --wit failed: {proc.stderr}")
             continue
         proc = subprocess.run(["node", os.path.join(ROOT, "tools", "run_wasm.mjs"), out],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, check=False)
         got = proc.stdout.strip()
         if proc.returncode != 0 or got != expected:
             failures.append(f"{rel} ({wit}): expected {expected}, got {got!r} err={proc.stderr[:200]}")
@@ -68,7 +68,7 @@ def main():
                                "emit-wasm", os.path.join(ROOT, "examples/wasm/wit_add.fg"),
                                "--wit", os.path.join(ROOT, wit),
                                "-o", "/tmp/wit_bad.wasm"],
-                              capture_output=True, text=True, cwd=ROOT)
+                              capture_output=True, text=True, cwd=ROOT, check=False)
         if proc.returncode == 0 or needle not in proc.stderr:
             failures.append(f"{wit}: expected failure with {needle!r}, "
                             f"got rc={proc.returncode} err={proc.stderr[:200]!r}")

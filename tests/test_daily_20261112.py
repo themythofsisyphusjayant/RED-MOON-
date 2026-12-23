@@ -77,7 +77,7 @@ def run_demo(name, env_extra=None):
     if env_extra:
         env.update(env_extra)
     return subprocess.run(FORGE + ["run", os.path.join("examples", name + ".fg")],
-                          capture_output=True, text=True, cwd=ROOT, env=env)
+                          capture_output=True, text=True, cwd=ROOT, env=env, check=False)
 
 
 def main():

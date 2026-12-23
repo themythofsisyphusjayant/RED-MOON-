@@ -163,7 +163,7 @@ def build(td, name, src, args):
         f.write(src)
     out = os.path.join(td, name)
     r = subprocess.run(FORGE + args + ["-o", out, p],
-                       capture_output=True, text=True, cwd=ROOT)
+                       capture_output=True, text=True, cwd=ROOT, check=False)
     return r, out, p
 
 
@@ -173,19 +173,19 @@ def main():
         r, out, _ = build(td, "alias", PROG, ["build"])
         check("alias program builds", r.returncode == 0, r.stderr[-300:])
         if r.returncode == 0:
-            r2 = subprocess.run([out], capture_output=True, text=True)
+            r2 = subprocess.run([out], capture_output=True, text=True, check=False)
             check("alias results",
                   r2.stdout == "42\n7\nada\n36\n20\nbob\n5\n",
                   repr(r2.stdout))
         r, out, _ = build(td, "genalias", GENERIC_PROG, ["build"])
         check("generic alias builds", r.returncode == 0, r.stderr[-300:])
         if r.returncode == 0:
-            r2 = subprocess.run([out], capture_output=True, text=True)
+            r2 = subprocess.run([out], capture_output=True, text=True, check=False)
             check("generic alias result", r2.stdout == "42\n", repr(r2.stdout))
         r, out, _ = build(td, "enumalias", ENUM_PROG, ["build"])
         check("enum alias builds", r.returncode == 0, r.stderr[-300:])
         if r.returncode == 0:
-            r2 = subprocess.run([out], capture_output=True, text=True)
+            r2 = subprocess.run([out], capture_output=True, text=True, check=False)
             check("enum alias result", r2.stdout == "1\n", repr(r2.stdout))
         for name, src, needle in CASES:
             r, _, _ = build(td, "bad", src, ["build"])
@@ -193,16 +193,16 @@ def main():
                   (r.stdout + r.stderr), r.stderr[-200:])
         r, _, p = build(td, "alias", PROG, ["build"])
         r = subprocess.run(FORGE + ["fmt", p],
-                           capture_output=True, text=True, cwd=ROOT)
+                           capture_output=True, text=True, cwd=ROOT, check=False)
         check("fmt runs", r.returncode == 0, r.stderr[-200:])
         r = subprocess.run(FORGE + ["fmt", "--check", p],
-                           capture_output=True, text=True, cwd=ROOT)
+                           capture_output=True, text=True, cwd=ROOT, check=False)
         check("fmt idempotent", r.returncode == 0, r.stdout[-200:])
         r2 = subprocess.run(FORGE + ["build", "-o", os.path.join(td, "alias2"), p],
-                            capture_output=True, text=True, cwd=ROOT)
+                            capture_output=True, text=True, cwd=ROOT, check=False)
         if r2.returncode == 0:
             r3 = subprocess.run([os.path.join(td, "alias2")],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, check=False)
             check("formatted program still runs",
                   r3.stdout == "42\n7\nada\n36\n20\nbob\n5\n", repr(r3.stdout))
         else:

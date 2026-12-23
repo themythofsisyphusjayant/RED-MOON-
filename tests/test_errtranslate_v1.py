@@ -205,7 +205,7 @@ fn map_result_int_str(r: Result<str, ErrCode>) -> Result<str, str> {
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

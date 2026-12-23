@@ -200,7 +200,7 @@ def run(args, cwd, env=None):
     # The #50 slice found forge.py honors ambient
     # QASIDA_COMPILER; scrub it so "hosted" runs are hosted.
     e.pop("QASIDA_COMPILER", None)
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=e)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=e, check=False)
 
 
 def check(name, ok, detail=""):
@@ -249,7 +249,8 @@ def main():
                     "}\n")
         rr = run([sys.executable, os.path.join(ROOT, "forge.py"), "fmt", src], ROOT)
         total += 1
-        got = open(src).read()
+        with open(src, encoding="utf-8") as sf:
+            got = sf.read()
         want_fmt = ("fn add(a: int, b: int) -> int {\n"
                     "    return a + b;\n"
                     "}\n"

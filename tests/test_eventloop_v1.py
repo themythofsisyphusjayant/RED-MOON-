@@ -439,7 +439,7 @@ BACKEND_CASES = [
 
 def run(args, cwd):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          timeout=300)
+                          timeout=300, check=False)
 
 
 def check(name, ok, detail=""):
@@ -518,7 +518,7 @@ def main():
 
     print(f"eventloop: {total[0] - len(failures)}/{total[0]} PASS")
     if failures:
-        print("FAILURES: %s" % ", ".join(failures))
+        print("FAILURES: {}".format(", ".join(failures)))
         return 1
     print("ALL PASS")
     return 0

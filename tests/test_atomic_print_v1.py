@@ -33,7 +33,7 @@ def check(label, cond, detail=""):
 # Emitted C: multi-arg println is a single printf.
 r = subprocess.run(FORGE + ["--python", "emit",
                             "examples/scope_demo.fg"],
-                   capture_output=True, text=True, cwd=ROOT)
+                   capture_output=True, text=True, cwd=ROOT, check=False)
 check("emit rc", r.returncode == 0, r.stderr[:200])
 check("single printf format",
       'printf("%s %lld\\n", "worker done", n);' in r.stdout,
@@ -48,12 +48,12 @@ with tempfile.TemporaryDirectory() as td:
     r = subprocess.run(
         FORGE + ["build", "examples/scope_demo.fg", "-o", binp,
                  "--mode", "fast"],
-        capture_output=True, text=True, cwd=ROOT)
+        capture_output=True, text=True, cwd=ROOT, check=False)
     check("build rc", r.returncode == 0, r.stderr[-200:])
     bad = 0
     for _ in range(50):
         out = subprocess.run([binp], capture_output=True,
-                             text=True).stdout
+                             text=True, check=False).stdout
         if sorted(out.splitlines()) != ["after scope",
                                          "worker done 1",
                                          "worker done 2"]:

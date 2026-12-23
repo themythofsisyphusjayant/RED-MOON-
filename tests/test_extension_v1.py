@@ -196,52 +196,52 @@ fn main() { println(1); }
 
 ERROR_CASES = [
     ("opaque receiver rejected",
-     "trait Speak { fn say(self: Point) -> str; }\n"
+     ("trait Speak { fn say(self: Point) -> str; }\n"
      "struct Point { x: int }\n"
      "impl opaque Speak { fn hi(self) -> str { return \"hi\"; } }\n"
-     "fn main() { println(1); }\n",
+     "fn main() { println(1); }\n"),
      "extension methods on opaque types are not supported in v1"),
     ("enum receiver rejected",
-     "enum Color { Red, Green }\n"
+     ("enum Color { Red, Green }\n"
      "impl Color { fn hi(self) -> str { return \"hi\"; } }\n"
-     "fn main() { println(1); }\n",
+     "fn main() { println(1); }\n"),
      "extension methods on enum types are not supported in v1"),
     ("union receiver rejected",
-     "impl int | str { fn hi(self) -> str { return \"hi\"; } }\n"
-     "fn main() { println(1); }\n",
+     ("impl int | str { fn hi(self) -> str { return \"hi\"; } }\n"
+     "fn main() { println(1); }\n"),
      "extension methods on union types are not supported in v1"),
     ("tuple receiver rejected",
-     "impl (int, str) { fn hi(self) -> str { return \"hi\"; } }\n"
-     "fn main() { println(1); }\n",
+     ("impl (int, str) { fn hi(self) -> str { return \"hi\"; } }\n"
+     "fn main() { println(1); }\n"),
      "extension methods on tuple types are not supported in v1"),
     ("mut self rejected",
-     "impl int { fn bump(mut self) -> int { return self; } }\n"
-     "fn main() { println(1); }\n",
+     ("impl int { fn bump(mut self) -> int { return self; } }\n"
+     "fn main() { println(1); }\n"),
      "mut self is not supported in methods in v1"),
     ("extension drop rejected",
-     "impl int { fn drop(self) { println(self); } }\n"
-     "fn main() { println(1); }\n",
+     ("impl int { fn drop(self) { println(self); } }\n"
+     "fn main() { println(1); }\n"),
      "drop is a destructor hook, not an extension method in v1"),
     ("duplicate extension same file rejected",
-     "impl str { fn shout(self) -> str { return self; } }\n"
+     ("impl str { fn shout(self) -> str { return self; } }\n"
      "impl str { fn shout(self) -> str { return self + \"!\"; } }\n"
-     "fn main() { println(1); }\n",
+     "fn main() { println(1); }\n"),
      "duplicate extension method 'shout' for 'str'"),
     ("ambiguous generic vs concrete rejected",
-     "impl [T] { fn pick(self, d: T) -> T { return d; } }\n"
+     ("impl [T] { fn pick(self, d: T) -> T { return d; } }\n"
      "impl [int] { fn pick(self, d: int) -> int { return d; } }\n"
-     "fn main() { println([1].pick(2)); }\n",
+     "fn main() { println([1].pick(2)); }\n"),
      "call to method 'pick' on '[int]' is ambiguous"),
     ("no matching extension lists candidates",
-     "impl str { fn shout(self) -> str { return self; } }\n"
-     "fn main() { println(\"a\".shout(1)); }\n",
-     "no method 'shout' on 'str' matches (int); candidates: "
-     "impl str fn shout(self) -> str"),
+     ("impl str { fn shout(self) -> str { return self; } }\n"
+     "fn main() { println(\"a\".shout(1)); }\n"),
+     ("no method 'shout' on 'str' matches (int); candidates: "
+     "impl str fn shout(self) -> str")),
     ("reserved marker rejected",
-     "fn qasida_ext_foo() -> int { return 1; }\n"
-     "fn main() { println(1); }\n",
-     "contains 'qasida_ext', which is reserved for "
-     "extension-method mangling in v1"),
+     ("fn qasida_ext_foo() -> int { return 1; }\n"
+     "fn main() { println(1); }\n"),
+     ("contains 'qasida_ext', which is reserved for "
+     "extension-method mangling in v1")),
 ]
 
 BACKEND_PROG = """impl int { fn double(self) -> int { return self * 2; } }
@@ -254,7 +254,7 @@ def run(args, cwd, timeout=120):
     env.pop("QASIDA_COMPILER", None)
     env.pop("QASIDA_STRICT_PROOFS", None)
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env, timeout=timeout)
+                          env=env, timeout=timeout, check=False)
 
 
 def check(name, ok, detail=""):
@@ -325,8 +325,8 @@ def main():
 
     transitive = write_prog(multi, MAIN_TRANSITIVE, "main_transitive.fg")
     check_both_error("transitive-only import not visible", transitive,
-                     ["extension method 'double_sum' on 'Point' is "
-                      "defined in", "ext.fg", "not visible here"])
+                     [("extension method 'double_sum' on 'Point' is "
+                      "defined in"), "ext.fg", "not visible here"])
 
     write_prog(multi, EXT_COLLIDE_FG, "ext_collide.fg")
     collide = write_prog(multi, MAIN_COLLIDE, "main_collide.fg")
@@ -338,8 +338,8 @@ def main():
     write_prog(multi, EXT_B_FG, "ext_b.fg")
     dup = write_prog(multi, MAIN_DUP, "main_dup.fg")
     check_both_error("duplicate extension names both files", dup,
-                     ["duplicate extension method 'twice_sum' for "
-                      "'Point'", "ext_a.fg", "ext_b.fg"])
+                     [("duplicate extension method 'twice_sum' for "
+                      "'Point'"), "ext_a.fg", "ext_b.fg"])
 
     print("rejections (both compilers)")
     for name, prog, needle in ERROR_CASES:
@@ -349,10 +349,10 @@ def main():
     print("big32/wasm named rejection (both compilers)")
     path = write_prog(td, BACKEND_PROG, "backend.fg")
     for target, needle in (
-            ("emit-wasm", "wasm: trait method calls are not "
-                          "supported in v1"),
-            ("emit-big32", "big32: trait method calls need struct "
-                           "parameters, not supported in v1")):
+            ("emit-wasm", ("wasm: trait method calls are not "
+                          "supported in v1")),
+            ("emit-big32", ("big32: trait method calls need struct "
+                           "parameters, not supported in v1"))):
         for mode, prefix in (("hosted", []), ("python", ["--python"])):
             r = run(FORGE + prefix + [target, path], ROOT)
             check(f"{target} extension rejection ({mode})",

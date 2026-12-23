@@ -252,12 +252,12 @@ def main():
     # --stdout prints exactly the committed bytes.
     r = subprocess.run(
         [sys.executable, os.path.join(ROOT, "tools", "gen_specs.py"),
-         "--check"], capture_output=True, text=True, cwd=ROOT)
+         "--check"], capture_output=True, text=True, cwd=ROOT, check=False)
     check("CLI --check exits 0", r.returncode == 0,
           f"rc={r.returncode} out={r.stdout!r} err={r.stderr[:200]!r}")
     r = subprocess.run(
         [sys.executable, os.path.join(ROOT, "tools", "gen_specs.py"),
-         "--stdout"], capture_output=True, text=True, cwd=ROOT)
+         "--stdout"], capture_output=True, text=True, cwd=ROOT, check=False)
     check("CLI --stdout equals committed specs",
           r.returncode == 0 and r.stdout == committed,
           f"rc={r.returncode} err={r.stderr[:200]!r}")

@@ -79,10 +79,10 @@ def main():
             f.write(NATIVE_SRC)
         nout = os.path.join(td, "hex_native")
         r = subprocess.run(FORGE + ["build", "-o", nout, nsrc],
-                           capture_output=True, text=True, cwd=ROOT)
+                           capture_output=True, text=True, cwd=ROOT, check=False)
         check("native builds", r.returncode == 0, r.stderr[-300:])
         if r.returncode == 0:
-            r2 = subprocess.run([nout], capture_output=True, text=True)
+            r2 = subprocess.run([nout], capture_output=True, text=True, check=False)
             check("native values", r2.stdout == "255\n17\n4294967295\n",
                   repr(r2.stdout))
         ksrc = os.path.join(td, "hex_kernel.fg")
@@ -91,7 +91,7 @@ def main():
         kout = os.path.join(td, "hex_kernel")
         r = subprocess.run(FORGE + ["build", "--target", "big32",
                                     "--freestanding", "-o", kout, ksrc],
-                           capture_output=True, text=True, cwd=ROOT)
+                           capture_output=True, text=True, cwd=ROOT, check=False)
         check("kernel builds freestanding big32", r.returncode == 0,
               r.stderr[-300:])
         if r.returncode == 0:
@@ -107,7 +107,7 @@ def main():
             f.write("fn main() {\n  println(0x);\n}\n")
         r = subprocess.run(FORGE + ["build", "-o", os.path.join(td, "bad"),
                                     bad], capture_output=True, text=True,
-                           cwd=ROOT)
+                           cwd=ROOT, check=False)
         check("bare 0x rejected", r.returncode != 0 and "hex digit" in
               (r.stdout + r.stderr), r.stderr[-200:])
     if FAILURES:

@@ -101,7 +101,7 @@ def run(args, cwd, timeout=120):
     env = dict(os.environ)
     env.pop("QASIDA_COMPILER", None)
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env, timeout=timeout)
+                          env=env, timeout=timeout, check=False)
 
 
 def check(name, ok, detail=""):
@@ -176,12 +176,14 @@ def main():
     check("big32 freestanding builds", r.returncode == 0,
           f"rc={r.returncode} err={r.stderr.strip()[:120]!r}")
     if r.returncode == 0 and os.path.exists(spath):
-        s = open(spath).read()
+        with open(spath, encoding="utf-8") as sf:
+            s = sf.read()
         fence_count = s.count("    fence\n")
         check(".s contains 'fence' twice", fence_count == 2,
               f"count={fence_count}")
     if r.returncode == 0 and os.path.exists(hexpath):
-        words = {w.strip().lower() for w in open(hexpath) if w.strip()}
+        with open(hexpath, encoding="utf-8") as hf:
+            words = {w.strip().lower() for w in hf if w.strip()}
         check(".hex has fence encoding 0x0ff0000f", "0ff0000f" in words)
     if os.path.exists(MODEL) and r.returncode == 0 and os.path.exists(hexpath):
         sys.path.insert(0, MODEL_DIR)
@@ -252,7 +254,7 @@ def main():
     with open(probe, "w") as f:
         f.write(
             "import sys\n"
-            "sys.path.insert(0, %r)\n"
+            f"sys.path.insert(0, {ROOT!r})\n"
             "from forge_lang.parser import parse\n"
             "from forge_lang.checker import check, make_target\n"
             "from forge_lang.infer import infer_types\n"
@@ -264,7 +266,7 @@ def main():
             "    check(prog, target=make_target('wasm'), freestanding=False)\n"
             "    outs.append(generate_wasm(prog, infer_types(prog)))\n"
             "print('IDENTICAL' if outs[0] == outs[1] else 'DIFFERENT')\n"
-            "print('BYTES', len(outs[0]), len(outs[1]))\n" % ROOT)
+            "print('BYTES', len(outs[0]), len(outs[1]))\n")
     r = run([sys.executable, probe], ROOT)
     check("wasm fence emits nothing (byte-identical with/without)",
           "IDENTICAL" in r.stdout,
@@ -275,9 +277,11 @@ def main():
     r = run(FORGE + ["fmt", "--check", path], ROOT)
     check("fmt --check passes on fence code", r.returncode == 0,
           f"rc={r.returncode} err={r.stderr.strip()[:120]!r}")
-    before = open(path).read()
+    with open(path, encoding="utf-8") as pf:
+        before = pf.read()
     r = run(FORGE + ["fmt", path], ROOT)
-    after = open(path).read()
+    with open(path, encoding="utf-8") as pf:
+        after = pf.read()
     check("fmt rewrite is idempotent on fence code",
           r.returncode == 0 and before == after,
           f"rc={r.returncode}")

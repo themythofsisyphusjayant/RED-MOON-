@@ -471,7 +471,7 @@ def run(args, cwd, env=None):
     # The #50 slice found forge.py honors ambient
     # QASIDA_COMPILER; scrub it so "hosted" runs are hosted.
     e.pop("QASIDA_COMPILER", None)
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=e)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=e, check=False)
 
 
 def check(name, ok, detail=""):
@@ -545,7 +545,7 @@ def main():
                 failures.append(f"{name} emits")
                 continue
             rn = subprocess.run(["node", os.path.join(ROOT, "tools", "run_wasm.mjs"), out],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, check=False)
             if not check(name, rn.returncode == 0 and rn.stdout.strip() == want,
                          f"got {rn.stdout.strip()!r} err={rn.stderr[:200]!r}"):
                 failures.append(name)

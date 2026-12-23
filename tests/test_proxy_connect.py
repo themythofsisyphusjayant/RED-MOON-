@@ -35,7 +35,7 @@ PROXY_VARS = ("https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY",
 
 
 def sh(*args, cwd):
-    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
     if r.returncode != 0:
         raise RuntimeError(f"{args} failed: {r.stderr.strip()}")
     return r
@@ -89,8 +89,8 @@ class TLSServer(threading.Thread):
                 payload = f"HTTP/1.0 200 OK\r\nContent-Length: {len(BODY)}\r\n\r\n{BODY}"
                 conn.sendall(payload.encode())
                 conn.close()
-            except Exception:
-                pass
+            except OSError:
+                break
 
     def stop(self):
         self.stop_flag = True
@@ -176,8 +176,8 @@ class ProxyServer(threading.Thread):
             t2.start()
             t1.join()
             t2.join()
-        except Exception:
-            pass
+        except OSError:
+            return
         finally:
             try:
                 conn.close()
@@ -194,7 +194,7 @@ def run_case(binary, env_extra, d):
     env["SSL_CERT_FILE"] = os.path.join(d, "ca.pem")
     env.update(env_extra)
     r = subprocess.run([binary], capture_output=True, text=True,
-                       timeout=30, env=env)
+                       timeout=30, env=env, check=False)
     return r
 
 
@@ -228,7 +228,7 @@ def main():
             binary = os.path.join(d, "getbin")
             r = subprocess.run([sys.executable, os.path.join(ROOT, "forge.py"),
                                 "build", prog, "-o", binary],
-                               capture_output=True, text=True, cwd=ROOT)
+                               capture_output=True, text=True, cwd=ROOT, check=False)
             if r.returncode != 0:
                 print("BUILD FAILED:", r.stdout, r.stderr)
                 return 1

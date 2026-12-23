@@ -61,7 +61,7 @@ endmodule
 
 
 def run(cmd, cwd=None):
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+    return subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, check=False)
 
 
 def main():

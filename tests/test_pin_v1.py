@@ -22,46 +22,46 @@ EXPECTED = "2\n2\n25\n3\n65\n9\n3\n"
 # (name, program, expected stdout) — must run clean.
 OK_CASES = [
     ("scalar element through an owned field",
-     "struct B { vals: [int]; tag: int; }\nfn main() {\n"
+     ("struct B { vals: [int]; tag: int; }\nfn main() {\n"
      "  let b: B = B { vals: [1, 2], tag: 2 };\n"
-     "  pin(b);\n  println(b.vals[1]);\n}\n",
+     "  pin(b);\n  println(b.vals[1]);\n}\n"),
      "2\n"),
     ("scalar field write and read of pinned struct",
-     "struct B { vals: [int]; tag: int; }\nfn main() {\n"
+     ("struct B { vals: [int]; tag: int; }\nfn main() {\n"
      "  let mut b: B = B { vals: [1], tag: 2 };\n"
-     "  pin(b);\n  b.tag = 5;\n  println(b.tag);\n}\n",
+     "  pin(b);\n  b.tag = 5;\n  println(b.tag);\n}\n"),
      "5\n"),
     ("nested scalar read",
-     "struct I { x: int; }\nstruct O { inner: I; }\nfn main() {\n"
+     ("struct I { x: int; }\nstruct O { inner: I; }\nfn main() {\n"
      "  let o: O = O { inner: I { x: 4 } };\n"
-     "  pin(o);\n  println(o.inner.x);\n}\n",
+     "  pin(o);\n  println(o.inner.x);\n}\n"),
      "4\n"),
     ("pin of a parameter",
-     "fn use_it(n: [int]) -> int {\n  pin(n);\n  return n[0];\n}\n"
-     "fn main() {\n  println(use_it([8]));\n}\n",
+     ("fn use_it(n: [int]) -> int {\n  pin(n);\n  return n[0];\n}\n"
+     "fn main() {\n  println(use_it([8]));\n}\n"),
      "8\n"),
     ("pin in an else branch, scalar read after",
-     "fn main() {\n  let a = [1];\n  if false {\n"
+     ("fn main() {\n  let a = [1];\n  if false {\n"
      "    println(0);\n  } else {\n    pin(a);\n  }\n"
-     "  println(a[0]);\n}\n",
+     "  println(a[0]);\n}\n"),
      "1\n"),
     ("pin inside a loop body, scalar read after",
-     "fn main() {\n  let mut a = [1, 2];\n  let mut i = 0;\n"
+     ("fn main() {\n  let mut a = [1, 2];\n  let mut i = 0;\n"
      "  while i < 1 {\n    pin(a);\n    i = i + 1;\n  }\n"
-     "  println(a[0]);\n}\n",
+     "  println(a[0]);\n}\n"),
      "1\n"),
     ("shadowing a pinned binding",
-     "fn main() {\n  let a = [1];\n  pin(a);\n  if true {\n"
+     ("fn main() {\n  let a = [1];\n  pin(a);\n  if true {\n"
      "    let a = [9];\n    println(a[0]);\n  }\n"
-     "  println(a[0]);\n}\n",
+     "  println(a[0]);\n}\n"),
      "9\n1\n"),
     ("refcount of a pinned array",
      "fn main() {\n  let a = [1, 2];\n  pin(a);\n  println(refcount(a));\n}\n",
      "1\n"),
     ("for over a pinned nested array",
-     "fn main() {\n  let a = [[1, 2], [3, 4]];\n  pin(a);\n"
+     ("fn main() {\n  let a = [[1, 2], [3, 4]];\n  pin(a);\n"
      "  let mut t = 0;\n  for row in a {\n    t = t + row[0];\n  }\n"
-     "  println(t);\n}\n",
+     "  println(t);\n}\n"),
      "4\n"),
 ]
 
@@ -74,12 +74,12 @@ REJECT_CASES = [
      "fn main() {\n  let a = [1];\n  pin(a);\n  let b = a;\n}\n",
      "use of pinned value 'a'"),
     ("copy via call argument",
-     "fn f(x: [int]) -> int { return x[0]; }\nfn main() {\n"
-     "  let a = [1];\n  pin(a);\n  println(f(a));\n}\n",
+     ("fn f(x: [int]) -> int { return x[0]; }\nfn main() {\n"
+     "  let a = [1];\n  pin(a);\n  println(f(a));\n}\n"),
      "use of pinned value 'a'"),
     ("return of pinned",
-     "fn f() -> [int] {\n  let a = [1];\n  pin(a);\n  return a;\n}\n"
-     "fn main() {\n  println(f()[0]);\n}\n",
+     ("fn f() -> [int] {\n  let a = [1];\n  pin(a);\n  return a;\n}\n"
+     "fn main() {\n  println(f()[0]);\n}\n"),
      "use of pinned value 'a'"),
     ("reassign pinned",
      "fn main() {\n  let mut a = [1];\n  pin(a);\n  a = [2];\n}\n",
@@ -88,9 +88,9 @@ REJECT_CASES = [
      "fn main() {\n  let mut a = [1];\n  pin(a);\n  push(a, 2);\n}\n",
      "cannot push to pinned value 'a'"),
     ("owned field read",
-     "struct B { vals: [int]; tag: int; }\nfn main() {\n"
+     ("struct B { vals: [int]; tag: int; }\nfn main() {\n"
      "  let b: B = B { vals: [1], tag: 2 };\n"
-     "  pin(b);\n  let v = b.vals;\n}\n",
+     "  pin(b);\n  let v = b.vals;\n}\n"),
      "use of pinned value 'b'"),
     ("owned element read",
      "fn main() {\n  let a = [[1], [2]];\n  pin(a);\n  let b = a[0];\n}\n",
@@ -108,35 +108,35 @@ REJECT_CASES = [
      "fn main() {\n  let a = [1];\n  let b = move(a);\n  pin(a);\n}\n",
      "cannot pin moved value 'a'"),
     ("pin of for-loop variable",
-     "fn main() {\n  let xs = [[1], [2]];\n  for x in xs {\n"
-     "    pin(x);\n  }\n}\n",
+     ("fn main() {\n  let xs = [[1], [2]];\n  for x in xs {\n"
+     "    pin(x);\n  }\n}\n"),
      "pin of a for-loop variable"),
     ("move a field of pinned",
-     "struct B { vals: [int]; tag: int; }\nfn main() {\n"
+     ("struct B { vals: [int]; tag: int; }\nfn main() {\n"
      "  let b: B = B { vals: [1], tag: 2 };\n"
-     "  pin(b);\n  let v = move(b.vals);\n}\n",
+     "  pin(b);\n  let v = move(b.vals);\n}\n"),
      "cannot move a field of pinned value 'b'"),
     ("method call on pinned",
-     "struct B { tag: int; }\nimpl B {\n"
+     ("struct B { tag: int; }\nimpl B {\n"
      "  fn get(b: B) -> int { return b.tag; }\n}\n"
      "fn main() {\n  let b: B = B { tag: 7 };\n"
-     "  pin(b);\n  println(b.get());\n}\n",
+     "  pin(b);\n  println(b.get());\n}\n"),
      "use of pinned value 'b'"),
     ("pin of a struct with a drop method",
-     "struct B { tag: int; }\nimpl B {\n"
+     ("struct B { tag: int; }\nimpl B {\n"
      "  fn drop(b: B) { println(b.tag); }\n}\n"
-     "fn main() {\n  let b: B = B { tag: 7 };\n  pin(b);\n}\n",
+     "fn main() {\n  let b: B = B { tag: 7 };\n  pin(b);\n}\n"),
      "cannot pin a value of struct 'B' with a drop method"),
     ("pin in a branch, then move after",
-     "fn main() {\n  let a = [1];\n  if true {\n    pin(a);\n  }\n"
-     "  let b = move(a);\n}\n",
+     ("fn main() {\n  let a = [1];\n  if true {\n    pin(a);\n  }\n"
+     "  let b = move(a);\n}\n"),
      "cannot move pinned value 'a'"),
     ("pin used as a value",
      "fn main() {\n  let a = [1];\n  let b = pin(a);\n}\n",
      "can only be used as a statement"),
     ("pin of a field",
-     "struct B { vals: [int]; tag: int; }\nfn main() {\n"
-     "  let b: B = B { vals: [1], tag: 2 };\n  pin(b.vals);\n}\n",
+     ("struct B { vals: [int]; tag: int; }\nfn main() {\n"
+     "  let b: B = B { vals: [1], tag: 2 };\n  pin(b.vals);\n}\n"),
      "pin needs a variable"),
     ("string index of pinned",
      "fn main() {\n  let s = \"hi\";\n  pin(s);\n  println(s[0]);\n}\n",
@@ -145,7 +145,7 @@ REJECT_CASES = [
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

@@ -97,11 +97,11 @@ ROUTES = [
 
 LEGIT = [
     ("endorsed command",
-     'import "untrusted.fg";\n'
+     ('import "untrusted.fg";\n'
      'fn ok_cmd(s: str) -> bool { return s == "ls"; }\n'
      'fn main() -> int { let u: Untrusted<str> = '
      'untrusted(http_get("http://x"), "web"); '
-     'println(run_command(endorse(u, ok_cmd))); return 0; }'),
+     'println(run_command(endorse(u, ok_cmd))); return 0; }')),
     ("literal command",
      'fn main() -> int { println(run_command("ls")); return 0; }'),
     ("untrusted printed (data position)",
@@ -109,15 +109,15 @@ LEGIT = [
     ("untrusted length only",
      'fn main() -> int { println(len(http_get("http://x"))); return 0; }'),
     ("endorsed write",
-     'import "untrusted.fg";\n'
+     ('import "untrusted.fg";\n'
      'fn ok_text(s: str) -> bool { return len(s) < 100; }\n'
      'fn main() -> int { let u: Untrusted<str> = '
      'untrusted(read_file("in.txt"), "file"); '
      'println(write_file("out.txt", endorse(u, ok_text))); '
-     'return 0; }'),
+     'return 0; }')),
     ("helper sink called with literal",
-     'fn run_it(c: str) -> int { return run_command(c); }\n'
-     'fn main() -> int { println(run_it("ls")); return 0; }'),
+     ('fn run_it(c: str) -> int { return run_command(c); }\n'
+     'fn main() -> int { println(run_it("ls")); return 0; }')),
 ]
 
 
@@ -130,7 +130,7 @@ def run_check(td, src):
     return subprocess.run(
         FORGE + ["check", "--untrusted", path],
         cwd=ROOT, capture_output=True, text=True, env=env,
-        timeout=120)
+        timeout=120, check=False)
 
 
 def check(name, ok, detail=""):

@@ -65,26 +65,26 @@ CASES = [
      "fn main() {\n  let m: [[int; 2]; 2] = [[1, 2], [3]];\n  println(m[0][0]);\n}\n",
      "needs 2 elements, got 1"),
     ("wrong inner size is a different type",
-     "fn main() {\n  let m: [[int; 2]; 2] = [[1, 2], [3, 4]];\n"
-     "  let n: [[int; 3]; 2] = m;\n  println(n[0][0]);\n}\n",
+     ("fn main() {\n  let m: [[int; 2]; 2] = [[1, 2], [3, 4]];\n"
+     "  let n: [[int; 3]; 2] = m;\n  println(n[0][0]);\n}\n"),
      "declared [[int; 3]; 2] but initialised with [[int; 2]; 2]"),
     ("inner element type mismatch still rejected",
-     "fn main() {\n  let m: [[int; 2]; 2] = [[1, 2], [3, \"x\"]];\n"
-     "  println(m[0][0]);\n}\n",
+     ("fn main() {\n  let m: [[int; 2]; 2] = [[1, 2], [3, \"x\"]];\n"
+     "  println(m[0][0]);\n}\n"),
      "array literal elements must all have the same type"),
     ("dynamic outer with sized inner count mismatch",
      "fn main() {\n  let d: [[int; 2]] = [[1, 2], [3]];\n  println(d[0][0]);\n}\n",
      "needs 2 elements, got 1"),
     ("return position nested sized literal",
-     "fn make() -> [[int; 2]; 2] {\n  return [[1, 2]];\n}\n"
-     "fn main() {\n  println(make()[0][0]);\n}\n",
+     ("fn make() -> [[int; 2]; 2] {\n  return [[1, 2]];\n}\n"
+     "fn main() {\n  println(make()[0][0]);\n}\n"),
      "needs 2 elements, got 1"),
 ]
 
 
 def run(args, cwd):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          timeout=60)
+                          timeout=60, check=False)
 
 
 def check(name, ok, detail=""):

@@ -98,7 +98,7 @@ def run(args, stdin=""):
     env.pop("QASIDA_COMPILER", None)
     return subprocess.run(args, capture_output=True, text=True,
                           cwd=ROOT, env=env, timeout=180,
-                          input=stdin)
+                          input=stdin, check=False)
 
 
 def main():

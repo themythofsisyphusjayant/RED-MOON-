@@ -44,32 +44,32 @@ OK_CASES = [
      "fn main() {\n  let n: [[int]] = [[1, 2], [3, 4]];\n  println(n[1][0]);\n}\n",
      "3\n"),
     ("struct with array and str fields",
-     "struct Bag { vals: [int]; name: str; }\nfn main() {\n"
+     ("struct Bag { vals: [int]; name: str; }\nfn main() {\n"
      "  let bag: Bag = Bag { vals: [10, 20], name: \"bag\" };\n"
-     "  println(bag.vals[1]);\n  println(bag.name);\n}\n",
+     "  println(bag.vals[1]);\n  println(bag.name);\n}\n"),
      "20\nbag\n"),
     ("tuple with str element",
-     "fn main() {\n  let t: (int, str) = (7, \"seven\");\n"
-     "  println(t.0);\n  println(t.1);\n}\n",
+     ("fn main() {\n  let t: (int, str) = (7, \"seven\");\n"
+     "  println(t.0);\n  println(t.1);\n}\n"),
      "7\nseven\n"),
     ("block-scoped free",
      "fn main() {\n  if true {\n    let a: [int] = [5, 6];\n    println(a[1]);\n  }\n  println(0);\n}\n",
      "6\n0\n"),
     ("function parameter freed at fn end",
-     "fn first(xs: [int]) -> int { return xs[0]; }\nfn main() {\n"
-     "  println(first([8, 9]));\n}\n",
+     ("fn first(xs: [int]) -> int { return xs[0]; }\nfn main() {\n"
+     "  println(first([8, 9]));\n}\n"),
      "8\n"),
     ("shared array freed twice, no crash",
-     "fn main() {\n  let a: [int] = [1, 2];\n  let b = a;\n"
-     "  println(a[0] + b[1]);\n}\n",
+     ("fn main() {\n  let a: [int] = [1, 2];\n  let b = a;\n"
+     "  println(a[0] + b[1]);\n}\n"),
      "3\n"),
     ("string concat temp freed",
      "fn main() {\n  let s: str = \"ab\" + \"cd\";\n  println(s);\n}\n",
      "abcd\n"),
     ("read_bytes temp freed",
-     "fn main() {\n  let wrote: bool = write_file(\"/tmp/zero_free_probe.bin\", \"Hi\");\n"
+     ("fn main() {\n  let wrote: bool = write_file(\"/tmp/zero_free_probe.bin\", \"Hi\");\n"
      "  let bs: [int] = read_bytes(\"/tmp/zero_free_probe.bin\");\n"
-     "  println(bs[0]);\n}\n",
+     "  println(bs[0]);\n}\n"),
      "72\n"),
 ]
 
@@ -136,7 +136,7 @@ int main(void) {
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

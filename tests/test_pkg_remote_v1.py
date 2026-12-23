@@ -41,6 +41,7 @@ import hashlib
 import io
 import json
 import os
+import pathlib
 import socket
 import subprocess
 import sys
@@ -210,7 +211,7 @@ def _wait_up(url, timeout=10.0):
         try:
             with opener.open(url, timeout=1) as resp:
                 return resp.status, resp.read().decode()
-        except Exception as e:  # noqa: BLE001 - server not up yet
+        except OSError as e:
             last = e
             time.sleep(0.1)
     return None, repr(last)
@@ -224,7 +225,7 @@ def _start_serve_thread(argv, cwd):
         try:
             result["rc"] = pkgmod.dispatch(list(argv),
                                            os.path.join(ROOT, "forge.py"), cwd)
-        except Exception as e:  # noqa: BLE001 - captured for the test
+        except Exception as e:  # noqa: BLE001 — captures thread error for test assertion
             result["error"] = repr(e)
 
     th = threading.Thread(target=_run, daemon=True)
@@ -274,18 +275,18 @@ def main():
         server, base = serve(hashing_handler(reg))
         try:
             consumer = make_consumer(td, "c_a")
-            rc, out, err = call(["add-remote", base, "demo@0.1.0"], consumer)
+            rc, _out, err = call(["add-remote", base, "demo@0.1.0"], consumer)
             t("(a) add-remote succeeds with hashes", rc == 0, err.strip())
             t("(a) no 'no hashes' warning when hashes present",
               "no file hashes" not in err, err.strip())
             vend = os.path.join(consumer, "vendor", "demo")
             t("(a) lib.fg vendored byte-identical",
               os.path.isfile(os.path.join(vend, "lib.fg")) and
-              open(os.path.join(vend, "lib.fg"), "rb").read() == LIB_FG.encode(),
+              pathlib.Path(vend, "lib.fg").read_bytes() == LIB_FG.encode(),
               "")
             t("(a) util.fg vendored byte-identical",
               os.path.isfile(os.path.join(vend, "util.fg")) and
-              open(os.path.join(vend, "util.fg"), "rb").read() == UTIL_FG.encode(),
+              pathlib.Path(vend, "util.fg").read_bytes() == UTIL_FG.encode(),
               "")
             rc, _o, err = call(["lock"], consumer)
             t("(a) pkg lock works on verified vendor", rc == 0, err.strip())
@@ -319,7 +320,7 @@ def main():
             t("(c) hashless server -> loud warning printed",
               "WARNING" in err and "no file hashes" in err, err.strip())
             t("(c) files still vendored byte-identical",
-              open(os.path.join(consumer_c, "vendor", "demo", "lib.fg"), "rb").read()
+              pathlib.Path(consumer_c, "vendor", "demo", "lib.fg").read_bytes()
               == LIB_FG.encode(), "")
         finally:
             server.shutdown()
@@ -339,7 +340,7 @@ def main():
             t("(d) ftp:// _http_json raises ForgeError", False, "no error raised")
         except ForgeError as e:
             t("(d) ftp:// _http_json raises ForgeError", "scheme" in str(e), str(e))
-        except Exception as e:  # noqa: BLE001 - any other error is a failure
+        except Exception as e:  # noqa: BLE001 — test reports any wrong exception type
             t("(d) ftp:// _http_json raises ForgeError", False, repr(e))
 
         # ---- (e): token + http:// non-localhost -> refused, nothing sent ----
@@ -451,11 +452,10 @@ def main():
         r = subprocess.run([sys.executable,
                             os.path.join(ROOT, "tools", "make_static_registry.py"),
                             local_reg, static_out],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         t("(h) make_static_registry.py runs", r.returncode == 0, r.stderr.strip())
-        manifest = json.load(open(os.path.join(static_out, "packages.json"),
-                                  encoding="utf-8"))
-        entry = [p for p in manifest["packages"] if p["name"] == "demo"][0]
+        manifest = json.loads(pathlib.Path(static_out, "packages.json").read_text(encoding="utf-8"))
+        entry = next(p for p in manifest["packages"] if p["name"] == "demo")
         want_lib = hashlib.sha256(LIB_FG.encode()).hexdigest()
         t("(h) packages.json has hashes matching the files",
           entry.get("hashes", {}).get("0.1.0", {}).get("lib.fg") == want_lib and
@@ -472,8 +472,7 @@ def main():
                                consumer_h)
             t("(h) add-static verifies hashes and vendors", rc == 0, err.strip())
             t("(h) static lib.fg vendored byte-identical",
-              open(os.path.join(consumer_h, "vendor", "demo", "lib.fg"),
-                   "rb").read() == LIB_FG.encode(), "")
+              pathlib.Path(consumer_h, "vendor", "demo", "lib.fg").read_bytes() == LIB_FG.encode(), "")
             # Tamper with a static file -> refused, nothing vendored.
             with open(os.path.join(static_out, "packages", "demo", "0.1.0",
                                    "lib.fg"), "w", encoding="utf-8") as f:
@@ -493,7 +492,7 @@ def main():
 
         # ---- shipped registry-static/packages.json hashes match its tree ----
         shipped = os.path.join(ROOT, "registry-static", "packages.json")
-        data = json.load(open(shipped, encoding="utf-8"))
+        data = json.loads(pathlib.Path(shipped).read_text(encoding="utf-8"))
         all_ok, checked = True, 0
         for pkg_entry in data["packages"]:
             for version, fnames in pkg_entry["files"].items():

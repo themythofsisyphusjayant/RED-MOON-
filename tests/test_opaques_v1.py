@@ -93,9 +93,9 @@ CASES = [
      "fn main() { println(1); }\n",
      "opaque struct fields are not supported"),
     ("opaque trait with no implementations",
-     "trait Empty { fn f() -> int; }\n"
+     ("trait Empty { fn f() -> int; }\n"
      "fn use(x: opaque Empty) -> int { return 1; }\n"
-     "fn main() { println(1); }\n",
+     "fn main() { println(1); }\n"),
      "opaque Empty"),
     ("match on opaque",
      TRAIT + "fn make() -> opaque Shape {\n  return Rect { w: 3, h: 4 };\n}\n"
@@ -114,7 +114,7 @@ CASES = [
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

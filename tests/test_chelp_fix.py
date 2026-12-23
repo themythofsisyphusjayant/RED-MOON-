@@ -44,35 +44,35 @@ sys.path.insert(0, ROOT)
 
 PROGS = [
     ("var_sole",
-     "fn main() {\n"
+     ("fn main() {\n"
      "  let d = [72, 105];\n"
      "  let ok = write_bytes(\"/tmp/chelp_var.bin\", d);\n"
      "  println(ok);\n"
      "  println(d[0]);\n"
      "  println(len(d));\n"
-     "}\n",
+     "}\n"),
      "true\n72\n2\n"),
     ("var_shared",
-     "fn main() {\n"
+     ("fn main() {\n"
      "  let d = [1, 2];\n"
      "  let e = d;\n"
      "  let ok = write_bytes(\"/tmp/chelp_shared.bin\", d);\n"
      "  println(ok);\n"
      "  println(e[0]);\n"
      "  println(e[1]);\n"
-     "}\n",
+     "}\n"),
      "true\n1\n2\n"),
     ("fresh",
-     "fn main() {\n"
+     ("fn main() {\n"
      "  let ok = write_bytes(\"/tmp/chelp_fresh.bin\", [72, 105]);\n"
      "  println(ok);\n"
      "  let back = read_bytes(\"/tmp/chelp_fresh.bin\");\n"
      "  println(back[0]);\n"
      "  println(back[1]);\n"
-     "}\n",
+     "}\n"),
      "true\n72\n105\n"),
     ("field",
-     "struct Bag {\n"
+     ("struct Bag {\n"
      "  items: [int];\n"
      "}\n"
      "fn main() {\n"
@@ -80,32 +80,32 @@ PROGS = [
      "  let ok = write_bytes(\"/tmp/chelp_field.bin\", b.items);\n"
      "  println(ok);\n"
      "  println(b.items[0]);\n"
-     "}\n",
+     "}\n"),
      "true\n7\n"),
     ("move_arg",
-     "fn main() {\n"
+     ("fn main() {\n"
      "  let d = [72, 105];\n"
      "  let ok = write_bytes(\"/tmp/chelp_move.bin\", move(d));\n"
      "  println(ok);\n"
      "  let back = read_bytes(\"/tmp/chelp_move.bin\");\n"
      "  println(back[0]);\n"
-     "}\n",
+     "}\n"),
      "true\n72\n"),
     ("nested_elem",
-     "fn main() {\n"
+     ("fn main() {\n"
      "  let m = [[9, 8], [7, 6]];\n"
      "  let ok = write_bytes(\"/tmp/chelp_nested.bin\", m[0]);\n"
      "  println(ok);\n"
      "  println(m[0][0]);\n"
      "  println(m[1][0]);\n"
-     "}\n",
+     "}\n"),
      "true\n9\n7\n"),
 ]
 
 
 def run(args, cwd):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          timeout=30)
+                          timeout=30, check=False)
 
 
 def check(name, ok, detail=""):

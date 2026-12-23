@@ -81,7 +81,7 @@ def req_json(port, method, path, obj=None, headers=None, host="127.0.0.1"):
     status, raw = req(port, method, path, body=body, headers=hdrs, host=host)
     try:
         parsed = json.loads(raw.decode())
-    except Exception:
+    except (ValueError, UnicodeDecodeError):
         parsed = None
     return status, parsed, raw
 
@@ -109,8 +109,9 @@ def wait_health(port, host="127.0.0.1", timeout=10):
             status, _ = req(port, "GET", "/health", host=host)
             if status == 200:
                 return True
-        except Exception:
-            pass
+        except OSError:
+            time.sleep(0.1)
+            continue
         time.sleep(0.1)
     return False
 
@@ -130,7 +131,7 @@ def stop_cli(proc):
         proc.terminate()
         _, err = proc.communicate(timeout=10)
         return err.decode(errors="replace")
-    except Exception:
+    except subprocess.TimeoutExpired:
         proc.kill()
         _, err = proc.communicate(timeout=10)
         return err.decode(errors="replace")
@@ -321,7 +322,7 @@ def _run_all(td, root, port, failures):
         down = True
         try:
             req(port3, "GET", "/health", host="127.0.0.1")
-        except Exception:
+        except OSError:
             down = True
         else:
             down = False

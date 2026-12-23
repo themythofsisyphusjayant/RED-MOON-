@@ -126,7 +126,7 @@ FAIL_CASES = [
 
 def run(args, cwd, env=None):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env)
+                          env=env, check=False)
 
 
 def check(name, ok, detail=""):

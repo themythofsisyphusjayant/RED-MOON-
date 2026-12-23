@@ -86,7 +86,7 @@ def run_diff(td, old_src, new_src):
     return subprocess.run(
         FORGE + ["check", "--capability-diff", old, new],
         cwd=ROOT, capture_output=True, text=True, env=env,
-        timeout=120)
+        timeout=120, check=False)
 
 
 def check(name, ok, detail=""):

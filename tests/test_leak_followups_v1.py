@@ -524,7 +524,7 @@ a
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):
@@ -610,28 +610,28 @@ def main():
                          prefix + ["emit", p], ROOT)
                 if em.returncode != 0:
                     check(f"asan {name} ({mode})", False,
-                          "emit rc=%d" % em.returncode)
+                          f"emit rc={em.returncode}")
                     failures.append(f"asan {name} ({mode}) emit")
                     continue
-                c_path = os.path.join(td, "a.%s.c" % tag)
+                c_path = os.path.join(td, f"a.{tag}.c")
                 with open(c_path, "w") as f:
                     f.write(em.stdout)
-                bin_path = os.path.join(td, "a.%s" % tag)
+                bin_path = os.path.join(td, f"a.{tag}")
                 cc = run(["cc", "-g", "-O1", "-fsanitize=address",
                           "-o", bin_path, c_path, "-lssl", "-lcrypto",
                           "-lm", "-pthread"], td)
                 if cc.returncode != 0:
                     check(f"asan {name} ({mode})", False,
-                          "cc rc=%d" % cc.returncode)
+                          f"cc rc={cc.returncode}")
                     failures.append(f"asan {name} ({mode}) cc")
                     continue
-                plain_path = os.path.join(td, "a.%s.plain" % tag)
+                plain_path = os.path.join(td, f"a.{tag}.plain")
                 cc2 = run(["cc", "-g", "-O1",
                            "-o", plain_path, c_path, "-lssl", "-lcrypto",
                            "-lm", "-pthread"], td)
                 if cc2.returncode != 0:
                     check(f"asan {name} ({mode})", False,
-                          "plain cc rc=%d" % cc2.returncode)
+                          f"plain cc rc={cc2.returncode}")
                     failures.append(f"asan {name} ({mode}) plain cc")
                     continue
                 if name == "torture":
@@ -650,8 +650,7 @@ def main():
                 ok = (rp.returncode == 0 and rp.stdout == want
                       and ra.returncode == 0 and leaks == (0, 0))
                 if not check(f"asan {name} ({mode})", ok,
-                             "plain rc=%d asan rc=%d leaks=%s" %
-                             (rp.returncode, ra.returncode, leaks)):
+                             f"plain rc={rp.returncode} asan rc={ra.returncode} leaks={leaks}"):
                     failures.append(f"asan {name} ({mode})")
     print(f"leak_followups: {total - len(failures)}/{total} checks passed")
     if failures:

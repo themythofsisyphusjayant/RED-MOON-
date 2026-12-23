@@ -110,7 +110,7 @@ def run(args, cwd):
     env = dict(os.environ)
     env["QASIDA_COMPILER"] = "python"
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env)
+                          env=env, check=False)
 
 
 def check(name, ok, detail=""):

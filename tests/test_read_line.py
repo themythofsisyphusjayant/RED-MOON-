@@ -37,7 +37,7 @@ def run_fg(prog, stdin_text, *extra_args):
         f.write(prog)
     r = subprocess.run(FORGE + ["run", path] + list(extra_args),
                        input=stdin_text, capture_output=True, text=True,
-                       timeout=60)
+                       timeout=60, check=False)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -48,7 +48,7 @@ def run_cmd(prog, *args):
     with open(path, "w") as f:
         f.write(prog)
     r = subprocess.run(FORGE + list(args) + [path],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=60, check=False)
     return r.returncode, r.stdout, r.stderr
 
 

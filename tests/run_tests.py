@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Forge v2 test suite. Run from ~/workspace/forge-v2: python3 tests/run_tests.py"""
 import os
+import pathlib
 import subprocess
 import sys
 
@@ -10,7 +11,7 @@ FORGE = os.path.join(ROOT, "forge.py")
 
 def run_forge(*args):
     return subprocess.run([sys.executable, FORGE, *args],
-                          capture_output=True, text=True, cwd=ROOT)
+                          capture_output=True, text=True, cwd=ROOT, check=False)
 
 
 def main():
@@ -218,7 +219,7 @@ def main():
     # keeps this small on purpose.
     r = subprocess.run([sys.executable, "tools/fuzz.py",
                         "--seeds", "5", "--start", "0"],
-                       capture_output=True, text=True, cwd=ROOT)
+                       capture_output=True, text=True, cwd=ROOT, check=False)
     if r.returncode != 0 or "no failures" not in r.stdout:
         failures.append(f"fuzz smoke failed: {r.stdout!r} {r.stderr!r}")
     # Debugger: --debug must emit #line directives for
@@ -301,7 +302,7 @@ def main():
                     " process.stdout.write(new TextDecoder().decode("
                     "mem.subarray(8, 8 + len))); });")
                 r2 = subprocess.run(["node", "-e", reader, wasm_path],
-                                    capture_output=True, text=True, cwd=ROOT)
+                                    capture_output=True, text=True, cwd=ROOT, check=False)
                 r3 = run_forge("run", "examples/wasm_strings_demo.fg")
                 if r2.returncode != 0 or r2.stdout != r3.stdout:
                     failures.append(f"wasm_strings output mismatch: wasm={r2.stdout!r} "
@@ -311,11 +312,12 @@ def main():
     if r.returncode != 0:
         failures.append(f"dbg build failed: {r.stdout!r} {r.stderr!r}")
     else:
-        c_text = open(c_path, encoding="utf-8").read()
+        with open(c_path, encoding="utf-8") as cf:
+            c_text = cf.read()
         for needle in ('#line', "dbg_demo.fg", "stdlib/dbg.fg"):
             if needle not in c_text:
                 failures.append(f"dbg_demo.c missing {needle!r}")
-        r2 = subprocess.run([bin_path], capture_output=True, text=True)
+        r2 = subprocess.run([bin_path], capture_output=True, text=True, check=False)
         if r2.returncode != 0 or "count = 5" not in r2.stdout or "name = ada" not in r2.stdout:
             failures.append(f"dbg binary failed: {r2.stdout!r} {r2.stderr!r}")
     for p in (c_path, bin_path):
@@ -325,7 +327,7 @@ def main():
             pass
     # CUDA simulation (Python mirror of the .cu kernels).
     r = subprocess.run([sys.executable, "tools/simulate_cuda.py"],
-                       capture_output=True, text=True, cwd=ROOT)
+                       capture_output=True, text=True, cwd=ROOT, check=False)
     for needle in ("cuda dot = 70.0", "cuda attention =", "cuda layernorm =",
                    "cuda half matmul = 19.0 22.0 43.0 50.0",
                    "cuda simulation ok"):
@@ -352,7 +354,7 @@ def main():
             twice = format_source(once)
             if once != twice:
                 failures.append(f"fmt: {path} is not idempotent")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — test harness records any formatter crash
             failures.append(f"fmt: {path} failed to format: {e}")
     # File I/O + args: writes a file, reads it back, reports args.
     for fname in ("forge_output.txt", "forge_test_out.txt", "nn_ckpt.txt"):
@@ -364,7 +366,7 @@ def main():
     out_path = os.path.join(ROOT, "forge_test_out.txt")
     if r.returncode != 0 or "wrote ok" not in r.stdout or "args count = 1" not in r.stdout:
         failures.append(f"file_and_args failed: {r.stdout!r} {r.stderr!r}")
-    elif not os.path.exists(out_path) or open(out_path).read() != "hello from Forge\n":
+    elif not os.path.exists(out_path) or pathlib.Path(out_path).read_text(encoding="utf-8") != "hello from Forge\n":
         failures.append("file_and_args: output file missing or wrong content")
     if os.path.exists(out_path):
         os.unlink(out_path)
@@ -423,7 +425,7 @@ def main():
     # LSP smoke test: drives `forge.py lsp` over stdio end to end
     # (initialize, diagnostics, completions, clean shutdown).
     r = subprocess.run([sys.executable, os.path.join(ROOT, "tests", "lsp_smoke.py")],
-                       capture_output=True, text=True, cwd=ROOT)
+                       capture_output=True, text=True, cwd=ROOT, check=False)
     if r.returncode != 0:
         failures.append(f"lsp_smoke: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
     # break: while, for, nested loops; break outside a loop is rejected,
@@ -488,14 +490,14 @@ def main():
         _c = os.path.join(_td, "probe.c")
         _o = os.path.join(_td, "probe")
         r = run_forge("build", "tests/opt_probe_dedupe.fg", "-o", _o, "--keep-c", _c)
-        _src = open(_c).read() if r.returncode == 0 else ""
+        _src = pathlib.Path(_c).read_text(encoding="utf-8") if r.returncode == 0 else ""
         _body = _src[_src.index("int main("):] if "int main(" in _src else ""
         if _body.count("forge_int_get(") != 1 or "(xs).data[i]" not in _body:
             failures.append("opt_probe_dedupe: expected 1 checked get + direct repeat, "
                             f"got {_body.count('forge_int_get(')} gets, "
                             f"direct={('(xs).data[i]' in _body)}")
         r = run_forge("build", "tests/opt_probe_guard.fg", "-o", _o, "--keep-c", _c)
-        _src = open(_c).read() if r.returncode == 0 else ""
+        _src = pathlib.Path(_c).read_text(encoding="utf-8") if r.returncode == 0 else ""
         _start = _src.index("long long h2(") if "long long h2(" in _src else -1
         _body = _src[_start:_src.index("\n}\n", _start)] if _start >= 0 else ""
         if "forge_sub" in _body:

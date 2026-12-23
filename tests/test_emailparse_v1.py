@@ -36,8 +36,8 @@ OK_CASES = [
      "  let e: Email = email_parse(raw);\n"
      "  println(e.from);\n  println(e.to);\n  println(e.subject);\n"
      "  println(e.date);\n  println(e.body);\n}\n",
-     "ada@example.com\nbob@example.com\nhi\n"
-     "Mon, 01 Jan 2024 00:00:00 +0000\nbody text\n"),
+     ("ada@example.com\nbob@example.com\nhi\n"
+     "Mon, 01 Jan 2024 00:00:00 +0000\nbody text\n")),
     ("folded To header unfolds with a single space",
      IMP + "fn main() {\n"
      "  let lines: [str] = [\"From: a@x.com\", \"To: one@example.com,\", \" two@example.com\", \"\", \"b\"];\n"
@@ -92,7 +92,7 @@ OK_CASES = [
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

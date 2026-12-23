@@ -60,7 +60,7 @@ ROW_RE = re.compile(r"^  (.+?): (\d+) bytes \((.*)\)$")
 
 
 def run(args, cwd=ROOT):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

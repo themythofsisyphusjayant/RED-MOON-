@@ -41,7 +41,7 @@ ROOT = os.path.dirname(HERE)
 # (name, program, expected stdout or None, must_fail)
 CASES = [
     ("R5 OOB guard fires",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let a = [1, 2, 3];\n"
      "    let mut s = 0;\n"
      "    for i in 0..5 {\n"
@@ -49,10 +49,10 @@ CASES = [
      "    }\n"
      "    println(s);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      None, True),
     ("R2 bad modulus traps",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let a = [1, 2, 3];\n"
      "    let mut s = 0;\n"
      "    for i in 0..10 {\n"
@@ -60,10 +60,10 @@ CASES = [
      "    }\n"
      "    println(s);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      None, True),
     ("R3 bad product traps",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let a = [1, 2, 3];\n"
      "    let mut s = 0;\n"
      "    for i in 0..3 {\n"
@@ -71,10 +71,10 @@ CASES = [
      "    }\n"
      "    println(s);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      None, True),
     ("aliased push does not extend a",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let mut a = [1, 2, 3];\n"
      "    let b = a;\n"
      "    push(b, 9);\n"
@@ -84,18 +84,18 @@ CASES = [
      "    }\n"
      "    println(s);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      None, True),
     ("wrapping index traps",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let a = [1, 2, 3];\n"
      "    let i = wrapping_add(9223372036854775807, 1);\n"
      "    println(a[i]);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      None, True),
     ("push inside loop not mis-proven",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let mut a = [1, 2, 3];\n"
      "    let mut s = 0;\n"
      "    for i in 0..5 {\n"
@@ -104,10 +104,10 @@ CASES = [
      "    }\n"
      "    println(s);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "24\n", False),
     ("R5 positive control",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let a = [1, 2, 3, 4, 5];\n"
      "    let mut s = 0;\n"
      "    for i in 0..5 {\n"
@@ -115,10 +115,10 @@ CASES = [
      "    }\n"
      "    println(s);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "15\n", False),
     ("R2 positive control",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let a = [10, 20, 30];\n"
      "    let mut s = 0;\n"
      "    for i in 0..9 {\n"
@@ -126,7 +126,7 @@ CASES = [
      "    }\n"
      "    println(s);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "180\n", False),
 ]
 
@@ -137,7 +137,7 @@ def run_case(prog_path, use_python):
         args.append("--python")
     args += ["run", prog_path]
     return subprocess.run(args, cwd=ROOT, capture_output=True, text=True,
-                          timeout=120)
+                          timeout=120, check=False)
 
 
 def main():

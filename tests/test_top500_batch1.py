@@ -124,7 +124,7 @@ def run_src(td, name, src, args):
         f.write(src)
     out = os.path.join(td, name)
     r = subprocess.run(FORGE + args + ["-o", out, p],
-                       capture_output=True, text=True, cwd=ROOT)
+                       capture_output=True, text=True, cwd=ROOT, check=False)
     return r, out
 
 
@@ -134,7 +134,7 @@ def main():
         r, out = run_src(td, "lit", LIT_SRC, ["build"])
         check("literals build", r.returncode == 0, r.stderr[-300:])
         if r.returncode == 0:
-            r2 = subprocess.run([out], capture_output=True, text=True)
+            r2 = subprocess.run([out], capture_output=True, text=True, check=False)
             check("literal values", r2.stdout == "10\n511\n1000\n65535\n",
                   repr(r2.stdout))
         for bad, needle in [("0b", "binary"), ("0o8", "octal"),
@@ -143,13 +143,13 @@ def main():
             with open(p, "w") as f:
                 f.write(f"fn main() {{\n  println({bad});\n}}\n")
             r = subprocess.run(FORGE + ["build", "-o", os.path.join(td, "bad"), p],
-                               capture_output=True, text=True, cwd=ROOT)
+                               capture_output=True, text=True, cwd=ROOT, check=False)
             check(f"literal {bad} rejected", r.returncode != 0 and needle in
                   (r.stdout + r.stderr), r.stderr[-200:])
         r, out = run_src(td, "cont", CONT_SRC, ["build"])
         check("continue builds native", r.returncode == 0, r.stderr[-300:])
         if r.returncode == 0:
-            r2 = subprocess.run([out], capture_output=True, text=True)
+            r2 = subprocess.run([out], capture_output=True, text=True, check=False)
             check("continue sums", r2.stdout == "25\n25\n", repr(r2.stdout))
         r, kout = run_src(td, "contkern", KERNEL_SRC,
                           ["build", "--target", "big32", "--freestanding"])
@@ -180,13 +180,13 @@ def main():
 }
 """)
         r = subprocess.run(FORGE + ["emit-wasm", "-o", os.path.join(td, "cont.wasm"), p],
-                           capture_output=True, text=True, cwd=ROOT)
+                           capture_output=True, text=True, cwd=ROOT, check=False)
         check("continue emits wasm", r.returncode == 0, r.stderr[-300:])
         p = os.path.join(td, "outside.fg")
         with open(p, "w") as f:
             f.write("fn main() {\n  continue;\n}\n")
         r = subprocess.run(FORGE + ["build", "-o", os.path.join(td, "outside"), p],
-                           capture_output=True, text=True, cwd=ROOT)
+                           capture_output=True, text=True, cwd=ROOT, check=False)
         check("continue outside loop rejected", r.returncode != 0 and
               "continue outside a loop" in (r.stdout + r.stderr),
               r.stderr[-200:])

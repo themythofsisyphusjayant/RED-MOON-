@@ -36,23 +36,23 @@ CASES = [
      "fn main() {\n  let m = mmap_open(\"/tmp/qasida_mmap_nope.bin\");\n}\n",
      "mmap: cannot open file"),
     ("mmap_get out of bounds",
-     "fn main() {\n  let path = \"{path}\";\n"
+     ("fn main() {\n  let path = \"{path}\";\n"
      "  let ok = write_bytes(path, [1, 2]);\n"
      "  let m = mmap_open(path);\n"
-     "  println(mmap_get(m, 5));\n}\n",
+     "  println(mmap_get(m, 5));\n}\n"),
      "mmap index out of bounds"),
     ("mmap_close twice",
-     "fn main() {\n  let path = \"{path}\";\n"
+     ("fn main() {\n  let path = \"{path}\";\n"
      "  let ok = write_bytes(path, [1, 2]);\n"
      "  let m = mmap_open(path);\n"
      "  mmap_close(m);\n"
-     "  mmap_close(m);\n}\n",
+     "  mmap_close(m);\n}\n"),
      "mmap: already closed"),
 ]
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):

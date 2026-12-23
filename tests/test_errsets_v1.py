@@ -715,7 +715,7 @@ def run(args, cwd):
     # compiler. The mode is selected by the --python flag alone.
     env = dict(os.environ)
     env.pop("QASIDA_COMPILER", None)
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env, check=False)
 
 
 def check(name, ok, detail=""):

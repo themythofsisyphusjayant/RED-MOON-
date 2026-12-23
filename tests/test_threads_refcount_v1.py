@@ -77,7 +77,7 @@ def build(c_src, td, name):
     flags = ["cc", "-g", "-O1", "-std=gnu11", "-pthread",
              "-Wno-unused-function", "-o", exe, c_path,
              "-lm", "-lssl", "-lcrypto"]
-    r = subprocess.run(flags, capture_output=True, text=True)
+    r = subprocess.run(flags, capture_output=True, text=True, check=False)
     if r.returncode != 0:
         print(f"FAIL: {name} did not compile:\n{r.stderr}")
         return None
@@ -95,7 +95,7 @@ def main():
             return 1
         for i in range(5):
             r = subprocess.run([exe], capture_output=True, text=True,
-                               timeout=120)
+                               timeout=120, check=False)
             if r.returncode != 0 or sorted(r.stdout.split()) != EXPECTED:
                 print(f"FAIL: run {i + 1}: rc={r.returncode} "
                       f"out={r.stdout!r} err={r.stderr.strip()}")

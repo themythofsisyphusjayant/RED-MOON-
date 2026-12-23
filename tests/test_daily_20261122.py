@@ -47,7 +47,7 @@ def run_one(name, expected, env_extra):
     try:
         r = subprocess.run(FORGE + ["run", path], capture_output=True,
                            text=True, cwd=ROOT, env=env, timeout=180,
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, check=False)
     except subprocess.TimeoutExpired:
         check(f"{name} runs", False, "TIMEOUT after 180s")
         return

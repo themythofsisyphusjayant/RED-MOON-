@@ -109,7 +109,7 @@ def run(args, cwd, env=None):
     # The #50 slice found forge.py honors ambient
     # QASIDA_COMPILER; scrub it so "hosted" runs are hosted.
     e.pop("QASIDA_COMPILER", None)
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=e)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=e, check=False)
 
 
 def check(name, ok, detail=""):

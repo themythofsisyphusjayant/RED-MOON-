@@ -228,7 +228,7 @@ need positive
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def check(name, ok, detail=""):
@@ -238,12 +238,11 @@ def check(name, ok, detail=""):
 
 def main():
     failures = []
-    try:
+    import contextlib
+    with contextlib.suppress(ImportError, OSError, ValueError):
         import resource
         resource.setrlimit(resource.RLIMIT_STACK,
                            (65536 * 1024, resource.RLIM_INFINITY))
-    except Exception:
-        pass
     with tempfile.TemporaryDirectory() as td:
         _run_all(td, failures)
     if failures:

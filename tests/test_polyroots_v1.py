@@ -121,7 +121,7 @@ OK_CASES = [
 
 def run(args, cwd, env):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env)
+                          env=env, check=False)
 
 
 def check(name, ok, detail=""):
@@ -180,10 +180,12 @@ def main():
                          rf.stderr.strip()):
                 failures.append(f"fmt runs (copy of {rel})")
                 continue
-            h1 = hashlib.md5(open(tmp, "rb").read()).hexdigest()
+            with open(tmp, "rb") as tf:
+                h1 = hashlib.md5(tf.read()).hexdigest()
             rf2 = run([sys.executable, os.path.join(ROOT, "forge.py"),
                        "fmt", tmp], ROOT, ENV_HOSTED)
-            h2 = hashlib.md5(open(tmp, "rb").read()).hexdigest()
+            with open(tmp, "rb") as tf:
+                h2 = hashlib.md5(tf.read()).hexdigest()
             if not check(f"fmt idempotent (copy of {rel})",
                          rf2.returncode == 0 and h1 == h2,
                          f"(md5 {h1} -> {h2})"):

@@ -46,7 +46,7 @@ def main():
             [sys.executable, os.path.join(ROOT, "forge.py"), "--python",
              "run", p],
             cwd=ROOT, input=STDIN, capture_output=True, text=True,
-            timeout=120)
+            timeout=120, check=False)
         if r.returncode != 0:
             print(f"FAIL: program exited {r.returncode}: {r.stderr.strip()}")
             return 1
@@ -63,7 +63,7 @@ def main():
             [sys.executable, os.path.join(ROOT, "forge.py"), "--python",
              "run", p2],
             cwd=ROOT, input="y" * 8192 + "\n", capture_output=True,
-            text=True, timeout=120)
+            text=True, timeout=120, check=False)
         if r2.returncode != 0 or r2.stdout != "8192\n":
             print(f"FAIL: 8192-char boundary: rc={r2.returncode} "
                   f"out={r2.stdout!r} err={r2.stderr.strip()}")

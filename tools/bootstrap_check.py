@@ -89,7 +89,8 @@ def rebuild():
         return False
     import shutil
     shutil.copyfile(HOSTED_BIN, WHEEL_BIN)
-    print("hosted binary rebuilt and installed at bin/ and forge_lang/bin/")
+    shutil.rmtree("/tmp/qasida_cache", ignore_errors=True)
+    print("hosted binary rebuilt and installed at bin/ and forge_lang/bin/ (cleared /tmp/qasida_cache)")
     return True
 
 

@@ -33,8 +33,8 @@ OK_CASES = [
      "  println(c[0]);\n"
      "  println(c[1]);\n"
      "  println(c[2]);\n}\n",
-     "3\nthe quick brown fox jumps\njumps over the lazy dog\n"
-     "dog and runs fast\n"),
+     ("3\nthe quick brown fox jumps\njumps over the lazy dog\n"
+     "dog and runs fast\n")),
     ("chunk overlap 0 steps by the full size",
      IMP + "fn main() {\n"
      "  let c: [str] = ragpack_chunk(" + SENT + ", 5, 0);\n"
@@ -50,8 +50,8 @@ OK_CASES = [
      "  println(c[0]);\n"
      "  println(c[3]);\n"
      "  println(c[7]);\n}\n",
-     "8\nthe quick brown fox jumps\nfox jumps over the lazy\n"
-     "lazy dog and runs fast\n"),
+     ("8\nthe quick brown fox jumps\nfox jumps over the lazy\n"
+     "lazy dog and runs fast\n")),
     ("short text and exactly-size text each give one chunk",
      IMP + "fn main() {\n"
      "  let a: [str] = ragpack_chunk(\"one two three\", 5, 1);\n"
@@ -159,7 +159,7 @@ def run(args, cwd):
     env = dict(os.environ)
     env["QASIDA_COMPILER"] = "python"
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env)
+                          env=env, check=False)
 
 
 def check(name, ok, detail=""):

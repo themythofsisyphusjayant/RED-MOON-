@@ -41,7 +41,7 @@ ROOT = os.path.dirname(HERE)
 
 def run(cmd, cwd, stdin=None):
     return subprocess.run(cmd, cwd=cwd, input=stdin,
-                          capture_output=True, text=True, timeout=300)
+                          capture_output=True, text=True, timeout=300, check=False)
 
 
 def check(name, cond, detail=""):
@@ -52,41 +52,41 @@ def check(name, cond, detail=""):
 # (name, program, expected stdout, stdin)
 OK_CASES = [
     ("1 basic decl + call",
-     "fn outer(x: int) -> int {\n"
+     ("fn outer(x: int) -> int {\n"
      "    fn helper(y: int) -> int { return y * 2; }\n"
      "    return helper(x);\n"
      "}\n"
-     "fn main() -> int { println(outer(21)); return 0; }\n",
+     "fn main() -> int { println(outer(21)); return 0; }\n"),
      "42\n", None),
     ("2 capture read",
-     "fn outer() -> int {\n"
+     ("fn outer() -> int {\n"
      "    let base: int = 10;\n"
      "    fn helper(y: int) -> int { return y + base; }\n"
      "    return helper(5);\n"
      "}\n"
-     "fn main() -> int { println(outer()); return 0; }\n",
+     "fn main() -> int { println(outer()); return 0; }\n"),
      "15\n", None),
     ("3 nested fn in if-block",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let x: int = 3;\n"
      "    if (x > 0) {\n"
      "        fn helper(y: int) -> int { return y * 10; }\n"
      "        println(helper(x));\n"
      "    }\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "30\n", None),
     ("4 sibling calls",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    fn dbl(y: int) -> int { return y * 2; }\n"
      "    fn quad(y: int) -> int { return dbl(dbl(y)); }\n"
      "    println(dbl(21));\n"
      "    println(quad(5));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "42\n20\n", None),
     ("5 per-iteration capture",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let mut total: int = 0;\n"
      "    let mut i: int = 0;\n"
      "    while (i < 3) {\n"
@@ -96,17 +96,17 @@ OK_CASES = [
      "    }\n"
      "    println(total);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "33\n", None),
     ("6 generic outer fn",
-     "fn apply<T>(x: T, y: int) -> int {\n"
+     ("fn apply<T>(x: T, y: int) -> int {\n"
      "    fn helper(z: int) -> int { return z + y; }\n"
      "    return helper(40);\n"
      "}\n"
-     "fn main() -> int { println(apply(1, 3)); return 0; }\n",
+     "fn main() -> int { println(apply(1, 3)); return 0; }\n"),
      "43\n", None),
     ("7 sibling branch blocks",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    if (true) {\n"
      "        fn h(y: int) -> int { return y + 1; }\n"
      "        println(h(1));\n"
@@ -116,10 +116,10 @@ OK_CASES = [
      "        println(h(1));\n"
      "    }\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "2\n11\n", None),
     ("8 pass as arg (map)",
-     "fn map(f: fn(int) -> int, xs: [int]) -> [int] {\n"
+     ("fn map(f: fn(int) -> int, xs: [int]) -> [int] {\n"
      "    let mut out: [int] = [];\n"
      "    let mut i: int = 0;\n"
      "    while (i < len(xs)) {\n"
@@ -135,10 +135,10 @@ OK_CASES = [
      "    println(r[1]);\n"
      "    println(r[2]);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "2\n4\n6\n", None),
     ("9 return nested fn",
-     "fn make(n: int) -> fn(int) -> int {\n"
+     ("fn make(n: int) -> fn(int) -> int {\n"
      "    fn helper(y: int) -> int { return y + n; }\n"
      "    return helper;\n"
      "}\n"
@@ -146,26 +146,26 @@ OK_CASES = [
      "    let f: fn(int) -> int = make(10);\n"
      "    println(f(5));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "15\n", None),
     ("10a p6 write-only capture (literal form)",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let mut buf: [int] = [0, 0, 0];\n"
      "    let f = fn(i: int) -> int { buf[i] = 7; return buf[i]; };\n"
      "    println(f(1));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "7\n", None),
     ("10b p6 write-only capture (nested-fn form)",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let mut buf: [int] = [0, 0, 0];\n"
      "    fn set(i: int) -> int { buf[i] = 7; return buf[i]; }\n"
      "    println(set(1));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "7\n", None),
     ("11 defer in nested fn",
-     "fn cleanup() -> int { println(\"clean\"); return 0; }\n"
+     ("fn cleanup() -> int { println(\"clean\"); return 0; }\n"
      "fn main() -> int {\n"
      "    fn work(y: int) -> int {\n"
      "        defer cleanup();\n"
@@ -173,20 +173,20 @@ OK_CASES = [
      "    }\n"
      "    println(work(21));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "clean\n42\n", None),
     ("12 fail in nested fn",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    fn guarded(y: int) -> int {\n"
      "        if (y < 0) { fail(\"neg\"); }\n"
      "        return y * 2;\n"
      "    }\n"
      "    println(guarded(21));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "42\n", None),
     ("13 shadow plain local let (inner block)",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let dbl: int = 5;\n"
      "    if (true) {\n"
      "        fn dbl(y: int) -> int { return y * 2; }\n"
@@ -194,10 +194,10 @@ OK_CASES = [
      "    }\n"
      "    println(dbl);\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "42\n5\n", None),
     ("14 nested fn in struct method",
-     "struct Rect { w: int, h: int }\n"
+     ("struct Rect { w: int, h: int }\n"
      "impl Rect {\n"
      "    fn perim(r: Rect) -> int {\n"
      "        fn dbl(y: int) -> int { return y * 2; }\n"
@@ -208,99 +208,99 @@ OK_CASES = [
      "    let r: Rect = Rect { w: 10, h: 11 };\n"
      "    println(r.perim());\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "42\n", None),
     ("15 nested fn in lambda body",
-     "fn outer() -> int {\n"
+     ("fn outer() -> int {\n"
      "    let f = fn(x: int) -> int {\n"
      "        fn h(y: int) -> int { return y + x; }\n"
      "        return h(x);\n"
      "    };\n"
      "    return f(3);\n"
      "}\n"
-     "fn main() -> int { println(outer()); return 0; }\n",
+     "fn main() -> int { println(outer()); return 0; }\n"),
      "6\n", None),
     ("16 void nested fn",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    fn say() -> void { println(\"hi\"); }\n"
      "    say();\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "hi\n", None),
     ("17 self-call shadowed by inner let is not recursion",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    fn fact(n: int) -> int {\n"
      "        let fact: int = 5;\n"
      "        return fact;\n"
      "    }\n"
      "    println(fact(3));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "5\n", None),
 ]
 
 # (name, program, expected stderr fragment)
 ERR_CASES = [
     ("E01 self-call direct",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    fn fact(n: int) -> int {\n"
      "        if (n <= 1) { return 1; }\n"
      "        return n * fact(n - 1);\n"
      "    }\n"
      "    println(fact(5));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "nested function 'fact' cannot call itself in v1 (use a top-level function or a loop)"),
     ("E02 self-call via nested lambda",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    fn fact(n: int) -> int {\n"
      "        let g = fn(x: int) -> int { return fact(x); };\n"
      "        return g(n);\n"
      "    }\n"
      "    println(fact(5));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "nested function 'fact' cannot call itself in v1 (use a top-level function or a loop)"),
     ("E03 self-reference as value",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    fn fact(n: int) -> int {\n"
      "        return fact;\n"
      "    }\n"
      "    println(fact(3));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "nested function 'fact' cannot call itself in v1 (use a top-level function or a loop)"),
     ("E04 shadow top-level fn",
-     "fn f(x: int) -> int { return x; }\n"
+     ("fn f(x: int) -> int { return x; }\n"
      "fn main() -> int {\n"
      "    fn f(y: int) -> int { return y * 2; }\n"
      "    return f(1);\n"
-     "}\n",
+     "}\n"),
      "nested function 'f' shadows top-level function 'f'"),
     ("E05 shadow parameter",
-     "fn outer(f: int) -> int {\n"
+     ("fn outer(f: int) -> int {\n"
      "    fn f(y: int) -> int { return y; }\n"
      "    return f(1);\n"
      "}\n"
-     "fn main() -> int { return outer(1); }\n",
+     "fn main() -> int { return outer(1); }\n"),
      "nested function 'f' shadows parameter 'f'"),
     ("E06 generic nested fn",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    fn id<T>(x: T) -> T { return x; }\n"
      "    println(id(1));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "generic nested functions are not supported in v1"),
     ("E07 duplicate in one block",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    fn h(y: int) -> int { return y; }\n"
      "    fn h(y: int) -> int { return y * 2; }\n"
      "    println(h(1));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "nested function 'h' is already defined in this block"),
     ("E08 nested fn in match arm",
-     "enum Color { Red, Blue }\n"
+     ("enum Color { Red, Blue }\n"
      "fn main() -> int {\n"
      "    let c: Color = Red;\n"
      "    match c {\n"
@@ -311,10 +311,10 @@ ERR_CASES = [
      "        _ => { println(0); }\n"
      "    }\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "nested functions are not allowed in match arms in v1"),
     ("E09 nested fn in comptime-if branch",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    comptime if target == \"native\" {\n"
      "        fn h(y: int) -> int { return y; }\n"
      "        println(h(1));\n"
@@ -322,28 +322,28 @@ ERR_CASES = [
      "        println(0);\n"
      "    }\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "nested functions are not allowed in comptime-if branches in v1"),
     ("E10 missing return type",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    fn h(y: int) { return y; }\n"
      "    return h(1);\n"
-     "}\n",
+     "}\n"),
      "nested function 'h' must declare a return type (-> Ret)"),
     ("E11 use-before-def",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    println(h(1));\n"
      "    fn h(y: int) -> int { return y; }\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "undefined function 'h'"),
     ("E12 same-block let shadow (different type)",
-     "fn main() -> int {\n"
+     ("fn main() -> int {\n"
      "    let dbl: int = 5;\n"
      "    fn dbl(y: int) -> int { return y * 2; }\n"
      "    println(dbl(21));\n"
      "    return 0;\n"
-     "}\n",
+     "}\n"),
      "cannot shadow 'dbl' with a different type in v1"),
 ]
 

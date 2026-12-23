@@ -438,7 +438,7 @@ def run(args, cwd, env=None, stdin=""):
     # QASIDA_COMPILER; scrub it so "hosted" runs are hosted.
     e.pop("QASIDA_COMPILER", None)
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=e, input=stdin)
+                          env=e, input=stdin, check=False)
 
 
 def check(name, ok, detail=""):

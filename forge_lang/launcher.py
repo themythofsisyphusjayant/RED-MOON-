@@ -69,7 +69,7 @@ def main(argv=None):
         return _run_python(argv, "hosted binary missing")
     if not os.access(hosted, os.X_OK):
         try:
-            os.chmod(hosted, 0o755)
+            os.chmod(hosted, 0o755)  # nosec B103 — executable compiler binary
         except OSError:
             pass
     if not os.access(hosted, os.X_OK):

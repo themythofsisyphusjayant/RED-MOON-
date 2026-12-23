@@ -159,7 +159,7 @@ OK_CASES = [
 
 def run(args, cwd, env):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                          env=env)
+                          env=env, check=False)
 
 
 def md5_of(path):

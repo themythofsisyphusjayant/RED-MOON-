@@ -99,12 +99,12 @@ def big32_run(prog, *extra):
     path = write_prog(d, prog)
     out = os.path.join(d, "prog")
     r = subprocess.run(FORGE + ["build", path, "--target", "big32", "-o", out] + list(extra),
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, timeout=120, check=False)
     hexpath = out + ".hex"
     if r.returncode != 0 or not os.path.exists(hexpath):
         return None, r, ""
     r2 = subprocess.run([sys.executable, MODEL, hexpath],
-                        capture_output=True, text=True, timeout=120)
+                        capture_output=True, text=True, timeout=120, check=False)
     uart = ""
     if "uart:\n" in r2.stdout:
         uart = r2.stdout.split("uart:\n", 1)[1]
@@ -144,7 +144,7 @@ def main():
         path = write_prog(d, prog)
         r = subprocess.run(FORGE + [cmd, path, "--freestanding"] if cmd == "check"
                            else FORGE + [cmd, path],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=60, check=False)
         check(f"checker rejects {name}", r.returncode != 0,
               f"rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
 
@@ -154,14 +154,14 @@ def main():
     path = write_prog(d, "fn trap_handler(x: int, y: int) { }\nfn main() { }\n")
     r = subprocess.run(FORGE + ["build", path, "--target", "big32",
                                 "-o", os.path.join(d, "prog")],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=60, check=False)
     check("trap_handler with two params rejected",
           r.returncode != 0 and "trap_handler" in (r.stdout + r.stderr),
           f"rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
     path = write_prog(d, "fn trap_handler(frame: int) { }\nfn main() { }\n")
     r = subprocess.run(FORGE + ["build", path, "--target", "big32",
                                 "-o", os.path.join(d, "prog")],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=60, check=False)
     check("trap_handler with one int param accepted",
           r.returncode == 0,
           f"rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
@@ -179,7 +179,7 @@ def main():
         if target == "wasm":
             args = FORGE + ["build", path, "--target", "wasm",
                            "-o", os.path.join(d, "prog.wasm")]
-        r = subprocess.run(args, capture_output=True, text=True, timeout=60)
+        r = subprocess.run(args, capture_output=True, text=True, timeout=60, check=False)
         check(f"{target} rejects {prog.split('return ')[1].split('(')[0]}",
               r.returncode != 0 and "big32" in (r.stdout + r.stderr),
               f"rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")

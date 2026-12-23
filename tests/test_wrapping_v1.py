@@ -98,7 +98,7 @@ def build(td, name, src, args):
         f.write(src)
     out = os.path.join(td, name)
     r = subprocess.run(FORGE + args + ["-o", out, p],
-                       capture_output=True, text=True, cwd=ROOT)
+                       capture_output=True, text=True, cwd=ROOT, check=False)
     return r, out, p
 
 
@@ -108,7 +108,7 @@ def main():
         r, out, _ = build(td, "wrap", PROG, ["build"])
         check("wrapping program builds", r.returncode == 0, r.stderr[-300:])
         if r.returncode == 0:
-            r2 = subprocess.run([out], capture_output=True, text=True)
+            r2 = subprocess.run([out], capture_output=True, text=True, check=False)
             check("wrapping results",
                   r2.stdout == "-9223372036854775808\n9223372036854775807\n"
                   "-2\n-9223372036854775808\n12\n", repr(r2.stdout))
@@ -130,7 +130,7 @@ def main():
                   repr(uart))
         r, _, p = build(td, "wrap", PROG, ["build"])
         r = subprocess.run(FORGE + ["emit-wasm", "-o", os.path.join(td, "wrap.wasm"), p],
-                           capture_output=True, text=True, cwd=ROOT)
+                           capture_output=True, text=True, cwd=ROOT, check=False)
         check("wrapping emits wasm", r.returncode == 0, r.stderr[-300:])
     if FAILURES:
         print("FAILED:", FAILURES)
