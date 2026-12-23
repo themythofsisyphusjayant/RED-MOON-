@@ -201,6 +201,8 @@ struct HChecker {
     // check_call for the analyses that walk calls by name.
     ovl_sites: [str];
     ovl_chosen: [str];
+    func_labels: [str];
+    import_edges: [str];
 }
 
 struct COut {
@@ -209,7 +211,7 @@ struct COut {
 }
 
 fn new_checker() -> HChecker {
-    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "", ovl_sites: [], ovl_chosen: [] };
+    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "", ovl_sites: [], ovl_chosen: [], func_labels: [], import_edges: [] };
 }
 
 // Last index of a one-char string in s, or -1 (Top-500 #48:
@@ -2594,6 +2596,9 @@ fn ovl_rename_prog(prog: Node) -> Node {
             if ovl_contains(base, "qasida_ovl") {
                 fail_at(n.line, n.col, "'" + base + "' contains 'qasida_ovl', which is reserved for overload mangling in v1; rename it");
             }
+            if ovl_contains(base, "qasida_ext") {
+                fail_at(n.line, n.col, "'" + base + "' contains 'qasida_ext', which is reserved for extension-method mangling in v1; rename it");
+            }
         }
         i = i + 1;
     }
@@ -2604,9 +2609,12 @@ fn ovl_rename_prog(prog: Node) -> Node {
         let n: Node = p.kids[i];
         if n.kind == 2 {
             let base: str = split_tparams(n.name)[0];
-            if !ovl_is_mangled(base) {
+            if !ovl_is_mangled(base) && !ext_is_mangled(base) {
                 if ovl_contains(base, "qasida_ovl") {
                     fail_at(n.line, n.col, "'" + base + "' contains 'qasida_ovl', which is reserved for overload mangling in v1; rename it");
+                }
+                if ovl_contains(base, "qasida_ext") {
+                    fail_at(n.line, n.col, "'" + base + "' contains 'qasida_ext', which is reserved for extension-method mangling in v1; rename it");
                 }
                 if str_in_arr(base, builtin_names()) {
                     fail_at(n.line, n.col, "'" + base + "' is a builtin and cannot be redefined");
@@ -2999,11 +3007,442 @@ fn ovl_lookup(c: HChecker, fn_name: str, n: Node) -> str {
     return "";
 }
 
+
+// ---------- Top-500 #108: extension methods ----------
+// All-A design, mirror of forge_lang/checker.py: impl
+// <type> { ... } where the type is str / int / float /
+// bool / [T] / [concrete] / Box<T> / a struct defined in
+// another file is an extension impl; a trait impl and an
+// inherent impl in the struct's own file stay real. The
+// transform pass (ext_transform_prog, run by
+// check_program / run_infer / codegen_program on their
+// alias-expanded trees, before ovl_rename_prog) rewrites
+// each extension method into an ordinary FuncDef under
+// __qasida_ext__<enc(receiver)>__<enc(name)>__<ntparams>
+// __<nparams>__p<enc(param)>... appended after every
+// other top-level item (the Python checker appends impl
+// specs after the top-level functions, in impl order, so
+// emitted C stays byte-identical). Call sites keep the
+// method name; each pass re-resolves the candidate set
+// (real method + visible extensions) by exact match.
+// The marker "qasida_ext" is reserved like "qasida_ovl",
+// so no user function, generic instantiation, method
+// mangling (Struct__method) or overload name can produce
+// an extension name; a generic extension's instantiation
+// appends __inst__<bindings>. Visibility: an extension
+// is visible only in its defining file and in files that
+// directly import it (the loader stamps defining files
+// into decl labels and resolved import paths into Import
+// node names; unknown files see everything, the
+// single-source case).
+
+fn ext_prefix() -> str {
+    return "__qasida_ext__";
+}
+
+fn ext_is_mangled(name: str) -> bool {
+    return starts_with(name, ext_prefix());
+}
+
+// Method name inside a mangled extension name, or "".
+fn ext_method_name(mangled: str) -> str {
+    if !ext_is_mangled(mangled) {
+        return "";
+    }
+    let rest: str = substr(mangled, len(ext_prefix()), len(mangled) - len(ext_prefix()));
+    // Segments: enc(receiver) __ enc(name) __ ...; enc()
+    // contains no "__", so the first two separators split
+    // receiver and name.
+    let mut seps: [int] = [];
+    let mut i: int = 0;
+    while i + 1 < len(rest) && len(seps) < 2 {
+        if substr(rest, i, 2) == "__" {
+            push(seps, i);
+            i = i + 2;
+        } else {
+            i = i + 1;
+        }
+    }
+    if len(seps) < 2 {
+        return "";
+    }
+    return ovl_dec(substr(rest, seps[0] + 2, seps[1] - seps[0] - 2));
+}
+
+fn ext_type_tokens(t: str) -> [str] {
+    let mut out: [str] = [];
+    let mut cur: str = "";
+    let mut i: int = 0;
+    while i < len(t) {
+        let ch: str = substr(t, i, 1);
+        if ovl_is_alnum(ch) || ch == "_" {
+            cur = cur + ch;
+        } else if cur != "" {
+            push(out, cur);
+            cur = "";
+        }
+        i = i + 1;
+    }
+    if cur != "" {
+        push(out, cur);
+    }
+    return out;
+}
+
+fn ext_is_scalar(t: str) -> bool {
+    return t == "int" || t == "float" || t == "bool" || t == "str" || t == "range" || t == "i8" || t == "i16" || t == "i32" || t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "never" || t == "void";
+}
+
+// Classify one impl node: ["real", ""] or
+// ["ext", "T~U"] (implicit receiver type params).
+// struct_names/struct_tparams/struct_files, enum_names,
+// trait_names and nt_names are the program tables the
+// transform scanned. Named v1 limits fail here.
+fn ext_classify(n: Node, struct_names: [str], struct_tparams: [str], struct_files: [str], enum_names: [str], trait_names: [str], nt_names: [str]) -> [str] {
+    let target: str = n.name;
+    if n.sval != "" {
+        // Trait impls stay non-extension (F6).
+        let mut si: int = -1;
+        let mut i: int = 0;
+        while i < len(struct_names) {
+            if struct_names[i] == target {
+                si = i;
+            }
+            i = i + 1;
+        }
+        if si < 0 {
+            fail_at(n.line, n.col, "impl targets unknown struct '" + target + "'");
+        }
+        if struct_tparams[si] != "" {
+            fail_at(n.line, n.col, "generic structs cannot have impl blocks in traits v1");
+        }
+        return ["real", ""];
+    }
+    if is_opaque_type(target) || str_in_arr(target, trait_names) {
+        fail_at(n.line, n.col, "extension methods on opaque types are not supported in v1 (impl " + target + "); an extension cannot make a type implement a trait");
+    }
+    if is_union_type(target) {
+        fail_at(n.line, n.col, "extension methods on union types are not supported in v1 (impl " + target + ")");
+    }
+    if is_tuple(target) {
+        fail_at(n.line, n.col, "extension methods on tuple types are not supported in v1 (impl " + target + ")");
+    }
+    if is_readonly(target) {
+        fail_at(n.line, n.col, "extension methods on readonly views are not supported in v1 (impl " + target + "); extend the array type itself");
+    }
+    if is_sized_array(target) {
+        fail_at(n.line, n.col, "extension methods on sized arrays are not supported in v1 (impl " + target + "); extend the dynamic array type");
+    }
+    if is_fn_type(target) {
+        fail_at(n.line, n.col, "extension methods on function types are not supported in v1 (impl " + target + ")");
+    }
+    if target == "str" || target == "int" || target == "float" || target == "bool" {
+        return ["ext", ""];
+    }
+    if ext_is_scalar(target) {
+        fail_at(n.line, n.col, "extension methods on '" + target + "' are not supported in v1 (extendable primitives are int, float, bool and str)");
+    }
+    if str_in_arr(target, enum_names) {
+        fail_at(n.line, n.col, "extension methods on enum types are not supported in v1 (impl " + target + ")");
+    }
+    if str_in_arr(target, nt_names) {
+        fail_at(n.line, n.col, "extension methods on newtype types are not supported in v1 (impl " + target + ")");
+    }
+    // Known type names; anything else in the receiver
+    // pattern is an implicit type parameter.
+    let mut known: [str] = ["int", "float", "bool", "str", "range", "i8", "i16", "i32", "u8", "u16", "u32", "u64", "never", "void"];
+    let mut ki: int = 0;
+    while ki < len(struct_names) {
+        push(known, struct_names[ki]);
+        ki = ki + 1;
+    }
+    ki = 0;
+    while ki < len(enum_names) {
+        push(known, enum_names[ki]);
+        ki = ki + 1;
+    }
+    ki = 0;
+    while ki < len(nt_names) {
+        push(known, nt_names[ki]);
+        ki = ki + 1;
+    }
+    ki = 0;
+    while ki < len(trait_names) {
+        push(known, trait_names[ki]);
+        ki = ki + 1;
+    }
+    if starts_with(target, "[") && substr(target, len(target) - 1, 1) == "]" {
+        if str_in_arr("opaque", ext_type_tokens(target)) {
+            fail_at(n.line, n.col, "extension methods on opaque types are not supported in v1 (impl " + target + ")");
+        }
+        let mut tparams: [str] = [];
+        let toks: [str] = ext_type_tokens(target);
+        let mut ti: int = 0;
+        while ti < len(toks) {
+            if !str_in_arr(toks[ti], known) && !str_in_arr(toks[ti], tparams) {
+                push(tparams, toks[ti]);
+            }
+            ti = ti + 1;
+        }
+        return ["ext", join(tparams, "~")];
+    }
+    let lt: int = find_lt(target);
+    if lt >= 0 && substr(target, len(target) - 1, 1) == ">" {
+        let base: str = substr(target, 0, lt);
+        if str_in_arr(base, enum_names) {
+            fail_at(n.line, n.col, "extension methods on enum types are not supported in v1 (impl " + target + ")");
+        }
+        let mut si2: int = -1;
+        let mut i2: int = 0;
+        while i2 < len(struct_names) {
+            if struct_names[i2] == base {
+                si2 = i2;
+            }
+            i2 = i2 + 1;
+        }
+        if si2 < 0 {
+            fail_at(n.line, n.col, "impl targets unknown struct '" + base + "'");
+        }
+        let args: [str] = generic_args(target);
+        let mut want: int = 0;
+        if struct_tparams[si2] != "" {
+            want = len(split(struct_tparams[si2], "~"));
+        }
+        if len(args) != want {
+            fail_at(n.line, n.col, "extension impl '" + target + "' names " + itoa(len(args)) + " type argument(s) but struct '" + base + "' takes " + itoa(want));
+        }
+        let mut tparams2: [str] = [];
+        let toks2: [str] = ext_type_tokens(target);
+        let mut ti2: int = 0;
+        while ti2 < len(toks2) {
+            if !str_in_arr(toks2[ti2], known) && !str_in_arr(toks2[ti2], tparams2) {
+                push(tparams2, toks2[ti2]);
+            }
+            ti2 = ti2 + 1;
+        }
+        return ["ext", join(tparams2, "~")];
+    }
+    let mut si3: int = -1;
+    let mut i3: int = 0;
+    while i3 < len(struct_names) {
+        if struct_names[i3] == target {
+            si3 = i3;
+        }
+        i3 = i3 + 1;
+    }
+    if si3 < 0 {
+        fail_at(n.line, n.col, "impl targets unknown struct '" + target + "'");
+    }
+    if struct_tparams[si3] != "" {
+        fail_at(n.line, n.col, "generic structs cannot have impl blocks in traits v1");
+    }
+    if n.label != "" && struct_files[si3] != "" && n.label != struct_files[si3] {
+        return ["ext", ""];
+    }
+    return ["real", ""];
+}
+
+fn ext_node_params(m: Node) -> [str] {
+    let mut params: [str] = [];
+    let mut j: int = 0;
+    while j < len(m.kids) {
+        if m.kids[j].kind == 43 {
+            push(params, m.kids[j].sval);
+        }
+        j = j + 1;
+    }
+    return params;
+}
+
+fn ext_identity(receiver: str, name: str, params: [str], tparams: [str]) -> str {
+    let mut out: str = ovl_norm_type(receiver, tparams) + "|" + name;
+    let mut i: int = 1;
+    while i < len(params) {
+        out = out + "|" + ovl_norm_type(params[i], tparams);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ext_mangle(receiver: str, name: str, params: [str], tparams: [str]) -> str {
+    let mut out: str = ext_prefix() + ovl_enc(ovl_norm_type(receiver, tparams)) + "__" + ovl_enc(name) + "__" + itoa(len(tparams)) + "__" + itoa(len(params));
+    let mut i: int = 0;
+    while i < len(params) {
+        out = out + "__p" + ovl_enc(ovl_norm_type(params[i], tparams));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ext_sig(receiver: str, name: str, cand: OvlCand) -> str {
+    let mut out: str = "impl " + receiver + " fn " + name + "(self";
+    let mut i: int = 1;
+    while i < len(cand.params) {
+        out = out + ", " + cand.pnames[i] + ": " + cand.params[i];
+        i = i + 1;
+    }
+    return out + ") -> " + cand.ret;
+}
+
+// Rewrite extension impls into appended FuncDefs (see
+// header). Idempotent: a transformed program has no
+// extension impls left.
+fn ext_transform_prog(prog: Node) -> Node {
+    let mut struct_names: [str] = [];
+    let mut struct_tparams: [str] = [];
+    let mut struct_files: [str] = [];
+    let mut enum_names: [str] = [];
+    let mut trait_names: [str] = [];
+    let mut nt_names: [str] = [];
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 3 {
+            let sp: [str] = split_tparams(n.name);
+            push(struct_names, sp[0]);
+            push(struct_tparams, sp[1]);
+            push(struct_files, n.label);
+        }
+        if n.kind == 4 {
+            push(enum_names, split_tparams(n.name)[0]);
+        }
+        if n.kind == 5 {
+            push(trait_names, n.name);
+        }
+        if n.kind == 8 {
+            push(nt_names, n.name);
+        }
+        i = i + 1;
+    }
+    // Classify every impl first (Python order), then
+    // collect real methods for the collision check.
+    let mut kinds: [str] = [];
+    let mut impl_tparams: [str] = [];
+    i = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 6 {
+            let cls: [str] = ext_classify(n, struct_names, struct_tparams, struct_files, enum_names, trait_names, nt_names);
+            push(kinds, cls[0]);
+            push(impl_tparams, cls[1]);
+        } else {
+            push(kinds, "");
+            push(impl_tparams, "");
+        }
+        i = i + 1;
+    }
+    let mut real_keys: [str] = [];
+    i = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 6 && kinds[i] == "real" {
+            let mut j: int = 0;
+            while j < len(n.kids) {
+                let m: Node = n.kids[j];
+                let params: [str] = ext_node_params(m);
+                let mut key: str = n.name + "~" + m.name;
+                let mut q: int = 1;
+                while q < len(params) {
+                    key = key + "~" + params[q];
+                    q = q + 1;
+                }
+                push(real_keys, key);
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    let mut kids: [Node] = [];
+    let mut ext_funcs: [Node] = [];
+    let mut ext_idents: [str] = [];
+    let mut ext_files: [str] = [];
+    i = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 6 && kinds[i] == "ext" {
+            let receiver: str = n.name;
+            let mut tparams: [str] = [];
+            if impl_tparams[i] != "" {
+                tparams = split(impl_tparams[i], "~");
+            }
+            let mut j: int = 0;
+            while j < len(n.kids) {
+                let m: Node = n.kids[j];
+                let params: [str] = ext_node_params(m);
+                if len(params) == 0 || params[0] != receiver {
+                    fail_at(m.line, m.col, "first parameter of extension method '" + m.name + "' must be the receiver type '" + receiver + "'");
+                }
+                if m.name == "drop" {
+                    fail_at(m.line, m.col, "drop is a destructor hook, not an extension method in v1 (define it in the struct's own file)");
+                }
+                let ident: str = ext_identity(receiver, m.name, params, tparams);
+                let mut dup: int = -1;
+                let mut di: int = 0;
+                while di < len(ext_idents) {
+                    if ext_idents[di] == ident {
+                        dup = di;
+                    }
+                    di = di + 1;
+                }
+                if dup >= 0 {
+                    let mut here: str = n.label;
+                    if here == "" {
+                        here = "<this file>";
+                    }
+                    fail_at(m.line, m.col, "duplicate extension method '" + m.name + "' for '" + receiver + "' with the same signature (defined in " + ext_files[dup] + " and " + here + "); rename one of them");
+                }
+                push(ext_idents, ident);
+                let mut this_file: str = n.label;
+                if this_file == "" {
+                    this_file = "<this file>";
+                }
+                push(ext_files, this_file);
+                let mut key: str = receiver + "~" + m.name;
+                let mut q: int = 1;
+                while q < len(params) {
+                    key = key + "~" + params[q];
+                    q = q + 1;
+                }
+                if str_in_arr(key, real_keys) {
+                    fail_at(m.line, m.col, "extension method '" + m.name + "' duplicates the real method '" + m.name + "' on '" + receiver + "' with the same signature; a real method always wins, so rename the extension");
+                }
+                let mut fn_node: Node = m;
+                let mut new_name: str = ext_mangle(receiver, m.name, params, tparams);
+                if len(tparams) > 0 {
+                    new_name = new_name + "<" + join(tparams, ",") + ">";
+                }
+                fn_node.name = new_name;
+                fn_node.label = n.label;
+                push(ext_funcs, fn_node);
+                j = j + 1;
+            }
+        } else {
+            push(kids, n);
+        }
+        i = i + 1;
+    }
+    let mut ei: int = 0;
+    while ei < len(ext_funcs) {
+        push(kids, ext_funcs[ei]);
+        ei = ei + 1;
+    }
+    let mut out: Node = prog;
+    out.kids = kids;
+    return out;
+}
+
+
 fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = 0;
     while i < len(prog.kids) {
         let n: Node = prog.kids[i];
+        if n.kind == 1 {
+            // Top-500 #108: direct import edge (importer
+            // label -> resolved name), flat pairs.
+            push(c.import_edges, n.label);
+            push(c.import_edges, n.name);
+        }
         if n.kind == 3 {
             let sp: [str] = split_tparams(n.name);
             let sname: str = sp[0];
@@ -3259,6 +3698,7 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
                 j = j + 1;
             }
             push(c.func_names, fname);
+            push(c.func_labels, n.label);
             push(c.func_sigs, params + "=>" + n.sval);
             push(c.func_pnames, pnames);
             push(c.func_tparams, sp[1]);
@@ -3714,22 +4154,209 @@ fn check_method_call(c0: HChecker, n: Node) -> COut {
         }
         return check_sig_args(c, n, sig);
     }
-    if find_lt(rt) >= 0 {
-        fail_at(n.line, n.col, "no methods on type '" + rt + "' (trait methods need a struct with an impl block)");
+    // Top-500 #108: real + extension resolution. Exact
+    // match over the real method of that name (if any)
+    // plus every visible extension whose receiver pattern
+    // unifies with rt, under the #107 rules. With no
+    // extension candidate in play the legacy messages
+    // below are preserved.
+    let mut ext_cands: [OvlCand] = [];
+    let mut ext_files: [str] = [];
+    let mut fi: int = 0;
+    while fi < len(c.func_names) {
+        if ext_is_mangled(c.func_names[fi]) && ext_method_name(c.func_names[fi]) == n.name {
+            let cand0: OvlCand = ext_cand_checker(c, fi);
+            let mut bound0: [str] = [];
+            let mut bq: int = 0;
+            while bq < len(cand0.tparams) {
+                push(bound0, "?");
+                bq = bq + 1;
+            }
+            let u0: UOut = unify(cand0.params[0], rt, cand0.tparams, bound0);
+            if u0.ok {
+                push(ext_cands, cand0);
+                push(ext_files, c.func_labels[fi]);
+            }
+        }
+        fi = fi + 1;
     }
-    let sig: str = method_sig(c, rt, n.name);
-    if sig == "" {
-        // Python: a receiver type with no methods at all (a
-        // non-struct, or a struct with no impl block) gets the
-        // "no methods" message; a struct WITH methods gets the
-        // per-method message (checker.py method-call dispatch).
-        if !struct_has_any_method(c, rt) {
+    let real_sig: str = method_sig(c, rt, n.name);
+    if len(ext_cands) == 0 {
+        if find_lt(rt) >= 0 {
             fail_at(n.line, n.col, "no methods on type '" + rt + "' (trait methods need a struct with an impl block)");
         }
-        fail_at(n.line, n.col, "struct '" + rt + "' has no method '" + n.name + "'");
+        if real_sig == "" {
+            if !struct_has_any_method(c, rt) {
+                fail_at(n.line, n.col, "no methods on type '" + rt + "' (trait methods need a struct with an impl block)");
+            }
+            fail_at(n.line, n.col, "struct '" + rt + "' has no method '" + n.name + "'");
+        }
+        return check_sig_args(c, n, real_sig);
     }
-    return check_sig_args(c, n, sig);
+    // Visibility (F4): same file, direct import, or
+    // unknown file (single source) sees the extension.
+    let mut visible: [OvlCand] = [];
+    let mut vi: int = 0;
+    while vi < len(ext_cands) {
+        if ext_visible(c, ext_files[vi]) {
+            push(visible, ext_cands[vi]);
+        }
+        vi = vi + 1;
+    }
+    if len(visible) == 0 && real_sig == "" {
+        fail_at(n.line, n.col, "extension method '" + n.name + "' on '" + rt + "' is defined in " + ext_files[0] + " and is not visible here; import that file to use it");
+    }
+    if len(visible) == 0 {
+        return check_sig_args(c, n, real_sig);
+    }
+    // Check arg expressions once, then exact-match.
+    let mut arg_types: [str] = [rt];
+    let mut ai: int = 1;
+    while ai < len(n.kids) {
+        let a: COut = check_expr(c, n.kids[ai]);
+        c = a.c;
+        push(arg_types, a.typ);
+        ai = ai + 1;
+    }
+    let mut cands: [OvlCand] = [];
+    let mut cand_is_real: [bool] = [];
+    if real_sig != "" {
+        push(cands, ext_real_cand(rt, real_sig));
+        push(cand_is_real, true);
+    }
+    let mut ci: int = 0;
+    while ci < len(visible) {
+        push(cands, visible[ci]);
+        push(cand_is_real, false);
+        ci = ci + 1;
+    }
+    let matches: [int] = ovl_match_indices(ovl_impl_pairs_checker(c), cands, n.kids, arg_types);
+    if len(matches) == 0 {
+        let mut shown: str = "";
+        let mut si: int = 1;
+        while si < len(arg_types) {
+            if si > 1 {
+                shown = shown + ", ";
+            }
+            shown = shown + arg_types[si];
+            si = si + 1;
+        }
+        fail_at(n.line, n.col, "no method '" + n.name + "' on '" + rt + "' matches (" + shown + "); candidates: " + ext_cand_sigs(rt, n.name, cands, cand_is_real));
+    }
+    if len(matches) > 1 {
+        let mut matched: [OvlCand] = [];
+        let mut matched_real: [bool] = [];
+        let mut mi: int = 0;
+        while mi < len(matches) {
+            push(matched, cands[matches[mi]]);
+            push(matched_real, cand_is_real[matches[mi]]);
+            mi = mi + 1;
+        }
+        fail_at(n.line, n.col, "call to method '" + n.name + "' on '" + rt + "' is ambiguous; matching methods: " + ext_cand_sigs(rt, n.name, matched, matched_real) + "; candidates: " + ext_cand_sigs(rt, n.name, cands, cand_is_real));
+    }
+    let chosen: OvlCand = cands[matches[0]];
+    if cand_is_real[matches[0]] {
+        c = ovl_record(c, n, rt + "__" + n.name);
+        return COut { c: c, typ: chosen.ret };
+    }
+    c = ovl_record(c, n, chosen.mangled);
+    if len(chosen.tparams) > 0 {
+        let bound: [str] = ovl_bindings(chosen, n.kids, arg_types);
+        return COut { c: c, typ: substitute_type(chosen.ret, chosen.tparams, bound) };
+    }
+    return COut { c: c, typ: chosen.ret };
 }
+
+// Extension candidate from the checker func tables.
+fn ext_cand_checker(c: HChecker, i: int) -> OvlCand {
+    let sig: str = c.func_sigs[i];
+    let mut ai: int = -1;
+    let mut j: int = 0;
+    while j + 1 < len(sig) {
+        if substr(sig, j, 2) == "=>" {
+            ai = j;
+        }
+        j = j + 1;
+    }
+    let param_part: str = substr(sig, 0, ai);
+    let ret: str = substr(sig, ai + 2, len(sig) - ai - 2);
+    let mut params: [str] = [];
+    if param_part != "" {
+        params = split(param_part, "~");
+    }
+    let mut pnames: [str] = [];
+    if c.func_pnames[i] != "" {
+        pnames = split(c.func_pnames[i], "~");
+    }
+    let mut defs: [bool] = [];
+    let mut d: int = 0;
+    while d < len(params) {
+        push(defs, false);
+        d = d + 1;
+    }
+    let mut tparams: [str] = [];
+    if c.func_tparams[i] != "" {
+        tparams = split(c.func_tparams[i], "~");
+    }
+    return OvlCand { mangled: c.func_names[i], params: params, pnames: pnames, defs: defs, variadic: "", tparams: tparams, ret: ret, is_extern: false };
+}
+
+fn ext_real_cand(rt: str, sig: str) -> OvlCand {
+    let parts: [str] = split(sig, "=>");
+    let mut params: [str] = [rt];
+    let mut pnames: [str] = ["self"];
+    if parts[0] != "" {
+        let rest: [str] = split(parts[0], "~");
+        let mut i: int = 0;
+        while i < len(rest) {
+            push(params, rest[i]);
+            push(pnames, "arg" + itoa(i + 1));
+            i = i + 1;
+        }
+    }
+    let mut defs: [bool] = [];
+    let mut d: int = 0;
+    while d < len(params) {
+        push(defs, false);
+        d = d + 1;
+    }
+    return OvlCand { mangled: rt + "__real", params: params, pnames: pnames, defs: defs, variadic: "", tparams: [], ret: parts[1], is_extern: false };
+}
+
+fn ext_cand_sigs(rt: str, name: str, cands: [OvlCand], is_real: [bool]) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(cands) {
+        if i > 0 {
+            out = out + "; ";
+        }
+        if is_real[i] {
+            out = out + ext_sig(rt, name, cands[i]);
+        } else {
+            out = out + ext_sig(cands[i].params[0], name, cands[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ext_visible(c: HChecker, ext_file: str) -> bool {
+    if ext_file == "" || c.current_file == "" {
+        return true;
+    }
+    if ext_file == c.current_file {
+        return true;
+    }
+    let mut i: int = 0;
+    while i + 1 < len(c.import_edges) {
+        if c.import_edges[i] == c.current_file && c.import_edges[i + 1] == ext_file {
+            return true;
+        }
+        i = i + 2;
+    }
+    return false;
+}
+
 
 // Whether any impl block defines a method on this struct
 // (a receiver with no methods at all gets the "no methods on
@@ -8069,6 +8696,10 @@ fn expand_alias_node(n: Node, names: [str], targets: [str]) -> Node {
     if n.kind == 8 || n.kind == 39 {
         out.sval = alias_expand_type(names, targets, n.sval, n.line, n.col);
     }
+    if n.kind == 6 && n.sval == "" {
+        // Top-500 #108: an extension target may be an alias.
+        out.name = alias_expand_type(names, targets, n.name, n.line, n.col);
+    }
     if n.kind == 10 {
         if n.sval != "" {
             out.sval = alias_expand_type(names, targets, n.sval, n.line, n.col);
@@ -9197,15 +9828,35 @@ fn es_methodcall(c0: HChecker, n: Node) -> ESOut {
     let mut c: HChecker = c0;
     let b: ESOut = es_expr(c, n.kids[0]);
     c = b.c;
+    let mut arg_typs: [str] = [b.e.typ];
     let mut i: int = 1;
     while i < len(n.kids) {
         let o: ESOut = es_expr(c, n.kids[i]);
         c = o.c;
+        push(arg_typs, o.e.typ);
         i = i + 1;
     }
     let bt: str = b.e.typ;
     if bt == "" || bt == "?" {
         return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
+    }
+    // Top-500 #108: checker-chosen extension callee.
+    let chosen_es: str = ovl_lookup(c, c.current_fn, n);
+    if ext_is_mangled(chosen_es) {
+        let fsig: str = func_sig(c, chosen_es);
+        if fsig != "" {
+            push(c.es_callees, chosen_es);
+            let ret2: str = es_call_ret(c, chosen_es, fsig, arg_typs);
+            let kind2: str = es_kind_of(c, ret2);
+            let enm2: str = es_enum_of(c, ret2);
+            if kind2 == "result" {
+                return ESOut { c: c, e: ESExpr { typ: ret2, kind: "result", enm: enm2, set: es_summary_members(c, chosen_es, "S") } };
+            }
+            if kind2 == "enum" {
+                return ESOut { c: c, e: ESExpr { typ: ret2, kind: "enum", enm: enm2, set: es_summary_members(c, chosen_es, "V") } };
+            }
+            return ESOut { c: c, e: ESExpr { typ: ret2, kind: "other", enm: "", set: "TOP" } };
+        }
     }
     let base: str = generic_base(bt);
     if base != bt {
@@ -14640,6 +15291,16 @@ fn effect_method_call(state0: EffectState, n: Node, facts: [ContractFact]) -> Ef
         }
         return EffectOut { state: state, typ: "int" };
     }
+    let chosen_eff: str = ovl_lookup(state.c, state.c.current_fn, n);
+    if ext_is_mangled(chosen_eff) {
+        let fsig: str = func_sig(state.c, chosen_eff);
+        if fsig != "" {
+            state = effect_add_callee(state, chosen_eff);
+            state = effect_cap_call(state, chosen_eff);
+            state = effect_join(state, effect_summary(state, chosen_eff), "method call '" + n.name + "'", n);
+            return EffectOut { state: state, typ: es_sig_ret(fsig) };
+        }
+    }
     let sig: str = method_sig(state.c, bt, n.name);
     if sig != "" {
         let key: str = bt + "__" + n.name;
@@ -17822,6 +18483,20 @@ fn contract_expr_type(state: ContractState, e: Node) -> str {
     }
     if e.kind == 33 {
         let bt: str = contract_expr_type(state, e.kids[0]);
+        let mut ei: int = 0;
+        while ei < len(state.prog.kids) {
+            let en: Node = state.prog.kids[ei];
+            if en.kind == 2 && ext_is_mangled(split_tparams(en.name)[0]) && ext_method_name(split_tparams(en.name)[0]) == e.name {
+                let mut pj: int = 0;
+                while pj < len(en.kids) {
+                    if en.kids[pj].kind == 43 && en.kids[pj].sval == bt {
+                        return en.sval;
+                    }
+                    pj = pj + 1;
+                }
+            }
+            ei = ei + 1;
+        }
         let mut i: int = 0;
         while i < len(state.prog.kids) {
             let n: Node = state.prog.kids[i];
@@ -18961,6 +19636,9 @@ fn contract_reachable_walk(node: Node, prog: Node, seen0: [str], work0: [str]) -
         // with that name (over-approximation, Python mirror).
         let mut ii: int = 0;
         while ii < len(prog.kids) {
+            if prog.kids[ii].kind == 2 && ext_is_mangled(split_tparams(prog.kids[ii].name)[0]) && ext_method_name(split_tparams(prog.kids[ii].name)[0]) == node.name {
+                push(work, split_tparams(prog.kids[ii].name)[0]);
+            }
             if prog.kids[ii].kind == 6 {
                 let mut jj: int = 0;
                 while jj < len(prog.kids[ii].kids) {
@@ -19272,8 +19950,11 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
     // Top-500 #48: (name, file) pairs for try_call's module
     // boundary (load_merged records them; test harnesses pass []).
     c.fn_files = fn_files;
-    // Top-500 #107: rename overload definitions to mangled
-    // names before the tables are built (idempotent).
+    // Top-500 #108: rewrite extension impls into appended
+    // FuncDefs, then Top-500 #107: rename overload
+    // definitions to mangled names before the tables are
+    // built (both idempotent).
+    p = ext_transform_prog(p);
     p = ovl_rename_prog(p);
     c = collect_defs(c, p);
     contract_check_structs(c, p);
@@ -19287,7 +19968,11 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
                 i = i + 1;
                 continue;
             }
-            c = check_func(c, n, hc_func_file(c, n.name));
+            let mut fn_file: str = hc_func_file(c, n.name);
+            if ext_is_mangled(split_tparams(n.name)[0]) && n.label != "" {
+                fn_file = n.label;
+            }
+            c = check_func(c, n, fn_file);
         }
         if n.kind == 6 {
             // ImplDef: check each method body like a function.

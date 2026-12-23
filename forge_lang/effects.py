@@ -1212,6 +1212,15 @@ class EffectAnalysis:
             if expr.method in ("len", "sum"):
                 self._join(2, f"method call '{expr.method}'", expr)
             return "bool" if expr.method == "contains" else "int"
+        # Top-500 #108: resolved extension/real callee.
+        resolved = getattr(expr, "resolved", None)
+        if resolved:
+            self._callees.add(resolved)
+            self._cap_call(resolved)
+            self._join(self.summaries.get(resolved, 2),
+                       f"method call '{expr.method}'", expr)
+            fn = self.funcs.get(resolved) if hasattr(self, "funcs") else None
+            return fn.ret if fn is not None else "?"
         methods = self.method_types.get(bt)
         if methods is not None and expr.method in methods:
             key = f"{bt}__{expr.method}"

@@ -409,7 +409,12 @@ class Infer:
             for a in expr.args:
                 self.walk_expr(a)
             return self.set(expr, "int")
-        fn = self.funcs.get(mangle(rt, expr.method)) if rt in self.structs else None
+        # Top-500 #108: resolved stamp (real or extension
+        # callee); legacy mangling is the fallback.
+        resolved = getattr(expr, "resolved", None)
+        fn = self.funcs.get(resolved) if resolved else (
+            self.funcs.get(mangle(rt, expr.method))
+            if rt in self.structs else None)
         if fn:
             for arg, (_pn, pt) in zip(expr.args, fn.params[1:], strict=False):
                 from .tuples import is_tuple_type as _is_tup

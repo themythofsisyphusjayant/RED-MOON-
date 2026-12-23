@@ -182,3 +182,55 @@ def _ovl_sig(name, fn):
 def _ovl_candidates(name, group):
     return "; ".join(_ovl_sig(name, fn) for fn in group)
 
+
+
+# Top-500 #108: extension methods (all-A design). An
+# extension method compiles as an ordinary function under
+# __qasida_ext__<enc(receiver pattern)>__<enc(name)>__
+# <ntparams>__<nparams> followed by one __p<enc(type)>
+# segment per parameter (receiver first), reusing the
+# #107 enc()/normalisation (type params by position $0,
+# $1, ...), so the identity is injective. Collision
+# proof: the marker "qasida_ext" is reserved -- any
+# function or struct name containing it is a named
+# checker error, exactly like "qasida_ovl" -- so no user
+# function, generic instantiation (name_T...), method
+# mangling (Struct__method: building the prefix would
+# need a struct name containing the marker) or overload
+# name (__qasida_ovl__..., a different marker) can
+# produce an extension name. A generic extension's
+# instantiation appends __inst__<bindings> (the #107
+# rule): "inst" is not a valid __p parameter segment,
+# so an instantiation name is never a concrete
+# extension name.
+EXT_PREFIX = "__qasida_ext__"
+
+
+def _ext_identity(receiver, name, fn):
+    """Extension identity: (receiver pattern, name,
+    parameter types after the receiver), type params
+    normalised by position. Return type excluded (the
+    #107 rule). Two extensions with one identity are a
+    duplicate-definition error naming both files."""
+    tparams = list(getattr(fn, "type_params", None) or [])
+    return (_ovl_norm_type(receiver, tparams), name,
+            tuple(_ovl_norm_type(pt, tparams)
+                  for _pn, pt in fn.params[1:]))
+
+
+def _ext_mangle(receiver, name, fn):
+    tparams = list(getattr(fn, "type_params", None) or [])
+    parts = [EXT_PREFIX + _ovl_enc(_ovl_norm_type(receiver, tparams)),
+             _ovl_enc(name), str(len(tparams)), str(len(fn.params))]
+    for _pn, pt in fn.params:
+        parts.append("p" + _ovl_enc(_ovl_norm_type(pt, tparams)))
+    return "__".join(parts)
+
+
+def _ext_sig(receiver, name, fn):
+    """Candidate signature for extension errors, in the
+    form the user wrote: impl [T] fn first_or(self, d: T)
+    -> T, with the receiver shown as `self`."""
+    params = ["self"] + [f"{pn}: {pt}" for pn, pt in fn.params[1:]]
+    return (f"impl {receiver} fn {name}"
+            f"({', '.join(params)}) -> {fn.ret}")

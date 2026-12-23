@@ -81,6 +81,20 @@ outside the repo tree. Run from the repo root, or use
   fn value. Do not name a function a C keyword (`double`,
   `float`, `int`, …); the checker rejects it with a rename
   message.
+- Extension methods (#108): `impl str { fn shout(self) -> str { ... } }`
+  adds a method to an existing type; `impl Point { ... }` in a
+  file not defining Point is an extension impl. Extendable:
+  structs (any file), `str`, arrays (`[T]`/concrete), generic
+  structs (`impl Box<T>`), `int`/`float`/`bool` — not
+  opaque/enum/union/tuple, and an extension cannot make a type
+  implement a trait. The receiver is an ordinary first
+  parameter named `self` (bare or typed); no `mut self`. A
+  real method always wins: duplicating its name+signature is
+  an error, two same-identity extensions error naming both
+  files, and same-name different-signature coexists under
+  exact-match overloading (ambiguity errors). An extension is
+  visible only in its defining file and files that directly
+  import it.
 - Types: `int` (64-bit), `float` (64-bit), `bool`, `str`,
   `[T]` arrays (nesting works: `[[int]]`), structs, enums,
   generic `fn f<T>(...)` and `struct S<T> { ... }`.
@@ -296,6 +310,43 @@ fn main() -> int {
     let mut q: Point = Point { x: 3, y: 4 };
     q.x = 6;
     println(q.x, q.norm2());
+    return 0;
+}
+```
+
+Extension methods reuse `impl` on an existing type; the
+extension is visible only where its defining file is
+directly imported:
+
+```qasida
+// expect: hi!
+// expect: 42
+// expect: 7
+impl str {
+    fn shout(self) -> str {
+        return self + "!";
+    }
+}
+
+impl int {
+    fn double(self) -> int {
+        return self * 2;
+    }
+}
+
+impl [T] {
+    fn first_or(self, d: T) -> T {
+        if len(self) > 0 {
+            return self[0];
+        }
+        return d;
+    }
+}
+
+fn main() -> int {
+    println("hi".shout());
+    println(21.double());
+    println([7, 8].first_or(0));
     return 0;
 }
 ```

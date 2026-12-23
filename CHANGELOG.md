@@ -8,6 +8,35 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Extension methods, Top-500 #108 (22 Dec 2026, both
+  compilers; Jayant ordered all-A): `impl <type> { ... }`
+  reuses impl syntax with no new keyword —
+  `impl str { fn shout(self) -> str { ... } }`, and
+  `impl Point { ... }` in a file not defining Point is an
+  extension impl. Extendable: structs from any file,
+  `str`, arrays (`[T]` or concrete), generic structs
+  (`impl Box<T>`), and `int`/`float`/`bool`;
+  opaque/enum/union/tuple receivers are named checker
+  errors and an extension cannot make a type implement a
+  trait. The receiver is an ordinary first parameter
+  named `self` (bare or typed); no `mut self`. A real
+  method always wins (duplicating its name+signature is
+  an impl-site error; two same-identity extensions error
+  naming both files; same-name different-signature
+  coexists under #107 exact-match, ambiguity errors).
+  An extension is visible only where its defining file
+  is directly imported. Generic receivers and overloads
+  participate; mangling `__qasida_ext__...` with the
+  marker reserved and `__inst__` generic instantiations
+  cannot collide with method or overload mangling.
+  big32/WASM keep their named method-call rejections.
+  Named v1 limits: no extension properties, no
+  opaque/enum/union/tuple extension, no `mut self`, no
+  trait-conformance-by-extension, no visibility
+  modifiers. Own test `tests/test_extension_v1.py` 48/48
+  both compilers; demo `examples/extension_demo.fg`.
+  HAVE 430/500.
+
 - Overloading by arity and type, Top-500 #107 (22 Dec 2026,
   both compilers; Jayant delegated the design pick, all-A):
   top-level functions may share a name when arity and/or

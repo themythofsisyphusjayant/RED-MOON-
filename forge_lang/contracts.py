@@ -1140,7 +1140,8 @@ class ContractAnalysis:
             return callee.ret if callee is not None else ""
         if isinstance(expr, A.MethodCall):
             bt = self._expr_type(expr.base)
-            callee = self.funcs.get(bt + "__" + expr.method)
+            resolved = getattr(expr, "resolved", None)
+            callee = self.funcs.get(resolved or (bt + "__" + expr.method))
             return callee.ret if callee is not None else ""
         if isinstance(expr, A.ArrayLit):
             if expr.elems:

@@ -422,8 +422,8 @@ fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflo
     if debug {
         dbg = 1;
     }
-    let mut k1: int = cache_mix(18660555, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 1000003);
-    let mut k2: int = cache_mix(507056865, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 999983);
+    let mut k1: int = cache_mix(18660556, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 1000003);
+    let mut k2: int = cache_mix(507056866, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, 0, 999983);
     return [k1, k2];
 }
 
@@ -449,7 +449,7 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
     if debug {
         dbg = 1;
     }
-    return "QASIDA6|2.4.0|step6n|fs=" + itoa(fs) + "|mode=" + mode + "|nb=" + itoa(nb) + "|no=" + itoa(no) + "|dbg=" + itoa(dbg) + "|";
+    return "QASIDA6|2.4.0|step6o|fs=" + itoa(fs) + "|mode=" + mode + "|nb=" + itoa(nb) + "|no=" + itoa(no) + "|dbg=" + itoa(dbg) + "|";
 }
 
 // Best-effort file write for cache files: try the write, and if
@@ -820,6 +820,37 @@ fn load_merged(path: str, fp_box: [str], freestanding: bool, mode: str, no_bound
         } else {
             sp = sp - 1;
         }
+    }
+    // Top-500 #108: stamp each top-level node's defining
+    // file into its label (free on decl/import kinds), and
+    // each Import node's resolved path into its name, so
+    // the checker can classify extension impls and decide
+    // import visibility after the flat merge. Stamping
+    // writes back into each program's kids array before
+    // the merge copies the nodes.
+    let mut stamp_progs: [Node] = [main_prog];
+    let mut stamp_paths: [str] = [path];
+    let mut spi: int = 0;
+    while spi < len(progs) {
+        push(stamp_progs, progs[spi]);
+        push(stamp_paths, prog_paths[spi]);
+        spi = spi + 1;
+    }
+    let mut sbi: int = 0;
+    while sbi < len(stamp_progs) {
+        let spp: Node = stamp_progs[sbi];
+        let spf: str = stamp_paths[sbi];
+        let mut sci: int = 0;
+        while sci < len(spp.kids) {
+            let mut scn: Node = spp.kids[sci];
+            scn.label = spf;
+            if scn.kind == 1 {
+                scn.name = import_resolve(scn.sval, dir_of(spf));
+            }
+            spp.kids[sci] = scn;
+            sci = sci + 1;
+        }
+        sbi = sbi + 1;
     }
     let mut i: int = 0;
     while i < len(progs) {

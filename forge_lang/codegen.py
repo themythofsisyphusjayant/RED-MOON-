@@ -561,7 +561,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         if isinstance(expr, A.MethodCall):
             from .traits import mangle
             struct_t = self.expr_type(expr.base)
-            mangled = mangle(struct_t, expr.method)
+            mangled = getattr(expr, "resolved", None) or mangle(struct_t, expr.method)
             rt = self.func_ret.get(mangled)
             return bool(rt and self.enum_concrete_info(rt) is not None)
         if isinstance(expr, A.Index):
@@ -1362,7 +1362,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             # returning a struct: the result is a new owned value.
             from .traits import mangle
             struct_t = self.expr_type(expr.base)
-            mangled = mangle(struct_t, expr.method)
+            mangled = getattr(expr, "resolved", None) or mangle(struct_t, expr.method)
             rt = self.func_ret.get(mangled)
             return bool(rt and self.is_struct_type(rt))
         if isinstance(expr, A.Call):
@@ -1434,10 +1434,8 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             return self._is_fresh_storage(expr.base)
         return False
 
-    def is_fresh_str(self, expr):
-        """True if the expression already returns a fresh, owned string
-        (a user-function return, a str helper, or string concat),
-        so taking it as-is does not leak or double-own."""
+    def _fresh_str_call(self, expr):
+        """Fresh-str verdict for Call/MethodCall/IndirectCall."""
         from .fntypes import fn_parts
         if isinstance(expr, A.Call):
             if expr.name in ("read_file", "read_line", "join", "substr", "trim", "http_get", "http_read_request", "move", "readlink"):
@@ -1454,10 +1452,21 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 if parts is not None and parts[1] == "str":
                     return True
             return False
+        if isinstance(expr, A.MethodCall):
+            # Top-500 #108: an extension (or real) method
+            # returning str is fresh, like a call.
+            return self.expr_type(expr) == "str"
         if isinstance(expr, A.IndirectCall):
             ct = self.expr_type(expr.callee)
             parts = fn_parts(ct)
             return parts is not None and parts[1] == "str"
+
+    def is_fresh_str(self, expr):
+        """True if the expression already returns a fresh, owned string
+        (a user-function return, a str helper, or string concat),
+        so taking it as-is does not leak or double-own."""
+        if isinstance(expr, (A.Call, A.MethodCall, A.IndirectCall)):
+            return self._fresh_str_call(expr)
         if isinstance(expr, A.BinOp) and expr.op == "+" and self.expr_type(expr.left) == "str":
             return True
         if isinstance(expr, A.Index) and self.expr_type(expr.base) == "str":
@@ -1509,7 +1518,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         if isinstance(expr, A.MethodCall):
             from .traits import mangle
             struct_t = self.expr_type(expr.base)
-            mangled = mangle(struct_t, expr.method)
+            mangled = getattr(expr, "resolved", None) or mangle(struct_t, expr.method)
             rt = self.func_ret.get(mangled)
             return bool(rt and is_fn_type(rt))
         if isinstance(expr, A.Call):

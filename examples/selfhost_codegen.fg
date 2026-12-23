@@ -833,6 +833,10 @@ fn cg_expr_type_raw(g: HCodegen, n: Node) -> str {
             }
             return base;
         }
+        let ext_ret: str = ext_pick_ret_codegen(g, n);
+        if ext_ret != "" {
+            return ext_ret;
+        }
         if cg_is_struct_type(g, rt) {
             let found: [str] = cg_fn_lookup(g, cg_struct_type_name(g, rt) + "__" + n.name);
             if found[0] == "1" {
@@ -2269,6 +2273,10 @@ fn cg_is_fresh_str(g: HCodegen, e: Node) -> bool {
         }
         return false;
     }
+    if e.kind == 33 {
+        // Top-500 #108: extension/real method returning str.
+        return cg_expr_type(g, e) == "str";
+    }
     if e.kind == 46 {
         let ct: str = cg_expr_type(g, e.kids[0]);
         if is_fn_type(ct) {
@@ -2320,6 +2328,10 @@ fn cg_is_fresh_array(g: HCodegen, e: Node) -> bool {
         }
         return false;
     }
+    if e.kind == 33 {
+        // Top-500 #108: extension/real method returning array.
+        return cg_is_array_type(g, cg_expr_type(g, e));
+    }
     if e.kind == 36 {
         // The §3 wrap owns an element out of a fresh base.
         return cg_is_fresh_base(g, e.kids[0]);
@@ -2336,6 +2348,10 @@ fn cg_is_fresh_struct(g: HCodegen, e: Node) -> bool {
         return true;
     }
     if e.kind == 33 {
+        let ext_ret: str = ext_pick_ret_codegen(g, e);
+        if ext_ret != "" {
+            return cg_is_struct_type(g, ext_ret);
+        }
         let rt: str = cg_expr_type(g, e.kids[0]);
         let mangled: str = infer_mangle_method(rt, e.name);
         let found: [str] = cg_fn_lookup(g, mangled);
@@ -2468,6 +2484,10 @@ fn cg_is_fresh_fn(g: HCodegen, e: Node) -> bool {
         return false;
     }
     if e.kind == 33 {
+        let ext_ret: str = ext_pick_ret_codegen(g, e);
+        if ext_ret != "" {
+            return is_fn_type(ext_ret);
+        }
         let rt: str = cg_expr_type(g, e.kids[0]);
         let mangled: str = infer_mangle_method(rt, e.name);
         let found: [str] = cg_fn_lookup(g, mangled);
@@ -2550,6 +2570,10 @@ fn cg_is_fresh_enum(g: HCodegen, e: Node) -> bool {
         return false;
     }
     if e.kind == 33 {
+        let ext_ret: str = ext_pick_ret_codegen(g, e);
+        if ext_ret != "" {
+            return cg_is_enum_type(g, ext_ret);
+        }
         let rt: str = cg_expr_type(g, e.kids[0]);
         let mangled: str = infer_mangle_method(rt, e.name);
         let found: [str] = cg_fn_lookup(g, mangled);
@@ -6649,13 +6673,19 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
         push(parts, "})");
         return CGExpr { g: g, code: join(parts, " ") };
     }
-    if !cg_is_struct_type(g, struct_t) {
-        fail("trait method call needs a struct receiver, got " + struct_t);
-    }
-    let mangled: str = infer_mangle_method(struct_t, e.name);
-    let found: [str] = cg_fn_lookup(g, mangled);
-    if found[0] != "1" {
-        fail("struct '" + struct_t + "' has no method '" + e.name + "'");
+    let ext_pick: OvlPick = ext_pick_codegen(g, e);
+    let mut mangled: str = "";
+    if ext_pick.ok {
+        mangled = ext_pick.cand.mangled;
+    } else {
+        if !cg_is_struct_type(g, struct_t) {
+            fail("trait method call needs a struct receiver, got " + struct_t);
+        }
+        mangled = infer_mangle_method(struct_t, e.name);
+        let found: [str] = cg_fn_lookup(g, mangled);
+        if found[0] != "1" {
+            fail("struct '" + struct_t + "' has no method '" + e.name + "'");
+        }
     }
     let mut call: Node = new_node(35, e.line, e.col);
     call.name = mangled;
@@ -7184,6 +7214,107 @@ fn ovl_pick_codegen(g: HCodegen, e: Node) -> OvlPick {
         return OvlPick { ok: false, cand: empty };
     }
     return OvlPick { ok: true, cand: cands[matches[0]] };
+}
+
+
+// Top-500 #108: extension candidates (plus real method)
+// for codegen resolution; checker already proved exactly
+// one exact visible match.
+fn ext_cands_codegen(g: HCodegen, rt: str, name: str) -> [OvlCand] {
+    let mut out: [OvlCand] = [];
+    if cg_is_struct_type(g, rt) {
+        let real_name: str = cg_struct_type_name(g, rt) + "__" + name;
+        let mut ri: int = 0;
+        while ri < len(g.func_names) {
+            if g.func_names[ri] == real_name {
+                let entries: [str] = infer_parse_params(g.func_params[ri]);
+                let mut params: [str] = [];
+                let mut pnames: [str] = [];
+                let mut j: int = 0;
+                while j < len(entries) {
+                    let kv: [str] = infer_split_param(entries[j]);
+                    push(pnames, kv[0]);
+                    if len(kv) >= 2 { push(params, kv[1]); } else { push(params, "int"); }
+                    j = j + 1;
+                }
+                let mut defs: [bool] = [];
+                let mut d: int = 0;
+                while d < len(params) { push(defs, false); d = d + 1; }
+                push(out, OvlCand { mangled: real_name, params: params, pnames: pnames, defs: defs, variadic: "", tparams: [], ret: g.func_rets[ri], is_extern: false });
+            }
+            ri = ri + 1;
+        }
+    }
+    let mut i: int = 0;
+    while i < len(g.func_names) {
+        let sp: [str] = split_tparams(g.func_names[i]);
+        if ext_is_mangled(sp[0]) && ext_method_name(sp[0]) == name {
+            let entries: [str] = infer_parse_params(g.func_params[i]);
+            let mut params: [str] = [];
+            let mut pnames: [str] = [];
+            let mut j: int = 0;
+            while j < len(entries) {
+                let kv: [str] = infer_split_param(entries[j]);
+                push(pnames, kv[0]);
+                if len(kv) >= 2 { push(params, kv[1]); } else { push(params, "int"); }
+                j = j + 1;
+            }
+            let mut defs: [bool] = [];
+            let mut d: int = 0;
+            while d < len(params) { push(defs, false); d = d + 1; }
+            let mut tparams: [str] = [];
+            if sp[1] != "" { tparams = split(sp[1], "~"); }
+            push(out, OvlCand { mangled: sp[0], params: params, pnames: pnames, defs: defs, variadic: "", tparams: tparams, ret: g.func_rets[i], is_extern: false });
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn ext_pick_codegen(g: HCodegen, e: Node) -> OvlPick {
+    let empty: OvlCand = OvlCand { mangled: "", params: [], pnames: [], defs: [], variadic: "", tparams: [], ret: "void", is_extern: false };
+    let rt: str = cg_expr_type(g, e.kids[0]);
+    let cands: [OvlCand] = ext_cands_codegen(g, rt, e.name);
+    let mut has_ext: bool = false;
+    let mut hi: int = 0;
+    while hi < len(cands) {
+        if ext_is_mangled(cands[hi].mangled) { has_ext = true; }
+        hi = hi + 1;
+    }
+    if !has_ext {
+        return OvlPick { ok: false, cand: empty };
+    }
+    let mut types: [str] = [];
+    let mut i: int = 0;
+    while i < len(e.kids) {
+        push(types, cg_expr_type(g, e.kids[i]));
+        i = i + 1;
+    }
+    let matches: [int] = ovl_match_indices(ovl_impl_pairs_codegen(g), cands, e.kids, types);
+    if len(matches) != 1 {
+        return OvlPick { ok: false, cand: empty };
+    }
+    return OvlPick { ok: true, cand: cands[matches[0]] };
+}
+
+fn ext_pick_ret_codegen(g: HCodegen, e: Node) -> str {
+    let pick: OvlPick = ext_pick_codegen(g, e);
+    if !pick.ok {
+        return "";
+    }
+    if len(pick.cand.tparams) > 0 {
+        let mut types: [str] = [];
+        let mut i: int = 0;
+        while i < len(e.kids) {
+            push(types, cg_expr_type(g, e.kids[i]));
+            i = i + 1;
+        }
+        let bound: [str] = ovl_bindings(pick.cand, e.kids, types);
+        if len(bound) > 0 {
+            return substitute_type(pick.cand.ret, pick.cand.tparams, bound);
+        }
+    }
+    return pick.cand.ret;
 }
 
 // Spawn-shape pick: void, exact parameter count (0 or 1),
@@ -11910,7 +12041,7 @@ fn cg_generic_bindings(g: HCodegen, tmpl: [str], base: str, call: Node) -> CGBin
     // Top-500 #107: a generic overload's instantiation
     // takes an __inst__ marker (checker.py parity).
     let mut mangled: str = base + "_";
-    if ovl_is_mangled(base) {
+    if ovl_is_mangled(base) || ext_is_mangled(base) {
         mangled = base + "__inst__";
     }
     let mut m: int = 0;
@@ -12068,6 +12199,22 @@ fn cg_collect_inst_walk(g0: HCodegen, prog: Node, node: Node) -> HCodegen {
             }
         }
     }
+    if node.kind == 33 {
+        // Top-500 #108: generic extension instantiation.
+        let ext_pick: OvlPick = ext_pick_codegen(g, node);
+        if ext_pick.ok && len(ext_pick.cand.tparams) > 0 {
+            let tf: [str] = cg_template_lookup(g, ext_pick.cand.mangled);
+            if tf[0] == "1" {
+                let mut re: Node = node;
+                re.kind = 35;
+                re.name = ext_pick.cand.mangled;
+                let b: CGBind = cg_generic_bindings(g, tf, ext_pick.cand.mangled, re);
+                if b.ok {
+                    g = cg_register_inst(g, prog, ext_pick.cand.mangled, b);
+                }
+            }
+        }
+    }
     return g;
 }
 
@@ -12141,7 +12288,10 @@ fn cg_fix1_run(g0: HCodegen, prog: Node) -> HCodegen {
 // Entry point: infer + generate, mode safe.
 fn codegen_program(prog: Node, inf: HInfer, freestanding: bool, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, main_path: str, fn_files: [str]) -> str {
     let mut p: Node = expand_aliases_prog(prog);
-    // Top-500 #107: rename overload definitions (idempotent).
+    // Top-500 #108: extension impls become appended
+    // FuncDefs; Top-500 #107: rename overload definitions
+    // (both idempotent).
+    p = ext_transform_prog(p);
     p = ovl_rename_prog(p);
     let mut g: HCodegen = cg_new(inf);
     g.freestanding = freestanding;

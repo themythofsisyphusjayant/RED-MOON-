@@ -33,6 +33,12 @@ class Program:
     # top-level functions (FuncDef.file_capabilities)
     # exactly like effect_default above.
     capabilities_default: object = None
+    # Top-500 #108: direct import edges [(importer file,
+    # imported file)] recorded by compiler.load_program;
+    # extension-method visibility is decided from them.
+    # None for compile_source (no files: everything in the
+    # one source is visible to itself).
+    import_edges: list | None = None
 
 
 @dataclass
@@ -46,6 +52,10 @@ class StructDef:
     # absent), a pure bool expression over the fields by bare
     # name. Last field so positional construction keeps working.
     invariant: object = None
+    # Top-500 #108: defining file, stamped by load_program
+    # ("" for compile_source). An inherent impl in a
+    # different file is an extension impl.
+    file: str = ""
 
 
 @dataclass
@@ -397,10 +407,16 @@ class TraitDef:
 @dataclass
 class ImplDef:
     trait: object  # trait name, or None for an inherent impl
+    # Receiver type spelling: a struct name for trait/real
+    # impls; Top-500 #108 extension impls may name str, a
+    # primitive, an array type ([T] / [int]) or a generic
+    # struct instantiation (Box<T> / Box<int>).
     struct: str
     methods: list  # [FuncDef], each with the receiver as first param
     line: int
     col: int
+    # Top-500 #108: defining file, stamped by load_program.
+    file: str = ""
 
 
 @dataclass
@@ -516,6 +532,13 @@ class MethodCall:
     args: list
     line: int
     col: int
+    # Top-500 #108: mangled callee name stamped by the
+    # checker (Struct__method for a real method,
+    # __qasida_ext__... for an extension method, with an
+    # __inst__ suffix for a generic extension). None until
+    # checked / for range and opaque receivers, whose
+    # dispatch is not a plain function call.
+    resolved: object = None
 
 
 @dataclass

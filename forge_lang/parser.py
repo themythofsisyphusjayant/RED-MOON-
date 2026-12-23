@@ -1045,21 +1045,31 @@ class Parser:
     def parse_impl(self):
         # impl Shape for Rect { fn area(r: Rect) -> int { ... } }
         # or an inherent impl with no trait: impl Rect { ... }.
-        # Each method takes the receiver as its first parameter.
+        # Top-500 #108: the inherent target is a TYPE, so
+        # extension impls reuse the same syntax:
+        # impl str { fn shout(self) -> str { ... } },
+        # impl [T] { fn first_or(self, d: T) -> T { ... } },
+        # impl Point { ... } in a file that does not define
+        # Point. The checker classifies real vs extension and
+        # rejects the named v1 limits (opaque/enum/union/
+        # tuple/...). Each method takes the receiver as its
+        # first parameter, written bare (`self`) or typed
+        # (`self: str` / `r: Rect`, the pre-#108 form).
         kw = self.expect_kw("impl")
-        first = self.expect_ident()
+        target = self.parse_type()
         trait = None
-        struct = first.value
+        struct = target
         if self.at_kw("for"):
             self.next()
-            trait = first.value
+            trait = target
             struct = self.expect_ident().value
         self.expect_op("{")
         methods = []
         while not self.at_op("}"):
             if self.peek().kind == "EOF":
                 raise ForgeError("unterminated impl", self.peek().line, self.peek().col)
-            m = self.parse_func(allow_defaults=False)
+            m = self.parse_func(allow_defaults=False,
+                                receiver_type=struct)
             if m.type_params:
                 raise ForgeError("generic methods are not supported in "
                                  "traits v1", m.line, m.col)
@@ -1089,8 +1099,73 @@ class Parser:
         self.expect_op(";")
         return A.NewtypeDef(name.value, target, kw.line, kw.col)
 
+
+    def _parse_bare_receiver(self, params, defaults, receiver_type):
+        """Top-500 #108 receiver forms in an impl method.
+
+        `mut self` is a named v1 limit (the receiver is an
+        ordinary owned first parameter); a bare `self`
+        takes the impl target as its type, and the typed
+        form keeps working. Returns "break"/"continue"
+        when the bare receiver was consumed, else None.
+        """
+        if receiver_type is None or params:
+            return None
+        if self.at_kw("mut"):
+            mtok = self.next()
+            raise ForgeError(
+                "mut self is not supported in methods in "
+                "v1 (the receiver is an ordinary owned "
+                "first parameter)", mtok.line, mtok.col)
+        if not (self.peek().kind == "IDENT"
+                and self.peek().value == "self"):
+            return None
+        nxt = self.peek(1)
+        if not (nxt.kind == "OP" and nxt.value in (",", ")")):
+            return None
+        self.next()
+        params.append(("self", receiver_type))
+        defaults.append(None)
+        if self.at_op(","):
+            self.next()
+            if self.at_op(")"):
+                return "break"
+            return "continue"
+        return "break"
+
+
+    def _parse_param_type(self, pname, allow_variadic, variadic,
+                          nparams, context):
+        """`: type` / `: ...T` after a parameter name (#106)."""
+        self.expect_op(":")
+        is_variadic = False
+        if (self.at_op("..") and self.peek(1).kind == "OP"
+                and self.peek(1).value == "."):
+            is_variadic = True
+            if not allow_variadic:
+                raise ForgeError(
+                    "variadic parameters are not supported in "
+                    f"{context} in v1",
+                    pname.line, pname.col)
+            if variadic >= 0:
+                raise ForgeError(
+                    "only one variadic parameter is allowed",
+                    pname.line, pname.col)
+            self.next()
+            self.next()
+            elem = self.parse_type()
+            ptype = f"[{elem}]"
+            variadic = nparams
+        else:
+            if variadic >= 0:
+                raise ForgeError(
+                    "variadic parameter must be the last parameter",
+                    pname.line, pname.col)
+            ptype = self.parse_type()
+        return ptype, is_variadic, variadic
+
     def parse_param_list(self, allow_defaults=False, context="lambdas",
-                         allow_variadic=False):
+                         allow_variadic=False, receiver_type=None):
         """`(name: type, ...)` — shared by fn declarations and
         lambda expressions (Top-500 #101). Params must be
         annotated; there is no inference from context in v1.
@@ -1117,32 +1192,17 @@ class Parser:
         if not self.at_op(")"):
             seen_default = False
             while True:
+                bare = self._parse_bare_receiver(
+                    params, defaults, receiver_type)
+                if bare == "break":
+                    break
+                if bare == "continue":
+                    continue
                 pname = self.expect_ident()
-                self.expect_op(":")
-                is_variadic = False
-                if (self.at_op("..") and self.peek(1).kind == "OP"
-                        and self.peek(1).value == "."):
-                    is_variadic = True
-                    if not allow_variadic:
-                        raise ForgeError(
-                            "variadic parameters are not supported in "
-                            f"{context} in v1",
-                            pname.line, pname.col)
-                    if variadic >= 0:
-                        raise ForgeError(
-                            "only one variadic parameter is allowed",
-                            pname.line, pname.col)
-                    self.next()
-                    self.next()
-                    elem = self.parse_type()
-                    ptype = f"[{elem}]"
-                    variadic = len(params)
-                else:
-                    if variadic >= 0:
-                        raise ForgeError(
-                            "variadic parameter must be the last parameter",
-                            pname.line, pname.col)
-                    ptype = self.parse_type()
+                ptype, is_variadic, variadic = \
+                    self._parse_param_type(
+                        pname, allow_variadic, variadic,
+                        len(params), context)
                 default = None
                 if is_variadic:
                     if self.at_op("="):
@@ -1194,13 +1254,14 @@ class Parser:
         self.expect_op(")")
         return params, defaults, variadic
 
-    def parse_func(self, allow_defaults=True):
+    def parse_func(self, allow_defaults=True, receiver_type=None):
         kw = self.expect_kw("fn")
         name = self.expect_ident()
         type_params = self.parse_type_params()
         params, defaults, variadic = self.parse_param_list(
             allow_defaults=allow_defaults,
             allow_variadic=allow_defaults,
+            receiver_type=receiver_type,
             context="methods" if not allow_defaults else "functions")
         ret = "void"
         if self.at_op("->"):

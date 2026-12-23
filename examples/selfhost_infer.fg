@@ -1979,6 +1979,62 @@ fn ovl_impl_pairs_infer(h: HInfer) -> [str] {
     return out;
 }
 
+
+// Top-500 #108: extension candidates for a method name
+// from the infer tables (transformed FuncDefs carry
+// __qasida_ext__ mangled names), plus the real method
+// candidate when the receiver is a struct with one.
+fn ext_cands_infer(h: HInfer, rt: str, name: str) -> [OvlCand] {
+    let mut out: [OvlCand] = [];
+    if infer_table_find(h.struct_names, rt) >= 0 {
+        let real_name: str = infer_mangle_method(rt, name);
+        let mut ri: int = 0;
+        while ri < len(h.fn_names) {
+            if h.fn_names[ri] == real_name {
+                let entries: [str] = infer_parse_params(h.fn_params[ri]);
+                let mut params: [str] = [];
+                let mut pnames: [str] = [];
+                let mut j: int = 0;
+                while j < len(entries) {
+                    let kv: [str] = infer_split_param(entries[j]);
+                    push(pnames, kv[0]);
+                    if len(kv) >= 2 { push(params, kv[1]); } else { push(params, "int"); }
+                    j = j + 1;
+                }
+                let mut defs: [bool] = [];
+                let mut d: int = 0;
+                while d < len(params) { push(defs, false); d = d + 1; }
+                push(out, OvlCand { mangled: real_name, params: params, pnames: pnames, defs: defs, variadic: "", tparams: [], ret: h.fn_rets[ri], is_extern: false });
+            }
+            ri = ri + 1;
+        }
+    }
+    let mut i: int = 0;
+    while i < len(h.fn_names) {
+        let sp: [str] = split_tparams(h.fn_names[i]);
+        if ext_is_mangled(sp[0]) && ext_method_name(sp[0]) == name {
+            let entries: [str] = infer_parse_params(h.fn_params[i]);
+            let mut params: [str] = [];
+            let mut pnames: [str] = [];
+            let mut j: int = 0;
+            while j < len(entries) {
+                let kv: [str] = infer_split_param(entries[j]);
+                push(pnames, kv[0]);
+                if len(kv) >= 2 { push(params, kv[1]); } else { push(params, "int"); }
+                j = j + 1;
+            }
+            let mut defs: [bool] = [];
+            let mut d: int = 0;
+            while d < len(params) { push(defs, false); d = d + 1; }
+            let mut tparams: [str] = [];
+            if sp[1] != "" { tparams = split(sp[1], "~"); }
+            push(out, OvlCand { mangled: sp[0], params: params, pnames: pnames, defs: defs, variadic: "", tparams: tparams, ret: h.fn_rets[i], is_extern: false });
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
 fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
     let mut h: HInfer = h0;
     // Top-500 #105: a named argument types as its value.
@@ -2210,6 +2266,47 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
             while i < len(e.kids) {
                 h = infer_walk_expr(h, e.kids[i]);
                 i = i + 1;
+            }
+            return infer_set(h, e, "int");
+        }
+        // Top-500 #108: extension (and real-vs-extension)
+        // resolution. Only engage when an extension
+        // candidate exists; otherwise legacy path below.
+        let ext_icands: [OvlCand] = ext_cands_infer(h, rt, e.name);
+        let mut has_ext: bool = false;
+        let mut hi: int = 0;
+        while hi < len(ext_icands) {
+            if ext_is_mangled(ext_icands[hi].mangled) { has_ext = true; }
+            hi = hi + 1;
+        }
+        if has_ext {
+            let mut itypes: [str] = [rt];
+            let mut ii: int = 1;
+            while ii < len(e.kids) {
+                h = infer_walk_expr(h, e.kids[ii]);
+                push(itypes, infer_type_of(h, e.kids[ii]));
+                ii = ii + 1;
+            }
+            let imatches: [int] = ovl_match_indices(ovl_impl_pairs_infer(h), ext_icands, e.kids, itypes);
+            if len(imatches) == 1 {
+                let cand: OvlCand = ext_icands[imatches[0]];
+                let mut bound: [str] = [];
+                if len(cand.tparams) > 0 {
+                    bound = ovl_bindings(cand, e.kids, itypes);
+                }
+                let mut j: int = 0;
+                while j < len(cand.params) && j < len(e.kids) {
+                    let mut want: str = cand.params[j];
+                    if len(bound) > 0 {
+                        want = substitute_type(want, cand.tparams, bound);
+                    }
+                    h = infer_walk_arg(h, e.kids[j], want);
+                    j = j + 1;
+                }
+                if len(bound) > 0 {
+                    return infer_set(h, e, substitute_type(cand.ret, cand.tparams, bound));
+                }
+                return infer_set(h, e, cand.ret);
             }
             return infer_set(h, e, "int");
         }
@@ -2661,8 +2758,10 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
 // is the output.
 fn run_infer(prog: Node) -> HInfer {
     let mut p: Node = expand_aliases_prog(prog);
-    // Top-500 #107: rename overload definitions (idempotent;
-    // the checker already validated the set).
+    // Top-500 #108: extension impls become appended
+    // FuncDefs; Top-500 #107: rename overload definitions
+    // (both idempotent; the checker already validated).
+    p = ext_transform_prog(p);
     p = ovl_rename_prog(p);
     let mut h: HInfer = infer_new();
     h = infer_build_tables(h, p);

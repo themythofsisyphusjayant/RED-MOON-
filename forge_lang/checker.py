@@ -17,8 +17,12 @@ from .checker_call import CheckerCallMixin
 from .checker_common import (
     BUILTINS,
     C_KEYWORDS,
+    EXT_PREFIX,
     OVL_PREFIX,
     SCALARS,
+    _ext_identity,
+    _ext_mangle,
+    _ext_sig,
     _ovl_candidates,
     _ovl_identity,
     _ovl_mangle,
@@ -105,6 +109,30 @@ def _type_tokens(t):
     if cur:
         out.add(cur)
     return out
+
+
+def _type_tokens_ordered(t):
+    """Identifier tokens of a type spelling, in order
+    (Top-500 #108 receiver-pattern type parameters)."""
+    out = []
+    cur = ""
+    for ch in t or "":
+        if ch.isalnum() or ch == "_":
+            cur += ch
+        elif cur:
+            out.append(cur)
+            cur = ""
+    if cur:
+        out.append(cur)
+    return out
+
+
+class _ExtPseudoCall:
+    """Call-shaped view (receiver + args) so extension
+    candidates reuse the #107 exact-match machinery."""
+
+    def __init__(self, args):
+        self.args = args
 
 
 # ------------------------------------------------------------------
@@ -772,6 +800,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 for v in vars(node).values():
                     walk(v)
 
+        self._expand_impl_aliases(expand)
         for decls in (self.program.funcs,
                       getattr(self.program, "structs", None) or [],
                       getattr(self.program, "enums", None) or [],
@@ -786,8 +815,167 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             for nd in (getattr(self.program, "newtypes", None) or []):
                 self.newtype_targets[nd.name] = nd.target
 
+
+    def _expand_impl_aliases(self, expand):
+        """Top-500 #108: an extension target may be an alias
+        (impl MyStr { ... } where MyStr = str); expand it
+        like every other type spelling. Trait impls keep
+        the plain struct name."""
+        for idf in (getattr(self.program, "impls", None) or []):
+            if idf.trait is None:
+                idf.struct = expand(idf.struct)
+
+
+    def _ext_reject_named(self, idf, target, enum_names,
+                          trait_names):
+        """Named v1 extension-receiver limits (Top-500 #108).
+
+        Raises for opaque/union/tuple/readonly/sized-array/
+        fn/scalar/enum/newtype targets; returns True for an
+        extendable primitive (str/int/float/bool)."""
+        # Named v1 limits, in spelling order.
+        if is_opaque_type(target) or target in trait_names:
+            raise ForgeError(
+                f"extension methods on opaque types are not "
+                f"supported in v1 (impl {target}); an extension "
+                f"cannot make a type implement a trait",
+                idf.line, idf.col)
+        if is_union_type(target):
+            raise ForgeError(
+                f"extension methods on union types are not "
+                f"supported in v1 (impl {target})",
+                idf.line, idf.col)
+        if is_tuple_type(target):
+            raise ForgeError(
+                f"extension methods on tuple types are not "
+                f"supported in v1 (impl {target})",
+                idf.line, idf.col)
+        if is_readonly(target):
+            raise ForgeError(
+                f"extension methods on readonly views are not "
+                f"supported in v1 (impl {target}); extend the "
+                f"array type itself", idf.line, idf.col)
+        if is_sized_array(target):
+            raise ForgeError(
+                f"extension methods on sized arrays are not "
+                f"supported in v1 (impl {target}); extend the "
+                f"dynamic array type", idf.line, idf.col)
+        if is_fn_type(target):
+            raise ForgeError(
+                f"extension methods on function types are not "
+                f"supported in v1 (impl {target})",
+                idf.line, idf.col)
+        if target in ("str", "int", "float", "bool"):
+            return True
+        if target in SCALARS or is_fixed_int(target):
+            raise ForgeError(
+                f"extension methods on '{target}' are not "
+                f"supported in v1 (extendable primitives are "
+                f"int, float, bool and str)",
+                idf.line, idf.col)
+        if target in enum_names:
+            raise ForgeError(
+                f"extension methods on enum types are not "
+                f"supported in v1 (impl {target})",
+                idf.line, idf.col)
+        if target in getattr(self, "newtypes", set()):
+            raise ForgeError(
+                f"extension methods on newtype types are not "
+                f"supported in v1 (impl {target})",
+                idf.line, idf.col)
+        return False
+
+    def _ext_tparams(self, target, known):
+        """Implicit receiver type parameters: unknown
+        identifier tokens, in order."""
+        tparams = []
+        for tok in _type_tokens_ordered(target):
+            if tok not in known and tok not in tparams:
+                tparams.append(tok)
+        return tparams
+
+    def _ext_classify(self, idf, struct_params, struct_files,
+                      enum_names, trait_names):
+        """Classify one impl block (Top-500 #108).
+
+        Returns (kind, receiver, tparams): kind is "real"
+        (inherent impl in the struct's own file, or any
+        trait impl) or "ext" (extension impl). receiver is
+        the receiver type pattern; tparams are the implicit
+        type parameters of an extension receiver pattern
+        (unknown identifier tokens, in order: impl [T] and
+        impl Box<T>). The named v1 limits are checker
+        errors here: no extending opaque/enum/union/tuple/
+        newtype/sized-array/readonly/fixed-width/range/fn
+        types.
+        """
+        target = idf.struct
+        if idf.trait is not None:
+            # Trait impls stay non-extension (F6): an
+            # extension cannot make a type implement a
+            # trait, and impl Trait for X keeps its rules.
+            if target not in struct_params:
+                raise ForgeError(
+                    f"impl targets unknown struct '{target}'",
+                    idf.line, idf.col)
+            if struct_params[target]:
+                raise ForgeError(
+                    "generic structs cannot have impl blocks "
+                    "in traits v1", idf.line, idf.col)
+            return ("real", target, [])
+        if self._ext_reject_named(idf, target, enum_names,
+                                  trait_names):
+            return ("ext", target, [])
+        known = (set(SCALARS) | set(struct_params)
+                 | set(enum_names)
+                 | set(getattr(self, "newtypes", set()))
+                 | set(trait_names))
+        if target.startswith("[") and target.endswith("]"):
+            if "opaque" in _type_tokens(target):
+                raise ForgeError(
+                    f"extension methods on opaque types are not "
+                    f"supported in v1 (impl {target})",
+                    idf.line, idf.col)
+            return ("ext", target,
+                    self._ext_tparams(target, known))
+        generic = parse_generic(target)
+        if generic is not None:
+            base, args = generic
+            if base in enum_names:
+                raise ForgeError(
+                    f"extension methods on enum types are not "
+                    f"supported in v1 (impl {target})",
+                    idf.line, idf.col)
+            if base not in struct_params:
+                raise ForgeError(
+                    f"impl targets unknown struct '{base}'",
+                    idf.line, idf.col)
+            if len(args) != len(struct_params[base]):
+                raise ForgeError(
+                    f"extension impl '{target}' names "
+                    f"{len(args)} type argument(s) but struct "
+                    f"'{base}' takes {len(struct_params[base])}",
+                    idf.line, idf.col)
+            return ("ext", target,
+                    self._ext_tparams(target, known))
+        if target not in struct_params:
+            raise ForgeError(
+                f"impl targets unknown struct '{target}'",
+                idf.line, idf.col)
+        if struct_params[target]:
+            raise ForgeError(
+                "generic structs cannot have impl blocks "
+                "in traits v1", idf.line, idf.col)
+        impl_file = getattr(idf, "file", "") or ""
+        struct_file = struct_files.get(target, "") or ""
+        if impl_file and struct_file and impl_file != struct_file:
+            # impl Point in a file that does not define
+            # Point is an extension impl (F1).
+            return ("ext", target, [])
+        return ("real", target, [])
+
     def check_traits(self):
-        """Validate trait declarations and impl blocks (v1).
+        """Validate trait declarations and impl blocks.
 
         A trait is a contract: method signatures with no bodies. An
         impl block supplies the methods for one struct, each with
@@ -798,8 +986,17 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         under mangled names (Struct__method) so their bodies get
         checked and infer/codegen see them as ordinary functions,
         exactly like generic instantiations.
+
+        Top-500 #108: extension impls (impl str / impl [T] /
+        impl Point in another file / impl Box<T>) append
+        under __qasida_ext__... names instead, may overload
+        by arity/type, and are visible only where their
+        defining file is imported. A real method always
+        wins: an extension duplicating a real method's
+        name+signature is an error at the impl site, and
+        two extensions with one identity are an error
+        naming both files -- never a silent pick.
         """
-        from .traits import mangle
         traits = {}
         for td in (getattr(self.program, "traits", None) or []):
             if td.name in traits:
@@ -823,20 +1020,42 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         # (which resolve against the trait, not a concrete struct).
         self.trait_sigs = traits
         struct_params = {}
+        struct_files = {}
         for sd in (getattr(self.program, "structs", None) or []):
             struct_params[sd.name] = getattr(sd, "type_params", None) or []
+            struct_files[sd.name] = getattr(sd, "file", "") or ""
+        enum_names = {ed.name for ed
+                      in (getattr(self.program, "enums", None) or [])}
         free_names = {fn.name for fn in self.program.funcs}
         # struct -> {method: (params after receiver, ret)} for calls.
         self.method_types = {}
-        seen_trait_impls = set()
+        # Top-500 #108: extension candidates for call
+        # resolution: dicts with receiver pattern, name,
+        # spec FuncDef (mangled, type_params set), file.
+        self.ext_methods = []
         impls = getattr(self.program, "impls", None) or []
-        for idf in impls:
-            if idf.struct not in struct_params:
-                raise ForgeError(f"impl targets unknown struct '{idf.struct}'",
-                                 idf.line, idf.col)
-            if struct_params[idf.struct]:
-                raise ForgeError("generic structs cannot have impl blocks "
-                                 "in traits v1", idf.line, idf.col)
+        classified = [
+            (idf,) + self._ext_classify(idf, struct_params,
+                                         struct_files, enum_names,
+                                         set(traits))
+            for idf in impls]
+        self._check_real_impls(classified, traits, free_names)
+        self._check_ext_impls(classified)
+        self._append_impl_specs(classified)
+
+
+    def _check_real_impls(self, classified, traits, free_names):
+        """Pass 1: real methods (trait + inherent), so an
+        extension colliding with one is caught whatever
+        order the merged program lists the impls in."""
+        from .traits import mangle
+        seen_trait_impls = set()
+        # Pass 1: real methods (trait + inherent), so an
+        # extension colliding with one is caught whatever
+        # order the merged program lists the impls in.
+        for idf, kind, receiver, _tp in classified:
+            if kind != "real":
+                continue
             if idf.trait is not None:
                 if idf.trait not in traits:
                     raise ForgeError(f"impl names unknown trait '{idf.trait}'",
@@ -891,11 +1110,93 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                             f"method '{tname}' in impl of trait "
                             f"'{idf.trait}' for '{idf.struct}' does not "
                             f"match the trait signature", idf.line, idf.col)
-        for idf in impls:
+
+    def _check_ext_impls(self, classified):
+        """Pass 2: extension methods (Top-500 #108)."""
+        # Pass 2: extension methods. Duplicate identity and
+        # real-method duplication are impl-site errors (F3).
+        ext_seen = {}
+        for idf, kind, receiver, tparams in classified:
+            if kind != "ext":
+                continue
             for m in idf.methods:
+                if not m.params or m.params[0][1] != receiver:
+                    raise ForgeError(
+                        f"first parameter of extension method "
+                        f"'{m.name}' must be the receiver type "
+                        f"'{receiver}'", m.line, m.col)
+                if m.name == "drop":
+                    raise ForgeError(
+                        "drop is a destructor hook, not an "
+                        "extension method in v1 (define it in "
+                        "the struct's own file)",
+                        m.line, m.col)
                 spec = copy.deepcopy(m)
-                spec.name = mangle(idf.struct, m.name)
-                self.program.funcs.append(spec)
+                spec.type_params = list(tparams)
+                ident = _ext_identity(receiver, m.name, spec)
+                if ident in ext_seen:
+                    other_file = ext_seen[ident]
+                    here = getattr(idf, "file", "") or "<this file>"
+                    raise ForgeError(
+                        f"duplicate extension method '{m.name}' "
+                        f"for '{receiver}' with the same "
+                        f"signature (defined in {other_file} "
+                        f"and {here}); rename one of them",
+                        m.line, m.col)
+                ext_seen[ident] = (getattr(idf, "file", "")
+                                   or "<this file>")
+                real = self.method_types.get(receiver, {})
+                if m.name in real:
+                    real_types = tuple(t for _n, t in real[m.name][0])
+                    ext_types = tuple(t for _n, t in m.params[1:])
+                    if real_types == ext_types:
+                        raise ForgeError(
+                            f"extension method '{m.name}' "
+                            f"duplicates the real method "
+                            f"'{m.name}' on '{receiver}' with "
+                            f"the same signature; a real method "
+                            f"always wins, so rename the "
+                            f"extension", m.line, m.col)
+                spec.name = _ext_mangle(receiver, m.name, spec)
+                spec.ext_receiver = receiver
+                spec.ext_name = m.name
+                spec.ext_file = getattr(idf, "file", "") or ""
+                self.ext_methods.append({
+                    "receiver": receiver, "name": m.name,
+                    "fn": spec, "file": spec.ext_file,
+                    "tparams": list(tparams)})
+                idf._ext_specs = getattr(idf, "_ext_specs", []) + [spec]
+
+    def _append_impl_specs(self, classified):
+        """Append impl specs to program.funcs."""
+        from .traits import mangle
+        # Append extension specs before real-method specs:
+        # the hosted transform rewrites extensions into
+        # FuncDefs (emitted with the top-level functions)
+        # while real impls stay ImplDefs (emitted after),
+        # so this order keeps emitted C byte-identical.
+        for idf, kind, receiver, _tp in classified:
+            if kind == "ext":
+                for spec in getattr(idf, "_ext_specs", []):
+                    self.program.funcs.append(spec)
+        for idf, kind, receiver, _tp in classified:
+            if kind == "real":
+                for m in idf.methods:
+                    spec = copy.deepcopy(m)
+                    spec.name = mangle(idf.struct, m.name)
+                    self.program.funcs.append(spec)
+
+    def _ext_visible(self, ext_file):
+        """F4: an extension is visible only in its defining
+        file and in files that directly import it. Unknown
+        files (compile_source, programmatic programs) see
+        everything: there is only the one source."""
+        if not ext_file or not self.current_file:
+            return True
+        if ext_file == self.current_file:
+            return True
+        edges = getattr(self.program, "import_edges", None) or []
+        return (self.current_file, ext_file) in edges
 
     def check_method_call(self, call):
         rt = self.check_expr(call.base)
@@ -923,6 +1224,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         if is_opaque_type(rt):
             # An opaque receiver resolves against the trait, not a
             # concrete struct: the implementation stays hidden.
+            # Extension methods never apply through an opaque
+            # receiver (F2: opaque is not extendable).
             trait = opaque_trait(rt)
             sigs = getattr(self, "trait_sigs", {}).get(trait)
             if sigs is None:
@@ -942,25 +1245,185 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     raise ForgeError(f"method '{call.method}' on '{rt}' expects "
                                      f"{pt}, got {at}", call.line, call.col)
             return ret
-        if "<" in rt or rt not in self.method_types:
-            raise ForgeError(f"no methods on type '{rt}' (trait methods "
-                             f"need a struct with an impl block)",
-                             call.line, call.col)
-        methods = self.method_types[rt]
-        if call.method not in methods:
-            raise ForgeError(f"struct '{rt}' has no method '{call.method}'",
-                             call.line, call.col)
-        params, ret = methods[call.method]
-        if len(call.args) != len(params):
-            raise ForgeError(f"method '{call.method}' on '{rt}' takes "
-                             f"{len(params)} arguments, got {len(call.args)}",
-                             call.line, call.col)
-        for arg, (_pn, pt) in zip(call.args, params, strict=True):
-            at = self.check_expr(arg)
-            if not self.accepts(at, pt, arg):
-                raise ForgeError(f"method '{call.method}' on '{rt}' expects "
-                                 f"{pt}, got {at}", call.line, call.col)
-        return ret
+        return self._check_method_call_resolved(call, rt)
+
+    def _check_method_call_resolved(self, call, rt):
+        """Real + extension method resolution (Top-500 #108).
+
+        Exact-match over the candidate set (the real method
+        of that name, if any, plus every visible extension
+        whose receiver pattern unifies with the receiver
+        type), under the #107 rules: zero or 2+ matches are
+        errors listing the candidates, never a silent pick.
+        With no extension candidate in play the legacy
+        messages are preserved byte-for-byte.
+        """
+        exts = getattr(self, "ext_methods", []) or []
+        named = [e for e in exts if e["name"] == call.method]
+        # Receiver-pattern match (before visibility, so a
+        # not-imported extension gets its named error).
+        def pattern_matches(e):
+            bindings = {}
+            return unify(e["receiver"], rt, bindings,
+                         e["tparams"])
+        matching = [e for e in named if pattern_matches(e)]
+        visible = [e for e in matching
+                   if self._ext_visible(e["file"])]
+        real_methods = self.method_types.get(rt, {})
+        has_real = call.method in real_methods
+        if not visible and not has_real:
+            if matching:
+                e = matching[0]
+                raise ForgeError(
+                    f"extension method '{call.method}' on "
+                    f"'{rt}' is defined in {e['file']} and is "
+                    f"not visible here; import that file to "
+                    f"use it", call.line, call.col)
+            if "<" in rt or rt not in self.method_types:
+                raise ForgeError(
+                    f"no methods on type '{rt}' (trait methods "
+                    f"need a struct with an impl block)",
+                    call.line, call.col)
+            raise ForgeError(
+                f"struct '{rt}' has no method '{call.method}'",
+                call.line, call.col)
+        arg_types = [self.check_expr(a) for a in call.args]
+        # Candidate list: (sig text, fn or None for real,
+        # bindings). The real method is a concrete
+        # candidate whose params are receiver + declared.
+        candidates = []
+        if has_real:
+            params, ret = real_methods[call.method]
+            candidates.append(("real", params, ret))
+        for e in visible:
+            candidates.append(("ext", e, None))
+        matches = self._ext_method_matches(
+            call, rt, arg_types, candidates)
+        if not matches:
+            return self._ext_method_no_match(
+                call, rt, arg_types, candidates, visible,
+                real_methods)
+        if len(matches) > 1:
+            sigs = "; ".join(self._ext_cand_sig(c, rt, call.method)
+                             for c in matches)
+            all_sigs = "; ".join(self._ext_cand_sig(c, rt, call.method)
+                                 for c in candidates)
+            raise ForgeError(
+                f"call to method '{call.method}' on '{rt}' is "
+                f"ambiguous; matching methods: {sigs}; "
+                f"candidates: {all_sigs}",
+                call.line, call.col)
+        return self._ext_method_chosen(
+            call, rt, arg_types, matches[0])
+
+
+    def _ext_method_chosen(self, call, rt, arg_types, cand):
+        """Apply the one exact method match (Top-500 #108):
+        empty-array resolution, resolved stamp, return type."""
+        from .traits import mangle
+        if cand[0] == "real":
+            _k, params, ret, _b = cand
+            # Empty-array resolution side effect, as in the
+            # concrete call loop.
+            for a, t, (_pn, pt) in zip(call.args, arg_types,
+                                       params, strict=True):
+                if isinstance(a, A.Var):
+                    self._resolve_empty(a.name, pt)
+                if self.fill_placeholder(t, pt) != t \
+                        and isinstance(a, A.Call):
+                    a.concrete_type = pt
+            call.resolved = mangle(rt, call.method)
+            return ret
+        e = cand[1]
+        fn = e["fn"]
+        bindings = cand[3]
+        for a, t, (_pn, pt) in zip(call.args, arg_types,
+                                   fn.params[1:], strict=True):
+            want = substitute_type(pt, bindings) if bindings else pt
+            if isinstance(a, A.Var):
+                self._resolve_empty(a.name, want)
+            if self.fill_placeholder(t, want) != t \
+                    and isinstance(a, A.Call):
+                a.concrete_type = want
+        if bindings:
+            if self.current_type_params:
+                # Inside a generic template the body is only
+                # checked on instantiation, where the
+                # receiver is concrete; this path is the
+                # abstract-receiver backstop.
+                call.resolved = fn.name
+                return substitute_type(fn.ret, bindings)
+            spec = self.instantiate_func(fn, bindings,
+                                         call.line, call.col)
+            if spec is not None:
+                call.resolved = spec.name
+                return spec.ret
+            call.resolved = fn.name
+            return substitute_type(fn.ret, bindings)
+        call.resolved = fn.name
+        return fn.ret
+
+
+    def _ext_method_matches(self, call, rt, arg_types, candidates):
+        """Exact-match candidates for a method call (#108)."""
+        matches = []
+        for cand in candidates:
+            if cand[0] == "real":
+                _k, params, _ret = cand
+                if len(call.args) != len(params):
+                    continue
+                if all(self._ovl_arg_matches(a, t, pt)
+                       for a, t, (_pn, pt)
+                       in zip(call.args, arg_types, params,
+                              strict=True)):
+                    matches.append(cand + ({},))
+            else:
+                e = cand[1]
+                fn = e["fn"]
+                pseudo = _ExtPseudoCall([call.base] + list(call.args))
+                bindings = self._ovl_candidate(
+                    fn, pseudo, [rt] + arg_types)
+                if bindings is not None:
+                    matches.append(cand + (bindings,))
+        return matches
+
+
+    def _ext_method_no_match(self, call, rt, arg_types,
+                             candidates, visible, real_methods):
+        """Zero-match method call: legacy errors or the
+        candidate list (Top-500 #108)."""
+        if not visible:
+            # Legacy single-real-method errors.
+            params, ret = real_methods[call.method]
+            if len(call.args) != len(params):
+                raise ForgeError(
+                    f"method '{call.method}' on '{rt}' takes "
+                    f"{len(params)} arguments, got "
+                    f"{len(call.args)}", call.line, call.col)
+            for arg, at, (_pn, pt) in zip(
+                    call.args, arg_types, params, strict=True):
+                if not self.accepts(at, pt, arg):
+                    raise ForgeError(
+                        f"method '{call.method}' on '{rt}' "
+                        f"expects {pt}, got {at}",
+                        call.line, call.col)
+            return ret
+        shown = ", ".join(arg_types)
+        sigs = "; ".join(self._ext_cand_sig(c, rt, call.method)
+                         for c in candidates)
+        raise ForgeError(
+            f"no method '{call.method}' on '{rt}' matches "
+            f"({shown}); candidates: {sigs}",
+            call.line, call.col)
+
+    def _ext_cand_sig(self, cand, rt, method):
+        if cand[0] == "real":
+            _k, params, ret = cand[:3]
+            ps = ", ".join(f"{pn}: {pt}" for pn, pt in params)
+            return f"impl {rt} fn {method}(self{', ' + ps if ps else ''}) -> {ret}"
+        e = cand[1]
+        return _ext_sig(e["receiver"], e["name"], e["fn"])
+
 
     def collect_impls(self):
         """Trait names and impl-block order, before any validation.
@@ -1686,6 +2149,23 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         bt, _bk, _be, _bs = self._es_expr(node.base)
         for a in node.args:
             self._es_expr(a)
+        # Top-500 #108: the checker stamped the resolved
+        # callee (real or extension); its summary is the
+        # one that flows here.
+        resolved = getattr(node, "resolved", None)
+        if resolved:
+            fn = self.funcs.get(resolved)
+            if fn is None:
+                return ("?", "other", "", None)
+            ret = fn.ret
+            mangled = resolved
+            self._es_callees.add(mangled)
+            kind, enum = self._es_kind_of_type(ret)
+            if kind == "result":
+                return (ret, "result", enum, self._es_summary_members(mangled, "error"))
+            if kind == "enum":
+                return (ret, "enum", enum, self._es_summary_members(mangled, "value"))
+            return (ret, "other", "", None)
         if not bt or "<" in bt or bt not in self.method_types:
             return ("?", "other", "", None)
         methods = self.method_types[bt]
@@ -2175,7 +2655,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             # Recursive call with the same instantiation: the copy is
             # being checked; its return type is already known.
             return None
-        joiner = "__inst__" if fn.name.startswith(OVL_PREFIX) else "_"
+        joiner = "__inst__" if fn.name.startswith((OVL_PREFIX, EXT_PREFIX)) else "_"
         mangled = fn.name + joiner + "_".join(mangle_type(bindings[p]) for p in (fn.type_params or []))
         spec = copy.deepcopy(fn)
         spec.name = mangled
@@ -3653,19 +4133,25 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         # so every downstream name table stays unique.
         for sd in (getattr(self.program, "structs", None) or []):
             base = sd.name.split("<")[0]
-            if "qasida_ovl" in base:
+            if "qasida_ovl" in base or "qasida_ext" in base:
+                marker = "qasida_ovl" if "qasida_ovl" in base else "qasida_ext"
+                kind = "overload" if marker == "qasida_ovl" else "extension-method"
                 raise ForgeError(
-                    f"'{base}' contains 'qasida_ovl', which is reserved "
-                    "for overload mangling in v1; rename it",
+                    f"'{base}' contains '{marker}', which is reserved "
+                    f"for {kind} mangling in v1; rename it",
                     sd.line, sd.col)
         groups = {}
         group_order = []
         for fn in original_funcs:
             orig = getattr(fn, "overload_name", None) or fn.name
-            if "qasida_ovl" in orig and not getattr(fn, "overload_name", None):
+            if ("qasida_ovl" in orig or "qasida_ext" in orig) \
+                    and not getattr(fn, "overload_name", None) \
+                    and not getattr(fn, "ext_name", None):
+                marker = "qasida_ovl" if "qasida_ovl" in orig else "qasida_ext"
+                kind = "overload" if marker == "qasida_ovl" else "extension-method"
                 raise ForgeError(
-                    f"'{orig}' contains 'qasida_ovl', which is reserved "
-                    "for overload mangling in v1; rename it",
+                    f"'{orig}' contains '{marker}', which is reserved "
+                    f"for {kind} mangling in v1; rename it",
                     fn.line, fn.col)
             if orig in BUILTINS:
                 raise ForgeError(f"'{orig}' is a builtin and cannot be redefined", fn.line, fn.col)

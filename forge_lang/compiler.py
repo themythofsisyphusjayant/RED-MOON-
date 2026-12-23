@@ -54,8 +54,16 @@ def load_program(path, seen=None):
     for fn in prog.funcs:
         fn.file = real
     for idf in (prog.impls or []):
+        idf.file = real
         for m in idf.methods:
             m.file = real
+    # Top-500 #108: defining-file stamps for structs (an
+    # inherent impl in another file is an extension impl)
+    # and the direct import edges extension visibility
+    # is decided from.
+    for sd in (prog.structs or []):
+        sd.file = real
+    import_edges = []
     base = os.path.dirname(real)
     all_funcs = list(prog.funcs)
     all_structs = list(prog.structs or [])
@@ -76,7 +84,9 @@ def load_program(path, seen=None):
         found = next((c for c in candidates if os.path.exists(c)), None)
         if found is None:
             raise ForgeError(f"import not found: {imp} (looked in {base} and stdlib)")
+        import_edges.append((real, os.path.realpath(found)))
         sub = load_program(found, seen)
+        import_edges.extend(getattr(sub, "import_edges", None) or [])
         all_funcs.extend(sub.funcs)
         all_structs.extend(sub.structs or [])
         all_enums.extend(sub.enums or [])
@@ -85,7 +95,8 @@ def load_program(path, seen=None):
         all_aliases.extend(sub.aliases or [])
         all_newtypes.extend(sub.newtypes or [])
     return A.Program([], all_funcs, all_structs, all_enums,
-                     all_traits, all_impls, all_aliases, all_newtypes)
+                     all_traits, all_impls, all_aliases, all_newtypes,
+                     import_edges=import_edges)
 
 
 def compile_source(source, mode="safe", freestanding=False,

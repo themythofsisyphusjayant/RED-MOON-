@@ -663,11 +663,16 @@ class CodegenExprMixin:
             return self._gen_range_method(expr)
         if is_opaque_type(struct_t):
             return self._gen_opaque_method_call(expr, struct_t)
-        if struct_t not in self.structs:
-            raise ForgeError("trait method call needs a struct "
-                             f"receiver, got {struct_t}",
-                             expr.line, expr.col)
-        mangled = mangle(struct_t, expr.method)
+        # Top-500 #108: the checker stamped the resolved
+        # callee (real Struct__method or __qasida_ext__...);
+        # extension receivers need not be structs.
+        mangled = getattr(expr, "resolved", None)
+        if not mangled:
+            if struct_t not in self.structs:
+                raise ForgeError("trait method call needs a struct "
+                                 f"receiver, got {struct_t}",
+                                 expr.line, expr.col)
+            mangled = mangle(struct_t, expr.method)
         if mangled not in self.func_params:
             raise ForgeError(f"struct '{struct_t}' has no method "
                              f"'{expr.method}'", expr.line, expr.col)

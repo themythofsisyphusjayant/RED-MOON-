@@ -1,0 +1,74 @@
+struct Point {
+    x: int;
+    y: int;
+}
+
+impl Point {
+    fn sum(self: Point) -> int {
+        return self.x + self.y;
+    }
+}
+
+impl str {
+    fn shout(self: str) -> str {
+        return self + "!";
+    }
+
+    fn shout(self: str, n: int) -> str {
+        return self + "?";
+    }
+}
+
+impl int {
+    fn double(self: int) -> int {
+        return self * 2;
+    }
+}
+
+impl float {
+    fn twice(self: float) -> float {
+        return self * 2.0;
+    }
+}
+
+impl bool {
+    fn word(self: bool) -> str {
+        if self {
+            return "yes";
+        }
+        return "no";
+    }
+}
+
+impl [T] {
+    fn first_or(self: [T], d: T) -> T {
+        if len(self) > 0 {
+            return self[0];
+        }
+        return d;
+    }
+}
+
+impl [int] {
+    fn total(self: [int]) -> int {
+        let mut t = 0;
+        let mut i = 0;
+        while i < len(self) {
+            t = t + self[i];
+            i = i + 1;
+        }
+        return t;
+    }
+}
+
+fn main() {
+    let p = Point { x: 3, y: 4 };
+    println(p.sum());
+    println("hi".shout());
+    println("hi".shout(1));
+    println(21.double());
+    println(1.5.twice());
+    println(true.word());
+    println([7, 8].first_or(0));
+    println([1, 2, 3].total());
+}

@@ -1106,7 +1106,7 @@ fn parse_primary(p0: HParser) -> POut {
         p = kw.p;
         let o: TOut = expect_op(p, "(");
         p = o.p;
-        let pr: TOut = parse_params(p, false, "lambdas", "", false);
+        let pr: TOut = parse_params(p, false, "lambdas", "", false, "");
         p = pr.p;
         let c: TOut = expect_op(p, ")");
         p = c.p;
@@ -2241,7 +2241,7 @@ fn parse_stmt(p0: HParser) -> POut {
         p = tp.p;
         let o: TOut = expect_op(p, "(");
         p = o.p;
-        let pr: TOut = parse_params(p, false, "nested functions", "", false);
+        let pr: TOut = parse_params(p, false, "nested functions", "", false, "");
         p = pr.p;
         let c: TOut = expect_op(p, ")");
         p = c.p;
@@ -2487,7 +2487,7 @@ fn default_lit_node(k: str, raw: str, ln: int, cl: int) -> Node {
     return n;
 }
 
-fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str, allow_variadic: bool) -> TOut {
+fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str, allow_variadic: bool, receiver_type: str) -> TOut {
     // Returns params encoded as "name:type~name:type" in text,
     // or "name:type=KIND:RAW" for a Top-500 #104 default
     // (KIND i/f/s/b, RAW the literal's token text).
@@ -2508,8 +2508,28 @@ fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str, all
     let mut seen_variadic: bool = false;
     if !at_op(p, ")") {
         while true {
+            // Top-500 #108: `mut self` is a named v1 limit
+            // (receiver is an ordinary owned first param).
+            if receiver_type != "" && out == "" && at_kw(p, "mut") {
+                fail_at(peek_line(p), peek_col(p), "mut self is not supported in methods in v1 (the receiver is an ordinary owned first parameter)");
+            }
             let nm: TOut = expect_ident(p);
             p = nm.p;
+            // Top-500 #108: a bare `self` receiver in an
+            // impl method takes the impl target as its
+            // type; the typed form keeps working.
+            if receiver_type != "" && out == "" && nm.text == "self" && (at_op(p, ",") || at_op(p, ")")) {
+                out = "self:" + receiver_type;
+                if at_op(p, ",") {
+                    let cc0: TOut = expect_op(p, ",");
+                    p = cc0.p;
+                    if at_op(p, ")") {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
             let c: TOut = expect_op(p, ":");
             p = c.p;
             let mut is_variadic: bool = false;
@@ -2620,6 +2640,10 @@ fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str, all
 }
 
 fn parse_func(p0: HParser, allow_defaults: bool) -> POut {
+    return parse_func_recv(p0, allow_defaults, "");
+}
+
+fn parse_func_recv(p0: HParser, allow_defaults: bool, receiver_type: str) -> POut {
     let kw: TOut = expect_kw(p0, "fn");
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
@@ -2628,7 +2652,7 @@ fn parse_func(p0: HParser, allow_defaults: bool) -> POut {
     p = tp.p;
     let o: TOut = expect_op(p, "(");
     p = o.p;
-    let pr: TOut = parse_params(p, allow_defaults, "methods", nm.text, allow_defaults);
+    let pr: TOut = parse_params(p, allow_defaults, "methods", nm.text, allow_defaults, receiver_type);
     p = pr.p;
     let c: TOut = expect_op(p, ")");
     p = c.p;
@@ -2813,7 +2837,7 @@ fn parse_extern(p0: HParser) -> POut {
     p = nm.p;
     let o: TOut = expect_op(p, "(");
     p = o.p;
-    let pr: TOut = parse_params(p, false, "extern functions", "", false);
+    let pr: TOut = parse_params(p, false, "extern functions", "", false, "");
     p = pr.p;
     let c: TOut = expect_op(p, ")");
     p = c.p;
@@ -3679,7 +3703,7 @@ fn parse_trait(p0: HParser) -> POut {
         p = mn.p;
         let op: TOut = expect_op(p, "(");
         p = op.p;
-        let pr: TOut = parse_params(p, false, "trait methods", "", false);
+        let pr: TOut = parse_params(p, false, "trait methods", "", false, "");
         p = pr.p;
         let c: TOut = expect_op(p, ")");
         p = c.p;
@@ -3725,9 +3749,14 @@ fn parse_trait(p0: HParser) -> POut {
 }
 
 fn parse_impl(p0: HParser) -> POut {
+    // Top-500 #108: the inherent target is a TYPE, so
+    // extension impls reuse the same syntax: impl str,
+    // impl [T], impl Box<T>, impl Point in a file that
+    // does not define Point. The checker classifies real
+    // vs extension and rejects the named v1 limits.
     let kw: TOut = expect_kw(p0, "impl");
     let mut p: HParser = kw.p;
-    let first: TOut = expect_ident(p);
+    let first: TOut = parse_type(p, true);
     p = first.p;
     let mut trait_name: str = "";
     let mut struct_name: str = first.text;
@@ -3746,7 +3775,7 @@ fn parse_impl(p0: HParser) -> POut {
         if at_eof(p) {
             fail_at(peek_line(p), peek_col(p), "unterminated impl");
         }
-        let m: POut = parse_func(p, false);
+        let m: POut = parse_func_recv(p, false, struct_name);
         p = m.p;
         if m.n.name != "" && len(m.n.name) > 0 {
             // generic methods are rejected by the Python parser;
