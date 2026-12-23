@@ -18,7 +18,7 @@ jobs:
       - name: Install dependencies
         # tools/simulate_cuda.py needs numpy; libblas3 tests --blas.
         run: |
-          pip install numpy ruff mypy
+          pip install numpy ruff mypy z3-solver
           sudo apt-get update && sudo apt-get install -y libblas3
       - name: Lint and Python 3.10 syntax check
         run: |
@@ -61,6 +61,7 @@ jobs:
           python3 tests/test_incremental_cache_v1.py
           python3 tests/test_comp_v1.py
           python3 tests/test_library_day_20261222.py
+          python3 examples/flagship_agent_sandbox_demo.py
       - name: Bootstrap parity (Python vs hosted emit)
         env:
           QASIDA_STRICT_PROOFS: "1"

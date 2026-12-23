@@ -206,6 +206,45 @@ def _test_safetensors_and_gguf(td):
     rb = _run(sys.executable, FORGE, "--python", "run", bad_prog)
     assert rb.returncode != 0 and "invalid magic" in rb.stderr, rb.stderr
 
+    # Read-only file falls back to O_RDONLY/PROT_READ and rejects mmap_set cleanly.
+    ro_path = os.path.join(td, "readonly.safetensors")
+    ro_len = _write_safetensors(ro_path, [
+        ("t_ro", "F32", [2], struct.pack("<2f", 2.5, -3.5)),
+    ])
+    os.chmod(ro_path, 0o444)
+    try:
+        ro_read_prog = os.path.join(td, "ro_read.fg")
+        with open(ro_read_prog, "w", encoding="utf-8") as f:
+            f.write(
+                'import "safetensors.fg";\n'
+                "fn main() -> int {\n"
+                f'    let id: int = mmap_open("{ro_path}");\n'
+                f"    let hlen: int = st_header_len(id, {ro_len});\n"
+                f"    let hdr: str = st_header_json(id, {ro_len});\n"
+                f'    let vals: [float] = st_load_tensor_as_float(id, st_find_tensor(hdr, "t_ro", 8 + hlen, {ro_len}), {ro_len});\n'
+                "    mmap_close(id);\n"
+                "    println(vals);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        rr = _run(sys.executable, FORGE, "--python", "run", ro_read_prog)
+        assert rr.returncode == 0 and rr.stdout.strip() == "[2.5, -3.5]", (rr.stdout, rr.stderr)
+
+        ro_write_prog = os.path.join(td, "ro_write.fg")
+        with open(ro_write_prog, "w", encoding="utf-8") as f:
+            f.write(
+                "fn main() -> int {\n"
+                f'    let id: int = mmap_open("{ro_path}");\n'
+                "    mmap_set(id, 0, 1);\n"
+                "    mmap_close(id);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        rw = _run(sys.executable, FORGE, "--python", "run", ro_write_prog)
+        assert rw.returncode != 0 and "read-only" in rw.stderr, (rw.returncode, rw.stderr)
+    finally:
+        os.chmod(ro_path, 0o644)
+
 
 def _test_slm_mmap_demo(td):
     vocab, dim = 8, 4

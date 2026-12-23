@@ -1290,7 +1290,7 @@ fn contract_float_text(raw0: str) -> str {
 // precedence, right at precedence + 1, postfix bases at 99).
 fn contract_expr_text(e: Node, parent_prec: int) -> str {
     if e.kind == 25 {
-        return itoa(e.ival);
+        return qasida_itoa(e.ival);
     }
     if e.kind == 26 {
         return contract_float_text(e.sval);
@@ -1311,7 +1311,7 @@ fn contract_expr_text(e: Node, parent_prec: int) -> str {
         return contract_expr_text(e.kids[0], 99) + "." + e.name;
     }
     if e.kind == 37 {
-        return contract_expr_text(e.kids[0], 99) + "." + itoa(e.ival);
+        return contract_expr_text(e.kids[0], 99) + "." + qasida_itoa(e.ival);
     }
     if e.kind == 36 {
         return contract_expr_text(e.kids[0], 99) + "[" + contract_expr_text(e.kids[1], 0) + "]";

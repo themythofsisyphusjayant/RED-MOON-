@@ -806,17 +806,22 @@ static bool forge_is_dir(const char *path) {
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/mman.h>
-typedef struct { void *ptr; long long len; int fd; int alive; } ForgeMmapEntry;
+typedef struct { void *ptr; long long len; int fd; int alive; int rw; } ForgeMmapEntry;
 static ForgeMmapEntry *forge_mmap_table = NULL;
 static long long forge_mmap_len = 0;
 static long long forge_mmap_cap = 0;
 static long long forge_mmap_open(const char *path) {
     int fd = open(path, O_RDWR);
+    int rw = 1;
+    if (fd < 0 && (errno == EACCES || errno == EROFS)) {
+        fd = open(path, O_RDONLY);
+        rw = 0;
+    }
     if (fd < 0) forge_fail("mmap: cannot open file", FORGE_FAIL_OTHER);
     struct stat st;
     if (fstat(fd, &st) != 0) { close(fd); forge_fail("mmap: cannot stat file", FORGE_FAIL_OTHER); }
     if (st.st_size == 0) { close(fd); forge_fail("mmap: cannot map an empty file", FORGE_FAIL_OTHER); }
-    void *ptr = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    void *ptr = mmap(NULL, (size_t)st.st_size, rw ? (PROT_READ | PROT_WRITE) : PROT_READ, MAP_SHARED, fd, 0);
     if (ptr == MAP_FAILED) { close(fd); forge_fail("mmap: mapping failed", FORGE_FAIL_OTHER); }
     if (forge_mmap_len >= forge_mmap_cap) {
         long long nc = forge_mmap_cap ? forge_mmap_cap * 2 : 8;
@@ -825,7 +830,7 @@ static long long forge_mmap_open(const char *path) {
         forge_mmap_table = nt; forge_mmap_cap = nc;
     }
     ForgeMmapEntry *e = &forge_mmap_table[forge_mmap_len];
-    e->ptr = ptr; e->len = (long long)st.st_size; e->fd = fd; e->alive = 1;
+    e->ptr = ptr; e->len = (long long)st.st_size; e->fd = fd; e->alive = 1; e->rw = rw;
     return forge_mmap_len++;
 }
 static long long forge_mmap_get(long long id, long long i) {
@@ -837,12 +842,14 @@ static long long forge_mmap_get(long long id, long long i) {
 static void forge_mmap_set(long long id, long long i, long long v) {
     if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
     ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (!e->rw) forge_fail("mmap: mapping is read-only", FORGE_FAIL_OTHER);
     if (i < 0 || i >= e->len) forge_fail("mmap index out of bounds", FORGE_FAIL_BOUNDS);
     ((unsigned char *)e->ptr)[i] = (unsigned char)(v & 0xFF);
 }
 static long long forge_mmap_grow(long long id, long long new_len) {
     if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
     ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (!e->rw) forge_fail("mmap: mapping is read-only", FORGE_FAIL_OTHER);
     if (new_len <= e->len) forge_fail("mmap: new size must be larger than current size", FORGE_FAIL_OTHER);
     if (ftruncate(e->fd, (off_t)new_len) != 0) forge_fail("mmap: cannot grow file", FORGE_FAIL_OTHER);
     /* Map the grown file first: if this fails the old mapping
@@ -869,6 +876,7 @@ static long long forge_mmap_get32(long long id, long long i) {
 static void forge_mmap_set32(long long id, long long i, long long v) {
     if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
     ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (!e->rw) forge_fail("mmap: mapping is read-only", FORGE_FAIL_OTHER);
     if (i < 0 || i > e->len - 4) forge_fail("mmap index out of bounds", FORGE_FAIL_BOUNDS);
     unsigned char *b = (unsigned char *)e->ptr + i;
     uint32_t w = (uint32_t)(v & 0xFFFFFFFFLL);

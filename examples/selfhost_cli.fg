@@ -449,7 +449,7 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
     if debug {
         dbg = 1;
     }
-    return "QASIDA6|2.4.0|step6o|fs=" + itoa(fs) + "|mode=" + mode + "|nb=" + itoa(nb) + "|no=" + itoa(no) + "|dbg=" + itoa(dbg) + "|";
+    return "QASIDA6|2.4.0|step6o|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|";
 }
 
 // Best-effort file write for cache files: try the write, and if
@@ -678,7 +678,7 @@ fn cache_lookup(fp: str, path: str) -> str {
 // run simply misses). The C is stored twice so a torn or
 // interleaved write is detectable on lookup.
 fn cache_store(fp: str, path: str, c: str) -> int {
-    let entry: str = "QASIDA-CACHE-1\n" + fp + "\n" + itoa(len(c)) + "\n" + c + "\n" + c;
+    let entry: str = "QASIDA-CACHE-1\n" + fp + "\n" + qasida_itoa(len(c)) + "\n" + c + "\n" + c;
     return cache_write_best_effort(path, entry);
 }
 
@@ -738,7 +738,7 @@ fn load_merged(path: str, fp_box: [str], freestanding: bool, mode: str, no_bound
     let mut k2: int = seeds[1];
     fp_box[0] = cache_prefix(freestanding, mode, no_bounds_checks, no_overflow_checks, debug);
     let mh: [int] = cache_file_hash(path);
-    fp_box[0] = fp_box[0] + path + "=" + itoa(mh[0]) + "," + itoa(mh[1]) + "," + itoa(mh[2]) + ";";
+    fp_box[0] = fp_box[0] + path + "=" + qasida_itoa(mh[0]) + "," + qasida_itoa(mh[1]) + "," + qasida_itoa(mh[2]) + ";";
     k1 = cache_mix(k1, mh[0], mh[2], 1000003);
     k2 = cache_mix(k2, mh[1], mh[2], 999983);
     let main_prog: Node = parse_src(src);
@@ -790,7 +790,7 @@ fn load_merged(path: str, fp_box: [str], freestanding: bool, mode: str, no_bound
             push(progs, iprog);
             push(prog_paths, resolved);
             let ih: [int] = cache_file_hash(resolved);
-            fp_box[0] = fp_box[0] + resolved + "=" + itoa(ih[0]) + "," + itoa(ih[1]) + "," + itoa(ih[2]) + ";";
+            fp_box[0] = fp_box[0] + resolved + "=" + qasida_itoa(ih[0]) + "," + qasida_itoa(ih[1]) + "," + qasida_itoa(ih[2]) + ";";
             k1 = cache_mix(k1, ih[0], ih[2], 1000003);
             k2 = cache_mix(k2, ih[1], ih[2], 999983);
             // Write the new frame at the LOGICAL top (sp), not by
@@ -906,7 +906,7 @@ fn load_merged(path: str, fp_box: [str], freestanding: bool, mode: str, no_bound
     }
     let mut merged: Node = main_prog;
     merged.kids = kids;
-    fp_box[0] = fp_box[0] + "|K1=" + itoa(k1) + "|K2=" + itoa(k2);
+    fp_box[0] = fp_box[0] + "|K1=" + qasida_itoa(k1) + "|K2=" + qasida_itoa(k2);
     merged_box[0] = merged;
     return fn_files;
 }
@@ -1247,7 +1247,7 @@ fn cmd_run(argv: [str]) -> int {
         prog_args = rest;
     }
     let c: str = compile_to_c(file, false, mode, no_bounds_checks, no_overflow_checks, false, false, false, false, false, false, false, "native");
-    let stamp: str = itoa(clock_micros());
+    let stamp: str = qasida_itoa(clock_micros());
     let c_path: str = "/tmp/qasida_run_" + stamp + ".c";
     let prog: str = "/tmp/qasida_run_" + stamp;
     let errfile: str = "/tmp/qasida_run_" + stamp + ".err";
@@ -1578,7 +1578,7 @@ fn cmd_check_emit_build(argv: [str], cmd: str) -> int {
     if out == "" {
         out = strip_ext(file);
     }
-    let stamp: str = itoa(clock_micros());
+    let stamp: str = qasida_itoa(clock_micros());
     let mut c_path: str = keep_c;
     if c_path == "" {
         c_path = "/tmp/qasida_build_" + stamp + ".c";

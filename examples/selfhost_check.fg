@@ -501,7 +501,7 @@ fn pat_int_str(v: int) -> str {
     if v == -9223372036854775807 - 1 {
         return "-9223372036854775808";
     }
-    return itoa(v);
+    return qasida_itoa(v);
 }
 
 // Validate one value pattern (Top-500 #69, VP-C1..C6) and return
@@ -1196,7 +1196,7 @@ fn literal_fit_msg(expr: Node, expected: str) -> str {
                 }
                 return "integer literal " + digs + " does not fit in " + expected;
             }
-            return "integer literal " + itoa(v[0]) + " does not fit in " + expected;
+            return "integer literal " + qasida_itoa(v[0]) + " does not fit in " + expected;
         }
     }
     return "";
@@ -1332,7 +1332,7 @@ fn sized_literal_ok(c0: HChecker, expr: Node, expected: str) -> bool {
     if is_sized_array(expected) {
         elem = elem_type(expected);
         if len(expr.kids) != sized_len(expected) {
-            fail_at(expr.line, expr.col, "sized array " + expected + " needs " + itoa(sized_len(expected)) + " elements, got " + itoa(len(expr.kids)));
+            fail_at(expr.line, expr.col, "sized array " + expected + " needs " + qasida_itoa(sized_len(expected)) + " elements, got " + qasida_itoa(len(expr.kids)));
         }
     } else if is_array(expected) && contains_sized(substr(expected, 1, len(expected) - 2)) {
         elem = substr(expected, 1, len(expected) - 2);
@@ -2454,7 +2454,7 @@ fn ovl_norm_type(t: str, tparams: [str]) -> str {
                 q = q + 1;
             }
             if idx >= 0 {
-                out = out + "$" + itoa(idx);
+                out = out + "$" + qasida_itoa(idx);
             } else {
                 out = out + tok;
             }
@@ -2520,7 +2520,7 @@ fn ovl_node_cand(name: str, n: Node) -> OvlCand {
 }
 
 fn ovl_identity(cand: OvlCand) -> str {
-    let mut out: str = itoa(len(cand.tparams));
+    let mut out: str = qasida_itoa(len(cand.tparams));
     let mut i: int = 0;
     while i < len(cand.params) {
         out = out + "|";
@@ -2534,7 +2534,7 @@ fn ovl_identity(cand: OvlCand) -> str {
 }
 
 fn ovl_mangle(name: str, cand: OvlCand) -> str {
-    let mut out: str = ovl_prefix() + ovl_enc(name) + "__" + itoa(len(cand.tparams)) + "__" + itoa(len(cand.params));
+    let mut out: str = ovl_prefix() + ovl_enc(name) + "__" + qasida_itoa(len(cand.tparams)) + "__" + qasida_itoa(len(cand.params));
     let mut i: int = 0;
     while i < len(cand.params) {
         let mut seg: str = "p";
@@ -2977,7 +2977,7 @@ fn ovl_match_indices(impls: [str], cands: [OvlCand], kids: [Node], types: [str])
 // (they walk call nodes by original name).
 fn ovl_record(c0: HChecker, n: Node, mangled: str) -> HChecker {
     let mut c: HChecker = c0;
-    let key: str = c.current_fn + "~" + itoa(n.line) + "~" + itoa(n.col) + "~" + n.name;
+    let key: str = c.current_fn + "~" + qasida_itoa(n.line) + "~" + qasida_itoa(n.col) + "~" + n.name;
     if !str_in_arr(key, c.ovl_sites) {
         push(c.ovl_sites, key);
         push(c.ovl_chosen, mangled);
@@ -2986,7 +2986,7 @@ fn ovl_record(c0: HChecker, n: Node, mangled: str) -> HChecker {
 }
 
 fn ovl_lookup(c: HChecker, fn_name: str, n: Node) -> str {
-    let key: str = fn_name + "~" + itoa(n.line) + "~" + itoa(n.col) + "~" + n.name;
+    let key: str = fn_name + "~" + qasida_itoa(n.line) + "~" + qasida_itoa(n.col) + "~" + n.name;
     let mut i: int = 0;
     while i < len(c.ovl_sites) {
         if c.ovl_sites[i] == key {
@@ -2996,7 +2996,7 @@ fn ovl_lookup(c: HChecker, fn_name: str, n: Node) -> str {
     }
     // Lambda bodies record under current_fn "" (cleared on
     // lambda entry); fall back to the bare site key.
-    let key2: str = "~" + itoa(n.line) + "~" + itoa(n.col) + "~" + n.name;
+    let key2: str = "~" + qasida_itoa(n.line) + "~" + qasida_itoa(n.col) + "~" + n.name;
     i = 0;
     while i < len(c.ovl_sites) {
         if c.ovl_sites[i] == key2 {
@@ -3209,7 +3209,7 @@ fn ext_classify(n: Node, struct_names: [str], struct_tparams: [str], struct_file
             want = len(split(struct_tparams[si2], "~"));
         }
         if len(args) != want {
-            fail_at(n.line, n.col, "extension impl '" + target + "' names " + itoa(len(args)) + " type argument(s) but struct '" + base + "' takes " + itoa(want));
+            fail_at(n.line, n.col, "extension impl '" + target + "' names " + qasida_itoa(len(args)) + " type argument(s) but struct '" + base + "' takes " + qasida_itoa(want));
         }
         let mut tparams2: [str] = [];
         let toks2: [str] = ext_type_tokens(target);
@@ -3265,7 +3265,7 @@ fn ext_identity(receiver: str, name: str, params: [str], tparams: [str]) -> str 
 }
 
 fn ext_mangle(receiver: str, name: str, params: [str], tparams: [str]) -> str {
-    let mut out: str = ext_prefix() + ovl_enc(ovl_norm_type(receiver, tparams)) + "__" + ovl_enc(name) + "__" + itoa(len(tparams)) + "__" + itoa(len(params));
+    let mut out: str = ext_prefix() + ovl_enc(ovl_norm_type(receiver, tparams)) + "__" + ovl_enc(name) + "__" + qasida_itoa(len(tparams)) + "__" + qasida_itoa(len(params));
     let mut i: int = 0;
     while i < len(params) {
         out = out + "__p" + ovl_enc(ovl_norm_type(params[i], tparams));
@@ -4132,7 +4132,7 @@ fn check_method_call(c0: HChecker, n: Node) -> COut {
             nwant = len(want);
         }
         if nargs != nwant {
-            fail_at(n.line, n.col, "method '" + n.name + "' on 'range' takes " + itoa(nwant) + " arguments, got " + itoa(nargs));
+            fail_at(n.line, n.col, "method '" + n.name + "' on 'range' takes " + qasida_itoa(nwant) + " arguments, got " + qasida_itoa(nargs));
         }
         let mut i: int = 1;
         while i < len(n.kids) {
@@ -4310,7 +4310,7 @@ fn ext_real_cand(rt: str, sig: str) -> OvlCand {
         let mut i: int = 0;
         while i < len(rest) {
             push(params, rest[i]);
-            push(pnames, "arg" + itoa(i + 1));
+            push(pnames, "arg" + qasida_itoa(i + 1));
             i = i + 1;
         }
     }
@@ -4389,7 +4389,7 @@ fn check_sig_args(c0: HChecker, n: Node, sig: str) -> COut {
         nwant = len(want);
     }
     if nargs != nwant {
-        fail_at(n.line, n.col, "method '" + n.name + "' takes " + itoa(nwant) + " arguments, got " + itoa(nargs));
+        fail_at(n.line, n.col, "method '" + n.name + "' takes " + qasida_itoa(nwant) + " arguments, got " + qasida_itoa(nargs));
     }
     let mut i: int = 1;
     while i < len(n.kids) {
@@ -4548,12 +4548,12 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
         c = b.c;
         c.pinned_base_depth = c.pinned_base_depth - 1;
         if !is_tuple(b.typ) {
-            fail_at(n.line, n.col, "tuple index ." + itoa(n.ival) + " needs a tuple value, got " + b.typ);
+            fail_at(n.line, n.col, "tuple index ." + qasida_itoa(n.ival) + " needs a tuple value, got " + b.typ);
         }
         let elems: [str] = tuple_elems(b.typ);
         let idx: int = n.ival;
         if idx < 0 || idx >= len(elems) {
-            fail_at(n.line, n.col, "tuple index ." + itoa(n.ival) + " out of range");
+            fail_at(n.line, n.col, "tuple index ." + qasida_itoa(n.ival) + " out of range");
         }
         if outermost && c.pinned_observe == 0 {
             let root: str = access_root(n);
@@ -5017,9 +5017,9 @@ fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required:
     // unknown parameter, still raises its own error below.
     if var_idx < 0 && npos + nnamed > len(want) {
         if n_required == len(want) {
-            fail_at(n.line, n.col, "function '" + n.name + "' takes " + itoa(len(want)) + " argument(s), got " + itoa(npos + nnamed));
+            fail_at(n.line, n.col, "function '" + n.name + "' takes " + qasida_itoa(len(want)) + " argument(s), got " + qasida_itoa(npos + nnamed));
         }
-        fail_at(n.line, n.col, "function '" + n.name + "' takes at least " + itoa(n_required) + " and at most " + itoa(len(want)) + " argument(s), got " + itoa(npos + nnamed));
+        fail_at(n.line, n.col, "function '" + n.name + "' takes at least " + qasida_itoa(n_required) + " and at most " + qasida_itoa(len(want)) + " argument(s), got " + qasida_itoa(npos + nnamed));
     }
     let mut p: int = 0;
     // Top-500 #106: positional args beyond the fixed params
@@ -5152,7 +5152,7 @@ fn check_indirect_args(c0: HChecker, n: Node, fn_type: str, what: str, first: in
     let ret: str = fn_type_ret(fn_type);
     let nargs: int = len(n.kids) - first;
     if nargs != len(params) {
-        fail_at(n.line, n.col, what + " takes " + itoa(len(params)) + " argument(s), got " + itoa(nargs));
+        fail_at(n.line, n.col, what + " takes " + qasida_itoa(len(params)) + " argument(s), got " + qasida_itoa(nargs));
     }
     let mut j: int = 0;
     while j < len(params) {
@@ -5172,7 +5172,7 @@ fn check_indirect_args(c0: HChecker, n: Node, fn_type: str, what: str, first: in
             if fit_msg != "" {
                 fail_at(n.line, n.col, fit_msg);
             }
-            fail_at(n.line, n.col, "argument " + itoa(j) + " of " + what + " must be " + params[j] + ", got " + a.typ + cast_hint(a.typ, params[j]));
+            fail_at(n.line, n.col, "argument " + qasida_itoa(j) + " of " + what + " must be " + params[j] + ", got " + a.typ + cast_hint(a.typ, params[j]));
         }
         j = j + 1;
     }
@@ -5644,15 +5644,15 @@ fn check_call(c0: HChecker, n: Node) -> COut {
         // No upper bound once a pack exists: too few fixed
         // args is the only arity error ("takes at least R").
         if len(n.kids) < n_required {
-            fail_at(n.line, n.col, "function '" + n.name + "' takes at least " + itoa(n_required) + " argument(s), got " + itoa(len(n.kids)));
+            fail_at(n.line, n.col, "function '" + n.name + "' takes at least " + qasida_itoa(n_required) + " argument(s), got " + qasida_itoa(len(n.kids)));
         }
         rkids = bundle_variadic_kids(n, want, defs, var_idx, var_elem);
     } else if n_required == len(want) {
         if len(n.kids) != len(want) {
-            fail_at(n.line, n.col, "function '" + n.name + "' takes " + itoa(len(want)) + " argument(s), got " + itoa(len(n.kids)));
+            fail_at(n.line, n.col, "function '" + n.name + "' takes " + qasida_itoa(len(want)) + " argument(s), got " + qasida_itoa(len(n.kids)));
         }
     } else if len(n.kids) < n_required || len(n.kids) > len(want) {
-        fail_at(n.line, n.col, "function '" + n.name + "' takes at least " + itoa(n_required) + " and at most " + itoa(len(want)) + " argument(s), got " + itoa(len(n.kids)));
+        fail_at(n.line, n.col, "function '" + n.name + "' takes at least " + qasida_itoa(n_required) + " and at most " + qasida_itoa(len(want)) + " argument(s), got " + qasida_itoa(len(n.kids)));
     }
     // Generic function: infer the type params from the arguments,
     // then substitute them into the return type.
@@ -5704,7 +5704,7 @@ fn check_call(c0: HChecker, n: Node) -> COut {
                     }
                     let u: UOut = unify(var_elem, ea.typ, bnames, btypes);
                     if !u.ok {
-                        fail_at(el.line, el.col, "argument " + itoa(pos) + " of '" + n.name + "' has type " + ea.typ + ", expected " + substitute_type(var_elem, bnames, btypes));
+                        fail_at(el.line, el.col, "argument " + qasida_itoa(pos) + " of '" + n.name + "' has type " + ea.typ + ", expected " + substitute_type(var_elem, bnames, btypes));
                     }
                     bnames = u.names;
                     btypes = u.types;
@@ -5726,7 +5726,7 @@ fn check_call(c0: HChecker, n: Node) -> COut {
                             if fit_msg != "" {
                                 fail_at(el.line, el.col, fit_msg);
                             }
-                            fail_at(el.line, el.col, "argument " + itoa(pos) + " of '" + n.name + "' has type " + ea.typ + ", expected " + var_elem + cast_hint(ea.typ, var_elem));
+                            fail_at(el.line, el.col, "argument " + qasida_itoa(pos) + " of '" + n.name + "' has type " + ea.typ + ", expected " + var_elem + cast_hint(ea.typ, var_elem));
                         }
                     }
                 }
@@ -5799,14 +5799,14 @@ fn check_call(c0: HChecker, n: Node) -> COut {
 fn expect_args(c0: HChecker, n: Node, want: [str]) -> HChecker {
     let mut c: HChecker = c0;
     if len(n.kids) != len(want) {
-        fail_at(n.line, n.col, "'" + n.name + "' takes " + itoa(len(want)) + " argument(s), got " + itoa(len(n.kids)));
+        fail_at(n.line, n.col, "'" + n.name + "' takes " + qasida_itoa(len(want)) + " argument(s), got " + qasida_itoa(len(n.kids)));
     }
     let mut i: int = 0;
     while i < len(n.kids) {
         let a: COut = check_expr(c, n.kids[i]);
         c = a.c;
         if !accepts(c, a.typ, want[i]) {
-            fail_at(n.line, n.col, "'" + n.name + "' expects " + want[i] + " for argument " + itoa(i + 1) + ", got " + a.typ);
+            fail_at(n.line, n.col, "'" + n.name + "' expects " + want[i] + " for argument " + qasida_itoa(i + 1) + ", got " + a.typ);
         }
         i = i + 1;
     }
@@ -6037,7 +6037,7 @@ fn check_builtin_call(c0: HChecker, n: Node) -> COut {
         let params: [str] = fn_type_params(ft);
         let ret: str = fn_type_ret(ft);
         if len(params) != len(n.kids) - 1 {
-            fail_at(n.line, n.col, "try_call() callee '" + callee.name + "' takes " + itoa(len(params)) + " argument(s), got " + itoa(len(n.kids) - 1));
+            fail_at(n.line, n.col, "try_call() callee '" + callee.name + "' takes " + qasida_itoa(len(params)) + " argument(s), got " + qasida_itoa(len(n.kids) - 1));
         }
         if ret == "void" || ret == "never" {
             fail_at(n.line, n.col, "try_call() callee '" + callee.name + "' returns " + ret + "; the guarded call needs a value to wrap in Result");
@@ -6551,7 +6551,7 @@ fn binop_adapt(op: str, lt: str, rt: str, left: Node, right: Node) -> str {
                         return "bool";
                     }
                 }
-                fail_at(left.line, left.col, "integer literal " + itoa(lv[0]) + " does not fit in " + lt);
+                fail_at(left.line, left.col, "integer literal " + qasida_itoa(lv[0]) + " does not fit in " + lt);
             }
         }
         if is_fixed_int(rt) {
@@ -6565,7 +6565,7 @@ fn binop_adapt(op: str, lt: str, rt: str, left: Node, right: Node) -> str {
                         return "bool";
                     }
                 }
-                fail_at(left.line, left.col, "integer literal " + itoa(lv[0]) + " does not fit in " + rt);
+                fail_at(left.line, left.col, "integer literal " + qasida_itoa(lv[0]) + " does not fit in " + rt);
             }
         }
     }
@@ -8646,7 +8646,7 @@ fn alias_expand_type(names: [str], targets: [str], t: str, line: int, col: int) 
         let inner: str = substr(t, 1, len(t) - 2);
         let semi: int = find_top(inner, ";");
         let elem: str = trim_spaces(substr(inner, 0, semi));
-        return "[" + alias_expand_type(names, targets, elem, line, col) + "; " + itoa(sized_len(t)) + "]";
+        return "[" + alias_expand_type(names, targets, elem, line, col) + "; " + qasida_itoa(sized_len(t)) + "]";
     }
     if starts_with(t, "[") && substr(t, len(t) - 1, 1) == "]" {
         return "[" + alias_expand_type(names, targets, substr(t, 1, len(t) - 2), line, col) + "]";
@@ -10560,7 +10560,7 @@ fn tc_walk_expr(c0: HChecker, n: Node, tail: bool, fn_name: str) -> HChecker {
                     shown = chosen;
                 }
             }
-            eprintln("tail call: fn " + fn_name + " " + itoa(n.line) + ":" + itoa(n.col) + " " + shown);
+            eprintln("tail call: fn " + fn_name + " " + qasida_itoa(n.line) + ":" + qasida_itoa(n.col) + " " + shown);
         }
         let mut i: int = 0;
         while i < len(n.kids) {
@@ -10571,7 +10571,7 @@ fn tc_walk_expr(c0: HChecker, n: Node, tail: bool, fn_name: str) -> HChecker {
     }
     if n.kind == 46 {
         if tail {
-            eprintln("tail call: fn " + fn_name + " " + itoa(n.line) + ":" + itoa(n.col) + " <indirect>");
+            eprintln("tail call: fn " + fn_name + " " + qasida_itoa(n.line) + ":" + qasida_itoa(n.col) + " <indirect>");
         }
         let mut i: int = 0;
         while i < len(n.kids) {
@@ -10582,7 +10582,7 @@ fn tc_walk_expr(c0: HChecker, n: Node, tail: bool, fn_name: str) -> HChecker {
     }
     if n.kind == 33 {
         if tail {
-            eprintln("tail call: fn " + fn_name + " " + itoa(n.line) + ":" + itoa(n.col) + " " + n.name);
+            eprintln("tail call: fn " + fn_name + " " + qasida_itoa(n.line) + ":" + qasida_itoa(n.col) + " " + n.name);
         }
         let mut i: int = 0;
         while i < len(n.kids) {
@@ -14684,7 +14684,7 @@ fn effect_cap_summary(state: EffectState, key: str) -> str {
 fn effect_cap_leaf(state0: EffectState, caps: str, text: str, node: Node) -> EffectState {
     let mut state: EffectState = state0;
     state.caps = effect_cap_union(state.caps, caps);
-    push(state.walk_cap_events, "leaf~" + text + "~" + itoa(node.line) + "~" + itoa(node.col) + "~" + caps);
+    push(state.walk_cap_events, "leaf~" + text + "~" + qasida_itoa(node.line) + "~" + qasida_itoa(node.col) + "~" + caps);
     return state;
 }
 
@@ -14802,7 +14802,7 @@ fn effect_join(state0: EffectState, level: int, witness: str, node: Node) -> Eff
         state.level = level;
     }
     if state.witness == "" && level > state.threshold && witness != "" {
-        state.witness = witness + " at " + itoa(node.line) + ":" + itoa(node.col);
+        state.witness = witness + " at " + qasida_itoa(node.line) + ":" + qasida_itoa(node.col);
     }
     return state;
 }
@@ -15333,7 +15333,7 @@ fn effect_depth_proved(enc: str, depth: int) -> bool {
     let parts: [str] = split(enc, ",");
     let mut i: int = 0;
     while i < len(parts) {
-        if parts[i] == itoa(depth) {
+        if parts[i] == qasida_itoa(depth) {
             return true;
         }
         i = i + 1;
@@ -16290,9 +16290,9 @@ fn assurance_analyze(state: EffectState, counts: ContractCounts, dump: bool) -> 
             }
             if tail == "" && level == "proved" && has_req && rr > 0 {
                 if rr == 1 {
-                    tail = "1 requires call site is runtime-checked (witness: requires PROVED at " + itoa(rp) + " call sites, RUNTIME at " + itoa(rr) + ")" + res_req;
+                    tail = "1 requires call site is runtime-checked (witness: requires PROVED at " + qasida_itoa(rp) + " call sites, RUNTIME at " + qasida_itoa(rr) + ")" + res_req;
                 } else {
-                    tail = itoa(rr) + " requires call sites are runtime-checked (witness: requires PROVED at " + itoa(rp) + " call sites, RUNTIME at " + itoa(rr) + ")" + res_req;
+                    tail = qasida_itoa(rr) + " requires call sites are runtime-checked (witness: requires PROVED at " + qasida_itoa(rp) + " call sites, RUNTIME at " + qasida_itoa(rr) + ")" + res_req;
                 }
             }
             if tail == "" && level == "proved" && has_req && rp + rr == 0 {
@@ -16300,9 +16300,9 @@ fn assurance_analyze(state: EffectState, counts: ContractCounts, dump: bool) -> 
             }
             if tail == "" && level == "proved" && has_ens && er > 0 {
                 if er == 1 {
-                    tail = "1 ensures return site is runtime-checked (witness: ensures PROVED at " + itoa(ep) + " return sites, RUNTIME at " + itoa(er) + ")" + res_ens;
+                    tail = "1 ensures return site is runtime-checked (witness: ensures PROVED at " + qasida_itoa(ep) + " return sites, RUNTIME at " + qasida_itoa(er) + ")" + res_ens;
                 } else {
-                    tail = itoa(er) + " ensures return sites are runtime-checked (witness: ensures PROVED at " + itoa(ep) + " return sites, RUNTIME at " + itoa(er) + ")" + res_ens;
+                    tail = qasida_itoa(er) + " ensures return sites are runtime-checked (witness: ensures PROVED at " + qasida_itoa(ep) + " return sites, RUNTIME at " + qasida_itoa(er) + ")" + res_ens;
                 }
             }
             if tail == "" && level == "proved" && has_ens && ep + er == 0 {
@@ -16347,13 +16347,13 @@ fn assurance_analyze(state: EffectState, counts: ContractCounts, dump: bool) -> 
             }
             let mut evidence: str = "";
             if has_req {
-                evidence = "requires PROVED " + itoa(rp) + " RUNTIME " + itoa(rr);
+                evidence = "requires PROVED " + qasida_itoa(rp) + " RUNTIME " + qasida_itoa(rr);
             }
             if has_ens {
                 if evidence != "" {
                     evidence = evidence + ", ";
                 }
-                evidence = evidence + "ensures PROVED " + itoa(ep) + " RUNTIME " + itoa(er);
+                evidence = evidence + "ensures PROVED " + qasida_itoa(ep) + " RUNTIME " + qasida_itoa(er);
             }
             if evidence == "" {
                 evidence = "no contract clause";
@@ -16605,7 +16605,7 @@ fn contract_render_term(e: Node, subst: ContractSubst) -> str {
     }
     if e.kind == 25 {
         if contract_int_lit_exact(e) {
-            return itoa(e.ival);
+            return qasida_itoa(e.ival);
         }
         return "lit:" + e.sval;
     }
@@ -16643,7 +16643,7 @@ fn contract_render_term(e: Node, subst: ContractSubst) -> str {
             }
             return "old(" + contract_render_term(inner2, subst) + ")";
         }
-        return contract_render_term(e.kids[0], subst) + "." + itoa(e.ival);
+        return contract_render_term(e.kids[0], subst) + "." + qasida_itoa(e.ival);
     }
     if e.kind == 36 {
         return contract_render_term(e.kids[0], subst) + "[" + contract_render_term(e.kids[1], subst) + "]";
@@ -16667,7 +16667,7 @@ fn contract_render_term(e: Node, subst: ContractSubst) -> str {
         return "(" + contract_render_term(e.kids[0], subst) + " " + e.name + " " + contract_render_term(e.kids[1], subst) + ")";
     }
     if e.kind == 27 {
-        return "str" + itoa(len(e.sval)) + ":" + e.sval;
+        return "str" + qasida_itoa(len(e.sval)) + ":" + e.sval;
     }
     if e.kind == 26 {
         return "float:" + e.sval;
@@ -16693,7 +16693,7 @@ fn contract_render_term(e: Node, subst: ContractSubst) -> str {
     if e.kind == 54 {
         return e.name + ": " + contract_render_term(e.kids[0], subst);
     }
-    return "node" + itoa(e.kind) + ":" + itoa(e.line) + ":" + itoa(e.col);
+    return "node" + qasida_itoa(e.kind) + ":" + qasida_itoa(e.line) + ":" + qasida_itoa(e.col);
 }
 
 // Checked offset addition: ok=false on overflow (widen).
@@ -17739,7 +17739,7 @@ fn counterexample_suffix(clause: Node, facts: [ContractFact], subst: ContractSub
                             shown = shown + "false";
                         }
                     } else {
-                        shown = shown + itoa(vals[si2]);
+                        shown = shown + qasida_itoa(vals[si2]);
                     }
                     si2 = si2 + 1;
                 }
@@ -18811,7 +18811,7 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
             len_call.kids = [var2];
             let mut lit: Node = new_node(25, stmt.line, stmt.col);
             lit.ival = n;
-            lit.sval = itoa(n);
+            lit.sval = qasida_itoa(n);
             let mut eq2: Node = new_node(40, stmt.line, stmt.col);
             eq2.name = "==";
             eq2.kids = [len_call, lit];
@@ -19118,9 +19118,9 @@ fn contract_tag_node(node: Node, state: ContractState) -> int {
                     // accumulate in the assignment node's sval
                     // ("1,2"); codegen/effects read them back.
                     if c.sval == "" {
-                        c.sval = itoa(state.mark_aux[mi]);
+                        c.sval = qasida_itoa(state.mark_aux[mi]);
                     } else {
-                        c.sval = c.sval + "," + itoa(state.mark_aux[mi]);
+                        c.sval = c.sval + "," + qasida_itoa(state.mark_aux[mi]);
                     }
                 } else {
                     c.has_nul = true;
@@ -19293,16 +19293,16 @@ fn contract_dump(counts: ContractCounts) -> int {
     let mut i: int = 0;
     while i < len(counts.names) {
         if counts.has_req[i] {
-            eprintln("fn " + counts.names[i] + " requires: PROVED at " + itoa(counts.rp[i]) + " call sites, RUNTIME at " + itoa(counts.rr[i]));
+            eprintln("fn " + counts.names[i] + " requires: PROVED at " + qasida_itoa(counts.rp[i]) + " call sites, RUNTIME at " + qasida_itoa(counts.rr[i]));
         }
         if counts.has_ens[i] {
-            eprintln("fn " + counts.names[i] + " ensures: PROVED at " + itoa(counts.ep[i]) + " return sites, RUNTIME at " + itoa(counts.er[i]));
+            eprintln("fn " + counts.names[i] + " ensures: PROVED at " + qasida_itoa(counts.ep[i]) + " return sites, RUNTIME at " + qasida_itoa(counts.er[i]));
         }
         i = i + 1;
     }
     i = 0;
     while i < len(counts.inv_names) {
-        eprintln("struct " + counts.inv_names[i] + " invariant: PROVED at " + itoa(counts.inv_p[i]) + " sites, RUNTIME at " + itoa(counts.inv_r[i]));
+        eprintln("struct " + counts.inv_names[i] + " invariant: PROVED at " + qasida_itoa(counts.inv_p[i]) + " sites, RUNTIME at " + qasida_itoa(counts.inv_r[i]));
         i = i + 1;
     }
     return 0;

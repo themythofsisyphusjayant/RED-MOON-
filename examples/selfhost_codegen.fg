@@ -1426,7 +1426,7 @@ fn cg_resolve_newtype(g: HCodegen, t: str) -> str {
     }
     if is_array(t) {
         if is_sized_array(t) {
-            return "[" + cg_resolve_newtype(g, elem_type(t)) + "; " + itoa(cg_sized_len(t)) + "]";
+            return "[" + cg_resolve_newtype(g, elem_type(t)) + "; " + qasida_itoa(cg_sized_len(t)) + "]";
         }
         return "[" + cg_resolve_newtype(g, substr(t, 1, len(t) - 2)) + "]";
     }
@@ -1841,9 +1841,9 @@ fn cg_contract_site_arg(g: HCodegen, e: Node) -> str {
     }
     let mut site: str = "";
     if g.current_file != "" {
-        site = cg_contract_basename(g.current_file) + ":" + itoa(e.line);
+        site = cg_contract_basename(g.current_file) + ":" + qasida_itoa(e.line);
     } else {
-        site = "line " + itoa(e.line);
+        site = "line " + qasida_itoa(e.line);
     }
     return cg_c_str_literal("contract failed: caller broke requires of " + e.name + " (" + req_text + ") at " + site, false);
 }
@@ -1888,9 +1888,9 @@ fn cg_inv_clause(g: HCodegen, name: str) -> Node {
 }
 
 fn cg_inv_msg(g: HCodegen, clause: Node, line: int) -> str {
-    let mut site: str = "line " + itoa(line);
+    let mut site: str = "line " + qasida_itoa(line);
     if g.current_file != "" {
-        site = cg_contract_basename(g.current_file) + ":" + itoa(line);
+        site = cg_contract_basename(g.current_file) + ":" + qasida_itoa(line);
     }
     return cg_c_str_literal("contract failed: invariant of " + clause.name + " broken (" + clause.sval + ") at " + site, false);
 }
@@ -3328,7 +3328,7 @@ fn cg_cache_key(parts: [str]) -> str {
     let mut out: str = "";
     let mut i: int = 0;
     while i < len(parts) {
-        out = out + itoa(len(parts[i])) + ":" + parts[i] + "|";
+        out = out + qasida_itoa(len(parts[i])) + ":" + parts[i] + "|";
         i = i + 1;
     }
     return out;
@@ -3559,7 +3559,7 @@ fn cg_union_wrap(code: str, vt: str, ut: str, copy_str: bool, g: HCodegen) -> st
     if copy_str {
         vc = "forge_copy_str(" + code + ")";
     }
-    return "((" + cname + "){.tag = " + itoa(idx) + ", .payload = {._" + itoa(idx) + " = (" + vc + ")}})";
+    return "((" + cname + "){.tag = " + qasida_itoa(idx) + ", .payload = {._" + qasida_itoa(idx) + " = (" + vc + ")}})";
 }
 
 // union_copy_stmt (codegen.py:1254); "" when no str member.
@@ -3568,7 +3568,7 @@ fn cg_union_copy_stmt(temp: str, ut: str) -> str {
     if s < 0 {
         return "";
     }
-    return "if (" + temp + ".tag == " + itoa(s) + ") " + temp + ".payload._" + itoa(s) + " = forge_copy_str(" + temp + ".payload._" + itoa(s) + ");";
+    return "if (" + temp + ".tag == " + qasida_itoa(s) + ") " + temp + ".payload._" + qasida_itoa(s) + " = forge_copy_str(" + temp + ".payload._" + qasida_itoa(s) + ");";
 }
 
 // union_free_code (codegen.py:1265); "" when no str member.
@@ -3577,7 +3577,7 @@ fn cg_union_free_code(var_code: str, ut: str) -> str {
     if s < 0 {
         return "";
     }
-    return "if (" + var_code + ".tag == " + itoa(s) + ") forge_free_str(" + var_code + ".payload._" + itoa(s) + ");";
+    return "if (" + var_code + ".tag == " + qasida_itoa(s) + ") forge_free_str(" + var_code + ".payload._" + qasida_itoa(s) + ");";
 }
 
 // is_enum_type (codegen.py:1564): true when t is a concrete enum
@@ -3617,7 +3617,7 @@ fn cg_enum_free_code(g0: HCodegen, var_code: str, ut: str) -> CGExpr {
                 free = fc.code;
             }
             if free != "" {
-                push(pieces, "if (" + var_code + ".tag == " + itoa(i) + ") " + free);
+                push(pieces, "if (" + var_code + ".tag == " + qasida_itoa(i) + ") " + free);
             }
         }
         i = i + 1;
@@ -3647,7 +3647,7 @@ fn cg_enum_copy_stmt(g: HCodegen, temp_code: str, ut: str) -> str {
                 copy = cg_closure_own_code(g, code, kv[1]);
             }
             if copy != "" {
-                push(pieces, "if (" + temp_code + ".tag == " + itoa(i) + ") " + copy);
+                push(pieces, "if (" + temp_code + ".tag == " + qasida_itoa(i) + ") " + copy);
             }
         }
         i = i + 1;
@@ -3684,7 +3684,7 @@ fn cg_opaque_wrap(g: HCodegen, value_code: str, struct_t: str, opaque_t: str) ->
         i = i + 1;
     }
     let cname: str = cg_opaque_c_name(opaque_t);
-    return "((" + cname + "){.tag = " + itoa(idx) + ", .payload = {._" + itoa(idx) + " = (" + value_code + ")}})";
+    return "((" + cname + "){.tag = " + qasida_itoa(idx) + ", .payload = {._" + qasida_itoa(idx) + " = (" + value_code + ")}})";
 }
 
 // opaque_convert (codegen.py:1425).
@@ -3695,9 +3695,9 @@ fn cg_opaque_convert(g0: HCodegen, code: str, vt: str, opaque_t: str, e: Node) -
         if !cg_is_fresh_struct(g, e) {
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            let own: str = cg_struct_own_code(g, "__forge_op" + itoa(n), vt);
-            let wrapped: str = cg_opaque_wrap(g, "__forge_op" + itoa(n), vt, opaque_t);
-            return CGExpr { g: g, code: "({" + cg_c_type(g, vt) + " __forge_op" + itoa(n) + " = " + code + "; " + own + " " + wrapped + ";})" };
+            let own: str = cg_struct_own_code(g, "__forge_op" + qasida_itoa(n), vt);
+            let wrapped: str = cg_opaque_wrap(g, "__forge_op" + qasida_itoa(n), vt, opaque_t);
+            return CGExpr { g: g, code: "({" + cg_c_type(g, vt) + " __forge_op" + qasida_itoa(n) + " = " + code + "; " + own + " " + wrapped + ";})" };
         }
         return CGExpr { g: g, code: cg_opaque_wrap(g, code, vt, opaque_t) };
     }
@@ -3753,7 +3753,7 @@ fn cg_tuple_own_code(g: HCodegen, var_code: str, t: str) -> str {
     let mut i: int = 0;
     while i < len(elems) {
         let et: str = elems[i];
-        let code: str = var_code + "._" + itoa(i);
+        let code: str = var_code + "._" + qasida_itoa(i);
         if et == "str" {
             push(pieces, code + " = forge_copy_str(" + code + ");");
         } else if is_union_type(et) {
@@ -3849,7 +3849,7 @@ fn cg_tuple_free_code(g0: HCodegen, var_code: str, t: str) -> CGExpr {
     let mut i: int = 0;
     while i < len(elems) {
         let et: str = elems[i];
-        let code: str = var_code + "._" + itoa(i);
+        let code: str = var_code + "._" + qasida_itoa(i);
         if et == "str" {
             push(pieces, "forge_free_str(" + code + ");");
         } else if is_union_type(et) {
@@ -4112,7 +4112,7 @@ fn cg_emit_drop_hook(g0: HCodegen, name: str, typ: str) -> HCodegen {
     let resolved: str = cg_resolve_newtype(g, typ);
     g.assign_counter = g.assign_counter + 1;
     let n: int = g.assign_counter;
-    let tmp: str = "__forge_drop" + itoa(n);
+    let tmp: str = "__forge_drop" + qasida_itoa(n);
     let own: str = cg_struct_own_code(g, tmp, resolved);
     g = cg_emit(g, "{ " + cg_c_type(g, resolved) + " " + tmp + " = " + name + "; " + own + " " + fname + "(" + tmp + "); }");
     return g;
@@ -4226,7 +4226,7 @@ fn cg_is_widening(from_t: str, to_t: str) -> bool {
 fn cg_fx_temp(g0: HCodegen) -> CGExpr {
     let mut g: HCodegen = g0;
     g.assign_counter = g.assign_counter + 1;
-    return CGExpr { g: g, code: "__forge_fx" + itoa(g.assign_counter) };
+    return CGExpr { g: g, code: "__forge_fx" + qasida_itoa(g.assign_counter) };
 }
 
 // int_cast_code (codegen.py:1346).
@@ -4295,8 +4295,8 @@ fn cg_convert_owned(g0: HCodegen, code0: str, child_t: str, et: str, child: Node
         } else if child_t == et && !cg_is_fresh_union(g, child) {
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            let copy: str = cg_union_copy_stmt("__forge_arg" + itoa(n), et);
-            code = "({" + cg_c_type(g, et) + " __forge_arg" + itoa(n) + " = " + code + "; " + copy + " __forge_arg" + itoa(n) + ";})";
+            let copy: str = cg_union_copy_stmt("__forge_arg" + qasida_itoa(n), et);
+            code = "({" + cg_c_type(g, et) + " __forge_arg" + qasida_itoa(n) + " = " + code + "; " + copy + " __forge_arg" + qasida_itoa(n) + ";})";
         }
     } else if cg_is_enum_type(g, et) {
         // Shared enum argument / element / field: the receiver
@@ -4304,8 +4304,8 @@ fn cg_convert_owned(g0: HCodegen, code0: str, child_t: str, et: str, child: Node
         if cg_expr_type(g, child) == et && !cg_is_fresh_enum(g, child) {
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            let copy: str = cg_enum_copy_stmt(g, "__forge_arg" + itoa(n), et);
-            code = "({" + cg_c_type(g, et) + " __forge_arg" + itoa(n) + " = " + code + "; " + copy + " __forge_arg" + itoa(n) + ";})";
+            let copy: str = cg_enum_copy_stmt(g, "__forge_arg" + qasida_itoa(n), et);
+            code = "({" + cg_c_type(g, et) + " __forge_arg" + qasida_itoa(n) + " = " + code + "; " + copy + " __forge_arg" + qasida_itoa(n) + ";})";
         }
     } else if cg_is_opaque_type(et) {
         let oc: CGExpr = cg_opaque_convert(g, code, child_t, et, child);
@@ -4314,23 +4314,23 @@ fn cg_convert_owned(g0: HCodegen, code0: str, child_t: str, et: str, child: Node
     } else if cg_is_array_type(g, et) && !cg_is_fresh_array(g, child) {
         g.assign_counter = g.assign_counter + 1;
         let n: int = g.assign_counter;
-        code = "({" + cg_c_type(g, et) + " __forge_arg" + itoa(n) + " = " + code + "; forge_arr_inc(__forge_arg" + itoa(n) + ".ref); __forge_arg" + itoa(n) + ";})";
+        code = "({" + cg_c_type(g, et) + " __forge_arg" + qasida_itoa(n) + " = " + code + "; forge_arr_inc(__forge_arg" + qasida_itoa(n) + ".ref); __forge_arg" + qasida_itoa(n) + ";})";
     } else if cg_is_struct_type(g, et) && !cg_is_fresh_struct(g, child) {
         g.assign_counter = g.assign_counter + 1;
         let n: int = g.assign_counter;
-        let own: str = cg_struct_own_code(g, "__forge_arg" + itoa(n), et);
-        code = "({" + cg_c_type(g, et) + " __forge_arg" + itoa(n) + " = " + code + "; " + own + " __forge_arg" + itoa(n) + ";})";
+        let own: str = cg_struct_own_code(g, "__forge_arg" + qasida_itoa(n), et);
+        code = "({" + cg_c_type(g, et) + " __forge_arg" + qasida_itoa(n) + " = " + code + "; " + own + " __forge_arg" + qasida_itoa(n) + ";})";
     } else if infer_is_tuple_type(et) && !cg_is_fresh_tuple(g, child) {
         g.assign_counter = g.assign_counter + 1;
         let n: int = g.assign_counter;
-        let own: str = cg_tuple_own_code(g, "__forge_arg" + itoa(n), et);
-        code = "({" + cg_c_type(g, et) + " __forge_arg" + itoa(n) + " = " + code + "; " + own + " __forge_arg" + itoa(n) + ";})";
+        let own: str = cg_tuple_own_code(g, "__forge_arg" + qasida_itoa(n), et);
+        code = "({" + cg_c_type(g, et) + " __forge_arg" + qasida_itoa(n) + " = " + code + "; " + own + " __forge_arg" + qasida_itoa(n) + ";})";
     } else if is_fn_type(et) && !cg_is_fresh_fn(g, child) {
         // Shared closure argument / element / field: the receiver
         // gains an env reference (Top-500 #101).
         g.assign_counter = g.assign_counter + 1;
         let n: int = g.assign_counter;
-        code = "({" + cg_c_type(g, et) + " __forge_arg" + itoa(n) + " = " + code + "; forge_closure_inc(__forge_arg" + itoa(n) + ".env); __forge_arg" + itoa(n) + ";})";
+        code = "({" + cg_c_type(g, et) + " __forge_arg" + qasida_itoa(n) + " = " + code + "; forge_closure_inc(__forge_arg" + qasida_itoa(n) + ".env); __forge_arg" + qasida_itoa(n) + ";})";
     }
     return CGExpr { g: g, code: code };
 }
@@ -5081,7 +5081,7 @@ fn cg_array_free_code(g0: HCodegen, var_code: str, typ: str) -> CGExpr {
         // is_array_type returned False for [fn].
         let n: int = g.assign_counter;
         g.assign_counter = g.assign_counter + 1;
-        let tmp: str = "__forge_fi" + itoa(n);
+        let tmp: str = "__forge_fi" + qasida_itoa(n);
         let code: str = "if (" + var_code + ".ref && __atomic_sub_fetch(" + var_code + ".ref, 1, __ATOMIC_ACQ_REL) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { forge_closure_release(" + var_code + ".data[" + tmp + "].env); } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); if (" + var_code + ".ref) memset(" + var_code + ".ref, 0, sizeof(long long)); free(" + var_code + ".ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }";
         return CGExpr { g: g, code: code };
     }
@@ -5090,7 +5090,7 @@ fn cg_array_free_code(g0: HCodegen, var_code: str, typ: str) -> CGExpr {
     // exactly as in Python (array_free_code).
     let n: int = g.assign_counter;
     g.assign_counter = g.assign_counter + 1;
-    let tmp: str = "__forge_fi" + itoa(n);
+    let tmp: str = "__forge_fi" + qasida_itoa(n);
     let inner_out: CGExpr = cg_array_free_code(g, var_code + ".data[" + tmp + "]", inner);
     g = inner_out.g;
     let code: str = "if (" + var_code + ".ref && __atomic_sub_fetch(" + var_code + ".ref, 1, __ATOMIC_ACQ_REL) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { " + inner_out.code + " } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); if (" + var_code + ".ref) memset(" + var_code + ".ref, 0, sizeof(long long)); free(" + var_code + ".ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }";
@@ -5119,7 +5119,7 @@ fn cg_emit_free_one(g0: HCodegen, name: str, typ: str) -> HCodegen {
             i = i + 1;
         }
         if idx >= 0 {
-            g = cg_emit(g, "if (" + name + ".tag == " + itoa(idx) + ") forge_free_str(" + name + ".payload._" + itoa(idx) + ");");
+            g = cg_emit(g, "if (" + name + ".tag == " + qasida_itoa(idx) + ") forge_free_str(" + name + ".payload._" + qasida_itoa(idx) + ");");
         }
     } else if cg_is_enum_type(g, typ) {
         let ef: CGExpr = cg_enum_free_code(g, name, typ);
@@ -5547,7 +5547,7 @@ fn cg_variant_lookup(g: HCodegen, name: str) -> [str] {
         }
         k = k + 1;
     }
-    return ["1", g.enum_names[i], itoa(j), pt];
+    return ["1", g.enum_names[i], qasida_itoa(j), pt];
 }
 
 // Does any variant of this enum carry a payload?
@@ -5609,14 +5609,14 @@ fn cg_index_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
         // (is_fresh_str(Index on str) is True).
         let mut read: str = "";
         if g.no_bounds_checks || e.has_nul {
-            read = "forge_str_at_fast(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
+            read = "forge_str_at_fast(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
         } else {
-            read = "forge_str_at(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
+            read = "forge_str_at(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
         }
-        return CGExpr { g: g, code: "({ char * __forge_base" + itoa(n) + " = " + bout.code + "; long long __forge_idx" + itoa(n) + " = " + iout.code + "; char * __forge_elem" + itoa(n) + " = " + read + "; forge_free_str(__forge_base" + itoa(n) + "); __forge_elem" + itoa(n) + "; })" };
+        return CGExpr { g: g, code: "({ char * __forge_base" + qasida_itoa(n) + " = " + bout.code + "; long long __forge_idx" + qasida_itoa(n) + " = " + iout.code + "; char * __forge_elem" + qasida_itoa(n) + " = " + read + "; forge_free_str(__forge_base" + qasida_itoa(n) + "); __forge_elem" + qasida_itoa(n) + "; })" };
     }
     let arr_t: str = cg_c_type(g, base_t);
-    let fb: CGExpr = cg_array_free_code(g, "__forge_base" + itoa(n), base_t);
+    let fb: CGExpr = cg_array_free_code(g, "__forge_base" + qasida_itoa(n), base_t);
     g = fb.g;
     let free_base: str = fb.code;
     if cg_is_struct_type(g, et) {
@@ -5625,17 +5625,17 @@ fn cg_index_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
         let sname: str = cg_struct_type_name(g, et);
         let mut read: str = "";
         if g.no_bounds_checks || e.has_nul {
-            read = "forge_" + sname + "_get_fast(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
+            read = "forge_" + sname + "_get_fast(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
         } else {
-            read = "forge_" + sname + "_get(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
+            read = "forge_" + sname + "_get(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
         }
-        return CGExpr { g: g, code: "({ " + arr_t + " __forge_base" + itoa(n) + " = " + bout.code + "; long long __forge_idx" + itoa(n) + " = " + iout.code + "; " + cg_c_type(g, et) + " __forge_elem" + itoa(n) + " = " + read + "; " + free_base + " __forge_elem" + itoa(n) + "; })" };
+        return CGExpr { g: g, code: "({ " + arr_t + " __forge_base" + qasida_itoa(n) + " = " + bout.code + "; long long __forge_idx" + qasida_itoa(n) + " = " + iout.code + "; " + cg_c_type(g, et) + " __forge_elem" + qasida_itoa(n) + " = " + read + "; " + free_base + " __forge_elem" + qasida_itoa(n) + "; })" };
     }
     // Direct read (explicit bounds check in safe mode, as in the
     // array/fn branches) + own step for owned element types.
     let mut check: str = "";
     if !g.no_bounds_checks && !e.has_nul {
-        check = "if (__forge_idx" + itoa(n) + " < 0 || __forge_idx" + itoa(n) + " >= __forge_base" + itoa(n) + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); ";
+        check = "if (__forge_idx" + qasida_itoa(n) + " < 0 || __forge_idx" + qasida_itoa(n) + " >= __forge_base" + qasida_itoa(n) + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); ";
     }
     let elem_c: str = cg_c_type(g, et);
     let mut read: str = "";
@@ -5645,16 +5645,16 @@ fn cg_index_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
         // a.data[i] directly (it does NOT copy). Copy it so the
         // wrap yields an owned value; the explicit bounds check
         // above (safe mode) covers the direct read.
-        read = "forge_copy_str(__forge_base" + itoa(n) + ".data[__forge_idx" + itoa(n) + "])";
+        read = "forge_copy_str(__forge_base" + qasida_itoa(n) + ".data[__forge_idx" + qasida_itoa(n) + "])";
     } else if cg_is_array_type(g, et) {
-        read = "__forge_base" + itoa(n) + ".data[__forge_idx" + itoa(n) + "]";
-        own = "forge_arr_inc(__forge_elem" + itoa(n) + ".ref); ";
+        read = "__forge_base" + qasida_itoa(n) + ".data[__forge_idx" + qasida_itoa(n) + "]";
+        own = "forge_arr_inc(__forge_elem" + qasida_itoa(n) + ".ref); ";
     } else if is_fn_type(et) {
-        read = "__forge_base" + itoa(n) + ".data[__forge_idx" + itoa(n) + "]";
-        own = "forge_closure_inc(__forge_elem" + itoa(n) + ".env); ";
+        read = "__forge_base" + qasida_itoa(n) + ".data[__forge_idx" + qasida_itoa(n) + "]";
+        own = "forge_closure_inc(__forge_elem" + qasida_itoa(n) + ".env); ";
     } else if infer_is_tuple_type(et) || is_union_type(et) || cg_is_enum_type(g, et) || cg_is_opaque_type(et) {
-        read = "__forge_base" + itoa(n) + ".data[__forge_idx" + itoa(n) + "]";
-        own = cg_closure_own_code(g, "__forge_elem" + itoa(n), et);
+        read = "__forge_base" + qasida_itoa(n) + ".data[__forge_idx" + qasida_itoa(n) + "]";
+        own = cg_closure_own_code(g, "__forge_elem" + qasida_itoa(n), et);
         if own != "" {
             own = own + " ";
         }
@@ -5662,16 +5662,16 @@ fn cg_index_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
         // Scalar element (int/float/bool — arrays of fixed ints
         // are checker-rejected, so GET_FN always has an entry).
         if et == "int" {
-            read = "forge_int_get(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
+            read = "forge_int_get(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
         } else if et == "float" {
-            read = "forge_float_get(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
+            read = "forge_float_get(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
         } else {
-            read = "forge_bool_get(__forge_base" + itoa(n) + ", __forge_idx" + itoa(n) + ")";
+            read = "forge_bool_get(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
         }
     } else {
-        read = "__forge_base" + itoa(n) + ".data[__forge_idx" + itoa(n) + "]";
+        read = "__forge_base" + qasida_itoa(n) + ".data[__forge_idx" + qasida_itoa(n) + "]";
     }
-    return CGExpr { g: g, code: "({ " + arr_t + " __forge_base" + itoa(n) + " = " + bout.code + "; long long __forge_idx" + itoa(n) + " = " + iout.code + "; " + check + elem_c + " __forge_elem" + itoa(n) + " = " + read + "; " + own + free_base + " __forge_elem" + itoa(n) + "; })" };
+    return CGExpr { g: g, code: "({ " + arr_t + " __forge_base" + qasida_itoa(n) + " = " + bout.code + "; long long __forge_idx" + qasida_itoa(n) + " = " + iout.code + "; " + check + elem_c + " __forge_elem" + qasida_itoa(n) + " = " + read + "; " + own + free_base + " __forge_elem" + qasida_itoa(n) + "; })" };
 }
 
 // _fieldaccess_fresh_wrap (codegen.py:5197): FieldAccess on a
@@ -5691,21 +5691,21 @@ fn cg_fieldaccess_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
     let n: int = g.assign_counter;
     let base_c: str = cg_c_type(g, base_t);
     let field_c: str = cg_c_type(g, ft);
-    let mut own: str = cg_closure_own_code(g, "__forge_field" + itoa(n), ft);
+    let mut own: str = cg_closure_own_code(g, "__forge_field" + qasida_itoa(n), ft);
     if own != "" {
         own = own + " ";
     }
     let mut free_base: str = "";
     if cg_is_struct_type(g, base_t) {
-        let fb: CGExpr = cg_struct_free_code(g, "__forge_base" + itoa(n), base_t, "");
+        let fb: CGExpr = cg_struct_free_code(g, "__forge_base" + qasida_itoa(n), base_t, "");
         g = fb.g;
         free_base = fb.code;
     } else if infer_is_tuple_type(base_t) {
-        let fb: CGExpr = cg_tuple_free_code(g, "__forge_base" + itoa(n), base_t);
+        let fb: CGExpr = cg_tuple_free_code(g, "__forge_base" + qasida_itoa(n), base_t);
         g = fb.g;
         free_base = fb.code;
     }
-    return CGExpr { g: g, code: "({ " + base_c + " __forge_base" + itoa(n) + " = " + bout.code + "; " + field_c + " __forge_field" + itoa(n) + " = __forge_base" + itoa(n) + "." + e.name + "; " + own + free_base + " __forge_field" + itoa(n) + "; })" };
+    return CGExpr { g: g, code: "({ " + base_c + " __forge_base" + qasida_itoa(n) + " = " + bout.code + "; " + field_c + " __forge_field" + qasida_itoa(n) + " = __forge_base" + qasida_itoa(n) + "." + e.name + "; " + own + free_base + " __forge_field" + qasida_itoa(n) + "; })" };
 }
 
 fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
@@ -5756,7 +5756,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         if digs != "" && !dec_le(digs, "9223372036854775807") {
             return CGExpr { g: g, code: digs + "LL" };
         }
-        return CGExpr { g: g, code: itoa(e.ival) + "LL" };
+        return CGExpr { g: g, code: qasida_itoa(e.ival) + "LL" };
     }
     if e.kind == 26 {
         // Float literal: emit the source spelling. Stage 4a only
@@ -5831,10 +5831,10 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         let ft: str = cg_expr_type(g, e);
         let caps: str = cg_lambda_caps(g, e);
         if caps == "" {
-            return CGExpr { g: g, code: "(" + cg_fn_closure_name(ft) + "){ __forge_lambda_" + itoa(lid) + ", NULL }" };
+            return CGExpr { g: g, code: "(" + cg_fn_closure_name(ft) + "){ __forge_lambda_" + qasida_itoa(lid) + ", NULL }" };
         }
-        let env_t: str = "ForgeEnv_" + itoa(lid);
-        let mut stmts: str = env_t + " *__forge_env = (" + env_t + " *)malloc(sizeof(" + env_t + ")); if (!__forge_env) forge_fail(\"out of memory\", FORGE_FAIL_OOM); __forge_env->ref = 1; __forge_env->drop = __forge_env_free_" + itoa(lid) + ";";
+        let env_t: str = "ForgeEnv_" + qasida_itoa(lid);
+        let mut stmts: str = env_t + " *__forge_env = (" + env_t + " *)malloc(sizeof(" + env_t + ")); if (!__forge_env) forge_fail(\"out of memory\", FORGE_FAIL_OOM); __forge_env->ref = 1; __forge_env->drop = __forge_env_free_" + qasida_itoa(lid) + ";";
         let parts: [str] = split(caps, ";");
         let mut i: int = 0;
         while i < len(parts) {
@@ -5855,7 +5855,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
             }
             i = i + 1;
         }
-        stmts = stmts + " (" + cg_fn_closure_name(ft) + "){ __forge_lambda_" + itoa(lid) + ", __forge_env };";
+        stmts = stmts + " (" + cg_fn_closure_name(ft) + "){ __forge_lambda_" + qasida_itoa(lid) + ", __forge_env };";
         return CGExpr { g: g, code: "({ " + stmts + " })" };
     }
     if e.kind == 41 {
@@ -5949,8 +5949,8 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
                 }
                 let n: int = g.arr_counter;
                 g.arr_counter = g.arr_counter + 1;
-                let ta: str = "__forge_fa" + itoa(n);
-                let ti: str = "__forge_fi" + itoa(n);
+                let ta: str = "__forge_fa" + qasida_itoa(n);
+                let ti: str = "__forge_fi" + qasida_itoa(n);
                 let at: str = cg_c_type(g, arr_t);
                 let code: str = "({ " + at + " " + ta + " = " + aout.code + "; long long " + ti + " = " + iout.code + "; if (" + ti + " < 0 || " + ti + " >= " + ta + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); " + ta + ".data[" + ti + "]." + e.name + "; })";
                 return CGExpr { g: g, code: code };
@@ -6047,8 +6047,8 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
             let arr_t: str = cg_c_type(g, base_t);
             let n: int = g.arr_counter;
             g.arr_counter = g.arr_counter + 1;
-            let ta: str = "__forge_ia" + itoa(n);
-            let ti: str = "__forge_ii" + itoa(n);
+            let ta: str = "__forge_ia" + qasida_itoa(n);
+            let ti: str = "__forge_ii" + qasida_itoa(n);
             if idx_pure {
                 g = cg_cache_add(g, key);
             }
@@ -6071,8 +6071,8 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
             let arr_t: str = cg_c_type(g, base_t);
             let n: int = g.arr_counter;
             g.arr_counter = g.arr_counter + 1;
-            let ta: str = "__forge_ia" + itoa(n);
-            let ti: str = "__forge_ii" + itoa(n);
+            let ta: str = "__forge_ia" + qasida_itoa(n);
+            let ti: str = "__forge_ii" + qasida_itoa(n);
             if idx_pure {
                 g = cg_cache_add(g, key);
             }
@@ -6129,13 +6129,13 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         let dt: str = cg_c_type(g, et);
         let n: int = g.arr_counter;
         g.arr_counter = g.arr_counter + 1;
-        let ta: str = "__forge_arr" + itoa(n);
+        let ta: str = "__forge_arr" + qasida_itoa(n);
         let num: int = len(e.kids);
-        let mut body: str = ta + ".len = " + itoa(num) + "; " + ta + ".cap = " + itoa(num) + "; " + ta + ".ref = forge_arr_ref_new(); ";
+        let mut body: str = ta + ".len = " + qasida_itoa(num) + "; " + ta + ".cap = " + qasida_itoa(num) + "; " + ta + ".ref = forge_arr_ref_new(); ";
         if num == 0 {
             body = body + ta + ".data = NULL; ";
         } else {
-            body = body + ta + ".data = ( " + dt + " *)malloc(sizeof(" + dt + ") * " + itoa(num) + "); ";
+            body = body + ta + ".data = ( " + dt + " *)malloc(sizeof(" + dt + ") * " + qasida_itoa(num) + "); ";
         }
         let mut i: int = 0;
         while i < num {
@@ -6146,18 +6146,18 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
             if et == "str" && !cg_is_fresh_str(g, child) {
                 code = "forge_copy_str(" + code + ")";
             }
-            body = body + ta + ".data[" + itoa(i) + "] = " + code + "; ";
+            body = body + ta + ".data[" + qasida_itoa(i) + "] = " + code + "; ";
             if cg_is_struct_type(g, et) && !cg_is_fresh_struct(g, child) {
-                let own: str = cg_struct_own_code(g, ta + ".data[" + itoa(i) + "]", et);
+                let own: str = cg_struct_own_code(g, ta + ".data[" + qasida_itoa(i) + "]", et);
                 if own != "" {
                     body = body + own + " ";
                 }
             } else if cg_is_array_type(g, et) && !cg_is_fresh_array(g, child) {
-                body = body + "forge_arr_inc(" + ta + ".data[" + itoa(i) + "].ref); ";
+                body = body + "forge_arr_inc(" + ta + ".data[" + qasida_itoa(i) + "].ref); ";
             } else if is_fn_type(et) && !cg_is_fresh_fn(g, child) {
                 // Shared closure element: gain an env reference
                 // for the array's copy (Top-500 #101).
-                body = body + "forge_closure_inc(" + ta + ".data[" + itoa(i) + "].env); ";
+                body = body + "forge_closure_inc(" + ta + ".data[" + qasida_itoa(i) + "].env); ";
             }
             i = i + 1;
         }
@@ -6207,7 +6207,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         let inv_clause: Node = cg_inv_clause(g, e.name);
         if inv_clause.kind == 58 && !e.has_nul {
             g.assign_counter = g.assign_counter + 1;
-            let temp: str = "__forge_inv" + itoa(g.assign_counter);
+            let temp: str = "__forge_inv" + qasida_itoa(g.assign_counter);
             let mut cl: Node = inv_clause;
             cl.label = temp;
             let msg: str = cg_inv_msg(g, cl, e.line);
@@ -6252,7 +6252,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         // TupleIndex (codegen.py:3691): kids = [base].
         let bout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = bout.g;
-        return CGExpr { g: g, code: "(" + bout.code + ")._" + itoa(e.ival) };
+        return CGExpr { g: g, code: "(" + bout.code + ")._" + qasida_itoa(e.ival) };
     }
     if e.kind == 39 {
         // Cast (codegen.py:3794): target type in sval.
@@ -6288,7 +6288,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         let ret_t: str = g.current_ret;
         let c_inner: str = cg_c_type(g, inner_t);
         let c_ret: str = cg_c_type(g, ret_t);
-        let temp: str = "__forge_try" + itoa(n);
+        let temp: str = "__forge_try" + qasida_itoa(n);
         let mut early: str = "";
         if starts_with(inner_t, "Option<") {
             if ret_t == inner_t {
@@ -6384,7 +6384,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         let cct: str = cg_c_type(g, ct);
         let cout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = cout.g;
-        return CGExpr { g: g, code: "({ " + cct + " __forge_fn" + itoa(n) + " = " + cout.code + "; __forge_fn" + itoa(n) + ".fn(__forge_fn" + itoa(n) + ".env" + suffix + "); })" };
+        return CGExpr { g: g, code: "({ " + cct + " __forge_fn" + qasida_itoa(n) + " = " + cout.code + "; __forge_fn" + qasida_itoa(n) + ".fn(__forge_fn" + qasida_itoa(n) + ".env" + suffix + "); })" };
     }
     if e.kind == 35 {
         return cg_gen_call(g, e);
@@ -6467,9 +6467,9 @@ fn cg_fixed_checked_binop(g0: HCodegen, op: str, left_code: str, right_code: str
         let an: str = at.code;
         if op == "<<" {
             let uct: str = cg_fixed_unsigned_c_type(t);
-            return CGExpr { g: g, code: "({long long " + an + " = (long long)(" + right_code + "); if (" + an + " < 0 || " + an + " >= " + itoa(width) + ") forge_fail(\"shift count out of range\", FORGE_FAIL_OTHER); (" + ct + ")((" + uct + ")(" + left_code + ") << " + an + ");})" };
+            return CGExpr { g: g, code: "({long long " + an + " = (long long)(" + right_code + "); if (" + an + " < 0 || " + an + " >= " + qasida_itoa(width) + ") forge_fail(\"shift count out of range\", FORGE_FAIL_OTHER); (" + ct + ")((" + uct + ")(" + left_code + ") << " + an + ");})" };
         }
-        return CGExpr { g: g, code: "({long long " + an + " = (long long)(" + right_code + "); if (" + an + " < 0 || " + an + " >= " + itoa(width) + ") forge_fail(\"shift count out of range\", FORGE_FAIL_OTHER); ((" + left_code + ") >> " + an + ");})" };
+        return CGExpr { g: g, code: "({long long " + an + " = (long long)(" + right_code + "); if (" + an + " < 0 || " + an + " >= " + qasida_itoa(width) + ") forge_fail(\"shift count out of range\", FORGE_FAIL_OTHER); ((" + left_code + ") >> " + an + ");})" };
     }
     fail("no checked form for '" + op + "' on " + t);
     return CGExpr { g: g, code: "" };
@@ -6528,9 +6528,9 @@ fn cg_str_index_cmp(g0: HCodegen, e: Node) -> CGExpr {
         g = bout.g;
         let iout: CGExpr = cg_gen_expr(g, node0.kids[1]);
         g = iout.g;
-        let ts: str = "__forge_sc" + itoa(n) + "s0";
-        let ti: str = "__forge_sc" + itoa(n) + "i0";
-        let tn: str = "__forge_sc" + itoa(n) + "n0";
+        let ts: str = "__forge_sc" + qasida_itoa(n) + "s0";
+        let ti: str = "__forge_sc" + qasida_itoa(n) + "i0";
+        let tn: str = "__forge_sc" + qasida_itoa(n) + "n0";
         decls = decls + "const char *" + ts + " = " + bout.code + "; long long " + ti + " = " + iout.code + "; ";
         // Fix 1 B0: --no-bounds-checks skips the inline check.
         // Contracts v1: a contract-proved index skips it too.
@@ -6546,9 +6546,9 @@ fn cg_str_index_cmp(g0: HCodegen, e: Node) -> CGExpr {
         g = bout.g;
         let iout: CGExpr = cg_gen_expr(g, node1.kids[1]);
         g = iout.g;
-        let ts: str = "__forge_sc" + itoa(n) + "s1";
-        let ti: str = "__forge_sc" + itoa(n) + "i1";
-        let tn: str = "__forge_sc" + itoa(n) + "n1";
+        let ts: str = "__forge_sc" + qasida_itoa(n) + "s1";
+        let ti: str = "__forge_sc" + qasida_itoa(n) + "i1";
+        let tn: str = "__forge_sc" + qasida_itoa(n) + "n1";
         decls = decls + "const char *" + ts + " = " + bout.code + "; long long " + ti + " = " + iout.code + "; ";
         // Fix 1 B0: --no-bounds-checks skips the inline check.
         if !g.no_bounds_checks && !node1.has_nul {
@@ -6567,7 +6567,7 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
     if struct_t == "range" {
         g.loop_counter = g.loop_counter + 1;
         let n: int = g.loop_counter;
-        let recv: str = "__forge_rng" + itoa(n);
+        let recv: str = "__forge_rng" + qasida_itoa(n);
         let rout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = rout.g;
         if e.name == "start" {
@@ -6579,13 +6579,13 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
         if e.name == "contains" {
             let aout: CGExpr = cg_gen_expr(g, e.kids[1]);
             g = aout.g;
-            return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; long long __forge_x" + itoa(n) + " = " + aout.code + "; (" + recv + ".start <= __forge_x" + itoa(n) + " && __forge_x" + itoa(n) + " < " + recv + ".end); })" };
+            return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; long long __forge_x" + qasida_itoa(n) + " = " + aout.code + "; (" + recv + ".start <= __forge_x" + qasida_itoa(n) + " && __forge_x" + qasida_itoa(n) + " < " + recv + ".end); })" };
         }
         if e.name == "len" {
-            return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; long long __forge_l" + itoa(n) + " = 0; if (" + recv + ".end > " + recv + ".start) { unsigned long long __forge_d" + itoa(n) + " = (unsigned long long)" + recv + ".end - (unsigned long long)" + recv + ".start; if (__forge_d" + itoa(n) + " > 9223372036854775807ULL) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); __forge_l" + itoa(n) + " = (long long)__forge_d" + itoa(n) + "; } __forge_l" + itoa(n) + "; })" };
+            return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; long long __forge_l" + qasida_itoa(n) + " = 0; if (" + recv + ".end > " + recv + ".start) { unsigned long long __forge_d" + qasida_itoa(n) + " = (unsigned long long)" + recv + ".end - (unsigned long long)" + recv + ".start; if (__forge_d" + qasida_itoa(n) + " > 9223372036854775807ULL) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); __forge_l" + qasida_itoa(n) + " = (long long)__forge_d" + qasida_itoa(n) + "; } __forge_l" + qasida_itoa(n) + "; })" };
         }
         if e.name == "sum" {
-            return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; __int128 __forge_s" + itoa(n) + " = 0; if (" + recv + ".end > " + recv + ".start) { __int128 __forge_n" + itoa(n) + " = (__int128)((unsigned long long)" + recv + ".end - (unsigned long long)" + recv + ".start); __forge_s" + itoa(n) + " = __forge_n" + itoa(n) + " * ((__int128)" + recv + ".start + (__int128)" + recv + ".end - 1) / 2; if (__forge_s" + itoa(n) + " > 9223372036854775807 || __forge_s" + itoa(n) + " < (-9223372036854775807 - 1)) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); } (long long)__forge_s" + itoa(n) + "; })" };
+            return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; __int128 __forge_s" + qasida_itoa(n) + " = 0; if (" + recv + ".end > " + recv + ".start) { __int128 __forge_n" + qasida_itoa(n) + " = (__int128)((unsigned long long)" + recv + ".end - (unsigned long long)" + recv + ".start); __forge_s" + qasida_itoa(n) + " = __forge_n" + qasida_itoa(n) + " * ((__int128)" + recv + ".start + (__int128)" + recv + ".end - 1) / 2; if (__forge_s" + qasida_itoa(n) + " > 9223372036854775807 || __forge_s" + qasida_itoa(n) + " < (-9223372036854775807 - 1)) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); } (long long)__forge_s" + qasida_itoa(n) + "; })" };
         }
         fail("range has no method '" + e.name + "'");
         return CGExpr { g: g, code: "" };
@@ -6614,19 +6614,19 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
             } else if cg_is_array_type(g, pt) && !cg_is_fresh_array(g, a) {
                 g.assign_counter = g.assign_counter + 1;
                 let an: int = g.assign_counter;
-                code = "({" + cg_c_type(g, pt) + " __forge_arg" + itoa(an) + " = " + code + "; forge_arr_inc(__forge_arg" + itoa(an) + ".ref); __forge_arg" + itoa(an) + ";})";
+                code = "({" + cg_c_type(g, pt) + " __forge_arg" + qasida_itoa(an) + " = " + code + "; forge_arr_inc(__forge_arg" + qasida_itoa(an) + ".ref); __forge_arg" + qasida_itoa(an) + ";})";
             } else if cg_is_struct_type(g, pt) && !cg_is_fresh_struct(g, a) {
                 g.assign_counter = g.assign_counter + 1;
                 let an: int = g.assign_counter;
-                let own: str = cg_struct_own_code(g, "__forge_arg" + itoa(an), pt);
-                code = "({" + cg_c_type(g, pt) + " __forge_arg" + itoa(an) + " = " + code + "; " + own + " __forge_arg" + itoa(an) + ";})";
+                let own: str = cg_struct_own_code(g, "__forge_arg" + qasida_itoa(an), pt);
+                code = "({" + cg_c_type(g, pt) + " __forge_arg" + qasida_itoa(an) + " = " + code + "; " + own + " __forge_arg" + qasida_itoa(an) + ";})";
             }
             push(arg_codes, code);
             i = i + 1;
         }
         g.loop_counter = g.loop_counter + 1;
         let n: int = g.loop_counter;
-        let recv: str = "__forge_recv" + itoa(n);
+        let recv: str = "__forge_recv" + qasida_itoa(n);
         let cname: str = cg_opaque_c_name(struct_t);
         let bout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = bout.g;
@@ -6634,17 +6634,17 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
         let mut parts: [str] = [];
         push(parts, "({" + cname + " " + recv + " = " + bout.code + ";");
         if ret != "void" {
-            push(parts, cg_c_type(g, ret) + " __forge_mret" + itoa(n) + ";");
+            push(parts, cg_c_type(g, ret) + " __forge_mret" + qasida_itoa(n) + ";");
         }
         push(parts, "switch (" + recv + ".tag) {");
         let mut j: int = 0;
         while j < len(impls) {
             let st: str = impls[j];
             let mangled: str = infer_mangle_method(st, e.name);
-            let own: str = cg_struct_own_code(g, "__forge_mrecv" + itoa(n) + "_" + itoa(j), st);
-            let mut recv_code: str = recv + ".payload._" + itoa(j);
+            let own: str = cg_struct_own_code(g, "__forge_mrecv" + qasida_itoa(n) + "_" + qasida_itoa(j), st);
+            let mut recv_code: str = recv + ".payload._" + qasida_itoa(j);
             if own != "" {
-                recv_code = "({" + cg_c_type(g, st) + " __forge_mrecv" + itoa(n) + "_" + itoa(j) + " = " + recv + ".payload._" + itoa(j) + "; " + own + " __forge_mrecv" + itoa(n) + "_" + itoa(j) + ";})";
+                recv_code = "({" + cg_c_type(g, st) + " __forge_mrecv" + qasida_itoa(n) + "_" + qasida_itoa(j) + " = " + recv + ".payload._" + qasida_itoa(j) + "; " + own + " __forge_mrecv" + qasida_itoa(n) + "_" + qasida_itoa(j) + ";})";
             }
             let mut call: str = mangled + "(" + recv_code;
             if len(arg_codes) > 0 {
@@ -6657,9 +6657,9 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
                 call = call + ", " + site_arg;
             }
             call = call + ")";
-            push(parts, "case " + itoa(j) + ": {");
+            push(parts, "case " + qasida_itoa(j) + ": {");
             if ret != "void" {
-                push(parts, "__forge_mret" + itoa(n) + " = " + call + ";");
+                push(parts, "__forge_mret" + qasida_itoa(n) + " = " + call + ";");
             } else {
                 push(parts, call + ";");
             }
@@ -6668,7 +6668,7 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
         }
         push(parts, "}");
         if ret != "void" {
-            push(parts, "__forge_mret" + itoa(n) + ";");
+            push(parts, "__forge_mret" + qasida_itoa(n) + ";");
         }
         push(parts, "})");
         return CGExpr { g: g, code: join(parts, " ") };
@@ -6829,11 +6829,11 @@ fn cg_fn_eq(g0: HCodegen, e: Node) -> CGExpr {
     g = rout.g;
     let mut cmp: str = "";
     if e.name == "==" {
-        cmp = "(__forge_fn" + itoa(n) + ".fn == __forge_fn" + itoa(m) + ".fn && __forge_fn" + itoa(n) + ".env == __forge_fn" + itoa(m) + ".env)";
+        cmp = "(__forge_fn" + qasida_itoa(n) + ".fn == __forge_fn" + qasida_itoa(m) + ".fn && __forge_fn" + qasida_itoa(n) + ".env == __forge_fn" + qasida_itoa(m) + ".env)";
     } else {
-        cmp = "(__forge_fn" + itoa(n) + ".fn != __forge_fn" + itoa(m) + ".fn || __forge_fn" + itoa(n) + ".env != __forge_fn" + itoa(m) + ".env)";
+        cmp = "(__forge_fn" + qasida_itoa(n) + ".fn != __forge_fn" + qasida_itoa(m) + ".fn || __forge_fn" + qasida_itoa(n) + ".env != __forge_fn" + qasida_itoa(m) + ".env)";
     }
-    return CGExpr { g: g, code: "({ " + lt + " __forge_fn" + itoa(n) + " = " + lout.code + "; " + rt + " __forge_fn" + itoa(m) + " = " + rout.code + "; " + cmp + "; })" };
+    return CGExpr { g: g, code: "({ " + lt + " __forge_fn" + qasida_itoa(n) + " = " + lout.code + "; " + rt + " __forge_fn" + qasida_itoa(m) + " = " + rout.code + "; " + cmp + "; })" };
 }
 
 fn cg_gen_binop(g0: HCodegen, e: Node) -> CGExpr {
@@ -6946,14 +6946,14 @@ fn cg_builtin_call(g0: HCodegen, e: Node, parts: [str], codes: [str], skip: int)
             if t == "str" && cg_is_fresh_str(g, e.kids[i]) {
                 g.assign_counter = g.assign_counter + 1;
                 let n: int = g.assign_counter;
-                temp = "__forge_arg" + itoa(n);
+                temp = "__forge_arg" + qasida_itoa(n);
                 push(binds, "char *" + temp + " = " + codes[i] + ";");
                 push(frees, "forge_free_str(" + temp + ");");
                 any_fresh = true;
             } else if cg_is_array_type(g, t) && cg_is_fresh_array(g, e.kids[i]) {
                 g.assign_counter = g.assign_counter + 1;
                 let n: int = g.assign_counter;
-                temp = "__forge_arg" + itoa(n);
+                temp = "__forge_arg" + qasida_itoa(n);
                 push(binds, cg_c_type(g, t) + " " + temp + " = " + codes[i] + ";");
                 let fout: CGExpr = cg_array_free_code(g, temp, t);
                 g = fout.g;
@@ -6985,7 +6985,7 @@ fn cg_builtin_call(g0: HCodegen, e: Node, parts: [str], codes: [str], skip: int)
         call = call + use_code + parts[j + 1];
         j = j + 1;
     }
-    let wrapped: str = "({ " + join(binds, " ") + " " + cg_c_type(g, cg_expr_type(g, e)) + " __forge_res" + itoa(rn) + " = " + call + "; " + join(frees, " ") + " __forge_res" + itoa(rn) + "; })";
+    let wrapped: str = "({ " + join(binds, " ") + " " + cg_c_type(g, cg_expr_type(g, e)) + " __forge_res" + qasida_itoa(rn) + " = " + call + "; " + join(frees, " ") + " __forge_res" + qasida_itoa(rn) + "; })";
     return CGExpr { g: g, code: wrapped };
 }
 
@@ -7378,7 +7378,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         let mut oi: int = 0;
         while oi < len(g.old_keys) {
             if g.old_keys[oi] == key {
-                return CGExpr { g: g, code: "__forge_old_" + itoa(oi) };
+                return CGExpr { g: g, code: "__forge_old_" + qasida_itoa(oi) };
             }
             oi = oi + 1;
         }
@@ -7533,7 +7533,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         let err_bad: str = "(" + rt + "){ .ok = false, .value = " + empty + ", .error = forge_copy_str(\"bad size\") }";
         let err_oom: str = "(" + rt + "){ .ok = false, .value = " + empty + ", .error = forge_copy_str(\"out of memory\") }";
         let ok_empty: str = "(" + rt + "){ .ok = true, .value = " + empty + ", .error = forge_copy_str(\"\") }";
-        let code: str = "({ " + rt + " __forge_tryalloc" + itoa(n) + "; long long __forge_n" + itoa(n) + " = " + nout.code + "; if (__forge_n" + itoa(n) + " < 0) { __forge_tryalloc" + itoa(n) + " = " + err_bad + "; } else if (__forge_n" + itoa(n) + " == 0) { __forge_tryalloc" + itoa(n) + " = " + ok_empty + "; } else { long long *__forge_data" + itoa(n) + " = (long long *)calloc((size_t)__forge_n" + itoa(n) + ", sizeof(long long)); if (!__forge_data" + itoa(n) + ") { __forge_tryalloc" + itoa(n) + " = " + err_oom + "; } else { ForgeIntArray __forge_arr" + itoa(n) + "; __forge_arr" + itoa(n) + ".len = __forge_n" + itoa(n) + "; __forge_arr" + itoa(n) + ".cap = __forge_n" + itoa(n) + "; __forge_arr" + itoa(n) + ".data = __forge_data" + itoa(n) + "; __forge_arr" + itoa(n) + ".ref = forge_arr_ref_new(); __forge_tryalloc" + itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_arr" + itoa(n) + ", .error = forge_copy_str(\"\") }; } } __forge_tryalloc" + itoa(n) + "; })";
+        let code: str = "({ " + rt + " __forge_tryalloc" + qasida_itoa(n) + "; long long __forge_n" + qasida_itoa(n) + " = " + nout.code + "; if (__forge_n" + qasida_itoa(n) + " < 0) { __forge_tryalloc" + qasida_itoa(n) + " = " + err_bad + "; } else if (__forge_n" + qasida_itoa(n) + " == 0) { __forge_tryalloc" + qasida_itoa(n) + " = " + ok_empty + "; } else { long long *__forge_data" + qasida_itoa(n) + " = (long long *)calloc((size_t)__forge_n" + qasida_itoa(n) + ", sizeof(long long)); if (!__forge_data" + qasida_itoa(n) + ") { __forge_tryalloc" + qasida_itoa(n) + " = " + err_oom + "; } else { ForgeIntArray __forge_arr" + qasida_itoa(n) + "; __forge_arr" + qasida_itoa(n) + ".len = __forge_n" + qasida_itoa(n) + "; __forge_arr" + qasida_itoa(n) + ".cap = __forge_n" + qasida_itoa(n) + "; __forge_arr" + qasida_itoa(n) + ".data = __forge_data" + qasida_itoa(n) + "; __forge_arr" + qasida_itoa(n) + ".ref = forge_arr_ref_new(); __forge_tryalloc" + qasida_itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_arr" + qasida_itoa(n) + ", .error = forge_copy_str(\"\") }; } } __forge_tryalloc" + qasida_itoa(n) + "; })";
         return CGExpr { g: g, code: code };
     }
     if e.name == "try_read_file" {
@@ -7554,9 +7554,9 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         // (variable / literal) is never freed here.
         let mut pfree: str = "";
         if cg_is_fresh_str(g, e.kids[0]) {
-            pfree = "forge_free_str(__forge_p" + itoa(n) + "); ";
+            pfree = "forge_free_str(__forge_p" + qasida_itoa(n) + "); ";
         }
-        let code: str = "({ " + rt + " __forge_tryread" + itoa(n) + "; const char *__forge_p" + itoa(n) + " = " + pout.code + "; FILE *__forge_f" + itoa(n) + " = fopen(__forge_p" + itoa(n) + ", \"rb\"); if (!__forge_f" + itoa(n) + ") { int __forge_e" + itoa(n) + " = errno; __forge_tryread" + itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + itoa(n) + " }; } else { fseek(__forge_f" + itoa(n) + ", 0, SEEK_END); long __forge_sz" + itoa(n) + " = ftell(__forge_f" + itoa(n) + "); if (__forge_sz" + itoa(n) + " < 0) { int __forge_e" + itoa(n) + " = errno; fclose(__forge_f" + itoa(n) + "); __forge_tryread" + itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + itoa(n) + " }; } else { fseek(__forge_f" + itoa(n) + ", 0, SEEK_SET); char *__forge_buf" + itoa(n) + " = (char *)malloc((size_t)__forge_sz" + itoa(n) + " + 1); if (!__forge_buf" + itoa(n) + ") { fclose(__forge_f" + itoa(n) + "); forge_fail(\"out of memory\", FORGE_FAIL_OOM); } size_t __forge_got" + itoa(n) + " = fread(__forge_buf" + itoa(n) + ", 1, (size_t)__forge_sz" + itoa(n) + ", __forge_f" + itoa(n) + "); __forge_buf" + itoa(n) + "[__forge_got" + itoa(n) + "] = 0; fclose(__forge_f" + itoa(n) + "); __forge_tryread" + itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_buf" + itoa(n) + ", .error = 0 }; } } " + pfree + "__forge_tryread" + itoa(n) + "; })";
+        let code: str = "({ " + rt + " __forge_tryread" + qasida_itoa(n) + "; const char *__forge_p" + qasida_itoa(n) + " = " + pout.code + "; FILE *__forge_f" + qasida_itoa(n) + " = fopen(__forge_p" + qasida_itoa(n) + ", \"rb\"); if (!__forge_f" + qasida_itoa(n) + ") { int __forge_e" + qasida_itoa(n) + " = errno; __forge_tryread" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { fseek(__forge_f" + qasida_itoa(n) + ", 0, SEEK_END); long __forge_sz" + qasida_itoa(n) + " = ftell(__forge_f" + qasida_itoa(n) + "); if (__forge_sz" + qasida_itoa(n) + " < 0) { int __forge_e" + qasida_itoa(n) + " = errno; fclose(__forge_f" + qasida_itoa(n) + "); __forge_tryread" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { fseek(__forge_f" + qasida_itoa(n) + ", 0, SEEK_SET); char *__forge_buf" + qasida_itoa(n) + " = (char *)malloc((size_t)__forge_sz" + qasida_itoa(n) + " + 1); if (!__forge_buf" + qasida_itoa(n) + ") { fclose(__forge_f" + qasida_itoa(n) + "); forge_fail(\"out of memory\", FORGE_FAIL_OOM); } size_t __forge_got" + qasida_itoa(n) + " = fread(__forge_buf" + qasida_itoa(n) + ", 1, (size_t)__forge_sz" + qasida_itoa(n) + ", __forge_f" + qasida_itoa(n) + "); __forge_buf" + qasida_itoa(n) + "[__forge_got" + qasida_itoa(n) + "] = 0; fclose(__forge_f" + qasida_itoa(n) + "); __forge_tryread" + qasida_itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_buf" + qasida_itoa(n) + ", .error = 0 }; } } " + pfree + "__forge_tryread" + qasida_itoa(n) + "; })";
         return CGExpr { g: g, code: code };
     }
     if e.name == "try_read_bytes" {
@@ -7574,9 +7574,9 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         // buffer before yielding — see try_read_file.
         let mut pfree: str = "";
         if cg_is_fresh_str(g, e.kids[0]) {
-            pfree = "forge_free_str(__forge_p" + itoa(n) + "); ";
+            pfree = "forge_free_str(__forge_p" + qasida_itoa(n) + "); ";
         }
-        let code: str = "({ " + rt + " __forge_tryreadb" + itoa(n) + "; const char *__forge_p" + itoa(n) + " = " + pout.code + "; FILE *__forge_f" + itoa(n) + " = fopen(__forge_p" + itoa(n) + ", \"rb\"); if (!__forge_f" + itoa(n) + ") { int __forge_e" + itoa(n) + " = errno; __forge_tryreadb" + itoa(n) + " = (" + rt + "){ .ok = false, .value = " + empty + ", .error = __forge_e" + itoa(n) + " }; } else { fseek(__forge_f" + itoa(n) + ", 0, SEEK_END); long __forge_sz" + itoa(n) + " = ftell(__forge_f" + itoa(n) + "); if (__forge_sz" + itoa(n) + " < 0) { int __forge_e" + itoa(n) + " = errno; fclose(__forge_f" + itoa(n) + "); __forge_tryreadb" + itoa(n) + " = (" + rt + "){ .ok = false, .value = " + empty + ", .error = __forge_e" + itoa(n) + " }; } else { fseek(__forge_f" + itoa(n) + ", 0, SEEK_SET); ForgeIntArray __forge_arr" + itoa(n) + "; __forge_arr" + itoa(n) + ".len = __forge_sz" + itoa(n) + "; __forge_arr" + itoa(n) + ".cap = __forge_sz" + itoa(n) + "; __forge_arr" + itoa(n) + ".ref = forge_arr_ref_new(); __forge_arr" + itoa(n) + ".data = __forge_sz" + itoa(n) + " ? (long long *)malloc(sizeof(long long) * (size_t)__forge_sz" + itoa(n) + ") : NULL; if (__forge_sz" + itoa(n) + " && !__forge_arr" + itoa(n) + ".data) { fclose(__forge_f" + itoa(n) + "); forge_fail(\"out of memory\", FORGE_FAIL_OOM); } unsigned char *__forge_raw" + itoa(n) + " = __forge_sz" + itoa(n) + " ? (unsigned char *)malloc((size_t)__forge_sz" + itoa(n) + ") : NULL; if (__forge_sz" + itoa(n) + " && !__forge_raw" + itoa(n) + ") { fclose(__forge_f" + itoa(n) + "); forge_fail(\"out of memory\", FORGE_FAIL_OOM); } size_t __forge_got" + itoa(n) + " = __forge_sz" + itoa(n) + " ? fread(__forge_raw" + itoa(n) + ", 1, (size_t)__forge_sz" + itoa(n) + ", __forge_f" + itoa(n) + ") : 0; fclose(__forge_f" + itoa(n) + "); for (long __forge_i" + itoa(n) + " = 0; __forge_i" + itoa(n) + " < (long)__forge_got" + itoa(n) + "; __forge_i" + itoa(n) + "++) __forge_arr" + itoa(n) + ".data[__forge_i" + itoa(n) + "] = __forge_raw" + itoa(n) + "[__forge_i" + itoa(n) + "]; if (__forge_raw" + itoa(n) + ") free(__forge_raw" + itoa(n) + "); __forge_tryreadb" + itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_arr" + itoa(n) + ", .error = 0 }; } } " + pfree + "__forge_tryreadb" + itoa(n) + "; })";
+        let code: str = "({ " + rt + " __forge_tryreadb" + qasida_itoa(n) + "; const char *__forge_p" + qasida_itoa(n) + " = " + pout.code + "; FILE *__forge_f" + qasida_itoa(n) + " = fopen(__forge_p" + qasida_itoa(n) + ", \"rb\"); if (!__forge_f" + qasida_itoa(n) + ") { int __forge_e" + qasida_itoa(n) + " = errno; __forge_tryreadb" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = " + empty + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { fseek(__forge_f" + qasida_itoa(n) + ", 0, SEEK_END); long __forge_sz" + qasida_itoa(n) + " = ftell(__forge_f" + qasida_itoa(n) + "); if (__forge_sz" + qasida_itoa(n) + " < 0) { int __forge_e" + qasida_itoa(n) + " = errno; fclose(__forge_f" + qasida_itoa(n) + "); __forge_tryreadb" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = " + empty + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { fseek(__forge_f" + qasida_itoa(n) + ", 0, SEEK_SET); ForgeIntArray __forge_arr" + qasida_itoa(n) + "; __forge_arr" + qasida_itoa(n) + ".len = __forge_sz" + qasida_itoa(n) + "; __forge_arr" + qasida_itoa(n) + ".cap = __forge_sz" + qasida_itoa(n) + "; __forge_arr" + qasida_itoa(n) + ".ref = forge_arr_ref_new(); __forge_arr" + qasida_itoa(n) + ".data = __forge_sz" + qasida_itoa(n) + " ? (long long *)malloc(sizeof(long long) * (size_t)__forge_sz" + qasida_itoa(n) + ") : NULL; if (__forge_sz" + qasida_itoa(n) + " && !__forge_arr" + qasida_itoa(n) + ".data) { fclose(__forge_f" + qasida_itoa(n) + "); forge_fail(\"out of memory\", FORGE_FAIL_OOM); } unsigned char *__forge_raw" + qasida_itoa(n) + " = __forge_sz" + qasida_itoa(n) + " ? (unsigned char *)malloc((size_t)__forge_sz" + qasida_itoa(n) + ") : NULL; if (__forge_sz" + qasida_itoa(n) + " && !__forge_raw" + qasida_itoa(n) + ") { fclose(__forge_f" + qasida_itoa(n) + "); forge_fail(\"out of memory\", FORGE_FAIL_OOM); } size_t __forge_got" + qasida_itoa(n) + " = __forge_sz" + qasida_itoa(n) + " ? fread(__forge_raw" + qasida_itoa(n) + ", 1, (size_t)__forge_sz" + qasida_itoa(n) + ", __forge_f" + qasida_itoa(n) + ") : 0; fclose(__forge_f" + qasida_itoa(n) + "); for (long __forge_i" + qasida_itoa(n) + " = 0; __forge_i" + qasida_itoa(n) + " < (long)__forge_got" + qasida_itoa(n) + "; __forge_i" + qasida_itoa(n) + "++) __forge_arr" + qasida_itoa(n) + ".data[__forge_i" + qasida_itoa(n) + "] = __forge_raw" + qasida_itoa(n) + "[__forge_i" + qasida_itoa(n) + "]; if (__forge_raw" + qasida_itoa(n) + ") free(__forge_raw" + qasida_itoa(n) + "); __forge_tryreadb" + qasida_itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_arr" + qasida_itoa(n) + ", .error = 0 }; } } " + pfree + "__forge_tryreadb" + qasida_itoa(n) + "; })";
         return CGExpr { g: g, code: code };
     }
     if e.name == "try_call" {
@@ -7610,7 +7610,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         ind.kids = e.kids;
         let callout: CGExpr = cg_gen_expr(g, ind);
         g = callout.g;
-        let code: str = "({ " + rt + " __forge_trycall" + itoa(n) + "; ForgeHandler __forge_h" + itoa(n) + "; forge_handler_push(&__forge_h" + itoa(n) + "); if (setjmp(__forge_h" + itoa(n) + ".jb) == 0) { " + cg_c_type(g, ret) + " __forge_v" + itoa(n) + " = " + callout.code + "; forge_handler_pop(); __forge_trycall" + itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_v" + itoa(n) + ", .error = forge_copy_str(\"\") }; } else { forge_handler_pop(); forge_handler_truncate_bt(&__forge_h" + itoa(n) + "); __forge_trycall" + itoa(n) + " = (" + rt + "){ .ok = false, .value = " + dummy + ", .error = __forge_h" + itoa(n) + ".msg }; __forge_h" + itoa(n) + ".msg = NULL; } __forge_trycall" + itoa(n) + "; })";
+        let code: str = "({ " + rt + " __forge_trycall" + qasida_itoa(n) + "; ForgeHandler __forge_h" + qasida_itoa(n) + "; forge_handler_push(&__forge_h" + qasida_itoa(n) + "); if (setjmp(__forge_h" + qasida_itoa(n) + ".jb) == 0) { " + cg_c_type(g, ret) + " __forge_v" + qasida_itoa(n) + " = " + callout.code + "; forge_handler_pop(); __forge_trycall" + qasida_itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_v" + qasida_itoa(n) + ", .error = forge_copy_str(\"\") }; } else { forge_handler_pop(); forge_handler_truncate_bt(&__forge_h" + qasida_itoa(n) + "); __forge_trycall" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = " + dummy + ", .error = __forge_h" + qasida_itoa(n) + ".msg }; __forge_h" + qasida_itoa(n) + ".msg = NULL; } __forge_trycall" + qasida_itoa(n) + "; })";
         return CGExpr { g: g, code: code };
     }
     if e.name == "mkdir" {
@@ -7643,9 +7643,9 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         // buffer before yielding — see try_read_file.
         let mut pfree: str = "";
         if cg_is_fresh_str(g, e.kids[0]) {
-            pfree = "forge_free_str(__forge_p" + itoa(n) + "); ";
+            pfree = "forge_free_str(__forge_p" + qasida_itoa(n) + "); ";
         }
-        let code: str = "({ " + rt + " __forge_tryrd" + itoa(n) + "; const char *__forge_p" + itoa(n) + " = " + pout.code + "; DIR *__forge_d" + itoa(n) + " = opendir(__forge_p" + itoa(n) + "); if (!__forge_d" + itoa(n) + ") { int __forge_e" + itoa(n) + " = errno; __forge_tryrd" + itoa(n) + " = (" + rt + "){ .ok = false, .value = " + empty + ", .error = __forge_e" + itoa(n) + " }; } else { ForgeStrArray __forge_arr" + itoa(n) + "; __forge_arr" + itoa(n) + ".len = 0; __forge_arr" + itoa(n) + ".cap = 8; __forge_arr" + itoa(n) + ".ref = forge_arr_ref_new(); __forge_arr" + itoa(n) + ".data = (char **)malloc(sizeof(char *) * 8); if (!__forge_arr" + itoa(n) + ".data) { closedir(__forge_d" + itoa(n) + "); forge_fail(\"out of memory\", FORGE_FAIL_OOM); } struct dirent *__forge_de" + itoa(n) + "; while ((__forge_de" + itoa(n) + " = readdir(__forge_d" + itoa(n) + ")) != NULL) { if (strcmp(__forge_de" + itoa(n) + "->d_name, \".\") == 0 || strcmp(__forge_de" + itoa(n) + "->d_name, \"..\") == 0) continue; forge_str_push(&__forge_arr" + itoa(n) + ", forge_copy_str(__forge_de" + itoa(n) + "->d_name)); } closedir(__forge_d" + itoa(n) + "); __forge_tryrd" + itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_arr" + itoa(n) + ", .error = 0 }; } " + pfree + "__forge_tryrd" + itoa(n) + "; })";
+        let code: str = "({ " + rt + " __forge_tryrd" + qasida_itoa(n) + "; const char *__forge_p" + qasida_itoa(n) + " = " + pout.code + "; DIR *__forge_d" + qasida_itoa(n) + " = opendir(__forge_p" + qasida_itoa(n) + "); if (!__forge_d" + qasida_itoa(n) + ") { int __forge_e" + qasida_itoa(n) + " = errno; __forge_tryrd" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = " + empty + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { ForgeStrArray __forge_arr" + qasida_itoa(n) + "; __forge_arr" + qasida_itoa(n) + ".len = 0; __forge_arr" + qasida_itoa(n) + ".cap = 8; __forge_arr" + qasida_itoa(n) + ".ref = forge_arr_ref_new(); __forge_arr" + qasida_itoa(n) + ".data = (char **)malloc(sizeof(char *) * 8); if (!__forge_arr" + qasida_itoa(n) + ".data) { closedir(__forge_d" + qasida_itoa(n) + "); forge_fail(\"out of memory\", FORGE_FAIL_OOM); } struct dirent *__forge_de" + qasida_itoa(n) + "; while ((__forge_de" + qasida_itoa(n) + " = readdir(__forge_d" + qasida_itoa(n) + ")) != NULL) { if (strcmp(__forge_de" + qasida_itoa(n) + "->d_name, \".\") == 0 || strcmp(__forge_de" + qasida_itoa(n) + "->d_name, \"..\") == 0) continue; forge_str_push(&__forge_arr" + qasida_itoa(n) + ", forge_copy_str(__forge_de" + qasida_itoa(n) + "->d_name)); } closedir(__forge_d" + qasida_itoa(n) + "); __forge_tryrd" + qasida_itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_arr" + qasida_itoa(n) + ", .error = 0 }; } " + pfree + "__forge_tryrd" + qasida_itoa(n) + "; })";
         return CGExpr { g: g, code: code };
     }
     if e.name == "rename" {
@@ -7687,9 +7687,9 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         // buffer before yielding — see try_read_file.
         let mut pfree: str = "";
         if cg_is_fresh_str(g, e.kids[0]) {
-            pfree = "forge_free_str(__forge_p" + itoa(n) + "); ";
+            pfree = "forge_free_str(__forge_p" + qasida_itoa(n) + "); ";
         }
-        let code: str = "({ " + rt + " __forge_tryrl" + itoa(n) + "; const char *__forge_p" + itoa(n) + " = " + pout.code + "; struct stat __forge_st" + itoa(n) + "; if (lstat(__forge_p" + itoa(n) + ", &__forge_st" + itoa(n) + ") != 0) { int __forge_e" + itoa(n) + " = errno; __forge_tryrl" + itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + itoa(n) + " }; } else { long long __forge_cap" + itoa(n) + " = __forge_st" + itoa(n) + ".st_size > 0 ? (long long)__forge_st" + itoa(n) + ".st_size + 1 : 4096; char *__forge_buf" + itoa(n) + " = (char *)malloc((size_t)__forge_cap" + itoa(n) + "); if (!__forge_buf" + itoa(n) + ") { forge_fail(\"out of memory\", FORGE_FAIL_OOM); } long long __forge_n" + itoa(n) + " = (long long)readlink(__forge_p" + itoa(n) + ", __forge_buf" + itoa(n) + ", (size_t)__forge_cap" + itoa(n) + " - 1); if (__forge_n" + itoa(n) + " < 0) { int __forge_e" + itoa(n) + " = errno; free(__forge_buf" + itoa(n) + "); __forge_tryrl" + itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + itoa(n) + " }; } else { __forge_buf" + itoa(n) + "[__forge_n" + itoa(n) + "] = 0; __forge_tryrl" + itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_buf" + itoa(n) + ", .error = 0 }; } } " + pfree + "__forge_tryrl" + itoa(n) + "; })";
+        let code: str = "({ " + rt + " __forge_tryrl" + qasida_itoa(n) + "; const char *__forge_p" + qasida_itoa(n) + " = " + pout.code + "; struct stat __forge_st" + qasida_itoa(n) + "; if (lstat(__forge_p" + qasida_itoa(n) + ", &__forge_st" + qasida_itoa(n) + ") != 0) { int __forge_e" + qasida_itoa(n) + " = errno; __forge_tryrl" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { long long __forge_cap" + qasida_itoa(n) + " = __forge_st" + qasida_itoa(n) + ".st_size > 0 ? (long long)__forge_st" + qasida_itoa(n) + ".st_size + 1 : 4096; char *__forge_buf" + qasida_itoa(n) + " = (char *)malloc((size_t)__forge_cap" + qasida_itoa(n) + "); if (!__forge_buf" + qasida_itoa(n) + ") { forge_fail(\"out of memory\", FORGE_FAIL_OOM); } long long __forge_n" + qasida_itoa(n) + " = (long long)readlink(__forge_p" + qasida_itoa(n) + ", __forge_buf" + qasida_itoa(n) + ", (size_t)__forge_cap" + qasida_itoa(n) + " - 1); if (__forge_n" + qasida_itoa(n) + " < 0) { int __forge_e" + qasida_itoa(n) + " = errno; free(__forge_buf" + qasida_itoa(n) + "); __forge_tryrl" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { __forge_buf" + qasida_itoa(n) + "[__forge_n" + qasida_itoa(n) + "] = 0; __forge_tryrl" + qasida_itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_buf" + qasida_itoa(n) + ", .error = 0 }; } } " + pfree + "__forge_tryrl" + qasida_itoa(n) + "; })";
         return CGExpr { g: g, code: code };
     }
     if e.name == "chmod" {
@@ -7757,7 +7757,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         if !cg_is_fresh_array(g, data) {
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            data_code = "({" + cg_c_type(g, cg_expr_type(g, data)) + " __forge_arg" + itoa(n) + " = " + data_code + "; forge_arr_inc(__forge_arg" + itoa(n) + ".ref); __forge_arg" + itoa(n) + ";})";
+            data_code = "({" + cg_c_type(g, cg_expr_type(g, data)) + " __forge_arg" + qasida_itoa(n) + " = " + data_code + "; forge_arr_inc(__forge_arg" + qasida_itoa(n) + ".ref); __forge_arg" + qasida_itoa(n) + ";})";
         }
         return cg_builtin_call(g, e, ["forge_write_bytes(", ", ", ")"], [pout.code, data_code], 1);
     }
@@ -7889,11 +7889,11 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         if cg_is_fresh_array(g, e.kids[0]) {
             g.assign_counter = g.assign_counter + 1;
             let m: int = g.assign_counter;
-            let fout: CGExpr = cg_array_free_code(g, "__forge_arg" + itoa(n), at);
+            let fout: CGExpr = cg_array_free_code(g, "__forge_arg" + qasida_itoa(n), at);
             g = fout.g;
-            return CGExpr { g: g, code: "({ " + cg_c_type(g, at) + " __forge_arg" + itoa(n) + " = " + aout.code + "; long long __forge_res" + itoa(m) + " = __forge_arg" + itoa(n) + ".ref ? *__forge_arg" + itoa(n) + ".ref : 0; " + fout.code + " __forge_res" + itoa(m) + "; })" };
+            return CGExpr { g: g, code: "({ " + cg_c_type(g, at) + " __forge_arg" + qasida_itoa(n) + " = " + aout.code + "; long long __forge_res" + qasida_itoa(m) + " = __forge_arg" + qasida_itoa(n) + ".ref ? *__forge_arg" + qasida_itoa(n) + ".ref : 0; " + fout.code + " __forge_res" + qasida_itoa(m) + "; })" };
         }
-        return CGExpr { g: g, code: "({" + cg_c_type(g, at) + " __forge_arg" + itoa(n) + " = " + aout.code + "; __forge_arg" + itoa(n) + ".ref ? *__forge_arg" + itoa(n) + ".ref : 0;})" };
+        return CGExpr { g: g, code: "({" + cg_c_type(g, at) + " __forge_arg" + qasida_itoa(n) + " = " + aout.code + "; __forge_arg" + qasida_itoa(n) + ".ref ? *__forge_arg" + qasida_itoa(n) + ".ref : 0;})" };
     }
     if e.name == "move" {
         let arg: Node = e.kids[0];
@@ -7982,9 +7982,9 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         if cg_is_fresh_array(g, e.kids[0]) {
             g.assign_counter = g.assign_counter + 1;
             let m: int = g.assign_counter;
-            return CGExpr { g: g, code: "({ ForgeIntArray __forge_arg" + itoa(n) + " = " + aout.code + "; long long __forge_res" + itoa(m) + " = forge_weak_register(__forge_arg" + itoa(n) + "); forge_int_array_free(__forge_arg" + itoa(n) + "); __forge_res" + itoa(m) + "; })" };
+            return CGExpr { g: g, code: "({ ForgeIntArray __forge_arg" + qasida_itoa(n) + " = " + aout.code + "; long long __forge_res" + qasida_itoa(m) + " = forge_weak_register(__forge_arg" + qasida_itoa(n) + "); forge_int_array_free(__forge_arg" + qasida_itoa(n) + "); __forge_res" + qasida_itoa(m) + "; })" };
         }
-        return CGExpr { g: g, code: "({ForgeIntArray __forge_arg" + itoa(n) + " = " + aout.code + "; forge_weak_register(__forge_arg" + itoa(n) + ");})" };
+        return CGExpr { g: g, code: "({ForgeIntArray __forge_arg" + qasida_itoa(n) + " = " + aout.code + "; forge_weak_register(__forge_arg" + qasida_itoa(n) + ");})" };
     }
     if e.name == "weak_upgrade" {
         g.assign_counter = g.assign_counter + 1;
@@ -7993,7 +7993,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         let m: int = g.assign_counter;
         let iout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = iout.g;
-        return CGExpr { g: g, code: "({long long __forge_arg" + itoa(n) + " = " + iout.code + "; ForgeTuple_bool_Arr_int __forge_arg" + itoa(m) + "; __forge_arg" + itoa(m) + "._0 = forge_weak_get(__forge_arg" + itoa(n) + ", &__forge_arg" + itoa(m) + "._1); if (!__forge_arg" + itoa(m) + "._0) { __forge_arg" + itoa(m) + "._1 = (ForgeIntArray){NULL, 0, 0, forge_arr_ref_new()}; } __forge_arg" + itoa(m) + ";})" };
+        return CGExpr { g: g, code: "({long long __forge_arg" + qasida_itoa(n) + " = " + iout.code + "; ForgeTuple_bool_Arr_int __forge_arg" + qasida_itoa(m) + "; __forge_arg" + qasida_itoa(m) + "._0 = forge_weak_get(__forge_arg" + qasida_itoa(n) + ", &__forge_arg" + qasida_itoa(m) + "._1); if (!__forge_arg" + qasida_itoa(m) + "._0) { __forge_arg" + qasida_itoa(m) + "._1 = (ForgeIntArray){NULL, 0, 0, forge_arr_ref_new()}; } __forge_arg" + qasida_itoa(m) + ";})" };
     }
     if e.name == "parallel_dot" {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
@@ -8228,7 +8228,7 @@ fn cg_is_prim_arr_print(t: str) -> bool {
 fn cg_gen_print_prim_array(g0: HCodegen, arg: Node, t: str, code: str) -> HCodegen {
     let mut g: HCodegen = g0;
     g.assign_counter = g.assign_counter + 1;
-    let ns: str = itoa(g.assign_counter);
+    let ns: str = qasida_itoa(g.assign_counter);
     let mut arr_t: str = "ForgeIntArray";
     let mut free_fn: str = "forge_int_array_free";
     let mut elem_stmt: str = "printf(\"%lld\", __forge_pa" + ns + ".data[__forge_pi" + ns + "]);";
@@ -8287,7 +8287,7 @@ fn cg_gen_print_with_arrays(g0: HCodegen, call: Node, newline: bool) -> HCodegen
         } else if t == "str" {
             if cg_is_fresh_str(g, arg) {
                 g.assign_counter = g.assign_counter + 1;
-                let ns: str = itoa(g.assign_counter);
+                let ns: str = qasida_itoa(g.assign_counter);
                 g = cg_emit(g, "char *__forge_print" + ns + " = " + code + ";");
                 g = cg_emit(g, "printf(\"%s\", __forge_print" + ns + ");");
                 g = cg_emit(g, "forge_free_str(__forge_print" + ns + ");");
@@ -8357,9 +8357,9 @@ fn cg_gen_print(g0: HCodegen, call: Node) -> HCodegen {
                 // program-side ASan check, Top-500 #101).
                 g.assign_counter = g.assign_counter + 1;
                 let n: int = g.assign_counter;
-                push(binds, "char *__forge_print" + itoa(n) + " = " + code + ";");
-                push(codes, "__forge_print" + itoa(n));
-                push(frees, "forge_free_str(__forge_print" + itoa(n) + ");");
+                push(binds, "char *__forge_print" + qasida_itoa(n) + " = " + code + ";");
+                push(codes, "__forge_print" + qasida_itoa(n));
+                push(frees, "forge_free_str(__forge_print" + qasida_itoa(n) + ");");
             } else {
                 push(codes, code);
             }
@@ -8441,7 +8441,7 @@ fn cg_int_lit_c(v: int) -> str {
     if v == -9223372036854775807 - 1 {
         return "(-9223372036854775807LL - 1LL)";
     }
-    return itoa(v) + "LL";
+    return qasida_itoa(v) + "LL";
 }
 
 // C condition for one value pattern against the match temp
@@ -8506,7 +8506,7 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         let members: [str] = union_members(et);
         let n: int = g.loop_counter;
         g.loop_counter = g.loop_counter + 1;
-        let temp: str = "__forge_match" + itoa(n);
+        let temp: str = "__forge_match" + qasida_itoa(n);
         let sout: CGExpr = cg_gen_expr(g, st.kids[0]);
         g = sout.g;
         g = cg_emit(g, "{");
@@ -8549,10 +8549,10 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 if a != 1 {
                     kw = "} else if";
                 }
-                g = cg_emit(g, kw + " (" + temp + ".tag == " + itoa(midx) + ") {");
+                g = cg_emit(g, kw + " (" + temp + ".tag == " + qasida_itoa(midx) + ") {");
                 g.indent = g.indent + 1;
                 g = cg_push_owned_frame(g);
-                let mut payload_code: str = temp + ".payload._" + itoa(midx);
+                let mut payload_code: str = temp + ".payload._" + qasida_itoa(midx);
                 if arm.name == "str" {
                     payload_code = "forge_copy_str(" + payload_code + ")";
                 }
@@ -8598,7 +8598,7 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
     if et == "int" || et == "bool" || et == "str" || cg_is_struct_type(g, et) {
         let n: int = g.loop_counter;
         g.loop_counter = g.loop_counter + 1;
-        let temp: str = "__forge_match" + itoa(n);
+        let temp: str = "__forge_match" + qasida_itoa(n);
         let sout: CGExpr = cg_gen_expr(g, st.kids[0]);
         g = sout.g;
         g = cg_emit(g, "{");
@@ -8716,7 +8716,7 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         if hoist {
             let n: int = g.loop_counter;
             g.loop_counter = g.loop_counter + 1;
-            let temp: str = "__forge_match" + itoa(n);
+            let temp: str = "__forge_match" + qasida_itoa(n);
             let sout: CGExpr = cg_gen_expr(g, st.kids[0]);
             g = sout.g;
             g = cg_emit(g, "{");
@@ -8768,7 +8768,7 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
     // the payload into a local for arms that bind it.
     let n: int = g.loop_counter;
     g.loop_counter = g.loop_counter + 1;
-    let temp: str = "__forge_match" + itoa(n);
+    let temp: str = "__forge_match" + qasida_itoa(n);
     let sout: CGExpr = cg_gen_expr(g, st.kids[0]);
     g = sout.g;
     g = cg_emit(g, "{");
@@ -8814,7 +8814,7 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             if a != 1 {
                 kw = "} else if";
             }
-            g = cg_emit(g, kw + " (" + temp + ".tag == " + itoa(tag) + ") {");
+            g = cg_emit(g, kw + " (" + temp + ".tag == " + qasida_itoa(tag) + ") {");
             g.indent = g.indent + 1;
             g = cg_push_owned_frame(g);
             if arm.sval != "" {
@@ -8891,13 +8891,13 @@ fn cg_gen_spawn(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
     if len(call.kids) > 0 {
         let aout: CGExpr = cg_gen_expr(g, call.kids[0]);
         g = aout.g;
-        g = cg_emit(g, "long long *__forge_spawn_arg" + itoa(n) + " = (long long *)malloc(sizeof(long long));");
-        g = cg_emit(g, "*__forge_spawn_arg" + itoa(n) + " = " + aout.code + ";");
-        arg = "__forge_spawn_arg" + itoa(n);
+        g = cg_emit(g, "long long *__forge_spawn_arg" + qasida_itoa(n) + " = (long long *)malloc(sizeof(long long));");
+        g = cg_emit(g, "*__forge_spawn_arg" + qasida_itoa(n) + " = " + aout.code + ";");
+        arg = "__forge_spawn_arg" + qasida_itoa(n);
     }
-    g = cg_emit(g, "pthread_t __forge_t" + itoa(n) + ";");
-    g = cg_emit(g, "pthread_create(&__forge_t" + itoa(n) + ", NULL, forge_thread_" + spawn_name + ", " + arg + ");");
-    g = cg_emit(g, "forge_threads[forge_thread_count++] = __forge_t" + itoa(n) + ";");
+    g = cg_emit(g, "pthread_t __forge_t" + qasida_itoa(n) + ";");
+    g = cg_emit(g, "pthread_create(&__forge_t" + qasida_itoa(n) + ", NULL, forge_thread_" + spawn_name + ", " + arg + ");");
+    g = cg_emit(g, "forge_threads[forge_thread_count++] = __forge_t" + qasida_itoa(n) + ";");
     g.indent = g.indent - 1;
     g = cg_emit(g, "}");
     return g;
@@ -9132,7 +9132,7 @@ fn cg_tc_emit_split_return(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
     while j < len(arg_codes) {
         g.assign_counter = g.assign_counter + 1;
         let n: int = g.assign_counter;
-        let temp: str = "__forge_tcarg" + itoa(n);
+        let temp: str = "__forge_tcarg" + qasida_itoa(n);
         g = cg_emit(g, cg_c_type(g, arg_pts[j]) + " " + temp + " = " + arg_codes[j] + ";");
         push(temp_names, temp);
         j = j + 1;
@@ -9206,7 +9206,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // and take the converted temp.
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            let temp: str = "__forge_assign" + itoa(n);
+            let temp: str = "__forge_assign" + qasida_itoa(n);
             let conv: CGExpr = cg_opaque_convert(g, expr, et, vt, rhs);
             g = conv.g;
             g = cg_emit(g, cg_c_type(g, vt) + " " + temp + " = " + conv.code + ";");
@@ -9223,7 +9223,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // copying a shared str payload on the way in.
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            let temp: str = "__forge_assign" + itoa(n);
+            let temp: str = "__forge_assign" + qasida_itoa(n);
             let mut e2: str = expr;
             if cg_str_in(et, union_members(vt)) {
                 let cs: bool = et == "str" && !cg_is_fresh_str(g, rhs);
@@ -9248,7 +9248,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // value, then take the temp.
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            let temp: str = "__forge_assign" + itoa(n);
+            let temp: str = "__forge_assign" + qasida_itoa(n);
             g = cg_emit(g, cg_c_type(g, vt) + " " + temp + " = " + expr + ";");
             if et == vt && !cg_is_fresh_enum(g, rhs) {
                 let copy: str = cg_enum_copy_stmt(g, temp, vt);
@@ -9270,23 +9270,23 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             }
             let n: int = g.assign_counter;
             g.assign_counter = g.assign_counter + 1;
-            g = cg_emit(g, "char * __forge_assign" + itoa(n) + " = " + expr + ";");
+            g = cg_emit(g, "char * __forge_assign" + qasida_itoa(n) + " = " + expr + ";");
             if cg_owned_contains(g, st.name) {
                 g = cg_emit_guarded(g, st.name, "forge_free_str(" + st.name + ");");
             }
-            g = cg_emit(g, st.name + " = __forge_assign" + itoa(n) + ";");
+            g = cg_emit(g, st.name + " = __forge_assign" + qasida_itoa(n) + ";");
             g = cg_owned_add(g, st.name, "str");
             g = cg_emit(g, cg_moved_flag(st.name) + " = 0;");
         } else if cg_is_array_type(g, et) {
             let n: int = g.assign_counter;
             g.assign_counter = g.assign_counter + 1;
-            g = cg_emit(g, cg_c_type(g, et) + " __forge_assign" + itoa(n) + " = " + expr + ";");
+            g = cg_emit(g, cg_c_type(g, et) + " __forge_assign" + qasida_itoa(n) + " = " + expr + ";");
             if cg_owned_contains(g, st.name) {
                 let fc: CGExpr = cg_array_free_code(g, st.name, et);
                 g = fc.g;
                 g = cg_emit_guarded(g, st.name, fc.code);
             }
-            g = cg_emit(g, st.name + " = __forge_assign" + itoa(n) + ";");
+            g = cg_emit(g, st.name + " = __forge_assign" + qasida_itoa(n) + ";");
             g = cg_owned_add(g, st.name, et);
             g = cg_emit(g, cg_moved_flag(st.name) + " = 0;");
             if !cg_is_fresh_array(g, rhs) {
@@ -9298,16 +9298,16 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // then free the old struct and take the new one.
             let n: int = g.assign_counter;
             g.assign_counter = g.assign_counter + 1;
-            g = cg_emit(g, cg_c_type(g, et) + " __forge_assign" + itoa(n) + " = " + expr + ";");
+            g = cg_emit(g, cg_c_type(g, et) + " __forge_assign" + qasida_itoa(n) + " = " + expr + ";");
             if !cg_is_fresh_struct(g, rhs) {
-                g = cg_emit_struct_own(g, "__forge_assign" + itoa(n), et);
+                g = cg_emit_struct_own(g, "__forge_assign" + qasida_itoa(n), et);
             }
             if cg_owned_contains(g, st.name) {
                 let fc: CGExpr = cg_struct_free_code(g, st.name, et, st.name);
                 g = fc.g;
                 g = cg_emit_guarded(g, st.name, fc.code);
             }
-            g = cg_emit(g, st.name + " = __forge_assign" + itoa(n) + ";");
+            g = cg_emit(g, st.name + " = __forge_assign" + qasida_itoa(n) + ";");
             g = cg_owned_add(g, st.name, et);
             g = cg_emit(g, cg_moved_flag(st.name) + " = 0;");
             g = cg_moved_discard_prefix(g, st.name + ".");
@@ -9316,16 +9316,16 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // ownership on the temp and tuple frees on the old.
             let n: int = g.assign_counter;
             g.assign_counter = g.assign_counter + 1;
-            g = cg_emit(g, cg_c_type(g, et) + " __forge_assign" + itoa(n) + " = " + expr + ";");
+            g = cg_emit(g, cg_c_type(g, et) + " __forge_assign" + qasida_itoa(n) + " = " + expr + ";");
             if !cg_is_fresh_tuple(g, rhs) {
-                g = cg_emit_tuple_own(g, "__forge_assign" + itoa(n), et);
+                g = cg_emit_tuple_own(g, "__forge_assign" + qasida_itoa(n), et);
             }
             if cg_owned_contains(g, st.name) {
                 let fc: CGExpr = cg_tuple_free_code(g, st.name, et);
                 g = fc.g;
                 g = cg_emit_guarded(g, st.name, fc.code);
             }
-            g = cg_emit(g, st.name + " = __forge_assign" + itoa(n) + ";");
+            g = cg_emit(g, st.name + " = __forge_assign" + qasida_itoa(n) + ";");
             g = cg_owned_add(g, st.name, et);
             g = cg_emit(g, cg_moved_flag(st.name) + " = 0;");
         } else if is_fn_type(et) {
@@ -9334,14 +9334,14 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // old value's env, then take the new one (#101).
             let n: int = g.assign_counter;
             g.assign_counter = g.assign_counter + 1;
-            g = cg_emit(g, cg_c_type(g, et) + " __forge_assign" + itoa(n) + " = " + expr + ";");
+            g = cg_emit(g, cg_c_type(g, et) + " __forge_assign" + qasida_itoa(n) + " = " + expr + ";");
             if !cg_is_fresh_fn(g, rhs) {
-                g = cg_emit(g, "forge_closure_inc(__forge_assign" + itoa(n) + ".env);");
+                g = cg_emit(g, "forge_closure_inc(__forge_assign" + qasida_itoa(n) + ".env);");
             }
             if cg_owned_contains(g, st.name) {
                 g = cg_emit_guarded(g, st.name, "forge_closure_release(" + st.name + ".env);");
             }
-            g = cg_emit(g, st.name + " = __forge_assign" + itoa(n) + ";");
+            g = cg_emit(g, st.name + " = __forge_assign" + qasida_itoa(n) + ";");
             g = cg_owned_add(g, st.name, et);
             g = cg_emit(g, cg_moved_flag(st.name) + " = 0;");
         } else {
@@ -9374,11 +9374,11 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             }
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            g = cg_emit(g, "char * __forge_fa" + itoa(n) + " = " + val + ";");
+            g = cg_emit(g, "char * __forge_fa" + qasida_itoa(n) + " = " + val + ";");
             if !field_moved {
                 g = cg_emit(g, "forge_free_str(" + tcode.code + ");");
             }
-            g = cg_emit(g, tcode.code + " = __forge_fa" + itoa(n) + ";");
+            g = cg_emit(g, tcode.code + " = __forge_fa" + qasida_itoa(n) + ";");
         } else if is_union_type(ft) {
             let vt: str = cg_expr_type(g, rhs);
             if cg_str_in(vt, union_members(ft)) {
@@ -9387,9 +9387,9 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             }
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + itoa(n) + " = " + val + ";");
+            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + qasida_itoa(n) + " = " + val + ";");
             if vt == ft && !cg_is_fresh_union(g, rhs) {
-                let copy: str = cg_union_copy_stmt("__forge_fa" + itoa(n), ft);
+                let copy: str = cg_union_copy_stmt("__forge_fa" + qasida_itoa(n), ft);
                 if copy != "" {
                     g = cg_emit(g, copy);
                 }
@@ -9398,16 +9398,16 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             if ufree != "" && !field_moved {
                 g = cg_emit(g, ufree);
             }
-            g = cg_emit(g, tcode.code + " = __forge_fa" + itoa(n) + ";");
+            g = cg_emit(g, tcode.code + " = __forge_fa" + qasida_itoa(n) + ";");
         } else if cg_is_enum_type(g, ft) {
             // Same temp-first shape as unions (leak follow-ups):
             // copy a shared enum payload before freeing the old
             // field value.
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + itoa(n) + " = " + val + ";");
+            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + qasida_itoa(n) + " = " + val + ";");
             if cg_expr_type(g, rhs) == ft && !cg_is_fresh_enum(g, rhs) {
-                let copy: str = cg_enum_copy_stmt(g, "__forge_fa" + itoa(n), ft);
+                let copy: str = cg_enum_copy_stmt(g, "__forge_fa" + qasida_itoa(n), ft);
                 if copy != "" {
                     g = cg_emit(g, copy);
                 }
@@ -9417,56 +9417,56 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             if ef.code != "" && !field_moved {
                 g = cg_emit(g, ef.code);
             }
-            g = cg_emit(g, tcode.code + " = __forge_fa" + itoa(n) + ";");
+            g = cg_emit(g, tcode.code + " = __forge_fa" + qasida_itoa(n) + ";");
         } else if cg_is_array_type(g, ft) {
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + itoa(n) + " = " + val + ";");
+            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + qasida_itoa(n) + " = " + val + ";");
             if !cg_is_fresh_array(g, rhs) {
-                g = cg_emit(g, "forge_arr_inc(__forge_fa" + itoa(n) + ".ref);");
+                g = cg_emit(g, "forge_arr_inc(__forge_fa" + qasida_itoa(n) + ".ref);");
             }
             if !field_moved {
                 let fc: CGExpr = cg_array_free_code(g, tcode.code, ft);
                 g = fc.g;
                 g = cg_emit(g, fc.code);
             }
-            g = cg_emit(g, tcode.code + " = __forge_fa" + itoa(n) + ";");
+            g = cg_emit(g, tcode.code + " = __forge_fa" + qasida_itoa(n) + ";");
         } else if cg_is_struct_type(g, ft) {
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + itoa(n) + " = " + val + ";");
+            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + qasida_itoa(n) + " = " + val + ";");
             if !cg_is_fresh_struct(g, rhs) {
-                g = cg_emit_struct_own(g, "__forge_fa" + itoa(n), ft);
+                g = cg_emit_struct_own(g, "__forge_fa" + qasida_itoa(n), ft);
             }
             if !field_moved {
                 g = cg_emit_struct_free(g, tcode.code, ft, field_path);
             }
-            g = cg_emit(g, tcode.code + " = __forge_fa" + itoa(n) + ";");
+            g = cg_emit(g, tcode.code + " = __forge_fa" + qasida_itoa(n) + ";");
         } else if infer_is_tuple_type(ft) {
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + itoa(n) + " = " + val + ";");
+            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + qasida_itoa(n) + " = " + val + ";");
             if !cg_is_fresh_tuple(g, rhs) {
-                g = cg_emit_tuple_own(g, "__forge_fa" + itoa(n), ft);
+                g = cg_emit_tuple_own(g, "__forge_fa" + qasida_itoa(n), ft);
             }
             if !field_moved {
                 g = cg_emit_tuple_free(g, tcode.code, ft);
             }
-            g = cg_emit(g, tcode.code + " = __forge_fa" + itoa(n) + ";");
+            g = cg_emit(g, tcode.code + " = __forge_fa" + qasida_itoa(n) + ";");
         } else if is_fn_type(ft) {
             // Same temp-first shape as arrays: gain an env
             // reference unless fresh, free the old field's env,
             // then take the new value (Top-500 #101).
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
-            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + itoa(n) + " = " + val + ";");
+            g = cg_emit(g, cg_c_type(g, ft) + " __forge_fa" + qasida_itoa(n) + " = " + val + ";");
             if !cg_is_fresh_fn(g, rhs) {
-                g = cg_emit(g, "forge_closure_inc(__forge_fa" + itoa(n) + ".env);");
+                g = cg_emit(g, "forge_closure_inc(__forge_fa" + qasida_itoa(n) + ".env);");
             }
             if !field_moved {
                 g = cg_emit(g, "forge_closure_release(" + tcode.code + ".env);");
             }
-            g = cg_emit(g, tcode.code + " = __forge_fa" + itoa(n) + ";");
+            g = cg_emit(g, tcode.code + " = __forge_fa" + qasida_itoa(n) + ";");
         } else {
             g = cg_emit(g, tcode.code + " = " + val + ";");
         }
@@ -9506,7 +9506,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             let ic: CGExpr = cg_gen_expr(g, inner);
             g = ic.g;
             let inner_t: str = cg_c_type(g, cg_expr_type(g, inner));
-            let tmp: str = "__forge_base" + itoa(g.assign_counter);
+            let tmp: str = "__forge_base" + qasida_itoa(g.assign_counter);
             g.assign_counter = g.assign_counter + 1;
             g = cg_emit(g, inner_t + " " + tmp + " = " + ic.code + ";");
             base_code = tmp;
@@ -9533,7 +9533,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         }
         if cg_is_struct_type(g, et) {
             if !cg_is_fresh_struct(g, value) {
-                let tmp: str = "__forge_setv" + itoa(g.assign_counter);
+                let tmp: str = "__forge_setv" + qasida_itoa(g.assign_counter);
                 g.assign_counter = g.assign_counter + 1;
                 g = cg_emit(g, cg_c_type(g, et) + " " + tmp + " = " + val + ";");
                 g = cg_emit_struct_own(g, tmp, et);
@@ -9551,19 +9551,19 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // temp) and index to temps, bounds-check, free the old
             // element, store.
             if inner.kind != 34 && !base_is_temp {
-                let btmp: str = "__forge_sb" + itoa(g.assign_counter);
+                let btmp: str = "__forge_sb" + qasida_itoa(g.assign_counter);
                 g.assign_counter = g.assign_counter + 1;
                 g = cg_emit(g, cg_c_type(g, cg_expr_type(g, inner)) + " " + btmp + " = " + base_code + ";");
                 base_code = btmp;
             }
             if !cg_is_fresh_array(g, value) {
-                let tmp: str = "__forge_seta" + itoa(g.assign_counter);
+                let tmp: str = "__forge_seta" + qasida_itoa(g.assign_counter);
                 g.assign_counter = g.assign_counter + 1;
                 g = cg_emit(g, cg_c_type(g, et) + " " + tmp + " = " + val + ";");
                 g = cg_emit(g, "forge_arr_inc(" + tmp + ".ref);");
                 val = tmp;
             }
-            let itmp: str = "__forge_si" + itoa(g.assign_counter);
+            let itmp: str = "__forge_si" + qasida_itoa(g.assign_counter);
             g.assign_counter = g.assign_counter + 1;
             g = cg_emit(g, "long long " + itmp + " = " + idx.code + ";");
             // Fix 1 B0: --no-bounds-checks skips the inline check.
@@ -9581,13 +9581,13 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // new value, gaining an env reference unless it is
             // fresh. SET_FN has no entry for fn types.
             if !cg_is_fresh_fn(g, value) {
-                let tmp: str = "__forge_setf" + itoa(g.assign_counter);
+                let tmp: str = "__forge_setf" + qasida_itoa(g.assign_counter);
                 g.assign_counter = g.assign_counter + 1;
                 g = cg_emit(g, cg_c_type(g, et) + " " + tmp + " = " + val + ";");
                 g = cg_emit(g, "forge_closure_inc(" + tmp + ".env);");
                 val = tmp;
             }
-            let itmp: str = "__forge_si" + itoa(g.assign_counter);
+            let itmp: str = "__forge_si" + qasida_itoa(g.assign_counter);
             g.assign_counter = g.assign_counter + 1;
             g = cg_emit(g, "long long " + itmp + " = " + idx.code + ";");
             if !g.no_bounds_checks && !target.has_nul {
@@ -9611,11 +9611,11 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // emit byte-identical code. (§13.8)
             let mut idxs: str = idx.code;
             if et == "str" {
-                let vtmp: str = "__forge_setv" + itoa(g.assign_counter);
+                let vtmp: str = "__forge_setv" + qasida_itoa(g.assign_counter);
                 g.assign_counter = g.assign_counter + 1;
                 g = cg_emit(g, "char *" + vtmp + " = " + val + ";");
                 val = vtmp;
-                let itmp: str = "__forge_si" + itoa(g.assign_counter);
+                let itmp: str = "__forge_si" + qasida_itoa(g.assign_counter);
                 g.assign_counter = g.assign_counter + 1;
                 g = cg_emit(g, "long long " + itmp + " = " + idx.code + ";");
                 if !g.no_bounds_checks && !target.has_nul {
@@ -9872,8 +9872,8 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         if st.label != "" {
             let n: int = g.loop_label_counter;
             g.loop_label_counter = g.loop_label_counter + 1;
-            end_label = "__forge_end" + itoa(n);
-            cont_label = "__forge_cont" + itoa(n);
+            end_label = "__forge_end" + qasida_itoa(n);
+            cont_label = "__forge_cont" + qasida_itoa(n);
         }
         g = cg_emit(g, "while (" + cout.code + ") {");
         g.indent = g.indent + 1;
@@ -9943,15 +9943,15 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         if st.label != "" {
             let n: int = g.loop_label_counter;
             g.loop_label_counter = g.loop_label_counter + 1;
-            end_label = "__forge_end" + itoa(n);
-            cont_label = "__forge_cont" + itoa(n);
+            end_label = "__forge_end" + qasida_itoa(n);
+            cont_label = "__forge_cont" + qasida_itoa(n);
         }
         if at == "range" {
             push(g.local_names, st.name);
             push(g.local_types, "int");
             let n: int = g.arr_counter;
             g.arr_counter = g.arr_counter + 1;
-            let rng: str = "__forge_rng" + itoa(n);
+            let rng: str = "__forge_rng" + qasida_itoa(n);
             let iout: CGExpr = cg_gen_expr(g, iter);
             g = iout.g;
             g = cg_emit(g, "{");
@@ -10011,10 +10011,10 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         push(g.local_types, et);
         let n: int = g.arr_counter;
         g.arr_counter = g.arr_counter + 1;
-        let arr_tmp: str = "__forge_arr" + itoa(n);
+        let arr_tmp: str = "__forge_arr" + qasida_itoa(n);
         let m: int = g.loop_counter;
         g.loop_counter = g.loop_counter + 1;
-        let idx: str = "__forge_i" + itoa(m);
+        let idx: str = "__forge_i" + qasida_itoa(m);
         let iout: CGExpr = cg_gen_expr(g, iter);
         g = iout.g;
         g = cg_emit(g, "{");
@@ -10086,7 +10086,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         // the body in braces, then defers, join, free frame.
         let n: int = g.scope_counter;
         g.scope_counter = g.scope_counter + 1;
-        let start_var: str = "__forge_scope" + itoa(n);
+        let start_var: str = "__forge_scope" + qasida_itoa(n);
         g = cg_emit(g, "long long " + start_var + " = forge_thread_count;");
         push(g.scope_vars, start_var);
         push(g.scope_depths, len(g.loop_frames));
@@ -10183,8 +10183,8 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             } else if et == t && !cg_is_fresh_union(g, init) {
                 g.assign_counter = g.assign_counter + 1;
                 let n: int = g.assign_counter;
-                let copy: str = cg_union_copy_stmt("__forge_let" + itoa(n), t);
-                e2 = "({" + cg_c_type(g, t) + " __forge_let" + itoa(n) + " = " + expr + "; " + copy + " __forge_let" + itoa(n) + ";})";
+                let copy: str = cg_union_copy_stmt("__forge_let" + qasida_itoa(n), t);
+                e2 = "({" + cg_c_type(g, t) + " __forge_let" + qasida_itoa(n) + " = " + expr + "; " + copy + " __forge_let" + qasida_itoa(n) + ";})";
             }
             g = cg_owned_add(g, st.name, t);
             g = cg_emit(g, cg_c_type(g, t) + " " + st.name + " = " + e2 + ";");
@@ -10201,8 +10201,8 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             if et == t && !cg_is_fresh_enum(g, init) {
                 g.assign_counter = g.assign_counter + 1;
                 let n: int = g.assign_counter;
-                let copy: str = cg_enum_copy_stmt(g, "__forge_let" + itoa(n), t);
-                e2 = "({" + cg_c_type(g, t) + " __forge_let" + itoa(n) + " = " + expr + "; " + copy + " __forge_let" + itoa(n) + ";})";
+                let copy: str = cg_enum_copy_stmt(g, "__forge_let" + qasida_itoa(n), t);
+                e2 = "({" + cg_c_type(g, t) + " __forge_let" + qasida_itoa(n) + " = " + expr + "; " + copy + " __forge_let" + qasida_itoa(n) + ";})";
             }
             g = cg_owned_add(g, st.name, t);
             g = cg_emit(g, cg_c_type(g, t) + " " + st.name + " = " + e2 + ";");
@@ -10414,7 +10414,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 if g.debug {
                     bt = " forge_bt_print();";
                 }
-                g = cg_emit(g, "if (!(" + cout.code + ")) { char *__forge_msg" + itoa(n) + " = " + mout.code + "; fprintf(stderr, \"qasida: assertion failed: %s\\n\", __forge_msg" + itoa(n) + ");" + bt + " forge_free_str(__forge_msg" + itoa(n) + "); exit(1); }");
+                g = cg_emit(g, "if (!(" + cout.code + ")) { char *__forge_msg" + qasida_itoa(n) + " = " + mout.code + "; fprintf(stderr, \"qasida: assertion failed: %s\\n\", __forge_msg" + qasida_itoa(n) + ");" + bt + " forge_free_str(__forge_msg" + qasida_itoa(n) + "); exit(1); }");
             } else {
                 // #47 backtraces: print the call chain after the
                 // message (debug only).
@@ -10446,7 +10446,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             if cg_is_struct_type(g, et) {
                 if !cg_is_fresh_struct(g, call.kids[1]) {
                     g.assign_counter = g.assign_counter + 1;
-                    let tmp: str = "__forge_pushv" + itoa(g.assign_counter - 1);
+                    let tmp: str = "__forge_pushv" + qasida_itoa(g.assign_counter - 1);
                     g = cg_emit(g, cg_c_type(g, et) + " " + tmp + " = " + val + ";");
                     g = cg_emit_struct_own(g, tmp, et);
                     val = tmp;
@@ -10457,21 +10457,21 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             if cg_is_array_type(g, et) {
                 if !cg_is_fresh_array(g, call.kids[1]) {
                     g.assign_counter = g.assign_counter + 1;
-                    let tmp: str = "__forge_pusha" + itoa(g.assign_counter - 1);
+                    let tmp: str = "__forge_pusha" + qasida_itoa(g.assign_counter - 1);
                     g = cg_emit(g, cg_c_type(g, et) + " " + tmp + " = " + val + ";");
                     g = cg_emit(g, "forge_arr_inc(" + tmp + ".ref);");
                     val = tmp;
                 }
                 g.assign_counter = g.assign_counter + 1;
-                let ptr: str = "__forge_pp" + itoa(g.assign_counter - 1);
+                let ptr: str = "__forge_pp" + qasida_itoa(g.assign_counter - 1);
                 g = cg_emit(g, cg_c_type(g, cg_expr_type(g, call.kids[0])) + " *" + ptr + " = &" + var_code + ";");
                 let elem_c: str = cg_c_type(g, et);
                 g.assign_counter = g.assign_counter + 1;
-                let ocap: str = "__forge_ocap" + itoa(g.assign_counter - 1);
+                let ocap: str = "__forge_ocap" + qasida_itoa(g.assign_counter - 1);
                 g.assign_counter = g.assign_counter + 1;
-                let nbuf: str = "__forge_nbuf" + itoa(g.assign_counter - 1);
+                let nbuf: str = "__forge_nbuf" + qasida_itoa(g.assign_counter - 1);
                 g.assign_counter = g.assign_counter + 1;
-                let li: str = "__forge_li" + itoa(g.assign_counter - 1);
+                let li: str = "__forge_li" + qasida_itoa(g.assign_counter - 1);
                 g = cg_emit(g, "if (" + ptr + "->ref && *" + ptr + "->ref > 1) {");
                 g = cg_emit(g, "    long long " + ocap + " = " + ptr + "->cap ? " + ptr + "->cap : 4;");
                 g = cg_emit(g, "    " + elem_c + " *" + nbuf + " = (" + elem_c + " *)malloc(sizeof(" + elem_c + ") * (size_t)" + ocap + ");");
@@ -10481,7 +10481,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 g = cg_emit(g, "    " + ptr + "->data = " + nbuf + "; " + ptr + "->cap = " + ocap + "; " + ptr + "->ref = forge_arr_ref_new();");
                 g = cg_emit(g, "}");
                 g.assign_counter = g.assign_counter + 1;
-                let ncap: str = "__forge_ncap" + itoa(g.assign_counter - 1);
+                let ncap: str = "__forge_ncap" + qasida_itoa(g.assign_counter - 1);
                 g = cg_emit(g, "if (" + ptr + "->len >= " + ptr + "->cap) {");
                 g = cg_emit(g, "    long long " + ncap + " = " + ptr + "->cap ? " + ptr + "->cap * 2 : 4;");
                 g = cg_emit(g, "    " + elem_c + " *nd = (" + elem_c + " *)realloc(" + ptr + "->data, sizeof(" + elem_c + ") * (size_t)" + ncap + ");");
@@ -10500,21 +10500,21 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 // grow and append.
                 if !cg_is_fresh_fn(g, call.kids[1]) {
                     g.assign_counter = g.assign_counter + 1;
-                    let tmp: str = "__forge_pushf" + itoa(g.assign_counter - 1);
+                    let tmp: str = "__forge_pushf" + qasida_itoa(g.assign_counter - 1);
                     g = cg_emit(g, cg_c_type(g, et) + " " + tmp + " = " + val + ";");
                     g = cg_emit(g, "forge_closure_inc(" + tmp + ".env);");
                     val = tmp;
                 }
                 g.assign_counter = g.assign_counter + 1;
-                let ptr: str = "__forge_pf" + itoa(g.assign_counter - 1);
+                let ptr: str = "__forge_pf" + qasida_itoa(g.assign_counter - 1);
                 g.assign_counter = g.assign_counter + 1;
-                let ocap: str = "__forge_pfo" + itoa(g.assign_counter - 1);
+                let ocap: str = "__forge_pfo" + qasida_itoa(g.assign_counter - 1);
                 g.assign_counter = g.assign_counter + 1;
-                let nbuf: str = "__forge_pfn" + itoa(g.assign_counter - 1);
+                let nbuf: str = "__forge_pfn" + qasida_itoa(g.assign_counter - 1);
                 g.assign_counter = g.assign_counter + 1;
-                let li: str = "__forge_pfi" + itoa(g.assign_counter - 1);
+                let li: str = "__forge_pfi" + qasida_itoa(g.assign_counter - 1);
                 g.assign_counter = g.assign_counter + 1;
-                let ncap: str = "__forge_pfc" + itoa(g.assign_counter - 1);
+                let ncap: str = "__forge_pfc" + qasida_itoa(g.assign_counter - 1);
                 let elem_c: str = cg_c_type(g, et);
                 g = cg_emit(g, cg_c_type(g, cg_expr_type(g, call.kids[0])) + " *" + ptr + " = &" + var_code + ";");
                 g = cg_emit(g, "if (" + ptr + "->ref && *" + ptr + "->ref > 1) {");
@@ -10580,9 +10580,9 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 // in each branch before exiting.
                 g.assign_counter = g.assign_counter + 1;
                 let n: int = g.assign_counter;
-                g = cg_emit(g, "char *__forge_msg" + itoa(n) + " = " + mout.code + ";");
-                msg = "__forge_msg" + itoa(n);
-                mfree = "forge_free_str(__forge_msg" + itoa(n) + ");";
+                g = cg_emit(g, "char *__forge_msg" + qasida_itoa(n) + " = " + mout.code + ";");
+                msg = "__forge_msg" + qasida_itoa(n);
+                mfree = "forge_free_str(__forge_msg" + qasida_itoa(n) + ");";
             }
             // Top-500 #48: a live try_call handler catches this
             // fail() first — copy the message into the handler's
@@ -10592,8 +10592,8 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // untouched (only fail() is caught in v1).
             g.assign_counter = g.assign_counter + 1;
             let hn: int = g.assign_counter;
-            g = cg_emit(g, "ForgeHandler *__forge_h" + itoa(hn) + " = forge_handler_top();");
-            g = cg_emit(g, "if (__forge_h" + itoa(hn) + ") {");
+            g = cg_emit(g, "ForgeHandler *__forge_h" + qasida_itoa(hn) + " = forge_handler_top();");
+            g = cg_emit(g, "if (__forge_h" + qasida_itoa(hn) + ") {");
             g.indent = g.indent + 1;
             // #47 backtraces: a caught failure still prints its
             // call chain in a debug build (debuggability); the
@@ -10602,11 +10602,11 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             if g.debug {
                 g = cg_emit(g, "forge_bt_print();");
             }
-            g = cg_emit(g, "__forge_h" + itoa(hn) + "->msg = forge_copy_str(" + msg + ");");
+            g = cg_emit(g, "__forge_h" + qasida_itoa(hn) + "->msg = forge_copy_str(" + msg + ");");
             if mfree != "" {
                 g = cg_emit(g, mfree);
             }
-            g = cg_emit(g, "longjmp(__forge_h" + itoa(hn) + "->jb, 1);");
+            g = cg_emit(g, "longjmp(__forge_h" + qasida_itoa(hn) + "->jb, 1);");
             g.indent = g.indent - 1;
             g = cg_emit(g, "}");
             g = cg_emit(g, "if (forge_in_task) {");
@@ -10648,9 +10648,9 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 // Builtin-arg temp leak fix (§13).
                 g.assign_counter = g.assign_counter + 1;
                 let n: int = g.assign_counter;
-                g = cg_emit(g, "char *__forge_msg" + itoa(n) + " = " + mout.code + ";");
-                g = cg_emit(g, "fprintf(stderr, \"qasida: error: %s\\n\", __forge_msg" + itoa(n) + ");");
-                g = cg_emit(g, "forge_free_str(__forge_msg" + itoa(n) + ");");
+                g = cg_emit(g, "char *__forge_msg" + qasida_itoa(n) + " = " + mout.code + ";");
+                g = cg_emit(g, "fprintf(stderr, \"qasida: error: %s\\n\", __forge_msg" + qasida_itoa(n) + ");");
+                g = cg_emit(g, "forge_free_str(__forge_msg" + qasida_itoa(n) + ");");
             } else {
                 g = cg_emit(g, "fprintf(stderr, \"qasida: error: %s\\n\", " + mout.code + ");");
             }
@@ -10667,7 +10667,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             if cg_expr_type(g, call.kids[0]) == "str" && cg_is_fresh_str(g, call.kids[0]) {
                 g.assign_counter = g.assign_counter + 1;
                 let n: int = g.assign_counter;
-                g = cg_emit(g, "{ char *__forge_print" + itoa(n) + " = " + mout.code + "; fprintf(stderr, \"%s\\n\", __forge_print" + itoa(n) + "); forge_free_str(__forge_print" + itoa(n) + "); }");
+                g = cg_emit(g, "{ char *__forge_print" + qasida_itoa(n) + " = " + mout.code + "; fprintf(stderr, \"%s\\n\", __forge_print" + qasida_itoa(n) + "); forge_free_str(__forge_print" + qasida_itoa(n) + "); }");
             } else {
                 g = cg_emit(g, "fprintf(stderr, \"%s\\n\", " + mout.code + ");");
             }
@@ -10716,8 +10716,8 @@ fn cg_gen_block(g0: HCodegen, blk: Node, ret_type: str) -> HCodegen {
         if g.debug && g.current_file != "" {
             let ln: int = blk.kids[i].line;
             if ln > 0 {
-                g = cg_emit_raw(g, "#line " + itoa(ln) + " " + cg_c_str_literal(g.current_file, false));
-                g = cg_emit(g, "forge_bt_setline(" + itoa(ln) + ");");
+                g = cg_emit_raw(g, "#line " + qasida_itoa(ln) + " " + cg_c_str_literal(g.current_file, false));
+                g = cg_emit(g, "forge_bt_setline(" + qasida_itoa(ln) + ");");
             }
         }
         g = cg_gen_stmt(g, blk.kids[i], ret_type);
@@ -10766,7 +10766,7 @@ fn cg_gen_lambda_trampoline(g0: HCodegen, lid: int) -> HCodegen {
     let mut g: HCodegen = g0;
     let lam: Node = g.lam_nodes[lid];
     g = cg_lambda_ctx(g, lid);
-    let tname: str = "__forge_lambda_" + itoa(lid);
+    let tname: str = "__forge_lambda_" + qasida_itoa(lid);
     g.current_fn = tname;
     let ft: str = cg_expr_type(g, lam);
     let params: [str] = fn_type_params(ft);
@@ -10844,7 +10844,7 @@ fn cg_gen_lambda_trampoline(g0: HCodegen, lid: int) -> HCodegen {
     // (the hosted AST has no per-function file), the line is
     // the lambda's line.
     if g.debug {
-        g = cg_emit(g, "forge_bt_push(\"" + tname + "\", " + cg_c_str_literal(g.current_file, false) + ", " + itoa(lam.line) + ");");
+        g = cg_emit(g, "forge_bt_push(\"" + tname + "\", " + cg_c_str_literal(g.current_file, false) + ", " + qasida_itoa(lam.line) + ");");
     }
     pi = 0;
     while pi < nparams {
@@ -10855,7 +10855,7 @@ fn cg_gen_lambda_trampoline(g0: HCodegen, lid: int) -> HCodegen {
         }
         pi = pi + 1;
     }
-    let env_t: str = "ForgeEnv_" + itoa(lid);
+    let env_t: str = "ForgeEnv_" + qasida_itoa(lid);
     if caps != "" {
         g = cg_emit(g, env_t + " *__forge_e = (" + env_t + " *)__forge_env;");
     } else {
@@ -11066,7 +11066,7 @@ fn cg_gen_func_named(g0: HCodegen, fn_node: Node, fname: str) -> HCodegen {
     // stamp in cg_gen_block overwrites it as the function runs.
     // fname is the C name (mangled Struct__method for methods).
     if g.debug {
-        g = cg_emit(g, "forge_bt_push(\"" + fname + "\", " + cg_c_str_literal(g.current_file, false) + ", " + itoa(fn_node.line) + ");");
+        g = cg_emit(g, "forge_bt_push(\"" + fname + "\", " + cg_c_str_literal(g.current_file, false) + ", " + qasida_itoa(fn_node.line) + ");");
     }
     // Runtime moved flags for owned parameters (tuple included).
     i = 0;
@@ -11129,7 +11129,7 @@ fn cg_gen_func_named(g0: HCodegen, fn_node: Node, fname: str) -> HCodegen {
                 g.no_bounds_checks = saved_nb;
                 g.no_overflow_checks = saved_no;
                 g = cg_emit(g, "forge_contract_ctx = " + ens_msg + ";");
-                g = cg_emit(g, cg_c_type(g, cg_expr_type(g, inners[oi])) + " __forge_old_" + itoa(oi) + " = " + sout.code + ";");
+                g = cg_emit(g, cg_c_type(g, cg_expr_type(g, inners[oi])) + " __forge_old_" + qasida_itoa(oi) + " = " + sout.code + ";");
                 g = cg_emit(g, "forge_contract_ctx = NULL;");
                 oi = oi + 1;
             }
@@ -11185,7 +11185,7 @@ fn cg_emit_lambda_support(g0: HCodegen) -> HCodegen {
     while lid < len(g.lam_nodes) {
         let lam: Node = g.lam_nodes[lid];
         g = cg_lambda_ctx(g, lid);
-        let env_t: str = "ForgeEnv_" + itoa(lid);
+        let env_t: str = "ForgeEnv_" + qasida_itoa(lid);
         let caps: str = cg_lambda_caps(g, lam);
         let mut members: str = "long long ref; void (*drop)(void *)";
         if caps != "" {
@@ -11200,7 +11200,7 @@ fn cg_emit_lambda_support(g0: HCodegen) -> HCodegen {
             }
         }
         g = cg_emit(g, "typedef struct { " + members + "; } " + env_t + ";");
-        let free_name: str = "__forge_env_free_" + itoa(lid);
+        let free_name: str = "__forge_env_free_" + qasida_itoa(lid);
         g = cg_emit(g, "static void " + free_name + "(void *p) {");
         g = cg_emit(g, "    " + env_t + " *e = (" + env_t + " *)p;");
         if caps != "" {
@@ -11241,7 +11241,7 @@ fn cg_emit_lambda_support(g0: HCodegen) -> HCodegen {
             sig = sig + ", " + cg_c_type(g, params[pj]);
             pj = pj + 1;
         }
-        g = cg_emit(g, "static " + cg_c_type(g, ret) + " __forge_lambda_" + itoa(lid) + "(" + sig + ");");
+        g = cg_emit(g, "static " + cg_c_type(g, ret) + " __forge_lambda_" + qasida_itoa(lid) + "(" + sig + ");");
         lid = lid + 1;
     }
     // Wrappers: a bare function used as a value needs a
@@ -11454,7 +11454,7 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
         let members: [str] = union_members(ut);
         let mut j: int = 0;
         while j < len(members) {
-            g = cg_emit(g, "        " + cg_c_type(g, members[j]) + " _" + itoa(j) + ";");
+            g = cg_emit(g, "        " + cg_c_type(g, members[j]) + " _" + qasida_itoa(j) + ";");
             j = j + 1;
         }
         g = cg_emit(g, "    } payload;");
@@ -11635,7 +11635,7 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
             let elems: [str] = split(node_ftypes[picked], "~");
             let mut j: int = 0;
             while j < len(elems) {
-                g = cg_emit(g, "    " + cg_c_type(g, elems[j]) + " _" + itoa(j) + ";");
+                g = cg_emit(g, "    " + cg_c_type(g, elems[j]) + " _" + qasida_itoa(j) + ";");
                 j = j + 1;
             }
             g = cg_emit(g, "};");
@@ -11646,7 +11646,7 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
             g = cg_emit(g, "    union {");
             let mut j: int = 0;
             while j < len(impls) {
-                g = cg_emit(g, "        " + impls[j] + " _" + itoa(j) + ";");
+                g = cg_emit(g, "        " + impls[j] + " _" + qasida_itoa(j) + ";");
                 j = j + 1;
             }
             g = cg_emit(g, "    } payload;");
@@ -11819,8 +11819,8 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
         g = cg_emit(g, "    switch (v.tag) {");
         let mut j: int = 0;
         while j < len(impls) {
-            g = cg_emit(g, "    case " + itoa(j) + ":");
-            let own: str = cg_struct_own_code(g, "v.payload._" + itoa(j), impls[j]);
+            g = cg_emit(g, "    case " + qasida_itoa(j) + ":");
+            let own: str = cg_struct_own_code(g, "v.payload._" + qasida_itoa(j), impls[j]);
             if own != "" {
                 g = cg_emit(g, "        " + own);
             }
@@ -11834,8 +11834,8 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
         g = cg_emit(g, "    switch (v.tag) {");
         j = 0;
         while j < len(impls) {
-            g = cg_emit(g, "    case " + itoa(j) + ":");
-            let fc: CGExpr = cg_struct_free_code(g, "v.payload._" + itoa(j), impls[j], "");
+            g = cg_emit(g, "    case " + qasida_itoa(j) + ":");
+            let fc: CGExpr = cg_struct_free_code(g, "v.payload._" + qasida_itoa(j), impls[j], "");
             g = fc.g;
             if fc.code != "" {
                 g = cg_emit(g, "        " + fc.code);
