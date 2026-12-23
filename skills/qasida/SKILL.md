@@ -323,19 +323,19 @@ directly imported:
 // expect: 42
 // expect: 7
 impl str {
-    fn shout(self) -> str {
+    fn shout(self: str) -> str {
         return self + "!";
     }
 }
 
 impl int {
-    fn double(self) -> int {
+    fn double(self: int) -> int {
         return self * 2;
     }
 }
 
 impl [T] {
-    fn first_or(self, d: T) -> T {
+    fn first_or(self: [T], d: T) -> T {
         if len(self) > 0 {
             return self[0];
         }
