@@ -103,7 +103,7 @@ fn is_keyword(text: str) -> bool {
 }
 
 fn is_two_op(text: str) -> bool {
-    return text == "==" || text == "!=" || text == "<=" || text == ">=" || text == "&&" || text == "||" || text == "->" || text == "=>" || text == "<<" || text == ">>" || text == ".." || text == ":=";
+    return text == "==" || text == "!=" || text == "<=" || text == ">=" || text == "&&" || text == "||" || text == "->" || text == "=>" || text == "<<" || text == ">>" || text == ".." || text == ":=" || text == "+=" || text == "-=" || text == "*=" || text == "/=" || text == "%=";
 }
 
 fn is_one_op(ch: str) -> bool {

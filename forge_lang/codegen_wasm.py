@@ -460,6 +460,15 @@ def collect_literals(node, ordered):
             collect_literals(v, ordered)
 
 
+def _reject_operator_program(program):
+    # Top-500 #109: struct operator = named method-call
+    # rejection, before signature validation.
+    op_node = A.find_resolved_operator(program)
+    if op_node is not None:
+        raise ForgeError("wasm: trait method calls are not supported "
+                         "in v1", op_node.line, op_node.col)
+
+
 class WasmGen:
     def __init__(self, program, types):
         self.program = program
@@ -585,6 +594,7 @@ class WasmGen:
         from .drops import uses_drop
         if uses_drop(self.program):
             raise ForgeError("wasm: drop is not supported in v1")
+        _reject_operator_program(self.program)
         # Validate signatures first, so errors are Forge errors, not bad binaries.
         for fn in self.funcs:
             if not is_wasm_type(fn.ret) and fn.ret != "void":
@@ -956,6 +966,10 @@ class WasmGen:
 
 
     def _gen_expr_unary_op(self, expr):
+        # #109: struct operator = method call rejection.
+        if getattr(expr, "resolved", None):
+            raise ForgeError("wasm: trait method calls are not supported "
+                             "in v1", expr.line, expr.col)
         inner = self.gen_expr(expr.expr)
         if expr.op == "-":
             if self.expr_type(expr.expr) == "float":
@@ -971,6 +985,9 @@ class WasmGen:
 
 
     def _gen_expr_bin_op(self, expr):
+        if getattr(expr, "resolved", None):
+            raise ForgeError("wasm: trait method calls are not supported "
+                             "in v1", expr.line, expr.col)
         lt = self.expr_type(expr.left)
         if lt == "str":
             left = self.gen_expr(expr.left)

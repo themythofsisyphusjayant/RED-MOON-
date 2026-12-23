@@ -234,3 +234,29 @@ def _ext_sig(receiver, name, fn):
     params = ["self"] + [f"{pn}: {pt}" for pn, pt in fn.params[1:]]
     return (f"impl {receiver} fn {name}"
             f"({', '.join(params)}) -> {fn.ret}")
+
+
+# Top-500 #109: operator overloading (all-A design). Named
+# methods inside impl, no new syntax: `a + b` desugars to the
+# method call a.add(b), resolved exact-match on (left type,
+# operator, right type) under the #107/#108 rules (real
+# method or visible extension impl, ambiguity is an error
+# naming both, never a silent pick, no implicit conversions,
+# no automatic commuted form). Structs only in v1: built-in
+# scalar/str/array operator meanings are fixed and an
+# operator-named method on a non-struct receiver is a named
+# checker error. Ordering desugars through one cmp method
+# returning int; equality through eq returning bool ("!="
+# is not eq). Compound assignment is parser desugar to
+# `a = a + b`, so it exists exactly when the base operator
+# does. Mangling reuses the method/extension mangling: a
+# lone real operator method is Struct__add; overloaded real
+# operator methods (add(Vec2) beside add(int)) and extension
+# operator methods use the __qasida_ext__... scheme.
+OPERATOR_METHODS = {"+": "add", "-": "sub", "*": "mul",
+                    "/": "div", "%": "rem", "==": "eq",
+                    "!=": "eq", "<": "cmp", "<=": "cmp",
+                    ">": "cmp", ">=": "cmp"}
+# Operator method name -> parameters after the receiver.
+OPERATOR_ARITY = {"add": 1, "sub": 1, "mul": 1, "div": 1,
+                  "rem": 1, "eq": 1, "cmp": 1, "neg": 0}

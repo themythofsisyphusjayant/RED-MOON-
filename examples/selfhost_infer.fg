@@ -1396,7 +1396,7 @@ fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
                     }
                     k = k + 1;
                 }
-                push(h.fn_names, n.name + "__" + m.name);
+                push(h.fn_names, op_real_mangled(prog, n.name, m));
                 push(h.fn_rets, m.sval);
                 push(h.fn_params, enc);
                 push(h.fn_defaults, "");
@@ -2035,6 +2035,46 @@ fn ext_cands_infer(h: HInfer, rt: str, name: str) -> [OvlCand] {
     return out;
 }
 
+// Top-500 #109: resolve an operator's callee return type
+// from the infer tables (real group + extension FuncDefs),
+// exact-match like the checker. Returns "" when no unique
+// candidate (built-in operator; checker already proved
+// struct operators valid).
+fn infer_operator_ret(h: HInfer, op: str, lt: str, rt: str, kids: [Node]) -> str {
+    let mut method: str = "neg";
+    let mut types: [str] = [lt];
+    if rt != "" {
+        method = op_method_name(op);
+        if method == "" {
+            return "";
+        }
+        push(types, rt);
+    }
+    // Struct receiver only: base in struct_names.
+    let mut base: str = lt;
+    let lt_pos: int = find_lt(lt);
+    if lt_pos >= 0 {
+        base = substr(lt, 0, lt_pos);
+    }
+    if infer_table_find(h.struct_names, base) < 0 {
+        return "";
+    }
+    let cands: [OvlCand] = ext_cands_infer(h, lt, method);
+    if len(cands) == 0 {
+        return "";
+    }
+    let matches: [int] = ovl_match_indices(ovl_impl_pairs_infer(h), cands, kids, types);
+    if len(matches) != 1 {
+        return "";
+    }
+    let cand: OvlCand = cands[matches[0]];
+    if len(cand.tparams) > 0 {
+        let bound: [str] = ovl_bindings(cand, kids, types);
+        return substitute_type(cand.ret, cand.tparams, bound);
+    }
+    return cand.ret;
+}
+
 fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
     let mut h: HInfer = h0;
     // Top-500 #105: a named argument types as its value.
@@ -2204,6 +2244,13 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
         if e.name == "!" {
             return infer_set(h, e, "bool");
         }
+        // Top-500 #109: struct neg returns the callee type.
+        if e.name == "-" {
+            let oret: str = infer_operator_ret(h, "-", t, "", e.kids);
+            if oret != "" {
+                return infer_set(h, e, oret);
+            }
+        }
         return infer_set(h, e, t);
     }
     if e.kind == 40 {
@@ -2231,7 +2278,17 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
         while i >= 0 {
             h = infer_walk_expr(h, spine_rights[i]);
             let rt: str = infer_type_of(h, spine_rights[i]);
-            lt = infer_binop_type(spine_ops[i], lt, rt, spine_lefts[i], spine_rights[i]);
+            // Top-500 #109: struct arithmetic returns the
+            // operator callee type; eq/cmp already bool.
+            let mut oret: str = "";
+            if spine_ops[i] == "+" || spine_ops[i] == "-" || spine_ops[i] == "*" || spine_ops[i] == "/" || spine_ops[i] == "%" {
+                oret = infer_operator_ret(h, spine_ops[i], lt, rt, [spine_lefts[i], spine_rights[i]]);
+            }
+            if oret != "" {
+                lt = oret;
+            } else {
+                lt = infer_binop_type(spine_ops[i], lt, rt, spine_lefts[i], spine_rights[i]);
+            }
             h = infer_set(h, spine_nodes[i], lt);
             i = i - 1;
         }
@@ -2853,8 +2910,8 @@ fn run_infer(prog: Node) -> HInfer {
                 // Impl methods are generated under the mangled
                 // Struct__method name (codegen cg_gen_func_named),
                 // so their type keys use that name too.
-                h.current_fn = n.name + "__" + m.name;
-                h.current_fn_idx = infer_fn_index(h, n.name + "__" + m.name);
+                h.current_fn = op_real_mangled(p, n.name, m);
+                h.current_fn_idx = infer_fn_index(h, h.current_fn);
                 h.scope_len = 0;
                 h.scope_marks = infer_trunc_int(h.scope_marks, 0);
                 h.unres_names = infer_trunc_str(h.unres_names, 0);

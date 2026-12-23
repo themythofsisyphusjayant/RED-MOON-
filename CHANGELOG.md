@@ -8,6 +8,30 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Operator overloading, Top-500 #109 (23 Dec 2026, both
+  compilers; Jayant ordered all-A): named methods inside
+  `impl`, no new syntax — `a + b` desugars to `a.add(b)`.
+  Mapping: `+` add, `-` sub, `*` mul, `/` div, `%` rem,
+  unary `-` neg, `==` eq (must return `bool`; `!=` is not
+  eq), ordering `< <= > >=` only through one `cmp`
+  returning `int`. Structs only (own or #108 extension
+  impl with import visibility); built-in scalar/`str`/
+  array meanings cannot be redefined, and
+  opaque/enum/union/tuple/array receivers are named v1
+  rejections. Exact match on (left type, operator, right
+  type), so `vec + vec` and `vec + int` coexist;
+  ambiguity errors naming both, no implicit conversions,
+  no automatic commuted form. Compound assignment
+  desugars (`a += b` is `a = a + b`, likewise
+  `-= *= /= %=`); `&&`/`||` are never overloadable.
+  Mangling reuses the method/extension schemes (lone real
+  `Struct__add`, overloaded group and extensions
+  `__qasida_ext__...`). big32/WASM keep their named
+  method-call rejections. Own test
+  `tests/test_operator_overload_v1.py` 50/50 both
+  compilers; demo `examples/operator_overload_demo.fg`.
+  HAVE 431/500.
+
 - Extension methods, Top-500 #108 (22 Dec 2026, both
   compilers; Jayant ordered all-A): `impl <type> { ... }`
   reuses impl syntax with no new keyword —

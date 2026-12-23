@@ -2407,6 +2407,42 @@ fn parse_stmt(p0: HParser) -> POut {
     let cl: int = peek_col(p);
     let expr: POut = parse_expr(p);
     p = expr.p;
+    // Top-500 #109: compound assignment desugars in the
+    // parser: a += b is a = a + b (likewise -=, *=, /=,
+    // %=), so it works exactly when the base operator is
+    // defined. Variable/field targets only; an index
+    // target would evaluate its index twice (named v1
+    // rejection, Python parity). The Assign/FieldAssign
+    // sval carries the compound spelling for fmt/dump.
+    if at_op(p, "+=") || at_op(p, "-=") || at_op(p, "*=") || at_op(p, "/=") || at_op(p, "%=") {
+        let cop: str = peek(p);
+        let e: TOut = expect_op(p, cop);
+        p = e.p;
+        let rhs: POut = parse_expr(p);
+        p = rhs.p;
+        let s: TOut = expect_op(p, ";");
+        p = s.p;
+        let mut combined: Node = new_node(40, e.line, e.col);
+        combined.name = substr(cop, 0, 1);
+        if expr.n.kind == 34 {
+            let mut var_node: Node = new_node(34, expr.n.line, expr.n.col);
+            var_node.name = expr.n.name;
+            combined.kids = [var_node, rhs.n];
+            let mut n: Node = new_node(11, expr.n.line, expr.n.col);
+            n.name = expr.n.name;
+            n.sval = cop;
+            n.kids = [combined];
+            return POut { p: p, n: n };
+        }
+        if expr.n.kind == 32 {
+            combined.kids = [expr.n, rhs.n];
+            let mut n: Node = new_node(13, expr.n.line, expr.n.col);
+            n.sval = cop;
+            n.kids = [expr.n, combined];
+            return POut { p: p, n: n };
+        }
+        fail_at(expr.n.line, expr.n.col, "compound assignment '" + cop + "' needs a variable or field target in v1 (an index target would evaluate its index twice; write the long form)");
+    }
     if at_op(p, "=") {
         let e: TOut = expect_op(p, "=");
         p = e.p;

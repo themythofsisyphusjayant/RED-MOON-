@@ -94,7 +94,7 @@ CASES = [
      "not a member of union"),
     ("union equality",
      "fn main() {\n  let u: int | str = 5;\n  let v: int | str = 5;\n  println(u == v);\n}\n",
-     "needs matching"),
+     "not supported on union type"),
     ("mixed array literal",
      "fn main() {\n  let xs: [int | str] = [1, \"a\"];\n  println(1);\n}\n",
      "same type"),

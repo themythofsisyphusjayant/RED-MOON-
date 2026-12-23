@@ -18,6 +18,8 @@ from .checker_common import (
     BUILTINS,
     C_KEYWORDS,
     EXT_PREFIX,
+    OPERATOR_ARITY,
+    OPERATOR_METHODS,
     OVL_PREFIX,
     SCALARS,
     _ext_identity,
@@ -1048,7 +1050,6 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         """Pass 1: real methods (trait + inherent), so an
         extension colliding with one is caught whatever
         order the merged program lists the impls in."""
-        from .traits import mangle
         seen_trait_impls = set()
         # Pass 1: real methods (trait + inherent), so an
         # extension colliding with one is caught whatever
@@ -1066,7 +1067,21 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 seen_trait_impls.add((idf.trait, idf.struct))
             methods = self.method_types.setdefault(idf.struct, {})
             for m in idf.methods:
-                if m.name in methods:
+                # Top-500 #109: operator methods may overload
+                # by exact parameter types in a real impl
+                # (add(Vec2) beside add(int) for vec+vec and
+                # vec+int); every other name keeps the
+                # duplicate-method error, and an operator
+                # method with an identical signature is still
+                # a duplicate. method_types values are lists
+                # of [params-after-receiver, ret, mangled]
+                # (mangled filled in after pass 1, once the
+                # overload group sizes are known).
+                if m.name in methods and not (
+                        m.name in OPERATOR_ARITY
+                        and all(tuple(t for _n, t in e[0])
+                                != tuple(t for _n, t in m.params[1:])
+                                for e in methods[m.name])):
                     raise ForgeError(f"duplicate method '{m.name}' for "
                                      f"struct '{idf.struct}'", m.line, m.col)
                 if not m.params or m.params[0][1] != idf.struct:
@@ -1091,25 +1106,53 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                          "freestanding v1 (scope-end frees "
                                          "do not run there)",
                                          m.line, m.col)
-                if mangle(idf.struct, m.name) in free_names:
-                    raise ForgeError(f"method '{m.name}' on '{idf.struct}' "
-                                     f"collides with an existing function "
-                                     f"'{mangle(idf.struct, m.name)}'",
-                                     m.line, m.col)
-                methods[m.name] = (m.params[1:], m.ret)
-            if idf.trait is not None:
-                for tname, (tparams, tret) in traits[idf.trait].items():
-                    if tname not in methods:
-                        raise ForgeError(f"impl of trait '{idf.trait}' for "
-                                         f"'{idf.struct}' is missing method "
-                                         f"'{tname}'", idf.line, idf.col)
-                    iparams, iret = methods[tname]
-                    if ([t for (_n, t) in iparams] !=
-                            [t for (_n, t) in tparams] or iret != tret):
+                methods.setdefault(m.name, []).append(
+                    [m.params[1:], m.ret, None, m])
+        self._finish_real_impls(classified, traits, free_names)
+
+    def _finish_real_impls(self, classified, traits, free_names):
+        from .traits import mangle
+        # Mangling (#109): a lone real method keeps
+        # Struct__method; an overloaded operator-method group
+        # reuses the extension mangling per signature, so no
+        # two definitions share a symbol. The free-function
+        # collision check runs here, once names are final.
+        for struct_name, methods in self.method_types.items():
+            for mname, entries in methods.items():
+                for entry in entries:
+                    if len(entries) == 1:
+                        entry[2] = mangle(struct_name, mname)
+                    else:
+                        spec = copy.deepcopy(entry[3])
+                        spec.type_params = []
+                        entry[2] = _ext_mangle(struct_name, mname,
+                                               spec)
+                    entry[3]._mangled = entry[2]
+                    if entry[2] in free_names:
                         raise ForgeError(
-                            f"method '{tname}' in impl of trait "
-                            f"'{idf.trait}' for '{idf.struct}' does not "
-                            f"match the trait signature", idf.line, idf.col)
+                            f"method '{mname}' on '{struct_name}' "
+                            f"collides with an existing function "
+                            f"'{entry[2]}'",
+                            entry[3].line, entry[3].col)
+        # Trait conformance, after every real impl is in (an
+        # operator overload group may span impl blocks; the
+        # trait signature must match one entry exactly).
+        for idf, kind, _receiver, _tp in classified:
+            if kind != "real" or idf.trait is None:
+                continue
+            methods = self.method_types.get(idf.struct, {})
+            for tname, (tparams, tret) in traits[idf.trait].items():
+                if tname not in methods:
+                    raise ForgeError(f"impl of trait '{idf.trait}' for "
+                                     f"'{idf.struct}' is missing method "
+                                     f"'{tname}'", idf.line, idf.col)
+                if not any([t for (_n, t) in e[0]] ==
+                           [t for (_n, t) in tparams] and e[1] == tret
+                           for e in methods[tname]):
+                    raise ForgeError(
+                        f"method '{tname}' in impl of trait "
+                        f"'{idf.trait}' for '{idf.struct}' does not "
+                        f"match the trait signature", idf.line, idf.col)
 
     def _check_ext_impls(self, classified):
         """Pass 2: extension methods (Top-500 #108)."""
@@ -1131,6 +1174,27 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                         "extension method in v1 (define it in "
                         "the struct's own file)",
                         m.line, m.col)
+                # Top-500 #109 (F3): operator methods live on
+                # structs only. An operator-named method with
+                # the operator arity on a built-in receiver
+                # (int/float/bool/str/array) would redefine a
+                # fixed built-in meaning, so it is a named
+                # error at the impl site. A generic-struct
+                # receiver (impl Box<T>) is a struct and may
+                # define operators; other arities of the same
+                # name stay ordinary extension methods.
+                recv_base = receiver.split("<")[0]
+                if (m.name in OPERATOR_ARITY
+                        and len(m.params) - 1
+                        == OPERATOR_ARITY[m.name]
+                        and recv_base not in self.structs):
+                    raise ForgeError(
+                        f"operator method '{m.name}' cannot be "
+                        f"defined on built-in type '{receiver}' "
+                        f"in v1: built-in operator meanings are "
+                        f"fixed and cannot be redefined (operator "
+                        f"overloading is for structs only)",
+                        m.line, m.col)
                 spec = copy.deepcopy(m)
                 spec.type_params = list(tparams)
                 ident = _ext_identity(receiver, m.name, spec)
@@ -1147,9 +1211,9 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                    or "<this file>")
                 real = self.method_types.get(receiver, {})
                 if m.name in real:
-                    real_types = tuple(t for _n, t in real[m.name][0])
                     ext_types = tuple(t for _n, t in m.params[1:])
-                    if real_types == ext_types:
+                    if any(tuple(t for _n, t in e[0]) == ext_types
+                           for e in real[m.name]):
                         raise ForgeError(
                             f"extension method '{m.name}' "
                             f"duplicates the real method "
@@ -1183,7 +1247,16 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             if kind == "real":
                 for m in idf.methods:
                     spec = copy.deepcopy(m)
-                    spec.name = mangle(idf.struct, m.name)
+                    # #109: overloaded operator methods carry
+                    # their extension-mangled name (stamped in
+                    # pass 1); lone methods keep Struct__name.
+                    spec.name = getattr(m, "_mangled", None) or \
+                        mangle(idf.struct, m.name)
+                    if spec.name.startswith(EXT_PREFIX):
+                        # Overloaded real operator method: mark
+                        # it so the reserved-marker check knows
+                        # the mangled name is compiler-made.
+                        spec.op_name = m.name
                     self.program.funcs.append(spec)
 
     def _ext_visible(self, ext_file):
@@ -1247,16 +1320,21 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return ret
         return self._check_method_call_resolved(call, rt)
 
-    def _check_method_call_resolved(self, call, rt):
+    def _check_method_call_resolved(self, call, rt,
+                                    arg_types=None):
         """Real + extension method resolution (Top-500 #108).
 
-        Exact-match over the candidate set (the real method
-        of that name, if any, plus every visible extension
-        whose receiver pattern unifies with the receiver
-        type), under the #107 rules: zero or 2+ matches are
-        errors listing the candidates, never a silent pick.
-        With no extension candidate in play the legacy
-        messages are preserved byte-for-byte.
+        Exact-match over the candidate set (the real methods
+        of that name -- an operator-method overload group
+        under #109 -- plus every visible extension whose
+        receiver pattern unifies with the receiver type),
+        under the #107 rules: zero or 2+ matches are errors
+        listing the candidates, never a silent pick. With no
+        extension candidate in play the legacy messages are
+        preserved byte-for-byte. arg_types is pre-checked by
+        the #109 operator path, whose operands were already
+        checked as BinOp sides (re-checking would double the
+        move/capture side effects).
         """
         exts = getattr(self, "ext_methods", []) or []
         named = [e for e in exts if e["name"] == call.method]
@@ -1287,14 +1365,16 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             raise ForgeError(
                 f"struct '{rt}' has no method '{call.method}'",
                 call.line, call.col)
-        arg_types = [self.check_expr(a) for a in call.args]
-        # Candidate list: (sig text, fn or None for real,
-        # bindings). The real method is a concrete
-        # candidate whose params are receiver + declared.
+        if arg_types is None:
+            arg_types = [self.check_expr(a) for a in call.args]
+        # Candidate list: real entries are
+        # ("real", params, ret, mangled); extensions are
+        # ("ext", entry, None). Matches append the bindings.
         candidates = []
         if has_real:
-            params, ret = real_methods[call.method]
-            candidates.append(("real", params, ret))
+            for params, ret, mangled, _m in \
+                    real_methods[call.method]:
+                candidates.append(("real", params, ret, mangled))
         for e in visible:
             candidates.append(("ext", e, None))
         matches = self._ext_method_matches(
@@ -1322,7 +1402,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         empty-array resolution, resolved stamp, return type."""
         from .traits import mangle
         if cand[0] == "real":
-            _k, params, ret, _b = cand
+            _k, params, ret, mangled, _b = cand
             # Empty-array resolution side effect, as in the
             # concrete call loop.
             for a, t, (_pn, pt) in zip(call.args, arg_types,
@@ -1332,7 +1412,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 if self.fill_placeholder(t, pt) != t \
                         and isinstance(a, A.Call):
                     a.concrete_type = pt
-            call.resolved = mangle(rt, call.method)
+            call.resolved = mangled or mangle(rt, call.method)
             return ret
         e = cand[1]
         fn = e["fn"]
@@ -1369,7 +1449,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         matches = []
         for cand in candidates:
             if cand[0] == "real":
-                _k, params, _ret = cand
+                _k, params, _ret, _mangled = cand
                 if len(call.args) != len(params):
                     continue
                 if all(self._ovl_arg_matches(a, t, pt)
@@ -1392,9 +1472,9 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                              candidates, visible, real_methods):
         """Zero-match method call: legacy errors or the
         candidate list (Top-500 #108)."""
-        if not visible:
+        if not visible and len(real_methods[call.method]) == 1:
             # Legacy single-real-method errors.
-            params, ret = real_methods[call.method]
+            params, ret = real_methods[call.method][0][:2]
             if len(call.args) != len(params):
                 raise ForgeError(
                     f"method '{call.method}' on '{rt}' takes "
@@ -2019,13 +2099,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             # the body is not walked for the enclosing function: its
             # `?`s belong to the lambda, not the enclosing function.
             return ("?", "other", "", None)
-        if isinstance(expr, A.BinOp):
-            self._es_expr(expr.left)
-            self._es_expr(expr.right)
-            return ("?", "other", "", None)
-        if isinstance(expr, A.UnaryOp):
-            self._es_expr(expr.expr)
-            return ("?", "other", "", None)
+        if isinstance(expr, (A.BinOp, A.UnaryOp)):
+            return self._es_operator(expr)
         if isinstance(expr, A.Cast):
             self._es_expr(expr.expr)
             kind, enum = self._es_kind_of_type(expr.target)
@@ -2054,6 +2129,31 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         # IntLit, FloatLit, StrLit, BoolLit (and anything else): a
         # value, never an enum/Result.
         return ("?", "other", "", None)
+
+    def _es_operator(self, expr):
+        # #109: the operator method is a callee.
+        if isinstance(expr, A.BinOp):
+            self._es_expr(expr.left)
+            self._es_expr(expr.right)
+        else:
+            self._es_expr(expr.expr)
+        resolved = getattr(expr, "resolved", None)
+        if not resolved:
+            return ("?", "other", "", None)
+        self._es_callees.add(resolved)
+        if isinstance(expr, A.UnaryOp):
+            return ("?", "other", "", None)
+        fn = self.funcs.get(resolved)
+        if fn is None or expr.op in ("==", "!=", "<", "<=", ">", ">="):
+            return ("?", "other", "", None)
+        kind, enum = self._es_kind_of_type(fn.ret)
+        if kind == "result":
+            return (fn.ret, "result", enum,
+                    self._es_summary_members(resolved, "error"))
+        if kind == "enum":
+            return (fn.ret, "enum", enum,
+                    self._es_summary_members(resolved, "value"))
+        return (fn.ret, "other", "", None)
 
     def _es_call(self, call):
         # Variant construction first (mirrors check_call order).
@@ -2171,8 +2271,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         methods = self.method_types[bt]
         if node.method not in methods:
             return ("?", "other", "", None)
-        _params, ret = methods[node.method]
-        mangled = mangle(bt, node.method)
+        _params, ret = methods[node.method][0][:2]
+        mangled = methods[node.method][0][2] or mangle(bt, node.method)
         self._es_callees.add(mangled)
         kind, enum = self._es_kind_of_type(ret)
         if kind == "result":
@@ -2561,11 +2661,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             self._tc_walk_stmts(expr.body.stmts, True, fn_name)
         elif isinstance(expr, A.Try):
             self._tc_walk_expr(expr.expr, False, fn_name)
-        elif isinstance(expr, A.BinOp):
-            self._tc_walk_expr(expr.left, False, fn_name)
-            self._tc_walk_expr(expr.right, False, fn_name)
-        elif isinstance(expr, A.UnaryOp):
-            self._tc_walk_expr(expr.expr, False, fn_name)
+        elif isinstance(expr, (A.BinOp, A.UnaryOp)):
+            self._tc_walk_operator(expr, tail, fn_name)
         elif isinstance(expr, A.Index):
             self._tc_walk_expr(expr.base, False, fn_name)
             self._tc_walk_expr(expr.index, False, fn_name)
@@ -2583,6 +2680,18 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             self._tc_walk_expr(expr.start, False, fn_name)
             self._tc_walk_expr(expr.end, False, fn_name)
         # Var / literals / enum-variant names: leaves, nothing to walk.
+
+    def _tc_walk_operator(self, expr, tail, fn_name):
+        # Top-500 #109: a resolved operator in tail position
+        # is a tail call to its method.
+        if tail and getattr(expr, "resolved", None):
+            self.tail_calls.append(
+                (fn_name, expr.line, expr.col, expr.resolved))
+        if isinstance(expr, A.BinOp):
+            self._tc_walk_expr(expr.left, False, fn_name)
+            self._tc_walk_expr(expr.right, False, fn_name)
+        else:
+            self._tc_walk_expr(expr.expr, False, fn_name)
 
     def _tc_walk_stmts(self, stmts, tail_ctx, fn_name):
         for i, stmt in enumerate(stmts):
@@ -4146,7 +4255,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             orig = getattr(fn, "overload_name", None) or fn.name
             if ("qasida_ovl" in orig or "qasida_ext" in orig) \
                     and not getattr(fn, "overload_name", None) \
-                    and not getattr(fn, "ext_name", None):
+                    and not getattr(fn, "ext_name", None) \
+                    and not getattr(fn, "op_name", None):
                 marker = "qasida_ovl" if "qasida_ovl" in orig else "qasida_ext"
                 kind = "overload" if marker == "qasida_ovl" else "extension-method"
                 raise ForgeError(
@@ -4768,6 +4878,18 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return "bool"
         if expr.op == "~" and (t == "int" or is_fixed_int(t)):
             return t
+        # Top-500 #109: unary "-" on a struct desugars to the
+        # neg method; other non-scalar receivers are named
+        # v1 rejections, not a silent built-in meaning.
+        if expr.op == "-":
+            if self._op_is_struct(t):
+                return self._check_operator(expr, t, None)
+            kind = self._op_reject_kind(t)
+            if kind:
+                raise ForgeError(
+                    f"operator '-' is not supported on {kind} "
+                    f"type '{t}' in v1 (operator overloading is "
+                    f"for structs only)", expr.line, expr.col)
         raise ForgeError(f"operator '{expr.op}' does not apply to {t}", expr.line, expr.col)
 
 
@@ -5131,9 +5253,139 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             t = targets[t]
         return t
 
-    def check_binop(self, node):
-        lt = self.check_expr(node.left)
-        rt = self.check_expr(node.right)
+    def _op_is_struct(self, t):
+        """#109: a struct receiver (plain or generic
+        instantiation) may define operator methods."""
+        return t.split("<")[0] in self.structs
+
+    def _op_reject_kind(self, t):
+        """#109 named v1 receiver kinds, or "" if none."""
+        if is_opaque_type(t):
+            return "opaque"
+        if t.split("<")[0] in self.enums:
+            return "enum"
+        if is_union_type(t):
+            return "union"
+        if is_tuple_type(t):
+            return "tuple"
+        if t.startswith("["):
+            return "array"
+        return ""
+
+    def _check_operator(self, node, lt, rt):
+        """Resolve a struct operator to its method (#109).
+
+        node is a BinOp (rt is the right type) or a unary
+        UnaryOp "-" (rt None, method neg). Resolution is the
+        ordinary method resolution -- real operator-method
+        overload group plus visible extension impls, exact
+        match, ambiguity an error naming both -- over a
+        synthetic MethodCall sharing the already-checked
+        operand nodes. The mangled callee is stamped on the
+        operator node for infer/codegen/effects, exactly
+        like MethodCall.resolved (#108).
+        """
+        if getattr(self, "_contract_clause", None):
+            raise ForgeError(
+                "operator methods are not supported in "
+                "contract clauses in v1 (clauses must be pure; "
+                "compare the fields instead)",
+                node.line, node.col)
+        if rt is None:
+            method = "neg"
+            synth = A.MethodCall(node.expr, method, [],
+                                 node.line, node.col)
+            arg_types = []
+            shown = f"operator '-' on '{lt}'"
+        else:
+            method = OPERATOR_METHODS[node.op]
+            synth = A.MethodCall(node.left, method,
+                                 [node.right],
+                                 node.line, node.col)
+            arg_types = [rt]
+            shown = f"operator '{node.op}' on '{lt}' and '{rt}'"
+        try:
+            ret = self._check_method_call_resolved(
+                synth, lt, arg_types=arg_types)
+        except ForgeError as e:
+            if "has no method" in e.message or \
+                    "no methods on type" in e.message:
+                if method == "cmp":
+                    raise ForgeError(
+                        f"{shown} needs a cmp method returning "
+                        f"int on '{lt}' (ordering desugars "
+                        f"through cmp in v1; define "
+                        f"fn cmp(self, other: {rt}) -> int in "
+                        f"impl {lt.split('<')[0]}): {e.message}",
+                        node.line, node.col) from None
+                raise ForgeError(
+                    f"{shown} is not defined in v1 (define "
+                    f"fn {method}(self"
+                    f"{'' if rt is None else ', other: ' + rt}) "
+                    f"in impl {lt.split('<')[0]}): {e.message}",
+                    node.line, node.col) from None
+            raise ForgeError(f"{shown}: {e.message}",
+                             node.line, node.col) from None
+        node.resolved = synth.resolved
+        if method == "eq":
+            if ret != "bool":
+                raise ForgeError(
+                    f"{shown} needs the eq method on '{lt}' to "
+                    f"return bool, got {ret}",
+                    node.line, node.col)
+            return "bool"
+        if method == "cmp":
+            if ret != "int":
+                raise ForgeError(
+                    f"{shown} needs the cmp method on '{lt}' "
+                    f"to return int, got {ret}",
+                    node.line, node.col)
+            return "bool"
+        if ret == "void":
+            raise ForgeError(
+                f"{shown} needs the {method} method on '{lt}' "
+                f"to return a value, got void",
+                node.line, node.col)
+        return ret
+
+    def _binop_operator(self, node, lt, rt):
+        # Top-500 #109: struct operator overloading. A struct
+        # left operand resolves through its operator method;
+        # a struct right operand with a non-struct left is
+        # the named no-commuted-form limit; enum/opaque/
+        # union/tuple/array receivers are named v1
+        # rejections (built-in meanings are fixed). && / ||
+        # are never overloadable. Returns the result type,
+        # or None for a built-in operator meaning.
+        op = node.op
+        if op in OPERATOR_METHODS:
+            if self._op_is_struct(lt):
+                return self._check_operator(node, lt, rt)
+            if self._op_is_struct(rt):
+                raise ForgeError(
+                    f"operator '{op}' on '{lt}' and '{rt}' is "
+                    f"not defined in v1: there is no automatic "
+                    f"commuted form (define the operator method "
+                    f"on '{rt.split('<')[0]}' and put the struct "
+                    f"on the left)",
+                    node.line, node.col)
+            kind = self._op_reject_kind(lt)
+            if kind and not (kind == "enum" and op in ("==", "!=")
+                             and lt == rt):
+                raise ForgeError(
+                    f"operator '{op}' is not supported on "
+                    f"{kind} type '{lt}' in v1 (operator "
+                    f"overloading is for structs only)",
+                    node.line, node.col)
+        if op in ("&&", "||") and self._op_is_struct(lt):
+            raise ForgeError(
+                f"operator '{op}' is not overloadable in v1 "
+                f"(short-circuit operators keep their built-in "
+                f"bool meaning; got '{lt}')",
+                node.line, node.col)
+        return None
+
+    def _binop_fixed_adapt(self, node, lt, rt):
         op = node.op
         # An integer literal adapts to the other operand's fixed
         # type when it fits (the same adaptation as let/argument
@@ -5153,6 +5405,18 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                 return "bool"
                         raise ForgeError(f"integer literal {v} does not fit in {fixed_t}",
                                          node.line, node.col)
+        return None
+
+    def check_binop(self, node):
+        lt = self.check_expr(node.left)
+        rt = self.check_expr(node.right)
+        op = node.op
+        adapted = self._binop_fixed_adapt(node, lt, rt)
+        if adapted is not None:
+            return adapted
+        dispatched = self._binop_operator(node, lt, rt)
+        if dispatched is not None:
+            return dispatched
         if op in ("+", "-", "*", "/", "%"):
             if op == "+" and lt == "str" and rt == "str":
                 return "str"

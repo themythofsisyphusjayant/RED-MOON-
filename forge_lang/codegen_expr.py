@@ -535,6 +535,11 @@ class CodegenExprMixin:
 
 
     def _gen_unary_op(self, expr):
+        # #109: struct neg desugars to the method call.
+        resolved = getattr(expr, "resolved", None)
+        if resolved:
+            return self.gen_expr(A.Call(resolved, [expr.expr],
+                                        expr.line, expr.col))
         if expr.op == "-" and self.expr_type(expr.expr) == "int" and self._overflow_on:
             code = self.gen_expr(expr.expr)
             # Fix 1 B3: a loop-proof plain unary minus (O1)
@@ -564,6 +569,18 @@ class CodegenExprMixin:
 
 
     def _gen_bin_op(self, expr):
+        # #109: struct operator desugars to the method call;
+        # "!=" negates eq, ordering compares cmp against 0.
+        resolved = getattr(expr, "resolved", None)
+        if resolved:
+            call = self.gen_expr(A.Call(
+                resolved, [expr.left, expr.right],
+                expr.line, expr.col))
+            if expr.op == "!=":
+                return f"(!{call})"
+            if expr.op in ("<", "<=", ">", ">="):
+                return f"({call} {expr.op} 0)"
+            return call
         from .fntypes import is_fn_type
         if expr.op in ("==", "!=") and self.expr_type(expr.left) == "str":
             spec = self._str_index_cmp(expr)

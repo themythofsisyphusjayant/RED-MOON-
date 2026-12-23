@@ -279,6 +279,22 @@ class Formatter:
         for stmt in block.stmts:
             self.fmt_stmt(stmt, indent)
 
+    def _fmt_assign(self, stmt, indent):
+        # #109: keep the compound spelling (expr is the
+        # desugared BinOp; its right side is the rhs).
+        if isinstance(stmt, A.Assign):
+            target = stmt.name
+        elif isinstance(stmt, A.IndexAssign):
+            target = fmt_expr(stmt.base)
+        else:
+            target = fmt_expr(stmt.target)
+        op = getattr(stmt, "op", "")
+        if op:
+            self.emit(indent, f"{target} {op} "
+                              f"{fmt_expr(stmt.expr.right)};")
+            return
+        self.emit(indent, f"{target} = {fmt_expr(stmt.expr)};")
+
     def fmt_stmt(self, stmt, indent):
         if isinstance(stmt, A.Block):
             self.emit(indent, "{")
@@ -290,14 +306,8 @@ class Formatter:
             ann = f": {stmt.ann}" if stmt.ann else ""
             self.emit(indent, f"let{mut} {stmt.name}{ann} = {fmt_expr(stmt.expr)};")
             return
-        if isinstance(stmt, A.Assign):
-            self.emit(indent, f"{stmt.name} = {fmt_expr(stmt.expr)};")
-            return
-        if isinstance(stmt, A.IndexAssign):
-            self.emit(indent, f"{fmt_expr(stmt.base)} = {fmt_expr(stmt.expr)};")
-            return
-        if isinstance(stmt, A.FieldAssign):
-            self.emit(indent, f"{fmt_expr(stmt.target)} = {fmt_expr(stmt.expr)};")
+        if isinstance(stmt, (A.Assign, A.IndexAssign, A.FieldAssign)):
+            self._fmt_assign(stmt, indent)
             return
         if isinstance(stmt, A.Match):
             self.emit(indent, f"match {fmt_expr(stmt.expr)} {{")

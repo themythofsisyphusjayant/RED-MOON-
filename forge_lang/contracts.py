@@ -241,7 +241,8 @@ def linear_form(expr, subst=None):
     subst = subst or {}
     if isinstance(expr, A.IntLit):
         return ("0", expr.value)
-    if isinstance(expr, A.UnaryOp) and expr.op == "-":
+    if isinstance(expr, A.UnaryOp) and expr.op == "-" \
+            and not getattr(expr, "resolved", None):
         inner = linear_form(expr.expr, subst)
         if inner is not None and inner[0] == "0":
             return ("0", -inner[1])
@@ -265,7 +266,8 @@ def linear_form(expr, subst=None):
         return (render_term(expr, subst), 0)
     if isinstance(expr, (A.FieldAccess, A.TupleIndex, A.Index)):
         return (render_term(expr, subst), 0)
-    if isinstance(expr, A.BinOp) and expr.op in ("+", "-"):
+    if isinstance(expr, A.BinOp) and expr.op in ("+", "-") \
+            and not getattr(expr, "resolved", None):
         left = linear_form(expr.left, subst)
         right = linear_form(expr.right, subst)
         if left is None or right is None:
@@ -332,6 +334,9 @@ def _comparison_edges(op, left, right, edges, diseqs):
 
 
 def _collect_facts(expr, truth, subst, edges, diseqs, bool_facts):
+    # #109: a user eq/cmp is not an arithmetic fact.
+    if getattr(expr, "resolved", None):
+        return
     if isinstance(expr, A.BinOp) and expr.op == "&&":
         if truth:
             _collect_facts(expr.left, True, subst, edges, diseqs, bool_facts)
@@ -355,6 +360,12 @@ def _collect_facts(expr, truth, subst, edges, diseqs, bool_facts):
     if isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex)) \
             or is_old_call(expr):
         bool_facts.add((render_term(expr, subst), truth))
+
+
+def _is_operator_expr(expr):
+    # #109: never prove a user operator method by
+    # arithmetic (eq need not be reflexive).
+    return bool(getattr(expr, "resolved", None))
 
 
 class Prover:
@@ -426,11 +437,19 @@ class Prover:
         lo = -lo_edge + off if lo_edge is not None else None
         return (lo, hi)
 
+    def _prove_precheck(self, expr):
+        if self.inconsistent:
+            return True
+        if _is_operator_expr(expr):
+            return False
+        return None
+
     def prove(self, expr, truth=True, subst=None, subst_bool=None):
         subst = subst or {}
         subst_bool = subst_bool or {}
-        if self.inconsistent:
-            return True
+        pre = self._prove_precheck(expr)
+        if pre is not None:
+            return pre
         if isinstance(expr, A.BinOp) and expr.op == "&&":
             if truth:
                 return (self.prove(expr.left, True, subst, subst_bool)

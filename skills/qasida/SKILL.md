@@ -95,6 +95,20 @@ outside the repo tree. Run from the repo root, or use
   exact-match overloading (ambiguity errors). An extension is
   visible only in its defining file and files that directly
   import it.
+- Operator overloading (#109): named methods in `impl`, no
+  new syntax — `impl Vec2 { fn add(self, other: Vec2) -> Vec2
+  { ... } }` makes `a + b` call `a.add(b)`. Mapping: `+`
+  add, `-` sub, `*` mul, `/` div, `%` rem, unary `-` neg,
+  `==` eq (must return `bool`; `!=` is not eq), ordering
+  `< <= > >=` only through one `cmp` returning `int`.
+  Structs only (own or extension impl, import visibility
+  applies); built-in scalar/`str`/array meanings cannot be
+  redefined, and opaque/enum/union/tuple operators are
+  errors. Exact match on (left type, operator, right type),
+  so `vec + vec` and `vec + int` coexist; ambiguity errors,
+  no implicit conversions, no commuted form (`2 * vec`
+  errors). `a += b` desugars to `a = a + b` (likewise
+  `-= *= /= %=`); `&&`/`||` are never overloadable.
 - Types: `int` (64-bit), `float` (64-bit), `bool`, `str`,
   `[T]` arrays (nesting works: `[[int]]`), structs, enums,
   generic `fn f<T>(...)` and `struct S<T> { ... }`.
@@ -347,6 +361,52 @@ fn main() -> int {
     println("hi".shout());
     println(21.double());
     println([7, 8].first_or(0));
+    return 0;
+}
+```
+
+Operator overloading is named methods in `impl`; `a + b`
+calls `a.add(b)`, ordering goes through `cmp`:
+
+```qasida
+// expect: 4 6
+// expect: 11 12
+// expect: true
+struct Vec2 {
+    x: int;
+    y: int;
+}
+
+impl Vec2 {
+    fn add(self: Vec2, other: Vec2) -> Vec2 {
+        return Vec2 { x: self.x + other.x, y: self.y + other.y };
+    }
+
+    fn add(self: Vec2, n: int) -> Vec2 {
+        return Vec2 { x: self.x + n, y: self.y + n };
+    }
+
+    fn cmp(self: Vec2, other: Vec2) -> int {
+        let a = self.x + self.y;
+        let b = other.x + other.y;
+        if a < b {
+            return -1;
+        }
+        if a > b {
+            return 1;
+        }
+        return 0;
+    }
+}
+
+fn main() -> int {
+    let a = Vec2 { x: 1, y: 2 };
+    let b = Vec2 { x: 3, y: 4 };
+    let c = a + b;
+    println(c.x, c.y);
+    let d = a + 10;
+    println(d.x, d.y);
+    println(a < b);
     return 0;
 }
 ```

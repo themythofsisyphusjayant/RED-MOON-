@@ -1371,7 +1371,7 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
                     }
                     k = k + 1;
                 }
-                push(g.func_names, sname + "__" + m.name);
+                push(g.func_names, op_real_mangled(prog, sname, m));
                 push(g.func_rets, m.sval);
                 push(g.func_params, enc);
                 // Top-500 #104/#106: methods take no defaults
@@ -1391,7 +1391,7 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
                 } else {
                     push(g.contract_reqs, "");
                 }
-                g.maps[0] = cg_map_put(g.maps[0], sname + "__" + m.name, len(g.func_names) - 1);
+                g.maps[0] = cg_map_put(g.maps[0], op_real_mangled(prog, sname, m), len(g.func_names) - 1);
                 j = j + 1;
             }
         }
@@ -2238,7 +2238,35 @@ fn cg_c_sig_extern(g: HCodegen, fn_node: Node) -> str {
 
 // ---- freshness (is_fresh_*, codegen.py:1764-1857) ----
 
+// Top-500 #109: mangled name of a real method from the
+// codegen tables (overloaded operator group members are
+// registered under the extension mangling).
+fn cg_real_mangled(g: HCodegen, sname: str, m: Node) -> str {
+    if op_arity(m.name) >= 0 {
+        let cand: str = ext_mangle(sname, m.name, ext_node_params(m), []);
+        if cg_fn_lookup(g, cand)[0] == "1" {
+            return cand;
+        }
+    }
+    return sname + "__" + m.name;
+}
+
+// Top-500 #109: e is a struct operator expression (its
+// result is the fresh owned return of the operator method).
+fn cg_is_operator_expr(g: HCodegen, e: Node) -> bool {
+    if e.kind == 40 && op_method_name(e.name) != "" {
+        return cg_is_struct_type(g, cg_expr_type(g, e.kids[0]));
+    }
+    if e.kind == 41 && e.name == "-" {
+        return cg_is_struct_type(g, cg_expr_type(g, e.kids[0]));
+    }
+    return false;
+}
+
 fn cg_is_fresh_str(g: HCodegen, e: Node) -> bool {
+    if cg_is_operator_expr(g, e) {
+        return cg_expr_type(g, e) == "str";
+    }
     if e.kind == 35 {
         if e.name == "read_file" || e.name == "read_line" || e.name == "join" || e.name == "substr" || e.name == "trim" || e.name == "http_get" || e.name == "http_read_request" || e.name == "move" || e.name == "readlink" {
             return true;
@@ -2302,6 +2330,9 @@ fn cg_is_fresh_str(g: HCodegen, e: Node) -> bool {
 }
 
 fn cg_is_fresh_array(g: HCodegen, e: Node) -> bool {
+    if cg_is_operator_expr(g, e) {
+        return cg_is_array_type(g, cg_expr_type(g, e));
+    }
     if e.kind == 29 {
         return true;
     }
@@ -2344,6 +2375,9 @@ fn cg_is_fresh_array(g: HCodegen, e: Node) -> bool {
 }
 
 fn cg_is_fresh_struct(g: HCodegen, e: Node) -> bool {
+    if cg_is_operator_expr(g, e) {
+        return cg_is_struct_type(g, cg_expr_type(g, e));
+    }
     if e.kind == 31 {
         return true;
     }
@@ -2405,6 +2439,9 @@ fn cg_is_fresh_struct(g: HCodegen, e: Node) -> bool {
 }
 
 fn cg_is_fresh_tuple(g: HCodegen, e: Node) -> bool {
+    if cg_is_operator_expr(g, e) {
+        return true;
+    }
     if e.kind == 30 || e.kind == 35 || e.kind == 33 {
         return true;
     }
@@ -2420,6 +2457,9 @@ fn cg_is_fresh_tuple(g: HCodegen, e: Node) -> bool {
 }
 
 fn cg_is_fresh_union(g: HCodegen, e: Node) -> bool {
+    if cg_is_operator_expr(g, e) {
+        return true;
+    }
     if e.kind == 35 || e.kind == 33 {
         return true;
     }
@@ -2470,6 +2510,9 @@ fn cg_is_bare_fn(g: HCodegen, name: str) -> bool {
 // a fresh, solely-owned closure (env ref=1) or a NULL-env value,
 // so a receiving site must not inc it.
 fn cg_is_fresh_fn(g: HCodegen, e: Node) -> bool {
+    if cg_is_operator_expr(g, e) {
+        return is_fn_type(cg_expr_type(g, e));
+    }
     if e.kind == 47 {
         return true;
     }
@@ -2542,6 +2585,9 @@ fn cg_is_fresh_fn(g: HCodegen, e: Node) -> bool {
 // receiving site). No IndirectCall case, matching Python: a
 // closure returning an enum is treated as shared there.
 fn cg_is_fresh_enum(g: HCodegen, e: Node) -> bool {
+    if cg_is_operator_expr(g, e) {
+        return cg_is_enum_type(g, cg_expr_type(g, e));
+    }
     if e.kind == 35 {
         if e.name == "old" {
             // Old/new v1: snapshot temp read, never fresh.
@@ -3308,13 +3354,17 @@ fn cg_binop_safe(g: HCodegen, op: str, lnode: Node, rnode: Node) -> bool {
 }
 
 // _subtree_has_call (codegen.py:2440): a call anywhere below.
-fn cg_subtree_has_call(node: Node) -> bool {
+fn cg_subtree_has_call(g: HCodegen, node: Node) -> bool {
     if node.kind == 35 || node.kind == 33 {
+        return true;
+    }
+    // Top-500 #109: a struct operator is a method call.
+    if cg_is_operator_expr(g, node) {
         return true;
     }
     let mut i: int = 0;
     while i < len(node.kids) {
-        if cg_subtree_has_call(node.kids[i]) {
+        if cg_subtree_has_call(g, node.kids[i]) {
             return true;
         }
         i = i + 1;
@@ -4790,8 +4840,8 @@ fn cg_collect_walk(g0: HCodegen, node: Node) -> HCodegen {
             // rejects them), so skipping the kind-2 header
             // loses nothing.
             let m: Node = node.kids[i];
-            g.current_fn = node.name + "__" + m.name;
-            g.current_fn_idx = cg_fn_index(g, node.name + "__" + m.name);
+            g.current_fn = cg_real_mangled(g, node.name, m);
+            g.current_fn_idx = cg_fn_index(g, g.current_fn);
             let mut k: int = 0;
             while k < len(m.kids) {
                 g = cg_collect_walk(g, m.kids[k]);
@@ -4881,9 +4931,9 @@ fn cg_collect_lambdas(g0: HCodegen, prog: Node) -> HCodegen {
             let mut j: int = 0;
             while j < len(n.kids) {
                 let m: Node = n.kids[j];
-                g.current_fn = n.name + "__" + m.name;
-                g.current_fn_idx = cg_fn_index(g, n.name + "__" + m.name);
-                g.lam_fn = n.name + "__" + m.name;
+                g.current_fn = op_real_mangled(prog, n.name, m);
+                g.current_fn_idx = cg_fn_index(g, g.current_fn);
+                g.lam_fn = g.current_fn;
                 g.subst_names = cg_trunc_str(g.subst_names, 0);
                 g.subst_types = cg_trunc_str(g.subst_types, 0);
                 g = cg_collect_lambdas_walk(g, m.kids[len(m.kids) - 1]);
@@ -5860,6 +5910,13 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
     }
     if e.kind == 41 {
         // UnaryOp: name = op, kids = [operand].
+        // Top-500 #109: struct unary - is the neg method.
+        if cg_is_operator_expr(g, e) {
+            let mut synth: Node = new_node(33, e.line, e.col);
+            synth.name = "neg";
+            synth.kids = e.kids;
+            return cg_gen_method_call(g, synth);
+        }
         if e.name == "-" && cg_expr_type(g, e.kids[0]) == "int" {
             let inner: CGExpr = cg_gen_expr(g, e.kids[0]);
             g = inner.g;
@@ -5931,7 +5988,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
                 g = aout.g;
                 let iout: CGExpr = cg_gen_expr(g, idxnode.kids[1]);
                 g = iout.g;
-                let fa_pure: bool = !cg_subtree_has_call(idxnode.kids[0]) && !cg_subtree_has_call(idxnode.kids[1]);
+                let fa_pure: bool = !cg_subtree_has_call(g, idxnode.kids[0]) && !cg_subtree_has_call(g, idxnode.kids[1]);
                 // Fix 1 B0: --no-bounds-checks reads the slot direct.
                 // Contracts v1: a contract-proved base index does too
                 // (has_nul tag; loop-proof does not tag this shape
@@ -5987,7 +6044,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         // the str dispatch, so a covered str-index keeps the
         // checked forge_str_at form there too).
         if base_t == "str" {
-            let idx_pure: bool = !cg_subtree_has_call(e.kids[0]) && !cg_subtree_has_call(e.kids[1]);
+            let idx_pure: bool = !cg_subtree_has_call(g, e.kids[0]) && !cg_subtree_has_call(g, e.kids[1]);
             let key: str = cg_cache_key(["str", bout.code, iout.code]);
             if idx_pure && cg_cache_has(g, key) {
                 return CGExpr { g: g, code: "forge_str_at_fast(" + bout.code + ", " + iout.code + ")" };
@@ -6006,7 +6063,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
             // Struct array element read: forge_<Struct>_get, or
             // the _get_fast form on a pure repeat in this statement.
             let sname: str = cg_struct_type_name(g, et);
-            let idx_pure: bool = !cg_subtree_has_call(e.kids[0]) && !cg_subtree_has_call(e.kids[1]);
+            let idx_pure: bool = !cg_subtree_has_call(g, e.kids[0]) && !cg_subtree_has_call(g, e.kids[1]);
             let key: str = cg_cache_key(["arr", bout.code, iout.code]);
             if idx_pure && cg_cache_has(g, key) {
                 return CGExpr { g: g, code: "forge_" + sname + "_get_fast(" + bout.code + ", " + iout.code + ")" };
@@ -6027,7 +6084,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
             return CGExpr { g: g, code: "forge_" + sname + "_get(" + bout.code + ", " + iout.code + ")" };
         }
         if cg_is_array_type(g, et) {
-            let idx_pure: bool = !cg_subtree_has_call(e.kids[0]) && !cg_subtree_has_call(e.kids[1]);
+            let idx_pure: bool = !cg_subtree_has_call(g, e.kids[0]) && !cg_subtree_has_call(g, e.kids[1]);
             let key: str = cg_cache_key(["arr", bout.code, iout.code]);
             if idx_pure && cg_cache_has(g, key) {
                 return CGExpr { g: g, code: "(" + bout.code + ").data[" + iout.code + "]" };
@@ -6060,7 +6117,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
             // with the same bounds check as the array branch
             // (Top-500 #103). The scalar forge_*_get helpers
             // have no entry for fn types.
-            let idx_pure: bool = !cg_subtree_has_call(e.kids[0]) && !cg_subtree_has_call(e.kids[1]);
+            let idx_pure: bool = !cg_subtree_has_call(g, e.kids[0]) && !cg_subtree_has_call(g, e.kids[1]);
             let key: str = cg_cache_key(["arr", bout.code, iout.code]);
             if idx_pure && cg_cache_has(g, key) {
                 return CGExpr { g: g, code: "(" + bout.code + ").data[" + iout.code + "]" };
@@ -6086,7 +6143,7 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
         if !g.no_bounds_checks && et != "int" && et != "float" && et != "bool" && et != "str" && !cg_is_enum_type(g, et) {
             fail("unsupported index element type " + et);
         }
-        let idx_pure2: bool = !cg_subtree_has_call(e.kids[0]) && !cg_subtree_has_call(e.kids[1]);
+        let idx_pure2: bool = !cg_subtree_has_call(g, e.kids[0]) && !cg_subtree_has_call(g, e.kids[1]);
         let key2: str = cg_cache_key(["arr", bout.code, iout.code]);
         if idx_pure2 && cg_cache_has(g, key2) {
             return CGExpr { g: g, code: "(" + bout.code + ").data[" + iout.code + "]" };
@@ -6742,7 +6799,7 @@ fn cg_binop_combine(g0: HCodegen, e: Node, left: str, right: str) -> CGExpr {
             if cg_binop_safe(g, e.name, e.kids[0], e.kids[1]) {
                 return CGExpr { g: g, code: "(" + left + " " + e.name + " " + right + ")" };
             }
-            let pure: bool = !cg_subtree_has_call(e.kids[0]) && !cg_subtree_has_call(e.kids[1]);
+            let pure: bool = !cg_subtree_has_call(g, e.kids[0]) && !cg_subtree_has_call(g, e.kids[1]);
             let key: str = cg_cache_key(["bin", e.name, left, right]);
             if pure && cg_cache_has(g, key) {
                 return CGExpr { g: g, code: "(" + left + " " + e.name + " " + right + ")" };
@@ -6838,6 +6895,24 @@ fn cg_fn_eq(g0: HCodegen, e: Node) -> CGExpr {
 
 fn cg_gen_binop(g0: HCodegen, e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
+    // Top-500 #109: struct operator desugars to the method
+    // call; != negates eq, ordering compares cmp with 0
+    // (Python codegen parity). Chained operators recurse
+    // through the synthetic receiver.
+    if cg_is_operator_expr(g, e) {
+        let mut synth: Node = new_node(33, e.line, e.col);
+        synth.name = op_method_name(e.name);
+        synth.kids = e.kids;
+        let out: CGExpr = cg_gen_method_call(g, synth);
+        g = out.g;
+        if e.name == "!=" {
+            return CGExpr { g: g, code: "(!" + out.code + ")" };
+        }
+        if e.name == "<" || e.name == "<=" || e.name == ">" || e.name == ">=" {
+            return CGExpr { g: g, code: "(" + out.code + " " + e.name + " 0)" };
+        }
+        return out;
+    }
     let mut spine: [Node] = [];
     let mut cur: Node = e;
     while cur.kind == 40 && cur.name == e.name {
@@ -11788,7 +11863,7 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
             let mut j: int = 0;
             while j < len(n.kids) {
                 let m: Node = n.kids[j];
-                g = cg_emit(g, cg_c_sig_named(g, m, n.name + "__" + m.name) + ";");
+                g = cg_emit(g, cg_c_sig_named(g, m, op_real_mangled(prog, n.name, m)) + ";");
                 j = j + 1;
             }
         }
@@ -11895,7 +11970,7 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
             let mut j: int = 0;
             while j < len(n.kids) {
                 let m: Node = n.kids[j];
-                g = cg_gen_func_named(g, m, n.name + "__" + m.name);
+                g = cg_gen_func_named(g, m, op_real_mangled(prog, n.name, m));
                 j = j + 1;
             }
         }
@@ -12249,8 +12324,8 @@ fn cg_collect_instantiations(g0: HCodegen, prog: Node) -> HCodegen {
                 let m: Node = n.kids[j];
                 let msp: [str] = split_tparams(m.name);
                 if msp[1] == "" {
-                    g.current_fn = n.name + "__" + m.name;
-                    g.current_fn_idx = cg_fn_index(g, n.name + "__" + m.name);
+                    g.current_fn = op_real_mangled(prog, n.name, m);
+                    g.current_fn_idx = cg_fn_index(g, g.current_fn);
                     g = cg_collect_inst_walk(g, prog, m.kids[len(m.kids) - 1]);
                 }
                 j = j + 1;

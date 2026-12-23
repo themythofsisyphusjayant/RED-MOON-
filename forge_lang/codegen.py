@@ -548,7 +548,20 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                     f"forge_closure_inc(__forge_arg{n}.env); __forge_arg{n};}})")
         return code
 
+    def _op_resolved_ret(self, expr):
+        """#109: return type of a resolved struct operator
+        method, or None for a built-in operator. The result
+        is a fresh owned value, like a method call's."""
+        if isinstance(expr, (A.BinOp, A.UnaryOp)):
+            resolved = getattr(expr, "resolved", None)
+            if resolved:
+                return self.func_ret.get(resolved)
+        return None
+
     def is_fresh_enum(self, expr):
+        _op_ret = self._op_resolved_ret(expr)
+        if _op_ret is not None:
+            return self.enum_concrete_info(_op_ret) is not None
         """True if the expression creates a fresh enum value (sole
         owner, no copy needed at the receiving site)."""
         if isinstance(expr, A.Call):
@@ -742,6 +755,8 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
 
     def is_fresh_union(self, expr):
         """A union value fresh from its producer (no copy needed)."""
+        if self._op_resolved_ret(expr) is not None:
+            return True
         if isinstance(expr, (A.Call, A.MethodCall)):
             return True
         if isinstance(expr, A.Index):
@@ -1301,6 +1316,8 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         return ""
 
     def is_fresh_tuple(self, expr):
+        if self._op_resolved_ret(expr) is not None:
+            return True
         if isinstance(expr, (A.TupleLit, A.Call, A.MethodCall)):
             return True
         if isinstance(expr, A.Index):
@@ -1355,6 +1372,9 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self.emit(code)
 
     def is_fresh_struct(self, expr):
+        _op_ret = self._op_resolved_ret(expr)
+        if _op_ret is not None:
+            return self.is_struct_type(_op_ret)
         if isinstance(expr, A.StructLit):
             return True
         if isinstance(expr, A.MethodCall):
@@ -1419,6 +1439,9 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
 
     def is_fresh_array(self, expr):
         """True if the expression creates a fresh array (ref=1, sole owner)."""
+        _op_ret = self._op_resolved_ret(expr)
+        if _op_ret is not None:
+            return self.is_array_type(_op_ret)
         if isinstance(expr, A.ArrayLit):
             return True
         if isinstance(expr, A.Call):
@@ -1467,6 +1490,8 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         so taking it as-is does not leak or double-own."""
         if isinstance(expr, (A.Call, A.MethodCall, A.IndirectCall)):
             return self._fresh_str_call(expr)
+        if self._op_resolved_ret(expr) == "str":
+            return True
         if isinstance(expr, A.BinOp) and expr.op == "+" and self.expr_type(expr.left) == "str":
             return True
         if isinstance(expr, A.Index) and self.expr_type(expr.base) == "str":
@@ -1500,6 +1525,10 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         return cap[name]
 
     def is_fresh_fn(self, expr):
+        _op_ret = self._op_resolved_ret(expr)
+        if _op_ret is not None:
+            from .fntypes import is_fn_type as _is_fn
+            return _is_fn(_op_ret)
         """True if the expression yields a fresh, solely-owned
         closure (env ref=1) or a NULL-env value, so a receiving
         site must not inc it (Top-500 #101). A lambda literal is
@@ -2650,6 +2679,10 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
     def _subtree_has_call(self, node):
         """True if the AST subtree contains a call (a possible mutation)."""
         if isinstance(node, (A.Call, A.MethodCall)):
+            return True
+        # Top-500 #109: a resolved struct operator is a call.
+        if isinstance(node, (A.BinOp, A.UnaryOp)) and \
+                getattr(node, "resolved", None):
             return True
         if isinstance(node, (list, tuple)):
             return any(self._subtree_has_call(x) for x in node)

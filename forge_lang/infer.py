@@ -365,6 +365,12 @@ class Infer:
 
     def _walk_unary_op(self, expr):
         t = self.walk_expr(expr.expr)
+        # #109: struct neg method return type.
+        resolved = getattr(expr, "resolved", None)
+        if resolved:
+            fn = self.funcs.get(resolved)
+            if fn is not None:
+                return self.set(expr, fn.ret)
         return self.set(expr, "bool" if expr.op == "!" else t)
 
 
@@ -373,6 +379,13 @@ class Infer:
         rt = self.walk_expr(expr.right)
         if expr.op in ("<", "<=", ">", ">=", "==", "!=", "&&", "||"):
             return self.set(expr, "bool")
+        # #109: struct operator method return type (eq/cmp
+        # already returned bool above).
+        resolved = getattr(expr, "resolved", None)
+        if resolved:
+            fn = self.funcs.get(resolved)
+            if fn is not None:
+                return self.set(expr, fn.ret)
         if expr.op == "+" and lt == "str":
             return self.set(expr, "str")
         # Literal adaptation mirrors the checker: a fitting

@@ -23,7 +23,8 @@ KEYWORDS = {"fn", "let", "mut", "if", "else", "while", "for", "in",
             # partial, stay ordinary identifiers).
             "requires", "ensures", "invariant", "effect",
             "assurance", "capabilities"}
-TWO_CHAR = {"==", "!=", "<=", ">=", "&&", "||", "->", "=>", "<<", ">>", "..", ":="}
+TWO_CHAR = {"==", "!=", "<=", ">=", "&&", "||", "->", "=>", "<<", ">>", "..", ":=",
+            "+=", "-=", "*=", "/=", "%="}  # #109 compound assignment
 ONE_CHAR = set("+-*/%<>=!;,:(){}[].?&|^~")
 
 

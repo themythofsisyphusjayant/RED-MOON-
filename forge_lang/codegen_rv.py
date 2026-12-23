@@ -115,6 +115,22 @@ TEMPS = ["t0", "t1", "t2", "t3", "t4", "t5", "t6",
          "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11"]
 
 
+def _reject_operator(expr):
+    # #109: struct operator = method call rejection.
+    if getattr(expr, "resolved", None):
+        raise ForgeError("big32: trait method calls need struct "
+                         "parameters, not supported in v1",
+                         expr.line, expr.col)
+
+
+def _reject_operator_program(program):
+    # Top-500 #109: named rejection before struct-parameter
+    # validation in generate().
+    op_node = A.find_resolved_operator(program)
+    if op_node is not None:
+        _reject_operator(op_node)
+
+
 class RVGen:
     def __init__(self, program, types, stack_top=SP_START):
         self.program = program
@@ -436,6 +452,7 @@ class RVGen:
         # (code: int, pc: int) -> void, freestanding only), so the
         # backend only needs to know whether it exists.
         self.has_crash_handler = "crash_handler" in self.funcs
+        _reject_operator_program(self.program)
         for fn in self.program.funcs:
             if getattr(fn, "is_extern", False):
                 raise ForgeError("extern functions are not supported on big32")
@@ -2245,6 +2262,7 @@ class RVGen:
                     f"on big32 (v1)")
             return self.gen_expr(expr.expr)
         if isinstance(expr, A.UnaryOp):
+            _reject_operator(expr)
             r = self.gen_expr(expr.expr)
             if expr.op == "-":
                 if self.expr_type(expr.expr) == "float":
@@ -2264,6 +2282,7 @@ class RVGen:
                 raise ForgeError(f"unsupported unary operator {expr.op} on big32")
             return r
         if isinstance(expr, A.BinOp):
+            _reject_operator(expr)
             return self.gen_binop(expr)
         if isinstance(expr, A.Call):
             return self.gen_call(expr)

@@ -254,6 +254,12 @@ class Assign:
     expr: object
     line: int
     col: int
+    # Top-500 #109: compound assignment spelling ("+=", "-=",
+    # "*=", "/=", "%=") when written that way; expr is already
+    # desugared to BinOp(op, Var(name), rhs) by the parser, so
+    # every later pass sees an ordinary assignment. "" for a
+    # plain "=". Only fmt reads it (to keep the spelling).
+    op: str = ""
 
 
 @dataclass
@@ -547,6 +553,8 @@ class FieldAssign:
     expr: object
     line: int
     col: int
+    # Top-500 #109: compound spelling, as on Assign.
+    op: str = ""
 
 
 @dataclass
@@ -772,6 +780,15 @@ class BinOp:
     right: object
     line: int
     col: int
+    # Top-500 #109: when the operator resolved to a user
+    # method (struct operator overloading), the checker
+    # stamps the mangled callee here (Struct__add, an
+    # overloaded-real __qasida_ext__... name, or an extension
+    # __qasida_ext__... name) exactly like MethodCall.resolved
+    # (#108). None for every built-in operator meaning.
+    # "!=" stamps the eq callee (codegen negates); ordering
+    # stamps the cmp callee (codegen compares against 0).
+    resolved: object = None
 
 
 @dataclass
@@ -780,6 +797,44 @@ class UnaryOp:
     expr: object
     line: int
     col: int
+    # Top-500 #109: mangled neg callee for unary "-" on a
+    # struct, stamped by the checker; None for built-ins.
+    resolved: object = None
+
+
+def find_resolved_operator(node, _seen=None):
+    """First BinOp/UnaryOp stamped with a #109 operator
+    callee under node, or None. Backend gates (big32/WASM)
+    use it so a struct operator gets the named method-call
+    rejection before signature validation rejects the
+    operator method's struct parameter/return type."""
+    if _seen is None:
+        _seen = set()
+    if id(node) in _seen:
+        return None
+    if isinstance(node, (BinOp, UnaryOp)) and node.resolved:
+        return node
+    if isinstance(node, (list, tuple)):
+        _seen.add(id(node))
+        for item in node:
+            found = find_resolved_operator(item, _seen)
+            if found is not None:
+                return found
+        return None
+    if isinstance(node, dict):
+        _seen.add(id(node))
+        for item in node.values():
+            found = find_resolved_operator(item, _seen)
+            if found is not None:
+                return found
+        return None
+    if hasattr(node, "__dict__"):
+        _seen.add(id(node))
+        for item in vars(node).values():
+            found = find_resolved_operator(item, _seen)
+            if found is not None:
+                return found
+    return None
 
 
 # ------------------------------------------------------------------

@@ -854,6 +854,48 @@ class EffectAnalysis:
 
     # -- expressions (returns a type string) ---------------------
 
+    def _join_operator(self, expr):
+        # #109: a resolved struct operator joins the callee's
+        # effect/capability summary, like a method call;
+        # eq/cmp yield bool. None for a built-in operator.
+        resolved = getattr(expr, "resolved", None)
+        if not resolved:
+            return None
+        self._callees.add(resolved)
+        self._cap_call(resolved)
+        label = ("operator method 'neg'"
+                 if isinstance(expr, A.UnaryOp)
+                 else f"operator '{expr.op}' method")
+        self._join(self.summaries.get(resolved, 2), label, expr)
+        if isinstance(expr, A.BinOp) and expr.op in \
+                ("==", "!=", "<", "<=", ">", ">="):
+            return "bool"
+        fn = self.funcs.get(resolved) if hasattr(self, "funcs") else None
+        return fn.ret if fn is not None else "?"
+
+    def _walk_operator(self, expr, facts):
+        if isinstance(expr, A.UnaryOp):
+            t = self._walk_expr(expr.expr, facts)
+            joined = self._join_operator(expr)
+            if joined is not None:
+                return joined
+            if expr.op == "!":
+                return "bool"
+            if expr.op == "~":
+                return t
+            if expr.op == "-":
+                if t != "float" and not self._neg_safe(expr, t, facts):
+                    self._join(2, "arithmetic operation '-'", expr)
+                return t
+            return t
+        if isinstance(expr, A.BinOp):
+            lt = self._walk_expr(expr.left, facts)
+            rt = self._walk_expr(expr.right, facts)
+            joined = self._join_operator(expr)
+            if joined is not None:
+                return joined
+            return self._binop(expr, lt, rt, facts)
+
     def _walk_expr(self, expr, facts):
         if expr is None:
             return "?"
@@ -927,21 +969,8 @@ class EffectAnalysis:
             if not self._cast_safe(expr, it, facts):
                 self._join(2, "cast operation", expr)
             return expr.target
-        if isinstance(expr, A.UnaryOp):
-            t = self._walk_expr(expr.expr, facts)
-            if expr.op == "!":
-                return "bool"
-            if expr.op == "~":
-                return t
-            if expr.op == "-":
-                if t != "float" and not self._neg_safe(expr, t, facts):
-                    self._join(2, "arithmetic operation '-'", expr)
-                return t
-            return t
-        if isinstance(expr, A.BinOp):
-            lt = self._walk_expr(expr.left, facts)
-            rt = self._walk_expr(expr.right, facts)
-            return self._binop(expr, lt, rt, facts)
+        if isinstance(expr, (A.UnaryOp, A.BinOp)):
+            return self._walk_operator(expr, facts)
         if isinstance(expr, A.Call):
             return self._call(expr, facts)
         if isinstance(expr, A.MethodCall):
@@ -1223,12 +1252,14 @@ class EffectAnalysis:
             return fn.ret if fn is not None else "?"
         methods = self.method_types.get(bt)
         if methods is not None and expr.method in methods:
-            key = f"{bt}__{expr.method}"
+            # #109: entries are [params, ret, mangled, node].
+            entry = methods[expr.method][0]
+            key = entry[2] or f"{bt}__{expr.method}"
             self._callees.add(key)
             self._cap_call(key)
             self._join(self.summaries.get(key, 2),
                        f"method call '{expr.method}'", expr)
-            return methods[expr.method][1]
+            return entry[1]
         self._join(2, f"method call '{expr.method}'", expr)
         self._cap_leaf(ALL_CAPABILITIES,
                        f"method call '{expr.method}'", expr)

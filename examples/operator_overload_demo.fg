@@ -1,0 +1,78 @@
+struct Vec2 {
+    x: int;
+    y: int;
+}
+
+impl Vec2 {
+    fn add(self: Vec2, other: Vec2) -> Vec2 {
+        return Vec2 { x: self.x + other.x, y: self.y + other.y };
+    }
+
+    fn add(self: Vec2, n: int) -> Vec2 {
+        return Vec2 { x: self.x + n, y: self.y + n };
+    }
+
+    fn sub(self: Vec2, other: Vec2) -> Vec2 {
+        return Vec2 { x: self.x - other.x, y: self.y - other.y };
+    }
+
+    fn mul(self: Vec2, n: int) -> Vec2 {
+        return Vec2 { x: self.x * n, y: self.y * n };
+    }
+
+    fn neg(self: Vec2) -> Vec2 {
+        return Vec2 { x: -self.x, y: -self.y };
+    }
+
+    fn eq(self: Vec2, other: Vec2) -> bool {
+        return self.x == other.x && self.y == other.y;
+    }
+
+    fn cmp(self: Vec2, other: Vec2) -> int {
+        let a = self.x + self.y;
+        let b = other.x + other.y;
+        if a < b {
+            return -1;
+        }
+        if a > b {
+            return 1;
+        }
+        return 0;
+    }
+}
+
+fn main() {
+    let a = Vec2 { x: 1, y: 2 };
+    let b = Vec2 { x: 3, y: 4 };
+    let c = a + b;
+    println(c.x);
+    println(c.y);
+    let d = a + 10;
+    println(d.x);
+    println(d.y);
+    let e = b - a;
+    println(e.x);
+    println(e.y);
+    let f = a * 3;
+    println(f.x);
+    println(f.y);
+    let g = -a;
+    println(g.x);
+    println(g.y);
+    println(a == Vec2 { x: 1, y: 2 });
+    println(a != b);
+    println(a < b);
+    println(b > a);
+    println(a <= a);
+    println(a >= b);
+    let mut h = Vec2 { x: 1, y: 1 };
+    h += b;
+    println(h.x);
+    println(h.y);
+    h -= a;
+    println(h.x);
+    println(h.y);
+    h *= 2;
+    println(h.x);
+    println(h.y);
+}

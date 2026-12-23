@@ -1294,6 +1294,60 @@ class Parser:
         self.expect_op("}")
         return A.Block(stmts)
 
+    def _parse_compound_assign(self, expr):
+        # Top-500 #109: compound assignment desugars in the
+        # parser: `a += b` is `a = a + b` (likewise -=, *=,
+        # /=, %=), so it works exactly when the base operator
+        # is defined for the target type -- built-in scalar
+        # arithmetic, or a struct operator method. No separate
+        # in-place hook in v1. Targets are a plain variable or
+        # a field chain (both pure to re-read); an index target
+        # would evaluate its index expression twice, so it is
+        # a named v1 rejection.
+        cop = self.next()
+        rhs = self.parse_expr()
+        self.expect_op(";")
+        base_op = cop.value[0]
+        if isinstance(expr, A.Var):
+            combined = A.BinOp(base_op,
+                               A.Var(expr.name, expr.line,
+                                     expr.col),
+                               rhs, cop.line, cop.col)
+            return A.Assign(expr.name, combined, expr.line,
+                            expr.col, op=cop.value)
+        if isinstance(expr, A.FieldAccess):
+            import copy as _copy
+            combined = A.BinOp(base_op, _copy.deepcopy(expr),
+                               rhs, cop.line, cop.col)
+            return A.FieldAssign(expr, combined, expr.line,
+                                 expr.col, op=cop.value)
+        raise ForgeError(
+            f"compound assignment '{cop.value}' needs a "
+            f"variable or field target in v1 (an index "
+            f"target would evaluate its index twice; write "
+            f"the long form)",
+            expr.line, expr.col)
+
+    def _parse_assign_tail(self, expr, tok):
+        if self.peek().kind == "OP" and self.peek().value in \
+                ("+=", "-=", "*=", "/=", "%="):
+            return self._parse_compound_assign(expr)
+        if self.at_op("="):
+            self.next()
+            rhs = self.parse_expr()
+            self.expect_op(";")
+            if isinstance(expr, A.Var):
+                return A.Assign(expr.name, rhs, expr.line, expr.col)
+            if isinstance(expr, A.Index):
+                return A.IndexAssign(expr, rhs, expr.line, expr.col)
+            if isinstance(expr, A.FieldAccess):
+                return A.FieldAssign(expr, rhs, expr.line, expr.col)
+            raise ForgeError("assignment target must be a variable, an index, or a field",
+                             expr.line, expr.col)
+        self.expect_op(";")
+        return A.ExprStmt(expr, tok.line, tok.col)
+
+
     def parse_stmt(self):
         # Top-500 #62: a label prefix on a loop (`outer: for ...`,
         # `outer: while ...`). `ident:` at statement position is
@@ -1519,20 +1573,7 @@ class Parser:
         # or ';' (expression statement).
         tok = self.peek()
         expr = self.parse_expr()
-        if self.at_op("="):
-            self.next()
-            rhs = self.parse_expr()
-            self.expect_op(";")
-            if isinstance(expr, A.Var):
-                return A.Assign(expr.name, rhs, expr.line, expr.col)
-            if isinstance(expr, A.Index):
-                return A.IndexAssign(expr, rhs, expr.line, expr.col)
-            if isinstance(expr, A.FieldAccess):
-                return A.FieldAssign(expr, rhs, expr.line, expr.col)
-            raise ForgeError("assignment target must be a variable, an index, or a field",
-                             expr.line, expr.col)
-        self.expect_op(";")
-        return A.ExprStmt(expr, tok.line, tok.col)
+        return self._parse_assign_tail(expr, tok)
 
     def parse_expr(self):
         # Ranges bind loosest: `1 + 2..3 + 4` is (1 + 2)..(3 + 4).

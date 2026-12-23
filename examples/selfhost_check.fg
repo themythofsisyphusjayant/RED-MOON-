@@ -3007,6 +3007,26 @@ fn ovl_lookup(c: HChecker, fn_name: str, n: Node) -> str {
     return "";
 }
 
+// Site-only lookup (any containing function): tail-call
+// dump knows the mangled impl name, while check-time sites
+// record under the plain method name.
+fn ovl_lookup_site(c: HChecker, n: Node) -> str {
+    let suffix: str = "~" + qasida_itoa(n.line) + "~" + qasida_itoa(n.col) + "~" + n.name;
+    let mut found: str = "";
+    let mut i: int = 0;
+    while i < len(c.ovl_sites) {
+        let site: str = c.ovl_sites[i];
+        if len(site) >= len(suffix) && substr(site, len(site) - len(suffix), len(suffix)) == suffix {
+            if found != "" && found != c.ovl_chosen[i] {
+                return "";
+            }
+            found = c.ovl_chosen[i];
+        }
+        i = i + 1;
+    }
+    return found;
+}
+
 
 // ---------- Top-500 #108: extension methods ----------
 // All-A design, mirror of forge_lang/checker.py: impl
@@ -3284,6 +3304,73 @@ fn ext_sig(receiver: str, name: str, cand: OvlCand) -> str {
     return out + ") -> " + cand.ret;
 }
 
+// ---------- Top-500 #109: operator overloading ----------
+// All-A design, mirror of forge_lang/checker.py: named
+// methods inside impl, no new syntax. a + b desugars to
+// a.add(b) (sub/mul/div/rem likewise, unary - to neg,
+// == to eq returning bool with != as not eq, ordering
+// through one cmp returning int), resolved exact-match
+// on (left type, operator, right type) by the ordinary
+// real+extension method resolution. Structs only:
+// built-in scalar/str/array meanings are fixed and an
+// operator-named method on a non-struct receiver is a
+// named error. No implicit conversions, no automatic
+// commuted form, && / || never overloadable. Compound
+// assignment is parser desugar to a = a + b. Mangling
+// reuses the method/extension schemes: a lone real
+// operator method is Struct__add; an overloaded real
+// group (add(Vec2) beside add(int)) and extension
+// operator methods use __qasida_ext__... per signature.
+// Each pass re-resolves (the #108 pattern), so checker,
+// infer and codegen agree without a shared stamp.
+
+fn op_method_name(op: str) -> str {
+    if op == "+" { return "add"; }
+    if op == "-" { return "sub"; }
+    if op == "*" { return "mul"; }
+    if op == "/" { return "div"; }
+    if op == "%" { return "rem"; }
+    if op == "==" || op == "!=" { return "eq"; }
+    if op == "<" || op == "<=" || op == ">" || op == ">=" { return "cmp"; }
+    return "";
+}
+
+fn op_arity(name: str) -> int {
+    if name == "neg" { return 0; }
+    if name == "add" || name == "sub" || name == "mul" || name == "div" || name == "rem" || name == "eq" || name == "cmp" { return 1; }
+    return -1;
+}
+
+// How many real methods share (struct, name) in prog.
+fn op_group_count(prog: Node, sname: str, mname: str) -> int {
+    let mut count: int = 0;
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 6 && n.name == sname {
+            let mut j: int = 0;
+            while j < len(n.kids) {
+                if n.kids[j].name == mname {
+                    count = count + 1;
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+// Mangled name of one real method node: Struct__method,
+// or the extension mangling for an overloaded operator
+// group (Python parity).
+fn op_real_mangled(prog: Node, sname: str, m: Node) -> str {
+    if op_arity(m.name) >= 0 && op_group_count(prog, sname, m.name) > 1 {
+        return ext_mangle(sname, m.name, ext_node_params(m), []);
+    }
+    return sname + "__" + m.name;
+}
+
 // Rewrite extension impls into appended FuncDefs (see
 // header). Idempotent: a transformed program has no
 // extension impls left.
@@ -3374,6 +3461,18 @@ fn ext_transform_prog(prog: Node) -> Node {
                 }
                 if m.name == "drop" {
                     fail_at(m.line, m.col, "drop is a destructor hook, not an extension method in v1 (define it in the struct's own file)");
+                }
+                // Top-500 #109 (F3): operator methods live
+                // on structs only; an operator-named method
+                // with the operator arity on a built-in
+                // receiver redefines a fixed meaning.
+                let mut recv_base: str = split_tparams(receiver)[0];
+                let recv_lt: int = find_lt(receiver);
+                if recv_lt >= 0 {
+                    recv_base = substr(receiver, 0, recv_lt);
+                }
+                if op_arity(m.name) >= 0 && len(params) - 1 == op_arity(m.name) && !str_in_arr(recv_base, struct_names) {
+                    fail_at(m.line, m.col, "operator method '" + m.name + "' cannot be defined on built-in type '" + receiver + "' in v1: built-in operator meanings are fixed and cannot be redefined (operator overloading is for structs only)");
                 }
                 let ident: str = ext_identity(receiver, m.name, params, tparams);
                 let mut dup: int = -1;
@@ -3627,12 +3726,20 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
                     pi = pi + 1;
                 }
                 enc = enc + "=>" + m.sval;
+                // Top-500 #109: operator methods may overload
+                // by exact parameter types; identical
+                // signatures and every other name keep the
+                // duplicate-method error.
+                let new_params: str = split(split(enc, ":")[1], "=>")[0];
                 let mut dseen: int = 0;
                 while dseen < len(c.method_structs) {
                     if c.method_structs[dseen] == sname {
                         let dsig: [str] = split(c.method_sigs[dseen], ":");
                         if len(dsig) >= 1 && dsig[0] == m.name {
-                            fail_at(m.line, m.col, "duplicate method '" + m.name + "' for struct '" + sname + "'");
+                            let old_params: str = split(dsig[1], "=>")[0];
+                            if op_arity(m.name) < 0 || old_params == new_params {
+                                fail_at(m.line, m.col, "duplicate method '" + m.name + "' for struct '" + sname + "'");
+                            }
                         }
                     }
                     dseen = dseen + 1;
@@ -3830,7 +3937,21 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
                         if isig == "" {
                             fail_at(d.line, d.col, "impl of trait '" + tname + "' for '" + sname + "' is missing method '" + mname + "'");
                         }
-                        if isig != tsig {
+                        // #109: an operator overload group may
+                        // span impl blocks; any entry matching
+                        // the trait signature conforms.
+                        let mut conforms: bool = isig == tsig;
+                        let mut cfi: int = 0;
+                        while cfi < len(c.method_structs) {
+                            if c.method_structs[cfi] == sname {
+                                let cfsig: [str] = split(c.method_sigs[cfi], ":");
+                                if len(cfsig) == 2 && cfsig[0] == mname && cfsig[1] == tsig {
+                                    conforms = true;
+                                }
+                            }
+                            cfi = cfi + 1;
+                        }
+                        if !conforms {
                             // The mismatching method's position.
                             let mut ml: int = d.line;
                             let mut mc: int = d.col;
@@ -4154,12 +4275,28 @@ fn check_method_call(c0: HChecker, n: Node) -> COut {
         }
         return check_sig_args(c, n, sig);
     }
-    // Top-500 #108: real + extension resolution. Exact
-    // match over the real method of that name (if any)
-    // plus every visible extension whose receiver pattern
-    // unifies with rt, under the #107 rules. With no
-    // extension candidate in play the legacy messages
-    // below are preserved.
+    return check_method_resolved(c, n, rt, [], "");
+}
+
+// Real + extension method resolution (#108), shared by
+// plain method calls and #109 operator desugaring.
+// pre_types is [] for a plain call (args checked here) or
+// [receiver, arg...] pre-checked types for an operator
+// (operands already checked as BinOp sides; re-checking
+// would double move/capture side effects). op_shown is ""
+// for a plain call or the operator context ("operator '+'
+// on 'Vec2' and 'Vec2'") prefixing resolution errors,
+// Python parity. Exact match over the real methods of
+// that name (an operator overload group under #109) plus
+// every visible extension whose receiver pattern unifies
+// with rt; zero or 2+ matches are errors listing the
+// candidates, never a silent pick.
+fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_shown: str) -> COut {
+    let mut c: HChecker = c0;
+    let mut prefix: str = "";
+    if op_shown != "" {
+        prefix = op_shown + ": ";
+    }
     let mut ext_cands: [OvlCand] = [];
     let mut ext_files: [str] = [];
     let mut fi: int = 0;
@@ -4180,18 +4317,70 @@ fn check_method_call(c0: HChecker, n: Node) -> COut {
         }
         fi = fi + 1;
     }
-    let real_sig: str = method_sig(c, rt, n.name);
-    if len(ext_cands) == 0 {
-        if find_lt(rt) >= 0 {
-            fail_at(n.line, n.col, "no methods on type '" + rt + "' (trait methods need a struct with an impl block)");
+    // Every real signature of this name on rt (#109 group).
+    let mut real_sigs: [str] = [];
+    let mut rsi: int = 0;
+    while rsi < len(c.method_structs) {
+        if c.method_structs[rsi] == rt {
+            let msig: [str] = split(c.method_sigs[rsi], ":");
+            if len(msig) == 2 && msig[0] == n.name {
+                push(real_sigs, msig[1]);
+            }
         }
-        if real_sig == "" {
+        rsi = rsi + 1;
+    }
+    if len(ext_cands) == 0 && len(real_sigs) <= 1 {
+        if len(real_sigs) == 0 {
+            if op_shown != "" {
+                let mut base: str = split_tparams(rt)[0];
+                let lt_pos: int = find_lt(rt);
+                if lt_pos >= 0 {
+                    base = substr(rt, 0, lt_pos);
+                }
+                if n.name == "cmp" {
+                    fail_at(n.line, n.col, op_shown + " needs a cmp method returning int on '" + rt + "' (ordering desugars through cmp in v1; define fn cmp(self, other: " + pre_types[1] + ") -> int in impl " + base + "): struct '" + rt + "' has no method 'cmp'");
+                }
+                let mut sig_hint: str = "fn " + n.name + "(self";
+                if len(pre_types) > 1 {
+                    sig_hint = sig_hint + ", other: " + pre_types[1];
+                }
+                sig_hint = sig_hint + ")";
+                if find_lt(rt) >= 0 || !struct_has_any_method(c, rt) {
+                    fail_at(n.line, n.col, op_shown + " is not defined in v1 (define " + sig_hint + " in impl " + base + "): no methods on type '" + rt + "' (trait methods need a struct with an impl block)");
+                }
+                fail_at(n.line, n.col, op_shown + " is not defined in v1 (define " + sig_hint + " in impl " + base + "): struct '" + rt + "' has no method '" + n.name + "'");
+            }
+            if find_lt(rt) >= 0 {
+                fail_at(n.line, n.col, "no methods on type '" + rt + "' (trait methods need a struct with an impl block)");
+            }
             if !struct_has_any_method(c, rt) {
                 fail_at(n.line, n.col, "no methods on type '" + rt + "' (trait methods need a struct with an impl block)");
             }
             fail_at(n.line, n.col, "struct '" + rt + "' has no method '" + n.name + "'");
         }
-        return check_sig_args(c, n, real_sig);
+        if op_shown == "" {
+            return check_sig_args(c, n, real_sigs[0]);
+        }
+        // Operator on a lone real method: validate against
+        // the pre-checked operand types (Python legacy
+        // single-real errors, operator-prefixed).
+        let parts: [str] = split(real_sigs[0], "=>");
+        let mut want: [str] = [];
+        if parts[0] != "" {
+            want = split(parts[0], "~");
+        }
+        if len(pre_types) - 1 != len(want) {
+            fail_at(n.line, n.col, prefix + "method '" + n.name + "' on '" + rt + "' takes " + qasida_itoa(len(want)) + " arguments, got " + qasida_itoa(len(pre_types) - 1));
+        }
+        let mut wi: int = 0;
+        while wi < len(want) {
+            if !accepts(c, pre_types[wi + 1], want[wi]) && !sized_literal_ok(c, n.kids[wi + 1], want[wi]) && !literal_fits_fixed(n.kids[wi + 1], want[wi]) {
+                fail_at(n.line, n.col, prefix + "method '" + n.name + "' on '" + rt + "' expects " + want[wi] + ", got " + pre_types[wi + 1]);
+            }
+            wi = wi + 1;
+        }
+        c = ovl_record(c, n, rt + "__" + n.name);
+        return COut { c: c, typ: parts[1] };
     }
     // Visibility (F4): same file, direct import, or
     // unknown file (single source) sees the extension.
@@ -4203,26 +4392,37 @@ fn check_method_call(c0: HChecker, n: Node) -> COut {
         }
         vi = vi + 1;
     }
-    if len(visible) == 0 && real_sig == "" {
-        fail_at(n.line, n.col, "extension method '" + n.name + "' on '" + rt + "' is defined in " + ext_files[0] + " and is not visible here; import that file to use it");
+    if len(visible) == 0 && len(real_sigs) == 0 {
+        fail_at(n.line, n.col, prefix + "extension method '" + n.name + "' on '" + rt + "' is defined in " + ext_files[0] + " and is not visible here; import that file to use it");
     }
-    if len(visible) == 0 {
-        return check_sig_args(c, n, real_sig);
+    if len(visible) == 0 && len(real_sigs) == 1 && op_shown == "" {
+        return check_sig_args(c, n, real_sigs[0]);
     }
-    // Check arg expressions once, then exact-match.
-    let mut arg_types: [str] = [rt];
-    let mut ai: int = 1;
-    while ai < len(n.kids) {
-        let a: COut = check_expr(c, n.kids[ai]);
-        c = a.c;
-        push(arg_types, a.typ);
-        ai = ai + 1;
+    // Arg types: pre-checked for operators, else check
+    // the arg expressions once, then exact-match.
+    let mut arg_types: [str] = pre_types;
+    if len(arg_types) == 0 {
+        arg_types = [rt];
+        let mut ai: int = 1;
+        while ai < len(n.kids) {
+            let a: COut = check_expr(c, n.kids[ai]);
+            c = a.c;
+            push(arg_types, a.typ);
+            ai = ai + 1;
+        }
     }
     let mut cands: [OvlCand] = [];
     let mut cand_is_real: [bool] = [];
-    if real_sig != "" {
-        push(cands, ext_real_cand(rt, real_sig));
+    let mut ri2: int = 0;
+    while ri2 < len(real_sigs) {
+        let mut mangled: str = rt + "__" + n.name;
+        if len(real_sigs) > 1 {
+            let cand_tmp: OvlCand = ext_real_cand(rt, real_sigs[ri2], mangled);
+            mangled = ext_mangle(rt, n.name, cand_tmp.params, []);
+        }
+        push(cands, ext_real_cand(rt, real_sigs[ri2], mangled));
         push(cand_is_real, true);
+        ri2 = ri2 + 1;
     }
     let mut ci: int = 0;
     while ci < len(visible) {
@@ -4232,6 +4432,27 @@ fn check_method_call(c0: HChecker, n: Node) -> COut {
     }
     let matches: [int] = ovl_match_indices(ovl_impl_pairs_checker(c), cands, n.kids, arg_types);
     if len(matches) == 0 {
+        if len(visible) == 0 && len(real_sigs) == 1 {
+            // Operator, lone real, extension invisible:
+            // the legacy single-real error, prefixed.
+            let parts2: [str] = split(real_sigs[0], "=>");
+            let mut want2: [str] = [];
+            if parts2[0] != "" {
+                want2 = split(parts2[0], "~");
+            }
+            if len(arg_types) - 1 != len(want2) {
+                fail_at(n.line, n.col, prefix + "method '" + n.name + "' on '" + rt + "' takes " + qasida_itoa(len(want2)) + " arguments, got " + qasida_itoa(len(arg_types) - 1));
+            }
+            let mut wi2: int = 0;
+            while wi2 < len(want2) {
+                if !accepts(c, arg_types[wi2 + 1], want2[wi2]) {
+                    fail_at(n.line, n.col, prefix + "method '" + n.name + "' on '" + rt + "' expects " + want2[wi2] + ", got " + arg_types[wi2 + 1]);
+                }
+                wi2 = wi2 + 1;
+            }
+            c = ovl_record(c, n, rt + "__" + n.name);
+            return COut { c: c, typ: parts2[1] };
+        }
         let mut shown: str = "";
         let mut si: int = 1;
         while si < len(arg_types) {
@@ -4241,7 +4462,7 @@ fn check_method_call(c0: HChecker, n: Node) -> COut {
             shown = shown + arg_types[si];
             si = si + 1;
         }
-        fail_at(n.line, n.col, "no method '" + n.name + "' on '" + rt + "' matches (" + shown + "); candidates: " + ext_cand_sigs(rt, n.name, cands, cand_is_real));
+        fail_at(n.line, n.col, prefix + "no method '" + n.name + "' on '" + rt + "' matches (" + shown + "); candidates: " + ext_cand_sigs(rt, n.name, cands, cand_is_real));
     }
     if len(matches) > 1 {
         let mut matched: [OvlCand] = [];
@@ -4252,19 +4473,16 @@ fn check_method_call(c0: HChecker, n: Node) -> COut {
             push(matched_real, cand_is_real[matches[mi]]);
             mi = mi + 1;
         }
-        fail_at(n.line, n.col, "call to method '" + n.name + "' on '" + rt + "' is ambiguous; matching methods: " + ext_cand_sigs(rt, n.name, matched, matched_real) + "; candidates: " + ext_cand_sigs(rt, n.name, cands, cand_is_real));
+        fail_at(n.line, n.col, prefix + "call to method '" + n.name + "' on '" + rt + "' is ambiguous; matching methods: " + ext_cand_sigs(rt, n.name, matched, matched_real) + "; candidates: " + ext_cand_sigs(rt, n.name, cands, cand_is_real));
     }
     let chosen: OvlCand = cands[matches[0]];
-    if cand_is_real[matches[0]] {
-        c = ovl_record(c, n, rt + "__" + n.name);
-        return COut { c: c, typ: chosen.ret };
-    }
     c = ovl_record(c, n, chosen.mangled);
     if len(chosen.tparams) > 0 {
         let bound: [str] = ovl_bindings(chosen, n.kids, arg_types);
         return COut { c: c, typ: substitute_type(chosen.ret, chosen.tparams, bound) };
     }
     return COut { c: c, typ: chosen.ret };
+
 }
 
 // Extension candidate from the checker func tables.
@@ -4301,7 +4519,7 @@ fn ext_cand_checker(c: HChecker, i: int) -> OvlCand {
     return OvlCand { mangled: c.func_names[i], params: params, pnames: pnames, defs: defs, variadic: "", tparams: tparams, ret: ret, is_extern: false };
 }
 
-fn ext_real_cand(rt: str, sig: str) -> OvlCand {
+fn ext_real_cand(rt: str, sig: str, mangled: str) -> OvlCand {
     let parts: [str] = split(sig, "=>");
     let mut params: [str] = [rt];
     let mut pnames: [str] = ["self"];
@@ -4320,7 +4538,7 @@ fn ext_real_cand(rt: str, sig: str) -> OvlCand {
         push(defs, false);
         d = d + 1;
     }
-    return OvlCand { mangled: rt + "__real", params: params, pnames: pnames, defs: defs, variadic: "", tparams: [], ret: parts[1], is_extern: false };
+    return OvlCand { mangled: mangled, params: params, pnames: pnames, defs: defs, variadic: "", tparams: [], ret: parts[1], is_extern: false };
 }
 
 fn ext_cand_sigs(rt: str, name: str, cands: [OvlCand], is_real: [bool]) -> str {
@@ -4673,6 +4891,14 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
         if n.name == "-" {
             if o.typ == "int" || o.typ == "float" || is_fixed_int(o.typ) {
                 return COut { c: c, typ: o.typ };
+            }
+            // Top-500 #109: unary - on a struct is neg.
+            if op_is_struct(c, o.typ) {
+                return check_operator(c, "-", o.typ, "", n.kids[0], n.kids[0], n.line, n.col);
+            }
+            let ukind: str = op_reject_kind(c, o.typ);
+            if ukind != "" {
+                fail_at(n.line, n.col, "operator '-' is not supported on " + ukind + " type '" + o.typ + "' in v1 (operator overloading is for structs only)");
             }
             fail_at(n.line, n.col, "unary - needs a number, got " + o.typ);
         }
@@ -6531,6 +6757,99 @@ fn check_builtin_call(c0: HChecker, n: Node) -> COut {
     return COut { c: c, typ: "?" };
 }
 
+// #109: a struct receiver (plain or generic
+// instantiation) may define operator methods.
+fn op_is_struct(c: HChecker, t: str) -> bool {
+    let mut base: str = t;
+    let lt_pos: int = find_lt(t);
+    if lt_pos >= 0 {
+        base = substr(t, 0, lt_pos);
+    }
+    return str_in_arr(base, c.struct_names);
+}
+
+// #109 named v1 receiver kinds, or "" if none.
+fn op_reject_kind(c: HChecker, t: str) -> str {
+    if is_opaque_type(t) {
+        return "opaque";
+    }
+    let mut base: str = t;
+    let lt_pos: int = find_lt(t);
+    if lt_pos >= 0 {
+        base = substr(t, 0, lt_pos);
+    }
+    if str_in_arr(base, c.enum_names) {
+        return "enum";
+    }
+    if is_union_type(t) {
+        return "union";
+    }
+    if is_tuple(t) {
+        return "tuple";
+    }
+    if starts_with(t, "[") {
+        return "array";
+    }
+    return "";
+}
+
+// Resolve a struct operator to its method (#109), mirror
+// of checker.py _check_operator. rt is "" for unary neg.
+// Operands are already checked; resolution is the ordinary
+// method resolution over a synthetic MethodCall sharing
+// the operand nodes. The chosen callee is recorded under
+// both the synthetic method node and the operator node so
+// error-set/effect walkers can join it.
+fn check_operator(c0: HChecker, op: str, lt: str, rt: str, ln: Node, rn: Node, line: int, col: int) -> COut {
+    let mut c: HChecker = c0;
+    if c.contract_clause != "" {
+        fail_at(line, col, "operator methods are not supported in contract clauses in v1 (clauses must be pure; compare the fields instead)");
+    }
+    let mut method: str = "neg";
+    let mut shown: str = "operator '-' on '" + lt + "'";
+    let mut synth: Node = new_node(33, line, col);
+    let mut pre_types: [str] = [lt];
+    if rt == "" {
+        synth.name = method;
+        synth.kids = [ln];
+    } else {
+        method = op_method_name(op);
+        shown = "operator '" + op + "' on '" + lt + "' and '" + rt + "'";
+        synth.name = method;
+        synth.kids = [ln, rn];
+        push(pre_types, rt);
+    }
+    let r: COut = check_method_resolved(c, synth, lt, pre_types, shown);
+    c = r.c;
+    let chosen: str = ovl_lookup(c, c.current_fn, synth);
+    if chosen != "" {
+        let mut op_node: Node = new_node(40, line, col);
+        if rt == "" {
+            op_node.kind = 41;
+            op_node.name = "-";
+        } else {
+            op_node.name = op;
+        }
+        c = ovl_record(c, op_node, chosen);
+    }
+    if method == "eq" {
+        if r.typ != "bool" {
+            fail_at(line, col, shown + " needs the eq method on '" + lt + "' to return bool, got " + r.typ);
+        }
+        return COut { c: c, typ: "bool" };
+    }
+    if method == "cmp" {
+        if r.typ != "int" {
+            fail_at(line, col, shown + " needs the cmp method on '" + lt + "' to return int, got " + r.typ);
+        }
+        return COut { c: c, typ: "bool" };
+    }
+    if r.typ == "void" {
+        fail_at(line, col, shown + " needs the " + method + " method on '" + lt + "' to return a value, got void");
+    }
+    return COut { c: c, typ: r.typ };
+}
+
 // BinOp literal adaptation (Python check_binop preamble): when
 // one side is a fixed type and the other is an integer literal,
 // the literal adapts to the fixed type when it fits. Returns the
@@ -6582,6 +6901,32 @@ fn binop_combine(c0: HChecker, op: str, lt: str, rt: str, ln: Node, rn: Node, li
     let adapted: str = binop_adapt(op, lt, rt, ln, rn);
     if adapted != "" {
         return COut { c: c, typ: adapted };
+    }
+    // Top-500 #109: struct operator overloading (mirror of
+    // checker.py check_binop). Struct left resolves through
+    // its operator method; struct right with non-struct
+    // left is the named no-commuted-form limit;
+    // enum/opaque/union/tuple/array receivers are named v1
+    // rejections. && / || are never overloadable.
+    if op_method_name(op) != "" {
+        if op_is_struct(c, lt) {
+            return check_operator(c, op, lt, rt, ln, rn, line, col);
+        }
+        if op_is_struct(c, rt) {
+            let mut rbase: str = rt;
+            let rlt: int = find_lt(rt);
+            if rlt >= 0 {
+                rbase = substr(rt, 0, rlt);
+            }
+            fail_at(line, col, "operator '" + op + "' on '" + lt + "' and '" + rt + "' is not defined in v1: there is no automatic commuted form (define the operator method on '" + rbase + "' and put the struct on the left)");
+        }
+        let rkind: str = op_reject_kind(c, lt);
+        if rkind != "" && !(rkind == "enum" && (op == "==" || op == "!=") && lt == rt) {
+            fail_at(line, col, "operator '" + op + "' is not supported on " + rkind + " type '" + lt + "' in v1 (operator overloading is for structs only)");
+        }
+    }
+    if (op == "&&" || op == "||") && op_is_struct(c, lt) {
+        fail_at(line, col, "operator '" + op + "' is not overloadable in v1 (short-circuit operators keep their built-in bool meaning; got '" + lt + "')");
     }
     // Arithmetic: int/float (mixed int+float promotes to float
     // only via explicit cast in Qasida, so both must match).
@@ -9581,6 +9926,14 @@ fn es_expr(c0: HChecker, n: Node) -> ESOut {
         return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
     }
     if n.kind == 40 {
+        // Top-500 #109: a resolved operator joins its
+        // callee like a method call (Python parity).
+        if op_method_name(n.name) != "" && ovl_lookup(c, c.current_fn, n) != "" {
+            let mut synth: Node = new_node(33, n.line, n.col);
+            synth.name = op_method_name(n.name);
+            synth.kids = n.kids;
+            return es_methodcall(c, synth);
+        }
         let l: ESOut = es_expr(c, n.kids[0]);
         c = l.c;
         let r: ESOut = es_expr(c, n.kids[1]);
@@ -9588,6 +9941,12 @@ fn es_expr(c0: HChecker, n: Node) -> ESOut {
         return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
     }
     if n.kind == 41 {
+        if n.name == "-" && ovl_lookup(c, c.current_fn, n) != "" {
+            let mut synth: Node = new_node(33, n.line, n.col);
+            synth.name = "neg";
+            synth.kids = n.kids;
+            return es_methodcall(c, synth);
+        }
         let o: ESOut = es_expr(c, n.kids[0]);
         c = o.c;
         return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
@@ -10283,7 +10642,7 @@ fn es_find_fn(prog: Node, key: str) -> Node {
             while j < len(n.kids) {
                 let m: Node = n.kids[j];
                 let msp: [str] = split_tparams(m.name);
-                if n.name + "__" + msp[0] == key && msp[1] == "" {
+                if op_real_mangled(prog, n.name, m) == key && msp[1] == "" {
                     return m;
                 }
                 j = j + 1;
@@ -10327,7 +10686,7 @@ fn es_infer(c0: HChecker, prog: Node, dump: bool) -> HChecker {
                 let m: Node = n.kids[j];
                 let msp: [str] = split_tparams(m.name);
                 if msp[1] == "" && !m.bval && len(m.kids) > 0 && m.kids[len(m.kids) - 1].kind == 9 {
-                    push(keys, n.name + "__" + msp[0]);
+                    push(keys, op_real_mangled(prog, n.name, m));
                 }
                 j = j + 1;
             }
@@ -10591,6 +10950,22 @@ fn tc_walk_expr(c0: HChecker, n: Node, tail: bool, fn_name: str) -> HChecker {
         }
         return c;
     }
+    if n.kind == 40 || n.kind == 41 {
+        // Top-500 #109: a resolved operator in tail position
+        // is a tail call to its method (Python parity).
+        if tail {
+            let chosen_op: str = ovl_lookup_site(c, n);
+            if chosen_op != "" {
+                eprintln("tail call: fn " + fn_name + " " + qasida_itoa(n.line) + ":" + qasida_itoa(n.col) + " " + chosen_op);
+            }
+        }
+        let mut i: int = 0;
+        while i < len(n.kids) {
+            c = tc_walk_expr(c, n.kids[i], false, fn_name);
+            i = i + 1;
+        }
+        return c;
+    }
     if n.kind == 47 {
         // Lambda: the body is the last kid; its own tail context.
         let body: Node = n.kids[len(n.kids) - 1];
@@ -10710,7 +11085,7 @@ fn tc_dump(c0: HChecker, prog: Node) -> HChecker {
                 let msp: [str] = split_tparams(m.name);
                 if msp[1] == "" && !m.bval && len(m.kids) > 0 && m.kids[len(m.kids) - 1].kind == 9 {
                     let body: Node = m.kids[len(m.kids) - 1];
-                    c = tc_walk_block(c, body, true, n.name + "__" + msp[0]);
+                    c = tc_walk_block(c, body, true, op_real_mangled(prog, n.name, m));
                 }
                 j = j + 1;
             }
@@ -15129,6 +15504,28 @@ fn effect_arith_safe(n: Node, facts: [ContractFact]) -> bool {
 fn effect_binop(state0: EffectState, n: Node, lt: str, rt: str, facts: [ContractFact]) -> EffectOut {
     let mut state: EffectState = state0;
     let op: str = n.name;
+    // Top-500 #109: a resolved operator joins its callee
+    // effect/capability summary like a method call.
+    if op_method_name(op) != "" {
+        let chosen_op: str = ovl_lookup(state.c, state.c.current_fn, n);
+        if chosen_op != "" {
+            state = effect_add_callee(state, chosen_op);
+            state = effect_cap_call(state, chosen_op);
+            state = effect_join(state, effect_summary(state, chosen_op), "operator '" + op + "'", n);
+            if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" {
+                return EffectOut { state: state, typ: "bool" };
+            }
+            let fsig_op: str = func_sig(state.c, chosen_op);
+            if fsig_op != "" {
+                return EffectOut { state: state, typ: es_sig_ret(fsig_op) };
+            }
+            let msig_op: str = method_sig(state.c, lt, op_method_name(op));
+            if msig_op != "" {
+                return EffectOut { state: state, typ: es_sig_ret(msig_op) };
+            }
+            return EffectOut { state: state, typ: lt };
+        }
+    }
     if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" {
         return EffectOut { state: state, typ: "bool" };
     }
@@ -15195,6 +15592,10 @@ fn effect_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
             let cond: Node = n.kids[0];
             if cond.kind == 28 && cond.bval {
                 proved = true;
+            } else if (cond.kind == 40 || cond.kind == 41) && ovl_lookup_site(state.c, cond) != "" {
+                // Top-500 #109: user eq/cmp is not assumed
+                // reflexive/arithmetic by the prover.
+                proved = false;
             } else if effect_prove(cond, facts) {
                 proved = true;
             }
@@ -15492,6 +15893,24 @@ fn effect_expr(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
         state = o.state;
         if n.name == "!" {
             return EffectOut { state: state, typ: "bool" };
+        }
+        // Top-500 #109: resolved neg joins its callee.
+        if n.name == "-" {
+            let chosen_neg: str = ovl_lookup(state.c, state.c.current_fn, n);
+            if chosen_neg != "" {
+                state = effect_add_callee(state, chosen_neg);
+                state = effect_cap_call(state, chosen_neg);
+                state = effect_join(state, effect_summary(state, chosen_neg), "operator '-'", n);
+                let fsig_neg: str = func_sig(state.c, chosen_neg);
+                if fsig_neg != "" {
+                    return EffectOut { state: state, typ: es_sig_ret(fsig_neg) };
+                }
+                let msig_neg: str = method_sig(state.c, o.typ, "neg");
+                if msig_neg != "" {
+                    return EffectOut { state: state, typ: es_sig_ret(msig_neg) };
+                }
+                return EffectOut { state: state, typ: o.typ };
+            }
         }
         if n.name == "-" && o.typ != "float" && !effect_neg_safe(n, o.typ, facts) {
             state = effect_join(state, 2, "arithmetic operation '-'", n);
@@ -15947,7 +16366,7 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool, dump_caps: bool) -> Effec
             let mut j: int = 0;
             while j < len(impl_node.kids) {
                 let m: Node = impl_node.kids[j];
-                let key: str = impl_node.name + "__" + m.name;
+                let key: str = op_real_mangled(prog, impl_node.name, m);
                 if effect_entry_index(state, key) < 0 {
                     push(state.names, key);
                     push(state.nodes, m);

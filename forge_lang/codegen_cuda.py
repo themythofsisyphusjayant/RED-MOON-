@@ -442,6 +442,12 @@ class CudaGen:
     # Structural expression typing (v1 subset). Deterministic for
     # the subset; anything outside it is a named error.
     # ------------------------------------------------------------------
+    def _reject_operator(self, node):
+        # #109: struct operator methods are not CUDA v1.
+        if getattr(node, "resolved", None):
+            self._err("operator methods are not supported by "
+                      "the CUDA backend in v1", node)
+
     def _expr_type(self, node, ftypes, fn):
         if isinstance(node, A.IntLit):
             return "int"
@@ -465,6 +471,7 @@ class CudaGen:
                 self._err(f"cannot index a value of type '{bt}'", node)
             return et
         if isinstance(node, A.BinOp):
+            self._reject_operator(node)
             if node.op in ("<", "<=", ">", ">=", "==", "!=", "&&", "||",
                            "and", "or"):
                 return "bool"
@@ -480,6 +487,7 @@ class CudaGen:
                     "CUDA backend in v1", node)
             return lt
         if isinstance(node, A.UnaryOp):
+            self._reject_operator(node)
             if node.op == "!":
                 return "bool"
             return self._expr_type(node.expr, ftypes, fn)
