@@ -123,16 +123,49 @@ void qas_q8_0_quantize(const float *src, uint8_t *dst, int64_t n) {
 
 #if defined(__AVX2__) && defined(__FMA__)
 #include <immintrin.h>
+#include <stdlib.h>
 
-static inline float qas_hsum256_ps(__m256 v) {
-    __m128 lo = _mm256_castps256_ps128(v);
-    __m128 hi = _mm256_extractf128_ps(v, 1);
-    __m128 s = _mm_add_ps(lo, hi);
-    __m128 shuf = _mm_movehdup_ps(s);
-    __m128 sums = _mm_add_ps(s, shuf);
-    shuf = _mm_movehl_ps(shuf, sums);
-    sums = _mm_add_ss(sums, shuf);
-    return _mm_cvtss_f32(sums);
+typedef struct {
+    float d;
+    int8_t qs[32];
+} QasBlockQ8;
+
+static inline int32_t qas_hsum256_epi32(__m256i v) {
+    __m128i lo = _mm256_castsi256_si128(v);
+    __m128i hi = _mm256_extracti128_si256(v, 1);
+    __m128i s = _mm_add_epi32(lo, hi);
+    s = _mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(1, 0, 3, 2)));
+    s = _mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(2, 3, 0, 1)));
+    return _mm_cvtsi128_si32(s);
+}
+
+static inline int32_t qas_dot_s8_s8_32(__m256i a, __m256i b) {
+    /* _mm256_maddubs_epi16 wants (unsigned, signed): flip signs via sign_epi8. */
+    __m256i ax = _mm256_sign_epi8(a, a);
+    __m256i sy = _mm256_sign_epi8(b, a);
+    __m256i p16 = _mm256_maddubs_epi16(ax, sy);
+    __m256i p32 = _mm256_madd_epi16(p16, _mm256_set1_epi16(1));
+    return qas_hsum256_epi32(p32);
+}
+
+static void qas_quantize_x_q8(const float *x, QasBlockQ8 *dst, int64_t nblocks) {
+    for (int64_t b = 0; b < nblocks; b++) {
+        const float *xb = x + b * 32;
+        float amax = 0.0f;
+        for (int i = 0; i < 32; i++) {
+            float a = fabsf(xb[i]);
+            if (a > amax) amax = a;
+        }
+        float d = amax / 127.0f;
+        float id = d > 0.0f ? 1.0f / d : 0.0f;
+        dst[b].d = d;
+        for (int i = 0; i < 32; i++) {
+            int32_t q = (int32_t)lrintf(xb[i] * id);
+            if (q > 127) q = 127;
+            if (q < -127) q = -127;
+            dst[b].qs[i] = (int8_t)q;
+        }
+    }
 }
 #endif
 
@@ -140,28 +173,33 @@ void qas_q8_0_matvec(const uint8_t *w_q8, const float *x, float *out,
                      int64_t rows, int64_t cols) {
     int64_t blocks_per_row = cols / 32;
     int64_t row_bytes = blocks_per_row * 34;
+#if defined(__AVX2__) && defined(__FMA__)
+    QasBlockQ8 stack_x[128];
+    QasBlockQ8 *xq = (blocks_per_row <= 128)
+        ? stack_x
+        : (QasBlockQ8 *)malloc(sizeof(QasBlockQ8) * (size_t)blocks_per_row);
+    if (xq) {
+        qas_quantize_x_q8(x, xq, blocks_per_row);
+        for (int64_t r = 0; r < rows; r++) {
+            const uint8_t *row = w_q8 + r * row_bytes;
+            float sum = 0.0f;
+            for (int64_t b = 0; b < blocks_per_row; b++) {
+                const uint8_t *blk = row + b * 34;
+                uint16_t dh = (uint16_t)blk[0] | ((uint16_t)blk[1] << 8);
+                __m256i vw = _mm256_loadu_si256((const __m256i *)(blk + 2));
+                __m256i vx = _mm256_loadu_si256((const __m256i *)xq[b].qs);
+                int32_t idot = qas_dot_s8_s8_32(vw, vx);
+                sum += (qas_f16_to_f32(dh) * xq[b].d) * (float)idot;
+            }
+            out[r] = sum;
+        }
+        if (xq != stack_x) free(xq);
+        return;
+    }
+#endif
     for (int64_t r = 0; r < rows; r++) {
         const uint8_t *row = w_q8 + r * row_bytes;
         float sum = 0.0f;
-#if defined(__AVX2__) && defined(__FMA__)
-        __m256 acc = _mm256_setzero_ps();
-        for (int64_t b = 0; b < blocks_per_row; b++) {
-            const uint8_t *blk = row + b * 34;
-            uint16_t dh = (uint16_t)blk[0] | ((uint16_t)blk[1] << 8);
-            __m256 vd = _mm256_set1_ps(qas_f16_to_f32(dh));
-            const uint8_t *qs = blk + 2;
-            const float *xb = x + b * 32;
-            __m256 bacc = _mm256_setzero_ps();
-            for (int i = 0; i < 32; i += 8) {
-                __m128i raw = _mm_loadl_epi64((const __m128i *)(qs + i));
-                __m256 fqs = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(raw));
-                __m256 fx = _mm256_loadu_ps(xb + i);
-                bacc = _mm256_fmadd_ps(fqs, fx, bacc);
-            }
-            acc = _mm256_fmadd_ps(vd, bacc, acc);
-        }
-        sum = qas_hsum256_ps(acc);
-#else
         for (int64_t b = 0; b < blocks_per_row; b++) {
             const uint8_t *blk = row + b * 34;
             uint16_t dh = (uint16_t)blk[0] | ((uint16_t)blk[1] << 8);
@@ -173,7 +211,6 @@ void qas_q8_0_matvec(const uint8_t *w_q8, const float *x, float *out,
             }
             sum += d * bsum;
         }
-#endif
         out[r] = sum;
     }
 }
@@ -210,32 +247,38 @@ void qas_q4_0_matvec(const uint8_t *w_q4, const float *x, float *out,
                      int64_t rows, int64_t cols) {
     int64_t blocks_per_row = cols / 32;
     int64_t row_bytes = blocks_per_row * 18;
+#if defined(__AVX2__) && defined(__FMA__)
+    QasBlockQ8 stack_x[128];
+    QasBlockQ8 *xq = (blocks_per_row <= 128)
+        ? stack_x
+        : (QasBlockQ8 *)malloc(sizeof(QasBlockQ8) * (size_t)blocks_per_row);
+    if (xq) {
+        const __m128i mask4 = _mm_set1_epi8(0x0f);
+        const __m256i off8 = _mm256_set1_epi8(8);
+        qas_quantize_x_q8(x, xq, blocks_per_row);
+        for (int64_t r = 0; r < rows; r++) {
+            const uint8_t *row = w_q4 + r * row_bytes;
+            float sum = 0.0f;
+            for (int64_t b = 0; b < blocks_per_row; b++) {
+                const uint8_t *blk = row + b * 18;
+                uint16_t dh = (uint16_t)blk[0] | ((uint16_t)blk[1] << 8);
+                __m128i p = _mm_loadu_si128((const __m128i *)(blk + 2));
+                __m128i lo = _mm_and_si128(p, mask4);
+                __m128i hi = _mm_and_si128(_mm_srli_epi16(p, 4), mask4);
+                __m256i w8 = _mm256_sub_epi8(_mm256_set_m128i(hi, lo), off8);
+                __m256i vx = _mm256_loadu_si256((const __m256i *)xq[b].qs);
+                int32_t idot = qas_dot_s8_s8_32(w8, vx);
+                sum += (qas_f16_to_f32(dh) * xq[b].d) * (float)idot;
+            }
+            out[r] = sum;
+        }
+        if (xq != stack_x) free(xq);
+        return;
+    }
+#endif
     for (int64_t r = 0; r < rows; r++) {
         const uint8_t *row = w_q4 + r * row_bytes;
         float sum = 0.0f;
-#if defined(__AVX2__) && defined(__FMA__)
-        const __m256i mask_lo = _mm256_set1_epi32(0x0f);
-        const __m256i offset8 = _mm256_set1_epi32(8);
-        __m256 acc = _mm256_setzero_ps();
-        for (int64_t b = 0; b < blocks_per_row; b++) {
-            const uint8_t *blk = row + b * 18;
-            uint16_t dh = (uint16_t)blk[0] | ((uint16_t)blk[1] << 8);
-            __m256 vd = _mm256_set1_ps(qas_f16_to_f32(dh));
-            const uint8_t *qs = blk + 2;
-            const float *xb = x + b * 32;
-            __m256 bacc = _mm256_setzero_ps();
-            for (int i = 0; i < 16; i += 8) {
-                __m128i raw = _mm_loadl_epi64((const __m128i *)(qs + i));
-                __m256i bytes32 = _mm256_cvtepu8_epi32(raw);
-                __m256i qlo = _mm256_sub_epi32(_mm256_and_si256(bytes32, mask_lo), offset8);
-                __m256i qhi = _mm256_sub_epi32(_mm256_srli_epi32(bytes32, 4), offset8);
-                bacc = _mm256_fmadd_ps(_mm256_cvtepi32_ps(qlo), _mm256_loadu_ps(xb + i), bacc);
-                bacc = _mm256_fmadd_ps(_mm256_cvtepi32_ps(qhi), _mm256_loadu_ps(xb + i + 16), bacc);
-            }
-            acc = _mm256_fmadd_ps(vd, bacc, acc);
-        }
-        sum = qas_hsum256_ps(acc);
-#else
         for (int64_t b = 0; b < blocks_per_row; b++) {
             const uint8_t *blk = row + b * 18;
             uint16_t dh = (uint16_t)blk[0] | ((uint16_t)blk[1] << 8);
@@ -249,7 +292,6 @@ void qas_q4_0_matvec(const uint8_t *w_q4, const float *x, float *out,
             }
             sum += d * bsum;
         }
-#endif
         out[r] = sum;
     }
 }

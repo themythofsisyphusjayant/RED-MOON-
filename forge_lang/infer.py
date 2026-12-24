@@ -576,7 +576,7 @@ _EXPR_WALKERS = {
 _BUILTIN_RET_TYPES = {
     **dict.fromkeys((
         "len", "clock_micros", "panicked_tasks", "last_errno", "abs",
-        "parse_int", "run_command", "alloc_count", "free_count",
+        "parse_int", "run_command", "run_command_argv", "alloc_count", "free_count",
         "arr_alloc_count", "arr_free_count", "refcount", "weak_new",
         "mmap_open", "mmap_get", "mmap_grow", "mmap_get32", "peek32",
         "csr_read", "ecall", "ecall3", "wrapping_add", "wrapping_sub",

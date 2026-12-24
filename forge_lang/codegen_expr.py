@@ -1439,6 +1439,13 @@ class CodegenExprMixin:
                                   [self.gen_expr(expr.args[0])])
 
 
+    def _gen_call_run_command_argv(self, expr):
+        a = self.gen_expr(expr.args[0])
+        b = self.gen_expr(expr.args[1])
+        return self._builtin_call(expr, ["forge_run_command_argv(", ", ", ")"],
+                                  [a, b])
+
+
     def _gen_call_split(self, expr):
         a = self.gen_expr(expr.args[0])
         b = self.gen_expr(expr.args[1])
@@ -1735,6 +1742,7 @@ _CALL_BUILTIN_HANDLERS = {
     "parse_float": CodegenExprMixin._gen_call_parse_float,
     "parse_int": CodegenExprMixin._gen_call_parse_int,
     "run_command": CodegenExprMixin._gen_call_run_command,
+    "run_command_argv": CodegenExprMixin._gen_call_run_command_argv,
     "split": CodegenExprMixin._gen_call_split,
     "join": CodegenExprMixin._gen_call_join,
     "substr": CodegenExprMixin._gen_call_substr,

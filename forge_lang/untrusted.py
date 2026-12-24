@@ -40,7 +40,7 @@ SOURCES = {
 # (run_command for shell/mail/push, write/rename for delete-ish
 # file effects, http_respond for sending).
 SINKS = {
-    "run_command", "write_file", "write_bytes", "rename",
+    "run_command", "run_command_argv", "write_file", "write_bytes", "rename",
     "mkdir", "symlink", "chmod", "chown", "http_respond",
     "http_respond_status", "mmap_set", "mmap_set32",
     "poke32", "csr_write", "ecall", "ecall3",

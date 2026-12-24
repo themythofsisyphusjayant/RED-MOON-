@@ -27,8 +27,8 @@ jobs:
             ext: ".exe"
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Emit and build hosted compiler (${{ matrix.target }})
@@ -47,7 +47,7 @@ jobs:
           ./"$OUT" --version
           ./"$OUT" check examples/hello2.fg || { rc=$?; echo "smoke check failed with rc=$rc"; exit $rc; }
           python3 -c "import hashlib, pathlib; p=pathlib.Path('$OUT'); pathlib.Path('$OUT.sha256').write_text(hashlib.sha256(p.read_bytes()).hexdigest() + '  $OUT\n')"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: qasida-hosted-${{ matrix.target }}
           path: |
@@ -60,8 +60,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Run release quality gates
@@ -86,7 +86,7 @@ jobs:
           /tmp/qasida_wheel_venv/bin/qasida --version
           /tmp/qasida_wheel_venv/bin/qasida check examples/hello2.fg
       - name: Download prebuilt hosted binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-binaries
           merge-multiple: true

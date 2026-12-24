@@ -114,9 +114,11 @@ Measured on Linux x86_64 (`cc -O3 -march=native`, `libopenblas0-pthread 0.3.26`,
 |---|---:|---:|---:|---:|
 | `f32` scalar | 4,194,304 B | 1.00× | 1,598.0 µs | `-0.7200` |
 | `f32` OpenBLAS (`cblas_sgemv`) | 4,194,304 B | 1.00× | **94.7 µs** (16.87×) | `-0.7200` |
-| `Q8_0` portable scalar | 1,114,112 B | **3.76× smaller** | 1,609.4 µs | `-0.7226` |
-| `Q8_0` AVX2+FMA (`-mavx2 -mfma`) | 1,114,112 B | **3.76× smaller** | **473.3 µs** (3.40× vs scalar) | `max_diff=1.43e-06` |
-| `Q4_0` portable scalar | 589,824 B | **7.11× smaller** | 1,488.1 µs | `-0.7207` |
-| `Q4_0` AVX2+FMA (`-mavx2 -mfma`) | 589,824 B | **7.11× smaller** | **448.1 µs** (3.32× vs scalar) | `max_diff=1.43e-06` |
+| `Q8_0` portable scalar | 1,114,112 B | **3.76× smaller** | 1,476.8 µs | `-0.7226` |
+| `Q8_0` AVX2+FMA (float inner) | 1,114,112 B | **3.76× smaller** | 473.3 µs (3.40× vs prior scalar) | `max_diff=1.43e-06` |
+| `Q8_0` AVX2 int-dot (`_mm256_maddubs_epi16`) | 1,114,112 B | **3.76× smaller** | **410.6 µs** (3.60× vs scalar) | `max_diff=0.0406` |
+| `Q4_0` portable scalar | 589,824 B | **7.11× smaller** | 1,483.7 µs | `-0.7207` |
+| `Q4_0` AVX2+FMA (float inner) | 589,824 B | **7.11× smaller** | 448.1 µs (3.32× vs prior scalar) | `max_diff=1.43e-06` |
+| `Q4_0` AVX2 int-dot (`_mm256_maddubs_epi16`) | 589,824 B | **7.11× smaller** | **383.2 µs** (3.87× vs scalar) | `max_diff=0.0422` |
 
-*Honest note:* `Q8_0`/`Q4_0` kernels now include `#if defined(__AVX2__) && defined(__FMA__)` float-FMA SIMD fast paths (15-run median, Intel Xeon @ 2.00 GHz; **3.40×** / **3.32×** faster than portable scalar with `max_diff=1.43e-06`), alongside full GGML memory compression (`3.76×` / `7.11×`). They do **not** yet use AVX2 integer dot-product (`_mm256_madd_epi16`/VNNI) or ARM NEON intrinsics, so OpenBLAS `cblas_sgemv` (`94.7 µs`) remains ~4.7×–5.0× faster for unquantized CPU matvec. Real external SLM checkpoints (e.g. SmolLM/Qwen GGUF) and `llama.cpp` head-to-head comparisons are **not** run in this offline CI VM.
+*Honest note:* `Q8_0`/`Q4_0` kernels now use `#if defined(__AVX2__) && defined(__FMA__)` integer dot-product intrinsics (`_mm256_maddubs_epi16` + `_mm256_madd_epi16`) with per-call dynamic Q8 activation quantization (20-run median, Intel Xeon @ 2.00 GHz; **3.60×** / **3.87×** faster than portable scalar, trading ~0.04 max element diff vs f32 activation), alongside full GGML memory compression (`3.76×` / `7.11×`). ARM NEON `vdotq_s32` and AVX-512 VNNI intrinsics are **not** yet implemented (no ARM/VNNI test hardware in this VM), so OpenBLAS `cblas_sgemv` (`94.7 µs`) remains ~4.0×–4.3× faster for unquantized CPU matvec. Real external SLM checkpoints (e.g. SmolLM/Qwen GGUF) and `llama.cpp` head-to-head comparisons are **not** run in this offline CI VM.

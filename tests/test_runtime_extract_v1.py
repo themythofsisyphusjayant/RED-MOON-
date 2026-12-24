@@ -91,13 +91,17 @@ def main():
     if _fg_string(hosted, "cg_freestanding_header") != freestanding:
         failures.append("hosted cg_freestanding_header() != "
                         "runtime/freestanding.h (re-run gen_codegen_header.py)")
+    import hashlib
+    want_hh = hashlib.sha256((native + "\0" + freestanding).encode("utf-8")).hexdigest()[:16]
+    if _fg_string(hosted, "cg_header_hash") != want_hh:
+        failures.append("hosted cg_header_hash() != sha256(native.h + freestanding.h)[:16]")
     if failures:
         print(f"FAIL: {len(failures)} failure(s)")
         for f in failures:
             print(f"  - {f}")
         return 1
     print("PASS: runtime extraction parity (loader == .h files == "
-          "generated C == hosted header)")
+          "generated C == hosted header + sha256 hash)")
     return 0
 
 

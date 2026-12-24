@@ -9,6 +9,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <sys/types.h>
+#include <process.h>
 #else
 #include <sys/socket.h>
 #include <netdb.h>
@@ -891,13 +892,82 @@ static void forge_mmap_close(long long id) {
     e->alive = 0;
 }
 #else
-static long long forge_mmap_open(const char *path) { (void)path; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); return -1; }
-static long long forge_mmap_get(long long id, long long i) { (void)id; (void)i; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); return 0; }
-static void forge_mmap_set(long long id, long long i, long long v) { (void)id; (void)i; (void)v; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); }
-static void forge_mmap_close(long long id) { (void)id; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); }
-static long long forge_mmap_grow(long long id, long long new_len) { (void)id; (void)new_len; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); return -1; }
-static long long forge_mmap_get32(long long id, long long i) { (void)id; (void)i; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); return 0; }
-static void forge_mmap_set32(long long id, long long i, long long v) { (void)id; (void)i; (void)v; forge_fail("mmap is not supported on Windows in v1", FORGE_FAIL_OTHER); }
+#include <windows.h>
+typedef struct { void *ptr; long long len; HANDLE hFile; HANDLE hMap; int alive; int rw; } ForgeMmapEntry;
+static ForgeMmapEntry *forge_mmap_table = NULL;
+static long long forge_mmap_len = 0;
+static long long forge_mmap_cap = 0;
+static long long forge_mmap_open(const char *path) {
+    int rw = 1;
+    HANDLE hFile = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED) {
+        rw = 0;
+        hFile = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ,
+                            NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    }
+    if (hFile == INVALID_HANDLE_VALUE) forge_fail("mmap: cannot open file", FORGE_FAIL_OTHER);
+    LARGE_INTEGER sz;
+    if (!GetFileSizeEx(hFile, &sz)) { CloseHandle(hFile); forge_fail("mmap: cannot stat file", FORGE_FAIL_OTHER); }
+    if (sz.QuadPart == 0) { CloseHandle(hFile); forge_fail("mmap: cannot map an empty file", FORGE_FAIL_OTHER); }
+    HANDLE hMap = CreateFileMappingA(hFile, NULL, rw ? PAGE_READWRITE : PAGE_READONLY, 0, 0, NULL);
+    if (!hMap) { CloseHandle(hFile); forge_fail("mmap: mapping failed", FORGE_FAIL_OTHER); }
+    void *ptr = MapViewOfFile(hMap, rw ? FILE_MAP_ALL_ACCESS : FILE_MAP_READ, 0, 0, 0);
+    if (!ptr) { CloseHandle(hMap); CloseHandle(hFile); forge_fail("mmap: mapping failed", FORGE_FAIL_OTHER); }
+    if (forge_mmap_len >= forge_mmap_cap) {
+        long long nc = forge_mmap_cap ? forge_mmap_cap * 2 : 8;
+        ForgeMmapEntry *nt = (ForgeMmapEntry *)realloc(forge_mmap_table, sizeof(ForgeMmapEntry) * (size_t)nc);
+        if (!nt) { UnmapViewOfFile(ptr); CloseHandle(hMap); CloseHandle(hFile); forge_fail("out of memory", FORGE_FAIL_OOM); }
+        forge_mmap_table = nt; forge_mmap_cap = nc;
+    }
+    ForgeMmapEntry *e = &forge_mmap_table[forge_mmap_len];
+    e->ptr = ptr; e->len = (long long)sz.QuadPart; e->hFile = hFile; e->hMap = hMap; e->alive = 1; e->rw = rw;
+    return forge_mmap_len++;
+}
+static long long forge_mmap_get(long long id, long long i) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (i < 0 || i >= e->len) forge_fail("mmap index out of bounds", FORGE_FAIL_BOUNDS);
+    return (long long)((unsigned char *)e->ptr)[i];
+}
+static void forge_mmap_set(long long id, long long i, long long v) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (!e->rw) forge_fail("mmap: mapping is read-only", FORGE_FAIL_OTHER);
+    if (i < 0 || i >= e->len) forge_fail("mmap index out of bounds", FORGE_FAIL_BOUNDS);
+    ((unsigned char *)e->ptr)[i] = (unsigned char)(v & 0xFF);
+}
+static long long forge_mmap_grow(long long id, long long new_len) {
+    (void)id; (void)new_len;
+    forge_fail("mmap: grow is not supported on Windows yet", FORGE_FAIL_OTHER);
+    return -1;
+}
+static long long forge_mmap_get32(long long id, long long i) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (i < 0 || i > e->len - 4) forge_fail("mmap index out of bounds", FORGE_FAIL_BOUNDS);
+    unsigned char *b = (unsigned char *)e->ptr + i;
+    return (long long)((uint32_t)b[0] | ((uint32_t)b[1] << 8) |
+                       ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24));
+}
+static void forge_mmap_set32(long long id, long long i, long long v) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: unknown mapping", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    if (!e->rw) forge_fail("mmap: mapping is read-only", FORGE_FAIL_OTHER);
+    if (i < 0 || i > e->len - 4) forge_fail("mmap index out of bounds", FORGE_FAIL_BOUNDS);
+    unsigned char *b = (unsigned char *)e->ptr + i;
+    uint32_t w = (uint32_t)(v & 0xFFFFFFFFLL);
+    b[0] = (unsigned char)(w & 0xFF); b[1] = (unsigned char)((w >> 8) & 0xFF);
+    b[2] = (unsigned char)((w >> 16) & 0xFF); b[3] = (unsigned char)((w >> 24) & 0xFF);
+}
+static void forge_mmap_close(long long id) {
+    if (id < 0 || id >= forge_mmap_len || !forge_mmap_table[id].alive) forge_fail("mmap: already closed", FORGE_FAIL_OTHER);
+    ForgeMmapEntry *e = &forge_mmap_table[id];
+    UnmapViewOfFile(e->ptr);
+    CloseHandle(e->hMap);
+    CloseHandle(e->hFile);
+    e->alive = 0;
+}
 #endif
 
 static double forge_parse_float(const char *s) {
@@ -921,9 +991,7 @@ static long long forge_parse_int(const char *s) {
 // (system()), unsandboxed, with the program's full privileges: any
 // part of `cmd` built from untrusted input is a shell-injection
 // hole (e.g. run_command("ls " + user_input)). Never pass untrusted
-// strings here; prefer fixed command strings. A safe argv-based
-// alternative (run_command_argv, no shell) is a follow-up slice: it
-// needs checker + infer + codegen + hosted parity, not a one-line fix.
+// strings here; prefer run_command_argv(prog, args) below.
 static int forge_run_command(const char *cmd) {
 #ifndef _WIN32
     int rc = system(cmd);
@@ -932,6 +1000,37 @@ static int forge_run_command(const char *cmd) {
     return -1;
 #else
     return system(cmd);
+#endif
+}
+
+// Shell-free argv process runner: executes `prog` directly with `args`
+// (no /bin/sh or cmd.exe interpretation). Returns child exit status
+// (0-255), or -1 on fork/spawn/signal failure.
+static int forge_run_command_argv(const char *prog, ForgeStrArray args) {
+    size_t n = (size_t)args.len;
+    char **argv = (char **)malloc(sizeof(char *) * (n + 2));
+    if (!argv) forge_fail("out of memory", FORGE_FAIL_OOM);
+    argv[0] = (char *)prog;
+    for (size_t i = 0; i < n; i++) argv[i + 1] = args.data[i];
+    argv[n + 1] = NULL;
+#ifndef _WIN32
+    pid_t pid = fork();
+    if (pid < 0) { free(argv); return -1; }
+    if (pid == 0) {
+        execvp(prog, argv);
+        _exit(127);
+    }
+    free(argv);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return -1;
+#else
+    intptr_t rc = _spawnvp(_P_WAIT, prog, (const char *const *)argv);
+    free(argv);
+    return rc < 0 ? -1 : (int)rc;
 #endif
 }
 

@@ -7854,6 +7854,13 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         g = aout.g;
         return cg_builtin_call(g, e, ["forge_run_command(", ")"], [aout.code], -1);
     }
+    if e.name == "run_command_argv" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        return cg_builtin_call(g, e, ["forge_run_command_argv(", ", ", ")"], [aout.code, bout.code], -1);
+    }
     if e.name == "split" {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = aout.g;

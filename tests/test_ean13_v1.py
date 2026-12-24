@@ -28,7 +28,7 @@ MODES = (("hosted", []), ("python", ["--python"]))
 
 
 def run(args, cwd):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, check=False, cwd=cwd, capture_output=True, text=True)
 
 
 def check(name, ok, detail=""):

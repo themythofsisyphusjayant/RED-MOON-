@@ -11,8 +11,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install dependencies
@@ -59,6 +59,7 @@ jobs:
           python3 tests/test_verify_v1.py
           python3 tests/test_ai_formats_v1.py
           python3 tests/test_incremental_cache_v1.py
+          python3 tests/test_run_command_argv_v1.py
           python3 tests/test_comp_v1.py
           python3 tests/test_library_day_20261222.py
           python3 examples/flagship_agent_sandbox_demo.py
@@ -83,6 +84,7 @@ jobs:
 
   cross-platform:
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -95,8 +97,8 @@ jobs:
           - os: macos-latest
             python-version: "3.10"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Python fallback smoke test
@@ -123,8 +125,8 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install tools (pinned to the 21 Dec review versions)

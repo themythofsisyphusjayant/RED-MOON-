@@ -104,7 +104,7 @@ BUILTIN_LEVEL = {
     "fail": 2, "fail_compile": 2, "assert": 2,
     "read_file": 2, "read_bytes": 2, "readdir": 2,
     "readlink": 2, "parse_int": 2, "parse_float": 2,
-    "substr": 2, "abs": 2, "run_command": 2, "try_call": 2,
+    "substr": 2, "abs": 2, "run_command": 2, "run_command_argv": 2, "try_call": 2,
     "http_get": 2, "http_listen": 2, "http_accept": 2,
     "http_read_request": 2, "http_respond": 2,
     "http_respond_status": 2, "http_close": 2,
@@ -155,7 +155,7 @@ BUILTIN_CAPABILITY = {
     "http_accept": "net", "http_read_request": "net",
     "http_respond": "net", "http_respond_status": "net",
     "http_close": "net",
-    "run_command": "process", "args": "process",
+    "run_command": "process", "run_command_argv": "process", "args": "process",
     "parallel_dot": "process", "parallel_matmul": "process",
 }
 ALL_CAPABILITIES = frozenset(CAPABILITIES)
@@ -181,7 +181,7 @@ BUILTIN_RET = {
     "read_bytes": "[int]", "write_bytes": "bool",
     "file_exists": "bool", "args": "[str]",
     "parse_int": "int", "parse_float": "float",
-    "run_command": "int", "split": "[str]", "join": "str",
+    "run_command": "int", "run_command_argv": "int", "split": "[str]", "join": "str",
     "substr": "str", "trim": "str", "starts_with": "bool",
     "ends_with": "bool", "http_get": "str",
     "http_listen": "int", "http_accept": "int",

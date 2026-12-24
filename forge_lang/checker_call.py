@@ -743,6 +743,15 @@ class CheckerCallMixin:
         return "int"
 
 
+    def _check_call_run_command_argv(self, call):
+        if (len(call.args) != 2
+                or self.check_expr(call.args[0]) != "str"
+                or self.check_expr(call.args[1]) != "[str]"):
+            raise ForgeError("run_command_argv() takes (str, [str])",
+                             call.line, call.col)
+        return "int"
+
+
     def _check_call_parse_float(self, call):
         if len(call.args) != 1 or self.check_expr(call.args[0]) != "str":
             raise ForgeError("parse_float() takes exactly one str argument",
@@ -1092,6 +1101,7 @@ _CALL_BUILTIN_HANDLERS = {
     "args": CheckerCallMixin._check_call_args,
     "parse_int": CheckerCallMixin._check_call_parse_int,
     "run_command": CheckerCallMixin._check_call_run_command,
+    "run_command_argv": CheckerCallMixin._check_call_run_command_argv,
     "parse_float": CheckerCallMixin._check_call_parse_float,
     "split": CheckerCallMixin._check_call_split,
     "join": CheckerCallMixin._check_call_join,

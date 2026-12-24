@@ -1101,6 +1101,7 @@ _WASM_UNSUPPORTED_BUILTINS = {
     **dict.fromkeys(("print", "println", "push", "fail", "assert"),
                     "wasm: {name}() is statement-only"),
     "run_command": "wasm: run_command() needs a shell, which WASM does not expose",
+    "run_command_argv": "wasm: run_command_argv() needs process spawning, which WASM does not expose",
     "panicked_tasks": "wasm: panicked_tasks() needs threads, which WASM does not expose",
     "last_errno": "wasm: last_errno() needs errno, which WASM does not expose",
     **dict.fromkeys((

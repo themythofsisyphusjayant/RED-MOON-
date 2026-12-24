@@ -422,14 +422,21 @@ fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflo
     if debug {
         dbg = 1;
     }
-    let hl: int = len(cg_header()) + len(cg_freestanding_header());
-    let mut k1: int = cache_mix(27182818, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, hl, 1000003);
-    let mut k2: int = cache_mix(314159265, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, hl, 999983);
+    let hh: str = cg_header_hash();
+    let mut hmix: int = 0;
+    let mut hi: int = 0;
+    while hi < len(hh) {
+        let ch: str = substr(hh, hi, 1);
+        hmix = (hmix * 33 + ord_hex(ch)) & 2147483647;
+        hi = hi + 1;
+    }
+    let mut k1: int = cache_mix(16180339, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, hmix, 1000003);
+    let mut k2: int = cache_mix(271828182, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, hmix, 999983);
     return [k1, k2];
 }
 
-// Fingerprint prefix: version + epoch + flags + header length.
-// Bump "step6p" on ANY hosted-compiler change (see the rule above).
+// Fingerprint prefix: version + epoch + flags + header SHA-256 prefix.
+// Bump "step6q" on ANY hosted-compiler change (see the rule above).
 // #47 backtraces: the debug flag joins the prefix (|dbg=0/1) so
 // old entries (no dbg segment) miss and debug/release entries
 // never validate against each other.
@@ -450,8 +457,28 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
     if debug {
         dbg = 1;
     }
-    let hl: int = len(cg_header()) + len(cg_freestanding_header());
-    return "QASIDA6|2.4.0|step6p|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hl=" + qasida_itoa(hl) + "|";
+    let hh: str = cg_header_hash();
+    return "QASIDA6|2.4.0|step6q|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hh=" + hh + "|";
+}
+
+fn ord_hex(ch: str) -> int {
+    if ch == "0" { return 0; }
+    if ch == "1" { return 1; }
+    if ch == "2" { return 2; }
+    if ch == "3" { return 3; }
+    if ch == "4" { return 4; }
+    if ch == "5" { return 5; }
+    if ch == "6" { return 6; }
+    if ch == "7" { return 7; }
+    if ch == "8" { return 8; }
+    if ch == "9" { return 9; }
+    if ch == "a" { return 10; }
+    if ch == "b" { return 11; }
+    if ch == "c" { return 12; }
+    if ch == "d" { return 13; }
+    if ch == "e" { return 14; }
+    if ch == "f" { return 15; }
+    return 16;
 }
 
 // Best-effort file write for cache files: try the write, and if
