@@ -1,0 +1,51 @@
+fn upc_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn upc_check_digit(eleven: str) -> int {
+    if len(eleven) != 11 {
+        fail("upc_check_digit: need exactly 11 digits");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 11 {
+        let d: int = upc_digit(substr(eleven, i, 1));
+        if d < 0 {
+            fail("upc_check_digit: non-digit character");
+        }
+        if i % 2 == 0 {
+            total = total + d * 3;
+        } else {
+            total = total + d;
+        }
+        i = i + 1;
+    }
+    return (10 - total % 10) % 10;
+}
+
+fn upc_valid(code: str) -> bool {
+    if len(code) != 12 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < 12 {
+        if upc_digit(substr(code, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return upc_digit(substr(code, 11, 1)) == upc_check_digit(substr(code, 0, 11));
+}
+
+fn upc_complete(eleven: str) -> str {
+    let alpha: str = "0123456789";
+    return eleven + alpha[upc_check_digit(eleven)];
+}

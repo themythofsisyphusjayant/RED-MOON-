@@ -1,0 +1,77 @@
+fn vigenere_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn vigenere_key_shifts(key: str) -> [int] {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    if len(key) == 0 {
+        fail("vigenere: empty key");
+    }
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(key) {
+        let c: str = substr(key, i, 1);
+        let u: int = vigenere_index(c, upper);
+        let l: int = vigenere_index(c, lower);
+        if u >= 0 {
+            push(out, u);
+        } else if l >= 0 {
+            push(out, l);
+        } else {
+            fail("vigenere: key must be letters only");
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn vigenere_apply(s: str, key: str, sign: int) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let shifts: [int] = vigenere_key_shifts(key);
+    let mut out: str = "";
+    let mut ki: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let u: int = vigenere_index(c, upper);
+        let l: int = vigenere_index(c, lower);
+        if u >= 0 || l >= 0 {
+            let mut k: int = sign * shifts[ki % len(shifts)];
+            ki = ki + 1;
+            if u >= 0 {
+                let mut v: int = (u + k) % 26;
+                if v < 0 {
+                    v = v + 26;
+                }
+                out = out + upper[v];
+            } else {
+                let mut v: int = (l + k) % 26;
+                if v < 0 {
+                    v = v + 26;
+                }
+                out = out + lower[v];
+            }
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn vigenere_encode(s: str, key: str) -> str {
+    return vigenere_apply(s, key, 1);
+}
+
+fn vigenere_decode(s: str, key: str) -> str {
+    return vigenere_apply(s, key, 0 - 1);
+}

@@ -1,0 +1,7 @@
+import "vigenere.fg";
+
+fn main() {
+    println(vigenere_encode("ATTACKATDAWN", "LEMON"));
+    println(vigenere_decode("LXFOPVEFRNHR", "LEMON"));
+    println(vigenere_encode("Attack at dawn!", "lemon"));
+}

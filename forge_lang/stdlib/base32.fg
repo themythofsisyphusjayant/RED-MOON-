@@ -1,0 +1,118 @@
+fn base32_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("base32: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn base32_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, base32_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn base32_val(c: str) -> int {
+    let alpha: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut j: int = 0;
+    while j < 32 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn base32_encode_bytes(data: [int]) -> str {
+    let alpha: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut out: str = "";
+    let mut acc: int = 0;
+    let mut nbits: int = 0;
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("base32_encode_bytes: byte out of range 0-255");
+        }
+        acc = acc << 8 | b;
+        nbits = nbits + 8;
+        while nbits >= 5 {
+            nbits = nbits - 5;
+            out = out + alpha[acc >> nbits & 31];
+        }
+        acc = acc & (1 << nbits) - 1;
+    }
+    if nbits > 0 {
+        out = out + alpha[acc << 5 - nbits & 31];
+    }
+    while len(out) % 8 != 0 {
+        out = out + "=";
+    }
+    return out;
+}
+
+fn base32_encode_str(s: str) -> str {
+    return base32_encode_bytes(base32_str_bytes(s));
+}
+
+fn base32_decode(s: str) -> [int] {
+    if len(s) % 8 != 0 {
+        fail("base32_decode: length must be a multiple of 8");
+    }
+    let mut pad: int = 0;
+    let mut i: int = len(s) - 1;
+    while i >= 0 && substr(s, i, 1) == "=" {
+        pad = pad + 1;
+        i = i - 1;
+    }
+    if pad != 0 && pad != 1 && pad != 3 && pad != 4 && pad != 6 {
+        fail("base32_decode: illegal padding count");
+    }
+    let mut out: [int] = [];
+    let mut acc: int = 0;
+    let mut nbits: int = 0;
+    let mut j: int = 0;
+    while j < len(s) - pad {
+        let v: int = base32_val(substr(s, j, 1));
+        if v < 0 {
+            fail("base32_decode: character outside A-Z2-7");
+        }
+        acc = acc << 5 | v;
+        nbits = nbits + 5;
+        if nbits >= 8 {
+            nbits = nbits - 8;
+            push(out, acc >> nbits & 255);
+            acc = acc & (1 << nbits) - 1;
+        }
+        j = j + 1;
+    }
+    return out;
+}
+
+fn base32_decode_str(s: str) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let data: [int] = base32_decode(s);
+    let mut out: str = "";
+    for b in data {
+        if b == 10 {
+            out = out + "\n";
+        } else {
+            if b < 32 || b > 126 {
+                fail("base32_decode_str: byte is not printable ASCII");
+            }
+            out = out + substr(t, b - 32, 1);
+        }
+    }
+    return out;
+}

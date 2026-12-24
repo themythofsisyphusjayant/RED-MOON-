@@ -1,0 +1,95 @@
+fn roman_from_int(n: int) -> str {
+    if n < 1 || n > 3999 {
+        fail("roman_from_int: value out of range 1-3999");
+    }
+    let vals: [int] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+    let syms: [str] = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"];
+    let mut out: str = "";
+    let mut rest: int = n;
+    let mut i: int = 0;
+    while i < len(vals) {
+        while rest >= vals[i] {
+            out = out + syms[i];
+            rest = rest - vals[i];
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn roman_char_value(c: str) -> int {
+    if c == "I" {
+        return 1;
+    }
+    if c == "V" {
+        return 5;
+    }
+    if c == "X" {
+        return 10;
+    }
+    if c == "L" {
+        return 50;
+    }
+    if c == "C" {
+        return 100;
+    }
+    if c == "D" {
+        return 500;
+    }
+    if c == "M" {
+        return 1000;
+    }
+    return -1;
+}
+
+fn roman_to_int(s: str) -> int {
+    if len(s) == 0 {
+        fail("roman_to_int: empty string");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let v: int = roman_char_value(substr(s, i, 1));
+        if v < 0 {
+            fail("roman_to_int: character outside IVXLCDM");
+        }
+        if i + 1 < len(s) && roman_char_value(substr(s, i + 1, 1)) > v {
+            total = total - v;
+        } else {
+            total = total + v;
+        }
+        i = i + 1;
+    }
+    if total < 1 || total > 3999 || roman_from_int(total) != s {
+        fail("roman_to_int: not a canonical roman numeral");
+    }
+    return total;
+}
+
+fn roman_valid(s: str) -> bool {
+    if len(s) == 0 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(s) {
+        if roman_char_value(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    let mut total: int = 0;
+    let mut j: int = 0;
+    while j < len(s) {
+        let v: int = roman_char_value(substr(s, j, 1));
+        if j + 1 < len(s) && roman_char_value(substr(s, j + 1, 1)) > v {
+            total = total - v;
+        } else {
+            total = total + v;
+        }
+        j = j + 1;
+    }
+    if total < 1 || total > 3999 {
+        return false;
+    }
+    return roman_from_int(total) == s;
+}

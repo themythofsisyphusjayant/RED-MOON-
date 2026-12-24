@@ -1,0 +1,67 @@
+fn crc32_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("crc32: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn crc32_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, crc32_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn crc32_begin() -> int {
+    return 4294967295;
+}
+
+fn crc32_update(state: int, data: [int]) -> int {
+    if state < 0 || state > 4294967295 {
+        fail("crc32_update: state out of 32-bit range");
+    }
+    let mut crc: int = state;
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("crc32_update: byte out of range 0-255");
+        }
+        crc = crc ^ b;
+        let mut k: int = 0;
+        while k < 8 {
+            if crc % 2 == 1 {
+                crc = crc >> 1 ^ 3988292384;
+            } else {
+                crc = crc >> 1;
+            }
+            k = k + 1;
+        }
+    }
+    return crc & 4294967295;
+}
+
+fn crc32_finish(state: int) -> int {
+    if state < 0 || state > 4294967295 {
+        fail("crc32_finish: state out of 32-bit range");
+    }
+    return (state ^ 4294967295) & 4294967295;
+}
+
+fn crc32_of_bytes(data: [int]) -> int {
+    return crc32_finish(crc32_update(crc32_begin(), data));
+}
+
+fn crc32_of_str(s: str) -> int {
+    return crc32_of_bytes(crc32_str_bytes(s));
+}

@@ -1,0 +1,20 @@
+import "varint.fg";
+
+fn print_bytes(data: [int]) {
+    let mut i: int = 0;
+    while i < len(data) {
+        println(data[i]);
+        i = i + 1;
+    }
+}
+
+fn main() {
+    print_bytes(varint_encode(0));
+    print_bytes(varint_encode(300));
+    print_bytes(varint_encode(16384));
+    let d = varint_decode([172, 2, 99]);
+    println(d.0);
+    println(d.1);
+    println(varint_size(16384));
+    println(varint_decode(varint_encode(34359738368)).0);
+}

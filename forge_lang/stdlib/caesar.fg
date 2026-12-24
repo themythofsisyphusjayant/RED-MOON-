@@ -1,0 +1,43 @@
+fn caesar_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn caesar_shift(s: str, shift: int) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut k: int = shift % 26;
+    if k < 0 {
+        k = k + 26;
+    }
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let u: int = caesar_index(c, upper);
+        let l: int = caesar_index(c, lower);
+        if u >= 0 {
+            out = out + upper[(u + k) % 26];
+        } else if l >= 0 {
+            out = out + lower[(l + k) % 26];
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn caesar_encode(s: str, shift: int) -> str {
+    return caesar_shift(s, shift);
+}
+
+fn caesar_decode(s: str, shift: int) -> str {
+    return caesar_shift(s, 0 - shift);
+}

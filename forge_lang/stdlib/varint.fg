@@ -1,0 +1,61 @@
+fn varint_encode(n: int) -> [int] {
+    if n < 0 {
+        fail("varint_encode: negative value (unsigned LEB128)");
+    }
+    let mut out: [int] = [];
+    let mut v: int = n;
+    let mut done: bool = false;
+    while !done {
+        let mut b: int = v & 127;
+        v = v >> 7;
+        if v > 0 {
+            b = b | 128;
+        } else {
+            done = true;
+        }
+        push(out, b);
+    }
+    return out;
+}
+
+fn varint_decode(data: [int]) -> (int, int) {
+    if len(data) == 0 {
+        fail("varint_decode: empty input");
+    }
+    let mut value: int = 0;
+    let mut shift: int = 0;
+    let mut i: int = 0;
+    let mut done: bool = false;
+    while !done {
+        if i >= len(data) {
+            fail("varint_decode: truncated varint");
+        }
+        if i >= 9 {
+            fail("varint_decode: varint longer than 9 bytes");
+        }
+        let b: int = data[i];
+        if b < 0 || b > 255 {
+            fail("varint_decode: byte out of range 0-255");
+        }
+        value = value | (b & 127) << shift;
+        shift = shift + 7;
+        i = i + 1;
+        if (b & 128) == 0 {
+            done = true;
+        }
+    }
+    return (value, i);
+}
+
+fn varint_size(n: int) -> int {
+    if n < 0 {
+        fail("varint_size: negative value (unsigned LEB128)");
+    }
+    let mut size: int = 1;
+    let mut v: int = n >> 7;
+    while v > 0 {
+        size = size + 1;
+        v = v >> 7;
+    }
+    return size;
+}

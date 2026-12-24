@@ -1,0 +1,9 @@
+import "djb2.fg";
+
+fn main() {
+    println(djb2_of_str(""));
+    println(djb2_of_str("a"));
+    println(djb2_of_str("abc"));
+    println(djb2_of_bytes([97, 98, 99]));
+    println(djb2_update(djb2_of_str("ab"), djb2_str_bytes("c")));
+}

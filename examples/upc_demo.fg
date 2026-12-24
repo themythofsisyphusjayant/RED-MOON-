@@ -1,0 +1,9 @@
+import "upc.fg";
+
+fn main() {
+    println(upc_check_digit("03600029145"));
+    println(upc_complete("03600029145"));
+    println(upc_valid("036000291452"));
+    println(upc_valid("036000291453"));
+    println(upc_complete("01234567890"));
+}

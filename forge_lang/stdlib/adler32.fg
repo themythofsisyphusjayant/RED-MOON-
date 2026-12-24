@@ -1,0 +1,52 @@
+fn adler32_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("adler32: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn adler32_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, adler32_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn adler32_update(adler: int, data: [int]) -> int {
+    if adler < 0 || adler > 4294967295 {
+        fail("adler32_update: value out of 32-bit range");
+    }
+    let mut a: int = adler & 65535;
+    let mut b: int = adler >> 16 & 65535;
+    if a >= 65521 || b >= 65521 {
+        fail("adler32_update: component not reduced mod 65521");
+    }
+    for x in data {
+        if x < 0 || x > 255 {
+            fail("adler32_update: byte out of range 0-255");
+        }
+        a = (a + x) % 65521;
+        b = (b + a) % 65521;
+    }
+    return (b << 16) + a;
+}
+
+fn adler32_of_bytes(data: [int]) -> int {
+    return adler32_update(1, data);
+}
+
+fn adler32_of_str(s: str) -> int {
+    return adler32_of_bytes(adler32_str_bytes(s));
+}

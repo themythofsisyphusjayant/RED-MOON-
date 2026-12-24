@@ -1,0 +1,12 @@
+import "isbn13.fg";
+
+fn main() {
+    println(isbn13_check_digit("978030640615"));
+    println(isbn13_complete("978030640615"));
+    println(isbn13_valid("9780306406157"));
+    println(isbn13_valid("9780306406158"));
+    println(isbn13_prefix_valid("9780306406157"));
+    println(isbn13_complete("979109063607"));
+    println(isbn13_valid("9791090636071"));
+    println(isbn13_prefix_valid("9770306406157"));
+}

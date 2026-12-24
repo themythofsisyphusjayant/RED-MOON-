@@ -1,0 +1,150 @@
+fn base58_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("base58: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn base58_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, base58_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn base58_val(c: str) -> int {
+    let alpha: str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let mut j: int = 0;
+    while j < 58 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn base58_set_at(xs: [int], idx: int, v: int) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i == idx {
+            push(out, v);
+        } else {
+            push(out, xs[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn base58_encode_bytes(data: [int]) -> str {
+    let alpha: str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let mut zeros: int = 0;
+    while zeros < len(data) && data[zeros] == 0 {
+        zeros = zeros + 1;
+    }
+    let mut digits: [int] = [];
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("base58_encode_bytes: byte out of range 0-255");
+        }
+        let mut carry: int = b;
+        let mut i: int = 0;
+        while i < len(digits) {
+            carry = carry + 256 * digits[i];
+            digits = base58_set_at(digits, i, carry % 58);
+            carry = carry / 58;
+            i = i + 1;
+        }
+        while carry > 0 {
+            push(digits, carry % 58);
+            carry = carry / 58;
+        }
+    }
+    let mut out: str = "";
+    let mut z: int = 0;
+    while z < zeros {
+        out = out + "1";
+        z = z + 1;
+    }
+    let mut k: int = len(digits) - 1;
+    while k >= 0 {
+        out = out + alpha[digits[k]];
+        k = k - 1;
+    }
+    return out;
+}
+
+fn base58_encode_str(s: str) -> str {
+    return base58_encode_bytes(base58_str_bytes(s));
+}
+
+fn base58_decode(s: str) -> [int] {
+    let mut zeros: int = 0;
+    while zeros < len(s) && substr(s, zeros, 1) == "1" {
+        zeros = zeros + 1;
+    }
+    let mut bytes: [int] = [];
+    let mut j: int = 0;
+    while j < len(s) {
+        let v: int = base58_val(substr(s, j, 1));
+        if v < 0 {
+            fail("base58_decode: character outside the base58 alphabet");
+        }
+        let mut carry: int = v;
+        let mut i: int = 0;
+        while i < len(bytes) {
+            carry = carry + 58 * bytes[i];
+            bytes = base58_set_at(bytes, i, carry % 256);
+            carry = carry / 256;
+            i = i + 1;
+        }
+        while carry > 0 {
+            push(bytes, carry % 256);
+            carry = carry / 256;
+        }
+        j = j + 1;
+    }
+    let mut out: [int] = [];
+    let mut z: int = 0;
+    while z < zeros {
+        push(out, 0);
+        z = z + 1;
+    }
+    let mut k: int = len(bytes) - 1;
+    while k >= 0 {
+        push(out, bytes[k]);
+        k = k - 1;
+    }
+    return out;
+}
+
+fn base58_decode_str(s: str) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let data: [int] = base58_decode(s);
+    let mut out: str = "";
+    for b in data {
+        if b == 10 {
+            out = out + "\n";
+        } else {
+            if b < 32 || b > 126 {
+                fail("base58_decode_str: byte is not printable ASCII");
+            }
+            out = out + substr(t, b - 32, 1);
+        }
+    }
+    return out;
+}

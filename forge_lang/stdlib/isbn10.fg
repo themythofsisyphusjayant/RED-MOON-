@@ -1,0 +1,59 @@
+fn isbn10_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn isbn10_check_value(nine: str) -> int {
+    if len(nine) != 9 {
+        fail("isbn10_check_value: need exactly 9 digits");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 9 {
+        let d: int = isbn10_digit(substr(nine, i, 1));
+        if d < 0 {
+            fail("isbn10_check_value: non-digit character");
+        }
+        total = total + d * (10 - i);
+        i = i + 1;
+    }
+    return (11 - total % 11) % 11;
+}
+
+fn isbn10_check_char(nine: str) -> str {
+    let v: int = isbn10_check_value(nine);
+    if v == 10 {
+        return "X";
+    }
+    let alpha: str = "0123456789";
+    return alpha[v];
+}
+
+fn isbn10_valid(code: str) -> bool {
+    if len(code) != 10 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < 9 {
+        if isbn10_digit(substr(code, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    let mut last: str = substr(code, 9, 1);
+    if last == "x" {
+        last = "X";
+    }
+    return last == isbn10_check_char(substr(code, 0, 9));
+}
+
+fn isbn10_complete(nine: str) -> str {
+    return nine + isbn10_check_char(nine);
+}

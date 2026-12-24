@@ -1,0 +1,11 @@
+import "ean13.fg";
+
+fn main() {
+    println(ean13_check_digit("400638133393"));
+    println(ean13_complete("400638133393"));
+    println(ean13_valid("4006381333931"));
+    println(ean13_valid("4006381333932"));
+    println(ean13_check_digit("590123412345"));
+    println(ean13_valid("5901234123457"));
+    println(ean13_valid("123"));
+}

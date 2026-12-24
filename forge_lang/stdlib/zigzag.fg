@@ -1,0 +1,19 @@
+fn zigzag_encode(n: int) -> int {
+    if n >= 4611686018427387904 || n < 0 - 4611686018427387904 {
+        fail("zigzag_encode: value outside -(2^62) .. 2^62-1");
+    }
+    if n >= 0 {
+        return n * 2;
+    }
+    return (0 - n) * 2 - 1;
+}
+
+fn zigzag_decode(m: int) -> int {
+    if m < 0 {
+        fail("zigzag_decode: negative value is not zigzag");
+    }
+    if m % 2 == 0 {
+        return m / 2;
+    }
+    return 0 - (m + 1) / 2;
+}

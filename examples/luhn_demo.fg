@@ -1,0 +1,9 @@
+import "luhn.fg";
+
+fn main() {
+    println(luhn_check_digit("7992739871"));
+    println(luhn_complete("7992739871"));
+    println(luhn_valid("79927398713"));
+    println(luhn_valid("79927398710"));
+    println(luhn_valid("4242424242424242"));
+}

@@ -1,0 +1,10 @@
+import "hexcolor.fg";
+
+fn main() {
+    println(hexcolor_red("#FF8000"));
+    println(hexcolor_green("#FF8000"));
+    println(hexcolor_blue("#FF8000"));
+    println(hexcolor_normalize("#f80"));
+    println(hexcolor_from_rgb(255, 128, 0));
+    println(hexcolor_valid("#GG0000"));
+}

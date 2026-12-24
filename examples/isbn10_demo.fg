@@ -1,0 +1,10 @@
+import "isbn10.fg";
+
+fn main() {
+    println(isbn10_check_char("030640615"));
+    println(isbn10_complete("030640615"));
+    println(isbn10_valid("0306406152"));
+    println(isbn10_valid("0306406153"));
+    println(isbn10_check_char("097522980"));
+    println(isbn10_valid("097522980X"));
+}

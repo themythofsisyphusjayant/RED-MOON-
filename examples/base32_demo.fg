@@ -1,0 +1,14 @@
+import "base32.fg";
+
+fn main() {
+    println(base32_encode_str(""));
+    println(base32_encode_str("f"));
+    println(base32_encode_str("fo"));
+    println(base32_encode_str("foo"));
+    println(base32_encode_str("foob"));
+    println(base32_encode_str("fooba"));
+    println(base32_encode_str("foobar"));
+    println(base32_decode_str("MZXW6YTBOI======"));
+    println(len(base32_decode("MY======")));
+    println(base32_decode("MY======")[0]);
+}

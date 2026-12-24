@@ -1,0 +1,8 @@
+import "caesar.fg";
+
+fn main() {
+    println(caesar_encode("HELLO", 3));
+    println(caesar_encode("Hello, World!", 3));
+    println(caesar_decode("Khoor, Zruog!", 3));
+    println(caesar_encode("ABC", 0 - 1));
+}

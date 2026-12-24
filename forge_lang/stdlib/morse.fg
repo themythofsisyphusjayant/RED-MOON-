@@ -1,0 +1,103 @@
+fn morse_table() -> [str] {
+    return [".-", "-...", "-.-.", "-..", ".", "..-.", "--.", "....", "..", ".---", "-.-", ".-..", "--", "-.", "---", ".--.", "--.-", ".-.", "...", "-", "..-", "...-", ".--", "-..-", "-.--", "--.."];
+}
+
+fn morse_digit_table() -> [str] {
+    return ["-----", ".----", "..---", "...--", "....-", ".....", "-....", "--...", "---..", "----."];
+}
+
+fn morse_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn morse_encode(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let digits: str = "0123456789";
+    let letters: [str] = morse_table();
+    let nums: [str] = morse_digit_table();
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let mut code: str = "";
+        if c == " " {
+            code = "/";
+        } else {
+            let u: int = morse_index(c, upper);
+            let l: int = morse_index(c, lower);
+            let d: int = morse_index(c, digits);
+            if u >= 0 {
+                code = letters[u];
+            } else if l >= 0 {
+                code = letters[l];
+            } else if d >= 0 {
+                code = nums[d];
+            } else {
+                fail("morse_encode: unsupported character (A-Z, 0-9, space only)");
+            }
+        }
+        if len(out) > 0 {
+            out = out + " ";
+        }
+        out = out + code;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn morse_decode_token(tok: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let digits: str = "0123456789";
+    let letters: [str] = morse_table();
+    let nums: [str] = morse_digit_table();
+    let mut i: int = 0;
+    while i < 26 {
+        if letters[i] == tok {
+            return upper[i];
+        }
+        i = i + 1;
+    }
+    let mut j: int = 0;
+    while j < 10 {
+        if nums[j] == tok {
+            return digits[j];
+        }
+        j = j + 1;
+    }
+    fail("morse_decode: unknown code token");
+    return "";
+}
+
+fn morse_decode(s: str) -> str {
+    if len(s) == 0 {
+        return "";
+    }
+    let mut out: str = "";
+    let mut tok: str = "";
+    let mut i: int = 0;
+    while i <= len(s) {
+        if i == len(s) || substr(s, i, 1) == " " {
+            if len(tok) == 0 {
+                fail("morse_decode: empty token (double space or edge space)");
+            }
+            if tok == "/" {
+                out = out + " ";
+            } else {
+                out = out + morse_decode_token(tok);
+            }
+            tok = "";
+        } else {
+            tok = tok + substr(s, i, 1);
+        }
+        i = i + 1;
+    }
+    return out;
+}

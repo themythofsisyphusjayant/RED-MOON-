@@ -1,0 +1,39 @@
+fn rot13_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn rot13(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let u: int = rot13_index(c, upper);
+        let l: int = rot13_index(c, lower);
+        if u >= 0 {
+            out = out + upper[(u + 13) % 26];
+        } else if l >= 0 {
+            out = out + lower[(l + 13) % 26];
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn rot13_encode(s: str) -> str {
+    return rot13(s);
+}
+
+fn rot13_decode(s: str) -> str {
+    return rot13(s);
+}

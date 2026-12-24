@@ -1,0 +1,17 @@
+import "rle.fg";
+
+fn print_bytes(data: [int]) {
+    let mut i: int = 0;
+    while i < len(data) {
+        println(data[i]);
+        i = i + 1;
+    }
+}
+
+fn main() {
+    print_bytes(rle_encode_bytes([7, 7, 7, 9, 9, 7]));
+    println(rle_run_count([3, 7, 2, 9, 1, 7]));
+    print_bytes(rle_decode_bytes([3, 7, 2, 9, 1, 7]));
+    println(len(rle_encode_bytes([])));
+    println(len(rle_decode_bytes([])));
+}

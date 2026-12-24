@@ -1,0 +1,15 @@
+import "zigzag.fg";
+
+fn main() {
+    println(zigzag_encode(0));
+    println(zigzag_encode(0 - 1));
+    println(zigzag_encode(1));
+    println(zigzag_encode(0 - 2));
+    println(zigzag_encode(2));
+    println(zigzag_decode(0));
+    println(zigzag_decode(1));
+    println(zigzag_decode(2));
+    println(zigzag_decode(3));
+    println(zigzag_decode(4));
+    println(zigzag_decode(zigzag_encode(0 - 123456789)));
+}

@@ -1,0 +1,59 @@
+fn luhn_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn luhn_sum(code: str) -> int {
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(code) {
+        let d: int = luhn_digit(substr(code, len(code) - 1 - i, 1));
+        if d < 0 {
+            fail("luhn_sum: non-digit character");
+        }
+        if i % 2 == 1 {
+            let mut doubled: int = d * 2;
+            if doubled > 9 {
+                doubled = doubled - 9;
+            }
+            total = total + doubled;
+        } else {
+            total = total + d;
+        }
+        i = i + 1;
+    }
+    return total;
+}
+
+fn luhn_valid(code: str) -> bool {
+    if len(code) < 2 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(code) {
+        if luhn_digit(substr(code, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return luhn_sum(code) % 10 == 0;
+}
+
+fn luhn_check_digit(payload: str) -> int {
+    if len(payload) == 0 {
+        fail("luhn_check_digit: empty payload");
+    }
+    return (10 - luhn_sum(payload + "0") % 10) % 10;
+}
+
+fn luhn_complete(payload: str) -> str {
+    let alpha: str = "0123456789";
+    return payload + alpha[luhn_check_digit(payload)];
+}

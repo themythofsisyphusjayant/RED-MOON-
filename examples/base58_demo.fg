@@ -1,0 +1,9 @@
+import "base58.fg";
+
+fn main() {
+    println(base58_encode_str(""));
+    println(base58_encode_str("abc"));
+    println(base58_encode_str("Hello World!"));
+    println(base58_decode_str("2NEpo7TZRRrLZSi2U"));
+    println(base58_encode_bytes([0, 0, 97, 98, 99]));
+}

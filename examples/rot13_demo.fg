@@ -1,0 +1,7 @@
+import "rot13.fg";
+
+fn main() {
+    println(rot13("Hello, World!"));
+    println(rot13("Uryyb, Jbeyq!"));
+    println(rot13("ABCDEFGHIJKLMNOPQRSTUVWXYZ"));
+}

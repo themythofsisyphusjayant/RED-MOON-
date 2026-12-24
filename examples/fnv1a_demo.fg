@@ -1,0 +1,9 @@
+import "fnv1a.fg";
+
+fn main() {
+    println(fnv1a32_of_str(""));
+    println(fnv1a32_of_str("a"));
+    println(fnv1a32_of_str("foobar"));
+    println(fnv1a32_of_bytes([97]));
+    println(fnv1a32_update(fnv1a32_of_str("foo"), fnv1a_str_bytes("bar")));
+}

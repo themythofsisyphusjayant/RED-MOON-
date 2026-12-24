@@ -1,0 +1,10 @@
+import "roman.fg";
+
+fn main() {
+    println(roman_from_int(1994));
+    println(roman_from_int(2026));
+    println(roman_to_int("MCMXCIV"));
+    println(roman_from_int(49));
+    println(roman_valid("XLIX"));
+    println(roman_valid("IIII"));
+}

@@ -1,0 +1,9 @@
+import "morse.fg";
+
+fn main() {
+    println(morse_encode("SOS"));
+    println(morse_encode("HELLO"));
+    println(morse_decode("... --- ..."));
+    println(morse_encode("SOS SOS"));
+    println(morse_decode("... --- ... / ... --- ..."));
+}

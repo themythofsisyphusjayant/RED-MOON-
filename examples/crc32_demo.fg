@@ -1,0 +1,12 @@
+import "crc32.fg";
+
+fn main() {
+    println(crc32_of_str(""));
+    println(crc32_of_str("123456789"));
+    println(crc32_of_str("abc"));
+    println(crc32_of_bytes([97, 98, 99]));
+    let mut state: int = crc32_begin();
+    state = crc32_update(state, crc32_str_bytes("1234"));
+    state = crc32_update(state, crc32_str_bytes("56789"));
+    println(crc32_finish(state));
+}

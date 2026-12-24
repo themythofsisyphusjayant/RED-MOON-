@@ -1,0 +1,75 @@
+fn hexcolor_hexval(c: str) -> int {
+    let alpha: str = "0123456789abcdef";
+    let mut j: int = 0;
+    while j < 16 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    let upper: str = "0123456789ABCDEF";
+    let mut k: int = 0;
+    while k < 16 {
+        if upper[k] == c {
+            return k;
+        }
+        k = k + 1;
+    }
+    return -1;
+}
+
+fn hexcolor_valid(c: str) -> bool {
+    if len(c) != 4 && len(c) != 7 {
+        return false;
+    }
+    if substr(c, 0, 1) != "#" {
+        return false;
+    }
+    let mut i: int = 1;
+    while i < len(c) {
+        if hexcolor_hexval(substr(c, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn hexcolor_channel(c: str, idx: int) -> int {
+    if !hexcolor_valid(c) {
+        fail("hexcolor: malformed color, want #RGB or #RRGGBB");
+    }
+    if len(c) == 4 {
+        let v: int = hexcolor_hexval(substr(c, 1 + idx, 1));
+        return v * 16 + v;
+    }
+    return hexcolor_hexval(substr(c, 1 + idx * 2, 1)) * 16 + hexcolor_hexval(substr(c, 2 + idx * 2, 1));
+}
+
+fn hexcolor_red(c: str) -> int {
+    return hexcolor_channel(c, 0);
+}
+
+fn hexcolor_green(c: str) -> int {
+    return hexcolor_channel(c, 1);
+}
+
+fn hexcolor_blue(c: str) -> int {
+    return hexcolor_channel(c, 2);
+}
+
+fn hexcolor_hex2(v: int) -> str {
+    let alpha: str = "0123456789ABCDEF";
+    return alpha[v / 16] + alpha[v % 16];
+}
+
+fn hexcolor_from_rgb(r: int, g: int, b: int) -> str {
+    if r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255 {
+        fail("hexcolor_from_rgb: channel out of range 0-255");
+    }
+    return "#" + hexcolor_hex2(r) + hexcolor_hex2(g) + hexcolor_hex2(b);
+}
+
+fn hexcolor_normalize(c: str) -> str {
+    return hexcolor_from_rgb(hexcolor_red(c), hexcolor_green(c), hexcolor_blue(c));
+}

@@ -1,0 +1,9 @@
+import "adler32.fg";
+
+fn main() {
+    println(adler32_of_str(""));
+    println(adler32_of_str("Wikipedia"));
+    println(adler32_of_str("abc"));
+    println(adler32_of_bytes([97]));
+    println(adler32_update(adler32_of_str("Wiki"), adler32_str_bytes("pedia")));
+}
