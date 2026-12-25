@@ -425,6 +425,23 @@ static char *forge_concat(const char *a, const char *b) {
     return p;
 }
 
+/* Self-append s = s + x (25 Dec 2026): realloc in place instead
+   of malloc+copy+free on every iteration. glibc realloc extends
+   a growing heap chunk in place in the common case, turning the
+   classic string-builder loop from O(n^2) copying + allocator
+   churn into near-linear. Alias-safe: b may point inside *a
+   (s = s + s), so remember its offset before realloc moves it. */
+static void forge_str_append_inplace(char **a, const char *b) {
+    size_t na = strlen(*a), nb = strlen(b);
+    long long alias_off = -1;
+    if (b >= *a && b <= *a + na) alias_off = (long long)(b - *a);
+    char *p = (char *)realloc(*a, na + nb + 1);
+    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
+    if (alias_off >= 0) b = p + alias_off;
+    memcpy(p + na, b, nb + 1);
+    *a = p;
+}
+
 static long long forge_add(long long a, long long b) {
     long long r;
     if (__builtin_add_overflow(a, b, &r)) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
