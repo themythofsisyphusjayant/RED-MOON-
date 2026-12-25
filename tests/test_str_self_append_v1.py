@@ -1,10 +1,12 @@
 """Self-append peephole (25 Dec 2026): s = s + x / s += x lowers to
 forge_str_append_inplace (realloc) in both compilers; semantics
 unchanged incl. alias s = s + s and fresh-rhs freeing."""
+
 import os
 import subprocess
 import sys
 import tempfile
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = '''
 fn shout() -> str { return "HEY"; }
