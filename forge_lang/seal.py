@@ -67,9 +67,10 @@ def verify(path):
     lines.append(f"size={size} sha256={digest[:16]}...")
     seal_path = path + ".seal"
     if os.path.exists(seal_path):
-        want = dict(
-            line.split("=", 1) for line in
-            open(seal_path).read().strip().splitlines() if "=" in line)
+        with open(seal_path) as f:
+            want = dict(
+                line.split("=", 1) for line in
+                f.read().strip().splitlines() if "=" in line)
         match = hmac.compare_digest(want.get("sha256", ""), digest) \
             and want.get("size") == str(size)
         lines.append("seal: VERIFIED" if match else "seal: TAMPERED")
