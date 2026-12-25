@@ -69,6 +69,74 @@ def emit(program, use_python, out_path):
     return r
 
 
+def _parallel_build_hosted(c_path, out_bin, jobs=4):
+    """Split monolithic emitted C into balanced TUs and compile with -O1 in parallel."""
+    from concurrent.futures import ThreadPoolExecutor
+    with open(c_path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines(keepends=True)
+    split_idx = next(
+        i for i in range(min(6000, len(lines)), len(lines))
+        if lines[i] and lines[i][0] not in " \t}#/*" and not lines[i].startswith("static ")
+        and lines[i].endswith("{\n") and "(" in lines[i]
+    )
+    with tempfile.TemporaryDirectory(prefix="qasida_tu_") as td:
+        hdr_out = []
+        for ln in lines[:split_idx]:
+            if (ln.startswith("static ") and not ln.startswith("static inline")
+                    and "(" not in ln.split("=")[0] and ";" in ln
+                    and ("=" in ln or "[" in ln)):
+                decl = ln.split("=", 1)[0].rstrip() if "=" in ln else ln.rstrip().rstrip(";")
+                decl = decl.replace("static ", "extern ", 1) + ";\n"
+                defn = ln.replace("static ", "", 1)
+                hdr_out.append(f"#ifdef FORGE_DEFINE_GLOBALS\n{defn}#else\n{decl}#endif\n")
+            else:
+                hdr_out.append(ln)
+        with open(os.path.join(td, "common.h"), "w", encoding="utf-8") as f:
+            f.writelines(hdr_out)
+        chunks, cur = [], []
+        for ln in lines[split_idx:]:
+            if (cur and ln and ln[0] not in " \t}#/*" and not ln.startswith("static ")
+                    and ln.endswith("{\n") and "(" in ln):
+                chunks.append(cur)
+                cur = []
+            cur.append(ln)
+        if cur:
+            chunks.append(cur)
+        bins = [[] for _ in range(jobs)]
+        sizes = [0] * jobs
+        ranked = sorted(((sum(len(x) for x in c), c) for c in chunks), key=lambda t: t[0], reverse=True)
+        for sz, c in ranked:
+            k = min(range(jobs), key=lambda i: sizes[i])
+            bins[k].extend(c)
+            sizes[k] += sz
+        tu_paths = []
+        for k in range(jobs):
+            tp = os.path.join(td, f"tu_{k}.c")
+            with open(tp, "w", encoding="utf-8") as f:
+                f.write('#include "common.h"\n')
+                f.writelines(bins[k])
+            tu_paths.append((k, tp, os.path.join(td, f"tu_{k}.o")))
+
+        def _compile(item):
+            k, tp, op = item
+            cmd = ["cc", "-O1", "-std=gnu11", "-pthread", f"-I{td}"]
+            if k == 0:
+                cmd.append("-DFORGE_DEFINE_GLOBALS")
+            cmd += ["-c", tp, "-o", op]
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
+
+        with ThreadPoolExecutor(max_workers=jobs) as ex:
+            results = list(ex.map(_compile, tu_paths))
+        for res in results:
+            if res.returncode != 0:
+                return res
+        objs = [op for _, _, op in tu_paths]
+        return subprocess.run(
+            ["cc", "-O1", "-std=gnu11", "-pthread", "-o", out_bin, *objs, "-lm", "-lssl", "-lcrypto"],
+            capture_output=True, text=True, timeout=600, check=False,
+        )
+
+
 def rebuild():
     print("rebuilding hosted binary from examples/selfhost_cli.fg ...")
     c_path = os.path.join(tempfile.gettempdir(), "qasida-hosted.c")
@@ -79,11 +147,15 @@ def rebuild():
         return False
     with open(c_path, "w", encoding="utf-8") as f:
         f.write(r.stdout)
-    # -O1, not -O2: cc1 -O2 OOM-kills on a 6 GB machine (2.4.0 notes).
-    cc = subprocess.run(
-        ["cc", "-O1", "-std=gnu11", "-pthread", "-o", HOSTED_BIN,
-         c_path, "-lm", "-lssl", "-lcrypto"],
-        capture_output=True, text=True, timeout=1800, check=False)
+    # Parallel 4-TU -O1 build: ~3.5 min instead of >10 min single-threaded.
+    jobs = max(1, min(4, os.cpu_count() or 1))
+    if jobs > 1:
+        cc = _parallel_build_hosted(c_path, HOSTED_BIN, jobs=jobs)
+    else:
+        cc = subprocess.run(
+            ["cc", "-O1", "-std=gnu11", "-pthread", "-o", HOSTED_BIN,
+             c_path, "-lm", "-lssl", "-lcrypto"],
+            capture_output=True, text=True, timeout=1800, check=False)
     if cc.returncode != 0:
         print(f"FAIL: cc -O1 hosted binary:\n{cc.stderr[-2000:]}")
         return False

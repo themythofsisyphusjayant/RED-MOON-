@@ -2016,6 +2016,311 @@ def _apply_loop_exit(stmt, stmts, pos, env):
 
 
 # ------------------------------------------------------------------
+# O3: sound array-element magnitude bounds & bounded-loop additive
+# accumulator overflow elision. Strictly conservative: any aliasing,
+# mutation outside push(), shadowing, param, spawn/defer, or unproven
+# bound drops the proof and preserves every runtime check.
+# ------------------------------------------------------------------
+
+def _o3_collect_decls(fn):
+    """Collect (types, let_counts, banned_names) for a function body."""
+    types = {}
+    let_counts = {}
+    banned = {pname for pname, _ in (getattr(fn, "params", None) or [])}
+    for pname, ptype in (getattr(fn, "params", None) or []):
+        types[pname] = ptype or ""
+    for n in _walk(fn.body):
+        if isinstance(n, A.Let):
+            let_counts[n.name] = let_counts.get(n.name, 0) + 1
+            ann = n.ann or ""
+            if ann:
+                types[n.name] = ann
+            elif isinstance(n.expr, A.IntLit):
+                types.setdefault(n.name, "int")
+        elif isinstance(n, A.For):
+            banned.add(n.name)
+        elif isinstance(n, (A.Spawn, A.Defer)):
+            for v in _walk(n):
+                if isinstance(v, A.Var):
+                    banned.add(v.name)
+    for name, cnt in let_counts.items():
+        if cnt != 1:
+            banned.add(name)
+    return types, let_counts, banned
+
+
+def _o3_expr_mag(expr, arr_mags, var_mags, types):
+    """Return M >= 0 proving |expr| <= M with all intermediate ops in
+    [-INT64_MAX, INT64_MAX] (and safe % divisors), or None."""
+    if isinstance(expr, A.IntLit):
+        return abs(expr.value) if abs(expr.value) <= INT64_MAX else None
+    if isinstance(expr, A.Var):
+        if types.get(expr.name) == "int" and expr.name in var_mags:
+            return var_mags[expr.name]
+        return None
+    if isinstance(expr, A.Index) and isinstance(expr.base, A.Var):
+        return arr_mags.get(expr.base.name)
+    if isinstance(expr, A.UnaryOp) and expr.op == "-":
+        return _o3_expr_mag(expr.expr, arr_mags, var_mags, types)
+    if isinstance(expr, A.BinOp):
+        return _o3_binop_mag(expr, arr_mags, var_mags, types)
+    return None
+
+
+def _o3_binop_mag(node, arr_mags, var_mags, types):
+    if node.op == "%":
+        if isinstance(node.right, A.IntLit) and abs(node.right.value) >= 2 \
+                and abs(node.right.value) <= INT64_MAX:
+            return abs(node.right.value) - 1
+        return None
+    if node.op not in ("+", "-", "*"):
+        return None
+    lm = _o3_expr_mag(node.left, arr_mags, var_mags, types)
+    rm = _o3_expr_mag(node.right, arr_mags, var_mags, types)
+    if lm is None or rm is None:
+        return None
+    if node.op == "*":
+        if lm == 0 or rm == 0:
+            return 0
+        return lm * rm if lm <= INT64_MAX // rm else None
+    return lm + rm if lm + rm <= INT64_MAX else None
+
+
+def _o3_mark_expr_plain(expr, plain):
+    """Add id of every proven BinOp/UnaryOp inside expr to plain.
+    Stop at '%' because its magnitude proof does not bound its dividend."""
+    if isinstance(expr, A.BinOp) and expr.op == "%":
+        plain.add(id(expr))
+        return
+    if isinstance(expr, (A.BinOp, A.UnaryOp)):
+        plain.add(id(expr))
+        for c in _children(expr):
+            _o3_mark_expr_plain(c, plain)
+
+
+def _o3_safe_var_mags(fn, types, banned):
+    """Flow-insensitive symmetric magnitude bounds for unshadowed local
+    int variables whose every write RHS is directly bounded (e.g. % K)."""
+    writes = {}
+    for n in _walk(fn.body):
+        if isinstance(n, (A.Let, A.Assign)):
+            writes.setdefault(n.name, []).append(n.expr)
+    out = {}
+    for name, exprs in writes.items():
+        if name in banned or types.get(name) != "int":
+            continue
+        mags = [_o3_expr_mag(e, {}, {}, types) for e in exprs]
+        if mags and all(m is not None for m in mags):
+            out[name] = max(mags)
+    return out
+
+
+def _o3_visit_arr_uses(node, cands, push_exprs, allowed=False):
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            _o3_visit_arr_uses(item, cands, push_exprs, False)
+        return
+    if not hasattr(node, "__dataclass_fields__"):
+        return
+    if isinstance(node, A.Var):
+        if not allowed:
+            cands.discard(node.name)
+        return
+    if isinstance(node, A.IndexAssign):
+        if isinstance(node.base, A.Index) and isinstance(node.base.base, A.Var):
+            cands.discard(node.base.base.name)
+        _o3_visit_arr_uses(node.base, cands, push_exprs, False)
+        _o3_visit_arr_uses(node.expr, cands, push_exprs, False)
+        return
+    if isinstance(node, A.FieldAssign):
+        base = _ivdep_ultimate_var_base(node.target)
+        if base is not None:
+            cands.discard(base)
+    if isinstance(node, A.Index) and isinstance(node.base, A.Var):
+        _o3_visit_arr_uses(node.base, cands, push_exprs, True)
+        _o3_visit_arr_uses(node.index, cands, push_exprs, False)
+        return
+    if isinstance(node, A.Call) and node.name == "push" \
+            and len(node.args) == 2 and isinstance(node.args[0], A.Var):
+        arr = node.args[0].name
+        if arr in cands:
+            push_exprs.setdefault(arr, []).append(node.args[1])
+        _o3_visit_arr_uses(node.args[1], cands, push_exprs, False)
+        return
+    if isinstance(node, A.Call) and node.name == "len" \
+            and len(node.args) == 1 and isinstance(node.args[0], A.Var):
+        return
+    if isinstance(node, A.MethodCall) and node.method == "push" \
+            and len(node.args) == 1 and isinstance(node.base, A.Var):
+        arr = node.base.name
+        if arr in cands:
+            push_exprs.setdefault(arr, []).append(node.args[0])
+        _o3_visit_arr_uses(node.args[0], cands, push_exprs, False)
+        return
+    if isinstance(node, A.MethodCall) and node.method == "len" \
+            and not node.args and isinstance(node.base, A.Var):
+        return
+    for c in _children(node):
+        _o3_visit_arr_uses(c, cands, push_exprs, False)
+
+
+def _o3_safe_arr_mags(fn, types, banned, var_mags):
+    """Flow-insensitive element magnitude bounds for unaliased [int] locals."""
+    cands = set()
+    for n in _walk(fn.body):
+        if isinstance(n, A.Let) and n.name not in banned \
+                and types.get(n.name) == "[int]" \
+                and _ivdep_is_empty_arraylit(n.expr):
+            cands.add(n.name)
+        elif isinstance(n, A.Assign):
+            cands.discard(n.name)
+    if not cands:
+        return {}
+    push_exprs = {}
+    _o3_visit_arr_uses(fn.body, cands, push_exprs, False)
+    out = {}
+    for arr in cands:
+        exprs = push_exprs.get(arr)
+        if not exprs:
+            continue
+        mags = [_o3_expr_mag(e, {}, var_mags, types) for e in exprs]
+        if all(m is not None for m in mags):
+            out[arr] = max(mags)
+    return out
+
+
+def _o3_acc_chain(expr, acc):
+    """Decompose left-associated `acc (+/-) t1 (+/-) t2 ...` into
+    (spine_binops, term_exprs), or None."""
+    spine = []
+    terms = []
+    cur = expr
+    while isinstance(cur, A.BinOp) and cur.op in ("+", "-"):
+        spine.append(cur)
+        terms.append(cur.right)
+        cur = cur.left
+        if _is_var(cur, acc):
+            return spine, terms
+    return None
+
+
+def _o3_try_sum_acc(stmt, stmts, pos, env, trip, types, arr_mags, var_mags,
+                    plain):
+    """Elide overflow checks on bounded-loop additive accumulators."""
+    if trip is None or _has_continue(stmt.body) \
+            or _has_spawn_or_defer(stmt.body):
+        return
+    _ctr, T = trip
+    if T < 0:
+        return
+    for site in _walk(stmt.body):
+        if not isinstance(site, A.Assign):
+            continue
+        acc = site.name
+        if acc == _ctr or types.get(acc) != "int":
+            continue
+        if len(_write_sites(stmt.body, acc)) != 1:
+            continue
+        if _o3_in_nested_loop(stmt.body, site):
+            continue
+        _k, w = _nearest_entry(stmts, pos, acc)
+        if w is None or not isinstance(w, (A.Let, A.Assign)) \
+                or _entry_stale(stmts, _k, pos, acc):
+            continue
+        e_mag = _o3_entry_mag(w.expr, env, arr_mags, var_mags, types)
+        if e_mag is None:
+            continue
+        chain = _o3_acc_chain(site.expr, acc)
+        if chain is None:
+            continue
+        spine, terms = chain
+        if any(acc in _vars_in(t) for t in terms):
+            continue
+        tmags = [_o3_expr_mag(t, arr_mags, var_mags, types) for t in terms]
+        if any(m is None for m in tmags):
+            continue
+        total_d = 0
+        for m in tmags:
+            if total_d + m > INT64_MAX:
+                total_d = None
+                break
+            total_d += m
+        if total_d is None:
+            continue
+        if T > 0 and total_d > (INT64_MAX - e_mag) // T:
+            continue
+        for op_node in spine:
+            plain.add(id(op_node))
+        for t in terms:
+            _o3_mark_expr_plain(t, plain)
+
+
+def _o3_entry_mag(expr, env, arr_mags, var_mags, types):
+    elo, ehi = _interval(expr, env)
+    if elo is not None and ehi is not None:
+        m = max(abs(elo), abs(ehi))
+        return m if m <= INT64_MAX else None
+    return _o3_expr_mag(expr, arr_mags, var_mags, types)
+
+
+def _o3_in_nested_loop(body, target):
+    def rec(node, nested):
+        if node is target:
+            return nested
+        is_loop = isinstance(node, (A.While, A.For))
+        for c in _children(node):
+            if rec(c, nested or is_loop):
+                return True
+        return False
+    return rec(body, False)
+
+
+def _o3_scan_block(stmts, env, plain, types, arr_mags, var_mags):
+    for pos, stmt in enumerate(stmts):
+        if isinstance(stmt, A.While):
+            trip = _trip_bound(stmt, stmts, pos, env)
+            _o3_try_sum_acc(stmt, stmts, pos, env, trip, types,
+                            arr_mags, var_mags, plain)
+            benv = _body_env(stmt, stmts, pos, env)
+            _o3_scan_block(stmt.body.stmts, benv, plain, types,
+                           arr_mags, var_mags)
+            _apply_loop_exit(stmt, stmts, pos, env)
+        elif isinstance(stmt, A.For):
+            benv = _body_env(stmt, stmts, pos, env)
+            _o3_scan_block(stmt.body.stmts, benv, plain, types,
+                           arr_mags, var_mags)
+            _drop_written_intervals(stmt.body, env)
+            env.drop_interval(stmt.name)
+            env.drop_rel(stmt.name)
+        elif isinstance(stmt, A.If):
+            _o3_scan_block(stmt.then.stmts, env.copy(), plain, types,
+                           arr_mags, var_mags)
+            if stmt.els is not None:
+                _o3_scan_block(stmt.els.stmts, env.copy(), plain, types,
+                               arr_mags, var_mags)
+            _drop_written_intervals(stmt, env)
+        elif isinstance(stmt, A.Let):
+            _apply_let(stmt, env)
+        elif isinstance(stmt, A.Assign):
+            env.set_interval(stmt.name, _interval(stmt.expr, env))
+            env.drop_rel(stmt.name)
+        else:
+            _drop_written_intervals(stmt, env)
+
+
+def _o3_scan_fn(fn, plain):
+    types, _counts, banned = _o3_collect_decls(fn)
+    var_mags = _o3_safe_var_mags(fn, types, banned)
+    arr_mags = _o3_safe_arr_mags(fn, types, banned, var_mags)
+    if not arr_mags:
+        return
+    env = _Env()
+    for pname, ptype in (getattr(fn, "params", None) or []):
+        env.types[pname] = ptype
+    _o3_scan_block(fn.body.stmts, env, plain, types, arr_mags, var_mags)
+
+
+# ------------------------------------------------------------------
 # entry point
 # ------------------------------------------------------------------
 
@@ -2047,6 +2352,7 @@ def analyze_program(program):
             loop_runs = {}
             _analyze_block(body.stmts, env, covered, guards, plain,
                            idx_guards, loop_runs=loop_runs)
+            _o3_scan_fn(fn, plain)
         except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
             # Totality: a failure in one function must never break
             # compilation of the rest (its loops simply keep checks).

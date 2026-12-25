@@ -116,9 +116,33 @@ Measured on Linux x86_64 (`cc -O3 -march=native`, `libopenblas0-pthread 0.3.26`,
 | `f32` OpenBLAS (`cblas_sgemv`) | 4,194,304 B | 1.00× | **94.7 µs** (16.87×) | `-0.7200` |
 | `Q8_0` portable scalar | 1,114,112 B | **3.76× smaller** | 1,476.8 µs | `-0.7226` |
 | `Q8_0` AVX2+FMA (float inner) | 1,114,112 B | **3.76× smaller** | 473.3 µs (3.40× vs prior scalar) | `max_diff=1.43e-06` |
-| `Q8_0` AVX2 int-dot (`_mm256_maddubs_epi16`) | 1,114,112 B | **3.76× smaller** | **410.6 µs** (3.60× vs scalar) | `max_diff=0.0406` |
-| `Q4_0` portable scalar | 589,824 B | **7.11× smaller** | 1,483.7 µs | `-0.7207` |
+| `Q8_0` AVX2 int-dot (`_mm256_maddubs_epi16`) | 1,114,112 B | **3.76× smaller** | 410.6 µs (3.60× vs scalar) | `max_diff=0.0406` |
+| `Q8_0` AVX2+F16C 4-row tiled + 3-worker pool | 1,114,112 B | **3.76× smaller** | **140.6 µs** (**10.11×** vs scalar `1,421.8 µs`) | 30-run median |
+| `Q4_0` portable scalar | 589,824 B | **7.11× smaller** | 1,453.4 µs | `-0.7207` |
 | `Q4_0` AVX2+FMA (float inner) | 589,824 B | **7.11× smaller** | 448.1 µs (3.32× vs prior scalar) | `max_diff=1.43e-06` |
-| `Q4_0` AVX2 int-dot (`_mm256_maddubs_epi16`) | 589,824 B | **7.11× smaller** | **383.2 µs** (3.87× vs scalar) | `max_diff=0.0422` |
+| `Q4_0` AVX2 int-dot (`_mm256_maddubs_epi16`) | 589,824 B | **7.11× smaller** | 383.2 µs (3.87× vs scalar) | `max_diff=0.0422` |
+| `Q4_0` AVX2+F16C 4-row tiled + 3-worker pool | 589,824 B | **7.11× smaller** | **150.2 µs** (**9.68×** vs scalar `1,453.4 µs`) | 30-run median |
 
-*Honest note:* `Q8_0`/`Q4_0` kernels now use `#if defined(__AVX2__) && defined(__FMA__)` integer dot-product intrinsics (`_mm256_maddubs_epi16` + `_mm256_madd_epi16`) with per-call dynamic Q8 activation quantization (20-run median, Intel Xeon @ 2.00 GHz; **3.60×** / **3.87×** faster than portable scalar, trading ~0.04 max element diff vs f32 activation), alongside full GGML memory compression (`3.76×` / `7.11×`). ARM NEON `vdotq_s32` and AVX-512 VNNI intrinsics are **not** yet implemented (no ARM/VNNI test hardware in this VM), so OpenBLAS `cblas_sgemv` (`94.7 µs`) remains ~4.0×–4.3× faster for unquantized CPU matvec. Real external SLM checkpoints (e.g. SmolLM/Qwen GGUF) and `llama.cpp` head-to-head comparisons are **not** run in this offline CI VM.
+At `2048×2048` (15-run median, same host, `-O3 -mavx2 -mfma -mf16c -pthread`):
+- `Q8_0`: scalar `5,711.5 µs` → **`443.3 µs` (`12.88×`)**
+- `Q4_0`: scalar `5,861.5 µs` → **`493.9 µs` (`11.87×`)**
+
+Zero-copy mmap entry points (`qas_f32_matvec_off`, `qas_q8_0_matvec_off`, `qas_q4_0_matvec_off`) verify byte ranges before reading straight from mapped buffers (with an unaligned-offset fallback copy only for `f32`).
+
+*Honest note:* `Q8_0`/`Q4_0` kernels use `#if defined(__AVX2__) && defined(__FMA__)` integer dot-product intrinsics (`_mm256_maddubs_epi16` + `_mm256_madd_epi16`), hardware `F16C` (`_cvtsh_ss` when `-mf16c` is enabled), 4-row register tiling, and a lazy serialized 3-worker pthread pool (Intel Xeon @ 2.00 GHz; **10.11×** / **9.68×** faster than portable scalar at `1024×1024`, now within **~1.48×–1.59×** of OpenBLAS `cblas_sgemv` `94.7 µs` while using **3.76× / 7.11× less RAM**). ARM NEON `vdotq_s32` and AVX-512 VNNI intrinsics are **not** yet implemented, and real external SLM checkpoints / `llama.cpp` head-to-head runs are **not** executed in this offline CI VM.
+
+## Speed update (25 Dec 2026): O3 overflow elision & ablations
+
+7-run median on `tools/bench_vs/array_sum.fg` (exact checksum `3218943598110137`, Intel Xeon @ 2.00 GHz):
+
+| Variant | Median | Notes |
+|---|---:|---|
+| Qasida `--python` safe (O3) | **1,972 µs** | Bounds hoisted + overflow checks elided (`runs=[1823..2304]`) |
+| C (`cc -O2`) | 2,112 µs | Portable `-O2` |
+| C (`cc -O2 -march=native`) | 2,163 µs | Native `-O2` |
+| Qasida hosted safe (pre-O3 mirror) | 3,304 µs | O3 is implemented in `forge_lang/loopproof.py`; not yet mirrored in `examples/selfhost_loopproof.fg` |
+
+Ablations tested and kept honest:
+- **`restrict` on generated C array pointers:** measured `elided -O3` `1,996 µs` vs `elided+restrict -O3` `2,021 µs` on `array_sum.fg` — **zero gain** (noise only). **Abandoned** to avoid unnecessary codegen churn.
+- **Fat strings (`{ ptr, len }`):** ABI-breaking cross-backend change; documented with measured cold `check selfhost_parse.fg` (`7,957.9 ms` hosted vs `485.6 ms` Python) and phased rollout plan in [`docs/DESIGN_FAT_STRINGS.md`](DESIGN_FAT_STRINGS.md).
+- **4-core parallel hosted rebuild (`tools/bootstrap_check.py`):** splits monolithic `qasida-hosted.c` into 4 balanced `-O1` TUs, cutting rebuild time from >10 min (600 s timeout) to ~3.5 min.

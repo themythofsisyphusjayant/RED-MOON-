@@ -296,14 +296,17 @@ def _test_native_ai_kernels(td):
         with open("/proc/cpuinfo", encoding="utf-8") as f:
             cpuinfo = f.read()
         has_avx2_fma = "avx2" in cpuinfo and "fma" in cpuinfo
+        has_f16c = "f16c" in cpuinfo
     except OSError:
         has_avx2_fma = False
+        has_f16c = False
     if has_avx2_fma:
         so_avx2 = os.path.join(td, "libai_avx2.so")
-        ra = _run(
-            "cc", "-O3", "-mavx2", "-mfma", "-shared", "-fPIC",
-            AI_KERNELS_C, "-o", so_avx2, "-lm",
-        )
+        avx_flags = ["-O3", "-mavx2", "-mfma"]
+        if has_f16c:
+            avx_flags.append("-mf16c")
+        avx_flags.extend(["-pthread", "-shared", "-fPIC", AI_KERNELS_C, "-o", so_avx2, "-lm"])
+        ra = _run("cc", *avx_flags)
         assert ra.returncode == 0, f"ai_kernels.c AVX2+FMA compile failed: {ra.stderr}"
         libs.append(("avx2_fma", ctypes.CDLL(so_avx2)))
     if os.path.exists(OPENBLAS_SO):
@@ -326,6 +329,21 @@ def _test_native_ai_kernels(td):
     q8_buf = (ctypes.c_uint8 * (rows * (cols // 32) * 34))()
     q4_buf = (ctypes.c_uint8 * (rows * (cols // 32) * 18))()
 
+    # Large buffers to exercise the 4-row-tiled persistent pthread pool path
+    # (threshold: rows >= 64 and rows * (cols / 32) >= 4096).
+    mt_rows, mt_cols = 128, 1024
+    mt_w_py = [math.sin(i * 0.017) * 0.25 for i in range(mt_rows * mt_cols)]
+    mt_x_py = [math.cos(i * 0.031) for i in range(mt_cols)]
+    mt_w = (ctypes.c_float * len(mt_w_py))(*mt_w_py)
+    mt_x = (ctypes.c_float * len(mt_x_py))(*mt_x_py)
+    mt_out = (ctypes.c_float * mt_rows)()
+    mt_ref = [
+        sum(mt_w_py[r * mt_cols + c] * mt_x_py[c] for c in range(mt_cols))
+        for r in range(mt_rows)
+    ]
+    mt_q8 = (ctypes.c_uint8 * (mt_rows * (mt_cols // 32) * 34))()
+    mt_q4 = (ctypes.c_uint8 * (mt_rows * (mt_cols // 32) * 18))()
+
     for label, lib in libs:
         lib.qas_f32_matvec.argtypes = [
             ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float),
@@ -344,6 +362,46 @@ def _test_native_ai_kernels(td):
         lib.qas_q4_0_matvec(q4_buf, x_arr, out_arr, rows, cols)
         q4_err = max(abs(out_arr[r] - ref_mv[r]) for r in range(rows))
         assert q4_err < 0.6, f"{label} q4_0 matvec err={q4_err}"
+
+        # Zero-copy *_matvec_off: aligned, unaligned (f32), and bounds rejections.
+        f32_raw = bytes(w_arr)
+        q8_raw = bytes(q8_buf)
+        q4_raw = bytes(q4_buf)
+        off_out = (ctypes.c_float * rows)()
+        for fn_name, payload, tol, extra_offsets in (
+            ("qas_f32_matvec_off", f32_raw, 1e-4, (0, 3, 16)),
+            ("qas_q8_0_matvec_off", q8_raw, 0.05, (0, 3, 16)),
+            ("qas_q4_0_matvec_off", q4_raw, 0.6, (0, 3, 16)),
+        ):
+            fn = getattr(lib, fn_name)
+            fn.argtypes = [
+                ctypes.POINTER(ctypes.c_uint8), ctypes.c_int64, ctypes.c_int64,
+                ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float),
+                ctypes.c_int64, ctypes.c_int64,
+            ]
+            fn.restype = ctypes.c_int
+            for off in extra_offsets:
+                blob = (b"\xAA" * off) + payload
+                buf = (ctypes.c_uint8 * len(blob)).from_buffer_copy(blob)
+                rc = fn(buf, off, len(blob), x_arr, off_out, rows, cols)
+                assert rc == 0, f"{label} {fn_name} off={off} returned {rc}"
+                err = max(abs(off_out[r] - ref_mv[r]) for r in range(rows))
+                assert err < tol, f"{label} {fn_name} off={off} err={err}"
+            # OOB and negative offsets rejected cleanly.
+            short = (ctypes.c_uint8 * len(payload)).from_buffer_copy(payload)
+            assert fn(short, 1, len(payload), x_arr, off_out, rows, cols) == -1
+            assert fn(short, -1, len(payload), x_arr, off_out, rows, cols) == -1
+
+        # Multi-threaded 4-row-tiled pool path check.
+        lib.qas_q8_0_quantize(mt_w, mt_q8, mt_rows * mt_cols)
+        lib.qas_q8_0_matvec(mt_q8, mt_x, mt_out, mt_rows, mt_cols)
+        mt_q8_err = max(abs(mt_out[r] - mt_ref[r]) for r in range(mt_rows))
+        assert mt_q8_err < 0.25, f"{label} mt q8_0 err={mt_q8_err}"
+
+        lib.qas_q4_0_quantize(mt_w, mt_q4, mt_rows * mt_cols)
+        lib.qas_q4_0_matvec(mt_q4, mt_x, mt_out, mt_rows, mt_cols)
+        mt_q4_err = max(abs(mt_out[r] - mt_ref[r]) for r in range(mt_rows))
+        assert mt_q4_err < 1.5, f"{label} mt q4_0 err={mt_q4_err}"
 
         sm = (ctypes.c_float * 4)(1.0, 2.0, 3.0, 4.0)
         lib.qas_softmax_f32(sm, 4)
