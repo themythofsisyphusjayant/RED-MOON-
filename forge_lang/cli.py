@@ -100,6 +100,11 @@ def main(argv=None):
                            help="flag if untrusted data reaches a "
                                 "consequential sink without "
                                 "endorse(...) (exit 1 on reach)")
+            p.add_argument("--seal", action="store_true",
+                           help="write FILE.seal tamper-evident digest")
+            p.add_argument("--verify-seal", action="store_true",
+                           help="verify FILE.seal + ELF W^X audit "
+                                "(exit 1 on tamper/violation)")
             # Top-500 #70: the target `comptime if` resolves
             # against (default native, like `build`).
             p.add_argument("--target", choices=["native", "big32", "wasm", "cuda"],
@@ -391,6 +396,17 @@ def _json_error_payload(file_path, diagnostics):
 
 
 def _cmd_check(args):
+    if getattr(args, "seal", False):
+        from forge_lang.seal import seal
+        for line in seal(args.file):
+            print(line)
+        return 0
+    if getattr(args, "verify_seal", False):
+        from forge_lang.seal import verify
+        ok, lines = verify(args.file)
+        for line in lines:
+            print(line, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
     if getattr(args, "capability_diff", None):
         from forge_lang.capdiff import capability_diff
         flagged, lines = capability_diff(args.capability_diff, args.file)
