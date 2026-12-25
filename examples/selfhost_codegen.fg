@@ -9268,6 +9268,32 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         // Assign (codegen.py:2786). Temp-first for owned types;
         // the counter is read-then-incremented (__forge_assign0...).
         let rhs: Node = st.kids[0];
+        // Self-append peephole (25 Dec 2026, mirrors Python
+        // codegen_stmt): s = s + x / s += x on an owned str
+        // lowers to realloc-in-place, not malloc+copy+free.
+        if rhs.kind == 40 && rhs.name == "+" && rhs.kids[0].kind == 34 && rhs.kids[0].name == st.name && cg_expr_type(g, rhs) == "str" && cg_owned_contains(g, st.name) {
+            let rout: CGExpr = cg_gen_expr(g, rhs.kids[1]);
+            g = rout.g;
+            g = cg_facts_update_from_rhs(g, st.name, rhs, false);
+            let n: int = g.assign_counter;
+            g.assign_counter = g.assign_counter + 1;
+            g = cg_emit(g, "if (!" + cg_moved_flag(st.name) + ") {");
+            g.indent = g.indent + 1;
+            g = cg_emit(g, "const char *__forge_append" + qasida_itoa(n) + " = " + rout.code + ";");
+            g = cg_emit(g, "forge_str_append_inplace(&" + st.name + ", __forge_append" + qasida_itoa(n) + ");");
+            if cg_is_fresh_str(g, rhs.kids[1]) {
+                g = cg_emit(g, "forge_free_str((char *)__forge_append" + qasida_itoa(n) + ");");
+            }
+            g.indent = g.indent - 1;
+            g = cg_emit(g, "} else {");
+            g.indent = g.indent + 1;
+            g = cg_emit(g, st.name + " = forge_concat(" + st.name + ", " + rout.code + ");");
+            g.indent = g.indent - 1;
+            g = cg_emit(g, "}");
+            g = cg_owned_add(g, st.name, "str");
+            g = cg_emit(g, cg_moved_flag(st.name) + " = 0;");
+            return g;
+        }
         let eout: CGExpr = cg_gen_expr(g, rhs);
         g = eout.g;
         g = cg_facts_update_from_rhs(g, st.name, rhs, false);
