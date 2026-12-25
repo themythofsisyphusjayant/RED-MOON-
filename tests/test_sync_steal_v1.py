@@ -8,8 +8,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-from forge_lang.releasekit import (  # noqa: E402
-    explain, fixpoint_compare, known_codes, sign, verify_signed,
+from forge_lang.releasekit import (
+    explain,
+    fixpoint_compare,
+    known_codes,
+    sign,
+    verify_signed,
 )
 
 FAIL = []
@@ -54,11 +58,11 @@ def main():
     forge = os.path.join(ROOT, "forge.py")
     if os.path.exists(forge):
         r = subprocess.run([sys.executable, forge, "explain", "E201"],
-                           cwd=ROOT, capture_output=True, text=True)
+                           cwd=ROOT, capture_output=True, text=True, check=False)
         check("cli explain", r.returncode == 0
               and "undefined variable" in r.stdout, r.stderr.strip())
         r = subprocess.run([sys.executable, forge, "explain", "E999"],
-                           cwd=ROOT, capture_output=True, text=True)
+                           cwd=ROOT, capture_output=True, text=True, check=False)
         check("cli explain unknown exits 1", r.returncode == 1)
     # region + hotpatch programs under the compiler
     prog = os.path.join(tempfile.mkdtemp(), "sync_demo.fg")
@@ -79,7 +83,7 @@ def main():
                 "}\n")
     if os.path.exists(forge):
         r = subprocess.run([sys.executable, forge, "run", prog],
-                           cwd=ROOT, capture_output=True, text=True)
+                           cwd=ROOT, capture_output=True, text=True, check=False)
         check("region+hotpatch run",
               r.returncode == 0
               and r.stdout == "42\n-1\nfalse\n4\n3\n2\n3\n",
