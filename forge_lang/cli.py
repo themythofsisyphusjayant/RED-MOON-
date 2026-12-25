@@ -105,6 +105,12 @@ def main(argv=None):
             p.add_argument("--verify-seal", action="store_true",
                            help="verify FILE.seal + ELF W^X audit "
                                 "(exit 1 on tamper/violation)")
+            p.add_argument("--sign-key", metavar="KEYFILE", default=None,
+                           help="with --seal: HMAC-sign FILE.sig; with "
+                                "--verify-seal: verify the signature")
+            p.add_argument("--fixpoint", metavar="OTHER", default=None,
+                           help="byte-identical compare FILE vs OTHER "
+                                "(stage2/stage3 fixpoint, exit 1 on diff)")
             # Top-500 #70: the target `comptime if` resolves
             # against (default native, like `build`).
             p.add_argument("--target", choices=["native", "big32", "wasm", "cuda"],
@@ -145,6 +151,8 @@ def main(argv=None):
     p.add_argument("--sandbox-caps", default=None,
                    help="explicit comma-separated OS sandbox capability ceiling (e.g. console,file or none)")
     p.add_argument("program_args", nargs=argparse.REMAINDER, default=[])
+    p = sub.add_parser("explain")
+    p.add_argument("code", help="compiler error code, e.g. E201")
     sub.add_parser("test")
     p = sub.add_parser("fmt")
     p.add_argument("file")
@@ -395,7 +403,39 @@ def _json_error_payload(file_path, diagnostics):
     }
 
 
+def _cmd_explain(args):
+    from forge_lang.releasekit import explain, known_codes
+    text = explain(args.code)
+    if text is None:
+        print(f"qasida: no explanation for {args.code}; "
+              f"known: {', '.join(known_codes())}", file=sys.stderr)
+        return 1
+    print(text)
+    return 0
+
+
 def _cmd_check(args):
+    if getattr(args, "fixpoint", None):
+        from forge_lang.releasekit import fixpoint_compare
+        ok, lines = fixpoint_compare(args.file, args.fixpoint)
+        for line in lines:
+            print(line, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
+    if getattr(args, "seal", False) and getattr(args, "sign_key", None):
+        from forge_lang.releasekit import sign
+        with open(args.sign_key, "rb") as f:
+            key = f.read().strip()
+        for line in sign(args.file, key):
+            print(line)
+        return 0
+    if getattr(args, "verify_seal", False) and getattr(args, "sign_key", None):
+        from forge_lang.releasekit import verify_signed
+        with open(args.sign_key, "rb") as f:
+            key = f.read().strip()
+        ok, lines = verify_signed(args.file, key)
+        for line in lines:
+            print(line, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
     if getattr(args, "seal", False):
         from forge_lang.seal import seal
         for line in seal(args.file):
@@ -582,6 +622,7 @@ _CMD_HANDLERS = {
     "repl": _cmd_repl,
     "pkg": _cmd_pkg,
     "check": _cmd_check,
+    "explain": _cmd_explain,
     "emit": _cmd_emit,
     "stack": _cmd_stack,
     "emit-big32": _cmd_emit_big32,
