@@ -1347,7 +1347,8 @@ fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
                 let mut k: int = 0;
                 while k < len(m.kids) {
                     let p: Node = m.kids[k];
-                    if p.kind == 43 {
+                    // Top-500 #110: skip the @self receiver.
+                    if p.kind == 43 && p.sval != "@self" {
                         let one: str = p.name + ":" + p.sval;
                         if penc == "" {
                             penc = one;

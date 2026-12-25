@@ -3716,6 +3716,14 @@ fn parse_enum(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
+// Top-500 #110: trait default methods. A method with a body
+// instead of `;` is a default, specialised per impl that
+// does not override it. The receiver is written bare `self`
+// and recorded as a Param with the sentinel type "@self"
+// (no type spelling can contain '@'); required methods may
+// write it too, and the receiver-less form stays. The
+// method node carries label "default" when it has a body
+// (an empty default body must not read as required).
 fn parse_trait(p0: HParser) -> POut {
     let kw: TOut = expect_kw(p0, "trait");
     let mut p: HParser = kw.p;
@@ -3739,7 +3747,7 @@ fn parse_trait(p0: HParser) -> POut {
         p = mn.p;
         let op: TOut = expect_op(p, "(");
         p = op.p;
-        let pr: TOut = parse_params(p, false, "trait methods", "", false, "");
+        let pr: TOut = parse_params(p, false, "trait methods", "", false, "@self");
         p = pr.p;
         let c: TOut = expect_op(p, ")");
         p = c.p;
@@ -3753,11 +3761,26 @@ fn parse_trait(p0: HParser) -> POut {
         }
         let clauses: POut = parse_contract_clauses(p, "trait methods");
         p = clauses.p;
-        let s: TOut = expect_op(p, ";");
-        p = s.p;
+        let mut is_default: bool = false;
+        let mut body_node: Node = new_node(9, f.line, f.col);
+        if at_op(p, "{") {
+            if pr.text != "self:@self" && substr(pr.text, 0, 11) != "self:@self~" {
+                fail_at(mn.line, mn.col, "trait default method '" + mn.text + "' must declare 'self' as its first parameter");
+            }
+            let b: POut = parse_block(p);
+            p = b.p;
+            body_node = b.n;
+            is_default = true;
+        } else {
+            let s: TOut = expect_op(p, ";");
+            p = s.p;
+        }
         let mut m: Node = new_node(2, f.line, f.col);
         m.name = mn.text;
         m.sval = ret;
+        if is_default {
+            m.label = "default";
+        }
         let mut kids: [Node] = [];
         if pr.text != "" {
             let parts: [str] = split(pr.text, "~");
@@ -3771,8 +3794,7 @@ fn parse_trait(p0: HParser) -> POut {
                 i = i + 1;
             }
         }
-        let mut body: Node = new_node(9, f.line, f.col);
-        push(kids, body);
+        push(kids, body_node);
         m.kids = kids;
         push(methods, m);
     }

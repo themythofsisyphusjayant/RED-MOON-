@@ -1326,7 +1326,8 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
                 let mut pi: int = 0;
                 while pi < len(m.kids) - 1 {
                     let pk: Node = m.kids[pi];
-                    if pk.kind == 43 {
+                    // Top-500 #110: skip the @self receiver.
+                    if pk.kind == 43 && pk.sval != "@self" {
                         if !first {
                             enc = enc + "~";
                         }

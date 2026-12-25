@@ -153,6 +153,26 @@ class Formatter:
         self.lines.append("\n".join(pad + line if line else ""
                                     for line in text.split("\n")))
 
+    def _fmt_trait(self, td):
+        self.emit(0, f"trait {td.name} {{")
+        for i, (mname, params, ret, _ml, _mc, body,
+                has_self) in enumerate(td.methods):
+            ps = ", ".join(f"{n}: {t}" for n, t in params)
+            if has_self:
+                ps = "self" + (", " + ps if ps else "")
+            rs = f" -> {ret}" if ret != "void" else ""
+            if body is None:
+                self.emit(1, f"fn {mname}({ps}){rs};")
+            else:
+                # Top-500 #110: default method body.
+                self.emit(1, f"fn {mname}({ps}){rs} {{")
+                self.fmt_block(body, 2)
+                self.emit(1, "}")
+                if i < len(td.methods) - 1:
+                    self.emit(1)
+        self.emit(0, "}")
+        self.emit(0)
+
     def fmt_program(self, prog):
         if getattr(prog, "effect_default", None) is not None \
                 or getattr(prog, "capabilities_default", None) \
@@ -199,13 +219,7 @@ class Formatter:
             self.emit(0, f"enum {ed.name}{tp} {{ {', '.join(parts)} }}")
             self.emit(0)
         for td in (getattr(prog, "traits", None) or []):
-            self.emit(0, f"trait {td.name} {{")
-            for (mname, params, ret, _ml, _mc) in td.methods:
-                ps = ", ".join(f"{n}: {t}" for n, t in params)
-                rs = f" -> {ret}" if ret != "void" else ""
-                self.emit(1, f"fn {mname}({ps}){rs};")
-            self.emit(0, "}")
-            self.emit(0)
+            self._fmt_trait(td)
         for idf in (getattr(prog, "impls", None) or []):
             head = (f"impl {idf.trait} for {idf.struct} {{"
                     if idf.trait is not None else f"impl {idf.struct} {{")

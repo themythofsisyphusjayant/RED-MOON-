@@ -3371,6 +3371,146 @@ fn op_real_mangled(prog: Node, sname: str, m: Node) -> str {
     return sname + "__" + m.name;
 }
 
+// ---------- Top-500 #110: trait default methods ----------
+// All-A design, mirror of forge_lang/checker.py: a trait
+// method with a body (label "default", bare-self receiver
+// recorded as a Param of sentinel type "@self") is
+// specialised at compile time as an ordinary method of
+// each implementing struct that does not override it --
+// appended to that trait impl's kids with the receiver
+// type substituted, so checker/infer/codegen, static and
+// opaque dispatch, and #108/#109 resolution all see a real
+// Struct__method and there is no vtable change. An
+// exact-signature override or an inherent method wins (a
+// same-name different-signature method is left for the
+// conformance check to reject as a signature mismatch);
+// two traits defaulting one method for one struct with no
+// override is an ambiguity error naming both traits.
+// Runs inside ext_transform_prog (before extension
+// rewriting, so an extension duplicating a materialised
+// default hits the real-method duplicate error) and is
+// idempotent: a transformed program already carries the
+// specialised methods in its impl kids.
+
+fn td_clone(n: Node) -> Node {
+    let mut kids: [Node] = [];
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        push(kids, td_clone(n.kids[i]));
+        i = i + 1;
+    }
+    let mut out: Node = n;
+    out.kids = kids;
+    return out;
+}
+
+fn td_has_real(prog: Node, kinds: [str], sname: str, mname: str) -> bool {
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 6 && kinds[i] == "real" && n.name == sname {
+            let mut j: int = 0;
+            while j < len(n.kids) {
+                if n.kids[j].name == mname {
+                    return true;
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn td_materialize_defaults(prog: Node, kinds: [str], real_keys0: [str]) -> [str] {
+    let mut real_keys: [str] = real_keys0;
+    let mut c_struct: [str] = [];
+    let mut c_name: [str] = [];
+    let mut c_trait: [str] = [];
+    let mut c_impl: [int] = [];
+    let mut c_method: [Node] = [];
+    let mut c_tlabel: [str] = [];
+    let mut seen_impls: [str] = [];
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 6 && kinds[i] == "real" && n.sval != "" {
+            let impl_key: str = n.sval + "~" + n.name;
+            if !str_in_arr(impl_key, seen_impls) {
+                push(seen_impls, impl_key);
+                let mut ti: int = 0;
+                while ti < len(prog.kids) {
+                    let td: Node = prog.kids[ti];
+                    if td.kind == 5 && td.name == n.sval {
+                        let mut j: int = 0;
+                        while j < len(td.kids) {
+                            let m: Node = td.kids[j];
+                            if m.label == "default" {
+                                push(c_struct, n.name);
+                                push(c_name, m.name);
+                                push(c_trait, n.sval);
+                                push(c_impl, i);
+                                push(c_method, m);
+                                push(c_tlabel, td.label);
+                            }
+                            j = j + 1;
+                        }
+                        break;
+                    }
+                    ti = ti + 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    let mut ci: int = 0;
+    while ci < len(c_struct) {
+        let mut earlier: bool = false;
+        let mut group: int = 0;
+        let mut second: int = -1;
+        let mut gi: int = 0;
+        while gi < len(c_struct) {
+            if c_struct[gi] == c_struct[ci] && c_name[gi] == c_name[ci] {
+                group = group + 1;
+                if gi < ci {
+                    earlier = true;
+                }
+                if gi > ci && second < 0 {
+                    second = gi;
+                }
+            }
+            gi = gi + 1;
+        }
+        if !earlier && !td_has_real(prog, kinds, c_struct[ci], c_name[ci]) {
+            if group > 1 {
+                let bad: Node = prog.kids[c_impl[second]];
+                fail_at(bad.line, bad.col, "ambiguous default method '" + c_name[ci] + "' for struct '" + c_struct[ci] + "': traits '" + c_trait[ci] + "' and '" + c_trait[second] + "' both provide a default and no override is defined; define '" + c_name[ci] + "' in an impl for '" + c_struct[ci] + "' to resolve it");
+            }
+            if c_name[ci] == "drop" {
+                fail_at(c_method[ci].line, c_method[ci].col, "trait default method 'drop' is not supported in v1 (drop is a destructor hook; define it in the struct's own impl)");
+            }
+            let mut spec: Node = td_clone(c_method[ci]);
+            let mut recv: Node = spec.kids[0];
+            recv.sval = c_struct[ci];
+            spec.kids[0] = recv;
+            spec.label = c_tlabel[ci];
+            let mut impl_node: Node = prog.kids[c_impl[ci]];
+            push(impl_node.kids, spec);
+            prog.kids[c_impl[ci]] = impl_node;
+            let params: [str] = ext_node_params(spec);
+            let mut key: str = c_struct[ci] + "~" + c_name[ci];
+            let mut q: int = 1;
+            while q < len(params) {
+                key = key + "~" + params[q];
+                q = q + 1;
+            }
+            push(real_keys, key);
+        }
+        ci = ci + 1;
+    }
+    return real_keys;
+}
+
 // Rewrite extension impls into appended FuncDefs (see
 // header). Idempotent: a transformed program has no
 // extension impls left.
@@ -3439,6 +3579,9 @@ fn ext_transform_prog(prog: Node) -> Node {
         }
         i = i + 1;
     }
+    // Top-500 #110: specialise trait defaults into their
+    // trait impls before extensions are rewritten.
+    real_keys = td_materialize_defaults(prog, kinds, real_keys);
     let mut kids: [Node] = [];
     let mut ext_funcs: [Node] = [];
     let mut ext_idents: [str] = [];
@@ -3651,7 +3794,9 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
                 let mut first: bool = true;
                 while pi < len(m.kids) - 1 {
                     let pk: Node = m.kids[pi];
-                    if pk.kind == 43 {
+                    // Top-500 #110: the bare-self receiver
+                    // sentinel is not a parameter.
+                    if pk.kind == 43 && pk.sval != "@self" {
                         if !first {
                             enc = enc + "~";
                         }
@@ -20410,7 +20555,13 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
             // ImplDef: check each method body like a function.
             let mut j: int = 0;
             while j < len(n.kids) {
-                c = check_func(c, n.kids[j], hc_func_file(c, n.name + "__" + n.kids[j].name));
+                // Top-500 #110: a specialised default carries
+                // its trait's file in its label.
+                let mut mfile: str = hc_func_file(c, n.name + "__" + n.kids[j].name);
+                if n.kids[j].label != "" {
+                    mfile = n.kids[j].label;
+                }
+                c = check_func(c, n.kids[j], mfile);
                 j = j + 1;
             }
         }

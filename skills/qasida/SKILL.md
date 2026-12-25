@@ -109,6 +109,17 @@ outside the repo tree. Run from the repo root, or use
   no implicit conversions, no commuted form (`2 * vec`
   errors). `a += b` desugars to `a = a + b` (likewise
   `-= *= /= %=`); `&&`/`||` are never overloadable.
+- Trait default methods (#110): a trait method with a body
+  is a default — `trait Shape { fn area(self) -> int;
+  fn label(self) -> str { return self.name(); } }` — and an
+  impl only writes what differs. An exact-signature impl
+  method overrides the default; a mismatched signature is
+  an error, not an overload. Defaults may call sibling
+  trait methods (required or default) and ordinary
+  functions. An inherent method wins over a default; two
+  traits defaulting the same method for one struct with no
+  override is an ambiguity error naming both. Structs
+  only; no generic traits/bounds in v1.
 - Types: `int` (64-bit), `float` (64-bit), `bool`, `str`,
   `[T]` arrays (nesting works: `[[int]]`), structs, enums,
   generic `fn f<T>(...)` and `struct S<T> { ... }`.

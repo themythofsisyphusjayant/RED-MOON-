@@ -57,6 +57,10 @@ def load_program(path, seen=None):
         idf.file = real
         for m in idf.methods:
             m.file = real
+    # Top-500 #110: a default method body lives in the
+    # trait's file (extension visibility inside it).
+    for td in (prog.traits or []):
+        td.file = real
     # Top-500 #108: defining-file stamps for structs (an
     # inherent impl in another file is an extension impl)
     # and the direct import edges extension visibility

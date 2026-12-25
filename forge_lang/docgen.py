@@ -101,11 +101,16 @@ def extract_doc_items(source):
     traits = []
     for td in (prog.traits or []):
         methods = []
-        for mname, mparams, mret, mline, _mcol in td.methods:
+        for (mname, mparams, mret, mline, _mcol, mbody,
+             mself) in td.methods:
             ret = f" -> {mret}" if mret != "void" else ""
+            ps = fmt_params(mparams)
+            if mself:
+                ps = "self" + (", " + ps if ps else "")
             methods.append({
                 "name": mname,
-                "signature": f"fn {mname}({fmt_params(mparams)}){ret}",
+                "signature": f"fn {mname}({ps}){ret}",
+                "default": mbody is not None,
                 "line": mline,
             })
         traits.append({
@@ -234,7 +239,10 @@ def _render_trait_md(td):
     parts = [f"## trait {td['name']}\n"]
     if td["doc"]:
         parts.append(td["doc"] + "\n")
-    parts.extend(f"- `{m['signature']}`\n" for m in td["methods"])
+    parts.extend(
+        f"- `{m['signature']}`"
+        + (" (default)" if m.get("default") else "") + "\n"
+        for m in td["methods"])
     parts.append("\n")
     return "".join(parts)
 

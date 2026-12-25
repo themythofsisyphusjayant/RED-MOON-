@@ -781,8 +781,9 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                         payloads[v] = expand(pt)
             elif isinstance(node, A.TraitDef):
                 node.methods = [(mn, [(pn, expand(pt)) for pn, pt in ps],
-                                 expand(rt), ml, mc)
-                                for (mn, ps, rt, ml, mc) in node.methods]
+                                 expand(rt), ml, mc, bd, hs)
+                                for (mn, ps, rt, ml, mc, bd, hs)
+                                in node.methods]
             elif isinstance(node, A.Let):
                 if node.ann is not None:
                     node.ann = expand(node.ann)
@@ -979,12 +980,15 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
     def check_traits(self):
         """Validate trait declarations and impl blocks.
 
-        A trait is a contract: method signatures with no bodies. An
-        impl block supplies the methods for one struct, each with
-        the receiver as its first parameter; a trait impl must
-        implement every trait method with matching parameter types
-        (after the receiver) and return type. Extra methods are
-        allowed. Impl methods are then appended to program.funcs
+        A trait is a contract: method signatures, plus (Top-500
+        #110) default methods carrying a body. An impl block
+        supplies the methods for one struct, each with the
+        receiver as its first parameter; a trait impl must
+        implement every required trait method with matching
+        parameter types (after the receiver) and return type,
+        and may override a default with an exact-signature
+        method. Extra methods are allowed. Impl methods are
+        then appended to program.funcs
         under mangled names (Struct__method) so their bodies get
         checked and infer/codegen see them as ordinary functions,
         exactly like generic instantiations.
@@ -998,13 +1002,27 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         name+signature is an error at the impl site, and
         two extensions with one identity are an error
         naming both files -- never a silent pick.
+
+        Top-500 #110: a default method an impl does not
+        override is specialised at compile time as that
+        struct's ordinary Struct__method (receiver type
+        substituted), so static dispatch, opaque dispatch
+        and #108/#109 resolution see a real method and there
+        is no vtable change. An inherent method wins over a
+        default; two traits defaulting the same method for
+        one struct with no override is an ambiguity error
+        naming both traits -- never a silent pick.
         """
         traits = {}
+        # Top-500 #110: trait -> {method: (params, ret, body,
+        # line, col)} for default methods, in declaration order.
+        defaults = {}
         for td in (getattr(self.program, "traits", None) or []):
             if td.name in traits:
                 raise ForgeError(f"duplicate trait '{td.name}'", td.line, td.col)
             sigs = {}
-            for (mname, params, ret, ml, mc) in td.methods:
+            tdefaults = {}
+            for (mname, params, ret, ml, mc, body, _hs) in td.methods:
                 if mname in sigs:
                     raise ForgeError(f"duplicate method '{mname}' in trait "
                                      f"'{td.name}'", ml, mc)
@@ -1017,7 +1035,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     raise ForgeError(f"unknown return type '{ret}' in trait "
                                      f"'{td.name}' method '{mname}'", ml, mc)
                 sigs[mname] = (params, ret)
+                if body is not None:
+                    tdefaults[mname] = (params, ret, body, ml, mc,
+                                        getattr(td, "file", "") or "")
             traits[td.name] = sigs
+            defaults[td.name] = tdefaults
         # Trait signatures, for method calls on opaque receivers
         # (which resolve against the trait, not a concrete struct).
         self.trait_sigs = traits
@@ -1041,12 +1063,13 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                          struct_files, enum_names,
                                          set(traits))
             for idf in impls]
-        self._check_real_impls(classified, traits, free_names)
+        self._check_real_impls(classified, traits, free_names, defaults)
         self._check_ext_impls(classified)
         self._append_impl_specs(classified)
 
 
-    def _check_real_impls(self, classified, traits, free_names):
+    def _check_real_impls(self, classified, traits, free_names,
+                          defaults=None):
         """Pass 1: real methods (trait + inherent), so an
         extension colliding with one is caught whatever
         order the merged program lists the impls in."""
@@ -1108,7 +1131,54 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                          m.line, m.col)
                 methods.setdefault(m.name, []).append(
                     [m.params[1:], m.ret, None, m])
+        self._materialize_defaults(classified, defaults or {})
         self._finish_real_impls(classified, traits, free_names)
+
+    def _materialize_defaults(self, classified, defaults):
+        """Top-500 #110: specialise trait default methods.
+
+        For each trait impl, every default the struct does not
+        already provide (an exact-signature override in the
+        trait impl, or an inherent method, wins; a same-name
+        different-signature method is left for the conformance
+        check to reject as a signature mismatch, not an
+        overload) becomes an ordinary method entry whose spec
+        _append_impl_specs appends after that impl's methods.
+        Two traits defaulting one method for one struct with
+        no override is an ambiguity error naming both.
+        """
+        self._default_specs = []
+        candidates = {}
+        for idf, kind, _receiver, _tp in classified:
+            if kind != "real" or idf.trait is None:
+                continue
+            for mname, spec in (defaults.get(idf.trait) or {}).items():
+                candidates.setdefault((idf.struct, mname), []).append(
+                    (idf.trait, idf, spec))
+        for (struct_name, mname), cands in candidates.items():
+            methods = self.method_types.setdefault(struct_name, {})
+            if mname in methods:
+                continue
+            if len(cands) > 1:
+                raise ForgeError(
+                    f"ambiguous default method '{mname}' for struct "
+                    f"'{struct_name}': traits '{cands[0][0]}' and "
+                    f"'{cands[1][0]}' both provide a default and no "
+                    f"override is defined; define '{mname}' in an "
+                    f"impl for '{struct_name}' to resolve it",
+                    cands[1][1].line, cands[1][1].col)
+            _trait, idf, (params, ret, body, ml, mc, tfile) = cands[0]
+            if mname == "drop":
+                raise ForgeError(
+                    "trait default method 'drop' is not supported "
+                    "in v1 (drop is a destructor hook; define it "
+                    "in the struct's own impl)", ml, mc)
+            spec = A.FuncDef(mname, [("self", struct_name)]
+                             + list(params), ret,
+                             copy.deepcopy(body), ml, mc)
+            spec.file = tfile or getattr(idf, "file", "") or ""
+            methods[mname] = [[params, ret, None, spec]]
+            self._default_specs.append((idf, spec))
 
     def _finish_real_impls(self, classified, traits, free_names):
         from .traits import mangle
@@ -1257,6 +1327,19 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                         # it so the reserved-marker check knows
                         # the mangled name is compiler-made.
                         spec.op_name = m.name
+                    self.program.funcs.append(spec)
+                # Top-500 #110: specialised default methods
+                # follow their trait impl's own methods (the
+                # hosted transform appends them to the impl
+                # node the same way, keeping emitted C
+                # byte-identical).
+                for d_idf, d_spec in getattr(
+                        self, "_default_specs", []):
+                    if d_idf is not idf:
+                        continue
+                    spec = copy.deepcopy(d_spec)
+                    spec.name = getattr(d_spec, "_mangled", None) or \
+                        mangle(idf.struct, d_spec.name)
                     self.program.funcs.append(spec)
 
     def _ext_visible(self, ext_file):

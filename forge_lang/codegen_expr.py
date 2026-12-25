@@ -741,7 +741,8 @@ class CodegenExprMixin:
         for td in (getattr(self.program, "traits", None) or []):
             if td.name == trait:
                 sigs = {m: (params, ret)
-                        for (m, params, ret, _l, _c) in td.methods}
+                        for (m, params, ret, _l, _c, _b, _h)
+                        in td.methods}
         params, ret = sigs[expr.method]
         arg_codes = []
         for a, (_pn, pt) in zip(expr.args, params, strict=True):

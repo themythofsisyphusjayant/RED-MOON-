@@ -8,6 +8,31 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Trait default methods, Top-500 #110 (25 Dec 2026, both
+  compilers; Jayant ordered all-A): a trait method with a
+  body is a default — `fn label(self) -> str { return
+  self.name(); }` beside signature-only required methods
+  (the receiver-less required form stays; a required
+  method may also write bare `self`). An impl method with
+  the exact signature overrides the default; absence uses
+  the default, and a mismatched signature is a checker
+  error, not an overload. Defaults may call sibling trait
+  methods (required or default, chained and recursive)
+  and ordinary functions. Lowering is compile-time
+  specialisation only, no vtable change: each
+  non-overriding impl gets the default as its ordinary
+  `Struct__method`, so static dispatch, opaque dispatch
+  and #108/#109 resolution see a real method. An inherent
+  method wins over a default; two traits defaulting the
+  same method for one struct with no override is a
+  checker ambiguity error naming both traits, never a
+  silent pick. Structs only in v1; no generic traits,
+  bounds, associated types/consts in this slice, and a
+  default `drop` is a named rejection. big32/WASM keep
+  their named method-call rejections. Own test
+  `tests/test_trait_defaults_v1.py` 43/43 both compilers;
+  demo `examples/trait_defaults_demo.fg`. HAVE 432/500.
+
 - Operator overloading, Top-500 #109 (23 Dec 2026, both
   compilers; Jayant ordered all-A): named methods inside
   `impl`, no new syntax — `a + b` desugars to `a.add(b)`.

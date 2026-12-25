@@ -106,6 +106,7 @@ def _trait_node(td, source):
             "name": mname,
             "params": [{"name": n, "type": t} for n, t in mparams],
             "ret": mret,
+            "default": len(m) > 5 and m[5] is not None,
         })
     return {
         "name": td.name,

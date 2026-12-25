@@ -405,7 +405,11 @@ class Continue:
 @dataclass
 class TraitDef:
     name: str
-    methods: list  # [(name, params, ret, line, col)]; signatures only
+    # [(name, params, ret, line, col, body, has_self)]; params
+    # exclude the receiver. Top-500 #110: body is a Block for a
+    # default method (has_self is then always true), None for a
+    # required signature-only method.
+    methods: list
     line: int
     col: int
 

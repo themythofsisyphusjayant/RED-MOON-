@@ -989,9 +989,103 @@ class Parser:
             parts.append(self.parse_type(allow_union=False))
         return " | ".join(parts)
 
+    def _parse_trait_receiver(self, params, has_self):
+        """Top-500 #110 bare `self` receiver in a trait method.
+
+        Not a parameter: the impl supplies its type. `mut
+        self` is the named v1 limit, as in impl methods.
+        Returns "break"/"continue" when the receiver was
+        consumed, else None.
+        """
+        if params or has_self:
+            return None
+        if self.at_kw("mut"):
+            mtok = self.next()
+            raise ForgeError(
+                "mut self is not supported in methods in "
+                "v1 (the receiver is an ordinary owned "
+                "first parameter)", mtok.line, mtok.col)
+        if not (self.peek().kind == "IDENT"
+                and self.peek().value == "self"
+                and self.peek(1).kind == "OP"
+                and self.peek(1).value in (",", ")")):
+            return None
+        self.next()
+        if self.at_op(","):
+            self.next()
+            if self.at_op(")"):
+                return "break"
+            return "continue"
+        return "break"
+
+    def _parse_trait_body(self, mname, has_self):
+        """Top-500 #110: a body makes the trait method a
+        default (and needs the bare `self` receiver); `;`
+        keeps it a required signature."""
+        if not self.at_op("{"):
+            self.expect_op(";")
+            return None
+        if not has_self:
+            raise ForgeError(
+                f"trait default method '{mname.value}' must "
+                f"declare 'self' as its first parameter",
+                mname.line, mname.col)
+        return self.parse_block()
+
+    def _parse_trait_method(self):
+        self.expect_kw("fn")
+        mname = self.expect_ident()
+        self.expect_op("(")
+        params = []
+        has_self = False
+        if not self.at_op(")"):
+            while True:
+                bare = self._parse_trait_receiver(params, has_self)
+                if bare == "break":
+                    has_self = True
+                    break
+                if bare == "continue":
+                    has_self = True
+                    continue
+                pname = self.expect_ident()
+                self.expect_op(":")
+                if (self.at_op("..") and self.peek(1).kind == "OP"
+                        and self.peek(1).value == "."):
+                    raise ForgeError(
+                        "variadic parameters are not supported in "
+                        "trait methods in v1",
+                        pname.line, pname.col)
+                ptype = self.parse_type()
+                if self.at_op("="):
+                    raise ForgeError(
+                        "default arguments are not supported in "
+                        "trait methods in v1",
+                        pname.line, pname.col)
+                params.append((pname.value, ptype))
+                if self.at_op(","):
+                    self.next()
+                    if self.at_op(")"):
+                        break
+                    continue
+                break
+        self.expect_op(")")
+        ret = "void"
+        if self.at_op("->"):
+            self.next()
+            ret = self.parse_type()
+        self.parse_contract_clauses(context="trait methods")
+        body = self._parse_trait_body(mname, has_self)
+        return (mname.value, params, ret, mname.line,
+                mname.col, body, has_self)
+
     def parse_trait(self):
         # trait Shape { fn area() -> int; fn name() -> str; }
-        # Signatures only, no bodies: the contract an impl must meet.
+        # Signatures are the contract an impl must meet.
+        # Top-500 #110: a method with a body instead of `;` is a
+        # default method -- `fn label(self) -> str { ... }` --
+        # specialised per impl that does not override it. The
+        # receiver is written bare `self` (required methods may
+        # write it too; the pre-#110 receiver-less form stays).
         # Generic traits are a later slice (v1 rejects them plainly).
         kw = self.expect_kw("trait")
         name = self.expect_ident()
@@ -1004,41 +1098,7 @@ class Parser:
         while not self.at_op("}"):
             if self.peek().kind == "EOF":
                 raise ForgeError("unterminated trait", self.peek().line, self.peek().col)
-            self.expect_kw("fn")
-            mname = self.expect_ident()
-            self.expect_op("(")
-            params = []
-            if not self.at_op(")"):
-                while True:
-                    pname = self.expect_ident()
-                    self.expect_op(":")
-                    if (self.at_op("..") and self.peek(1).kind == "OP"
-                            and self.peek(1).value == "."):
-                        raise ForgeError(
-                            "variadic parameters are not supported in "
-                            "trait methods in v1",
-                            pname.line, pname.col)
-                    ptype = self.parse_type()
-                    if self.at_op("="):
-                        raise ForgeError(
-                            "default arguments are not supported in "
-                            "trait methods in v1",
-                            pname.line, pname.col)
-                    params.append((pname.value, ptype))
-                    if self.at_op(","):
-                        self.next()
-                        if self.at_op(")"):
-                            break
-                        continue
-                    break
-            self.expect_op(")")
-            ret = "void"
-            if self.at_op("->"):
-                self.next()
-                ret = self.parse_type()
-            self.parse_contract_clauses(context="trait methods")
-            self.expect_op(";")
-            methods.append((mname.value, params, ret, mname.line, mname.col))
+            methods.append(self._parse_trait_method())
         self.expect_op("}")
         return A.TraitDef(name.value, methods, kw.line, kw.col)
 

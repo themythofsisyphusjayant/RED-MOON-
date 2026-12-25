@@ -106,11 +106,8 @@ def find_opaques(program):
     for ed in getattr(program, "enums", None) or []:
         for pt in (getattr(ed, "variant_payloads", None) or {}).values():
             add(pt)
-    for td in getattr(program, "traits", None) or []:
-        for _name, params, ret, _line, _col in getattr(td, "methods", []) or []:
-            for _pn, pt in params:
-                add(pt)
-            add(ret)
+    from .traits import scan_trait_types
+    scan_trait_types(program, add, walk_block)
     for impl in getattr(program, "impls", None) or []:
         for m in getattr(impl, "methods", []) or []:
             for _n, pt in getattr(m, "params", []) or []:

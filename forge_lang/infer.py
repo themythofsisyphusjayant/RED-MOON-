@@ -27,7 +27,8 @@ class Infer:
         self.trait_sigs = {}
         for td in traits:
             self.trait_sigs[td.name] = {m: (params, ret)
-                                        for (m, params, ret, _l, _c) in td.methods}
+                                        for (m, params, ret, _l, _c,
+                                             _b, _h) in td.methods}
         self.types = {}
         self.scopes = []
         self.current_ret = "void"
