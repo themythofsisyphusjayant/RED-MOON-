@@ -816,61 +816,96 @@ class Parser:
         self.expect_op(">")
         return params
 
+    def _at_embed_decl(self):
+        # Top-500 #111: `embed` is a contextual keyword (a
+        # field may still be named embed: `embed: int;`).
+        return (self.peek().kind == "IDENT"
+                and self.peek().value == "embed"
+                and not (self.peek(1).kind == "OP"
+                         and self.peek(1).value == ":"))
+
+    def _parse_struct_member(self, fields, embeds, invariant):
+        """Parse one struct member: a field, an `embed User;`
+        declaration (Top-500 #111: the embedded value is
+        stored as a field named by its type; the checker
+        validates the target -- named non-generic structs
+        only -- and resolves promotion), or the invariant
+        clause. Returns (invariant, done)."""
+        if self.peek().kind == "EOF":
+            raise ForgeError("unterminated struct", self.peek().line, self.peek().col)
+        if self.at_kw("invariant"):
+            # Invariants v1: one pure bool clause over the
+            # fields by bare name, after the fields, join
+            # conditions with && (the contracts purity rules).
+            ikw = self.peek()
+            self.next()
+            if invariant is not None:
+                raise ForgeError(
+                    "duplicate invariant clause in v1 "
+                    "(join conditions with &&)",
+                    ikw.line, ikw.col)
+            invariant = self.parse_expr()
+            err = A.contract_purity_error(
+                invariant,
+                allow_result=any(f == "result" for f, _t in fields),
+                kind="invariant")
+            if err is not None:
+                raise ForgeError(err[0], err[1], err[2])
+            if self.at_op(",") or self.at_op(";"):
+                self.next()
+                return invariant, False
+            if self.at_op("}"):
+                return invariant, True
+            raise ForgeError(
+                "expected ';' or '}' after the invariant clause",
+                self.peek().line, self.peek().col)
+        if invariant is not None:
+            t = self.peek()
+            raise ForgeError(
+                "struct fields must come before the invariant "
+                "clause", t.line, t.col)
+        if self._at_embed_decl():
+            self.next()
+            etype = self.parse_type()
+            embeds.append(etype)
+            fields.append((etype, etype))
+            if self.at_op(",") or self.at_op(";"):
+                self.next()
+                return invariant, False
+            if self.at_op("}"):
+                return invariant, True
+            raise ForgeError(
+                "expected ';' after the embed declaration",
+                self.peek().line, self.peek().col)
+        fname = self.expect_ident()
+        self.expect_op(":")
+        ftype = self.parse_type()
+        fields.append((fname.value, ftype))
+        if self.at_op(",") or self.at_op(";"):
+            self.next()
+            return invariant, False
+        if self.at_op("}"):
+            return invariant, True
+        raise ForgeError("expected ',' or ';' between struct fields",
+                         self.peek().line, self.peek().col)
+
     def parse_struct(self):
         kw = self.expect_kw("struct")
         name = self.expect_ident()
         type_params = self.parse_type_params()
         self.expect_op("{")
         fields = []
+        embeds = []
         invariant = None
         while not self.at_op("}"):
-            if self.peek().kind == "EOF":
-                raise ForgeError("unterminated struct", self.peek().line, self.peek().col)
-            if self.at_kw("invariant"):
-                # Invariants v1: one pure bool clause over the
-                # fields by bare name, after the fields, join
-                # conditions with && (the contracts purity rules).
-                ikw = self.peek()
-                self.next()
-                if invariant is not None:
-                    raise ForgeError(
-                        "duplicate invariant clause in v1 "
-                        "(join conditions with &&)",
-                        ikw.line, ikw.col)
-                invariant = self.parse_expr()
-                err = A.contract_purity_error(
-                    invariant,
-                    allow_result=any(f == "result" for f, _t in fields),
-                    kind="invariant")
-                if err is not None:
-                    raise ForgeError(err[0], err[1], err[2])
-                if self.at_op(",") or self.at_op(";"):
-                    self.next()
-                    continue
-                if self.at_op("}"):
-                    break
-                raise ForgeError(
-                    "expected ';' or '}' after the invariant clause",
-                    self.peek().line, self.peek().col)
-            if invariant is not None:
-                t = self.peek()
-                raise ForgeError(
-                    "struct fields must come before the invariant "
-                    "clause", t.line, t.col)
-            fname = self.expect_ident()
-            self.expect_op(":")
-            ftype = self.parse_type()
-            fields.append((fname.value, ftype))
-            if self.at_op(",") or self.at_op(";"):
-                self.next()
-                continue
-            if self.at_op("}"):
+            invariant, done = self._parse_struct_member(
+                fields, embeds, invariant)
+            if done:
                 break
-            raise ForgeError("expected ',' or ';' between struct fields",
-                             self.peek().line, self.peek().col)
         self.expect_op("}")
         sd = A.StructDef(name.value, fields, kw.line, kw.col, type_params)
         sd.invariant = invariant
+        sd.embeds = embeds
         return sd
 
     def parse_type(self, allow_union=True):

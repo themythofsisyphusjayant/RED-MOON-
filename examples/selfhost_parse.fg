@@ -47,6 +47,8 @@
 // top-level non-extern FuncDefs as a kind-59 kid with
 // sval = "default:<level>" (only when the fn has no own
 // assurance clause), like the kind-57 effect stamp.
+// Top-500 #111: an `embed User;` declaration is a Field node
+// (kind 44) named by its type with label "embed".
 // 60 Capabilities (capability effects): sval = "none" /
 // "partial" / canonical comma-joined domain list (clock,
 // console, file, machine, net, process), kids = []; sits
@@ -2829,6 +2831,31 @@ fn parse_struct(p0: HParser) -> POut {
         }
         if inv_node.kind == 58 {
             fail_at(peek_line(p), peek_col(p), "struct fields must come before the invariant clause");
+        }
+        if peek_kind(p) == 3 && peek(p) == "embed" && !(peek_kind_at(p, 1) == 5 && peek_at(p, 1) == ":") {
+            // Top-500 #111: `embed User;` -- contextual keyword
+            // (a field may still be named embed: `embed: int;`).
+            // The embedded value is stored as a Field node named
+            // by its type with label "embed"; the checker
+            // validates the target and resolves promotion.
+            let ekw: TOut = expect_ident(p);
+            p = ekw.p;
+            let et: TOut = parse_type(p, true);
+            p = et.p;
+            let mut ef: Node = new_node(44, ekw.line, ekw.col);
+            ef.name = et.text;
+            ef.sval = et.text;
+            ef.label = "embed";
+            push(fields, ef);
+            if at_op(p, ",") || at_op(p, ";") {
+                let ecc: TOut = expect_op(p, peek(p));
+                p = ecc.p;
+                continue;
+            }
+            if at_op(p, "}") {
+                break;
+            }
+            fail_at(peek_line(p), peek_col(p), "expected ';' after the embed declaration");
         }
         let fnm: TOut = expect_ident(p);
         p = fnm.p;

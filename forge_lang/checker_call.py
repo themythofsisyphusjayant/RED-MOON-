@@ -183,6 +183,9 @@ class CheckerCallMixin:
                                  f"'{path.split('.')[0]}' (pin forbids "
                                  f"moving it)", call.line, call.col)
             t = self.check_expr(arg)
+            # #111: a promoted field access rewrites to its
+            # explicit path during checking; record that path.
+            path = self._field_path(arg) or path
             if self._for_iterable_conflict(arg):
                 raise ForgeError(f"cannot move '{path}' (it is the iterable of an "
                                  f"enclosing for loop; moving it frees the buffer "

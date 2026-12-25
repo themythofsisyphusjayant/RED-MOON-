@@ -56,6 +56,9 @@ struct HChecker {
     for_iter_scopes: [int];
     struct_names: [str];
     struct_fields: [str];
+    // Top-500 #111: embedded type names per struct
+    // ("~"-joined, "" when none), parallel to struct_names.
+    struct_embeds: [str];
     // Enums: name -> variants encoded "Variant:payload~Variant:payload"
     // (payload "" when the variant carries no value).
     enum_names: [str];
@@ -211,7 +214,7 @@ struct COut {
 }
 
 fn new_checker() -> HChecker {
-    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "", ovl_sites: [], ovl_chosen: [], func_labels: [], import_edges: [] };
+    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "", ovl_sites: [], ovl_chosen: [], func_labels: [], import_edges: [] };
 }
 
 // Last index of a one-char string in s, or -1 (Top-500 #48:
@@ -1778,8 +1781,10 @@ fn env_lookup(c: HChecker, name: str, line: int, col: int) -> str {
                     && c.pinned_observe == 0 {
                 fail_at(line, col, "use of pinned value '" + name + "' (pin forbids moving or copying it; change it in place through its fields or indexes)");
             }
-            if c.pinned_base_depth == 0 {
+            if c.pinned_base_depth == 0 && c.field_base_depth == 0 {
                 // A whole-value use after a field move is unsafe.
+                // (#111: a method receiver raises field_base_depth
+                // so resolution can decide the copied path.)
                 let mut j: int = 0;
                 while j < len(c.moved_fields) {
                     let p: str = c.moved_fields[j];
@@ -3511,6 +3516,247 @@ fn td_materialize_defaults(prog: Node, kinds: [str], real_keys0: [str]) -> [str]
     return real_keys;
 }
 
+// ---------- Top-500 #111: struct embedding ----------
+// All-A design, mirror of forge_lang/embedding.py +
+// checker.py: `embed User;` stores the embedded value as an
+// ordinary field named by its type (a Field node with label
+// "embed"), so layout, ownership, move/drop and freeing are
+// exactly a named field's. Promotion is name resolution
+// only: fields and methods of embedded structs (transitively)
+// resolve at each pass to the explicit field path
+// (a.name -> a.User.name, a.greet() -> a.User.greet()), the
+// #108/#109 re-resolution pattern. A member declared on the
+// outer struct wins; among promoted members the shallowest
+// depth wins and two paths at the same depth are an ambiguity
+// error at the use site, never a silent pick. Embedding does
+// not confer trait impls in v1; only named non-generic
+// structs may be embedded and cycles are rejected
+// (emb_validate_prog, run inside ext_transform_prog so every
+// pass sees the same validation).
+
+// "~"-joined embedded type names of one StructDef node.
+fn emb_node_enc(n: Node) -> str {
+    let mut enc: str = "";
+    let mut j: int = 0;
+    while j < len(n.kids) {
+        let f: Node = n.kids[j];
+        if f.kind == 44 && f.label == "embed" {
+            if enc == "" {
+                enc = f.name;
+            } else {
+                enc = enc + "~" + f.name;
+            }
+        }
+        j = j + 1;
+    }
+    return enc;
+}
+
+fn emb_list(names: [str], embeds: [str], sname: str) -> [str] {
+    let mut i: int = 0;
+    while i < len(names) {
+        if names[i] == sname {
+            if embeds[i] == "" {
+                return [];
+            }
+            return split(embeds[i], "~");
+        }
+        i = i + 1;
+    }
+    return [];
+}
+
+fn emb_has_field(names: [str], fields: [str], sname: str, fname: str) -> bool {
+    let mut i: int = 0;
+    while i < len(names) {
+        if names[i] == sname {
+            if fields[i] == "" {
+                return false;
+            }
+            let entries: [str] = split(fields[i], "~");
+            let mut j: int = 0;
+            while j < len(entries) {
+                let kv: [str] = split(entries[j], ":");
+                if len(kv) >= 1 && kv[0] == fname {
+                    return true;
+                }
+                j = j + 1;
+            }
+            return false;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn emb_field_collect(names: [str], fields: [str], embeds: [str], owner: str, member: str, prefix: str, seen: str) -> [str] {
+    let mut out: [str] = [];
+    let targets: [str] = emb_list(names, embeds, owner);
+    let mut i: int = 0;
+    while i < len(targets) {
+        let embedded: str = targets[i];
+        if !str_in_split(seen, embedded) {
+            let mut path: str = embedded;
+            if prefix != "" {
+                path = prefix + "~" + embedded;
+            }
+            if emb_has_field(names, fields, embedded, member) {
+                push(out, path);
+            } else {
+                let sub: [str] = emb_field_collect(names, fields, embeds, embedded, member, path, seen + "~" + embedded);
+                let mut j: int = 0;
+                while j < len(sub) {
+                    push(out, sub[j]);
+                    j = j + 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// Shallowest promotion paths for a field ("~"-joined field
+// names, outermost first): [] when nothing promotes it, [""]
+// when the outer struct declares it, 2+ entries when the use
+// is ambiguous. The owning struct is the last path element.
+fn emb_field_paths(names: [str], fields: [str], embeds: [str], sname: str, member: str) -> [str] {
+    if emb_has_field(names, fields, sname, member) {
+        return [""];
+    }
+    let all: [str] = emb_field_collect(names, fields, embeds, sname, member, "", sname);
+    return emb_shallowest(all);
+}
+
+fn emb_shallowest(all: [str]) -> [str] {
+    if len(all) == 0 {
+        return [];
+    }
+    let mut best: int = -1;
+    let mut i: int = 0;
+    while i < len(all) {
+        let depth: int = len(split(all[i], "~"));
+        if best < 0 || depth < best {
+            best = depth;
+        }
+        i = i + 1;
+    }
+    let mut out: [str] = [];
+    i = 0;
+    while i < len(all) {
+        if len(split(all[i], "~")) == best && !str_in_arr(all[i], out) {
+            push(out, all[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn emb_path_owner(path: str) -> str {
+    let parts: [str] = split(path, "~");
+    return parts[len(parts) - 1];
+}
+
+fn emb_path_dots(path: str) -> str {
+    return join(split(path, "~"), ".");
+}
+
+fn emb_ambiguity_fail(sname: str, member: str, paths: [str], line: int, col: int, kind: str, prefix: str) {
+    let first: str = paths[0];
+    let second: str = paths[1];
+    fail_at(line, col, prefix + "ambiguous promoted " + kind + " '" + member + "' on struct '" + sname + "': embedded structs '" + split(first, "~")[0] + "' and '" + split(second, "~")[0] + "' both promote '" + member + "' and no outer declaration resolves it; use the explicit path ('." + emb_path_dots(first) + "." + member + "' or '." + emb_path_dots(second) + "." + member + "')");
+}
+
+fn emb_cycle_walk(names: [str], embeds: [str], start: str, owner: str, chain: str) -> str {
+    let targets: [str] = emb_list(names, embeds, owner);
+    let mut i: int = 0;
+    while i < len(targets) {
+        let embedded: str = targets[i];
+        if embedded == start {
+            return chain + "~" + embedded;
+        }
+        if !str_in_split(chain, embedded) {
+            let hit: str = emb_cycle_walk(names, embeds, start, embedded, chain + "~" + embedded);
+            if hit != "" {
+                return hit;
+            }
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// Validate every embed declaration (Python _validate_embeds
+// messages): named non-generic structs only, no duplicates,
+// no cycles.
+fn emb_validate_prog(prog: Node, struct_names: [str], struct_tparams: [str]) {
+    let mut embeds: [str] = [];
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 3 {
+            push(embeds, emb_node_enc(n));
+        }
+        i = i + 1;
+    }
+    i = 0;
+    let mut si: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 3 {
+            let sname: str = struct_names[si];
+            let mut targets: [str] = [];
+            if embeds[si] != "" {
+                targets = split(embeds[si], "~");
+            }
+            let mut seen: [str] = [];
+            let mut j: int = 0;
+            while j < len(targets) {
+                let target: str = targets[j];
+                if str_in_arr(target, seen) {
+                    fail_at(n.line, n.col, "duplicate embed '" + target + "' in struct '" + sname + "'");
+                }
+                push(seen, target);
+                let mut generic: bool = find_lt(target) >= 0;
+                let mut ti: int = 0;
+                while ti < len(struct_names) {
+                    if struct_names[ti] == target && struct_tparams[ti] != "" {
+                        generic = true;
+                    }
+                    ti = ti + 1;
+                }
+                if generic {
+                    fail_at(n.line, n.col, "generic embedded structs are not supported in v1 (embed '" + target + "' in struct '" + sname + "'; embed a named non-generic struct instead)");
+                }
+                if !str_in_arr(target, struct_names) {
+                    fail_at(n.line, n.col, "embed target '" + target + "' in struct '" + sname + "' is not a named struct; embedding supports named structs only in v1");
+                }
+                j = j + 1;
+            }
+            // An embed colliding with an ordinary field (or
+            // any duplicate field) is a named error, Python
+            // parity.
+            let mut fnames: [str] = [];
+            let mut fj: int = 0;
+            while fj < len(n.kids) {
+                if n.kids[fj].kind == 44 {
+                    if str_in_arr(n.kids[fj].name, fnames) {
+                        fail_at(n.line, n.col, "duplicate field '" + n.kids[fj].name + "' in struct '" + sname + "'");
+                    }
+                    push(fnames, n.kids[fj].name);
+                }
+                fj = fj + 1;
+            }
+            let cycle: str = emb_cycle_walk(struct_names, embeds, sname, sname, sname);
+            if cycle != "" {
+                fail_at(n.line, n.col, "embedding cycle: " + join(split(cycle, "~"), " embeds ") + " is not supported");
+            }
+            si = si + 1;
+        }
+        i = i + 1;
+    }
+}
+
 // Rewrite extension impls into appended FuncDefs (see
 // header). Idempotent: a transformed program has no
 // extension impls left.
@@ -3541,6 +3787,9 @@ fn ext_transform_prog(prog: Node) -> Node {
         }
         i = i + 1;
     }
+    // Top-500 #111: validate embed declarations before any
+    // impl classification, in every pass.
+    emb_validate_prog(prog, struct_names, struct_tparams);
     // Classify every impl first (Python order), then
     // collect real methods for the collision check.
     let mut kinds: [str] = [];
@@ -3711,6 +3960,7 @@ fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
             }
             push(c.struct_names, sname);
             push(c.struct_fields, enc);
+            push(c.struct_embeds, emb_node_enc(n));
             push(c.struct_tparams, sp[1]);
         }
         if n.kind == 4 {
@@ -4366,8 +4616,21 @@ fn struct_tparams(c: HChecker, name: str) -> str {
 // and struct methods from impl blocks.
 fn check_method_call(c0: HChecker, n: Node) -> COut {
     let mut c: HChecker = c0;
-    let recv: COut = check_expr(c, n.kids[0]);
-    c = recv.c;
+    // Top-500 #111: a promoted method's receiver is the
+    // embedded value, not the whole outer value, so the
+    // bare-variable moved-field check is deferred to
+    // resolution (field_base_depth suppresses it in
+    // env_lookup; the pinned check still fires).
+    let mut recv: COut = COut { c: c, typ: "" };
+    if n.kids[0].kind == 34 {
+        c.field_base_depth = c.field_base_depth + 1;
+        recv = check_expr(c, n.kids[0]);
+        c = recv.c;
+        c.field_base_depth = c.field_base_depth - 1;
+    } else {
+        recv = check_expr(c, n.kids[0]);
+        c = recv.c;
+    }
     let rt: str = recv.typ;
     if rt == "range" {
         // Built-in range methods: len, contains, start, end, sum.
@@ -4436,6 +4699,33 @@ fn check_method_call(c0: HChecker, n: Node) -> COut {
 // every visible extension whose receiver pattern unifies
 // with rt; zero or 2+ matches are errors listing the
 // candidates, never a silent pick.
+// Deferred whole-value moved-field check for a bare
+// variable receiver (see check_method_call, #111).
+fn emb_check_receiver_moved(c: HChecker, n: Node, rt: str) {
+    // Only the receiver's own type copies the whole value;
+    // a promoted resolution (rt is the embedded owner) was
+    // already checked against the explicit embedded path.
+    if n.kids[0].kind == 34 {
+        let mut vt: str = "";
+        let mut vi: int = len(c.var_names) - 1;
+        while vi >= 0 {
+            if c.var_names[vi] == n.kids[0].name {
+                vt = c.var_types[vi];
+                vi = -1;
+            } else {
+                vi = vi - 1;
+            }
+        }
+        if vt != "" && generic_base(vt) != generic_base(rt) {
+            return;
+        }
+        let mf: str = moved_field_under(c, n.kids[0].name);
+        if mf != "" {
+            fail_at(n.line, n.col, "use of value '" + n.kids[0].name + "' with moved field '" + mf + "'");
+        }
+    }
+}
+
 fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_shown: str) -> COut {
     let mut c: HChecker = c0;
     let mut prefix: str = "";
@@ -4473,6 +4763,50 @@ fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_sh
             }
         }
         rsi = rsi + 1;
+    }
+    // Visibility (F4): same file, direct import, or
+    // unknown file (single source) sees the extension.
+    let mut visible: [OvlCand] = [];
+    let mut vi: int = 0;
+    while vi < len(ext_cands) {
+        if ext_visible(c, ext_files[vi]) {
+            push(visible, ext_cands[vi]);
+        }
+        vi = vi + 1;
+    }
+    if len(visible) > 0 || len(real_sigs) > 0 {
+        emb_check_receiver_moved(c, n, rt);
+    }
+    if len(visible) == 0 && len(real_sigs) == 0 && len(ext_cands) == 0 {
+        // Top-500 #111: an outer declaration wins; with
+        // none, a promoted method resolves on the embedded
+        // struct under the same exact-match rules. An outer
+        // extension that is not visible here still shadows
+        // promotion (its named error below).
+        let paths: [str] = emb_method_paths(c, generic_base(rt), n.name);
+        if len(paths) > 1 {
+            emb_ambiguity_fail(generic_base(rt), n.name, paths, n.line, n.col, "method", prefix);
+        }
+        if len(paths) == 1 && paths[0] != "" {
+            let base_path: str = field_path(n.kids[0]);
+            if base_path != "" {
+                let resolved: str = base_path + "." + emb_path_dots(paths[0]);
+                if str_in_arr(resolved, c.moved_fields) {
+                    fail_at(n.line, n.col, "use of moved value '" + resolved + "'");
+                }
+                let mf3: str = moved_field_under(c, resolved);
+                if mf3 != "" {
+                    fail_at(n.line, n.col, "use of value '" + resolved + "' with moved field '" + mf3 + "'");
+                }
+            }
+            let owner: str = emb_path_owner(paths[0]);
+            let mut pre2: [str] = pre_types;
+            if len(pre2) > 0 {
+                pre2[0] = owner;
+            }
+            return check_method_resolved(c, n, owner, pre2, op_shown);
+        }
+        emb_check_receiver_moved(c, n, rt);
     }
     if len(ext_cands) == 0 && len(real_sigs) <= 1 {
         if len(real_sigs) == 0 {
@@ -4527,17 +4861,8 @@ fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_sh
         c = ovl_record(c, n, rt + "__" + n.name);
         return COut { c: c, typ: parts[1] };
     }
-    // Visibility (F4): same file, direct import, or
-    // unknown file (single source) sees the extension.
-    let mut visible: [OvlCand] = [];
-    let mut vi: int = 0;
-    while vi < len(ext_cands) {
-        if ext_visible(c, ext_files[vi]) {
-            push(visible, ext_cands[vi]);
-        }
-        vi = vi + 1;
-    }
     if len(visible) == 0 && len(real_sigs) == 0 {
+        emb_check_receiver_moved(c, n, rt);
         fail_at(n.line, n.col, prefix + "extension method '" + n.name + "' on '" + rt + "' is defined in " + ext_files[0] + " and is not visible here; import that file to use it");
     }
     if len(visible) == 0 && len(real_sigs) == 1 && op_shown == "" {
@@ -4718,6 +5043,213 @@ fn ext_visible(c: HChecker, ext_file: str) -> bool {
         i = i + 2;
     }
     return false;
+}
+
+
+// A real method (inherent/trait/#110 default) or a visible
+// #108 extension method declared on this struct.
+fn emb_has_method(c: HChecker, sname: str, mname: str) -> bool {
+    let mut i: int = 0;
+    while i < len(c.method_structs) {
+        if c.method_structs[i] == sname {
+            let msig: [str] = split(c.method_sigs[i], ":");
+            if len(msig) == 2 && msig[0] == mname {
+                return true;
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(c.func_names) {
+        if ext_is_mangled(c.func_names[i]) && ext_method_name(c.func_names[i]) == mname && ext_visible(c, c.func_labels[i]) {
+            let cand: OvlCand = ext_cand_checker(c, i);
+            let mut bound: [str] = [];
+            let mut q: int = 0;
+            while q < len(cand.tparams) {
+                push(bound, "?");
+                q = q + 1;
+            }
+            let u: UOut = unify(cand.params[0], sname, cand.tparams, bound);
+            if u.ok {
+                return true;
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn emb_method_collect(c: HChecker, owner: str, member: str, prefix: str, seen: str) -> [str] {
+    let mut out: [str] = [];
+    let targets: [str] = emb_list(c.struct_names, c.struct_embeds, owner);
+    let mut i: int = 0;
+    while i < len(targets) {
+        let embedded: str = targets[i];
+        if !str_in_split(seen, embedded) {
+            let mut path: str = embedded;
+            if prefix != "" {
+                path = prefix + "~" + embedded;
+            }
+            if emb_has_method(c, embedded, member) {
+                push(out, path);
+            } else {
+                let sub: [str] = emb_method_collect(c, embedded, member, path, seen + "~" + embedded);
+                let mut j: int = 0;
+                while j < len(sub) {
+                    push(out, sub[j]);
+                    j = j + 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn emb_method_paths(c: HChecker, sname: str, member: str) -> [str] {
+    if emb_has_method(c, sname, member) {
+        return [""];
+    }
+    let all: [str] = emb_method_collect(c, sname, member, "", sname);
+    return emb_shallowest(all);
+}
+
+
+
+// Field type from the encoded tables, or "" when absent.
+fn emb_field_type(names: [str], fields: [str], sname: str, fname: str) -> str {
+    let mut i: int = 0;
+    while i < len(names) {
+        if names[i] == sname {
+            if fields[i] == "" {
+                return "";
+            }
+            let entries: [str] = split(fields[i], "~");
+            let mut j: int = 0;
+            while j < len(entries) {
+                let kv: [str] = split(entries[j], ":");
+                if len(kv) == 2 && kv[0] == fname {
+                    return kv[1];
+                }
+                j = j + 1;
+            }
+            return "";
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// [explicit path, type] for a Var/FieldAccess chain with
+// promoted segments expanded (move/field-assign bookkeeping
+// records the explicit path, Python parity). Type is ""
+// when it cannot be derived from the tables.
+fn emb_resolve_node(c: HChecker, n: Node) -> [str] {
+    if n.kind == 34 {
+        let mut i: int = len(c.var_names) - 1;
+        while i >= 0 {
+            if c.var_names[i] == n.name {
+                return [n.name, c.var_types[i]];
+            }
+            i = i - 1;
+        }
+        return [n.name, ""];
+    }
+    if n.kind == 32 {
+        let sub: [str] = emb_resolve_node(c, n.kids[0]);
+        let base: str = generic_base(sub[1]);
+        if emb_has_field(c.struct_names, c.struct_fields, base, n.name) {
+            let mut ft: str = emb_field_type(c.struct_names, c.struct_fields, base, n.name);
+            let tps: str = struct_tparams(c, base);
+            if tps != "" {
+                ft = substitute_type(ft, split(tps, "~"), generic_args(sub[1]));
+            }
+            return [sub[0] + "." + n.name, ft];
+        }
+        let paths: [str] = emb_field_paths(c.struct_names, c.struct_fields, c.struct_embeds, base, n.name);
+        if len(paths) == 1 && paths[0] != "" {
+            let owner: str = emb_path_owner(paths[0]);
+            return [sub[0] + "." + emb_path_dots(paths[0]) + "." + n.name, emb_field_type(c.struct_names, c.struct_fields, owner, n.name)];
+        }
+        return [field_path(n), ""];
+    }
+    return [field_path(n), ""];
+}
+
+
+
+// Method promotion from plain tables (infer/codegen passes):
+// recvs holds one "receiver-pattern|tparams~-joined" entry
+// per method of this name (real methods contribute their
+// struct name, extensions their receiver pattern).
+fn emb_recvs_has(recvs: [str], sname: str) -> bool {
+    let mut i: int = 0;
+    while i < len(recvs) {
+        let parts: [str] = split(recvs[i], "|");
+        let mut tps: [str] = [];
+        if len(parts) > 1 && parts[1] != "" {
+            tps = split(parts[1], "~");
+        }
+        let mut bound: [str] = [];
+        let mut q: int = 0;
+        while q < len(tps) {
+            push(bound, "?");
+            q = q + 1;
+        }
+        let u: UOut = unify(parts[0], sname, tps, bound);
+        if u.ok {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn emb_method_collect_tables(names: [str], embeds: [str], recvs: [str], owner: str, member: str, prefix: str, seen: str) -> [str] {
+    let mut out: [str] = [];
+    if emb_recvs_has(recvs, owner) {
+        push(out, prefix);
+        return out;
+    }
+    if str_in_split(seen, owner) {
+        return out;
+    }
+    let seen2: str = seen + "~" + owner;
+    let targets: [str] = emb_list(names, embeds, owner);
+    let mut i: int = 0;
+    while i < len(targets) {
+        let mut p2: str = targets[i];
+        if prefix != "" {
+            p2 = prefix + "~" + targets[i];
+        }
+        let sub: [str] = emb_method_collect_tables(names, embeds, recvs, targets[i], member, p2, seen2);
+        let mut j: int = 0;
+        while j < len(sub) {
+            push(out, sub[j]);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn emb_method_paths_tables(names: [str], embeds: [str], recvs: [str], sname: str, member: str) -> [str] {
+    if emb_recvs_has(recvs, sname) {
+        return [""];
+    }
+    let mut all: [str] = [];
+    let targets: [str] = emb_list(names, embeds, sname);
+    let mut i: int = 0;
+    while i < len(targets) {
+        let sub: [str] = emb_method_collect_tables(names, embeds, recvs, targets[i], member, targets[i], sname);
+        let mut j: int = 0;
+        while j < len(sub) {
+            push(all, sub[j]);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return emb_shallowest(all);
 }
 
 
@@ -4968,10 +5500,41 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
         c.pinned_base_depth = c.pinned_base_depth - 1;
         c.field_base_depth = c.field_base_depth - 1;
         let base: str = generic_base(b.typ);
-        let ft0: str = struct_field_type(c, base, n.name, n.line, n.col);
+        let mut ft0: str = "";
+        let mut promoted: bool = false;
+        if struct_has_field(c, base, n.name) {
+            ft0 = struct_field_type(c, base, n.name, n.line, n.col);
+        } else {
+            // Top-500 #111: promoted field -- resolve to the
+            // explicit embedded path for the moved checks;
+            // infer/codegen re-resolve the same path.
+            let paths: [str] = emb_field_paths(c.struct_names, c.struct_fields, c.struct_embeds, base, n.name);
+            if len(paths) > 1 {
+                emb_ambiguity_fail(base, n.name, paths, n.line, n.col, "field", "");
+            }
+            if len(paths) == 1 && paths[0] != "" {
+                promoted = true;
+                ft0 = struct_field_type(c, emb_path_owner(paths[0]), n.name, n.line, n.col);
+                let base_path: str = field_path(n.kids[0]);
+                if base_path != "" && path != c.moved_field_target {
+                    let resolved: str = base_path + "." + emb_path_dots(paths[0]) + "." + n.name;
+                    if str_in_arr(resolved, c.moved_fields) {
+                        fail_at(n.line, n.col, "use of moved value '" + resolved + "'");
+                    }
+                    if c.field_base_depth == 0 {
+                        let mf2: str = moved_field_under(c, resolved);
+                        if mf2 != "" {
+                            fail_at(n.line, n.col, "use of value '" + resolved + "' with moved field '" + mf2 + "'");
+                        }
+                    }
+                }
+            } else {
+                ft0 = struct_field_type(c, base, n.name, n.line, n.col);
+            }
+        }
         let mut ft: str = ft0;
         let tps: str = struct_tparams(c, base);
-        if tps != "" {
+        if tps != "" && !promoted {
             let args: [str] = generic_args(b.typ);
             let names: [str] = split(tps, "~");
             ft = substitute_type(ft0, names, args);
@@ -6282,7 +6845,7 @@ fn check_builtin_call(c0: HChecker, n: Node) -> COut {
         if c.loop_depth > 0 || c.branch_depth > 0 {
             fail_at(n.line, n.col, "move of a field inside a branch or loop is not supported in v2; move the field in straight-line code");
         }
-        let path: str = field_path(arg);
+        let mut path: str = field_path(arg);
         if path == "" {
             fail_at(n.line, n.col, "move needs a variable or field");
         }
@@ -6292,6 +6855,8 @@ fn check_builtin_call(c0: HChecker, n: Node) -> COut {
         }
         let t: COut = check_expr(c, arg);
         c = t.c;
+        // #111: record the explicit embedded path.
+        path = emb_resolve_node(c, arg)[0];
         if move_breaks_for(c, root, path) {
             fail_at(n.line, n.col, "cannot move '" + path + "' (it is the iterable of an enclosing for loop; moving it frees the buffer the loop is reading)");
         }
@@ -7853,7 +8418,7 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
         // assigning a whole intermediate struct revives the
         // fields under it too (replacing o.inner replaces
         // o.inner.vals).
-        let target_path: str = field_path(n.kids[0]);
+        let target_path: str = emb_resolve_node(c, n.kids[0])[0];
         if target_path != "" {
             let mut kept: [str] = [];
             let mut j: int = 0;

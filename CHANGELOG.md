@@ -8,6 +8,34 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Struct embedding, Top-500 #111 (25 Dec 2026, both
+  compilers; Jayant ordered all-A): `embed User;` inside a
+  struct body stores the embedded value as a field named
+  by its type, so the literal is
+  `Admin { User: User { ... }, level: 1 }` (no flattened
+  form) and the explicit path `a.User.name` always works.
+  Fields and methods are promoted transitively at check
+  time (name resolution only: layout, ownership, move/drop
+  and freeing are exactly a named field's), including
+  #108 extension methods, #109 operator methods and #110
+  trait defaults on the embedded struct. An outer
+  declaration wins over a promoted one, and a shallower
+  embed wins over a deeper one; two embedded structs
+  promoting the same name with no outer declaration is a
+  checker ambiguity error naming both embedded types,
+  never a silent pick, and the explicit path still
+  resolves it. Embedding does not confer the embedded
+  struct's trait impls in v1: promoted methods are
+  callable directly, but `opaque` conformance needs an
+  explicit delegating impl. Named non-generic structs
+  only: primitives, `str`, arrays, generic structs,
+  enums, traits, newtypes and aliases are named checker
+  errors, and embedding cycles are rejected. big32/WASM
+  keep their existing named struct rejections. Own test
+  `tests/test_struct_embedding_v1.py` 75/75 both
+  compilers; demo `examples/struct_embedding_demo.fg`.
+  HAVE 433/500.
+
 - Trait default methods, Top-500 #110 (25 Dec 2026, both
   compilers; Jayant ordered all-A): a trait method with a
   body is a default — `fn label(self) -> str { return

@@ -34,6 +34,7 @@ from .checker_common import (
     suggest,
 )
 from .checker_stmt import CheckerStmtMixin
+from .embedding import embedding_cycle, promoted_paths
 from .errors import ForgeError
 from .fixedints import fixed_range, is_fixed_int, is_int_type, literal_value
 from .fntypes import fn_parts, fn_type_string, is_fn_type
@@ -222,6 +223,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         self.overload_groups = {}
         self.structs = {}  # name -> {field: type}
         self.struct_params = {}  # name -> [type params]
+        self.struct_embeds = {}  # name -> [embedded type] (#111)
         self.enums = {}  # name -> [variants]
         self.enum_variants = {}  # variant -> enum name
         self.enum_params = {}  # enum name -> [type params]
@@ -485,8 +487,70 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return ("struct", tuple(parts))
         raise ForgeError("unsupported pattern in a value match", pat.line, pat.col)
 
+    def _validate_embeds(self, structs):
+        """Top-500 #111: validate `embed T;` declarations.
+
+        Only named non-generic structs may be embedded (no
+        primitives, str, arrays, generic structs, enums,
+        traits, newtypes or aliases); embedding cycles are a
+        checker error naming the chain. The embedded value is
+        an ordinary field named by its type, so a duplicate
+        embed or a field of the same name is the duplicate-
+        field error above / the duplicate-embed error here.
+        """
+        self.struct_embeds = {
+            sd.name: list(getattr(sd, "embeds", None) or [])
+            for sd in structs}
+        struct_names = {sd.name for sd in structs}
+        generic_names = {sd.name for sd in structs
+                         if getattr(sd, "type_params", None)}
+        for sd in structs:
+            seen = set()
+            for target in self.struct_embeds[sd.name]:
+                if target in seen:
+                    raise ForgeError(
+                        f"duplicate embed '{target}' in struct "
+                        f"'{sd.name}'", sd.line, sd.col)
+                seen.add(target)
+                generic = parse_generic(target)
+                if generic is not None or target in generic_names:
+                    raise ForgeError(
+                        f"generic embedded structs are not "
+                        f"supported in v1 (embed '{target}' in "
+                        f"struct '{sd.name}'; embed a named "
+                        f"non-generic struct instead)",
+                        sd.line, sd.col)
+                if target not in struct_names:
+                    raise ForgeError(
+                        f"embed target '{target}' in struct "
+                        f"'{sd.name}' is not a named struct; "
+                        f"embedding supports named structs only "
+                        f"in v1", sd.line, sd.col)
+            cycle = embedding_cycle(self.struct_embeds, sd.name)
+            if cycle is not None:
+                chain = " embeds ".join(cycle)
+                raise ForgeError(
+                    f"embedding cycle: {chain} is not supported",
+                    sd.line, sd.col)
+
+    def _embed_ambiguity(self, struct_name, member, paths,
+                         line, col, kind="member"):
+        """The two-embed ambiguity error (#111 F3): naming
+        both embedded types, never a silent pick; the
+        explicit path still resolves it."""
+        first, second = paths[0], paths[1]
+        raise ForgeError(
+            f"ambiguous promoted {kind} '{member}' on struct "
+            f"'{struct_name}': embedded structs '{first[0]}' "
+            f"and '{second[0]}' both promote '{member}' and "
+            f"no outer declaration resolves it; use the "
+            f"explicit path ('.{'.'.join(first)}.{member}' "
+            f"or '.{'.'.join(second)}.{member}')",
+            line, col)
+
     def check_structs(self):
         structs = getattr(self.program, "structs", None) or []
+        self._validate_embeds(structs)
         for sd in structs:
             if sd.name in self.structs:
                 raise ForgeError(f"duplicate struct '{sd.name}'", sd.line, sd.col)
@@ -497,11 +561,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 raise ForgeError(f"'{sd.name}' cannot be a struct name", sd.line, sd.col)
             seen = set()
             fields = {}
+            embed_names = set(getattr(sd, "embeds", None) or [])
             for fname, ftype in sd.fields:
                 if fname in seen:
                     raise ForgeError(f"duplicate field '{fname}' in struct '{sd.name}'",
                                      sd.line, sd.col)
-                if fname in C_KEYWORDS:
+                if fname in C_KEYWORDS and fname not in embed_names:
                     raise ForgeError(f"'{fname}' is a C keyword and cannot be used as a "
                                      f"field name; rename it", sd.line, sd.col)
                 seen.add(fname)
@@ -1355,7 +1420,19 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         return (self.current_file, ext_file) in edges
 
     def check_method_call(self, call):
-        rt = self.check_expr(call.base)
+        if isinstance(call.base, A.Var):
+            # #111: a promoted method's receiver is the
+            # embedded value, not the whole outer value, so
+            # the Var whole-value moved-field check is
+            # deferred to resolution, which knows which
+            # receiver path is actually copied.
+            self._in_field_base += 1
+            try:
+                rt = self.check_expr(call.base)
+            finally:
+                self._in_field_base -= 1
+        else:
+            rt = self.check_expr(call.base)
         if rt == "range":
             # Built-in range methods: len, contains, start, end, sum.
             # A range is lazy (start/end only, no array), so these
@@ -1403,6 +1480,77 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return ret
         return self._check_method_call_resolved(call, rt)
 
+    def _check_receiver_moved(self, call):
+        """Deferred whole-value moved-field check for a bare
+        variable receiver (see check_method_call, #111)."""
+        if isinstance(call.base, A.Var):
+            moved_field = sorted(
+                p for p in self.moved_fields
+                if p.startswith(call.base.name + "."))
+            if moved_field:
+                raise ForgeError(
+                    f"use of value '{call.base.name}' with "
+                    f"moved field '{moved_field[0]}'",
+                    call.line, call.col)
+
+    def _promote_method(self, call, rt, arg_types):
+        """Top-500 #111: resolve a promoted method call.
+
+        No real or visible extension method of this name is
+        declared on rt (the outer declaration would win);
+        if an embedded struct promotes it -- a real method
+        (inherent, trait, or #110 default) or a visible
+        #108 extension on the embedded struct -- rewrite
+        the receiver to the explicit path and resolve there,
+        so #107/#108/#109 exact-match rules apply unchanged
+        on the owning struct. Returns the return type, or
+        None when nothing promotes the method. Ambiguity is
+        a checker error naming both embedded types.
+        """
+        base_name = rt.split("<", 1)[0]
+        if base_name not in self.struct_embeds:
+            return None
+        if not self.struct_embeds[base_name]:
+            return None
+        exts = [e for e in (getattr(self, "ext_methods", None)
+                            or [])
+                if e["name"] == call.method
+                and self._ext_visible(e["file"])]
+
+        def has_member(struct_name, member):
+            if member in self.method_types.get(struct_name, {}):
+                return True
+            return any(unify(e["receiver"], struct_name, {},
+                             e["tparams"]) for e in exts)
+
+        paths = promoted_paths(self.struct_embeds, has_member,
+                               base_name, call.method)
+        if not paths or paths == [()]:
+            return None
+        if len(paths) > 1:
+            self._embed_ambiguity(base_name, call.method, paths,
+                                  call.line, call.col, "method")
+        path = paths[0]
+        for embedded in path:
+            call.base = A.FieldAccess(call.base, embedded,
+                                      call.line, call.col)
+        resolved = self._field_path(call.base)
+        if resolved is not None:
+            if resolved in self.moved_fields:
+                raise ForgeError(
+                    f"use of moved value '{resolved}'",
+                    call.line, call.col)
+            moved_field = sorted(
+                p for p in self.moved_fields
+                if p.startswith(resolved + "."))
+            if moved_field:
+                raise ForgeError(
+                    f"use of value '{resolved}' with moved "
+                    f"field '{moved_field[0]}'",
+                    call.line, call.col)
+        return self._check_method_call_resolved(
+            call, path[-1], arg_types=arg_types)
+
     def _check_method_call_resolved(self, call, rt,
                                     arg_types=None):
         """Real + extension method resolution (Top-500 #108).
@@ -1432,7 +1580,21 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                    if self._ext_visible(e["file"])]
         real_methods = self.method_types.get(rt, {})
         has_real = call.method in real_methods
+        if visible or has_real:
+            self._check_receiver_moved(call)
         if not visible and not has_real:
+            # #111: an outer declaration wins; with none, a
+            # promoted method resolves on the embedded
+            # struct. An outer extension that is not visible
+            # here still shadows promotion and gets its
+            # named visibility error below (#108 rule).
+            promoted = None
+            if not matching:
+                promoted = self._promote_method(
+                    call, rt, arg_types)
+            if promoted is not None:
+                return promoted
+            self._check_receiver_moved(call)
             if matching:
                 e = matching[0]
                 raise ForgeError(
@@ -4795,6 +4957,51 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         return expr.name
 
 
+    def _promote_field(self, expr, bt):
+        """Top-500 #111: resolve a promoted field access.
+
+        expr.field is not a field of bt; if an embedded struct
+        promotes it, rewrite expr in place to the explicit
+        path (a.name -> a.User.name) so infer/codegen/move
+        analysis see an ordinary field access, and return the
+        field type. Ambiguity is a checker error; no
+        promotion returns None for the legacy error.
+        """
+        base_name = bt.split("<", 1)[0]
+        if base_name not in self.struct_embeds:
+            return None
+        paths = promoted_paths(
+            self.struct_embeds,
+            lambda s, f: f in self.structs.get(s, {}),
+            base_name, expr.field)
+        if not paths or paths == [()]:
+            return None
+        if len(paths) > 1:
+            self._embed_ambiguity(base_name, expr.field, paths,
+                                  expr.line, expr.col, "field")
+        path = paths[0]
+        was_target = self._field_path(expr) == \
+            self._moved_field_target
+        for embedded in path:
+            expr.base = A.FieldAccess(expr.base, embedded,
+                                      expr.line, expr.col)
+        resolved = self._field_path(expr)
+        if (resolved is not None and not was_target
+                and resolved in self.moved_fields):
+            raise ForgeError(f"use of moved value '{resolved}'",
+                             expr.line, expr.col)
+        if (resolved is not None and not was_target
+                and self._in_field_base == 0):
+            moved_field = sorted(
+                p for p in self.moved_fields
+                if p.startswith(resolved + "."))
+            if moved_field:
+                raise ForgeError(
+                    f"use of value '{resolved}' with moved "
+                    f"field '{moved_field[0]}'",
+                    expr.line, expr.col)
+        return self.structs[path[-1]][expr.field]
+
     def _check_expr_field_access(self, expr):
         path = self._field_path(expr)
         if (path is not None and path in self.moved_fields
@@ -4827,8 +5034,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             raise ForgeError(f"cannot access a field on a non-struct value of type {bt}",
                              expr.line, expr.col)
         if expr.field not in fields:
-            raise ForgeError(f"struct '{bt}' has no field '{expr.field}'",
-                             expr.line, expr.col)
+            promoted = self._promote_field(expr, bt)
+            if promoted is None:
+                raise ForgeError(
+                    f"struct '{bt}' has no field '{expr.field}'",
+                    expr.line, expr.col)
+            fields = {expr.field: promoted}
         root = self._access_root(expr)
         if (outermost and self._pinned_observe == 0
                 and self._pinned_write_root != root
@@ -5410,6 +5621,15 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             raise ForgeError(f"{shown}: {e.message}",
                              node.line, node.col) from None
         node.resolved = synth.resolved
+        # #111: a promoted operator method rewrote the
+        # synthetic receiver to the explicit embedded path;
+        # the operator node must carry that operand so
+        # infer/codegen pass the embedded value, not the
+        # whole outer struct.
+        if rt is None:
+            node.expr = synth.base
+        else:
+            node.left = synth.base
         if method == "eq":
             if ret != "bool":
                 raise ForgeError(

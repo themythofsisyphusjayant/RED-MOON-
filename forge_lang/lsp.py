@@ -309,13 +309,27 @@ def _dot_completions(prog, recv, line, uri):
         return []
     base = recv_type.split("<", 1)[0]
     items, seen = [], set()
-    for p in [prog] + [sub for _p, _s, sub in _load_imports(prog, uri)]:
+    progs = [prog] + [sub for _p, _s, sub in _load_imports(prog, uri)]
+    structs = {}
+    for p in progs:
         for sd in (p.structs or []):
-            if sd.name == base:
-                _add_unique(items, seen, ((fn, 5, ft) for fn, ft in sd.fields))
-        for idf in (p.impls or []):
-            if idf.struct == base:
-                _add_unique(items, seen, ((m.name, 2, format_fn_signature(m)) for m in idf.methods))
+            structs.setdefault(sd.name, sd)
+    # #111: promoted members complete too -- outer struct
+    # first (it wins), then embedded structs transitively.
+    order, queue = [], [base]
+    while queue:
+        name = queue.pop(0)
+        if name in order or name not in structs:
+            continue
+        order.append(name)
+        queue.extend(getattr(structs[name], "embeds", None) or [])
+    for name in order:
+        sd = structs[name]
+        _add_unique(items, seen, ((fn, 5, ft) for fn, ft in sd.fields))
+        for p in progs:
+            for idf in (p.impls or []):
+                if idf.struct == name:
+                    _add_unique(items, seen, ((m.name, 2, format_fn_signature(m)) for m in idf.methods))
     return items
 
 
@@ -368,7 +382,11 @@ def completions_for(text, line=None, character=None, uri=None):
 
 
 def _struct_hover_md(sd, src):
-    fields = "\n".join(f"    {fn}: {ft};" for fn, ft in sd.fields)
+    embeds = set(getattr(sd, "embeds", None) or [])
+    fields = "\n".join(
+        f"    embed {ft};" if fn in embeds and fn == ft
+        else f"    {fn}: {ft};"
+        for fn, ft in sd.fields)
     block = f"struct {sd.name} {{\n{fields}\n}}" if fields else f"struct {sd.name} {{}}"
     parts = [f"```qasida\n{block}\n```"]
     doc = leading_comments(src, sd.line)

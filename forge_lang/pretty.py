@@ -202,8 +202,14 @@ class Formatter:
         for sd in (prog.structs or []):
             tp = f"<{', '.join(sd.type_params)}>" if getattr(sd, "type_params", None) else ""
             self.emit(0, f"struct {sd.name}{tp} {{")
+            embeds = set(getattr(sd, "embeds", None) or [])
             for fname, ftype in sd.fields:
-                self.emit(1, f"{fname}: {ftype};")
+                if fname in embeds and fname == ftype:
+                    # Top-500 #111: an embed prints as written,
+                    # not as the type-named field it stores.
+                    self.emit(1, f"embed {ftype};")
+                else:
+                    self.emit(1, f"{fname}: {ftype};")
             if getattr(sd, "invariant", None) is not None:
                 # Invariants v1: one clause line after the fields.
                 self.emit(1, f"invariant {fmt_expr(sd.invariant)};")

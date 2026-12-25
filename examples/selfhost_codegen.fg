@@ -130,6 +130,9 @@ struct HCodegen {
     inv_clauses: [Node];
     struct_names: [str];
     struct_fields: [str];
+    // Top-500 #111: embedded types per struct ("~"-joined),
+    // parallel to struct_names.
+    struct_embeds: [str];
     struct_tparams: [str];
     newtype_names: [str];
     newtype_targets: [str];
@@ -661,7 +664,7 @@ fn cg_map_put_first(m0: CGStrMap, key: str, val: int) -> CGStrMap {
 }
 
 fn cg_new(inf: HInfer) -> HCodegen {
-    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], contract_reqs: [], contract_ensures: [], contract_in_ensures: false, old_keys: [], inv_names: [], inv_clauses: [], struct_names: [], struct_fields: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
+    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], contract_reqs: [], contract_ensures: [], contract_in_ensures: false, old_keys: [], inv_names: [], inv_clauses: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
     // Speed step 4: pre-sized buckets (funcs ~419 in the
     // codegen wrap; structs gain concrete mangled names during
     // generation, so the struct map starts at 2048). The array
@@ -816,6 +819,14 @@ fn cg_expr_type_raw(g: HCodegen, n: Node) -> str {
         if ft != "" {
             return ft;
         }
+        // Top-500 #111: promoted field type from the owner.
+        let paths: [str] = emb_field_paths(g.struct_names, g.struct_fields, g.struct_embeds, generic_base(bt), n.name);
+        if len(paths) == 1 && paths[0] != "" {
+            let oft: str = infer_field_type(cg_struct_fields_concrete(g, emb_path_owner(paths[0])), n.name);
+            if oft != "" {
+                return oft;
+            }
+        }
         return base;
     }
     if n.kind == 33 {
@@ -841,6 +852,26 @@ fn cg_expr_type_raw(g: HCodegen, n: Node) -> str {
             let found: [str] = cg_fn_lookup(g, cg_struct_type_name(g, rt) + "__" + n.name);
             if found[0] == "1" {
                 return found[1];
+            }
+            // Top-500 #111: promoted method return type.
+            let owner111: str = emb_cg_method_owner(g, rt, n.name);
+            if owner111 != "" {
+                let found2: [str] = cg_fn_lookup(g, owner111 + "__" + n.name);
+                if found2[0] == "1" {
+                    return found2[1];
+                }
+                let mut synth111: Node = n;
+                let mut kids111: [Node] = [emb_cg_wrap_receiver(g, n.kids[0], rt, n.name)];
+                let mut ki111: int = 1;
+                while ki111 < len(n.kids) {
+                    push(kids111, n.kids[ki111]);
+                    ki111 = ki111 + 1;
+                }
+                synth111.kids = kids111;
+                let ext_ret2: str = ext_pick_ret_codegen(g, synth111);
+                if ext_ret2 != "" {
+                    return ext_ret2;
+                }
             }
         }
         return base;
@@ -1275,6 +1306,7 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
             }
             push(g.struct_names, sp[0]);
             push(g.struct_fields, enc);
+            push(g.struct_embeds, emb_node_enc(n));
             push(g.struct_tparams, sp[1]);
             g.maps[1] = cg_map_put(g.maps[1], sp[0], len(g.struct_names) - 1);
         }
@@ -2383,17 +2415,9 @@ fn cg_is_fresh_struct(g: HCodegen, e: Node) -> bool {
         return true;
     }
     if e.kind == 33 {
-        let ext_ret: str = ext_pick_ret_codegen(g, e);
-        if ext_ret != "" {
-            return cg_is_struct_type(g, ext_ret);
-        }
-        let rt: str = cg_expr_type(g, e.kids[0]);
-        let mangled: str = infer_mangle_method(rt, e.name);
-        let found: [str] = cg_fn_lookup(g, mangled);
-        if found[0] == "1" && cg_is_struct_type(g, found[1]) {
-            return true;
-        }
-        return false;
+        // Extension/real/promoted (#111) method returning a
+        // struct: cg_expr_type resolves the callee return.
+        return cg_is_struct_type(g, cg_expr_type(g, e));
     }
     if e.kind == 35 {
         if e.name == "old" {
@@ -2528,17 +2552,7 @@ fn cg_is_fresh_fn(g: HCodegen, e: Node) -> bool {
         return false;
     }
     if e.kind == 33 {
-        let ext_ret: str = ext_pick_ret_codegen(g, e);
-        if ext_ret != "" {
-            return is_fn_type(ext_ret);
-        }
-        let rt: str = cg_expr_type(g, e.kids[0]);
-        let mangled: str = infer_mangle_method(rt, e.name);
-        let found: [str] = cg_fn_lookup(g, mangled);
-        if found[0] == "1" {
-            return is_fn_type(found[1]);
-        }
-        return false;
+        return is_fn_type(cg_expr_type(g, e));
     }
     if e.kind == 35 {
         if e.name == "move" {
@@ -2617,17 +2631,7 @@ fn cg_is_fresh_enum(g: HCodegen, e: Node) -> bool {
         return false;
     }
     if e.kind == 33 {
-        let ext_ret: str = ext_pick_ret_codegen(g, e);
-        if ext_ret != "" {
-            return cg_is_enum_type(g, ext_ret);
-        }
-        let rt: str = cg_expr_type(g, e.kids[0]);
-        let mangled: str = infer_mangle_method(rt, e.name);
-        let found: [str] = cg_fn_lookup(g, mangled);
-        if found[0] == "1" && cg_is_enum_type(g, found[1]) {
-            return true;
-        }
-        return false;
+        return cg_is_enum_type(g, cg_expr_type(g, e));
     }
     if e.kind == 36 {
         return cg_is_fresh_base(g, e.kids[0]);
@@ -5756,7 +5760,7 @@ fn cg_fieldaccess_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
         g = fb.g;
         free_base = fb.code;
     }
-    return CGExpr { g: g, code: "({ " + base_c + " __forge_base" + qasida_itoa(n) + " = " + bout.code + "; " + field_c + " __forge_field" + qasida_itoa(n) + " = __forge_base" + qasida_itoa(n) + "." + e.name + "; " + own + free_base + " __forge_field" + qasida_itoa(n) + "; })" };
+    return CGExpr { g: g, code: "({ " + base_c + " __forge_base" + qasida_itoa(n) + " = " + bout.code + "; " + field_c + " __forge_field" + qasida_itoa(n) + " = __forge_base" + qasida_itoa(n) + emb_cg_field_suffix(g, base_t, e.name) + "; " + own + free_base + " __forge_field" + qasida_itoa(n) + "; })" };
 }
 
 fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
@@ -5972,6 +5976,16 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
     }
     if e.kind == 32 {
         // FieldAccess (codegen.py:3693): name = field, kids = [base].
+        // Top-500 #111: a promoted field generates exactly
+        // as its explicit embedded chain (fresh-base wrap,
+        // struct-array fast path and paren shape included).
+        let bt111: str = cg_expr_type(g, e.kids[0]);
+        if !emb_has_field(g.struct_names, g.struct_fields, generic_base(bt111), e.name) {
+            let paths111: [str] = emb_field_paths(g.struct_names, g.struct_fields, g.struct_embeds, generic_base(bt111), e.name);
+            if len(paths111) == 1 && paths111[0] != "" {
+                return cg_gen_expr(g, emb_cg_expand_chain(g, e));
+            }
+        }
         if cg_is_fresh_storage(g, e.kids[0]) {
             // Fresh base storage: the base would leak — wrap it
             // (§3a), before the arr[i].field special case.
@@ -5995,12 +6009,13 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
                 // (has_nul tag; loop-proof does not tag this shape
                 // in Python either — its covered check is in the
                 // Index branch, not FieldAccess).
+                let suffix111: str = emb_cg_field_suffix(g, elem_t, e.name);
                 if g.no_bounds_checks || idxnode.has_nul {
-                    return CGExpr { g: g, code: "(" + aout.code + ").data[" + iout.code + "]." + e.name };
+                    return CGExpr { g: g, code: "(" + aout.code + ").data[" + iout.code + "]" + suffix111 };
                 }
-                let fa_key: str = cg_cache_key(["fa", aout.code, iout.code, e.name]);
+                let fa_key: str = cg_cache_key(["fa", aout.code, iout.code, suffix111]);
                 if fa_pure && cg_cache_has(g, fa_key) {
-                    return CGExpr { g: g, code: "(" + aout.code + ").data[" + iout.code + "]." + e.name };
+                    return CGExpr { g: g, code: "(" + aout.code + ").data[" + iout.code + "]" + suffix111 };
                 }
                 if fa_pure {
                     g = cg_cache_add(g, fa_key);
@@ -6010,13 +6025,13 @@ fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
                 let ta: str = "__forge_fa" + qasida_itoa(n);
                 let ti: str = "__forge_fi" + qasida_itoa(n);
                 let at: str = cg_c_type(g, arr_t);
-                let code: str = "({ " + at + " " + ta + " = " + aout.code + "; long long " + ti + " = " + iout.code + "; if (" + ti + " < 0 || " + ti + " >= " + ta + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); " + ta + ".data[" + ti + "]." + e.name + "; })";
+                let code: str = "({ " + at + " " + ta + " = " + aout.code + "; long long " + ti + " = " + iout.code + "; if (" + ti + " < 0 || " + ti + " >= " + ta + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); " + ta + ".data[" + ti + "]" + suffix111 + "; })";
                 return CGExpr { g: g, code: code };
             }
         }
         let bout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = bout.g;
-        return CGExpr { g: g, code: "(" + bout.code + ")." + e.name };
+        return CGExpr { g: g, code: emb_cg_field_code(g, bout.code, cg_expr_type(g, e.kids[0]), e.name, true) };
     }
     if e.kind == 36 {
         // Index (codegen.py:3752). A pure repeat of an identical
@@ -6619,6 +6634,167 @@ fn cg_str_index_cmp(g0: HCodegen, e: Node) -> CGExpr {
 
 // MethodCall (codegen.py:3970): range methods, opaque dispatch,
 // struct static dispatch (via the ordinary Call path).
+
+// Top-500 #111 codegen promotion helpers. The checker has
+// already resolved every promoted access; codegen re-derives
+// the explicit embedded path so emission is exactly the
+// explicit-path program's.
+fn emb_recvs_codegen(g: HCodegen, name: str) -> [str] {
+    let mut out: [str] = [];
+    let suffix: str = "__" + name;
+    let mut i: int = 0;
+    while i < len(g.func_names) {
+        let sp: [str] = split_tparams(g.func_names[i]);
+        if ext_is_mangled(sp[0]) && ext_method_name(sp[0]) == name {
+            let entries: [str] = infer_parse_params(g.func_params[i]);
+            if len(entries) > 0 {
+                let kv: [str] = infer_split_param(entries[0]);
+                if len(kv) >= 2 {
+                    push(out, kv[1] + "|" + sp[1]);
+                }
+            }
+        } else if len(sp[0]) > len(suffix) && substr(sp[0], len(sp[0]) - len(suffix), len(suffix)) == suffix {
+            let owner: str = substr(sp[0], 0, len(sp[0]) - len(suffix));
+            if infer_table_find(g.struct_names, owner) >= 0 {
+                push(out, owner + "|");
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// ".User.name" for a promoted field, ".name" otherwise.
+fn emb_cg_field_suffix(g: HCodegen, base_t: str, fname: str) -> str {
+    let base: str = generic_base(base_t);
+    if emb_has_field(g.struct_names, g.struct_fields, base, fname) {
+        return "." + fname;
+    }
+    let paths: [str] = emb_field_paths(g.struct_names, g.struct_fields, g.struct_embeds, base, fname);
+    if len(paths) == 1 && paths[0] != "" {
+        return "." + emb_path_dots(paths[0]) + "." + fname;
+    }
+    return "." + fname;
+}
+
+// Field-access C code with Python's explicit-chain paren
+// shape: ((a).User).name. wrap_direct parenthesises a
+// direct field's base (ordinary access); the struct-array
+// fast path passes false ((arr).data[idx].field).
+fn emb_cg_field_code(g: HCodegen, base_code: str, base_t: str, fname: str, wrap_direct: bool) -> str {
+    let base: str = generic_base(base_t);
+    if emb_has_field(g.struct_names, g.struct_fields, base, fname) {
+        if wrap_direct {
+            return "(" + base_code + ")." + fname;
+        }
+        return base_code + "." + fname;
+    }
+    let paths: [str] = emb_field_paths(g.struct_names, g.struct_fields, g.struct_embeds, base, fname);
+    if len(paths) != 1 || paths[0] == "" {
+        if wrap_direct {
+            return "(" + base_code + ")." + fname;
+        }
+        return base_code + "." + fname;
+    }
+    let mut code: str = base_code;
+    let segs: [str] = split(paths[0], "~");
+    let mut i: int = 0;
+    while i < len(segs) {
+        code = "(" + code + ")." + segs[i];
+        i = i + 1;
+    }
+    return "(" + code + ")." + fname;
+}
+
+// Embedded owner of a promoted method, or "" when an outer
+// declaration wins or no promotion exists.
+fn emb_cg_method_owner(g: HCodegen, rt: str, name: str) -> str {
+    let recvs: [str] = emb_recvs_codegen(g, name);
+    if emb_recvs_has(recvs, rt) || emb_recvs_has(recvs, generic_base(rt)) {
+        return "";
+    }
+    let paths: [str] = emb_method_paths_tables(g.struct_names, g.struct_embeds, recvs, generic_base(rt), name);
+    if len(paths) == 1 && paths[0] != "" {
+        return emb_path_owner(paths[0]);
+    }
+    return "";
+}
+
+// Wrap a receiver node in the explicit embedded FieldAccess
+// chain when the method is promoted; unchanged otherwise.
+fn emb_cg_wrap_receiver(g: HCodegen, node: Node, rt: str, name: str) -> Node {
+    let recvs: [str] = emb_recvs_codegen(g, name);
+    if emb_recvs_has(recvs, rt) || emb_recvs_has(recvs, generic_base(rt)) {
+        return node;
+    }
+    let paths: [str] = emb_method_paths_tables(g.struct_names, g.struct_embeds, recvs, generic_base(rt), name);
+    if len(paths) != 1 || paths[0] == "" {
+        return node;
+    }
+    let mut cur: Node = node;
+    let segs: [str] = split(paths[0], "~");
+    let mut i: int = 0;
+    while i < len(segs) {
+        let mut fa: Node = new_node(32, node.line, node.col);
+        fa.name = segs[i];
+        fa.kids = [cur];
+        cur = fa;
+        i = i + 1;
+    }
+    return cur;
+}
+
+// Expand every promoted segment of a field chain into the
+// explicit chain (invariant prefix checks).
+fn emb_cg_expand_chain(g: HCodegen, node: Node) -> Node {
+    if node.kind != 32 {
+        return node;
+    }
+    let base: Node = emb_cg_expand_chain(g, node.kids[0]);
+    let bt: str = cg_expr_type(g, node.kids[0]);
+    let bbase: str = generic_base(bt);
+    if emb_has_field(g.struct_names, g.struct_fields, bbase, node.name) {
+        let mut out: Node = node;
+        out.kids = [base];
+        return out;
+    }
+    let paths: [str] = emb_field_paths(g.struct_names, g.struct_fields, g.struct_embeds, bbase, node.name);
+    if len(paths) != 1 || paths[0] == "" {
+        let mut out2: Node = node;
+        out2.kids = [base];
+        return out2;
+    }
+    let mut cur: Node = base;
+    let segs: [str] = split(paths[0], "~");
+    let mut i: int = 0;
+    while i < len(segs) {
+        let mut fa: Node = new_node(32, node.line, node.col);
+        fa.name = segs[i];
+        fa.kids = [cur];
+        cur = fa;
+        i = i + 1;
+    }
+    let mut out3: Node = node;
+    out3.kids = [cur];
+    return out3;
+}
+
+// Explicit dotted path of a field chain (moved bookkeeping).
+fn emb_cg_resolved_path(g: HCodegen, node: Node) -> str {
+    if node.kind == 34 {
+        return node.name;
+    }
+    if node.kind == 32 {
+        let bp: str = emb_cg_resolved_path(g, node.kids[0]);
+        if bp == "" {
+            return "";
+        }
+        return bp + emb_cg_field_suffix(g, cg_expr_type(g, node.kids[0]), node.name);
+    }
+    return "";
+}
+
+
 fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     let struct_t: str = cg_expr_type(g, e.kids[0]);
@@ -6731,7 +6907,20 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
         push(parts, "})");
         return CGExpr { g: g, code: join(parts, " ") };
     }
-    let ext_pick: OvlPick = ext_pick_codegen(g, e);
+    // Top-500 #111: a promoted method's receiver is the
+    // explicit embedded value.
+    let mut e2: Node = e;
+    let wrapped111: Node = emb_cg_wrap_receiver(g, e.kids[0], struct_t, e.name);
+    if wrapped111.kind == 32 {
+        let mut kids111: [Node] = [wrapped111];
+        let mut ki111: int = 1;
+        while ki111 < len(e.kids) {
+            push(kids111, e.kids[ki111]);
+            ki111 = ki111 + 1;
+        }
+        e2.kids = kids111;
+    }
+    let ext_pick: OvlPick = ext_pick_codegen(g, e2);
     let mut mangled: str = "";
     if ext_pick.ok {
         mangled = ext_pick.cand.mangled;
@@ -6739,7 +6928,7 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
         if !cg_is_struct_type(g, struct_t) {
             fail("trait method call needs a struct receiver, got " + struct_t);
         }
-        mangled = infer_mangle_method(struct_t, e.name);
+        mangled = infer_mangle_method(cg_expr_type(g, e2.kids[0]), e.name);
         let found: [str] = cg_fn_lookup(g, mangled);
         if found[0] != "1" {
             fail("struct '" + struct_t + "' has no method '" + e.name + "'");
@@ -6748,7 +6937,7 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
     let mut call: Node = new_node(35, e.line, e.col);
     call.name = mangled;
     let mut kids: [Node] = [];
-    push(kids, e.kids[0]);
+    push(kids, e2.kids[0]);
     let mut j: int = 0;
     while j < len(e.kids) - 1 {
         push(kids, e.kids[j + 1]);
@@ -7981,7 +8170,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
     if e.name == "move" {
         let arg: Node = e.kids[0];
         if arg.kind == 32 {
-            let path: str = cg_field_path(arg);
+            let path: str = emb_cg_resolved_path(g, arg);
             if path != "" {
                 g = cg_moved_add(g, path);
             }
@@ -9466,7 +9655,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         // moved_fields below.
         let target: Node = st.kids[0];
         let rhs: Node = st.kids[1];
-        let field_path: str = cg_field_path(target);
+        let field_path: str = emb_cg_resolved_path(g, target);
         let field_moved: bool = field_path != "" && cg_moved_contains(g, field_path);
         let tcode: CGExpr = cg_gen_expr(g, target);
         g = tcode.g;
@@ -9583,7 +9772,8 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             g = cg_moved_discard(g, field_path);
         }
         // Invariants v1: re-check container prefixes.
-        g = cg_emit_invariant_checks(g, st, target, cg_chain_len(target) - 1);
+        let expanded111: Node = emb_cg_expand_chain(g, target);
+        g = cg_emit_invariant_checks(g, st, expanded111, cg_chain_len(expanded111) - 1);
         return g;
     }
     if st.kind == 12 {
@@ -12310,11 +12500,20 @@ fn cg_collect_inst_walk(g0: HCodegen, prog: Node, node: Node) -> HCodegen {
     }
     if node.kind == 33 {
         // Top-500 #108: generic extension instantiation.
-        let ext_pick: OvlPick = ext_pick_codegen(g, node);
+        // (#111: wrap a promoted receiver first.)
+        let mut node111: Node = node;
+        let mut kids111: [Node] = [emb_cg_wrap_receiver(g, node.kids[0], cg_expr_type(g, node.kids[0]), node.name)];
+        let mut ki111: int = 1;
+        while ki111 < len(node.kids) {
+            push(kids111, node.kids[ki111]);
+            ki111 = ki111 + 1;
+        }
+        node111.kids = kids111;
+        let ext_pick: OvlPick = ext_pick_codegen(g, node111);
         if ext_pick.ok && len(ext_pick.cand.tparams) > 0 {
             let tf: [str] = cg_template_lookup(g, ext_pick.cand.mangled);
             if tf[0] == "1" {
-                let mut re: Node = node;
+                let mut re: Node = node111;
                 re.kind = 35;
                 re.name = ext_pick.cand.mangled;
                 let b: CGBind = cg_generic_bindings(g, tf, ext_pick.cand.mangled, re);

@@ -1,0 +1,42 @@
+struct Base {
+    id: int;
+}
+
+struct User {
+    embed Base;
+    name: str;
+    tags: [str];
+}
+
+struct Admin {
+    embed User;
+    level: int;
+}
+
+impl Base {
+    fn label(self: Base) -> str {
+        return "base";
+    }
+}
+
+impl User {
+    fn greet(self: User) -> str {
+        return "hi " + self.name;
+    }
+}
+
+fn main() {
+    let mut a: Admin = Admin { User: User { Base: Base { id: 7 }, name: "jayant", tags: ["admin", "founder"] }, level: 1 };
+    println(a.name);
+    println(a.id);
+    println(a.greet());
+    println(a.label());
+    println(a.User.name);
+    println(a.User.Base.id);
+    a.name = "bunny";
+    println(a.User.name);
+    a.id += 1;
+    println(a.User.Base.id);
+    println(a.level);
+    println(len(a.tags));
+}

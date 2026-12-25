@@ -56,6 +56,13 @@ class StructDef:
     # ("" for compile_source). An inherent impl in a
     # different file is an extension impl.
     file: str = ""
+    # Top-500 #111: embedded type spellings in declaration
+    # order (`embed User;`). Each embed is also an ordinary
+    # entry in fields, named by its type ((User, User)), so
+    # layout/ownership/literals see a named field; this list
+    # only drives promotion resolution and fmt. Last field
+    # so positional construction keeps working.
+    embeds: list | None = None
 
 
 @dataclass

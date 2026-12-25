@@ -254,6 +254,9 @@ class CheckerStmtMixin:
         finally:
             self._moved_field_target = None
             self._pinned_write_root = None
+        # #111: a promoted target rewrites to its explicit
+        # path during checking; revive that path.
+        target_path = self._field_path(stmt.target) or target_path
         vt2 = self.check_expr(stmt.expr)
         if (isinstance(stmt.expr, A.Var)
                 and self._resolve_empty(stmt.expr.name, ft)):

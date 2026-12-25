@@ -120,6 +120,21 @@ outside the repo tree. Run from the repo root, or use
   traits defaulting the same method for one struct with no
   override is an ambiguity error naming both. Structs
   only; no generic traits/bounds in v1.
+- Struct embedding (#111): `struct Admin { embed User;
+  level: int }` stores a `User` field named by its type —
+  the literal is `Admin { User: User { ... }, level: 1 }`
+  (no flattened form) and `a.User.name` always works.
+  `User`'s fields and methods are promoted transitively
+  (`a.name`, `a.greet()` resolve to the explicit path at
+  check time; layout/ownership/move/drop are exactly a
+  named field's). An outer declaration wins over a
+  promoted one; two embeds promoting the same name with
+  no outer declaration is an ambiguity error naming both
+  embedded types (use the explicit path). Embedding does
+  not confer the embedded struct's trait impls — write an
+  explicit delegating impl. Named non-generic structs
+  only; cycles, primitives, `str`, arrays and generic
+  structs are named checker errors.
 - Types: `int` (64-bit), `float` (64-bit), `bool`, `str`,
   `[T]` arrays (nesting works: `[[int]]`), structs, enums,
   generic `fn f<T>(...)` and `struct S<T> { ... }`.
@@ -418,6 +433,36 @@ fn main() -> int {
     let d = a + 10;
     println(d.x, d.y);
     println(a < b);
+    return 0;
+}
+```
+
+Struct embedding is composition without inheritance;
+promoted fields/methods resolve to the explicit path:
+
+```qasida
+// expect: hi jayant
+// expect: 7
+struct User {
+    name: str;
+    id: int;
+}
+
+struct Admin {
+    embed User;
+    level: int;
+}
+
+impl User {
+    fn greet(self: User) -> str {
+        return "hi " + self.name;
+    }
+}
+
+fn main() -> int {
+    let a = Admin { User: User { name: "jayant", id: 7 }, level: 1 };
+    println(a.greet());
+    println(a.id);
     return 0;
 }
 ```

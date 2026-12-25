@@ -79,6 +79,7 @@ def extract_doc_items(source):
             "name": sd.name,
             "type_params": tparams,
             "fields": [{"name": n, "type": t} for n, t in sd.fields],
+            "embeds": list(getattr(sd, "embeds", None) or []),
             "invariant": fmt_expr(inv) if inv is not None else None,
             "doc": leading_comments(source, sd.line),
             "line": sd.line,

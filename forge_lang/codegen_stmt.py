@@ -162,8 +162,7 @@ class CodegenStmtMixin:
         return
 
 
-    def _gen_assign(self, stmt, ret_type):
-        from .fntypes import is_fn_type
+    def _try_self_append(self, stmt):
         # Self-append peephole (25 Dec 2026): s = s + x / s += x on an
         # owned str lowers to realloc-in-place instead of
         # malloc+copy+free per iteration (the string-builder loop
@@ -193,6 +192,11 @@ class CodegenStmtMixin:
             self.emit("}")
             self.owned_add(stmt.name, "str")
             self.emit(f"{self.moved_flag(stmt.name)} = 0;")
+            return True
+        return False
+
+    def _gen_assign(self, stmt, ret_type):
+        if self._try_self_append(stmt):
             return
         expr = self.gen_expr(stmt.expr)
         self._facts_update_from_rhs(stmt.name, stmt.expr, False)
@@ -202,6 +206,10 @@ class CodegenStmtMixin:
             expected = self.local_types.get(stmt.name) or vt
             if expected:
                 expr = self.never_wrap(expr, expected)
+        self._gen_assign_dispatch(stmt, expr, et, vt)
+
+    def _gen_assign_dispatch(self, stmt, expr, et, vt):
+        from .fntypes import is_fn_type
         if vt is not None and is_opaque_type(vt):
             self._gen_assign_opaque(stmt, expr, et, vt)
         elif vt is not None and is_union_type(vt):
