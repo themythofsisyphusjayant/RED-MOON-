@@ -1,0 +1,77 @@
+fn crc16_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("crc16: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn crc16_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, crc16_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn crc16_bytes_str(data: [int]) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: str = "";
+    for b in data {
+        if b == 10 {
+            out = out + "\n";
+        } else {
+            if b < 32 || b > 126 {
+                fail("crc16: byte is not printable ASCII");
+            }
+            out = out + substr(t, b - 32, 1);
+        }
+    }
+    return out;
+}
+
+fn crc16_run(data: [int], init: int) -> int {
+    let mut crc: int = init;
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("crc16: byte out of range 0-255");
+        }
+        crc = crc ^ b * 256;
+        let mut k: int = 0;
+        while k < 8 {
+            if (crc & 32768) != 0 {
+                crc = (crc * 2 ^ 4129) & 65535;
+            } else {
+                crc = crc * 2 & 65535;
+            }
+            k = k + 1;
+        }
+    }
+    return crc;
+}
+
+fn crc16_ccitt_bytes(data: [int]) -> int {
+    return crc16_run(data, 65535);
+}
+
+fn crc16_ccitt_str(s: str) -> int {
+    return crc16_ccitt_bytes(crc16_str_bytes(s));
+}
+
+fn crc16_xmodem_bytes(data: [int]) -> int {
+    return crc16_run(data, 0);
+}
+
+fn crc16_xmodem_str(s: str) -> int {
+    return crc16_xmodem_bytes(crc16_str_bytes(s));
+}

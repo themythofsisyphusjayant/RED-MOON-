@@ -1,0 +1,10 @@
+import "bcd.fg";
+
+fn main() {
+    let p: [int] = bcd_encode(1234);
+    println(len(p));
+    println(p[0]);
+    println(p[1]);
+    println(bcd_decode(p));
+    println(bcd_valid([18, 52]));
+}

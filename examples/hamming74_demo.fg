@@ -1,0 +1,9 @@
+import "hamming74.fg";
+
+fn main() {
+    println(hamming74_encode(10));
+    println(hamming74_decode(90));
+    println(hamming74_decode(74));
+    println(hamming74_syndrome(74));
+    println(hamming74_valid(90));
+}

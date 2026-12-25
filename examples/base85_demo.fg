@@ -1,0 +1,9 @@
+import "base85.fg";
+
+fn main() {
+    println(base85_encode_str("Man "));
+    println(base85_decode_str("9jqo^"));
+    println(base85_encode_str("hello"));
+    println(base85_decode_str("BOu!rDZ"));
+    println(base85_encode_str(""));
+}

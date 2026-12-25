@@ -1,0 +1,148 @@
+fn base85_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("base85: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn base85_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, base85_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn base85_bytes_str(data: [int]) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: str = "";
+    for b in data {
+        if b == 10 {
+            out = out + "\n";
+        } else {
+            if b < 32 || b > 126 {
+                fail("base85: byte is not printable ASCII");
+            }
+            out = out + substr(t, b - 32, 1);
+        }
+    }
+    return out;
+}
+
+fn base85_encode_bytes(data: [int]) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(data) {
+        let mut chunk: int = len(data) - i;
+        if chunk > 4 {
+            chunk = 4;
+        }
+        let mut value: int = 0;
+        let mut j: int = 0;
+        while j < 4 {
+            value = value * 256;
+            if j < chunk {
+                let b: int = data[i + j];
+                if b < 0 || b > 255 {
+                    fail("base85_encode_bytes: byte out of range 0-255");
+                }
+                value = value + b;
+            }
+            j = j + 1;
+        }
+        let mut digits: [int] = [0, 0, 0, 0, 0];
+        let mut rest: int = value;
+        let mut k: int = 4;
+        while k >= 0 {
+            digits = base85_set_at(digits, k, rest % 85);
+            rest = rest / 85;
+            k = k - 1;
+        }
+        let mut m: int = 0;
+        while m < chunk + 1 {
+            out = out + substr(t, digits[m] + 1, 1);
+            m = m + 1;
+        }
+        i = i + chunk;
+    }
+    return out;
+}
+
+fn base85_set_at(xs: [int], idx: int, v: int) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i == idx {
+            push(out, v);
+        } else {
+            push(out, xs[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn base85_encode_str(s: str) -> str {
+    return base85_encode_bytes(base85_str_bytes(s));
+}
+
+fn base85_decode(s: str) -> [int] {
+    if len(s) % 5 == 1 {
+        fail("base85_decode: invalid length");
+    }
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        let mut chunk: int = len(s) - i;
+        if chunk > 5 {
+            chunk = 5;
+        }
+        let mut value: int = 0;
+        let mut j: int = 0;
+        while j < 5 {
+            let mut digit: int = 84;
+            if j < chunk {
+                digit = base85_char_code(substr(s, i + j, 1)) - 33;
+                if digit < 0 || digit > 84 {
+                    fail("base85_decode: character outside Ascii85 range");
+                }
+            }
+            value = value * 85 + digit;
+            j = j + 1;
+        }
+        if value > 4294967295 {
+            fail("base85_decode: group value out of range");
+        }
+        let mut bytes: [int] = [0, 0, 0, 0];
+        let mut rest: int = value;
+        let mut k: int = 3;
+        while k >= 0 {
+            bytes = base85_set_at(bytes, k, rest % 256);
+            rest = rest / 256;
+            k = k - 1;
+        }
+        let mut m: int = 0;
+        while m < chunk - 1 {
+            push(out, bytes[m]);
+            m = m + 1;
+        }
+        i = i + chunk;
+    }
+    return out;
+}
+
+fn base85_decode_str(s: str) -> str {
+    return base85_bytes_str(base85_decode(s));
+}

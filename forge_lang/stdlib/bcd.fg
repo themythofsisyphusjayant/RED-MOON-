@@ -1,0 +1,50 @@
+fn bcd_encode(n: int) -> [int] {
+    if n < 0 {
+        fail("bcd_encode: negative value");
+    }
+    let mut digits: [int] = [];
+    let mut rest: int = n;
+    if rest == 0 {
+        push(digits, 0);
+    }
+    while rest > 0 {
+        push(digits, rest % 10);
+        rest = rest / 10;
+    }
+    if len(digits) % 2 == 1 {
+        push(digits, 0);
+    }
+    let mut out: [int] = [];
+    let mut i: int = len(digits) - 1;
+    while i >= 1 {
+        push(out, digits[i] * 16 + digits[i - 1]);
+        i = i - 2;
+    }
+    return out;
+}
+
+fn bcd_valid(data: [int]) -> bool {
+    if len(data) == 0 {
+        return false;
+    }
+    for b in data {
+        if b < 0 || b > 255 || b / 16 > 9 || b % 16 > 9 {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn bcd_decode(data: [int]) -> int {
+    if len(data) == 0 {
+        fail("bcd_decode: empty input");
+    }
+    let mut total: int = 0;
+    for b in data {
+        if b < 0 || b > 255 || b / 16 > 9 || b % 16 > 9 {
+            fail("bcd_decode: invalid BCD byte");
+        }
+        total = total * 100 + b / 16 * 10 + b % 16;
+    }
+    return total;
+}

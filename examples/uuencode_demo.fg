@@ -1,0 +1,9 @@
+import "uuencode.fg";
+
+fn main() {
+    println(uu_encode_str("Cat"));
+    println(uu_decode_str("#0V%T"));
+    println(uu_encode_str("Man"));
+    println(uu_decode_str("#36%N"));
+    println(uu_encode_str("a"));
+}

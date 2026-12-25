@@ -1,0 +1,9 @@
+import "graycode.fg";
+
+fn main() {
+    println(gray_encode(10));
+    println(gray_decode(15));
+    println(gray_bits(10, 4));
+    println(gray_bits(7, 4));
+    println(gray_encode(0));
+}

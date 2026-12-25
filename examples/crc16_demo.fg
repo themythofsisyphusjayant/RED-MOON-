@@ -1,0 +1,9 @@
+import "crc16.fg";
+
+fn main() {
+    println(crc16_ccitt_str("123456789"));
+    println(crc16_xmodem_str("123456789"));
+    println(crc16_ccitt_str(""));
+    println(crc16_ccitt_bytes([0]));
+    println(crc16_xmodem_bytes([]));
+}

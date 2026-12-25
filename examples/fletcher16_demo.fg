@@ -1,0 +1,9 @@
+import "fletcher16.fg";
+
+fn main() {
+    println(fletcher16_str("abcde"));
+    println(fletcher16_str("abcdef"));
+    println(fletcher16_str("abcdefgh"));
+    println(fletcher16_str(""));
+    println(fletcher16_str("a"));
+}

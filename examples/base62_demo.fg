@@ -1,0 +1,9 @@
+import "base62.fg";
+
+fn main() {
+    println(base62_encode_int(12345));
+    println(base62_decode_int("3D7"));
+    println(base62_encode_int(0));
+    println(base62_encode_int(1000000));
+    println(base62_valid("3D7"));
+}

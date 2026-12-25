@@ -1,0 +1,9 @@
+import "verhoeff.fg";
+
+fn main() {
+    println(verhoeff_check_digit("236"));
+    println(verhoeff_complete("236"));
+    println(verhoeff_valid("2363"));
+    println(verhoeff_valid("2364"));
+    println(verhoeff_complete("12345"));
+}

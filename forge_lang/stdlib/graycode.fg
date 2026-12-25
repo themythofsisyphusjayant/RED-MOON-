@@ -1,0 +1,46 @@
+fn gray_encode(n: int) -> int {
+    if n < 0 {
+        fail("gray_encode: negative value");
+    }
+    return n ^ n >> 1;
+}
+
+fn gray_decode(g: int) -> int {
+    if g < 0 {
+        fail("gray_decode: negative value");
+    }
+    let mut n: int = 0;
+    let mut rest: int = g;
+    while rest > 0 {
+        n = n ^ rest;
+        rest = rest >> 1;
+    }
+    return n;
+}
+
+fn gray_bits(n: int, width: int) -> str {
+    if width < 1 || width > 60 {
+        fail("gray_bits: width out of range 1-60");
+    }
+    let mut limit: int = 1;
+    let mut i: int = 0;
+    while i < width {
+        limit = limit * 2;
+        i = i + 1;
+    }
+    if n < 0 || n >= limit {
+        fail("gray_bits: value does not fit in width");
+    }
+    let g: int = gray_encode(n);
+    let mut out: str = "";
+    let mut pos: int = width - 1;
+    while pos >= 0 {
+        if (g >> pos & 1) == 1 {
+            out = out + "1";
+        } else {
+            out = out + "0";
+        }
+        pos = pos - 1;
+    }
+    return out;
+}

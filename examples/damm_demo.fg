@@ -1,0 +1,9 @@
+import "damm.fg";
+
+fn main() {
+    println(damm_check_digit("572"));
+    println(damm_complete("572"));
+    println(damm_valid("5724"));
+    println(damm_valid("5725"));
+    println(damm_complete("0"));
+}

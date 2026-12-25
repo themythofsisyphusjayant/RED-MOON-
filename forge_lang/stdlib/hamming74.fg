@@ -1,0 +1,46 @@
+fn hamming74_bit(cw: int, pos: int) -> int {
+    return cw >> 7 - pos & 1;
+}
+
+fn hamming74_encode(d: int) -> int {
+    if d < 0 || d > 15 {
+        fail("hamming74_encode: nibble out of range 0-15");
+    }
+    let d1: int = d >> 3 & 1;
+    let d2: int = d >> 2 & 1;
+    let d3: int = d >> 1 & 1;
+    let d4: int = d & 1;
+    let p1: int = d1 ^ d2 ^ d4;
+    let p2: int = d1 ^ d3 ^ d4;
+    let p4: int = d2 ^ d3 ^ d4;
+    return p1 * 64 + p2 * 32 + d1 * 16 + p4 * 8 + d2 * 4 + d3 * 2 + d4;
+}
+
+fn hamming74_syndrome(cw: int) -> int {
+    if cw < 0 || cw > 127 {
+        fail("hamming74_syndrome: codeword out of range 0-127");
+    }
+    let s1: int = hamming74_bit(cw, 1) ^ hamming74_bit(cw, 3) ^ hamming74_bit(cw, 5) ^ hamming74_bit(cw, 7);
+    let s2: int = hamming74_bit(cw, 2) ^ hamming74_bit(cw, 3) ^ hamming74_bit(cw, 6) ^ hamming74_bit(cw, 7);
+    let s4: int = hamming74_bit(cw, 4) ^ hamming74_bit(cw, 5) ^ hamming74_bit(cw, 6) ^ hamming74_bit(cw, 7);
+    return s1 + s2 * 2 + s4 * 4;
+}
+
+fn hamming74_valid(cw: int) -> bool {
+    if cw < 0 || cw > 127 {
+        return false;
+    }
+    return hamming74_syndrome(cw) == 0;
+}
+
+fn hamming74_decode(cw: int) -> int {
+    if cw < 0 || cw > 127 {
+        fail("hamming74_decode: codeword out of range 0-127");
+    }
+    let s: int = hamming74_syndrome(cw);
+    let mut fixed: int = cw;
+    if s != 0 {
+        fixed = cw ^ 1 << 7 - s;
+    }
+    return hamming74_bit(fixed, 3) * 8 + hamming74_bit(fixed, 5) * 4 + hamming74_bit(fixed, 6) * 2 + hamming74_bit(fixed, 7);
+}
