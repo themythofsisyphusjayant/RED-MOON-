@@ -1,0 +1,41 @@
+// Checked hot patches v1 (Lin steal): livereload.fg swaps handlers;
+// this gates a patch before it may apply — it must target exactly
+// the running version, move forward, and carry the expected
+// checksum. A rejected patch changes nothing; rollback is explicit.
+struct HotPatch {
+    name: str;
+    base_version: int;
+    new_version: int;
+    checksum: int;
+}
+
+fn hp_new(name: str, base_version: int, new_version: int, checksum: int) -> HotPatch {
+    return HotPatch { name: name, base_version: base_version, new_version: new_version, checksum: checksum };
+}
+
+fn hp_can_apply(current_version: int, patch: HotPatch, expected_checksum: int) -> bool {
+    if patch.base_version != current_version {
+        return false;
+    }
+    if patch.new_version <= patch.base_version {
+        return false;
+    }
+    if patch.checksum != expected_checksum {
+        return false;
+    }
+    return true;
+}
+
+fn hp_apply(current_version: int, patch: HotPatch, expected_checksum: int) -> int {
+    if hp_can_apply(current_version, patch, expected_checksum) {
+        return patch.new_version;
+    }
+    return current_version;
+}
+
+fn hp_rollback(current_version: int, patch: HotPatch) -> int {
+    if current_version == patch.new_version {
+        return patch.base_version;
+    }
+    return current_version;
+}
