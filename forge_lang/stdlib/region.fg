@@ -1,0 +1,59 @@
+// Region memory v1 (Dewdrop steal): generational arena.
+// arena.fg gives raw slots + mark/restore; a region adds handles
+// that go stale safely: closing/resetting bumps the generation, so
+// an old handle reads as invalid (-1) instead of aliasing new data.
+// Handles encode generation * 1000000 + index. Int slots, like arena.
+struct Region {
+    mem: [int];
+    next: int;
+    generation: int;
+}
+
+fn region_new() -> Region {
+    return Region { mem: [], next: 0, generation: 1 };
+}
+
+fn region_alloc(r: Region, value: int) -> (int, Region) {
+    let mut m = r;
+    if m.next < len(m.mem) {
+        let mut mem = m.mem;
+        mem[m.next] = value;
+        m.mem = mem;
+    } else {
+        let mut mem2 = m.mem;
+        push(mem2, value);
+        m.mem = mem2;
+    }
+    let handle: int = m.generation * 1000000 + m.next;
+    m.next = m.next + 1;
+    return (handle, m);
+}
+
+fn region_get(r: Region, handle: int) -> int {
+    let gen: int = handle / 1000000;
+    let idx: int = handle - gen * 1000000;
+    if gen != r.generation {
+        return -1;
+    }
+    if idx < 0 || idx >= r.next {
+        return -1;
+    }
+    return r.mem[idx];
+}
+
+fn region_valid(r: Region, handle: int) -> bool {
+    let gen: int = handle / 1000000;
+    let idx: int = handle - gen * 1000000;
+    return gen == r.generation && idx >= 0 && idx < r.next;
+}
+
+fn region_close(r: Region) -> Region {
+    let mut m = r;
+    m.next = 0;
+    m.generation = m.generation + 1;
+    return m;
+}
+
+fn region_len(r: Region) -> int {
+    return r.next;
+}
