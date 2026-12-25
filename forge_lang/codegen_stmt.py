@@ -164,6 +164,36 @@ class CodegenStmtMixin:
 
     def _gen_assign(self, stmt, ret_type):
         from .fntypes import is_fn_type
+        # Self-append peephole (25 Dec 2026): s = s + x / s += x on an
+        # owned str lowers to realloc-in-place instead of
+        # malloc+copy+free per iteration (the string-builder loop
+        # was O(n^2) copying plus allocator churn). Moved-from s
+        # falls back to the ordinary concat path at runtime.
+        _e = stmt.expr
+        if (isinstance(_e, A.BinOp) and _e.op == "+"
+                and isinstance(_e.left, A.Var) and _e.left.name == stmt.name
+                and self.expr_type(_e) == "str"
+                and self.owned_contains(stmt.name)
+                and getattr(_e, "resolved", None) is None):
+            rhs = self.gen_expr(_e.right)
+            self._facts_update_from_rhs(stmt.name, stmt.expr, False)
+            n = self.assign_counter
+            self.assign_counter += 1
+            self.emit(f"if (!{self.moved_flag(stmt.name)}) {{")
+            self.indent += 1
+            self.emit(f"const char *__forge_append{n} = {rhs};")
+            self.emit(f"forge_str_append_inplace(&{stmt.name}, __forge_append{n});")
+            if self.is_fresh_str(_e.right):
+                self.emit(f"forge_free_str((char *)__forge_append{n});")
+            self.indent -= 1
+            self.emit("} else {")
+            self.indent += 1
+            self.emit(f"{stmt.name} = forge_concat({stmt.name}, {rhs});")
+            self.indent -= 1
+            self.emit("}")
+            self.owned_add(stmt.name, "str")
+            self.emit(f"{self.moved_flag(stmt.name)} = 0;")
+            return
         expr = self.gen_expr(stmt.expr)
         self._facts_update_from_rhs(stmt.name, stmt.expr, False)
         et = self.expr_type(stmt.expr)
