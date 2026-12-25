@@ -436,7 +436,7 @@ fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflo
 }
 
 // Fingerprint prefix: version + epoch + flags + header SHA-256 prefix.
-// Bump "step6q" on ANY hosted-compiler change (see the rule above).
+// Bump "step6r" on ANY hosted-compiler change (see the rule above).
 // #47 backtraces: the debug flag joins the prefix (|dbg=0/1) so
 // old entries (no dbg segment) miss and debug/release entries
 // never validate against each other.
@@ -458,7 +458,7 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
         dbg = 1;
     }
     let hh: str = cg_header_hash();
-    return "QASIDA6|2.4.0|step6q|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hh=" + hh + "|";
+    return "QASIDA6|2.4.0|step6r|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hh=" + hh + "|";
 }
 
 fn ord_hex(ch: str) -> int {
