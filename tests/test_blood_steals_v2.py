@@ -83,8 +83,7 @@ def main():
           r.returncode == 1 and "open_outer" in r.stdout, r.stdout)
 
     # Replay token roundtrip, cases match proptest LCG.
-    from forge_lang.replay_token import (make_token, parse_token,
-                                         replay_cases)
+    from forge_lang.replay_token import make_token, parse_token, replay_cases
     token = make_token(7, 535, 0, 1000, 1)
     check("replay token shape",
           token == "qasida-replay:v1:seed=7:count=535:lo=0:hi=1000:minimal=1")

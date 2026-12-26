@@ -796,8 +796,7 @@ def _cmd_modelcheck(args):
 
 
 def _cmd_replay(args):
-    from forge_lang.replay_token import (make_token, parse_token,
-                                         replay_cases)
+    from forge_lang.replay_token import make_token, parse_token, replay_cases
     if args.make:
         print(make_token(*args.make))
         return 0

@@ -32,7 +32,7 @@ def _eval(expr, state):
     tree = ast.parse(expr, mode="eval")
     for node in ast.walk(tree):
         if not isinstance(node, _ALLOWED):
-            raise ValueError(f"disallowed expression element: "
+            raise ValueError(f"disallowed expression element: "  # noqa: TRY004
                              f"{type(node).__name__} in {expr!r}")
         if isinstance(node, ast.Name) and node.id not in state:
             raise ValueError(f"unknown variable {node.id!r} in {expr!r}")
@@ -87,9 +87,9 @@ def format_report(result):
                 f"{result['states']} reachable states\n")
     if result["ok"] is None:
         return f"modelcheck: INCONCLUSIVE, {result['note']}\n"
-    lines = [f"modelcheck: FAIL, invariant violated "
-             f"({result['states']} states explored), "
-             f"shortest counterexample:"]
+    lines = [(f"modelcheck: FAIL, invariant violated "
+              f"({result['states']} states explored), "
+              f"shortest counterexample:")]
     for step in result["counterexample"]:
         action = step["action"] or "init"
         state = json.dumps(step["state"], sort_keys=True)
