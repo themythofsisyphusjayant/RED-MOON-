@@ -39,7 +39,10 @@ import os
 
 CORE_COMMANDS = ("check", "emit", "run", "build")
 DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg", "test", "stack",
-                     "emit-big32", "emit-cuda", "emit-wasm", "expand")
+                     "emit-big32", "emit-cuda", "emit-wasm", "expand",
+                     # Blood steal (26 Dec 2026): guide + signatures are
+                     # Python-only tooling in v1, hosted deferred.
+                     "guide", "signatures")
 ALL_COMMANDS = CORE_COMMANDS + DEFERRED_COMMANDS
 
 

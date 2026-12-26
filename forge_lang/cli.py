@@ -172,6 +172,18 @@ def main(argv=None):
     p.add_argument("file")
     p = sub.add_parser("explain")
     p.add_argument("code", help="compiler error code, e.g. E201")
+    # Blood steal (26 Dec 2026): one-screen guide + machine-readable
+    # stdlib signatures, agent-first like `blood guide` / signature
+    # files. Python-only in v1 (hosted deferred, see dispatch.py).
+    sub.add_parser("guide", help="print the language rules on one screen")
+    p = sub.add_parser("signatures",
+                       help="machine-readable stdlib signatures (JSON)")
+    p.add_argument("module", nargs="?", default=None,
+                   help="stdlib module name (result / result.fg) or .fg path")
+    p.add_argument("--all", action="store_true",
+                   help="every stdlib module")
+    p.add_argument("--list", action="store_true",
+                   help="module names only")
     sub.add_parser("test")
     p = sub.add_parser("fmt")
     p.add_argument("file")
@@ -420,6 +432,38 @@ def _json_error_payload(file_path, diagnostics):
         "error_count": len(diagnostics),
         "diagnostics": diagnostics,
     }
+
+
+def _cmd_guide(args):
+    from forge_lang.guide import guide_text
+    print(guide_text(), end="")
+    return 0
+
+
+def _cmd_signatures(args):
+    from forge_lang.signatures import (
+        all_signatures,
+        module_signatures,
+        resolve_module,
+        stdlib_modules,
+    )
+    if args.list:
+        print(json.dumps({"modules": stdlib_modules()}, indent=1))
+        return 0
+    if args.all:
+        print(json.dumps(all_signatures(), indent=1, sort_keys=True))
+        return 0
+    if not args.module:
+        print("qasida: signatures needs a module name, --all, or --list",
+              file=sys.stderr)
+        return 2
+    path = resolve_module(args.module)
+    if path is None:
+        print(f"qasida: no stdlib module or file named {args.module}",
+              file=sys.stderr)
+        return 1
+    print(json.dumps(module_signatures(path), indent=1, sort_keys=True))
+    return 0
 
 
 def _cmd_explain(args):
@@ -731,6 +775,8 @@ _CMD_HANDLERS = {
     "check": _cmd_check,
     "expand": _cmd_expand,
     "explain": _cmd_explain,
+    "guide": _cmd_guide,
+    "signatures": _cmd_signatures,
     "emit": _cmd_emit,
     "stack": _cmd_stack,
     "emit-big32": _cmd_emit_big32,

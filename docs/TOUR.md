@@ -788,7 +788,17 @@ For tamper evidence, `qasida check --seal prog.fg` writes a
 digest sidecar and `--verify-seal` checks it (plus an ELF
 W^X audit); `--sign-key KEYFILE` adds an HMAC signature.
 
-The standard library is 690 `.fg` modules under
+Agent-first surface (Blood steal, 26 Dec 2026): `qasida guide`
+prints the language rules on one screen, and
+`qasida signatures result.fg` (or `--all` / `--list`) emits
+machine-readable JSON signatures for every stdlib module, not
+just the contracted ones in `specs/stdlib.md`. Derive codegen
+lives in `srcgen.fg`: `sg_derive_all_text("Point", fields)`
+generates compilable `Point_to_json` / `Point_eq` /
+`Point_debug` / `Point_cli_help` / `Point_from_cli` code from
+`"name:type"` fields (int/float/str/bool).
+
+The standard library is 698 `.fg` modules under
 `forge_lang/stdlib/` (import by name, e.g.
 `import "json.fg";`): data structures, codecs, crypto,
 networking, ML (`tensor.fg`, `autograd.fg`, `gpt.fg`), and

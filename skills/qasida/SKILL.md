@@ -32,6 +32,8 @@ python3 forge.py check prog.fg          # type-check only
 python3 forge.py check --error-format json prog.fg # multi-error JSON + E-codes
 python3 forge.py graph --json prog.fg   # semantic graph (contracts, effects, calls)
 python3 forge.py mcp                    # zero-dep stdio MCP server (10 tools)
+python3 forge.py guide                  # language rules on one screen
+python3 forge.py signatures result.fg   # machine-readable stdlib signatures (JSON; --all / --list)
 python3 forge.py check --dump-contracts prog.fg   # proved vs runtime sites
 python3 forge.py check --dump-effects prog.fg     # inferred effect levels
 python3 forge.py check --dump-assurance prog.fg   # assurance levels + evidence
@@ -936,8 +938,10 @@ and unchanged by mode. Never validate in fast mode first.
 Stdlib modules live in `forge_lang/stdlib/*.fg` and are
 imported by file name: `import "result.fg";`. Before writing
 a helper, check whether a module already provides it; before
-calling one, read its signature in the source. The
-contracted surface — signatures, `requires`/`ensures`,
+calling one, read its signature in the source, or load the
+callable surface of any module as JSON with
+`python3 forge.py signatures <module>` (`--all` for every
+module). The contracted surface — signatures, `requires`/`ensures`,
 declared/inferred effect levels, declared assurance
 levels, and invariant structs,
 readable without the bodies — is generated into
