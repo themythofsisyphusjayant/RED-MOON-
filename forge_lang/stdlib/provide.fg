@@ -1,0 +1,166 @@
+// Qasida — provide fakes for tests (Blood steal, 26 Dec 2026).
+// Import with: import "provide.fg";
+// Blood: fn f() needs { Fs }, tests provide { MemFs } and the
+// implementation swaps at compile time, no mocking library.
+// Qasida v1: pure-Qasida fake services with the same shape as
+// the real ones, passed explicitly. MemFs (in-memory files),
+// PvClock (fixed/advanceable), PvStdio (captured output),
+// PvEnv (test variables), PvHttp (loopback routes).
+// Limits: explicit passing, no provide-block syntax yet;
+// string contents only; no directories in MemFs.
+
+struct MemFs {
+    names: [str];
+    contents: [str];
+}
+
+fn memfs_new() -> MemFs {
+    let names: [str] = [];
+    let contents: [str] = [];
+    return MemFs { names: names, contents: contents };
+}
+
+fn memfs_index(fs: MemFs, name: str) -> int {
+    let mut i: int = 0;
+    while i < len(fs.names) {
+        if fs.names[i] == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn memfs_write(fs: MemFs, name: str, data: str) -> MemFs {
+    let mut names: [str] = fs.names;
+    let mut contents: [str] = fs.contents;
+    let idx: int = memfs_index(fs, name);
+    if idx >= 0 {
+        contents[idx] = data;
+    } else {
+        push(names, name);
+        push(contents, data);
+    }
+    return MemFs { names: names, contents: contents };
+}
+
+fn memfs_read(fs: MemFs, name: str) -> str {
+    let idx: int = memfs_index(fs, name);
+    if idx < 0 {
+        return "";
+    }
+    return fs.contents[idx];
+}
+
+fn memfs_exists(fs: MemFs, name: str) -> bool {
+    return memfs_index(fs, name) >= 0;
+}
+
+fn memfs_count(fs: MemFs) -> int {
+    return len(fs.names);
+}
+
+struct PvClock {
+    now_us: int;
+}
+
+fn pvclock_fixed(t_us: int) -> PvClock {
+    return PvClock { now_us: t_us };
+}
+
+fn pvclock_now(c: PvClock) -> int {
+    return c.now_us;
+}
+
+fn pvclock_advance(c: PvClock, delta_us: int) -> PvClock {
+    return PvClock { now_us: c.now_us + delta_us };
+}
+
+struct PvStdio {
+    lines: [str];
+}
+
+fn pvstdio_capture() -> PvStdio {
+    let lines: [str] = [];
+    return PvStdio { lines: lines };
+}
+
+fn pvstdio_print(io: PvStdio, line: str) -> PvStdio {
+    let mut lines: [str] = io.lines;
+    push(lines, line);
+    return PvStdio { lines: lines };
+}
+
+fn pvstdio_text(io: PvStdio) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(io.lines) {
+        if i > 0 {
+            out = out + "\n";
+        }
+        out = out + io.lines[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+struct PvEnv {
+    keys: [str];
+    vals: [str];
+}
+
+fn pvenv_test() -> PvEnv {
+    let keys: [str] = [];
+    let vals: [str] = [];
+    return PvEnv { keys: keys, vals: vals };
+}
+
+fn pvenv_set(env: PvEnv, key: str, val: str) -> PvEnv {
+    let mut keys: [str] = env.keys;
+    let mut vals: [str] = env.vals;
+    push(keys, key);
+    push(vals, val);
+    return PvEnv { keys: keys, vals: vals };
+}
+
+fn pvenv_get(env: PvEnv, key: str) -> str {
+    let mut i: int = len(env.keys) - 1;
+    while i >= 0 {
+        if env.keys[i] == key {
+            return env.vals[i];
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+struct PvHttp {
+    routes: [str];
+    responses: [str];
+    calls: int;
+}
+
+fn pvhttp_loopback() -> PvHttp {
+    let routes: [str] = [];
+    let responses: [str] = [];
+    return PvHttp { routes: routes, responses: responses, calls: 0 };
+}
+
+fn pvhttp_route(h: PvHttp, route: str, response: str) -> PvHttp {
+    let mut routes: [str] = h.routes;
+    let mut responses: [str] = h.responses;
+    push(routes, route);
+    push(responses, response);
+    return PvHttp { routes: routes, responses: responses, calls: h.calls };
+}
+
+fn pvhttp_call(h: PvHttp, route: str) -> str {
+    let mut i: int = 0;
+    while i < len(h.routes) {
+        if h.routes[i] == route {
+            return h.responses[i];
+        }
+        i = i + 1;
+    }
+    return "404";
+}
