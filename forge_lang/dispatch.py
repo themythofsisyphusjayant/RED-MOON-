@@ -42,7 +42,7 @@ DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg
                      "emit-big32", "emit-cuda", "emit-wasm", "expand",
                      # Blood steal (26 Dec 2026): guide + signatures are
                      # Python-only tooling in v1, hosted deferred.
-                     "guide", "signatures")
+                     "guide", "signatures", "modelcheck", "replay")
 ALL_COMMANDS = CORE_COMMANDS + DEFERRED_COMMANDS
 
 
