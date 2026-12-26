@@ -1,0 +1,63 @@
+fn base36_alpha() -> str {
+    return "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+}
+
+fn base36_val(c: str) -> int {
+    let alpha: str = base36_alpha();
+    let mut j: int = 0;
+    while j < 36 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn base36_encode_int(n: int) -> str {
+    if n < 0 {
+        fail("base36_encode_int: negative value");
+    }
+    if n == 0 {
+        return "0";
+    }
+    let alpha: str = base36_alpha();
+    let mut out: str = "";
+    let mut rest: int = n;
+    while rest > 0 {
+        out = alpha[rest % 36] + out;
+        rest = rest / 36;
+    }
+    return out;
+}
+
+fn base36_decode_int(s: str) -> int {
+    if len(s) == 0 {
+        fail("base36_decode_int: empty string");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let v: int = base36_val(substr(s, i, 1));
+        if v < 0 {
+            fail("base36_decode_int: character outside the base36 alphabet");
+        }
+        total = total * 36 + v;
+        i = i + 1;
+    }
+    return total;
+}
+
+fn base36_valid(s: str) -> bool {
+    if len(s) == 0 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(s) {
+        if base36_val(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}

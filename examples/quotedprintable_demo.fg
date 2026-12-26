@@ -1,0 +1,9 @@
+import "quotedprintable.fg";
+
+fn main() {
+    println(quotedprintable_encode("a=b"));
+    println(quotedprintable_encode("Hello World"));
+    println(quotedprintable_decode("a=3Db"));
+    println(quotedprintable_decode("Hello=20World"));
+    println(quotedprintable_encode("plain"));
+}

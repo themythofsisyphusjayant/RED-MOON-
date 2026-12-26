@@ -1,0 +1,75 @@
+fn soundex_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn soundex_code(c: str) -> int {
+    if soundex_index(c, "BFPV") >= 0 {
+        return 1;
+    }
+    if soundex_index(c, "CGJKQSXZ") >= 0 {
+        return 2;
+    }
+    if soundex_index(c, "DT") >= 0 {
+        return 3;
+    }
+    if c == "L" {
+        return 4;
+    }
+    if soundex_index(c, "MN") >= 0 {
+        return 5;
+    }
+    if c == "R" {
+        return 6;
+    }
+    return 0;
+}
+
+fn soundex_encode(s: str) -> str {
+    if len(s) == 0 {
+        fail("soundex_encode: empty string");
+    }
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut letters: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if soundex_index(c, upper) >= 0 {
+            letters = letters + c;
+        } else if soundex_index(c, lower) >= 0 {
+            letters = letters + upper[soundex_index(c, lower)];
+        } else {
+            fail("soundex_encode: letters only");
+        }
+        i = i + 1;
+    }
+    let mut out: str = substr(letters, 0, 1);
+    let mut prev: int = soundex_code(substr(letters, 0, 1));
+    i = 1;
+    while i < len(letters) && len(out) < 4 {
+        let c: str = substr(letters, i, 1);
+        let code: int = soundex_code(c);
+        if code != 0 && code != prev {
+            out = out + substr("0123456", code, 1);
+        }
+        if c != "H" && c != "W" {
+            prev = code;
+        }
+        i = i + 1;
+    }
+    while len(out) < 4 {
+        out = out + "0";
+    }
+    return out;
+}
+
+fn soundex_match(a: str, b: str) -> bool {
+    return soundex_encode(a) == soundex_encode(b);
+}

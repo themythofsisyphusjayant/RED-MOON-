@@ -1,0 +1,9 @@
+import "iban.fg";
+
+fn main() {
+    println(iban_valid("GB29 NWBK 6016 1331 9268 19"));
+    println(iban_valid("DE89 3704 0044 0532 0130 00"));
+    println(iban_valid("GB29 NWBK 6016 1331 9268 18"));
+    println(iban_check_digits("GB", "NWBK60161331926819"));
+    println(iban_check_digits("DE", "370400440532013000"));
+}

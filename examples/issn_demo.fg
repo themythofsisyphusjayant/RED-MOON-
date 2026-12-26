@@ -1,0 +1,9 @@
+import "issn.fg";
+
+fn main() {
+    println(issn_check_digit("0378595"));
+    println(issn_complete("0378595"));
+    println(issn_valid("0378-5955"));
+    println(issn_valid("0378-5956"));
+    println(issn_complete("2049363"));
+}

@@ -1,0 +1,95 @@
+fn quotedprintable_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("quotedprintable: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn quotedprintable_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, quotedprintable_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn quotedprintable_bytes_str(data: [int]) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: str = "";
+    for b in data {
+        if b == 10 {
+            out = out + "\n";
+        } else {
+            if b < 32 || b > 126 {
+                fail("quotedprintable: byte is not printable ASCII");
+            }
+            out = out + substr(t, b - 32, 1);
+        }
+    }
+    return out;
+}
+
+fn quotedprintable_hex_digit(n: int) -> str {
+    return substr("0123456789ABCDEF", n, 1);
+}
+
+fn quotedprintable_hex_val(c: str) -> int {
+    let alpha: str = "0123456789ABCDEF";
+    let lower: str = "0123456789abcdef";
+    let mut j: int = 0;
+    while j < 16 {
+        if alpha[j] == c || lower[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn quotedprintable_encode(s: str) -> str {
+    let data: [int] = quotedprintable_str_bytes(s);
+    let mut out: str = "";
+    for b in data {
+        if b == 61 || b == 32 || b == 10 {
+            out = out + "=" + quotedprintable_hex_digit(b / 16) + quotedprintable_hex_digit(b % 16);
+        } else {
+            out = out + quotedprintable_bytes_str([b]);
+        }
+    }
+    return out;
+}
+
+fn quotedprintable_decode(s: str) -> str {
+    let mut data: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "=" {
+            if i + 2 >= len(s) {
+                fail("quotedprintable_decode: truncated =XX escape");
+            }
+            let hi: int = quotedprintable_hex_val(substr(s, i + 1, 1));
+            let lo: int = quotedprintable_hex_val(substr(s, i + 2, 1));
+            if hi < 0 || lo < 0 {
+                fail("quotedprintable_decode: bad hex in =XX escape");
+            }
+            push(data, hi * 16 + lo);
+            i = i + 3;
+        } else {
+            push(data, quotedprintable_char_code(c));
+            i = i + 1;
+        }
+    }
+    return quotedprintable_bytes_str(data);
+}

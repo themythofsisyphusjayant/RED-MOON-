@@ -1,0 +1,9 @@
+import "soundex.fg";
+
+fn main() {
+    println(soundex_encode("Robert"));
+    println(soundex_encode("Rupert"));
+    println(soundex_encode("Ashcraft"));
+    println(soundex_encode("Tymczak"));
+    println(soundex_match("Robert", "Rupert"));
+}

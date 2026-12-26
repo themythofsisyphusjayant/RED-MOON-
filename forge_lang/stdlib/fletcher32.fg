@@ -1,0 +1,65 @@
+fn fletcher32_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("fletcher32: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn fletcher32_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, fletcher32_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn fletcher32_bytes_str(data: [int]) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: str = "";
+    for b in data {
+        if b == 10 {
+            out = out + "\n";
+        } else {
+            if b < 32 || b > 126 {
+                fail("fletcher32: byte is not printable ASCII");
+            }
+            out = out + substr(t, b - 32, 1);
+        }
+    }
+    return out;
+}
+
+fn fletcher32_bytes(data: [int]) -> int {
+    let mut a: int = 0;
+    let mut b: int = 0;
+    let mut i: int = 0;
+    while i < len(data) {
+        let hi: int = data[i];
+        let mut lo: int = 0;
+        if i + 1 < len(data) {
+            lo = data[i + 1];
+        }
+        if hi < 0 || hi > 255 || lo < 0 || lo > 255 {
+            fail("fletcher32_bytes: byte out of range 0-255");
+        }
+        a = (a + hi * 256 + lo) % 65535;
+        b = (b + a) % 65535;
+        i = i + 2;
+    }
+    return b * 65536 + a;
+}
+
+fn fletcher32_str(s: str) -> int {
+    return fletcher32_bytes(fletcher32_str_bytes(s));
+}

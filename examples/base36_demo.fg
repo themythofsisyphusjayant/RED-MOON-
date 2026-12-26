@@ -1,0 +1,9 @@
+import "base36.fg";
+
+fn main() {
+    println(base36_encode_int(0));
+    println(base36_encode_int(35));
+    println(base36_encode_int(36));
+    println(base36_decode_int("ZZ"));
+    println(base36_valid("Z9"));
+}

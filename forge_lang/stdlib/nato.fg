@@ -1,0 +1,89 @@
+fn nato_words() -> [str] {
+    return ["Alfa", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett", "Kilo", "Lima", "Mike", "November", "Oscar", "Papa", "Quebec", "Romeo", "Sierra", "Tango", "Uniform", "Victor", "Whiskey", "Xray", "Yankee", "Zulu"];
+}
+
+fn nato_digit_words() -> [str] {
+    return ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+}
+
+fn nato_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn nato_encode(s: str) -> str {
+    if len(s) == 0 {
+        fail("nato_encode: empty string");
+    }
+    let words: [str] = nato_words();
+    let digits: [str] = nato_digit_words();
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let mut word: str = "";
+        let u: int = nato_index(c, "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+        let l: int = nato_index(c, "abcdefghijklmnopqrstuvwxyz");
+        let d: int = nato_index(c, "0123456789");
+        if u >= 0 {
+            word = words[u];
+        } else if l >= 0 {
+            word = words[l];
+        } else if d >= 0 {
+            word = digits[d];
+        } else {
+            fail("nato_encode: letters and digits only");
+        }
+        if len(out) > 0 {
+            out = out + " ";
+        }
+        out = out + word;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn nato_decode(s: str) -> str {
+    if len(s) == 0 {
+        fail("nato_decode: empty string");
+    }
+    let words: [str] = nato_words();
+    let digits: [str] = nato_digit_words();
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut out: str = "";
+    let mut start: int = 0;
+    let mut i: int = 0;
+    while i <= len(s) {
+        if i == len(s) || substr(s, i, 1) == " " {
+            let tok: str = substr(s, start, i - start);
+            let mut found: str = "";
+            let mut j: int = 0;
+            while j < 26 {
+                if words[j] == tok {
+                    found = upper[j];
+                }
+                j = j + 1;
+            }
+            j = 0;
+            while j < 10 {
+                if digits[j] == tok {
+                    found = substr("0123456789", j, 1);
+                }
+                j = j + 1;
+            }
+            if len(found) == 0 {
+                fail("nato_decode: unknown NATO word");
+            }
+            out = out + found;
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return out;
+}

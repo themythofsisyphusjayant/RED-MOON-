@@ -1,0 +1,60 @@
+fn vin_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn vin_char_value(c: str) -> int {
+    let d: int = vin_index(c, "0123456789");
+    if d >= 0 {
+        return d;
+    }
+    let letters: str = "ABCDEFGHJKLMNPRSTUVWXYZ";
+    let values: [int] = [1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 7, 9, 2, 3, 4, 5, 6, 7, 8, 9];
+    let v: int = vin_index(c, letters);
+    if v < 0 {
+        return -1;
+    }
+    return values[v];
+}
+
+fn vin_check_digit(vin: str) -> str {
+    if len(vin) != 17 {
+        fail("vin_check_digit: need exactly 17 characters");
+    }
+    let weights: [int] = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 17 {
+        let v: int = vin_char_value(substr(vin, i, 1));
+        if v < 0 {
+            fail("vin_check_digit: character outside the VIN alphabet (no I, O, Q)");
+        }
+        total = total + v * weights[i];
+        i = i + 1;
+    }
+    let check: int = total % 11;
+    if check == 10 {
+        return "X";
+    }
+    return substr("0123456789", check, 1);
+}
+
+fn vin_valid(vin: str) -> bool {
+    if len(vin) != 17 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < 17 {
+        if vin_char_value(substr(vin, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return substr(vin, 8, 1) == vin_check_digit(vin);
+}

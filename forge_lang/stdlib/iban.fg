@@ -1,0 +1,88 @@
+fn iban_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn iban_clean(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c != " " {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn iban_mod97_of(s: str) -> int {
+    let mut rem: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let d: int = iban_index(c, "0123456789");
+        if d >= 0 {
+            rem = (rem * 10 + d) % 97;
+        } else {
+            let v: int = iban_index(c, "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+            if v < 0 {
+                fail("iban: character outside A-Z and 0-9");
+            }
+            let n: int = v + 10;
+            rem = (rem * 10 + n / 10) % 97;
+            rem = (rem * 10 + n % 10) % 97;
+        }
+        i = i + 1;
+    }
+    return rem;
+}
+
+fn iban_valid(s: str) -> bool {
+    let t: str = iban_clean(s);
+    if len(t) < 15 || len(t) > 34 {
+        return false;
+    }
+    if iban_index(substr(t, 0, 1), "ABCDEFGHIJKLMNOPQRSTUVWXYZ") < 0 {
+        return false;
+    }
+    if iban_index(substr(t, 1, 1), "ABCDEFGHIJKLMNOPQRSTUVWXYZ") < 0 {
+        return false;
+    }
+    if iban_index(substr(t, 2, 1), "0123456789") < 0 {
+        return false;
+    }
+    if iban_index(substr(t, 3, 1), "0123456789") < 0 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(t) {
+        let c: str = substr(t, i, 1);
+        if iban_index(c, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    let rearranged: str = substr(t, 4, len(t) - 4) + substr(t, 0, 4);
+    return iban_mod97_of(rearranged) == 1;
+}
+
+fn iban_check_digits(country: str, bban: str) -> str {
+    if len(country) != 2 {
+        fail("iban_check_digits: country code must be 2 letters");
+    }
+    if len(bban) == 0 {
+        fail("iban_check_digits: empty BBAN");
+    }
+    let check: int = 98 - iban_mod97_of(bban + country + "00");
+    if check < 10 {
+        return "0" + substr("0123456789", check, 1);
+    }
+    return substr("0123456789", check / 10, 1) + substr("0123456789", check % 10, 1);
+}

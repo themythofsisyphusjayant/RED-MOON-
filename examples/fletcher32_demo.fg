@@ -1,0 +1,9 @@
+import "fletcher32.fg";
+
+fn main() {
+    println(fletcher32_str("123456789"));
+    println(fletcher32_str(""));
+    println(fletcher32_str("abcd"));
+    println(fletcher32_bytes([0, 0]));
+    println(fletcher32_str("abc"));
+}

@@ -1,0 +1,9 @@
+import "nato.fg";
+
+fn main() {
+    println(nato_encode("SOS"));
+    println(nato_encode("ABC"));
+    println(nato_encode("A1"));
+    println(nato_decode("Sierra Oscar Sierra"));
+    println(nato_decode("Alfa One"));
+}

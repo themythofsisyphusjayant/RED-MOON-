@@ -1,0 +1,9 @@
+import "base45.fg";
+
+fn main() {
+    println(base45_encode("AB"));
+    println(base45_encode("Hello!!"));
+    println(base45_decode("BB8"));
+    println(base45_encode("A"));
+    println(base45_valid("BB8"));
+}

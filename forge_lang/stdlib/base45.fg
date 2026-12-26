@@ -1,0 +1,129 @@
+fn base45_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("base45: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn base45_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, base45_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn base45_bytes_str(data: [int]) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: str = "";
+    for b in data {
+        if b == 10 {
+            out = out + "\n";
+        } else {
+            if b < 32 || b > 126 {
+                fail("base45: byte is not printable ASCII");
+            }
+            out = out + substr(t, b - 32, 1);
+        }
+    }
+    return out;
+}
+
+fn base45_alpha() -> str {
+    return "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+}
+
+fn base45_val(c: str) -> int {
+    let alpha: str = base45_alpha();
+    let mut j: int = 0;
+    while j < 45 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn base45_encode(s: str) -> str {
+    let data: [int] = base45_str_bytes(s);
+    let alpha: str = base45_alpha();
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i + 1 < len(data) {
+        let x: int = data[i] * 256 + data[i + 1];
+        out = out + alpha[x % 45];
+        out = out + alpha[x / 45 % 45];
+        out = out + alpha[x / 2025];
+        i = i + 2;
+    }
+    if i < len(data) {
+        let x: int = data[i];
+        out = out + alpha[x % 45];
+        out = out + alpha[x / 45];
+    }
+    return out;
+}
+
+fn base45_decode(s: str) -> str {
+    if len(s) % 3 == 1 {
+        fail("base45_decode: length mod 3 must not be 1");
+    }
+    let mut data: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        if i + 2 < len(s) {
+            let a: int = base45_val(substr(s, i, 1));
+            let b: int = base45_val(substr(s, i + 1, 1));
+            let c: int = base45_val(substr(s, i + 2, 1));
+            if a < 0 || b < 0 || c < 0 {
+                fail("base45_decode: character outside the base45 alphabet");
+            }
+            let x: int = a + b * 45 + c * 2025;
+            if x > 65535 {
+                fail("base45_decode: triple value over 65535");
+            }
+            push(data, x / 256);
+            push(data, x % 256);
+            i = i + 3;
+        } else {
+            let a: int = base45_val(substr(s, i, 1));
+            let b: int = base45_val(substr(s, i + 1, 1));
+            if a < 0 || b < 0 {
+                fail("base45_decode: character outside the base45 alphabet");
+            }
+            let x: int = a + b * 45;
+            if x > 255 {
+                fail("base45_decode: pair value over 255");
+            }
+            push(data, x);
+            i = i + 2;
+        }
+    }
+    return base45_bytes_str(data);
+}
+
+fn base45_valid(s: str) -> bool {
+    if len(s) % 3 == 1 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(s) {
+        if base45_val(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}

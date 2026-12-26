@@ -1,0 +1,65 @@
+fn crc8_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("crc8: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn crc8_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, crc8_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn crc8_bytes_str(data: [int]) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: str = "";
+    for b in data {
+        if b == 10 {
+            out = out + "\n";
+        } else {
+            if b < 32 || b > 126 {
+                fail("crc8: byte is not printable ASCII");
+            }
+            out = out + substr(t, b - 32, 1);
+        }
+    }
+    return out;
+}
+
+fn crc8_bytes(data: [int]) -> int {
+    let mut crc: int = 0;
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("crc8_bytes: byte out of range 0-255");
+        }
+        crc = crc ^ b;
+        let mut k: int = 0;
+        while k < 8 {
+            if (crc & 128) != 0 {
+                crc = (crc * 2 ^ 7) & 255;
+            } else {
+                crc = crc * 2 & 255;
+            }
+            k = k + 1;
+        }
+    }
+    return crc;
+}
+
+fn crc8_str(s: str) -> int {
+    return crc8_bytes(crc8_str_bytes(s));
+}

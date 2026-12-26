@@ -1,0 +1,59 @@
+fn issn_digit(c: str) -> int {
+    let digits: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if digits[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn issn_check_digit(first7: str) -> str {
+    if len(first7) != 7 {
+        fail("issn_check_digit: need exactly 7 digits");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 7 {
+        let d: int = issn_digit(substr(first7, i, 1));
+        if d < 0 {
+            fail("issn_check_digit: digits only");
+        }
+        total = total + d * (8 - i);
+        i = i + 1;
+    }
+    let check: int = (11 - total % 11) % 11;
+    if check == 10 {
+        return "X";
+    }
+    return substr("0123456789", check, 1);
+}
+
+fn issn_complete(first7: str) -> str {
+    return substr(first7, 0, 4) + "-" + substr(first7, 4, 3) + issn_check_digit(first7);
+}
+
+fn issn_valid(s: str) -> bool {
+    let mut t: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c != "-" && c != " " {
+            t = t + c;
+        }
+        i = i + 1;
+    }
+    if len(t) != 8 {
+        return false;
+    }
+    let mut j: int = 0;
+    while j < 7 {
+        if issn_digit(substr(t, j, 1)) < 0 {
+            return false;
+        }
+        j = j + 1;
+    }
+    return substr(t, 7, 1) == issn_check_digit(substr(t, 0, 7));
+}

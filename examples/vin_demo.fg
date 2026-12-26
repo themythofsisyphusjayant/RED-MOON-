@@ -1,0 +1,9 @@
+import "vin.fg";
+
+fn main() {
+    println(vin_check_digit("1HGBH41JXMN109186"));
+    println(vin_valid("1HGBH41JXMN109186"));
+    println(vin_valid("1HGBH41JAMN109186"));
+    println(vin_check_digit("11111111111111111"));
+    println(vin_valid("11111111111111111"));
+}

@@ -1,0 +1,9 @@
+import "crc8.fg";
+
+fn main() {
+    println(crc8_str("123456789"));
+    println(crc8_str(""));
+    println(crc8_bytes([0]));
+    println(crc8_str("A"));
+    println(crc8_bytes([255]));
+}
