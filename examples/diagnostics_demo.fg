@@ -1,0 +1,11 @@
+// Diagnostics demo (Top-500 #346): `unused_total` is never read,
+// so `qasida check --warnings examples/diagnostics_demo.fg`
+// reports a W001 warning and still exits 0; adding -Werror
+// promotes the warning to a failing check. The program itself
+// runs normally.
+fn main() -> int {
+    let unused_total: int = 41;
+    let answer: int = 42;
+    println(answer);
+    return 0;
+}

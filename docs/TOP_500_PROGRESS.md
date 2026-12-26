@@ -2519,3 +2519,5 @@ Next: #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 e
 ## Interop batch I — 26 Dec 2026 (#283-#293, #295, #296; 13 flips)
 
 tools/interop.py (shim generators) + forge_lang/wit_component.py (component-type encoding) + docs/INTEROP.md. Own test tests/test_interop_v1.py 49/49 ALL PASS both compilers where .fg involved, ASan clean FFI demo. Named limits: JNI/Go/Win32/ObjC cannot run in this Linux env (no JDK/Go toolchain/Windows/macOS) — codegen + compile/ABI checks only, stated per item in the catalog. Boundary facts pinned: extern int is C int zero-extended on return; Qasida-defined fn is long long; pointers cross only via C handle tables.
+
+- 26 Dec 2026 errors/tooling batch E: #346,349,350,357,358,359,360,500 HAVE. Diagnostics warnings/-Werror, minimization, auto-fix, comptime errors, expand view, incremental cache, recovery, TOUR/BOOK rewritten (18/18 snippets run). HAVE 454/500.

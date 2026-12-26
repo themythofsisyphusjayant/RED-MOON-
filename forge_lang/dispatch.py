@@ -39,7 +39,7 @@ import os
 
 CORE_COMMANDS = ("check", "emit", "run", "build")
 DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg", "test", "stack",
-                     "emit-big32", "emit-cuda", "emit-wasm")
+                     "emit-big32", "emit-cuda", "emit-wasm", "expand")
 ALL_COMMANDS = CORE_COMMANDS + DEFERRED_COMMANDS
 
 
@@ -120,6 +120,10 @@ def _decide_core_token(cmd, argv, i):
         return ("python", f"{tok.split('=', 1)[0]} (deferred in hosted)"), i + 1
     if cmd == "check" and (tok == "--error-format" or tok.startswith("--error-format=")):
         return ("python", "--error-format (Python-only)"), _flag_value(argv, i)
+    # Diagnostics tooling (#346/#349/#350/#359) is Python-only in v1.
+    if cmd == "check" and tok in ("-Werror", "--warnings", "--fix",
+                                  "--incremental", "--minimize"):
+        return ("python", f"{tok} diagnostics (Python-only)"), i + 1
     if _is_ffi_or_blas_flag(cmd, tok):
         return ("python", f"{tok} (FFI/BLAS flag, Python-only)"), i + 1
     if tok in ("-o", "--output", "--keep-c", "--wit", "--stack-top"):

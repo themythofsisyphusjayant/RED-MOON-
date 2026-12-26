@@ -27,7 +27,7 @@ import sys
 from urllib.parse import unquote, urlparse
 
 from . import ast_nodes as A
-from .checker import BUILTINS, Checker
+from .checker import BUILTINS
 from .docgen import format_fn_signature, leading_comments
 from .errors import ForgeError
 from .lexer import KEYWORDS as LEXER_KEYWORDS
@@ -265,22 +265,48 @@ def diagnostics_for(text, uri=None):
     base_dir = os.path.dirname(_uri_to_path(uri)) if uri else os.getcwd()
 
     def _compute():
+        # #360: recovery collects multiple independent errors in
+        # one pass; #346 warnings ride along at severity 2.
         try:
             prog = Parser(tokenize(text)).parse_program()
-            merged = prog
-            if prog.imports:
+        except ForgeError:
+            prog = None
+        try:
+            if prog is not None and prog.imports:
                 merged, missing = _merge_imports_for_check(prog, uri)
                 if missing is not None:
                     return _single_diag(f"import not found: {missing}")
-            try:
-                Checker(merged).check()
-            except ForgeError as e:
-                if "must define fn main" in str(e):
-                    return []
-                raise
-            return []
-        except ForgeError as e:
-            return _single_diag(str(e), e.line, e.col)
+                from .checker import check_multi
+                from .diagnostics import (
+                    collect_warnings,
+                    comptime_errors,
+                    minimize,
+                )
+                _eff, _cap, errors = check_multi(merged,
+                                                 require_main=False)
+                diags = minimize(list(errors) + comptime_errors(merged))
+                from .diagnostics import suppress_explained_warnings
+                diags += suppress_explained_warnings(
+                    collect_warnings(merged), diags)
+            else:
+                from .diagnostics import collect_diagnostics
+                result = collect_diagnostics(text, require_main=False)
+                diags = result["errors"] + result["warnings"]
+            out = []
+            for e in diags:
+                if "must define fn main" in e.message:
+                    continue
+                l0 = max(0, (e.line or 1) - 1)
+                c0 = max(0, (e.col or 1) - 1)
+                out.append({
+                    "range": {"start": {"line": l0, "character": c0},
+                              "end": {"line": l0, "character": c0 + 1}},
+                    "severity": 2 if e.severity == "warning" else 1,
+                    "source": "qasida",
+                    "code": e.code,
+                    "message": e.message,
+                })
+            return out
         except Exception as e:  # noqa: BLE001 - never crash the editor on a weird file
             return _single_diag(f"qasida: {e}")
 

@@ -120,6 +120,23 @@ def main(argv=None):
             p.add_argument("--error-format", choices=["text", "json"],
                            default="text",
                            help="diagnostic output format (default: text)")
+            # Diagnostics tooling: #346 warnings, #349 minimized
+            # friendly errors, #350 --fix, #359 incremental cache.
+            p.add_argument("--warnings", action="store_true",
+                           help="show warning-level diagnostics "
+                                "(unused variable/function)")
+            p.add_argument("-Werror", action="store_true",
+                           help="treat warnings as errors (implies "
+                                "--warnings)")
+            p.add_argument("--fix", action="store_true",
+                           help="apply safe auto-fixes (did-you-mean "
+                                "renames, unused-variable '_') in place")
+            p.add_argument("--incremental", action="store_true",
+                           help="reuse cached diagnostics for an "
+                                "unchanged file (content-hash cache)")
+            p.add_argument("--minimize", action="store_true",
+                           help="show only the primary, non-cascade "
+                                "diagnostics in friendly format")
         if name == "emit":
             # Fix 1 B0 measurement toggles: hidden (help=SUPPRESS),
             # NOT on `check` (DESIGN.md §5).
@@ -151,6 +168,8 @@ def main(argv=None):
     p.add_argument("--sandbox-caps", default=None,
                    help="explicit comma-separated OS sandbox capability ceiling (e.g. console,file or none)")
     p.add_argument("program_args", nargs=argparse.REMAINDER, default=[])
+    p = sub.add_parser("expand")
+    p.add_argument("file")
     p = sub.add_parser("explain")
     p.add_argument("code", help="compiler error code, e.g. E201")
     sub.add_parser("test")
@@ -414,6 +433,104 @@ def _cmd_explain(args):
     return 0
 
 
+def _diag_dicts(errors, warnings, source, file_path):
+    """JSON diagnostic dicts, enriched with safe-fix edits (#350)."""
+    from forge_lang.diagnostics import suggested_fix
+
+    def enrich(diags):
+        out = []
+        for e in diags:
+            d = e.to_dict(file_path)
+            fix = suggested_fix(e, source)
+            if fix:
+                d["suggested_edits"] = [fix]
+            out.append(d)
+        return out
+
+    return enrich(errors), enrich(warnings)
+
+
+def _cmd_check_diagnostics(args):
+    """Diagnostics pipeline: #346/#349/#350/#357/#359/#360.
+
+    Used when any diagnostics flag is present or JSON output is
+    requested; plain text `check` keeps the compile_file path.
+    """
+    from forge_lang.diagnostics import (
+        apply_fixes,
+        cached_file_diagnostics,
+        collect_file_diagnostics,
+        format_diagnostic,
+    )
+
+    werror = getattr(args, "Werror", False)
+    if getattr(args, "incremental", False) and not getattr(args, "fix", False):
+        payload, hit = cached_file_diagnostics(
+            args.file, mode=args.mode, target=args.target,
+            freestanding=args.freestanding, werror=werror)
+        print(f"incremental: cache {'hit' if hit else 'miss'} "
+              f"for {args.file}", file=sys.stderr)
+        errors, warnings = payload["errors"], payload["warnings"]
+        if args.error_format == "json":
+            print(json.dumps({
+                "ok": not errors and not (werror and warnings),
+                "file": args.file, "error_count": len(errors),
+                "warning_count": len(warnings),
+                "diagnostics": errors, "warnings": warnings,
+                "cache_hit": hit}, indent=2))
+        else:
+            with open(args.file, encoding="utf-8") as f:
+                source = f.read()
+            for d in errors + warnings:
+                err = ForgeError(d["message"], d["line"], d["col"],
+                                 code=d["code"], severity=d["severity"],
+                                 hint=d.get("hint"))
+                print(format_diagnostic(err, source, args.file),
+                      file=sys.stderr)
+            if not errors and not (werror and warnings):
+                print("ok: no errors")
+        return 1 if errors or (werror and warnings) else 0
+
+    source, result = collect_file_diagnostics(
+        args.file, mode=args.mode, target=args.target,
+        freestanding=args.freestanding)
+    errors, warnings = result["errors"], result["warnings"]
+    if getattr(args, "fix", False):
+        fixed, applied = apply_fixes(source, errors + warnings)
+        for fix in applied:
+            print(f"fix: {args.file}:{fix['line']}: "
+                  f"{fix['old']} -> {fix['new']} ({fix['kind']})")
+        if applied:
+            with open(args.file, "w", encoding="utf-8") as f:
+                f.write(fixed)
+            source, result = collect_file_diagnostics(
+                args.file, mode=args.mode, target=args.target,
+                freestanding=args.freestanding)
+            errors, warnings = result["errors"], result["warnings"]
+        else:
+            print("fix: no safe fixes to apply")
+    if args.error_format == "json":
+        err_dicts, warn_dicts = _diag_dicts(errors, warnings, source,
+                                            args.file)
+        print(json.dumps({
+            "ok": not errors and not (werror and warnings),
+            "file": args.file, "error_count": len(errors),
+            "warning_count": len(warnings),
+            "diagnostics": err_dicts, "warnings": warn_dicts}, indent=2))
+    else:
+        for e in errors + warnings:
+            print(format_diagnostic(e, source, args.file), file=sys.stderr)
+        if not errors and not (werror and warnings):
+            print("ok: no errors")
+    return 1 if errors or (werror and warnings) else 0
+
+
+def _cmd_expand(args):
+    from forge_lang.diagnostics import expand_file
+    print(expand_file(args.file), end="")
+    return 0
+
+
 def _cmd_check(args):
     if getattr(args, "fixpoint", None):
         from forge_lang.releasekit import fixpoint_compare
@@ -459,39 +576,29 @@ def _cmd_check(args):
         for line in lines:
             print(line, file=sys.stderr if flagged else sys.stdout)
         return 1 if flagged else 0
-    if args.error_format != "json":
-        compile_file(args.file, mode=args.mode, freestanding=args.freestanding,
-                     dump_error_sets=args.dump_error_sets,
-                     dump_tail_calls=args.dump_tail_calls,
-                     dump_contracts=args.dump_contracts,
-                     dump_effects=args.dump_effects,
-                     dump_assurance=args.dump_assurance,
-                     dump_capabilities=args.dump_capabilities,
-                     target=args.target)
-        print("ok: no errors")
-        return 0
-    from forge_lang.checker import check_multi
-    from forge_lang.compiler import load_program
-    try:
-        prog = load_program(args.file)
-    except ForgeError as e:
-        print(json.dumps(_json_error_payload(args.file, [e.to_dict(args.file)]), indent=2))
-        return 1
-    except FileNotFoundError:
-        err = ForgeError(f"file not found: {args.file}", code="E001")
-        print(json.dumps(_json_error_payload(args.file, [err.to_dict(args.file)]), indent=2))
-        return 1
-    except OSError as e:
-        err = ForgeError(str(e), code="E001")
-        print(json.dumps(_json_error_payload(args.file, [err.to_dict(args.file)]), indent=2))
-        return 1
-    _eff, _cap, errors = check_multi(
-        prog, require_main=True, freestanding=args.freestanding,
-        target=args.target, mode=args.mode,
-    )
-    diags = [e.to_dict(args.file) for e in errors]
-    print(json.dumps(_json_error_payload(args.file, diags), indent=2))
-    return 0 if not errors else 1
+    diag_flags = any(getattr(args, name, False) for name in
+                     ("warnings", "Werror", "fix", "incremental",
+                      "minimize"))
+    if diag_flags or args.error_format == "json":
+        try:
+            return _cmd_check_diagnostics(args)
+        except FileNotFoundError:
+            if args.error_format == "json":
+                err = ForgeError(f"file not found: {args.file}", code="E001")
+                print(json.dumps(_json_error_payload(
+                    args.file, [err.to_dict(args.file)]), indent=2))
+                return 1
+            raise
+    compile_file(args.file, mode=args.mode, freestanding=args.freestanding,
+                 dump_error_sets=args.dump_error_sets,
+                 dump_tail_calls=args.dump_tail_calls,
+                 dump_contracts=args.dump_contracts,
+                 dump_effects=args.dump_effects,
+                 dump_assurance=args.dump_assurance,
+                 dump_capabilities=args.dump_capabilities,
+                 target=args.target)
+    print("ok: no errors")
+    return 0
 
 
 def _cmd_fmt(args):
@@ -622,6 +729,7 @@ _CMD_HANDLERS = {
     "repl": _cmd_repl,
     "pkg": _cmd_pkg,
     "check": _cmd_check,
+    "expand": _cmd_expand,
     "explain": _cmd_explain,
     "emit": _cmd_emit,
     "stack": _cmd_stack,

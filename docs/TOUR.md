@@ -1,7 +1,13 @@
 # Qasida — A Guided Tour
 
-Ten steps, each a runnable program in `examples/tour/`. Run
-any step with:
+Twelve steps. The first ten are runnable programs in
+`examples/tour/`; steps 11-12 are inline. Every `qasida`
+snippet in this tour is extracted and run by
+`tests/test_tour_snippets_v1.py`, so none of them can rot.
+The language stood at 433 of its Top-500 features landed on
+25 Dec 2026 (contracts, effects, capabilities, and #107-#111
+below among them), with the completion wave in progress.
+Run any tour step with:
 
 ```
 python3 forge.py run examples/tour/step01_hello.fg
@@ -664,6 +670,131 @@ indexing — the documented trade-off versus safe mode's readable
 aborts. Declare the interface first with WIT
 (`--wit prog.wit`); see `docs/WIT.md`.
 
+## 11. Overloading, extension methods, operators, traits, embedding
+
+Five features landed together in Dec 2026 (#107-#111), and
+they compose. Overloading (#107) resolves by exact argument
+types; extension methods (#108) add methods to a type from
+outside its definition (`impl str { ... }`); operator
+overloading (#109) is named methods (`add`, `sub`, `mul`,
+`neg`, `eq`, `cmp`) that `a + b` desugars to; trait default
+methods (#110) give an impl the trait's body unless it
+overrides it; struct embedding (#111) promotes the embedded
+struct's fields and methods (`u.id` below is `u.Base.id`).
+
+```qasida
+struct Vec2 {
+    x: int;
+    y: int;
+}
+
+impl Vec2 {
+    fn add(self: Vec2, other: Vec2) -> Vec2 {
+        return Vec2 { x: self.x + other.x, y: self.y + other.y };
+    }
+
+    fn add(self: Vec2, n: int) -> Vec2 {
+        return Vec2 { x: self.x + n, y: self.y + n };
+    }
+}
+
+impl str {
+    fn shout(self: str) -> str {
+        return self + "!";
+    }
+}
+
+struct Base {
+    id: int;
+}
+
+struct User {
+    embed Base;
+    name: str;
+}
+
+trait Named {
+    fn name(self) -> str;
+    fn label(self) -> str {
+        return "user:" + self.name();
+    }
+}
+
+impl Named for User {
+    fn name(self: User) -> str {
+        return self.name;
+    }
+}
+
+fn main() -> int {
+    let a: Vec2 = Vec2 { x: 1, y: 2 };
+    let b: Vec2 = a + Vec2 { x: 10, y: 20 };
+    let c: Vec2 = a + 100;
+    println(b.x, b.y, c.x, c.y);
+    println("qasida".shout());
+    let u: User = User { Base: Base { id: 7 }, name: "jayant" };
+    println(u.id, u.label());
+    return 0;
+}
+```
+
+Output:
+
+```
+11 22 101 102
+qasida!
+7 user:jayant
+```
+
+Ambiguity is always a checker error naming the candidates,
+never a silent pick. `qasida expand file.fg` shows the
+desugared view: promoted accesses become explicit paths,
+trait defaults materialise per impl, and operator/extension
+methods appear under their mangled names. Full demos:
+`examples/operator_overload_demo.fg`,
+`examples/extension_demo.fg`,
+`examples/trait_defaults_demo.fg`,
+`examples/struct_embedding_demo.fg`.
+
+## 12. Diagnostics, seal, and explain
+
+Errors are minimized (primary, non-cascade), rendered with a
+source snippet and caret, and carry a stable code:
+
+```console
+$ qasida check --minimize prog.fg
+error[E201]: undefined variable 'coutn'. Did you mean 'count'?
+  --> prog.fg:4:10
+   4 |     println(coutn);
+     |             ^
+  hint: Did you mean 'count'?
+  run `qasida explain E201` for details
+```
+
+`qasida explain E201` prints the long explanation. Safe
+mechanical fixes apply with `qasida check --fix` (the
+did-you-mean rename above; an unused variable gains a `_`
+prefix). Unused variables/functions are warnings, not
+errors: `qasida check --warnings` shows them and still
+passes, `-Werror` promotes them to a failing check (try
+`examples/diagnostics_demo.fg`). Constant-expression
+failures such as `10 / 0` are compile-time errors (E801)
+with a location, not runtime traps. The parser and checker
+recover, so independent errors report in one pass, in the
+CLI and in the language server (`qasida lsp`) alike;
+`qasida check --incremental` reuses cached diagnostics for
+an unchanged file (content-hash keyed, imports included).
+For tamper evidence, `qasida check --seal prog.fg` writes a
+digest sidecar and `--verify-seal` checks it (plus an ELF
+W^X audit); `--sign-key KEYFILE` adds an HMAC signature.
+
+The standard library is 690 `.fg` modules under
+`forge_lang/stdlib/` (import by name, e.g.
+`import "json.fg";`): data structures, codecs, crypto,
+networking, ML (`tensor.fg`, `autograd.fg`, `gpt.fg`), and
+OS-building blocks, each with a demo in `examples/` and a
+test in `tests/`.
+
 ## Where next
 
 - The full reference: `docs/BOOK.md`, `SPEC_V2.md`.
@@ -679,4 +810,5 @@ aborts. Declare the interface first with WIT
   `THREAT_MODEL.md` (repo root) — trusted base, known holes,
   non-goals.
 - Errors that end with a fix: try misspelling a variable — the
-  compiler suggests the name you meant.
+  compiler suggests the name you meant; `qasida check --fix`
+  applies it, `qasida explain <code>` explains it.

@@ -3,6 +3,14 @@
 Dedicated to Tejaswini — Qasida. See DEDICATION.md.
 Formerly Forge v2; commands are still `forge.py`, files are `.fg`.
 
+Status: 433 of the Top-500 features had landed by 25 Dec
+2026 (86.6%), including contracts, effect levels, capability
+effects, assurance levels, and #107-#111 (overloading,
+extension methods, operator overloading, trait default
+methods, struct embedding); the completion wave toward 500
+is in progress. The standard library is 690 `.fg` modules
+under `forge_lang/stdlib/`.
+
 New to programming? Read [HIGH_SCHOOL_GUIDE.md](HIGH_SCHOOL_GUIDE.md)
 first — it is the same language, explained in simple school-level
 words, with steps to run it and real-life uses. For a 10-step
@@ -212,6 +220,35 @@ opt none present = false
 calc error = div by zero
 ```
 
+## 8b. Overloading, extension methods, operators, traits, embedding
+
+Landed Dec 2026 as Top-500 #107-#111; they compose, and
+ambiguity is always a named checker error, never a silent
+pick. Overloading (#107) resolves calls by exact argument
+arity and types. Extension methods (#108) are `impl <type>`
+blocks outside the type's defining file — including `str`,
+arrays, and primitives — visible only where imported; a real
+method always wins. Operator overloading (#109) is named
+methods in an impl: `add`/`sub`/`mul`/`div`/`rem` for the
+arithmetic operators, `neg` for unary `-`, `eq` for `==`
+(`!=` is its negation), and one `cmp` returning `int` for
+all ordering; built-in meanings cannot be redefined and
+there is no commuted form (`2 * vec` errors). Trait default
+methods (#110) carry a body in the trait that each impl
+inherits unless it overrides with the exact signature;
+lowering is compile-time specialisation, no vtable. Struct
+embedding (#111) is `embed User;` inside a struct: the value
+stores as a type-named field, and fields/methods promote
+transitively to the explicit path (`a.name` is `a.User.name`)
+at check time only, so layout and ownership are a named
+field's; embedding does not confer trait impls in v1.
+`qasida expand` shows all of this desugared. Demos:
+`examples/operator_overload_demo.fg`,
+`examples/extension_demo.fg`,
+`examples/trait_defaults_demo.fg`,
+`examples/struct_embedding_demo.fg`; the tour's step 11
+runs all five in one program.
+
 ## 9. Concurrency: spawn and scope
 
 `spawn` starts a thread for a void function taking 0 or 1 int
@@ -300,6 +337,35 @@ something is close. The language server (`forge.py lsp`) serves
 the same diagnostics plus completions from the checker's own
 keyword and builtin sets, so completions cannot drift stale;
 see `tests/lsp_smoke.py` for the end-to-end LSP test.
+
+Diagnostics tooling (Dec 2026): warnings are a separate level
+from errors — an unused variable or function warns (W001/W002,
+`_` prefix opts out) under `check --warnings` without failing
+the check, and `-Werror` promotes warnings to failures.
+Reported errors are minimized to the primary, non-cascade set
+and rendered Elm-style with a snippet, caret, hint, and stable
+code (`check --minimize`); `qasida explain E201` prints the
+long form of any code. `check --fix` applies safe mechanical
+fixes in place (did-you-mean renames, unused-variable `_`
+prefix) and re-checks; `--error-format json` carries the same
+fixes as `suggested_edits`. Constant-expression failures
+(integer division/modulo by a constant zero, out-of-range
+constant shift, constant index outside an array literal) are
+compile-time errors (E801) with locations, while non-constant
+expressions keep their runtime traps. The parser and checker
+recover from errors, so multiple independent syntax and
+semantic errors report in one pass — in the CLI and as
+multiple LSP diagnostics (warnings at severity 2).
+`check --incremental` caches diagnostics on disk keyed by a
+content hash of the file and its transitive imports, so an
+unchanged file re-checks from cache and any edit invalidates.
+`qasida expand file.fg` prints the desugared view (embedded
+promotion as explicit paths, trait defaults materialised per
+impl, operator/extension/overload methods under mangled
+names, generic instantiations concrete). Tamper evidence:
+`check --seal` writes a digest sidecar, `--verify-seal`
+verifies it plus an ELF W^X audit, and `--sign-key` adds an
+HMAC signature.
 
 ## 13. WebAssembly and WIT
 
