@@ -589,6 +589,26 @@ def _cmd_expand(args):
     return 0
 
 
+def _cmd_check_gates(args):
+    """Refinements / untrusted gates; None when neither flag is set."""
+    if getattr(args, "refinements", False):
+        from forge_lang.refine import check_refinements
+        with open(args.file) as fh:
+            violations, decls = check_refinements(fh.read())
+        for line in violations:
+            print(line, file=sys.stderr)
+        if not violations:
+            print(f"refinements: OK ({len(decls)} declared)")
+        return 1 if violations else 0
+    if getattr(args, "untrusted", False):
+        from forge_lang.untrusted import check_untrusted
+        flagged, lines = check_untrusted(args.file)
+        for line in lines:
+            print(line, file=sys.stderr if flagged else sys.stdout)
+        return 1 if flagged else 0
+    return None
+
+
 def _cmd_check(args):
     if getattr(args, "fixpoint", None):
         from forge_lang.releasekit import fixpoint_compare
@@ -628,21 +648,9 @@ def _cmd_check(args):
         for line in lines:
             print(line, file=sys.stderr if flagged else sys.stdout)
         return 1 if flagged else 0
-    if getattr(args, "refinements", False):
-        from forge_lang.refine import check_refinements
-        with open(args.file) as fh:
-            violations, decls = check_refinements(fh.read())
-        for line in violations:
-            print(line, file=sys.stderr)
-        if not violations:
-            print(f"refinements: OK ({len(decls)} declared)")
-        return 1 if violations else 0
-    if getattr(args, "untrusted", False):
-        from forge_lang.untrusted import check_untrusted
-        flagged, lines = check_untrusted(args.file)
-        for line in lines:
-            print(line, file=sys.stderr if flagged else sys.stdout)
-        return 1 if flagged else 0
+    gate = _cmd_check_gates(args)
+    if gate is not None:
+        return gate
     diag_flags = any(getattr(args, name, False) for name in
                      ("warnings", "Werror", "fix", "incremental",
                       "minimize"))
