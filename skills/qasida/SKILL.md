@@ -34,6 +34,9 @@ python3 forge.py graph --json prog.fg   # semantic graph (contracts, effects, ca
 python3 forge.py mcp                    # zero-dep stdio MCP server (10 tools)
 python3 forge.py guide                  # language rules on one screen
 python3 forge.py signatures result.fg   # machine-readable stdlib signatures (JSON; --all / --list)
+python3 forge.py modelcheck spec.json   # finite model checking, shortest counterexample
+python3 forge.py replay TOKEN           # reproduce proptest failure (--make SEED COUNT LO HI MINIMAL)
+python3 forge.py check --refinements f.fg  # flag literals violating `type T = int where ...`
 python3 forge.py check --dump-contracts prog.fg   # proved vs runtime sites
 python3 forge.py check --dump-effects prog.fg     # inferred effect levels
 python3 forge.py check --dump-assurance prog.fg   # assurance levels + evidence
