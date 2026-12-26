@@ -1,0 +1,15 @@
+// Interop demo (#296 dlopen): load libm at runtime and call cos.
+// Build the shim first (see docs/INTEROP.md), then:
+//   qasida run -L <shimdir> -l dlbridge -l dl examples/interop_dlopen_demo.fg
+extern fn dl_open(path: str) -> int;
+extern fn dl_sym(lib: int, name: str) -> int;
+extern fn dl_call_f64(sym: int, x: float) -> float;
+extern fn dl_close(lib: int) -> int;
+
+fn main() -> int {
+    let lib: int = dl_open("libm.so.6");
+    let cos_fn: int = dl_sym(lib, "cos");
+    println(dl_call_f64(cos_fn, 0.0));
+    println(dl_close(lib));
+    return 0;
+}

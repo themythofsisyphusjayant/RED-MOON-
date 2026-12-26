@@ -2515,3 +2515,7 @@ In-slice findings: (1) url.fg already covers url_parse/url_build/url_encode/url_
 Counts: HAVE 428, PARTIAL 6, GAP 66, to build 72.
 Arithmetic from the #106 entry (HAVE 428, PARTIAL 6, GAP 66, to build 72): 0 flips; 428 + 0 = 428; 66 - 0 = 66; 72 - 0 = 72 (428 + 6 + 66 = 500). HAVE 428 of 500 = 85.6%.
 Next: #85 supervisor-mode CSRs (needs SBI handover), #94 full SBI call set (a6 ecall builtin); then #107 overloading by arity and type (needs a design brief/pick).
+
+## Interop batch I — 26 Dec 2026 (#283-#293, #295, #296; 13 flips)
+
+tools/interop.py (shim generators) + forge_lang/wit_component.py (component-type encoding) + docs/INTEROP.md. Own test tests/test_interop_v1.py 49/49 ALL PASS both compilers where .fg involved, ASan clean FFI demo. Named limits: JNI/Go/Win32/ObjC cannot run in this Linux env (no JDK/Go toolchain/Windows/macOS) — codegen + compile/ABI checks only, stated per item in the catalog. Boundary facts pinned: extern int is C int zero-extended on return; Qasida-defined fn is long long; pointers cross only via C handle tables.

@@ -447,20 +447,20 @@ is not ownership-tracked (see #27).
 ## 15. FFI and interop (281-300)
 281. C struct layout compatibility (C) — [HAVE] Landed 21 Nov 2026 (sprint batch 10): forge_lang/stdlib/clayout.fg — C field offsets with align_up, total size rounded to max alignment (80/80 checks both compilers, replica 20/20).
 282. Callbacks from C into Qasida (C) — [HAVE] extern FFI exists for calling out; add callbacks coming back in.
-283. C++ interop (Swift) — [GAP] Name-mangled calls.
-284. Python interop (Mojo) — [GAP] Call Python from Qasida and back.
-285. WASM component model encoding (WASI) — [PARTIAL] WIT-first contract checking exists; add real component encoding.
-286. Node.js native addons (N-API) — [GAP] Qasida as a Node module.
-287. Java JNI (Java) — [GAP] JVM interop.
-288. Go-style foreign calls (Go) — [GAP] Call Go code.
-289. Safe wrappers over unsafe C (Rust) — [GAP] Checked wrappers for C APIs.
-290. Win32 bindings (C#) — [GAP] Windows APIs; ties to the Windows port.
-291. Objective-C interop (Swift) — [GAP] Apple APIs.
-292. Stable module ABI (Swift) — [GAP] Binary compatibility promises.
-293. Bit-exact float passing (all) — [GAP] Float calling-convention rules.
+283. C++ interop (Swift) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_cpp_shim: extern "C" shim over namespaced C++ class + Itanium mangler; demo calls g++-compiled lib (add/scale) both compilers. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+284. Python interop (Mojo) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_python_shim: embedded CPython bridge (py_start/py_exec/py_eval_int/float/str), demo imports math and evals both compilers. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+285. WASM component model encoding (WASI) — [HAVE] Landed 26 Dec 2026 (interop batch I): forge_lang/wit_component.py: component-model binary encoding of the WIT world type (preamble, type section, functype/comptype/export decls) + validating decoder round-trip. Limit: type encoding only, no canonical-ABI lift yet. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+286. Node.js native addons (N-API) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_napi_addon: generated N-API addon built against Node headers and loaded by node (add/half + type-error throw). Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+287. Java JNI (Java) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_jni: generated Java class + JNI shim with correct Java_pkg_Class_method symbols, compile-checked. Limit: no JDK in dev env (stub jni.h); running needs a JDK. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+288. Go-style foreign calls (Go) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_go_wrapper: Go c-shared //export source + Qasida bindings; call path proven via identical-ABI C stand-in. Limit: building the .so needs the Go toolchain (absent here). Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+289. Safe wrappers over unsafe C (Rust) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_safe_wrappers: generated .fg wrappers reject oversize/zero-cap copies and out-of-range ints before the raw C call, both compilers. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+290. Win32 bindings (C#) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_win32_bindings: generated bindings + shim (real Win32 under _WIN32, stub elsewhere), compile-checked. Limit: cannot run on Linux. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+291. Objective-C interop (Swift) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_objc_shim: generated .m message-send wrappers + bindings, codegen/ABI checked. Limit: build+run needs macOS/Foundation. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+292. Stable module ABI (Swift) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py abi_manifest/abi_check + CLI: versioned symbol manifest, removal = break (exit 1), addition = compatible. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+293. Bit-exact float passing (all) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_floatbits_shim: hi/lo halves, memcpy only; 1.0/-0.0/pi/NaN-payload/denormal/inf patterns round-trip bit-exact both compilers. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
 294. String marshalling (all) — [HAVE] Landed 21 Nov 2026 (sprint batch 10): forge_lang/stdlib/marshal.fg — ASCII encode/decode by byte value (printable ASCII except quote/backslash) (80/80 checks both compilers, replica 20/20).
-295. Callback lifetimes (all) — [GAP] Keep callbacks alive as long as C holds them.
-296. Dynamic loading: dlopen (C) — [GAP] Load shared libraries at runtime.
+295. Callback lifetimes (all) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_callback_registry: generation-stamped tokens, C invokes Qasida callback, stale token after unregister refused, both compilers. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
+296. Dynamic loading: dlopen (C) — [HAVE] Landed 26 Dec 2026 (interop batch I): tools/interop.py gen_dlopen_shim: handle-table dlopen/dlsym, demo loads libm cos(0)=1, missing lib/sym return 0, both compilers. Proof tests/test_interop_v1.py 49/49 ALL PASS both compilers, ASan clean; docs/INTEROP.md.
 297. Plugin systems (all) — [HAVE] Landed 21 Nov 2026 (sprint batch 10): forge_lang/stdlib/plugin.fg — plugin registry with versions, provided functions and load/unload (80/80 checks both compilers, replica 20/20).
 298. C header generation (cbindgen) — [HAVE] Landed 21 Nov 2026 (sprint batch 10): forge_lang/stdlib/cheader.fg — C declarations + include-guard header lines (80/80 checks both compilers, replica 20/20).
 299. Zero-copy serialization (Cap'n Proto) — [HAVE] Landed 21 Nov 2026 (sprint batch 11): forge_lang/stdlib/zerocopy.fg — IPC without copying: shared int buffer with (offset, length) views; reads index the buffer directly, copies stay 0 (80/80 checks both compilers, replica 20/20).
