@@ -474,6 +474,15 @@ class ExprStmt:
     expr: object
     line: int
     col: int
+    # Top-500 #487/#489: True when this expression statement
+    # was written without a semicolon directly before the
+    # closing brace of its block (a tail expression). The
+    # parser converts it to a Return in a non-void function /
+    # lambda body (implicit return); anywhere else it stays an
+    # ordinary expression statement (semicolon optional before
+    # `}`). The hosted parser marks the same node with
+    # label "tail".
+    tail: bool = False
 
 
 @dataclass
@@ -593,6 +602,14 @@ class Lambda:
     col: int
     captures: list | None = None
     fn_type: str | None = None
+    # Syntax-sugar batch (Top-500 #482/#483/#488): True when
+    # the `-> R` was omitted (ret is then the placeholder
+    # "void"). The checker infers the return type from the
+    # body's return statements (all must agree exactly) and
+    # stamps it into ret; an explicit `-> void` keeps the old
+    # void rules. The hosted parser marks the same node with
+    # label "infer".
+    ret_omitted: bool = False
 
 
 @dataclass
@@ -605,6 +622,19 @@ class NamedArg:
     # order (resolve_call_args below); passes that zip args with
     # params must resolve first.
     name: str
+    expr: object
+    line: int
+    col: int
+
+
+@dataclass
+class Spread:
+    # Top-500 #485: `...expr` as a call argument. Only valid
+    # as the sole variadic-pack argument of a variadic
+    # function (`f(a, ...xs)` where xs: [T] and the pack is
+    # `...T`); the checker rejects every other position with
+    # a named error. Array-literal spread desugars in the
+    # parser and never builds this node. Hosted kind 61.
     expr: object
     line: int
     col: int
@@ -680,6 +710,13 @@ def resolve_call_args(args, params, defaults, variadic=-1, line=0, col=0):
                 if d is None:
                     return None
                 resolved[i] = copy.deepcopy(d)
+        if len(pack) == 1 and isinstance(pack[0], Spread):
+            # Top-500 #485: `f(...xs)` — the spread array IS
+            # the pack value; no synthetic literal.
+            resolved[variadic] = pack[0].expr
+            return resolved
+        if any(isinstance(a, Spread) for a in pack):
+            return None
         if pack:
             pline, pcol = pack[0].line, pack[0].col
         else:

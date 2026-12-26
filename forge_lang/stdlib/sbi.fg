@@ -1,0 +1,135 @@
+// Qasida — full SBI call set (Top-500 #94).
+// Import with: import "sbi.fg";
+// Wrappers over sbi_call(eid, fid, a0..a5) -> error, with the
+// sbiret value read via sbi_last_value(). Extensions: BASE,
+// TIME, sPI, RFENCE, HSM, SRST, PMU, DBCN, plus legacy
+// putchar/getchar/set_timer. Compiler/stdlib side only.
+
+fn sbi_success() -> int {
+    return 0;
+}
+
+fn sbi_err_not_supported() -> int {
+    return 0 - 2;
+}
+
+fn sbi_base_spec_version() -> int {
+    return sbi_call(16, 0, 0, 0, 0, 0, 0, 0);
+}
+
+fn sbi_base_impl_id() -> int {
+    return sbi_call(16, 1, 0, 0, 0, 0, 0, 0);
+}
+
+fn sbi_base_impl_version() -> int {
+    return sbi_call(16, 2, 0, 0, 0, 0, 0, 0);
+}
+
+fn sbi_base_probe_extension(ext: int) -> int {
+    return sbi_call(16, 3, ext, 0, 0, 0, 0, 0);
+}
+
+fn sbi_base_mvendorid() -> int {
+    return sbi_call(16, 4, 0, 0, 0, 0, 0, 0);
+}
+
+fn sbi_base_marchid() -> int {
+    return sbi_call(16, 5, 0, 0, 0, 0, 0, 0);
+}
+
+fn sbi_base_mimpid() -> int {
+    return sbi_call(16, 6, 0, 0, 0, 0, 0, 0);
+}
+
+fn sbi_has_extension(ext: int) -> bool {
+    let err: int = sbi_base_probe_extension(ext);
+    return err == 0 && sbi_last_value() != 0;
+}
+
+fn sbi_set_timer(stime_value: int) -> int {
+    return sbi_call(1414090053, 0, stime_value, 0, 0, 0, 0, 0);
+}
+
+fn sbi_send_ipi(hart_mask: int, hart_mask_base: int) -> int {
+    return sbi_call(7557193, 0, hart_mask, hart_mask_base, 0, 0, 0, 0);
+}
+
+fn sbi_remote_fence_i(hart_mask: int, hart_mask_base: int) -> int {
+    return sbi_call(1380339267, 0, hart_mask, hart_mask_base, 0, 0, 0, 0);
+}
+
+fn sbi_remote_sfence_vma(hart_mask: int, hart_mask_base: int, start_addr: int, size: int) -> int {
+    return sbi_call(1380339267, 1, hart_mask, hart_mask_base, start_addr, size, 0, 0);
+}
+
+fn sbi_remote_sfence_vma_asid(hart_mask: int, hart_mask_base: int, start_addr: int, size: int, asid: int) -> int {
+    return sbi_call(1380339267, 2, hart_mask, hart_mask_base, start_addr, size, asid, 0);
+}
+
+fn sbi_hart_start(hartid: int, start_addr: int, opaque_val: int) -> int {
+    return sbi_call(4739917, 0, hartid, start_addr, opaque_val, 0, 0, 0);
+}
+
+fn sbi_hart_stop() -> int {
+    return sbi_call(4739917, 1, 0, 0, 0, 0, 0, 0);
+}
+
+fn sbi_hart_get_status(hartid: int) -> int {
+    return sbi_call(4739917, 2, hartid, 0, 0, 0, 0, 0);
+}
+
+fn sbi_hart_suspend(suspend_type: int, resume_addr: int, opaque_val: int) -> int {
+    return sbi_call(4739917, 3, suspend_type, resume_addr, opaque_val, 0, 0, 0);
+}
+
+fn sbi_system_reset(reset_type: int, reset_reason: int) -> int {
+    return sbi_call(1397904212, 0, reset_type, reset_reason, 0, 0, 0, 0);
+}
+
+fn sbi_pmu_num_counters() -> int {
+    return sbi_call(5262677, 0, 0, 0, 0, 0, 0, 0);
+}
+
+fn sbi_pmu_counter_get_info(counter_idx: int) -> int {
+    return sbi_call(5262677, 1, counter_idx, 0, 0, 0, 0, 0);
+}
+
+fn sbi_pmu_counter_config_matching(counter_idx_base: int, counter_idx_mask: int, config_flags: int, event_idx: int, event_data: int) -> int {
+    return sbi_call(5262677, 2, counter_idx_base, counter_idx_mask, config_flags, event_idx, event_data, 0);
+}
+
+fn sbi_pmu_counter_start(counter_idx_base: int, counter_idx_mask: int, start_flags: int, initial_value: int) -> int {
+    return sbi_call(5262677, 3, counter_idx_base, counter_idx_mask, start_flags, initial_value, 0, 0);
+}
+
+fn sbi_pmu_counter_stop(counter_idx_base: int, counter_idx_mask: int, stop_flags: int) -> int {
+    return sbi_call(5262677, 4, counter_idx_base, counter_idx_mask, stop_flags, 0, 0, 0);
+}
+
+fn sbi_pmu_counter_fw_read(counter_idx: int) -> int {
+    return sbi_call(5262677, 5, counter_idx, 0, 0, 0, 0, 0);
+}
+
+fn sbi_console_write(num_bytes: int, base_addr_lo: int, base_addr_hi: int) -> int {
+    return sbi_call(1145193294, 0, num_bytes, base_addr_lo, base_addr_hi, 0, 0, 0);
+}
+
+fn sbi_console_read(num_bytes: int, base_addr_lo: int, base_addr_hi: int) -> int {
+    return sbi_call(1145193294, 1, num_bytes, base_addr_lo, base_addr_hi, 0, 0, 0);
+}
+
+fn sbi_console_write_byte(byte_val: int) -> int {
+    return sbi_call(1145193294, 2, byte_val, 0, 0, 0, 0, 0);
+}
+
+fn sbi_legacy_set_timer(stime_value: int) -> int {
+    return ecall(0, stime_value);
+}
+
+fn sbi_legacy_putchar(ch: int) -> int {
+    return ecall(1, ch);
+}
+
+fn sbi_legacy_getchar() -> int {
+    return ecall(2, 0);
+}

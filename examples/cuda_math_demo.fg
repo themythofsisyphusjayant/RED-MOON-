@@ -1,0 +1,11 @@
+fn main() {
+    let xs: [float] = [1.0, 4.0, 9.0, 16.0];
+    let mut out: [float] = [0.0, 0.0, 0.0, 0.0];
+    parallel for i in 0..4 {
+        out[i] = sqrt(xs[i]) + pow(xs[i], 0.5) + abs(0 - 2) as float;
+    }
+    println(out[0]);
+    println(out[1]);
+    println(out[2]);
+    println(out[3]);
+}

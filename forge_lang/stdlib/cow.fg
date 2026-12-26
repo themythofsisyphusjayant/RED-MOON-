@@ -2,6 +2,10 @@ struct Cow {
     data: [int];
 }
 
+struct CowFloat {
+    data: [float];
+}
+
 fn cow_new(data: [int]) -> Cow {
     let c: Cow = Cow { data: data };
     return c;
@@ -31,4 +35,92 @@ fn cow_set(c: Cow, i: int, v: int) -> Cow {
 
 fn cow_len(c: Cow) -> int {
     return len(c.data);
+}
+
+fn cow_clone(c: Cow) -> Cow {
+    return c;
+}
+
+fn cow_is_shared(c: Cow) -> bool {
+    return refcount(c.data) > 2;
+}
+
+fn cow_detach(c: Cow) -> Cow {
+    let mut nd: [int] = [];
+    let mut j: int = 0;
+    while j < len(c.data) {
+        push(nd, c.data[j]);
+        j = j + 1;
+    }
+    return Cow { data: nd };
+}
+
+fn cow_push(c: Cow, v: int) -> Cow {
+    let shared = refcount(c.data) > 2;
+    let mut m = c;
+    if shared {
+        m = cow_detach(m);
+    }
+    let mut d = m.data;
+    push(d, v);
+    m.data = d;
+    return m;
+}
+
+fn cow_to_array(c: Cow) -> [int] {
+    return cow_detach(c).data;
+}
+
+fn cowf_new(data: [float]) -> CowFloat {
+    return CowFloat { data: data };
+}
+
+fn cowf_clone(c: CowFloat) -> CowFloat {
+    return c;
+}
+
+fn cowf_get(c: CowFloat, i: int) -> float {
+    return c.data[i];
+}
+
+fn cowf_len(c: CowFloat) -> int {
+    return len(c.data);
+}
+
+fn cowf_is_shared(c: CowFloat) -> bool {
+    return refcount(c.data) > 2;
+}
+
+fn cowf_detach(c: CowFloat) -> CowFloat {
+    let mut nd: [float] = [];
+    let mut j: int = 0;
+    while j < len(c.data) {
+        push(nd, c.data[j]);
+        j = j + 1;
+    }
+    return CowFloat { data: nd };
+}
+
+fn cowf_set(c: CowFloat, i: int, v: float) -> CowFloat {
+    let shared = refcount(c.data) > 2;
+    let mut m = c;
+    if shared {
+        m = cowf_detach(m);
+    }
+    let mut d = m.data;
+    d[i] = v;
+    m.data = d;
+    return m;
+}
+
+fn cowf_push(c: CowFloat, v: float) -> CowFloat {
+    let shared = refcount(c.data) > 2;
+    let mut m = c;
+    if shared {
+        m = cowf_detach(m);
+    }
+    let mut d = m.data;
+    push(d, v);
+    m.data = d;
+    return m;
 }

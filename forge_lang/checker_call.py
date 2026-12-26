@@ -398,6 +398,26 @@ class CheckerCallMixin:
         return "int"
 
 
+    def _check_call_sbi_call(self, call):
+        # Top-500 #94: full SBI call — eid in a7, fid in a6,
+        # arguments in a0..a5, sbiret error returned, sbiret
+        # value stored for sbi_last_value().
+        if len(call.args) != 8:
+            raise ForgeError("sbi_call() takes exactly eight arguments "
+                             "(extension id, function id, a0..a5)",
+                             call.line, call.col)
+        for a in call.args:
+            if self.check_expr(a) != "int":
+                raise ForgeError("sbi_call() takes int arguments",
+                                 call.line, call.col)
+        return "int"
+
+    def _check_call_sbi_last_value(self, call):
+        if len(call.args) != 0:
+            raise ForgeError("sbi_last_value() takes no arguments",
+                             call.line, call.col)
+        return "int"
+
     def _check_call_write_file(self, call):
         if len(call.args) != 2:
             raise ForgeError("write_file() takes exactly two arguments",
@@ -857,6 +877,10 @@ class CheckerCallMixin:
 
     def _check_call_user_fn(self, call):
         if call.name in self.overload_groups:
+            if any(isinstance(a, A.Spread) for a in call.args):
+                raise ForgeError(
+                    "spread into an overloaded function is "
+                    "not supported in v1", call.line, call.col)
             return self._check_overload_call(call)
         fn = self.funcs.get(call.name)
         if fn is None:
@@ -907,6 +931,27 @@ class CheckerCallMixin:
         # Top-500 #106: the variadic parameter is optional by
         # being empty, so it never counts toward n_required.
         variadic = getattr(fn, "variadic", -1)
+        # Top-500 #485: a spread argument is only the sole
+        # variadic-pack argument, in last position.
+        spreads = [a for a in call.args
+                   if isinstance(a, A.Spread)]
+        if spreads:
+            if variadic < 0 or len(spreads) > 1 \
+                    or call.args[-1] is not spreads[0]:
+                raise ForgeError(
+                    "spread (...expr) is only supported as "
+                    "the last argument of a variadic "
+                    "function in v1",
+                    spreads[0].line, spreads[0].col)
+            n_pos = sum(1 for a in call.args
+                        if not isinstance(a, A.NamedArg))
+            if n_pos - 1 > variadic:
+                raise ForgeError(
+                    "spread must be the only variadic-pack "
+                    "argument in v1 (fixed arguments before "
+                    "it are fine; mixing pack elements with "
+                    "a spread is not supported)",
+                    spreads[0].line, spreads[0].col)
         n_required = sum(1 for i, d in enumerate(defaults)
                          if d is None and i != variadic)
         # Top-500 #105: an extern fn takes no named arguments in v1.
@@ -947,7 +992,11 @@ class CheckerCallMixin:
             # re-check the elements).
             elem = fn.params[variadic][1]
             elem = elem[1:-1] if elem.startswith("[") and elem.endswith("]") else elem
-            pack_elems = args[variadic].elems
+            # None pack_elems marks a spread pack (#485):
+            # args[variadic] is the spread array itself.
+            pack_elems = (args[variadic].elems
+                          if isinstance(args[variadic],
+                                        A.ArrayLit) else None)
         return args, variadic, elem, pack_elems
 
     def _finish_generic_call(self, call, fn, bindings):
@@ -988,11 +1037,30 @@ class CheckerCallMixin:
                         raise ForgeError(f"argument '{pn}' of '{call.name}' must match {pt}, got {t}",
                                          call.line, call.col)
                     ok = False
-            for j, e in enumerate(pack_elems):
-                if not self._check_pack_elem_generic(
-                        call, elem, e, variadic + j + 1,
-                        bindings, type_params, soft=soft):
+            if pack_elems is None:
+                # Spread pack (#485): unify [elem] whole.
+                spread_expr = args[variadic]
+                t = self.check_expr(spread_expr)
+                if contains_type_param(
+                        t, self.current_type_params):
+                    raise ForgeError(
+                        "generic function cannot be called "
+                        "with an abstract type",
+                        spread_expr.line, spread_expr.col)
+                if not unify("[" + elem + "]", t, bindings,
+                             type_params):
+                    if not soft:
+                        raise ForgeError(
+                            f"spread argument of '{call.name}' "
+                            f"must be [{elem}], got {t}",
+                            spread_expr.line, spread_expr.col)
                     ok = False
+            else:
+                for j, e in enumerate(pack_elems):
+                    if not self._check_pack_elem_generic(
+                            call, elem, e, variadic + j + 1,
+                            bindings, type_params, soft=soft):
+                        ok = False
         else:
             arg_types = [self.check_expr(a) for a in args]
             if not soft:
@@ -1036,7 +1104,30 @@ class CheckerCallMixin:
                                      f"{cast_hint(t, pt)}",
                                      call.line, call.col)
         if variadic >= 0:
-            self._check_pack_elements(call, elem, pack_elems, variadic)
+            if pack_elems is None:
+                # Spread pack (#485): the array must be
+                # exactly [elem] (usual assignability).
+                spread_expr = args[variadic]
+                pt = "[" + elem + "]"
+                t = self.check_expr(spread_expr)
+                if isinstance(spread_expr, A.Var) \
+                        and self._resolve_empty(
+                            spread_expr.name, pt):
+                    t = pt
+                filled = self.fill_placeholder(t, pt)
+                if filled != t:
+                    if isinstance(spread_expr, A.Call):
+                        spread_expr.concrete_type = filled
+                    t = filled
+                if t != pt and not self.accepts(
+                        t, pt, spread_expr):
+                    raise ForgeError(
+                        f"spread argument of '{call.name}' "
+                        f"must be {pt}, got {t}",
+                        spread_expr.line, spread_expr.col)
+            else:
+                self._check_pack_elements(
+                    call, elem, pack_elems, variadic)
         return fn.ret
 
 
@@ -1080,6 +1171,8 @@ _CALL_BUILTIN_HANDLERS = {
     "csr_read": CheckerCallMixin._check_call_csr_read,
     "ecall": CheckerCallMixin._check_call_ecall,
     "ecall3": CheckerCallMixin._check_call_ecall3,
+    "sbi_call": CheckerCallMixin._check_call_sbi_call,
+    "sbi_last_value": CheckerCallMixin._check_call_sbi_last_value,
     "write_file": CheckerCallMixin._check_call_write_file,
     "read_bytes": CheckerCallMixin._check_call_read_bytes,
     "try_alloc": CheckerCallMixin._check_call_try_alloc,

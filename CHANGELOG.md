@@ -8,6 +8,14 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Async batch A, Top-500 #261/#267/#269/#270/#274/#276/
+  #277/#278/#280 (26 Dec 2026, both compilers): async/await
+  and for-await syntax desugaring over generators, asyncrt
+  runtime (cancellation, green threads, async iterators,
+  non-blocking I/O, epoll-create + readiness multiplexing,
+  self-signal handling, async HTTP handlers). Proof
+  tests/test_async_batch_v1.py 66/66 ALL PASS.
+
 - Struct embedding, Top-500 #111 (25 Dec 2026, both
   compilers; Jayant ordered all-A): `embed User;` inside a
   struct body stores the embedded value as a field named

@@ -1,0 +1,74 @@
+// Syntax sugar demo (Top-500 #481-#485, #487-#489, #493,
+// #495): pipe, optional chaining, coalescing, destructuring,
+// spread, implicit returns, block expressions, optional
+// semicolons, multi-line chains, type ascription. All of it
+// desugars in the parser to calls/lets/returns both compilers
+// already had, so hosted and Python emit identical C.
+import "option.fg";
+
+struct Point { x: int, y: int }
+
+impl Point {
+    fn scaled(self, k: int) -> Point {
+        Point { x: self.x * k, y: self.y * k }
+    }
+    fn sum(self) -> int {
+        self.x + self.y
+    }
+}
+
+fn twice(n: int) -> int {
+    n * 2
+}
+
+fn add(n: int, m: int) -> int {
+    n + m
+}
+
+fn total(xs: ...int) -> int {
+    let mut acc = 0;
+    for x in xs {
+        acc = acc + x;
+    }
+    acc
+}
+
+fn main() {
+    // #481 pipe: x |> f, x |> f(a), x |> obj.m
+    println(3 |> twice |> twice);
+    println(10 |> add(5));
+    let p = Point { x: 2, y: 3 };
+    println((3 |> p.scaled).sum());
+    // #482 optional chaining + #483 coalescing on Option
+    let some_p: Option<Point> = opt_some(p);
+    let no_p: Option<Point> = Option { present: false, value: p };
+    println((some_p?.x) ?? 0 - 1);
+    println((no_p?.x) ?? 0 - 1);
+    println(opt_some(7) ?? 0);
+    // #484 destructuring
+    let pair = (4, "four");
+    let (n, word) = pair;
+    println(n);
+    println(word);
+    // #485 spread: array literal + variadic call
+    let base = [1, 2, 3];
+    let grown = [0, ...base, 4];
+    println(len(grown));
+    println(total(...grown));
+    println(len(base));
+    // #488 block expression
+    let v = {
+        let t = n * 10;
+        t + 2
+    };
+    println(v);
+    // #495 type ascription (checked, not a cast)
+    println((v: int) + 1);
+    // #493 fluent multi-line chain + #489 no semicolons
+    let chained = p
+        .scaled(2)
+        .sum()
+    println(chained)
+    let no_semi = chained + 1
+    println(no_semi)
+}

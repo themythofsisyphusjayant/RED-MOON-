@@ -1,0 +1,13 @@
+import "sbi.fg";
+
+fn main() {
+    let err = sbi_base_spec_version();
+    println(err);
+    println(sbi_last_value());
+    println(sbi_has_extension(1414090053));
+    let terr = sbi_set_timer(1000000);
+    println(terr);
+    println(sbi_console_write_byte(65));
+    println(sbi_hart_get_status(0));
+    println(sbi_last_value());
+}

@@ -1,0 +1,233 @@
+import "generators.fg";
+import "result.fg";
+import "http_server.fg";
+
+extern fn accept4(fd: int, addr: int, len: int, flags: int) -> int;
+
+extern fn fcntl64(fd: int, cmd: int, arg: int) -> int;
+
+extern fn epoll_create1(flags: int) -> int;
+
+extern fn close(fd: int) -> int;
+
+extern fn sigignore(sig: int) -> int;
+
+extern fn raise(sig: int) -> int;
+
+extern fn getpid() -> int;
+
+extern fn kill(pid: int, sig: int) -> int;
+
+async fn aw_tick() -> int {
+    return 0;
+}
+
+async fn aw_sleep(ticks: int) -> int {
+    let mut i: int = 0;
+    while i < ticks {
+        let done: int = await aw_tick();
+        i = i + 1;
+    }
+    return ticks;
+}
+
+struct CancelToken {
+    flag: [int];
+}
+
+fn ct_new() -> CancelToken {
+    return CancelToken { flag: [0] };
+}
+
+fn ct_cancel(t: CancelToken) {
+    t.flag[0] = 1;
+}
+
+fn ct_is_cancelled(t: CancelToken) -> bool {
+    return t.flag[0] != 0;
+}
+
+struct GreenTask {
+    name: str;
+    step: fn() -> int;
+    done: bool;
+    runs: int;
+}
+
+struct GreenSched {
+    tasks: [GreenTask];
+}
+
+fn gs_new() -> GreenSched {
+    return GreenSched { tasks: [] };
+}
+
+fn gs_spawn(s: GreenSched, name: str, step: fn() -> int) -> GreenSched {
+    let mut n: GreenSched = s;
+    push(n.tasks, GreenTask { name: name, step: step, done: false, runs: 0 });
+    return n;
+}
+
+fn gs_run(s: GreenSched, max_rounds: int) -> (int, GreenSched) {
+    let mut cur: GreenSched = s;
+    let mut total: int = 0;
+    let mut round: int = 0;
+    while round < max_rounds {
+        let mut alive: int = 0;
+        let mut i: int = 0;
+        while i < len(cur.tasks) {
+            if !cur.tasks[i].done {
+                alive = alive + 1;
+                let f = cur.tasks[i].step;
+                let code: int = f();
+                total = total + 1;
+                let mut tasks: [GreenTask] = [];
+                let mut j: int = 0;
+                while j < len(cur.tasks) {
+                    if j == i {
+                        push(tasks, GreenTask { name: cur.tasks[j].name, step: cur.tasks[j].step, done: code != 0, runs: cur.tasks[j].runs + 1 });
+                    } else {
+                        push(tasks, cur.tasks[j]);
+                    }
+                    j = j + 1;
+                }
+                cur = GreenSched { tasks: tasks };
+            }
+            i = i + 1;
+        }
+        if alive == 0 {
+            return (total, cur);
+        }
+        round = round + 1;
+    }
+    return (total, cur);
+}
+
+fn gs_done_count(s: GreenSched) -> int {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i < len(s.tasks) {
+        if s.tasks[i].done {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+struct AsyncIterInt {
+    vals: [int];
+    idx: int;
+    pending: int;
+}
+
+fn ai_new(vals: [int], pending: int) -> AsyncIterInt {
+    return AsyncIterInt { vals: vals, idx: 0, pending: pending };
+}
+
+fn ai_next(it: AsyncIterInt) -> (int, int, AsyncIterInt) {
+    if it.idx >= len(it.vals) {
+        return (2, 0, it);
+    }
+    if it.pending > 0 {
+        return (0, 0, AsyncIterInt { vals: it.vals, idx: it.idx, pending: it.pending - 1 });
+    }
+    return (1, it.vals[it.idx], AsyncIterInt { vals: it.vals, idx: it.idx + 1, pending: 0 });
+}
+
+struct AsyncIterStr {
+    vals: [str];
+    idx: int;
+    pending: int;
+}
+
+fn ais_new(vals: [str], pending: int) -> AsyncIterStr {
+    return AsyncIterStr { vals: vals, idx: 0, pending: pending };
+}
+
+fn ais_next(it: AsyncIterStr) -> (int, str, AsyncIterStr) {
+    if it.idx >= len(it.vals) {
+        return (2, "", it);
+    }
+    if it.pending > 0 {
+        return (0, "", AsyncIterStr { vals: it.vals, idx: it.idx, pending: it.pending - 1 });
+    }
+    return (1, it.vals[it.idx], AsyncIterStr { vals: it.vals, idx: it.idx + 1, pending: 0 });
+}
+
+fn nb_set_nonblock(fd: int) -> int {
+    let flags: int = fcntl64(fd, 3, 0);
+    return fcntl64(fd, 4, flags | 2048);
+}
+
+fn nb_accept(fd: int) -> int {
+    let set: int = nb_set_nonblock(fd);
+    let r: int = accept4(fd, 0, 0, 0);
+    if r > 2000000000 {
+        return 0 - 1;
+    }
+    return r;
+}
+
+fn nb_epoll_create() -> int {
+    return epoll_create1(0);
+}
+
+fn nb_close(fd: int) -> int {
+    return close(fd);
+}
+
+fn nb_signal_ignore(sig: int) -> int {
+    return sigignore(sig);
+}
+
+fn nb_raise(sig: int) -> int {
+    return raise(sig);
+}
+
+fn nb_self_signal(sig: int) -> int {
+    return kill(getpid(), sig);
+}
+
+fn nb_file_ready(path: str) -> bool {
+    let r = try_read_file(path);
+    return r.ok;
+}
+
+fn nb_read_file(path: str) -> str {
+    let r = try_read_file(path);
+    if r.ok {
+        return r.value;
+    }
+    return "";
+}
+
+struct AsyncRoute {
+    path: str;
+    code: int;
+}
+
+struct AsyncHttp {
+    routes: [AsyncRoute];
+}
+
+fn ah_new() -> AsyncHttp {
+    return AsyncHttp { routes: [] };
+}
+
+fn ah_route(app: AsyncHttp, path: str, code: int) -> AsyncHttp {
+    let mut n: AsyncHttp = app;
+    push(n.routes, AsyncRoute { path: path, code: code });
+    return n;
+}
+
+fn ah_match(app: AsyncHttp, path: str) -> int {
+    let mut i: int = 0;
+    while i < len(app.routes) {
+        if app.routes[i].path == path {
+            return app.routes[i].code;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}

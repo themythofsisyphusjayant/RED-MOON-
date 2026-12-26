@@ -1,0 +1,131 @@
+// Qasida — allocator-aware map (Top-500 #32 completing slice).
+// Import with: import "amap.fg";
+// Each live entry owns one slot from the caller's Allocator and
+// stores its value there: bump never reuses a removed slot,
+// freelist does, OOM is a value ((false, map), unchanged).
+// String keys live in a side [str] (an [int] allocator cannot
+// hold a str); entry storage is what the allocator owns.
+
+import "allocator.fg";
+
+struct AMap {
+    alloc: Allocator;
+    keys: [str];
+    addrs: [int];
+    nexts: [int];
+    heads: [int];
+    nbuckets: int;
+    count: int;
+}
+
+fn amap_char_code(c: str) -> int {
+    let alpha: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-.,:;!?@#$%^&*()[]{}<>/'+=~`|";
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if substr(alpha, j, 1) == c {
+            return j + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn amap_hash(key: str, nbuckets: int) -> int {
+    let mut h: int = 7;
+    let mut i: int = 0;
+    while i < len(key) {
+        h = (h * 31 + amap_char_code(substr(key, i, 1))) % 2147483647;
+        i = i + 1;
+    }
+    return h % nbuckets;
+}
+
+fn amap_new(alloc: Allocator, nbuckets: int) -> AMap {
+    let mut heads: [int] = [];
+    let mut i: int = 0;
+    while i < nbuckets {
+        push(heads, 0 - 1);
+        i = i + 1;
+    }
+    return AMap { alloc: alloc, keys: [], addrs: [], nexts: [], heads: heads, nbuckets: nbuckets, count: 0 };
+}
+
+fn amap_find(m: AMap, key: str) -> int {
+    let mut idx: int = m.heads[amap_hash(key, m.nbuckets)];
+    while idx != 0 - 1 {
+        if m.addrs[idx] != 0 - 1 && m.keys[idx] == key {
+            return idx;
+        }
+        idx = m.nexts[idx];
+    }
+    return 0 - 1;
+}
+
+fn amap_has(m: AMap, key: str) -> bool {
+    return amap_find(m, key) != 0 - 1;
+}
+
+fn amap_get(m: AMap, key: str, fallback: int) -> int {
+    let idx: int = amap_find(m, key);
+    if idx == 0 - 1 {
+        return fallback;
+    }
+    return m.alloc.mem[m.addrs[idx]];
+}
+
+fn amap_len(m: AMap) -> int {
+    return m.count;
+}
+
+fn amap_allocator_next(m: AMap) -> int {
+    return m.alloc.next;
+}
+
+fn amap_put(m: AMap, key: str, val: int) -> (bool, AMap) {
+    let mut mm: AMap = m;
+    let found: int = amap_find(mm, key);
+    if found != 0 - 1 {
+        let mut al0: Allocator = mm.alloc;
+        al0.mem[mm.addrs[found]] = val;
+        mm.alloc = al0;
+        return (true, mm);
+    }
+    let r = allocator_alloc(mm.alloc);
+    if r.0 == 0 - 1 {
+        return (false, mm);
+    }
+    let mut al: Allocator = r.1;
+    al.mem[r.0] = val;
+    mm.alloc = al;
+    let idx: int = len(mm.keys);
+    let b: int = amap_hash(key, mm.nbuckets);
+    push(mm.keys, key);
+    push(mm.addrs, r.0);
+    push(mm.nexts, mm.heads[b]);
+    mm.heads[b] = idx;
+    mm.count = mm.count + 1;
+    return (true, mm);
+}
+
+fn amap_remove(m: AMap, key: str) -> (bool, AMap) {
+    let mut mm: AMap = m;
+    let b: int = amap_hash(key, mm.nbuckets);
+    let mut idx: int = mm.heads[b];
+    let mut prev: int = 0 - 1;
+    while idx != 0 - 1 {
+        if mm.addrs[idx] != 0 - 1 && mm.keys[idx] == key {
+            if prev == 0 - 1 {
+                mm.heads[b] = mm.nexts[idx];
+            } else {
+                mm.nexts[prev] = mm.nexts[idx];
+            }
+            mm.alloc = allocator_free(mm.alloc, mm.addrs[idx]);
+            mm.addrs[idx] = 0 - 1;
+            mm.count = mm.count - 1;
+            return (true, mm);
+        }
+        prev = idx;
+        idx = mm.nexts[idx];
+    }
+    return (false, mm);
+}

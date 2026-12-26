@@ -185,6 +185,7 @@ class RVGen:
         # called on fail (validated in generate(), like
         # trap_handler). Recognised in stage B; False until then.
         self.has_crash_handler = False
+        self.sbi_value_addr = 0  # Top-500 #94 sbiret value slot
 
     # ---------- utilities ----------
     def label(self, prefix):
@@ -2551,6 +2552,49 @@ class RVGen:
             self.free_reg(eid)
             self.free_reg(arg0)
             self.free_reg(arg1)
+            return out
+        if name in ("sbi_call", "sbi_last_value"):
+            # Top-500 #94: full SBI call. a7=eid, a6=fid, a0..a5
+            # arguments; sbiret error in a0 is the result, sbiret
+            # value in a1 is stored to a static slot that
+            # sbi_last_value() reads back. Arg registers come from
+            # TEMPS (never a-regs), so the sequential moves cannot
+            # clobber an argument still to be moved.
+            if not self.sbi_value_addr:
+                self.sbi_value_addr = self.static_addr(4)
+                self.init_lines.append(f"    li t0, {self.sbi_value_addr}")
+                self.init_lines.append("    sw zero, 0(t0)")
+            if name == "sbi_last_value":
+                out = self.alloc()
+                scratch = None
+                for cand in TEMPS:
+                    if cand != out and cand not in self.live:
+                        scratch = cand
+                        break
+                if scratch is None:
+                    raise ForgeError("no scratch register available for sbi_last_value")
+                self.emit(f"    li {scratch}, {self.sbi_value_addr}")
+                self.emit(f"    lw {out}, 0({scratch})")
+                return out
+            arg_regs = [self.gen_expr(a) for a in expr.args]
+            scratch = None
+            for cand in TEMPS:
+                if cand not in arg_regs and cand not in self.live:
+                    scratch = cand
+                    break
+            if scratch is None:
+                raise ForgeError("no scratch register available for sbi_call")
+            targets = (7, 6, 0, 1, 2, 3, 4, 5)
+            for target, r in zip(targets, arg_regs, strict=True):
+                self.emit(f"    mv {scratch}, {r}")
+                self.emit(f"    mv a{target}, {scratch}")
+            self.emit("    ecall")
+            self.emit(f"    li {scratch}, {self.sbi_value_addr}")
+            self.emit(f"    sw a1, 0({scratch})")
+            out = self.alloc()
+            self.emit(f"    mv {out}, a0")
+            for r in arg_regs:
+                self.free_reg(r)
             return out
         if name not in self.funcs:
             raise ForgeError(f"unknown function {name} on big32")

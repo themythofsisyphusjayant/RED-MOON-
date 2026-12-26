@@ -83,6 +83,12 @@ def mangle_type(t):
         return base + "_" + "_".join(mangle_type(a) for a in args)
     if t.startswith("[") and t.endswith("]"):
         return "Array_" + mangle_type(t[1:-1])
+    if t.startswith("(") and t.endswith(")"):
+        # Tuple fragment (syntax-sugar batch): a fn type
+        # returning a tuple mangles to the tuple's C name,
+        # not the raw "(int, str)" spelling.
+        from .tuples import tuple_c_name
+        return tuple_c_name(t)
     return t
 
 

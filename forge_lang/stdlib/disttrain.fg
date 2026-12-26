@@ -1,0 +1,67 @@
+// Qasida — distributed training, data-parallel (Top-500 #438).
+// Import with: import "disttrain.fg";
+// Synchronous step: per-shard gradients averaged (all-reduce
+// mean), same SGD update everywhere. Transport demo with two
+// worker processes over TCP: tools/dist_train_demo.py.
+
+fn dt_gradient(params: [float], xs: [float], ys: [float]) -> [float] {
+    let mut g0: float = 0.0;
+    let mut g1: float = 0.0;
+    let n: int = len(xs);
+    let mut i: int = 0;
+    while i < n {
+        let err: float = params[0] * xs[i] + params[1] - ys[i];
+        g0 = g0 + 2.0 * err * xs[i] / n as float;
+        g1 = g1 + 2.0 * err / n as float;
+        i = i + 1;
+    }
+    return [g0, g1];
+}
+
+fn dt_loss(params: [float], xs: [float], ys: [float]) -> float {
+    let mut s: float = 0.0;
+    let mut i: int = 0;
+    while i < len(xs) {
+        let err: float = params[0] * xs[i] + params[1] - ys[i];
+        s = s + err * err;
+        i = i + 1;
+    }
+    return s / len(xs) as float;
+}
+
+fn dt_average_gradients(grads: [[float]]) -> [float] {
+    let dim: int = len(grads[0]);
+    let mut out: [float] = [];
+    let mut j: int = 0;
+    while j < dim {
+        let mut s: float = 0.0;
+        let mut w: int = 0;
+        while w < len(grads) {
+            s = s + grads[w][j];
+            w = w + 1;
+        }
+        push(out, s / len(grads) as float);
+        j = j + 1;
+    }
+    return out;
+}
+
+fn dt_sgd_step(params: [float], grad: [float], lr: float) -> [float] {
+    let mut out: [float] = [];
+    let mut j: int = 0;
+    while j < len(params) {
+        push(out, params[j] - lr * grad[j]);
+        j = j + 1;
+    }
+    return out;
+}
+
+fn dt_train_step(params: [float], shard_xs: [[float]], shard_ys: [[float]], lr: float) -> [float] {
+    let mut grads: [[float]] = [];
+    let mut w: int = 0;
+    while w < len(shard_xs) {
+        push(grads, dt_gradient(params, shard_xs[w], shard_ys[w]));
+        w = w + 1;
+    }
+    return dt_sgd_step(params, dt_average_gradients(grads), lr);
+}

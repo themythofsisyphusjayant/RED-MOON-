@@ -1,0 +1,24 @@
+import "amap.fg";
+
+fn main() {
+    let m0 = amap_new(allocator_new(1, 4), 8);
+    let p1 = amap_put(m0, "one", 1);
+    let p2 = amap_put(p1.1, "two", 2);
+    println(p2.0);
+    println(amap_get(p2.1, "two", 0 - 1));
+    let rm = amap_remove(p2.1, "one");
+    let before = amap_allocator_next(rm.1);
+    let p3 = amap_put(rm.1, "three", 3);
+    println(amap_allocator_next(p3.1) == before);
+    println(amap_get(p3.1, "three", 0 - 1));
+    println(amap_len(p3.1));
+    let b0 = amap_new(allocator_new(0, 2), 8);
+    let q1 = amap_put(b0, "a", 10);
+    let q2 = amap_put(q1.1, "b", 20);
+    let q3 = amap_put(q2.1, "c", 30);
+    println(q3.0);
+    println(amap_len(q3.1));
+    let q4 = amap_put(q3.1, "a", 11);
+    println(q4.0);
+    println(amap_get(q4.1, "a", 0 - 1));
+}

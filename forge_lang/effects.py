@@ -113,6 +113,7 @@ BUILTIN_LEVEL = {
     "mmap_set32": 2, "peek32": 2, "poke32": 2,
     "csr_read": 2, "csr_write": 2, "csr_set": 2,
     "csr_clear": 2, "ecall": 2, "ecall3": 2, "asm": 2,
+    "sbi_call": 2, "sbi_last_value": 2,
     "parallel_dot": 2, "parallel_matmul": 2,
 }
 
@@ -151,6 +152,7 @@ BUILTIN_CAPABILITY = {
     "csr_read": "machine", "csr_write": "machine",
     "csr_set": "machine", "csr_clear": "machine",
     "ecall": "machine", "ecall3": "machine", "asm": "machine",
+    "sbi_call": "machine", "sbi_last_value": "machine",
     "http_get": "net", "http_listen": "net",
     "http_accept": "net", "http_read_request": "net",
     "http_respond": "net", "http_respond_status": "net",
@@ -193,7 +195,8 @@ BUILTIN_RET = {
     "weak_upgrade": "(bool, [int])", "mmap_open": "int",
     "mmap_get": "int", "mmap_grow": "int", "mmap_get32": "int",
     "peek32": "int", "csr_read": "int", "ecall": "int",
-    "ecall3": "int", "mkdir": "bool", "rename": "bool",
+    "ecall3": "int", "sbi_call": "int", "sbi_last_value": "int",
+    "mkdir": "bool", "rename": "bool",
     "symlink": "bool", "chmod": "bool", "chown": "bool",
     "is_dir": "bool", "stat_mode": "int", "stat_uid": "int",
     "stat_gid": "int", "str_compare": "int",

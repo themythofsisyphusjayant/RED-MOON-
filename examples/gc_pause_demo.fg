@@ -1,0 +1,35 @@
+import "gc.fg";
+
+fn main() {
+    let mut g = gc_new(4);
+    let a = gc_alloc(g);
+    g = a.1;
+    let b = gc_alloc(g);
+    g = b.1;
+    let c = gc_alloc(g);
+    g = c.1;
+    g = gc_link(g, a.0, b.0);
+    g = gc_link(g, b.0, c.0);
+    g = gc_link(g, c.0, a.0);
+    let d = gc_alloc(g);
+    g = d.1;
+    let e = gc_alloc(g);
+    g = e.1;
+    g = gc_add_root(g, d.0);
+    g = gc_link(g, d.0, e.0);
+    println(gc_alive_count(g));
+    println(gc_refcount(g, a.0));
+    g = gc_pause(g);
+    let p = gc_collect(g);
+    g = p.1;
+    println(p.0);
+    println(gc_alive_count(g));
+    g = gc_resume(g);
+    let r = gc_collect(g);
+    g = r.1;
+    println(r.0);
+    println(gc_alive_count(g));
+    println(gc_is_alive(g, e.0));
+    println(gc_last_pause_micros(g) >= 0);
+    println(gc_collections(g));
+}

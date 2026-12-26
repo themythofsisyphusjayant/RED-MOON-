@@ -1,0 +1,226 @@
+// Qasida — garbage collector with pause control (Top-500 #21).
+// Import with: import "gc.fg";
+// Cycle collector over explicit refcounts: edges increment the
+// target refcount, roots are externally reachable, gc_collect
+// marks from roots and sweeps unreachable objects (cycles
+// included — refcounting alone can never free them).
+// Pause control: gc_pause/gc_resume make collection a no-op,
+// gc_set_threshold + gc_maybe_collect trigger automatically
+// after N allocations, gc_last/max_pause_micros report the
+// measured stop-the-world pause. v1 limit, named: collects an
+// explicit heap graph, not every Qasida value automatically.
+
+struct Gc {
+    refcount: [int];
+    alive: [bool];
+    root: [bool];
+    edges_from: [int];
+    edges_to: [int];
+    paused: bool;
+    threshold: int;
+    allocs_since: int;
+    collections: int;
+    freed_total: int;
+    last_pause_micros: int;
+    max_pause_micros: int;
+}
+
+fn gc_new(threshold: int) -> Gc {
+    return Gc { refcount: [], alive: [], root: [], edges_from: [], edges_to: [], paused: false, threshold: threshold, allocs_since: 0, collections: 0, freed_total: 0, last_pause_micros: 0, max_pause_micros: 0 };
+}
+
+fn gc_alloc(g: Gc) -> (int, Gc) {
+    let mut m: Gc = g;
+    let id: int = len(m.alive);
+    push(m.refcount, 0);
+    push(m.alive, true);
+    push(m.root, false);
+    m.allocs_since = m.allocs_since + 1;
+    return (id, m);
+}
+
+fn gc_link(g: Gc, from_id: int, to_id: int) -> Gc {
+    let mut m: Gc = g;
+    push(m.edges_from, from_id);
+    push(m.edges_to, to_id);
+    m.refcount[to_id] = m.refcount[to_id] + 1;
+    return m;
+}
+
+fn gc_unlink(g: Gc, from_id: int, to_id: int) -> Gc {
+    let mut m: Gc = g;
+    let mut nf: [int] = [];
+    let mut nt: [int] = [];
+    let mut removed: bool = false;
+    let mut i: int = 0;
+    while i < len(m.edges_from) {
+        if !removed && m.edges_from[i] == from_id && m.edges_to[i] == to_id {
+            removed = true;
+            m.refcount[to_id] = m.refcount[to_id] - 1;
+        } else {
+            push(nf, m.edges_from[i]);
+            push(nt, m.edges_to[i]);
+        }
+        i = i + 1;
+    }
+    m.edges_from = nf;
+    m.edges_to = nt;
+    return m;
+}
+
+fn gc_add_root(g: Gc, id: int) -> Gc {
+    let mut m: Gc = g;
+    if !m.root[id] {
+        m.root[id] = true;
+        m.refcount[id] = m.refcount[id] + 1;
+    }
+    return m;
+}
+
+fn gc_remove_root(g: Gc, id: int) -> Gc {
+    let mut m: Gc = g;
+    if m.root[id] {
+        m.root[id] = false;
+        m.refcount[id] = m.refcount[id] - 1;
+    }
+    return m;
+}
+
+fn gc_pause(g: Gc) -> Gc {
+    let mut m: Gc = g;
+    m.paused = true;
+    return m;
+}
+
+fn gc_resume(g: Gc) -> Gc {
+    let mut m: Gc = g;
+    m.paused = false;
+    return m;
+}
+
+fn gc_is_paused(g: Gc) -> bool {
+    return g.paused;
+}
+
+fn gc_set_threshold(g: Gc, n: int) -> Gc {
+    let mut m: Gc = g;
+    m.threshold = n;
+    return m;
+}
+
+fn gc_is_alive(g: Gc, id: int) -> bool {
+    return id >= 0 && id < len(g.alive) && g.alive[id];
+}
+
+fn gc_refcount(g: Gc, id: int) -> int {
+    return g.refcount[id];
+}
+
+fn gc_alive_count(g: Gc) -> int {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i < len(g.alive) {
+        if g.alive[i] {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn gc_collections(g: Gc) -> int {
+    return g.collections;
+}
+
+fn gc_freed_total(g: Gc) -> int {
+    return g.freed_total;
+}
+
+fn gc_last_pause_micros(g: Gc) -> int {
+    return g.last_pause_micros;
+}
+
+fn gc_max_pause_micros(g: Gc) -> int {
+    return g.max_pause_micros;
+}
+
+fn gc_collect(g: Gc) -> (int, Gc) {
+    let mut m: Gc = g;
+    if m.paused {
+        return (0, m);
+    }
+    let t0: int = clock_micros();
+    let n: int = len(m.alive);
+    let mut marked: [bool] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(marked, false);
+        i = i + 1;
+    }
+    let mut work: [int] = [];
+    i = 0;
+    while i < n {
+        if m.alive[i] && m.root[i] {
+            marked[i] = true;
+            push(work, i);
+        }
+        i = i + 1;
+    }
+    let mut w: int = 0;
+    while w < len(work) {
+        let cur: int = work[w];
+        w = w + 1;
+        let mut e: int = 0;
+        while e < len(m.edges_from) {
+            if m.edges_from[e] == cur {
+                let to_id: int = m.edges_to[e];
+                if m.alive[to_id] && !marked[to_id] {
+                    marked[to_id] = true;
+                    push(work, to_id);
+                }
+            }
+            e = e + 1;
+        }
+    }
+    let mut freed: int = 0;
+    i = 0;
+    while i < n {
+        if m.alive[i] && !marked[i] {
+            m.alive[i] = false;
+            freed = freed + 1;
+        }
+        i = i + 1;
+    }
+    let mut nf: [int] = [];
+    let mut nt: [int] = [];
+    let mut e2: int = 0;
+    while e2 < len(m.edges_from) {
+        let f: int = m.edges_from[e2];
+        let t: int = m.edges_to[e2];
+        if m.alive[f] && m.alive[t] {
+            push(nf, f);
+            push(nt, t);
+        } else {
+            m.refcount[t] = m.refcount[t] - 1;
+        }
+        e2 = e2 + 1;
+    }
+    m.edges_from = nf;
+    m.edges_to = nt;
+    let pause: int = clock_micros() - t0;
+    m.last_pause_micros = pause;
+    if pause > m.max_pause_micros {
+        m.max_pause_micros = pause;
+    }
+    m.collections = m.collections + 1;
+    m.freed_total = m.freed_total + freed;
+    m.allocs_since = 0;
+    return (freed, m);
+}
+
+fn gc_maybe_collect(g: Gc) -> (int, Gc) {
+    if g.paused || g.threshold <= 0 || g.allocs_since < g.threshold {
+        return (0, g);
+    }
+    return gc_collect(g);
+}

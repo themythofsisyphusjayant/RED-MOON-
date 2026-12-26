@@ -1,0 +1,18 @@
+import "disttrain.fg";
+
+fn main() {
+    let mut params: [float] = [0.0, 0.0];
+    let shard_xs: [[float]] = [[0.0, 1.0, 2.0, 3.0], [4.0, 5.0, 6.0, 7.0]];
+    let shard_ys: [[float]] = [[1.0, 4.0, 7.0, 10.0], [13.0, 16.0, 19.0, 22.0]];
+    let all_x: [float] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+    let all_y: [float] = [1.0, 4.0, 7.0, 10.0, 13.0, 16.0, 19.0, 22.0];
+    println(dt_loss(params, all_x, all_y) > 100.0);
+    let mut round: int = 0;
+    while round < 200 {
+        params = dt_train_step(params, shard_xs, shard_ys, 0.05);
+        round = round + 1;
+    }
+    println(dt_loss(params, all_x, all_y) < 0.01);
+    println(params[0] > 2.9 && params[0] < 3.1);
+    println(params[1] > 0.9 && params[1] < 1.1);
+}

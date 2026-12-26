@@ -206,6 +206,14 @@ struct HChecker {
     ovl_chosen: [str];
     func_labels: [str];
     import_edges: [str];
+    // Syntax-sugar batch: return-type inference for lambdas
+    // with an omitted `-> R` (label "infer"; ret_type is the
+    // sentinel "@infer" while one is checked). Parallel
+    // return types/positions plus a frame-mark stack.
+    ret_infer_types: [str];
+    ret_infer_lines: [int];
+    ret_infer_cols: [int];
+    ret_infer_marks: [int];
 }
 
 struct COut {
@@ -214,7 +222,7 @@ struct COut {
 }
 
 fn new_checker() -> HChecker {
-    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "", ovl_sites: [], ovl_chosen: [], func_labels: [], import_edges: [] };
+    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "", ovl_sites: [], ovl_chosen: [], func_labels: [], import_edges: [], ret_infer_types: [], ret_infer_lines: [], ret_infer_cols: [], ret_infer_marks: [] };
 }
 
 // Last index of a one-char string in s, or -1 (Top-500 #48:
@@ -1279,7 +1287,7 @@ fn suggest(name: str, candidates: [str]) -> str {
 // All builtin function names (Python checker.py BUILTINS), as
 // suggestion candidates for undefined functions.
 fn builtin_names() -> [str] {
-    return ["print", "println", "push", "pin", "fail", "assert", "poke32", "mmap_set", "mmap_close", "mmap_set32", "csr_write", "csr_set", "csr_clear", "fail_compile", "eprintln", "asm", "fence", "len", "range", "clock_micros", "panicked_tasks", "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg", "read_file", "read_line", "write_file", "read_bytes", "write_bytes", "file_exists", "args", "parse_int", "parse_float", "run_command", "run_command_argv", "try_alloc", "split", "join", "substr", "trim", "starts_with", "ends_with", "http_get", "http_listen", "http_accept", "http_read_request", "http_respond", "http_respond_status", "http_close", "alloc_count", "free_count", "parallel_dot", "parallel_matmul", "arr_alloc_count", "arr_free_count", "refcount", "weak_new", "weak_upgrade", "move", "mmap_open", "mmap_get", "mmap_grow", "mmap_get32", "peek32", "csr_read", "ecall", "ecall3"];
+    return ["print", "println", "push", "pin", "fail", "assert", "poke32", "mmap_set", "mmap_close", "mmap_set32", "csr_write", "csr_set", "csr_clear", "fail_compile", "eprintln", "asm", "fence", "len", "range", "clock_micros", "panicked_tasks", "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg", "read_file", "read_line", "write_file", "read_bytes", "write_bytes", "file_exists", "args", "parse_int", "parse_float", "run_command", "run_command_argv", "try_alloc", "split", "join", "substr", "trim", "starts_with", "ends_with", "http_get", "http_listen", "http_accept", "http_read_request", "http_respond", "http_respond_status", "http_close", "alloc_count", "free_count", "parallel_dot", "parallel_matmul", "arr_alloc_count", "arr_free_count", "refcount", "weak_new", "weak_upgrade", "move", "mmap_open", "mmap_get", "mmap_grow", "mmap_get32", "peek32", "csr_read", "ecall", "ecall3", "sbi_call", "sbi_last_value"];
 }
 
 // Statement-only builtins (Python checker.py STMT_BUILTINS):
@@ -1290,7 +1298,7 @@ fn is_stmt_builtin(name: str) -> bool {
 }
 
 fn is_expr_builtin(name: str) -> bool {
-    return name == "len" || name == "range" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "try_read_file" || name == "try_read_bytes" || name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "abs" || name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg" || name == "read_file" || name == "read_line" || name == "write_file" || name == "read_bytes" || name == "write_bytes" || name == "file_exists" || name == "args" || name == "parse_int" || name == "parse_float" || name == "run_command" || name == "run_command_argv" || name == "try_alloc" || name == "try_call" || name == "split" || name == "join" || name == "substr" || name == "trim" || name == "starts_with" || name == "ends_with" || name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "alloc_count" || name == "free_count" || name == "parallel_dot" || name == "parallel_matmul" || name == "arr_alloc_count" || name == "arr_free_count" || name == "refcount" || name == "weak_new" || name == "weak_upgrade" || name == "move" || name == "mmap_open" || name == "mmap_get" || name == "mmap_grow" || name == "mmap_get32" || name == "peek32" || name == "csr_read" || name == "ecall" || name == "ecall3" || name == "mkdir" || name == "readdir" || name == "try_readdir" || name == "rename" || name == "symlink" || name == "readlink" || name == "try_readlink" || name == "chmod" || name == "chown" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "is_dir" || name == "str_compare";
+    return name == "len" || name == "range" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "try_read_file" || name == "try_read_bytes" || name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "abs" || name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg" || name == "read_file" || name == "read_line" || name == "write_file" || name == "read_bytes" || name == "write_bytes" || name == "file_exists" || name == "args" || name == "parse_int" || name == "parse_float" || name == "run_command" || name == "run_command_argv" || name == "try_alloc" || name == "try_call" || name == "split" || name == "join" || name == "substr" || name == "trim" || name == "starts_with" || name == "ends_with" || name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "alloc_count" || name == "free_count" || name == "parallel_dot" || name == "parallel_matmul" || name == "arr_alloc_count" || name == "arr_free_count" || name == "refcount" || name == "weak_new" || name == "weak_upgrade" || name == "move" || name == "mmap_open" || name == "mmap_get" || name == "mmap_grow" || name == "mmap_get32" || name == "peek32" || name == "csr_read" || name == "ecall" || name == "ecall3" || name == "sbi_call" || name == "sbi_last_value" || name == "mkdir" || name == "readdir" || name == "try_readdir" || name == "rename" || name == "symlink" || name == "readlink" || name == "try_readlink" || name == "chmod" || name == "chown" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "is_dir" || name == "str_compare";
 }
 
 // Length N of a "[T; N]" spelling.
@@ -2085,6 +2093,10 @@ fn checker_snapshot(c0: HChecker) -> HChecker {
     c.loop_vars = copy_str(c.loop_vars);
     // Top-500 #62: the label stack is per-function state too.
     c.label_names = copy_str(c.label_names);
+    c.ret_infer_types = copy_str(c.ret_infer_types);
+    c.ret_infer_lines = copy_int(c.ret_infer_lines);
+    c.ret_infer_cols = copy_int(c.ret_infer_cols);
+    c.ret_infer_marks = copy_int(c.ret_infer_marks);
     return c;
 }
 
@@ -5677,6 +5689,9 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
     }
     if n.kind == 42 {
         // Try (?): operand must be Option/Result; returns value type.
+        if c.ret_type == "@infer" {
+            fail_at(n.line, n.col, "? needs a declared return type to match against; it cannot be used inside a lambda or block expression whose return type is inferred in v1");
+        }
         let o: COut = check_expr(c, n.kids[0]);
         c = o.c;
         let base: str = generic_base(o.typ);
@@ -5813,6 +5828,11 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
     if n.kind == 40 {
         // BinOp: name is the operator, kids are [left, right].
         return check_binop(c, n);
+    }
+    if n.kind == 61 {
+        // Top-500 #485: only the variadic call path consumes
+        // a Spread node; anywhere else is this named error.
+        fail_at(n.line, n.col, "spread (...expr) is only supported as the last argument of a variadic function in v1");
     }
     fail_at(n.line, n.col, "unsupported expression kind " + node_kind_name(n.kind));
     return COut { c: c, typ: "?" };
@@ -6005,6 +6025,12 @@ fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required:
             // over the pack elements (empty when the call passes
             // none), stamped with the declared "[elem]" type in
             // sval for codegen's ArrayLit typing.
+            if len(pack) == 1 && pack[0].kind == 61 {
+                // Top-500 #485: the spread array is the pack.
+                push(out, pack[0].kids[0]);
+                j = j + 1;
+                continue;
+            }
             let mut pk: Node = new_node(29, n.line, n.col);
             if len(pack) > 0 {
                 pk = new_node(29, pack[0].line, pack[0].col);
@@ -6057,6 +6083,10 @@ fn bundle_variadic_kids(n: Node, want: [str], defs: str, var_idx: int, var_elem:
     while k < len(n.kids) {
         push(pkids, n.kids[k]);
         k = k + 1;
+    }
+    if len(pkids) == 1 && pkids[0].kind == 61 {
+        push(out, pkids[0].kids[0]);
+        return out;
     }
     pk.kids = pkids;
     push(out, pk);
@@ -6478,6 +6508,13 @@ fn check_call(c0: HChecker, n: Node) -> COut {
     // builtins keep their precedence above.
     let ovl_cands: [OvlCand] = ovl_cands_checker(c, n.name);
     if len(ovl_cands) > 0 {
+        let mut si: int = 0;
+        while si < len(n.kids) {
+            if n.kids[si].kind == 61 {
+                fail_at(n.line, n.col, "spread into an overloaded function is not supported in v1");
+            }
+            si = si + 1;
+        }
         return check_overload_call(c, n, ovl_cands);
     }
     let sig: str = func_sig(c, n.name);
@@ -6537,6 +6574,30 @@ fn check_call(c0: HChecker, n: Node) -> COut {
     let mut var_idx: int = -1;
     if var_elem != "" {
         var_idx = len(want) - 1;
+    }
+    // Top-500 #485: a spread argument is only the sole
+    // variadic-pack argument, in last position.
+    let mut spread_count: int = 0;
+    let mut spread_node: Node = new_node(0, 0, 0);
+    let mut n_pos: int = 0;
+    let mut si2: int = 0;
+    while si2 < len(n.kids) {
+        if n.kids[si2].kind == 61 {
+            spread_count = spread_count + 1;
+            spread_node = n.kids[si2];
+        }
+        if n.kids[si2].kind != 54 {
+            n_pos = n_pos + 1;
+        }
+        si2 = si2 + 1;
+    }
+    if spread_count > 0 {
+        if var_idx < 0 || spread_count > 1 || n.kids[len(n.kids) - 1].kind != 61 {
+            fail_at(spread_node.line, spread_node.col, "spread (...expr) is only supported as the last argument of a variadic function in v1");
+        }
+        if n_pos - 1 > var_idx {
+            fail_at(spread_node.line, spread_node.col, "spread must be the only variadic-pack argument in v1 (fixed arguments before it are fine; mixing pack elements with a spread is not supported)");
+        }
     }
     // Top-500 #104: a defaulted fn takes a RANGE of arg counts.
     // Without defaults the exact check (and its message) is
@@ -6615,6 +6676,34 @@ fn check_call(c0: HChecker, n: Node) -> COut {
             // the element pattern (an empty pack binds
             // nothing).
             let pack: Node = rkids[j];
+            if pack.kind != 29 {
+                // Top-500 #485: spread pack -- check the
+                // array whole against [elem].
+                let mut sa: COut = check_expr(c, pack);
+                c = sa.c;
+                if tps != "" {
+                    let u: UOut = unify("[" + var_elem + "]", sa.typ, bnames, btypes);
+                    if !u.ok {
+                        fail_at(pack.line, pack.col, "spread argument of '" + n.name + "' must be [" + var_elem + "], got " + sa.typ);
+                    }
+                    bnames = u.names;
+                    btypes = u.types;
+                } else {
+                    if pack.kind == 34 {
+                        let rr: ResOut = try_resolve_empty(c, pack.name, "[" + var_elem + "]");
+                        c = rr.c;
+                        if rr.ok {
+                            sa.typ = "[" + var_elem + "]";
+                        }
+                    }
+                    sa.typ = fill_placeholder(sa.typ, "[" + var_elem + "]");
+                    if sa.typ != "[" + var_elem + "]" && !accepts(c, sa.typ, "[" + var_elem + "]") {
+                        fail_at(pack.line, pack.col, "spread argument of '" + n.name + "' must be [" + var_elem + "], got " + sa.typ);
+                    }
+                }
+                j = j + 1;
+                continue;
+            }
             let mut e: int = 0;
             while e < len(pack.kids) {
                 let el: Node = pack.kids[e];
@@ -7304,6 +7393,14 @@ fn check_builtin_call(c0: HChecker, n: Node) -> COut {
         c = expect_builtin_msgs(c, n, ["int", "int", "int"], "ecall3() takes exactly three arguments (extension id, argument 0, argument 1)", "ecall3() takes int arguments");
         return COut { c: c, typ: "int" };
     }
+    if n.name == "sbi_call" {
+        c = expect_builtin_msgs(c, n, ["int", "int", "int", "int", "int", "int", "int", "int"], "sbi_call() takes exactly eight arguments (extension id, function id, a0..a5)", "sbi_call() takes int arguments");
+        return COut { c: c, typ: "int" };
+    }
+    if n.name == "sbi_last_value" {
+        c = expect_builtin_msgs(c, n, [], "sbi_last_value() takes no arguments", "sbi_last_value() takes no arguments");
+        return COut { c: c, typ: "int" };
+    }
     if n.name == "write_file" {
         c = expect_builtin_msgs(c, n, ["str", "str"], "write_file() takes exactly two arguments", "write_file() takes str arguments");
         return COut { c: c, typ: "bool" };
@@ -7833,6 +7930,21 @@ fn join_moved(before: HChecker, results: [HChecker]) -> HChecker {
             k = k + 1;
         }
         r2 = r2 + 1;
+    }
+    // Lambda return-inference records made inside branches
+    // must survive the join (syntax-sugar batch): append each
+    // result's records beyond the `before` length.
+    let mut r3: int = 0;
+    while r3 < len(results) {
+        let res3: HChecker = results[r3];
+        let mut k3: int = len(before.ret_infer_types);
+        while k3 < len(res3.ret_infer_types) {
+            push(c.ret_infer_types, res3.ret_infer_types[k3]);
+            push(c.ret_infer_lines, res3.ret_infer_lines[k3]);
+            push(c.ret_infer_cols, res3.ret_infer_cols[k3]);
+            k3 = k3 + 1;
+        }
+        r3 = r3 + 1;
     }
     return c;
 }
@@ -8553,6 +8665,22 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
     }
     if n.kind == 17 {
         // Return: value must match the enclosing function's type.
+        if c.ret_type == "@infer" {
+            // Syntax-sugar batch: record for lambda return
+            // inference (see check_lambda).
+            if len(n.kids) == 0 {
+                push(c.ret_infer_types, "void");
+                push(c.ret_infer_lines, n.line);
+                push(c.ret_infer_cols, n.col);
+            } else {
+                let v: COut = check_expr(c, n.kids[0]);
+                c = v.c;
+                push(c.ret_infer_types, v.typ);
+                push(c.ret_infer_lines, n.kids[0].line);
+                push(c.ret_infer_cols, n.kids[0].col);
+            }
+            return c;
+        }
         if len(n.kids) == 0 {
             if c.ret_type != "void" {
                 fail_at(n.line, n.col, "function must return " + c.ret_type + "; add a return statement of type " + c.ret_type + " at the end of the function");
@@ -9198,7 +9326,8 @@ fn check_lambda(c0: HChecker, n: Node) -> COut {
     // captures live only in the frame — for the CL-C3 assign
     // check — and the infer pass re-derives them for codegen.
     let mut c: HChecker = c0;
-    let ret: str = n.sval;
+    let mut ret: str = n.sval;
+    let infer_ret: bool = n.label == "infer";
     if c.freestanding {
         fail_at(n.line, n.col, "lambda expressions need the heap allocator (not in freestanding v1; use a named function instead)");
     }
@@ -9235,7 +9364,12 @@ fn check_lambda(c0: HChecker, n: Node) -> COut {
         c = env_declare(c, pnames[pi], params[pi]);
         pi = pi + 1;
     }
-    c.ret_type = ret;
+    if infer_ret {
+        push(c.ret_infer_marks, len(c.ret_infer_types));
+        c.ret_type = "@infer";
+    } else {
+        c.ret_type = ret;
+    }
     c.current_fn = "";
     c.loop_depth = 0;
     c.branch_depth = 0;
@@ -9260,6 +9394,50 @@ fn check_lambda(c0: HChecker, n: Node) -> COut {
         // An empty array literal no use in this lambda
         // constrained: inference found no element type.
         fail_at(c.unres_lines[0], c.unres_cols[0], "cannot infer the element type of an empty array literal; add an annotation, e.g. let x: [int] = []");
+    }
+    if infer_ret {
+        // Syntax-sugar batch: infer the omitted return type
+        // from the recorded returns; all must agree.
+        let frame_start: int = c.ret_infer_marks[len(c.ret_infer_marks) - 1];
+        let mut candidate: str = "";
+        let mut ri: int = frame_start;
+        while ri < len(c.ret_infer_types) {
+            let t: str = c.ret_infer_types[ri];
+            if t == "void" {
+                if candidate != "" && candidate != "void" {
+                    fail_at(c.ret_infer_lines[ri], c.ret_infer_cols[ri], "lambda mixes bare return with return of " + candidate + "; add an explicit return type (-> R)");
+                }
+                candidate = "void";
+            } else if candidate == "void" {
+                fail_at(c.ret_infer_lines[ri], c.ret_infer_cols[ri], "lambda mixes bare return with return of " + t + "; add an explicit return type (-> R)");
+            } else if candidate == "" {
+                candidate = t;
+            } else if t == "never" || t == candidate {
+                candidate = candidate;
+            } else if t == "[?]" && starts_with(candidate, "[") {
+                candidate = candidate;
+            } else if candidate == "[?]" && starts_with(t, "[") {
+                candidate = t;
+            } else if accepts(c, t, candidate) {
+                candidate = candidate;
+            } else if accepts(c, candidate, t) {
+                candidate = t;
+            } else {
+                fail_at(c.ret_infer_lines[ri], c.ret_infer_cols[ri], "lambda return type cannot be inferred: returns " + candidate + " and " + t + "; add an explicit return type (-> R)");
+            }
+            ri = ri + 1;
+        }
+        if candidate == "" {
+            candidate = "void";
+        }
+        if candidate == "[?]" {
+            fail_at(n.line, n.col, "lambda return type cannot be inferred from an empty array literal; add an explicit return type (-> R)");
+        }
+        ret = candidate;
+        c.ret_infer_types = trunc_str(c.ret_infer_types, frame_start);
+        c.ret_infer_lines = trunc_int(c.ret_infer_lines, frame_start);
+        c.ret_infer_cols = trunc_int(c.ret_infer_cols, frame_start);
+        c.ret_infer_marks = trunc_int(c.ret_infer_marks, len(c.ret_infer_marks) - 1);
     }
     // Return rules, like check_func.
     if ret == "never" {
@@ -9304,6 +9482,10 @@ fn check_lambda(c0: HChecker, n: Node) -> COut {
     c.pinned_observe = saved.pinned_observe;
     c.field_base_depth = saved.field_base_depth;
     c.pinned_write_root = saved.pinned_write_root;
+    c.ret_infer_types = copy_str(saved.ret_infer_types);
+    c.ret_infer_lines = copy_int(saved.ret_infer_lines);
+    c.ret_infer_cols = copy_int(saved.ret_infer_cols);
+    c.ret_infer_marks = copy_int(saved.ret_infer_marks);
     // Fn type string: fn(p1, p2) -> ret.
     let mut ft: str = "fn(";
     let mut j: int = 0;
@@ -12639,6 +12821,10 @@ fn g_prove_type(g: GGen, e: Node) -> str {
         if !b.found {
             return "";
         }
+        if b.kind == "subopt" {
+            let ci: int = find_ch(b.typ, ":");
+            return substr(b.typ, 0, ci);
+        }
         return b.typ;
     }
     if e.kind == 40 {
@@ -12785,6 +12971,17 @@ fn g_prove_call(g: GGen, e: Node) -> str {
     }
     let fi: int = g_fn_index(g, e.name);
     if fi < 0 {
+        // A generator step fn `<name>_next` may not be
+        // transformed yet (Top-500 #261 await temps).
+        if len(e.name) > 5 && substr(e.name, len(e.name) - 5, 5) == "_next" {
+            let bi: int = g_fn_index(g, substr(e.name, 0, len(e.name) - 5));
+            if bi >= 0 {
+                let elem: str = g_gen_ret(g.fn_rets[bi]);
+                if elem != "" {
+                    return "Option<" + elem + ">";
+                }
+            }
+        }
         return "";
     }
     let tparams: [str] = split(g.fn_type_params[fi], "~");
@@ -13272,7 +13469,259 @@ fn g_if_node(cond: Node, then_stmts: [Node], els_stmts: [Node], has_els: bool, l
     return n;
 }
 
-fn g_split_let(g0: GGen, s: Node) -> GGen {
+
+// ---------- Top-500 #261: await temps in the generator transform ----------
+// Mirror of forge_lang/generators.py _let_stmts/_decompose: the
+// parser's await/for-await desugar temps __awg<N> (Generator<T>)
+// and __awo<N> (Option<T>) are lifted into g.sub_* storage and
+// ordinary slots, so an async fn suspends with its callee state
+// intact. Binding kinds "subgen"/"subopt"; a subopt binding's
+// typ encodes "Option<elem>:<present slot idx>", arr/idx are
+// the value slot.
+
+fn g_int_str(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let digits: str = "0123456789";
+    let mut out: str = "";
+    let mut m: int = n;
+    while m > 0 {
+        out = substr(digits, m % 10, 1) + out;
+        m = m / 10;
+    }
+    return out;
+}
+
+fn g_fa(g0: GGen, base: Node, field: str, line: int, col: int) -> GNodeOut {
+    let o: GNodeOut = g_node(g0, 32, line, col);
+    let mut n: Node = o.node;
+    n.name = field;
+    n.kids = [base];
+    return GNodeOut { g: o.g, node: n };
+}
+
+fn g_gfield(g0: GGen, field: str, line: int, col: int) -> GNodeOut {
+    let gv: GNodeOut = g_gvar(g0, line, col);
+    return g_fa(gv.g, gv.node, field, line, col);
+}
+
+fn g_call1(g0: GGen, name: str, arg: Node, line: int, col: int) -> GNodeOut {
+    let o: GNodeOut = g_node(g0, 35, line, col);
+    let mut n: Node = o.node;
+    n.name = name;
+    n.kids = [arg];
+    return GNodeOut { g: o.g, node: n };
+}
+
+fn g_field_node(g0: GGen, name: str, expr: Node, line: int, col: int) -> GNodeOut {
+    let fo: GNodeOut = g_node(g0, 44, line, col);
+    let mut f: Node = fo.node;
+    f.name = name;
+    f.kids = [expr];
+    return GNodeOut { g: fo.g, node: f };
+}
+
+fn g_subgen_read(g0: GGen, elem: str, line: int, col: int) -> GNodeOut {
+    let mut g: GGen = g0;
+    let mut fields: [Node] = [];
+    let k: GNodeOut = g_gfield(g, "sub_kind", line, col);
+    g = k.g;
+    let fk: GNodeOut = g_field_node(g, "kind", k.node, line, col);
+    g = fk.g;
+    push(fields, fk.node);
+    let z: GNodeOut = g_zero(g, elem, line, col);
+    g = z.g;
+    let fc: GNodeOut = g_field_node(g, "cur", z.node, line, col);
+    g = fc.g;
+    push(fields, fc.node);
+    let sufs: [str] = ["i", "s", "b"];
+    let mut i: int = 0;
+    while i < 3 {
+        let v: GNodeOut = g_gfield(g, "sub_" + sufs[i], line, col);
+        g = v.g;
+        let f: GNodeOut = g_field_node(g, "slots_" + sufs[i], v.node, line, col);
+        g = f.g;
+        push(fields, f.node);
+        i = i + 1;
+    }
+    let lvls: [str] = ["sub", "sub2"];
+    let nxts: [str] = ["sub2", "sub3"];
+    i = 0;
+    while i < 2 {
+        let kv: GNodeOut = g_gfield(g, nxts[i] + "_kind", line, col);
+        g = kv.g;
+        let kf: GNodeOut = g_field_node(g, lvls[i] + "_kind", kv.node, line, col);
+        g = kf.g;
+        push(fields, kf.node);
+        let mut j: int = 0;
+        while j < 3 {
+            let v: GNodeOut = g_gfield(g, nxts[i] + "_" + sufs[j], line, col);
+            g = v.g;
+            let f: GNodeOut = g_field_node(g, lvls[i] + "_" + sufs[j], v.node, line, col);
+            g = f.g;
+            push(fields, f.node);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    let z3: GNodeOut = g_int(g, 0, line, col);
+    g = z3.g;
+    let f3: GNodeOut = g_field_node(g, "sub3_kind", z3.node, line, col);
+    g = f3.g;
+    push(fields, f3.node);
+    let caps: [int] = [256, 64, 64];
+    i = 0;
+    while i < 3 {
+        let cap: GNodeOut = g_int(g, caps[i], line, col);
+        g = cap.g;
+        let call: GNodeOut = g_call1(g, "gen_zeros_" + sufs[i], cap.node, line, col);
+        g = call.g;
+        let f: GNodeOut = g_field_node(g, "sub3_" + sufs[i], call.node, line, col);
+        g = f.g;
+        push(fields, f.node);
+        i = i + 1;
+    }
+    let lo: GNodeOut = g_node(g, 31, line, col);
+    g = lo.g;
+    let mut lit: Node = lo.node;
+    lit.name = "Generator";
+    lit.kids = fields;
+    return GNodeOut { g: g, node: lit };
+}
+
+fn g_decompose(g0: GGen, b: GBinding, typ: str, rhs: Node, line: int, col: int) -> GNodesOut {
+    let mut g: GGen = g0;
+    g.syn = g.syn + 1;
+    let tmp: str = "__awt" + g_int_str(g.syn);
+    let mut nodes: [Node] = [];
+    let lto: GNodeOut = g_node(g, 10, line, col);
+    g = lto.g;
+    let mut lt: Node = lto.node;
+    lt.name = tmp;
+    lt.bval = false;
+    lt.sval = typ;
+    lt.kids = [rhs];
+    push(nodes, lt);
+    if b.kind == "subgen" {
+        let dsts: [str] = ["sub", "sub2", "sub3"];
+        let kind_srcs: [str] = ["kind", "sub_kind", "sub2_kind"];
+        let srcs: [str] = ["slots", "sub", "sub2"];
+        let sufs: [str] = ["i", "s", "b"];
+        let mut li: int = 0;
+        while li < 3 {
+            let tv: GNodeOut = g_var(g, tmp, line, col);
+            g = tv.g;
+            let src_k: GNodeOut = g_fa(g, tv.node, kind_srcs[li], line, col);
+            g = src_k.g;
+            let dst_k: GNodeOut = g_gfield(g, dsts[li] + "_kind", line, col);
+            g = dst_k.g;
+            let fao2: GNodeOut = g_node(g, 13, line, col);
+            g = fao2.g;
+            let mut fa_stmt: Node = fao2.node;
+            fa_stmt.kids = [dst_k.node, src_k.node];
+            push(nodes, fa_stmt);
+            let mut j: int = 0;
+            while j < 3 {
+                let src_f: str = srcs[li] + "_" + sufs[j];
+                let dst_f: str = dsts[li] + "_" + sufs[j];
+                let iv: str = "__awi" + g_int_str(g.syn) + dsts[li] + sufs[j];
+                let z: GNodeOut = g_int(g, 0, line, col);
+                g = z.g;
+                let ivo: GNodeOut = g_node(g, 10, line, col);
+                g = ivo.g;
+                let mut iv_let: Node = ivo.node;
+                iv_let.name = iv;
+                iv_let.bval = true;
+                iv_let.sval = "int";
+                iv_let.kids = [z.node];
+                push(nodes, iv_let);
+                let ivv: GNodeOut = g_var(g, iv, line, col);
+                g = ivv.g;
+                let tv2: GNodeOut = g_var(g, tmp, line, col);
+                g = tv2.g;
+                let src_arr: GNodeOut = g_fa(g, tv2.node, src_f, line, col);
+                g = src_arr.g;
+                let len_call: GNodeOut = g_call1(g, "len", src_arr.node, line, col);
+                g = len_call.g;
+                let lto: GNodeOut = g_node(g, 40, line, col);
+                g = lto.g;
+                let mut lt_node: Node = lto.node;
+                lt_node.name = "<";
+                lt_node.kids = [ivv.node, len_call.node];
+                let dst_arr: GNodeOut = g_gfield(g, dst_f, line, col);
+                g = dst_arr.g;
+                let ivv2: GNodeOut = g_var(g, iv, line, col);
+                g = ivv2.g;
+                let ixo: GNodeOut = g_node(g, 36, line, col);
+                g = ixo.g;
+                let mut dst_ix: Node = ixo.node;
+                dst_ix.kids = [dst_arr.node, ivv2.node];
+                let tv3: GNodeOut = g_var(g, tmp, line, col);
+                g = tv3.g;
+                let src_arr2: GNodeOut = g_fa(g, tv3.node, src_f, line, col);
+                g = src_arr2.g;
+                let ivv3: GNodeOut = g_var(g, iv, line, col);
+                g = ivv3.g;
+                let ixo2: GNodeOut = g_node(g, 36, line, col);
+                g = ixo2.g;
+                let mut src_ix: Node = ixo2.node;
+                src_ix.kids = [src_arr2.node, ivv3.node];
+                let iao: GNodeOut = g_node(g, 12, line, col);
+                g = iao.g;
+                let mut ia: Node = iao.node;
+                ia.kids = [dst_ix, src_ix];
+                let ivv4: GNodeOut = g_var(g, iv, line, col);
+                g = ivv4.g;
+                let one: GNodeOut = g_int(g, 1, line, col);
+                g = one.g;
+                let po: GNodeOut = g_node(g, 40, line, col);
+                g = po.g;
+                let mut plus: Node = po.node;
+                plus.name = "+";
+                plus.kids = [ivv4.node, one.node];
+                let inco: GNodeOut = g_node(g, 11, line, col);
+                g = inco.g;
+                let mut inc: Node = inco.node;
+                inc.name = iv;
+                inc.kids = [plus];
+                let bdo: GNodeOut = g_node(g, 9, line, col);
+                g = bdo.g;
+                let mut bd: Node = bdo.node;
+                bd.kids = [ia, inc];
+                let who: GNodeOut = g_node(g, 15, line, col);
+                g = who.g;
+                let mut wh: Node = who.node;
+                wh.label = "";
+                wh.kids = [lt_node, bd];
+                push(nodes, wh);
+                j = j + 1;
+            }
+            li = li + 1;
+        }
+        return GNodesOut { g: g, nodes: nodes };
+    }
+    let ci: int = find_ch(b.typ, ":");
+    let pidx: int = parse_int(substr(b.typ, ci + 1, len(b.typ) - ci - 1));
+    let pb: GBinding = GBinding { found: true, kind: "slot", arr: "slots_b", idx: pidx, typ: "bool" };
+    let tv: GNodeOut = g_var(g, tmp, line, col);
+    g = tv.g;
+    let pres: GNodeOut = g_fa(g, tv.node, "present", line, col);
+    g = pres.g;
+    let sw1: GNodeOut = g_slot_write(g, pb, pres.node, line, col);
+    g = sw1.g;
+    push(nodes, sw1.node);
+    let tv2: GNodeOut = g_var(g, tmp, line, col);
+    g = tv2.g;
+    let val: GNodeOut = g_fa(g, tv2.node, "value", line, col);
+    g = val.g;
+    let sw2: GNodeOut = g_slot_write(g, b, val.node, line, col);
+    g = sw2.g;
+    push(nodes, sw2.node);
+    return GNodesOut { g: g, nodes: nodes };
+}
+
+fn g_let_stmts(g0: GGen, s: Node) -> GNodesOut {
     let mut g: GGen = g0;
     let mut typ: str = s.sval;
     if typ == "" {
@@ -13281,16 +13730,68 @@ fn g_split_let(g0: GGen, s: Node) -> GGen {
     if typ == "" {
         fail_at(s.line, s.col, "generator local '" + s.name + "' needs a type annotation in v1 (the desugar cannot infer its type from the right-hand side)");
     }
+    let rw: GNodeOut = g_rewrite_expr(g, s.kids[0]);
+    g = rw.g;
+    if starts_with(s.name, "__awg") && generic_base(typ) == "Generator" {
+        let args: [str] = generic_args(typ);
+        if len(args) == 1 && g_is_gen_elem(args[0]) {
+            let b: GBinding = GBinding { found: true, kind: "subgen", arr: "", idx: 0, typ: typ };
+            g = g_declare_binding(g, s.name, b);
+            return g_decompose(g, b, typ, rw.node, s.line, s.col);
+        }
+    }
+    if starts_with(s.name, "__awo") && generic_base(typ) == "Option" {
+        let args: [str] = generic_args(typ);
+        if len(args) == 1 && g_is_gen_elem(args[0]) {
+            let elem: str = args[0];
+            let pa: GSlotOut = g_alloc_slot(g, "bool");
+            g = pa.g;
+            let va: GSlotOut = g_alloc_slot(g, elem);
+            g = va.g;
+            let b: GBinding = GBinding { found: true, kind: "subopt", arr: va.arr, idx: va.idx, typ: typ + ":" + g_int_str(pa.idx) };
+            g = g_declare_binding(g, s.name, b);
+            return g_decompose(g, b, typ, rw.node, s.line, s.col);
+        }
+    }
     if !g_is_gen_elem(typ) {
         fail_at(s.line, s.col, "generator local '" + s.name + "' has type " + typ + "; only int, str, and bool locals are supported in v1");
     }
-    let rw: GNodeOut = g_rewrite_expr(g, s.kids[0]);
-    g = rw.g;
     g = g_declare_slot(g, s.name, typ);
     let b: GBinding = g_lookup(g, s.name);
     let sw: GNodeOut = g_slot_write(g, b, rw.node, s.line, s.col);
-    g = sw.g;
-    g = g_emit(g, sw.node);
+    return GNodesOut { g: sw.g, nodes: [sw.node] };
+}
+
+fn g_assign_stmts(g0: GGen, s: Node) -> GNodesOut {
+    let mut g: GGen = g0;
+    let rw: GNodeOut = g_rewrite_expr(g, s.kids[0]);
+    g = rw.g;
+    let b: GBinding = g_lookup(g, s.name);
+    if b.found && b.kind == "slot" {
+        let sw: GNodeOut = g_slot_write(g, b, rw.node, s.line, s.col);
+        return GNodesOut { g: sw.g, nodes: [sw.node] };
+    }
+    if b.found && b.kind == "subgen" {
+        return g_decompose(g, b, b.typ, rw.node, s.line, s.col);
+    }
+    if b.found && b.kind == "subopt" {
+        let ci: int = find_ch(b.typ, ":");
+        return g_decompose(g, b, substr(b.typ, 0, ci), rw.node, s.line, s.col);
+    }
+    let mut n: Node = new_node(11, s.line, s.col);
+    n.name = s.name;
+    n.kids = [rw.node];
+    return GNodesOut { g: g, nodes: [n] };
+}
+
+fn g_split_let(g0: GGen, s: Node) -> GGen {
+    let r: GNodesOut = g_let_stmts(g0, s);
+    let mut g: GGen = r.g;
+    let mut i: int = 0;
+    while i < len(r.nodes) {
+        g = g_emit(g, r.nodes[i]);
+        i = i + 1;
+    }
     return g;
 }
 
@@ -13497,18 +13998,12 @@ fn g_split_stmt(g0: GGen, s: Node) -> GGen {
         return g_split_let(g, s);
     }
     if s.kind == 11 {
-        let rw: GNodeOut = g_rewrite_expr(g, s.kids[0]);
-        g = rw.g;
-        let b: GBinding = g_lookup(g, s.name);
-        if b.found && b.kind == "slot" {
-            let sw: GNodeOut = g_slot_write(g, b, rw.node, s.line, s.col);
-            g = sw.g;
-            g = g_emit(g, sw.node);
-        } else {
-            let mut n: Node = new_node(11, s.line, s.col);
-            n.name = s.name;
-            n.kids = [rw.node];
-            g = g_emit(g, n);
+        let r: GNodesOut = g_assign_stmts(g, s);
+        g = r.g;
+        let mut i: int = 0;
+        while i < len(r.nodes) {
+            g = g_emit(g, r.nodes[i]);
+            i = i + 1;
         }
         return g;
     }
@@ -13752,35 +14247,10 @@ fn g_inline_stmt(g0: GGen, s: Node) -> GNodesOut {
         return GNodesOut { g: uj.g, nodes: uj.nodes };
     }
     if s.kind == 10 {
-        let mut typ: str = s.sval;
-        if typ == "" {
-            typ = g_prove_type(g, s.kids[0]);
-        }
-        if typ == "" {
-            fail_at(s.line, s.col, "generator local '" + s.name + "' needs a type annotation in v1 (the desugar cannot infer its type from the right-hand side)");
-        }
-        if !g_is_gen_elem(typ) {
-            fail_at(s.line, s.col, "generator local '" + s.name + "' has type " + typ + "; only int, str, and bool locals are supported in v1");
-        }
-        let rw: GNodeOut = g_rewrite_expr(g, s.kids[0]);
-        g = rw.g;
-        g = g_declare_slot(g, s.name, typ);
-        let b: GBinding = g_lookup(g, s.name);
-        let sw: GNodeOut = g_slot_write(g, b, rw.node, s.line, s.col);
-        return GNodesOut { g: sw.g, nodes: [sw.node] };
+        return g_let_stmts(g, s);
     }
     if s.kind == 11 {
-        let rw: GNodeOut = g_rewrite_expr(g, s.kids[0]);
-        g = rw.g;
-        let b: GBinding = g_lookup(g, s.name);
-        if b.found && b.kind == "slot" {
-            let sw: GNodeOut = g_slot_write(g, b, rw.node, s.line, s.col);
-            return GNodesOut { g: sw.g, nodes: [sw.node] };
-        }
-        let mut n: Node = new_node(11, s.line, s.col);
-        n.name = s.name;
-        n.kids = [rw.node];
-        return GNodesOut { g: g, nodes: [n] };
+        return g_assign_stmts(g, s);
     }
     if s.kind == 12 {
         let b_rw: GNodeOut = g_rewrite_expr(g, s.kids[0]);
@@ -14314,7 +14784,43 @@ fn g_rewrite_expr(g0: GGen, e: Node) -> GNodeOut {
             let sr: GNodeOut = g_slot_read(g, b, e.line, e.col);
             return GNodeOut { g: sr.g, node: sr.node };
         }
+        if b.found && b.kind == "subgen" {
+            let args: [str] = generic_args(b.typ);
+            return g_subgen_read(g, args[0], e.line, e.col);
+        }
         return GNodeOut { g: g, node: e };
+    }
+    if e.kind == 32 && e.kids[0].kind == 34 {
+        let b: GBinding = g_lookup(g, e.kids[0].name);
+        if b.found && b.kind == "subopt" {
+            if e.name == "present" {
+                let ci: int = find_ch(b.typ, ":");
+                let pidx: int = parse_int(substr(b.typ, ci + 1, len(b.typ) - ci - 1));
+                let pb: GBinding = GBinding { found: true, kind: "slot", arr: "slots_b", idx: pidx, typ: "bool" };
+                return g_slot_read(g, pb, e.line, e.col);
+            }
+            if e.name == "value" {
+                return g_slot_read(g, b, e.line, e.col);
+            }
+        }
+        if b.found && b.kind == "subgen" {
+            if e.name == "cur" {
+                let args: [str] = generic_args(b.typ);
+                return g_zero(g, args[0], e.line, e.col);
+            }
+            if e.name == "kind" {
+                return g_gfield(g, "sub_kind", e.line, e.col);
+            }
+            if e.name == "slots_i" {
+                return g_gfield(g, "sub_i", e.line, e.col);
+            }
+            if e.name == "slots_s" {
+                return g_gfield(g, "sub_s", e.line, e.col);
+            }
+            if e.name == "slots_b" {
+                return g_gfield(g, "sub_b", e.line, e.col);
+            }
+        }
     }
     if e.kind == 47 {
         g = g_scope_push(g);
@@ -14447,17 +14953,17 @@ fn g_check_gen_struct(g: GGen, fn_node: Node) -> bool {
         fail_at(fn_node.line, fn_node.col, "generator functions need import \"generators.fg\" (type '" + fn_node.sval + "' is not defined)");
     }
     if g.struct_type_params[si] != "T" {
-        fail_at(fn_node.line, fn_node.col, "Generator<T> must come from import \"generators.fg\" (expected fields kind, cur, slots_i, slots_s, slots_b)");
+        fail_at(fn_node.line, fn_node.col, "Generator<T> must come from import \"generators.fg\" (expected fields kind, cur, slots_i, slots_s, slots_b, sub_kind, sub_i, sub_s, sub_b, sub2_kind, sub2_i, sub2_s, sub2_b, sub3_kind, sub3_i, sub3_s, sub3_b)");
     }
     let names: [str] = split(g.struct_field_names[si], "~");
     let typs: [str] = split(g.struct_field_typs[si], "~");
-    if len(names) != 5 {
-        fail_at(fn_node.line, fn_node.col, "Generator<T> must come from import \"generators.fg\" (expected fields kind, cur, slots_i, slots_s, slots_b)");
+    if len(names) != 17 {
+        fail_at(fn_node.line, fn_node.col, "Generator<T> must come from import \"generators.fg\" (expected fields kind, cur, slots_i, slots_s, slots_b, sub_kind, sub_i, sub_s, sub_b, sub2_kind, sub2_i, sub2_s, sub2_b, sub3_kind, sub3_i, sub3_s, sub3_b)");
     }
-    let exp_names: [str] = ["kind", "cur", "slots_i", "slots_s", "slots_b"];
-    let exp_typs: [str] = ["int", "T", "[int]", "[str]", "[bool]"];
+    let exp_names: [str] = ["kind", "cur", "slots_i", "slots_s", "slots_b", "sub_kind", "sub_i", "sub_s", "sub_b", "sub2_kind", "sub2_i", "sub2_s", "sub2_b", "sub3_kind", "sub3_i", "sub3_s", "sub3_b"];
+    let exp_typs: [str] = ["int", "T", "[int]", "[str]", "[bool]", "int", "[int]", "[str]", "[bool]", "int", "[int]", "[str]", "[bool]", "int", "[int]", "[str]", "[bool]"];
     let mut i: int = 0;
-    while i < 5 {
+    while i < 17 {
         // (field lookup by name, order-insensitive)
         let mut found: str = "";
         let mut j: int = 0;
@@ -14468,7 +14974,7 @@ fn g_check_gen_struct(g: GGen, fn_node: Node) -> bool {
             j = j + 1;
         }
         if found != exp_typs[i] {
-            fail_at(fn_node.line, fn_node.col, "Generator<T> must come from import \"generators.fg\" (expected fields kind, cur, slots_i, slots_s, slots_b)");
+            fail_at(fn_node.line, fn_node.col, "Generator<T> must come from import \"generators.fg\" (expected fields kind, cur, slots_i, slots_s, slots_b, sub_kind, sub_i, sub_s, sub_b, sub2_kind, sub2_i, sub2_s, sub2_b, sub3_kind, sub3_i, sub3_s, sub3_b)");
         }
         i = i + 1;
     }
@@ -14657,7 +15163,31 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     g = lito.g;
     let mut lit: Node = lito.node;
     lit.name = "Generator";
-    lit.kids = [fk, fc, fi, fs, fb];
+    let mut lit_kids: [Node] = [fk, fc, fi, fs, fb];
+    let lvls: [str] = ["sub", "sub2", "sub3"];
+    let sufs: [str] = ["i", "s", "b"];
+    let caps: [int] = [256, 64, 64];
+    let mut li: int = 0;
+    while li < 3 {
+        let z: GNodeOut = g_int(g, 0, fn_node.line, fn_node.col);
+        g = z.g;
+        let kf: GNodeOut = g_field_node(g, lvls[li] + "_kind", z.node, fn_node.line, fn_node.col);
+        g = kf.g;
+        push(lit_kids, kf.node);
+        let mut j: int = 0;
+        while j < 3 {
+            let cap: GNodeOut = g_int(g, caps[j], fn_node.line, fn_node.col);
+            g = cap.g;
+            let call: GNodeOut = g_call1(g, "gen_zeros_" + sufs[j], cap.node, fn_node.line, fn_node.col);
+            g = call.g;
+            let f: GNodeOut = g_field_node(g, lvls[li] + "_" + sufs[j], call.node, fn_node.line, fn_node.col);
+            g = f.g;
+            push(lit_kids, f.node);
+            j = j + 1;
+        }
+        li = li + 1;
+    }
+    lit.kids = lit_kids;
     let mut cret: Node = new_node(17, fn_node.line, fn_node.col);
     cret.kids = [lit];
     let mut cbody: Node = new_node(9, fn_node.line, fn_node.col);
@@ -14725,10 +15255,17 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     let trnl: GNodeOut = g_none_lit(g, fn_node.line, fn_node.col);
     g = trnl.g;
     tret.kids = [trnl.node];
+    let mut gshadow: Node = new_node(10, fn_node.line, fn_node.col);
+    gshadow.name = "g";
+    gshadow.bval = true;
+    gshadow.sval = fn_node.sval;
+    let gpv: GNodeOut = g_var(g, "__g_param", fn_node.line, fn_node.col);
+    g = gpv.g;
+    gshadow.kids = [gpv.node];
     let mut sbody: Node = new_node(9, fn_node.line, fn_node.col);
-    sbody.kids = [wh, tret];
+    sbody.kids = [gshadow, wh, tret];
     let mut sparam: Node = new_node(43, fn_node.line, fn_node.col);
-    sparam.name = "g";
+    sparam.name = "__g_param";
     sparam.sval = fn_node.sval;
     let mut step: Node = new_node(2, fn_node.line, fn_node.col);
     step.name = step_name;
@@ -14776,6 +15313,12 @@ fn resolve_generators_prog(c: HChecker, prog: Node) -> Node {
         }
         let body: Node = fn_node.kids[len(fn_node.kids) - 1];
         if body.kind != 9 {
+            push(out_funcs, fn_node);
+            i = i + 1;
+            continue;
+        }
+        if len(fn_node.kids) > 1 && fn_node.kids[0].kind == 43 && fn_node.kids[0].name == "self" {
+            // Async trait method returning Generator<T> (#276).
             push(out_funcs, fn_node);
             i = i + 1;
             continue;
@@ -15691,7 +16234,7 @@ fn effect_builtin_level(name: str) -> int {
     if name == "print" || name == "println" || name == "eprintln" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "args" || name == "read_line" || name == "write_file" || name == "write_bytes" || name == "file_exists" || name == "is_dir" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "mkdir" || name == "rename" || name == "symlink" || name == "chmod" || name == "chown" || name == "try_read_file" || name == "try_read_bytes" || name == "try_readdir" || name == "try_readlink" || name == "try_alloc" || name == "alloc_count" || name == "free_count" || name == "arr_alloc_count" || name == "arr_free_count" || name == "weak_new" || name == "weak_upgrade" {
         return 1;
     }
-    if name == "fail" || name == "fail_compile" || name == "assert" || name == "read_file" || name == "read_bytes" || name == "readdir" || name == "readlink" || name == "parse_int" || name == "parse_float" || name == "substr" || name == "abs" || name == "run_command" || name == "run_command_argv" || name == "try_call" || name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "mmap_open" || name == "mmap_get" || name == "mmap_set" || name == "mmap_close" || name == "mmap_grow" || name == "mmap_get32" || name == "mmap_set32" || name == "peek32" || name == "poke32" || name == "csr_read" || name == "csr_write" || name == "csr_set" || name == "csr_clear" || name == "ecall" || name == "ecall3" || name == "asm" || name == "parallel_dot" || name == "parallel_matmul" {
+    if name == "fail" || name == "fail_compile" || name == "assert" || name == "read_file" || name == "read_bytes" || name == "readdir" || name == "readlink" || name == "parse_int" || name == "parse_float" || name == "substr" || name == "abs" || name == "run_command" || name == "run_command_argv" || name == "try_call" || name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "mmap_open" || name == "mmap_get" || name == "mmap_set" || name == "mmap_close" || name == "mmap_grow" || name == "mmap_get32" || name == "mmap_set32" || name == "peek32" || name == "poke32" || name == "csr_read" || name == "csr_write" || name == "csr_set" || name == "csr_clear" || name == "ecall" || name == "ecall3" || name == "sbi_call" || name == "sbi_last_value" || name == "asm" || name == "parallel_dot" || name == "parallel_matmul" {
         return 2;
     }
     return -1;
@@ -15711,7 +16254,7 @@ fn effect_builtin_capability(name: str) -> str {
     if name == "read_file" || name == "try_read_file" || name == "read_bytes" || name == "try_read_bytes" || name == "write_file" || name == "write_bytes" || name == "file_exists" || name == "is_dir" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "mkdir" || name == "readdir" || name == "try_readdir" || name == "rename" || name == "symlink" || name == "readlink" || name == "try_readlink" || name == "chmod" || name == "chown" || name == "mmap_open" || name == "mmap_get" || name == "mmap_set" || name == "mmap_close" || name == "mmap_grow" || name == "mmap_get32" || name == "mmap_set32" {
         return "file";
     }
-    if name == "peek32" || name == "poke32" || name == "csr_read" || name == "csr_write" || name == "csr_set" || name == "csr_clear" || name == "ecall" || name == "ecall3" || name == "asm" {
+    if name == "peek32" || name == "poke32" || name == "csr_read" || name == "csr_write" || name == "csr_set" || name == "csr_clear" || name == "ecall" || name == "ecall3" || name == "sbi_call" || name == "sbi_last_value" || name == "asm" {
         return "machine";
     }
     if name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" {
@@ -15844,7 +16387,7 @@ fn effect_cap_search(state: EffectState, key: str, cap: str, visited0: str, path
 // Builtin return types for local type tracking, mirroring
 // BUILTIN_RET in effects.py.
 fn effect_builtin_ret(name: str) -> str {
-    if name == "len" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "abs" || name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg" || name == "parse_int" || name == "run_command" || name == "run_command_argv" || name == "http_listen" || name == "http_accept" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "alloc_count" || name == "free_count" || name == "arr_alloc_count" || name == "arr_free_count" || name == "refcount" || name == "weak_new" || name == "mmap_open" || name == "mmap_get" || name == "mmap_grow" || name == "mmap_get32" || name == "peek32" || name == "csr_read" || name == "ecall" || name == "ecall3" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "str_compare" {
+    if name == "len" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "abs" || name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg" || name == "parse_int" || name == "run_command" || name == "run_command_argv" || name == "http_listen" || name == "http_accept" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "alloc_count" || name == "free_count" || name == "arr_alloc_count" || name == "arr_free_count" || name == "refcount" || name == "weak_new" || name == "mmap_open" || name == "mmap_get" || name == "mmap_grow" || name == "mmap_get32" || name == "peek32" || name == "csr_read" || name == "ecall" || name == "ecall3" || name == "sbi_call" || name == "sbi_last_value" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "str_compare" {
         return "int";
     }
     if name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "parse_float" || name == "parallel_dot" {
@@ -19253,8 +19796,12 @@ fn contract_resolved_args(call: Node, callee: Node) -> ContractArgs {
         if starts_with(pt, "[") && substr(pt, len(pt) - 1, 1) == "]" {
             pk.sval = pt;
         }
-        pk.kids = pack;
-        resolved[var_idx] = pk;
+        if len(pack) == 1 && pack[0].kind == 61 {
+            resolved[var_idx] = pack[0].kids[0];
+        } else {
+            pk.kids = pack;
+            resolved[var_idx] = pk;
+        }
     }
     return ContractArgs { ok: true, args: resolved };
 }

@@ -1,0 +1,150 @@
+// Qasida — supervisor-mode CSR accessors (Top-500 #85).
+// Import with: import "riscv_csr.fg";
+// Named accessors (sstatus/sie/stvec/sepc/scause/sip/satp/...)
+// over csr_read/csr_write/csr_set/csr_clear with the privileged
+// spec numbers hard-coded as literals. Compiler/stdlib side
+// only: emits on big32, native/WASM reject by name.
+
+fn csr_sstatus() -> int {
+    return csr_read(256);
+}
+
+fn csr_sstatus_write(v: int) {
+    csr_write(256, v);
+}
+
+fn csr_sstatus_set(v: int) {
+    csr_set(256, v);
+}
+
+fn csr_sstatus_clear(v: int) {
+    csr_clear(256, v);
+}
+
+fn csr_sedeleg() -> int {
+    return csr_read(258);
+}
+
+fn csr_sedeleg_write(v: int) {
+    csr_write(258, v);
+}
+
+fn csr_sideleg() -> int {
+    return csr_read(259);
+}
+
+fn csr_sideleg_write(v: int) {
+    csr_write(259, v);
+}
+
+fn csr_sie() -> int {
+    return csr_read(260);
+}
+
+fn csr_sie_write(v: int) {
+    csr_write(260, v);
+}
+
+fn csr_sie_set(v: int) {
+    csr_set(260, v);
+}
+
+fn csr_sie_clear(v: int) {
+    csr_clear(260, v);
+}
+
+fn csr_stvec() -> int {
+    return csr_read(261);
+}
+
+fn csr_stvec_write(v: int) {
+    csr_write(261, v);
+}
+
+fn csr_scounteren() -> int {
+    return csr_read(262);
+}
+
+fn csr_scounteren_write(v: int) {
+    csr_write(262, v);
+}
+
+fn csr_senvcfg() -> int {
+    return csr_read(266);
+}
+
+fn csr_senvcfg_write(v: int) {
+    csr_write(266, v);
+}
+
+fn csr_sscratch() -> int {
+    return csr_read(320);
+}
+
+fn csr_sscratch_write(v: int) {
+    csr_write(320, v);
+}
+
+fn csr_sepc() -> int {
+    return csr_read(321);
+}
+
+fn csr_sepc_write(v: int) {
+    csr_write(321, v);
+}
+
+fn csr_scause() -> int {
+    return csr_read(322);
+}
+
+fn csr_scause_write(v: int) {
+    csr_write(322, v);
+}
+
+fn csr_stval() -> int {
+    return csr_read(323);
+}
+
+fn csr_stval_write(v: int) {
+    csr_write(323, v);
+}
+
+fn csr_sip() -> int {
+    return csr_read(324);
+}
+
+fn csr_sip_write(v: int) {
+    csr_write(324, v);
+}
+
+fn csr_sip_set(v: int) {
+    csr_set(324, v);
+}
+
+fn csr_sip_clear(v: int) {
+    csr_clear(324, v);
+}
+
+fn csr_stimecmp() -> int {
+    return csr_read(333);
+}
+
+fn csr_stimecmp_write(v: int) {
+    csr_write(333, v);
+}
+
+fn csr_satp() -> int {
+    return csr_read(384);
+}
+
+fn csr_satp_write(v: int) {
+    csr_write(384, v);
+}
+
+fn csr_scontext() -> int {
+    return csr_read(1448);
+}
+
+fn csr_scontext_write(v: int) {
+    csr_write(1448, v);
+}

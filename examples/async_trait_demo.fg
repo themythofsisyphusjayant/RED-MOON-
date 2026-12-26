@@ -1,0 +1,44 @@
+import "asyncrt.fg";
+
+struct Job {
+    n: int;
+}
+
+trait AsyncJob {
+    fn run(self) -> Generator<int>;
+    fn label(self) -> str {
+        return "job";
+    }
+}
+
+async fn leaf(n: int) -> int {
+    return n * 3;
+}
+
+async fn job_run(n: int) -> int {
+    let x: int = await leaf(n);
+    return x + 1;
+}
+
+impl AsyncJob for Job {
+    fn run(self: Job) -> Generator<int> {
+        return job_run(self.n);
+    }
+}
+
+fn show(j: opaque AsyncJob) -> str {
+    return j.label();
+}
+
+fn main() {
+    let j: Job = Job { n: 4 };
+    println(show(j));
+    let g: Generator<int> = j.run();
+    let mut o: Option<int> = job_run_next(g);
+    let mut last: int = 0;
+    while o.present {
+        last = o.value;
+        o = job_run_next(g);
+    }
+    println(last);
+}

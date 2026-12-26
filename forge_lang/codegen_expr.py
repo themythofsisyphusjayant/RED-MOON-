@@ -1718,6 +1718,8 @@ _CALL_BUILTIN_HANDLERS = {
     "csr_clear": CodegenExprMixin._gen_call_csr_read,
     "ecall": CodegenExprMixin._gen_call_csr_read,
     "ecall3": CodegenExprMixin._gen_call_csr_read,
+    "sbi_call": CodegenExprMixin._gen_call_csr_read,
+    "sbi_last_value": CodegenExprMixin._gen_call_csr_read,
     "write_file": CodegenExprMixin._gen_call_write_file,
     "read_bytes": CodegenExprMixin._gen_call_read_bytes,
     "try_alloc": CodegenExprMixin._gen_call_try_alloc,

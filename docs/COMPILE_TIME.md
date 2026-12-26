@@ -143,3 +143,20 @@ python3 tools/bench_compile.py --reps 5 \
   above its 412 ms min). Numbers from a quiet dedicated
   machine will differ; the shape (warm emit ≪ build,
   Python startup-bound, large files slow) is the durable part.
+
+## Binary cache (26 Dec 2026, batch Y #420)
+
+The Python compiler driver now caches built binaries keyed on
+the full emitted C source + cc flags + link environment
+(`~/.cache/qasida/bin`, override `QASIDA_BIN_CACHE_DIR`,
+disable `QASIDA_NO_BIN_CACHE=1`; freestanding/debug/
+external-link builds are skipped). A repeat build of identical
+input copies the cached binary instead of paying `cc` — the T3
+wall above. Measured in `tests/test_systems_batch_y_v1.py` on
+`examples/hello2.fg` (shared VM, single run each, treat as
+indicative): cold build ~449 ms, cached build ~132 ms,
+byte-identical binary. The remaining cached-build cost is
+Python startup + check/emit. T3 (<250 ms warm build) is met on
+this measurement for the Python driver; the hosted driver's
+build path does not have the cache yet (named limit), and
+T4/T5/T6 remain open.

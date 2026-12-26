@@ -1,0 +1,47 @@
+import "asyncrt.fg";
+
+fn client_a(n: int) {
+    let body: str = http_get("http://127.0.0.1:19872/a");
+    let ok: bool = write_file("/tmp/qasida_mux_a.txt", body);
+}
+
+fn client_b(n: int) {
+    let body: str = http_get("http://127.0.0.1:19873/b");
+    let ok: bool = write_file("/tmp/qasida_mux_b.txt", body);
+}
+
+fn main() {
+    let ep: int = nb_epoll_create();
+    println(ep >= 0);
+    let fd_a: int = http_listen(19872);
+    let fd_b: int = http_listen(19873);
+    println(nb_accept(fd_a));
+    println(nb_accept(fd_b));
+    scope {
+        spawn client_a(1);
+        let mut ca: int = 0 - 1;
+        while ca < 0 {
+            ca = nb_accept(fd_a);
+            let probe: int = nb_accept(fd_b);
+            if probe >= 0 {
+                println("b early");
+            }
+        }
+        let req_a: str = http_read_request(ca);
+        println(http_get_path(req_a));
+        let sent_a: int = http_respond(ca, "A");
+        spawn client_b(1);
+        let mut cb: int = 0 - 1;
+        while cb < 0 {
+            cb = nb_accept(fd_b);
+        }
+        let req_b: str = http_read_request(cb);
+        println(http_get_path(req_b));
+        let sent_b: int = http_respond(cb, "B");
+    }
+    println(nb_read_file("/tmp/qasida_mux_a.txt"));
+    println(nb_read_file("/tmp/qasida_mux_b.txt"));
+    println(nb_close(ep));
+    println(http_close(fd_a));
+    println(http_close(fd_b));
+}

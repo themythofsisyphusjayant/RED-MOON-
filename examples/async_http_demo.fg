@@ -1,0 +1,66 @@
+import "asyncrt.fg";
+
+async fn hello_handler(path: str) -> str {
+    let done: int = await aw_sleep(1);
+    return "hello async";
+}
+
+async fn health_handler(path: str) -> str {
+    return "ok";
+}
+
+fn client(n: int) {
+    let a: str = http_get("http://127.0.0.1:19874/hello");
+    let ok_a: bool = write_file("/tmp/qasida_ah_a.txt", a);
+    let b: str = http_get("http://127.0.0.1:19874/health");
+    let ok_b: bool = write_file("/tmp/qasida_ah_b.txt", b);
+    let c: str = http_get("http://127.0.0.1:19874/missing");
+    let ok_c: bool = write_file("/tmp/qasida_ah_c.txt", c);
+}
+
+fn main() {
+    let mut app: AsyncHttp = ah_new();
+    app = ah_route(app, "/hello", 1);
+    app = ah_route(app, "/health", 2);
+    let fd: int = http_listen(19874);
+    scope {
+        spawn client(1);
+        let mut served: int = 0;
+        while served < 3 {
+            let mut client_fd: int = 0 - 1;
+            while client_fd < 0 {
+                client_fd = nb_accept(fd);
+            }
+            let req: str = http_read_request(client_fd);
+            let path: str = http_get_path(req);
+            let code: int = ah_match(app, path);
+            println(path, code);
+            if code == 1 {
+                let g: Generator<str> = hello_handler(path);
+                let mut o: Option<str> = hello_handler_next(g);
+                let mut body: str = "";
+                while o.present {
+                    body = o.value;
+                    o = hello_handler_next(g);
+                }
+                let sent: int = http_respond(client_fd, body);
+            } else if code == 2 {
+                let g: Generator<str> = health_handler(path);
+                let mut o: Option<str> = health_handler_next(g);
+                let mut body: str = "";
+                while o.present {
+                    body = o.value;
+                    o = health_handler_next(g);
+                }
+                let sent: int = http_respond(client_fd, body);
+            } else {
+                let sent: int = http_respond_status(client_fd, 404, "not found");
+            }
+            served = served + 1;
+        }
+    }
+    println(nb_read_file("/tmp/qasida_ah_a.txt"));
+    println(nb_read_file("/tmp/qasida_ah_b.txt"));
+    println(nb_read_file("/tmp/qasida_ah_c.txt"));
+    println(http_close(fd));
+}

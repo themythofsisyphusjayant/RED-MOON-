@@ -1332,11 +1332,19 @@ static char *forge_https_get(const char *url) {
     SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
     if (!ctx) { forge_sock_close(sock); forge_fail("https_get: cannot create SSL context", FORGE_FAIL_OTHER); }
     SSL_CTX_set_default_verify_paths(ctx);
+    /* Top-500 #452: verify the chain AND the hostname. Chain-only
+       verification (the previous behaviour) accepts any valid
+       certificate for any name; SSL_VERIFY_PEER plus
+       SSL_set1_host makes OpenSSL check the leaf against the
+       host we asked for, and SSL_get_verify_result below is the
+       belt-and-braces check on the outcome. */
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
     SSL *ssl = SSL_new(ctx);
     SSL_set_tlsext_host_name(ssl, host);
+    if (SSL_set1_host(ssl, host) != 1) { SSL_free(ssl); SSL_CTX_free(ctx); forge_sock_close(sock); forge_fail("https_get: cannot set hostname for certificate verification", FORGE_FAIL_OTHER); }
     SSL_set_fd(ssl, (int)sock);
     if (SSL_connect(ssl) != 1) { SSL_free(ssl); SSL_CTX_free(ctx); forge_sock_close(sock); forge_fail("https_get: TLS handshake failed", FORGE_FAIL_OTHER); }
-    if (SSL_get_verify_result(ssl) != X509_V_OK) { SSL_free(ssl); SSL_CTX_free(ctx); forge_sock_close(sock); forge_fail("https_get: certificate verification failed", FORGE_FAIL_OTHER); }
+    if (SSL_get_verify_result(ssl) != X509_V_OK || SSL_get_peer_certificate(ssl) == NULL) { SSL_free(ssl); SSL_CTX_free(ctx); forge_sock_close(sock); forge_fail("https_get: certificate verification failed", FORGE_FAIL_OTHER); }
     char req[1024];
     snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n", path, host);
     SSL_write(ssl, req, (int)strlen(req));

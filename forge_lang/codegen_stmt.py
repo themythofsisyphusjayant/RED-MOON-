@@ -1550,6 +1550,7 @@ _STMT_HANDLERS = {
     A.Continue: CodegenStmtMixin._gen_continue,
     A.While: CodegenStmtMixin._gen_while,
     A.For: CodegenStmtMixin._gen_for,
+    A.ParallelFor: CodegenStmtMixin._gen_for,
     A.Scope: CodegenStmtMixin._gen_scope,
     A.Return: CodegenStmtMixin._gen_return,
     A.Defer: CodegenStmtMixin._gen_defer,

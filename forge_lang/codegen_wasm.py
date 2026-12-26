@@ -1113,6 +1113,7 @@ _WASM_UNSUPPORTED_BUILTINS = {
     "peek32": "wasm: peek32() needs raw memory addresses, which WASM does not expose",
     "poke32": "wasm: poke32() needs raw memory addresses, which WASM does not expose",
     "asm": "wasm: asm() needs inline assembly, which WASM does not expose",
-    **dict.fromkeys(("csr_read", "csr_write", "csr_set", "csr_clear", "ecall", "ecall3"),
+    **dict.fromkeys(("csr_read", "csr_write", "csr_set", "csr_clear", "ecall", "ecall3",
+     "sbi_call", "sbi_last_value"),
                     "wasm: {name}() needs RISC-V CSRs/ecall (big32 target only)"),
 }

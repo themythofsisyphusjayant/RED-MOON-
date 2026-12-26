@@ -1,0 +1,24 @@
+import "asyncrt.fg";
+import "signal.fg";
+
+fn on_usr1(sig: int) -> int {
+    return 100 + sig;
+}
+
+fn main() {
+    let mut table: SigTable = sig_new();
+    let reg = sig_register(table, 10, on_usr1);
+    table = reg.1;
+    println(reg.0);
+    println(nb_signal_ignore(10));
+    println(nb_raise(10));
+    println(nb_self_signal(10));
+    let raised = sig_raise(table, 10);
+    table = raised.1;
+    println(sig_pending(table));
+    let dispatched = sig_dispatch(table);
+    table = dispatched.1;
+    println(dispatched.0);
+    println(sig_delivered(table));
+    println("shutdown clean");
+}

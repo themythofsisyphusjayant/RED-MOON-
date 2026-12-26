@@ -7325,6 +7325,12 @@ fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
             push(pkids, e.kids[k]);
             k = k + 1;
         }
+        if len(pkids) == 1 && pkids[0].kind == 61 {
+            let mut sp: Node = pkids[0].kids[0];
+            sp.label = "spread_pack";
+            push(kids, sp);
+            return kids;
+        }
         pk.kids = pkids;
         push(kids, pk);
         return kids;
@@ -7382,9 +7388,15 @@ fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
             if len(pack) > 0 {
                 pk = new_node(29, pack[0].line, pack[0].col);
             }
-            pk.sval = "[" + var_elem + "]";
-            pk.kids = pack;
-            push(out, pk);
+            if len(pack) == 1 && pack[0].kind == 61 {
+                let mut sp: Node = pack[0].kids[0];
+                sp.label = "spread_pack";
+                push(out, sp);
+            } else {
+                pk.sval = "[" + var_elem + "]";
+                pk.kids = pack;
+                push(out, pk);
+            }
         } else if has_value[j] {
             push(out, supplied[j]);
         } else if j < len(dent) && dent[j] != "" {
@@ -7772,7 +7784,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         }
         return CGExpr { g: g, code: "__atomic_thread_fence(__ATOMIC_SEQ_CST)" };
     }
-    if e.name == "csr_read" || e.name == "csr_write" || e.name == "csr_set" || e.name == "csr_clear" || e.name == "ecall" || e.name == "ecall3" {
+    if e.name == "csr_read" || e.name == "csr_write" || e.name == "csr_set" || e.name == "csr_clear" || e.name == "ecall" || e.name == "ecall3" || e.name == "sbi_call" || e.name == "sbi_last_value" {
         fail(e.name + "() needs RISC-V CSRs/ecall (big32 target only)");
         return CGExpr { g: g, code: "" };
     }
@@ -11595,6 +11607,64 @@ fn cg_emit_lambda_support(g0: HCodegen) -> HCodegen {
 
 // ---- generate() ----
 
+// Syntax-sugar batch: a fn typedef mentioning a composite
+// type must wait until composite bodies are emitted (a
+// lambda returning a struct/Option/tuple); scalar/str/
+// array-of-scalar fn typedefs stay early so struct fields
+// can use them. Mirror of Python _fn_typedef_early.
+fn cg_fn_typedef_early(t: str) -> bool {
+    if t == "int" || t == "float" || t == "bool" || t == "str" || t == "void" || t == "never" {
+        return true;
+    }
+    if is_fn_type(t) {
+        let params: [str] = fn_type_params(t);
+        let mut i: int = 0;
+        while i < len(params) {
+            if !cg_fn_typedef_early(params[i]) {
+                return false;
+            }
+            i = i + 1;
+        }
+        return cg_fn_typedef_early(fn_type_ret(t));
+    }
+    if starts_with(t, "[") && substr(t, len(t) - 1, 1) == "]" && infer_find_str(t, ";") < 0 {
+        let inner: str = substr(t, 1, len(t) - 2);
+        return inner == "int" || inner == "float" || inner == "bool" || inner == "str";
+    }
+    return false;
+}
+
+fn cg_emit_fn_typedefs(g0: HCodegen, deferred: bool) -> HCodegen {
+    let mut g: HCodegen = g0;
+    let fns: [str] = cg_sorted_mode(g.fn_types, 3);
+    let mut fi: int = 0;
+    while fi < len(fns) {
+        let ft: str = fns[fi];
+        let params: [str] = fn_type_params(ft);
+        let ret: str = fn_type_ret(ft);
+        let mut early: bool = cg_fn_typedef_early(ret);
+        let mut pj: int = 0;
+        while pj < len(params) {
+            if !cg_fn_typedef_early(params[pj]) {
+                early = false;
+            }
+            pj = pj + 1;
+        }
+        if early != deferred {
+            let mut sig: str = "void *";
+            pj = 0;
+            while pj < len(params) {
+                sig = sig + ", " + cg_c_type(g, params[pj]);
+                pj = pj + 1;
+            }
+            g = cg_emit(g, "typedef " + cg_c_type(g, ret) + " (*" + infer_mangle_type(ft) + ")(" + sig + ");");
+            g = cg_emit(g, "typedef struct { " + infer_mangle_type(ft) + " fn; void *env; } " + cg_fn_closure_name(ft) + ";");
+        }
+        fi = fi + 1;
+    }
+    return g;
+}
+
 fn cg_generate(g0: HCodegen, prog: Node) -> str {
     let mut g: HCodegen = g0;
     // #47 backtraces: the debug flag is a single #define at the
@@ -11652,22 +11722,7 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
     // fn type through c_type. One trampoline typedef (the env
     // pointer first) + one closure-struct typedef per fn type;
     // the closure struct is what c_type returns for a fn type.
-    let fns: [str] = cg_sorted_mode(g.fn_types, 3);
-    let mut fi: int = 0;
-    while fi < len(fns) {
-        let ft: str = fns[fi];
-        let params: [str] = fn_type_params(ft);
-        let ret: str = fn_type_ret(ft);
-        let mut sig: str = "void *";
-        let mut pj: int = 0;
-        while pj < len(params) {
-            sig = sig + ", " + cg_c_type(g, params[pj]);
-            pj = pj + 1;
-        }
-        g = cg_emit(g, "typedef " + cg_c_type(g, ret) + " (*" + infer_mangle_type(ft) + ")(" + sig + ");");
-        g = cg_emit(g, "typedef struct { " + infer_mangle_type(ft) + " fn; void *env; } " + cg_fn_closure_name(ft) + ";");
-        fi = fi + 1;
-    }
+    g = cg_emit_fn_typedefs(g, false);
     // Enums: non-payload enums as C enums, in program order.
     let mut i: int = 0;
     while i < len(g.enum_names) {
@@ -11966,6 +12021,7 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
     if emitted_any {
         g = cg_emit_raw(g, "");
     }
+    g = cg_emit_fn_typedefs(g, true);
     // Per-struct array helpers: free / get / set / get_fast /
     // set_fast / push. Skipped in freestanding mode: arrays
     // cannot exist there, and the helpers use memset/free/
@@ -12310,6 +12366,15 @@ fn cg_generic_bindings(g: HCodegen, tmpl: [str], base: str, call: Node) -> CGBin
                             names = u.names;
                             types = u.types;
                         }
+                    } else if kid.kind == 61 || kid.label == "spread_pack" {
+                        // Top-500 #485: spread pack binds from
+                        // the whole array type.
+                        let u: UOut = unify("[" + var_elem + "]", cg_expr_type(g, kid), names, types);
+                        if !u.ok {
+                            return CGBind { ok: false, mangled: "", names: names, types: types };
+                        }
+                        names = u.names;
+                        types = u.types;
                     } else {
                         let u: UOut = unify(var_elem, cg_expr_type(g, kid), names, types);
                         if !u.ok {

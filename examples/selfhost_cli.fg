@@ -716,7 +716,7 @@ fn cache_store(fp: str, path: str, c: str) -> int {
 // calls it exactly once per file (main + each import).
 fn parse_src(src: str) -> Node {
     let lx: LexOut = lex(src);
-    let hp: HParser = HParser { kinds: lx.kinds, texts: lx.texts, lines: lx.lines, cols: lx.cols, pos: 0, has_nul: lx.has_nul };
+    let hp: HParser = HParser { kinds: lx.kinds, texts: lx.texts, lines: lx.lines, cols: lx.cols, pos: 0, has_nul: lx.has_nul, async_ret: "", async_counter: 0 };
     let prog: POut = parse_program(hp);
     return prog.n;
 }

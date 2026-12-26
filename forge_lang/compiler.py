@@ -1,6 +1,8 @@
 """Qasida compiler driver: source -> imports -> checked AST -> C -> binary."""
 
+import hashlib
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -135,6 +137,11 @@ def compile_file(path, mode="safe", require_main=True, debug=False, freestanding
           dump_capabilities=dump_capabilities,
           target=make_target(target, mode=mode, debug=debug,
                              freestanding=freestanding))
+    if os.environ.get("QASIDA_CONST_FOLD") == "1":
+        # Top-500 #410: opt-in constant folding (default emit
+        # stays byte-identical to the hosted compiler).
+        from .constfold import fold_constants
+        fold_constants(program)
     types = infer_types(program)
     return generate(program, types, mode=mode, debug=debug, freestanding=freestanding,
                     no_bounds_checks=no_bounds_checks,
@@ -408,9 +415,17 @@ def _cc_flags(mode, portable=False):
     # machine, not the target — so MinGW never gets it, in either
     # mode (the fast-mode carve-out, extended to safe by Fix 3).
     march = [] if (portable or _is_mingw()) else ["-march=native"]
+    # Top-500 #180: deterministic float mode. QASIDA_STRICT_FLOAT=1
+    # pins strict IEEE evaluation — no FMA contraction, no
+    # fast-math reassociation — so native results match the WASM
+    # backend's f64 semantics bit for bit. (CUDA already builds
+    # with -fmad=false for the same reason.)
+    strict = (["-ffp-contract=off", "-fno-fast-math",
+               "-fno-unsafe-math-optimizations"]
+              if os.environ.get("QASIDA_STRICT_FLOAT") == "1" else [])
     if mode == "fast":
-        return [_cc(), "-O3"] + march + ["-std=gnu11", "-Wall", "-Wno-unused-function", "-pthread"]
-    return [_cc(), "-O2"] + march + ["-std=gnu11", "-Wall", "-Wextra", "-Wno-unused-function", "-pthread"]
+        return [_cc(), "-O3"] + march + strict + ["-std=gnu11", "-Wall", "-Wno-unused-function", "-pthread"]
+    return [_cc(), "-O2"] + march + strict + ["-std=gnu11", "-Wall", "-Wextra", "-Wno-unused-function", "-pthread"]
 
 
 def build(source_path, output_path, mode="safe", keep_c=None, debug=False, freestanding=False,
@@ -463,10 +478,42 @@ def build(source_path, output_path, mode="safe", keep_c=None, debug=False, frees
             # cannot link under -nostdlib). -nostdlib is the link
             # half; -ffreestanding is the compile half.
             flags = [f for f in flags if f != "-pthread"] + ["-nostdlib", "-ffreestanding"]
+        # Top-500 #420: binary cache. A repeat build of identical
+        # emitted C with identical flags copies the cached binary
+        # instead of paying cc again (the COMPILE_TIME.md T3 wall:
+        # warm emit ~36 ms, warm build ~383 ms, mostly cc).
+        # Keyed on the full C source + flags + link environment;
+        # skipped for freestanding/debug/external-link builds and
+        # with QASIDA_NO_BIN_CACHE=1.
+        cache_path = None
+        if (not freestanding and not debug and not link_libs
+                and not lib_dirs and not include_dirs
+                and os.environ.get("QASIDA_NO_BIN_CACHE") != "1"):
+            key_src = "\0".join(
+                [c_source, " ".join(flags), str(blas),
+                 os.environ.get("QASIDA_HAVE_OPENSSL", ""),
+                 os.environ.get("QASIDA_NO_OPENSSL", ""),
+                 os.environ.get("QASIDA_BLAS", "")])
+            digest = hashlib.sha256(key_src.encode()).hexdigest()
+            cache_dir = os.environ.get(
+                "QASIDA_BIN_CACHE_DIR",
+                os.path.join(os.path.expanduser("~"), ".cache",
+                             "qasida", "bin"))
+            cache_path = os.path.join(cache_dir, digest)
+            if os.path.isfile(cache_path):
+                shutil.copyfile(cache_path, output_path)
+                os.chmod(output_path, 0o755)
+                return output_path
         _compile_c(flags, output_path, c_path,
                    freestanding=freestanding, print_warnings=True,
                    link_libs=link_libs, lib_dirs=lib_dirs,
                    include_dirs=include_dirs, blas=blas)
+        if cache_path is not None:
+            try:
+                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                shutil.copyfile(output_path, cache_path)
+            except OSError:
+                pass  # cache is an optimisation, never a failure
     finally:
         if cleanup:
             try:

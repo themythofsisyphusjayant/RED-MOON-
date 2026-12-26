@@ -738,6 +738,15 @@ class CheckerStmtMixin:
 
 
     def _check_return(self, stmt):
+        if self.current_ret == "\x00infer":
+            # Syntax-sugar batch: record the return type for
+            # lambda return inference (see check_lambda).
+            if stmt.expr is None:
+                self._ret_infer_stack[-1].append(("void", stmt))
+            else:
+                t = self.check_expr(stmt.expr)
+                self._ret_infer_stack[-1].append((t, stmt.expr))
+            return
         if self.current_ret == "void":
             if stmt.expr is not None:
                 raise ForgeError("void function cannot return a value; "
@@ -1070,6 +1079,7 @@ _STMT_HANDLERS = {
     A.If: CheckerStmtMixin._check_if,
     A.While: CheckerStmtMixin._check_while,
     A.For: CheckerStmtMixin._check_for,
+    A.ParallelFor: CheckerStmtMixin._check_for,
     A.Break: CheckerStmtMixin._check_break,
     A.Continue: CheckerStmtMixin._check_continue,
     A.Defer: CheckerStmtMixin._check_defer,

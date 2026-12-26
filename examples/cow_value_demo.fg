@@ -1,0 +1,23 @@
+import "cow.fg";
+
+fn main() {
+    let c = cow_new([1, 2]);
+    let d = cow_clone(c);
+    println(cow_is_shared(c));
+    let e = cow_push(d, 3);
+    println(cow_len(c));
+    println(cow_len(e));
+    println(cow_get(e, 2));
+    let f = cow_set(e, 0, 99);
+    println(cow_get(c, 0));
+    println(cow_get(f, 0));
+    let x = cowf_new([1.5, 2.5]);
+    let y = cowf_clone(x);
+    let z = cowf_set(y, 0, 9.5);
+    println(cowf_get(x, 0));
+    println(cowf_get(z, 0));
+    let a = [1, 2];
+    let mut b = a;
+    b[0] = 77;
+    println(a[0]);
+}

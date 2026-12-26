@@ -1,0 +1,57 @@
+// Qasida — kernel core dumps (Top-500 #390).
+// Import with: import "coredump.fg";
+// Freestanding-friendly QCD1 format writer (pure int arrays):
+// magic, version, cause, pc, sp, registers, memory regions,
+// byte-sum checksum. Reader: tools/read_coredump.py.
+
+fn cd_push_u32(out: [int], v: int) -> [int] {
+    let mut m: [int] = out;
+    push(m, v % 256);
+    push(m, v / 256 % 256);
+    push(m, v / 65536 % 256);
+    push(m, v / 16777216 % 256);
+    return m;
+}
+
+fn cd_checksum(bytes: [int]) -> int {
+    let mut s: int = 0;
+    let mut i: int = 0;
+    while i < len(bytes) {
+        s = (s + bytes[i]) % 4294967296;
+        i = i + 1;
+    }
+    return s;
+}
+
+fn coredump_build(cause: int, pc: int, sp: int, regs: [int], regions_base: [int], regions_data: [[int]]) -> [int] {
+    let mut out: [int] = [81, 67, 68, 49];
+    out = cd_push_u32(out, 1);
+    out = cd_push_u32(out, cause);
+    out = cd_push_u32(out, pc);
+    out = cd_push_u32(out, sp);
+    out = cd_push_u32(out, len(regs));
+    let mut i: int = 0;
+    while i < len(regs) {
+        out = cd_push_u32(out, regs[i]);
+        i = i + 1;
+    }
+    out = cd_push_u32(out, len(regions_base));
+    let mut r: int = 0;
+    while r < len(regions_base) {
+        out = cd_push_u32(out, regions_base[r]);
+        out = cd_push_u32(out, len(regions_data[r]));
+        let mut j: int = 0;
+        while j < len(regions_data[r]) {
+            push(out, regions_data[r][j] % 256);
+            j = j + 1;
+        }
+        r = r + 1;
+    }
+    let sum: int = cd_checksum(out);
+    out = cd_push_u32(out, sum);
+    return out;
+}
+
+fn coredump_write(path: str, cause: int, pc: int, sp: int, regs: [int], regions_base: [int], regions_data: [[int]]) -> bool {
+    return write_bytes(path, coredump_build(cause, pc, sp, regs, regions_base, regions_data));
+}

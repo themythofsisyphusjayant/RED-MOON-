@@ -1,0 +1,35 @@
+import "iter.fg";
+
+fn sum_generic<T>(xs: [T], zero: T) -> T {
+    let mut total: T = zero;
+    let mut i: int = 0;
+    while i < len(xs) {
+        total = total + xs[i];
+        i = i + 1;
+    }
+    return total;
+}
+
+fn main() {
+    let mut xs: [int] = [];
+    let mut i: int = 0;
+    while i < 100000 {
+        push(xs, i % 97);
+        i = i + 1;
+    }
+    let t0: int = clock_micros();
+    let mut hand: int = 0;
+    let mut j: int = 0;
+    while j < len(xs) {
+        hand = hand + xs[j];
+        j = j + 1;
+    }
+    let t1: int = clock_micros();
+    let generic: int = sum_generic(xs, 0);
+    let t2: int = clock_micros();
+    let via_iter: int = it_sum(it_new(xs));
+    let t3: int = clock_micros();
+    println(hand == generic && generic == via_iter);
+    println(hand);
+    println(t1 - t0 >= 0 && t2 - t1 >= 0 && t3 - t2 >= 0);
+}

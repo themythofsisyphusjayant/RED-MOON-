@@ -1,0 +1,83 @@
+// Qasida — dynamic tracing probes (Top-500 #398).
+// Import with: import "traceprobe.fg";
+// Named probes enabled/disabled at runtime without rebuilding;
+// disabled = one array read, enabled counts hits. Native side:
+// tools/qasida_probe.h emits real USDT (.note.stapsdt) probes.
+
+struct Probes {
+    names: [str];
+    enabled: [bool];
+    hits: [int];
+}
+
+fn probe_new() -> Probes {
+    return Probes { names: [], enabled: [], hits: [] };
+}
+
+fn probe_find(p: Probes, name: str) -> int {
+    let mut i: int = 0;
+    while i < len(p.names) {
+        if p.names[i] == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn probe_register(p: Probes, name: str) -> (int, Probes) {
+    let mut m: Probes = p;
+    let found: int = probe_find(m, name);
+    if found != 0 - 1 {
+        return (found, m);
+    }
+    let id: int = len(m.names);
+    push(m.names, name);
+    push(m.enabled, false);
+    push(m.hits, 0);
+    return (id, m);
+}
+
+fn probe_enable(p: Probes, name: str) -> Probes {
+    let mut m: Probes = p;
+    let id: int = probe_find(m, name);
+    if id != 0 - 1 {
+        m.enabled[id] = true;
+    }
+    return m;
+}
+
+fn probe_disable(p: Probes, name: str) -> Probes {
+    let mut m: Probes = p;
+    let id: int = probe_find(m, name);
+    if id != 0 - 1 {
+        m.enabled[id] = false;
+    }
+    return m;
+}
+
+fn probe_is_enabled(p: Probes, name: str) -> bool {
+    let id: int = probe_find(p, name);
+    return id != 0 - 1 && p.enabled[id];
+}
+
+fn probe_fire(p: Probes, name: str) -> Probes {
+    let mut m: Probes = p;
+    let id: int = probe_find(m, name);
+    if id != 0 - 1 && m.enabled[id] {
+        m.hits[id] = m.hits[id] + 1;
+    }
+    return m;
+}
+
+fn probe_hits(p: Probes, name: str) -> int {
+    let id: int = probe_find(p, name);
+    if id == 0 - 1 {
+        return 0 - 1;
+    }
+    return p.hits[id];
+}
+
+fn probe_count(p: Probes) -> int {
+    return len(p.names);
+}

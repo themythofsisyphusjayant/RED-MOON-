@@ -5,7 +5,7 @@ checked Qasida program. This is a real backend, not the old stub:
 it walks the AST (like codegen_rv.py) and translates the user's
 program instead of returning a canned string.
 
-v1 subset (everything else is a NAMED ForgeError, never a silent
+Subset (everything else is a NAMED ForgeError, never a silent
 miscompile):
 - Top level: plain non-generic functions; `fn main()` required.
 - Types: int, float, bool, [int], [float], void. No strings (except
@@ -30,6 +30,8 @@ miscompile):
 - fma contraction: the notebook and build_cuda pass -fmad=false
   to nvcc, so GPU results match the CPU reference bit-exactly
   (same per-element summation order, no fused multiply-add).
+- Math builtins sqrt/exp/log/sin/cos/tan/pow/abs lower to
+  device math inside kernels and libm on the host (#439).
 - Hosted compiler: NOT mirrored in v1 (Python-only, like
   big32/WASM — the hosted driver already defers emit-cuda).
 
@@ -51,6 +53,7 @@ PREAMBLE = r'''#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <math.h>
 #include <cuda_runtime.h>
 
 /* Every CUDA call is checked (the old stub left them unchecked). */
@@ -337,10 +340,15 @@ class CudaGen:
                 else:
                     walk_expr(expr.base)
             elif isinstance(expr, A.Call):
-                # Calls are rejected by the checker in kernel bodies;
-                # this is defense in depth.
-                self._err("function calls are not supported inside "
-                          "'parallel for' in v1", expr)
+                if expr.name in ("sqrt", "exp", "log", "sin", "cos",
+                                 "tan", "pow", "abs"):
+                    for a in expr.args:
+                        walk_expr(a)
+                else:
+                    # Other calls are rejected by the checker in
+                    # kernel bodies; this is defense in depth.
+                    self._err("function calls are not supported inside "
+                              "'parallel for' in v1", expr)
             elif isinstance(expr, A.MethodCall):
                 self._err("method calls are not supported inside "
                           "'parallel for' in v1", expr)
@@ -499,6 +507,11 @@ class CudaGen:
         if isinstance(node, A.Call):
             if node.name == "len":
                 return "int"
+            if node.name in ("sqrt", "exp", "log", "sin", "cos",
+                             "tan", "pow"):
+                return "float"
+            if node.name == "abs":
+                return self._expr_type(node.args[0], ftypes, fn)
             if node.name in self.funcs:
                 return self.funcs[node.name].ret
             self._err(
@@ -642,6 +655,18 @@ class CudaGen:
                 if len(node.args) != 1 or not isinstance(node.args[0], A.Var):
                     self._err("len() takes one array variable in v1", node)
                 return f"{node.args[0].name}.len"
+            if node.name in ("sqrt", "exp", "log", "sin", "cos",
+                             "tan", "pow", "abs"):
+                # Top-500 #439: device/host math builtins. abs is
+                # llabs for int, fabs for float; the rest are the
+                # double-precision libm/device functions.
+                args = [self.gen_expr(a, mode) for a in node.args]
+                if node.name == "abs":
+                    at = self._expr_type(node.args[0],
+                                         self._scope_flat(), self.fn)
+                    fn_name = "llabs" if at == "int" else "fabs"
+                    return f"{fn_name}({args[0]})"
+                return f"{node.name}({', '.join(args)})"
             if node.name in self.funcs:
                 if mode == "kernel":
                     self._err("function calls are not supported inside "

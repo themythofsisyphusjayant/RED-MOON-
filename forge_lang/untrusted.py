@@ -43,7 +43,7 @@ SINKS = {
     "run_command", "run_command_argv", "write_file", "write_bytes", "rename",
     "mkdir", "symlink", "chmod", "chown", "http_respond",
     "http_respond_status", "mmap_set", "mmap_set32",
-    "poke32", "csr_write", "ecall", "ecall3",
+    "poke32", "csr_write", "ecall", "ecall3", "sbi_call",
 }
 
 ENDORSE = {"endorse", "endorse_with_human"}

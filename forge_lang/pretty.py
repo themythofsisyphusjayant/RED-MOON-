@@ -64,6 +64,8 @@ def fmt_expr(expr, parent_prec=0):
         return f"{fmt_expr(expr.base, 99)}.{expr.index}"
     if isinstance(expr, A.RangeLit):
         return f"{fmt_expr(expr.start, 99)}..{fmt_expr(expr.end, 99)}"
+    if isinstance(expr, A.Spread):
+        return f"...{fmt_expr(expr.expr, 99)}"
     if isinstance(expr, A.NamedArg):
         # Top-500 #105: a named argument prints `name: value`
         # with the same ": " the struct-literal printer uses.

@@ -261,6 +261,11 @@ class Infer:
         # names first, so only valid programs reach here.
         return self.walk_expr(expr.expr)
 
+    def _walk_spread(self, expr):
+        # Top-500 #485: the spread node's type is its
+        # array's type.
+        return self.set(expr, self.walk_expr(expr.expr))
+
 
     def _walk_int_lit(self, expr):
         return self.set(expr, "int")
@@ -513,7 +518,10 @@ class Infer:
                 pt = next((ptype for pn, ptype in params if pn == a.name), None)
                 out.append((a.expr, pt))
             else:
-                if variadic >= 0 and pos >= variadic:
+                if isinstance(a, A.Spread) and variadic >= 0:
+                    # Top-500 #485: spread pack is [elem].
+                    pt = params[variadic][1]
+                elif variadic >= 0 and pos >= variadic:
                     pt = elem
                 else:
                     pt = params[pos][1] if pos < len(params) else None
@@ -552,6 +560,7 @@ def infer_types(program):
 
 _EXPR_WALKERS = {
     A.NamedArg: Infer._walk_named_arg,
+    A.Spread: Infer._walk_spread,
     A.IntLit: Infer._walk_int_lit,
     A.FloatLit: Infer._walk_float_lit,
     A.StrLit: Infer._walk_str_lit,
@@ -580,7 +589,8 @@ _BUILTIN_RET_TYPES = {
         "parse_int", "run_command", "run_command_argv", "alloc_count", "free_count",
         "arr_alloc_count", "arr_free_count", "refcount", "weak_new",
         "mmap_open", "mmap_get", "mmap_grow", "mmap_get32", "peek32",
-        "csr_read", "ecall", "ecall3", "wrapping_add", "wrapping_sub",
+        "csr_read", "ecall", "ecall3", "sbi_call", "sbi_last_value",
+        "wrapping_add", "wrapping_sub",
         "wrapping_mul", "wrapping_neg", "stat_mode", "stat_uid", "stat_gid",
         "str_compare", "http_listen", "http_accept", "http_respond",
         "http_respond_status", "http_close",

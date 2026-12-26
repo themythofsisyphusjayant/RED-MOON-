@@ -1708,7 +1708,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self.lines.append("/* qasida: no-bounds-checks */")
         if self.no_overflow_checks:
             self.lines.append("/* qasida: no-overflow-checks */")
-        self._emit_fn_typedefs()
+        self._emit_fn_typedefs(deferred=False)
         self.structs = {
             sd.name: dict(sd.fields)
             for sd in (getattr(self.program, "structs", None) or [])
@@ -1716,6 +1716,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         }
         self._emit_enums_and_unions()
         opaque_traits = self._emit_composite_types()
+        self._emit_fn_typedefs(deferred=True)
         self._emit_struct_array_helpers()
         self._emit_func_prototypes()
         self._emit_opaque_helpers(opaque_traits)
@@ -1763,10 +1764,36 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             handle_proof_error("generate:analyze_ivdep", exc)
             self._ivdep_loops = set()
 
-    def _emit_fn_typedefs(self):
+    def _fn_typedef_early(self, t):
+        """True when type t's C name is already defined right
+        after the runtime header (syntax-sugar batch): scalars,
+        str, void, arrays of those, and fn types over those.
+        A fn typedef mentioning a struct/tuple/enum/union/
+        nested-array type must wait until the composite types
+        are emitted -- before this split, a lambda returning
+        a struct (or Option<T>, or a tuple) emitted its
+        closure typedef before the struct definition and the
+        C compiler rejected the program."""
+        from .fntypes import fn_parts, is_fn_type
+        if t in ("int", "float", "bool", "str", "void", "never"):
+            return True
+        if is_fn_type(t):
+            params, ret = fn_parts(t)
+            return all(self._fn_typedef_early(x)
+                       for x in params + [ret])
+        if t.startswith("[") and t.endswith("]") and ";" not in t:
+            inner = t[1:-1]
+            return inner in ("int", "float", "bool", "str")
+        return False
+
+    def _emit_fn_typedefs(self, deferred=False):
         from .fntypes import find_fn_types, fn_c_name, fn_closure_name, fn_parts
         for ft in find_fn_types(self.program, list(self._types.values())):
             params, ret = fn_parts(ft)
+            early = all(self._fn_typedef_early(x)
+                        for x in params + [ret])
+            if early == deferred:
+                continue
             sig_params = ", ".join(["void *"] + [self._c_type(p) for p in params])
             self.emit(f"typedef {self._c_type(ret)} (*{fn_c_name(ft)})({sig_params});")
             self.emit(f"typedef struct {{ {fn_c_name(ft)} fn; void *env; }} {fn_closure_name(ft)};")

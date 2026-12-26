@@ -1,0 +1,30 @@
+import "asyncrt.fg";
+
+async fn worker(t: int) -> int {
+    let mut i: int = 0;
+    while i < 5 {
+        let done: int = await aw_sleep(1);
+        i = i + 1;
+        println(i);
+    }
+    return i;
+}
+
+fn main() {
+    let tok: CancelToken = ct_new();
+    println(ct_is_cancelled(tok));
+    let g: Generator<int> = worker(0);
+    let mut o: Option<int> = worker_next(g);
+    let mut steps: int = 0;
+    while o.present && steps < 3 {
+        o = worker_next(g);
+        steps = steps + 1;
+    }
+    ct_cancel(tok);
+    println(ct_is_cancelled(tok));
+    if ct_is_cancelled(tok) {
+        println("cancelled");
+    } else {
+        println("completed");
+    }
+}

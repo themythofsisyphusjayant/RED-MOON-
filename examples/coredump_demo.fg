@@ -1,0 +1,12 @@
+import "coredump.fg";
+
+fn main() {
+    let regs: [int] = [1, 2, 3, 305419896];
+    let bases: [int] = [4096, 8192];
+    let regions: [[int]] = [[72, 101, 108, 108, 111], [1, 2, 3]];
+    let ok = coredump_write("/tmp/qasida_coredump_demo.qcd", 11, 4660, 57344, regs, bases, regions);
+    println(ok);
+    let bytes = coredump_build(11, 4660, 57344, regs, bases, regions);
+    println(len(bytes));
+    println(bytes[0]);
+}

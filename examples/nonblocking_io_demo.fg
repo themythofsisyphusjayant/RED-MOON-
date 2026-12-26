@@ -1,0 +1,41 @@
+import "asyncrt.fg";
+
+fn writer(n: int) {
+    let start: int = clock_micros();
+    while clock_micros() - start < 200000 {
+    }
+    let ok: bool = write_file("/tmp/qasida_nb_io.txt", "file-ready");
+}
+
+fn client(n: int) {
+    let body: str = http_get("http://127.0.0.1:19871/ping");
+    let ok: bool = write_file("/tmp/qasida_nb_net.txt", body);
+}
+
+fn main() {
+    let stale: bool = write_file("/tmp/qasida_nb_io.txt", "stale");
+    let fd: int = http_listen(19871);
+    println(nb_accept(fd));
+    scope {
+        spawn writer(1);
+        spawn client(1);
+        let mut polls: int = 0;
+        let mut client_fd: int = 0 - 1;
+        while client_fd < 0 {
+            client_fd = nb_accept(fd);
+            polls = polls + 1;
+        }
+        let req: str = http_read_request(client_fd);
+        println(http_get_path(req));
+        let sent: int = http_respond(client_fd, "pong");
+        let mut ready: bool = false;
+        while !ready {
+            ready = nb_read_file("/tmp/qasida_nb_io.txt") == "file-ready";
+            polls = polls + 1;
+        }
+        println(polls > 0);
+    }
+    println(nb_read_file("/tmp/qasida_nb_io.txt"));
+    println(nb_read_file("/tmp/qasida_nb_net.txt"));
+    println(http_close(fd));
+}

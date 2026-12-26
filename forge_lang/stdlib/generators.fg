@@ -46,4 +46,50 @@ struct Generator<T> {
     slots_i: [int];
     slots_s: [str];
     slots_b: [bool];
+    // Top-500 #261: storage for one nested generator (the
+    // await / for-await desugar's callee), so an async fn can
+    // suspend while its callee's state survives in these
+    // arrays. Empty until the first await.
+    sub_kind: int;
+    sub_i: [int];
+    sub_s: [str];
+    sub_b: [bool];
+    sub2_kind: int;
+    sub2_i: [int];
+    sub2_s: [str];
+    sub2_b: [bool];
+    sub3_kind: int;
+    sub3_i: [int];
+    sub3_s: [str];
+    sub3_b: [bool];
+}
+
+fn gen_zeros_i(n: int) -> [int] {
+    let mut a: [int] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(a, 0);
+        i = i + 1;
+    }
+    return a;
+}
+
+fn gen_zeros_s(n: int) -> [str] {
+    let mut a: [str] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(a, "");
+        i = i + 1;
+    }
+    return a;
+}
+
+fn gen_zeros_b(n: int) -> [bool] {
+    let mut a: [bool] = [];
+    let mut i: int = 0;
+    while i < n {
+        push(a, false);
+        i = i + 1;
+    }
+    return a;
 }

@@ -1,0 +1,12 @@
+fn compute() -> float {
+    let a: float = 0.1 + 0.2;
+    let b: float = a * 3.0 - 0.9;
+    let c: float = b / 7.0 + 1.0 / 3.0;
+    return c;
+}
+
+fn main() -> int {
+    let v: float = compute();
+    println(v);
+    return (v * 1000000000000.0) as int % 1000000007;
+}

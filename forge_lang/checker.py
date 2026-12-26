@@ -278,6 +278,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         # param scope is pushed, so a name resolving to a scope
         # at index < boundary is a capture of that lambda.
         self._lambda_frames = []
+        # Syntax-sugar batch: return-type inference frames
+        # for lambdas with an omitted `-> R` (the #482/#483/
+        # #485/#488 desugar target). Each frame collects
+        # (type, expr) per return statement; current_ret is
+        # the sentinel below while such a lambda is checked.
+        self._ret_infer_stack = []
         self.unresolved = {}  # (scope id, name) -> Let node, for empty
         # array literals whose element type no later use has fixed yet.
 
@@ -3937,7 +3943,13 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     "(one parallel level per kernel; use a serial for "
                     "for the inner loop)",
                     node.line, node.col)
-            if isinstance(node, (A.Call, A.MethodCall, A.IndirectCall)):
+            if isinstance(node, A.Call) and node.name in (
+                    "sqrt", "exp", "log", "sin", "cos", "tan",
+                    "pow", "abs"):
+                # Top-500 #439: pure math builtins are per-thread
+                # safe and lower to device math in CUDA kernels.
+                pass
+            elif isinstance(node, (A.Call, A.MethodCall, A.IndirectCall)):
                 name = getattr(node, "name", None) or getattr(node, "method", None) or "?"
                 raise ForgeError(
                     "function calls are not supported inside 'parallel "
@@ -5134,6 +5146,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
     def _check_expr_try(self, expr):
         t = self.check_expr(expr.expr)
         ret = self.current_ret
+        if ret == "\x00infer":
+            raise ForgeError(
+                "? needs a declared return type to match "
+                "against; it cannot be used inside a lambda "
+                "or block expression whose return type is "
+                "inferred in v1", expr.line, expr.col)
         g = parse_generic(t)
         rg = parse_generic(ret)
         if g is not None and g[0] == "Option" and rg is not None and rg[0] == "Option":
@@ -5206,6 +5224,79 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
     def _check_expr_call(self, expr):
         return self.check_call(expr)
 
+    def _check_expr_spread(self, expr):
+        # Top-500 #485: a Spread node is only consumed by
+        # the variadic call path; anywhere else (method or
+        # indirect call, builtin, fixed-arity function,
+        # named argument) it is this named error.
+        raise ForgeError(
+            "spread (...expr) is only supported as the "
+            "last argument of a variadic function in v1",
+            expr.line, expr.col)
+
+
+    def _infer_lambda_ret(self, expr, frame):
+        """Syntax-sugar batch: infer an omitted lambda return
+        type from its return statements. All value returns
+        must agree (exact type, with the usual literal/empty-
+        array adaptation); mixing bare and value returns, or
+        disagreeing types, is a named error asking for an
+        explicit `-> R`. No returns means void."""
+        candidate = None
+        candidate_expr = None
+        for t, rexpr in frame:
+            if t == "void":
+                if candidate is not None:
+                    raise ForgeError(
+                        "lambda mixes bare return with return "
+                        f"of {candidate}; add an explicit "
+                        "return type (-> R)",
+                        rexpr.line, rexpr.col)
+                candidate = "void"
+                continue
+            if candidate == "void":
+                raise ForgeError(
+                    "lambda mixes bare return with return "
+                    f"of {t}; add an explicit return type "
+                    "(-> R)", rexpr.line, rexpr.col)
+            if candidate is None or t == "never":
+                if candidate is None:
+                    candidate, candidate_expr = t, rexpr
+                continue
+            if t == candidate:
+                continue
+            if t == "[?]" and candidate.startswith("["):
+                continue
+            if candidate == "[?]" and t.startswith("["):
+                candidate, candidate_expr = t, rexpr
+                continue
+            if self.accepts(t, candidate, rexpr):
+                continue
+            if self.accepts(candidate, t, candidate_expr):
+                candidate, candidate_expr = t, rexpr
+                continue
+            raise ForgeError(
+                f"lambda return type cannot be inferred: "
+                f"returns {candidate} and {t}; add an "
+                f"explicit return type (-> R)",
+                rexpr.line, rexpr.col)
+        ret = candidate if candidate is not None else "void"
+        if ret == "[?]":
+            raise ForgeError(
+                "lambda return type cannot be inferred from "
+                "an empty array literal; add an explicit "
+                "return type (-> R)", expr.line, expr.col)
+        if ret != "void" and ret != "never":
+            if not expr.body.stmts or not isinstance(
+                    expr.body.stmts[-1], A.Return):
+                if not self._body_diverges(expr.body):
+                    raise ForgeError(
+                        f"lambda returns {ret} but its body "
+                        f"does not end with a return; add a "
+                        f"return statement of type {ret} at "
+                        f"the end of the lambda",
+                        expr.line, expr.col)
+        return ret
 
     def check_lambda(self, expr):
         """Check a lambda expression (Top-500 #101, CL-C1).
@@ -5244,8 +5335,13 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                  self.branch_depth, self.moved, self.moved_fields,
                  self.pinned, self.loop_vars, self._for_iterables,
                  self.unresolved, self.label_stack, self._loop_info)
+        infer_frame = None
+        if getattr(expr, "ret_omitted", False):
+            infer_frame = []
+            self._ret_infer_stack.append(infer_frame)
         try:
-            self.current_ret = expr.ret
+            self.current_ret = ("\x00infer" if infer_frame is not None
+                                else expr.ret)
             self.current_fn = None
             self.loop_depth = 0
             self.branch_depth = 0
@@ -5273,6 +5369,9 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                  "literal; add an annotation, e.g. "
                                  "let x: [int] = []",
                                  let.line, let.col)
+            if infer_frame is not None:
+                expr.ret = self._infer_lambda_ret(expr,
+                                                  infer_frame)
             if expr.ret == "never":
                 if self._has_return(expr.body):
                     raise ForgeError("never lambda cannot return; "
@@ -5294,6 +5393,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             expr.fn_type = fn_type_string(expr.params, expr.ret)
             return expr.fn_type
         finally:
+            if infer_frame is not None:
+                self._ret_infer_stack.pop()
             (self.current_ret, self.current_fn, self.loop_depth,
              self.branch_depth, self.moved, self.moved_fields,
              self.pinned, self.loop_vars, self._for_iterables,
@@ -5427,6 +5528,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     raise ForgeError(f"missing required argument '{params[i][0]}' of '{call.name}'",
                                      call.line, call.col)
             pack = pos[n_fixed:]
+            if len(pack) == 1 and isinstance(pack[0], A.Spread):
+                # Top-500 #485: `f(...xs)` -- the spread
+                # array is the pack value itself.
+                resolved.append(pack[0].expr)
+                return resolved
             if pack:
                 pline, pcol = pack[0].line, pack[0].col
             else:
@@ -5819,4 +5925,5 @@ _EXPR_CHECKERS = {
     A.IndirectCall: Checker._check_expr_indirect_call,
     A.Lambda: Checker._check_expr_lambda,
     A.Call: Checker._check_expr_call,
+    A.Spread: Checker._check_expr_spread,
 }

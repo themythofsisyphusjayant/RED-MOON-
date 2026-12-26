@@ -53,6 +53,19 @@ GEN_STRUCT_FIELDS = {
     "slots_i": "[int]",
     "slots_s": "[str]",
     "slots_b": "[bool]",
+    # Top-500 #261: one nested generator's storage (await).
+    "sub_kind": "int",
+    "sub_i": "[int]",
+    "sub_s": "[str]",
+    "sub_b": "[bool]",
+    "sub2_kind": "int",
+    "sub2_i": "[int]",
+    "sub2_s": "[str]",
+    "sub2_b": "[bool]",
+    "sub3_kind": "int",
+    "sub3_i": "[int]",
+    "sub3_s": "[str]",
+    "sub3_b": "[bool]",
 }
 GEN_STRUCT_TPARAMS = ["T"]
 
@@ -132,6 +145,7 @@ class _GenTransform:
         self.next_state = 1
         self.end_state = None
         self.loop_stack = []  # (label|None, is_split, break_state, cont_state)
+        self.temp_counter = 0
 
     # ------------------------------------------------------------------
     # Entry point
@@ -141,6 +155,12 @@ class _GenTransform:
         changed = False
         for fn in self.program.funcs:
             if getattr(fn, "is_extern", False) or fn.body is None:
+                out_funcs.append(fn)
+                continue
+            if fn.params and fn.params[0][0] == "self":
+                # A method returning Generator<T> (Top-500
+                # #276 async trait) is an ordinary method
+                # returning an async fn's generator value.
                 out_funcs.append(fn)
                 continue
             has_yield, violation = self._scan_body(fn.body)
@@ -234,7 +254,8 @@ class _GenTransform:
         if params != GEN_STRUCT_TPARAMS or fields != GEN_STRUCT_FIELDS:
             raise ForgeError(
                 "Generator<T> must come from import \"generators.fg\" "
-                "(expected fields kind, cur, slots_i, slots_s, slots_b)",
+                "(expected fields kind, cur, slots_i, slots_s, slots_b, "
+                "sub_kind, sub_i, sub_s, sub_b)",
                 fn.line, fn.col)
 
     def _check_target(self, fn):
@@ -480,7 +501,13 @@ class _GenTransform:
             b = self._lookup(e.name)
             if b is None:
                 return None
-            return b[3] if b[0] == "slot" else b[1]
+            if b[0] == "slot":
+                return b[3]
+            if b[0] == "subgen":
+                return f"Generator<{b[1]}>"
+            if b[0] == "subopt":
+                return f"Option<{b[3]}>"
+            return b[1]
         if isinstance(e, A.BinOp):
             if e.op in ("==", "!=", "<", "<=", ">", ">=", "&&", "||"):
                 return "bool"
@@ -504,6 +531,14 @@ class _GenTransform:
                 return _BUILTIN_RET[e.name]
             fn = self.fn_table.get(e.name)
             if fn is None:
+                # A generator step fn `<name>_next` may not be
+                # transformed yet (Top-500 #261 await temps).
+                if e.name.endswith("_next"):
+                    base = self.fn_table.get(e.name[:-5])
+                    if base is not None:
+                        is_gen, elem = _gen_ret(base.ret)
+                        if is_gen:
+                            return f"Option<{elem}>"
                 return None
             if getattr(fn, "type_params", None):
                 return self._prove_generic_call(fn, e)
@@ -641,6 +676,149 @@ class _GenTransform:
         binding = ("slot", arr, idx, typ)
         self.scope[-1][name] = binding
         return binding
+
+    def _declare_binding(self, name, binding):
+        self.scope[-1][name] = binding
+        return binding
+
+    def _subgen_read(self, elem, line, col):
+        # Reconstruct the nested generator from g.sub_*; its
+        # own nested storage is g.sub2_*, then g.sub3_* (await
+        # chains up to 3 edges in v1, Top-500 #261).
+        def g(f):
+            return A.FieldAccess(self._gvar(line, col), f,
+                                 line, col)
+        fields = [("kind", g("sub_kind")),
+                  ("cur", _zero(elem, line, col)),
+                  ("slots_i", g("sub_i")),
+                  ("slots_s", g("sub_s")),
+                  ("slots_b", g("sub_b"))]
+        for lvl, nxt in (("sub", "sub2"), ("sub2", "sub3")):
+            fields.append((lvl + "_kind", g(nxt + "_kind")))
+            for suf in ("i", "s", "b"):
+                fields.append((f"{lvl}_{suf}",
+                               g(f"{nxt}_{suf}")))
+        fields.append(("sub3_kind", A.IntLit(0, line, col)))
+        for suf, cap in (("i", 256), ("s", 64), ("b", 64)):
+            fields.append((f"sub3_{suf}", A.Call(
+                f"gen_zeros_{suf}", [A.IntLit(cap, line, col)],
+                line, col)))
+        return A.StructLit("Generator", fields, line, col)
+
+    def _decompose(self, binding, typ, rhs, line, col):
+        # Store a Generator/Option value into lifted storage
+        # (Top-500 #261 await temps): evaluate once into a
+        # segment-local temp, then copy the fields out.
+        self.temp_counter += 1
+        tmp = f"__awt{self.temp_counter}"
+        out = [A.Let(tmp, False, typ, rhs, line, col)]
+        if binding[0] == "subgen":
+            # Index-copy slot values into the preallocated
+            # g.sub_* arrays (identity-stable, so deeper
+            # await levels persist through shared arrays).
+            levels = (("sub", "kind", "slots"),
+                      ("sub2", "sub_kind", "sub"),
+                      ("sub3", "sub2_kind", "sub2"))
+            for dst, kind_src, src in levels:
+                out.append(A.FieldAssign(
+                    A.FieldAccess(self._gvar(line, col),
+                                  dst + "_kind", line, col),
+                    A.FieldAccess(A.Var(tmp, line, col),
+                                  kind_src, line, col),
+                    line, col))
+                for suf in ("i", "s", "b"):
+                    src_f = (f"slots_{suf}" if src == "slots"
+                             else f"{src}_{suf}")
+                    iv = f"__awi{self.temp_counter}{dst}{suf}"
+                    out.append(A.Let(iv, True, "int",
+                                     A.IntLit(0, line, col),
+                                     line, col))
+                    out.append(A.While(
+                        A.BinOp("<", A.Var(iv, line, col),
+                                A.Call("len", [A.FieldAccess(
+                                    A.Var(tmp, line, col), src_f,
+                                    line, col)], line, col),
+                                line, col),
+                        A.Block([
+                            A.IndexAssign(
+                                A.Index(A.FieldAccess(
+                                    self._gvar(line, col),
+                                    f"{dst}_{suf}", line, col),
+                                    A.Var(iv, line, col),
+                                    line, col),
+                                A.Index(A.FieldAccess(
+                                    A.Var(tmp, line, col), src_f,
+                                    line, col),
+                                    A.Var(iv, line, col),
+                                    line, col),
+                                line, col),
+                            A.Assign(iv, A.BinOp(
+                                "+", A.Var(iv, line, col),
+                                A.IntLit(1, line, col),
+                                line, col), line, col),
+                        ]), line, col))
+        else:
+            out.append(self._slot_write(
+                binding[1],
+                A.FieldAccess(A.Var(tmp, line, col), "present",
+                              line, col), line, col))
+            out.append(self._slot_write(
+                binding[2],
+                A.FieldAccess(A.Var(tmp, line, col), "value",
+                              line, col), line, col))
+        return out
+
+    def _let_stmts(self, s):
+        # Shared split/inline let handling. Returns statements.
+        typ = s.ann
+        if typ is None:
+            typ = self.prove_type(s.expr)
+        if typ is None:
+            raise ForgeError(
+                f"generator local '{s.name}' needs a type annotation in v1 "
+                "(the desugar cannot infer its type from the right-hand "
+                "side)", s.line, s.col)
+        rhs = self._rewrite_expr(s.expr)
+        if s.name.startswith("__awg"):
+            is_gen, elem = _gen_ret(typ)
+            if is_gen and elem in GEN_ELEM_TYPES:
+                binding = self._declare_binding(
+                    s.name, ("subgen", elem))
+                return self._decompose(binding, typ, rhs,
+                                       s.line, s.col)
+        if s.name.startswith("__awo"):
+            g = parse_generic(typ)
+            if (g is not None and g[0] == "Option"
+                    and len(g[1]) == 1
+                    and g[1][0] in GEN_ELEM_TYPES):
+                elem = g[1][0]
+                parr, pidx = self._alloc_slot("bool")
+                varr, vidx = self._alloc_slot(elem)
+                binding = self._declare_binding(s.name, (
+                    "subopt",
+                    ("slot", parr, pidx, "bool"),
+                    ("slot", varr, vidx, elem), elem))
+                return self._decompose(binding, typ, rhs,
+                                       s.line, s.col)
+        if typ not in GEN_ELEM_TYPES:
+            raise ForgeError(
+                f"generator local '{s.name}' has type {typ}; only int, str, "
+                "and bool locals are supported in v1", s.line, s.col)
+        binding = self._declare_slot(s.name, typ, s.line, s.col)
+        return [self._slot_write(binding, rhs, s.line, s.col)]
+
+    def _assign_stmts(self, s):
+        rhs = self._rewrite_expr(s.expr)
+        b = self._lookup(s.name)
+        if b is not None and b[0] == "slot":
+            return [self._slot_write(b, rhs, s.line, s.col)]
+        if b is not None and b[0] == "subgen":
+            return self._decompose(
+                b, f"Generator<{b[1]}>", rhs, s.line, s.col)
+        if b is not None and b[0] == "subopt":
+            return self._decompose(
+                b, f"Option<{b[3]}>", rhs, s.line, s.col)
+        return [A.Assign(s.name, rhs, s.line, s.col)]
 
     # ------------------------------------------------------------------
     # Generated-node helpers (all carry the source position).
@@ -819,12 +997,8 @@ class _GenTransform:
             self._split_let(s)
             return
         if isinstance(s, A.Assign):
-            rhs = self._rewrite_expr(s.expr)
-            b = self._lookup(s.name)
-            if b is not None and b[0] == "slot":
-                self._emit(self._slot_write(b, rhs, s.line, s.col))
-            else:
-                self._emit(A.Assign(s.name, rhs, s.line, s.col))
+            for stmt in self._assign_stmts(s):
+                self._emit(stmt)
             return
         if isinstance(s, A.IndexAssign):
             self._emit(A.IndexAssign(self._rewrite_expr(s.base),
@@ -941,21 +1115,8 @@ class _GenTransform:
         self._emit(self._rewrite_stmt_generic(s))
 
     def _split_let(self, s):
-        typ = s.ann
-        if typ is None:
-            typ = self.prove_type(s.expr)
-        if typ is None:
-            raise ForgeError(
-                f"generator local '{s.name}' needs a type annotation in v1 "
-                "(the desugar cannot infer its type from the right-hand "
-                "side)", s.line, s.col)
-        if typ not in GEN_ELEM_TYPES:
-            raise ForgeError(
-                f"generator local '{s.name}' has type {typ}; only int, str, "
-                "and bool locals are supported in v1", s.line, s.col)
-        rhs = self._rewrite_expr(s.expr)
-        binding = self._declare_slot(s.name, typ, s.line, s.col)
-        self._emit(self._slot_write(binding, rhs, s.line, s.col))
+        for stmt in self._let_stmts(s):
+            self._emit(stmt)
 
     def _loop_target(self, s):
         """The state a break/continue jumps to, or None when it
@@ -1100,28 +1261,9 @@ class _GenTransform:
                 return [s]
             return self._unwind_jump(s, tgt, self.loop_stack)
         if isinstance(s, A.Let):
-            typ = s.ann
-            if typ is None:
-                typ = self.prove_type(s.expr)
-            if typ is None:
-                raise ForgeError(
-                    f"generator local '{s.name}' needs a type annotation "
-                    "in v1 (the desugar cannot infer its type from the "
-                    "right-hand side)", s.line, s.col)
-            if typ not in GEN_ELEM_TYPES:
-                raise ForgeError(
-                    f"generator local '{s.name}' has type {typ}; only int, "
-                    "str, and bool locals are supported in v1",
-                    s.line, s.col)
-            rhs = self._rewrite_expr(s.expr)
-            binding = self._declare_slot(s.name, typ, s.line, s.col)
-            return [self._slot_write(binding, rhs, s.line, s.col)]
+            return self._let_stmts(s)
         if isinstance(s, A.Assign):
-            rhs = self._rewrite_expr(s.expr)
-            b = self._lookup(s.name)
-            if b is not None and b[0] == "slot":
-                return [self._slot_write(b, rhs, s.line, s.col)]
-            return [A.Assign(s.name, rhs, s.line, s.col)]
+            return self._assign_stmts(s)
         if isinstance(s, A.IndexAssign):
             return [A.IndexAssign(self._rewrite_expr(s.base),
                                   self._rewrite_expr(s.expr),
@@ -1400,6 +1542,8 @@ class _GenTransform:
             b = self._lookup(e.name)
             if b is not None and b[0] == "slot":
                 return self._slot_read(b, e.line, e.col)
+            if b is not None and b[0] == "subgen":
+                return self._subgen_read(b[1], e.line, e.col)
             return e
         if isinstance(e, A.Lambda):
             self._push()
@@ -1434,6 +1578,26 @@ class _GenTransform:
             return A.TupleIndex(self._rewrite_expr(e.base), e.index,
                                 e.line, e.col)
         if isinstance(e, A.FieldAccess):
+            if isinstance(e.base, A.Var):
+                b = self._lookup(e.base.name)
+                if b is not None and b[0] == "subopt":
+                    if e.field == "present":
+                        return self._slot_read(b[1], e.line, e.col)
+                    if e.field == "value":
+                        return self._slot_read(b[2], e.line, e.col)
+                if b is not None and b[0] == "subgen":
+                    if e.field == "cur":
+                        return _zero(b[1], e.line, e.col)
+                    if e.field == "kind":
+                        return A.FieldAccess(
+                            self._gvar(e.line, e.col), "sub_kind",
+                            e.line, e.col)
+                    sub = {"slots_i": "sub_i", "slots_s": "sub_s",
+                           "slots_b": "sub_b"}.get(e.field)
+                    if sub is not None:
+                        return A.FieldAccess(
+                            self._gvar(e.line, e.col), sub,
+                            e.line, e.col)
             return A.FieldAccess(self._rewrite_expr(e.base), e.field,
                                  e.line, e.col)
         if isinstance(e, A.MethodCall):
@@ -1557,6 +1721,36 @@ class _GenTransform:
                 ("slots_i", A.Var("si", fn.line, fn.col)),
                 ("slots_s", A.Var("ss", fn.line, fn.col)),
                 ("slots_b", A.Var("sb", fn.line, fn.col)),
+                ("sub_kind", A.IntLit(0, fn.line, fn.col)),
+                ("sub_i", A.Call("gen_zeros_i",
+                                 [A.IntLit(256, fn.line, fn.col)],
+                                 fn.line, fn.col)),
+                ("sub_s", A.Call("gen_zeros_s",
+                                 [A.IntLit(64, fn.line, fn.col)],
+                                 fn.line, fn.col)),
+                ("sub_b", A.Call("gen_zeros_b",
+                                 [A.IntLit(64, fn.line, fn.col)],
+                                 fn.line, fn.col)),
+                ("sub2_kind", A.IntLit(0, fn.line, fn.col)),
+                ("sub2_i", A.Call("gen_zeros_i",
+                                  [A.IntLit(256, fn.line, fn.col)],
+                                  fn.line, fn.col)),
+                ("sub2_s", A.Call("gen_zeros_s",
+                                  [A.IntLit(64, fn.line, fn.col)],
+                                  fn.line, fn.col)),
+                ("sub2_b", A.Call("gen_zeros_b",
+                                  [A.IntLit(64, fn.line, fn.col)],
+                                  fn.line, fn.col)),
+                ("sub3_kind", A.IntLit(0, fn.line, fn.col)),
+                ("sub3_i", A.Call("gen_zeros_i",
+                                  [A.IntLit(256, fn.line, fn.col)],
+                                  fn.line, fn.col)),
+                ("sub3_s", A.Call("gen_zeros_s",
+                                  [A.IntLit(64, fn.line, fn.col)],
+                                  fn.line, fn.col)),
+                ("sub3_b", A.Call("gen_zeros_b",
+                                  [A.IntLit(64, fn.line, fn.col)],
+                                  fn.line, fn.col)),
             ], fn.line, fn.col), fn.line, fn.col),
         ]
         ctor = A.FuncDef(fn.name, fn.params, fn.ret, A.Block(ctor_body),
@@ -1577,11 +1771,18 @@ class _GenTransform:
         dispatch.append(A.Return(self._none_lit(fn.line, fn.col),
                                  fn.line, fn.col))
         step_body = A.Block([
+            # Mutable shadow so await temps can store the
+            # nested generator into g.sub_* fields (#261);
+            # the struct copy shares the slot arrays.
+            A.Let("g", True, fn.ret,
+                  A.Var("__g_param", fn.line, fn.col),
+                  fn.line, fn.col),
             A.While(A.BoolLit(True, fn.line, fn.col), A.Block(dispatch),
                     fn.line, fn.col, None),
             A.Return(self._none_lit(fn.line, fn.col), fn.line, fn.col),
         ])
-        step = A.FuncDef(step_name, [("g", fn.ret)], f"Option<{elem}>",
+        step = A.FuncDef(step_name, [("__g_param", fn.ret)],
+                         f"Option<{elem}>",
                          step_body, fn.line, fn.col, False, None, fn.file)
         self.fn_table[step_name] = step
         return ctor, step

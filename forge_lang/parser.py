@@ -48,6 +48,86 @@ class Parser:
         self.toks = tokens
         self.pos = 0
         self._last = len(tokens) - 1
+        # Top-500 #261: return type of the enclosing async fn
+        # (None outside one); async/await are contextual
+        # identifiers, never lexer keywords.
+        self.async_ret = None
+        self.async_counter = 0
+
+    def _at_ident(self, v, k=0):
+        t = self.peek(k)
+        return t.kind == "IDENT" and t.value == v
+
+    def _await_ahead(self, k=0):
+        # `await name(` only: a variable named await keeps
+        # parsing as before everywhere else.
+        return (self._at_ident("await", k)
+                and self.peek(k + 1).kind == "IDENT"
+                and self.peek(k + 2).kind == "OP"
+                and self.peek(k + 2).value == "(")
+
+    def _async_zero(self, line, col):
+        if self.async_ret == "str":
+            return A.StrLit("", line, col)
+        if self.async_ret == "bool":
+            return A.BoolLit(False, line, col)
+        return A.IntLit(0, line, col)
+
+    def _async_seq(self, stmts):
+        blk = A.Block(stmts)
+        blk.async_seq = True
+        return blk
+
+    def _await_seq(self, call, line, col, target):
+        # Desugar (Top-500 #261): step the callee generator;
+        # every yielded value but the last is a suspension
+        # marker (discarded), the last is the result. The
+        # outer fn yields its zero value at each suspension,
+        # so a scheduler/awaiter interleaves cooperatively.
+        if not isinstance(call, A.Call):
+            raise ForgeError(
+                "await needs a direct async function call in v1 "
+                "(await name(args))", line, col)
+        self.async_counter += 1
+        n = self.async_counter
+        g = f"__awg{n}"
+        r = f"__awr{n}"
+        o = f"__awo{n}"
+        nxt = call.name + "_next"
+        stmts = [
+            A.Let(g, False, None, call, line, col),
+            A.Let(r, True, None,
+                  A.FieldAccess(A.Var(g, line, col), "cur",
+                                line, col), line, col),
+            A.Let(o, True, None,
+                  A.Call(nxt, [A.Var(g, line, col)], line, col),
+                  line, col),
+            A.While(
+                A.FieldAccess(A.Var(o, line, col), "present",
+                              line, col),
+                A.Block([
+                    A.Assign(r, A.FieldAccess(
+                        A.Var(o, line, col), "value", line, col),
+                        line, col),
+                    A.Yield(self._async_zero(line, col),
+                            line, col),
+                    A.Assign(o, A.Call(
+                        nxt, [A.Var(g, line, col)], line, col),
+                        line, col),
+                ]), line, col),
+        ]
+        if target is None:
+            pass
+        elif target[0] == "let":
+            stmts.append(A.Let(target[1], target[2], target[3],
+                               A.Var(r, line, col), line, col))
+        elif target[0] == "assign":
+            stmts.append(A.Assign(target[1],
+                                  A.Var(r, line, col), line, col))
+        elif target[0] == "return":
+            stmts.append(A.Yield(A.Var(r, line, col), line, col))
+            stmts.append(A.Return(None, line, col))
+        return self._async_seq(stmts)
 
     def peek(self, k=0):
         idx = self.pos + k
@@ -98,6 +178,120 @@ class Parser:
         if t.kind != "IDENT":
             raise ForgeError(f"expected a name, got {self._d(t)}", t.line, t.col)
         return self.next()
+
+    # -- syntax-sugar batch (Top-500 #481-#495) helpers --
+    # No lexer change: |> ?. ?? ... are detected from the
+    # existing tokens (| + >, ? + ., ? + ?, .. + .), exactly
+    # like the variadic `...T` parameter (#106).
+
+    def _at_two_ops(self, a, b):
+        t, u = self.peek(), self.peek(1)
+        return (t.kind == "OP" and t.value == a
+                and u.kind == "OP" and u.value == b)
+
+    def _fresh_name(self, base):
+        """A generated binding name that appears nowhere in
+        the source token stream, so a desugar temporary can
+        never capture or shadow a user name."""
+        # The token-position suffix makes each desugar site's
+        # temporary unique (two destructures in one scope must
+        # not rebind one name at different types); the scan
+        # then bumps past any user name that collides. The
+        # self-hosted parser mirrors this exactly, so both
+        # generate the same names and emit identical C.
+        used = {t.value for t in self.toks if t.kind == "IDENT"}
+        i = self.pos
+        name = f"__qasida_{base}_{i}"
+        while name in used:
+            i += 1
+            name = f"__qasida_{base}_{i}"
+        return name
+
+    def expect_stmt_semi(self):
+        """Top-500 #489: a statement semicolon is optional
+        before `}` or at a line break. Same-line statements
+        still need it, so `a() b()` stays an error and no
+        ambiguity is introduced: expression continuation
+        operators and postfix chains still continue across
+        lines exactly as before (#493)."""
+        if self.at_op(";"):
+            self.next()
+            return
+        if self.at_op("}"):
+            return
+        prev = self.toks[self.pos - 1] if self.pos > 0 else self.peek()
+        if self.peek().line > prev.line:
+            return
+        self.expect_op(";")
+
+    def _apply_tail(self, body, ret, ret_omitted=False):
+        """Top-500 #487: a tail expression (no semicolon,
+        directly before `}`) in a non-void function/lambda
+        body is the implicit return value. In a void body it
+        stays an expression statement (#489). Additive only:
+        explicit `return` is unchanged, and a non-void body
+        whose last statement is not a tail expression still
+        hits the checker's missing-return error."""
+        if body.stmts and isinstance(body.stmts[-1], A.ExprStmt) \
+                and body.stmts[-1].tail:
+            last = body.stmts[-1]
+            if ret != "void" or ret_omitted:
+                body.stmts[-1] = A.Return(last.expr, last.line,
+                                          last.col)
+            else:
+                last.tail = False
+        return body
+
+    def _repos(self, node, line, col, seq):
+        """Give generated nodes (at the desugar operator's
+        exact position) unique negative columns. The hosted
+        infer pass keys types by (fn, line, col), so generated
+        nodes sharing one position would overwrite each
+        other's types; user operand nodes keep their real
+        positions. Columns never reach emitted C."""
+        import dataclasses
+        if dataclasses.is_dataclass(node):
+            if getattr(node, "line", None) == line and \
+                    getattr(node, "col", None) == col:
+                node.col = -(col * 10000 + seq[0])
+                seq[0] += 1
+            for f in dataclasses.fields(node):
+                self._repos(getattr(node, f.name), line, col, seq)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                self._repos(item, line, col, seq)
+        return node
+
+    def _iife(self, stmts, line, col):
+        """An immediately-invoked lambda with an omitted
+        return type (inferred by the checker from its
+        returns): the desugar target for #482/#483/#485/
+        #488, so no new checker/codegen node is needed and
+        both compilers inherit the semantics."""
+        lam = A.Lambda([], "void", A.Block(stmts), line, col,
+                       ret_omitted=True)
+        return self._repos(
+            A.IndirectCall(lam, [], line, col), line, col, [0])
+
+    def _reject_walrus(self, expr, what):
+        """A walrus inside a desugared operand would bind
+        inside the generated lambda, not in the enclosing
+        scope -- reject it by name instead of silently
+        changing its meaning (nested lambdas excluded)."""
+        if isinstance(expr, A.NamedExpr):
+            raise ForgeError(
+                f"walrus (:=) inside {what} is not supported "
+                f"in v1 (bind it in a let first)",
+                expr.line, expr.col)
+        if isinstance(expr, A.Lambda):
+            return
+        for v in vars(expr).values():
+            if isinstance(v, list):
+                for item in v:
+                    if hasattr(item, "__dict__"):
+                        self._reject_walrus(item, what)
+            elif hasattr(v, "__dict__"):
+                self._reject_walrus(v, what)
 
     def parse_comptime_pred(self):
         """Parse a comptime-if predicate (Top-500 #70): `||` -> `&&`
@@ -687,6 +881,15 @@ class Parser:
                 # Contracts v1: clause keywords only belong
                 # between a function's return type and its body.
                 self.parse_contract_clauses(context="placement")
+            elif (self._at_ident("async")
+                    and self.peek(1).kind == "KEYWORD"
+                    and self.peek(1).value == "fn"):
+                # Top-500 #261: `async fn name(...) -> T` is a
+                # generator fn returning Generator<T> (see
+                # parse_func's async handling).
+                seen_decl = True
+                self.next()  # 'async'
+                funcs.append(self.parse_func(is_async=True))
             else:
                 seen_decl = True
                 funcs.append(self.parse_func())
@@ -1110,6 +1313,8 @@ class Parser:
             ret = self.parse_type()
         self.parse_contract_clauses(context="trait methods")
         body = self._parse_trait_body(mname, has_self)
+        if body is not None:
+            body = self._apply_tail(body, ret)
         return (mname.value, params, ret, mname.line,
                 mname.col, body, has_self)
 
@@ -1349,7 +1554,8 @@ class Parser:
         self.expect_op(")")
         return params, defaults, variadic
 
-    def parse_func(self, allow_defaults=True, receiver_type=None):
+    def parse_func(self, allow_defaults=True, receiver_type=None,
+                   is_async=False):
         kw = self.expect_kw("fn")
         name = self.expect_ident()
         type_params = self.parse_type_params()
@@ -1371,7 +1577,38 @@ class Parser:
                 f"ensures clause on void function '{name.value}' "
                 f"(there is no result to promise about)",
                 ensures_tok.line, ensures_tok.col)
-        body = self.parse_block()
+        if is_async:
+            # Top-500 #261: async fn desugars to a generator
+            # fn (import "generators.fg" for Generator<T>);
+            # return/await inside desugar in parse_stmt.
+            if ret not in ("int", "str", "bool"):
+                raise ForgeError(
+                    f"async function '{name.value}' must declare "
+                    f"a return type of int, str, or bool in v1 "
+                    f"(got '{ret}')", name.line, name.col)
+            if type_params:
+                raise ForgeError(
+                    f"async function '{name.value}' cannot be "
+                    f"generic in v1", name.line, name.col)
+            prev = self.async_ret
+            self.async_ret = ret
+            try:
+                body = self.parse_block()
+            finally:
+                self.async_ret = prev
+            # #487 tail in an async fn is the final yielded
+            # value, mirroring an explicit async return.
+            if body.stmts and isinstance(body.stmts[-1],
+                                         A.ExprStmt) \
+                    and body.stmts[-1].tail:
+                last = body.stmts[-1]
+                body.stmts[-1] = A.Yield(last.expr, last.line,
+                                         last.col)
+                body.stmts.append(A.Return(None, last.line,
+                                           last.col))
+            ret = f"Generator<{ret}>"
+        else:
+            body = self._apply_tail(self.parse_block(), ret)
         return A.FuncDef(name.value, params, ret, body, kw.line, kw.col,
                          type_params=type_params, defaults=defaults,
                          variadic=variadic,
@@ -1385,7 +1622,16 @@ class Parser:
         while not self.at_op("}"):
             if self.peek().kind == "EOF":
                 raise ForgeError("unterminated block", self.peek().line, self.peek().col)
-            stmts.append(self.parse_stmt())
+            stmt = self.parse_stmt()
+            # Top-500 #484: destructuring desugars to a list
+            # of lets spliced into THIS block (same scope);
+            # #261 async sequences splice the same way.
+            if isinstance(stmt, list):
+                stmts.extend(stmt)
+            elif getattr(stmt, "async_seq", False):
+                stmts.extend(stmt.stmts)
+            else:
+                stmts.append(stmt)
         self.expect_op("}")
         return A.Block(stmts)
 
@@ -1401,7 +1647,7 @@ class Parser:
         # a named v1 rejection.
         cop = self.next()
         rhs = self.parse_expr()
-        self.expect_op(";")
+        self.expect_stmt_semi()
         base_op = cop.value[0]
         if isinstance(expr, A.Var):
             combined = A.BinOp(base_op,
@@ -1430,7 +1676,7 @@ class Parser:
         if self.at_op("="):
             self.next()
             rhs = self.parse_expr()
-            self.expect_op(";")
+            self.expect_stmt_semi()
             if isinstance(expr, A.Var):
                 return A.Assign(expr.name, rhs, expr.line, expr.col)
             if isinstance(expr, A.Index):
@@ -1439,7 +1685,11 @@ class Parser:
                 return A.FieldAssign(expr, rhs, expr.line, expr.col)
             raise ForgeError("assignment target must be a variable, an index, or a field",
                              expr.line, expr.col)
-        self.expect_op(";")
+        if self.at_op("}"):
+            # Tail expression (#487/#489): no semicolon
+            # directly before the closing brace.
+            return A.ExprStmt(expr, tok.line, tok.col, tail=True)
+        self.expect_stmt_semi()
         return A.ExprStmt(expr, tok.line, tok.col)
 
 
@@ -1521,7 +1771,7 @@ class Parser:
             self.next()
             ret = self.parse_type()
             self.parse_contract_clauses(context="nested functions")
-            body = self.parse_block()
+            body = self._apply_tail(self.parse_block(), ret)
             return A.NestedFn(name.value, params, ret, body, kw.line,
                               kw.col, type_params=type_params)
         if self.at_kw("let"):
@@ -1530,14 +1780,75 @@ class Parser:
             if self.at_kw("mut"):
                 self.next()
                 mutable = True
+            if self.at_op("("):
+                # Top-500 #484: destructuring
+                # `let (x, y) = pair;` desugars to a temporary
+                # plus one let per name (`pair.0`, `pair.1`),
+                # spliced into the enclosing block by
+                # parse_block. `_` discards an element.
+                # Flat tuple patterns only in v1 (no nested
+                # or struct patterns); duplicate names are a
+                # parse error, never a silent rebind.
+                self.next()
+                names = []
+                while True:
+                    nm = self.expect_ident()
+                    if nm.value != "_" and nm.value in names:
+                        raise ForgeError(
+                            f"duplicate name '{nm.value}' in "
+                            f"destructuring pattern",
+                            nm.line, nm.col)
+                    names.append(nm.value)
+                    if self.at_op(","):
+                        self.next()
+                        if self.at_op(")"):
+                            break
+                        continue
+                    break
+                self.expect_op(")")
+                if len(names) < 2:
+                    raise ForgeError(
+                        "destructuring needs at least two "
+                        "names (tuples have at least two "
+                        "elements)", kw.line, kw.col)
+                ann = None
+                if self.at_op(":"):
+                    self.next()
+                    ann = self.parse_type()
+                self.expect_op("=")
+                expr = self.parse_expr()
+                self.expect_stmt_semi()
+                tmp = self._fresh_name("destr")
+                out = [A.Let(tmp, False, ann, expr,
+                             kw.line, kw.col)]
+                for i, nm in enumerate(names):
+                    if nm == "_":
+                        continue
+                    out.append(A.Let(
+                        nm, mutable, None,
+                        A.TupleIndex(A.Var(tmp, kw.line, kw.col),
+                                     i, kw.line, kw.col),
+                        kw.line, kw.col))
+                return self._repos(out, kw.line, kw.col, [0])
             name = self.expect_ident()
             ann = None
             if self.at_op(":"):
                 self.next()
                 ann = self.parse_type()
             self.expect_op("=")
+            if self._await_ahead():
+                atok = self.next()
+                if self.async_ret is None:
+                    raise ForgeError(
+                        "await is only allowed inside an async "
+                        "function in v1", atok.line, atok.col)
+                expr = self.parse_expr()
+                self.expect_op(";")
+                return self._await_seq(
+                    expr, atok.line, atok.col,
+                    ("let", name.value, mutable, ann))
             expr = self.parse_expr()
-            self.expect_op(";")
+            self.expect_stmt_semi()
             return A.Let(name.value, mutable, ann, expr, kw.line, kw.col)
         if self.at_kw("if"):
             kw = self.next()
@@ -1571,6 +1882,54 @@ class Parser:
             expr = self.parse_expr()
             body = self.parse_block()
             return A.ParallelFor(name.value, expr, body, kw.line, kw.col, label)
+        if (self.at_kw("for") and self._at_ident("await", 1)
+                and self.peek(2).kind == "IDENT"
+                and self.peek(3).kind == "KEYWORD"
+                and self.peek(3).value == "in"):
+            # Top-500 #267: `for await x in name(args) { }`
+            # steps the async iterator (a generator) one item
+            # per iteration; inside an async fn each step is
+            # also a suspension point. `continue` in the body
+            # is not supported in v1 (it would skip the step).
+            kw = self.next()
+            self.next()  # 'await'
+            name = self.expect_ident()
+            self.expect_kw("in")
+            expr = self.parse_expr()
+            if not isinstance(expr, A.Call):
+                raise ForgeError(
+                    "for await needs a direct async iterator "
+                    "call in v1 (for await x in name(args))",
+                    kw.line, kw.col)
+            body = self.parse_block()
+            self.async_counter += 1
+            n = self.async_counter
+            g = f"__awg{n}"
+            o = f"__awo{n}"
+            nxt = expr.name + "_next"
+            inner = [A.Let(name.value, False, None,
+                           A.FieldAccess(
+                               A.Var(o, kw.line, kw.col),
+                               "value", kw.line, kw.col),
+                           kw.line, kw.col)]
+            inner.extend(body.stmts)
+            if self.async_ret is not None:
+                inner.append(A.Yield(
+                    self._async_zero(kw.line, kw.col),
+                    kw.line, kw.col))
+            inner.append(A.Assign(
+                o, A.Call(nxt, [A.Var(g, kw.line, kw.col)],
+                          kw.line, kw.col), kw.line, kw.col))
+            return self._async_seq([
+                A.Let(g, False, None, expr, kw.line, kw.col),
+                A.Let(o, True, None,
+                      A.Call(nxt, [A.Var(g, kw.line, kw.col)],
+                             kw.line, kw.col), kw.line, kw.col),
+                A.While(A.FieldAccess(
+                    A.Var(o, kw.line, kw.col), "present",
+                    kw.line, kw.col),
+                    A.Block(inner), kw.line, kw.col),
+            ])
         if self.at_kw("for"):
             kw = self.next()
             name = self.expect_ident()
@@ -1580,37 +1939,69 @@ class Parser:
             return A.For(name.value, expr, body, kw.line, kw.col, label)
         if self.at_kw("return"):
             tok = self.next()
-            expr = None
-            if not self.at_op(";"):
+            if self._await_ahead():
+                atok = self.next()
+                if self.async_ret is None:
+                    raise ForgeError(
+                        "await is only allowed inside an async "
+                        "function in v1", atok.line, atok.col)
                 expr = self.parse_expr()
-            self.expect_op(";")
+                self.expect_op(";")
+                return self._await_seq(expr, atok.line,
+                                       atok.col, ("return",))
+            expr = None
+            # #489: `return` alone on its line is a bare
+            # return; the next line starts a new statement
+            # (the Go rule, so optional semicolons can never
+            # swallow the following expression).
+            if not self.at_op(";") and not self.at_op("}") \
+                    and self.peek().line == tok.line:
+                expr = self.parse_expr()
+            self.expect_stmt_semi()
+            if self.async_ret is not None:
+                # Async return: yield the result as the final
+                # yielded value, then end iteration.
+                if expr is None:
+                    expr = self._async_zero(tok.line, tok.col)
+                return self._async_seq([
+                    A.Yield(expr, tok.line, tok.col),
+                    A.Return(None, tok.line, tok.col),
+                ])
             return A.Return(expr, tok.line, tok.col)
         if self.at_kw("yield"):
+            if self.async_ret is not None:
+                tok = self.peek()
+                raise ForgeError(
+                    "yield is not allowed inside an async "
+                    "function in v1 (use await)", tok.line,
+                    tok.col)
             # Top-500 #74: `yield expr;` — a statement in a
             # generator fn; the checker desugars it (§3.3) before
             # infer/codegen ever see it.
             tok = self.next()
             expr = self.parse_expr()
-            self.expect_op(";")
+            self.expect_stmt_semi()
             return A.Yield(expr, tok.line, tok.col)
         if self.at_kw("break"):
             tok = self.next()
             blabel = None
-            if self.peek().kind == "IDENT":
+            if self.peek().kind == "IDENT" \
+                    and self.peek().line == tok.line:
                 blabel = self.next().value
-            self.expect_op(";")
+            self.expect_stmt_semi()
             return A.Break(tok.line, tok.col, blabel)
         if self.at_kw("continue"):
             tok = self.next()
             clabel = None
-            if self.peek().kind == "IDENT":
+            if self.peek().kind == "IDENT" \
+                    and self.peek().line == tok.line:
                 clabel = self.next().value
-            self.expect_op(";")
+            self.expect_stmt_semi()
             return A.Continue(tok.line, tok.col, clabel)
         if self.at_kw("defer"):
             kw = self.next()
             expr = self.parse_expr()
-            self.expect_op(";")
+            self.expect_stmt_semi()
             if not isinstance(expr, (A.Call, A.MethodCall)):
                 raise ForgeError("defer needs a call", kw.line, kw.col)
             return A.Defer(expr, kw.line, kw.col)
@@ -1647,7 +2038,7 @@ class Parser:
         if self.at_kw("spawn"):
             kw = self.next()
             expr = self.parse_expr()
-            self.expect_op(";")
+            self.expect_stmt_semi()
             if not isinstance(expr, A.Call):
                 raise ForgeError("spawn needs a function call", kw.line, kw.col)
             return A.Spawn(expr, kw.line, kw.col)
@@ -1664,10 +2055,32 @@ class Parser:
             return A.Scope(body, kw.line, kw.col)
         if self.at_op("{"):
             return self.parse_block()
+        if self._await_ahead():
+            atok = self.next()
+            if self.async_ret is None:
+                raise ForgeError(
+                    "await is only allowed inside an async "
+                    "function in v1", atok.line, atok.col)
+            expr = self.parse_expr()
+            self.expect_op(";")
+            return self._await_seq(expr, atok.line, atok.col,
+                                   None)
         # General case: parse an expression, then either '=' (assignment)
         # or ';' (expression statement).
         tok = self.peek()
         expr = self.parse_expr()
+        if (self.at_op("=") and isinstance(expr, A.Var)
+                and self._await_ahead(1)):
+            self.next()  # '='
+            atok = self.next()  # 'await'
+            if self.async_ret is None:
+                raise ForgeError(
+                    "await is only allowed inside an async "
+                    "function in v1", atok.line, atok.col)
+            rhs = self.parse_expr()
+            self.expect_op(";")
+            return self._await_seq(rhs, atok.line, atok.col,
+                                   ("assign", expr.name))
         return self._parse_assign_tail(expr, tok)
 
     def parse_expr(self):
@@ -1679,6 +2092,70 @@ class Parser:
             op = self.next()
             right = self.parse_or()
             left = A.RangeLit(left, right, op.line, op.col)
+        # Top-500 #481: pipe `x |> f |> g` desugars to
+        # g(f(x)): the left value becomes the FIRST argument
+        # of the right-hand call. The target may be a bare
+        # name (function or fn value), a call `f(a)` (piped
+        # value inserted first), a method `obj.m` / `obj.m(a)`,
+        # or any other callable expression (index, lambda).
+        # Pipe binds looser than every binary operator, so
+        # `a + b |> f` is f(a + b); parenthesise to pipe a
+        # subexpression. Multi-line chains (#493) work: the
+        # `|>` may lead or trail a line.
+        while self._at_two_ops("|", ">"):
+            op = self.next()
+            self.next()  # '>'
+            rhs = self.parse_postfix()
+            if isinstance(rhs, A.Call):
+                left = A.Call(rhs.name, [left] + rhs.args,
+                              rhs.line, rhs.col)
+            elif isinstance(rhs, A.MethodCall):
+                left = A.MethodCall(rhs.base, rhs.method,
+                                    [left] + rhs.args,
+                                    rhs.line, rhs.col)
+            elif isinstance(rhs, A.Var):
+                left = A.Call(rhs.name, [left],
+                              rhs.line, rhs.col)
+            elif isinstance(rhs, A.FieldAccess):
+                left = A.MethodCall(rhs.base, rhs.field,
+                                    [left], rhs.line, rhs.col)
+            elif isinstance(rhs, (A.IntLit, A.FloatLit,
+                                  A.StrLit, A.BoolLit,
+                                  A.ArrayLit, A.TupleLit,
+                                  A.StructLit)):
+                raise ForgeError(
+                    "pipe target must be a function, call, "
+                    "or method", op.line, op.col)
+            else:
+                left = A.IndirectCall(rhs, [left],
+                                      op.line, op.col)
+        # Top-500 #483: null-coalescing `opt ?? default`
+        # desugars to an immediately-invoked lambda, so the
+        # default is evaluated ONLY when the Option is
+        # absent (lazy). `??` is right-associative and binds
+        # looser than pipe: `x |> f ?? d` is (x |> f) ?? d,
+        # `a ?? b |> f` is a ?? (b |> f). A try-then-coalesce
+        # needs parentheses: `(opt?) ?? d`, because `??`
+        # always lexes as one operator here.
+        if self._at_two_ops("?", "?"):
+            op = self.next()
+            self.next()  # second '?'
+            rhs = self.parse_expr()
+            self._reject_walrus(left, "a ?? operand")
+            self._reject_walrus(rhs, "a ?? operand")
+            tmp = self._fresh_name("coalesce")
+            var = lambda: A.Var(tmp, op.line, op.col)
+            left = self._iife([
+                A.Let(tmp, False, None, left, op.line, op.col),
+                A.If(A.FieldAccess(var(), "present",
+                                   op.line, op.col),
+                     A.Block([A.Return(
+                         A.FieldAccess(var(), "value",
+                                       op.line, op.col),
+                         op.line, op.col)]),
+                     None, op.line, op.col),
+                A.Return(rhs, op.line, op.col),
+            ], op.line, op.col)
         # Top-500 #72: walrus `name := expr`, looser than every
         # other operator (PEP 572). The LHS is parsed as a full
         # or-expression (through the range handling) first, so
@@ -1711,7 +2188,14 @@ class Parser:
         return self._level(self.parse_bitor, {"&&"})
 
     def parse_bitor(self):
-        return self._level(self.parse_bitxor, {"|"})
+        # `|` followed by `>` is the pipe operator (#481),
+        # never a bitwise-or.
+        left = self.parse_bitxor()
+        while self.at_op("|") and not self._at_two_ops("|", ">"):
+            op = self.next()
+            right = self.parse_bitxor()
+            left = A.BinOp(op.value, left, right, op.line, op.col)
+        return left
 
     def parse_bitxor(self):
         return self._level(self.parse_bitand, {"^"})
@@ -1760,6 +2244,14 @@ class Parser:
                     self.next()  # ':'
                     args.append(A.NamedArg(name.value, self.parse_expr(),
                                            name.line, name.col))
+                elif self._at_two_ops("..", "."):
+                    # Top-500 #485: spread argument `...xs`.
+                    # The checker accepts it only as the sole
+                    # variadic-pack argument.
+                    op = self.next()
+                    self.next()  # '.'
+                    args.append(A.Spread(self.parse_expr(),
+                                         op.line, op.col))
                 else:
                     args.append(self.parse_expr())
                 if self.at_op(","):
@@ -1815,7 +2307,56 @@ class Parser:
                                 a.line, a.col)
                 expr = A.IndirectCall(expr, args, tok.line, tok.col)
                 continue
-            if self.at_op("?"):
+            if self._at_two_ops("?", ".") \
+                    and self.peek(2).kind == "IDENT":
+                # Top-500 #482: optional chaining `opt?.field`
+                # desugars to an immediately-invoked lambda
+                # returning Option<field type>: present wraps
+                # the field, absent stays absent. The absent
+                # branch reads the field of the Option's
+                # dummy value (an absent Option always holds
+                # a dummy of the inner type -- there is no
+                # null), which is a pure field read. Requires
+                # the Option struct in scope (import
+                # "option.fg"). Field access only in v1:
+                # `opt?.method()` is a named error.
+                op = self.next()
+                self.next()  # '.'
+                field = self.expect_ident()
+                if self.at_op("("):
+                    raise ForgeError(
+                        "optional chaining method calls are "
+                        "not supported in v1 (use if/match on "
+                        "the Option, or chain a field)",
+                        op.line, op.col)
+                self._reject_walrus(expr, "a ?. operand")
+                tmp = self._fresh_name("optchain")
+                var = lambda tmp=tmp, op=op: A.Var(
+                    tmp, op.line, op.col)
+                access = lambda var=var, op=op, field=field: \
+                    A.FieldAccess(
+                        A.FieldAccess(var(), "value",
+                                      op.line, op.col),
+                        field.value, op.line, op.col)
+                wrap = lambda present, access=access, op=op: \
+                    A.StructLit(
+                        "Option",
+                        [("present",
+                          A.BoolLit(present, op.line, op.col)),
+                         ("value", access())],
+                        op.line, op.col)
+                expr = self._iife([
+                    A.Let(tmp, False, None, expr,
+                          op.line, op.col),
+                    A.If(A.FieldAccess(var(), "present",
+                                       op.line, op.col),
+                         A.Block([A.Return(wrap(True),
+                                           op.line, op.col)]),
+                         None, op.line, op.col),
+                    A.Return(wrap(False), op.line, op.col),
+                ], op.line, op.col)
+                continue
+            if self.at_op("?") and not self._at_two_ops("?", "?"):
                 tok = self.next()
                 expr = A.Try(expr, tok.line, tok.col)
                 continue
@@ -1846,6 +2387,55 @@ class Parser:
             break
         return expr
 
+    def _check_block_expr_stmts(self, stmts, loop_depth=0):
+        """Top-500 #488: a block expression desugars to an
+        immediately-invoked lambda, so a `return` inside it
+        would return from the lambda (not the enclosing
+        function) and a break/continue targeting an outer
+        loop would have no loop to target. Reject both by
+        name; loops and lambdas nested inside the block are
+        fine (their break/return are their own)."""
+        for stmt in stmts:
+            if isinstance(stmt, A.Return):
+                raise ForgeError(
+                    "return inside a block expression is not "
+                    "supported in v1 (the block's tail "
+                    "expression is its value)",
+                    stmt.line, stmt.col)
+            if isinstance(stmt, (A.Break, A.Continue)) \
+                    and loop_depth == 0:
+                kind = "break" if isinstance(stmt, A.Break) \
+                    else "continue"
+                raise ForgeError(
+                    f"{kind} inside a block expression cannot "
+                    f"target a loop outside the block in v1",
+                    stmt.line, stmt.col)
+            if isinstance(stmt, A.If):
+                self._check_block_expr_stmts(
+                    stmt.then.stmts, loop_depth)
+                if stmt.els is not None:
+                    self._check_block_expr_stmts(
+                        stmt.els.stmts, loop_depth)
+            elif isinstance(stmt, (A.While, A.For)):
+                self._check_block_expr_stmts(
+                    stmt.body.stmts, loop_depth + 1)
+            elif isinstance(stmt, A.Match):
+                for _pat, arm in stmt.arms:
+                    self._check_block_expr_stmts(
+                        arm.stmts, loop_depth)
+            elif isinstance(stmt, A.Block):
+                self._check_block_expr_stmts(
+                    stmt.stmts, loop_depth)
+            elif isinstance(stmt, A.Scope):
+                self._check_block_expr_stmts(
+                    stmt.body.stmts, loop_depth)
+            elif isinstance(stmt, A.ComptimeIf):
+                self._check_block_expr_stmts(
+                    stmt.then.stmts, loop_depth)
+                if stmt.els is not None:
+                    self._check_block_expr_stmts(
+                        stmt.els.stmts, loop_depth)
+
     def parse_primary(self):
         tok = self.peek()
         if tok.kind == "INT":
@@ -1869,12 +2459,16 @@ class Parser:
             params, _defaults, _variadic = self.parse_param_list(
                 allow_defaults=False, context="lambdas")
             ret = "void"
+            ret_omitted = True
             if self.at_op("->"):
                 self.next()
                 ret = self.parse_type()
+                ret_omitted = False
             self.parse_contract_clauses(context="lambdas")
-            body = self.parse_block()
-            return A.Lambda(params, ret, body, kw.line, kw.col)
+            body = self._apply_tail(self.parse_block(), ret,
+                                    ret_omitted)
+            return A.Lambda(params, ret, body, kw.line, kw.col,
+                            ret_omitted=ret_omitted)
         if tok.kind == "IDENT":
             self.next()
             if self.at_op("("):
@@ -1916,14 +2510,67 @@ class Parser:
                                      tok.line, tok.col)
                 self.expect_op(")")
                 return A.TupleLit(elems, tok.line, tok.col)
+            if self.at_op(":"):
+                # Top-500 #495: inline type ascription
+                # `(expr: Type)` -- a checked annotation, NOT
+                # a cast: it desugars to an identity lambda
+                # whose parameter type is Type, so the checker
+                # proves expr has exactly that type (with the
+                # usual argument assignability) and the value
+                # passes through unconverted, copied like a
+                # function argument. Parenthesised form only
+                # in v1.
+                self.next()
+                target = self.parse_type()
+                self.expect_op(")")
+                if target == "void":
+                    raise ForgeError(
+                        "type ascription needs a value type, "
+                        "not void", tok.line, tok.col)
+                param = "__qasida_ascribe"
+                lam = A.Lambda(
+                    [(param, target)], target,
+                    A.Block([A.Return(
+                        A.Var(param, tok.line, tok.col),
+                        tok.line, tok.col)]),
+                    tok.line, tok.col)
+                return self._repos(
+                    A.IndirectCall(lam, [first],
+                                   tok.line, tok.col),
+                    tok.line, tok.col, [0])
             self.expect_op(")")
             return first
+        if self.at_op("{"):
+            # Top-500 #488: block expression
+            # `{ stmts; value }` in expression position,
+            # desugaring to an immediately-invoked lambda
+            # whose tail expression is the value (no tail:
+            # void). Captured variables are read by value
+            # (closure rules): assigning to an outer variable
+            # inside the block is the checker's captured-
+            # assignment error. A block at statement position
+            # stays an ordinary block statement.
+            tok = self.peek()
+            body = self.parse_block()
+            self._check_block_expr_stmts(body.stmts)
+            body = self._apply_tail(body, "void",
+                                    ret_omitted=True)
+            return self._iife(body.stmts, tok.line, tok.col)
         if self.at_op("["):
             self.next()
             elems = []
             if not self.at_op("]"):
                 while True:
-                    elems.append(self.parse_expr())
+                    if self._at_two_ops("..", "."):
+                        # Top-500 #485: spread element
+                        # `...xs` in an array literal.
+                        op = self.next()
+                        self.next()  # '.'
+                        elems.append(A.Spread(
+                            self.parse_expr(),
+                            op.line, op.col))
+                    else:
+                        elems.append(self.parse_expr())
                     if self.at_op(","):
                         self.next()
                         if self.at_op("]"):
@@ -1931,7 +2578,42 @@ class Parser:
                         continue
                     break
             self.expect_op("]")
-            return A.ArrayLit(elems, tok.line, tok.col)
+            if not any(isinstance(e, A.Spread) for e in elems):
+                return A.ArrayLit(elems, tok.line, tok.col)
+            # Spread literal desugars to a builder lambda:
+            # elements are pushed in order, spread arrays are
+            # iterated in order (each spread evaluated once).
+            # Element copies follow push/for semantics.
+            acc = self._fresh_name("spread")
+            elt = self._fresh_name("spread_elem")
+            stmts = [A.Let(acc, True, None,
+                           A.ArrayLit([], tok.line, tok.col),
+                           tok.line, tok.col)]
+            for e in elems:
+                if isinstance(e, A.Spread):
+                    self._reject_walrus(e.expr,
+                                        "a spread operand")
+                    stmts.append(A.For(
+                        elt, e.expr,
+                        A.Block([A.ExprStmt(
+                            A.Call("push",
+                                   [A.Var(acc, tok.line,
+                                          tok.col),
+                                    A.Var(elt, tok.line,
+                                          tok.col)],
+                                   tok.line, tok.col),
+                            tok.line, tok.col)]),
+                        tok.line, tok.col))
+                else:
+                    stmts.append(A.ExprStmt(
+                        A.Call("push",
+                               [A.Var(acc, tok.line, tok.col),
+                                e], tok.line, tok.col),
+                        tok.line, tok.col))
+            stmts.append(A.Return(
+                A.Var(acc, tok.line, tok.col),
+                tok.line, tok.col))
+            return self._iife(stmts, tok.line, tok.col)
         raise ForgeError(f"expected an expression, got {self._d(tok)}", tok.line, tok.col)
 
 

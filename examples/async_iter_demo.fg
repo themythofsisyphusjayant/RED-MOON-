@@ -1,0 +1,44 @@
+import "asyncrt.fg";
+
+fn count(n: int) -> Generator<int> {
+    let mut i: int = 0;
+    while i < n {
+        yield i * 3;
+        i = i + 1;
+    }
+}
+
+async fn sum_count(n: int) -> int {
+    let mut total: int = 0;
+    for await v in count(n) {
+        total = total + v;
+    }
+    return total;
+}
+
+fn main() {
+    for await v in count(3) {
+        println(v);
+    }
+    let g: Generator<int> = sum_count(4);
+    let mut o: Option<int> = sum_count_next(g);
+    let mut last: int = 0;
+    while o.present {
+        last = o.value;
+        o = sum_count_next(g);
+    }
+    println(last);
+    let mut it: AsyncIterInt = ai_new([10, 20], 1);
+    let mut done: bool = false;
+    while !done {
+        let r = ai_next(it);
+        it = r.2;
+        if r.0 == 0 {
+            println("pending");
+        } else if r.0 == 1 {
+            println(r.1);
+        } else {
+            done = true;
+        }
+    }
+}

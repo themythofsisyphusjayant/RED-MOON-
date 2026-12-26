@@ -1,0 +1,12 @@
+import "riscv_csr.fg";
+
+fn main() {
+    csr_stvec_write(4096);
+    csr_sstatus_set(2);
+    csr_sie_set(32);
+    let cause = csr_scause();
+    csr_sepc_write(csr_sepc() + 4);
+    csr_satp_write(2147483648);
+    println(cause);
+    println(csr_sip());
+}

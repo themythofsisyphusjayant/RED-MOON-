@@ -1,0 +1,21 @@
+import "traceprobe.fg";
+
+fn main() {
+    let mut p = probe_new();
+    let r1 = probe_register(p, "tick");
+    p = r1.1;
+    let r2 = probe_register(p, "tick");
+    p = r2.1;
+    println(r1.0 == r2.0);
+    println(probe_count(p));
+    p = probe_fire(p, "tick");
+    println(probe_hits(p, "tick"));
+    p = probe_enable(p, "tick");
+    p = probe_fire(p, "tick");
+    p = probe_fire(p, "tick");
+    println(probe_hits(p, "tick"));
+    p = probe_disable(p, "tick");
+    p = probe_fire(p, "tick");
+    println(probe_hits(p, "tick"));
+    println(probe_hits(p, "missing"));
+}

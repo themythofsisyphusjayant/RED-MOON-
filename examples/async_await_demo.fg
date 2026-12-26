@@ -1,0 +1,36 @@
+import "asyncrt.fg";
+
+async fn fetch(n: int) -> int {
+    println("fetch start");
+    let x: int = await aw_sleep(n);
+    println("fetch resumed");
+    return x + 40;
+}
+
+async fn greet() -> str {
+    let s: str = await word();
+    return s + "!";
+}
+
+async fn word() -> str {
+    return "hi";
+}
+
+fn main() {
+    let g: Generator<int> = fetch(2);
+    let mut o: Option<int> = fetch_next(g);
+    let mut last: int = 0;
+    while o.present {
+        last = o.value;
+        o = fetch_next(g);
+    }
+    println(last);
+    let g2: Generator<str> = greet();
+    let mut o2: Option<str> = greet_next(g2);
+    let mut last2: str = "";
+    while o2.present {
+        last2 = o2.value;
+        o2 = greet_next(g2);
+    }
+    println(last2);
+}

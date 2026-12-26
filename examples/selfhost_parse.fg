@@ -49,6 +49,11 @@
 // assurance clause), like the kind-57 effect stamp.
 // Top-500 #111: an `embed User;` declaration is a Field node
 // (kind 44) named by its type with label "embed".
+// 61 Spread (Top-500 #485): `...expr` call argument, kids =
+// [expr]. Syntax-sugar batch markers: ExprStmt (24) label
+// "tail" = tail expression (#487/#489); Lambda (47) label
+// "infer" = omitted return type, inferred by the checker;
+// Block (9) label "destructure" = spliced lets (#484).
 // 60 Capabilities (capability effects): sval = "none" /
 // "partial" / canonical comma-joined domain list (clock,
 // console, file, machine, net, process), kids = []; sits
@@ -95,6 +100,11 @@ struct HParser {
     // Parallel to kinds/texts/lines/cols: the lexer's per-token
     // NUL-sentinel flag (see LexOut.has_nul).
     has_nul: [bool];
+    // Top-500 #261: return type of the enclosing async fn
+    // ("" outside one, "?" between `async` and the signature);
+    // async/await are contextual identifiers, never keywords.
+    async_ret: str;
+    async_counter: int;
 }
 
 struct POut {
@@ -256,6 +266,135 @@ fn expect_ident(p0: HParser) -> TOut {
     return t;
 }
 
+
+fn at_ident(p: HParser, v: str, k: int) -> bool {
+    return peek_kind_at(p, k) == 3 && peek_at(p, k) == v;
+}
+
+fn await_ahead(p: HParser, k: int) -> bool {
+    return at_ident(p, "await", k) && peek_kind_at(p, k + 1) == 3 && peek_kind_at(p, k + 2) == 5 && peek_at(p, k + 2) == "(";
+}
+
+fn p_int_str(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let digits: str = "0123456789";
+    let mut out: str = "";
+    let mut m: int = n;
+    while m > 0 {
+        out = substr(digits, m % 10, 1) + out;
+        m = m / 10;
+    }
+    return out;
+}
+
+fn async_zero_node(p: HParser, line: int, col: int) -> Node {
+    if p.async_ret == "str" {
+        let mut n: Node = new_node(27, line, col);
+        n.sval = "";
+        return n;
+    }
+    if p.async_ret == "bool" {
+        let mut n: Node = new_node(28, line, col);
+        n.bval = false;
+        return n;
+    }
+    let mut n: Node = new_node(25, line, col);
+    n.ival = 0;
+    return n;
+}
+
+fn mk_var(name: str, line: int, col: int) -> Node {
+    let mut n: Node = new_node(34, line, col);
+    n.name = name;
+    return n;
+}
+
+fn mk_fa(base: Node, field: str, line: int, col: int) -> Node {
+    let mut n: Node = new_node(32, line, col);
+    n.name = field;
+    n.kids = [base];
+    return n;
+}
+
+fn mk_call(name: str, arg: Node, line: int, col: int) -> Node {
+    let mut n: Node = new_node(35, line, col);
+    n.name = name;
+    n.kids = [arg];
+    return n;
+}
+
+fn mk_let(name: str, mutable: bool, ann: str, expr: Node, line: int, col: int) -> Node {
+    let mut n: Node = new_node(10, line, col);
+    n.name = name;
+    n.bval = mutable;
+    n.sval = ann;
+    n.kids = [expr];
+    return n;
+}
+
+fn async_seq(stmts: [Node], line: int, col: int) -> Node {
+    let mut n: Node = new_node(9, line, col);
+    n.label = "__async_seq";
+    n.kids = stmts;
+    return n;
+}
+
+// Desugar (Top-500 #261), mirroring forge_lang/parser.py:
+// step the callee generator; every yielded value but the
+// last is a suspension marker (discarded), the last is the
+// result; the outer fn yields its zero at each suspension.
+// target: 0 discard, 1 let, 2 assign, 3 return.
+fn await_seq(p0: HParser, call: Node, line: int, col: int, target: int, tname: str, mutable: bool, ann: str) -> POut {
+    let mut p: HParser = p0;
+    if call.kind != 35 {
+        fail_at(line, col, "await needs a direct async function call in v1 (await name(args))");
+    }
+    p.async_counter = p.async_counter + 1;
+    let n: int = p.async_counter;
+    let g: str = "__awg" + p_int_str(n);
+    let r: str = "__awr" + p_int_str(n);
+    let o: str = "__awo" + p_int_str(n);
+    let nxt: str = call.name + "_next";
+    let c: int = 200000 + n * 100;
+    let mut stmts: [Node] = [];
+    push(stmts, mk_let(g, false, "", call, line, c));
+    push(stmts, mk_let(r, true, "", mk_fa(mk_var(g, line, c + 1), "cur", line, c + 1), line, c + 1));
+    push(stmts, mk_let(o, true, "", mk_call(nxt, mk_var(g, line, c + 2), line, c + 2), line, c + 2));
+    let mut assign_r: Node = new_node(11, line, c + 3);
+    assign_r.name = r;
+    assign_r.kids = [mk_fa(mk_var(o, line, c + 3), "value", line, c + 3)];
+    let mut yld: Node = new_node(52, line, c + 4);
+    yld.kids = [async_zero_node(p, line, c + 4)];
+    let mut assign_o: Node = new_node(11, line, c + 5);
+    assign_o.name = o;
+    assign_o.kids = [mk_call(nxt, mk_var(g, line, c + 5), line, c + 5)];
+    let mut bd: Node = new_node(9, line, c + 6);
+    bd.kids = [assign_r, yld, assign_o];
+    let mut wh: Node = new_node(15, line, c + 6);
+    wh.label = "";
+    wh.kids = [mk_fa(mk_var(o, line, c + 6), "present", line, c + 6), bd];
+    push(stmts, wh);
+    if target == 1 {
+        push(stmts, mk_let(tname, mutable, ann, mk_var(r, line, c + 7), line, c + 7));
+    }
+    if target == 2 {
+        let mut a: Node = new_node(11, line, c + 7);
+        a.name = tname;
+        a.kids = [mk_var(r, line, c + 7)];
+        push(stmts, a);
+    }
+    if target == 3 {
+        let mut y2: Node = new_node(52, line, c + 7);
+        y2.kids = [mk_var(r, line, c + 7)];
+        push(stmts, y2);
+        let mut ret: Node = new_node(17, line, c + 8);
+        push(stmts, ret);
+    }
+    return POut { p: p, n: async_seq(stmts, line, col) };
+}
+
 fn looks_like_struct_lit(p: HParser) -> bool {
     if !at_op(p, "{") {
         return false;
@@ -264,6 +403,183 @@ fn looks_like_struct_lit(p: HParser) -> bool {
         return true;
     }
     return peek_kind_at(p, 1) == 3 && peek_kind_at(p, 2) == 5 && peek_at(p, 2) == ":";
+}
+
+// -- syntax-sugar batch (Top-500 #481-#495) helpers --
+// No lexer change: |> ?. ?? ... are detected from the
+// existing tokens (| + >, ? + ., ? + ?, .. + .), exactly
+// like the variadic `...T` parameter (#106). Python parity:
+// forge_lang/parser.py.
+
+fn at_two_ops(p: HParser, a: str, b: str) -> bool {
+    return at_op(p, a) && peek_kind_at(p, 1) == 5 && peek_at(p, 1) == b;
+}
+
+fn fresh_name(p: HParser, base: str) -> str {
+    // A generated binding name that appears nowhere in the
+    // source token stream, so a desugar temporary can never
+    // capture or shadow a user name.
+    // Token-position suffix: unique per desugar site,
+    // mirrored exactly by the Python parser.
+    let mut suffix: int = p.pos;
+    let mut name: str = "__qasida_" + base + "_" + qasida_itoa(suffix);
+    let mut searching: bool = true;
+    while searching {
+        let mut found: bool = false;
+        let mut i: int = 0;
+        while i < len(p.texts) {
+            if p.kinds[i] == 3 && p.texts[i] == name {
+                found = true;
+            }
+            i = i + 1;
+        }
+        if found {
+            suffix = suffix + 1;
+            name = "__qasida_" + base + "_" + qasida_itoa(suffix);
+        } else {
+            searching = false;
+        }
+    }
+    return name;
+}
+
+fn expect_stmt_semi(p0: HParser) -> HParser {
+    // Top-500 #489: a statement semicolon is optional
+    // before `}` or at a line break. Same-line statements
+    // still need it.
+    if at_op(p0, ";") {
+        let s: TOut = expect_op(p0, ";");
+        return s.p;
+    }
+    if at_op(p0, "}") {
+        return p0;
+    }
+    let mut prev_line: int = peek_line(p0);
+    if p0.pos > 0 {
+        prev_line = p0.lines[p0.pos - 1];
+    }
+    if peek_line(p0) > prev_line {
+        return p0;
+    }
+    let s: TOut = expect_op(p0, ";");
+    return s.p;
+}
+
+fn apply_tail(body0: Node, ret: str, ret_omitted: bool) -> Node {
+    // Top-500 #487: a tail expression (no semicolon,
+    // directly before `}`) in a non-void function/lambda
+    // body is the implicit return value.
+    let mut body: Node = body0;
+    if len(body.kids) > 0 {
+        let last: Node = body.kids[len(body.kids) - 1];
+        if last.kind == 24 && last.label == "tail" {
+            if ret != "void" || ret_omitted {
+                let mut r: Node = new_node(17, last.line, last.col);
+                r.kids = last.kids;
+                body.kids[len(body.kids) - 1] = r;
+            } else {
+                let mut e: Node = last;
+                e.label = "";
+                body.kids[len(body.kids) - 1] = e;
+            }
+        }
+    }
+    return body;
+}
+
+fn repos_node(n0: Node, line: int, col: int, seq: [int]) -> Node {
+    // Give generated nodes (at the desugar operator's exact
+    // position) unique negative columns: the infer pass keys
+    // types by (fn, line, col), so generated nodes sharing
+    // one position would overwrite each other's types.
+    let mut n: Node = n0;
+    if n.line == line && n.col == col {
+        n.col = 0 - (col * 10000 + seq[0]);
+        seq[0] = seq[0] + 1;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        n.kids[i] = repos_node(n.kids[i], line, col, seq);
+        i = i + 1;
+    }
+    return n;
+}
+
+fn iife_node(stmts: [Node], line: int, col: int) -> Node {
+    // An immediately-invoked lambda with an omitted return
+    // type (label "infer"): the desugar target for
+    // #482/#483/#485/#488.
+    let mut body: Node = new_node(9, line, col);
+    body.kids = stmts;
+    let mut lam: Node = new_node(47, line, col);
+    lam.sval = "void";
+    lam.label = "infer";
+    lam.kids = [body];
+    let mut call: Node = new_node(46, line, col);
+    call.kids = [lam];
+    return repos_node(call, line, col, [0]);
+}
+
+fn reject_walrus(n: Node, what: str) -> int {
+    // A walrus inside a desugared operand would bind inside
+    // the generated lambda, not the enclosing scope.
+    if n.kind == 51 {
+        fail_at(n.line, n.col, "walrus (:=) inside " + what + " is not supported in v1 (bind it in a let first)");
+    }
+    if n.kind == 47 {
+        return 0;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        let _r: int = reject_walrus(n.kids[i], what);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn check_block_expr_stmts(stmts: [Node], loop_depth: int) -> int {
+    // Top-500 #488: return / outer-loop break/continue
+    // inside a block expression are named errors (the
+    // desugar is a lambda; its return is the block value).
+    let mut i: int = 0;
+    while i < len(stmts) {
+        let stmt: Node = stmts[i];
+        if stmt.kind == 17 {
+            fail_at(stmt.line, stmt.col, "return inside a block expression is not supported in v1 (the block's tail expression is its value)");
+        }
+        if (stmt.kind == 18 || stmt.kind == 19) && loop_depth == 0 {
+            let mut kind: str = "break";
+            if stmt.kind == 19 {
+                kind = "continue";
+            }
+            fail_at(stmt.line, stmt.col, kind + " inside a block expression cannot target a loop outside the block in v1");
+        }
+        if stmt.kind == 14 {
+            let _a: int = check_block_expr_stmts(stmt.kids[1].kids, loop_depth);
+            if len(stmt.kids) > 2 {
+                let _b: int = check_block_expr_stmts(stmt.kids[2].kids, loop_depth);
+            }
+        } else if stmt.kind == 15 || stmt.kind == 16 {
+            let _c: int = check_block_expr_stmts(stmt.kids[1].kids, loop_depth + 1);
+        } else if stmt.kind == 20 {
+            let mut ai: int = 1;
+            while ai < len(stmt.kids) {
+                let _d: int = check_block_expr_stmts(stmt.kids[ai].kids[0].kids, loop_depth);
+                ai = ai + 1;
+            }
+        } else if stmt.kind == 9 {
+            let _e: int = check_block_expr_stmts(stmt.kids, loop_depth);
+        } else if stmt.kind == 22 {
+            let _f: int = check_block_expr_stmts(stmt.kids[0].kids, loop_depth);
+        } else if stmt.kind == 49 {
+            let _g: int = check_block_expr_stmts(stmt.kids[1].kids, loop_depth);
+            if len(stmt.kids) > 2 {
+                let _h: int = check_block_expr_stmts(stmt.kids[2].kids, loop_depth);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
 }
 
 fn parse_type_params(p0: HParser) -> TOut {
@@ -472,6 +788,95 @@ fn parse_expr(p0: HParser) -> POut {
         r.kids = [n, right.n];
         n = r;
     }
+    // Top-500 #481: pipe `x |> f |> g` desugars to g(f(x)):
+    // the left value becomes the FIRST argument of the
+    // right-hand call (bare name, call, method, or other
+    // callable expression). Pipe binds looser than every
+    // binary operator; multi-line chains (#493) work.
+    while at_two_ops(p, "|", ">") {
+        let op: TOut = expect_op(p, "|");
+        p = op.p;
+        let gt: TOut = expect_op(p, ">");
+        p = gt.p;
+        let rhs: POut = parse_postfix(p);
+        p = rhs.p;
+        if rhs.n.kind == 35 {
+            let mut kids: [Node] = [n];
+            let mut i: int = 0;
+            while i < len(rhs.n.kids) {
+                push(kids, rhs.n.kids[i]);
+                i = i + 1;
+            }
+            let mut c: Node = new_node(35, rhs.n.line, rhs.n.col);
+            c.name = rhs.n.name;
+            c.kids = kids;
+            n = c;
+        } else if rhs.n.kind == 33 {
+            let mut kids: [Node] = [rhs.n.kids[0], n];
+            let mut i: int = 1;
+            while i < len(rhs.n.kids) {
+                push(kids, rhs.n.kids[i]);
+                i = i + 1;
+            }
+            let mut m: Node = new_node(33, rhs.n.line, rhs.n.col);
+            m.name = rhs.n.name;
+            m.kids = kids;
+            n = m;
+        } else if rhs.n.kind == 34 {
+            let mut c: Node = new_node(35, rhs.n.line, rhs.n.col);
+            c.name = rhs.n.name;
+            c.kids = [n];
+            n = c;
+        } else if rhs.n.kind == 32 {
+            let mut m: Node = new_node(33, rhs.n.line, rhs.n.col);
+            m.name = rhs.n.name;
+            m.kids = [rhs.n.kids[0], n];
+            n = m;
+        } else if rhs.n.kind == 25 || rhs.n.kind == 26 || rhs.n.kind == 27 || rhs.n.kind == 28 || rhs.n.kind == 29 || rhs.n.kind == 30 || rhs.n.kind == 31 {
+            fail_at(op.line, op.col, "pipe target must be a function, call, or method");
+        } else {
+            let mut ic: Node = new_node(46, op.line, op.col);
+            ic.kids = [rhs.n, n];
+            n = ic;
+        }
+    }
+    // Top-500 #483: null-coalescing `opt ?? default`
+    // desugars to an immediately-invoked lambda, so the
+    // default is evaluated ONLY when the Option is absent
+    // (lazy). Right-associative, looser than pipe.
+    if at_two_ops(p, "?", "?") {
+        let op: TOut = expect_op(p, "?");
+        p = op.p;
+        let q2: TOut = expect_op(p, "?");
+        p = q2.p;
+        let rhs: POut = parse_expr(p);
+        p = rhs.p;
+        let _w1: int = reject_walrus(n, "a ?? operand");
+        let _w2: int = reject_walrus(rhs.n, "a ?? operand");
+        let tmp: str = fresh_name(p, "coalesce");
+        let mut var1: Node = new_node(34, op.line, op.col);
+        var1.name = tmp;
+        let mut present: Node = new_node(32, op.line, op.col);
+        present.name = "present";
+        present.kids = [var1];
+        let mut var2: Node = new_node(34, op.line, op.col);
+        var2.name = tmp;
+        let mut value: Node = new_node(32, op.line, op.col);
+        value.name = "value";
+        value.kids = [var2];
+        let mut ret1: Node = new_node(17, op.line, op.col);
+        ret1.kids = [value];
+        let mut then_block: Node = new_node(9, op.line, op.col);
+        then_block.kids = [ret1];
+        let mut if_node: Node = new_node(14, op.line, op.col);
+        if_node.kids = [present, then_block];
+        let mut let_node: Node = new_node(10, op.line, op.col);
+        let_node.name = tmp;
+        let_node.kids = [n];
+        let mut ret2: Node = new_node(17, op.line, op.col);
+        ret2.kids = [rhs.n];
+        n = iife_node([let_node, if_node, ret2], op.line, op.col);
+    }
     // Top-500 #72: walrus `name := expr`, looser than every
     // other operator (PEP 572). The LHS is parsed as a full
     // or-expression (through the range handling) first, so
@@ -533,7 +938,7 @@ fn parse_bitor(p0: HParser) -> POut {
     let mut left: POut = parse_bitxor(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
-    while at_op(p, "|") {
+    while at_op(p, "|") && !at_two_ops(p, "|", ">") {
         let op: TOut = expect_op(p, "|");
         p = op.p;
         let right: POut = parse_bitxor(p);
@@ -707,6 +1112,17 @@ fn parse_call_args(p0: HParser) -> POut {
                 na.name = nm.text;
                 na.kids = [v.n];
                 push(args, na);
+            } else if at_two_ops(p, "..", ".") {
+                // Top-500 #485: spread argument `...xs`.
+                let op: TOut = expect_op(p, "..");
+                p = op.p;
+                let dot: TOut = expect_op(p, ".");
+                p = dot.p;
+                let a: POut = parse_expr(p);
+                p = a.p;
+                let mut sp: Node = new_node(61, op.line, op.col);
+                sp.kids = [a.n];
+                push(args, sp);
             } else {
                 let a: POut = parse_expr(p);
                 p = a.p;
@@ -796,7 +1212,72 @@ fn parse_postfix(p0: HParser) -> POut {
             n = ic;
             continue;
         }
-        if at_op(p, "?") {
+        if at_two_ops(p, "?", ".") && peek_kind_at(p, 2) == 3 {
+            // Top-500 #482: optional chaining `opt?.field`
+            // desugars to an immediately-invoked lambda
+            // returning Option<field type>. The absent
+            // branch reads the field of the Option's dummy
+            // value (pure field read). Requires the Option
+            // struct in scope. Field access only in v1.
+            let op: TOut = expect_op(p, "?");
+            p = op.p;
+            let dot: TOut = expect_op(p, ".");
+            p = dot.p;
+            let field: TOut = expect_ident(p);
+            p = field.p;
+            if at_op(p, "(") {
+                fail_at(op.line, op.col, "optional chaining method calls are not supported in v1 (use if/match on the Option, or chain a field)");
+            }
+            let _w: int = reject_walrus(n, "a ?. operand");
+            let tmp: str = fresh_name(p, "optchain");
+            let mut stmts: [Node] = [];
+            let mut let_node: Node = new_node(10, op.line, op.col);
+            let_node.name = tmp;
+            let_node.kids = [n];
+            push(stmts, let_node);
+            let mut present_branches: int = 0;
+            while present_branches < 2 {
+                let mut var_a: Node = new_node(34, op.line, op.col);
+                var_a.name = tmp;
+                let mut value_a: Node = new_node(32, op.line, op.col);
+                value_a.name = "value";
+                value_a.kids = [var_a];
+                let mut access: Node = new_node(32, op.line, op.col);
+                access.name = field.text;
+                access.kids = [value_a];
+                let mut present_field: Node = new_node(44, op.line, op.col);
+                present_field.name = "present";
+                let mut present_lit: Node = new_node(28, op.line, op.col);
+                present_lit.bval = present_branches == 0;
+                present_field.kids = [present_lit];
+                let mut value_field: Node = new_node(44, op.line, op.col);
+                value_field.name = "value";
+                value_field.kids = [access];
+                let mut wrap: Node = new_node(31, op.line, op.col);
+                wrap.name = "Option";
+                wrap.kids = [present_field, value_field];
+                let mut ret_node: Node = new_node(17, op.line, op.col);
+                ret_node.kids = [wrap];
+                if present_branches == 0 {
+                    let mut var_b: Node = new_node(34, op.line, op.col);
+                    var_b.name = tmp;
+                    let mut present: Node = new_node(32, op.line, op.col);
+                    present.name = "present";
+                    present.kids = [var_b];
+                    let mut then_block: Node = new_node(9, op.line, op.col);
+                    then_block.kids = [ret_node];
+                    let mut if_node: Node = new_node(14, op.line, op.col);
+                    if_node.kids = [present, then_block];
+                    push(stmts, if_node);
+                } else {
+                    push(stmts, ret_node);
+                }
+                present_branches = present_branches + 1;
+            }
+            n = iife_node(stmts, op.line, op.col);
+            continue;
+        }
+        if at_op(p, "?") && !at_two_ops(p, "?", "?") {
             let tok: TOut = expect_op(p, "?");
             p = tok.p;
             let mut t: Node = new_node(42, tok.line, tok.col);
@@ -1094,11 +1575,53 @@ fn parse_primary(p0: HParser) -> POut {
             n.kids = elems;
             return POut { p: p, n: n };
         }
+            if at_op(p, ":") {
+                // Top-500 #495: inline type ascription
+                // `(expr: Type)` desugars to an identity
+                // lambda whose parameter type is Type: a
+                // checked annotation, not a cast.
+                let colon: TOut = expect_op(p, ":");
+                p = colon.p;
+                let target: TOut = parse_type(p, true);
+                p = target.p;
+                let c: TOut = expect_op(p, ")");
+                p = c.p;
+                if target.text == "void" {
+                    fail_at(tok.line, tok.col, "type ascription needs a value type, not void");
+                }
+                let mut var_node: Node = new_node(34, tok.line, tok.col);
+                var_node.name = "__qasida_ascribe";
+                let mut ret_node: Node = new_node(17, tok.line, tok.col);
+                ret_node.kids = [var_node];
+                let mut body: Node = new_node(9, tok.line, tok.col);
+                body.kids = [ret_node];
+                let mut param: Node = new_node(43, tok.line, tok.col);
+                param.name = "__qasida_ascribe";
+                param.sval = target.text;
+                let mut lam: Node = new_node(47, tok.line, tok.col);
+                lam.sval = target.text;
+                lam.kids = [param, body];
+                let mut call: Node = new_node(46, tok.line, tok.col);
+                call.kids = [lam, first.n];
+                return POut { p: p, n: repos_node(call, tok.line, tok.col, [0]) };
+            }
         let c: TOut = expect_op(p, ")");
         p = c.p;
         return POut { p: p, n: first.n };
     }
-    if at_kw(p, "fn") {
+    if at_op(p, "{") {
+            // Top-500 #488: block expression in expression
+            // position, desugaring to an immediately-invoked
+            // lambda whose tail expression is the value.
+            let line: int = peek_line(p);
+            let col: int = peek_col(p);
+            let body_out: POut = parse_block(p);
+            p = body_out.p;
+            let _chk: int = check_block_expr_stmts(body_out.n.kids, 0);
+            let body: Node = apply_tail(body_out.n, "void", true);
+            return POut { p: p, n: iife_node(body.kids, line, col) };
+        }
+        if at_kw(p, "fn") {
         // Lambda expression: fn(params) -> ret { body } (Top-500
         // #101). Same shape as a fn declaration minus the name;
         // params must be annotated, like fn declarations. Node
@@ -1113,19 +1636,25 @@ fn parse_primary(p0: HParser) -> POut {
         let c: TOut = expect_op(p, ")");
         p = c.p;
         let mut ret: str = "void";
+        let mut ret_omitted: bool = true;
         if at_op(p, "->") {
             let a: TOut = expect_op(p, "->");
             p = a.p;
             let t: TOut = parse_type(p, true);
             p = t.p;
             ret = t.text;
+            ret_omitted = false;
         }
         let clauses: POut = parse_contract_clauses(p, "lambdas");
         p = clauses.p;
-        let body: POut = parse_block(p);
-        p = body.p;
+        let body_out: POut = parse_block(p);
+        p = body_out.p;
+        let body: POut = POut { p: p, n: apply_tail(body_out.n, ret, ret_omitted) };
         let mut n: Node = new_node(47, kw.line, kw.col);
         n.sval = ret;
+        if ret_omitted {
+            n.label = "infer";
+        }
         let mut kids: [Node] = [];
         if pr.text != "" {
             let parts: [str] = split(pr.text, "~");
@@ -1149,9 +1678,23 @@ fn parse_primary(p0: HParser) -> POut {
         let mut elems: [Node] = [];
         if !at_op(p, "]") {
             while true {
-                let e: POut = parse_expr(p);
-                p = e.p;
-                push(elems, e.n);
+                if at_two_ops(p, "..", ".") {
+                    // Top-500 #485: spread element in an
+                    // array literal.
+                    let op: TOut = expect_op(p, "..");
+                    p = op.p;
+                    let dot: TOut = expect_op(p, ".");
+                    p = dot.p;
+                    let e: POut = parse_expr(p);
+                    p = e.p;
+                    let mut sp: Node = new_node(61, op.line, op.col);
+                    sp.kids = [e.n];
+                    push(elems, sp);
+                } else {
+                    let e: POut = parse_expr(p);
+                    p = e.p;
+                    push(elems, e.n);
+                }
                 if at_op(p, ",") {
                     let c: TOut = expect_op(p, ",");
                     p = c.p;
@@ -1165,9 +1708,67 @@ fn parse_primary(p0: HParser) -> POut {
         }
         let c: TOut = expect_op(p, "]");
         p = c.p;
-        let mut n: Node = new_node(29, tok.line, tok.col);
-        n.kids = elems;
-        return POut { p: p, n: n };
+        let mut has_spread: bool = false;
+        let mut ei: int = 0;
+        while ei < len(elems) {
+            if elems[ei].kind == 61 {
+                has_spread = true;
+            }
+            ei = ei + 1;
+        }
+        if !has_spread {
+            let mut n: Node = new_node(29, tok.line, tok.col);
+            n.kids = elems;
+            return POut { p: p, n: n };
+        }
+        // Spread literal desugars to a builder lambda:
+        // elements pushed in order, spread arrays iterated
+        // in order (each spread evaluated once).
+        let acc: str = fresh_name(p, "spread");
+        let elt: str = fresh_name(p, "spread_elem");
+        let mut stmts: [Node] = [];
+        let mut empty: Node = new_node(29, tok.line, tok.col);
+        let mut acc_let: Node = new_node(10, tok.line, tok.col);
+        acc_let.name = acc;
+        acc_let.bval = true;
+        acc_let.kids = [empty];
+        push(stmts, acc_let);
+        ei = 0;
+        while ei < len(elems) {
+            let e: Node = elems[ei];
+            let mut acc_var: Node = new_node(34, tok.line, tok.col);
+            acc_var.name = acc;
+            if e.kind == 61 {
+                let _w: int = reject_walrus(e.kids[0], "a spread operand");
+                let mut elt_var: Node = new_node(34, tok.line, tok.col);
+                elt_var.name = elt;
+                let mut push_call: Node = new_node(35, tok.line, tok.col);
+                push_call.name = "push";
+                push_call.kids = [acc_var, elt_var];
+                let mut push_stmt: Node = new_node(24, tok.line, tok.col);
+                push_stmt.kids = [push_call];
+                let mut for_body: Node = new_node(9, tok.line, tok.col);
+                for_body.kids = [push_stmt];
+                let mut for_node: Node = new_node(16, tok.line, tok.col);
+                for_node.name = elt;
+                for_node.kids = [e.kids[0], for_body];
+                push(stmts, for_node);
+            } else {
+                let mut push_call: Node = new_node(35, tok.line, tok.col);
+                push_call.name = "push";
+                push_call.kids = [acc_var, e];
+                let mut push_stmt: Node = new_node(24, tok.line, tok.col);
+                push_stmt.kids = [push_call];
+                push(stmts, push_stmt);
+            }
+            ei = ei + 1;
+        }
+        let mut acc_var2: Node = new_node(34, tok.line, tok.col);
+        acc_var2.name = acc;
+        let mut ret_node: Node = new_node(17, tok.line, tok.col);
+        ret_node.kids = [acc_var2];
+        push(stmts, ret_node);
+        return POut { p: p, n: iife_node(stmts, tok.line, tok.col) };
     }
     fail_at(peek_line(p), peek_col(p), "expected an expression, got '" + peek(p) + "'");
     let dummy: Node = new_node(34, 0, 0);
@@ -1184,7 +1785,17 @@ fn parse_block(p0: HParser) -> POut {
         }
         let s: POut = parse_stmt(p);
         p = s.p;
-        push(stmts, s.n);
+        if s.n.kind == 9 && (s.n.label == "destructure" || s.n.label == "__async_seq") {
+            // Top-500 #484/#261: splice destructuring lets and
+            // async sequences into this block (same scope).
+            let mut di: int = 0;
+            while di < len(s.n.kids) {
+                push(stmts, s.n.kids[di]);
+                di = di + 1;
+            }
+        } else {
+            push(stmts, s.n);
+        }
     }
     let c: TOut = expect_op(p, "}");
     p = c.p;
@@ -2119,6 +2730,84 @@ fn parse_stmt(p0: HParser) -> POut {
             p = m.p;
             mutable = true;
         }
+        if at_op(p, "(") {
+            // Top-500 #484: destructuring `let (x, y) = pair;`
+            // desugars to a temporary plus one let per name,
+            // spliced by parse_block. Flat tuple patterns
+            // only in v1; `_` discards; duplicates error.
+            let o: TOut = expect_op(p, "(");
+            p = o.p;
+            let mut names: [str] = [];
+            let mut parsing_names: bool = true;
+            while parsing_names {
+                let nm: TOut = expect_ident(p);
+                p = nm.p;
+                if nm.text != "_" {
+                    let mut ni: int = 0;
+                    while ni < len(names) {
+                        if names[ni] == nm.text {
+                            fail_at(nm.line, nm.col, "duplicate name '" + nm.text + "' in destructuring pattern");
+                        }
+                        ni = ni + 1;
+                    }
+                }
+                push(names, nm.text);
+                if at_op(p, ",") {
+                    let c: TOut = expect_op(p, ",");
+                    p = c.p;
+                    if at_op(p, ")") {
+                        parsing_names = false;
+                    }
+                } else {
+                    parsing_names = false;
+                }
+            }
+            let c: TOut = expect_op(p, ")");
+            p = c.p;
+            if len(names) < 2 {
+                fail_at(kw.line, kw.col, "destructuring needs at least two names (tuples have at least two elements)");
+            }
+            let mut ann: str = "";
+            if at_op(p, ":") {
+                let colon: TOut = expect_op(p, ":");
+                p = colon.p;
+                let t: TOut = parse_type(p, true);
+                p = t.p;
+                ann = t.text;
+            }
+            let e: TOut = expect_op(p, "=");
+            p = e.p;
+            let ex: POut = parse_expr(p);
+            p = ex.p;
+            p = expect_stmt_semi(p);
+            let tmp: str = fresh_name(p, "destr");
+            let mut out: [Node] = [];
+            let mut tmp_let: Node = new_node(10, kw.line, kw.col);
+            tmp_let.name = tmp;
+            tmp_let.sval = ann;
+            tmp_let.kids = [ex.n];
+            push(out, tmp_let);
+            let mut i: int = 0;
+            while i < len(names) {
+                if names[i] != "_" {
+                    let mut var_node: Node = new_node(34, kw.line, kw.col);
+                    var_node.name = tmp;
+                    let mut idx: Node = new_node(37, kw.line, kw.col);
+                    idx.ival = i;
+                    idx.kids = [var_node];
+                    let mut let_node: Node = new_node(10, kw.line, kw.col);
+                    let_node.name = names[i];
+                    let_node.bval = mutable;
+                    let_node.kids = [idx];
+                    push(out, let_node);
+                }
+                i = i + 1;
+            }
+            let mut block: Node = new_node(9, kw.line, kw.col);
+            block.label = "destructure";
+            block.kids = out;
+            return POut { p: p, n: repos_node(block, kw.line, kw.col, [0]) };
+        }
         let nm: TOut = expect_ident(p);
         p = nm.p;
         let mut ann: str = "";
@@ -2131,10 +2820,21 @@ fn parse_stmt(p0: HParser) -> POut {
         }
         let e: TOut = expect_op(p, "=");
         p = e.p;
+        if await_ahead(p, 0) {
+            let atok: TOut = expect_ident(p);
+            p = atok.p;
+            if p.async_ret == "" {
+                fail_at(atok.line, atok.col, "await is only allowed inside an async function in v1");
+            }
+            let ex: POut = parse_expr(p);
+            p = ex.p;
+            let s: TOut = expect_op(p, ";");
+            p = s.p;
+            return await_seq(p, ex.n, atok.line, atok.col, 1, nm.text, mutable, ann);
+        }
         let ex: POut = parse_expr(p);
         p = ex.p;
-        let s: TOut = expect_op(p, ";");
-        p = s.p;
+        p = expect_stmt_semi(p);
         let mut n: Node = new_node(10, kw.line, kw.col);
         n.name = nm.text;
         n.bval = mutable;
@@ -2181,6 +2881,53 @@ fn parse_stmt(p0: HParser) -> POut {
         n.kids = [cond.n, body.n];
         return POut { p: p, n: n };
     }
+    if at_kw(p, "for") && at_ident(p, "await", 1) && peek_kind_at(p, 2) == 3 && peek_kind_at(p, 3) == 4 && peek_at(p, 3) == "in" {
+        // Top-500 #267: for await (mirror of parser.py).
+        let kw: TOut = expect_kw(p, "for");
+        p = kw.p;
+        let aw: TOut = expect_ident(p);
+        p = aw.p;
+        let nm: TOut = expect_ident(p);
+        p = nm.p;
+        let i: TOut = expect_kw(p, "in");
+        p = i.p;
+        let ex: POut = parse_expr(p);
+        p = ex.p;
+        if ex.n.kind != 35 {
+            fail_at(kw.line, kw.col, "for await needs a direct async iterator call in v1 (for await x in name(args))");
+        }
+        let body: POut = parse_block(p);
+        p = body.p;
+        p.async_counter = p.async_counter + 1;
+        let cnt: int = p.async_counter;
+        let g: str = "__awg" + p_int_str(cnt);
+        let o: str = "__awo" + p_int_str(cnt);
+        let nxt: str = ex.n.name + "_next";
+        let c: int = 200000 + cnt * 100;
+        let mut inner: [Node] = [];
+        push(inner, mk_let(nm.text, false, "", mk_fa(mk_var(o, kw.line, c), "value", kw.line, c), kw.line, c));
+        let mut bi: int = 0;
+        while bi < len(body.n.kids) {
+            push(inner, body.n.kids[bi]);
+            bi = bi + 1;
+        }
+        if p.async_ret != "" {
+            let mut yld: Node = new_node(52, kw.line, c + 1);
+            yld.kids = [async_zero_node(p, kw.line, c + 1)];
+            push(inner, yld);
+        }
+        let mut assign_o: Node = new_node(11, kw.line, c + 2);
+        assign_o.name = o;
+        assign_o.kids = [mk_call(nxt, mk_var(g, kw.line, c + 2), kw.line, c + 2)];
+        push(inner, assign_o);
+        let mut bd: Node = new_node(9, kw.line, c + 3);
+        bd.kids = inner;
+        let mut wh: Node = new_node(15, kw.line, c + 3);
+        wh.label = "";
+        wh.kids = [mk_fa(mk_var(o, kw.line, c + 3), "present", kw.line, c + 3), bd];
+        let stmts: [Node] = [mk_let(g, false, "", ex.n, kw.line, c + 4), mk_let(o, true, "", mk_call(nxt, mk_var(g, kw.line, c + 5), kw.line, c + 5), kw.line, c + 5), wh];
+        return POut { p: p, n: async_seq(stmts, kw.line, kw.col) };
+    }
     if at_kw(p, "for") {
         let kw: TOut = expect_kw(p, "for");
         p = kw.p;
@@ -2201,14 +2948,35 @@ fn parse_stmt(p0: HParser) -> POut {
     if at_kw(p, "return") {
         let tok: TOut = expect_kw(p, "return");
         p = tok.p;
+        if await_ahead(p, 0) {
+            let atok: TOut = expect_ident(p);
+            p = atok.p;
+            if p.async_ret == "" {
+                fail_at(atok.line, atok.col, "await is only allowed inside an async function in v1");
+            }
+            let ex: POut = parse_expr(p);
+            p = ex.p;
+            let s: TOut = expect_op(p, ";");
+            p = s.p;
+            return await_seq(p, ex.n, atok.line, atok.col, 3, "", false, "");
+        }
         let mut kids: [Node] = [];
-        if !at_op(p, ";") {
+        if !at_op(p, ";") && !at_op(p, "}") && peek_line(p) == tok.line {
             let ex: POut = parse_expr(p);
             p = ex.p;
             push(kids, ex.n);
         }
-        let s: TOut = expect_op(p, ";");
-        p = s.p;
+        p = expect_stmt_semi(p);
+        if p.async_ret != "" {
+            let mut yld: Node = new_node(52, tok.line, tok.col);
+            if len(kids) > 0 {
+                yld.kids = kids;
+            } else {
+                yld.kids = [async_zero_node(p, tok.line, tok.col)];
+            }
+            let mut ret: Node = new_node(17, tok.line, tok.col);
+            return POut { p: p, n: async_seq([yld, ret], tok.line, tok.col) };
+        }
         let mut n: Node = new_node(17, tok.line, tok.col);
         n.kids = kids;
         return POut { p: p, n: n };
@@ -2216,12 +2984,14 @@ fn parse_stmt(p0: HParser) -> POut {
     // Top-500 #74: `yield <expr>;` — a generator statement. The
     // expression is required (unlike `return`, which may be bare).
     if at_kw(p, "yield") {
+        if p.async_ret != "" {
+            fail_at(peek_line(p), peek_col(p), "yield is not allowed inside an async function in v1 (use await)");
+        }
         let tok: TOut = expect_kw(p, "yield");
         p = tok.p;
         let ex: POut = parse_expr(p);
         p = ex.p;
-        let s: TOut = expect_op(p, ";");
-        p = s.p;
+        p = expect_stmt_semi(p);
         let mut n: Node = new_node(52, tok.line, tok.col);
         n.kids = [ex.n];
         return POut { p: p, n: n };
@@ -2256,8 +3026,9 @@ fn parse_stmt(p0: HParser) -> POut {
         p = t.p;
         let clauses: POut = parse_contract_clauses(p, "nested functions");
         p = clauses.p;
-        let body: POut = parse_block(p);
-        p = body.p;
+        let body_out: POut = parse_block(p);
+        p = body_out.p;
+        let body: POut = POut { p: p, n: apply_tail(body_out.n, t.text, false) };
         let mut n: Node = new_node(53, kw.line, kw.col);
         n.name = nm.text;
         n.sval = t.text;
@@ -2285,26 +3056,24 @@ fn parse_stmt(p0: HParser) -> POut {
         let tok: TOut = expect_kw(p, "break");
         p = tok.p;
         let mut n: Node = new_node(18, tok.line, tok.col);
-        if peek_kind(p) == 3 {
+        if peek_kind(p) == 3 && peek_line(p) == tok.line {
             let l: TOut = expect_ident(p);
             p = l.p;
             n.label = l.text;
         }
-        let s: TOut = expect_op(p, ";");
-        p = s.p;
+        p = expect_stmt_semi(p);
         return POut { p: p, n: n };
     }
     if at_kw(p, "continue") {
         let tok: TOut = expect_kw(p, "continue");
         p = tok.p;
         let mut n: Node = new_node(19, tok.line, tok.col);
-        if peek_kind(p) == 3 {
+        if peek_kind(p) == 3 && peek_line(p) == tok.line {
             let l: TOut = expect_ident(p);
             p = l.p;
             n.label = l.text;
         }
-        let s: TOut = expect_op(p, ";");
-        p = s.p;
+        p = expect_stmt_semi(p);
         return POut { p: p, n: n };
     }
     if at_kw(p, "defer") {
@@ -2312,8 +3081,7 @@ fn parse_stmt(p0: HParser) -> POut {
         p = kw.p;
         let ex: POut = parse_expr(p);
         p = ex.p;
-        let s: TOut = expect_op(p, ";");
-        p = s.p;
+        p = expect_stmt_semi(p);
         if ex.n.kind != 35 && ex.n.kind != 33 {
             fail_at(kw.line, kw.col, "defer needs a call");
         }
@@ -2384,8 +3152,7 @@ fn parse_stmt(p0: HParser) -> POut {
         p = kw.p;
         let ex: POut = parse_expr(p);
         p = ex.p;
-        let s: TOut = expect_op(p, ";");
-        p = s.p;
+        p = expect_stmt_semi(p);
         if ex.n.kind != 35 {
             fail_at(kw.line, kw.col, "spawn needs a function call");
         }
@@ -2405,6 +3172,18 @@ fn parse_stmt(p0: HParser) -> POut {
     if at_op(p, "{") {
         return parse_block(p);
     }
+    if await_ahead(p, 0) {
+        let atok: TOut = expect_ident(p);
+        p = atok.p;
+        if p.async_ret == "" {
+            fail_at(atok.line, atok.col, "await is only allowed inside an async function in v1");
+        }
+        let ex: POut = parse_expr(p);
+        p = ex.p;
+        let s: TOut = expect_op(p, ";");
+        p = s.p;
+        return await_seq(p, ex.n, atok.line, atok.col, 0, "", false, "");
+    }
     let ln: int = peek_line(p);
     let cl: int = peek_col(p);
     let expr: POut = parse_expr(p);
@@ -2422,8 +3201,7 @@ fn parse_stmt(p0: HParser) -> POut {
         p = e.p;
         let rhs: POut = parse_expr(p);
         p = rhs.p;
-        let s: TOut = expect_op(p, ";");
-        p = s.p;
+        p = expect_stmt_semi(p);
         let mut combined: Node = new_node(40, e.line, e.col);
         combined.name = substr(cop, 0, 1);
         if expr.n.kind == 34 {
@@ -2445,13 +3223,26 @@ fn parse_stmt(p0: HParser) -> POut {
         }
         fail_at(expr.n.line, expr.n.col, "compound assignment '" + cop + "' needs a variable or field target in v1 (an index target would evaluate its index twice; write the long form)");
     }
+    if at_op(p, "=") && expr.n.kind == 34 && await_ahead(p, 1) {
+        let e: TOut = expect_op(p, "=");
+        p = e.p;
+        let atok: TOut = expect_ident(p);
+        p = atok.p;
+        if p.async_ret == "" {
+            fail_at(atok.line, atok.col, "await is only allowed inside an async function in v1");
+        }
+        let rhs: POut = parse_expr(p);
+        p = rhs.p;
+        let s: TOut = expect_op(p, ";");
+        p = s.p;
+        return await_seq(p, rhs.n, atok.line, atok.col, 2, expr.n.name, false, "");
+    }
     if at_op(p, "=") {
         let e: TOut = expect_op(p, "=");
         p = e.p;
         let rhs: POut = parse_expr(p);
         p = rhs.p;
-        let s: TOut = expect_op(p, ";");
-        p = s.p;
+        p = expect_stmt_semi(p);
         if expr.n.kind == 34 {
             let mut n: Node = new_node(11, expr.n.line, expr.n.col);
             n.name = expr.n.name;
@@ -2470,9 +3261,12 @@ fn parse_stmt(p0: HParser) -> POut {
         }
         fail_at(expr.n.line, expr.n.col, "assignment target must be a variable, an index, or a field");
     }
-    let s: TOut = expect_op(p, ";");
-    p = s.p;
     let mut n: Node = new_node(24, ln, cl);
+    if at_op(p, "}") {
+        n.label = "tail";
+    } else {
+        p = expect_stmt_semi(p);
+    }
     n.kids = [expr.n];
     return POut { p: p, n: n };
 }
@@ -2714,8 +3508,38 @@ fn parse_func_recv(p0: HParser, allow_defaults: bool, receiver_type: str) -> POu
     if ret == "void" && clauses.n.line != 0 {
         fail_at(clauses.n.line, clauses.n.col, "ensures clause on void function '" + nm.text + "' (there is no result to promise about)");
     }
-    let body: POut = parse_block(p);
-    p = body.p;
+    let is_async: bool = p.async_ret == "?";
+    if is_async {
+        if ret != "int" && ret != "str" && ret != "bool" {
+            fail_at(nm.line, nm.col, "async function '" + nm.text + "' must declare a return type of int, str, or bool in v1 (got '" + ret + "')");
+        }
+        if tp.text != "" {
+            fail_at(nm.line, nm.col, "async function '" + nm.text + "' cannot be generic in v1");
+        }
+        p.async_ret = ret;
+    }
+    let body_out: POut = parse_block(p);
+    p = body_out.p;
+    let mut body_node: Node = body_out.n;
+    if is_async {
+        // #487 tail in an async fn is the final yielded value,
+        // mirroring an explicit async return.
+        if len(body_node.kids) > 0 {
+            let last: Node = body_node.kids[len(body_node.kids) - 1];
+            if last.kind == 24 && last.label == "tail" {
+                let mut yld: Node = new_node(52, last.line, last.col);
+                yld.kids = last.kids;
+                body_node.kids[len(body_node.kids) - 1] = yld;
+                let mut r: Node = new_node(17, last.line, last.col);
+                push(body_node.kids, r);
+            }
+        }
+        p.async_ret = "";
+        ret = "Generator<" + ret + ">";
+    } else {
+        body_node = apply_tail(body_node, ret, false);
+    }
+    let body: POut = POut { p: p, n: body_node };
     let mut n: Node = new_node(2, kw.line, kw.col);
     n.name = nm.text;
     n.sval = ret;
@@ -3119,6 +3943,16 @@ fn parse_program(p0: HParser) -> POut {
         if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_kw(p, "assurance") {
             let clauses: POut = parse_contract_clauses(p, "placement");
             p = clauses.p;
+        }
+        if at_ident(p, "async", 0) && peek_kind_at(p, 1) == 4 && peek_at(p, 1) == "fn" {
+            seen_decl = true;
+            let ak: TOut = expect_ident(p);
+            p = ak.p;
+            p.async_ret = "?";
+            let f: POut = parse_func(p, true);
+            p = f.p;
+            push(funcs, f.n);
+            continue;
         }
         seen_decl = true;
         let f: POut = parse_func(p, true);
@@ -3796,7 +4630,7 @@ fn parse_trait(p0: HParser) -> POut {
             }
             let b: POut = parse_block(p);
             p = b.p;
-            body_node = b.n;
+            body_node = apply_tail(b.n, ret, false);
             is_default = true;
         } else {
             let s: TOut = expect_op(p, ";");
