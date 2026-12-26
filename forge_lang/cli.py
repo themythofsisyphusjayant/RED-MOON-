@@ -96,6 +96,10 @@ def main(argv=None):
                            help="flag if this file's authority grew "
                                 "vs OLD (exit 1 on growth)")
             # S2 untrusted gate: prompt-injection taint check.
+            # Blood steal: refinement literal check.
+            p.add_argument("--refinements", action="store_true",
+                           help="flag literal bindings violating "
+                                "`type T = int where ...` (exit 1)")
             p.add_argument("--untrusted", action="store_true",
                            help="flag if untrusted data reaches a "
                                 "consequential sink without "
@@ -184,6 +188,16 @@ def main(argv=None):
                    help="every stdlib module")
     p.add_argument("--list", action="store_true",
                    help="module names only")
+    # Blood steals v2: finite model checking + proptest replay.
+    p = sub.add_parser("modelcheck",
+                       help="explore all reachable states of a JSON spec")
+    p.add_argument("file", help="model spec JSON (vars/actions/invariant)")
+    p = sub.add_parser("replay",
+                       help="reproduce a proptest failure from its token")
+    p.add_argument("token", nargs="?", default=None)
+    p.add_argument("--make", nargs=5, type=int, default=None,
+                   metavar=("SEED", "COUNT", "LO", "HI", "MINIMAL"),
+                   help="print a replay token for a failing run")
     sub.add_parser("test")
     p = sub.add_parser("fmt")
     p.add_argument("file")
@@ -614,6 +628,15 @@ def _cmd_check(args):
         for line in lines:
             print(line, file=sys.stderr if flagged else sys.stdout)
         return 1 if flagged else 0
+    if getattr(args, "refinements", False):
+        from forge_lang.refine import check_refinements
+        with open(args.file) as fh:
+            violations, decls = check_refinements(fh.read())
+        for line in violations:
+            print(line, file=sys.stderr)
+        if not violations:
+            print(f"refinements: OK ({len(decls)} declared)")
+        return 1 if violations else 0
     if getattr(args, "untrusted", False):
         from forge_lang.untrusted import check_untrusted
         flagged, lines = check_untrusted(args.file)
@@ -763,6 +786,35 @@ def _cmd_verify(args):
     return 0 if report["ok"] else 1
 
 
+def _cmd_modelcheck(args):
+    from forge_lang.modelcheck import format_report, modelcheck
+    with open(args.file) as fh:
+        spec = json.load(fh)
+    result = modelcheck(spec)
+    print(format_report(result), end="")
+    return 0 if result["ok"] else 1
+
+
+def _cmd_replay(args):
+    from forge_lang.replay_token import (make_token, parse_token,
+                                         replay_cases)
+    if args.make:
+        print(make_token(*args.make))
+        return 0
+    if not args.token:
+        print("qasida: replay needs a token or --make SEED COUNT LO HI MINIMAL",
+              file=sys.stderr)
+        return 1
+    fields = parse_token(args.token)
+    cases = replay_cases(fields["seed"], fields["count"],
+                         fields["lo"], fields["hi"])
+    print(f"replay: {fields['count']} cases regenerated, "
+          f"minimal failing case = {fields['minimal']}")
+    print("cases: " + " ".join(str(c) for c in cases[:20])
+          + (" ..." if len(cases) > 20 else ""))
+    return 0
+
+
 _CMD_HANDLERS = {
     "fmt": _cmd_fmt,
     "doc": _cmd_doc,
@@ -777,6 +829,8 @@ _CMD_HANDLERS = {
     "explain": _cmd_explain,
     "guide": _cmd_guide,
     "signatures": _cmd_signatures,
+    "modelcheck": _cmd_modelcheck,
+    "replay": _cmd_replay,
     "emit": _cmd_emit,
     "stack": _cmd_stack,
     "emit-big32": _cmd_emit_big32,
