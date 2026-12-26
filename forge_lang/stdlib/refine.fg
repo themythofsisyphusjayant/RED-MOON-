@@ -1,0 +1,19 @@
+// Qasida — refinement runtime check (Blood steal, 26 Dec 2026).
+// Import with: import "refine.fg";
+// Blood: type Month = u8 where self >= 1 && self <= 12, with
+// .check() validating runtime values. Qasida: literal bindings
+// are checked by `qasida check --refinements` (forge_lang/
+// refine.py); runtime values go through refine_check here.
+// Returns the value when in range, -1 when rejected (v1 int
+// ranges only; -1 sentinel documented, use refine_ok to test).
+
+fn refine_ok(lo: int, hi: int, v: int) -> bool {
+    return v >= lo && v <= hi;
+}
+
+fn refine_check(lo: int, hi: int, v: int) -> int {
+    if refine_ok(lo, hi, v) {
+        return v;
+    }
+    return -1;
+}
