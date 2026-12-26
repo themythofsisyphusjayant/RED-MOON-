@@ -63,6 +63,7 @@
 import "selfhost_check.fg";
 import "selfhost_infer.fg";
 import "selfhost_codegen.fg";
+import "selfhost_expand.fg";
 
 // ---------- argparse usage texts (byte-exact, captured live) ----------
 // eprintln appends the one trailing newline, so these carry none.
@@ -715,7 +716,15 @@ fn cache_store(fp: str, path: str, c: str) -> int {
 // The single place any file is lexed+parsed: the loader below
 // calls it exactly once per file (main + each import).
 fn parse_src(src: str) -> Node {
-    let lx: LexOut = lex(src);
+    let mut lx: LexOut = lex(src);
+    // Top-500 batch M: macro/module/const expansion layer
+    // (examples/selfhost_expand.fg, mirror of
+    // forge_lang/expand.py). Identity (empty result) for
+    // files using none of the new forms.
+    let expanded: ExpTok = exp_expand_lexed(lx);
+    if len(expanded.t) > 0 {
+        lx = lex(exp_emit(expanded));
+    }
     let hp: HParser = HParser { kinds: lx.kinds, texts: lx.texts, lines: lx.lines, cols: lx.cols, pos: 0, has_nul: lx.has_nul, async_ret: "", async_counter: 0 };
     let prog: POut = parse_program(hp);
     return prog.n;

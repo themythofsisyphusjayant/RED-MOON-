@@ -8,6 +8,16 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Macros/modules/const batch M, Top-500 #112/#113/#118/
+  #120/#461/#462/#470/#471/#473/#479/#480 (26 Dec 2026,
+  both compilers): mixins, first-class modules, anonymous
+  structs, const functions, macros, compile-time execution,
+  hygienic and procedural macros, type-level numbers,
+  user-defined syntax, staged compilation — one token-level
+  expansion layer desugaring to core Qasida in both
+  compilers. Proof tests/test_macros_modules_const_v1.py
+  92/92 ALL PASS. Top-500 complete: HAVE 500/500.
+
 - Async batch A, Top-500 #261/#267/#269/#270/#274/#276/
   #277/#278/#280 (26 Dec 2026, both compilers): async/await
   and for-await syntax desugaring over generators, asyncrt

@@ -1,0 +1,5596 @@
+// Compile-time expansion layer, hosted side (Top-500 batch M).
+// Token-for-token mirror of forge_lang/expand.py: mixins
+// (#112), first-class modules (#113), anonymous structs
+// (#118), const functions (#120), macros (#461),
+// compile-time execution (#462), hygienic macros (#470),
+// procedural macros (#471), type-level numbers (#473),
+// user-defined syntax (#479) and staged compilation (#480),
+// all desugared to core Qasida before parsing. Identity when
+// a file uses none of the new forms. See expand.py for the
+// full design and named v1 limits.
+
+import "selfhost_lex.fg";
+
+// Token kinds match selfhost_lex.fg: 0 INT, 1 FLOAT, 2 STR,
+// 3 IDENT, 4 KEYWORD, 5 OP.
+struct ExpTok {
+    k: [int];
+    t: [str];
+    l: [int];
+    c: [int];
+}
+
+// Compile-time value. kind: 0 void, 1 int, 2 float, 3 str,
+// 4 bool, 5 array.
+struct ExpVal {
+    kind: int;
+    i: int;
+    f: float;
+    s: str;
+    b: bool;
+    arr: [ExpVal];
+}
+
+struct ExpEnv {
+    names: [str];
+    vals: [ExpVal];
+}
+
+struct ExpFlow {
+    flow: int;
+    val: ExpVal;
+}
+
+struct ExpPat {
+    is_frag: [bool];
+    lit_k: [int];
+    lit_t: [str];
+    names: [str];
+    kinds: [str];
+}
+
+struct ExpBindings {
+    names: [str];
+    toks: [ExpTok];
+    kinds: [str];
+}
+
+struct ExpMacroArm {
+    pat: ExpPat;
+    tmpl: ExpTok;
+    block: bool;
+}
+
+struct ExpMacro {
+    name: str;
+    arms: [ExpMacroArm];
+}
+
+struct ExpProc {
+    name: str;
+    pnames: [str];
+    pkinds: [str];
+    body: ExpTok;
+}
+
+struct ExpSyntax {
+    name: str;
+    pat: ExpPat;
+    tmpl: ExpTok;
+}
+
+struct ExpMixin {
+    name: str;
+    fnames: [str];
+    ftypes: [ExpTok];
+    method_toks: ExpTok;
+    method_names: [str];
+    defaults: [str];
+}
+
+struct ExpModuleFn {
+    name: str;
+    pnames: [str];
+    ptypes: [ExpTok];
+    ret: ExpTok;
+    body: ExpTok;
+}
+
+struct ExpModuleConst {
+    name: str;
+    type_toks: ExpTok;
+    expr: ExpTok;
+    value: ExpVal;
+}
+
+struct ExpModule {
+    name: str;
+    fns: [ExpModuleFn];
+    consts: [ExpModuleConst];
+}
+
+struct ExpSigMember {
+    kind: str;
+    name: str;
+    pnames: [str];
+    ptypes: [ExpTok];
+    ret: ExpTok;
+    type_toks: ExpTok;
+}
+
+struct ExpSig {
+    name: str;
+    members: [ExpSigMember];
+}
+
+struct ExpCtFn {
+    name: str;
+    params: [str];
+    body: ExpTok;
+}
+
+struct ExpCgStruct {
+    name: str;
+    tparams: [str];
+    cparams: [str];
+    order_kind: [str];
+    order_name: [str];
+    fnames: [str];
+    ftypes: [ExpTok];
+}
+
+struct ExpCgFn {
+    name: str;
+    tparams: [str];
+    cparams: [str];
+    order_kind: [str];
+    order_name: [str];
+    pnames: [str];
+    ptypes: [ExpTok];
+    ret: ExpTok;
+    body: ExpTok;
+}
+
+struct ExpFnSig {
+    name: str;
+    ptypes: [str];
+    ret: str;
+}
+
+struct ExpStructInfo {
+    name: str;
+    fnames: [str];
+    fmixin: [str];
+    mixins: [str];
+}
+
+struct ExpImpl {
+    trait_name: str;
+    struct_name: str;
+    methods: [str];
+}
+
+struct ExpAnon {
+    key: str;
+    gen_name: str;
+    fnames: [str];
+}
+
+struct ExpState {
+    macros: [ExpMacro];
+    procs: [ExpProc];
+    syntaxes: [ExpSyntax];
+    mixins: [ExpMixin];
+    modules: [ExpModule];
+    sigs: [ExpSig];
+    const_fns: [ExpCtFn];
+    stage_fns: [ExpCtFn];
+    const_names: [str];
+    const_vals: [ExpVal];
+    cg_structs: [ExpCgStruct];
+    cg_fns: [ExpCgFn];
+    fn_table: [ExpFnSig];
+    struct_infos: [ExpStructInfo];
+    known_types: [str];
+    generated: ExpTok;
+    appended: ExpTok;
+    anons: [ExpAnon];
+    cg_done: [str];
+    counter: int;
+    steps: int;
+    changed: bool;
+}
+
+struct ExpEval {
+    toks: ExpTok;
+    pos: int;
+    env: ExpEnv;
+    depth: int;
+}
+
+struct ExpParams {
+    names: [str];
+    types: [ExpTok];
+    has_type: [bool];
+}
+
+struct ExpFnDecl {
+    ok: bool;
+    name: str;
+    generics: ExpTok;
+    pnames: [str];
+    ptypes: [ExpTok];
+    phas: [bool];
+    ret: ExpTok;
+    has_body: bool;
+    body: ExpTok;
+    end_pos: int;
+}
+
+struct ExpGenParams {
+    tparams: [str];
+    cparams: [str];
+    order_kind: [str];
+    order_name: [str];
+}
+
+struct ExpSpans {
+    starts: [int];
+    ends: [int];
+}
+
+struct ExpMatch {
+    ok: bool;
+    end_pos: int;
+    bindings: ExpBindings;
+}
+
+// ---------- token helpers ----------
+
+fn exp_tok_new() -> ExpTok {
+    return ExpTok { k: [], t: [], l: [], c: [] };
+}
+
+fn exp_tok_len(toks: ExpTok) -> int {
+    return len(toks.t);
+}
+
+fn exp_tok_push(toks: ExpTok, kind: int, text: str, line: int, col: int) -> ExpTok {
+    let mut out: ExpTok = toks;
+    push(out.k, kind);
+    push(out.t, text);
+    push(out.l, line);
+    push(out.c, col);
+    return out;
+}
+
+fn exp_idt(text: str) -> ExpTok {
+    return exp_tok_push(exp_tok_new(), 3, text, 0, 0);
+}
+
+fn exp_kwt(text: str) -> ExpTok {
+    return exp_tok_push(exp_tok_new(), 4, text, 0, 0);
+}
+
+fn exp_opt(text: str) -> ExpTok {
+    return exp_tok_push(exp_tok_new(), 5, text, 0, 0);
+}
+
+fn exp_tok_extend(a: ExpTok, b: ExpTok) -> ExpTok {
+    let mut out: ExpTok = a;
+    let mut i: int = 0;
+    while i < len(b.t) {
+        push(out.k, b.k[i]);
+        push(out.t, b.t[i]);
+        push(out.l, b.l[i]);
+        push(out.c, b.c[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_tok_slice(toks: ExpTok, a: int, b: int) -> ExpTok {
+    let mut out: ExpTok = exp_tok_new();
+    let mut i: int = a;
+    while i < b && i < len(toks.t) {
+        out = exp_tok_push(out, toks.k[i], toks.t[i], toks.l[i], toks.c[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_is_id(toks: ExpTok, i: int, name: str) -> bool {
+    if i < 0 || i >= len(toks.t) {
+        return false;
+    }
+    if toks.k[i] != 3 {
+        return false;
+    }
+    return name == "" || toks.t[i] == name;
+}
+
+fn exp_is_kw(toks: ExpTok, i: int, name: str) -> bool {
+    if i < 0 || i >= len(toks.t) {
+        return false;
+    }
+    if toks.k[i] != 4 {
+        return false;
+    }
+    return name == "" || toks.t[i] == name;
+}
+
+fn exp_is_op(toks: ExpTok, i: int, text: str) -> bool {
+    if i < 0 || i >= len(toks.t) {
+        return false;
+    }
+    if toks.k[i] != 5 {
+        return false;
+    }
+    return text == "" || toks.t[i] == text;
+}
+
+fn exp_text_at(toks: ExpTok, i: int) -> str {
+    if i < 0 || i >= len(toks.t) {
+        return "";
+    }
+    return toks.t[i];
+}
+
+fn exp_kind_at(toks: ExpTok, i: int) -> int {
+    if i < 0 || i >= len(toks.t) {
+        return 5;
+    }
+    return toks.k[i];
+}
+
+fn exp_error(msg: str, toks: ExpTok, i: int) {
+    if i >= 0 && i < len(toks.t) && toks.l[i] != 0 {
+        fail_at(toks.l[i], toks.c[i], msg);
+    }
+    fail_compile(msg);
+}
+
+fn exp_escape_str(value: str) -> str {
+    let mut out: str = "\"";
+    let mut i: int = 0;
+    while i < len(value) {
+        let ch: str = substr(value, i, 1);
+        if ch == "\n" {
+            out = out + "\\n";
+        } else if ch == "\t" {
+            out = out + "\\t";
+        } else if ch == "\r" {
+            out = out + "\\r";
+        } else if ch == "\\" {
+            out = out + "\\\\";
+        } else if ch == "\"" {
+            out = out + "\\\"";
+        } else if ch == "" {
+            out = out + "\\0";
+        } else {
+            out = out + ch;
+        }
+        i = i + 1;
+    }
+    return out + "\"";
+}
+
+fn exp_emit(toks: ExpTok) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(toks.t) {
+        if i > 0 {
+            out = out + " ";
+        }
+        if toks.k[i] == 2 {
+            out = out + exp_escape_str(toks.t[i]);
+        } else {
+            out = out + toks.t[i];
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_is_opener(text: str) -> bool {
+    return text == "{" || text == "(" || text == "[";
+}
+
+fn exp_is_closer(text: str) -> bool {
+    return text == "}" || text == ")" || text == "]";
+}
+
+fn exp_match_bracket(toks: ExpTok, i: int) -> int {
+    let open: str = exp_text_at(toks, i);
+    let mut want: str = "";
+    if open == "{" {
+        want = "}";
+    } else if open == "(" {
+        want = ")";
+    } else if open == "[" {
+        want = "]";
+    } else {
+        return 0 - 1;
+    }
+    let mut depth: int = 0;
+    let mut j: int = i;
+    while j < len(toks.t) {
+        if toks.k[j] == 5 {
+            if toks.t[j] == open {
+                depth = depth + 1;
+            } else if toks.t[j] == want {
+                depth = depth - 1;
+                if depth == 0 {
+                    return j;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_split_top(toks: ExpTok, sep: str, angles: bool) -> [ExpTok] {
+    let mut parts: [ExpTok] = [];
+    let mut cur: ExpTok = exp_tok_new();
+    let mut depth: int = 0;
+    let mut i: int = 0;
+    while i < len(toks.t) {
+        let t: str = toks.t[i];
+        if toks.k[i] == 5 && exp_is_opener(t) {
+            depth = depth + 1;
+        } else if toks.k[i] == 5 && exp_is_closer(t) {
+            depth = depth - 1;
+        } else if angles && exp_is_op(toks, i, "<") {
+            depth = depth + 1;
+        } else if angles && exp_is_op(toks, i, ">") {
+            depth = depth - 1;
+        }
+        if depth == 0 && exp_is_op(toks, i, sep) {
+            push(parts, cur);
+            cur = exp_tok_new();
+        } else {
+            cur = exp_tok_push(cur, toks.k[i], t, toks.l[i], toks.c[i]);
+        }
+        i = i + 1;
+    }
+    push(parts, cur);
+    return parts;
+}
+
+fn exp_split_fields(toks: ExpTok) -> [ExpTok] {
+    let mut parts: [ExpTok] = [];
+    let mut cur: ExpTok = exp_tok_new();
+    let mut depth: int = 0;
+    let mut i: int = 0;
+    while i < len(toks.t) {
+        let t: str = toks.t[i];
+        if toks.k[i] == 5 && exp_is_opener(t) {
+            depth = depth + 1;
+        } else if toks.k[i] == 5 && exp_is_closer(t) {
+            depth = depth - 1;
+        }
+        let mut split_here: bool = false;
+        if depth == 0 && toks.k[i] == 5 && (t == "," || t == ";") {
+            if i + 1 >= len(toks.t) {
+                split_here = true;
+            } else if exp_is_id(toks, i + 1, "") && exp_is_op(toks, i + 2, ":") {
+                split_here = true;
+            }
+        }
+        if split_here {
+            push(parts, cur);
+            cur = exp_tok_new();
+        } else {
+            cur = exp_tok_push(cur, toks.k[i], t, toks.l[i], toks.c[i]);
+        }
+        i = i + 1;
+    }
+    if len(cur.t) > 0 {
+        push(parts, cur);
+    }
+    let mut out: [ExpTok] = [];
+    let mut k: int = 0;
+    while k < len(parts) {
+        if len(parts[k].t) > 0 {
+            push(out, parts[k]);
+        }
+        k = k + 1;
+    }
+    return out;
+}
+
+fn exp_find_top(toks: ExpTok, text: str, start: int) -> int {
+    let mut depth: int = 0;
+    let mut j: int = start;
+    while j < len(toks.t) {
+        if toks.k[j] == 5 && exp_is_opener(toks.t[j]) {
+            if depth == 0 && toks.t[j] == text {
+                return j;
+            }
+            depth = depth + 1;
+        } else if toks.k[j] == 5 && exp_is_closer(toks.t[j]) {
+            depth = depth - 1;
+        } else if depth == 0 && toks.t[j] == text {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_sanitize_type(text: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(text) {
+        let ch: str = substr(text, i, 1);
+        if is_alnum(ch) || ch == "_" {
+            out = out + ch;
+        } else if ch == "[" {
+            out = out + "arr_";
+        } else if ch == "]" || ch == ">" || ch == " " {
+            out = out;
+        } else {
+            out = out + "_";
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_str_contains(xs: [str], name: str) -> bool {
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] == name {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// ---------- compile-time values ----------
+
+fn exp_val_void() -> ExpVal {
+    return ExpVal { kind: 0, i: 0, f: 0.0, s: "", b: false, arr: [] };
+}
+
+fn exp_val_int(v: int) -> ExpVal {
+    return ExpVal { kind: 1, i: v, f: 0.0, s: "", b: false, arr: [] };
+}
+
+fn exp_val_float(v: float) -> ExpVal {
+    return ExpVal { kind: 2, i: 0, f: v, s: "", b: false, arr: [] };
+}
+
+fn exp_val_str(v: str) -> ExpVal {
+    return ExpVal { kind: 3, i: 0, f: 0.0, s: v, b: false, arr: [] };
+}
+
+fn exp_val_bool(v: bool) -> ExpVal {
+    return ExpVal { kind: 4, i: 0, f: 0.0, s: "", b: v, arr: [] };
+}
+
+fn exp_val_kind_name(v: ExpVal) -> str {
+    if v.kind == 1 {
+        return "int";
+    }
+    if v.kind == 2 {
+        return "float";
+    }
+    if v.kind == 3 {
+        return "str";
+    }
+    if v.kind == 4 {
+        return "bool";
+    }
+    if v.kind == 5 {
+        return "array";
+    }
+    return "void";
+}
+
+fn exp_check_ascii(s: str, toks: ExpTok, i: int) {
+    let mut k: int = 0;
+    while k < len(s) {
+        let ch: str = substr(s, k, 1);
+        if !is_alnum(ch) && len(split(" !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~\n\t\r", ch)) <= 1 {
+            exp_error("compile-time string operations are ASCII-only in v1", toks, i);
+        }
+        k = k + 1;
+    }
+}
+
+fn exp_ascii_upper(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let ch: str = substr(s, i, 1);
+        let parts: [str] = split("abcdefghijklmnopqrstuvwxyz", ch);
+        if len(parts) > 1 && len(parts[0]) < 26 {
+            let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            out = out + substr(upper, len(parts[0]), 1);
+        } else {
+            out = out + ch;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_ascii_lower(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let ch: str = substr(s, i, 1);
+        let parts: [str] = split("ABCDEFGHIJKLMNOPQRSTUVWXYZ", ch);
+        if len(parts) > 1 && len(parts[0]) < 26 {
+            let lower: str = "abcdefghijklmnopqrstuvwxyz";
+            out = out + substr(lower, len(parts[0]), 1);
+        } else {
+            out = out + ch;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_format_ct_float(v: float, toks: ExpTok, i: int) -> str {
+    if v != v {
+        exp_error("compile-time: non-finite float has no literal form", toks, i);
+    }
+    let mut av: float = v;
+    if av < 0.0 {
+        av = 0.0 - av;
+    }
+    if av != 0.0 && (av >= 1000000000000000.0 || av < 0.0001) {
+        exp_error("compile-time: float magnitude outside [1e-4, 1e15) has no literal form in v1", toks, i);
+    }
+    let mut neg: bool = false;
+    let mut x: float = v;
+    if x < 0.0 {
+        neg = true;
+        x = 0.0 - x;
+    }
+    let whole: int = x as int;
+    let mut frac: float = x - (whole as float);
+    let mut digits: str = "";
+    let mut k: int = 0;
+    while k < 10 {
+        frac = frac * 10.0;
+        let mut d: int = frac as int;
+        if d > 9 {
+            d = 9;
+        }
+        digits = digits + substr("0123456789", d, 1);
+        frac = frac - (d as float);
+        k = k + 1;
+    }
+    // Round on the 11th digit, matching Python %.10f closely
+    // enough for literal round-trip of ordinary values.
+    if frac * 10.0 >= 5.0 {
+        let mut carry: int = 1;
+        let mut rev: str = "";
+        let mut m: int = 9;
+        while m >= 0 {
+            let mut d: int = parse_int(substr(digits, m, 1)) + carry;
+            if d > 9 {
+                d = 0;
+                carry = 1;
+            } else {
+                carry = 0;
+            }
+            rev = substr("0123456789", d, 1) + rev;
+            m = m - 1;
+        }
+        digits = rev;
+        if carry == 1 {
+            return exp_format_ct_float((whole + 1) as float, toks, i);
+        }
+    }
+    while len(digits) > 1 && substr(digits, len(digits) - 1, 1) == "0" {
+        digits = substr(digits, 0, len(digits) - 1);
+    }
+    let mut out: str = qasida_itoa(whole) + "." + digits;
+    if neg {
+        out = "-" + out;
+    }
+    return out;
+}
+
+fn exp_value_to_tokens(v: ExpVal, toks: ExpTok, i: int) -> ExpTok {
+    if v.kind == 4 {
+        if v.b {
+            return exp_kwt("true");
+        }
+        return exp_kwt("false");
+    }
+    if v.kind == 1 {
+        if v.i < 0 {
+            let mut out: ExpTok = exp_opt("-");
+            out = exp_tok_push(out, 0, qasida_itoa(0 - v.i), 0, 0);
+            return out;
+        }
+        return exp_tok_push(exp_tok_new(), 0, qasida_itoa(v.i), 0, 0);
+    }
+    if v.kind == 2 {
+        let s: str = exp_format_ct_float(v.f, toks, i);
+        if v.f < 0.0 {
+            let mut out: ExpTok = exp_opt("-");
+            out = exp_tok_push(out, 1, substr(s, 1, len(s) - 1), 0, 0);
+            return out;
+        }
+        return exp_tok_push(exp_tok_new(), 1, s, 0, 0);
+    }
+    if v.kind == 3 {
+        return exp_tok_push(exp_tok_new(), 2, v.s, 0, 0);
+    }
+    if v.kind == 5 {
+        let mut out: ExpTok = exp_opt("[");
+        let mut k: int = 0;
+        while k < len(v.arr) {
+            if k > 0 {
+                out = exp_tok_extend(out, exp_opt(","));
+            }
+            out = exp_tok_extend(out, exp_value_to_tokens(v.arr[k], toks, i));
+            k = k + 1;
+        }
+        out = exp_tok_extend(out, exp_opt("]"));
+        return out;
+    }
+    exp_error("compile-time: value has no literal form", toks, i);
+    return exp_tok_new();
+}
+
+fn exp_parse_int_literal(text: str, toks: ExpTok, i: int) -> int {
+    let mut s: str = "";
+    let mut k: int = 0;
+    while k < len(text) {
+        let ch: str = substr(text, k, 1);
+        if ch != "_" {
+            s = s + ch;
+        }
+        k = k + 1;
+    }
+    if starts_with(s, "0x") || starts_with(s, "0X") {
+        return exp_parse_based(substr(s, 2, len(s) - 2), 16, toks, i);
+    }
+    if starts_with(s, "0b") || starts_with(s, "0B") {
+        return exp_parse_based(substr(s, 2, len(s) - 2), 2, toks, i);
+    }
+    if starts_with(s, "0o") || starts_with(s, "0O") {
+        return exp_parse_based(substr(s, 2, len(s) - 2), 8, toks, i);
+    }
+    return parse_int(s);
+}
+
+fn exp_parse_based(digits: str, base: int, toks: ExpTok, i: int) -> int {
+    let mut v: int = 0;
+    let mut k: int = 0;
+    while k < len(digits) {
+        let ch: str = substr(digits, k, 1);
+        let mut d: int = 0 - 1;
+        let dec: [str] = split("0123456789", ch);
+        if len(dec) > 1 {
+            d = len(dec[0]);
+        } else {
+            let low: [str] = split("abcdef", exp_ascii_lower(ch));
+            if len(low) > 1 {
+                d = 10 + len(low[0]);
+            }
+        }
+        if d < 0 || d >= base {
+            exp_error("compile-time: bad integer literal", toks, i);
+        }
+        v = v * base + d;
+        k = k + 1;
+    }
+    return v;
+}
+
+// ---------- state helpers ----------
+
+fn exp_state_new() -> ExpState {
+    return ExpState {
+        macros: [], procs: [], syntaxes: [], mixins: [],
+        modules: [], sigs: [], const_fns: [], stage_fns: [],
+        const_names: [], const_vals: [], cg_structs: [],
+        cg_fns: [], fn_table: [], struct_infos: [],
+        known_types: ["int", "float", "str", "bool"],
+        generated: exp_tok_new(), appended: exp_tok_new(),
+        anons: [], cg_done: [], counter: 0, steps: 0,
+        changed: false
+    };
+}
+
+fn exp_fresh(box: [ExpState], base: str) -> str {
+    let mut st: ExpState = box[0];
+    st.counter = st.counter + 1;
+    box[0] = st;
+    return "__exp_" + base + "_" + qasida_itoa(st.counter);
+}
+
+fn exp_claim_name(box: [ExpState], name: str, kind: str, toks: ExpTok, i: int) {
+    let st: ExpState = box[0];
+    let mut k: int = 0;
+    while k < len(st.macros) {
+        if st.macros[k].name == name {
+            exp_error(kind + " '" + name + "' conflicts with the macro of the same name (ambiguity is an error)", toks, i);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < len(st.procs) {
+        if st.procs[k].name == name {
+            exp_error(kind + " '" + name + "' conflicts with the proc_macro of the same name (ambiguity is an error)", toks, i);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < len(st.syntaxes) {
+        if st.syntaxes[k].name == name {
+            exp_error(kind + " '" + name + "' conflicts with the syntax of the same name (ambiguity is an error)", toks, i);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < len(st.mixins) {
+        if st.mixins[k].name == name {
+            exp_error(kind + " '" + name + "' conflicts with the mixin of the same name (ambiguity is an error)", toks, i);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < len(st.modules) {
+        if st.modules[k].name == name {
+            exp_error(kind + " '" + name + "' conflicts with the module of the same name (ambiguity is an error)", toks, i);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < len(st.sigs) {
+        if st.sigs[k].name == name {
+            exp_error(kind + " '" + name + "' conflicts with the module type of the same name (ambiguity is an error)", toks, i);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < len(st.const_fns) {
+        if st.const_fns[k].name == name {
+            exp_error(kind + " '" + name + "' conflicts with the const fn of the same name (ambiguity is an error)", toks, i);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < len(st.stage_fns) {
+        if st.stage_fns[k].name == name {
+            exp_error(kind + " '" + name + "' conflicts with the stage1 fn of the same name (ambiguity is an error)", toks, i);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < len(st.cg_structs) {
+        if st.cg_structs[k].name == name {
+            exp_error(kind + " '" + name + "' conflicts with the const-generic struct of the same name (ambiguity is an error)", toks, i);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < len(st.cg_fns) {
+        if st.cg_fns[k].name == name {
+            exp_error(kind + " '" + name + "' conflicts with the const-generic fn of the same name (ambiguity is an error)", toks, i);
+        }
+        k = k + 1;
+    }
+    if starts_with(name, "__exp_") {
+        exp_error("name '" + name + "' is reserved for expansion-generated code", toks, i);
+    }
+}
+
+fn exp_find_macro(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.macros) {
+        if st.macros[k].name == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_find_proc(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.procs) {
+        if st.procs[k].name == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_find_syntax(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.syntaxes) {
+        if st.syntaxes[k].name == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_find_mixin(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.mixins) {
+        if st.mixins[k].name == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_find_module(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.modules) {
+        if st.modules[k].name == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_find_sig(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.sigs) {
+        if st.sigs[k].name == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_find_const_fn(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.const_fns) {
+        if st.const_fns[k].name == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_find_stage_fn(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.stage_fns) {
+        if st.stage_fns[k].name == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_find_cg_struct(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.cg_structs) {
+        if st.cg_structs[k].name == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_find_cg_fn(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.cg_fns) {
+        if st.cg_fns[k].name == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_find_const(st: ExpState, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(st.const_names) {
+        if st.const_names[k] == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_env_get(env: ExpEnv, name: str) -> int {
+    let mut k: int = 0;
+    while k < len(env.names) {
+        if env.names[k] == name {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn exp_env_set(env: ExpEnv, name: str, val: ExpVal) -> ExpEnv {
+    let mut out: ExpEnv = env;
+    let idx: int = exp_env_get(out, name);
+    if idx >= 0 {
+        out.vals[idx] = val;
+    } else {
+        push(out.names, name);
+        push(out.vals, val);
+    }
+    return out;
+}
+
+// ---------- compile-time evaluator ----------
+
+fn exp_ev_peek(ev: ExpEval) -> int {
+    return ev.pos;
+}
+
+fn exp_ev_step(box: [ExpState], toks: ExpTok, i: int) {
+    let mut st: ExpState = box[0];
+    st.steps = st.steps + 1;
+    box[0] = st;
+    if st.steps > 100000 {
+        exp_error("compile-time evaluation step limit (100000) exceeded", toks, i);
+    }
+}
+
+fn exp_ev_expect_op(ebox: [ExpEval], text: str) {
+    let mut ev: ExpEval = ebox[0];
+    if !exp_is_op(ev.toks, ev.pos, text) {
+        exp_error("compile-time: expected '" + text + "', got '" + exp_text_at(ev.toks, ev.pos) + "'", ev.toks, ev.pos);
+    }
+    ev.pos = ev.pos + 1;
+    ebox[0] = ev;
+}
+
+fn exp_exec_block(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
+    while true {
+        let ev: ExpEval = ebox[0];
+        if ev.pos >= len(ev.toks.t) {
+            return ExpFlow { flow: 0, val: exp_val_void() };
+        }
+        if exp_is_op(ev.toks, ev.pos, "}") {
+            return ExpFlow { flow: 0, val: exp_val_void() };
+        }
+        if exp_is_op(ev.toks, ev.pos, ";") {
+            let mut ev2: ExpEval = ev;
+            ev2.pos = ev2.pos + 1;
+            ebox[0] = ev2;
+            continue;
+        }
+        let result: ExpFlow = exp_exec_stmt(box, ebox);
+        if result.flow != 0 {
+            return result;
+        }
+    }
+    return ExpFlow { flow: 0, val: exp_val_void() };
+}
+
+fn exp_exec_scoped_block(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
+    exp_ev_expect_op(ebox, "{");
+    let saved: [str] = ebox[0].env.names;
+    let result: ExpFlow = exp_exec_block(box, ebox);
+    exp_ev_expect_op(ebox, "}");
+    if result.flow == 0 {
+        let mut ev: ExpEval = ebox[0];
+        let mut names: [str] = [];
+        let mut vals: [ExpVal] = [];
+        let mut k: int = 0;
+        while k < len(ev.env.names) {
+            if exp_str_contains(saved, ev.env.names[k]) {
+                push(names, ev.env.names[k]);
+                push(vals, ev.env.vals[k]);
+            }
+            k = k + 1;
+        }
+        ev.env = ExpEnv { names: names, vals: vals };
+        ebox[0] = ev;
+    }
+    return result;
+}
+
+fn exp_skip_block(ebox: [ExpEval]) {
+    let mut ev: ExpEval = ebox[0];
+    if !exp_is_op(ev.toks, ev.pos, "{") {
+        exp_error("compile-time: expected '{'", ev.toks, ev.pos);
+    }
+    ev.pos = ev.pos + 1;
+    let mut depth: int = 1;
+    while ev.pos < len(ev.toks.t) && depth > 0 {
+        if exp_is_op(ev.toks, ev.pos, "{") {
+            depth = depth + 1;
+        } else if exp_is_op(ev.toks, ev.pos, "}") {
+            depth = depth - 1;
+        }
+        ev.pos = ev.pos + 1;
+    }
+    ebox[0] = ev;
+}
+
+fn exp_skip_if(ebox: [ExpEval]) {
+    let mut ev: ExpEval = ebox[0];
+    ev.pos = ev.pos + 1;
+    ebox[0] = ev;
+    let mut depth: int = 0;
+    while true {
+        let cur: ExpEval = ebox[0];
+        if cur.pos >= len(cur.toks.t) {
+            break;
+        }
+        if exp_is_op(cur.toks, cur.pos, "{") && depth == 0 {
+            break;
+        }
+        let mut nxt: ExpEval = cur;
+        if cur.toks.k[cur.pos] == 5 && exp_is_opener(cur.toks.t[cur.pos]) {
+            depth = depth + 1;
+        } else if cur.toks.k[cur.pos] == 5 && exp_is_closer(cur.toks.t[cur.pos]) {
+            depth = depth - 1;
+        }
+        nxt.pos = nxt.pos + 1;
+        ebox[0] = nxt;
+    }
+    exp_skip_block(ebox);
+    let after: ExpEval = ebox[0];
+    if exp_is_kw(after.toks, after.pos, "else") {
+        let mut nxt: ExpEval = after;
+        nxt.pos = nxt.pos + 1;
+        ebox[0] = nxt;
+        if exp_is_kw(nxt.toks, nxt.pos, "if") {
+            exp_skip_if(ebox);
+        } else {
+            exp_skip_block(ebox);
+        }
+    }
+}
+
+fn exp_exec_if(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
+    let mut ev: ExpEval = ebox[0];
+    ev.pos = ev.pos + 1;
+    ebox[0] = ev;
+    let cond: ExpVal = exp_eval_expr(box, ebox);
+    if cond.kind != 4 {
+        exp_error("compile-time: if condition must be bool", ebox[0].toks, ebox[0].pos);
+    }
+    if cond.b {
+        let result: ExpFlow = exp_exec_scoped_block(box, ebox);
+        let after: ExpEval = ebox[0];
+        if exp_is_kw(after.toks, after.pos, "else") {
+            let mut nxt: ExpEval = after;
+            nxt.pos = nxt.pos + 1;
+            ebox[0] = nxt;
+            if exp_is_kw(nxt.toks, nxt.pos, "if") {
+                exp_skip_if(ebox);
+            } else {
+                exp_skip_block(ebox);
+            }
+        }
+        return result;
+    }
+    exp_skip_block(ebox);
+    let after2: ExpEval = ebox[0];
+    if exp_is_kw(after2.toks, after2.pos, "else") {
+        let mut nxt2: ExpEval = after2;
+        nxt2.pos = nxt2.pos + 1;
+        ebox[0] = nxt2;
+        if exp_is_kw(nxt2.toks, nxt2.pos, "if") {
+            return exp_exec_if(box, ebox);
+        }
+        return exp_exec_scoped_block(box, ebox);
+    }
+    return ExpFlow { flow: 0, val: exp_val_void() };
+}
+
+fn exp_exec_for(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
+    let start_tok: int = ebox[0].pos;
+    let mut ev: ExpEval = ebox[0];
+    ev.pos = ev.pos + 1;
+    ebox[0] = ev;
+    let name_tok: int = ebox[0].pos;
+    if !exp_is_id(ebox[0].toks, name_tok, "") {
+        exp_error("compile-time: for needs 'name in expr'", ebox[0].toks, start_tok);
+    }
+    let name: str = ebox[0].toks.t[name_tok];
+    let mut ev2: ExpEval = ebox[0];
+    ev2.pos = ev2.pos + 1;
+    ebox[0] = ev2;
+    if !exp_is_kw(ebox[0].toks, ebox[0].pos, "in") {
+        exp_error("compile-time: for needs 'name in expr'", ebox[0].toks, start_tok);
+    }
+    let mut ev3: ExpEval = ebox[0];
+    ev3.pos = ev3.pos + 1;
+    ebox[0] = ev3;
+    let first: ExpVal = exp_eval_expr(box, ebox);
+    let mut items: [ExpVal] = [];
+    if exp_is_op(ebox[0].toks, ebox[0].pos, "..") {
+        let mut ev4: ExpEval = ebox[0];
+        ev4.pos = ev4.pos + 1;
+        ebox[0] = ev4;
+        let last: ExpVal = exp_eval_expr(box, ebox);
+        if first.kind != 1 || last.kind != 1 {
+            exp_error("compile-time: range bounds must be int", ebox[0].toks, start_tok);
+        }
+        if last.i - first.i > 100000 {
+            exp_error("compile-time: range too large", ebox[0].toks, start_tok);
+        }
+        let mut v: int = first.i;
+        while v < last.i {
+            push(items, exp_val_int(v));
+            v = v + 1;
+        }
+    } else {
+        if first.kind != 5 {
+            exp_error("compile-time: for needs an array or range", ebox[0].toks, start_tok);
+        }
+        items = first.arr;
+    }
+    let body_start: int = ebox[0].pos;
+    let mut k: int = 0;
+    while k < len(items) {
+        let mut ev5: ExpEval = ebox[0];
+        ev5.pos = body_start;
+        ev5.env = exp_env_set(ev5.env, name, items[k]);
+        ebox[0] = ev5;
+        let result: ExpFlow = exp_exec_scoped_block(box, ebox);
+        if result.flow == 1 {
+            return result;
+        }
+        if result.flow == 2 {
+            break;
+        }
+        exp_ev_step(box, ebox[0].toks, start_tok);
+        k = k + 1;
+    }
+    if len(items) == 0 {
+        let mut ev6: ExpEval = ebox[0];
+        ev6.pos = body_start;
+        ebox[0] = ev6;
+        exp_skip_block(ebox);
+    }
+    let mut ev7: ExpEval = ebox[0];
+    let idx: int = exp_env_get(ev7.env, name);
+    if idx >= 0 {
+        let mut names: [str] = [];
+        let mut vals: [ExpVal] = [];
+        let mut m: int = 0;
+        while m < len(ev7.env.names) {
+            if m != idx {
+                push(names, ev7.env.names[m]);
+                push(vals, ev7.env.vals[m]);
+            }
+            m = m + 1;
+        }
+        ev7.env = ExpEnv { names: names, vals: vals };
+        ebox[0] = ev7;
+    }
+    return ExpFlow { flow: 0, val: exp_val_void() };
+}
+
+fn exp_skip_type(ebox: [ExpEval]) {
+    let mut depth: int = 0;
+    while true {
+        let ev: ExpEval = ebox[0];
+        if ev.pos >= len(ev.toks.t) {
+            return;
+        }
+        let text: str = ev.toks.t[ev.pos];
+        if depth == 0 && (text == "=" || text == "," || text == ")" || text == ";") {
+            return;
+        }
+        if ev.toks.k[ev.pos] == 5 && exp_is_opener(text) {
+            depth = depth + 1;
+        } else if ev.toks.k[ev.pos] == 5 && exp_is_closer(text) {
+            if depth == 0 {
+                return;
+            }
+            depth = depth - 1;
+        }
+        if exp_is_op(ev.toks, ev.pos, "<") {
+            depth = depth + 1;
+        } else if exp_is_op(ev.toks, ev.pos, ">") {
+            depth = depth - 1;
+        }
+        let mut nxt: ExpEval = ev;
+        nxt.pos = nxt.pos + 1;
+        ebox[0] = nxt;
+    }
+}
+
+fn exp_exec_stmt(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
+    exp_ev_step(box, ebox[0].toks, ebox[0].pos);
+    let ev: ExpEval = ebox[0];
+    let pos: int = ev.pos;
+    if exp_is_kw(ev.toks, pos, "let") {
+        let mut cur: ExpEval = ev;
+        cur.pos = cur.pos + 1;
+        ebox[0] = cur;
+        if exp_is_kw(cur.toks, cur.pos, "mut") {
+            cur.pos = cur.pos + 1;
+            ebox[0] = cur;
+        }
+        if !exp_is_id(cur.toks, cur.pos, "") {
+            exp_error("compile-time: let needs a name", cur.toks, cur.pos);
+        }
+        let name: str = cur.toks.t[cur.pos];
+        cur.pos = cur.pos + 1;
+        ebox[0] = cur;
+        if exp_is_op(cur.toks, cur.pos, ":") {
+            cur.pos = cur.pos + 1;
+            ebox[0] = cur;
+            exp_skip_type(ebox);
+        }
+        exp_ev_expect_op(ebox, "=");
+        let val: ExpVal = exp_eval_expr(box, ebox);
+        exp_ev_expect_op(ebox, ";");
+        let mut after: ExpEval = ebox[0];
+        after.env = exp_env_set(after.env, name, val);
+        ebox[0] = after;
+        return ExpFlow { flow: 0, val: exp_val_void() };
+    }
+    if exp_is_kw(ev.toks, pos, "return") {
+        let mut cur2: ExpEval = ev;
+        cur2.pos = cur2.pos + 1;
+        ebox[0] = cur2;
+        if exp_is_op(cur2.toks, cur2.pos, ";") {
+            cur2.pos = cur2.pos + 1;
+            ebox[0] = cur2;
+            return ExpFlow { flow: 1, val: exp_val_void() };
+        }
+        let val2: ExpVal = exp_eval_expr(box, ebox);
+        exp_ev_expect_op(ebox, ";");
+        return ExpFlow { flow: 1, val: val2 };
+    }
+    if exp_is_kw(ev.toks, pos, "if") {
+        return exp_exec_if(box, ebox);
+    }
+    if exp_is_kw(ev.toks, pos, "while") {
+        let start: int = pos + 1;
+        while true {
+            let mut cur3: ExpEval = ebox[0];
+            cur3.pos = start;
+            ebox[0] = cur3;
+            let cond: ExpVal = exp_eval_expr(box, ebox);
+            if cond.kind != 4 {
+                exp_error("compile-time: while condition must be bool", ev.toks, pos);
+            }
+            if !cond.b {
+                exp_skip_block(ebox);
+                break;
+            }
+            let result: ExpFlow = exp_exec_scoped_block(box, ebox);
+            if result.flow == 1 {
+                return result;
+            }
+            if result.flow == 2 {
+                break;
+            }
+            exp_ev_step(box, ev.toks, pos);
+        }
+        return ExpFlow { flow: 0, val: exp_val_void() };
+    }
+    if exp_is_kw(ev.toks, pos, "for") {
+        return exp_exec_for(box, ebox);
+    }
+    if exp_is_kw(ev.toks, pos, "break") {
+        let mut cur4: ExpEval = ev;
+        cur4.pos = cur4.pos + 1;
+        ebox[0] = cur4;
+        exp_ev_expect_op(ebox, ";");
+        return ExpFlow { flow: 2, val: exp_val_void() };
+    }
+    if exp_is_kw(ev.toks, pos, "continue") {
+        let mut cur5: ExpEval = ev;
+        cur5.pos = cur5.pos + 1;
+        ebox[0] = cur5;
+        exp_ev_expect_op(ebox, ";");
+        return ExpFlow { flow: 3, val: exp_val_void() };
+    }
+    if exp_is_op(ev.toks, pos, "{") {
+        return exp_exec_scoped_block(box, ebox);
+    }
+    if exp_is_id(ev.toks, pos, "") {
+        let nxt: str = exp_text_at(ev.toks, pos + 1);
+        if exp_is_op(ev.toks, pos + 1, "=") || nxt == "+=" || nxt == "-=" || nxt == "*=" || nxt == "/=" || nxt == "%=" {
+            let name2: str = ev.toks.t[pos];
+            let op: str = nxt;
+            let mut cur6: ExpEval = ev;
+            cur6.pos = pos + 2;
+            ebox[0] = cur6;
+            let mut val3: ExpVal = exp_eval_expr(box, ebox);
+            exp_ev_expect_op(ebox, ";");
+            if op != "=" {
+                let idx: int = exp_env_get(ebox[0].env, name2);
+                if idx < 0 {
+                    exp_error("compile-time: undefined variable '" + name2 + "'", ev.toks, pos);
+                }
+                val3 = exp_apply_binop(substr(op, 0, 1), ebox[0].env.vals[idx], val3, ev.toks, pos);
+            }
+            let mut after2: ExpEval = ebox[0];
+            after2.env = exp_env_set(after2.env, name2, val3);
+            ebox[0] = after2;
+            return ExpFlow { flow: 0, val: exp_val_void() };
+        }
+        if exp_is_op(ev.toks, pos + 1, "[") {
+            let close: int = exp_match_bracket(ev.toks, pos + 1);
+            let after_text: str = exp_text_at(ev.toks, close + 1);
+            if close >= 0 && (exp_is_op(ev.toks, close + 1, "=") || after_text == "+=" || after_text == "-=" || after_text == "*=" || after_text == "/=" || after_text == "%=") {
+                let name3: str = ev.toks.t[pos];
+                let mut cur7: ExpEval = ev;
+                cur7.pos = pos + 2;
+                ebox[0] = cur7;
+                let idx_val: ExpVal = exp_eval_expr(box, ebox);
+                exp_ev_expect_op(ebox, "]");
+                let op2: str = exp_text_at(ebox[0].toks, ebox[0].pos);
+                let mut cur8: ExpEval = ebox[0];
+                cur8.pos = cur8.pos + 1;
+                ebox[0] = cur8;
+                let mut val4: ExpVal = exp_eval_expr(box, ebox);
+                exp_ev_expect_op(ebox, ";");
+                let env_idx: int = exp_env_get(ebox[0].env, name3);
+                if env_idx < 0 || ebox[0].env.vals[env_idx].kind != 5 || idx_val.kind != 1 {
+                    exp_error("compile-time: bad index assignment", ev.toks, pos);
+                }
+                let mut arr_val: ExpVal = ebox[0].env.vals[env_idx];
+                if idx_val.i < 0 || idx_val.i >= len(arr_val.arr) {
+                    exp_error("compile-time: bad index assignment", ev.toks, pos);
+                }
+                if op2 != "=" {
+                    val4 = exp_apply_binop(substr(op2, 0, 1), arr_val.arr[idx_val.i], val4, ev.toks, pos);
+                }
+                arr_val.arr[idx_val.i] = val4;
+                let mut after3: ExpEval = ebox[0];
+                after3.env = exp_env_set(after3.env, name3, arr_val);
+                ebox[0] = after3;
+                return ExpFlow { flow: 0, val: exp_val_void() };
+            }
+        }
+    }
+    let val5: ExpVal = exp_eval_expr(box, ebox);
+    if exp_is_op(ebox[0].toks, ebox[0].pos, ";") {
+        let mut cur9: ExpEval = ebox[0];
+        cur9.pos = cur9.pos + 1;
+        ebox[0] = cur9;
+        return ExpFlow { flow: 0, val: exp_val_void() };
+    }
+    return ExpFlow { flow: 1, val: val5 };
+}
+
+fn exp_eval_expr(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+    return exp_eval_or(box, ebox);
+}
+
+fn exp_eval_or(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+    let mut val: ExpVal = exp_eval_and(box, ebox);
+    while exp_is_op(ebox[0].toks, ebox[0].pos, "||") {
+        let pos: int = ebox[0].pos;
+        let mut cur: ExpEval = ebox[0];
+        cur.pos = cur.pos + 1;
+        ebox[0] = cur;
+        let rhs: ExpVal = exp_eval_and(box, ebox);
+        if val.kind != 4 || rhs.kind != 4 {
+            exp_error("compile-time: || needs bool", ebox[0].toks, pos);
+        }
+        val = exp_val_bool(val.b || rhs.b);
+    }
+    return val;
+}
+
+fn exp_eval_and(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+    let mut val: ExpVal = exp_eval_cmp(box, ebox);
+    while exp_is_op(ebox[0].toks, ebox[0].pos, "&&") {
+        let pos: int = ebox[0].pos;
+        let mut cur: ExpEval = ebox[0];
+        cur.pos = cur.pos + 1;
+        ebox[0] = cur;
+        let rhs: ExpVal = exp_eval_cmp(box, ebox);
+        if val.kind != 4 || rhs.kind != 4 {
+            exp_error("compile-time: && needs bool", ebox[0].toks, pos);
+        }
+        val = exp_val_bool(val.b && rhs.b);
+    }
+    return val;
+}
+
+fn exp_eval_cmp(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+    let mut val: ExpVal = exp_eval_add(box, ebox);
+    while true {
+        let ev: ExpEval = ebox[0];
+        if ev.pos >= len(ev.toks.t) || ev.toks.k[ev.pos] != 5 {
+            break;
+        }
+        let op: str = ev.toks.t[ev.pos];
+        if op != "==" && op != "!=" && op != "<" && op != "<=" && op != ">" && op != ">=" {
+            break;
+        }
+        let pos: int = ev.pos;
+        let mut cur: ExpEval = ev;
+        cur.pos = cur.pos + 1;
+        ebox[0] = cur;
+        let rhs: ExpVal = exp_eval_add(box, ebox);
+        val = exp_apply_cmp(op, val, rhs, ev.toks, pos);
+    }
+    return val;
+}
+
+fn exp_eval_add(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+    let mut val: ExpVal = exp_eval_mul(box, ebox);
+    while exp_is_op(ebox[0].toks, ebox[0].pos, "+") || exp_is_op(ebox[0].toks, ebox[0].pos, "-") {
+        let pos: int = ebox[0].pos;
+        let op: str = ebox[0].toks.t[pos];
+        let mut cur: ExpEval = ebox[0];
+        cur.pos = cur.pos + 1;
+        ebox[0] = cur;
+        let rhs: ExpVal = exp_eval_mul(box, ebox);
+        val = exp_apply_binop(op, val, rhs, ebox[0].toks, pos);
+    }
+    return val;
+}
+
+fn exp_eval_mul(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+    let mut val: ExpVal = exp_eval_unary(box, ebox);
+    while exp_is_op(ebox[0].toks, ebox[0].pos, "*") || exp_is_op(ebox[0].toks, ebox[0].pos, "/") || exp_is_op(ebox[0].toks, ebox[0].pos, "%") {
+        let pos: int = ebox[0].pos;
+        let op: str = ebox[0].toks.t[pos];
+        let mut cur: ExpEval = ebox[0];
+        cur.pos = cur.pos + 1;
+        ebox[0] = cur;
+        let rhs: ExpVal = exp_eval_unary(box, ebox);
+        val = exp_apply_binop(op, val, rhs, ebox[0].toks, pos);
+    }
+    return val;
+}
+
+fn exp_eval_unary(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+    let ev: ExpEval = ebox[0];
+    if exp_is_op(ev.toks, ev.pos, "!") {
+        let mut cur: ExpEval = ev;
+        cur.pos = cur.pos + 1;
+        ebox[0] = cur;
+        let val: ExpVal = exp_eval_unary(box, ebox);
+        if val.kind != 4 {
+            exp_error("compile-time: ! needs bool", ev.toks, ev.pos);
+        }
+        return exp_val_bool(!val.b);
+    }
+    if exp_is_op(ev.toks, ev.pos, "-") {
+        let mut cur2: ExpEval = ev;
+        cur2.pos = cur2.pos + 1;
+        ebox[0] = cur2;
+        let val2: ExpVal = exp_eval_unary(box, ebox);
+        if val2.kind == 1 {
+            return exp_val_int(0 - val2.i);
+        }
+        if val2.kind == 2 {
+            return exp_val_float(0.0 - val2.f);
+        }
+        exp_error("compile-time: - needs a number", ev.toks, ev.pos);
+    }
+    return exp_eval_postfix(box, ebox);
+}
+
+fn exp_eval_postfix(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+    let mut val: ExpVal = exp_eval_primary(box, ebox);
+    while exp_is_op(ebox[0].toks, ebox[0].pos, "[") {
+        let pos: int = ebox[0].pos;
+        let mut cur: ExpEval = ebox[0];
+        cur.pos = cur.pos + 1;
+        ebox[0] = cur;
+        let idx: ExpVal = exp_eval_expr(box, ebox);
+        exp_ev_expect_op(ebox, "]");
+        if idx.kind != 1 {
+            exp_error("compile-time: index must be int", ebox[0].toks, pos);
+        }
+        if val.kind == 5 {
+            if idx.i < 0 || idx.i >= len(val.arr) {
+                exp_error("compile-time: index out of bounds", ebox[0].toks, pos);
+            }
+            val = val.arr[idx.i];
+        } else if val.kind == 3 {
+            exp_check_ascii(val.s, ebox[0].toks, pos);
+            if idx.i < 0 || idx.i >= len(val.s) {
+                exp_error("compile-time: index out of bounds", ebox[0].toks, pos);
+            }
+            val = exp_val_str(substr(val.s, idx.i, 1));
+        } else {
+            exp_error("compile-time: value is not indexable", ebox[0].toks, pos);
+        }
+    }
+    return val;
+}
+
+fn exp_eval_primary(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+    exp_ev_step(box, ebox[0].toks, ebox[0].pos);
+    let ev: ExpEval = ebox[0];
+    let pos: int = ev.pos;
+    if pos >= len(ev.toks.t) {
+        exp_error("compile-time: unexpected end of expression", ev.toks, pos);
+    }
+    let kind: int = ev.toks.k[pos];
+    let text: str = ev.toks.t[pos];
+    let mut cur: ExpEval = ev;
+    cur.pos = cur.pos + 1;
+    ebox[0] = cur;
+    if kind == 0 {
+        return exp_val_int(exp_parse_int_literal(text, ev.toks, pos));
+    }
+    if kind == 1 {
+        return exp_val_float(parse_float(text));
+    }
+    if kind == 2 {
+        return exp_val_str(text);
+    }
+    if exp_is_kw(ev.toks, pos, "true") {
+        return exp_val_bool(true);
+    }
+    if exp_is_kw(ev.toks, pos, "false") {
+        return exp_val_bool(false);
+    }
+    if exp_is_op(ev.toks, pos, "(") {
+        let val: ExpVal = exp_eval_expr(box, ebox);
+        exp_ev_expect_op(ebox, ")");
+        return val;
+    }
+    if exp_is_op(ev.toks, pos, "[") {
+        let mut items: [ExpVal] = [];
+        if !exp_is_op(ebox[0].toks, ebox[0].pos, "]") {
+            while true {
+                push(items, exp_eval_expr(box, ebox));
+                if exp_is_op(ebox[0].toks, ebox[0].pos, ",") {
+                    let mut cur2: ExpEval = ebox[0];
+                    cur2.pos = cur2.pos + 1;
+                    ebox[0] = cur2;
+                    continue;
+                }
+                break;
+            }
+        }
+        exp_ev_expect_op(ebox, "]");
+        return ExpVal { kind: 5, i: 0, f: 0.0, s: "", b: false, arr: items };
+    }
+    if exp_is_id(ev.toks, pos, "comptime") && exp_is_op(ebox[0].toks, ebox[0].pos, "{") {
+        let mut cur3: ExpEval = ebox[0];
+        cur3.pos = cur3.pos + 1;
+        ebox[0] = cur3;
+        let result: ExpFlow = exp_exec_block(box, ebox);
+        exp_ev_expect_op(ebox, "}");
+        if result.val.kind == 0 {
+            exp_error("compile-time: comptime block has no value", ev.toks, pos);
+        }
+        return result.val;
+    }
+    if kind == 3 {
+        if exp_is_op(ebox[0].toks, ebox[0].pos, "(") {
+            return exp_eval_call(box, ebox, text, pos);
+        }
+        let idx: int = exp_env_get(ebox[0].env, text);
+        if idx >= 0 {
+            return ebox[0].env.vals[idx];
+        }
+        let st: ExpState = box[0];
+        let cidx: int = exp_find_const(st, text);
+        if cidx >= 0 {
+            return st.const_vals[cidx];
+        }
+        exp_error("compile-time: undefined name '" + text + "'", ev.toks, pos);
+    }
+    exp_error("compile-time: unexpected token '" + text + "'", ev.toks, pos);
+    return exp_val_void();
+}
+
+fn exp_eval_call(box: [ExpState], ebox: [ExpEval], name: str, pos: int) -> ExpVal {
+    exp_ev_expect_op(ebox, "(");
+    let mut args: [ExpVal] = [];
+    if !exp_is_op(ebox[0].toks, ebox[0].pos, ")") {
+        while true {
+            push(args, exp_eval_expr(box, ebox));
+            if exp_is_op(ebox[0].toks, ebox[0].pos, ",") {
+                let mut cur: ExpEval = ebox[0];
+                cur.pos = cur.pos + 1;
+                ebox[0] = cur;
+                continue;
+            }
+            break;
+        }
+    }
+    exp_ev_expect_op(ebox, ")");
+    return exp_call_ct(box, name, args, ebox[0].toks, pos, ebox[0].depth);
+}
+
+fn exp_apply_cmp(op: str, a: ExpVal, b: ExpVal, toks: ExpTok, pos: int) -> ExpVal {
+    if a.kind != b.kind || a.kind == 5 {
+        exp_error("compile-time: cannot compare " + exp_val_kind_name(a) + " and " + exp_val_kind_name(b), toks, pos);
+    }
+    if op == "==" || op == "!=" {
+        let mut eq: bool = false;
+        if a.kind == 1 {
+            eq = a.i == b.i;
+        } else if a.kind == 2 {
+            eq = a.f == b.f;
+        } else if a.kind == 3 {
+            eq = a.s == b.s;
+        } else if a.kind == 4 {
+            eq = a.b == b.b;
+        }
+        if op == "!=" {
+            eq = !eq;
+        }
+        return exp_val_bool(eq);
+    }
+    if a.kind == 4 {
+        exp_error("compile-time: bool has no ordering", toks, pos);
+    }
+    if a.kind == 1 {
+        if op == "<" { return exp_val_bool(a.i < b.i); }
+        if op == "<=" { return exp_val_bool(a.i <= b.i); }
+        if op == ">" { return exp_val_bool(a.i > b.i); }
+        return exp_val_bool(a.i >= b.i);
+    }
+    if a.kind == 2 {
+        if op == "<" { return exp_val_bool(a.f < b.f); }
+        if op == "<=" { return exp_val_bool(a.f <= b.f); }
+        if op == ">" { return exp_val_bool(a.f > b.f); }
+        return exp_val_bool(a.f >= b.f);
+    }
+    if op == "<" { return exp_val_bool(a.s < b.s); }
+    if op == "<=" { return exp_val_bool(a.s <= b.s); }
+    if op == ">" { return exp_val_bool(a.s > b.s); }
+    return exp_val_bool(a.s >= b.s);
+}
+
+fn exp_apply_binop(op: str, a: ExpVal, b: ExpVal, toks: ExpTok, pos: int) -> ExpVal {
+    if op == "+" && a.kind == 3 && b.kind == 3 {
+        let out: str = a.s + b.s;
+        if len(out) > 1000000 {
+            exp_error("compile-time: string too large", toks, pos);
+        }
+        return exp_val_str(out);
+    }
+    if a.kind == 1 && b.kind == 1 {
+        if op == "+" { return exp_val_int(a.i + b.i); }
+        if op == "-" { return exp_val_int(a.i - b.i); }
+        if op == "*" { return exp_val_int(a.i * b.i); }
+        if op == "/" {
+            if b.i == 0 {
+                exp_error("compile-time: division by zero", toks, pos);
+            }
+            return exp_val_int(a.i / b.i);
+        }
+        if op == "%" {
+            if b.i == 0 {
+                exp_error("compile-time: division by zero", toks, pos);
+            }
+            return exp_val_int(a.i % b.i);
+        }
+    }
+    if a.kind == 2 && b.kind == 2 {
+        if op == "+" { return exp_val_float(a.f + b.f); }
+        if op == "-" { return exp_val_float(a.f - b.f); }
+        if op == "*" { return exp_val_float(a.f * b.f); }
+        if op == "/" {
+            if b.f == 0.0 {
+                exp_error("compile-time: division by zero", toks, pos);
+            }
+            return exp_val_float(a.f / b.f);
+        }
+        exp_error("compile-time: % needs int", toks, pos);
+    }
+    exp_error("compile-time: cannot apply '" + op + "' to " + exp_val_kind_name(a) + " and " + exp_val_kind_name(b), toks, pos);
+    return exp_val_void();
+}
+
+fn exp_is_ct_builtin(name: str) -> bool {
+    return name == "len" || name == "upper" || name == "lower" || name == "trim" || name == "substr" || name == "itoa" || name == "parse_int";
+}
+
+fn exp_call_ct(box: [ExpState], name: str, args: [ExpVal], toks: ExpTok, pos: int, depth: int) -> ExpVal {
+    if depth > 256 {
+        exp_error("compile-time recursion depth limit (256) exceeded", toks, pos);
+    }
+    if exp_is_ct_builtin(name) {
+        return exp_call_builtin(name, args, toks, pos);
+    }
+    let st: ExpState = box[0];
+    let mut fn_idx: int = exp_find_const_fn(st, name);
+    let mut is_stage: bool = false;
+    if fn_idx < 0 {
+        fn_idx = exp_find_stage_fn(st, name);
+        is_stage = true;
+    }
+    if fn_idx < 0 {
+        exp_error("compile-time: '" + name + "' is not a const fn, stage1 fn or compile-time builtin", toks, pos);
+    }
+    let mut params: [str] = [];
+    let mut body: ExpTok = exp_tok_new();
+    if is_stage {
+        params = st.stage_fns[fn_idx].params;
+        body = st.stage_fns[fn_idx].body;
+    } else {
+        params = st.const_fns[fn_idx].params;
+        body = st.const_fns[fn_idx].body;
+    }
+    if len(args) != len(params) {
+        exp_error("compile-time: '" + name + "' takes " + qasida_itoa(len(params)) + " argument(s), got " + qasida_itoa(len(args)), toks, pos);
+    }
+    let mut env: ExpEnv = ExpEnv { names: [], vals: [] };
+    let mut k: int = 0;
+    while k < len(params) {
+        env = exp_env_set(env, params[k], args[k]);
+        k = k + 1;
+    }
+    let mut ebox: [ExpEval] = [ExpEval { toks: body, pos: 0, env: env, depth: depth + 1 }];
+    let result: ExpFlow = exp_exec_block(box, ebox);
+    if result.flow != 1 || result.val.kind == 0 {
+        exp_error("compile-time: '" + name + "' returned no value", toks, pos);
+    }
+    return result.val;
+}
+
+fn exp_call_builtin(name: str, args: [ExpVal], toks: ExpTok, pos: int) -> ExpVal {
+    if name == "len" {
+        if len(args) != 1 || (args[0].kind != 3 && args[0].kind != 5) {
+            exp_error("compile-time: len needs one str or array", toks, pos);
+        }
+        if args[0].kind == 3 {
+            exp_check_ascii(args[0].s, toks, pos);
+            return exp_val_int(len(args[0].s));
+        }
+        return exp_val_int(len(args[0].arr));
+    }
+    if name == "upper" || name == "lower" || name == "trim" {
+        if len(args) != 1 || args[0].kind != 3 {
+            exp_error("compile-time: " + name + " needs one str", toks, pos);
+        }
+        exp_check_ascii(args[0].s, toks, pos);
+        if name == "upper" {
+            return exp_val_str(exp_ascii_upper(args[0].s));
+        }
+        if name == "lower" {
+            return exp_val_str(exp_ascii_lower(args[0].s));
+        }
+        return exp_val_str(trim(args[0].s));
+    }
+    if name == "substr" {
+        if len(args) != 3 || args[0].kind != 3 || args[1].kind != 1 || args[2].kind != 1 {
+            exp_error("compile-time: substr needs (str, int, int)", toks, pos);
+        }
+        exp_check_ascii(args[0].s, toks, pos);
+        if args[1].i < 0 || args[2].i < 0 || args[1].i > len(args[0].s) {
+            exp_error("compile-time: substr out of bounds", toks, pos);
+        }
+        return exp_val_str(substr(args[0].s, args[1].i, args[2].i));
+    }
+    if name == "itoa" {
+        if len(args) != 1 || args[0].kind != 1 {
+            exp_error("compile-time: itoa needs one int", toks, pos);
+        }
+        return exp_val_str(qasida_itoa(args[0].i));
+    }
+    if len(args) != 1 || args[0].kind != 3 {
+        exp_error("compile-time: parse_int needs one str", toks, pos);
+    }
+    let text: str = trim(args[0].s);
+    let mut digits: str = text;
+    if starts_with(text, "-") || starts_with(text, "+") {
+        digits = substr(text, 1, len(text) - 1);
+    }
+    if len(digits) == 0 {
+        exp_error("compile-time: parse_int could not parse '" + args[0].s + "'", toks, pos);
+    }
+    let mut k: int = 0;
+    while k < len(digits) {
+        if !is_digit(substr(digits, k, 1)) {
+            exp_error("compile-time: parse_int could not parse '" + args[0].s + "'", toks, pos);
+        }
+        k = k + 1;
+    }
+    return exp_val_int(parse_int(text));
+}
+
+fn exp_eval_tokens(box: [ExpState], toks: ExpTok, env: ExpEnv) -> ExpVal {
+    let mut ebox: [ExpEval] = [ExpEval { toks: toks, pos: 0, env: env, depth: 0 }];
+    let val: ExpVal = exp_eval_expr(box, ebox);
+    if ebox[0].pos != len(toks.t) {
+        exp_error("compile-time: trailing tokens in expression", toks, ebox[0].pos);
+    }
+    return val;
+}
+
+struct ExpTry {
+    ok: bool;
+    val: ExpVal;
+}
+
+fn exp_try_eval(box: [ExpState], toks: ExpTok) -> ExpTry {
+    let st: ExpState = box[0];
+    let mut i: int = 0;
+    while i < len(toks.t) {
+        if toks.k[i] == 3 {
+            if i > 0 && exp_is_op(toks, i - 1, ".") {
+                return ExpTry { ok: false, val: exp_val_void() };
+            }
+            let name: str = toks.t[i];
+            if exp_find_const(st, name) < 0 && exp_find_const_fn(st, name) < 0 && exp_find_stage_fn(st, name) < 0 && !exp_is_ct_builtin(name) {
+                return ExpTry { ok: false, val: exp_val_void() };
+            }
+        }
+        if toks.k[i] == 4 && toks.t[i] != "true" && toks.t[i] != "false" {
+            return ExpTry { ok: false, val: exp_val_void() };
+        }
+        i = i + 1;
+    }
+    let env: ExpEnv = ExpEnv { names: [], vals: [] };
+    let val: ExpVal = exp_eval_tokens(box, toks, env);
+    return ExpTry { ok: true, val: val };
+}
+
+// ---------- declaration parsing ----------
+
+fn exp_parse_params(toks: ExpTok) -> ExpParams {
+    let mut out: ExpParams = ExpParams { names: [], types: [], has_type: [] };
+    if len(toks.t) == 0 {
+        return out;
+    }
+    let parts: [ExpTok] = exp_split_top(toks, ",", true);
+    let mut k: int = 0;
+    while k < len(parts) {
+        let part: ExpTok = parts[k];
+        if len(part.t) > 0 {
+            let colon: int = exp_find_top(part, ":", 0);
+            push(out.names, part.t[0]);
+            if colon < 0 {
+                push(out.types, exp_tok_new());
+                push(out.has_type, false);
+            } else {
+                push(out.types, exp_tok_slice(part, colon + 1, len(part.t)));
+                push(out.has_type, true);
+            }
+        }
+        k = k + 1;
+    }
+    return out;
+}
+
+fn exp_parse_fn_decl(toks: ExpTok, i: int) -> ExpFnDecl {
+    let mut out: ExpFnDecl = ExpFnDecl {
+        ok: false, name: "", generics: exp_tok_new(),
+        pnames: [], ptypes: [], phas: [], ret: exp_tok_new(),
+        has_body: false, body: exp_tok_new(), end_pos: i
+    };
+    if !exp_is_kw(toks, i, "fn") {
+        return out;
+    }
+    let mut j: int = i + 1;
+    if !exp_is_id(toks, j, "") {
+        return out;
+    }
+    out.name = toks.t[j];
+    j = j + 1;
+    if exp_is_op(toks, j, "<") {
+        let mut depth: int = 0;
+        let start: int = j;
+        let mut closed: bool = false;
+        while j < len(toks.t) {
+            if exp_is_op(toks, j, "<") {
+                depth = depth + 1;
+            } else if exp_is_op(toks, j, ">") {
+                depth = depth - 1;
+                if depth == 0 {
+                    closed = true;
+                    break;
+                }
+            }
+            j = j + 1;
+        }
+        if !closed {
+            return out;
+        }
+        out.generics = exp_tok_slice(toks, start + 1, j);
+        j = j + 1;
+    }
+    if !exp_is_op(toks, j, "(") {
+        return out;
+    }
+    let close: int = exp_match_bracket(toks, j);
+    if close < 0 {
+        return out;
+    }
+    let params: ExpParams = exp_parse_params(exp_tok_slice(toks, j + 1, close));
+    out.pnames = params.names;
+    out.ptypes = params.types;
+    out.phas = params.has_type;
+    j = close + 1;
+    if exp_is_op(toks, j, "->") {
+        j = j + 1;
+        let start2: int = j;
+        let mut depth2: int = 0;
+        while j < len(toks.t) {
+            if depth2 == 0 && (exp_is_op(toks, j, "{") || exp_is_op(toks, j, ";")) {
+                break;
+            }
+            if toks.k[j] == 5 && exp_is_opener(toks.t[j]) {
+                depth2 = depth2 + 1;
+            } else if toks.k[j] == 5 && exp_is_closer(toks.t[j]) {
+                depth2 = depth2 - 1;
+            } else if exp_is_op(toks, j, "<") {
+                depth2 = depth2 + 1;
+            } else if exp_is_op(toks, j, ">") {
+                depth2 = depth2 - 1;
+            }
+            j = j + 1;
+        }
+        out.ret = exp_tok_slice(toks, start2, j);
+    }
+    if exp_is_op(toks, j, "{") {
+        let bclose: int = exp_match_bracket(toks, j);
+        if bclose < 0 {
+            return out;
+        }
+        out.ok = true;
+        out.has_body = true;
+        out.body = exp_tok_slice(toks, j + 1, bclose);
+        out.end_pos = bclose + 1;
+        return out;
+    }
+    if exp_is_op(toks, j, ";") {
+        out.ok = true;
+        out.has_body = false;
+        out.end_pos = j + 1;
+        return out;
+    }
+    return out;
+}
+
+fn exp_generic_params(toks: ExpTok) -> ExpGenParams {
+    let mut out: ExpGenParams = ExpGenParams {
+        tparams: [], cparams: [], order_kind: [], order_name: []
+    };
+    if len(toks.t) == 0 {
+        return out;
+    }
+    let parts: [ExpTok] = exp_split_top(toks, ",", true);
+    let mut k: int = 0;
+    while k < len(parts) {
+        let part: ExpTok = parts[k];
+        if len(part.t) > 0 {
+            if exp_is_id(part, 0, "const") {
+                if len(part.t) < 2 || !exp_is_id(part, 1, "") {
+                    exp_error("const generic parameter needs a name: `const N: int`", part, 0);
+                }
+                push(out.cparams, part.t[1]);
+                push(out.order_kind, "const");
+                push(out.order_name, part.t[1]);
+            } else if exp_is_id(part, 0, "") {
+                push(out.tparams, part.t[0]);
+                push(out.order_kind, "type");
+                push(out.order_name, part.t[0]);
+            } else {
+                exp_error("bad generic parameter", part, 0);
+            }
+        }
+        k = k + 1;
+    }
+    return out;
+}
+
+fn exp_parse_pattern(toks: ExpTok, what: str) -> ExpPat {
+    let mut out: ExpPat = ExpPat {
+        is_frag: [], lit_k: [], lit_t: [], names: [], kinds: []
+    };
+    let mut i: int = 0;
+    while i < len(toks.t) {
+        if exp_is_op(toks, i, "?") {
+            if i + 3 >= len(toks.t) || !exp_is_id(toks, i + 1, "") || !exp_is_op(toks, i + 2, ":") {
+                exp_error(what + ": fragment must be `?name: expr|ident|block|type|literal`", toks, i);
+            }
+            let kind: str = toks.t[i + 3];
+            if kind != "expr" && kind != "ident" && kind != "block" && kind != "type" && kind != "literal" {
+                exp_error(what + ": fragment must be `?name: expr|ident|block|type|literal`", toks, i);
+            }
+            push(out.is_frag, true);
+            push(out.lit_k, 5);
+            push(out.lit_t, "");
+            push(out.names, toks.t[i + 1]);
+            push(out.kinds, kind);
+            i = i + 4;
+        } else {
+            push(out.is_frag, false);
+            push(out.lit_k, toks.k[i]);
+            push(out.lit_t, toks.t[i]);
+            push(out.names, "");
+            push(out.kinds, "");
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn exp_template_locals(tmpl: ExpTok) -> [str] {
+    let mut names: [str] = [];
+    let mut i: int = 0;
+    while i < len(tmpl.t) {
+        if exp_is_kw(tmpl, i, "let") {
+            let mut j: int = i + 1;
+            if exp_is_kw(tmpl, j, "mut") {
+                j = j + 1;
+            }
+            if exp_is_id(tmpl, j, "") && !exp_str_contains(names, tmpl.t[j]) {
+                push(names, tmpl.t[j]);
+            }
+        } else if exp_is_kw(tmpl, i, "for") {
+            if exp_is_id(tmpl, i + 1, "") && !exp_str_contains(names, tmpl.t[i + 1]) {
+                push(names, tmpl.t[i + 1]);
+            }
+        } else if exp_is_kw(tmpl, i, "fn") {
+            let mut j2: int = i + 1;
+            if exp_is_id(tmpl, j2, "") {
+                if !exp_str_contains(names, tmpl.t[j2]) {
+                    push(names, tmpl.t[j2]);
+                }
+                j2 = j2 + 1;
+            }
+            if exp_is_op(tmpl, j2, "(") {
+                let close: int = exp_match_bracket(tmpl, j2);
+                if close >= 0 {
+                    let params: ExpParams = exp_parse_params(exp_tok_slice(tmpl, j2 + 1, close));
+                    let mut k: int = 0;
+                    while k < len(params.names) {
+                        if !exp_str_contains(names, params.names[k]) {
+                            push(names, params.names[k]);
+                        }
+                        k = k + 1;
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return names;
+}
+
+fn exp_expand_template(box: [ExpState], tmpl: ExpTok, bindings: ExpBindings, owner: str) -> ExpTok {
+    let locals: [str] = exp_template_locals(tmpl);
+    let mut renamed: [str] = [];
+    let mut k: int = 0;
+    while k < len(locals) {
+        push(renamed, exp_fresh(box, "hyg_" + owner + "_" + locals[k]));
+        k = k + 1;
+    }
+    let mut out: ExpTok = exp_tok_new();
+    let mut i: int = 0;
+    while i < len(tmpl.t) {
+        if exp_is_op(tmpl, i, "?") && exp_is_id(tmpl, i + 1, "") {
+            let name: str = tmpl.t[i + 1];
+            let mut bidx: int = 0 - 1;
+            let mut m: int = 0;
+            while m < len(bindings.names) {
+                if bindings.names[m] == name {
+                    bidx = m;
+                }
+                m = m + 1;
+            }
+            if bidx < 0 {
+                exp_error(owner + ": template uses unbound fragment '?" + name + "'", tmpl, i);
+            }
+            if bindings.kinds[bidx] == "expr" {
+                out = exp_tok_extend(out, exp_opt("("));
+                out = exp_tok_extend(out, bindings.toks[bidx]);
+                out = exp_tok_extend(out, exp_opt(")"));
+            } else {
+                out = exp_tok_extend(out, bindings.toks[bidx]);
+            }
+            i = i + 2;
+            continue;
+        }
+        if tmpl.k[i] == 3 && exp_str_contains(locals, tmpl.t[i]) {
+            let mut lidx: int = 0;
+            while locals[lidx] != tmpl.t[i] {
+                lidx = lidx + 1;
+            }
+            let is_field: bool = i > 0 && exp_is_op(tmpl, i - 1, ".");
+            let mut is_label: bool = false;
+            if exp_is_op(tmpl, i + 1, ":") && i > 0 && (tmpl.t[i - 1] == "{" || tmpl.t[i - 1] == ",") {
+                is_label = true;
+            }
+            if !is_field && !is_label {
+                out = exp_tok_push(out, 3, renamed[lidx], tmpl.l[i], tmpl.c[i]);
+                i = i + 1;
+                continue;
+            }
+        }
+        out = exp_tok_push(out, tmpl.k[i], tmpl.t[i], tmpl.l[i], tmpl.c[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_validate_ct_body(box: [ExpState], body: ExpTok, owner: str, allow_string_builtins: bool) {
+    let st: ExpState = box[0];
+    let mut i: int = 0;
+    while i < len(body.t) {
+        if exp_is_op(body, i, ".") && exp_is_id(body, i + 1, "") && exp_is_op(body, i + 2, "(") {
+            exp_error(owner + ": method calls are not available at compile time", body, i);
+        }
+        if body.k[i] == 3 && exp_is_op(body, i + 1, "(") {
+            let after_dot: bool = i > 0 && exp_is_op(body, i - 1, ".");
+            if !after_dot {
+                let name: str = body.t[i];
+                let mut ok: bool = exp_find_const_fn(st, name) >= 0 || exp_find_stage_fn(st, name) >= 0 || name == "len";
+                if allow_string_builtins && exp_is_ct_builtin(name) {
+                    ok = true;
+                }
+                if !ok {
+                    exp_error(owner + ": '" + name + "' cannot run at compile time (only const fn, stage1 fn and compile-time builtins)", body, i);
+                }
+            }
+        }
+        i = i + 1;
+    }
+}
+
+fn exp_top_level_items(toks: ExpTok) -> ExpSpans {
+    let mut out: ExpSpans = ExpSpans { starts: [], ends: [] };
+    let mut i: int = 0;
+    let n: int = len(toks.t);
+    while i < n {
+        let start: int = i;
+        let mut depth: int = 0;
+        let mut seen_block: bool = false;
+        let mut done: bool = false;
+        while i < n && !done {
+            let t: str = toks.t[i];
+            if toks.k[i] == 5 && exp_is_opener(t) {
+                if t == "{" && depth == 0 {
+                    seen_block = true;
+                }
+                depth = depth + 1;
+                i = i + 1;
+            } else if toks.k[i] == 5 && exp_is_closer(t) {
+                depth = depth - 1;
+                i = i + 1;
+                if seen_block && depth == 0 {
+                    if i < n && exp_is_op(toks, i, ";") {
+                        i = i + 1;
+                    }
+                    done = true;
+                }
+            } else if depth == 0 && exp_is_op(toks, i, ";") {
+                i = i + 1;
+                done = true;
+            } else {
+                i = i + 1;
+            }
+        }
+        push(out.starts, start);
+        push(out.ends, i);
+    }
+    return out;
+}
+
+struct ExpStructDecl {
+    ok: bool;
+    name: str;
+    generics: ExpTok;
+    body: ExpTok;
+    head: ExpTok;
+}
+
+fn exp_parse_struct_decl(toks: ExpTok, i: int) -> ExpStructDecl {
+    let mut out: ExpStructDecl = ExpStructDecl {
+        ok: false, name: "", generics: exp_tok_new(),
+        body: exp_tok_new(), head: exp_tok_new()
+    };
+    if !exp_is_kw(toks, i, "struct") {
+        return out;
+    }
+    let mut j: int = i + 1;
+    if !exp_is_id(toks, j, "") {
+        return out;
+    }
+    out.name = toks.t[j];
+    j = j + 1;
+    if exp_is_op(toks, j, "<") {
+        let mut depth: int = 0;
+        let start: int = j;
+        let mut closed: bool = false;
+        while j < len(toks.t) {
+            if exp_is_op(toks, j, "<") {
+                depth = depth + 1;
+            } else if exp_is_op(toks, j, ">") {
+                depth = depth - 1;
+                if depth == 0 {
+                    closed = true;
+                    break;
+                }
+            }
+            j = j + 1;
+        }
+        if !closed {
+            return out;
+        }
+        out.generics = exp_tok_slice(toks, start + 1, j);
+        j = j + 1;
+    }
+    if !exp_is_op(toks, j, "{") {
+        return out;
+    }
+    let close: int = exp_match_bracket(toks, j);
+    if close < 0 {
+        return out;
+    }
+    out.ok = true;
+    out.body = exp_tok_slice(toks, j + 1, close);
+    out.head = exp_tok_slice(toks, i, j + 1);
+    return out;
+}
+
+fn exp_parse_impl_decl(toks: ExpTok, i: int) -> ExpImpl {
+    let mut out: ExpImpl = ExpImpl {
+        trait_name: "", struct_name: "", methods: []
+    };
+    if !exp_is_kw(toks, i, "impl") {
+        return out;
+    }
+    let brace: int = exp_find_top(toks, "{", i);
+    if brace < 0 {
+        return out;
+    }
+    let head: ExpTok = exp_tok_slice(toks, i + 1, brace);
+    let mut type_start: int = 0;
+    let mut k: int = 0;
+    while k < len(head.t) {
+        if exp_is_kw(head, k, "for") {
+            if len(head.t) > 0 {
+                out.trait_name = head.t[0];
+            }
+            type_start = k + 1;
+            break;
+        }
+        k = k + 1;
+    }
+    let mut m: int = type_start;
+    while m < len(head.t) {
+        if head.k[m] == 3 {
+            out.struct_name = head.t[m];
+            break;
+        }
+        m = m + 1;
+    }
+    let close: int = exp_match_bracket(toks, brace);
+    if close < 0 {
+        return out;
+    }
+    let body: ExpTok = exp_tok_slice(toks, brace + 1, close);
+    let spans: ExpSpans = exp_top_level_items(body);
+    let mut s: int = 0;
+    while s < len(spans.starts) {
+        let start: int = spans.starts[s];
+        if exp_is_kw(body, start, "fn") && exp_is_id(body, start + 1, "") {
+            push(out.methods, body.t[start + 1]);
+        }
+        s = s + 1;
+    }
+    return out;
+}
+
+fn exp_parse_struct_fields(body: ExpTok) -> ExpParams {
+    let mut out: ExpParams = ExpParams { names: [], types: [], has_type: [] };
+    let items: [ExpTok] = exp_split_fields(body);
+    let mut k: int = 0;
+    while k < len(items) {
+        let item: ExpTok = items[k];
+        if len(item.t) > 0 && !exp_is_id(item, 0, "embed") && !exp_is_id(item, 0, "mixin") && !exp_is_kw(item, 0, "invariant") {
+            let colon: int = exp_find_top(item, ":", 0);
+            if colon > 0 && item.k[0] == 3 {
+                push(out.names, item.t[0]);
+                push(out.types, exp_tok_slice(item, colon + 1, len(item.t)));
+                push(out.has_type, true);
+            }
+        }
+        k = k + 1;
+    }
+    return out;
+}
+
+// ---------- pass 1: declaration extraction ----------
+
+fn exp_decl_body(seg: ExpTok, what: str) -> ExpTok {
+    let brace: int = exp_find_top(seg, "{", 0);
+    if brace < 0 {
+        exp_error(what + " needs a '{ ... }' body", seg, 0);
+    }
+    let close: int = exp_match_bracket(seg, brace);
+    if close < 0 {
+        exp_error(what + " body is not closed", seg, 0);
+    }
+    return exp_tok_slice(seg, brace + 1, close);
+}
+
+fn exp_register_macro(box: [ExpState], seg: ExpTok) {
+    let name: str = seg.t[1];
+    exp_claim_name(box, name, "macro", seg, 0);
+    let mut arms: [ExpMacroArm] = [];
+    if len(seg.t) > 2 && exp_is_op(seg, 2, "(") {
+        let close: int = exp_match_bracket(seg, 2);
+        let pat: ExpPat = exp_parse_pattern(exp_tok_slice(seg, 3, close), "macro '" + name + "'");
+        let rest: ExpTok = exp_tok_slice(seg, close + 1, len(seg.t));
+        if len(rest.t) > 0 && exp_is_op(rest, 0, "=>") {
+            let mut tmpl: ExpTok = exp_tok_slice(rest, 1, len(rest.t));
+            if len(tmpl.t) > 0 && exp_is_op(tmpl, len(tmpl.t) - 1, ";") {
+                tmpl = exp_tok_slice(tmpl, 0, len(tmpl.t) - 1);
+            }
+            push(arms, ExpMacroArm { pat: pat, tmpl: tmpl, block: false });
+        } else if len(rest.t) > 0 && exp_is_op(rest, 0, "{") {
+            let bclose: int = exp_match_bracket(rest, 0);
+            push(arms, ExpMacroArm {
+                pat: pat,
+                tmpl: exp_tok_slice(rest, 1, bclose),
+                block: true
+            });
+        } else {
+            exp_error("macro '" + name + "' needs '=> template;' or a '{ ... }' body", seg, 0);
+        }
+    } else if len(seg.t) > 2 && exp_is_op(seg, 2, "{") {
+        let body: ExpTok = exp_decl_body(seg, "macro '" + name + "'");
+        let mut i: int = 0;
+        while i < len(body.t) {
+            if exp_is_op(body, i, ";") {
+                i = i + 1;
+                continue;
+            }
+            if !exp_is_op(body, i, "(") {
+                exp_error("macro '" + name + "': each arm is `(pattern) => template;`", body, i);
+            }
+            let close2: int = exp_match_bracket(body, i);
+            let pat2: ExpPat = exp_parse_pattern(exp_tok_slice(body, i + 1, close2), "macro '" + name + "'");
+            let mut j: int = close2 + 1;
+            if j >= len(body.t) || !exp_is_op(body, j, "=>") {
+                exp_error("macro '" + name + "': arm needs '=>'", body, i);
+            }
+            j = j + 1;
+            if j < len(body.t) && exp_is_op(body, j, "{") {
+                let bclose2: int = exp_match_bracket(body, j);
+                push(arms, ExpMacroArm {
+                    pat: pat2,
+                    tmpl: exp_tok_slice(body, j + 1, bclose2),
+                    block: true
+                });
+                j = bclose2 + 1;
+                if j < len(body.t) && exp_is_op(body, j, ";") {
+                    j = j + 1;
+                }
+            } else {
+                let start: int = j;
+                let mut depth: int = 0;
+                while j < len(body.t) {
+                    if body.k[j] == 5 && exp_is_opener(body.t[j]) {
+                        depth = depth + 1;
+                    } else if body.k[j] == 5 && exp_is_closer(body.t[j]) {
+                        depth = depth - 1;
+                    } else if depth == 0 && exp_is_op(body, j, ";") {
+                        break;
+                    }
+                    j = j + 1;
+                }
+                push(arms, ExpMacroArm {
+                    pat: pat2,
+                    tmpl: exp_tok_slice(body, start, j),
+                    block: false
+                });
+                j = j + 1;
+            }
+            i = j;
+        }
+    } else {
+        exp_error("macro '" + name + "' needs arms or parameters", seg, 0);
+    }
+    if len(arms) == 0 {
+        exp_error("macro '" + name + "' has no arms", seg, 0);
+    }
+    let mut a: int = 0;
+    while a < len(arms) {
+        let mut bound: [str] = [];
+        let mut p: int = 0;
+        while p < len(arms[a].pat.is_frag) {
+            if arms[a].pat.is_frag[p] {
+                if exp_str_contains(bound, arms[a].pat.names[p]) {
+                    exp_error("macro '" + name + "': duplicate fragment name in one arm", seg, 0);
+                }
+                push(bound, arms[a].pat.names[p]);
+            }
+            p = p + 1;
+        }
+        a = a + 1;
+    }
+    let mut st: ExpState = box[0];
+    push(st.macros, ExpMacro { name: name, arms: arms });
+    st.changed = true;
+    box[0] = st;
+}
+
+fn exp_register_proc(box: [ExpState], seg: ExpTok) {
+    let name: str = seg.t[1];
+    exp_claim_name(box, name, "proc_macro", seg, 0);
+    if len(seg.t) < 3 || !exp_is_op(seg, 2, "(") {
+        exp_error("proc_macro '" + name + "' needs parameters", seg, 0);
+    }
+    let close: int = exp_match_bracket(seg, 2);
+    let params: ExpParams = exp_parse_params(exp_tok_slice(seg, 3, close));
+    let mut pkinds: [str] = [];
+    let mut k: int = 0;
+    while k < len(params.names) {
+        let kind: str = exp_emit(params.types[k]);
+        if kind != "int" && kind != "str" && kind != "ident" && kind != "tokens" && kind != "expr" {
+            exp_error("proc_macro '" + name + "': parameter '" + params.names[k] + "' kind must be int, str, ident, tokens or expr", seg, 0);
+        }
+        push(pkinds, kind);
+        k = k + 1;
+    }
+    let rest: ExpTok = exp_tok_slice(seg, close + 1, len(seg.t));
+    if len(rest.t) < 3 || !exp_is_op(rest, 0, "->") || !exp_is_id(rest, 1, "tokens") {
+        exp_error("proc_macro '" + name + "' must return `-> tokens`", seg, 0);
+    }
+    let brace: int = exp_find_top(seg, "{", 0);
+    let bclose: int = exp_match_bracket(seg, brace);
+    let mut st: ExpState = box[0];
+    push(st.procs, ExpProc {
+        name: name, pnames: params.names, pkinds: pkinds,
+        body: exp_tok_slice(seg, brace + 1, bclose)
+    });
+    st.changed = true;
+    box[0] = st;
+}
+
+fn exp_register_syntax(box: [ExpState], seg: ExpTok) {
+    let name: str = seg.t[1];
+    exp_claim_name(box, name, "syntax", seg, 0);
+    let body: ExpTok = exp_decl_body(seg, "syntax '" + name + "'");
+    let arrow: int = exp_find_top(body, "=>", 0);
+    if arrow < 0 {
+        exp_error("syntax '" + name + "' needs `pattern => template`", seg, 0);
+    }
+    let pat: ExpPat = exp_parse_pattern(exp_tok_slice(body, 0, arrow), "syntax '" + name + "'");
+    if len(pat.is_frag) == 0 || pat.is_frag[0] || pat.lit_k[0] != 3 || pat.lit_t[0] != name {
+        exp_error("syntax '" + name + "': pattern must start with the new keyword '" + name + "'", seg, 0);
+    }
+    let mut st: ExpState = box[0];
+    push(st.syntaxes, ExpSyntax {
+        name: name, pat: pat,
+        tmpl: exp_tok_slice(body, arrow + 1, len(body.t))
+    });
+    st.changed = true;
+    box[0] = st;
+}
+
+fn exp_register_mixin(box: [ExpState], seg: ExpTok) {
+    let name: str = seg.t[1];
+    exp_claim_name(box, name, "mixin", seg, 0);
+    let body: ExpTok = exp_decl_body(seg, "mixin '" + name + "'");
+    let mut fnames: [str] = [];
+    let mut ftypes: [ExpTok] = [];
+    let mut method_toks: ExpTok = exp_tok_new();
+    let mut method_names: [str] = [];
+    let mut defaults: [str] = [];
+    let spans: ExpSpans = exp_top_level_items(body);
+    let mut s: int = 0;
+    while s < len(spans.starts) {
+        let item: ExpTok = exp_tok_slice(body, spans.starts[s], spans.ends[s]);
+        if exp_is_id(item, 0, "mixin") {
+            exp_error("mixin '" + name + "': a mixin cannot include another mixin in v1", item, 0);
+        }
+        if exp_is_kw(item, 0, "fn") {
+            let fnd: ExpFnDecl = exp_parse_fn_decl(item, 0);
+            if !fnd.ok {
+                exp_error("mixin '" + name + "': bad method declaration", item, 0);
+            }
+            method_toks = exp_tok_extend(method_toks, item);
+            push(method_names, fnd.name);
+            if fnd.has_body {
+                push(defaults, fnd.name);
+            }
+        } else {
+            let fields: ExpParams = exp_parse_struct_fields(item);
+            let mut k: int = 0;
+            while k < len(fields.names) {
+                push(fnames, fields.names[k]);
+                push(ftypes, fields.types[k]);
+                k = k + 1;
+            }
+        }
+        s = s + 1;
+    }
+    let mut a: int = 0;
+    while a < len(method_names) {
+        let mut b: int = a + 1;
+        while b < len(method_names) {
+            if method_names[a] == method_names[b] {
+                exp_error("mixin '" + name + "': duplicate method", seg, 0);
+            }
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    let mut st: ExpState = box[0];
+    push(st.mixins, ExpMixin {
+        name: name, fnames: fnames, ftypes: ftypes,
+        method_toks: method_toks, method_names: method_names,
+        defaults: defaults
+    });
+    push(st.known_types, name);
+    st.changed = true;
+    box[0] = st;
+}
+
+fn exp_register_module(box: [ExpState], seg: ExpTok) {
+    let name: str = seg.t[1];
+    exp_claim_name(box, name, "module", seg, 0);
+    let body: ExpTok = exp_decl_body(seg, "module '" + name + "'");
+    let mut fns: [ExpModuleFn] = [];
+    let mut consts: [ExpModuleConst] = [];
+    let spans: ExpSpans = exp_top_level_items(body);
+    let mut s: int = 0;
+    while s < len(spans.starts) {
+        let item: ExpTok = exp_tok_slice(body, spans.starts[s], spans.ends[s]);
+        if exp_is_kw(item, 0, "fn") {
+            let fnd: ExpFnDecl = exp_parse_fn_decl(item, 0);
+            if !fnd.ok || !fnd.has_body {
+                exp_error("module '" + name + "': bad function", item, 0);
+            }
+            if len(fnd.ret.t) == 0 {
+                exp_error("module '" + name + "': function '" + fnd.name + "' needs a return type in v1", item, 0);
+            }
+            let mut k: int = 0;
+            while k < len(fns) {
+                if fns[k].name == fnd.name {
+                    exp_error("module '" + name + "': duplicate function '" + fnd.name + "'", item, 0);
+                }
+                k = k + 1;
+            }
+            push(fns, ExpModuleFn {
+                name: fnd.name, pnames: fnd.pnames,
+                ptypes: fnd.ptypes, ret: fnd.ret, body: fnd.body
+            });
+        } else if exp_is_id(item, 0, "const") && len(item.t) > 2 {
+            let colon: int = exp_find_top(item, ":", 0);
+            let eq: int = exp_find_top(item, "=", 0);
+            if colon < 0 || eq < 0 {
+                exp_error("module '" + name + "': const must be `const NAME: type = expr;`", item, 0);
+            }
+            let mut expr: ExpTok = exp_tok_slice(item, eq + 1, len(item.t));
+            if len(expr.t) > 0 && exp_is_op(expr, len(expr.t) - 1, ";") {
+                expr = exp_tok_slice(expr, 0, len(expr.t) - 1);
+            }
+            push(consts, ExpModuleConst {
+                name: item.t[1],
+                type_toks: exp_tok_slice(item, colon + 1, eq),
+                expr: expr, value: exp_val_void()
+            });
+        } else {
+            exp_error("module '" + name + "': only fn and const items in v1", item, 0);
+        }
+        s = s + 1;
+    }
+    let mut st: ExpState = box[0];
+    push(st.modules, ExpModule { name: name, fns: fns, consts: consts });
+    push(st.known_types, name + "Module");
+    st.changed = true;
+    box[0] = st;
+}
+
+fn exp_register_sig(box: [ExpState], seg: ExpTok) {
+    if len(seg.t) < 3 || !exp_is_id(seg, 2, "") {
+        exp_error("module type needs a name", seg, 0);
+    }
+    let name: str = seg.t[2];
+    exp_claim_name(box, name, "module type", seg, 0);
+    let brace: int = exp_find_top(seg, "{", 0);
+    if brace < 0 {
+        exp_error("module type '" + name + "' needs a body", seg, 0);
+    }
+    let close: int = exp_match_bracket(seg, brace);
+    let body: ExpTok = exp_tok_slice(seg, brace + 1, close);
+    let mut members: [ExpSigMember] = [];
+    let spans: ExpSpans = exp_top_level_items(body);
+    let mut s: int = 0;
+    while s < len(spans.starts) {
+        let item: ExpTok = exp_tok_slice(body, spans.starts[s], spans.ends[s]);
+        if exp_is_kw(item, 0, "fn") {
+            let fnd: ExpFnDecl = exp_parse_fn_decl(item, 0);
+            if !fnd.ok || fnd.has_body {
+                exp_error("module type '" + name + "': members are signatures ending in ';'", item, 0);
+            }
+            if len(fnd.ret.t) == 0 {
+                exp_error("module type '" + name + "': member '" + fnd.name + "' needs a return type in v1", item, 0);
+            }
+            let mut pnames: [str] = [];
+            let mut ptypes: [ExpTok] = [];
+            let mut k: int = 0;
+            while k < len(fnd.pnames) {
+                if fnd.phas[k] {
+                    push(pnames, fnd.pnames[k]);
+                    push(ptypes, fnd.ptypes[k]);
+                } else {
+                    push(pnames, "__exp_arg" + qasida_itoa(len(pnames)));
+                    push(ptypes, exp_idt(fnd.pnames[k]));
+                }
+                k = k + 1;
+            }
+            push(members, ExpSigMember {
+                kind: "fn", name: fnd.name, pnames: pnames,
+                ptypes: ptypes, ret: fnd.ret,
+                type_toks: exp_tok_new()
+            });
+        } else if exp_is_id(item, 0, "const") && len(item.t) > 2 {
+            let colon: int = exp_find_top(item, ":", 0);
+            if colon < 0 {
+                exp_error("module type '" + name + "': const member needs a type", item, 0);
+            }
+            let mut ctype: ExpTok = exp_tok_slice(item, colon + 1, len(item.t));
+            if len(ctype.t) > 0 && exp_is_op(ctype, len(ctype.t) - 1, ";") {
+                ctype = exp_tok_slice(ctype, 0, len(ctype.t) - 1);
+            }
+            push(members, ExpSigMember {
+                kind: "const", name: item.t[1], pnames: [],
+                ptypes: [], ret: exp_tok_new(), type_toks: ctype
+            });
+        } else {
+            exp_error("module type '" + name + "': only fn and const members in v1", item, 0);
+        }
+        s = s + 1;
+    }
+    let mut a: int = 0;
+    while a < len(members) {
+        let mut b: int = a + 1;
+        while b < len(members) {
+            if members[a].name == members[b].name {
+                exp_error("module type '" + name + "': duplicate member", seg, 0);
+            }
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    let mut st: ExpState = box[0];
+    push(st.sigs, ExpSig { name: name, members: members });
+    push(st.known_types, name);
+    st.changed = true;
+    box[0] = st;
+}
+
+fn exp_rewrite_struct_mixins(box: [ExpState], sd: ExpStructDecl, remaining: ExpTok) -> ExpTok {
+    let body: ExpTok = sd.body;
+    let mut items: [ExpTok] = [];
+    let mut cur: ExpTok = exp_tok_new();
+    let mut depth: int = 0;
+    let mut i: int = 0;
+    while i < len(body.t) {
+        if body.k[i] == 5 && exp_is_opener(body.t[i]) {
+            depth = depth + 1;
+        } else if body.k[i] == 5 && exp_is_closer(body.t[i]) {
+            depth = depth - 1;
+        }
+        if depth == 0 && exp_is_op(body, i, ";") {
+            if len(cur.t) > 0 {
+                push(items, cur);
+            }
+            cur = exp_tok_new();
+        } else {
+            cur = exp_tok_push(cur, body.k[i], body.t[i], body.l[i], body.c[i]);
+        }
+        i = i + 1;
+    }
+    if len(cur.t) > 0 {
+        push(items, cur);
+    }
+    let mut flat: [ExpTok] = [];
+    let mut k: int = 0;
+    while k < len(items) {
+        let parts: [ExpTok] = exp_split_fields(items[k]);
+        let mut m: int = 0;
+        while m < len(parts) {
+            push(flat, parts[m]);
+            m = m + 1;
+        }
+        k = k + 1;
+    }
+    let mut mixins: [str] = [];
+    let mut fnames: [str] = [];
+    let mut fmixin: [str] = [];
+    let mut new_body: ExpTok = exp_tok_new();
+    let mut f: int = 0;
+    while f < len(flat) {
+        let item: ExpTok = flat[f];
+        if exp_is_id(item, 0, "mixin") {
+            if len(item.t) != 2 || !exp_is_id(item, 1, "") {
+                exp_error("mixin inclusion is `mixin Name;`", item, 0);
+            }
+            let mname: str = item.t[1];
+            let st: ExpState = box[0];
+            let midx: int = exp_find_mixin(st, mname);
+            if midx < 0 {
+                exp_error("struct '" + sd.name + "' includes unknown mixin '" + mname + "'", item, 0);
+            }
+            if exp_str_contains(mixins, mname) {
+                exp_error("struct '" + sd.name + "' includes mixin '" + mname + "' twice", item, 0);
+            }
+            push(mixins, mname);
+            let mut st2: ExpState = box[0];
+            st2.changed = true;
+            box[0] = st2;
+            if len(st.mixins[midx].fnames) > 0 {
+                new_body = exp_tok_extend(new_body, exp_idt("embed"));
+                new_body = exp_tok_extend(new_body, exp_idt(mname + "Fields"));
+                new_body = exp_tok_extend(new_body, exp_opt(";"));
+            }
+        } else if exp_is_id(item, 0, "embed") {
+            new_body = exp_tok_extend(new_body, item);
+            new_body = exp_tok_extend(new_body, exp_opt(";"));
+        } else {
+            let colon: int = exp_find_top(item, ":", 0);
+            if colon > 0 && item.k[0] == 3 {
+                push(fnames, item.t[0]);
+                push(fmixin, "");
+            }
+            new_body = exp_tok_extend(new_body, item);
+            new_body = exp_tok_extend(new_body, exp_opt(";"));
+        }
+        f = f + 1;
+    }
+    if len(mixins) > 0 && len(sd.generics.t) > 0 {
+        exp_error("struct '" + sd.name + "': a generic struct cannot include a mixin in v1", sd.head, 0);
+    }
+    let mut own: [str] = [];
+    let mut o: int = 0;
+    while o < len(fnames) {
+        push(own, fnames[o]);
+        o = o + 1;
+    }
+    let st3: ExpState = box[0];
+    let mut mi: int = 0;
+    while mi < len(mixins) {
+        let mixin_rec: ExpMixin = st3.mixins[exp_find_mixin(st3, mixins[mi])];
+        let mut fi: int = 0;
+        while fi < len(mixin_rec.fnames) {
+            let fname: str = mixin_rec.fnames[fi];
+            if exp_str_contains(own, fname) {
+                exp_error("struct '" + sd.name + "': field '" + fname + "' collides with mixin '" + mixins[mi] + "' field", sd.head, 0);
+            }
+            if exp_str_contains(fnames, fname) {
+                exp_error("struct '" + sd.name + "': mixin field '" + fname + "' is provided by more than one mixin (ambiguity is an error)", sd.head, 0);
+            }
+            push(fnames, fname);
+            push(fmixin, mixins[mi]);
+            fi = fi + 1;
+        }
+        mi = mi + 1;
+    }
+    let mut st4: ExpState = box[0];
+    push(st4.struct_infos, ExpStructInfo {
+        name: sd.name, fnames: fnames, fmixin: fmixin,
+        mixins: mixins
+    });
+    box[0] = st4;
+    let mut out: ExpTok = remaining;
+    out = exp_tok_extend(out, sd.head);
+    out = exp_tok_extend(out, new_body);
+    out = exp_tok_extend(out, exp_opt("}"));
+    return out;
+}
+
+fn exp_generate_mixins(box: [ExpState], impls: [ExpImpl]) {
+    let st: ExpState = box[0];
+    let mut gen: ExpTok = st.generated;
+    let mut k: int = 0;
+    while k < len(st.mixins) {
+        let mixin_rec: ExpMixin = st.mixins[k];
+        if len(mixin_rec.fnames) > 0 {
+            gen = exp_tok_extend(gen, exp_kwt("struct"));
+            gen = exp_tok_extend(gen, exp_idt(mixin_rec.name + "Fields"));
+            gen = exp_tok_extend(gen, exp_opt("{"));
+            let mut f: int = 0;
+            while f < len(mixin_rec.fnames) {
+                gen = exp_tok_extend(gen, exp_idt(mixin_rec.fnames[f]));
+                gen = exp_tok_extend(gen, exp_opt(":"));
+                gen = exp_tok_extend(gen, mixin_rec.ftypes[f]);
+                gen = exp_tok_extend(gen, exp_opt(";"));
+                f = f + 1;
+            }
+            gen = exp_tok_extend(gen, exp_opt("}"));
+        }
+        gen = exp_tok_extend(gen, exp_kwt("trait"));
+        gen = exp_tok_extend(gen, exp_idt(mixin_rec.name));
+        gen = exp_tok_extend(gen, exp_opt("{"));
+        gen = exp_tok_extend(gen, mixin_rec.method_toks);
+        gen = exp_tok_extend(gen, exp_opt("}"));
+        k = k + 1;
+    }
+    let mut s: int = 0;
+    while s < len(st.struct_infos) {
+        let info: ExpStructInfo = st.struct_infos[s];
+        let mut inherent: [str] = [];
+        let mut im: int = 0;
+        while im < len(impls) {
+            if impls[im].struct_name == info.name && impls[im].trait_name == "" {
+                let mut mm: int = 0;
+                while mm < len(impls[im].methods) {
+                    push(inherent, impls[im].methods[mm]);
+                    mm = mm + 1;
+                }
+            }
+            im = im + 1;
+        }
+        let mut seen_names: [str] = [];
+        let mut seen_from: [str] = [];
+        let mut mi: int = 0;
+        while mi < len(info.mixins) {
+            let mname: str = info.mixins[mi];
+            let mixin2: ExpMixin = st.mixins[exp_find_mixin(st, mname)];
+            let mut d: int = 0;
+            while d < len(mixin2.defaults) {
+                let method: str = mixin2.defaults[d];
+                let mut overridden: bool = exp_str_contains(inherent, method);
+                let mut im2: int = 0;
+                while im2 < len(impls) {
+                    if impls[im2].struct_name == info.name && exp_str_contains(info.mixins, impls[im2].trait_name) && exp_str_contains(impls[im2].methods, method) {
+                        overridden = true;
+                    }
+                    im2 = im2 + 1;
+                }
+                let mut seen_idx: int = 0 - 1;
+                let mut sn: int = 0;
+                while sn < len(seen_names) {
+                    if seen_names[sn] == method {
+                        seen_idx = sn;
+                    }
+                    sn = sn + 1;
+                }
+                if seen_idx >= 0 && seen_from[seen_idx] != mname && !overridden {
+                    fail_compile("struct '" + info.name + "': mixins '" + seen_from[seen_idx] + "' and '" + mname + "' both provide method '" + method + "' with no override (ambiguity is an error; define '" + method + "' in an impl to resolve it)");
+                }
+                if seen_idx < 0 {
+                    push(seen_names, method);
+                    push(seen_from, mname);
+                }
+                d = d + 1;
+            }
+            mi = mi + 1;
+        }
+        let mut mi2: int = 0;
+        while mi2 < len(info.mixins) {
+            let mut has_impl: bool = false;
+            let mut im3: int = 0;
+            while im3 < len(impls) {
+                if impls[im3].struct_name == info.name && impls[im3].trait_name == info.mixins[mi2] {
+                    has_impl = true;
+                }
+                im3 = im3 + 1;
+            }
+            if !has_impl {
+                gen = exp_tok_extend(gen, exp_kwt("impl"));
+                gen = exp_tok_extend(gen, exp_idt(info.mixins[mi2]));
+                gen = exp_tok_extend(gen, exp_kwt("for"));
+                gen = exp_tok_extend(gen, exp_idt(info.name));
+                gen = exp_tok_extend(gen, exp_opt("{"));
+                gen = exp_tok_extend(gen, exp_opt("}"));
+            }
+            mi2 = mi2 + 1;
+        }
+        s = s + 1;
+    }
+    let mut st2: ExpState = box[0];
+    st2.generated = gen;
+    box[0] = st2;
+}
+
+fn exp_fn_type_toks(pnames: [str], ptypes: [ExpTok], ret: ExpTok) -> ExpTok {
+    let mut out: ExpTok = exp_kwt("fn");
+    out = exp_tok_extend(out, exp_opt("("));
+    let mut k: int = 0;
+    while k < len(ptypes) {
+        if k > 0 {
+            out = exp_tok_extend(out, exp_opt(","));
+        }
+        out = exp_tok_extend(out, ptypes[k]);
+        k = k + 1;
+    }
+    out = exp_tok_extend(out, exp_opt(")"));
+    out = exp_tok_extend(out, exp_opt("->"));
+    if len(ret.t) > 0 {
+        out = exp_tok_extend(out, ret);
+    } else {
+        out = exp_tok_extend(out, exp_idt("int"));
+    }
+    return out;
+}
+
+fn exp_wrapper_method(struct_name: str, mname: str, pnames: [str], ptypes: [ExpTok], ret: ExpTok) -> ExpTok {
+    let mut out: ExpTok = exp_kwt("fn");
+    out = exp_tok_extend(out, exp_idt(mname));
+    out = exp_tok_extend(out, exp_opt("("));
+    out = exp_tok_extend(out, exp_idt("self"));
+    out = exp_tok_extend(out, exp_opt(":"));
+    out = exp_tok_extend(out, exp_idt(struct_name));
+    let mut k: int = 0;
+    while k < len(pnames) {
+        out = exp_tok_extend(out, exp_opt(","));
+        out = exp_tok_extend(out, exp_idt(pnames[k]));
+        out = exp_tok_extend(out, exp_opt(":"));
+        out = exp_tok_extend(out, ptypes[k]);
+        k = k + 1;
+    }
+    out = exp_tok_extend(out, exp_opt(")"));
+    if len(ret.t) > 0 {
+        out = exp_tok_extend(out, exp_opt("->"));
+        out = exp_tok_extend(out, ret);
+    }
+    out = exp_tok_extend(out, exp_opt("{"));
+    out = exp_tok_extend(out, exp_kwt("let"));
+    out = exp_tok_extend(out, exp_idt("__exp_f"));
+    out = exp_tok_extend(out, exp_opt("="));
+    out = exp_tok_extend(out, exp_idt("self"));
+    out = exp_tok_extend(out, exp_opt("."));
+    out = exp_tok_extend(out, exp_idt(mname));
+    out = exp_tok_extend(out, exp_opt(";"));
+    let mut call: ExpTok = exp_idt("__exp_f");
+    call = exp_tok_extend(call, exp_opt("("));
+    let mut m: int = 0;
+    while m < len(pnames) {
+        if m > 0 {
+            call = exp_tok_extend(call, exp_opt(","));
+        }
+        call = exp_tok_extend(call, exp_idt(pnames[m]));
+        m = m + 1;
+    }
+    call = exp_tok_extend(call, exp_opt(")"));
+    if len(ret.t) > 0 {
+        out = exp_tok_extend(out, exp_kwt("return"));
+    }
+    out = exp_tok_extend(out, call);
+    out = exp_tok_extend(out, exp_opt(";"));
+    out = exp_tok_extend(out, exp_opt("}"));
+    return out;
+}
+
+fn exp_check_const_type(name: str, type_toks: ExpTok, val: ExpVal, toks: ExpTok, i: int) {
+    let want: str = exp_emit(type_toks);
+    let got: str = exp_val_kind_name(val);
+    if (want == "int" || want == "float" || want == "str" || want == "bool") && want != got {
+        exp_error("const '" + name + "' is declared " + want + " but its compile-time value is " + got, toks, i);
+    }
+}
+
+fn exp_generate_modules(box: [ExpState]) {
+    let st: ExpState = box[0];
+    let mut gen: ExpTok = st.generated;
+    let mut s: int = 0;
+    while s < len(st.sigs) {
+        let sig: ExpSig = st.sigs[s];
+        gen = exp_tok_extend(gen, exp_kwt("struct"));
+        gen = exp_tok_extend(gen, exp_idt(sig.name));
+        gen = exp_tok_extend(gen, exp_opt("{"));
+        let mut m: int = 0;
+        while m < len(sig.members) {
+            let member: ExpSigMember = sig.members[m];
+            gen = exp_tok_extend(gen, exp_idt(member.name));
+            gen = exp_tok_extend(gen, exp_opt(":"));
+            if member.kind == "fn" {
+                gen = exp_tok_extend(gen, exp_fn_type_toks(member.pnames, member.ptypes, member.ret));
+            } else {
+                gen = exp_tok_extend(gen, member.type_toks);
+            }
+            gen = exp_tok_extend(gen, exp_opt(";"));
+            m = m + 1;
+        }
+        gen = exp_tok_extend(gen, exp_opt("}"));
+        gen = exp_tok_extend(gen, exp_kwt("impl"));
+        gen = exp_tok_extend(gen, exp_idt(sig.name));
+        gen = exp_tok_extend(gen, exp_opt("{"));
+        let mut m2: int = 0;
+        while m2 < len(sig.members) {
+            let member2: ExpSigMember = sig.members[m2];
+            if member2.kind == "fn" {
+                gen = exp_tok_extend(gen, exp_wrapper_method(sig.name, member2.name, member2.pnames, member2.ptypes, member2.ret));
+            }
+            m2 = m2 + 1;
+        }
+        gen = exp_tok_extend(gen, exp_opt("}"));
+        s = s + 1;
+    }
+    let mut mo: int = 0;
+    while mo < len(st.modules) {
+        let mut module_rec: ExpModule = st.modules[mo];
+        let mut ci: int = 0;
+        while ci < len(module_rec.consts) {
+            let env: ExpEnv = ExpEnv { names: [], vals: [] };
+            let val: ExpVal = exp_eval_tokens(box, module_rec.consts[ci].expr, env);
+            exp_check_const_type(module_rec.name + "." + module_rec.consts[ci].name, module_rec.consts[ci].type_toks, val, module_rec.consts[ci].expr, 0);
+            let mut const_rec: ExpModuleConst = module_rec.consts[ci];
+            const_rec.value = val;
+            module_rec.consts[ci] = const_rec;
+            ci = ci + 1;
+        }
+        let mut st_mid: ExpState = box[0];
+        st_mid.modules[mo] = module_rec;
+        box[0] = st_mid;
+        let mut sibling_fns: [str] = [];
+        let mut sf: int = 0;
+        while sf < len(module_rec.fns) {
+            push(sibling_fns, module_rec.fns[sf].name);
+            sf = sf + 1;
+        }
+        let mut fi: int = 0;
+        while fi < len(module_rec.fns) {
+            let fnd: ExpModuleFn = module_rec.fns[fi];
+            let mut body: ExpTok = exp_tok_new();
+            let mut i: int = 0;
+            while i < len(fnd.body.t) {
+                let mut replaced: bool = false;
+                if fnd.body.k[i] == 3 && !(i > 0 && exp_is_op(fnd.body, i - 1, ".")) {
+                    if exp_str_contains(sibling_fns, fnd.body.t[i]) && exp_is_op(fnd.body, i + 1, "(") {
+                        body = exp_tok_push(body, 3, module_rec.name + "__" + fnd.body.t[i], fnd.body.l[i], fnd.body.c[i]);
+                        replaced = true;
+                    } else {
+                        let mut cidx: int = 0 - 1;
+                        let mut cc: int = 0;
+                        while cc < len(module_rec.consts) {
+                            if module_rec.consts[cc].name == fnd.body.t[i] {
+                                cidx = cc;
+                            }
+                            cc = cc + 1;
+                        }
+                        if cidx >= 0 {
+                            body = exp_tok_extend(body, exp_value_to_tokens(module_rec.consts[cidx].value, fnd.body, i));
+                            replaced = true;
+                        }
+                    }
+                }
+                if !replaced {
+                    body = exp_tok_push(body, fnd.body.k[i], fnd.body.t[i], fnd.body.l[i], fnd.body.c[i]);
+                }
+                i = i + 1;
+            }
+            gen = exp_tok_extend(gen, exp_kwt("fn"));
+            gen = exp_tok_extend(gen, exp_idt(module_rec.name + "__" + fnd.name));
+            gen = exp_tok_extend(gen, exp_opt("("));
+            let mut p: int = 0;
+            while p < len(fnd.pnames) {
+                if p > 0 {
+                    gen = exp_tok_extend(gen, exp_opt(","));
+                }
+                gen = exp_tok_extend(gen, exp_idt(fnd.pnames[p]));
+                if len(fnd.ptypes[p].t) > 0 {
+                    gen = exp_tok_extend(gen, exp_opt(":"));
+                    gen = exp_tok_extend(gen, fnd.ptypes[p]);
+                }
+                p = p + 1;
+            }
+            gen = exp_tok_extend(gen, exp_opt(")"));
+            if len(fnd.ret.t) > 0 {
+                gen = exp_tok_extend(gen, exp_opt("->"));
+                gen = exp_tok_extend(gen, fnd.ret);
+            }
+            gen = exp_tok_extend(gen, exp_opt("{"));
+            gen = exp_tok_extend(gen, body);
+            gen = exp_tok_extend(gen, exp_opt("}"));
+            fi = fi + 1;
+        }
+        let struct_name: str = module_rec.name + "Module";
+        gen = exp_tok_extend(gen, exp_kwt("struct"));
+        gen = exp_tok_extend(gen, exp_idt(struct_name));
+        gen = exp_tok_extend(gen, exp_opt("{"));
+        let mut fi2: int = 0;
+        while fi2 < len(module_rec.fns) {
+            gen = exp_tok_extend(gen, exp_idt(module_rec.fns[fi2].name));
+            gen = exp_tok_extend(gen, exp_opt(":"));
+            gen = exp_tok_extend(gen, exp_fn_type_toks(module_rec.fns[fi2].pnames, module_rec.fns[fi2].ptypes, module_rec.fns[fi2].ret));
+            gen = exp_tok_extend(gen, exp_opt(";"));
+            fi2 = fi2 + 1;
+        }
+        let mut ci2: int = 0;
+        while ci2 < len(module_rec.consts) {
+            gen = exp_tok_extend(gen, exp_idt(module_rec.consts[ci2].name));
+            gen = exp_tok_extend(gen, exp_opt(":"));
+            gen = exp_tok_extend(gen, module_rec.consts[ci2].type_toks);
+            gen = exp_tok_extend(gen, exp_opt(";"));
+            ci2 = ci2 + 1;
+        }
+        gen = exp_tok_extend(gen, exp_opt("}"));
+        gen = exp_tok_extend(gen, exp_kwt("impl"));
+        gen = exp_tok_extend(gen, exp_idt(struct_name));
+        gen = exp_tok_extend(gen, exp_opt("{"));
+        let mut fi3: int = 0;
+        while fi3 < len(module_rec.fns) {
+            gen = exp_tok_extend(gen, exp_wrapper_method(struct_name, module_rec.fns[fi3].name, module_rec.fns[fi3].pnames, module_rec.fns[fi3].ptypes, module_rec.fns[fi3].ret));
+            fi3 = fi3 + 1;
+        }
+        gen = exp_tok_extend(gen, exp_opt("}"));
+        gen = exp_tok_extend(gen, exp_kwt("fn"));
+        gen = exp_tok_extend(gen, exp_idt("__exp_module_" + module_rec.name));
+        gen = exp_tok_extend(gen, exp_opt("("));
+        gen = exp_tok_extend(gen, exp_opt(")"));
+        gen = exp_tok_extend(gen, exp_opt("->"));
+        gen = exp_tok_extend(gen, exp_idt(struct_name));
+        gen = exp_tok_extend(gen, exp_opt("{"));
+        gen = exp_tok_extend(gen, exp_kwt("return"));
+        gen = exp_tok_extend(gen, exp_idt(struct_name));
+        gen = exp_tok_extend(gen, exp_opt("{"));
+        let mut first: bool = true;
+        let mut fi4: int = 0;
+        while fi4 < len(module_rec.fns) {
+            if !first {
+                gen = exp_tok_extend(gen, exp_opt(","));
+            }
+            first = false;
+            gen = exp_tok_extend(gen, exp_idt(module_rec.fns[fi4].name));
+            gen = exp_tok_extend(gen, exp_opt(":"));
+            gen = exp_tok_extend(gen, exp_idt(module_rec.name + "__" + module_rec.fns[fi4].name));
+            fi4 = fi4 + 1;
+        }
+        let mut ci3: int = 0;
+        while ci3 < len(module_rec.consts) {
+            if !first {
+                gen = exp_tok_extend(gen, exp_opt(","));
+            }
+            first = false;
+            gen = exp_tok_extend(gen, exp_idt(module_rec.consts[ci3].name));
+            gen = exp_tok_extend(gen, exp_opt(":"));
+            gen = exp_tok_extend(gen, exp_value_to_tokens(module_rec.consts[ci3].value, module_rec.consts[ci3].expr, 0));
+            ci3 = ci3 + 1;
+        }
+        gen = exp_tok_extend(gen, exp_opt("}"));
+        gen = exp_tok_extend(gen, exp_opt(";"));
+        gen = exp_tok_extend(gen, exp_opt("}"));
+        mo = mo + 1;
+    }
+    let mut st2: ExpState = box[0];
+    st2.generated = gen;
+    box[0] = st2;
+}
+
+struct ExpPendingConst {
+    name: str;
+    type_toks: ExpTok;
+    expr: ExpTok;
+    decl: ExpTok;
+    done: bool;
+}
+
+struct ExpPendingBox {
+    items: [ExpPendingConst];
+}
+
+fn exp_extract_decls(box: [ExpState], toks: ExpTok) -> ExpTok {
+    let spans: ExpSpans = exp_top_level_items(toks);
+    let mut impls: [ExpImpl] = [];
+    let mut s: int = 0;
+    while s < len(spans.starts) {
+        let start: int = spans.starts[s];
+        let end: int = spans.ends[s];
+        if exp_is_kw(toks, start, "struct") || exp_is_kw(toks, start, "enum") || exp_is_kw(toks, start, "trait") || exp_is_kw(toks, start, "type") || exp_is_kw(toks, start, "newtype") {
+            if start + 1 < end && exp_is_id(toks, start + 1, "") {
+                let mut st: ExpState = box[0];
+                push(st.known_types, toks.t[start + 1]);
+                box[0] = st;
+            }
+        } else if exp_is_kw(toks, start, "impl") {
+            push(impls, exp_parse_impl_decl(toks, start));
+        } else if exp_is_kw(toks, start, "fn") {
+            let fnd: ExpFnDecl = exp_parse_fn_decl(toks, start);
+            if fnd.ok && fnd.has_body {
+                let mut ptypes: [str] = [];
+                let mut p: int = 0;
+                while p < len(fnd.ptypes) {
+                    push(ptypes, exp_emit(fnd.ptypes[p]));
+                    p = p + 1;
+                }
+                let mut st2: ExpState = box[0];
+                push(st2.fn_table, ExpFnSig {
+                    name: fnd.name, ptypes: ptypes,
+                    ret: exp_emit(fnd.ret)
+                });
+                box[0] = st2;
+            }
+        }
+        s = s + 1;
+    }
+    let mut remaining: ExpTok = exp_tok_new();
+    let mut pending_box: [ExpPendingBox] = [ExpPendingBox { items: [] }];
+    let mut s2: int = 0;
+    while s2 < len(spans.starts) {
+        let seg: ExpTok = exp_tok_slice(toks, spans.starts[s2], spans.ends[s2]);
+        remaining = exp_extract_one(box, seg, pending_box, remaining);
+        s2 = s2 + 1;
+    }
+    let mut pending: [ExpPendingConst] = pending_box[0].items;
+    let mut progress: bool = true;
+    let mut remaining_pending: int = len(pending);
+    while remaining_pending > 0 && progress {
+        progress = false;
+        let mut k: int = 0;
+        while k < len(pending) {
+            if !pending[k].done {
+                // Defer while the expression names an
+                // unresolved const (forward reference).
+                let st3: ExpState = box[0];
+                let mut ready: bool = true;
+                let mut i: int = 0;
+                while i < len(pending[k].expr.t) {
+                    if pending[k].expr.k[i] == 3 {
+                        let nm: str = pending[k].expr.t[i];
+                        if exp_find_const(st3, nm) < 0 && exp_find_const_fn(st3, nm) < 0 && exp_find_stage_fn(st3, nm) < 0 && !exp_is_ct_builtin(nm) {
+                            ready = false;
+                        }
+                    }
+                    i = i + 1;
+                }
+                if ready {
+                    let env: ExpEnv = ExpEnv { names: [], vals: [] };
+                    let val: ExpVal = exp_eval_tokens(box, pending[k].expr, env);
+                    exp_check_const_type(pending[k].name, pending[k].type_toks, val, pending[k].decl, 0);
+                    let mut st4: ExpState = box[0];
+                    push(st4.const_names, pending[k].name);
+                    push(st4.const_vals, val);
+                    box[0] = st4;
+                    let mut pending_rec: ExpPendingConst = pending[k];
+                    pending_rec.done = true;
+                    pending[k] = pending_rec;
+                    remaining_pending = remaining_pending - 1;
+                    progress = true;
+                }
+            }
+            k = k + 1;
+        }
+    }
+    if remaining_pending > 0 {
+        let mut k2: int = 0;
+        while pending[k2].done {
+            k2 = k2 + 1;
+        }
+        exp_error("const '" + pending[k2].name + "' could not be evaluated at compile time", pending[k2].decl, 0);
+    }
+    let st5: ExpState = box[0];
+    let mut cf: int = 0;
+    while cf < len(st5.const_fns) {
+        exp_validate_ct_body(box, st5.const_fns[cf].body, "const fn '" + st5.const_fns[cf].name + "'", false);
+        cf = cf + 1;
+    }
+    let mut sf: int = 0;
+    while sf < len(st5.stage_fns) {
+        exp_validate_ct_body(box, st5.stage_fns[sf].body, "stage1 fn '" + st5.stage_fns[sf].name + "'", true);
+        sf = sf + 1;
+    }
+    let mut pf: int = 0;
+    while pf < len(st5.procs) {
+        exp_validate_ct_body(box, st5.procs[pf].body, "proc_macro '" + st5.procs[pf].name + "'", true);
+        pf = pf + 1;
+    }
+    exp_generate_mixins(box, impls);
+    exp_generate_modules(box);
+    return remaining;
+}
+
+fn exp_extract_one(box: [ExpState], seg: ExpTok, pending_box: [ExpPendingBox], remaining: ExpTok) -> ExpTok {
+    if len(seg.t) == 0 {
+        return remaining;
+    }
+    if exp_is_id(seg, 0, "macro") && exp_is_id(seg, 1, "") {
+        exp_register_macro(box, seg);
+        return remaining;
+    }
+    if exp_is_id(seg, 0, "proc_macro") && exp_is_id(seg, 1, "") {
+        exp_register_proc(box, seg);
+        return remaining;
+    }
+    if exp_is_id(seg, 0, "syntax") && exp_is_id(seg, 1, "") {
+        exp_register_syntax(box, seg);
+        return remaining;
+    }
+    if exp_is_id(seg, 0, "mixin") && exp_is_id(seg, 1, "") {
+        exp_register_mixin(box, seg);
+        return remaining;
+    }
+    if exp_is_id(seg, 0, "module") && len(seg.t) > 1 {
+        if exp_is_kw(seg, 1, "type") {
+            exp_register_sig(box, seg);
+            return remaining;
+        }
+        if exp_is_id(seg, 1, "") {
+            exp_register_module(box, seg);
+            return remaining;
+        }
+        return exp_tok_extend(remaining, seg);
+    }
+    if exp_is_id(seg, 0, "const") && exp_is_kw(seg, 1, "fn") {
+        let fnd: ExpFnDecl = exp_parse_fn_decl(seg, 1);
+        if !fnd.ok || !fnd.has_body {
+            exp_error("const fn needs a body", seg, 0);
+        }
+        exp_claim_name(box, fnd.name, "const fn", seg, 0);
+        let mut st: ExpState = box[0];
+        push(st.const_fns, ExpCtFn {
+            name: fnd.name, params: fnd.pnames, body: fnd.body
+        });
+        st.generated = exp_tok_extend(st.generated, exp_tok_slice(seg, 1, len(seg.t)));
+        let mut ptypes: [str] = [];
+        let mut p: int = 0;
+        while p < len(fnd.ptypes) {
+            push(ptypes, exp_emit(fnd.ptypes[p]));
+            p = p + 1;
+        }
+        push(st.fn_table, ExpFnSig {
+            name: fnd.name, ptypes: ptypes, ret: exp_emit(fnd.ret)
+        });
+        st.changed = true;
+        box[0] = st;
+        return remaining;
+    }
+    if exp_is_id(seg, 0, "stage1") && exp_is_kw(seg, 1, "fn") {
+        let fn2: ExpFnDecl = exp_parse_fn_decl(seg, 1);
+        if !fn2.ok || !fn2.has_body {
+            exp_error("stage1 fn needs a body", seg, 0);
+        }
+        exp_claim_name(box, fn2.name, "stage1 fn", seg, 0);
+        let mut st2: ExpState = box[0];
+        push(st2.stage_fns, ExpCtFn {
+            name: fn2.name, params: fn2.pnames, body: fn2.body
+        });
+        st2.changed = true;
+        box[0] = st2;
+        return remaining;
+    }
+    if exp_is_id(seg, 0, "const") && len(seg.t) > 2 && exp_is_id(seg, 1, "") {
+        let colon: int = exp_find_top(seg, ":", 0);
+        let eq: int = exp_find_top(seg, "=", 0);
+        if colon < 0 || eq < 0 || eq < colon {
+            exp_error("top-level const must be `const NAME: type = expr;`", seg, 0);
+        }
+        let name: str = seg.t[1];
+        if exp_find_const(box[0], name) >= 0 {
+            exp_error("duplicate const '" + name + "'", seg, 0);
+        }
+        let mut expr: ExpTok = exp_tok_slice(seg, eq + 1, len(seg.t));
+        if len(expr.t) > 0 && exp_is_op(expr, len(expr.t) - 1, ";") {
+            expr = exp_tok_slice(expr, 0, len(expr.t) - 1);
+        }
+        let mut pbox: ExpPendingBox = pending_box[0];
+        push(pbox.items, ExpPendingConst {
+            name: name,
+            type_toks: exp_tok_slice(seg, colon + 1, eq),
+            expr: expr, decl: seg, done: false
+        });
+        pending_box[0] = pbox;
+        let mut st3: ExpState = box[0];
+        st3.changed = true;
+        box[0] = st3;
+        return remaining;
+    }
+    if exp_is_kw(seg, 0, "struct") {
+        let sd: ExpStructDecl = exp_parse_struct_decl(seg, 0);
+        if sd.ok {
+            let gen: ExpGenParams = exp_generic_params(sd.generics);
+            if len(gen.cparams) > 0 {
+                exp_claim_name(box, sd.name, "const-generic struct", seg, 0);
+                let fields: ExpParams = exp_parse_struct_fields(sd.body);
+                let mut st4: ExpState = box[0];
+                push(st4.cg_structs, ExpCgStruct {
+                    name: sd.name, tparams: gen.tparams,
+                    cparams: gen.cparams,
+                    order_kind: gen.order_kind,
+                    order_name: gen.order_name,
+                    fnames: fields.names, ftypes: fields.types
+                });
+                push(st4.known_types, sd.name);
+                st4.changed = true;
+                box[0] = st4;
+                return remaining;
+            }
+            return exp_rewrite_struct_mixins(box, sd, remaining);
+        }
+    }
+    if exp_is_kw(seg, 0, "fn") {
+        let fn3: ExpFnDecl = exp_parse_fn_decl(seg, 0);
+        if fn3.ok && len(fn3.generics.t) > 0 {
+            let gen2: ExpGenParams = exp_generic_params(fn3.generics);
+            if len(gen2.cparams) > 0 {
+                if !fn3.has_body {
+                    exp_error("const-generic fn needs a body", seg, 0);
+                }
+                exp_claim_name(box, fn3.name, "const-generic fn", seg, 0);
+                let mut st5: ExpState = box[0];
+                push(st5.cg_fns, ExpCgFn {
+                    name: fn3.name, tparams: gen2.tparams,
+                    cparams: gen2.cparams,
+                    order_kind: gen2.order_kind,
+                    order_name: gen2.order_name,
+                    pnames: fn3.pnames, ptypes: fn3.ptypes,
+                    ret: fn3.ret, body: fn3.body
+                });
+                let mut table: [ExpFnSig] = [];
+                let mut t: int = 0;
+                while t < len(st5.fn_table) {
+                    if st5.fn_table[t].name != fn3.name {
+                        push(table, st5.fn_table[t]);
+                    }
+                    t = t + 1;
+                }
+                st5.fn_table = table;
+                st5.changed = true;
+                box[0] = st5;
+                return remaining;
+            }
+        }
+    }
+    return exp_tok_extend(remaining, seg);
+}
+
+// ---------- pattern matching ----------
+
+fn exp_bindings_new() -> ExpBindings {
+    return ExpBindings { names: [], toks: [], kinds: [] };
+}
+
+fn exp_bindings_add(bindings: ExpBindings, name: str, toks: ExpTok, kind: str) -> ExpBindings {
+    let mut out: ExpBindings = bindings;
+    push(out.names, name);
+    push(out.toks, toks);
+    push(out.kinds, kind);
+    return out;
+}
+
+fn exp_bindings_merge(a: ExpBindings, b: ExpBindings) -> ExpBindings {
+    let mut out: ExpBindings = a;
+    let mut k: int = 0;
+    while k < len(b.names) {
+        push(out.names, b.names[k]);
+        push(out.toks, b.toks[k]);
+        push(out.kinds, b.kinds[k]);
+        k = k + 1;
+    }
+    return out;
+}
+
+fn exp_match_items(pat: ExpPat, pat_idx: int, toks: ExpTok, pos: int, exact_end: int) -> ExpMatch {
+    let mut fail: ExpMatch = ExpMatch {
+        ok: false, end_pos: pos, bindings: exp_bindings_new()
+    };
+    if pat_idx >= len(pat.is_frag) {
+        if exact_end >= 0 && pos != exact_end {
+            return fail;
+        }
+        return ExpMatch {
+            ok: true, end_pos: pos, bindings: exp_bindings_new()
+        };
+    }
+    if !pat.is_frag[pat_idx] {
+        if pos < len(toks.t) && toks.k[pos] == pat.lit_k[pat_idx] && toks.t[pos] == pat.lit_t[pat_idx] {
+            return exp_match_items(pat, pat_idx + 1, toks, pos + 1, exact_end);
+        }
+        return fail;
+    }
+    let name: str = pat.names[pat_idx];
+    let kind: str = pat.kinds[pat_idx];
+    if kind == "ident" {
+        if exp_is_id(toks, pos, "") {
+            let mut rest: ExpMatch = exp_match_items(pat, pat_idx + 1, toks, pos + 1, exact_end);
+            if rest.ok {
+                rest.bindings = exp_bindings_add(rest.bindings, name, exp_tok_slice(toks, pos, pos + 1), kind);
+                return rest;
+            }
+        }
+        return fail;
+    }
+    if kind == "literal" {
+        let mut end: int = pos;
+        if exp_is_op(toks, end, "-") {
+            end = end + 1;
+        }
+        if end < len(toks.t) && (toks.k[end] == 0 || toks.k[end] == 1 || toks.k[end] == 2 || exp_is_kw(toks, end, "true") || exp_is_kw(toks, end, "false")) {
+            let mut rest2: ExpMatch = exp_match_items(pat, pat_idx + 1, toks, end + 1, exact_end);
+            if rest2.ok {
+                rest2.bindings = exp_bindings_add(rest2.bindings, name, exp_tok_slice(toks, pos, end + 1), kind);
+                return rest2;
+            }
+        }
+        return fail;
+    }
+    if kind == "block" {
+        if exp_is_op(toks, pos, "{") {
+            let close: int = exp_match_bracket(toks, pos);
+            if close >= 0 {
+                let mut rest3: ExpMatch = exp_match_items(pat, pat_idx + 1, toks, close + 1, exact_end);
+                if rest3.ok {
+                    rest3.bindings = exp_bindings_add(rest3.bindings, name, exp_tok_slice(toks, pos + 1, close), kind);
+                    return rest3;
+                }
+            }
+        }
+        return fail;
+    }
+    let mut depth: int = 0;
+    let mut end2: int = pos;
+    while end2 < len(toks.t) {
+        if depth == 0 && end2 > pos {
+            let mut rest4: ExpMatch = exp_match_items(pat, pat_idx + 1, toks, end2, exact_end);
+            if rest4.ok {
+                rest4.bindings = exp_bindings_add(rest4.bindings, name, exp_tok_slice(toks, pos, end2), kind);
+                return rest4;
+            }
+        }
+        let t: str = toks.t[end2];
+        if toks.k[end2] == 5 && exp_is_opener(t) {
+            depth = depth + 1;
+        } else if toks.k[end2] == 5 && exp_is_closer(t) {
+            if depth == 0 {
+                break;
+            }
+            depth = depth - 1;
+        } else if depth == 0 && exp_is_op(toks, end2, ";") && kind == "expr" {
+            break;
+        }
+        end2 = end2 + 1;
+    }
+    if end2 > pos && depth == 0 {
+        let mut rest5: ExpMatch = exp_match_items(pat, pat_idx + 1, toks, end2, exact_end);
+        if rest5.ok {
+            rest5.bindings = exp_bindings_add(rest5.bindings, name, exp_tok_slice(toks, pos, end2), kind);
+            return rest5;
+        }
+    }
+    return fail;
+}
+
+// ---------- rewrite pass ----------
+
+struct ExpScope {
+    depth: int;
+    var_names: [str];
+    var_types: [str];
+    mod_names: [str];
+    mod_of: [str];
+    ret: str;
+    quote_names: [str];
+    quote_vals: [str];
+}
+
+struct ExpRewriter {
+    toks: ExpTok;
+    i: int;
+    depth: int;
+    scopes: [ExpScope];
+    expansions: int;
+}
+
+fn exp_scope_new(depth: int, ret: str) -> ExpScope {
+    return ExpScope {
+        depth: depth, var_names: [], var_types: [],
+        mod_names: [], mod_of: [], ret: ret,
+        quote_names: [], quote_vals: []
+    };
+}
+
+fn exp_rw_splice(box: [ExpState], rbox: [ExpRewriter], start: int, end: int, new_toks: ExpTok) {
+    let mut rw: ExpRewriter = rbox[0];
+    let mut out: ExpTok = exp_tok_slice(rw.toks, 0, start);
+    out = exp_tok_extend(out, new_toks);
+    out = exp_tok_extend(out, exp_tok_slice(rw.toks, end, len(rw.toks.t)));
+    rw.toks = out;
+    rw.expansions = rw.expansions + 1;
+    rbox[0] = rw;
+    let mut st: ExpState = box[0];
+    st.changed = true;
+    box[0] = st;
+    if rw.expansions > 10000 {
+        fail_compile("expansion limit exceeded (recursive macro/syntax/splice?)");
+    }
+}
+
+fn exp_rw_stmt_position(rw: ExpRewriter) -> bool {
+    if rw.i == 0 {
+        return true;
+    }
+    let prev: str = rw.toks.t[rw.i - 1];
+    return prev == ";" || prev == "{" || prev == "}" || prev == "else";
+}
+
+fn exp_rw_lookup_var(rw: ExpRewriter, name: str) -> str {
+    let mut s: int = len(rw.scopes) - 1;
+    while s >= 0 {
+        let mut k: int = 0;
+        while k < len(rw.scopes[s].var_names) {
+            if rw.scopes[s].var_names[k] == name {
+                return rw.scopes[s].var_types[k];
+            }
+            k = k + 1;
+        }
+        s = s - 1;
+    }
+    return "";
+}
+
+fn exp_rw_lookup_module_var(box: [ExpState], rw: ExpRewriter, name: str) -> str {
+    let st: ExpState = box[0];
+    let mut s: int = len(rw.scopes) - 1;
+    while s >= 0 {
+        let mut k: int = 0;
+        while k < len(rw.scopes[s].mod_names) {
+            if rw.scopes[s].mod_names[k] == name {
+                return rw.scopes[s].mod_of[k];
+            }
+            k = k + 1;
+        }
+        let vtype: str = exp_rw_lookup_var(rw, name);
+        if ends_with(vtype, "Module") && len(vtype) > 6 {
+            let mod_name: str = substr(vtype, 0, len(vtype) - 6);
+            if exp_find_module(st, mod_name) >= 0 {
+                return mod_name;
+            }
+        }
+        s = s - 1;
+    }
+    return "";
+}
+
+fn exp_rw_run(box: [ExpState], toks: ExpTok) -> ExpTok {
+    let mut rbox: [ExpRewriter] = [ExpRewriter {
+        toks: toks, i: 0, depth: 0, scopes: [], expansions: 0
+    }];
+    while rbox[0].i < len(rbox[0].toks.t) {
+        if exp_rw_try(box, rbox) {
+            continue;
+        }
+        let mut rw: ExpRewriter = rbox[0];
+        if exp_is_op(rw.toks, rw.i, "{") {
+            rw.depth = rw.depth + 1;
+        } else if exp_is_op(rw.toks, rw.i, "}") {
+            rw.depth = rw.depth - 1;
+            while len(rw.scopes) > 1 && rw.scopes[len(rw.scopes) - 1].depth > rw.depth {
+                let mut kept: [ExpScope] = [];
+                let mut k: int = 0;
+                while k < len(rw.scopes) - 1 {
+                    push(kept, rw.scopes[k]);
+                    k = k + 1;
+                }
+                rw.scopes = kept;
+            }
+        }
+        rw.i = rw.i + 1;
+        rbox[0] = rw;
+    }
+    return rbox[0].toks;
+}
+
+fn exp_rw_advance(rbox: [ExpRewriter]) -> bool {
+    let mut rw: ExpRewriter = rbox[0];
+    rw.i = rw.i + 1;
+    rbox[0] = rw;
+    return true;
+}
+
+fn exp_rw_try(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let i: int = rw.i;
+    if exp_is_kw(toks, i, "fn") {
+        return exp_rw_fn_scope(box, rbox);
+    }
+    if exp_is_kw(toks, i, "let") {
+        exp_rw_record_let(box, rbox);
+        return exp_rw_advance(rbox);
+    }
+    if exp_is_kw(toks, i, "for") && exp_is_id(toks, i + 1, "") {
+        exp_rw_forget_var(rbox, toks.t[i + 1]);
+        return exp_rw_advance(rbox);
+    }
+    if exp_is_kw(toks, i, "return") {
+        exp_rw_convert_return(box, rbox);
+        return exp_rw_advance(rbox);
+    }
+    if exp_is_kw(toks, i, "struct") && exp_is_op(toks, i + 1, "{") {
+        return exp_rw_anon(box, rbox);
+    }
+    if toks.k[i] != 3 {
+        return false;
+    }
+    let name: str = toks.t[i];
+    let st: ExpState = box[0];
+    if name == "splice" && exp_rw_stmt_position(rw) && (exp_is_id(toks, i + 1, "") || exp_is_op(toks, i + 1, "(")) {
+        return exp_rw_splice_form(box, rbox);
+    }
+    if name == "quote" && exp_is_op(toks, i + 1, "{") {
+        let close: int = exp_match_bracket(toks, i + 1);
+        if close < 0 {
+            exp_error("quote block is not closed", toks, i);
+        }
+        let inner: ExpTok = exp_tok_slice(toks, i + 2, close);
+        let mut lit: ExpTok = exp_tok_new();
+        lit = exp_tok_push(lit, 2, exp_emit(inner), toks.l[i], toks.c[i]);
+        exp_rw_splice(box, rbox, i, close + 1, lit);
+        return exp_rw_advance(rbox);
+    }
+    if name == "comptime" && exp_is_op(toks, i + 1, "{") {
+        return exp_rw_comptime(box, rbox);
+    }
+    if exp_find_macro(st, name) >= 0 && exp_is_op(toks, i + 1, "!") && exp_is_op(toks, i + 2, "(") {
+        return exp_rw_macro(box, rbox);
+    }
+    if exp_find_proc(st, name) >= 0 && exp_is_op(toks, i + 1, "!") && exp_is_op(toks, i + 2, "(") {
+        return exp_rw_proc(box, rbox);
+    }
+    if exp_find_syntax(st, name) >= 0 && exp_rw_stmt_position(rw) {
+        return exp_rw_syntax(box, rbox);
+    }
+    if exp_is_op(toks, i + 1, "!") && exp_is_op(toks, i + 2, "(") {
+        exp_error("unknown macro '" + name + "' (no macro or proc_macro with that name in this file)", toks, i);
+    }
+    if (name == "macro" || name == "proc_macro" || name == "syntax" || name == "mixin" || name == "module") && exp_is_id(toks, i + 1, "") {
+        exp_error("'" + name + "' declarations are top-level only and cannot be introduced by splice/proc expansion in v1", toks, i);
+    }
+    if name == "const" && exp_is_kw(toks, i + 1, "fn") {
+        exp_error("const fn declarations are top-level only in v1", toks, i);
+    }
+    if name == "stage1" && exp_is_kw(toks, i + 1, "fn") {
+        exp_error("stage1 fn declarations are top-level only in v1", toks, i);
+    }
+    if exp_find_cg_struct(st, name) >= 0 {
+        return exp_rw_cg_struct_use(box, rbox);
+    }
+    if exp_find_cg_fn(st, name) >= 0 && (exp_is_op(toks, i + 1, "(") || exp_is_op(toks, i + 1, "<")) {
+        return exp_rw_cg_fn_call(box, rbox);
+    }
+    if exp_find_module(st, name) >= 0 {
+        return exp_rw_module_ref(box, rbox);
+    }
+    if exp_find_const_fn(st, name) >= 0 && exp_is_op(toks, i + 1, "(") {
+        return exp_rw_const_call(box, rbox);
+    }
+    if exp_find_stage_fn(st, name) >= 0 && exp_is_op(toks, i + 1, "(") {
+        exp_error("stage1 fn '" + name + "' can only run at compile time (inside comptime, splice, proc_macro or another stage1 fn)", toks, i);
+    }
+    let mut in_fn_table: bool = false;
+    let mut ft: int = 0;
+    while ft < len(st.fn_table) {
+        if st.fn_table[ft].name == name {
+            in_fn_table = true;
+        }
+        ft = ft + 1;
+    }
+    if in_fn_table && exp_is_op(toks, i + 1, "(") {
+        exp_rw_convert_call_args(box, rbox);
+        return exp_rw_advance(rbox);
+    }
+    let mut in_structs: bool = false;
+    let mut si: int = 0;
+    while si < len(st.struct_infos) {
+        if st.struct_infos[si].name == name {
+            in_structs = true;
+        }
+        si = si + 1;
+    }
+    if in_structs && exp_is_op(toks, i + 1, "{") {
+        if exp_rw_mixin_literal(box, rbox) {
+            return true;
+        }
+        return exp_rw_advance(rbox);
+    }
+    if exp_find_const(st, name) >= 0 {
+        return exp_rw_const_ref(box, rbox);
+    }
+    return false;
+}
+
+fn exp_rw_forget_var(rbox: [ExpRewriter], name: str) {
+    let mut rw: ExpRewriter = rbox[0];
+    if len(rw.scopes) == 0 {
+        push(rw.scopes, exp_scope_new(0, ""));
+    }
+    let mut sc: ExpScope = rw.scopes[len(rw.scopes) - 1];
+    let mut names: [str] = [];
+    let mut types: [str] = [];
+    let mut k: int = 0;
+    while k < len(sc.var_names) {
+        if sc.var_names[k] != name {
+            push(names, sc.var_names[k]);
+            push(types, sc.var_types[k]);
+        }
+        k = k + 1;
+    }
+    sc.var_names = names;
+    sc.var_types = types;
+    let mut mnames: [str] = [];
+    let mut mof: [str] = [];
+    let mut m: int = 0;
+    while m < len(sc.mod_names) {
+        if sc.mod_names[m] != name {
+            push(mnames, sc.mod_names[m]);
+            push(mof, sc.mod_of[m]);
+        }
+        m = m + 1;
+    }
+    sc.mod_names = mnames;
+    sc.mod_of = mof;
+    rw.scopes[len(rw.scopes) - 1] = sc;
+    rbox[0] = rw;
+}
+
+fn exp_scope_set_var(sc: ExpScope, name: str, vtype: str) -> ExpScope {
+    let mut out: ExpScope = sc;
+    let mut k: int = 0;
+    while k < len(out.var_names) {
+        if out.var_names[k] == name {
+            out.var_types[k] = vtype;
+            return out;
+        }
+        k = k + 1;
+    }
+    push(out.var_names, name);
+    push(out.var_types, vtype);
+    return out;
+}
+
+fn exp_scope_remove_var(sc: ExpScope, name: str) -> ExpScope {
+    let mut out: ExpScope = sc;
+    let mut names: [str] = [];
+    let mut types: [str] = [];
+    let mut k: int = 0;
+    while k < len(out.var_names) {
+        if out.var_names[k] != name {
+            push(names, out.var_names[k]);
+            push(types, out.var_types[k]);
+        }
+        k = k + 1;
+    }
+    out.var_names = names;
+    out.var_types = types;
+    return out;
+}
+
+fn exp_rw_fn_scope(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let mut j: int = rw.i + 1;
+    if exp_is_id(toks, j, "") {
+        j = j + 1;
+    }
+    if !exp_is_op(toks, j, "(") {
+        return false;
+    }
+    let close: int = exp_match_bracket(toks, j);
+    if close < 0 {
+        return false;
+    }
+    let params: ExpParams = exp_parse_params(exp_tok_slice(toks, j + 1, close));
+    let mut k: int = close + 1;
+    let mut ret: str = "";
+    if exp_is_op(toks, k, "->") {
+        k = k + 1;
+        let start: int = k;
+        let mut depth: int = 0;
+        let mut scanning: bool = true;
+        while k < len(toks.t) && scanning {
+            if exp_is_kw(toks, k, "struct") && exp_is_op(toks, k + 1, "{") {
+                let bclose: int = exp_match_bracket(toks, k + 1);
+                if bclose < 0 {
+                    return false;
+                }
+                k = bclose + 1;
+                continue;
+            }
+            if depth == 0 && (exp_is_op(toks, k, "{") || exp_is_op(toks, k, ";")) {
+                scanning = false;
+                break;
+            }
+            if toks.k[k] == 5 && exp_is_opener(toks.t[k]) {
+                depth = depth + 1;
+            } else if toks.k[k] == 5 && exp_is_closer(toks.t[k]) {
+                depth = depth - 1;
+            } else if exp_is_op(toks, k, "<") {
+                depth = depth + 1;
+            } else if exp_is_op(toks, k, ">") {
+                depth = depth - 1;
+            }
+            k = k + 1;
+        }
+        ret = exp_emit(exp_tok_slice(toks, start, k));
+    }
+    if !exp_is_op(toks, k, "{") {
+        return false;
+    }
+    let mut sc: ExpScope = exp_scope_new(rw.depth + 1, ret);
+    let mut p: int = 0;
+    while p < len(params.names) {
+        if params.has_type[p] {
+            sc = exp_scope_set_var(sc, params.names[p], exp_emit(params.types[p]));
+        }
+        p = p + 1;
+    }
+    let mut rw2: ExpRewriter = rbox[0];
+    push(rw2.scopes, sc);
+    rw2.i = rw2.i + 1;
+    rbox[0] = rw2;
+    return true;
+}
+
+fn exp_rw_record_let(box: [ExpState], rbox: [ExpRewriter]) {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let mut j: int = rw.i + 1;
+    let mut is_mut: bool = false;
+    if exp_is_kw(toks, j, "mut") {
+        is_mut = true;
+        j = j + 1;
+    }
+    if !exp_is_id(toks, j, "") {
+        return;
+    }
+    let name: str = toks.t[j];
+    j = j + 1;
+    let mut ann: ExpTok = exp_tok_new();
+    if exp_is_op(toks, j, ":") {
+        j = j + 1;
+        let start: int = j;
+        let mut depth: int = 0;
+        while j < len(toks.t) {
+            let text: str = toks.t[j];
+            if depth == 0 && (text == "=" || text == ";") {
+                break;
+            }
+            if toks.k[j] == 5 && exp_is_opener(text) {
+                depth = depth + 1;
+            } else if toks.k[j] == 5 && exp_is_closer(text) {
+                if depth == 0 {
+                    break;
+                }
+                depth = depth - 1;
+            } else if exp_is_op(toks, j, "<") {
+                depth = depth + 1;
+            } else if exp_is_op(toks, j, ">") {
+                depth = depth - 1;
+            }
+            j = j + 1;
+        }
+        ann = exp_tok_slice(toks, start, j);
+    }
+    let mut init: ExpTok = exp_tok_new();
+    let mut init_start: int = j;
+    if exp_is_op(toks, j, "=") {
+        j = j + 1;
+        init_start = j;
+        let start2: int = j;
+        let mut depth2: int = 0;
+        while j < len(toks.t) {
+            if depth2 == 0 && exp_is_op(toks, j, ";") {
+                break;
+            }
+            if toks.k[j] == 5 && exp_is_opener(toks.t[j]) {
+                depth2 = depth2 + 1;
+            } else if toks.k[j] == 5 && exp_is_closer(toks.t[j]) {
+                if depth2 == 0 {
+                    break;
+                }
+                depth2 = depth2 - 1;
+            }
+            j = j + 1;
+        }
+        init = exp_tok_slice(toks, start2, j);
+    }
+    let mut rw2: ExpRewriter = rbox[0];
+    if len(rw2.scopes) == 0 {
+        push(rw2.scopes, exp_scope_new(0, ""));
+    }
+    let mut sc: ExpScope = rw2.scopes[len(rw2.scopes) - 1];
+    if len(ann.t) > 0 {
+        sc = exp_scope_set_var(sc, name, exp_emit(ann));
+    } else {
+        sc = exp_scope_remove_var(sc, name);
+    }
+    let mut mnames: [str] = [];
+    let mut mof: [str] = [];
+    let mut m: int = 0;
+    while m < len(sc.mod_names) {
+        if sc.mod_names[m] != name {
+            push(mnames, sc.mod_names[m]);
+            push(mof, sc.mod_of[m]);
+        }
+        m = m + 1;
+    }
+    sc.mod_names = mnames;
+    sc.mod_of = mof;
+    let mut qnames: [str] = [];
+    let mut qvals: [str] = [];
+    let mut q: int = 0;
+    while q < len(sc.quote_names) {
+        if sc.quote_names[q] != name {
+            push(qnames, sc.quote_names[q]);
+            push(qvals, sc.quote_vals[q]);
+        }
+        q = q + 1;
+    }
+    sc.quote_names = qnames;
+    sc.quote_vals = qvals;
+    let st: ExpState = box[0];
+    if len(init.t) == 1 && init.k[0] == 3 && exp_find_module(st, init.t[0]) >= 0 {
+        push(sc.mod_names, name);
+        push(sc.mod_of, init.t[0]);
+        if len(ann.t) == 0 {
+            sc = exp_scope_set_var(sc, name, init.t[0] + "Module");
+        }
+    }
+    if len(init.t) == 1 && init.k[0] == 2 && !is_mut {
+        push(sc.quote_names, name);
+        push(sc.quote_vals, init.t[0]);
+    }
+    if len(init.t) >= 2 && exp_is_id(init, 0, "quote") && exp_is_op(init, 1, "{") {
+        let close: int = exp_match_bracket(init, 1);
+        if close == len(init.t) - 1 {
+            push(sc.quote_names, name);
+            push(sc.quote_vals, exp_emit(exp_tok_slice(init, 2, close)));
+        }
+    }
+    rw2.scopes[len(rw2.scopes) - 1] = sc;
+    rbox[0] = rw2;
+    let ann_text: str = exp_emit(ann);
+    if exp_find_sig(st, ann_text) >= 0 && len(init.t) == 1 && init.k[0] == 3 {
+        let conv: ExpTok = exp_rw_module_conversion(box, rbox, init.t[0], ann_text, init, 0);
+        if len(conv.t) > 0 {
+            exp_rw_splice(box, rbox, init_start, j, conv);
+        }
+    }
+}
+
+fn exp_lex_code(text: str) -> ExpTok {
+    let lx: LexOut = lex(text);
+    let mut out: ExpTok = exp_tok_new();
+    let mut i: int = 0;
+    while i < len(lx.texts) {
+        if lx.kinds[i] != 6 {
+            out = exp_tok_push(out, lx.kinds[i], lx.texts[i], lx.lines[i], lx.cols[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_rw_splice_form(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let mut j: int = rw.i + 1;
+    let start: int = j;
+    let mut depth: int = 0;
+    while j < len(toks.t) {
+        if depth == 0 && exp_is_op(toks, j, ";") {
+            break;
+        }
+        if toks.k[j] == 5 && exp_is_opener(toks.t[j]) {
+            depth = depth + 1;
+        } else if toks.k[j] == 5 && exp_is_closer(toks.t[j]) {
+            if depth == 0 {
+                break;
+            }
+            depth = depth - 1;
+        }
+        j = j + 1;
+    }
+    let expr: ExpTok = exp_tok_slice(toks, start, j);
+    if len(expr.t) >= 2 && exp_is_id(expr, 0, "quote") && exp_is_op(expr, 1, "{") {
+        let qclose: int = exp_match_bracket(expr, 1);
+        if qclose == len(expr.t) - 1 {
+            let mut qend: int = j;
+            if j < len(toks.t) && exp_is_op(toks, j, ";") {
+                qend = j + 1;
+            }
+            exp_rw_splice(box, rbox, rw.i, qend, exp_tok_slice(expr, 2, qclose));
+            return true;
+        }
+    }
+    let mut env: ExpEnv = ExpEnv { names: [], vals: [] };
+    let mut s: int = 0;
+    while s < len(rw.scopes) {
+        let mut q: int = 0;
+        while q < len(rw.scopes[s].quote_names) {
+            env = exp_env_set(env, rw.scopes[s].quote_names[q], exp_val_str(rw.scopes[s].quote_vals[q]));
+            q = q + 1;
+        }
+        s = s + 1;
+    }
+    // Pre-check names so the error names splice (the hosted
+    // evaluator cannot catch its own compile errors).
+    let st: ExpState = box[0];
+    let mut i: int = 0;
+    while i < len(expr.t) {
+        if expr.k[i] == 3 && !(i > 0 && exp_is_op(expr, i - 1, ".")) {
+            let nm: str = expr.t[i];
+            if exp_env_get(env, nm) < 0 && exp_find_const(st, nm) < 0 && exp_find_const_fn(st, nm) < 0 && exp_find_stage_fn(st, nm) < 0 && !exp_is_ct_builtin(nm) {
+                exp_error("splice needs a compile-time string (quote, stage1 call or const)", toks, rw.i);
+            }
+        }
+        i = i + 1;
+    }
+    let val: ExpVal = exp_eval_tokens(box, expr, env);
+    if val.kind != 3 {
+        exp_error("splice needs a compile-time string, got " + exp_val_kind_name(val), toks, rw.i);
+    }
+    let code: ExpTok = exp_lex_code(val.s);
+    let mut end: int = j;
+    if j < len(toks.t) && exp_is_op(toks, j, ";") {
+        end = j + 1;
+    }
+    exp_rw_splice(box, rbox, rw.i, end, code);
+    return true;
+}
+
+fn exp_rw_comptime(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let close: int = exp_match_bracket(toks, rw.i + 1);
+    if close < 0 {
+        exp_error("comptime block is not closed", toks, rw.i);
+    }
+    let inner: ExpTok = exp_tok_slice(toks, rw.i + 2, close);
+    let env: ExpEnv = ExpEnv { names: [], vals: [] };
+    let mut ebox: [ExpEval] = [ExpEval { toks: inner, pos: 0, env: env, depth: 0 }];
+    let result: ExpFlow = exp_exec_block(box, ebox);
+    if ebox[0].pos != len(inner.t) {
+        exp_error("comptime block: trailing tokens", inner, ebox[0].pos);
+    }
+    if exp_rw_stmt_position(rw) {
+        exp_rw_splice(box, rbox, rw.i, close + 1, exp_tok_new());
+        return true;
+    }
+    if result.val.kind == 0 {
+        exp_error("comptime block in expression position has no value", toks, rw.i);
+    }
+    exp_rw_splice(box, rbox, rw.i, close + 1, exp_value_to_tokens(result.val, toks, rw.i));
+    return exp_rw_advance(rbox);
+}
+
+fn exp_rw_invocation_args(rw: ExpRewriter) -> [ExpTok] {
+    let close: int = exp_match_bracket(rw.toks, rw.i + 2);
+    if close < 0 {
+        exp_error("macro invocation is not closed", rw.toks, rw.i);
+    }
+    let inner: ExpTok = exp_tok_slice(rw.toks, rw.i + 3, close);
+    if len(inner.t) == 0 {
+        let empty: [ExpTok] = [];
+        return empty;
+    }
+    return exp_split_top(inner, ",", false);
+}
+
+fn exp_rw_invocation_end(rw: ExpRewriter) -> int {
+    let close: int = exp_match_bracket(rw.toks, rw.i + 2);
+    return close + 1;
+}
+
+fn exp_pat_slice(pat: ExpPat, a: int, b: int) -> ExpPat {
+    let mut out: ExpPat = ExpPat {
+        is_frag: [], lit_k: [], lit_t: [], names: [], kinds: []
+    };
+    let mut i: int = a;
+    while i < b {
+        push(out.is_frag, pat.is_frag[i]);
+        push(out.lit_k, pat.lit_k[i]);
+        push(out.lit_t, pat.lit_t[i]);
+        push(out.names, pat.names[i]);
+        push(out.kinds, pat.kinds[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_rw_macro(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let name: str = rw.toks.t[rw.i];
+    let st: ExpState = box[0];
+    let macro_rec: ExpMacro = st.macros[exp_find_macro(st, name)];
+    let args: [ExpTok] = exp_rw_invocation_args(rw);
+    let mut end: int = exp_rw_invocation_end(rw);
+    let mut a: int = 0;
+    while a < len(macro_rec.arms) {
+        let arm: ExpMacroArm = macro_rec.arms[a];
+        // Split pattern into comma groups.
+        let mut group_starts: [int] = [0];
+        let mut group_ends: [int] = [];
+        let mut p: int = 0;
+        while p < len(arm.pat.is_frag) {
+            if !arm.pat.is_frag[p] && arm.pat.lit_k[p] == 5 && arm.pat.lit_t[p] == "," {
+                push(group_ends, p);
+                push(group_starts, p + 1);
+            }
+            p = p + 1;
+        }
+        push(group_ends, len(arm.pat.is_frag));
+        let mut matched: bool = false;
+        let mut bindings: ExpBindings = exp_bindings_new();
+        if len(group_starts) == 1 && group_starts[0] == group_ends[0] && len(args) == 0 {
+            matched = true;
+        } else if len(group_starts) == len(args) {
+            matched = true;
+            let mut g: int = 0;
+            while g < len(args) && matched {
+                let group: ExpPat = exp_pat_slice(arm.pat, group_starts[g], group_ends[g]);
+                let result: ExpMatch = exp_match_items(group, 0, args[g], 0, len(args[g].t));
+                if !result.ok {
+                    matched = false;
+                } else {
+                    bindings = exp_bindings_merge(bindings, result.bindings);
+                }
+                g = g + 1;
+            }
+        }
+        if matched {
+            if arm.block && !exp_rw_stmt_position(rw) {
+                exp_error("macro '" + name + "': block macro used in expression position", rw.toks, rw.i);
+            }
+            let expansion: ExpTok = exp_expand_template(box, arm.tmpl, bindings, name);
+            if arm.block && end < len(rw.toks.t) && exp_is_op(rw.toks, end, ";") {
+                end = end + 1;
+            }
+            exp_rw_splice(box, rbox, rw.i, end, expansion);
+            return true;
+        }
+        a = a + 1;
+    }
+    exp_error("macro '" + name + "': no arm matches these arguments (ambiguity/no-match is an error, never a silent pick)", rw.toks, rw.i);
+    return true;
+}
+
+fn exp_rw_proc(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let name: str = rw.toks.t[rw.i];
+    let st: ExpState = box[0];
+    let proc: ExpProc = st.procs[exp_find_proc(st, name)];
+    let args: [ExpTok] = exp_rw_invocation_args(rw);
+    let mut end: int = exp_rw_invocation_end(rw);
+    if len(args) != len(proc.pnames) {
+        exp_error("proc_macro '" + name + "' takes " + qasida_itoa(len(proc.pnames)) + " argument(s), got " + qasida_itoa(len(args)), rw.toks, rw.i);
+    }
+    let mut env: ExpEnv = ExpEnv { names: [], vals: [] };
+    let mut k: int = 0;
+    while k < len(proc.pnames) {
+        let pname: str = proc.pnames[k];
+        let kind: str = proc.pkinds[k];
+        let arg: ExpTok = args[k];
+        if kind == "int" {
+            if len(arg.t) == 1 && arg.k[0] == 0 {
+                env = exp_env_set(env, pname, exp_val_int(exp_parse_int_literal(arg.t[0], arg, 0)));
+            } else if len(arg.t) == 2 && exp_is_op(arg, 0, "-") && arg.k[1] == 0 {
+                env = exp_env_set(env, pname, exp_val_int(0 - exp_parse_int_literal(arg.t[1], arg, 1)));
+            } else {
+                exp_error("proc_macro '" + name + "': parameter '" + pname + "' needs an int literal", rw.toks, rw.i);
+            }
+        } else if kind == "str" {
+            if len(arg.t) == 1 && arg.k[0] == 2 {
+                env = exp_env_set(env, pname, exp_val_str(arg.t[0]));
+            } else {
+                exp_error("proc_macro '" + name + "': parameter '" + pname + "' needs a string literal", rw.toks, rw.i);
+            }
+        } else if kind == "ident" {
+            if len(arg.t) == 1 && arg.k[0] == 3 {
+                env = exp_env_set(env, pname, exp_val_str(arg.t[0]));
+            } else {
+                exp_error("proc_macro '" + name + "': parameter '" + pname + "' needs an identifier", rw.toks, rw.i);
+            }
+        } else {
+            env = exp_env_set(env, pname, exp_val_str(exp_emit(arg)));
+        }
+        k = k + 1;
+    }
+    let mut ebox: [ExpEval] = [ExpEval { toks: proc.body, pos: 0, env: env, depth: 0 }];
+    let result: ExpFlow = exp_exec_block(box, ebox);
+    if result.flow != 1 || result.val.kind != 3 {
+        exp_error("proc_macro '" + name + "' must return a token string", rw.toks, rw.i);
+    }
+    let code: ExpTok = exp_lex_code(result.val.s);
+    if !exp_rw_stmt_position(rw) {
+        if exp_find_top(code, ";", 0) >= 0 {
+            exp_error("proc_macro '" + name + "': expansion with ';' used in expression position", rw.toks, rw.i);
+        }
+    } else if end < len(rw.toks.t) && exp_is_op(rw.toks, end, ";") {
+        end = end + 1;
+    }
+    exp_rw_splice(box, rbox, rw.i, end, code);
+    return true;
+}
+
+fn exp_rw_syntax(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let name: str = rw.toks.t[rw.i];
+    let st: ExpState = box[0];
+    let syntax_rec: ExpSyntax = st.syntaxes[exp_find_syntax(st, name)];
+    let result: ExpMatch = exp_match_items(syntax_rec.pat, 0, rw.toks, rw.i, 0 - 1);
+    if !result.ok {
+        exp_error("syntax '" + name + "': use does not match the registered pattern", rw.toks, rw.i);
+    }
+    let expansion: ExpTok = exp_expand_template(box, syntax_rec.tmpl, result.bindings, name);
+    exp_rw_splice(box, rbox, rw.i, result.end_pos, expansion);
+    return true;
+}
+
+// ---------- modules in the rewrite pass ----------
+
+fn exp_rw_module_conversion(box: [ExpState], rbox: [ExpRewriter], arg_name: str, sig_name: str, toks: ExpTok, pos: int) -> ExpTok {
+    let st: ExpState = box[0];
+    let sig: ExpSig = st.sigs[exp_find_sig(st, sig_name)];
+    let mod_idx: int = exp_find_module(st, arg_name);
+    if mod_idx >= 0 {
+        let module_rec: ExpModule = st.modules[mod_idx];
+        let mut out: ExpTok = exp_idt(sig_name);
+        out = exp_tok_extend(out, exp_opt("{"));
+        let mut first: bool = true;
+        let mut m: int = 0;
+        while m < len(sig.members) {
+            let member: ExpSigMember = sig.members[m];
+            if !first {
+                out = exp_tok_extend(out, exp_opt(","));
+            }
+            first = false;
+            out = exp_tok_extend(out, exp_idt(member.name));
+            out = exp_tok_extend(out, exp_opt(":"));
+            if member.kind == "fn" {
+                let mut fn_idx: int = 0 - 1;
+                let mut f: int = 0;
+                while f < len(module_rec.fns) {
+                    if module_rec.fns[f].name == member.name {
+                        fn_idx = f;
+                    }
+                    f = f + 1;
+                }
+                if fn_idx < 0 {
+                    exp_error("module '" + arg_name + "' does not satisfy module type '" + sig_name + "': missing fn '" + member.name + "'", toks, pos);
+                }
+                let fnd: ExpModuleFn = module_rec.fns[fn_idx];
+                let mut mismatch: bool = len(member.ptypes) != len(fnd.ptypes);
+                let mut p: int = 0;
+                while p < len(member.ptypes) && p < len(fnd.ptypes) {
+                    if exp_emit(member.ptypes[p]) != exp_emit(fnd.ptypes[p]) {
+                        mismatch = true;
+                    }
+                    p = p + 1;
+                }
+                if exp_emit(member.ret) != exp_emit(fnd.ret) {
+                    mismatch = true;
+                }
+                if mismatch {
+                    exp_error("module '" + arg_name + "' does not satisfy module type '" + sig_name + "': fn '" + member.name + "' signature mismatch", toks, pos);
+                }
+                out = exp_tok_extend(out, exp_idt(arg_name + "__" + member.name));
+            } else {
+                let mut c_idx: int = 0 - 1;
+                let mut c: int = 0;
+                while c < len(module_rec.consts) {
+                    if module_rec.consts[c].name == member.name {
+                        c_idx = c;
+                    }
+                    c = c + 1;
+                }
+                if c_idx < 0 {
+                    exp_error("module '" + arg_name + "' does not satisfy module type '" + sig_name + "': missing const '" + member.name + "'", toks, pos);
+                }
+                if exp_emit(member.type_toks) != exp_emit(module_rec.consts[c_idx].type_toks) {
+                    exp_error("module '" + arg_name + "' does not satisfy module type '" + sig_name + "': const '" + member.name + "' type mismatch", toks, pos);
+                }
+                out = exp_tok_extend(out, exp_value_to_tokens(module_rec.consts[c_idx].value, toks, pos));
+            }
+            m = m + 1;
+        }
+        out = exp_tok_extend(out, exp_opt("}"));
+        return out;
+    }
+    let mod_name: str = exp_rw_lookup_module_var(box, rbox[0], arg_name);
+    if mod_name != "" {
+        let checked: ExpTok = exp_rw_module_conversion(box, rbox, mod_name, sig_name, toks, pos);
+        let mut out2: ExpTok = exp_idt(sig_name);
+        out2 = exp_tok_extend(out2, exp_opt("{"));
+        let mut first2: bool = true;
+        let mut m2: int = 0;
+        while m2 < len(sig.members) {
+            if !first2 {
+                out2 = exp_tok_extend(out2, exp_opt(","));
+            }
+            first2 = false;
+            out2 = exp_tok_extend(out2, exp_idt(sig.members[m2].name));
+            out2 = exp_tok_extend(out2, exp_opt(":"));
+            out2 = exp_tok_extend(out2, exp_idt(arg_name));
+            out2 = exp_tok_extend(out2, exp_opt("."));
+            out2 = exp_tok_extend(out2, exp_idt(sig.members[m2].name));
+            m2 = m2 + 1;
+        }
+        out2 = exp_tok_extend(out2, exp_opt("}"));
+        return out2;
+    }
+    return exp_tok_new();
+}
+
+fn exp_rw_convert_call_args(box: [ExpState], rbox: [ExpRewriter]) {
+    let rw: ExpRewriter = rbox[0];
+    let name: str = rw.toks.t[rw.i];
+    let close: int = exp_match_bracket(rw.toks, rw.i + 1);
+    if close < 0 {
+        return;
+    }
+    let inner: ExpTok = exp_tok_slice(rw.toks, rw.i + 2, close);
+    let mut args: [ExpTok] = [];
+    if len(inner.t) > 0 {
+        args = exp_split_top(inner, ",", false);
+    }
+    let st: ExpState = box[0];
+    let mut candidates: int = 0;
+    let mut chosen: [ExpTok] = [];
+    let mut ft: int = 0;
+    while ft < len(st.fn_table) {
+        let entry: ExpFnSig = st.fn_table[ft];
+        if entry.name == name && len(entry.ptypes) == len(args) {
+            let mut convs: [ExpTok] = [];
+            let mut ok: bool = true;
+            let mut any_conv: bool = false;
+            let mut a: int = 0;
+            while a < len(args) && ok {
+                if exp_find_sig(st, entry.ptypes[a]) >= 0 && len(args[a].t) == 1 && args[a].k[0] == 3 {
+                    let conv: ExpTok = exp_rw_module_conversion(box, rbox, args[a].t[0], entry.ptypes[a], args[a], 0);
+                    if len(conv.t) == 0 {
+                        ok = false;
+                    } else {
+                        push(convs, conv);
+                        any_conv = true;
+                    }
+                } else {
+                    push(convs, exp_tok_new());
+                }
+                a = a + 1;
+            }
+            if ok && any_conv {
+                candidates = candidates + 1;
+                chosen = convs;
+            }
+        }
+        ft = ft + 1;
+    }
+    if candidates > 1 {
+        exp_error("call to '" + name + "': module conversion is ambiguous across overloads", rw.toks, rw.i);
+    }
+    if candidates == 0 {
+        return;
+    }
+    let mut rebuilt: ExpTok = exp_tok_slice(rw.toks, rw.i, rw.i + 1);
+    rebuilt = exp_tok_extend(rebuilt, exp_opt("("));
+    let mut a2: int = 0;
+    while a2 < len(args) {
+        if a2 > 0 {
+            rebuilt = exp_tok_extend(rebuilt, exp_opt(","));
+        }
+        if len(chosen[a2].t) > 0 {
+            rebuilt = exp_tok_extend(rebuilt, chosen[a2]);
+        } else {
+            rebuilt = exp_tok_extend(rebuilt, args[a2]);
+        }
+        a2 = a2 + 1;
+    }
+    rebuilt = exp_tok_extend(rebuilt, exp_opt(")"));
+    exp_rw_splice(box, rbox, rw.i, close + 1, rebuilt);
+}
+
+fn exp_rw_convert_return(box: [ExpState], rbox: [ExpRewriter]) {
+    let rw: ExpRewriter = rbox[0];
+    if len(rw.scopes) == 0 {
+        return;
+    }
+    let ret: str = rw.scopes[len(rw.scopes) - 1].ret;
+    let st: ExpState = box[0];
+    if exp_find_sig(st, ret) < 0 {
+        return;
+    }
+    if exp_is_id(rw.toks, rw.i + 1, "") && exp_is_op(rw.toks, rw.i + 2, ";") {
+        let conv: ExpTok = exp_rw_module_conversion(box, rbox, rw.toks.t[rw.i + 1], ret, rw.toks, rw.i + 1);
+        if len(conv.t) > 0 {
+            exp_rw_splice(box, rbox, rw.i + 1, rw.i + 2, conv);
+        }
+    }
+}
+
+fn exp_rw_module_ref(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let i: int = rw.i;
+    let name: str = toks.t[i];
+    let st: ExpState = box[0];
+    let module_rec: ExpModule = st.modules[exp_find_module(st, name)];
+    if i > 0 && exp_is_op(toks, i - 1, ".") {
+        return exp_rw_advance(rbox);
+    }
+    if exp_is_op(toks, i + 1, ":") && i > 0 && (toks.t[i - 1] == "{" || toks.t[i - 1] == ",") {
+        return exp_rw_advance(rbox);
+    }
+    if i > 0 && exp_is_op(toks, i - 1, ":") {
+        let mut repl: ExpTok = exp_tok_new();
+        repl = exp_tok_push(repl, 3, name + "Module", toks.l[i], toks.c[i]);
+        exp_rw_splice(box, rbox, i, i + 1, repl);
+        return exp_rw_advance(rbox);
+    }
+    if exp_is_op(toks, i + 1, ".") && exp_is_id(toks, i + 2, "") {
+        let member: str = toks.t[i + 2];
+        let mut is_fn: bool = false;
+        let mut f: int = 0;
+        while f < len(module_rec.fns) {
+            if module_rec.fns[f].name == member {
+                is_fn = true;
+            }
+            f = f + 1;
+        }
+        if is_fn {
+            let mut repl2: ExpTok = exp_tok_new();
+            repl2 = exp_tok_push(repl2, 3, name + "__" + member, toks.l[i], toks.c[i]);
+            exp_rw_splice(box, rbox, i, i + 3, repl2);
+            return exp_rw_advance(rbox);
+        }
+        let mut c_idx: int = 0 - 1;
+        let mut c: int = 0;
+        while c < len(module_rec.consts) {
+            if module_rec.consts[c].name == member {
+                c_idx = c;
+            }
+            c = c + 1;
+        }
+        if c_idx >= 0 {
+            exp_rw_splice(box, rbox, i, i + 3, exp_value_to_tokens(module_rec.consts[c_idx].value, toks, i));
+            return exp_rw_advance(rbox);
+        }
+        exp_error("module '" + name + "' has no member '" + member + "'", toks, i);
+    }
+    if i > 0 && (exp_is_kw(toks, i - 1, "let") || exp_is_kw(toks, i - 1, "mut") || exp_is_kw(toks, i - 1, "fn")) {
+        return exp_rw_advance(rbox);
+    }
+    let mut repl3: ExpTok = exp_tok_new();
+    repl3 = exp_tok_push(repl3, 3, "__exp_module_" + name, toks.l[i], toks.c[i]);
+    repl3 = exp_tok_extend(repl3, exp_opt("("));
+    repl3 = exp_tok_extend(repl3, exp_opt(")"));
+    exp_rw_splice(box, rbox, i, i + 1, repl3);
+    return exp_rw_advance(rbox);
+}
+
+// ---------- anonymous structs ----------
+
+struct ExpInfer {
+    ok: bool;
+    type_text: str;
+    type_toks: ExpTok;
+}
+
+fn exp_rw_is_type_like(box: [ExpState], toks: ExpTok) -> bool {
+    if len(toks.t) == 0 {
+        return false;
+    }
+    if exp_is_kw(toks, 0, "struct") && len(toks.t) > 1 && exp_is_op(toks, 1, "{") {
+        let close: int = exp_match_bracket(toks, 1);
+        if close != len(toks.t) - 1 {
+            return false;
+        }
+        let inner_items: [ExpTok] = exp_split_fields(exp_tok_slice(toks, 2, close));
+        let mut q: int = 0;
+        while q < len(inner_items) {
+            let colon2: int = exp_find_top(inner_items[q], ":", 0);
+            if colon2 <= 0 || inner_items[q].k[0] != 3 {
+                return false;
+            }
+            if !exp_rw_is_type_like(box, exp_tok_slice(inner_items[q], colon2 + 1, len(inner_items[q].t))) {
+                return false;
+            }
+            q = q + 1;
+        }
+        return true;
+    }
+    if toks.k[0] == 5 && toks.t[0] == "[" {
+        return true;
+    }
+    if exp_is_kw(toks, 0, "fn") || exp_is_kw(toks, 0, "opaque") || exp_is_kw(toks, 0, "readonly") {
+        return true;
+    }
+    if toks.k[0] != 3 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(toks.t) {
+        if toks.k[i] == 0 || toks.k[i] == 1 || toks.k[i] == 2 {
+            return false;
+        }
+        if toks.k[i] == 5 {
+            let t: str = toks.t[i];
+            if t != "<" && t != ">" && t != "," && t != "[" && t != "]" && t != ";" && t != "(" && t != ")" && t != "->" && t != "." && t != "|" {
+                return false;
+            }
+        }
+        if toks.k[i] == 4 {
+            let kw: str = toks.t[i];
+            if kw != "fn" && kw != "opaque" && kw != "readonly" && kw != "true" && kw != "false" {
+                return false;
+            }
+        }
+        i = i + 1;
+    }
+    if len(toks.t) == 1 {
+        let name: str = toks.t[0];
+        if exp_str_contains(box[0].known_types, name) {
+            return true;
+        }
+        let first: str = substr(name, 0, 1);
+        return len(split("ABCDEFGHIJKLMNOPQRSTUVWXYZ", first)) > 1;
+    }
+    return true;
+}
+
+fn exp_anon_shape(box: [ExpState], fnames: [str], ftexts: [str], ftoks: [ExpTok], toks: ExpTok, pos: int) -> str {
+    let mut a: int = 0;
+    while a < len(fnames) {
+        let mut b: int = a + 1;
+        while b < len(fnames) {
+            if fnames[a] == fnames[b] {
+                exp_error("anonymous struct has a duplicate field", toks, pos);
+            }
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    // Sort field indices by name (bubble sort).
+    let mut order: [int] = [];
+    let mut k: int = 0;
+    while k < len(fnames) {
+        push(order, k);
+        k = k + 1;
+    }
+    let mut x: int = 0;
+    while x < len(order) {
+        let mut y: int = 0;
+        while y + 1 < len(order) - x {
+            if fnames[order[y]] > fnames[order[y + 1]] {
+                let tmp: int = order[y];
+                order[y] = order[y + 1];
+                order[y + 1] = tmp;
+            }
+            y = y + 1;
+        }
+        x = x + 1;
+    }
+    let mut key: str = "";
+    let mut suffix: str = "";
+    let mut m: int = 0;
+    while m < len(order) {
+        let idx: int = order[m];
+        key = key + fnames[idx] + ":" + ftexts[idx] + ";";
+        if m > 0 {
+            suffix = suffix + "_";
+        }
+        suffix = suffix + fnames[idx] + "_" + exp_sanitize_type(ftexts[idx]);
+        m = m + 1;
+    }
+    let st: ExpState = box[0];
+    let mut e: int = 0;
+    while e < len(st.anons) {
+        if st.anons[e].key == key {
+            return st.anons[e].gen_name;
+        }
+        e = e + 1;
+    }
+    let mut gen_name: str = "AnonStruct_empty";
+    if len(fnames) > 0 {
+        gen_name = "AnonStruct_" + suffix;
+    }
+    if exp_str_contains(st.known_types, gen_name) {
+        exp_error("anonymous struct shape collides with existing type '" + gen_name + "' (ambiguity is an error)", toks, pos);
+    }
+    let mut gen: ExpTok = exp_kwt("struct");
+    gen = exp_tok_extend(gen, exp_idt(gen_name));
+    gen = exp_tok_extend(gen, exp_opt("{"));
+    let mut m2: int = 0;
+    while m2 < len(order) {
+        let idx2: int = order[m2];
+        gen = exp_tok_extend(gen, exp_idt(fnames[idx2]));
+        gen = exp_tok_extend(gen, exp_opt(":"));
+        gen = exp_tok_extend(gen, ftoks[idx2]);
+        gen = exp_tok_extend(gen, exp_opt(";"));
+        m2 = m2 + 1;
+    }
+    gen = exp_tok_extend(gen, exp_opt("}"));
+    let mut st2: ExpState = box[0];
+    push(st2.anons, ExpAnon { key: key, gen_name: gen_name, fnames: fnames });
+    push(st2.known_types, gen_name);
+    st2.appended = exp_tok_extend(st2.appended, gen);
+    box[0] = st2;
+    return gen_name;
+}
+
+fn exp_infer_literal_type(box: [ExpState], toks: ExpTok, err_toks: ExpTok, pos: int) -> ExpInfer {
+    let mut fail: ExpInfer = ExpInfer {
+        ok: false, type_text: "", type_toks: exp_tok_new()
+    };
+    if len(toks.t) == 1 {
+        if toks.k[0] == 0 {
+            return ExpInfer { ok: true, type_text: "int", type_toks: exp_idt("int") };
+        }
+        if toks.k[0] == 1 {
+            return ExpInfer { ok: true, type_text: "float", type_toks: exp_idt("float") };
+        }
+        if toks.k[0] == 2 {
+            return ExpInfer { ok: true, type_text: "str", type_toks: exp_idt("str") };
+        }
+        if exp_is_kw(toks, 0, "true") || exp_is_kw(toks, 0, "false") {
+            return ExpInfer { ok: true, type_text: "bool", type_toks: exp_idt("bool") };
+        }
+        return fail;
+    }
+    if len(toks.t) == 2 && exp_is_op(toks, 0, "-") {
+        let inner: ExpInfer = exp_infer_literal_type(box, exp_tok_slice(toks, 1, 2), err_toks, pos);
+        if inner.ok && (inner.type_text == "int" || inner.type_text == "float") {
+            return inner;
+        }
+        return fail;
+    }
+    if exp_is_kw(toks, 0, "struct") && exp_is_op(toks, 1, "{") {
+        let close: int = exp_match_bracket(toks, 1);
+        if close == len(toks.t) - 1 {
+            let gen_name: str = exp_anon_literal_name(box, exp_tok_slice(toks, 2, close), err_toks, pos);
+            return ExpInfer { ok: true, type_text: gen_name, type_toks: exp_idt(gen_name) };
+        }
+        return fail;
+    }
+    if exp_is_op(toks, 0, "[") && exp_is_op(toks, len(toks.t) - 1, "]") {
+        let inner2: ExpTok = exp_tok_slice(toks, 1, len(toks.t) - 1);
+        if len(inner2.t) == 0 {
+            return fail;
+        }
+        let elems: [ExpTok] = exp_split_top(inner2, ",", false);
+        let mut kind_text: str = "";
+        let mut kind_toks: ExpTok = exp_tok_new();
+        let mut k: int = 0;
+        while k < len(elems) {
+            let inferred: ExpInfer = exp_infer_literal_type(box, elems[k], err_toks, pos);
+            if !inferred.ok {
+                return fail;
+            }
+            if k == 0 {
+                kind_text = inferred.type_text;
+                kind_toks = inferred.type_toks;
+            } else if inferred.type_text != kind_text {
+                return fail;
+            }
+            k = k + 1;
+        }
+        let mut arr_toks: ExpTok = exp_opt("[");
+        arr_toks = exp_tok_extend(arr_toks, kind_toks);
+        arr_toks = exp_tok_extend(arr_toks, exp_opt("]"));
+        return ExpInfer {
+            ok: true,
+            type_text: "[ " + kind_text + " ]",
+            type_toks: arr_toks
+        };
+    }
+    return fail;
+}
+
+fn exp_anon_literal_name(box: [ExpState], inner: ExpTok, toks: ExpTok, pos: int) -> str {
+    let items: [ExpTok] = exp_split_fields(inner);
+    let mut fnames: [str] = [];
+    let mut ftexts: [str] = [];
+    let mut ftoks: [ExpTok] = [];
+    let mut k: int = 0;
+    while k < len(items) {
+        let item: ExpTok = items[k];
+        let colon: int = exp_find_top(item, ":", 0);
+        if colon <= 0 || item.k[0] != 3 {
+            exp_error("anonymous struct literal fields are `name: value`", toks, pos);
+        }
+        let inferred: ExpInfer = exp_infer_literal_type(box, exp_tok_slice(item, colon + 1, len(item.t)), toks, pos);
+        if !inferred.ok {
+            let mut names: [str] = [];
+            let mut m: int = 0;
+            while m < len(items) {
+                let c2: int = exp_find_top(items[m], ":", 0);
+                if c2 > 0 {
+                    push(names, items[m].t[0]);
+                } else {
+                    push(names, "?");
+                }
+                m = m + 1;
+            }
+            let st: ExpState = box[0];
+            let mut matches: [str] = [];
+            let mut e: int = 0;
+            while e < len(st.anons) {
+                let mut same: bool = len(st.anons[e].fnames) == len(names);
+                let mut n: int = 0;
+                while n < len(names) && same {
+                    if !exp_str_contains(st.anons[e].fnames, names[n]) {
+                        same = false;
+                    }
+                    n = n + 1;
+                }
+                if same {
+                    push(matches, st.anons[e].gen_name);
+                }
+                e = e + 1;
+            }
+            if len(matches) == 1 {
+                return matches[0];
+            }
+            if len(matches) > 1 {
+                exp_error("anonymous struct literal is ambiguous between known shapes with these field names", toks, pos);
+            }
+            exp_error("anonymous struct field '" + item.t[0] + "': type cannot be inferred from a non-literal in v1 (annotate with a struct { ... } type first)", toks, pos);
+        }
+        push(fnames, item.t[0]);
+        push(ftexts, inferred.type_text);
+        push(ftoks, inferred.type_toks);
+        k = k + 1;
+    }
+    return exp_anon_shape(box, fnames, ftexts, ftoks, toks, pos);
+}
+
+fn exp_expand_anon_in_type(box: [ExpState], toks: ExpTok, err_toks: ExpTok, err_pos: int) -> ExpTok {
+    let mut out: ExpTok = exp_tok_new();
+    let mut i: int = 0;
+    while i < len(toks.t) {
+        if exp_is_kw(toks, i, "struct") && i + 1 < len(toks.t) && exp_is_op(toks, i + 1, "{") {
+            let close: int = exp_match_bracket(toks, i + 1);
+            if close < 0 {
+                exp_error("anonymous struct is not closed", err_toks, err_pos);
+            }
+            let items: [ExpTok] = exp_split_fields(exp_tok_slice(toks, i + 2, close));
+            let mut fnames: [str] = [];
+            let mut ftexts: [str] = [];
+            let mut ftoks: [ExpTok] = [];
+            let mut k: int = 0;
+            while k < len(items) {
+                let colon: int = exp_find_top(items[k], ":", 0);
+                let rest: ExpTok = exp_expand_anon_in_type(box, exp_tok_slice(items[k], colon + 1, len(items[k].t)), err_toks, err_pos);
+                push(fnames, items[k].t[0]);
+                push(ftexts, exp_emit(rest));
+                push(ftoks, rest);
+                k = k + 1;
+            }
+            let gen_name: str = exp_anon_shape(box, fnames, ftexts, ftoks, err_toks, err_pos);
+            out = exp_tok_push(out, 3, gen_name, toks.l[i], toks.c[i]);
+            i = close + 1;
+        } else {
+            out = exp_tok_push(out, toks.k[i], toks.t[i], toks.l[i], toks.c[i]);
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn exp_rw_anon(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let close: int = exp_match_bracket(toks, rw.i + 1);
+    if close < 0 {
+        exp_error("anonymous struct is not closed", toks, rw.i);
+    }
+    let inner: ExpTok = exp_tok_slice(toks, rw.i + 2, close);
+    let items: [ExpTok] = exp_split_fields(inner);
+    let mut fnames: [str] = [];
+    let mut rests: [ExpTok] = [];
+    let mut k: int = 0;
+    while k < len(items) {
+        let colon: int = exp_find_top(items[k], ":", 0);
+        if colon <= 0 || items[k].k[0] != 3 {
+            exp_error("anonymous struct fields are `name: type` or `name: value`", toks, rw.i);
+        }
+        push(fnames, items[k].t[0]);
+        push(rests, exp_tok_slice(items[k], colon + 1, len(items[k].t)));
+        k = k + 1;
+    }
+    let mut all_type: bool = len(items) > 0;
+    let mut m: int = 0;
+    while m < len(rests) {
+        if !exp_rw_is_type_like(box, rests[m]) {
+            all_type = false;
+        }
+        m = m + 1;
+    }
+    if all_type {
+        let mut ftexts: [str] = [];
+        let mut n: int = 0;
+        while n < len(rests) {
+            rests[n] = exp_expand_anon_in_type(box, rests[n], toks, rw.i);
+            push(ftexts, exp_emit(rests[n]));
+            n = n + 1;
+        }
+        let gen_name: str = exp_anon_shape(box, fnames, ftexts, rests, toks, rw.i);
+        let mut repl: ExpTok = exp_tok_new();
+        repl = exp_tok_push(repl, 3, gen_name, toks.l[rw.i], toks.c[rw.i]);
+        exp_rw_splice(box, rbox, rw.i, close + 1, repl);
+        return exp_rw_advance(rbox);
+    }
+    let gen_name2: str = exp_anon_literal_name(box, inner, toks, rw.i);
+    let mut repl2: ExpTok = exp_tok_new();
+    repl2 = exp_tok_push(repl2, 3, gen_name2, toks.l[rw.i], toks.c[rw.i]);
+    exp_rw_splice(box, rbox, rw.i, rw.i + 1, repl2);
+    return exp_rw_advance(rbox);
+}
+
+// ---------- const generics ----------
+
+struct ExpGenBindings {
+    names: [str];
+    kinds: [str];
+    const_vals: [int];
+    type_toks: [ExpTok];
+}
+
+struct ExpAngle {
+    groups: [ExpTok];
+    end_pos: int;
+}
+
+fn exp_rw_parse_angle_args(rw: ExpRewriter, i: int) -> ExpAngle {
+    let mut depth: int = 0;
+    let mut j: int = i;
+    while j < len(rw.toks.t) {
+        if exp_is_op(rw.toks, j, "<") {
+            depth = depth + 1;
+        } else if exp_is_op(rw.toks, j, ">") {
+            depth = depth - 1;
+            if depth == 0 {
+                let inner: ExpTok = exp_tok_slice(rw.toks, i + 1, j);
+                return ExpAngle {
+                    groups: exp_split_top(inner, ",", true),
+                    end_pos: j + 1
+                };
+            }
+        }
+        j = j + 1;
+    }
+    exp_error("generic arguments are not closed", rw.toks, i);
+    return ExpAngle { groups: [], end_pos: i };
+}
+
+fn exp_bind_generic_args(box: [ExpState], order_kind: [str], order_name: [str], groups: [ExpTok], toks: ExpTok, pos: int, what: str) -> ExpGenBindings {
+    if len(groups) != len(order_name) {
+        exp_error(what + " takes " + qasida_itoa(len(order_name)) + " generic argument(s), got " + qasida_itoa(len(groups)), toks, pos);
+    }
+    let mut out: ExpGenBindings = ExpGenBindings {
+        names: [], kinds: [], const_vals: [], type_toks: []
+    };
+    let mut k: int = 0;
+    while k < len(order_name) {
+        push(out.names, order_name[k]);
+        if order_kind[k] == "const" {
+            let env: ExpEnv = ExpEnv { names: [], vals: [] };
+            let val: ExpVal = exp_eval_tokens(box, groups[k], env);
+            if val.kind != 1 || val.i < 0 {
+                exp_error(what + ": const generic '" + order_name[k] + "' must be a non-negative compile-time int", toks, pos);
+            }
+            push(out.kinds, "const");
+            push(out.const_vals, val.i);
+            push(out.type_toks, exp_tok_new());
+        } else {
+            push(out.kinds, "type");
+            push(out.const_vals, 0);
+            push(out.type_toks, groups[k]);
+        }
+        k = k + 1;
+    }
+    return out;
+}
+
+fn exp_substitute_generics(toks: ExpTok, bindings: ExpGenBindings, in_body: bool) -> ExpTok {
+    let mut out: ExpTok = exp_tok_new();
+    let mut i: int = 0;
+    while i < len(toks.t) {
+        let mut bidx: int = 0 - 1;
+        if toks.k[i] == 3 {
+            let mut k: int = 0;
+            while k < len(bindings.names) {
+                if bindings.names[k] == toks.t[i] {
+                    bidx = k;
+                }
+                k = k + 1;
+            }
+        }
+        if bidx >= 0 {
+            let after_dot: bool = i > 0 && exp_is_op(toks, i - 1, ".");
+            let mut is_label: bool = false;
+            if in_body && exp_is_op(toks, i + 1, ":") && i > 0 && (toks.t[i - 1] == "{" || toks.t[i - 1] == ",") {
+                is_label = true;
+            }
+            if after_dot || is_label {
+                out = exp_tok_push(out, toks.k[i], toks.t[i], toks.l[i], toks.c[i]);
+            } else if bindings.kinds[bidx] == "const" {
+                out = exp_tok_push(out, 0, qasida_itoa(bindings.const_vals[bidx]), toks.l[i], toks.c[i]);
+            } else {
+                out = exp_tok_extend(out, bindings.type_toks[bidx]);
+            }
+        } else {
+            out = exp_tok_push(out, toks.k[i], toks.t[i], toks.l[i], toks.c[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_gen_suffix(order_kind: [str], order_name: [str], bindings: ExpGenBindings) -> str {
+    let mut suffix: str = "";
+    let mut k: int = 0;
+    while k < len(order_name) {
+        let mut bidx: int = 0;
+        while bindings.names[bidx] != order_name[k] {
+            bidx = bidx + 1;
+        }
+        if k > 0 {
+            suffix = suffix + "_";
+        }
+        if bindings.kinds[bidx] == "const" {
+            suffix = suffix + qasida_itoa(bindings.const_vals[bidx]);
+        } else {
+            suffix = suffix + exp_sanitize_type(exp_emit(bindings.type_toks[bidx]));
+        }
+        k = k + 1;
+    }
+    return suffix;
+}
+
+fn exp_rw_cg_struct_use(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let name: str = toks.t[rw.i];
+    let st: ExpState = box[0];
+    let decl: ExpCgStruct = st.cg_structs[exp_find_cg_struct(st, name)];
+    if !exp_is_op(toks, rw.i + 1, "<") {
+        if rw.i > 0 && exp_is_kw(toks, rw.i - 1, "impl") {
+            return exp_rw_advance(rbox);
+        }
+        exp_error("const-generic struct '" + name + "' needs generic arguments, e.g. " + name + "<3>", toks, rw.i);
+    }
+    let angle: ExpAngle = exp_rw_parse_angle_args(rw, rw.i + 1);
+    let bindings: ExpGenBindings = exp_bind_generic_args(box, decl.order_kind, decl.order_name, angle.groups, toks, rw.i, "struct '" + name + "'");
+    let inst: str = name + "_" + exp_gen_suffix(decl.order_kind, decl.order_name, bindings);
+    if !exp_str_contains(box[0].cg_done, inst) {
+        let mut gen: ExpTok = exp_kwt("struct");
+        gen = exp_tok_extend(gen, exp_idt(inst));
+        gen = exp_tok_extend(gen, exp_opt("{"));
+        let mut f: int = 0;
+        while f < len(decl.fnames) {
+            let ftype: ExpTok = decl.ftypes[f];
+            if len(ftype.t) == 1 && ftype.k[0] == 3 && exp_str_contains(decl.cparams, ftype.t[0]) {
+                exp_error("struct '" + name + "': field '" + decl.fnames[f] + "' cannot have a const generic as its type (use [T; N])", toks, rw.i);
+            }
+            gen = exp_tok_extend(gen, exp_idt(decl.fnames[f]));
+            gen = exp_tok_extend(gen, exp_opt(":"));
+            gen = exp_tok_extend(gen, exp_substitute_generics(ftype, bindings, false));
+            gen = exp_tok_extend(gen, exp_opt(";"));
+            f = f + 1;
+        }
+        gen = exp_tok_extend(gen, exp_opt("}"));
+        let mut st2: ExpState = box[0];
+        push(st2.cg_done, inst);
+        push(st2.known_types, inst);
+        st2.appended = exp_tok_extend(st2.appended, gen);
+        box[0] = st2;
+    }
+    let mut repl: ExpTok = exp_tok_new();
+    repl = exp_tok_push(repl, 3, inst, toks.l[rw.i], toks.c[rw.i]);
+    exp_rw_splice(box, rbox, rw.i, angle.end_pos, repl);
+    return exp_rw_advance(rbox);
+}
+
+fn exp_bind_inferred(bindings: ExpGenBindings, pname: str, kind: str, const_val: int, type_toks: ExpTok, name: str, toks: ExpTok, pos: int) -> ExpGenBindings {
+    let mut out: ExpGenBindings = bindings;
+    let mut k: int = 0;
+    while k < len(out.names) {
+        if out.names[k] == pname {
+            let mut same: bool = out.kinds[k] == kind;
+            if same && kind == "const" && out.const_vals[k] != const_val {
+                same = false;
+            }
+            if same && kind == "type" && exp_emit(out.type_toks[k]) != exp_emit(type_toks) {
+                same = false;
+            }
+            if !same {
+                exp_error("fn '" + name + "': conflicting inference for generic '" + pname + "' (ambiguity is an error)", toks, pos);
+            }
+            return out;
+        }
+        k = k + 1;
+    }
+    push(out.names, pname);
+    push(out.kinds, kind);
+    push(out.const_vals, const_val);
+    push(out.type_toks, type_toks);
+    return out;
+}
+
+fn exp_infer_cg_bindings(box: [ExpState], rbox: [ExpRewriter], decl: ExpCgFn, args: [ExpTok], toks: ExpTok, pos: int, name: str) -> ExpGenBindings {
+    let mut bindings: ExpGenBindings = ExpGenBindings {
+        names: [], kinds: [], const_vals: [], type_toks: []
+    };
+    let mut p: int = 0;
+    while p < len(decl.pnames) {
+        let ptype: ExpTok = decl.ptypes[p];
+        let arg: ExpTok = args[p];
+        if len(ptype.t) >= 5 && exp_is_op(ptype, 0, "[") && exp_is_op(ptype, len(ptype.t) - 1, "]") {
+            let inner: ExpTok = exp_tok_slice(ptype, 1, len(ptype.t) - 1);
+            let semi: int = exp_find_top(inner, ";", 0);
+            if semi >= 0 {
+                let elem: ExpTok = exp_tok_slice(inner, 0, semi);
+                let size: ExpTok = exp_tok_slice(inner, semi + 1, len(inner.t));
+                let mut arg_elem: ExpTok = exp_tok_new();
+                let mut has_elem: bool = false;
+                let mut arg_len: int = 0 - 1;
+                if len(arg.t) > 0 && exp_is_op(arg, 0, "[") && exp_is_op(arg, len(arg.t) - 1, "]") {
+                    let arg_inner: ExpTok = exp_tok_slice(arg, 1, len(arg.t) - 1);
+                    if len(arg_inner.t) == 0 {
+                        arg_len = 0;
+                    } else {
+                        let elems: [ExpTok] = exp_split_top(arg_inner, ",", false);
+                        arg_len = len(elems);
+                        let inferred: ExpInfer = exp_infer_literal_type(box, elems[0], toks, pos);
+                        if inferred.ok {
+                            arg_elem = inferred.type_toks;
+                            has_elem = true;
+                        }
+                    }
+                } else if len(arg.t) == 1 && arg.k[0] == 3 {
+                    let vtype: str = exp_rw_lookup_var(rbox[0], arg.t[0]);
+                    if vtype != "" {
+                        let vtoks: ExpTok = exp_lex_code(vtype);
+                        if len(vtoks.t) >= 5 && exp_is_op(vtoks, 0, "[") {
+                            let vinner: ExpTok = exp_tok_slice(vtoks, 1, len(vtoks.t) - 1);
+                            let vsemi: int = exp_find_top(vinner, ";", 0);
+                            if vsemi >= 0 {
+                                arg_elem = exp_tok_slice(vinner, 0, vsemi);
+                                has_elem = true;
+                                let size_toks: ExpTok = exp_tok_slice(vinner, vsemi + 1, len(vinner.t));
+                                if len(size_toks.t) == 1 && size_toks.k[0] == 0 {
+                                    arg_len = parse_int(size_toks.t[0]);
+                                }
+                            }
+                        }
+                    }
+                }
+                if len(size.t) == 1 && size.k[0] == 3 && exp_str_contains(decl.cparams, size.t[0]) && arg_len >= 0 {
+                    bindings = exp_bind_inferred(bindings, size.t[0], "const", arg_len, exp_tok_new(), name, toks, pos);
+                }
+                if len(elem.t) == 1 && elem.k[0] == 3 && exp_str_contains(decl.tparams, elem.t[0]) && has_elem {
+                    bindings = exp_bind_inferred(bindings, elem.t[0], "type", 0, arg_elem, name, toks, pos);
+                }
+            }
+        }
+        p = p + 1;
+    }
+    return bindings;
+}
+
+fn exp_rw_cg_fn_call(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let name: str = toks.t[rw.i];
+    let st: ExpState = box[0];
+    let decl: ExpCgFn = st.cg_fns[exp_find_cg_fn(st, name)];
+    let mut bindings: ExpGenBindings = ExpGenBindings {
+        names: [], kinds: [], const_vals: [], type_toks: []
+    };
+    let mut has_bindings: bool = false;
+    let mut call_at: int = rw.i + 1;
+    if exp_is_op(toks, rw.i + 1, "<") {
+        let angle: ExpAngle = exp_rw_parse_angle_args(rw, rw.i + 1);
+        bindings = exp_bind_generic_args(box, decl.order_kind, decl.order_name, angle.groups, toks, rw.i, "fn '" + name + "'");
+        has_bindings = true;
+        call_at = angle.end_pos;
+        if !exp_is_op(toks, call_at, "(") {
+            exp_error("const-generic fn '" + name + "' must be called", toks, rw.i);
+        }
+    }
+    let close: int = exp_match_bracket(toks, call_at);
+    if close < 0 {
+        exp_error("call to '" + name + "' is not closed", toks, rw.i);
+    }
+    let inner: ExpTok = exp_tok_slice(toks, call_at + 1, close);
+    let mut args: [ExpTok] = [];
+    if len(inner.t) > 0 {
+        args = exp_split_top(inner, ",", false);
+    }
+    if len(args) != len(decl.pnames) {
+        exp_error("fn '" + name + "' takes " + qasida_itoa(len(decl.pnames)) + " argument(s), got " + qasida_itoa(len(args)), toks, rw.i);
+    }
+    if !has_bindings {
+        bindings = exp_infer_cg_bindings(box, rbox, decl, args, toks, rw.i, name);
+    }
+    let mut k: int = 0;
+    while k < len(decl.order_name) {
+        if !exp_str_contains(bindings.names, decl.order_name[k]) {
+            exp_error("fn '" + name + "': cannot infer generic '" + decl.order_name[k] + "' from the arguments in v1 (write " + name + "<...>(...) explicitly)", toks, rw.i);
+        }
+        k = k + 1;
+    }
+    let inst: str = name + "_" + exp_gen_suffix(decl.order_kind, decl.order_name, bindings);
+    if !exp_str_contains(box[0].cg_done, inst) {
+        let mut gen: ExpTok = exp_kwt("fn");
+        gen = exp_tok_extend(gen, exp_idt(inst));
+        gen = exp_tok_extend(gen, exp_opt("("));
+        let mut p: int = 0;
+        while p < len(decl.pnames) {
+            if p > 0 {
+                gen = exp_tok_extend(gen, exp_opt(","));
+            }
+            gen = exp_tok_extend(gen, exp_idt(decl.pnames[p]));
+            gen = exp_tok_extend(gen, exp_opt(":"));
+            gen = exp_tok_extend(gen, exp_substitute_generics(decl.ptypes[p], bindings, false));
+            p = p + 1;
+        }
+        gen = exp_tok_extend(gen, exp_opt(")"));
+        if len(decl.ret.t) > 0 {
+            gen = exp_tok_extend(gen, exp_opt("->"));
+            gen = exp_tok_extend(gen, exp_substitute_generics(decl.ret, bindings, false));
+        }
+        gen = exp_tok_extend(gen, exp_opt("{"));
+        gen = exp_tok_extend(gen, exp_substitute_generics(decl.body, bindings, true));
+        gen = exp_tok_extend(gen, exp_opt("}"));
+        let mut rw2: ExpRewriter = rbox[0];
+        rw2.toks = exp_tok_extend(rw2.toks, gen);
+        rbox[0] = rw2;
+        let mut st2: ExpState = box[0];
+        push(st2.cg_done, inst);
+        st2.changed = true;
+        box[0] = st2;
+    }
+    let mut repl: ExpTok = exp_tok_new();
+    repl = exp_tok_push(repl, 3, inst, toks.l[rw.i], toks.c[rw.i]);
+    exp_rw_splice(box, rbox, rw.i, call_at, repl);
+    return exp_rw_advance(rbox);
+}
+
+// ---------- const fn / const refs ----------
+
+fn exp_rw_const_call(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let name: str = toks.t[rw.i];
+    let close: int = exp_match_bracket(toks, rw.i + 1);
+    if close < 0 {
+        return exp_rw_advance(rbox);
+    }
+    let inner: ExpTok = exp_tok_slice(toks, rw.i + 2, close);
+    let mut args: [ExpTok] = [];
+    if len(inner.t) > 0 {
+        args = exp_split_top(inner, ",", false);
+    }
+    let mut values: [ExpVal] = [];
+    let mut a: int = 0;
+    while a < len(args) {
+        let tried: ExpTry = exp_try_eval(box, args[a]);
+        if !tried.ok {
+            return exp_rw_advance(rbox);
+        }
+        push(values, tried.val);
+        a = a + 1;
+    }
+    let val: ExpVal = exp_call_ct(box, name, values, toks, rw.i, 0);
+    exp_rw_splice(box, rbox, rw.i, close + 1, exp_value_to_tokens(val, toks, rw.i));
+    return exp_rw_advance(rbox);
+}
+
+fn exp_rw_const_ref(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let i: int = rw.i;
+    if i > 0 && (exp_is_op(toks, i - 1, ".") || exp_is_kw(toks, i - 1, "let") || exp_is_kw(toks, i - 1, "mut") || exp_is_kw(toks, i - 1, "fn")) {
+        return exp_rw_advance(rbox);
+    }
+    if exp_is_op(toks, i + 1, ":") && i > 0 && (toks.t[i - 1] == "{" || toks.t[i - 1] == ",") {
+        return exp_rw_advance(rbox);
+    }
+    if exp_rw_lookup_var(rw, toks.t[i]) != "" {
+        return exp_rw_advance(rbox);
+    }
+    let st: ExpState = box[0];
+    let val: ExpVal = st.const_vals[exp_find_const(st, toks.t[i])];
+    let mut repl: ExpTok = exp_opt("(");
+    repl = exp_tok_extend(repl, exp_value_to_tokens(val, toks, i));
+    repl = exp_tok_extend(repl, exp_opt(")"));
+    exp_rw_splice(box, rbox, i, i + 1, repl);
+    return exp_rw_advance(rbox);
+}
+
+// ---------- mixin flattened literals ----------
+
+fn exp_rw_mixin_literal(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+    let rw: ExpRewriter = rbox[0];
+    let toks: ExpTok = rw.toks;
+    let name: str = toks.t[rw.i];
+    let st: ExpState = box[0];
+    let mut info: ExpStructInfo = ExpStructInfo {
+        name: "", fnames: [], fmixin: [], mixins: []
+    };
+    let mut si: int = 0;
+    while si < len(st.struct_infos) {
+        if st.struct_infos[si].name == name {
+            info = st.struct_infos[si];
+        }
+        si = si + 1;
+    }
+    let mut has_mixin_fields: bool = false;
+    let mut f: int = 0;
+    while f < len(info.fmixin) {
+        if info.fmixin[f] != "" {
+            has_mixin_fields = true;
+        }
+        f = f + 1;
+    }
+    if !has_mixin_fields {
+        return false;
+    }
+    let close: int = exp_match_bracket(toks, rw.i + 1);
+    if close < 0 {
+        return false;
+    }
+    let inner: ExpTok = exp_tok_slice(toks, rw.i + 2, close);
+    let items: [ExpTok] = exp_split_fields(inner);
+    let mut pnames: [str] = [];
+    let mut pvalues: [ExpTok] = [];
+    let mut k: int = 0;
+    while k < len(items) {
+        let colon: int = exp_find_top(items[k], ":", 0);
+        if colon <= 0 || items[k].k[0] != 3 {
+            return false;
+        }
+        push(pnames, items[k].t[0]);
+        push(pvalues, exp_tok_slice(items[k], colon + 1, len(items[k].t)));
+        k = k + 1;
+    }
+    let mut flat: [str] = [];
+    let mut explicit: bool = false;
+    let mut p: int = 0;
+    while p < len(pnames) {
+        let mut fi: int = 0;
+        while fi < len(info.fnames) {
+            if info.fnames[fi] == pnames[p] && info.fmixin[fi] != "" {
+                push(flat, pnames[p]);
+            }
+            fi = fi + 1;
+        }
+        if ends_with(pnames[p], "Fields") && len(pnames[p]) > 6 {
+            let base: str = substr(pnames[p], 0, len(pnames[p]) - 6);
+            if exp_find_mixin(st, base) >= 0 {
+                explicit = true;
+            }
+        }
+        p = p + 1;
+    }
+    if len(flat) == 0 {
+        return false;
+    }
+    if explicit {
+        exp_error("struct '" + name + "' literal mixes flattened mixin fields with the explicit embedded form (ambiguity is an error)", toks, rw.i);
+    }
+    let mut group_names: [str] = [];
+    let mut rebuilt: ExpTok = exp_tok_slice(toks, rw.i, rw.i + 1);
+    rebuilt = exp_tok_extend(rebuilt, exp_opt("{"));
+    let mut first: bool = true;
+    let mut p2: int = 0;
+    while p2 < len(pnames) {
+        let mut mixin_of: str = "";
+        let mut fi2: int = 0;
+        while fi2 < len(info.fnames) {
+            if info.fnames[fi2] == pnames[p2] {
+                mixin_of = info.fmixin[fi2];
+            }
+            fi2 = fi2 + 1;
+        }
+        if mixin_of != "" && !exp_str_contains(group_names, mixin_of) {
+            push(group_names, mixin_of);
+            if !first {
+                rebuilt = exp_tok_extend(rebuilt, exp_opt(","));
+            }
+            first = false;
+            rebuilt = exp_tok_extend(rebuilt, exp_idt(mixin_of + "Fields"));
+            rebuilt = exp_tok_extend(rebuilt, exp_opt(":"));
+            rebuilt = exp_tok_extend(rebuilt, exp_idt(mixin_of + "Fields"));
+            rebuilt = exp_tok_extend(rebuilt, exp_opt("{"));
+            let mut inner_first: bool = true;
+            let mut q: int = 0;
+            while q < len(pnames) {
+                let mut qmixin: str = "";
+                let mut fi3: int = 0;
+                while fi3 < len(info.fnames) {
+                    if info.fnames[fi3] == pnames[q] {
+                        qmixin = info.fmixin[fi3];
+                    }
+                    fi3 = fi3 + 1;
+                }
+                if qmixin == mixin_of {
+                    if !inner_first {
+                        rebuilt = exp_tok_extend(rebuilt, exp_opt(","));
+                    }
+                    inner_first = false;
+                    rebuilt = exp_tok_extend(rebuilt, exp_idt(pnames[q]));
+                    rebuilt = exp_tok_extend(rebuilt, exp_opt(":"));
+                    rebuilt = exp_tok_extend(rebuilt, pvalues[q]);
+                }
+                q = q + 1;
+            }
+            rebuilt = exp_tok_extend(rebuilt, exp_opt("}"));
+        }
+        p2 = p2 + 1;
+    }
+    let mut p3: int = 0;
+    while p3 < len(pnames) {
+        let mut mixin_of2: str = "";
+        let mut fi4: int = 0;
+        while fi4 < len(info.fnames) {
+            if info.fnames[fi4] == pnames[p3] {
+                mixin_of2 = info.fmixin[fi4];
+            }
+            fi4 = fi4 + 1;
+        }
+        if mixin_of2 == "" {
+            if !first {
+                rebuilt = exp_tok_extend(rebuilt, exp_opt(","));
+            }
+            first = false;
+            rebuilt = exp_tok_extend(rebuilt, exp_idt(pnames[p3]));
+            rebuilt = exp_tok_extend(rebuilt, exp_opt(":"));
+            rebuilt = exp_tok_extend(rebuilt, pvalues[p3]);
+        }
+        p3 = p3 + 1;
+    }
+    rebuilt = exp_tok_extend(rebuilt, exp_opt("}"));
+    exp_rw_splice(box, rbox, rw.i, close + 1, rebuilt);
+    return exp_rw_advance(rbox);
+}
+
+// ---------- entry point ----------
+
+fn exp_is_trigger_ident(name: str) -> bool {
+    return name == "macro" || name == "proc_macro" || name == "syntax" || name == "mixin" || name == "module" || name == "const" || name == "stage1" || name == "comptime" || name == "quote" || name == "splice";
+}
+
+// Expand lexed tokens. Returns the expanded token list, or
+// an empty ExpTok when no new form is present (identity:
+// the caller keeps the original source).
+fn exp_expand_lexed(lx: LexOut) -> ExpTok {
+    // Identity fast path first, scanning the lexer arrays
+    // directly: building the ExpTok copy for a file that
+    // uses none of the new forms would be quadratic in
+    // token count (array push copies), which matters for
+    // the self-hosted compiler sources themselves.
+    let mut trigger: bool = false;
+    let mut k: int = 0;
+    while k < len(lx.texts) && !trigger {
+        if lx.kinds[k] == 3 && exp_is_trigger_ident(lx.texts[k]) {
+            trigger = true;
+        }
+        if lx.kinds[k] == 4 && lx.texts[k] == "struct" && k + 1 < len(lx.texts) && lx.kinds[k + 1] == 5 && lx.texts[k + 1] == "{" {
+            trigger = true;
+        }
+        if lx.kinds[k] == 3 && k + 2 < len(lx.texts) && lx.kinds[k + 1] == 5 && lx.texts[k + 1] == "!" && lx.kinds[k + 2] == 5 && lx.texts[k + 2] == "(" {
+            trigger = true;
+        }
+        k = k + 1;
+    }
+    if !trigger {
+        return exp_tok_new();
+    }
+    let mut toks: ExpTok = exp_tok_new();
+    let mut i: int = 0;
+    while i < len(lx.texts) {
+        if lx.kinds[i] != 6 {
+            toks = exp_tok_push(toks, lx.kinds[i], lx.texts[i], lx.lines[i], lx.cols[i]);
+        }
+        i = i + 1;
+    }
+    let mut box: [ExpState] = [exp_state_new()];
+    let remaining: ExpTok = exp_extract_decls(box, toks);
+    let combined: ExpTok = exp_tok_extend(box[0].generated, remaining);
+    let rewritten: ExpTok = exp_rw_run(box, combined);
+    if !box[0].changed {
+        return exp_tok_new();
+    }
+    return exp_tok_extend(rewritten, box[0].appended);
+}

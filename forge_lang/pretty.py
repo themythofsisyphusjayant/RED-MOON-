@@ -483,7 +483,11 @@ class Formatter:
 
 
 def format_source(source):
-    prog = Parser(tokenize(source)).parse_program()
+    # Batch M: fmt prints the expanded core form of
+    # macro/module/const syntax (identity otherwise).
+    from .expand import expand_source
+
+    prog = Parser(tokenize(expand_source(source))).parse_program()
     return Formatter().fmt_program(prog)
 
 

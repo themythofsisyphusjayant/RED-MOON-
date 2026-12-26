@@ -1,0 +1,213 @@
+// Top-500 batch M demo: mixins, first-class modules,
+// anonymous structs, const functions, macros, compile-time
+// execution, hygienic macros, procedural macros, type-level
+// numbers, user-defined syntax and staged compilation.
+// One expansion layer desugars all of it to core Qasida in
+// both compilers (forge_lang/expand.py +
+// examples/selfhost_expand.fg).
+
+// #112 Mixins: fields + behaviour, included in a struct.
+mixin Named {
+    name: str;
+    fn greet(self) -> str {
+        return "hi " + self.name;
+    }
+    fn shout(self) -> str {
+        return self.greet() + "!";
+    }
+}
+
+struct User {
+    mixin Named;
+    age: int;
+}
+
+struct Admin {
+    mixin Named;
+    level: int;
+}
+
+impl Named for Admin {
+    fn greet(self: Admin) -> str {
+        return "admin " + self.name;
+    }
+}
+
+// #113 First-class modules + module signature.
+module Math {
+    const ZERO: int = 0;
+    fn add(a: int, b: int) -> int {
+        return a + b;
+    }
+    fn twice(a: int) -> int {
+        return add(a, a);
+    }
+}
+
+module type Adder {
+    const ZERO: int;
+    fn add(int, int) -> int;
+    fn twice(int) -> int;
+}
+
+fn use_adder(m: Adder) -> int {
+    return m.add(2, 3) + m.twice(4) + m.ZERO;
+}
+
+// #120 Const functions + #462 compile-time execution.
+const fn fib(n: int) -> int {
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+const FIB10: int = fib(10);
+
+// #461 Macros (macro_rules-style arms) + #470 hygiene:
+// the template local `t` cannot capture the caller's `t`.
+macro pick {
+    (one) => 1;
+    (two) => 2;
+    (?e: expr) => ?e;
+}
+
+macro swap(?a: ident, ?b: ident) {
+    let t = ?a;
+    ?a = ?b;
+    ?b = t;
+}
+
+macro with_hundred(?e: expr) {
+    let t = 100;
+    println(?e + t);
+}
+
+// #471 Procedural macros: compile-time functions over
+// token text returning code to splice.
+proc_macro shout(s: str) -> tokens {
+    return "\"" + upper(s) + "\"";
+}
+
+proc_macro gen_inc(name: ident) -> tokens {
+    return "fn " + name + "(a: int) -> int { return a + 1; }";
+}
+
+gen_inc!(inc);
+
+// #479 User-defined syntax: a new statement form.
+syntax unless {
+    unless ?c: expr ?body: block => if !?c { ?body }
+}
+
+// #480 Staged compilation: stage1 code generation plus
+// quote/splice, compiled in the same build.
+stage1 fn gen_answer() -> str {
+    return "fn answer() -> int { return 42; }";
+}
+
+splice gen_answer();
+
+// #473 Type-level numbers: const-generic struct and fn
+// over sized arrays [T; N].
+struct Fixed<const N: int> {
+    data: [int; N];
+}
+
+struct VecN<T, const N: int> {
+    data: [T; N];
+    tag: str;
+}
+
+fn sum_n<const N: int>(v: [int; N]) -> int {
+    let mut total = 0;
+    let mut i = 0;
+    while i < N {
+        total = total + v[i];
+        i = i + 1;
+    }
+    return total;
+}
+
+fn take_fixed(v: Fixed<3>) -> int {
+    return v.data[0] + v.data[1] + v.data[2];
+}
+
+// #118 Anonymous structs: structural shape identity.
+fn dist2(p: struct { x: int, y: int }) -> int {
+    return p.x * p.x + p.y * p.y;
+}
+
+fn main() {
+    let u = User { name: "jayant", age: 21 };
+    println(u.greet());
+    println(u.shout());
+    println(u.age);
+    let a = Admin { name: "root", level: 9 };
+    println(a.greet());
+    println(a.shout());
+
+    println(Math.add(1, 2));
+    println(Math.ZERO);
+    let m = Math;
+    println(m.twice(10));
+    println(use_adder(Math));
+    println(use_adder(m));
+    let adder: Adder = Math;
+    println(adder.add(20, 22));
+
+    println(fib(10));
+    println(FIB10);
+    let mut runtime_n = 12;
+    println(fib(runtime_n));
+    let computed = comptime {
+        let base = fib(8);
+        base + 1
+    };
+    println(computed);
+
+    println(pick!(one));
+    println(pick!(two));
+    println(pick!(40 + 2));
+    let mut x = 1;
+    let mut y = 2;
+    let t = 99;
+    swap!(x, y);
+    println(x);
+    println(y);
+    println(t);
+    with_hundred!(t);
+
+    println(shout!("hi"));
+    println(inc(41));
+
+    let mut flag = false;
+    unless flag {
+        println("unless ran");
+    }
+    flag = true;
+    unless flag {
+        println("unless skipped");
+    }
+
+    println(answer());
+    let code = quote { println("quoted"); };
+    splice code;
+
+    let f: Fixed<3> = Fixed<3> { data: [10, 20, 12] };
+    println(take_fixed(f));
+    let v: VecN<str, 2> = VecN<str, 2> { data: ["a", "b"], tag: "v" };
+    println(v.data[1]);
+    println(v.tag);
+    println(sum_n([1, 2, 3, 4]));
+    let sized: [int; 3] = [5, 6, 7];
+    println(sum_n(sized));
+
+    let p = struct { x: 3, y: 4 };
+    println(p.x + p.y);
+    let q: struct { x: int, y: int } = p;
+    println(dist2(q));
+    let r = struct { name: "anon", ok: true };
+    println(r.name);
+    println(r.ok);
+}

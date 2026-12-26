@@ -2618,4 +2618,8 @@ class Parser:
 
 
 def parse(source):
-    return Parser(tokenize(source)).parse_program()
+    # Top-500 batch M: macro/module/const expansion layer
+    # (forge_lang/expand.py). Identity for files using none
+    # of the new forms.
+    from .expand import expand_source
+    return Parser(tokenize(expand_source(source))).parse_program()
