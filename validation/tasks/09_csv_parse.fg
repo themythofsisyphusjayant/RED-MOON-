@@ -1,0 +1,20 @@
+fn main() -> int {
+    let csv: str = "name,amount\napple,30\nbanana,45\ncherry,12\ndate,45";
+    let lines: [str] = split(csv, "\n");
+    let mut total: int = 0;
+    let mut best: int = 0;
+    let mut rows: int = 0;
+    for i in range(len(lines)) {
+        if i > 0 {
+            let fields: [str] = split(lines[i], ",");
+            let amount: int = parse_int(fields[1]);
+            total = total + amount;
+            if amount > best {
+                best = amount;
+            }
+            rows = rows + 1;
+        }
+    }
+    println("rows =", rows, "total =", total, "max =", best);
+    return 0;
+}

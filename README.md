@@ -122,6 +122,18 @@ python3 forge.py test   # full test suite
 
 New to programming? Start here, in simple words: [docs/HIGH_SCHOOL_GUIDE.md](docs/HIGH_SCHOOL_GUIDE.md). For a guided tour of the language, see [docs/TOUR.md](docs/TOUR.md). Writing Qasida with an AI agent? Point it at [skills/qasida/SKILL.md](skills/qasida/SKILL.md) — the in-repo agent skill: verified examples (extracted and run under both compilers by `tests/test_agent_skill_v1.py`), the gotchas that break model-written code, contracts/effect levels, and the verified-checkpoint workflow.
 
+## External validation
+
+Self-reported tests are not independent validation. The
+[validation kit](validation/README.md) lets anyone install the
+published release and check 22 classic programs, a seeded
+differential fuzz against Python, and benchmarks in under ten
+minutes — with known failures listed openly in
+[validation/LIMITATIONS.md](validation/LIMITATIONS.md), including
+three program shapes that currently segfault the hosted compiler.
+Reviewers: start with
+[validation/REVIEWER_GUIDE.md](validation/REVIEWER_GUIDE.md).
+
 ## Language in 30 seconds
 
 ```qasida

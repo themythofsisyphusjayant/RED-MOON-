@@ -1,0 +1,9 @@
+fn main() -> int {
+    let ok: bool = write_file("validation_tmp.txt", "alpha\nbeta\ngamma\n");
+    let content: str = read_file("validation_tmp.txt");
+    let lines: [str] = split(content, "\n");
+    println("write ok:", ok);
+    println("bytes =", len(content));
+    println("first =", lines[0], "last =", lines[2]);
+    return 0;
+}

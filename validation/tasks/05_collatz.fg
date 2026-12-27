@@ -1,0 +1,18 @@
+fn main() -> int {
+    let mut n: int = 27;
+    let mut steps: int = 0;
+    let mut peak: int = 27;
+    while n != 1 {
+        if n % 2 == 0 {
+            n = n / 2;
+        } else {
+            n = 3 * n + 1;
+        }
+        steps = steps + 1;
+        if n > peak {
+            peak = n;
+        }
+    }
+    println("steps =", steps, "peak =", peak);
+    return 0;
+}

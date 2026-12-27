@@ -1,0 +1,17 @@
+fn main() -> int {
+    let mut row: [int] = [1];
+    for r in range(7) {
+        let mut sum: int = 0;
+        for v in row {
+            sum = sum + v;
+        }
+        println("row", r, "sum", sum, "width", len(row));
+        let mut next: [int] = [1];
+        for i in range(len(row) - 1) {
+            push(next, row[i] + row[i + 1]);
+        }
+        push(next, 1);
+        row = next;
+    }
+    return 0;
+}

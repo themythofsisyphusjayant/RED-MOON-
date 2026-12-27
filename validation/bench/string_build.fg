@@ -1,0 +1,8 @@
+fn main() -> int {
+    let mut s: str = "";
+    for i in range(20000) {
+        s = s + "x";
+    }
+    println(len(s));
+    return 0;
+}

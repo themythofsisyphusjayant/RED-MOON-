@@ -1,0 +1,20 @@
+fn roman(n0: int) -> str {
+    let values: [int] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+    let symbols: [str] = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"];
+    let mut n: int = n0;
+    let mut out: str = "";
+    for i in range(len(values)) {
+        while n >= values[i] {
+            out = out + symbols[i];
+            n = n - values[i];
+        }
+    }
+    return out;
+}
+
+fn main() -> int {
+    println(roman(2026));
+    println(roman(944));
+    println(roman(58));
+    return 0;
+}

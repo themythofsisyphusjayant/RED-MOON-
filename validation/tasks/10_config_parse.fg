@@ -1,0 +1,10 @@
+fn main() -> int {
+    let cfg: str = "host=localhost\nport=8080\ndebug=true\nretries=3";
+    let lines: [str] = split(cfg, "\n");
+    for line in lines {
+        let parts: [str] = split(line, "=");
+        println(parts[0], "->", parts[1]);
+    }
+    println("entries =", len(lines));
+    return 0;
+}

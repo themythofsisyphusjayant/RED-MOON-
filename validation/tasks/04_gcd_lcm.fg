@@ -1,0 +1,18 @@
+fn gcd(a0: int, b0: int) -> int {
+    let mut a: int = a0;
+    let mut b: int = b0;
+    while b != 0 {
+        let t: int = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+fn main() -> int {
+    let g: int = gcd(1071, 462);
+    println("gcd =", g);
+    println("lcm =", 1071 / g * 462);
+    println("gcd(17, 5) =", gcd(17, 5));
+    return 0;
+}

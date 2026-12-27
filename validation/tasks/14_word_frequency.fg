@@ -1,0 +1,23 @@
+fn main() -> int {
+    let words: [str] = split("cat dog cat bird dog cat fish dog", " ");
+    let mut keys: [str] = [];
+    let mut counts: [int] = [];
+    for w in words {
+        let mut idx: int = -1;
+        for i in range(len(keys)) {
+            if keys[i] == w {
+                idx = i;
+            }
+        }
+        if idx >= 0 {
+            counts[idx] = counts[idx] + 1;
+        } else {
+            push(keys, w);
+            push(counts, 1);
+        }
+    }
+    for i in range(len(keys)) {
+        println(keys[i], counts[i]);
+    }
+    return 0;
+}

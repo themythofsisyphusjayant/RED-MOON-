@@ -1,0 +1,16 @@
+fn main() -> int {
+    let s: str = "aaabbbbcddddd";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let mut j: int = i;
+        while j < len(s) && s[j] == s[i] {
+            j = j + 1;
+        }
+        out = out + s[i];
+        println(s[i], j - i);
+        i = j;
+    }
+    println("encoded letters:", out);
+    return 0;
+}

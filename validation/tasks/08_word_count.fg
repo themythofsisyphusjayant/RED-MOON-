@@ -1,0 +1,18 @@
+fn main() -> int {
+    let text: str = "the quick brown fox jumps over the lazy dog the fox";
+    let words: [str] = split(text, " ");
+    println("words =", len(words));
+    let mut the_count: int = 0;
+    let mut longest: str = "";
+    for w in words {
+        if w == "the" {
+            the_count = the_count + 1;
+        }
+        if len(w) > len(longest) {
+            longest = w;
+        }
+    }
+    println("the =", the_count, "longest =", longest);
+    println(join(words, "-"));
+    return 0;
+}

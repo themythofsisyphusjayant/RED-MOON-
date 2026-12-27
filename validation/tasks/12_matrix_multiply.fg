@@ -1,0 +1,17 @@
+fn dot(xs: [int], ys: [int]) -> int {
+    let mut s: int = 0;
+    for i in range(len(xs)) {
+        s = s + xs[i] * ys[i];
+    }
+    return s;
+}
+
+fn main() -> int {
+    let row1: [int] = [1, 2];
+    let row2: [int] = [3, 4];
+    let col1: [int] = [5, 7];
+    let col2: [int] = [6, 8];
+    println(dot(row1, col1), dot(row1, col2));
+    println(dot(row2, col1), dot(row2, col2));
+    return 0;
+}

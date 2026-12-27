@@ -1,0 +1,19 @@
+fn fib(n: int) -> int {
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn main() -> int {
+    println("fib(20) =", fib(20));
+    let mut a: int = 0;
+    let mut b: int = 1;
+    for i in range(20) {
+        let t: int = a + b;
+        a = b;
+        b = t;
+    }
+    println("iter(20) =", a);
+    return 0;
+}

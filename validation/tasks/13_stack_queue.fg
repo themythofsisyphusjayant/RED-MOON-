@@ -1,0 +1,19 @@
+fn main() -> int {
+    let mut stack: [int] = [];
+    push(stack, 10);
+    push(stack, 20);
+    push(stack, 30);
+    let mut i: int = len(stack) - 1;
+    while i >= 0 {
+        println("pop", stack[i]);
+        i = i - 1;
+    }
+    let mut queue: [str] = [];
+    push(queue, "first");
+    push(queue, "second");
+    push(queue, "third");
+    for item in queue {
+        println("dequeue", item);
+    }
+    return 0;
+}

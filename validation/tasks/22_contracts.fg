@@ -1,0 +1,19 @@
+fn clamp(x: int, lo: int, hi: int) -> int
+    requires lo <= hi
+    ensures result >= lo && result <= hi
+{
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn main() -> int {
+    println(clamp(150, 0, 100));
+    println(clamp(-5, 0, 100));
+    println(clamp(42, 0, 100));
+    return 0;
+}

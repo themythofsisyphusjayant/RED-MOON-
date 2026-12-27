@@ -1,0 +1,15 @@
+fn main() -> int {
+    let mut n: int = 360;
+    let mut d: int = 2;
+    while d * d <= n {
+        while n % d == 0 {
+            println(d);
+            n = n / d;
+        }
+        d = d + 1;
+    }
+    if n > 1 {
+        println(n);
+    }
+    return 0;
+}

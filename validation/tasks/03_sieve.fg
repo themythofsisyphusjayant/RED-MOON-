@@ -1,0 +1,27 @@
+fn is_prime(n: int) -> bool {
+    if n < 2 {
+        return false;
+    }
+    let mut d: int = 2;
+    while d * d <= n {
+        if n % d == 0 {
+            return false;
+        }
+        d = d + 1;
+    }
+    return true;
+}
+
+fn main() -> int {
+    let mut count: int = 0;
+    let mut sum: int = 0;
+    for i in range(50) {
+        if is_prime(i) {
+            println(i);
+            count = count + 1;
+            sum = sum + i;
+        }
+    }
+    println("count =", count, "sum =", sum);
+    return 0;
+}

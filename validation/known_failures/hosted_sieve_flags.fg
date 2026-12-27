@@ -1,0 +1,27 @@
+fn main() -> int {
+    let mut flags: [int] = [];
+    for i in range(50) {
+        push(flags, 1);
+    }
+    flags[0] = 0;
+    flags[1] = 0;
+    let mut p: int = 2;
+    while p * p < 50 {
+        if flags[p] == 1 {
+            let mut m: int = p * p;
+            while m < 50 {
+                flags[m] = 0;
+                m = m + p;
+            }
+        }
+        p = p + 1;
+    }
+    let mut count: int = 0;
+    for i in range(50) {
+        if flags[i] == 1 {
+            count = count + 1;
+        }
+    }
+    println(count);
+    return 0;
+}

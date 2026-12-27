@@ -1,0 +1,24 @@
+fn shift_char(c: str, k: int) -> str {
+    let alpha: str = "abcdefghijklmnopqrstuvwxyz";
+    for i in range(26) {
+        if alpha[i] == c {
+            return alpha[(i + k) % 26];
+        }
+    }
+    return c;
+}
+
+fn caesar(s: str, k: int) -> str {
+    let mut out: str = "";
+    for i in range(len(s)) {
+        out = out + shift_char(s[i], k);
+    }
+    return out;
+}
+
+fn main() -> int {
+    let enc: str = caesar("hello world", 3);
+    println(enc);
+    println(caesar(enc, 23));
+    return 0;
+}

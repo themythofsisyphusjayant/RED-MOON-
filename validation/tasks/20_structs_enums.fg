@@ -1,0 +1,36 @@
+struct Rect {
+    w: int;
+    h: int;
+}
+
+enum Shape { Circle(int), Square(int), Dot }
+
+impl Rect {
+    fn area(r: Rect) -> int {
+        return r.w * r.h;
+    }
+}
+
+fn describe(s: Shape) -> str {
+    match s {
+        Circle(r) => {
+            return "circle";
+        }
+        Square(side) => {
+            return "square";
+        }
+        Dot => {
+            return "dot";
+        }
+    }
+    return "unknown";
+}
+
+fn main() -> int {
+    let r: Rect = Rect { w: 6, h: 7 };
+    println("rect area =", r.area());
+    println(describe(Circle(5)));
+    println(describe(Square(3)));
+    println(describe(Dot()));
+    return 0;
+}

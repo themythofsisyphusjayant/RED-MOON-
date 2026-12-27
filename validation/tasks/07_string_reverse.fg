@@ -1,0 +1,16 @@
+fn reverse(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = len(s) - 1;
+    while i >= 0 {
+        out = out + s[i];
+        i = i - 1;
+    }
+    return out;
+}
+
+fn main() -> int {
+    println(reverse("qasida"));
+    println("racecar palindrome:", reverse("racecar") == "racecar");
+    println("hello palindrome:", reverse("hello") == "hello");
+    return 0;
+}

@@ -1,0 +1,18 @@
+fn main() -> int {
+    let xs: [float] = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0];
+    let mut sum: float = 0.0;
+    for v in xs {
+        sum = sum + v;
+    }
+    let mean: float = sum / len(xs) as float;
+    let mut var_sum: float = 0.0;
+    for v in xs {
+        let d: float = v - mean;
+        var_sum = var_sum + d * d;
+    }
+    let variance: float = var_sum / len(xs) as float;
+    println("mean =", mean);
+    println("variance =", variance);
+    println("stddev =", sqrt(variance));
+    return 0;
+}
