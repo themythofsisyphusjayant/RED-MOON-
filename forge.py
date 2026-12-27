@@ -32,56 +32,11 @@ HOSTED_DEFAULT = os.path.join(REPO_ROOT, "bin", "qasida-hosted")
 # import before main() runs, and it pulls in just forge_lang/__init__
 # (__version__) + stdlib, never the compiler.
 sys.path.insert(0, REPO_ROOT)
-from forge_lang.dispatch import _decide, _log_dispatch
+from forge_lang.dispatch import _decide, _hosted_argv, _log_dispatch, _raise_hosted_stack
 
 
 def _hosted_bin():
     return os.environ.get("QASIDA_HOSTED_BIN") or HOSTED_DEFAULT
-
-
-def _raise_hosted_stack():
-    """Best-effort RLIMIT_STACK raise for the hosted compiler child.
-
-    Fix 1 B1-FIX (secondary): the hosted binary's codegen recursion
-    runs close to the default 8 MB stack (the B1 binary peaked at
-    8976 KB compiling the check wrapper, the pre-B1 binary at
-    8148 KB). forge.py execv's into the hosted binary, so raising
-    the soft limit here — before execv — raises it for the compiler
-    itself, and only for compiler invocations (never for user
-    programs built by it). Only ever raises, never lowers; capped
-    by the hard limit; any failure is silently ignored and the
-    execv still proceeds. Size via QASIDA_HOSTED_STACK_MB
-    (default 64).
-
-    Top-500 #78 (F6-A): returns the ORIGINAL soft limit in KB when
-    this function actually raised it, else None. The caller passes
-    it to the hosted driver as the hidden flag --orig-stack-kb so
-    `run` can reset the program's soft limit to the value the
-    shell had (the raise used to leak into user programs, giving
-    them a 64 MB stack). "Unlimited" or "already big enough"
-    returns None (nothing leaked, no flag needed).
-    """
-    try:
-        want_mb = int(os.environ.get("QASIDA_HOSTED_STACK_MB", "64"))
-    except ValueError:
-        want_mb = 64
-    if want_mb <= 0:
-        return None
-    try:
-        import resource
-        want = want_mb * 1024 * 1024
-        soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
-        if soft == resource.RLIM_INFINITY or soft >= want:
-            return None
-        new_soft = want if hard == resource.RLIM_INFINITY \
-            else min(want, hard)
-        if new_soft > soft:
-            resource.setrlimit(resource.RLIMIT_STACK,
-                               (new_soft, hard))
-            return soft // 1024 if soft > 0 else None
-    except (ValueError, OSError):
-        return None
-    return None
 
 
 def main():
@@ -105,17 +60,11 @@ def main():
               "using Python fallback", file=sys.stderr)
         _log_dispatch("python", "hosted binary missing", argv)
         return _run_python(argv, "hosted binary missing")
-    orig_kb = _raise_hosted_stack()
-    # Top-500 #78 (F6-A): when the raise above actually raised the
-    # soft limit, `run` must reset the user program's limit to the
-    # value the shell had — pass the original soft limit as the
-    # hidden flag --orig-stack-kb (after `run`, before the file, so
-    # the hosted driver's flag parser consumes it and it never
-    # reaches the program's args). Only for `run`, only when a
-    # raise happened; direct invocation of the hosted binary (no
-    # flag) keeps the old behaviour.
-    if argv and argv[0] == "run" and orig_kb is not None:
-        argv = [argv[0], "--orig-stack-kb", str(orig_kb)] + argv[1:]
+    # Raise the stack for the hosted compiler (shared with the
+    # installed launcher; see dispatch._raise_hosted_stack) and,
+    # for `run`, pass the original limit through so the spawned
+    # program does not inherit the raise.
+    argv = _hosted_argv(argv)
     os.execv(hosted, [hosted] + argv)
     return 1  # execv only returns on failure
 

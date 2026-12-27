@@ -7,10 +7,12 @@ the report.
 
 ## Confirmed defects found while building this kit
 
-Three ordinary program shapes **segfault the hosted (self-hosted)
-compiler** in 3.0.0 (exit 139, no diagnostic). The same programs
+Three ordinary program shapes **segfaulted the hosted
+(self-hosted) compiler** in 3.0.0 (exit 139, no diagnostic) when
+run through the installed `qasida` command. The same programs
 compile and run correctly under the Python compiler
-(`qasida --python run ...`). Minimal repros are in
+(`qasida --python run ...`) and through the repo shim
+(`python3 forge.py run ...`). Minimal repros are in
 `known_failures/`:
 
 1. `hosted_nested_range_bound.fg` — bubble sort with nested
@@ -20,11 +22,25 @@ compile and run correctly under the Python compiler
 3. `hosted_sieve_flags.fg` — sieve with a flags array and nested
    while loops. Expected `15`.
 
-Workarounds used in `tasks/` (insertion sort, dot-product matrix
-multiply, trial-division primes) pass on both compilers, and the
-task files say so. A compiler crash on valid code is the most
-serious class of bug here; these are open until fixed and the
-runner prints their status on every run.
+**Root cause (found 27 Dec 2026):** stack overflow, not a
+codegen bug. The hosted compiler's recursive checker frames need
+more than the default 8 MB main-thread stack on such programs
+(they pass at 16 MB). The repo shim raised `RLIMIT_STACK` to
+64 MB before exec'ing the hosted binary; the installed entry
+point (`forge_lang/launcher.py`, the pip `qasida` command) did
+not. The raise now lives once in `forge_lang/dispatch.py`, shared
+by both entry points, with regression coverage in
+`tests/test_hosted_stack_launcher_v1.py`.
+
+**Status:** fixed on `main` after 3.0.0. The published
+`qasida==3.0.0` on PyPI still has the bug until the next release.
+Workarounds on 3.0.0: `ulimit -s 65536` before running, run
+through `python3 forge.py` from a checkout, or use `--python`.
+Invoking the hosted binary directly (`bin/qasida-hosted`) also
+still needs a raised stack limit — it cannot raise its own
+main-thread stack after start. The runner prints the status of
+these repros on every run; on a fixed build they report
+"now passes".
 
 ## Validation gap (the reason this kit exists)
 

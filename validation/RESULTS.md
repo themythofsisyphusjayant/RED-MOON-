@@ -38,3 +38,17 @@ length/indexing. Positive operands only, by design.
 Outputs matched exactly. Three small programs, one machine, no
 claim about C/Rust/Go. Compile time is shown, not excluded
 silently.
+
+## Update — segfault root cause and fix (27 Dec 2026, after 3.0.0)
+
+The three segfaults above were root-caused the same day: stack
+overflow in the hosted compiler's recursive checker at the
+default 8 MB main-thread stack, exposed only through the
+installed `qasida` entry point, which lacked the 64 MB
+`RLIMIT_STACK` raise the repo shim already had. The raise is now
+shared (`forge_lang/dispatch.py`) and covered by
+`tests/test_hosted_stack_launcher_v1.py` (16/16, including the
+three repros plus minimal variants under an 8 MB soft limit,
+launcher and Python compiler agreeing). Fixed on `main`; PyPI
+`qasida==3.0.0` remains affected until the next release. See
+LIMITATIONS.md for workarounds on 3.0.0.

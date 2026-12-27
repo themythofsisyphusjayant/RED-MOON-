@@ -25,7 +25,7 @@ import os
 import platform
 import sys
 
-from .dispatch import _decide, _log_dispatch
+from .dispatch import _decide, _hosted_argv, _log_dispatch, _raise_hosted_stack
 
 _BUNDLED_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "bin", "qasida-hosted")
@@ -77,6 +77,14 @@ def main(argv=None):
               "using Python fallback", file=sys.stderr)
         _log_dispatch("python", "hosted binary not executable", argv)
         return _run_python(argv, "hosted binary not executable")
+    # Raise the stack for the hosted compiler, exactly like the
+    # repo shim (forge.py). Without this the installed command
+    # segfaulted (exit 139) on ordinary programs whose checker
+    # recursion exceeds the default 8 MB stack, while
+    # `python3 forge.py` compiled them fine. For `run` the
+    # original limit is passed through so the spawned program
+    # does not inherit the raise.
+    argv = _hosted_argv(argv)
     os.execv(hosted, [hosted] + argv)
     return 1  # execv only returns on failure
 

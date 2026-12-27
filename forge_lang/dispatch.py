@@ -194,3 +194,70 @@ def _decide(argv):
     if len(argv) == 2 and argv[1] in ("-h", "--help"):
         return "hosted", "unknown subcommand --help"
     return "python", "unknown subcommand with extra args"
+
+
+def _raise_hosted_stack():
+    """Best-effort RLIMIT_STACK raise for the hosted compiler child.
+
+    The hosted compiler's recursive checker/codegen frames need more
+    than the default 8 MB main-thread stack on ordinary programs
+    (e.g. an operator expression inside a loop nested in a block
+    inside a loop segfaults at 8 MB, exit 139, and passes at
+    16 MB). Both entry points execv into the hosted binary, so
+    raising the soft limit here — before execv — raises it for the
+    compiler itself, and only for compiler invocations (never for
+    user programs built by it). Only ever raises, never lowers;
+    capped by the hard limit; any failure is silently ignored and
+    the execv still proceeds. Size via QASIDA_HOSTED_STACK_MB
+    (default 64).
+
+    Returns the ORIGINAL soft limit in KB when this function
+    actually raised it, else None. The caller passes it to the
+    hosted driver as the hidden flag --orig-stack-kb so `run` can
+    reset the program's soft limit to the value the shell had (the
+    raise must not leak into user programs, giving them a 64 MB
+    stack). "Unlimited" or "already big enough" returns None
+    (nothing leaked, no flag needed).
+
+    This lives here, shared, because forge.py had it and
+    launcher.py did not: the installed `qasida` command segfaulted
+    on programs the repo shim compiled fine (found by the external
+    validation kit, 27 Dec 2026).
+    """
+    try:
+        want_mb = int(os.environ.get("QASIDA_HOSTED_STACK_MB", "64"))
+    except ValueError:
+        want_mb = 64
+    if want_mb <= 0:
+        return None
+    try:
+        import resource
+        want = want_mb * 1024 * 1024
+        soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+        if soft == resource.RLIM_INFINITY or soft >= want:
+            return None
+        new_soft = want if hard == resource.RLIM_INFINITY \
+            else min(want, hard)
+        if new_soft > soft:
+            resource.setrlimit(resource.RLIMIT_STACK,
+                               (new_soft, hard))
+            return soft // 1024 if soft > 0 else None
+    except (ValueError, OSError, ImportError):
+        return None
+    return None
+
+
+def _hosted_argv(argv):
+    """Raise the stack for the hosted compiler and return argv.
+
+    For `run`, inserts the hidden --orig-stack-kb flag (after
+    `run`, before the file, so the hosted driver's flag parser
+    consumes it and it never reaches the program's args) when the
+    raise actually happened, so the spawned program runs under the
+    shell's original limit. Other commands need no flag: they spawn
+    no user program.
+    """
+    orig_kb = _raise_hosted_stack()
+    if argv and argv[0] == "run" and orig_kb is not None:
+        return [argv[0], "--orig-stack-kb", str(orig_kb)] + list(argv[1:])
+    return list(argv)
