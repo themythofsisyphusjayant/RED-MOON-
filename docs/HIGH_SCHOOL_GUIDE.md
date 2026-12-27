@@ -202,7 +202,7 @@ can already build with it, in simple words:
 
 - It cannot make games with graphics and buttons yet.
 - It cannot make a full website with login and photos yet.
-- It cannot train a big AI like ChatGPT. It can train only
+- It cannot train large models. It can train only
   small models, like the XOR example.
 - It does not have thousands of ready-made packages yet, like
   Python does.
