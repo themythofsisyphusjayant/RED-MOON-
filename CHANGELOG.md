@@ -6,7 +6,40 @@ release — the documented language surface will not break
 without a major version bump (see docs/STABILITY.md).
 0.x releases were pre-stable; breaking changes were possible then.
 
-## Unreleased
+## 3.0.0 — 2026-12-27
+
+Qasida 3.0.0 closes the Top-500 catalogue: **HAVE 500/500,
+PARTIAL 0, GAP 0** (completed 26 Dec 2026). Since 2.4.0
+(27 Nov 2026) this release adds, in both compilers unless
+noted: overloading by arity and type, extension methods,
+operator overloading, trait default methods, struct
+embedding, async/await and for-await over generators with
+an async runtime, and the macros/modules/const batch
+(mixins, first-class modules, anonymous structs, const
+functions, macros, compile-time execution, hygienic and
+procedural macros, type-level numbers, user-defined
+syntax, staged compilation). It also adds the
+checked-promise layer — contracts, invariants, effect and
+capability effects, assurance levels, counterexample
+errors — and the agent-safety tooling (capability diff,
+`Untrusted<T>` endorsement gate, JSON diagnostics, MCP
+server, sandbox), plus daily-ten library and OS-track
+batches throughout December. Each slice landed to the
+standing bar: own test ALL PASS under both compilers,
+bootstrap 7/7 byte-identical, formatter idempotent,
+ASan clean where applicable.
+
+Honest v1 limits in this release: JNI/Go/Win32/ObjC
+interop is compile-checked only (running it needs those
+toolchains); CUDA is simulate-only in this tree (the
+hardware gate runs on Kaggle); the GC is an explicit-graph
+cycle collector, not a full tracing collector;
+user-defined syntax is statement-position only; WASM
+component support is encoding only. Qasida remains
+production-oriented, not a finished Rust/Go/Mojo rival,
+and has no users/ecosystem to speak of yet.
+
+Detailed entries follow, newest first.
 
 - Macros/modules/const batch M, Top-500 #112/#113/#118/
   #120/#461/#462/#470/#471/#473/#479/#480 (26 Dec 2026,

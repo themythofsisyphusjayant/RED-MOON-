@@ -20,8 +20,8 @@
 // Pinned behaviours (verified live against `python3 forge.py`):
 // - --version (any trailing args: argparse's version action fires
 //   first) and the bare `-V` / `version` forms (exact argv only,
-//   cli.py special case) -> "Qasida 2.4.0", 0.
-//   The version is hardcoded "2.4.0" and must be bumped with
+//   cli.py special case) -> "Qasida 3.0.0", 0.
+//   The version is hardcoded "3.0.0" and must be bumped with
 //   forge_lang/__init__.py.
 // - Argparse errors are reproduced byte-for-byte (usage text +
 //   error line to stderr via eprintln, exit 2). Two argparse
@@ -459,7 +459,7 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
         dbg = 1;
     }
     let hh: str = cg_header_hash();
-    return "QASIDA6|2.4.0|step6r|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hh=" + hh + "|";
+    return "QASIDA6|3.0.0|step6r|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hh=" + hh + "|";
 }
 
 fn ord_hex(ch: str) -> int {
@@ -1692,12 +1692,12 @@ fn main() -> int {
     // special case in cli.py (exact argv only); `-V` with trailing
     // args is an unrecognized top-level flag instead.
     if cmd == "--version" {
-        // Hardcode "2.4.0": must be bumped with forge_lang/__init__.py.
-        println("Qasida 2.4.0");
+        // Hardcode "3.0.0": must be bumped with forge_lang/__init__.py.
+        println("Qasida 3.0.0");
         return 0;
     }
     if len(argv) == 1 && (cmd == "-V" || cmd == "version") {
-        println("Qasida 2.4.0");
+        println("Qasida 3.0.0");
         return 0;
     }
     // -h / --help as the first token prints the top-level help:
