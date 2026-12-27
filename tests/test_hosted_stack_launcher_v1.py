@@ -56,7 +56,7 @@ CASES = {
 VARIANTS = {
     # Minimal shape: operator expression in loop > block > loop.
     "op_expr_nested.fg": (
-        "fn main() -> int {\n"
+        ("fn main() -> int {\n"
         "    for p in range(2) {\n"
         "        {\n"
         "            for m in range(2) {\n"
@@ -65,12 +65,12 @@ VARIANTS = {
         "        }\n"
         "    }\n"
         "    return 0;\n"
-        "}\n",
+        "}\n"),
         "3\n3\n3\n3",
     ),
     # Self-assignment accumulator in loop > if > loop.
     "accum_nested.fg": (
-        "fn main() -> int {\n"
+        ("fn main() -> int {\n"
         "    let mut s: int = 0;\n"
         "    for p in range(3) {\n"
         "        if p >= 0 {\n"
@@ -81,7 +81,7 @@ VARIANTS = {
         "    }\n"
         "    println(s);\n"
         "    return 0;\n"
-        "}\n",
+        "}\n"),
         "12",
     ),
 }
@@ -99,7 +99,7 @@ def _run_launcher(path):
             "raise SystemExit(main())")
     return subprocess.run(
         [sys.executable, "-c", code, "run", path],
-        capture_output=True, text=True, timeout=120, cwd=ROOT,
+        check=False, capture_output=True, text=True, timeout=120, cwd=ROOT,
         preexec_fn=_limit_stack_8mb if sys.platform == "linux" else None)
 
 
@@ -107,7 +107,7 @@ def _run_python(path):
     return subprocess.run(
         [sys.executable, os.path.join(ROOT, "forge.py"),
          "--python", "run", path],
-        capture_output=True, text=True, timeout=120, cwd=ROOT)
+        check=False, capture_output=True, text=True, timeout=120, cwd=ROOT)
 
 
 def main():
