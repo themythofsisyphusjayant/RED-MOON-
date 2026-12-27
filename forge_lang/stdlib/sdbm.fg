@@ -1,0 +1,40 @@
+fn sdbm_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("sdbm: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn sdbm_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, sdbm_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn sdbm_bytes(data: [int]) -> int {
+    let mut h: int = 0;
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("sdbm_bytes: byte out of range 0-255");
+        }
+        h = (b + h * 65599) % 4294967296;
+    }
+    return h;
+}
+
+fn sdbm_str(s: str) -> int {
+    return sdbm_bytes(sdbm_str_bytes(s));
+}

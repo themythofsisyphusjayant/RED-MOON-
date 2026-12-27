@@ -1,0 +1,9 @@
+import "orcid.fg";
+
+fn main() {
+    println(orcid_check_digit("000000021825009"));
+    println(orcid_complete("000000021825009"));
+    println(orcid_valid("0000-0002-1825-0097"));
+    println(orcid_complete("000000021694233"));
+    println(orcid_valid("0000-0002-1694-233X"));
+}

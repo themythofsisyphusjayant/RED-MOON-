@@ -1,0 +1,63 @@
+fn affine_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn affine_inverse(a: int) -> int {
+    let mut x: int = 1;
+    while x < 26 {
+        if a * x % 26 == 1 {
+            return x;
+        }
+        x = x + 1;
+    }
+    fail("affine: multiplier must be coprime with 26");
+    return 0;
+}
+
+fn affine_apply(s: str, a: int, b: int) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let u: int = affine_index(c, upper);
+        let l: int = affine_index(c, lower);
+        if u >= 0 {
+            out = out + upper[(a * u + b) % 26];
+        } else if l >= 0 {
+            out = out + lower[(a * l + b) % 26];
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn affine_encode(s: str, a: int, b: int) -> str {
+    if len(s) == 0 {
+        fail("affine_encode: empty string");
+    }
+    let inv: int = affine_inverse(a);
+    if inv < 0 {
+        fail("affine_encode: bad multiplier");
+    }
+    return affine_apply(s, a, b % 26);
+}
+
+fn affine_decode(s: str, a: int, b: int) -> str {
+    if len(s) == 0 {
+        fail("affine_decode: empty string");
+    }
+    let inv: int = affine_inverse(a);
+    let shift: int = (26 - inv * (b % 26) % 26) % 26;
+    return affine_apply(s, inv, shift);
+}

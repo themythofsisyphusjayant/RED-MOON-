@@ -1,0 +1,45 @@
+fn joaat_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("joaat: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn joaat_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, joaat_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn joaat_bytes(data: [int]) -> int {
+    let mut h: int = 0;
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("joaat_bytes: byte out of range 0-255");
+        }
+        h = (h + b) % 4294967296;
+        h = (h + h * 1024) % 4294967296;
+        h = h ^ h / 64;
+    }
+    h = (h + h * 8) % 4294967296;
+    h = h ^ h / 2048;
+    h = (h + h * 32768) % 4294967296;
+    return h;
+}
+
+fn joaat_str(s: str) -> int {
+    return joaat_bytes(joaat_str_bytes(s));
+}

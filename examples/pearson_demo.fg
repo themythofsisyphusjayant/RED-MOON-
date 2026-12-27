@@ -1,0 +1,9 @@
+import "pearson.fg";
+
+fn main() {
+    println(pearson_str(""));
+    println(pearson_str("a"));
+    println(pearson_str("abc"));
+    println(pearson_str("123456789"));
+    println(pearson_bytes([0]));
+}

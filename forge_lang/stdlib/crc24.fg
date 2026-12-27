@@ -1,0 +1,49 @@
+fn crc24_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("crc24: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn crc24_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, crc24_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn crc24_bytes(data: [int]) -> int {
+    let mut crc: int = 11994318;
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("crc24_bytes: byte out of range 0-255");
+        }
+        crc = crc ^ b * 65536;
+        let mut k: int = 0;
+        while k < 8 {
+            if (crc & 8388608) != 0 {
+                crc = (crc * 2 ^ 25578747) & 16777215;
+            } else {
+                crc = crc * 2 & 16777215;
+            }
+            k = k + 1;
+        }
+    }
+    return crc;
+}
+
+fn crc24_str(s: str) -> int {
+    return crc24_bytes(crc24_str_bytes(s));
+}

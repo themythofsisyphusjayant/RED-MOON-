@@ -1,0 +1,9 @@
+import "rot47.fg";
+
+fn main() {
+    println(rot47_encode("Hello, World!"));
+    println(rot47_decode("w6==@[ (@C=5P"));
+    println(rot47_encode("abc"));
+    println(rot47_encode("123"));
+    println(rot47_decode(rot47_encode("Qasida")));
+}

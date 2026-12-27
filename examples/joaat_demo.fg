@@ -1,0 +1,9 @@
+import "joaat.fg";
+
+fn main() {
+    println(joaat_str(""));
+    println(joaat_str("a"));
+    println(joaat_str("abc"));
+    println(joaat_str("123456789"));
+    println(joaat_bytes([0]));
+}

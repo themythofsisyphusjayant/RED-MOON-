@@ -1,0 +1,9 @@
+import "sdbm.fg";
+
+fn main() {
+    println(sdbm_str(""));
+    println(sdbm_str("a"));
+    println(sdbm_str("abc"));
+    println(sdbm_bytes([0]));
+    println(sdbm_str("123456789"));
+}

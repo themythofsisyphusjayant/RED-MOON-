@@ -1,0 +1,63 @@
+fn base26_alpha() -> str {
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+}
+
+fn base26_val(c: str) -> int {
+    let alpha: str = base26_alpha();
+    let mut j: int = 0;
+    while j < 26 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn base26_encode_int(n: int) -> str {
+    if n < 0 {
+        fail("base26_encode_int: negative value");
+    }
+    if n == 0 {
+        return "A";
+    }
+    let alpha: str = base26_alpha();
+    let mut out: str = "";
+    let mut rest: int = n;
+    while rest > 0 {
+        out = alpha[rest % 26] + out;
+        rest = rest / 26;
+    }
+    return out;
+}
+
+fn base26_decode_int(s: str) -> int {
+    if len(s) == 0 {
+        fail("base26_decode_int: empty string");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let v: int = base26_val(substr(s, i, 1));
+        if v < 0 {
+            fail("base26_decode_int: character outside A-Z");
+        }
+        total = total * 26 + v;
+        i = i + 1;
+    }
+    return total;
+}
+
+fn base26_valid(s: str) -> bool {
+    if len(s) == 0 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(s) {
+        if base26_val(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}

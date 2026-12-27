@@ -1,0 +1,9 @@
+import "crc24.fg";
+
+fn main() {
+    println(crc24_str("123456789"));
+    println(crc24_str(""));
+    println(crc24_str("A"));
+    println(crc24_bytes([0]));
+    println(crc24_bytes([255]));
+}

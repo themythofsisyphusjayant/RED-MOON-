@@ -1,0 +1,9 @@
+import "atbash.fg";
+
+fn main() {
+    println(atbash_encode("Hello, World!"));
+    println(atbash_decode("Svool, Dliow!"));
+    println(atbash_encode("abcXYZ"));
+    println(atbash_encode("Qasida"));
+    println(atbash_decode(atbash_encode("Moon")));
+}

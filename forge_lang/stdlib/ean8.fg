@@ -1,0 +1,50 @@
+fn ean8_digit(c: str) -> int {
+    let mut j: int = 0;
+    while j < 10 {
+        if substr("0123456789", j, 1) == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn ean8_check_digit(s: str) -> str {
+    if len(s) != 7 {
+        fail("ean8_check_digit: needs exactly 7 digits");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 7 {
+        let d: int = ean8_digit(substr(s, i, 1));
+        if d < 0 {
+            fail("ean8_check_digit: digits only");
+        }
+        if i % 2 == 0 {
+            total = total + d * 3;
+        } else {
+            total = total + d;
+        }
+        i = i + 1;
+    }
+    let check: int = (10 - total % 10) % 10;
+    return substr("0123456789", check, 1);
+}
+
+fn ean8_complete(s: str) -> str {
+    return s + ean8_check_digit(s);
+}
+
+fn ean8_valid(s: str) -> bool {
+    if len(s) != 8 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < 8 {
+        if ean8_digit(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return ean8_check_digit(substr(s, 0, 7)) == substr(s, 7, 1);
+}

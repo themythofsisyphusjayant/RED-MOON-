@@ -1,0 +1,59 @@
+fn orcid_digit(c: str) -> int {
+    let mut j: int = 0;
+    while j < 10 {
+        if substr("0123456789", j, 1) == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn orcid_check_digit(s: str) -> str {
+    if len(s) != 15 {
+        fail("orcid_check_digit: needs exactly 15 digits");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 15 {
+        let d: int = orcid_digit(substr(s, i, 1));
+        if d < 0 {
+            fail("orcid_check_digit: digits only");
+        }
+        total = (total + d) * 2;
+        i = i + 1;
+    }
+    let check: int = (12 - total % 11) % 11;
+    if check == 10 {
+        return "X";
+    }
+    return substr("0123456789", check, 1);
+}
+
+fn orcid_complete(s: str) -> str {
+    let full: str = s + orcid_check_digit(s);
+    return substr(full, 0, 4) + "-" + substr(full, 4, 4) + "-" + substr(full, 8, 4) + "-" + substr(full, 12, 4);
+}
+
+fn orcid_valid(s: str) -> bool {
+    let mut t: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c != "-" {
+            t = t + c;
+        }
+        i = i + 1;
+    }
+    if len(t) != 16 {
+        return false;
+    }
+    i = 0;
+    while i < 15 {
+        if orcid_digit(substr(t, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return orcid_check_digit(substr(t, 0, 15)) == substr(t, 15, 1);
+}

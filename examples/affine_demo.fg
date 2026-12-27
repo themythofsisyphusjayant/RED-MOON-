@@ -1,0 +1,9 @@
+import "affine.fg";
+
+fn main() {
+    println(affine_encode("HELLO", 5, 8));
+    println(affine_decode("RCLLA", 5, 8));
+    println(affine_encode("hello", 5, 8));
+    println(affine_encode("ABC", 1, 0));
+    println(affine_decode(affine_encode("Qasida", 7, 3), 7, 3));
+}

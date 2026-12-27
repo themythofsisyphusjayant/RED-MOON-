@@ -1,0 +1,9 @@
+import "base26.fg";
+
+fn main() {
+    println(base26_encode_int(0));
+    println(base26_encode_int(25));
+    println(base26_encode_int(26));
+    println(base26_decode_int("BAZ"));
+    println(base26_valid("BAZ"));
+}

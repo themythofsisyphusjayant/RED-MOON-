@@ -1,0 +1,9 @@
+import "ean8.fg";
+
+fn main() {
+    println(ean8_check_digit("9638507"));
+    println(ean8_complete("9638507"));
+    println(ean8_valid("96385074"));
+    println(ean8_valid("96385075"));
+    println(ean8_complete("1234567"));
+}

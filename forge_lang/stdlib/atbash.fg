@@ -1,0 +1,42 @@
+fn atbash_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn atbash_transform(s: str) -> str {
+    if len(s) == 0 {
+        fail("atbash_transform: empty string");
+    }
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let u: int = atbash_index(c, upper);
+        let l: int = atbash_index(c, lower);
+        if u >= 0 {
+            out = out + upper[25 - u];
+        } else if l >= 0 {
+            out = out + lower[25 - l];
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn atbash_encode(s: str) -> str {
+    return atbash_transform(s);
+}
+
+fn atbash_decode(s: str) -> str {
+    return atbash_transform(s);
+}
