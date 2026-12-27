@@ -32,7 +32,7 @@ HOSTED_DEFAULT = os.path.join(REPO_ROOT, "bin", "qasida-hosted")
 # import before main() runs, and it pulls in just forge_lang/__init__
 # (__version__) + stdlib, never the compiler.
 sys.path.insert(0, REPO_ROOT)
-from forge_lang.dispatch import _decide, _hosted_argv, _log_dispatch, _raise_hosted_stack
+from forge_lang.dispatch import _decide, _hosted_argv, _log_dispatch
 
 
 def _hosted_bin():

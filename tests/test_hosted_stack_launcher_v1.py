@@ -115,15 +115,25 @@ def main():
     passed = 0
 
     # 1. Shared function objects, not copies.
-    for name in ("_raise_hosted_stack", "_hosted_argv"):
-        if getattr(forge, name) is not getattr(D, name):
-            failures.append(f"forge.py {name} is not dispatch.{name}")
-        else:
-            passed += 1
-        if getattr(L, name) is not getattr(D, name):
-            failures.append(f"launcher.py {name} is not dispatch.{name}")
-        else:
-            passed += 1
+    if forge._hosted_argv is not D._hosted_argv:
+        failures.append("forge.py _hosted_argv is not dispatch._hosted_argv")
+    else:
+        passed += 1
+    if L._hosted_argv is not D._hosted_argv:
+        failures.append("launcher.py _hosted_argv is not dispatch._hosted_argv")
+    else:
+        passed += 1
+    if not callable(D._raise_hosted_stack):
+        failures.append("dispatch._raise_hosted_stack missing")
+    else:
+        passed += 1
+    # Neither entry point may grow its own copy of the raise.
+    for path in ("forge.py", os.path.join("forge_lang", "launcher.py")):
+        with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
+            if "def _raise_hosted_stack" in fh.read():
+                failures.append(f"{path} defines its own stack raise")
+            else:
+                passed += 1
 
     # 2. --orig-stack-kb insertion rule (unit level, no raise: the
     # test process stack is whatever the shell gave us, so only

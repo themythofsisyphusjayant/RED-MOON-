@@ -25,7 +25,7 @@ import os
 import platform
 import sys
 
-from .dispatch import _decide, _hosted_argv, _log_dispatch, _raise_hosted_stack
+from .dispatch import _decide, _hosted_argv, _log_dispatch
 
 _BUNDLED_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "bin", "qasida-hosted")
