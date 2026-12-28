@@ -153,6 +153,15 @@ class _Analysis:
                            arg_labels[i] | control)
             if pname in callee.return_params:
                 out |= arg_labels[i]
+        self._apply_mutate_params(node, callee, arg_labels,
+                                  env, control)
+        return out
+
+    def _apply_mutate_params(self, node, callee, arg_labels,
+                             env, control):
+        """Callee wrote into a container param: the caller's
+        argument root inherits those labels (mapped back through
+        the callee's parameter names)."""
         for pname, written in callee.mutate_params.items():
             if pname not in callee.params:
                 continue
@@ -162,17 +171,21 @@ class _Analysis:
             root = _root_var(_unwrap(node.args[i]))
             if not root:
                 continue
-            mapped = set()
-            for label in written:
-                if label == SOURCE:
-                    mapped.add(SOURCE)
-                elif label in callee.params:
-                    j = callee.params.index(label)
-                    if j < len(arg_labels):
-                        mapped |= arg_labels[j]
+            mapped = self._map_labels(written, callee, arg_labels)
             self._taint_root(env, root, mapped | control
                              if SOURCE in mapped else mapped)
-        return out
+
+    @staticmethod
+    def _map_labels(written, callee, arg_labels):
+        mapped = set()
+        for label in written:
+            if label == SOURCE:
+                mapped.add(SOURCE)
+            elif label in callee.params:
+                j = callee.params.index(label)
+                if j < len(arg_labels):
+                    mapped |= arg_labels[j]
+        return mapped
 
     def _sink(self, node, sink, labels):
         if SOURCE in labels:
