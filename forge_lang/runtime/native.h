@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +27,52 @@
 #include <time.h>
 #include <errno.h>
 #include <setjmp.h>
+#if !defined(_WIN32) && !defined(FORGE_NO_SEGV_HANDLER)
+/* Deep recursion must fail readably, not segfault silently
+   (external review, 28 Dec 2026). A SIGSEGV handler on an
+   alternate stack distinguishes stack overflow (fault address
+   just below the stack pointer) from a genuine wild access:
+   overflow prints a readable error and exits 1; anything else
+   re-raises with the default handler so real bugs still crash
+   visibly. Opt out with -DFORGE_NO_SEGV_HANDLER. */
+#include <signal.h>
+#include <ucontext.h>
+static char forge_segv_altstack[65536];
+static void forge_segv_handler(int sig, siginfo_t *info, void *uctx) {
+    (void)sig;
+    uintptr_t addr = (uintptr_t)(info ? info->si_addr : NULL);
+    uintptr_t sp = 0;
+#if defined(__x86_64__)
+    sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext.gregs[REG_RSP];
+#elif defined(__aarch64__)
+    sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext.sp;
+#endif
+    if (sp && addr < sp && sp - addr < (uintptr_t)64 * 1024 * 1024) {
+        const char msg[] = "qasida: runtime error: stack overflow "
+            "(recursion too deep)\n";
+        ssize_t w = write(2, msg, sizeof(msg) - 1);
+        (void)w;
+        _exit(1);
+    }
+    signal(SIGSEGV, SIG_DFL);
+    raise(SIGSEGV);
+    _exit(139);
+}
+__attribute__((constructor))
+static void forge_install_segv_handler(void) {
+    stack_t ss;
+    ss.ss_sp = forge_segv_altstack;
+    ss.ss_size = sizeof(forge_segv_altstack);
+    ss.ss_flags = 0;
+    if (sigaltstack(&ss, NULL) != 0) return;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = forge_segv_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+}
+#endif
 #ifndef _WIN32
 #include <sys/wait.h>
 #include <sys/stat.h>

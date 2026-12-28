@@ -42,7 +42,11 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORGE = [sys.executable, os.path.join(ROOT, "forge.py")]
-MODEL = os.path.expanduser("~/workspace/big32/tools/model.py")
+MODEL = os.path.join(
+    os.environ.get("BIG32_TOOLS_DIR",
+                   os.path.join(os.path.dirname(ROOT),
+                                "big32", "tools")),
+    "model.py")
 FAILURES = []
 
 

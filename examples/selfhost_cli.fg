@@ -1113,7 +1113,7 @@ fn cc_build(cmd: str, cmd_nossl: str, errfile: str) -> str {
         err = read_file(errfile);
     }
     if rc != 0 {
-        if cmd_nossl != "" && str_contains(err, "cannot find -lssl") {
+        if cmd_nossl != "" && (str_contains(err, "cannot find -lssl") || str_contains(err, "openssl/ssl.h") || str_contains(err, "openssl/err.h")) {
             let rc2: int = run_command(cmd_nossl);
             let mut err2: str = "";
             if file_exists(errfile) {
@@ -1302,12 +1302,21 @@ fn cmd_run(argv: [str]) -> int {
     }
     let mut cc_cmd: str = "";
     let mut cc_nossl: str = "";
+    // OpenSSL only when the program calls http_get (the header
+    // defines forge_http_get once; a call site is a second
+    // occurrence in the split). Hello world must build with just
+    // a C compiler, no libssl-dev (external review, 28 Dec 2026).
+    let needs_ssl: bool = len(split(c, "forge_http_get(")) > 2;
+    let mut ssl_libs: str = " -lm -DFORGE_NO_OPENSSL";
+    if needs_ssl {
+        ssl_libs = " -lm -lssl -lcrypto";
+    }
     if mode == "fast" {
-        cc_cmd = "cc -O3" + march + " -std=gnu11 -pthread -o " + shell_quote(prog) + " " + shell_quote(c_path) + " -lm -lssl -lcrypto 2> " + shell_quote(errfile);
-        cc_nossl = "cc -O3" + march + " -std=gnu11 -pthread -o " + shell_quote(prog) + " " + shell_quote(c_path) + " -lm 2> " + shell_quote(errfile);
+        cc_cmd = "cc -O3" + march + " -std=gnu11 -pthread -o " + shell_quote(prog) + " " + shell_quote(c_path) + ssl_libs + " 2> " + shell_quote(errfile);
+        cc_nossl = "cc -O3" + march + " -std=gnu11 -pthread -DFORGE_NO_OPENSSL -o " + shell_quote(prog) + " " + shell_quote(c_path) + " -lm 2> " + shell_quote(errfile);
     } else {
-        cc_cmd = "cc -O2" + march + " -std=gnu11 -pthread -o " + shell_quote(prog) + " " + shell_quote(c_path) + " -lm -lssl -lcrypto 2> " + shell_quote(errfile);
-        cc_nossl = "cc -O2" + march + " -std=gnu11 -pthread -o " + shell_quote(prog) + " " + shell_quote(c_path) + " -lm 2> " + shell_quote(errfile);
+        cc_cmd = "cc -O2" + march + " -std=gnu11 -pthread -o " + shell_quote(prog) + " " + shell_quote(c_path) + ssl_libs + " 2> " + shell_quote(errfile);
+        cc_nossl = "cc -O2" + march + " -std=gnu11 -pthread -DFORGE_NO_OPENSSL -o " + shell_quote(prog) + " " + shell_quote(c_path) + " -lm 2> " + shell_quote(errfile);
     }
     // Python's run() does NOT print cc stderr on success (only
     // build() does): cc's stderr is read — cc_build fails the run
@@ -1658,8 +1667,12 @@ fn cmd_check_emit_build(argv: [str], cmd: str) -> int {
     let mut libs_nossl: str = "";
     let mut cc_nossl: str = "";
     if !freestanding {
-        libs = " -lm -lssl -lcrypto";
-        libs_nossl = " -lm";
+        if len(split(c, "forge_http_get(")) > 2 {
+            libs = " -lm -lssl -lcrypto";
+        } else {
+            libs = " -lm -DFORGE_NO_OPENSSL";
+        }
+        libs_nossl = " -lm -DFORGE_NO_OPENSSL";
     }
     let cc_cmd: str = flags + " -o " + shell_quote(out) + " " + shell_quote(c_path) + libs + " 2> " + shell_quote(errfile);
     if !freestanding {

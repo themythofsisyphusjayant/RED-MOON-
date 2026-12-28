@@ -80,9 +80,13 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 FORGE = [sys.executable, os.path.join(ROOT, "forge.py")]
-MODEL_DIR = os.path.expanduser("~/workspace/big32/tools")
-KERNEL = os.path.expanduser(
-    "~/workspace/os-repo-staging/examples/os/kernel_unified.fg")
+MODEL_DIR = os.environ.get(
+    "BIG32_TOOLS_DIR",
+    os.path.join(os.path.dirname(ROOT), "big32", "tools"))
+KERNEL = os.environ.get(
+    "MOON_OS_KERNEL_FG",
+    os.path.join(os.path.dirname(ROOT), "os-repo-staging",
+                 "examples", "os", "kernel_unified.fg"))
 
 FAILURES = []
 

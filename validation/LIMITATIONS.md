@@ -1,6 +1,6 @@
 # Known limitations — honest list
 
-Updated 27 Dec 2026 against the published Qasida 3.0.0 install.
+Updated 28 Dec 2026 against the published Qasida 3.0.0 install.
 This file is part of the validation kit: if you find something
 wrong that is not listed here, that is a new finding and we want
 the report.
@@ -41,6 +41,40 @@ still needs a raised stack limit — it cannot raise its own
 main-thread stack after start. The runner prints the status of
 these repros on every run; on a fixed build they report
 "now passes".
+
+## External review findings (28 Dec 2026)
+
+An independent reviewer read the code, ran programs, and rated
+the portfolio 7/10: safety claims ahead of the code. Status:
+
+- **Untrusted gate bypass via shared arrays** (callee writing
+  untrusted text into a caller's array, aliasing, `push`):
+  fixed on `main` after 3.0.0; the three routes are regression
+  tests (`tests/test_untrusted_v1.py`, 33/33). The earlier
+  "0 reach a sink" wording was stronger than the evidence and
+  has been scoped to the test suite. Published 3.0.0 still has
+  the bypass.
+- **Hello world required OpenSSL headers** on a fresh Ubuntu:
+  fixed on `main` — OpenSSL is now linked only when a program
+  calls `http_get`, with a clean-container CI job proving
+  pip-install + hello with only Python and a C compiler.
+  Published 3.0.0 still needs the headers or the workaround.
+- **Deep recursion segfaulted silently:** fixed on `main` —
+  readable `stack overflow (recursion too deep)`, exit 1
+  (`tests/test_deep_recursion_v1.py`). Published 3.0.0 still
+  segfaults.
+- **Machine-dependent tests** (`~/workspace/...` paths): fixed
+  on `main` — repo-relative paths, `BIG32_TOOLS_DIR` override
+  for the external big32 model.
+- **Immutable-by-default leak (OPEN):** a function can mutate
+  an array passed as a non-`mut` parameter (index assignment
+  writes through the shared array; `push` does not reach the
+  caller natively). Bindings/parameters are immutable, but
+  container contents are shared. Closing this needs a semantic
+  decision (checker rejection vs copy-on-write index-set vs
+  documented shared-container semantics) and is not yet made.
+  Until then, "immutable by default" means bindings, not deep
+  container immutability.
 
 ## Validation gap (the reason this kit exists)
 

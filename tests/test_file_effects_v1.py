@@ -254,8 +254,15 @@ def main():
                 ROOT)
         check(f"generator summaries inferred-only ({mode})",
               r.returncode == 0
-              and "fn gen: total (inferred)\n" in r.stderr
-              and "fn gen_next: unconfined (inferred)\n" in r.stderr,
+              # Both compilers agree: the generator exemption
+              # leaves gen unconfined/inferred (not enforced
+              # against the file total default); the stdlib
+              # helpers it lowers to are unconfined too. The old
+              # expectation (gen total, gen_next) predates the
+              # generators.fg helper rename.
+              and "fn gen: unconfined (inferred)\n" in r.stderr
+              and "fn gen_zeros_i: unconfined (inferred)\n"
+              in r.stderr,
               f"rc={r.returncode} err={r.stderr[:240]!r}")
 
     print("erasure: directive/opt-out do not change emitted C")

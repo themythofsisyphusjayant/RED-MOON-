@@ -48,6 +48,9 @@ SINKS = {
 
 ENDORSE = {"endorse", "endorse_with_human"}
 
+# Methods that write their argument into the receiver container.
+MUTATING_METHODS = {"push", "insert", "extend", "append"}
+
 
 def _children(node):
     for f in dataclasses.fields(node):
@@ -71,6 +74,12 @@ class _Fn:
         self.sink_params = set()    # param names reaching a sink
         self.return_params = set()  # param names tainting return
         self.return_source = False  # return carries SOURCE
+        # param name -> labels written INTO that param's container
+        # (index/field assign, push/insert/extend, or a callee
+        # mutating it). Without this, fill(xs) writing untrusted
+        # text into xs laundered the label (external review,
+        # 28 Dec 2026: echo PWNED three ways).
+        self.mutate_params = {}
 
 
 class _Analysis:
@@ -91,9 +100,15 @@ class _Analysis:
             return self.call_labels(node, env, control)
         if isinstance(node, A.MethodCall):
             labels = self.expr_labels(node.base, env, control)
+            arg_labels = set()
             for a in node.args:
-                labels |= self.expr_labels(_unwrap(a), env, control)
-            return labels
+                arg_labels |= self.expr_labels(_unwrap(a), env,
+                                                control)
+            if getattr(node, "method", "") in MUTATING_METHODS:
+                root = _root_var(node.base)
+                if root:
+                    self._taint_root(env, root, arg_labels | control)
+            return labels | arg_labels
         if isinstance(node, A.IndirectCall):
             labels = self.expr_labels(node.callee, env, control)
             if SOURCE in labels:
@@ -138,6 +153,25 @@ class _Analysis:
                            arg_labels[i] | control)
             if pname in callee.return_params:
                 out |= arg_labels[i]
+        for pname, written in callee.mutate_params.items():
+            if pname not in callee.params:
+                continue
+            i = callee.params.index(pname)
+            if i >= len(node.args):
+                continue
+            root = _root_var(_unwrap(node.args[i]))
+            if not root:
+                continue
+            mapped = set()
+            for label in written:
+                if label == SOURCE:
+                    mapped.add(SOURCE)
+                elif label in callee.params:
+                    j = callee.params.index(label)
+                    if j < len(arg_labels):
+                        mapped |= arg_labels[j]
+            self._taint_root(env, root, mapped | control
+                             if SOURCE in mapped else mapped)
         return out
 
     def _sink(self, node, sink, labels):
@@ -212,18 +246,35 @@ class _Analysis:
                 else:
                     self.expr_labels(child, env, control)
 
+    def _taint_root(self, env, root, labels):
+        if not labels:
+            return
+        env.setdefault(root, set()).update(labels)
+        if self.current is not None and \
+                root in self.current.params:
+            self.current.mutate_params.setdefault(
+                root, set()).update(labels)
+
     def _walk_assign(self, node, env, control):
         labels = self.expr_labels(node.expr, env, control) | control
-        if isinstance(node, A.Let):
-            env[node.name] = labels
-        elif isinstance(node, A.Assign):
-            env[node.name] = env.get(node.name, set()) | labels
+        if isinstance(node, (A.Let, A.Assign)):
+            if isinstance(node.expr, A.Var):
+                # Aliasing: both names share one label set, so a
+                # write through either taints both.
+                shared = env.get(node.name, set()) | \
+                    env.get(node.expr.name, set()) | labels
+                env[node.name] = shared
+                env[node.expr.name] = shared
+            elif isinstance(node, A.Let):
+                env[node.name] = set(labels)
+            else:
+                env.setdefault(node.name, set()).update(labels)
         else:
             base = node.base if isinstance(node, A.IndexAssign) \
                 else node.target
             root = _root_var(base)
             if root:
-                env[root] = env.get(root, set()) | labels
+                self._taint_root(env, root, labels)
 
     def run(self):
         # Fixpoint over summaries; violations from the last pass
@@ -232,7 +283,9 @@ class _Analysis:
         for _ in range(20):
             before = [(frozenset(f.sink_params),
                        frozenset(f.return_params),
-                       f.return_source)
+                       f.return_source,
+                       frozenset((k, frozenset(v)) for k, v
+                                 in f.mutate_params.items()))
                       for f in self.funcs.values()]
             self.violations = []
             for info in self.funcs.values():
@@ -246,7 +299,9 @@ class _Analysis:
                 self.walk(info.fn.body, env, set())
             after = [(frozenset(f.sink_params),
                       frozenset(f.return_params),
-                      f.return_source)
+                      f.return_source,
+                      frozenset((k, frozenset(v)) for k, v
+                                in f.mutate_params.items()))
                      for f in self.funcs.values()]
             if before == after:
                 break

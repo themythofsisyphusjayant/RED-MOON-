@@ -38,7 +38,7 @@ import subprocess
 import sys
 import tempfile
 
-REPO = os.path.expanduser("~/workspace/forge-v2")
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORGE = os.path.join(REPO, "forge.py")
 SIMULATE = os.path.join(REPO, "tools", "simulate_cu.py")
 DEMO = os.path.join(REPO, "examples", "gpu_matmul_demo.fg")

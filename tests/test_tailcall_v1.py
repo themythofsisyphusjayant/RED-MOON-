@@ -53,7 +53,7 @@ import subprocess
 import sys
 import tempfile
 
-REPO = os.path.expanduser("~/workspace/forge-v2")
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORGE = os.path.join(REPO, "forge.py")
 HOSTED = os.path.join(REPO, "bin", "qasida-hosted")
 

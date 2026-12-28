@@ -70,7 +70,11 @@ def emit(program, use_python, out_path):
 
 
 def _parallel_build_hosted(c_path, out_bin, jobs=4):
-    """Split monolithic emitted C into balanced TUs and compile with -O1 in parallel."""
+    """Split monolithic emitted C into balanced TUs and compile
+    with -O1. TU count is decoupled from worker count: at least
+    8 smaller TUs, so a low worker cap (memory) still gets
+    small translation units instead of 2 huge ones that OOM
+    cc -O1 on a 6 GB machine (28 Dec 2026 rebuild)."""
     from concurrent.futures import ThreadPoolExecutor
     with open(c_path, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines(keepends=True)
@@ -102,15 +106,16 @@ def _parallel_build_hosted(c_path, out_bin, jobs=4):
             cur.append(ln)
         if cur:
             chunks.append(cur)
-        bins = [[] for _ in range(jobs)]
-        sizes = [0] * jobs
+        n_tu = max(8, jobs * 2)
+        bins = [[] for _ in range(n_tu)]
+        sizes = [0] * n_tu
         ranked = sorted(((sum(len(x) for x in c), c) for c in chunks), key=lambda t: t[0], reverse=True)
         for sz, c in ranked:
-            k = min(range(jobs), key=lambda i: sizes[i])
+            k = min(range(n_tu), key=lambda i: sizes[i])
             bins[k].extend(c)
             sizes[k] += sz
         tu_paths = []
-        for k in range(jobs):
+        for k in range(n_tu):
             tp = os.path.join(td, f"tu_{k}.c")
             with open(tp, "w", encoding="utf-8") as f:
                 f.write('#include "common.h"\n')
@@ -148,14 +153,13 @@ def rebuild():
     with open(c_path, "w", encoding="utf-8") as f:
         f.write(r.stdout)
     # Parallel 4-TU -O1 build: ~3.5 min instead of >10 min single-threaded.
-    jobs = max(1, min(4, os.cpu_count() or 1))
-    if jobs > 1:
-        cc = _parallel_build_hosted(c_path, HOSTED_BIN, jobs=jobs)
-    else:
-        cc = subprocess.run(
-            ["cc", "-O1", "-std=gnu11", "-pthread", "-o", HOSTED_BIN,
-             c_path, "-lm", "-lssl", "-lcrypto"],
-            capture_output=True, text=True, timeout=1800, check=False)
+    # QASIDA_REBUILD_JOBS caps parallel cc: 4x -O1 OOM-kills on
+    # a 6 GB machine (28 Dec 2026 rebuild).
+    jobs = max(1, min(4, os.cpu_count() or 1,
+                      int(os.environ.get("QASIDA_REBUILD_JOBS", "4"))))
+    # Always the split-TU build, even at jobs=1: the monolithic
+    # single-TU cc -O1 needs ~3 GB and OOMs beside other work.
+    cc = _parallel_build_hosted(c_path, HOSTED_BIN, jobs=jobs)
     if cc.returncode != 0:
         print(f"FAIL: cc -O1 hosted binary:\n{cc.stderr[-2000:]}")
         return False

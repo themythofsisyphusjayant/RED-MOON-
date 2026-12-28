@@ -51,7 +51,9 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-MODEL_DIR = os.path.expanduser("~/workspace/big32/tools")
+MODEL_DIR = os.environ.get(
+    "BIG32_TOOLS_DIR",
+    os.path.join(os.path.dirname(ROOT), "big32", "tools"))
 
 # (name, program, expected stdout).
 OK_CASES = [

@@ -242,6 +242,20 @@ def _compile_c(flags, output_path, c_path, *, freestanding=False,
     cc_bin = _cc()
     have_ssl = os.environ.get("QASIDA_HAVE_OPENSSL") == "1"
     no_ssl = os.environ.get("QASIDA_NO_OPENSSL") == "1"
+    if not freestanding and not have_ssl and not no_ssl:
+        # OpenSSL only when the program can reach TLS: the runtime
+        # header defines forge_http_get once; a user call site is a
+        # second occurrence. Hello world on a fresh Ubuntu (no
+        # libssl-dev) must build with just Python + a C compiler
+        # (external review, 28 Dec 2026).
+        try:
+            with open(c_path, encoding="utf-8",
+                      errors="replace") as f:
+                c_text = f.read()
+        except OSError:
+            c_text = ""
+        if c_text.count("forge_http_get(") <= 1:
+            no_ssl = True
     flags, libs, extra_link = _build_cc_link_args(
         flags, freestanding=freestanding, include_dirs=include_dirs,
         lib_dirs=lib_dirs, link_libs=link_libs,
@@ -263,8 +277,16 @@ def _compile_c(flags, output_path, c_path, *, freestanding=False,
             result = subprocess.run(base_cmd + ssl_args,
                                     capture_output=True, text=True, check=False)
             if (result.returncode != 0 and not have_ssl
-                    and "cannot find -lssl" in result.stderr):
-                result = subprocess.run(base_cmd + libs + extra_link,
+                    and ("cannot find -lssl" in result.stderr
+                         or "openssl/ssl.h" in result.stderr
+                         or "openssl/err.h" in result.stderr)):
+                # Missing headers OR libs: retry with the TLS path
+                # compiled out (https_get then fails readably at
+                # runtime instead of breaking the whole build).
+                retry_cmd = (flags + ["-DFORGE_NO_OPENSSL", "-o",
+                                      output_path, c_path]
+                             + libs + extra_link)
+                result = subprocess.run(retry_cmd,
                                         capture_output=True, text=True, check=False)
     except FileNotFoundError as err:
         raise ForgeError(

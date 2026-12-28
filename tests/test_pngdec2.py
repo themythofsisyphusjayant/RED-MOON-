@@ -27,7 +27,7 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXDIR = os.path.join(ROOT, "tests", "fixtures_png")
 FORGE_PY = os.environ.get(
-    "FORGE_PY", os.path.expanduser("~/workspace/forge-v2/forge.py"))
+    "FORGE_PY", os.path.join(ROOT, "forge.py"))
 FORGE = [sys.executable, FORGE_PY]
 FAILURES = []
 
