@@ -91,10 +91,11 @@ def c_type(t, newtype_map=None):
         return opaque_c_name(t)
     if t in C_SCALAR:
         return C_SCALAR[t]
-    from .readonly import is_readonly, readonly_inner
-    if is_readonly(t):
-        # A view shares the underlying array's C layout.
-        return c_type(readonly_inner(t), newtype_map)
+    from .readonly import is_mut_param, is_readonly, mut_inner, readonly_inner
+    if is_mut_param(t) or is_readonly(t):
+        # Mut marker / readonly view share the array C layout.
+        inner = mut_inner(t) if is_mut_param(t) else readonly_inner(t)
+        return c_type(inner, newtype_map)
     from .tuples import is_tuple_type
     if is_tuple_type(t):
         return tuple_c_name(t)

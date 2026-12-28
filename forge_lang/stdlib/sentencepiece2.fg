@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — sentencepiece-lite BPE extension (AI/ML program item 21, ext).
 // Import with: import "sentencepiece2.fg";
 // Byte-pair-encoding merge passes in pure Qasida, on top of
@@ -8,7 +9,7 @@
 // (left, right) pair with left + right. sp2_join concatenates
 // tokens with a separator.
 fn sp2_bpe(toks: [str], lefts: [str], rights: [str]) -> [str] {
-    let mut cur: [str] = toks;
+    let mut cur: [str] = copy_arr(toks);
     let mut m: int = 0;
     while m < len(lefts) {
         let l: str = lefts[m];

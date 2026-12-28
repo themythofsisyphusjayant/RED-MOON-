@@ -28,6 +28,7 @@
 // only extend the corpus, not this file's shape.
 
 import "selfhost_check.fg";
+import "copy.fg";
 
 struct HInfer {
     fn_names: [str];
@@ -1033,7 +1034,17 @@ fn infer_mangle_method(s: str, m: str) -> str {
 
 // Element type of any array spelling, sized or dynamic; readonly
 // prefix stripped first. Only call on array spellings.
+fn infer_strip_mut(t: str) -> str {
+    if starts_with(t, "mut ") {
+        return substr(t, 4, len(t) - 4);
+    }
+    return t;
+}
+
 fn infer_array_elem(t: str) -> str {
+    if starts_with(t, "mut ") {
+        return infer_array_elem(substr(t, 4, len(t) - 4));
+    }
     if starts_with(t, "readonly ") {
         return infer_array_elem(substr(t, 9, len(t) - 9));
     }
@@ -1282,7 +1293,7 @@ fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
             while j < len(n.kids) {
                 let k: Node = n.kids[j];
                 if k.kind == 43 {
-                    let one: str = k.name + ":" + k.sval;
+                    let one: str = k.name + ":" + infer_strip_mut(k.sval);
                     if enc == "" {
                         enc = one;
                     } else {
@@ -1376,7 +1387,7 @@ fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
                     let p: Node = m.kids[k];
                     // Top-500 #110: skip the @self receiver.
                     if p.kind == 43 && p.sval != "@self" {
-                        let one: str = p.name + ":" + p.sval;
+                        let one: str = p.name + ":" + infer_strip_mut(p.sval);
                         if penc == "" {
                             penc = one;
                         } else {
@@ -1415,7 +1426,7 @@ fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
                 while k < len(m.kids) {
                     let pk: Node = m.kids[k];
                     if pk.kind == 43 {
-                        let one: str = pk.name + ":" + pk.sval;
+                        let one: str = pk.name + ":" + infer_strip_mut(pk.sval);
                         if enc == "" {
                             enc = one;
                         } else {
@@ -2154,7 +2165,7 @@ fn infer_operator_ret(h: HInfer, op: str, lt: str, rt: str, kids: [Node]) -> str
 // infer map; the checker proved agreement, so the first
 // non-void type wins, "[?]" yields to a concrete array.
 fn infer_collect_rets(h: HInfer, n: Node, acc: [str]) -> [str] {
-    let mut out: [str] = acc;
+    let mut out: [str] = copy_arr(acc);
     if n.kind == 47 || n.kind == 53 {
         return out;
     }
@@ -2778,7 +2789,7 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
             if tf[0] == "1" {
                 let tparams: [str] = split(tf[3], "~");
                 let params: [str] = infer_parse_params(tf[2]);
-                let mut names: [str] = tparams;
+                let mut names: [str] = copy_arr(tparams);
                 let mut types: [str] = [];
                 let mut ti: int = 0;
                 while ti < len(tparams) {
@@ -3069,7 +3080,7 @@ fn run_infer(prog: Node) -> HInfer {
                 while j < len(n.kids) {
                     let k: Node = n.kids[j];
                     if k.kind == 43 {
-                        h = infer_declare(h, k.name, k.sval);
+                        h = infer_declare(h, k.name, infer_strip_mut(k.sval));
                     }
                     j = j + 1;
                 }
@@ -3118,7 +3129,7 @@ fn run_infer(prog: Node) -> HInfer {
                 while k < len(m.kids) {
                     let pk: Node = m.kids[k];
                     if pk.kind == 43 {
-                        h = infer_declare(h, pk.name, pk.sval);
+                        h = infer_declare(h, pk.name, infer_strip_mut(pk.sval));
                     }
                     k = k + 1;
                 }

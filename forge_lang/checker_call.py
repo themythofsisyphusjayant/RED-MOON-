@@ -12,6 +12,7 @@ from .errors import ForgeError
 from .fntypes import fn_parts, is_fn_type
 from .generics import contains_type_param, substitute_type, unify
 from .opaques import is_opaque_type
+from .readonly import strip_mut
 from .sizedarrays import is_sized_array, sized_len
 
 
@@ -741,7 +742,7 @@ class CheckerCallMixin:
                              call.line, call.col)
         if self.check_expr(call.args[0]) != "str":
             raise ForgeError("write_bytes() takes a str path", call.line, call.col)
-        if self.check_expr(call.args[1]) != "[int]":
+        if self.check_expr(call.args[1]) not in ("[int]", "readonly [int]"):
             raise ForgeError("write_bytes() takes [int] data", call.line, call.col)
         return "bool"
 
@@ -769,7 +770,7 @@ class CheckerCallMixin:
     def _check_call_run_command_argv(self, call):
         if (len(call.args) != 2
                 or self.check_expr(call.args[0]) != "str"
-                or self.check_expr(call.args[1]) != "[str]"):
+                or self.check_expr(call.args[1]) not in ("[str]", "readonly [str]")):
             raise ForgeError("run_command_argv() takes (str, [str])",
                              call.line, call.col)
         return "int"
@@ -794,7 +795,7 @@ class CheckerCallMixin:
     def _check_call_join(self, call):
         if len(call.args) != 2:
             raise ForgeError("join() takes exactly two arguments", call.line, call.col)
-        if self.check_expr(call.args[0]) != "[str]":
+        if self.check_expr(call.args[0]) not in ("[str]", "readonly [str]"):
             raise ForgeError("join() takes a [str] as its first argument",
                              call.line, call.col)
         if self.check_expr(call.args[1]) != "str":
@@ -1086,7 +1087,7 @@ class CheckerCallMixin:
                 continue
             t = self.check_expr(arg)
             if (isinstance(arg, A.Var)
-                    and self._resolve_empty(arg.name, pt)):
+                    and self._resolve_empty(arg.name, strip_mut(pt))):
                 # A concretely typed parameter constrains an
                 # unresolved array argument to the parameter type.
                 t = pt
@@ -1097,7 +1098,7 @@ class CheckerCallMixin:
                 t = filled
             if t != pt:
                 if not (isinstance(arg, A.ArrayLit) and not arg.elems and pt.startswith("[") and not (is_sized_array(pt) and sized_len(pt) > 0)) \
-                        and not self.accepts(t, pt, arg) \
+                        and not self.accepts_param(t, pt, arg) \
                         and not self._sized_literal_ok(arg, pt):
                     raise ForgeError(self._literal_fit_msg(arg, pt)
                                      or f"argument '{pn}' of '{call.name}' must be {pt}, got {t}"
@@ -1119,7 +1120,7 @@ class CheckerCallMixin:
                     if isinstance(spread_expr, A.Call):
                         spread_expr.concrete_type = filled
                     t = filled
-                if t != pt and not self.accepts(
+                if t != pt and not self.accepts_param(
                         t, pt, spread_expr):
                     raise ForgeError(
                         f"spread argument of '{call.name}' "

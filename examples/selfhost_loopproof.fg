@@ -22,6 +22,7 @@
 // checked * would trap the compiler itself on huge products).
 
 import "selfhost_parse.fg";
+import "copy.fg";
 
 // Node kinds used here (selfhost_parse.fg header):
 // 9 Block, 10 Let, 11 Assign, 12 IndexAssign, 13 FieldAssign,
@@ -1055,7 +1056,7 @@ fn fix1_collect_uses(body: Node, arr: str, ctr: str, mode: int) -> Fix1Uses {
 // Distinct Var bases of Index nodes in `body` whose index matches
 // the shape (mode as in fix1_collect_uses).
 fn fix1_candidate_rec(n: Node, ctr: str, mode: int, out: [str]) -> [str] {
-    let mut acc: [str] = out;
+    let mut acc: [str] = copy_arr(out);
     if n.kind == 32 && len(n.kids) >= 1 && n.kids[0].kind == 36 {
         let idxnode: Node = n.kids[0];
         acc = fix1_candidate_rec(idxnode.kids[1], ctr, mode, acc);
@@ -3147,7 +3148,7 @@ fn fix1_analyze_block(stmts: [Node], env0: Fix1Env, res0: Fix1Res, loops: [Node]
             res = fix1_record_run(stmt, env, res);
             res = fix1_scan_o1_cond(stmt, env, res);
             let benv: Fix1Env = fix1_body_env(stmt, stmts, pos, env);
-            let mut loops2: [Node] = loops;
+            let mut loops2: [Node] = copy_arr(loops);
             push(loops2, stmt);
             let pair: Fix1Pair = fix1_analyze_block(stmt.kids[1].kids, benv, res, loops2);
             res = pair.res;
@@ -3158,7 +3159,7 @@ fn fix1_analyze_block(stmts: [Node], env0: Fix1Env, res0: Fix1Res, loops: [Node]
             // Fix 2 (b): entry verdict for the For loop.
             res = fix1_record_run(stmt, env, res);
             let benv: Fix1Env = fix1_body_env(stmt, stmts, pos, env);
-            let mut loops2: [Node] = loops;
+            let mut loops2: [Node] = copy_arr(loops);
             push(loops2, stmt);
             let pair: Fix1Pair = fix1_analyze_block(stmt.kids[1].kids, benv, res, loops2);
             res = pair.res;
@@ -3930,7 +3931,7 @@ fn fix1_ivdep_loop_ok(loop_node: Node, fresh: [str], fn_node: Node) -> bool {
 
 // Walk n; append (line, col) of each eligible While node to out.
 fn fix1_ivdep_collect(n: Node, fresh: [str], fn_node: Node, out0: [int]) -> [int] {
-    let mut out: [int] = out0;
+    let mut out: [int] = copy_arr(out0);
     if n.kind == 15 && fix1_ivdep_loop_ok(n, fresh, fn_node) {
         push(out, n.line);
         push(out, n.col);

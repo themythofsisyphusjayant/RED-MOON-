@@ -1,3 +1,4 @@
+import "copy.fg";
 // Tiny GPT, trained for real in Qasida.
 // Text: "hello world hello qasida" (26 chars, 12-char vocab).
 // Model: 1 block, 1 head, d=8, hidden=16, tied head, 776 params.
@@ -22,7 +23,7 @@ fn build_tape(params: [float]) -> Ag {
 }
 
 fn gen_text(params: [float], ctx0: [int], vocab: str, steps: int, sampled: bool) -> str {
-    let mut ctx: [int] = ctx0;
+    let mut ctx: [int] = copy_arr(ctx0);
     let mut gen: str = char_decode(ctx0, vocab);
     let mut seed: int = 123;
     let mut step: int = 0;

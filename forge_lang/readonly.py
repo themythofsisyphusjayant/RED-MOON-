@@ -9,13 +9,16 @@ sized with the same length); a view never coerces back to a
 mutable array, and kinds never mix.
 
 v1 semantics, all checked:
-- Shallow: the restriction is on the handle, not the data. The
-  underlying array is shared (the same refcounted buffer), so
-  mutations through the original mutable handle are visible
-  through the view, and elements retrieved from a view of
-  nested arrays are themselves mutable. Deep immutability is a
-  later slice (it needs readonly propagation through element
-  types).
+- The underlying array is shared (the same refcounted buffer),
+  so mutations through the original mutable handle are visible
+  through the view. Array elements retrieved from a view are
+  themselves readonly views (deep for arrays); struct elements
+  are copies, as everywhere in Qasida.
+- Explicit mut parameters: `fn f(mut xs: [int])` may write
+  through xs; a plain `[int]` parameter binds as a readonly
+  view inside the body, so mutation through a call is visible
+  in the signature, never hidden. The spelling is stored as
+  the type prefix "mut " (like "readonly ").
 - Representation is the existing heap array: like sized arrays,
   the view is a type-level contract over shared runtime.
 - v1 limits: readonly applies to array types only (strings are
@@ -24,6 +27,65 @@ v1 semantics, all checked:
 """
 
 PREFIX = "readonly "
+MUT_PREFIX = "mut "
+
+
+def is_mut_param(t):
+    """True for a 'mut [T]' parameter type spelling (explicit
+    mut parameter: the callee may write through the array)."""
+    return isinstance(t, str) and t.startswith(MUT_PREFIX)
+
+
+def mut_inner(t):
+    return t[len(MUT_PREFIX):]
+
+
+def strip_mut(t):
+    return mut_inner(t) if is_mut_param(t) else t
+
+
+def strip_mut_params(program):
+    """Remove the mut marker from every parameter type in a
+    program (checker-only semantics; called after checking,
+    before infer/codegen, so downstream sees plain types)."""
+    seen = set()
+
+    def walk(node):
+        if id(node) in seen or not hasattr(node, "__dict__"):
+            return
+        seen.add(id(node))
+        params = getattr(node, "params", None)
+        if isinstance(params, list) and params and all(
+                isinstance(p, tuple) and len(p) == 2
+                and isinstance(p[1], str) for p in params):
+            node.params = [(n, strip_mut(t)) for n, t in params]
+        for v in vars(node).values():
+            if isinstance(v, list):
+                for item in v:
+                    walk(item)
+            elif isinstance(v, dict):
+                for item in v.values():
+                    walk(item)
+            else:
+                walk(v)
+
+    walk(program)
+
+
+def param_binding_type(t, variadic=False):
+    """Type a parameter is bound as inside the callee body.
+    A non-mut array parameter is a readonly view (deep: its
+    array elements are readonly too, via elem_type); a mut
+    array parameter binds as the plain mutable array. The
+    variadic pack is a fresh caller-built array, so it binds
+    mutable. Everything else binds as declared."""
+    if is_mut_param(t):
+        return mut_inner(t)
+    if variadic:
+        return t
+    if isinstance(t, str) and t.startswith("[") and t.endswith("]"):
+        return PREFIX + t
+    return t
 
 
 def is_readonly(t):

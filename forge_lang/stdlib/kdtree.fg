@@ -1,3 +1,4 @@
+import "copy.fg";
 struct Kd {
     xs: [float];
     ys: [float];
@@ -29,7 +30,7 @@ fn kd_build_rec(tin: Kd, idx: [int], lo: int, hi: int, depth: int) -> Kd {
         return t;
     }
     let axis: int = depth % 2;
-    let mut s: [int] = idx;
+    let mut s: [int] = copy_arr(idx);
     let mut i: int = lo + 1;
     while i <= hi {
         let key: int = s[i];
@@ -71,7 +72,7 @@ fn kdtree_build(xs: [float], ys: [float]) -> Kd {
         push(idx, i);
         i = i + 1;
     }
-    let mut t: Kd = Kd { xs: xs, ys: ys, pt: [], axis: [], left: [], right: [], root: -1, n: len(xs), last: -1 };
+    let mut t: Kd = Kd { xs: copy_arr(xs), ys: copy_arr(ys), pt: [], axis: [], left: [], right: [], root: -1, n: len(xs), last: -1 };
     t = kd_build_rec(t, idx, 0, len(xs) - 1, 0);
     t.root = t.last;
     return t;

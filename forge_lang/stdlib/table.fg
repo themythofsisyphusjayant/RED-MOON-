@@ -1,3 +1,4 @@
+import "copy.fg";
 // Forge Table stdlib: a tiny relational table (not SQL).
 // Import with: import "table.fg";
 // Rows are flattened into one [str] array: row i, column j lives
@@ -11,7 +12,7 @@ struct Table {
 }
 
 fn table_new(cols: [str]) -> Table {
-    return Table { cols: cols, rows: [], ncols: len(cols) };
+    return Table { cols: copy_arr(cols), rows: [], ncols: len(cols) };
 }
 
 fn table_col_index(t: Table, col: str) -> int {

@@ -64,7 +64,7 @@ fn dma_copy(mem: [int]) -> [int] {
 
 fn dma_transfer(d: DmaDesc, mem: [int]) -> (bool, [int]) {
     if !dma_valid(d, len(mem)) {
-        return (false, mem);
+        return (false, dma_copy(mem));
     }
     let mut out: [int] = dma_copy(mem);
     let mut i: int = 0;
@@ -77,7 +77,7 @@ fn dma_transfer(d: DmaDesc, mem: [int]) -> (bool, [int]) {
 
 fn dma_fill(d: DmaDesc, mem: [int], val: int) -> (bool, [int]) {
     if d.dst < 0 || d.len <= 0 || d.dst + d.len > len(mem) {
-        return (false, mem);
+        return (false, dma_copy(mem));
     }
     let mut out: [int] = dma_copy(mem);
     let mut i: int = 0;

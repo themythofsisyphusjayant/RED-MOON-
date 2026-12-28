@@ -1,3 +1,4 @@
+import "copy.fg";
 // Top-500 #56: documented errors in signatures (Java checked, softened).
 // Import with: import "errdoc.fg";
 //   let reg = errdoc_new();
@@ -33,7 +34,7 @@ fn errdoc_new() -> ErrDoc {
 fn doc_register(reg: ErrDoc, name: str, errors: [str]) -> ErrDoc {
     let mut out = reg;
     push(out.names, name);
-    push(out.errors, errors);
+    push(out.errors, copy_arr(errors));
     return out;
 }
 

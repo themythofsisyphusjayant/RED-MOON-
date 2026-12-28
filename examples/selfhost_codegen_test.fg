@@ -24,6 +24,7 @@
 // table. Files without imports behave exactly as before.
 
 import "selfhost_check.fg";
+import "copy.fg";
 import "selfhost_infer.fg";
 import "selfhost_codegen.fg";
 
@@ -101,7 +102,7 @@ fn collect_imports(src: str, seen0: [str], dir: str) -> [str] {
     let lx: LexOut = lex(src);
     let hp: HParser = HParser { kinds: lx.kinds, texts: lx.texts, lines: lx.lines, cols: lx.cols, pos: 0, has_nul: lx.has_nul, async_ret: "", async_counter: 0 };
     let prog: POut = parse_program(hp);
-    let mut seen: [str] = seen0;
+    let mut seen: [str] = copy_arr(seen0);
     let mut out: [str] = [];
     let mut i: int = 0;
     while i < len(prog.n.kids) {
@@ -175,7 +176,7 @@ fn main() -> int {
         i = i + 1;
     }
     let mut merged: Node = prog.n;
-    merged.kids = kids;
+    merged.kids = copy_arr(kids);
     let ok: bool = check_program(merged, freestanding, [], false, false, false, false, false, false, "native", "safe", false);
     if !ok {
         println("CHECK FAIL");

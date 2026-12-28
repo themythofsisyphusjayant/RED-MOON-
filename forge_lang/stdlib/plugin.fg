@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — plugin systems (Top-500 #297).
 // Import with: import "plugin.fg";
 // Loadable extensions: a registry of plugins, each with
@@ -24,7 +25,7 @@ fn pl_new() -> Plugins {
 
 fn pl_register(p: Plugins, name: str, version: str, provides: [str]) -> Plugins {
     let mut m: Plugins = p;
-    push(m.items, Plugin { name: name, version: version, provides: provides, loaded: false });
+    push(m.items, Plugin { name: name, version: version, provides: copy_arr(provides), loaded: false });
     return m;
 }
 

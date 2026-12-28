@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — kernel core dumps (Top-500 #390).
 // Import with: import "coredump.fg";
 // Freestanding-friendly QCD1 format writer (pure int arrays):
@@ -5,7 +6,7 @@
 // byte-sum checksum. Reader: tools/read_coredump.py.
 
 fn cd_push_u32(out: [int], v: int) -> [int] {
-    let mut m: [int] = out;
+    let mut m: [int] = copy_arr(out);
     push(m, v % 256);
     push(m, v / 256 % 256);
     push(m, v / 65536 % 256);

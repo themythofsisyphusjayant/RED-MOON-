@@ -99,7 +99,7 @@ fn c3_get(doc: [[str]], row: int, col: int) -> str {
     if row < 0 || row >= len(doc) {
         return "";
     }
-    let r: [str] = doc[row];
+    let r: readonly [str] = doc[row];
     if col < 0 || col >= len(r) {
         return "";
     }
@@ -110,7 +110,7 @@ fn c3_col_by_header(doc: [[str]], header: str, row: int) -> str {
     if len(doc) == 0 {
         return "";
     }
-    let head: [str] = doc[0];
+    let head: readonly [str] = doc[0];
     let mut idx: int = -1;
     let mut i: int = 0;
     while i < len(head) {
@@ -158,7 +158,7 @@ fn c3_write_doc(doc: [[str]]) -> str {
         if i > 0 {
             out = out + "\n";
         }
-        let row: [str] = doc[i];
+        let row: readonly [str] = doc[i];
         let mut j: int = 0;
         while j < len(row) {
             if j > 0 {

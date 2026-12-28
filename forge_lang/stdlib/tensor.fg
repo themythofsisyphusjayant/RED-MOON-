@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — Tensor stdlib (Mojo-level ML, step 1).
 // Import with: import "tensor.fg";
 // A Tensor is a flat row-major [float] plus its shape. There are no
@@ -29,7 +30,7 @@ fn tensor_new(shape: [int], fill: float) -> Tensor {
         push(data, fill);
         i = i + 1;
     }
-    return Tensor { data: data, shape: shape };
+    return Tensor { data: data, shape: copy_arr(shape) };
 }
 
 fn tensor_zeros(shape: [int]) -> Tensor {
@@ -44,7 +45,7 @@ fn tensor_from(shape: [int], data: [float]) -> Tensor {
     if len(data) != tensor_numel(shape) {
         fail("tensor_from: data length must match shape");
     }
-    return Tensor { data: data, shape: shape };
+    return Tensor { data: copy_arr(data), shape: copy_arr(shape) };
 }
 
 fn tensor_flat_index(shape: [int], idx: [int]) -> int {
@@ -179,7 +180,7 @@ fn tensor_reshape(t: Tensor, shape: [int]) -> Tensor {
     if tensor_numel(shape) != len(t.data) {
         fail("tensor_reshape: new shape must have the same number of elements");
     }
-    return Tensor { data: t.data, shape: shape };
+    return Tensor { data: t.data, shape: copy_arr(shape) };
 }
 
 fn tensor_flatten(t: Tensor) -> Tensor {

@@ -6,6 +6,23 @@ release — the documented language surface will not break
 without a major version bump (see docs/STABILITY.md).
 0.x releases were pre-stable; breaking changes were possible then.
 
+## Unreleased
+
+- Explicit `mut` parameters: a plain array parameter now binds
+  as a readonly view inside the callee in both compilers;
+  write-through must be declared `fn poke(mut xs: [int])`.
+  Alias, `push`, nested-element, return, annotated-alias and
+  struct-field-store routes cannot launder a readonly
+  parameter back to mutable, and a readonly view cannot be
+  passed to a `mut` parameter. New stdlib `copy.fg`
+  (`copy_arr`) for the copy-then-change pattern; stdlib,
+  examples and the self-hosting compiler migrated (copy at
+  escape/append sites, `mut` for deliberate out-parameters
+  and shared ownership). Struct fields remain shallow.
+  Regression: `tests/test_mut_params_v1.py`. This is a
+  breaking change for programs that mutated array parameters
+  without declaring it.
+
 ## 3.0.1 — 2026-12-28
 
 Patch release. Fixes defects found by the external validation

@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — rich test kit (Top-500 #301).
 // Import with: import "testkit.fg";
 // Grows unittest.fg (bare counts) with named cases, richer
@@ -118,7 +119,7 @@ fn tk_summary(t: Tk) -> str {
 }
 
 fn fx_new(name: str, vals: [int]) -> Fx {
-    return Fx { name: name, vals: vals };
+    return Fx { name: name, vals: copy_arr(vals) };
 }
 
 fn fx_vals(f: Fx) -> [int] {

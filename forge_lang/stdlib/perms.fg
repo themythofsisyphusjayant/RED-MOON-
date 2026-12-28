@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — sandboxing flags (Top-500 #445).
 // Import with: import "perms.fg";
 // Permission flags for file and network access: a Perms value
@@ -15,7 +16,7 @@ struct Perms {
 }
 
 fn perms_new(read: bool, write: bool, net: bool, roots: [str]) -> Perms {
-    return Perms { read: read, write: write, net: net, roots: roots };
+    return Perms { read: read, write: write, net: net, roots: copy_arr(roots) };
 }
 
 fn perms_under_roots(p: Perms, path: str) -> bool {

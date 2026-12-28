@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — neural-network library (Mojo-level ML, step 2).
 // Import with: import "nn.fg";
 // Building blocks, not a framework: Linear, LayerNorm, single-head
@@ -232,7 +233,7 @@ fn optim_new(params: [float]) -> OptimState {
         push(m, 0.0);
         push(v, 0.0);
     }
-    return OptimState { params: params, m: m, v: v, step: 0 };
+    return OptimState { params: copy_arr(params), m: m, v: v, step: 0 };
 }
 
 fn adam_step(state: OptimState, grads: [float], lr: float, beta1: float, beta2: float, eps: float) -> OptimState {

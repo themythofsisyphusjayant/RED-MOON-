@@ -1,3 +1,4 @@
+import "copy.fg";
 // jpeg.fg — baseline JPEG decoder in pure Qasida.
 // Import with: import "jpeg.fg";
 // Decodes baseline DCT JPEGs (SOF0, 8-bit, Huffman-coded) and
@@ -147,7 +148,7 @@ fn jpg_empty_huff() -> Huff {
         i = i + 1;
     }
     let syms: [int] = [];
-    return Huff { counts: counts, syms: syms, first: first, off: off };
+    return Huff { counts: copy_arr(counts), syms: copy_arr(syms), first: first, off: off };
 }
 
 // Build first-code / first-symbol tables from DHT counts+symbols.
@@ -171,7 +172,7 @@ fn huff_build(counts: [int], syms: [int]) -> Huff {
         code = (code + counts[l - 1]) << 1;
         l = l + 1;
     }
-    return Huff { counts: counts, syms: syms, first: first, off: off };
+    return Huff { counts: copy_arr(counts), syms: copy_arr(syms), first: first, off: off };
 }
 
 // ---- bit reader: MSB first, 0xFF00 stuffing skipped ----

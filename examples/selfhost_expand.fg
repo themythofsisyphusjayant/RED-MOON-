@@ -10,6 +10,7 @@
 // full design and named v1 limits.
 
 import "selfhost_lex.fg";
+import "copy.fg";
 
 // Token kinds match selfhost_lex.fg: 0 INT, 1 FLOAT, 2 STR,
 // 3 IDENT, 4 KEYWORD, 5 OP.
@@ -803,14 +804,14 @@ fn exp_state_new() -> ExpState {
     };
 }
 
-fn exp_fresh(box: [ExpState], base: str) -> str {
+fn exp_fresh(mut box: [ExpState], base: str) -> str {
     let mut st: ExpState = box[0];
     st.counter = st.counter + 1;
     box[0] = st;
     return "__exp_" + base + "_" + qasida_itoa(st.counter);
 }
 
-fn exp_claim_name(box: [ExpState], name: str, kind: str, toks: ExpTok, i: int) {
+fn exp_claim_name(mut box: [ExpState], name: str, kind: str, toks: ExpTok, i: int) {
     let st: ExpState = box[0];
     let mut k: int = 0;
     while k < len(st.macros) {
@@ -1037,7 +1038,7 @@ fn exp_ev_peek(ev: ExpEval) -> int {
     return ev.pos;
 }
 
-fn exp_ev_step(box: [ExpState], toks: ExpTok, i: int) {
+fn exp_ev_step(mut box: [ExpState], toks: ExpTok, i: int) {
     let mut st: ExpState = box[0];
     st.steps = st.steps + 1;
     box[0] = st;
@@ -1046,7 +1047,7 @@ fn exp_ev_step(box: [ExpState], toks: ExpTok, i: int) {
     }
 }
 
-fn exp_ev_expect_op(ebox: [ExpEval], text: str) {
+fn exp_ev_expect_op(mut ebox: [ExpEval], text: str) {
     let mut ev: ExpEval = ebox[0];
     if !exp_is_op(ev.toks, ev.pos, text) {
         exp_error("compile-time: expected '" + text + "', got '" + exp_text_at(ev.toks, ev.pos) + "'", ev.toks, ev.pos);
@@ -1055,7 +1056,7 @@ fn exp_ev_expect_op(ebox: [ExpEval], text: str) {
     ebox[0] = ev;
 }
 
-fn exp_exec_block(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
+fn exp_exec_block(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpFlow {
     while true {
         let ev: ExpEval = ebox[0];
         if ev.pos >= len(ev.toks.t) {
@@ -1078,7 +1079,7 @@ fn exp_exec_block(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
     return ExpFlow { flow: 0, val: exp_val_void() };
 }
 
-fn exp_exec_scoped_block(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
+fn exp_exec_scoped_block(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpFlow {
     exp_ev_expect_op(ebox, "{");
     let saved: [str] = ebox[0].env.names;
     let result: ExpFlow = exp_exec_block(box, ebox);
@@ -1101,7 +1102,7 @@ fn exp_exec_scoped_block(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
     return result;
 }
 
-fn exp_skip_block(ebox: [ExpEval]) {
+fn exp_skip_block(mut ebox: [ExpEval]) {
     let mut ev: ExpEval = ebox[0];
     if !exp_is_op(ev.toks, ev.pos, "{") {
         exp_error("compile-time: expected '{'", ev.toks, ev.pos);
@@ -1119,7 +1120,7 @@ fn exp_skip_block(ebox: [ExpEval]) {
     ebox[0] = ev;
 }
 
-fn exp_skip_if(ebox: [ExpEval]) {
+fn exp_skip_if(mut ebox: [ExpEval]) {
     let mut ev: ExpEval = ebox[0];
     ev.pos = ev.pos + 1;
     ebox[0] = ev;
@@ -1155,7 +1156,7 @@ fn exp_skip_if(ebox: [ExpEval]) {
     }
 }
 
-fn exp_exec_if(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
+fn exp_exec_if(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpFlow {
     let mut ev: ExpEval = ebox[0];
     ev.pos = ev.pos + 1;
     ebox[0] = ev;
@@ -1192,7 +1193,7 @@ fn exp_exec_if(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
     return ExpFlow { flow: 0, val: exp_val_void() };
 }
 
-fn exp_exec_for(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
+fn exp_exec_for(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpFlow {
     let start_tok: int = ebox[0].pos;
     let mut ev: ExpEval = ebox[0];
     ev.pos = ev.pos + 1;
@@ -1277,7 +1278,7 @@ fn exp_exec_for(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
     return ExpFlow { flow: 0, val: exp_val_void() };
 }
 
-fn exp_skip_type(ebox: [ExpEval]) {
+fn exp_skip_type(mut ebox: [ExpEval]) {
     let mut depth: int = 0;
     while true {
         let ev: ExpEval = ebox[0];
@@ -1307,7 +1308,7 @@ fn exp_skip_type(ebox: [ExpEval]) {
     }
 }
 
-fn exp_exec_stmt(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
+fn exp_exec_stmt(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpFlow {
     exp_ev_step(box, ebox[0].toks, ebox[0].pos);
     let ev: ExpEval = ebox[0];
     let pos: int = ev.pos;
@@ -1466,11 +1467,11 @@ fn exp_exec_stmt(box: [ExpState], ebox: [ExpEval]) -> ExpFlow {
     return ExpFlow { flow: 1, val: val5 };
 }
 
-fn exp_eval_expr(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+fn exp_eval_expr(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpVal {
     return exp_eval_or(box, ebox);
 }
 
-fn exp_eval_or(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+fn exp_eval_or(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpVal {
     let mut val: ExpVal = exp_eval_and(box, ebox);
     while exp_is_op(ebox[0].toks, ebox[0].pos, "||") {
         let pos: int = ebox[0].pos;
@@ -1486,7 +1487,7 @@ fn exp_eval_or(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
     return val;
 }
 
-fn exp_eval_and(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+fn exp_eval_and(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpVal {
     let mut val: ExpVal = exp_eval_cmp(box, ebox);
     while exp_is_op(ebox[0].toks, ebox[0].pos, "&&") {
         let pos: int = ebox[0].pos;
@@ -1502,7 +1503,7 @@ fn exp_eval_and(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
     return val;
 }
 
-fn exp_eval_cmp(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+fn exp_eval_cmp(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpVal {
     let mut val: ExpVal = exp_eval_add(box, ebox);
     while true {
         let ev: ExpEval = ebox[0];
@@ -1523,7 +1524,7 @@ fn exp_eval_cmp(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
     return val;
 }
 
-fn exp_eval_add(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+fn exp_eval_add(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpVal {
     let mut val: ExpVal = exp_eval_mul(box, ebox);
     while exp_is_op(ebox[0].toks, ebox[0].pos, "+") || exp_is_op(ebox[0].toks, ebox[0].pos, "-") {
         let pos: int = ebox[0].pos;
@@ -1537,7 +1538,7 @@ fn exp_eval_add(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
     return val;
 }
 
-fn exp_eval_mul(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+fn exp_eval_mul(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpVal {
     let mut val: ExpVal = exp_eval_unary(box, ebox);
     while exp_is_op(ebox[0].toks, ebox[0].pos, "*") || exp_is_op(ebox[0].toks, ebox[0].pos, "/") || exp_is_op(ebox[0].toks, ebox[0].pos, "%") {
         let pos: int = ebox[0].pos;
@@ -1551,7 +1552,7 @@ fn exp_eval_mul(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
     return val;
 }
 
-fn exp_eval_unary(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+fn exp_eval_unary(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpVal {
     let ev: ExpEval = ebox[0];
     if exp_is_op(ev.toks, ev.pos, "!") {
         let mut cur: ExpEval = ev;
@@ -1579,7 +1580,7 @@ fn exp_eval_unary(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
     return exp_eval_postfix(box, ebox);
 }
 
-fn exp_eval_postfix(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+fn exp_eval_postfix(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpVal {
     let mut val: ExpVal = exp_eval_primary(box, ebox);
     while exp_is_op(ebox[0].toks, ebox[0].pos, "[") {
         let pos: int = ebox[0].pos;
@@ -1609,7 +1610,7 @@ fn exp_eval_postfix(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
     return val;
 }
 
-fn exp_eval_primary(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
+fn exp_eval_primary(mut box: [ExpState], mut ebox: [ExpEval]) -> ExpVal {
     exp_ev_step(box, ebox[0].toks, ebox[0].pos);
     let ev: ExpEval = ebox[0];
     let pos: int = ev.pos;
@@ -1688,7 +1689,7 @@ fn exp_eval_primary(box: [ExpState], ebox: [ExpEval]) -> ExpVal {
     return exp_val_void();
 }
 
-fn exp_eval_call(box: [ExpState], ebox: [ExpEval], name: str, pos: int) -> ExpVal {
+fn exp_eval_call(mut box: [ExpState], mut ebox: [ExpEval], name: str, pos: int) -> ExpVal {
     exp_ev_expect_op(ebox, "(");
     let mut args: [ExpVal] = [];
     if !exp_is_op(ebox[0].toks, ebox[0].pos, ")") {
@@ -1793,7 +1794,7 @@ fn exp_is_ct_builtin(name: str) -> bool {
     return name == "len" || name == "upper" || name == "lower" || name == "trim" || name == "substr" || name == "itoa" || name == "parse_int";
 }
 
-fn exp_call_ct(box: [ExpState], name: str, args: [ExpVal], toks: ExpTok, pos: int, depth: int) -> ExpVal {
+fn exp_call_ct(mut box: [ExpState], name: str, args: [ExpVal], toks: ExpTok, pos: int, depth: int) -> ExpVal {
     if depth > 256 {
         exp_error("compile-time recursion depth limit (256) exceeded", toks, pos);
     }
@@ -1897,7 +1898,7 @@ fn exp_call_builtin(name: str, args: [ExpVal], toks: ExpTok, pos: int) -> ExpVal
     return exp_val_int(parse_int(text));
 }
 
-fn exp_eval_tokens(box: [ExpState], toks: ExpTok, env: ExpEnv) -> ExpVal {
+fn exp_eval_tokens(mut box: [ExpState], toks: ExpTok, env: ExpEnv) -> ExpVal {
     let mut ebox: [ExpEval] = [ExpEval { toks: toks, pos: 0, env: env, depth: 0 }];
     let val: ExpVal = exp_eval_expr(box, ebox);
     if ebox[0].pos != len(toks.t) {
@@ -1911,7 +1912,7 @@ struct ExpTry {
     val: ExpVal;
 }
 
-fn exp_try_eval(box: [ExpState], toks: ExpTok) -> ExpTry {
+fn exp_try_eval(mut box: [ExpState], toks: ExpTok) -> ExpTry {
     let st: ExpState = box[0];
     let mut i: int = 0;
     while i < len(toks.t) {
@@ -2158,7 +2159,7 @@ fn exp_template_locals(tmpl: ExpTok) -> [str] {
     return names;
 }
 
-fn exp_expand_template(box: [ExpState], tmpl: ExpTok, bindings: ExpBindings, owner: str) -> ExpTok {
+fn exp_expand_template(mut box: [ExpState], tmpl: ExpTok, bindings: ExpBindings, owner: str) -> ExpTok {
     let locals: [str] = exp_template_locals(tmpl);
     let mut renamed: [str] = [];
     let mut k: int = 0;
@@ -2214,7 +2215,7 @@ fn exp_expand_template(box: [ExpState], tmpl: ExpTok, bindings: ExpBindings, own
     return out;
 }
 
-fn exp_validate_ct_body(box: [ExpState], body: ExpTok, owner: str, allow_string_builtins: bool) {
+fn exp_validate_ct_body(mut box: [ExpState], body: ExpTok, owner: str, allow_string_builtins: bool) {
     let st: ExpState = box[0];
     let mut i: int = 0;
     while i < len(body.t) {
@@ -2416,7 +2417,7 @@ fn exp_decl_body(seg: ExpTok, what: str) -> ExpTok {
     return exp_tok_slice(seg, brace + 1, close);
 }
 
-fn exp_register_macro(box: [ExpState], seg: ExpTok) {
+fn exp_register_macro(mut box: [ExpState], seg: ExpTok) {
     let name: str = seg.t[1];
     exp_claim_name(box, name, "macro", seg, 0);
     let mut arms: [ExpMacroArm] = [];
@@ -2518,7 +2519,7 @@ fn exp_register_macro(box: [ExpState], seg: ExpTok) {
     box[0] = st;
 }
 
-fn exp_register_proc(box: [ExpState], seg: ExpTok) {
+fn exp_register_proc(mut box: [ExpState], seg: ExpTok) {
     let name: str = seg.t[1];
     exp_claim_name(box, name, "proc_macro", seg, 0);
     if len(seg.t) < 3 || !exp_is_op(seg, 2, "(") {
@@ -2551,7 +2552,7 @@ fn exp_register_proc(box: [ExpState], seg: ExpTok) {
     box[0] = st;
 }
 
-fn exp_register_syntax(box: [ExpState], seg: ExpTok) {
+fn exp_register_syntax(mut box: [ExpState], seg: ExpTok) {
     let name: str = seg.t[1];
     exp_claim_name(box, name, "syntax", seg, 0);
     let body: ExpTok = exp_decl_body(seg, "syntax '" + name + "'");
@@ -2572,7 +2573,7 @@ fn exp_register_syntax(box: [ExpState], seg: ExpTok) {
     box[0] = st;
 }
 
-fn exp_register_mixin(box: [ExpState], seg: ExpTok) {
+fn exp_register_mixin(mut box: [ExpState], seg: ExpTok) {
     let name: str = seg.t[1];
     exp_claim_name(box, name, "mixin", seg, 0);
     let body: ExpTok = exp_decl_body(seg, "mixin '" + name + "'");
@@ -2631,7 +2632,7 @@ fn exp_register_mixin(box: [ExpState], seg: ExpTok) {
     box[0] = st;
 }
 
-fn exp_register_module(box: [ExpState], seg: ExpTok) {
+fn exp_register_module(mut box: [ExpState], seg: ExpTok) {
     let name: str = seg.t[1];
     exp_claim_name(box, name, "module", seg, 0);
     let body: ExpTok = exp_decl_body(seg, "module '" + name + "'");
@@ -2687,7 +2688,7 @@ fn exp_register_module(box: [ExpState], seg: ExpTok) {
     box[0] = st;
 }
 
-fn exp_register_sig(box: [ExpState], seg: ExpTok) {
+fn exp_register_sig(mut box: [ExpState], seg: ExpTok) {
     if len(seg.t) < 3 || !exp_is_id(seg, 2, "") {
         exp_error("module type needs a name", seg, 0);
     }
@@ -2766,7 +2767,7 @@ fn exp_register_sig(box: [ExpState], seg: ExpTok) {
     box[0] = st;
 }
 
-fn exp_rewrite_struct_mixins(box: [ExpState], sd: ExpStructDecl, remaining: ExpTok) -> ExpTok {
+fn exp_rewrite_struct_mixins(mut box: [ExpState], sd: ExpStructDecl, remaining: ExpTok) -> ExpTok {
     let body: ExpTok = sd.body;
     let mut items: [ExpTok] = [];
     let mut cur: ExpTok = exp_tok_new();
@@ -2886,7 +2887,7 @@ fn exp_rewrite_struct_mixins(box: [ExpState], sd: ExpStructDecl, remaining: ExpT
     return out;
 }
 
-fn exp_generate_mixins(box: [ExpState], impls: [ExpImpl]) {
+fn exp_generate_mixins(mut box: [ExpState], impls: [ExpImpl]) {
     let st: ExpState = box[0];
     let mut gen: ExpTok = st.generated;
     let mut k: int = 0;
@@ -3068,7 +3069,7 @@ fn exp_check_const_type(name: str, type_toks: ExpTok, val: ExpVal, toks: ExpTok,
     }
 }
 
-fn exp_generate_modules(box: [ExpState]) {
+fn exp_generate_modules(mut box: [ExpState]) {
     let st: ExpState = box[0];
     let mut gen: ExpTok = st.generated;
     let mut s: int = 0;
@@ -3268,7 +3269,7 @@ struct ExpPendingBox {
     items: [ExpPendingConst];
 }
 
-fn exp_extract_decls(box: [ExpState], toks: ExpTok) -> ExpTok {
+fn exp_extract_decls(mut box: [ExpState], toks: ExpTok) -> ExpTok {
     let spans: ExpSpans = exp_top_level_items(toks);
     let mut impls: [ExpImpl] = [];
     let mut s: int = 0;
@@ -3378,7 +3379,7 @@ fn exp_extract_decls(box: [ExpState], toks: ExpTok) -> ExpTok {
     return remaining;
 }
 
-fn exp_extract_one(box: [ExpState], seg: ExpTok, pending_box: [ExpPendingBox], remaining: ExpTok) -> ExpTok {
+fn exp_extract_one(mut box: [ExpState], seg: ExpTok, mut pending_box: [ExpPendingBox], remaining: ExpTok) -> ExpTok {
     if len(seg.t) == 0 {
         return remaining;
     }
@@ -3677,7 +3678,7 @@ fn exp_scope_new(depth: int, ret: str) -> ExpScope {
     };
 }
 
-fn exp_rw_splice(box: [ExpState], rbox: [ExpRewriter], start: int, end: int, new_toks: ExpTok) {
+fn exp_rw_splice(mut box: [ExpState], mut rbox: [ExpRewriter], start: int, end: int, new_toks: ExpTok) {
     let mut rw: ExpRewriter = rbox[0];
     let mut out: ExpTok = exp_tok_slice(rw.toks, 0, start);
     out = exp_tok_extend(out, new_toks);
@@ -3716,7 +3717,7 @@ fn exp_rw_lookup_var(rw: ExpRewriter, name: str) -> str {
     return "";
 }
 
-fn exp_rw_lookup_module_var(box: [ExpState], rw: ExpRewriter, name: str) -> str {
+fn exp_rw_lookup_module_var(mut box: [ExpState], rw: ExpRewriter, name: str) -> str {
     let st: ExpState = box[0];
     let mut s: int = len(rw.scopes) - 1;
     while s >= 0 {
@@ -3739,7 +3740,7 @@ fn exp_rw_lookup_module_var(box: [ExpState], rw: ExpRewriter, name: str) -> str 
     return "";
 }
 
-fn exp_rw_run(box: [ExpState], toks: ExpTok) -> ExpTok {
+fn exp_rw_run(mut box: [ExpState], toks: ExpTok) -> ExpTok {
     let mut rbox: [ExpRewriter] = [ExpRewriter {
         toks: toks, i: 0, depth: 0, scopes: [], expansions: 0
     }];
@@ -3768,14 +3769,14 @@ fn exp_rw_run(box: [ExpState], toks: ExpTok) -> ExpTok {
     return rbox[0].toks;
 }
 
-fn exp_rw_advance(rbox: [ExpRewriter]) -> bool {
+fn exp_rw_advance(mut rbox: [ExpRewriter]) -> bool {
     let mut rw: ExpRewriter = rbox[0];
     rw.i = rw.i + 1;
     rbox[0] = rw;
     return true;
 }
 
-fn exp_rw_try(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_try(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let i: int = rw.i;
@@ -3887,7 +3888,7 @@ fn exp_rw_try(box: [ExpState], rbox: [ExpRewriter]) -> bool {
     return false;
 }
 
-fn exp_rw_forget_var(rbox: [ExpRewriter], name: str) {
+fn exp_rw_forget_var(mut rbox: [ExpRewriter], name: str) {
     let mut rw: ExpRewriter = rbox[0];
     if len(rw.scopes) == 0 {
         push(rw.scopes, exp_scope_new(0, ""));
@@ -3953,7 +3954,7 @@ fn exp_scope_remove_var(sc: ExpScope, name: str) -> ExpScope {
     return out;
 }
 
-fn exp_rw_fn_scope(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_fn_scope(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let mut j: int = rw.i + 1;
@@ -4019,7 +4020,7 @@ fn exp_rw_fn_scope(box: [ExpState], rbox: [ExpRewriter]) -> bool {
     return true;
 }
 
-fn exp_rw_record_let(box: [ExpState], rbox: [ExpRewriter]) {
+fn exp_rw_record_let(mut box: [ExpState], mut rbox: [ExpRewriter]) {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let mut j: int = rw.i + 1;
@@ -4159,7 +4160,7 @@ fn exp_lex_code(text: str) -> ExpTok {
     return out;
 }
 
-fn exp_rw_splice_form(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_splice_form(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let mut j: int = rw.i + 1;
@@ -4227,7 +4228,7 @@ fn exp_rw_splice_form(box: [ExpState], rbox: [ExpRewriter]) -> bool {
     return true;
 }
 
-fn exp_rw_comptime(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_comptime(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let close: int = exp_match_bracket(toks, rw.i + 1);
@@ -4286,7 +4287,7 @@ fn exp_pat_slice(pat: ExpPat, a: int, b: int) -> ExpPat {
     return out;
 }
 
-fn exp_rw_macro(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_macro(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let name: str = rw.toks.t[rw.i];
     let st: ExpState = box[0];
@@ -4343,7 +4344,7 @@ fn exp_rw_macro(box: [ExpState], rbox: [ExpRewriter]) -> bool {
     return true;
 }
 
-fn exp_rw_proc(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_proc(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let name: str = rw.toks.t[rw.i];
     let st: ExpState = box[0];
@@ -4401,7 +4402,7 @@ fn exp_rw_proc(box: [ExpState], rbox: [ExpRewriter]) -> bool {
     return true;
 }
 
-fn exp_rw_syntax(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_syntax(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let name: str = rw.toks.t[rw.i];
     let st: ExpState = box[0];
@@ -4417,7 +4418,7 @@ fn exp_rw_syntax(box: [ExpState], rbox: [ExpRewriter]) -> bool {
 
 // ---------- modules in the rewrite pass ----------
 
-fn exp_rw_module_conversion(box: [ExpState], rbox: [ExpRewriter], arg_name: str, sig_name: str, toks: ExpTok, pos: int) -> ExpTok {
+fn exp_rw_module_conversion(mut box: [ExpState], mut rbox: [ExpRewriter], arg_name: str, sig_name: str, toks: ExpTok, pos: int) -> ExpTok {
     let st: ExpState = box[0];
     let sig: ExpSig = st.sigs[exp_find_sig(st, sig_name)];
     let mod_idx: int = exp_find_module(st, arg_name);
@@ -4510,7 +4511,7 @@ fn exp_rw_module_conversion(box: [ExpState], rbox: [ExpRewriter], arg_name: str,
     return exp_tok_new();
 }
 
-fn exp_rw_convert_call_args(box: [ExpState], rbox: [ExpRewriter]) {
+fn exp_rw_convert_call_args(mut box: [ExpState], mut rbox: [ExpRewriter]) {
     let rw: ExpRewriter = rbox[0];
     let name: str = rw.toks.t[rw.i];
     let close: int = exp_match_bracket(rw.toks, rw.i + 1);
@@ -4578,7 +4579,7 @@ fn exp_rw_convert_call_args(box: [ExpState], rbox: [ExpRewriter]) {
     exp_rw_splice(box, rbox, rw.i, close + 1, rebuilt);
 }
 
-fn exp_rw_convert_return(box: [ExpState], rbox: [ExpRewriter]) {
+fn exp_rw_convert_return(mut box: [ExpState], mut rbox: [ExpRewriter]) {
     let rw: ExpRewriter = rbox[0];
     if len(rw.scopes) == 0 {
         return;
@@ -4596,7 +4597,7 @@ fn exp_rw_convert_return(box: [ExpState], rbox: [ExpRewriter]) {
     }
 }
 
-fn exp_rw_module_ref(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_module_ref(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let i: int = rw.i;
@@ -4664,7 +4665,7 @@ struct ExpInfer {
     type_toks: ExpTok;
 }
 
-fn exp_rw_is_type_like(box: [ExpState], toks: ExpTok) -> bool {
+fn exp_rw_is_type_like(mut box: [ExpState], toks: ExpTok) -> bool {
     if len(toks.t) == 0 {
         return false;
     }
@@ -4726,7 +4727,7 @@ fn exp_rw_is_type_like(box: [ExpState], toks: ExpTok) -> bool {
     return true;
 }
 
-fn exp_anon_shape(box: [ExpState], fnames: [str], ftexts: [str], ftoks: [ExpTok], toks: ExpTok, pos: int) -> str {
+fn exp_anon_shape(mut box: [ExpState], fnames: [str], ftexts: [str], ftoks: [ExpTok], toks: ExpTok, pos: int) -> str {
     let mut a: int = 0;
     while a < len(fnames) {
         let mut b: int = a + 1;
@@ -4799,14 +4800,14 @@ fn exp_anon_shape(box: [ExpState], fnames: [str], ftexts: [str], ftoks: [ExpTok]
     }
     gen = exp_tok_extend(gen, exp_opt("}"));
     let mut st2: ExpState = box[0];
-    push(st2.anons, ExpAnon { key: key, gen_name: gen_name, fnames: fnames });
+    push(st2.anons, ExpAnon { key: key, gen_name: gen_name, fnames: copy_arr(fnames) });
     push(st2.known_types, gen_name);
     st2.appended = exp_tok_extend(st2.appended, gen);
     box[0] = st2;
     return gen_name;
 }
 
-fn exp_infer_literal_type(box: [ExpState], toks: ExpTok, err_toks: ExpTok, pos: int) -> ExpInfer {
+fn exp_infer_literal_type(mut box: [ExpState], toks: ExpTok, err_toks: ExpTok, pos: int) -> ExpInfer {
     let mut fail: ExpInfer = ExpInfer {
         ok: false, type_text: "", type_toks: exp_tok_new()
     };
@@ -4874,7 +4875,7 @@ fn exp_infer_literal_type(box: [ExpState], toks: ExpTok, err_toks: ExpTok, pos: 
     return fail;
 }
 
-fn exp_anon_literal_name(box: [ExpState], inner: ExpTok, toks: ExpTok, pos: int) -> str {
+fn exp_anon_literal_name(mut box: [ExpState], inner: ExpTok, toks: ExpTok, pos: int) -> str {
     let items: [ExpTok] = exp_split_fields(inner);
     let mut fnames: [str] = [];
     let mut ftexts: [str] = [];
@@ -4932,7 +4933,7 @@ fn exp_anon_literal_name(box: [ExpState], inner: ExpTok, toks: ExpTok, pos: int)
     return exp_anon_shape(box, fnames, ftexts, ftoks, toks, pos);
 }
 
-fn exp_expand_anon_in_type(box: [ExpState], toks: ExpTok, err_toks: ExpTok, err_pos: int) -> ExpTok {
+fn exp_expand_anon_in_type(mut box: [ExpState], toks: ExpTok, err_toks: ExpTok, err_pos: int) -> ExpTok {
     let mut out: ExpTok = exp_tok_new();
     let mut i: int = 0;
     while i < len(toks.t) {
@@ -4965,7 +4966,7 @@ fn exp_expand_anon_in_type(box: [ExpState], toks: ExpTok, err_toks: ExpTok, err_
     return out;
 }
 
-fn exp_rw_anon(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_anon(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let close: int = exp_match_bracket(toks, rw.i + 1);
@@ -5051,7 +5052,7 @@ fn exp_rw_parse_angle_args(rw: ExpRewriter, i: int) -> ExpAngle {
     return ExpAngle { groups: [], end_pos: i };
 }
 
-fn exp_bind_generic_args(box: [ExpState], order_kind: [str], order_name: [str], groups: [ExpTok], toks: ExpTok, pos: int, what: str) -> ExpGenBindings {
+fn exp_bind_generic_args(mut box: [ExpState], order_kind: [str], order_name: [str], groups: [ExpTok], toks: ExpTok, pos: int, what: str) -> ExpGenBindings {
     if len(groups) != len(order_name) {
         exp_error(what + " takes " + qasida_itoa(len(order_name)) + " generic argument(s), got " + qasida_itoa(len(groups)), toks, pos);
     }
@@ -5136,7 +5137,7 @@ fn exp_gen_suffix(order_kind: [str], order_name: [str], bindings: ExpGenBindings
     return suffix;
 }
 
-fn exp_rw_cg_struct_use(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_cg_struct_use(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let name: str = toks.t[rw.i];
@@ -5206,7 +5207,7 @@ fn exp_bind_inferred(bindings: ExpGenBindings, pname: str, kind: str, const_val:
     return out;
 }
 
-fn exp_infer_cg_bindings(box: [ExpState], rbox: [ExpRewriter], decl: ExpCgFn, args: [ExpTok], toks: ExpTok, pos: int, name: str) -> ExpGenBindings {
+fn exp_infer_cg_bindings(mut box: [ExpState], mut rbox: [ExpRewriter], decl: ExpCgFn, args: [ExpTok], toks: ExpTok, pos: int, name: str) -> ExpGenBindings {
     let mut bindings: ExpGenBindings = ExpGenBindings {
         names: [], kinds: [], const_vals: [], type_toks: []
     };
@@ -5267,7 +5268,7 @@ fn exp_infer_cg_bindings(box: [ExpState], rbox: [ExpRewriter], decl: ExpCgFn, ar
     return bindings;
 }
 
-fn exp_rw_cg_fn_call(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_cg_fn_call(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let name: str = toks.t[rw.i];
@@ -5348,7 +5349,7 @@ fn exp_rw_cg_fn_call(box: [ExpState], rbox: [ExpRewriter]) -> bool {
 
 // ---------- const fn / const refs ----------
 
-fn exp_rw_const_call(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_const_call(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let name: str = toks.t[rw.i];
@@ -5376,7 +5377,7 @@ fn exp_rw_const_call(box: [ExpState], rbox: [ExpRewriter]) -> bool {
     return exp_rw_advance(rbox);
 }
 
-fn exp_rw_const_ref(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_const_ref(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let i: int = rw.i;
@@ -5400,7 +5401,7 @@ fn exp_rw_const_ref(box: [ExpState], rbox: [ExpRewriter]) -> bool {
 
 // ---------- mixin flattened literals ----------
 
-fn exp_rw_mixin_literal(box: [ExpState], rbox: [ExpRewriter]) -> bool {
+fn exp_rw_mixin_literal(mut box: [ExpState], mut rbox: [ExpRewriter]) -> bool {
     let rw: ExpRewriter = rbox[0];
     let toks: ExpTok = rw.toks;
     let name: str = toks.t[rw.i];

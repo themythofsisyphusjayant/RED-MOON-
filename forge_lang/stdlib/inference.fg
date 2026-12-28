@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — inference engine (Mojo-level ML, step 6).
 // Import with: import "inference.fg";  (it brings nn.fg with it —
 // do NOT also import nn.fg, rand.fg or tensor.fg in the same

@@ -45,6 +45,7 @@
 // updated (struct assignment is a deep copy).
 
 import "selfhost_infer.fg";
+import "copy.fg";
 import "selfhost_codegen_header.fg";
 import "selfhost_loopproof.fg";
 
@@ -867,7 +868,7 @@ fn cg_expr_type_raw(g: HCodegen, n: Node) -> str {
                     push(kids111, n.kids[ki111]);
                     ki111 = ki111 + 1;
                 }
-                synth111.kids = kids111;
+                synth111.kids = copy_arr(kids111);
                 let ext_ret2: str = ext_pick_ret_codegen(g, synth111);
                 if ext_ret2 != "" {
                     return ext_ret2;
@@ -1209,7 +1210,7 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
             while j < len(n.kids) {
                 let k: Node = n.kids[j];
                 if k.kind == 43 {
-                    let one: str = k.name + ":" + k.sval;
+                    let one: str = k.name + ":" + cg_strip_mut(k.sval);
                     if enc == "" {
                         enc = one;
                     } else {
@@ -1395,7 +1396,7 @@ fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
                 while k < len(m.kids) {
                     let pk: Node = m.kids[k];
                     if pk.kind == 43 {
-                        let one: str = pk.name + ":" + pk.sval;
+                        let one: str = pk.name + ":" + cg_strip_mut(pk.sval);
                         if enc == "" {
                             enc = one;
                         } else {
@@ -1454,6 +1455,9 @@ fn cg_resolve_newtype(g: HCodegen, t: str) -> str {
     if tgt != "" {
         return cg_resolve_newtype(g, tgt);
     }
+    if starts_with(t, "mut ") {
+        return cg_resolve_newtype(g, substr(t, 4, len(t) - 4));
+    }
     if is_readonly(t) {
         return "readonly " + cg_resolve_newtype(g, cg_readonly_inner(t));
     }
@@ -1485,6 +1489,13 @@ fn cg_sized_len(t: str) -> int {
     let inner: str = substr(t, 1, len(t) - 2);
     let semi: int = find_top(inner, ";");
     return parse_int(trim_spaces(substr(inner, semi + 1, len(inner) - semi - 1)));
+}
+
+fn cg_strip_mut(t: str) -> str {
+    if starts_with(t, "mut ") {
+        return substr(t, 4, len(t) - 4);
+    }
+    return t;
 }
 
 fn cg_readonly_inner(t: str) -> str {
@@ -1585,6 +1596,9 @@ fn cg_is_struct_type(g: HCodegen, t: str) -> bool {
 
 fn cg_is_array_type(g: HCodegen, t: str) -> bool {
     let r: str = cg_resolve_newtype(g, t);
+    if starts_with(r, "mut ") {
+        return cg_is_array_type(g, substr(r, 4, len(r) - 4));
+    }
     if is_readonly(r) {
         return cg_is_array_type(g, cg_readonly_inner(r));
     }
@@ -1665,6 +1679,9 @@ fn cg_c_type(g: HCodegen, t: str) -> str {
     }
     if r == "u64" {
         return "uint64_t";
+    }
+    if starts_with(r, "mut ") {
+        return cg_c_type(g, substr(r, 4, len(r) - 4));
     }
     if is_readonly(r) {
         return cg_c_type(g, cg_readonly_inner(r));
@@ -2180,7 +2197,7 @@ fn cg_param_entries(fn_node: Node) -> [str] {
     while i < len(fn_node.kids) {
         let k: Node = fn_node.kids[i];
         if k.kind == 43 {
-            push(out, k.name + ":" + k.sval);
+            push(out, k.name + ":" + cg_strip_mut(k.sval));
         }
         i = i + 1;
     }
@@ -3571,7 +3588,7 @@ fn cg_push_unique_str(a0: [str], s: str) -> [str] {
     let mut i: int = 0;
     while i < len(a0) {
         if a0[i] == s {
-            return a0;
+            return copy_arr(a0);
         }
         i = i + 1;
     }
@@ -4110,7 +4127,7 @@ fn cg_ownable(g: HCodegen, t: str, seen0: [str]) -> bool {
         if cg_str_in(name, seen0) {
             return true;
         }
-        let mut seen: [str] = seen0;
+        let mut seen: [str] = copy_arr(seen0);
         push(seen, name);
         let enc: str = cg_struct_fields_concrete(g, t);
         let parts: [str] = infer_parse_fields(enc);
@@ -4686,6 +4703,9 @@ fn cg_collect_type(g0: HCodegen, t: str) -> HCodegen {
         }
         return cg_collect_type(g, fn_type_ret(t));
     }
+    if starts_with(t, "mut ") {
+        return cg_collect_type(g, substr(t, 4, len(t) - 4));
+    }
     if starts_with(t, "readonly ") {
         return cg_collect_type(g, cg_readonly_inner(t));
     }
@@ -5107,6 +5127,9 @@ fn cg_collect(g0: HCodegen, prog: Node) -> HCodegen {
 fn cg_array_free_code(g0: HCodegen, var_code: str, typ: str) -> CGExpr {
     let mut g: HCodegen = g0;
     let r0: str = cg_resolve_newtype(g, typ);
+    if starts_with(r0, "mut ") {
+        return cg_array_free_code(g, var_code, substr(r0, 4, len(r0) - 4));
+    }
     if is_readonly(r0) {
         return cg_array_free_code(g, var_code, cg_readonly_inner(r0));
     }
@@ -6918,7 +6941,7 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
             push(kids111, e.kids[ki111]);
             ki111 = ki111 + 1;
         }
-        e2.kids = kids111;
+        e2.kids = copy_arr(kids111);
     }
     let ext_pick: OvlPick = ext_pick_codegen(g, e2);
     let mut mangled: str = "";
@@ -6943,7 +6966,7 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
         push(kids, e.kids[j + 1]);
         j = j + 1;
     }
-    call.kids = kids;
+    call.kids = copy_arr(kids);
     return cg_gen_call(g, call);
 }
 
@@ -7331,7 +7354,7 @@ fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
             push(kids, sp);
             return kids;
         }
-        pk.kids = pkids;
+        pk.kids = copy_arr(pkids);
         push(kids, pk);
         return kids;
     }
@@ -7394,7 +7417,7 @@ fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
                 push(out, sp);
             } else {
                 pk.sval = "[" + var_elem + "]";
-                pk.kids = pack;
+                pk.kids = copy_arr(pack);
                 push(out, pk);
             }
         } else if has_value[j] {
@@ -8406,7 +8429,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
     if tf[0] == "1" {
         let tparams: [str] = infer_parse_params(tf[2]);
         let rkids: [Node] = cg_resolve_call_kids(g, re, tparams);
-        re.kids = rkids;
+        re.kids = copy_arr(rkids);
         let b: CGBind = cg_generic_bindings(g, tf, lookup_name, re);
         if !b.ok {
             fail("could not infer type parameter(s) for '" + e.name + "'");
@@ -8433,7 +8456,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
             }
             ri = ri + 1;
         }
-        re.kids = rk2;
+        re.kids = copy_arr(rk2);
         call_name = b.mangled;
         let raw_params: [str] = infer_parse_params(tf[2]);
         let mut sub_params: [str] = [];
@@ -8450,7 +8473,7 @@ fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
         params = sub_params;
     } else {
         let rkids: [Node] = cg_resolve_call_kids(g, re, params);
-        re.kids = rkids;
+        re.kids = copy_arr(rkids);
     }
     // The resolved kids are already full-arity (named args
     // reordered, #104 defaults filled); the arg loop below
@@ -9272,7 +9295,7 @@ fn cg_tc_resolve_call(g: HCodegen, e: Node) -> [str] {
         let raw_params: [str] = infer_parse_params(tf[2]);
         let rkids: [Node] = cg_resolve_call_kids(g, e, raw_params);
         let mut re: Node = e;
-        re.kids = rkids;
+        re.kids = copy_arr(rkids);
         let b: CGBind = cg_generic_bindings(g, tf, e.name, re);
         if !b.ok {
             return ["0"];
@@ -12573,7 +12596,7 @@ fn cg_collect_inst_walk(g0: HCodegen, prog: Node, node: Node) -> HCodegen {
             push(kids111, node.kids[ki111]);
             ki111 = ki111 + 1;
         }
-        node111.kids = kids111;
+        node111.kids = copy_arr(kids111);
         let ext_pick: OvlPick = ext_pick_codegen(g, node111);
         if ext_pick.ok && len(ext_pick.cand.tparams) > 0 {
             let tf: [str] = cg_template_lookup(g, ext_pick.cand.mangled);
@@ -12676,7 +12699,7 @@ fn codegen_program(prog: Node, inf: HInfer, freestanding: bool, no_bounds_checks
     // the frame push name the defining file (imports included).
     g.debug = debug;
     g.current_file = main_path;
-    g.fn_files = fn_files;
+    g.fn_files = copy_arr(fn_files);
     g = cg_build_tables(g, p);
     g = cg_collect_instantiations(g, p);
     g = cg_collect(g, p);

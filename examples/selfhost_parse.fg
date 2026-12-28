@@ -64,6 +64,7 @@
 // "default:<set>" (only when the fn has no own
 // capabilities clause), like the kind-57 effect stamp.
 import "selfhost_lex.fg";
+import "copy.fg";
 
 struct Node {
     kind: int;
@@ -337,7 +338,7 @@ fn mk_let(name: str, mutable: bool, ann: str, expr: Node, line: int, col: int) -
 fn async_seq(stmts: [Node], line: int, col: int) -> Node {
     let mut n: Node = new_node(9, line, col);
     n.label = "__async_seq";
-    n.kids = stmts;
+    n.kids = copy_arr(stmts);
     return n;
 }
 
@@ -487,7 +488,7 @@ fn apply_tail(body0: Node, ret: str, ret_omitted: bool) -> Node {
     return body;
 }
 
-fn repos_node(n0: Node, line: int, col: int, seq: [int]) -> Node {
+fn repos_node(n0: Node, line: int, col: int, mut seq: [int]) -> Node {
     // Give generated nodes (at the desugar operator's exact
     // position) unique negative columns: the infer pass keys
     // types by (fn, line, col), so generated nodes sharing
@@ -510,7 +511,7 @@ fn iife_node(stmts: [Node], line: int, col: int) -> Node {
     // type (label "infer"): the desugar target for
     // #482/#483/#485/#488.
     let mut body: Node = new_node(9, line, col);
-    body.kids = stmts;
+    body.kids = copy_arr(stmts);
     let mut lam: Node = new_node(47, line, col);
     lam.sval = "void";
     lam.label = "infer";
@@ -809,7 +810,7 @@ fn parse_expr(p0: HParser) -> POut {
             }
             let mut c: Node = new_node(35, rhs.n.line, rhs.n.col);
             c.name = rhs.n.name;
-            c.kids = kids;
+            c.kids = copy_arr(kids);
             n = c;
         } else if rhs.n.kind == 33 {
             let mut kids: [Node] = [rhs.n.kids[0], n];
@@ -820,7 +821,7 @@ fn parse_expr(p0: HParser) -> POut {
             }
             let mut m: Node = new_node(33, rhs.n.line, rhs.n.col);
             m.name = rhs.n.name;
-            m.kids = kids;
+            m.kids = copy_arr(kids);
             n = m;
         } else if rhs.n.kind == 34 {
             let mut c: Node = new_node(35, rhs.n.line, rhs.n.col);
@@ -1142,7 +1143,7 @@ fn parse_call_args(p0: HParser) -> POut {
     let c: TOut = expect_op(p, ")");
     p = c.p;
     let mut n: Node = new_node(0, 0, 0);
-    n.kids = args;
+    n.kids = copy_arr(args);
     return POut { p: p, n: n };
 }
 
@@ -1508,7 +1509,7 @@ fn parse_primary(p0: HParser) -> POut {
             let args: [Node] = arg_out.n.kids;
             let mut n: Node = new_node(35, ln, cl);
             n.name = t;
-            n.kids = args;
+            n.kids = copy_arr(args);
             return POut { p: p, n: n };
         }
         if looks_like_struct_lit(p) {
@@ -1542,7 +1543,7 @@ fn parse_primary(p0: HParser) -> POut {
             p = c.p;
             let mut n: Node = new_node(31, ln, cl);
             n.name = t;
-            n.kids = fields;
+            n.kids = copy_arr(fields);
             return POut { p: p, n: n };
         }
         let mut n: Node = new_node(34, ln, cl);
@@ -1572,7 +1573,7 @@ fn parse_primary(p0: HParser) -> POut {
             let c: TOut = expect_op(p, ")");
             p = c.p;
             let mut n: Node = new_node(30, tok.line, tok.col);
-            n.kids = elems;
+            n.kids = copy_arr(elems);
             return POut { p: p, n: n };
         }
             if at_op(p, ":") {
@@ -1669,7 +1670,7 @@ fn parse_primary(p0: HParser) -> POut {
             }
         }
         push(kids, body.n);
-        n.kids = kids;
+        n.kids = copy_arr(kids);
         return POut { p: p, n: n };
     }
     if at_op(p, "[") {
@@ -1718,7 +1719,7 @@ fn parse_primary(p0: HParser) -> POut {
         }
         if !has_spread {
             let mut n: Node = new_node(29, tok.line, tok.col);
-            n.kids = elems;
+            n.kids = copy_arr(elems);
             return POut { p: p, n: n };
         }
         // Spread literal desugars to a builder lambda:
@@ -1800,7 +1801,7 @@ fn parse_block(p0: HParser) -> POut {
     let c: TOut = expect_op(p, "}");
     p = c.p;
     let mut n: Node = new_node(9, o.line, o.col);
-    n.kids = stmts;
+    n.kids = copy_arr(stmts);
     return POut { p: p, n: n };
 }
 
@@ -2276,7 +2277,7 @@ fn parse_contract_clauses(p0: HParser, context: str) -> POut {
         push(clauses, clause);
     }
     let mut dummy: Node = new_node(0, ensures_line, ensures_col);
-    dummy.kids = clauses;
+    dummy.kids = copy_arr(clauses);
     return POut { p: p, n: dummy };
 }
 
@@ -2538,7 +2539,7 @@ fn parse_struct_pattern(p0: HParser, name_tok: TOut) -> POut {
     if at_op(p, "}") {
         let c: TOut = expect_op(p, "}");
         p = c.p;
-        arm.kids = fields;
+        arm.kids = copy_arr(fields);
         return POut { p: p, n: arm };
     }
     let mut seen: [str] = [];
@@ -2574,7 +2575,7 @@ fn parse_struct_pattern(p0: HParser, name_tok: TOut) -> POut {
         p = c.p;
         break;
     }
-    arm.kids = fields;
+    arm.kids = copy_arr(fields);
     return POut { p: p, n: arm };
 }
 
@@ -2718,7 +2719,7 @@ fn parse_stmt(p0: HParser) -> POut {
             }
         }
         let mut n: Node = new_node(49, kw.line, kw.col);
-        n.kids = kids;
+        n.kids = copy_arr(kids);
         return POut { p: p, n: n };
     }
     if at_kw(p, "let") {
@@ -2805,7 +2806,7 @@ fn parse_stmt(p0: HParser) -> POut {
             }
             let mut block: Node = new_node(9, kw.line, kw.col);
             block.label = "destructure";
-            block.kids = out;
+            block.kids = copy_arr(out);
             return POut { p: p, n: repos_node(block, kw.line, kw.col, [0]) };
         }
         let nm: TOut = expect_ident(p);
@@ -2866,7 +2867,7 @@ fn parse_stmt(p0: HParser) -> POut {
             }
         }
         let mut n: Node = new_node(14, kw.line, kw.col);
-        n.kids = kids;
+        n.kids = copy_arr(kids);
         return POut { p: p, n: n };
     }
     if at_kw(p, "while") {
@@ -2921,7 +2922,7 @@ fn parse_stmt(p0: HParser) -> POut {
         assign_o.kids = [mk_call(nxt, mk_var(g, kw.line, c + 2), kw.line, c + 2)];
         push(inner, assign_o);
         let mut bd: Node = new_node(9, kw.line, c + 3);
-        bd.kids = inner;
+        bd.kids = copy_arr(inner);
         let mut wh: Node = new_node(15, kw.line, c + 3);
         wh.label = "";
         wh.kids = [mk_fa(mk_var(o, kw.line, c + 3), "present", kw.line, c + 3), bd];
@@ -2970,7 +2971,7 @@ fn parse_stmt(p0: HParser) -> POut {
         if p.async_ret != "" {
             let mut yld: Node = new_node(52, tok.line, tok.col);
             if len(kids) > 0 {
-                yld.kids = kids;
+                yld.kids = copy_arr(kids);
             } else {
                 yld.kids = [async_zero_node(p, tok.line, tok.col)];
             }
@@ -2978,7 +2979,7 @@ fn parse_stmt(p0: HParser) -> POut {
             return POut { p: p, n: async_seq([yld, ret], tok.line, tok.col) };
         }
         let mut n: Node = new_node(17, tok.line, tok.col);
-        n.kids = kids;
+        n.kids = copy_arr(kids);
         return POut { p: p, n: n };
     }
     // Top-500 #74: `yield <expr>;` — a generator statement. The
@@ -3046,7 +3047,7 @@ fn parse_stmt(p0: HParser) -> POut {
             }
         }
         push(kids, body.n);
-        n.kids = kids;
+        n.kids = copy_arr(kids);
         if tp.text != "" {
             n.name = nm.text + "<" + tp.text + ">";
         }
@@ -3134,7 +3135,7 @@ fn parse_stmt(p0: HParser) -> POut {
                 push(all, arm.kids[fi]);
                 fi = fi + 1;
             }
-            arm.kids = all;
+            arm.kids = copy_arr(all);
             push(kids, arm);
             if at_op(p, ",") {
                 let c: TOut = expect_op(p, ",");
@@ -3144,7 +3145,7 @@ fn parse_stmt(p0: HParser) -> POut {
         let c: TOut = expect_op(p, "}");
         p = c.p;
         let mut n: Node = new_node(20, kw.line, kw.col);
-        n.kids = kids;
+        n.kids = copy_arr(kids);
         return POut { p: p, n: n };
     }
     if at_kw(p, "spawn") {
@@ -3342,8 +3343,16 @@ fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str, all
         while true {
             // Top-500 #108: `mut self` is a named v1 limit
             // (receiver is an ordinary owned first param).
-            if receiver_type != "" && out == "" && at_kw(p, "mut") {
+            if receiver_type != "" && out == "" && at_kw(p, "mut") && peek_at(p, 1) == "self" {
                 fail_at(peek_line(p), peek_col(p), "mut self is not supported in methods in v1 (the receiver is an ordinary owned first parameter)");
+            }
+            // Explicit mut parameter: `mut xs: [int]` may write
+            // through xs; a plain array param binds readonly.
+            let mut is_mut: bool = false;
+            if at_kw(p, "mut") {
+                let mp: TOut = expect_kw(p, "mut");
+                p = mp.p;
+                is_mut = true;
             }
             let nm: TOut = expect_ident(p);
             p = nm.p;
@@ -3367,6 +3376,9 @@ fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str, all
             let mut is_variadic: bool = false;
             let mut one: str = "";
             if at_op(p, "..") && peek_kind_at(p, 1) == 5 && peek_at(p, 1) == "." {
+                if is_mut {
+                    fail_at(nm.line, nm.col, "variadic parameter cannot be mut (the pack is already a fresh array)");
+                }
                 is_variadic = true;
                 if !allow_variadic {
                     fail_at(nm.line, nm.col, "variadic parameters are not supported in " + context + " in v1");
@@ -3388,7 +3400,11 @@ fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str, all
                 }
                 let t: TOut = parse_type(p, true);
                 p = t.p;
-                one = nm.text + ":" + t.text;
+                if is_mut {
+                    one = nm.text + ":mut " + t.text;
+                } else {
+                    one = nm.text + ":" + t.text;
+                }
             }
             let mut has_default: bool = false;
             if at_op(p, "=") {
@@ -3595,7 +3611,7 @@ fn parse_func_recv(p0: HParser, allow_defaults: bool, receiver_type: str) -> POu
         ci = ci + 1;
     }
     push(kids, body.n);
-    n.kids = kids;
+    n.kids = copy_arr(kids);
     // type params are recorded in name as "name<T,U>" when present.
     if tp.text != "" {
         n.name = nm.text + "<" + tp.text + ">";
@@ -3708,7 +3724,7 @@ fn parse_struct(p0: HParser) -> POut {
     if inv_node.kind == 58 {
         push(fields, inv_node);
     }
-    n.kids = fields;
+    n.kids = copy_arr(fields);
     if tp.text != "" {
         n.name = nm.text + "<" + tp.text + ">";
     }
@@ -3759,7 +3775,7 @@ fn parse_extern(p0: HParser) -> POut {
     }
     let mut body: Node = new_node(9, kw.line, kw.col);
     push(kids, body);
-    n.kids = kids;
+    n.kids = copy_arr(kids);
     return POut { p: p, n: n };
 }
 
@@ -4028,7 +4044,7 @@ fn parse_program(p0: HParser) -> POut {
             if len(fn_node.kids) > 0 {
                 push(kids2, fn_node.kids[len(fn_node.kids) - 1]);
             }
-            fn_node.kids = kids2;
+            fn_node.kids = copy_arr(kids2);
             funcs[si] = fn_node;
         }
         si = si + 1;
@@ -4075,7 +4091,7 @@ fn parse_program(p0: HParser) -> POut {
         i = i + 1;
     }
     let mut n: Node = new_node(0, 1, 1);
-    n.kids = kids;
+    n.kids = copy_arr(kids);
     return POut { p: p, n: n };
 }
 
@@ -4570,7 +4586,7 @@ fn parse_enum(p0: HParser) -> POut {
     p = c.p;
     let mut n: Node = new_node(4, kw.line, kw.col);
     n.name = nm.text;
-    n.kids = variants;
+    n.kids = copy_arr(variants);
     if tp.text != "" {
         n.name = nm.text + "<" + tp.text + ">";
     }
@@ -4656,14 +4672,14 @@ fn parse_trait(p0: HParser) -> POut {
             }
         }
         push(kids, body_node);
-        m.kids = kids;
+        m.kids = copy_arr(kids);
         push(methods, m);
     }
     let c: TOut = expect_op(p, "}");
     p = c.p;
     let mut n: Node = new_node(5, kw.line, kw.col);
     n.name = nm.text;
-    n.kids = methods;
+    n.kids = copy_arr(methods);
     return POut { p: p, n: n };
 }
 
@@ -4712,7 +4728,7 @@ fn parse_impl(p0: HParser) -> POut {
     let mut n: Node = new_node(6, kw.line, kw.col);
     n.name = struct_name;
     n.sval = trait_name;
-    n.kids = methods;
+    n.kids = copy_arr(methods);
     return POut { p: p, n: n };
 }
 

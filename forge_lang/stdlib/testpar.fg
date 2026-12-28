@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — test parallelization (Top-500 #312).
 // Import with: import "testpar.fg";
 // Run tests concurrently: tp_plan() splits tests into shards
@@ -78,7 +79,7 @@ fn tp_plan(names: [str], durs: [int], shards: int) -> TestPar {
         }
         sh2 = sh2 + 1;
     }
-    return TestPar { names: names, durs: durs, shards: shards, assign: assign, times: times, serial: serial, makespan: ms };
+    return TestPar { names: copy_arr(names), durs: copy_arr(durs), shards: shards, assign: assign, times: times, serial: serial, makespan: ms };
 }
 
 fn tp_serial(t: TestPar) -> int {

@@ -1,3 +1,4 @@
+import "copy.fg";
 struct Mat {
     data: [float];
     rows: int;
@@ -5,7 +6,7 @@ struct Mat {
 }
 
 fn mat_new(data: [float], rows: int, cols: int) -> Mat {
-    return Mat { data: data, rows: rows, cols: cols };
+    return Mat { data: copy_arr(data), rows: rows, cols: cols };
 }
 
 fn mat_get(m: Mat, r: int, c: int) -> float {

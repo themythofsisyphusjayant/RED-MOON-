@@ -46,7 +46,8 @@ from .generics import (
     unify,
 )
 from .opaques import is_opaque_type, opaque_trait
-from .readonly import is_readonly, readonly_inner
+from .readonly import (is_mut_param, is_readonly, mut_inner,
+                       param_binding_type, readonly_inner)
 from .sizedarrays import is_sized_array, sized_len
 from .tuples import is_tuple_type, tuple_elems
 from .unions import UNION_MEMBERS_V1, is_union_type, union_members
@@ -320,6 +321,13 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         del self.unresolved[key]
         return True
 
+    def _valid_prefixed_type(self, t):
+        # mut [T] / readonly [T]: a plain, valid array inside.
+        inner = mut_inner(t) if is_mut_param(t) else readonly_inner(t)
+        return (not is_readonly(inner) and not is_mut_param(inner)
+                and inner.startswith("[") and inner.endswith("]")
+                and self.valid_type(inner))
+
     def valid_type(self, t):
         if t in SCALARS:
             return True
@@ -357,13 +365,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             trait = opaque_trait(t)
             return (trait in getattr(self, "trait_names", set())
                     and len(getattr(self, "trait_impls", {}).get(trait, [])) >= 1)
-        if is_readonly(t):
-            # A readonly view needs a plain, valid array inside:
-            # no nesting, no non-arrays (the parser already
-            # rejects both, this is the safety net).
-            inner = readonly_inner(t)
-            return (not is_readonly(inner) and inner.startswith("[")
-                    and inner.endswith("]") and self.valid_type(inner))
+        if is_mut_param(t) or is_readonly(t):
+            return self._valid_prefixed_type(t)
         if is_tuple_type(t):
             # Every element type must itself be valid (recurses
             # into nested tuples, arrays, unions, and generics).
@@ -1480,7 +1483,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                  call.line, call.col)
             for arg, (_pn, pt) in zip(call.args, params, strict=True):
                 at = self.check_expr(arg)
-                if not self.accepts(at, pt, arg):
+                if not self.accepts_param(at, pt, arg):
                     raise ForgeError(f"method '{call.method}' on '{rt}' expects "
                                      f"{pt}, got {at}", call.line, call.col)
             return ret
@@ -1733,7 +1736,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     f"{len(call.args)}", call.line, call.col)
             for arg, at, (_pn, pt) in zip(
                     call.args, arg_types, params, strict=True):
-                if not self.accepts(at, pt, arg):
+                if not self.accepts_param(at, pt, arg):
                     raise ForgeError(
                         f"method '{call.method}' on '{rt}' "
                         f"expects {pt}, got {at}",
@@ -1784,6 +1787,10 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         fixed-width type when it fits; a general int expression
         does not adapt.
         """
+        if is_mut_param(expected):
+            # A mut parameter needs a genuinely mutable array;
+            # a readonly view never satisfies it.
+            return value == mut_inner(expected)
         if type_matches(value, expected):
             return True
         if value == "never":
@@ -1808,6 +1815,26 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         # carrying `[?]` holes matches the expected type where
         # every hole sits in a dynamic-array/tuple position.
         return bool(value != "?" and matches_up_to_unknown(value, expected))
+
+    def accepts_param(self, value, expected, expr=None):
+        """Call-argument acceptance. A non-mut array parameter
+        binds readonly inside the callee, so both a mutable
+        array and a readonly view may be passed; a mut
+        parameter needs a mutable array. Everywhere else
+        (let/return/field) accepts() stays strict, so a
+        readonly view cannot be laundered back to mutable."""
+        if is_mut_param(expected):
+            return value == mut_inner(expected)
+        if (isinstance(expected, str) and expected.startswith("[")
+                and expected.endswith("]")
+                and value == "readonly " + expected):
+            return True
+        return self.accepts(value, expected, expr)
+
+    def _param_scope(self, params, variadic=-1):
+        return {n: (param_binding_type(t, variadic=(i == variadic)),
+                    False)
+                for i, (n, t) in enumerate(params)}
 
     def _expr_diverges(self, e):
         """True when evaluating e necessarily diverges: it
@@ -3308,7 +3335,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                  self.current_file, self.moved, self.moved_fields,
                  self.pinned, self.unresolved)
         try:
-            scope = {n: (t, False) for n, t in fn.params}
+            scope = self._param_scope(fn.params,
+                                      getattr(fn, "variadic", -1))
             if ensures is not None:
                 scope["result"] = (fn.ret, False)
             self.scopes = [scope]
@@ -3471,7 +3499,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             self.current_ret = fn.ret
             self.current_fn = fn
             self.current_file = getattr(fn, "file", "")
-            self.scopes = [{n: (t, False) for n, t in fn.params}]
+            self.scopes = [self._param_scope(
+                fn.params, getattr(fn, "variadic", -1))]
             self.unresolved = {}
             self.check_block(fn.body)
             if fn.name == "main" and getattr(fn, "ensures", None) is not None:
@@ -4391,7 +4420,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return True
         if self.fill_placeholder(t, pt) == pt:
             return True
-        if self.accepts(t, pt, expr):
+        if self.accepts_param(t, pt, expr):
             return True
         return self._ovl_sized_match(expr, t, pt)
 
@@ -5356,7 +5385,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             frame = {"boundary": len(self.scopes), "captures": {}}
             self._lambda_frames.append(frame)
             try:
-                self.scopes.append({n: (t, False) for n, t in expr.params})
+                self.scopes.append(self._param_scope(expr.params))
                 try:
                     self.check_block(expr.body)
                 finally:
@@ -5432,7 +5461,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 t = filled
             if t != pt:
                 if not (isinstance(arg, A.ArrayLit) and not arg.elems and pt.startswith("[") and not (is_sized_array(pt) and sized_len(pt) > 0)) \
-                        and not self.accepts(t, pt, arg) \
+                        and not self.accepts_param(t, pt, arg) \
                         and not self._sized_literal_ok(arg, pt):
                     raise ForgeError(self._literal_fit_msg(arg, pt)
                                      or f"argument {i} of {what} must be {pt}, got {t}"

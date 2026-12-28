@@ -319,7 +319,8 @@ class CheckerStmtMixin:
             raise ForgeError("index assignment target must be a variable or a field",
                              stmt.line, stmt.col)
         if is_readonly(vt):
-            raise ForgeError(f"cannot assign through a readonly view {vt}",
+            raise ForgeError(f"cannot assign through a readonly view {vt} "
+                             f"(declare the parameter mut to write through it)",
                              stmt.line, stmt.col)
         if vt == "str":
             raise ForgeError("cannot assign to a string index; strings are immutable",
@@ -962,7 +963,8 @@ class CheckerStmtMixin:
             raise ForgeError(f"cannot push to a sized array {vt} "
                              f"(its length is fixed)", call.line, call.col)
         if is_readonly(vt):
-            raise ForgeError(f"cannot push to a readonly view {vt}",
+            raise ForgeError(f"cannot push to a readonly view {vt} "
+                             f"(declare the parameter mut to write through it)",
                              call.line, call.col)
         vt2 = self.check_expr(call.args[1])
         if (isinstance(call.args[0], A.Var) and "?" not in vt2

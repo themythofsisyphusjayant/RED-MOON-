@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — first-class tensors, dtype-tagged (Top-500 #421).
 // Import with: import "tensor2.fg";
 // Raises tensor.fg's Tensor to a real typed value: a TTensor
@@ -37,7 +38,7 @@ fn tt_reshape(t: TTensor, shape: [int]) -> TTensor {
     if tensor_numel(shape) != tensor_numel(t.shape) {
         fail("tt_reshape: numel mismatch");
     }
-    return TTensor { data: t.data, shape: shape, dtype: t.dtype };
+    return TTensor { data: t.data, shape: copy_arr(shape), dtype: t.dtype };
 }
 
 fn tt_transpose2d(t: TTensor) -> TTensor {

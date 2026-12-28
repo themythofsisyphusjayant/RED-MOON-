@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — iterator protocol (Top-500 #75).
 // Import with: import "iter.fg";
 // An iterator walks an [int] in order: has_next / current /
@@ -14,7 +15,7 @@ struct Iter {
 }
 
 fn it_new(items: [int]) -> Iter {
-    return Iter { items: items, pos: 0 };
+    return Iter { items: copy_arr(items), pos: 0 };
 }
 
 fn it_has_next(it: Iter) -> bool {

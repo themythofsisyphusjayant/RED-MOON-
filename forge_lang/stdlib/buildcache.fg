@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — build caching (Top-500 #328).
 // Import with: import "buildcache.fg";
 // Cached artifacts: the cache is a key list (one key
@@ -21,7 +22,7 @@ fn bc_lookup(keys: [str], key: str) -> bool {
 }
 
 fn bc_store(keys: [str], key: str) -> [str] {
-    let mut out: [str] = keys;
+    let mut out: [str] = copy_arr(keys);
     if !bc_lookup(out, key) {
         push(out, key);
     }

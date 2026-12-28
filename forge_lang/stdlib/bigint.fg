@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — big integers (Top-500 #163).
 // Import with: import "bigint.fg";
 // Arbitrary-precision non-negative integers: little-endian limbs
@@ -15,7 +16,7 @@ fn bi_base() -> int {
 }
 
 fn bi_trim(limbs: [int]) -> [int] {
-    let mut out: [int] = limbs;
+    let mut out: [int] = copy_arr(limbs);
     while len(out) > 1 && out[len(out) - 1] == 0 {
         let mut cut: [int] = [];
         let mut i: int = 0;

@@ -64,7 +64,13 @@ def cast_hint(got, want):
 def elem_type(arr_type):
     from .sizedarrays import is_sized_array, sized_elem
     if is_readonly(arr_type):
-        return elem_type(readonly_inner(arr_type))
+        et = elem_type(readonly_inner(arr_type))
+        # Deep for arrays: an element array retrieved from a
+        # readonly view is itself a readonly view, so
+        # xs[0][0] = v cannot write through a non-mut param.
+        if et is not None and et.startswith("[") and et.endswith("]"):
+            return "readonly " + et
+        return et
     if is_sized_array(arr_type):
         return sized_elem(arr_type)
     return arr_type[1:-1] if arr_type.startswith("[") else None

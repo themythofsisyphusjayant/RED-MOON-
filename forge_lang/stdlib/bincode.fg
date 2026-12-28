@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — compact binary serialization (Top-500 #194).
 // Import with: import "bincode.fg";
 // A bincode-style format over [int] byte arrays (in-memory,
@@ -43,7 +44,7 @@ fn bc_byte_char(b: int) -> str {
 }
 
 fn bc_append_i64(out: [int], v: int) -> [int] {
-    let mut o: [int] = out;
+    let mut o: [int] = copy_arr(out);
     let mut i: int = 0;
     while i < 8 {
         push(o, (v >> (8 * i)) & 255);

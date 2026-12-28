@@ -1,9 +1,10 @@
+import "copy.fg";
 struct Cli {
     args: [str];
 }
 
 fn cli_parse(args: [str]) -> Cli {
-    return Cli { args: args };
+    return Cli { args: copy_arr(args) };
 }
 
 fn cli_is_dash(a: str) -> bool {

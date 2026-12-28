@@ -1,0 +1,7 @@
+fn copy_arr<T>(xs: [T]) -> [T] {
+    let mut out: [T] = [];
+    for x in xs {
+        push(out, x);
+    }
+    return out;
+}

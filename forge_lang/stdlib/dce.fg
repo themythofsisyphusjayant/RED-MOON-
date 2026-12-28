@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — dead-code elimination (Top-500 #411).
 // Import with: import "dce.fg";
 // Remove unreachable functions: a call graph plus a
@@ -22,7 +23,7 @@ fn dc_new() -> Dce {
 
 fn dc_add(d: Dce, name: str, callees: [str]) -> Dce {
     let mut m: Dce = d;
-    push(m.fns, DcFn { name: name, callees: callees });
+    push(m.fns, DcFn { name: name, callees: copy_arr(callees) });
     return m;
 }
 

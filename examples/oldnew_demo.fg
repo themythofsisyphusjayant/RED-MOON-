@@ -11,14 +11,14 @@ fn deposit(a: Account, amount: int) -> Account
     return Account { balance: a.balance + amount, cap: a.cap };
 }
 
-fn grow(xs: [int], v: int) -> int
+fn grow(mut xs: [int], v: int) -> int
     ensures result == old(len(xs)) + 1
 {
     push(xs, v);
     return len(xs);
 }
 
-fn bump_first(xs: [int]) -> int
+fn bump_first(mut xs: [int]) -> int
     requires len(xs) > 0
     ensures result == old(xs[0]) + 1
 {

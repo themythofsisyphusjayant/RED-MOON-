@@ -2,7 +2,7 @@ struct Rc {
     data: [int];
 }
 
-fn rc_new(data: [int]) -> Rc {
+fn rc_new(mut data: [int]) -> Rc {
     let r: Rc = Rc { data: data };
     return r;
 }

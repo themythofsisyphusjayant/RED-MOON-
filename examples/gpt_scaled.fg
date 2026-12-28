@@ -1,3 +1,4 @@
+import "copy.fg";
 // Scaled GPT (0.3.0): 2 blocks, 2 heads, d=16, hidden=32,
 // seq=16, vocab from the story text below (lowercase letters,
 // space, period, comma — 29 characters), 5200 params.
@@ -48,7 +49,7 @@ fn eval_loss(params: [float], ids: [int], first: int, count: int) -> float {
 }
 
 fn gen_text(params: [float], ctx0: [int], vocab: str, steps: int, sampled: bool) -> str {
-    let mut ctx: [int] = ctx0;
+    let mut ctx: [int] = copy_arr(ctx0);
     let mut gen: str = char_decode(ctx0, vocab);
     let mut seed: int = 123;
     let mut step: int = 0;

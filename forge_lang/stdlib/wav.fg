@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — tiny WAV writer (wav-lite).
 // Import with: import "wav.fg";
 // LIMITS (honest v1): 16-bit mono PCM only; the header is a
@@ -20,7 +21,7 @@ fn wav_u32le(v: int) -> [int] {
 }
 
 fn wav_append(a: [int], b: [int]) -> [int] {
-    let mut out = a;
+    let mut out = copy_arr(a);
     let mut i: int = 0;
     while i < len(b) {
         push(out, b[i]);

@@ -64,7 +64,7 @@ fn rnn_param_count(in_dim: int, hid: int) -> int {
 // One LSTM step. x, h, c are node ids of shapes
 // [1, in_dim], [1, hid], [1, hid]. w, b are leaf node
 // ids. Returns the new tape; out[0] = new h, out[1] = new c.
-fn lstm_cell(s: TAg, x: int, h: int, c: int, w: int, b: int, hid: int, out: [int]) -> TAg {
+fn lstm_cell(s: TAg, x: int, h: int, c: int, w: int, b: int, hid: int, mut out: [int]) -> TAg {
     let mut t: TAg = s;
     t = t_concat_cols(t, x, h);
     let xh: int = t.last;
@@ -106,7 +106,7 @@ fn lstm_cell(s: TAg, x: int, h: int, c: int, w: int, b: int, hid: int, out: [int
 // One GRU step. w_zr/b_zr are the z,r weights/bias;
 // w_n/b_n are the candidate weights/bias. Returns the
 // new tape; out[0] = new h.
-fn gru_cell(s: TAg, x: int, h: int, w_zr: int, b_zr: int, w_n: int, b_n: int, hid: int, out: [int]) -> TAg {
+fn gru_cell(s: TAg, x: int, h: int, w_zr: int, b_zr: int, w_n: int, b_n: int, hid: int, mut out: [int]) -> TAg {
     let mut t: TAg = s;
     t = t_concat_cols(t, x, h);
     let xh: int = t.last;
@@ -146,7 +146,7 @@ fn gru_cell(s: TAg, x: int, h: int, w_zr: int, b_zr: int, w_n: int, b_n: int, hi
 
 // One plain RNN step (tanh). Returns the new tape;
 // out[0] = new h.
-fn rnn_cell(s: TAg, x: int, h: int, w: int, b: int, hid: int, out: [int]) -> TAg {
+fn rnn_cell(s: TAg, x: int, h: int, w: int, b: int, hid: int, mut out: [int]) -> TAg {
     let mut t: TAg = s;
     t = t_concat_cols(t, x, h);
     let xh: int = t.last;

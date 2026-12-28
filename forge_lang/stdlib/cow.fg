@@ -6,7 +6,7 @@ struct CowFloat {
     data: [float];
 }
 
-fn cow_new(data: [int]) -> Cow {
+fn cow_new(mut data: [int]) -> Cow {
     let c: Cow = Cow { data: data };
     return c;
 }
@@ -71,7 +71,7 @@ fn cow_to_array(c: Cow) -> [int] {
     return cow_detach(c).data;
 }
 
-fn cowf_new(data: [float]) -> CowFloat {
+fn cowf_new(mut data: [float]) -> CowFloat {
     return CowFloat { data: data };
 }
 

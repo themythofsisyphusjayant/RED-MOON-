@@ -66,15 +66,18 @@ the portfolio 7/10: safety claims ahead of the code. Status:
 - **Machine-dependent tests** (`~/workspace/...` paths): fixed
   on `main` — repo-relative paths, `BIG32_TOOLS_DIR` override
   for the external big32 model.
-- **Immutable-by-default leak (OPEN):** a function can mutate
-  an array passed as a non-`mut` parameter (index assignment
-  writes through the shared array; `push` does not reach the
-  caller natively). Bindings/parameters are immutable, but
-  container contents are shared. Closing this needs a semantic
-  decision (checker rejection vs copy-on-write index-set vs
-  documented shared-container semantics) and is not yet made.
-  Until then, "immutable by default" means bindings, not deep
-  container immutability.
+- **Immutable-by-default leak (CLOSED for array parameters,
+  on `main` after 3.0.1):** explicit `mut` parameters. A plain
+  array parameter binds as a readonly view in the callee;
+  index assignment, aliasing, `push`, nested element writes,
+  returning it as a mutable array, annotated aliases and
+  struct-field stores are rejected, and a readonly view
+  cannot be passed to a `mut` parameter. Remaining shallow
+  corner: an array *field* of a struct parameter is still
+  shared (no readonly struct type yet), so
+  `fn f(b: Bag) { b.xs[0] = 9; }` writes through. Local
+  aliases of a local array also still share, like Python
+  lists — the guarantee is about call boundaries.
 
 ## Validation gap (the reason this kit exists)
 

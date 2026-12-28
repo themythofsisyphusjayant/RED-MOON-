@@ -555,6 +555,10 @@ class Infer:
 
 
 def infer_types(program):
+    # Checker has already run: the mut-parameter marker is
+    # checker-only semantics, strip it for infer/codegen.
+    from .readonly import strip_mut_params
+    strip_mut_params(program)
     return Infer(program).run(program)
 
 

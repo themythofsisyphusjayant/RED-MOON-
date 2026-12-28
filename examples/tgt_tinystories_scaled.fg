@@ -1,3 +1,4 @@
+import "copy.fg";
 // Scaled tensor-GPT TinyStories training (0.5.0): 500
 // stories, 75,000 words, 1000-word vocab (UNK 8.5%),
 // 2 blocks, 4 heads, d=32, hidden=64, seq=16 words,
@@ -104,7 +105,7 @@ fn eval_loss(params: [float], ids: [int], first: int, count: int, v: int, d: int
 }
 
 fn gen_words(params: [float], ctx0: [int], vocab: [str], steps: int, sampled: bool, v: int, d: int, seq: int, hidden: int, blocks: int, heads: int) -> str {
-    let mut ctx: [int] = ctx0;
+    let mut ctx: [int] = copy_arr(ctx0);
     let mut gen: str = vocab[ctx0[0]];
     let mut i: int = 1;
     while i < seq {

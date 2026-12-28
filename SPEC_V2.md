@@ -86,6 +86,16 @@ runtime string allocation and reports a clear error instead.
   the array. Nested arrays share the same way: `m[i]` is a shared
   row, so `let row = m[i]; row[j] = v;` mutates the matrix, and
   `m[i][j] = v` assigns through it.
+* Array parameters are readonly by default: a plain
+  `xs: [int]` parameter binds as a readonly view inside the
+  callee (index assignment, `push`, aliasing, nested element
+  writes, returning it as `[int]`, and storing it in a struct
+  field are all rejected). Write-through must be declared in
+  the signature: `fn poke(mut xs: [int])`. A readonly view
+  cannot be passed to a `mut` parameter. `copy_arr` (stdlib
+  `copy.fg`) makes a fresh mutable copy for the
+  copy-then-change pattern. Struct parameters are shallow:
+  an array field of a struct parameter is still shared.
 
 ## 4. Builtins
 

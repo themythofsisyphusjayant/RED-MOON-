@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — MessagePack subset (Top-500 #227).
 // Import with: import "msgpack.fg";
 // Encode/decode ints, bools, strs, arrays of ints and
@@ -40,7 +41,7 @@ fn mp_byte_char(b: int) -> str {
 }
 
 fn mp_append_bytes(out: [int], more: [int]) -> [int] {
-    let mut o: [int] = out;
+    let mut o: [int] = copy_arr(out);
     let mut i: int = 0;
     while i < len(more) {
         push(o, more[i]);

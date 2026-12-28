@@ -22,7 +22,7 @@ That bet sets the design, in four rules:
 |---|---|
 | Safe by default | Checked integer arithmetic and bounds-checked indexing; a failure aborts with a readable message instead of wrapping or crashing. Fast mode is an explicit opt-in for hot code already validated in safe mode. |
 | No null, no coercion | There is no null value and no implicit conversion. Casts are explicit (`x as float`). If a program compiles, its types mean what they say. |
-| Immutable by default | Bindings are immutable unless declared `mut`. Function parameters are immutable. Mutation is visible in the source, not hidden in a call. |
+| Immutable by default | Bindings are immutable unless declared `mut`. A plain array parameter is readonly inside the callee; write-through needs an explicit `mut xs: [int]` parameter. Mutation is visible in the signature, not hidden in a call. |
 | Small to learn, complete to use | One syntax for tools and ML: structs, arrays, and string tools next to tensors, autograd, and a transformer stack — all in the standard library, not an add-on. |
 
 What Qasida is **not**: a Rust or Go replacement, a kernel language, a browser language, or an ML ecosystem rival. Its scope is deliberate — tools, CLIs, servers, and small ML programs — and the roadmap is built outward from that beachhead, not from a feature checklist.
@@ -66,7 +66,7 @@ Patch release fixing defects found by the external validation kit and an indepen
 - **Deep recursion** now fails with a readable `stack overflow (recursion too deep)` error instead of segfaulting.
 - **Tests are machine-independent:** no hardcoded local paths.
 
-Known open item, documented in [validation/LIMITATIONS.md](validation/LIMITATIONS.md): "immutable by default" covers bindings, not deep container immutability — a function can mutate an array passed as a non-`mut` parameter via index assignment. Closing that needs a semantic decision and is not in this patch.
+Since 3.0.1 (on `main`, unreleased): explicit `mut` parameters close the immutability leak the reviewer found — a plain array parameter binds readonly in the callee (alias/push/nested/return routes included), and write-through must be declared `mut xs: [int]`. Struct fields remain shallow (an array inside a struct parameter is shared); see [validation/LIMITATIONS.md](validation/LIMITATIONS.md).
 
 ## What's new in 3.0.0
 

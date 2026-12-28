@@ -133,6 +133,8 @@ def fmt_params(params, defaults=None, variadic=-1):
             parts.append(f"{n}: ...{elem}")
             continue
         d = defaults[i] if defaults and i < len(defaults) else None
+        if t.startswith("mut "):
+            n, t = f"mut {n}", t[4:]
         if d is None:
             parts.append(f"{n}: {t}")
         else:
@@ -159,7 +161,9 @@ class Formatter:
         self.emit(0, f"trait {td.name} {{")
         for i, (mname, params, ret, _ml, _mc, body,
                 has_self) in enumerate(td.methods):
-            ps = ", ".join(f"{n}: {t}" for n, t in params)
+            ps = ", ".join(
+                f"mut {n}: {t[4:]}" if t.startswith("mut ")
+                else f"{n}: {t}" for n, t in params)
             if has_self:
                 ps = "self" + (", " + ps if ps else "")
             rs = f" -> {ret}" if ret != "void" else ""

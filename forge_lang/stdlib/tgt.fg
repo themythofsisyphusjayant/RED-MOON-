@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — tensor GPT (0.5.0).
 // Import with: import "tgt.fg";
 // (It imports tensor_autograd.fg; import it alone — never
@@ -258,7 +259,7 @@ fn tgt_adam_new(params: [float]) -> TAdam {
         push(vv, 0.0);
         i = i + 1;
     }
-    return TAdam { params: params, m: m, v: vv, step: 0 };
+    return TAdam { params: copy_arr(params), m: m, v: vv, step: 0 };
 }
 
 fn tgt_adam_step(st: TAdam, grads: [float], lr: float) -> TAdam {
@@ -290,7 +291,7 @@ fn tgt_adam_step(st: TAdam, grads: [float], lr: float) -> TAdam {
         push(vv, vi);
         i = i + 1;
     }
-    return TAdam { params: params, m: m, v: vv, step: step };
+    return TAdam { params: copy_arr(params), m: m, v: vv, step: step };
 }
 
 fn tgt_grad_clip(grads: [float], max_norm: float) -> [float] {
@@ -300,7 +301,7 @@ fn tgt_grad_clip(grads: [float], max_norm: float) -> [float] {
     }
     n = sqrt(n);
     if n <= max_norm {
-        return grads;
+        return copy_arr(grads);
     }
     let sc: float = max_norm / n;
     let mut out: [float] = [];

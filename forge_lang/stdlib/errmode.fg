@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — fail-fast vs collect mode (Top-500 #55).
 // Import with: import "errmode.fg";
 // A per-call choice of error strategy: collect_or_fail(mode, errors)
@@ -27,12 +28,12 @@ fn em_mode_name(mode: ErrMode) -> str {
 
 fn collect_or_fail(mode: ErrMode, errors: [str]) -> Result<[str], str> {
     if len(errors) == 0 {
-        return Result { ok: true, value: errors, error: "" };
+        return Result { ok: true, value: copy_arr(errors), error: "" };
     }
     if mode == FailFast {
-        return Result { ok: false, value: errors, error: errors[0] };
+        return Result { ok: false, value: copy_arr(errors), error: errors[0] };
     }
-    return Result { ok: true, value: errors, error: "" };
+    return Result { ok: true, value: copy_arr(errors), error: "" };
 }
 
 fn em_collect(mode: ErrMode, m: MultiErr) -> Result<[str], str> {

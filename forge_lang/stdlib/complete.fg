@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — context-aware completions (Top-500 #365).
 // Import with: import "complete.fg";
 // Completion candidates come from the names in scope:
@@ -11,7 +12,7 @@ struct Scope {
 }
 
 fn cp_new(names: [str]) -> Scope {
-    return Scope { names: names };
+    return Scope { names: copy_arr(names) };
 }
 
 fn cp_starts_with(name: str, prefix: str) -> bool {

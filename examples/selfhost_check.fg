@@ -23,6 +23,7 @@
 // signature encodes as "type~type=>rettype".
 
 import "selfhost_parse.fg";
+import "copy.fg";
 
 struct HChecker {
     var_names: [str];
@@ -700,6 +701,33 @@ fn readonly_inner(t: str) -> str {
     return substr(t, 9, len(t) - 9);
 }
 
+// Explicit mut parameter spelling "mut [T]" (Python
+// readonly.is_mut_param).
+fn is_mut_param(t: str) -> bool {
+    return starts_with(t, "mut ");
+}
+
+fn mut_inner(t: str) -> str {
+    return substr(t, 4, len(t) - 4);
+}
+
+// Type a parameter binds as inside the callee (Python
+// readonly.param_binding_type): non-mut array params are
+// readonly views, mut params bind mutable, the variadic
+// pack binds mutable.
+fn param_binding_type(t: str, variadic: bool) -> str {
+    if is_mut_param(t) {
+        return mut_inner(t);
+    }
+    if variadic {
+        return t;
+    }
+    if is_array(t) {
+        return "readonly " + t;
+    }
+    return t;
+}
+
 // True when a value of type t needs the heap (Top-500 #39,
 // Python checker.py:_heap_backed): str and every array are
 // heap-backed, as is any struct, enum, tuple or union that
@@ -717,7 +745,7 @@ fn heap_backed(c: HChecker, t: str, seen: [str]) -> bool {
     if t == "" || t == "?" || t == "void" || t == "range" {
         return false;
     }
-    let mut s: [str] = seen;
+    let mut s: [str] = copy_arr(seen);
     let mut i: int = 0;
     while i < len(s) {
         if s[i] == t {
@@ -854,6 +882,15 @@ fn is_fs_blocked_builtin(name: str) -> bool {
 
 fn elem_type(t: str) -> str {
     // t is "[T]"; return T. Sized "[T; N]" returns T too.
+    // A readonly view's array element is itself readonly
+    // (deep for arrays, Python checker_common.elem_type).
+    if is_readonly(t) {
+        let et: str = elem_type(readonly_inner(t));
+        if is_array(et) {
+            return "readonly " + et;
+        }
+        return et;
+    }
     if !is_array(t) {
         fail_compile("elem_type called on non-array type " + t);
     }
@@ -1131,6 +1168,9 @@ fn implements_trait(c: HChecker, sname: str, tname: str) -> bool {
 // implementing the trait of an opaque type. (The Python
 // checker's accepts().)
 fn accepts(c: HChecker, got: str, want: str) -> bool {
+    if is_mut_param(want) {
+        return got == mut_inner(want);
+    }
     if type_matches(got, want) {
         return true;
     }
@@ -1152,6 +1192,19 @@ fn accepts(c: HChecker, got: str, want: str) -> bool {
         return true;
     }
     return false;
+}
+
+// Call-argument acceptance (Python Checker.accepts_param):
+// a non-mut array parameter binds readonly, so mutable and
+// readonly arguments both pass; mut needs mutable.
+fn accepts_param(c: HChecker, got: str, want: str) -> bool {
+    if is_mut_param(want) {
+        return got == mut_inner(want);
+    }
+    if is_array(want) && got == "readonly " + want {
+        return true;
+    }
+    return accepts(c, got, want);
 }
 
 // Value type matches expected where empty literals leave holes:
@@ -1483,8 +1536,24 @@ struct UOut {
 }
 
 fn unify(tmpl: str, conc: str, names0: [str], types0: [str]) -> UOut {
-    let mut names: [str] = names0;
-    let mut types: [str] = types0;
+    if is_mut_param(tmpl) {
+        if is_readonly(conc) {
+            return UOut { ok: false, names: copy_arr(names0), types: copy_arr(types0) };
+        }
+        return unify(mut_inner(tmpl), conc, names0, types0);
+    }
+    if is_readonly(tmpl) {
+        let mut inner: str = conc;
+        if is_readonly(conc) {
+            inner = readonly_inner(conc);
+        }
+        return unify(readonly_inner(tmpl), inner, names0, types0);
+    }
+    if is_readonly(conc) && is_array(tmpl) {
+        return unify(tmpl, readonly_inner(conc), names0, types0);
+    }
+    let mut names: [str] = copy_arr(names0);
+    let mut types: [str] = copy_arr(types0);
     // A bare type param binds (or must match its existing binding).
     let mut i: int = 0;
     while i < len(names) {
@@ -3417,7 +3486,7 @@ fn td_clone(n: Node) -> Node {
         i = i + 1;
     }
     let mut out: Node = n;
-    out.kids = kids;
+    out.kids = copy_arr(kids);
     return out;
 }
 
@@ -3440,7 +3509,7 @@ fn td_has_real(prog: Node, kinds: [str], sname: str, mname: str) -> bool {
 }
 
 fn td_materialize_defaults(prog: Node, kinds: [str], real_keys0: [str]) -> [str] {
-    let mut real_keys: [str] = real_keys0;
+    let mut real_keys: [str] = copy_arr(real_keys0);
     let mut c_struct: [str] = [];
     let mut c_name: [str] = [];
     let mut c_trait: [str] = [];
@@ -3930,7 +3999,7 @@ fn ext_transform_prog(prog: Node) -> Node {
         ei = ei + 1;
     }
     let mut out: Node = prog;
-    out.kids = kids;
+    out.kids = copy_arr(kids);
     return out;
 }
 
@@ -4812,7 +4881,7 @@ fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_sh
                 }
             }
             let owner: str = emb_path_owner(paths[0]);
-            let mut pre2: [str] = pre_types;
+            let mut pre2: [str] = copy_arr(pre_types);
             if len(pre2) > 0 {
                 pre2[0] = owner;
             }
@@ -4865,7 +4934,7 @@ fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_sh
         }
         let mut wi: int = 0;
         while wi < len(want) {
-            if !accepts(c, pre_types[wi + 1], want[wi]) && !sized_literal_ok(c, n.kids[wi + 1], want[wi]) && !literal_fits_fixed(n.kids[wi + 1], want[wi]) {
+            if !accepts_param(c, pre_types[wi + 1], want[wi]) && !sized_literal_ok(c, n.kids[wi + 1], want[wi]) && !literal_fits_fixed(n.kids[wi + 1], want[wi]) {
                 fail_at(n.line, n.col, prefix + "method '" + n.name + "' on '" + rt + "' expects " + want[wi] + ", got " + pre_types[wi + 1]);
             }
             wi = wi + 1;
@@ -4882,7 +4951,7 @@ fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_sh
     }
     // Arg types: pre-checked for operators, else check
     // the arg expressions once, then exact-match.
-    let mut arg_types: [str] = pre_types;
+    let mut arg_types: [str] = copy_arr(pre_types);
     if len(arg_types) == 0 {
         arg_types = [rt];
         let mut ai: int = 1;
@@ -4927,7 +4996,7 @@ fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_sh
             }
             let mut wi2: int = 0;
             while wi2 < len(want2) {
-                if !accepts(c, arg_types[wi2 + 1], want2[wi2]) {
+                if !accepts_param(c, arg_types[wi2 + 1], want2[wi2]) {
                     fail_at(n.line, n.col, prefix + "method '" + n.name + "' on '" + rt + "' expects " + want2[wi2] + ", got " + arg_types[wi2 + 1]);
                 }
                 wi2 = wi2 + 1;
@@ -5302,7 +5371,7 @@ fn check_sig_args(c0: HChecker, n: Node, sig: str) -> COut {
     while i < len(n.kids) {
         let a: COut = check_expr(c, n.kids[i]);
         c = a.c;
-        if !accepts(c, a.typ, want[i - 1]) && !sized_literal_ok(c, n.kids[i], want[i - 1]) && !literal_fits_fixed(n.kids[i], want[i - 1]) {
+        if !accepts_param(c, a.typ, want[i - 1]) && !sized_literal_ok(c, n.kids[i], want[i - 1]) && !literal_fits_fixed(n.kids[i], want[i - 1]) {
             fail_at(n.line, n.col, "method '" + n.name + "' expects " + want[i - 1] + ", got " + a.typ);
         }
         i = i + 1;
@@ -5602,7 +5671,7 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
                 fail_at(n.line, n.col, "use of pinned value '" + root + "' (pin forbids moving or copying it; change it in place through its fields or indexes)");
             }
         }
-        return COut { c: c, typ: elem_type(bt) };
+        return COut { c: c, typ: elem_type(b.typ) };
     }
     if n.kind == 41 {
         // UnaryOp: name is the operator ("-", "!", "~").
@@ -6036,7 +6105,7 @@ fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required:
                 pk = new_node(29, pack[0].line, pack[0].col);
             }
             pk.sval = "[" + var_elem + "]";
-            pk.kids = pack;
+            pk.kids = copy_arr(pack);
             push(out, pk);
         } else if has_value[j] {
             push(out, supplied[j]);
@@ -6088,7 +6157,7 @@ fn bundle_variadic_kids(n: Node, want: [str], defs: str, var_idx: int, var_elem:
         push(out, pkids[0].kids[0]);
         return out;
     }
-    pk.kids = pkids;
+    pk.kids = copy_arr(pkids);
     push(out, pk);
     return out;
 }
@@ -6131,7 +6200,7 @@ fn check_indirect_args(c0: HChecker, n: Node, fn_type: str, what: str, first: in
             }
         }
         a.typ = fill_placeholder(a.typ, params[j]);
-        if !accepts(c, a.typ, params[j]) && !sized_literal_ok(c, kid, params[j]) && !literal_fits_fixed(kid, params[j]) {
+        if !accepts_param(c, a.typ, params[j]) && !sized_literal_ok(c, kid, params[j]) && !literal_fits_fixed(kid, params[j]) {
             let fit_msg: str = literal_fit_msg(kid, params[j]);
             if fit_msg != "" {
                 fail_at(n.line, n.col, fit_msg);
@@ -6490,7 +6559,7 @@ fn check_call(c0: HChecker, n: Node) -> COut {
             return COut { c: c, typ: ven };
         }
         let names: [str] = split(tps, "~");
-        let mut bnames: [str] = names;
+        let mut bnames: [str] = copy_arr(names);
         let mut btypes: [str] = [];
         let mut q2: int = 0;
         while q2 < len(names) {
@@ -6779,7 +6848,7 @@ fn check_call(c0: HChecker, n: Node) -> COut {
                 }
             }
             a.typ = fill_placeholder(a.typ, want[j]);
-            if !accepts(c, a.typ, want[j]) && !sized_literal_ok(c, rkids[j], want[j]) && !literal_fits_fixed(rkids[j], want[j]) {
+            if !accepts_param(c, a.typ, want[j]) && !sized_literal_ok(c, rkids[j], want[j]) && !literal_fits_fixed(rkids[j], want[j]) {
                 let pn: str = param_name(c, n.name, j);
                 let fit_msg: str = literal_fit_msg(rkids[j], want[j]);
                 if fit_msg != "" {
@@ -6828,7 +6897,7 @@ fn expect_args(c0: HChecker, n: Node, want: [str]) -> HChecker {
     while i < len(n.kids) {
         let a: COut = check_expr(c, n.kids[i]);
         c = a.c;
-        if !accepts(c, a.typ, want[i]) {
+        if !accepts_param(c, a.typ, want[i]) {
             fail_at(n.line, n.col, "'" + n.name + "' expects " + want[i] + " for argument " + qasida_itoa(i + 1) + ", got " + a.typ);
         }
         i = i + 1;
@@ -7420,7 +7489,7 @@ fn check_builtin_call(c0: HChecker, n: Node) -> COut {
         }
         let a1: COut = check_expr(c, n.kids[1]);
         c = a1.c;
-        if a1.typ != "[int]" {
+        if a1.typ != "[int]" && a1.typ != "readonly [int]" {
             fail_at(n.line, n.col, "write_bytes() takes [int] data");
         }
         return COut { c: c, typ: "bool" };
@@ -7435,7 +7504,7 @@ fn check_builtin_call(c0: HChecker, n: Node) -> COut {
         }
         let a0: COut = check_expr(c, n.kids[0]);
         c = a0.c;
-        if a0.typ != "[str]" {
+        if a0.typ != "[str]" && a0.typ != "readonly [str]" {
             fail_at(n.line, n.col, "join() takes a [str] as its first argument");
         }
         let a1: COut = check_expr(c, n.kids[1]);
@@ -8117,7 +8186,7 @@ fn check_stmt_builtin(c0: HChecker, n: Node) -> HChecker {
         // readonly case before the array case is reached, since
         // elem_type unwraps readonly).
         if is_readonly(vt) {
-            fail_at(n.line, n.col, "cannot push to a readonly view " + vt);
+            fail_at(n.line, n.col, "cannot push to a readonly view " + vt + " (declare the parameter mut to write through it)");
         }
         if !is_array(vt) {
             fail_at(n.line, n.col, "push() needs an array, got " + vt);
@@ -8458,7 +8527,7 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
             fail_at(n.line, n.col, "index assignment target must be a variable or a field");
         }
         if is_readonly(vt) {
-            fail_at(n.line, n.col, "cannot assign through a readonly view " + vt);
+            fail_at(n.line, n.col, "cannot assign through a readonly view " + vt + " (declare the parameter mut to write through it)");
         }
         if vt == "str" {
             fail_at(n.line, n.col, "cannot assign to a string index; strings are immutable");
@@ -8624,7 +8693,7 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
         let mark: int = len(c.var_names);
         let mut vt: str = "int";
         if is_array(it_typ) {
-            vt = elem_type(it_typ);
+            vt = elem_type(r.typ);
         }
         c = env_declare(c, n.name, vt);
         push(c.loop_vars, n.name);
@@ -9361,7 +9430,7 @@ fn check_lambda(c0: HChecker, n: Node) -> COut {
     c = lam_push(c, mark);
     let mut pi: int = 0;
     while pi < len(pnames) {
-        c = env_declare(c, pnames[pi], params[pi]);
+        c = env_declare(c, pnames[pi], param_binding_type(params[pi], false));
         pi = pi + 1;
     }
     if infer_ret {
@@ -9649,7 +9718,7 @@ fn check_func(c0: HChecker, fn_node: Node, file: str) -> HChecker {
             if is_c_keyword(k.name) {
                 fail_at(fn_node.line, fn_node.col, "'" + k.name + "' is a C keyword and cannot be used as a parameter name; rename it");
             }
-            c = env_declare(c, k.name, k.sval);
+            c = env_declare(c, k.name, param_binding_type(k.sval, k.bval));
         }
         i = i + 1;
     }
@@ -9937,7 +10006,7 @@ fn expand_alias_node(n: Node, names: [str], targets: [str]) -> Node {
         i = i + 1;
     }
     let mut out: Node = n;
-    out.kids = kids;
+    out.kids = copy_arr(kids);
     if n.kind == 2 || n.kind == 43 || n.kind == 44 {
         if n.sval != "" {
             out.sval = alias_expand_type(names, targets, n.sval, n.line, n.col);
@@ -10085,6 +10154,10 @@ fn opaque_trait(t: str) -> str {
 // arrays (element valid; sized arrays need a non-negative
 // integer size). "void" is never valid here.
 fn hc_valid_type(c: HChecker, t: str, tparams: [str]) -> bool {
+    if is_mut_param(t) {
+        let inner: str = mut_inner(t);
+        return is_array(inner) && hc_valid_type(c, inner, tparams);
+    }
     if alias_is_scalar(t) {
         return true;
     }
@@ -12022,7 +12095,7 @@ fn tc_dump(c0: HChecker, prog: Node) -> HChecker {
 // shape: copy the struct, replace kids, return the new node).
 fn ct_with_kids(n: Node, kids: [Node]) -> Node {
     let mut out: Node = n;
-    out.kids = kids;
+    out.kids = copy_arr(kids);
     return out;
 }
 
@@ -12985,7 +13058,7 @@ fn g_prove_call(g: GGen, e: Node) -> str {
         return "";
     }
     let tparams: [str] = split(g.fn_type_params[fi], "~");
-    let mut tp: [str] = tparams;
+    let mut tp: [str] = copy_arr(tparams);
     if len(tp) == 1 && tp[0] == "" {
         tp = [];
     }
@@ -13457,15 +13530,15 @@ fn g_loop_target(g: GGen, s: Node) -> int {
 // Build an If node with the given condition and branch blocks.
 fn g_if_node(cond: Node, then_stmts: [Node], els_stmts: [Node], has_els: bool, line: int, col: int) -> Node {
     let mut th: Node = new_node(9, line, col);
-    th.kids = then_stmts;
+    th.kids = copy_arr(then_stmts);
     let mut kids: [Node] = [cond, th];
     if has_els {
         let mut el: Node = new_node(9, line, col);
-        el.kids = els_stmts;
+        el.kids = copy_arr(els_stmts);
         push(kids, el);
     }
     let mut n: Node = new_node(14, line, col);
-    n.kids = kids;
+    n.kids = copy_arr(kids);
     return n;
 }
 
@@ -13586,7 +13659,7 @@ fn g_subgen_read(g0: GGen, elem: str, line: int, col: int) -> GNodeOut {
     g = lo.g;
     let mut lit: Node = lo.node;
     lit.name = "Generator";
-    lit.kids = fields;
+    lit.kids = copy_arr(fields);
     return GNodeOut { g: g, node: lit };
 }
 
@@ -14502,7 +14575,7 @@ fn g_opaque_stmt(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNodesOut
                 n.kids = [expr];
             } else {
                 let mut ek: [Node] = [];
-                n.kids = ek;
+                n.kids = copy_arr(ek);
             }
             return GNodesOut { g: g, nodes: [n] };
         }
@@ -14743,12 +14816,12 @@ fn g_opaque_match_in(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNode
             push(akids, arm.kids[k]);
             k = k + 1;
         }
-        na.kids = akids;
+        na.kids = copy_arr(akids);
         push(kids, na);
         i = i + 1;
     }
     let mut n: Node = new_node(20, s.line, s.col);
-    n.kids = kids;
+    n.kids = copy_arr(kids);
     return GNodeOut { g: g, node: n };
 }
 
@@ -14771,7 +14844,7 @@ fn g_opaque_comptime_in(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GN
         push(kids, elb);
     }
     let mut n: Node = new_node(49, s.line, s.col);
-    n.kids = kids;
+    n.kids = copy_arr(kids);
     return GNodeOut { g: g, node: n };
 }
 
@@ -14843,7 +14916,7 @@ fn g_rewrite_expr(g0: GGen, e: Node) -> GNodeOut {
         push(kids, bd);
         let mut n: Node = new_node(47, e.line, e.col);
         n.sval = e.sval;
-        n.kids = kids;
+        n.kids = copy_arr(kids);
         return GNodeOut { g: g, node: n };
     }
     if e.kind == 40 || e.kind == 36 || e.kind == 38 {
@@ -14856,7 +14929,7 @@ fn g_rewrite_expr(g0: GGen, e: Node) -> GNodeOut {
             i = i + 1;
         }
         let mut n: Node = e;
-        n.kids = kids;
+        n.kids = copy_arr(kids);
         return GNodeOut { g: g, node: n };
     }
     if e.kind == 41 || e.kind == 37 || e.kind == 32 || e.kind == 39 || e.kind == 42 {
@@ -14876,7 +14949,7 @@ fn g_rewrite_expr(g0: GGen, e: Node) -> GNodeOut {
             i = i + 1;
         }
         let mut n: Node = e;
-        n.kids = kids;
+        n.kids = copy_arr(kids);
         return GNodeOut { g: g, node: n };
     }
     if e.kind == 31 {
@@ -14892,7 +14965,7 @@ fn g_rewrite_expr(g0: GGen, e: Node) -> GNodeOut {
             i = i + 1;
         }
         let mut n: Node = e;
-        n.kids = fields;
+        n.kids = copy_arr(fields);
         return GNodeOut { g: g, node: n };
     }
     if e.kind == 29 || e.kind == 30 {
@@ -14905,7 +14978,7 @@ fn g_rewrite_expr(g0: GGen, e: Node) -> GNodeOut {
             i = i + 1;
         }
         let mut n: Node = e;
-        n.kids = kids;
+        n.kids = copy_arr(kids);
         return GNodeOut { g: g, node: n };
     }
     if e.kind == 51 {
@@ -14941,7 +15014,7 @@ fn g_rewrite_stmt_generic(g0: GGen, s: Node) -> GNodeOut {
         i = i + 1;
     }
     let mut n: Node = s;
-    n.kids = kids;
+    n.kids = copy_arr(kids);
     return GNodeOut { g: g, node: n };
 }
 
@@ -15110,7 +15183,7 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     let sia: GNodeOut = g_node(g, 29, fn_node.line, fn_node.col);
     g = sia.g;
     let mut si_arr: Node = sia.node;
-    si_arr.kids = si_elems;
+    si_arr.kids = copy_arr(si_elems);
     let mut si_let: Node = new_node(10, fn_node.line, fn_node.col);
     si_let.name = "si";
     si_let.bval = false;
@@ -15119,7 +15192,7 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     let ssa: GNodeOut = g_node(g, 29, fn_node.line, fn_node.col);
     g = ssa.g;
     let mut ss_arr: Node = ssa.node;
-    ss_arr.kids = ss_elems;
+    ss_arr.kids = copy_arr(ss_elems);
     let mut ss_let: Node = new_node(10, fn_node.line, fn_node.col);
     ss_let.name = "ss";
     ss_let.bval = false;
@@ -15128,7 +15201,7 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     let sba: GNodeOut = g_node(g, 29, fn_node.line, fn_node.col);
     g = sba.g;
     let mut sb_arr: Node = sba.node;
-    sb_arr.kids = sb_elems;
+    sb_arr.kids = copy_arr(sb_elems);
     let mut sb_let: Node = new_node(10, fn_node.line, fn_node.col);
     sb_let.name = "sb";
     sb_let.bval = false;
@@ -15187,7 +15260,7 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
         }
         li = li + 1;
     }
-    lit.kids = lit_kids;
+    lit.kids = copy_arr(lit_kids);
     let mut cret: Node = new_node(17, fn_node.line, fn_node.col);
     cret.kids = [lit];
     let mut cbody: Node = new_node(9, fn_node.line, fn_node.col);
@@ -15204,7 +15277,7 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     let mut ctor: Node = new_node(2, fn_node.line, fn_node.col);
     ctor.name = g.fn_name;
     ctor.sval = fn_node.sval;
-    ctor.kids = ckids;
+    ctor.kids = copy_arr(ckids);
     // The step function: while (true) dispatch over the states,
     // then a trailing return (definite-return analysis, p13).
     let mut dispatch: [Node] = [];
@@ -15243,7 +15316,7 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     dret.kids = [drnl.node];
     push(dispatch, dret);
     let mut dblock: Node = new_node(9, fn_node.line, fn_node.col);
-    dblock.kids = dispatch;
+    dblock.kids = copy_arr(dispatch);
     let wco: GNodeOut = g_node(g, 28, fn_node.line, fn_node.col);
     g = wco.g;
     let mut wcond: Node = wco.node;
@@ -15397,7 +15470,7 @@ fn resolve_generators_prog(c: HChecker, prog: Node) -> Node {
     if !changed {
         return prog;
     }
-    let mut all: [Node] = out_funcs;
+    let mut all: [Node] = copy_arr(out_funcs);
     let mut j: int = 0;
     while j < len(step_fns) {
         push(all, step_fns[j]);
@@ -15645,7 +15718,7 @@ fn w_resolve_node(n: Node, names: [str], loop_labels: [str], loop_walrus: [bool]
         // the loop stack resets (a function/lambda is a loop
         // boundary). The body is the Block kid (an extern fn
         // has no body).
-        let mut names2: [str] = names;
+        let mut names2: [str] = copy_arr(names);
         let mut kids2: [Node] = [];
         let mut i: int = 0;
         while i < len(n.kids) {
@@ -15673,7 +15746,7 @@ fn w_resolve_node(n: Node, names: [str], loop_labels: [str], loop_walrus: [bool]
         let mut a: int = 1;
         while a < len(n.kids) {
             let arm: Node = n.kids[a];
-            let mut names2: [str] = names;
+            let mut names2: [str] = copy_arr(names);
             if arm.sval != "" {
                 push(names2, arm.sval);
             }
@@ -15701,10 +15774,10 @@ fn w_resolve_node(n: Node, names: [str], loop_labels: [str], loop_walrus: [bool]
         // For: the loop variable is in scope for the body
         // only; the loop pushes itself (never a walrus loop).
         let expr2: Node = w_resolve_node(n.kids[0], names, loop_labels, loop_walrus);
-        let mut names2: [str] = names;
+        let mut names2: [str] = copy_arr(names);
         push(names2, n.name);
-        let mut ll2: [str] = loop_labels;
-        let mut lw2: [bool] = loop_walrus;
+        let mut ll2: [str] = copy_arr(loop_labels);
+        let mut lw2: [bool] = copy_arr(loop_walrus);
         push(ll2, n.label);
         push(lw2, false);
         let body2: Node = w_resolve_node(n.kids[1], names2, ll2, lw2);
@@ -15727,7 +15800,8 @@ fn w_resolve_node(n: Node, names: [str], loop_labels: [str], loop_walrus: [bool]
 // declarations in this list never leak out of it).
 // `loop_labels`/`loop_walrus` are the enclosing loop stack
 // (parallel arrays; the innermost loop is last).
-fn w_rewrite_stmts(stmts: [Node], names: [str], loop_labels: [str], loop_walrus: [bool]) -> [Node] {
+fn w_rewrite_stmts(stmts: [Node], names0: [str], loop_labels: [str], loop_walrus: [bool]) -> [Node] {
+    let mut names: [str] = copy_arr(names0);
     let mut out: [Node] = [];
     let mut i: int = 0;
     while i < len(stmts) {
@@ -15769,8 +15843,8 @@ fn w_rewrite_stmts(stmts: [Node], names: [str], loop_labels: [str], loop_walrus:
             // The loop stack for the sub-blocks: a While
             // pushes itself (walrus-ness = this statement
             // binds one); an If does not push.
-            let mut ll2: [str] = loop_labels;
-            let mut lw2: [bool] = loop_walrus;
+            let mut ll2: [str] = copy_arr(loop_labels);
+            let mut lw2: [bool] = copy_arr(loop_walrus);
             if is_while {
                 push(ll2, n.label);
                 push(lw2, len(walruses) > 0);
@@ -16077,7 +16151,7 @@ fn nf_resolve_node(n: Node, top_fns: [str], params: [str], in_match: bool, in_co
         // FuncDef/Lambda: a new function context — the
         // forbidden contexts reset, and the params join the
         // enclosing parameter list for the body.
-        let mut params2: [str] = params;
+        let mut params2: [str] = copy_arr(params);
         let mut kids2: [Node] = [];
         let mut i: int = 0;
         while i < len(n.kids) {
@@ -17213,7 +17287,7 @@ fn effect_fact(expr: Node, truth: bool) -> ContractFact {
 
 fn effect_block(state0: EffectState, blk: Node, facts0: [ContractFact]) -> EffectWalk {
     let mut state: EffectState = effect_push_scope(state0);
-    let mut facts: [ContractFact] = facts0;
+    let mut facts: [ContractFact] = copy_arr(facts0);
     let mut i: int = 0;
     while i < len(blk.kids) {
         let out: EffectWalk = effect_stmt(state, blk.kids[i], facts);
@@ -17222,7 +17296,7 @@ fn effect_block(state0: EffectState, blk: Node, facts0: [ContractFact]) -> Effec
         i = i + 1;
     }
     state = effect_pop_scope(state);
-    return EffectWalk { state: state, facts: facts };
+    return EffectWalk { state: state, facts: copy_arr(facts) };
 }
 
 fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWalk {
@@ -17236,14 +17310,14 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
     if n.kind == 14 {
         let cond: EffectOut = effect_expr(state, n.kids[0], facts);
         state = cond.state;
-        let mut then_facts: [ContractFact] = facts;
+        let mut then_facts: [ContractFact] = copy_arr(facts);
         push(then_facts, effect_fact(n.kids[0], true));
         let then_out: EffectWalk = effect_block(state, n.kids[1], then_facts);
         state = then_out.state;
         let mut assigned: [str] = contract_assigned_vars(n.kids[1], []);
         let mut called: bool = contract_has_call(n.kids[1]);
         if len(n.kids) > 2 {
-            let mut else_facts: [ContractFact] = facts;
+            let mut else_facts: [ContractFact] = copy_arr(facts);
             push(else_facts, effect_fact(n.kids[0], false));
             let else_out: EffectWalk = effect_block(state, n.kids[2], else_facts);
             state = else_out.state;
@@ -17370,7 +17444,7 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
     if n.kind == 23 {
         let o: EffectOut = effect_expr(state, n.kids[0], facts);
         state = o.state;
-        return EffectWalk { state: state, facts: facts };
+        return EffectWalk { state: state, facts: copy_arr(facts) };
     }
     if n.kind == 17 {
         if len(n.kids) > 0 {
@@ -17380,7 +17454,7 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
         if state.has_ensures && !n.has_nul {
             state = effect_join(state, 2, "ensures check", n);
         }
-        return EffectWalk { state: state, facts: facts };
+        return EffectWalk { state: state, facts: copy_arr(facts) };
     }
     if n.kind == 10 {
         let o: EffectOut = effect_expr(state, n.kids[0], facts);
@@ -17401,7 +17475,7 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
         return EffectWalk { state: state, facts: contract_drop_facts(facts, assigned, contract_has_call(n.kids[0])) };
     }
     if n.kind == 53 {
-        return EffectWalk { state: state, facts: facts };
+        return EffectWalk { state: state, facts: copy_arr(facts) };
     }
     if n.kind == 49 {
         let then_out: EffectWalk = effect_block(state, n.kids[0], facts);
@@ -17410,15 +17484,15 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
             let else_out: EffectWalk = effect_block(state, n.kids[1], facts);
             state = else_out.state;
         }
-        return EffectWalk { state: state, facts: facts };
+        return EffectWalk { state: state, facts: copy_arr(facts) };
     }
     if n.kind == 52 {
         let o: EffectOut = effect_expr(state, n.kids[0], facts);
         state = o.state;
-        return EffectWalk { state: state, facts: facts };
+        return EffectWalk { state: state, facts: copy_arr(facts) };
     }
     if n.kind == 18 || n.kind == 19 {
-        return EffectWalk { state: state, facts: facts };
+        return EffectWalk { state: state, facts: copy_arr(facts) };
     }
     if n.kind == 13 || n.kind == 12 {
         // Invariants v1: an unproved container check is a
@@ -18209,7 +18283,7 @@ fn contract_is_old(e: Node) -> bool {
 }
 
 fn contract_expr_vars(e: Node, out0: [str]) -> [str] {
-    let mut out: [str] = out0;
+    let mut out: [str] = copy_arr(out0);
     if e.kind == 34 && !str_in_arr(e.name, out) {
         push(out, e.name);
     }
@@ -18236,7 +18310,7 @@ fn contract_subst_applies(e: Node, subst: ContractSubst) -> bool {
 // Distinct old(...) inner expressions, deduplicated by
 // canonical text, first-appearance order.
 fn contract_old_exprs(e: Node, out0: [Node]) -> [Node] {
-    let mut out: [Node] = out0;
+    let mut out: [Node] = copy_arr(out0);
     if contract_is_old(e) {
         let key: str = contract_expr_text(e.kids[0], 0);
         let mut found: bool = false;
@@ -19238,7 +19312,7 @@ fn ce_eval(e: Node, labels: [str], vals: [int], bools: [bool]) -> [int] {
 }
 
 fn ce_push_cand(cands0: [int], v: int) -> [int] {
-    let mut cands: [int] = cands0;
+    let mut cands: [int] = copy_arr(cands0);
     let mut i: int = 0;
     while i < len(cands) {
         if cands[i] == v {
@@ -19523,7 +19597,7 @@ fn contract_root_var(e: Node) -> str {
 }
 
 fn contract_assigned_vars(n: Node, out0: [str]) -> [str] {
-    let mut out: [str] = out0;
+    let mut out: [str] = copy_arr(out0);
     if n.kind == 11 || n.kind == 10 || n.kind == 16 || n.kind == 51 {
         if !str_in_arr(n.name, out) {
             push(out, n.name);
@@ -19590,7 +19664,7 @@ fn contract_root_of_term(term: str) -> str {
 }
 
 fn contract_fact_vars(e: Node, subst: ContractSubst, out0: [str]) -> [str] {
-    let mut out: [str] = out0;
+    let mut out: [str] = copy_arr(out0);
     if e.kind == 34 {
         let f: ContractForm = contract_subst_lookup(subst, e.name);
         let mut root: str = e.name;
@@ -19799,7 +19873,7 @@ fn contract_resolved_args(call: Node, callee: Node) -> ContractArgs {
         if len(pack) == 1 && pack[0].kind == 61 {
             resolved[var_idx] = pack[0].kids[0];
         } else {
-            pk.kids = pack;
+            pk.kids = copy_arr(pack);
             resolved[var_idx] = pk;
         }
     }
@@ -20064,7 +20138,7 @@ fn contract_copy_node(e: Node) -> Node {
         push(kids, contract_copy_node(e.kids[i]));
         i = i + 1;
     }
-    n.kids = kids;
+    n.kids = copy_arr(kids);
     return n;
 }
 
@@ -20100,7 +20174,7 @@ fn contract_inv_rewrite(e: Node, base: Node, fields_enc: str) -> Node {
         push(kids, contract_inv_rewrite(e.kids[i], base, fields_enc));
         i = i + 1;
     }
-    n.kids = kids;
+    n.kids = copy_arr(kids);
     return n;
 }
 
@@ -20258,7 +20332,7 @@ fn contract_prefix_types(state: ContractState, node: Node) -> ContractPrefixes {
 
 fn contract_walk_block(state0: ContractState, blk: Node, facts0: [ContractFact]) -> ContractWalk {
     let mut state: ContractState = contract_type_push_scope(state0);
-    let mut facts: [ContractFact] = facts0;
+    let mut facts: [ContractFact] = copy_arr(facts0);
     let mut i: int = 0;
     while i < len(blk.kids) {
         let out: ContractWalk = contract_walk_stmt(state, blk.kids[i], facts);
@@ -20267,7 +20341,7 @@ fn contract_walk_block(state0: ContractState, blk: Node, facts0: [ContractFact])
         i = i + 1;
     }
     state = contract_type_pop_scope(state);
-    return ContractWalk { facts: facts, state: state };
+    return ContractWalk { facts: copy_arr(facts), state: state };
 }
 
 fn contract_walk_generic(state0: ContractState, node: Node, facts: [ContractFact]) -> ContractState {
@@ -20293,12 +20367,12 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
     }
     if stmt.kind == 14 {
         state = contract_walk_expr(state, stmt.kids[0], facts);
-        let mut then_facts: [ContractFact] = facts;
+        let mut then_facts: [ContractFact] = copy_arr(facts);
         push(then_facts, ContractFact { expr: stmt.kids[0], truth: true, subst: contract_empty_subst() });
         let then_out: ContractWalk = contract_walk_block(state, stmt.kids[1], then_facts);
         state = then_out.state;
         if len(stmt.kids) > 2 {
-            let mut else_facts: [ContractFact] = facts;
+            let mut else_facts: [ContractFact] = copy_arr(facts);
             push(else_facts, ContractFact { expr: stmt.kids[0], truth: false, subst: contract_empty_subst() });
             let else_out: ContractWalk = contract_walk_block(state, stmt.kids[2], else_facts);
             state = else_out.state;
@@ -20425,7 +20499,7 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
         } else {
             state = contract_walk_expr(state, call2, facts);
         }
-        return ContractWalk { facts: facts, state: state };
+        return ContractWalk { facts: copy_arr(facts), state: state };
     }
     if stmt.kind == 17 {
         let mut extra: [ContractFact] = [];
@@ -20444,7 +20518,7 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
                 push(args, new_node(0, 0, 0));
             }
             let subst: ContractSubst = contract_build_subst(names, args, present);
-            let mut all_facts: [ContractFact] = facts;
+            let mut all_facts: [ContractFact] = copy_arr(facts);
             let mut ei: int = 0;
             while ei < len(extra) {
                 push(all_facts, extra[ei]);
@@ -20471,7 +20545,7 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
                 }
             }
         }
-        return ContractWalk { facts: facts, state: state };
+        return ContractWalk { facts: copy_arr(facts), state: state };
     }
     if stmt.kind == 10 || stmt.kind == 11 {
         state = contract_walk_expr(state, stmt.kids[0], facts);
@@ -21012,7 +21086,7 @@ fn contract_result_in_body(node: Node, shadowed: [str]) -> [int] {
         return [node.line, node.col];
     }
     if node.kind == 9 {
-        let mut scope: [str] = shadowed;
+        let mut scope: [str] = copy_arr(shadowed);
         let mut i: int = 0;
         while i < len(node.kids) {
             let err: [int] = contract_result_in_body(node.kids[i], scope);
@@ -21027,7 +21101,7 @@ fn contract_result_in_body(node: Node, shadowed: [str]) -> [int] {
         return [];
     }
     if node.kind == 47 || node.kind == 53 {
-        let mut inner: [str] = shadowed;
+        let mut inner: [str] = copy_arr(shadowed);
         let mut i2: int = 0;
         while i2 < len(node.kids) - 1 {
             if node.kids[i2].kind == 43 {
@@ -21042,7 +21116,7 @@ fn contract_result_in_body(node: Node, shadowed: [str]) -> [int] {
         if len(err2) > 0 {
             return err2;
         }
-        let mut inner2: [str] = shadowed;
+        let mut inner2: [str] = copy_arr(shadowed);
         push(inner2, node.name);
         return contract_result_in_body(node.kids[1], inner2);
     }
@@ -21054,7 +21128,7 @@ fn contract_result_in_body(node: Node, shadowed: [str]) -> [int] {
         let mut ai: int = 1;
         while ai < len(node.kids) {
             let arm: Node = node.kids[ai];
-            let mut inner3: [str] = shadowed;
+            let mut inner3: [str] = copy_arr(shadowed);
             if arm.sval != "" {
                 push(inner3, arm.sval);
             }
@@ -21170,7 +21244,7 @@ fn contract_check_func(c0: HChecker, fn_node: Node) -> HChecker {
     c.ret_type = fn_node.sval;
     let mut qi: int = 0;
     while qi < len(params) {
-        c = env_declare(c, params[qi].name, params[qi].sval);
+        c = env_declare(c, params[qi].name, param_binding_type(params[qi].sval, params[qi].bval));
         qi = qi + 1;
     }
     if ens_clause.kind == 56 {
@@ -21309,7 +21383,7 @@ fn contract_reject_generators(prog: Node) -> int {
 }
 
 fn contract_reachable_walk(node: Node, prog: Node, seen0: [str], work0: [str]) -> [str] {
-    let mut work: [str] = work0;
+    let mut work: [str] = copy_arr(work0);
     if node.kind == 35 {
         if node.name == "try_call" && len(node.kids) > 0 && node.kids[0].kind == 34 {
             push(work, node.kids[0].name);
@@ -21536,7 +21610,7 @@ fn contract_type_tokens(t: str) -> [str] {
 }
 
 fn contract_ref_scan(node: Node, refs0: [str]) -> [str] {
-    let mut refs: [str] = refs0;
+    let mut refs: [str] = copy_arr(refs0);
     if node.kind == 31 {
         if !str_in_arr(node.name, refs) {
             push(refs, node.name);
@@ -21638,7 +21712,7 @@ fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_set
     p = resolve_comptime_prog(c, p);
     // Top-500 #48: (name, file) pairs for try_call's module
     // boundary (load_merged records them; test harnesses pass []).
-    c.fn_files = fn_files;
+    c.fn_files = copy_arr(fn_files);
     // Top-500 #108: rewrite extension impls into appended
     // FuncDefs, then Top-500 #107: rename overload
     // definitions to mangled names before the tables are

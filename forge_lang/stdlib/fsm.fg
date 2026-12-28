@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — state machines (Top-500 #79).
 // Import with: import "fsm.fg";
 // States and events are ints; transitions are an explicit
@@ -18,7 +19,7 @@ struct Fsm {
 }
 
 fn fsm_new(state: int, trans: [Trans]) -> Fsm {
-    return Fsm { state: state, trans: trans };
+    return Fsm { state: state, trans: copy_arr(trans) };
 }
 
 fn fsm_state(f: Fsm) -> int {

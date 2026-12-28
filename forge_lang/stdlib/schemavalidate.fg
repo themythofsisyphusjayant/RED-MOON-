@@ -1,3 +1,4 @@
+import "copy.fg";
 struct Schema {
     names: [str];
     types: [str];
@@ -147,7 +148,7 @@ fn schema_new(names: [str], types: [str]) -> Schema {
     if len(names) != len(types) {
         fail("schema_new: names/types length mismatch");
     }
-    return Schema { names: names, types: types };
+    return Schema { names: copy_arr(names), types: copy_arr(types) };
 }
 
 fn schema_validate(s: Schema, row: [str]) -> [str] {

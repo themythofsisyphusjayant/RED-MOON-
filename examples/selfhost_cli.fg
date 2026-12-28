@@ -61,6 +61,7 @@
 //   alongside-the-file-first order.
 
 import "selfhost_check.fg";
+import "copy.fg";
 import "selfhost_infer.fg";
 import "selfhost_codegen.fg";
 import "selfhost_expand.fg";
@@ -763,7 +764,7 @@ fn parse_src(src: str) -> Node {
 // would not reach the caller); the (fn name, file) pairs
 // (flat [str]: name, file, name, file, ...) are the return
 // value, for codegen's per-function #line + frame file.
-fn load_merged(path: str, fp_box: [str], freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, merged_box: [Node]) -> [str] {
+fn load_merged(path: str, mut fp_box: [str], freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, mut merged_box: [Node]) -> [str] {
     let src: str = read_file(path);
     // Slice A program cache: the AUTHORITATIVE fingerprint — one
     // segment per file the loader actually reads (main first, then
@@ -943,7 +944,7 @@ fn load_merged(path: str, fp_box: [str], freestanding: bool, mode: str, no_bound
         bi = bi + 1;
     }
     let mut merged: Node = main_prog;
-    merged.kids = kids;
+    merged.kids = copy_arr(kids);
     fp_box[0] = fp_box[0] + "|K1=" + qasida_itoa(k1) + "|K2=" + qasida_itoa(k2);
     merged_box[0] = merged;
     return fn_files;

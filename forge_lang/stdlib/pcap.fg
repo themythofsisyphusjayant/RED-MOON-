@@ -1,3 +1,4 @@
+import "copy.fg";
 struct PcapHdr {
     ok: bool;
     swapped: bool;
@@ -343,7 +344,7 @@ fn pcap_ip4_str(a: [int]) -> str {
 }
 
 fn pcap_push_u32be(out: [int], v: int) -> [int] {
-    let mut o: [int] = out;
+    let mut o: [int] = copy_arr(out);
     push(o, v / 16777216);
     push(o, v / 65536 % 256);
     push(o, v / 256 % 256);

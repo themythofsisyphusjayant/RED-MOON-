@@ -963,6 +963,13 @@ class Parser:
         ed.variant_payloads = payloads
         return ed
 
+    def _parse_mut_marker(self):
+        """Optional explicit-mut parameter marker."""
+        if self.at_kw("mut"):
+            self.next()
+            return True
+        return False
+
     def parse_extern(self):
         kw = self.expect_kw("extern")
         self.expect_kw("fn")
@@ -971,6 +978,7 @@ class Parser:
         params = []
         if not self.at_op(")"):
             while True:
+                is_mut = self._parse_mut_marker()
                 pname = self.expect_ident()
                 self.expect_op(":")
                 if (self.at_op("..") and self.peek(1).kind == "OP"
@@ -980,6 +988,7 @@ class Parser:
                         "functions in v1",
                         pname.line, pname.col)
                 ptype = self.parse_type()
+                ptype = "mut " + ptype if is_mut else ptype
                 if self.at_op("="):
                     raise ForgeError(
                         "default arguments are not supported in extern "
@@ -1237,7 +1246,8 @@ class Parser:
         """
         if params or has_self:
             return None
-        if self.at_kw("mut"):
+        if self.at_kw("mut") and self.peek(1).kind == "IDENT" \
+                and self.peek(1).value == "self":
             mtok = self.next()
             raise ForgeError(
                 "mut self is not supported in methods in "
@@ -1285,6 +1295,7 @@ class Parser:
                 if bare == "continue":
                     has_self = True
                     continue
+                is_mut = self._parse_mut_marker()
                 pname = self.expect_ident()
                 self.expect_op(":")
                 if (self.at_op("..") and self.peek(1).kind == "OP"
@@ -1294,6 +1305,7 @@ class Parser:
                         "trait methods in v1",
                         pname.line, pname.col)
                 ptype = self.parse_type()
+                ptype = "mut " + ptype if is_mut else ptype
                 if self.at_op("="):
                     raise ForgeError(
                         "default arguments are not supported in "
@@ -1411,7 +1423,8 @@ class Parser:
         """
         if receiver_type is None or params:
             return None
-        if self.at_kw("mut"):
+        if self.at_kw("mut") and self.peek(1).kind == "IDENT" \
+                and self.peek(1).value == "self":
             mtok = self.next()
             raise ForgeError(
                 "mut self is not supported in methods in "
@@ -1435,7 +1448,7 @@ class Parser:
 
 
     def _parse_param_type(self, pname, allow_variadic, variadic,
-                          nparams, context):
+                          nparams, context, is_mut=False):
         """`: type` / `: ...T` after a parameter name (#106)."""
         self.expect_op(":")
         is_variadic = False
@@ -1462,6 +1475,13 @@ class Parser:
                     "variadic parameter must be the last parameter",
                     pname.line, pname.col)
             ptype = self.parse_type()
+        if is_mut:
+            if is_variadic:
+                raise ForgeError(
+                    "variadic parameter cannot be mut "
+                    "(the pack is already a fresh array)",
+                    pname.line, pname.col)
+            ptype = "mut " + ptype
         return ptype, is_variadic, variadic
 
     def parse_param_list(self, allow_defaults=False, context="lambdas",
@@ -1498,11 +1518,12 @@ class Parser:
                     break
                 if bare == "continue":
                     continue
+                is_mut = self._parse_mut_marker()
                 pname = self.expect_ident()
                 ptype, is_variadic, variadic = \
                     self._parse_param_type(
                         pname, allow_variadic, variadic,
-                        len(params), context)
+                        len(params), context, is_mut)
                 default = None
                 if is_variadic:
                     if self.at_op("="):

@@ -1,3 +1,4 @@
+import "copy.fg";
 import "hashlib.fg";
 
 fn str_bytes(s: str) -> [int] {
@@ -24,7 +25,7 @@ fn str_bytes(s: str) -> [int] {
 }
 
 fn hmac_sha256(key: [int], data: [int]) -> [int] {
-    let mut k: [int] = key;
+    let mut k: [int] = copy_arr(key);
     if len(k) > 64 {
         k = sha256_bytes(k);
     }

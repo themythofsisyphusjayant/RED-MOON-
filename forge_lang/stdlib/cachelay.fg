@@ -1,3 +1,4 @@
+import "copy.fg";
 // Qasida — cache-aware struct layouts (Top-500 #414).
 // Import with: import "cachelay.fg";
 // A layout reorders fields by alignment (largest first, then
@@ -36,13 +37,13 @@ fn cl_finish(names: [str], sizes: [int], aligns: [int]) -> CacheLay {
     let total: int = off;
     let pad: int = total - sum;
     let lines: int = (total + 63) / 64;
-    return CacheLay { names: names, sizes: sizes, aligns: aligns, offsets: offs, total: total, padding: pad, lines: lines };
+    return CacheLay { names: copy_arr(names), sizes: copy_arr(sizes), aligns: copy_arr(aligns), offsets: offs, total: total, padding: pad, lines: lines };
 }
 
 fn cl_layout(names: [str], sizes: [int], aligns: [int]) -> CacheLay {
-    let mut n: [str] = names;
-    let mut s: [int] = sizes;
-    let mut a: [int] = aligns;
+    let mut n: [str] = copy_arr(names);
+    let mut s: [int] = copy_arr(sizes);
+    let mut a: [int] = copy_arr(aligns);
     let mut i: int = 0;
     while i < len(n) {
         let mut best: int = i;

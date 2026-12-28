@@ -1,3 +1,4 @@
+import "copy.fg";
 // TinyStories decode VERIFICATION probe (21 Nov 2026): small, crash-safe.
 // Loads the REAL checkpoint (read-only) and verifies the numpy replica:
 //   - per-window eval losses on windows 20000..20004 (each persisted at once
@@ -70,7 +71,7 @@ fn window_loss(params: [float], ids: [int], start: int, vocab_len: int) -> float
 
 fn gen_words(params: [float], ctx0: [int], vocab: [str], steps: int, sampled: bool) -> str {
     let vlen: int = len(vocab);
-    let mut ctx: [int] = ctx0;
+    let mut ctx: [int] = copy_arr(ctx0);
     let mut gen: str = vocab[ctx0[0]];
     let mut i: int = 1;
     while i < 8 {

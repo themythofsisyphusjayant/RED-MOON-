@@ -56,9 +56,10 @@ shipping the binary to another machine.
 
 - `int` (64-bit native, 32-bit on big32), `float` (64-bit),
   `bool`, `str`, arrays `[T]`, structs, enums.
-- `let` is immutable; `let mut` is mutable. Function
-  parameters are immutable — copy one into a `let mut` local
-  before assigning to it.
+- `let` is immutable; `let mut` is mutable. A plain array
+  parameter is readonly inside the callee; declare
+  `mut xs: [int]` to write through it, or `copy_arr(xs)`
+  (stdlib `copy.fg`) for a mutable local copy.
 - No null. No implicit conversion: write `x as float` and
   `x as int` explicitly. Floats print with 6 significant
   digits (`%g`).
