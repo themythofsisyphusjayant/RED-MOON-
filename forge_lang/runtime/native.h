@@ -1,6 +1,12 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#ifdef __APPLE__
+/* macOS ucontext.h requires _XOPEN_SOURCE (deep-recursion handler). */
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,7 +48,11 @@ static void forge_segv_handler(int sig, siginfo_t *info, void *uctx) {
     (void)sig;
     uintptr_t addr = (uintptr_t)(info ? info->si_addr : NULL);
     uintptr_t sp = 0;
-#if defined(__x86_64__)
+#if defined(__APPLE__) && defined(__x86_64__)
+    sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext->__ss.__rsp;
+#elif defined(__APPLE__) && defined(__arm64__)
+    sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext->__ss.__sp;
+#elif defined(__x86_64__)
     sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext.gregs[REG_RSP];
 #elif defined(__aarch64__)
     sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext.sp;

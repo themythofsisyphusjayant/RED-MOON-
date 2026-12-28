@@ -128,7 +128,7 @@ def _parallel_build_hosted(c_path, out_bin, jobs=4):
             if k == 0:
                 cmd.append("-DFORGE_DEFINE_GLOBALS")
             cmd += ["-c", tp, "-o", op]
-            return subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=1800, check=False)  # per-TU cc can exceed 600s under load (28 Dec 2026)
 
         with ThreadPoolExecutor(max_workers=jobs) as ex:
             results = list(ex.map(_compile, tu_paths))
@@ -138,7 +138,7 @@ def _parallel_build_hosted(c_path, out_bin, jobs=4):
         objs = [op for _, _, op in tu_paths]
         return subprocess.run(
             ["cc", "-O1", "-std=gnu11", "-pthread", "-o", out_bin, *objs, "-lm", "-lssl", "-lcrypto"],
-            capture_output=True, text=True, timeout=600, check=False,
+            capture_output=True, text=True, timeout=1800, check=False,
         )
 
 
