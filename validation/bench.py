@@ -46,7 +46,7 @@ def main():
     args = parser.parse_args()
     exe = os.environ.get("QASIDA") or shutil.which("qasida")
     if not exe:
-        print("FAIL: `qasida` not found. Run: pip install qasida==3.0.0")
+        print("FAIL: `qasida` not found. Run: pip install qasida==3.0.1")
         return 2
     print(f"machine: {platform.machine()} {platform.system()} "
           f"{platform.release()}, python {platform.python_version()}, "

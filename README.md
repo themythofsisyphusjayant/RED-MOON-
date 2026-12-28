@@ -2,7 +2,7 @@
 
 A statically typed language that compiles to native code — and compiles itself.
 
-[![Qasida v3.0.0](https://img.shields.io/badge/Qasida-v3.0.0-blue)](https://github.com/themythofsisyphusjayant/RED-MOON-/releases/tag/v3.0.0)
+[![Qasida v3.0.1](https://img.shields.io/badge/Qasida-v3.0.1-blue)](https://github.com/themythofsisyphusjayant/RED-MOON-/releases/tag/v3.0.1)
 [![PyPI](https://img.shields.io/pypi/v/qasida.svg)](https://pypi.org/project/qasida/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -31,7 +31,7 @@ What Qasida is **not**: a Rust or Go replacement, a kernel language, a browser l
 
 | Measure | Value |
 |---|---|
-| Language version | 3.0.0 (27 Dec 2026) |
+| Language version | 3.0.1 (28 Dec 2026) |
 | Compiler | Self-hosted — the Qasida compiler compiles itself, and is the default since 11 Nov 2026 (Python fallback: `forge.py --python`, or `QASIDA_COMPILER=python`) |
 | Install | `pip install qasida` (PyPI, live since 16 Nov 2026) |
 | Qasida code in repo | 1,406 `.fg` files, ~97,000 lines (counted 27 Nov 2026) |
@@ -53,6 +53,20 @@ A full day of verified landings on `main`, aimed at one direction: making Qasida
 - **Compiler quality.** Atomic print (one `printf` per statement, fixing a thread-interleaving race), monolith decomposition, complexity hotspots eliminated under a ratchet, full LSP (rename, symbols, semantic tokens), FFI/BLAS, docgen JSON, and CI hardening — strict-proof test hermeticity, a tools job (Ruff/Bandit/Semgrep), and macOS runner-starvation fixes so cancelled jobs no longer masquerade as failures.
 
 What this does **not** claim: Qasida is a checked-promise language, not a verified one (see [THREAT_MODEL.md](THREAT_MODEL.md)). The sandbox, taint gate, and capability ceilings are compile-time and defence-in-depth controls, each with stated limits.
+
+## What's new in 3.0.1
+
+Released 28 Dec 2026 — [v3.0.1](https://github.com/themythofsisyphusjayant/RED-MOON-/releases/tag/v3.0.1) · `pip install qasida`
+
+Patch release fixing defects found by the external validation kit and an independent review of 3.0.0:
+
+- **Hosted compiler stack:** the installed `qasida` command now raises the stack limit the same way the repo shim did, fixing segfaults on ordinary nested-loop programs (bubble sort, sieve, computed-index assignment).
+- **Untrusted gate:** `qasida check --untrusted` now tracks taint through shared arrays — a callee writing untrusted text into a caller's array, aliasing, and `push` are all flagged (33/33 injection routes blocked in the test suite; that is a test-suite result, not a proof no other route exists).
+- **Hello world without OpenSSL:** OpenSSL is linked only when a program calls `http_get`, so a fresh install needs only Python and a C compiler; a clean-container CI job proves pip-install + hello.
+- **Deep recursion** now fails with a readable `stack overflow (recursion too deep)` error instead of segfaulting.
+- **Tests are machine-independent:** no hardcoded local paths.
+
+Known open item, documented in [validation/LIMITATIONS.md](validation/LIMITATIONS.md): "immutable by default" covers bindings, not deep container immutability — a function can mutate an array passed as a non-`mut` parameter via index assignment. Closing that needs a semantic decision and is not in this patch.
 
 ## What's new in 3.0.0
 
@@ -77,7 +91,7 @@ Requirements: Python 3 and a C compiler (`cc` / `gcc`).
 
 ```sh
 pip install qasida
-qasida --version       # Qasida 3.0.0
+qasida --version       # Qasida 3.0.1
 ```
 
 On systems with externally managed Python (Debian/Ubuntu), install into a virtual environment instead:
@@ -406,7 +420,7 @@ flowchart TD
 
 | Track | State |
 |---|---|
-| Language 3.0.0 | Released 27 Dec 2026, on PyPI; self-hosted compiler is the default |
+| Language 3.0.1 | Released 28 Dec 2026, on PyPI; self-hosted compiler is the default |
 | Quant latency (Fixes 1–3) | Complete and verified to the full bar; re-measured 20 Nov, held within noise |
 | Compile speed (Steps 2–6) | Done at 2.2.0, but the 20 Nov re-test shows the codegen case regressed 34% and Python now beats hosted on large emits — under investigation, not yet fixed |
 | Standard library | 644 modules (644/644 check clean standalone); Top-500 at 500/500 complete (100%, 26 Dec 2026) |
@@ -422,7 +436,7 @@ Qasida is production-oriented, not a finished Rust/Go/Mojo rival. The public reg
 ## Links
 
 - **PyPI:** [pypi.org/project/qasida](https://pypi.org/project/qasida/) — `pip install qasida`
-- **Releases:** [github.com/themythofsisyphusjayant/RED-MOON-/releases](https://github.com/themythofsisyphusjayant/RED-MOON-/releases) — latest: [v3.0.0](https://github.com/themythofsisyphusjayant/RED-MOON-/releases/tag/v3.0.0)
+- **Releases:** [github.com/themythofsisyphusjayant/RED-MOON-/releases](https://github.com/themythofsisyphusjayant/RED-MOON-/releases) — latest: [v3.0.1](https://github.com/themythofsisyphusjayant/RED-MOON-/releases/tag/v3.0.1)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **Docs:** [docs/HIGH_SCHOOL_GUIDE.md](docs/HIGH_SCHOOL_GUIDE.md) (start here) · [docs/TOUR.md](docs/TOUR.md) · [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) · [docs/FREESTANDING.md](docs/FREESTANDING.md) · [docs/FFI.md](docs/FFI.md) · [docs/DEBUGGING.md](docs/DEBUGGING.md) · [docs/STABILITY.md](docs/STABILITY.md) · [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · [docs/COMPILE_TIME.md](docs/COMPILE_TIME.md) (compile-time baseline, staged targets, methodology — reproduce with `tools/bench_compile.py`) · [THREAT_MODEL.md](THREAT_MODEL.md) (guarantees, trusted base, known holes)
 - **OS track:** [MOON-OS](https://github.com/themythofsisyphusjayant/MOON-OS) · **CPU track:** [BIG-32](https://github.com/themythofsisyphusjayant/BIG-32)

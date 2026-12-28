@@ -4,7 +4,7 @@
 Runs every task in validation/tasks/ with the installed `qasida`
 command and compares stdout against validation/expected.json.
 
-Usage (from anywhere, after `pip install qasida==3.0.0`):
+Usage (from anywhere, after `pip install qasida==3.0.1`):
     python3 validation/run_validation.py            # tasks only
     python3 validation/run_validation.py --all      # tasks + fuzz + bench
     python3 validation/run_validation.py --python-compiler
@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def qasida_cmd(python_compiler):
     exe = os.environ.get("QASIDA") or shutil.which("qasida")
     if not exe:
-        print("FAIL: `qasida` not found. Run: pip install qasida==3.0.0")
+        print("FAIL: `qasida` not found. Run: pip install qasida==3.0.1")
         sys.exit(2)
     cmd = [exe]
     if python_compiler:

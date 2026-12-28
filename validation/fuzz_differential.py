@@ -72,7 +72,7 @@ def main():
 
     exe = os.environ.get("QASIDA") or shutil.which("qasida")
     if not exe:
-        print("FAIL: `qasida` not found. Run: pip install qasida==3.0.0")
+        print("FAIL: `qasida` not found. Run: pip install qasida==3.0.1")
         return 2
     program, expected = build_cases(args.seed, args.cases)
     with tempfile.TemporaryDirectory() as tmp:

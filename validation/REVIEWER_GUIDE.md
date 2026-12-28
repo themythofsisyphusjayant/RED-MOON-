@@ -9,7 +9,7 @@ for this exercise.
 ## Minutes 0–5: install and run the kit
 
 ```sh
-pip install qasida==3.0.0
+pip install qasida==3.0.1
 git clone https://github.com/themythofsisyphusjayant/RED-MOON-
 cd RED-MOON-
 python3 validation/run_validation.py --all

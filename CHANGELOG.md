@@ -6,6 +6,43 @@ release — the documented language surface will not break
 without a major version bump (see docs/STABILITY.md).
 0.x releases were pre-stable; breaking changes were possible then.
 
+## 3.0.1 — 2026-12-28
+
+Patch release. Fixes defects found by the external validation
+kit and an independent review of the published 3.0.0 install;
+no language-surface changes.
+
+- Hosted compiler stack: the installed `qasida` entry point now
+  shares the repo shim's `RLIMIT_STACK` raise
+  (`forge_lang/dispatch.py`), fixing segfaults (exit 139) on
+  nested-loop programs such as bubble sort, a sieve, and
+  computed-index assignment. Regression:
+  `tests/test_hosted_stack_launcher_v1.py`.
+- Untrusted gate: `qasida check --untrusted` taint now tracks
+  through shared arrays — callee mutation of a caller's array,
+  aliasing (`ys = xs`), and `push`/`insert`/`extend`/`append`
+  taint the receiver. The three reviewer bypass routes are
+  regression tests; 33/33 injection routes blocked in the test
+  suite, 7/7 legitimate flows pass. The earlier "0 reach a
+  sink" wording was stronger than the evidence and is scoped
+  to the test suite.
+- OpenSSL is linked only when a program calls `http_get`;
+  hello world on a fresh Ubuntu needs only Python and a C
+  compiler. Missing headers fall back to a readable runtime
+  https failure. Proven by a clean-container CI job
+  (`clean-hello`) and `tests/test_openssl_conditional_v1.py`.
+- Deep recursion fails readably: `qasida: runtime error: stack
+  overflow (recursion too deep)`, exit 1, instead of a silent
+  segfault (`tests/test_deep_recursion_v1.py`).
+- Tests no longer hardcode local paths
+  (`~/workspace/...` removed from 47 test files; external
+  big32/MOON-OS paths via `BIG32_TOOLS_DIR` /
+  `MOON_OS_KERNEL_FG` environment overrides).
+- External validation kit in `validation/` updated to pin
+  `qasida==3.0.1`; known limitations, including the open
+  immutable-by-default container leak, are documented in
+  `validation/LIMITATIONS.md`.
+
 ## 3.0.0 — 2026-12-27
 
 Qasida 3.0.0 closes the Top-500 catalogue: **HAVE 500/500,
