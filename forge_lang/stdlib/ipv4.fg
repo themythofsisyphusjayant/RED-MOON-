@@ -1,0 +1,106 @@
+fn ipv4_digit(c: str) -> int {
+    let mut j: int = 0;
+    while j < 10 {
+        if substr("0123456789", j, 1) == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn ipv4_scan(s: str) -> [int] {
+    let mut parts: [int] = [];
+    let mut value: int = 0;
+    let mut digits: int = 0;
+    let mut leading_zero: bool = false;
+    let mut i: int = 0;
+    while i <= len(s) {
+        let at_end: bool = i == len(s);
+        let mut c: str = ".";
+        if !at_end {
+            c = substr(s, i, 1);
+        }
+        if c == "." {
+            if digits == 0 || digits > 3 || value > 255 {
+                return [];
+            }
+            if leading_zero && digits > 1 {
+                return [];
+            }
+            push(parts, value);
+            value = 0;
+            digits = 0;
+            leading_zero = false;
+        } else {
+            let d: int = ipv4_digit(c);
+            if d < 0 {
+                return [];
+            }
+            if digits == 0 && d == 0 {
+                leading_zero = true;
+            }
+            value = value * 10 + d;
+            digits = digits + 1;
+        }
+        i = i + 1;
+    }
+    if len(parts) != 4 {
+        return [];
+    }
+    return parts;
+}
+
+fn ipv4_valid(s: str) -> bool {
+    return len(ipv4_scan(s)) == 4;
+}
+
+fn ipv4_octets(s: str) -> [int] {
+    let parts: [int] = ipv4_scan(s);
+    if len(parts) != 4 {
+        fail("ipv4_octets: invalid IPv4 address");
+    }
+    return parts;
+}
+
+fn ipv4_to_int(s: str) -> int {
+    let p: [int] = ipv4_octets(s);
+    return p[0] * 16777216 + p[1] * 65536 + p[2] * 256 + p[3];
+}
+
+fn ipv4_int_str(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let digits: str = "0123456789";
+    let mut out: str = "";
+    let mut rest: int = n;
+    while rest > 0 {
+        out = digits[rest % 10] + out;
+        rest = rest / 10;
+    }
+    return out;
+}
+
+fn ipv4_from_int(n: int) -> str {
+    if n < 0 || n > 4294967295 {
+        fail("ipv4_from_int: out of range 0-4294967295");
+    }
+    return ipv4_int_str(n / 16777216) + "." + ipv4_int_str(n / 65536 % 256) + "." + ipv4_int_str(n / 256 % 256) + "." + ipv4_int_str(n % 256);
+}
+
+fn ipv4_is_private(s: str) -> bool {
+    let p: [int] = ipv4_octets(s);
+    if p[0] == 10 {
+        return true;
+    }
+    if p[0] == 172 && p[1] >= 16 && p[1] <= 31 {
+        return true;
+    }
+    return p[0] == 192 && p[1] == 168;
+}
+
+fn ipv4_is_loopback(s: str) -> bool {
+    let p: [int] = ipv4_octets(s);
+    return p[0] == 127;
+}

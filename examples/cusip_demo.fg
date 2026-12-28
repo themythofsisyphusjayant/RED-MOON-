@@ -1,0 +1,9 @@
+import "cusip.fg";
+
+fn main() {
+    println(cusip_check_digit("03783310"));
+    println(cusip_complete("03783310"));
+    println(cusip_valid("037833100"));
+    println(cusip_valid("459200101"));
+    println(cusip_complete("59491810"));
+}

@@ -1,0 +1,9 @@
+import "ipv4.fg";
+
+fn main() {
+    println(ipv4_valid("192.168.1.1"));
+    println(ipv4_to_int("192.168.1.1"));
+    println(ipv4_from_int(3232235777));
+    println(ipv4_is_private("172.16.0.5"));
+    println(ipv4_valid("256.1.1.1"));
+}

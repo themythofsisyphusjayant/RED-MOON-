@@ -1,0 +1,9 @@
+import "railfence.fg";
+
+fn main() {
+    println(railfence_encode("WEAREDISCOVEREDFLEEATONCE", 3));
+    println(railfence_decode("WECRLTEERDSOEEFEAOCAIVDEN", 3));
+    println(railfence_encode("HELLO WORLD", 2));
+    println(railfence_decode("HLOWRDEL OL", 2));
+    println(railfence_encode("QASIDA", 3));
+}

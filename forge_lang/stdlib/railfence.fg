@@ -1,0 +1,68 @@
+fn railfence_rail_of(i: int, rails: int) -> int {
+    let period: int = 2 * (rails - 1);
+    let m: int = i % period;
+    if m < rails {
+        return m;
+    }
+    return period - m;
+}
+
+fn railfence_check(s: str, rails: int) -> int {
+    if len(s) == 0 {
+        fail("railfence: empty string");
+    }
+    if rails < 2 {
+        fail("railfence: needs at least 2 rails");
+    }
+    return rails;
+}
+
+fn railfence_encode(s: str, rails: int) -> str {
+    let r: int = railfence_check(s, rails);
+    let mut out: str = "";
+    let mut row: int = 0;
+    while row < r {
+        let mut i: int = 0;
+        while i < len(s) {
+            if railfence_rail_of(i, r) == row {
+                out = out + substr(s, i, 1);
+            }
+            i = i + 1;
+        }
+        row = row + 1;
+    }
+    return out;
+}
+
+fn railfence_decode(s: str, rails: int) -> str {
+    let r: int = railfence_check(s, rails);
+    let mut counts: [int] = [];
+    let mut row: int = 0;
+    while row < r {
+        push(counts, 0);
+        row = row + 1;
+    }
+    let mut i: int = 0;
+    while i < len(s) {
+        let at: int = railfence_rail_of(i, r);
+        counts[at] = counts[at] + 1;
+        i = i + 1;
+    }
+    let mut starts: [int] = [];
+    let mut total: int = 0;
+    row = 0;
+    while row < r {
+        push(starts, total);
+        total = total + counts[row];
+        row = row + 1;
+    }
+    let mut out: str = "";
+    i = 0;
+    while i < len(s) {
+        let at: int = railfence_rail_of(i, r);
+        out = out + substr(s, starts[at], 1);
+        starts[at] = starts[at] + 1;
+        i = i + 1;
+    }
+    return out;
+}

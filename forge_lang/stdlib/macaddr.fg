@@ -1,0 +1,105 @@
+fn macaddr_hex_val(c: str) -> int {
+    let alpha: str = "0123456789ABCDEF";
+    let lower: str = "abcdef";
+    let mut j: int = 0;
+    while j < 16 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    j = 0;
+    while j < 6 {
+        if lower[j] == c {
+            return j + 10;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn macaddr_scan(s: str) -> [int] {
+    if len(s) != 17 {
+        return [];
+    }
+    let mut parts: [int] = [];
+    let mut g: int = 0;
+    while g < 6 {
+        let hi: int = macaddr_hex_val(substr(s, g * 3, 1));
+        let lo: int = macaddr_hex_val(substr(s, g * 3 + 1, 1));
+        if hi < 0 || lo < 0 {
+            return [];
+        }
+        if g < 5 {
+            let sep: str = substr(s, g * 3 + 2, 1);
+            if sep != ":" && sep != "-" {
+                return [];
+            }
+        }
+        push(parts, hi * 16 + lo);
+        g = g + 1;
+    }
+    return parts;
+}
+
+fn macaddr_valid(s: str) -> bool {
+    return len(macaddr_scan(s)) == 6;
+}
+
+fn macaddr_octets(s: str) -> [int] {
+    let parts: [int] = macaddr_scan(s);
+    if len(parts) != 6 {
+        fail("macaddr_octets: invalid MAC address");
+    }
+    return parts;
+}
+
+fn macaddr_hex2(n: int) -> str {
+    let alpha: str = "0123456789ABCDEF";
+    return alpha[n / 16] + alpha[n % 16];
+}
+
+fn macaddr_normalize(s: str) -> str {
+    let p: [int] = macaddr_octets(s);
+    return macaddr_hex2(p[0]) + ":" + macaddr_hex2(p[1]) + ":" + macaddr_hex2(p[2]) + ":" + macaddr_hex2(p[3]) + ":" + macaddr_hex2(p[4]) + ":" + macaddr_hex2(p[5]);
+}
+
+fn macaddr_to_int(s: str) -> int {
+    let p: [int] = macaddr_octets(s);
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 6 {
+        total = total * 256 + p[i];
+        i = i + 1;
+    }
+    return total;
+}
+
+fn macaddr_from_int(n: int) -> str {
+    if n < 0 || n > 281474976710655 {
+        fail("macaddr_from_int: out of range 0-281474976710655");
+    }
+    let mut out: str = "";
+    let mut rest: int = n;
+    let mut i: int = 0;
+    while i < 6 {
+        let part: str = macaddr_hex2(rest % 256);
+        if i == 0 {
+            out = part;
+        } else {
+            out = part + ":" + out;
+        }
+        rest = rest / 256;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn macaddr_is_multicast(s: str) -> bool {
+    let p: [int] = macaddr_octets(s);
+    return p[0] % 2 == 1;
+}
+
+fn macaddr_is_broadcast(s: str) -> bool {
+    return macaddr_normalize(s) == "FF:FF:FF:FF:FF:FF";
+}

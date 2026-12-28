@@ -1,0 +1,9 @@
+import "beaufort.fg";
+
+fn main() {
+    println(beaufort_encode("HELLO", "KEY"));
+    println(beaufort_decode("DANZQ", "KEY"));
+    println(beaufort_encode("ATTACKATDAWN", "LEMON"));
+    println(beaufort_decode(beaufort_encode("Hello, World!", "Qasida"), "Qasida"));
+    println(beaufort_encode("abc", "B"));
+}

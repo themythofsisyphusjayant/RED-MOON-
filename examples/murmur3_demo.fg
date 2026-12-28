@@ -1,0 +1,9 @@
+import "murmur3.fg";
+
+fn main() {
+    println(murmur3_str("", 0));
+    println(murmur3_str("a", 0));
+    println(murmur3_str("hello", 0));
+    println(murmur3_str("123456789", 0));
+    println(murmur3_str("Qasida", 42));
+}

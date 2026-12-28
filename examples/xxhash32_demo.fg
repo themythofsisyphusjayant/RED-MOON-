@@ -1,0 +1,9 @@
+import "xxhash32.fg";
+
+fn main() {
+    println(xxhash32_str("", 0));
+    println(xxhash32_str("a", 0));
+    println(xxhash32_str("abc", 0));
+    println(xxhash32_str("12345678901234567890", 0));
+    println(xxhash32_str("Qasida", 42));
+}

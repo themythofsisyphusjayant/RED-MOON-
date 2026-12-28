@@ -1,0 +1,9 @@
+import "isrc.fg";
+
+fn main() {
+    println(isrc_valid("US-RC1-76-07839"));
+    println(isrc_normalize("usrc17607839"));
+    println(isrc_country("US-RC1-76-07839"));
+    println(isrc_year("US-RC1-76-07839"));
+    println(isrc_valid("U1-RC1-76-07839"));
+}

@@ -1,0 +1,118 @@
+fn xxhash32_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("xxhash32: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn xxhash32_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, xxhash32_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn xxhash32_mul32(a: int, b: int) -> int {
+    let a0: int = a % 65536;
+    let a1: int = a / 65536;
+    let b0: int = b % 65536;
+    let b1: int = b / 65536;
+    let mid: int = (a0 * b1 + a1 * b0) % 65536;
+    return (a0 * b0 + mid * 65536) % 4294967296;
+}
+
+fn xxhash32_pow2(n: int) -> int {
+    let mut r: int = 1;
+    let mut i: int = 0;
+    while i < n {
+        r = r * 2;
+        i = i + 1;
+    }
+    return r;
+}
+
+fn xxhash32_rotl32(x: int, r: int) -> int {
+    return x * xxhash32_pow2(r) % 4294967296 + x / xxhash32_pow2(32 - r);
+}
+
+fn xxhash32_check_bytes(data: [int]) -> int {
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("xxhash32: byte out of range 0-255");
+        }
+    }
+    return 0;
+}
+
+fn xxhash32_check_seed(seed: int) -> int {
+    if seed < 0 || seed > 4294967295 {
+        fail("xxhash32: seed out of range 0-4294967295");
+    }
+    return seed;
+}
+
+fn xxhash32_round(acc: int, inp: int) -> int {
+    let v: int = (acc + xxhash32_mul32(inp, 2246822519)) % 4294967296;
+    return xxhash32_mul32(xxhash32_rotl32(v, 13), 2654435761);
+}
+
+fn xxhash32_word(data: [int], i: int) -> int {
+    return data[i] + data[i + 1] * 256 + data[i + 2] * 65536 + data[i + 3] * 16777216;
+}
+
+fn xxhash32_bytes(data: [int], seed: int) -> int {
+    let checked: int = xxhash32_check_bytes(data);
+    let sd: int = xxhash32_check_seed(seed) + checked;
+    let n: int = len(data);
+    let mut h: int = 0;
+    let mut i: int = 0;
+    if n >= 16 {
+        let mut v1: int = (sd + 2654435761 + 2246822519) % 4294967296;
+        let mut v2: int = (sd + 2246822519) % 4294967296;
+        let mut v3: int = sd;
+        let mut v4: int = (sd + 4294967296 - 2654435761) % 4294967296;
+        while i + 16 <= n {
+            v1 = xxhash32_round(v1, xxhash32_word(data, i));
+            v2 = xxhash32_round(v2, xxhash32_word(data, i + 4));
+            v3 = xxhash32_round(v3, xxhash32_word(data, i + 8));
+            v4 = xxhash32_round(v4, xxhash32_word(data, i + 12));
+            i = i + 16;
+        }
+        h = (xxhash32_rotl32(v1, 1) + xxhash32_rotl32(v2, 7) + xxhash32_rotl32(v3, 12) + xxhash32_rotl32(v4, 18)) % 4294967296;
+    } else {
+        h = (sd + 374761393) % 4294967296;
+    }
+    h = (h + n) % 4294967296;
+    while i + 4 <= n {
+        h = (h + xxhash32_mul32(xxhash32_word(data, i), 3266489917)) % 4294967296;
+        h = xxhash32_mul32(xxhash32_rotl32(h, 17), 668265263);
+        i = i + 4;
+    }
+    while i < n {
+        h = (h + xxhash32_mul32(data[i], 374761393)) % 4294967296;
+        h = xxhash32_mul32(xxhash32_rotl32(h, 11), 2654435761);
+        i = i + 1;
+    }
+    h = h ^ h / 32768;
+    h = xxhash32_mul32(h, 2246822519);
+    h = h ^ h / 8192;
+    h = xxhash32_mul32(h, 3266489917);
+    h = h ^ h / 65536;
+    return h;
+}
+
+fn xxhash32_str(s: str, seed: int) -> int {
+    return xxhash32_bytes(xxhash32_str_bytes(s), seed);
+}

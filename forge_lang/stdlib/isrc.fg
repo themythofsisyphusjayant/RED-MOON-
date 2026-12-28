@@ -1,0 +1,80 @@
+fn isrc_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn isrc_compact(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut t: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c != "-" {
+            let l: int = isrc_index(c, lower);
+            if l >= 0 {
+                t = t + upper[l];
+            } else {
+                t = t + c;
+            }
+        }
+        i = i + 1;
+    }
+    return t;
+}
+
+fn isrc_valid(s: str) -> bool {
+    let t: str = isrc_compact(s);
+    if len(t) != 12 {
+        return false;
+    }
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let digits: str = "0123456789";
+    let mut i: int = 0;
+    while i < 12 {
+        let c: str = substr(t, i, 1);
+        let is_letter: bool = isrc_index(c, upper) >= 0;
+        let is_digit: bool = isrc_index(c, digits) >= 0;
+        if i < 2 && !is_letter {
+            return false;
+        }
+        if i >= 2 && i < 5 && !is_letter && !is_digit {
+            return false;
+        }
+        if i >= 5 && !is_digit {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn isrc_normalize(s: str) -> str {
+    if !isrc_valid(s) {
+        fail("isrc_normalize: invalid ISRC (CC-XXX-YY-NNNNN)");
+    }
+    let t: str = isrc_compact(s);
+    return substr(t, 0, 2) + "-" + substr(t, 2, 3) + "-" + substr(t, 5, 2) + "-" + substr(t, 7, 5);
+}
+
+fn isrc_country(s: str) -> str {
+    if !isrc_valid(s) {
+        fail("isrc_country: invalid ISRC");
+    }
+    return substr(isrc_compact(s), 0, 2);
+}
+
+fn isrc_year(s: str) -> int {
+    if !isrc_valid(s) {
+        fail("isrc_year: invalid ISRC");
+    }
+    let t: str = isrc_compact(s);
+    let digits: str = "0123456789";
+    return isrc_index(substr(t, 5, 1), digits) * 10 + isrc_index(substr(t, 6, 1), digits);
+}

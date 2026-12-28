@@ -1,0 +1,109 @@
+fn murmur3_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("murmur3: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn murmur3_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, murmur3_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn murmur3_mul32(a: int, b: int) -> int {
+    let a0: int = a % 65536;
+    let a1: int = a / 65536;
+    let b0: int = b % 65536;
+    let b1: int = b / 65536;
+    let mid: int = (a0 * b1 + a1 * b0) % 65536;
+    return (a0 * b0 + mid * 65536) % 4294967296;
+}
+
+fn murmur3_pow2(n: int) -> int {
+    let mut r: int = 1;
+    let mut i: int = 0;
+    while i < n {
+        r = r * 2;
+        i = i + 1;
+    }
+    return r;
+}
+
+fn murmur3_rotl32(x: int, r: int) -> int {
+    return x * murmur3_pow2(r) % 4294967296 + x / murmur3_pow2(32 - r);
+}
+
+fn murmur3_check_bytes(data: [int]) -> int {
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("murmur3: byte out of range 0-255");
+        }
+    }
+    return 0;
+}
+
+fn murmur3_check_seed(seed: int) -> int {
+    if seed < 0 || seed > 4294967295 {
+        fail("murmur3: seed out of range 0-4294967295");
+    }
+    return seed;
+}
+
+fn murmur3_mix_k(k: int) -> int {
+    let mut v: int = murmur3_mul32(k, 3432918353);
+    v = murmur3_rotl32(v, 15);
+    v = murmur3_mul32(v, 461845907);
+    return v;
+}
+
+fn murmur3_fmix(h: int) -> int {
+    let mut v: int = h ^ h / 65536;
+    v = murmur3_mul32(v, 2246822507);
+    v = v ^ v / 8192;
+    v = murmur3_mul32(v, 3266489909);
+    v = v ^ v / 65536;
+    return v;
+}
+
+fn murmur3_bytes(data: [int], seed: int) -> int {
+    let checked: int = murmur3_check_bytes(data);
+    let mut h: int = murmur3_check_seed(seed) + checked;
+    let nblocks: int = len(data) / 4;
+    let mut i: int = 0;
+    while i < nblocks {
+        let k: int = data[i * 4] + data[i * 4 + 1] * 256 + data[i * 4 + 2] * 65536 + data[i * 4 + 3] * 16777216;
+        h = h ^ murmur3_mix_k(k);
+        h = murmur3_rotl32(h, 13);
+        h = (murmur3_mul32(h, 5) + 3864292196) % 4294967296;
+        i = i + 1;
+    }
+    let tail: int = len(data) % 4;
+    if tail > 0 {
+        let mut k: int = 0;
+        let mut j: int = tail - 1;
+        while j >= 0 {
+            k = k * 256 + data[nblocks * 4 + j];
+            j = j - 1;
+        }
+        h = h ^ murmur3_mix_k(k);
+    }
+    return murmur3_fmix(h ^ len(data));
+}
+
+fn murmur3_str(s: str, seed: int) -> int {
+    return murmur3_bytes(murmur3_str_bytes(s), seed);
+}

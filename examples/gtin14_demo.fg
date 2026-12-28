@@ -1,0 +1,9 @@
+import "gtin14.fg";
+
+fn main() {
+    println(gtin14_check_digit("1001234567890"));
+    println(gtin14_complete("1001234567890"));
+    println(gtin14_valid("10012345678902"));
+    println(gtin14_valid("10012345678903"));
+    println(gtin14_complete("0952110153000"));
+}

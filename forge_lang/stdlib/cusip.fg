@@ -1,0 +1,50 @@
+fn cusip_value(c: str) -> int {
+    let alpha: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ*@#";
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn cusip_check_digit(s: str) -> str {
+    if len(s) != 8 {
+        fail("cusip_check_digit: needs exactly 8 characters");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 8 {
+        let mut v: int = cusip_value(substr(s, i, 1));
+        if v < 0 {
+            fail("cusip_check_digit: character outside 0-9 A-Z *@#");
+        }
+        if i % 2 == 1 {
+            v = v * 2;
+        }
+        total = total + v / 10 + v % 10;
+        i = i + 1;
+    }
+    let check: int = (10 - total % 10) % 10;
+    return substr("0123456789", check, 1);
+}
+
+fn cusip_complete(s: str) -> str {
+    return s + cusip_check_digit(s);
+}
+
+fn cusip_valid(s: str) -> bool {
+    if len(s) != 9 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < 8 {
+        if cusip_value(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return cusip_check_digit(substr(s, 0, 8)) == substr(s, 8, 1);
+}

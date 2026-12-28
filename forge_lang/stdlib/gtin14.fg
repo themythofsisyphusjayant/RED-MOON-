@@ -1,0 +1,50 @@
+fn gtin14_digit(c: str) -> int {
+    let mut j: int = 0;
+    while j < 10 {
+        if substr("0123456789", j, 1) == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn gtin14_check_digit(s: str) -> str {
+    if len(s) != 13 {
+        fail("gtin14_check_digit: needs exactly 13 digits");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 13 {
+        let d: int = gtin14_digit(substr(s, i, 1));
+        if d < 0 {
+            fail("gtin14_check_digit: digits only");
+        }
+        if i % 2 == 0 {
+            total = total + d * 3;
+        } else {
+            total = total + d;
+        }
+        i = i + 1;
+    }
+    let check: int = (10 - total % 10) % 10;
+    return substr("0123456789", check, 1);
+}
+
+fn gtin14_complete(s: str) -> str {
+    return s + gtin14_check_digit(s);
+}
+
+fn gtin14_valid(s: str) -> bool {
+    if len(s) != 14 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < 14 {
+        if gtin14_digit(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return gtin14_check_digit(substr(s, 0, 13)) == substr(s, 13, 1);
+}

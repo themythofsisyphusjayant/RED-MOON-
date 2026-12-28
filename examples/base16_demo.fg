@@ -1,0 +1,9 @@
+import "base16.fg";
+
+fn main() {
+    println(base16_encode_str("foobar"));
+    println(base16_decode_str("666F6F626172"));
+    println(base16_encode_str("Qasida"));
+    println(base16_valid("666f"));
+    println(base16_valid("666"));
+}
