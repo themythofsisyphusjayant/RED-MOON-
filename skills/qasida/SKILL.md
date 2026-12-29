@@ -623,7 +623,7 @@ Contract rules that matter:
 ```qasida
 // expect: 4
 // expect: 3
-fn grow(xs: [int], v: int) -> int
+fn grow(mut xs: [int], v: int) -> int
     ensures result == old(len(xs)) + 1
 {
     push(xs, v);
