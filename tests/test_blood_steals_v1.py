@@ -53,7 +53,10 @@ def main():
     check("guide one screen", 30 <= len(lines) <= 70, f"{len(lines)} lines")
     for needle in ("No null", "Immutable by default", "requires",
                    "capabilities", "signatures", "srcgen",
-                   "never validate"):
+                   "never validate",
+                   # Perf idioms (30 Dec 2026 slice): [bool] flags,
+                   # lazy 0..n vs materializing range(n).
+                   "[bool]", "0..n", "range(n)", "materializes"):
         check(f"guide names {needle!r}", needle in text)
     r = run_cli("guide", python=False)
     check("guide via dispatch rc0", r.returncode == 0, r.stderr[:200])
