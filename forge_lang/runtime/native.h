@@ -240,7 +240,19 @@ static void forge_blame_str(const char *label, const char *s) {
     }
 }
 #endif
-static void forge_fail(const char *msg, int code);
+/* forge_fail never returns (it prints and exits): telling the C
+   compiler lets it lay every check's failure branch out of line
+   (cold) instead of assuming control comes back. FORGE_UNLIKELY
+   marks the same failure branches for branch layout. Both are
+   no-ops on compilers without the attributes/builtin. */
+#if defined(__GNUC__) || defined(__clang__)
+#define FORGE_NORETURN_COLD __attribute__((noreturn, cold))
+#define FORGE_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define FORGE_NORETURN_COLD
+#define FORGE_UNLIKELY(x) (x)
+#endif
+FORGE_NORETURN_COLD static void forge_fail(const char *msg, int code);
 /* Socket portability: Winsock sockets are 64-bit SOCKET handles, not
    ints; INVALID_SOCKET is not -1; close() is closesocket(); and
    WSAStartup must run before any socket call. POSIX builds keep the
@@ -274,6 +286,16 @@ static long long forge_arr_frees = 0;
    the table itself. Declared here because forge_int_array_free
    (below) takes it on the last drop. */
 static pthread_mutex_t forge_weak_mu = PTHREAD_MUTEX_INITIALIZER;
+/* Live weak-entry count (perf slice, 30 Dec 2026): incremented at
+   the very start of forge_weak_register (before the mutex, so a
+   registration in progress is already visible) and decremented
+   exactly once per entry in forge_weak_dead_locked, at the
+   alive->dead transition under the mutex. forge_weak_sync reads
+   it on every [int] push: when it is 0 there is no live weak
+   entry and none being registered, so the mutex + table scan
+   are skipped entirely -- the common case for programs that
+   never call weak_new. */
+static long long forge_weak_live = 0;
 static long long *forge_arr_ref_new(void) {
     long long *r = (long long *)malloc(sizeof(long long));
     if (!r) forge_fail("out of memory", FORGE_FAIL_OOM);
@@ -420,7 +442,7 @@ static void forge_handler_truncate_bt(ForgeHandler *h) {
 #endif
 }
 
-static void forge_fail(const char *msg, int code) {
+FORGE_NORETURN_COLD static void forge_fail(const char *msg, int code) {
 #ifdef FORGE_CONTRACTS
     if (forge_contract_ctx) {
         msg = forge_contract_ctx;
@@ -503,31 +525,31 @@ static void forge_str_append_inplace(char **a, const char *b) {
 
 static long long forge_add(long long a, long long b) {
     long long r;
-    if (__builtin_add_overflow(a, b, &r)) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
+    if (FORGE_UNLIKELY(__builtin_add_overflow(a, b, &r))) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
     return r;
 }
 static long long forge_sub(long long a, long long b) {
     long long r;
-    if (__builtin_sub_overflow(a, b, &r)) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
+    if (FORGE_UNLIKELY(__builtin_sub_overflow(a, b, &r))) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
     return r;
 }
 static long long forge_mul(long long a, long long b) {
     long long r;
-    if (__builtin_mul_overflow(a, b, &r)) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
+    if (FORGE_UNLIKELY(__builtin_mul_overflow(a, b, &r))) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
     return r;
 }
 static long long forge_neg(long long a) {
-    if (a == (-9223372036854775807LL - 1)) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
+    if (FORGE_UNLIKELY(a == (-9223372036854775807LL - 1))) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
     return -a;
 }
 static long long forge_div(long long a, long long b) {
-    if (b == 0) forge_fail("division by zero", FORGE_FAIL_DIVZERO);
-    if (a == (-9223372036854775807LL - 1) && b == -1) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
+    if (FORGE_UNLIKELY(b == 0)) forge_fail("division by zero", FORGE_FAIL_DIVZERO);
+    if (FORGE_UNLIKELY(a == (-9223372036854775807LL - 1) && b == -1)) forge_fail("integer overflow", FORGE_FAIL_OVERFLOW);
     return a / b;
 }
 static long long forge_mod(long long a, long long b) {
-    if (b == 0) forge_fail("division by zero", FORGE_FAIL_DIVZERO);
-    if (a == (-9223372036854775807LL - 1) && b == -1) return 0;
+    if (FORGE_UNLIKELY(b == 0)) forge_fail("division by zero", FORGE_FAIL_DIVZERO);
+    if (FORGE_UNLIKELY(a == (-9223372036854775807LL - 1) && b == -1)) return 0;
     return a % b;
 }
 
@@ -559,6 +581,7 @@ static long long forge_weak_cap = 0;
    entry dead while holding it, so an upgrade can never resurrect
    an array that is being freed. */
 static long long forge_weak_register(ForgeIntArray a) {
+    __atomic_add_fetch(&forge_weak_live, 1, __ATOMIC_ACQ_REL);
     pthread_mutex_lock(&forge_weak_mu);
     long long id = -1;
     for (long long i = 0; i < forge_weak_len; i++) {
@@ -583,6 +606,7 @@ static long long forge_weak_register(ForgeIntArray a) {
 }
 static void forge_weak_sync(ForgeIntArray *a) {
     if (!a->ref) return;
+    if (__atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) == 0) return;
     pthread_mutex_lock(&forge_weak_mu);
     for (long long i = 0; i < forge_weak_len; i++) {
         ForgeWeakEntry *e = &forge_weak_table[i];
@@ -593,7 +617,7 @@ static void forge_weak_sync(ForgeIntArray *a) {
 static void forge_weak_dead_locked(long long *ref) {
     for (long long i = 0; i < forge_weak_len; i++) {
         ForgeWeakEntry *e = &forge_weak_table[i];
-        if (e->alive && e->ref == ref) { e->alive = 0; e->ref = NULL; }
+        if (e->alive && e->ref == ref) { e->alive = 0; e->ref = NULL; __atomic_sub_fetch(&forge_weak_live, 1, __ATOMIC_ACQ_REL); }
     }
 }
 static void forge_weak_dead(long long *ref) {
@@ -641,11 +665,11 @@ static void FN##_push(ST *a, CT v) { \
     SYNC \
 } \
 static CT FN##_get(ST a, long long i) { \
-    if (i < 0 || i >= a.len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS); \
+    if (FORGE_UNLIKELY(i < 0 || i >= a.len)) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS); \
     return a.data[i]; \
 } \
 static void FN##_set(ST *a, long long i, CT v) { \
-    if (i < 0 || i >= a->len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS); \
+    if (FORGE_UNLIKELY(i < 0 || i >= a->len)) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS); \
     a->data[i] = v; \
 }
 
