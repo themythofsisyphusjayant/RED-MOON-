@@ -41,6 +41,16 @@ Core:       fn main() -> int { ... return 0; }  Semicolons required.
             aborts readably; --mode fast trusts promises, never validate
             in fast mode first.
 
+Perf:       Flag arrays are [bool], not [int]: one byte per flag
+            instead of eight, so a 5M sieve's table is 5 MB, not
+            40 MB, and stays cache-resident. let mut seen: [bool] = [];
+            push(seen, true); seen[i] = false; if seen[i] { ... }
+            `for i in 0..n` is lazy (no array is built); range(n)
+            materializes a real [int] of 0..n-1 -- use it only when
+            you need the array itself, e.g. to pre-size a table:
+            let mut xs: [int] = range(n); then xs[i] = v in place
+            instead of n push() calls.
+
 Types:      int float bool str [T] structs enums generics fn f<T>(...)
             struct Point { x: int; y: int; }  Point { x: 3, y: 4 }
             impl Point { fn norm2(p: Point) -> int { ... } }
