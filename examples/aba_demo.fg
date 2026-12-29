@@ -1,0 +1,9 @@
+import "aba.fg";
+
+fn main() {
+    println(aba_check_digit("02100002"));
+    println(aba_complete("02100002"));
+    println(aba_valid("021000021"));
+    println(aba_valid("021000022"));
+    println(aba_complete("01140153"));
+}

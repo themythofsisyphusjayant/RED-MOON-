@@ -1,0 +1,9 @@
+import "lei.fg";
+
+fn main() {
+    println(lei_check_digits("HWUPKR0MPOU8FGXBT3"));
+    println(lei_complete("HWUPKR0MPOU8FGXBT3"));
+    println(lei_valid("HWUPKR0MPOU8FGXBT394"));
+    println(lei_valid("HWUPKR0MPOU8FGXBT395"));
+    println(lei_mod97("HWUPKR0MPOU8FGXBT394"));
+}

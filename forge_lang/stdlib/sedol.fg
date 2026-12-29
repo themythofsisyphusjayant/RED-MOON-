@@ -1,0 +1,72 @@
+fn sedol_value(c: str) -> int {
+    let alpha: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn sedol_is_vowel(c: str) -> bool {
+    return c == "A" || c == "E" || c == "I" || c == "O" || c == "U";
+}
+
+fn sedol_weight(i: int) -> int {
+    if i == 0 {
+        return 1;
+    }
+    if i == 1 {
+        return 3;
+    }
+    if i == 2 {
+        return 1;
+    }
+    if i == 3 {
+        return 7;
+    }
+    if i == 4 {
+        return 3;
+    }
+    return 9;
+}
+
+fn sedol_check_digit(s: str) -> str {
+    if len(s) != 6 {
+        fail("sedol_check_digit: needs exactly 6 characters");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 6 {
+        let c: str = substr(s, i, 1);
+        let v: int = sedol_value(c);
+        if v < 0 || sedol_is_vowel(c) {
+            fail("sedol_check_digit: digits and consonants only, no vowels");
+        }
+        total = total + v * sedol_weight(i);
+        i = i + 1;
+    }
+    let check: int = (10 - total % 10) % 10;
+    return substr("0123456789", check, 1);
+}
+
+fn sedol_complete(s: str) -> str {
+    return s + sedol_check_digit(s);
+}
+
+fn sedol_valid(s: str) -> bool {
+    if len(s) != 7 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < 6 {
+        let c: str = substr(s, i, 1);
+        if sedol_value(c) < 0 || sedol_is_vowel(c) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return sedol_check_digit(substr(s, 0, 6)) == substr(s, 6, 1);
+}

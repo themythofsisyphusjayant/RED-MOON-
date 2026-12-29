@@ -1,0 +1,122 @@
+fn playfair_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn playfair_clean(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut t: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let mut c: str = substr(s, i, 1);
+        let l: int = playfair_index(c, lower);
+        if l >= 0 {
+            c = upper[l];
+        }
+        if playfair_index(c, upper) >= 0 {
+            if c == "J" {
+                c = "I";
+            }
+            t = t + c;
+        }
+        i = i + 1;
+    }
+    return t;
+}
+
+fn playfair_square(key: str) -> str {
+    let cleaned: str = playfair_clean(key);
+    if len(cleaned) == 0 {
+        fail("playfair_square: key has no letters");
+    }
+    let pool: str = cleaned + "ABCDEFGHIKLMNOPQRSTUVWXYZ";
+    let mut square: str = "";
+    let mut i: int = 0;
+    while i < len(pool) {
+        let c: str = substr(pool, i, 1);
+        if playfair_index(c, square) < 0 {
+            square = square + c;
+        }
+        i = i + 1;
+    }
+    return square;
+}
+
+fn playfair_pad(c: str) -> str {
+    if c == "X" {
+        return "Q";
+    }
+    return "X";
+}
+
+fn playfair_prepare(s: str) -> str {
+    let t: str = playfair_clean(s);
+    if len(t) == 0 {
+        fail("playfair_prepare: no letters");
+    }
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(t) {
+        let a: str = substr(t, i, 1);
+        if i + 1 >= len(t) {
+            out = out + a + playfair_pad(a);
+            i = i + 1;
+        } else if substr(t, i + 1, 1) == a {
+            out = out + a + playfair_pad(a);
+            i = i + 1;
+        } else {
+            out = out + a + substr(t, i + 1, 1);
+            i = i + 2;
+        }
+    }
+    return out;
+}
+
+fn playfair_transform(t: str, square: str, step: int) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(t) {
+        let pa: int = playfair_index(substr(t, i, 1), square);
+        let pb: int = playfair_index(substr(t, i + 1, 1), square);
+        let mut ra: int = pa / 5;
+        let mut ca: int = pa % 5;
+        let mut rb: int = pb / 5;
+        let mut cb: int = pb % 5;
+        if ra == rb {
+            ca = (ca + step + 5) % 5;
+            cb = (cb + step + 5) % 5;
+        } else if ca == cb {
+            ra = (ra + step + 5) % 5;
+            rb = (rb + step + 5) % 5;
+        } else {
+            let tmp: int = ca;
+            ca = cb;
+            cb = tmp;
+        }
+        out = out + square[ra * 5 + ca] + square[rb * 5 + cb];
+        i = i + 2;
+    }
+    return out;
+}
+
+fn playfair_encode(s: str, key: str) -> str {
+    return playfair_transform(playfair_prepare(s), playfair_square(key), 1);
+}
+
+fn playfair_decode(s: str, key: str) -> str {
+    let t: str = playfair_clean(s);
+    if len(t) == 0 {
+        fail("playfair_decode: no letters");
+    }
+    if len(t) % 2 != 0 {
+        fail("playfair_decode: ciphertext must have an even letter count");
+    }
+    return playfair_transform(t, playfair_square(key), 0 - 1);
+}

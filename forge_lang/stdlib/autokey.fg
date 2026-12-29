@@ -1,0 +1,87 @@
+fn autokey_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn autokey_primer_shifts(primer: str) -> [int] {
+    if len(primer) == 0 {
+        fail("autokey: empty primer");
+    }
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut shifts: [int] = [];
+    let mut i: int = 0;
+    while i < len(primer) {
+        let c: str = substr(primer, i, 1);
+        let u: int = autokey_index(c, upper);
+        let l: int = autokey_index(c, lower);
+        if u >= 0 {
+            push(shifts, u);
+        } else if l >= 0 {
+            push(shifts, l);
+        } else {
+            fail("autokey: primer must be letters only");
+        }
+        i = i + 1;
+    }
+    return shifts;
+}
+
+fn autokey_transform(s: str, primer: str, decode: bool) -> str {
+    if len(s) == 0 {
+        fail("autokey: empty string");
+    }
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut stream: [int] = autokey_primer_shifts(primer);
+    let mut out: str = "";
+    let mut ki: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let u: int = autokey_index(c, upper);
+        let l: int = autokey_index(c, lower);
+        if u >= 0 || l >= 0 {
+            let mut v: int = u;
+            if l >= 0 {
+                v = l;
+            }
+            let k: int = stream[ki];
+            ki = ki + 1;
+            let mut plain: int = v;
+            let mut cipher: int = (v + k) % 26;
+            if decode {
+                plain = (v - k + 26) % 26;
+                cipher = v;
+            }
+            push(stream, plain);
+            let mut result: int = cipher;
+            if decode {
+                result = plain;
+            }
+            if u >= 0 {
+                out = out + upper[result];
+            } else {
+                out = out + lower[result];
+            }
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn autokey_encode(s: str, primer: str) -> str {
+    return autokey_transform(s, primer, false);
+}
+
+fn autokey_decode(s: str, primer: str) -> str {
+    return autokey_transform(s, primer, true);
+}

@@ -1,0 +1,9 @@
+import "bic.fg";
+
+fn main() {
+    println(bic_valid("DEUTDEFF"));
+    println(bic_normalize("deutdeff500"));
+    println(bic_institution("DEUTDEFF"));
+    println(bic_country("DEUTDEFF"));
+    println(bic_branch("DEUTDEFF"));
+}

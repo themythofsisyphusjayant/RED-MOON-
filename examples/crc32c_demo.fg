@@ -1,0 +1,9 @@
+import "crc32c.fg";
+
+fn main() {
+    println(crc32c_str(""));
+    println(crc32c_str("123456789"));
+    println(crc32c_str("abc"));
+    println(crc32c_str("Qasida"));
+    println(crc32c_bytes([97]));
+}

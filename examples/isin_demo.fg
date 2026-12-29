@@ -1,0 +1,9 @@
+import "isin.fg";
+
+fn main() {
+    println(isin_check_digit("US037833100"));
+    println(isin_complete("US037833100"));
+    println(isin_valid("US0378331005"));
+    println(isin_valid("US0378331006"));
+    println(isin_country("US0378331005"));
+}

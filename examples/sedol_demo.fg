@@ -1,0 +1,9 @@
+import "sedol.fg";
+
+fn main() {
+    println(sedol_check_digit("026349"));
+    println(sedol_complete("026349"));
+    println(sedol_valid("0263494"));
+    println(sedol_valid("0263495"));
+    println(sedol_complete("B0YBKJ"));
+}

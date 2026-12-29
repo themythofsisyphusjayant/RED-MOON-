@@ -1,0 +1,9 @@
+import "autokey.fg";
+
+fn main() {
+    println(autokey_encode("ATTACKATDAWN", "QUEENLY"));
+    println(autokey_decode("QNXEPVYTWTWP", "QUEENLY"));
+    println(autokey_encode("Qasida Moon!", "KEY"));
+    println(autokey_decode("Aeqyds Uroz!", "KEY"));
+    println(autokey_encode("HELLO", "KEY"));
+}

@@ -1,0 +1,9 @@
+import "imei.fg";
+
+fn main() {
+    println(imei_check_digit("49015420323751"));
+    println(imei_complete("49015420323751"));
+    println(imei_valid("490154203237518"));
+    println(imei_valid("490154203237519"));
+    println(imei_tac("490154203237518"));
+}

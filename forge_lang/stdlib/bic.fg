@@ -1,0 +1,76 @@
+fn bic_index(c: str, alpha: str) -> int {
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+fn bic_compact(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut t: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c != " " {
+            let l: int = bic_index(c, lower);
+            if l >= 0 {
+                t = t + upper[l];
+            } else {
+                t = t + c;
+            }
+        }
+        i = i + 1;
+    }
+    return t;
+}
+
+fn bic_valid(s: str) -> bool {
+    let t: str = bic_compact(s);
+    if len(t) != 8 && len(t) != 11 {
+        return false;
+    }
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let digits: str = "0123456789";
+    let mut i: int = 0;
+    while i < len(t) {
+        let c: str = substr(t, i, 1);
+        let is_letter: bool = bic_index(c, upper) >= 0;
+        let is_digit: bool = bic_index(c, digits) >= 0;
+        if i < 6 && !is_letter {
+            return false;
+        }
+        if i >= 6 && !is_letter && !is_digit {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn bic_normalize(s: str) -> str {
+    if !bic_valid(s) {
+        fail("bic_normalize: invalid BIC (8 or 11 characters, ISO 9362)");
+    }
+    return bic_compact(s);
+}
+
+fn bic_institution(s: str) -> str {
+    return substr(bic_normalize(s), 0, 4);
+}
+
+fn bic_country(s: str) -> str {
+    return substr(bic_normalize(s), 4, 2);
+}
+
+fn bic_branch(s: str) -> str {
+    let t: str = bic_normalize(s);
+    if len(t) == 8 {
+        return "XXX";
+    }
+    return substr(t, 8, 3);
+}

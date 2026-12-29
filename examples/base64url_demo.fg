@@ -1,0 +1,9 @@
+import "base64url.fg";
+
+fn main() {
+    println(base64url_encode_str("foobar"));
+    println(base64url_decode_str("Zm9vYmFy"));
+    println(base64url_encode_bytes([251, 255]));
+    println(base64url_valid("-_8"));
+    println(base64url_valid("Zm9v!"));
+}

@@ -1,0 +1,9 @@
+import "playfair.fg";
+
+fn main() {
+    println(playfair_square("playfair example"));
+    println(playfair_encode("hide the gold in the tree stump", "playfair example"));
+    println(playfair_decode("BMODZBXDNABEKUDMUIXMMOUVIF", "playfair example"));
+    println(playfair_encode("QASIDA", "MOON"));
+    println(playfair_decode("TMRKFO", "MOON"));
+}
