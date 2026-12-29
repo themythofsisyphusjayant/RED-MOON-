@@ -279,6 +279,23 @@ fn import_resolve(path: str, dir: str) -> str {
     if file_exists(cand2) {
         return cand2;
     }
+    if file_exists("/proc/self/exe") {
+        let exe_path: str = readlink("/proc/self/exe");
+        let bin_dir: str = dir_of(exe_path);
+        if bin_dir != "" {
+            let root_dir: str = dir_of(bin_dir);
+            if root_dir != "" {
+                let cand3: str = root_dir + "/forge_lang/stdlib/" + base;
+                if file_exists(cand3) {
+                    return cand3;
+                }
+                let cand4: str = root_dir + "/stdlib/" + base;
+                if file_exists(cand4) {
+                    return cand4;
+                }
+            }
+        }
+    }
     return "";
 }
 
@@ -438,7 +455,7 @@ fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflo
 }
 
 // Fingerprint prefix: version + epoch + flags + header SHA-256 prefix.
-// Bump "step6r" on ANY hosted-compiler change (see the rule above).
+// Bump "step6s" on ANY hosted-compiler change (see the rule above).
 // #47 backtraces: the debug flag joins the prefix (|dbg=0/1) so
 // old entries (no dbg segment) miss and debug/release entries
 // never validate against each other.
@@ -460,7 +477,7 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
         dbg = 1;
     }
     let hh: str = cg_header_hash();
-    return "QASIDA6|3.0.1|step6r|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hh=" + hh + "|";
+    return "QASIDA6|3.0.1|step6s|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hh=" + hh + "|";
 }
 
 fn ord_hex(ch: str) -> int {

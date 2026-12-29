@@ -95,10 +95,12 @@ the portfolio 7/10: safety claims ahead of the code. Status:
 
 ## Language / tooling limits
 
-- Hosted compiler stdlib imports resolve relative to the current
-  directory; run from the repo root or use `--python` for
-  import-heavy programs. Validation tasks avoid imports for this
-  reason, which also means they do not exercise the stdlib.
+- Hosted compiler stdlib imports now resolve relative to the
+  binary on Linux (`/proc/self/exe` fallback in
+  `examples/selfhost_cli.fg`); on macOS/Windows they still
+  resolve relative to the current directory (run from the repo
+  root or use `--python`). Validation tasks avoid imports for
+  portability.
 - Some newer tooling is Python-compiler-side only in v1 (for
   example `qasida guide`, `signatures`, replay/modelcheck/
   refinement checks); hosted equivalents are deferred.
