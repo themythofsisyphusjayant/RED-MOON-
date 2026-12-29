@@ -126,12 +126,11 @@ def main():
 
         # Lazy cli imports: importing the CLI must not pull in the
         # compiler (that is what made incremental hits slow).
-        r = subprocess.run(
-            [sys.executable, "-c",
-             f"import sys; sys.path.insert(0, {ROOT!r});"
-             "import forge_lang.cli;"
-             "print('forge_lang.compiler' in sys.modules)"],
-            capture_output=True, text=True, check=False)
+        probe = (f"import sys; sys.path.insert(0, {ROOT!r});"
+                 "import forge_lang.cli;"
+                 "print('forge_lang.compiler' in sys.modules)")
+        r = subprocess.run([sys.executable, "-c", probe],
+                           capture_output=True, text=True, check=False)
         check("cli import does not import compiler",
               r.stdout.strip() == "False", repr(r.stdout + r.stderr))
 
