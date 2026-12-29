@@ -49,8 +49,15 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
 from forge_lang import __version__ as VERSION
-from forge_lang.compiler import _cc_flags, _compile_c, build, compile_file
 from forge_lang.errors import ForgeError
+
+# forge_lang.compiler is imported lazily inside the commands that
+# need it (perf slice, 30 Dec 2026): importing it pulls in the
+# whole compiler (~16k lines), which made `check --incremental`
+# pay full compiler startup before the diagnostics cache was even
+# consulted -- a cache hit was slower than a plain hosted check.
+# With lazy imports an incremental hit loads only argparse +
+# diagnostics.
 
 # Single source of truth: forge_lang/__init__.py:__version__.
 
@@ -401,6 +408,7 @@ def _cmd_build(args):
         return 0
     if args.shared:
         return _build_shared_cmd(args)
+    from forge_lang.compiler import build
     out = args.output or os.path.splitext(args.file)[0]
     build(args.file, out, mode=args.mode, keep_c=args.keep_c,
           debug=args.debug, freestanding=args.freestanding,
@@ -437,7 +445,12 @@ def _build_shared_cmd(args):
 
 
 def _cmd_run(args):
-    from forge_lang.compiler import _apply_blas_shim
+    from forge_lang.compiler import (
+        _apply_blas_shim,
+        _cc_flags,
+        _compile_c,
+        compile_file,
+    )
     c_source, _ = compile_file(args.file, mode=args.mode,
                                no_bounds_checks=args.no_bounds_checks,
                                no_overflow_checks=args.no_overflow_checks)
@@ -729,6 +742,7 @@ def _cmd_check(args):
                     args.file, [err.to_dict(args.file)]), indent=2))
                 return 1
             raise
+    from forge_lang.compiler import compile_file
     compile_file(args.file, mode=args.mode, freestanding=args.freestanding,
                  dump_error_sets=args.dump_error_sets,
                  dump_tail_calls=args.dump_tail_calls,
@@ -793,6 +807,7 @@ def _cmd_pkg(args):
 
 
 def _cmd_emit(args):
+    from forge_lang.compiler import compile_file
     c_source, _ = compile_file(args.file, mode=args.mode, freestanding=args.freestanding,
                                no_bounds_checks=args.no_bounds_checks,
                                no_overflow_checks=args.no_overflow_checks)
