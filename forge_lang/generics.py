@@ -107,7 +107,7 @@ def substitute_type(t, bindings):
     if g is not None:
         base, args = g
         return base + "<" + ", ".join(substitute_type(a, bindings) for a in args) + ">"
-    if t.startswith("mut ") or t.startswith("readonly "):
+    if t.startswith(("mut ", "readonly ")):
         pre, inner = t.split(" ", 1)
         return pre + " " + substitute_type(inner, bindings)
     if t.startswith("[") and t.endswith("]"):
@@ -128,7 +128,7 @@ def unify(pattern, actual, bindings, type_params):
             return False
         return unify(pattern[4:], actual, bindings, type_params)
     if pattern.startswith("readonly "):
-        inner = actual[9:] if actual.startswith("readonly ") else actual
+        inner = actual.removeprefix("readonly ")
         return unify(pattern[9:], inner, bindings, type_params)
     if actual.startswith("readonly ") and pattern.startswith("["):
         # Non-mut array parameter: readonly argument accepted.
@@ -174,7 +174,7 @@ def contains_type_param(t, type_params):
     g = parse_generic(t)
     if g is not None:
         return any(contains_type_param(a, type_params) for a in g[1])
-    if t.startswith("mut ") or t.startswith("readonly "):
+    if t.startswith(("mut ", "readonly ")):
         return contains_type_param(t.split(" ", 1)[1], type_params)
     if t.startswith("[") and t.endswith("]"):
         return contains_type_param(t[1:-1], type_params)

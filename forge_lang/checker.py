@@ -46,8 +46,13 @@ from .generics import (
     unify,
 )
 from .opaques import is_opaque_type, opaque_trait
-from .readonly import (is_mut_param, is_readonly, mut_inner,
-                       param_binding_type, readonly_inner)
+from .readonly import (
+    is_mut_param,
+    is_readonly,
+    mut_inner,
+    param_binding_type,
+    readonly_inner,
+)
 from .sizedarrays import is_sized_array, sized_len
 from .tuples import is_tuple_type, tuple_elems
 from .unions import UNION_MEMBERS_V1, is_union_type, union_members

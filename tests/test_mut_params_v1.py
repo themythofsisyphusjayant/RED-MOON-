@@ -50,42 +50,42 @@ EXPECTED = "6\n2\n1\n99\n99\n"
 
 CASES = [
     ("index write through non-mut param",
-     "fn f(xs: [int]) -> int { xs[0] = 9; return xs[0]; }\n"
-     "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+     ("fn f(xs: [int]) -> int { xs[0] = 9; return xs[0]; }\n"
+     "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n"),
      "cannot assign through a readonly view"),
     ("alias write through non-mut param",
-     "fn f(xs: [int]) -> int { let mut ys = xs; ys[0] = 9; return ys[0]; }\n"
-     "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+     ("fn f(xs: [int]) -> int { let mut ys = xs; ys[0] = 9; return ys[0]; }\n"
+     "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n"),
      "cannot assign through a readonly view"),
     ("push through non-mut param",
-     "fn f(xs: [int]) -> int { push(xs, 9); return len(xs); }\n"
-     "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+     ("fn f(xs: [int]) -> int { push(xs, 9); return len(xs); }\n"
+     "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n"),
      "cannot push to a readonly view"),
     ("nested write through non-mut param",
-     "fn f(xs: [[int]]) -> int { xs[0][0] = 9; return xs[0][0]; }\n"
-     "fn main() -> int { let mut a: [[int]] = [[1]]; return f(a); }\n",
+     ("fn f(xs: [[int]]) -> int { xs[0][0] = 9; return xs[0][0]; }\n"
+     "fn main() -> int { let mut a: [[int]] = [[1]]; return f(a); }\n"),
      "cannot assign through a readonly view"),
     ("readonly param passed to mut param",
-     "fn poke(mut xs: [int]) -> int { xs[0] = 9; return xs[0]; }\n"
+     ("fn poke(mut xs: [int]) -> int { xs[0] = 9; return xs[0]; }\n"
      "fn f(ys: [int]) -> int { return poke(ys); }\n"
-     "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+     "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n"),
      "must be mut [int], got readonly [int]"),
     ("returning non-mut param as mutable",
-     "fn f(xs: [int]) -> [int] { return xs; }\n"
-     "fn main() -> int { let mut a: [int] = [1]; return f(a)[0]; }\n",
+     ("fn f(xs: [int]) -> [int] { return xs; }\n"
+     "fn main() -> int { let mut a: [int] = [1]; return f(a)[0]; }\n"),
      "return type is readonly [int]"),
     ("annotated alias laundering",
-     "fn f(xs: [int]) -> int { let mut ys: [int] = xs; ys[0] = 9; return ys[0]; }\n"
-     "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+     ("fn f(xs: [int]) -> int { let mut ys: [int] = xs; ys[0] = 9; return ys[0]; }\n"
+     "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n"),
      "initialised with readonly [int]"),
     ("struct field store laundering",
-     "struct Bag { xs: [int]; }\n"
+     ("struct Bag { xs: [int]; }\n"
      "fn f(xs: [int]) -> Bag { return Bag { xs: xs }; }\n"
-     "fn main() -> int { let mut a: [int] = [1]; return f(a).xs[0]; }\n",
+     "fn main() -> int { let mut a: [int] = [1]; return f(a).xs[0]; }\n"),
      "got readonly [int]"),
     ("mut on a scalar parameter",
-     "fn f(mut x: int) -> int { return x; }\n"
-     "fn main() -> int { return f(1); }\n",
+     ("fn f(mut x: int) -> int { return x; }\n"
+     "fn main() -> int { return f(1); }\n"),
      "is not a value type"),
 ]
 
