@@ -146,3 +146,40 @@ Ablations tested and kept honest:
 - **`restrict` on generated C array pointers:** measured `elided -O3` `1,996 µs` vs `elided+restrict -O3` `2,021 µs` on `array_sum.fg` — **zero gain** (noise only). **Abandoned** to avoid unnecessary codegen churn.
 - **Fat strings (`{ ptr, len }`):** ABI-breaking cross-backend change; documented with measured cold `check selfhost_parse.fg` (`7,957.9 ms` hosted vs `485.6 ms` Python) and phased rollout plan in [`docs/DESIGN_FAT_STRINGS.md`](DESIGN_FAT_STRINGS.md).
 - **4-core parallel hosted rebuild (`tools/bootstrap_check.py`):** splits monolithic `qasida-hosted.c` into 4 balanced `-O1` TUs, cutting rebuild time from >10 min (600 s timeout) to ~3.5 min.
+
+## Wave 2 update (29 Dec 2026, Qasida 3.0.1 + hosted O3 + SIMD + `qgrep` + `fstr.h` + `def_store`)
+
+All numbers measured live on Linux x86_64 (Intel Xeon @ 2.00 GHz, 4 vCPU, AVX2/FMA/F16C/AVX-512):
+
+### Cross-language `tools/bench_vs/run_bench.py` (default hosted binary, **safe mode**)
+
+| Task | Qasida hosted SAFE (default) | Qasida hosted SAFE (`--portable`) | Rust (`rustc -O`) | C (`cc -O2`) | Go (`go build`) | Python 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| `fib` (`9227465`) | **6,998 µs**\* | 7,880 µs\* | 33,322 µs | 31,200 µs | 64,759 µs | 2,163,225 µs |
+| `array_sum` (`3218943598110137`) | 1,790 µs | **1,677 µs** | 1,805 µs | 1,975 µs | 2,019 µs | 331,730 µs |
+| `matmul` (`4194304`) | **1,044 µs** | 1,658 µs | 2,687 µs | 1,636 µs | 3,254 µs | 935,456 µs |
+
+*Hosted O3 overflow elision mirrored in `examples/selfhost_loopproof.fg` dropped default hosted `array_sum` from `3,256 µs` → `1,790 µs` (`1,677 µs` portable — faster than Rust `-O`, C `-O2`, and Go with zero `--fast` flag!). `*`fib` caveat still applies (GCC recursion quirk).*
+
+### Quantized AI kernels (`forge_lang/runtime/ai_kernels.c` — hoisted `|vx|`, precomputed Q4_0 `xsum`, AVX2 quantize, prefetch, 3-worker pool)
+
+| Size | Kernel | Scalar | Optimized AVX2+F16C+pool | Speedup vs scalar | Multi-thread OpenBLAS `cblas_sgemv` (`f32`) |
+|---|---|---:|---:|---:|---:|
+| `1024×1024` | `Q8_0` (3.76× smaller) | 1,432.2 µs | **88.2 µs** | **16.24×** | 37.9 µs |
+| `1024×1024` | `Q4_0` (7.11× smaller) | 1,455.0 µs | **143.1 µs** | **10.17×** | 37.9 µs |
+| `2048×2048` | `Q8_0` (3.76× smaller) | 5,769.2 µs | **334.5 µs** | **17.25×** | 184.7 µs |
+| `2048×2048` | `Q4_0` (7.11× smaller) | 5,834.1 µs | **241.5 µs** | **24.16×** | 184.7 µs |
+
+### Zero-copy SIMD literal search (`forge_lang/runtime/qsearch.c` vs `ripgrep` & GNU `grep`, exact line counts)
+
+| Log size | `qgrep` (4T AVX2 mmap) | `qgrep` (1T AVX2 mmap) | `rg -F -c` (1T on single file) | GNU `grep -F -c` | Python 3 |
+|---|---:|---:|---:|---:|---:|
+| **50.0 MB** (`6,468` lines) | **7.83 ms** (6.24 GB/s) | 14.81 ms (3.30 GB/s) | 19.48 ms (2.51 GB/s) | 28.69 ms (1.70 GB/s) | 599.58 ms |
+| **250.0 MB** (`32,343` lines) | **26.41 ms** (9.25 GB/s) | 65.04 ms (3.75 GB/s) | 70.70 ms (3.45 GB/s) | 131.56 ms (1.86 GB/s) | 2,931.36 ms |
+
+*Honest note:* `qsearch.c` is fixed-string literal search only (no regex engine yet); `1T` comparison is apples-to-apples against `rg` single-file mode.
+
+### 24-byte SSO NUL-safe strings (`forge_lang/runtime/fstr.h`) & definition-addressed check (`forge_lang/def_store.py`)
+- **`fstr.h` (ASan+UBSan+`-Wpedantic` clean, Phase 1 runtime foundation — not yet default `str` ABI):** `sizeof(QasFStr) == 24`, 22-byte inline SSO (`0` heap allocs), NUL-safe (`len("ab\0cd") == 5`), 1 MB append in **`1.07 ms`**, 1M SSO strings in **`2.17 ms` (`0` heap allocs)**.
+- **`def_store.py` (`qasida check --def-incremental` on 4,767-line `examples/selfhost_parse.fg`, 111 fns):** cold `1,093.5 ms` → **1-line body edit `154.9 ms`** (`1/111` rechecked, 110 cached) → unchanged warm **`36.7 ms`**.
+

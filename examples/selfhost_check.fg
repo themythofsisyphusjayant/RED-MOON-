@@ -18625,8 +18625,11 @@ fn contract_prover_add_edge(p0: ContractProver, a: str, b: str, c: int) -> Contr
 // weaker, sound); capped at INT_MAX on overflow (weaker).
 fn contract_edge_bound(ro: int, lo: int, adj: int) -> ContractForm {
     // bound = ro - lo + adj; adj is 0 or -1.
+    // Drop the edge on either overflow or underflow: capping to
+    // INT_MAX on a 0 -> x edge would encode x >= INT_MIN + 1 and
+    // falsely exclude INT_MIN (unsound for INT_MIN / -1).
     if lo < 0 && ro > contract_int_max() + lo {
-        return ContractForm { ok: true, term: "", off: contract_int_max() };
+        return ContractForm { ok: false, term: "", off: 0 };
     }
     if lo > 0 && ro < contract_int_min() + lo {
         return ContractForm { ok: false, term: "", off: 0 };
@@ -18796,7 +18799,7 @@ fn contract_prover_from_facts(facts: [ContractFact]) -> ContractProver {
                         let mut skip: bool = false;
                         let mut cand: int = 0;
                         if dkj.off > 0 && dik.off > contract_int_max() - dkj.off {
-                            cand = contract_int_max();
+                            skip = true;
                         } else if dkj.off < 0 && dik.off < contract_int_min() - dkj.off {
                             skip = true;
                         } else {
@@ -18884,10 +18887,10 @@ fn contract_interval(p: ContractProver, form: ContractForm) -> ContractBounds {
     }
     let lo_edge: ContractForm = contract_dist_get(p, "0", form.term);
     if lo_edge.ok {
-        out.has_lo = true;
         if lo_edge.off == contract_int_min() {
-            out.lo = contract_int_max();
+            out.has_lo = false;
         } else {
+            out.has_lo = true;
             out.lo = contract_sat_add(0 - lo_edge.off, form.off);
         }
     }

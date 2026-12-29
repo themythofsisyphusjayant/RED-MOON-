@@ -170,6 +170,41 @@ def main():
             r_pct.returncode, r_pct.stdout, r_pct.stderr,
         )
 
+        # 6. Hosted O3 parity: same plain loop emitted by the hosted compiler.
+        pos_path = os.path.join(td, "pos_hosted.fg")
+        with open(pos_path, "w", encoding="utf-8") as f:
+            f.write(pos_src)
+        rh = subprocess.run(
+            [sys.executable, FORGE, "emit", pos_path],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+        assert rh.returncode == 0, rh.stderr
+        assert "total = ((total + ((xs).data[i] * 3LL)) + ((xs).data[i] % 7LL));" in rh.stdout, (
+            rh.stdout[-800:]
+        )
+
+        # 7. Soundness regression: INT64_MIN / -1 MUST trap on BOTH compilers
+        #    (previously hosted DBM capped 0 -> INT_MIN to INT_MAX and emitted raw a / b).
+        min_div_src = (
+            "fn main() -> int {\n"
+            "    let a: int = -9223372036854775807 - 1;\n"
+            "    let b: int = -1;\n"
+            "    println(a / b);\n"
+            "    return 0;\n"
+            "}\n"
+        )
+        min_path = os.path.join(td, "min_div.fg")
+        with open(min_path, "w", encoding="utf-8") as f:
+            f.write(min_div_src)
+        for label, extra in (("hosted", ()), ("python", ("--python",))):
+            rm = subprocess.run(
+                [sys.executable, FORGE, *extra, "run", min_path],
+                cwd=ROOT, capture_output=True, text=True, check=False,
+            )
+            assert rm.returncode != 0 and "overflow" in rm.stderr.lower(), (
+                label, rm.returncode, rm.stdout, rm.stderr,
+            )
+
     print("loopproof_o3_v1: all checks passed")
 
 

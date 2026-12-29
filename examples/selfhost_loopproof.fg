@@ -3297,10 +3297,610 @@ fn fix1_analyze_program(prog: Node) -> Fix1Res {
 // walk has a small frame like fix1_tag_node, and fix1_tag_function
 // holds one Fix1Res per FuncDef, not nested.
 
+// ---------- O3: array-element magnitude & sum accumulator ----------
+// Mirrors forge_lang/loopproof.py _o3_* pass. Strictly conservative:
+// any aliasing, mutation outside push(), shadowing, param,
+// spawn/defer, or unproven bound drops the proof and keeps checks.
+
+struct Fix1O3Decls {
+    names: [str];
+    types: [str];
+    banned: [str];
+    let_names: [str];
+    let_counts: [int];
+}
+
+struct Fix1O3MagMap {
+    names: [str];
+    mags: [int];
+}
+
+struct Fix1O3ArrState {
+    cands: [str];
+    push_arrs: [str];
+    push_nodes: [Node];
+}
+
+fn fix1_o3_str_in(xs: [str], s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] == s {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn fix1_o3_map_get(m: Fix1O3MagMap, name: str) -> int {
+    let mut i: int = 0;
+    while i < len(m.names) {
+        if m.names[i] == name {
+            return m.mags[i];
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn fix1_o3_type_get(d: Fix1O3Decls, name: str) -> str {
+    let mut i: int = 0;
+    while i < len(d.names) {
+        if d.names[i] == name {
+            return d.types[i];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn fix1_o3_type_set(d0: Fix1O3Decls, name: str, t: str) -> Fix1O3Decls {
+    let mut d: Fix1O3Decls = d0;
+    let mut i: int = 0;
+    while i < len(d.names) {
+        if d.names[i] == name {
+            d.types[i] = t;
+            return d;
+        }
+        i = i + 1;
+    }
+    push(d.names, name);
+    push(d.types, t);
+    return d;
+}
+
+fn fix1_o3_let_inc(d0: Fix1O3Decls, name: str) -> Fix1O3Decls {
+    let mut d: Fix1O3Decls = d0;
+    let mut i: int = 0;
+    while i < len(d.let_names) {
+        if d.let_names[i] == name {
+            d.let_counts[i] = d.let_counts[i] + 1;
+            return d;
+        }
+        i = i + 1;
+    }
+    push(d.let_names, name);
+    push(d.let_counts, 1);
+    return d;
+}
+
+fn fix1_o3_ban_vars(n: Node, d0: Fix1O3Decls) -> Fix1O3Decls {
+    let mut d: Fix1O3Decls = d0;
+    if n.kind == 34 {
+        if !fix1_o3_str_in(d.banned, n.name) {
+            push(d.banned, n.name);
+        }
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        d = fix1_o3_ban_vars(n.kids[i], d);
+        i = i + 1;
+    }
+    return d;
+}
+
+fn fix1_o3_walk_decls(n: Node, d0: Fix1O3Decls) -> Fix1O3Decls {
+    let mut d: Fix1O3Decls = d0;
+    if n.kind == 10 {
+        d = fix1_o3_let_inc(d, n.name);
+        if n.sval != "" {
+            d = fix1_o3_type_set(d, n.name, n.sval);
+        } else if len(n.kids) > 0 && n.kids[0].kind == 25 {
+            if fix1_o3_type_get(d, n.name) == "" {
+                d = fix1_o3_type_set(d, n.name, "int");
+            }
+        }
+    } else if n.kind == 16 {
+        if !fix1_o3_str_in(d.banned, n.name) {
+            push(d.banned, n.name);
+        }
+    } else if n.kind == 21 || n.kind == 23 {
+        d = fix1_o3_ban_vars(n, d);
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        d = fix1_o3_walk_decls(n.kids[i], d);
+        i = i + 1;
+    }
+    return d;
+}
+
+fn fix1_o3_collect_decls(fn_node: Node) -> Fix1O3Decls {
+    let empty_s1: [str] = [];
+    let empty_s2: [str] = [];
+    let empty_s3: [str] = [];
+    let empty_s4: [str] = [];
+    let empty_i: [int] = [];
+    let mut d: Fix1O3Decls = Fix1O3Decls {
+        names: empty_s1,
+        types: empty_s2,
+        banned: empty_s3,
+        let_names: empty_s4,
+        let_counts: empty_i,
+    };
+    let mut i: int = 0;
+    while i < len(fn_node.kids) - 1 {
+        let p: Node = fn_node.kids[i];
+        if p.kind == 43 {
+            d = fix1_o3_type_set(d, p.name, p.sval);
+            if !fix1_o3_str_in(d.banned, p.name) {
+                push(d.banned, p.name);
+            }
+        }
+        i = i + 1;
+    }
+    let body: Node = fn_node.kids[len(fn_node.kids) - 1];
+    d = fix1_o3_walk_decls(body, d);
+    let mut j: int = 0;
+    while j < len(d.let_names) {
+        if d.let_counts[j] != 1 {
+            if !fix1_o3_str_in(d.banned, d.let_names[j]) {
+                push(d.banned, d.let_names[j]);
+            }
+        }
+        j = j + 1;
+    }
+    return d;
+}
+
+fn fix1_o3_abs_safe(v: int) -> int {
+    if v == fix1_int_min() {
+        return -1;
+    }
+    if v < 0 {
+        return 0 - v;
+    }
+    return v;
+}
+
+fn fix1_o3_expr_mag(e: Node, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, d: Fix1O3Decls) -> int {
+    let imax: int = fix1_int_max();
+    if e.kind == 25 {
+        return fix1_o3_abs_safe(e.ival);
+    }
+    if e.kind == 34 {
+        if fix1_o3_type_get(d, e.name) == "int" {
+            return fix1_o3_map_get(var_mags, e.name);
+        }
+        return -1;
+    }
+    if e.kind == 36 && len(e.kids) == 2 && e.kids[0].kind == 34 {
+        return fix1_o3_map_get(arr_mags, e.kids[0].name);
+    }
+    if e.kind == 41 && e.name == "-" && len(e.kids) == 1 {
+        return fix1_o3_expr_mag(e.kids[0], arr_mags, var_mags, d);
+    }
+    if e.kind == 40 && len(e.kids) == 2 {
+        if e.name == "%" {
+            if e.kids[1].kind == 25 {
+                let am: int = fix1_o3_abs_safe(e.kids[1].ival);
+                if am >= 2 {
+                    return am - 1;
+                }
+            }
+            return -1;
+        }
+        if e.name != "+" && e.name != "-" && e.name != "*" {
+            return -1;
+        }
+        let lm: int = fix1_o3_expr_mag(e.kids[0], arr_mags, var_mags, d);
+        let rm: int = fix1_o3_expr_mag(e.kids[1], arr_mags, var_mags, d);
+        if lm < 0 || rm < 0 {
+            return -1;
+        }
+        if e.name == "*" {
+            if lm == 0 || rm == 0 {
+                return 0;
+            }
+            if lm <= imax / rm {
+                return lm * rm;
+            }
+            return -1;
+        }
+        if lm <= imax - rm {
+            return lm + rm;
+        }
+        return -1;
+    }
+    return -1;
+}
+
+fn fix1_o3_mark_plain(e: Node, res0: Fix1Res) -> Fix1Res {
+    let mut res: Fix1Res = res0;
+    if e.kind == 40 && e.name == "%" {
+        return fix1_res_add_plain(res, e.line, e.col);
+    }
+    if e.kind == 40 || e.kind == 41 {
+        res = fix1_res_add_plain(res, e.line, e.col);
+        let mut i: int = 0;
+        while i < len(e.kids) {
+            res = fix1_o3_mark_plain(e.kids[i], res);
+            i = i + 1;
+        }
+    }
+    return res;
+}
+
+fn fix1_o3_collect_writes(n: Node, mut names0: [str], mut exprs0: [Node]) -> Fix1O3ArrState {
+    let empty_c: [str] = [];
+    let mut st: Fix1O3ArrState = Fix1O3ArrState { cands: empty_c, push_arrs: names0, push_nodes: exprs0 };
+    if (n.kind == 10 || n.kind == 11) && len(n.kids) > 0 {
+        push(st.push_arrs, n.name);
+        push(st.push_nodes, n.kids[0]);
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        st = fix1_o3_collect_writes(n.kids[i], st.push_arrs, st.push_nodes);
+        i = i + 1;
+    }
+    return st;
+}
+
+fn fix1_o3_safe_var_mags(body: Node, d: Fix1O3Decls) -> Fix1O3MagMap {
+    let es: [str] = [];
+    let en: [Node] = [];
+    let ws: Fix1O3ArrState = fix1_o3_collect_writes(body, es, en);
+    let empty_arr_s: [str] = [];
+    let empty_arr_i: [int] = [];
+    let empty_m: Fix1O3MagMap = Fix1O3MagMap { names: empty_arr_s, mags: empty_arr_i };
+    let mut out_n: [str] = [];
+    let mut out_m: [int] = [];
+    let mut i: int = 0;
+    while i < len(ws.push_arrs) {
+        let name: str = ws.push_arrs[i];
+        if !fix1_o3_str_in(out_n, name) && !fix1_o3_str_in(d.banned, name) && fix1_o3_type_get(d, name) == "int" {
+            let mut ok: bool = true;
+            let mut mx: int = 0;
+            let mut j: int = 0;
+            while j < len(ws.push_arrs) {
+                if ws.push_arrs[j] == name {
+                    let mg: int = fix1_o3_expr_mag(ws.push_nodes[j], empty_m, empty_m, d);
+                    if mg < 0 {
+                        ok = false;
+                    } else if mg > mx {
+                        mx = mg;
+                    }
+                }
+                j = j + 1;
+            }
+            if ok {
+                push(out_n, name);
+                push(out_m, mx);
+            }
+        }
+        i = i + 1;
+    }
+    return Fix1O3MagMap { names: out_n, mags: out_m };
+}
+
+fn fix1_o3_discard(xs: [str], name: str) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] != name {
+            push(out, xs[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn fix1_o3_collect_arr_cands(n: Node, d: Fix1O3Decls, mut cands0: [str]) -> [str] {
+    let mut cands: [str] = cands0;
+    if n.kind == 10 && len(n.kids) > 0 && !fix1_o3_str_in(d.banned, n.name) && fix1_o3_type_get(d, n.name) == "[int]" && fix1_ivdep_is_empty_arraylit(n.kids[0]) {
+        if !fix1_o3_str_in(cands, n.name) {
+            push(cands, n.name);
+        }
+    } else if n.kind == 11 {
+        cands = fix1_o3_discard(cands, n.name);
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        cands = fix1_o3_collect_arr_cands(n.kids[i], d, cands);
+        i = i + 1;
+    }
+    return cands;
+}
+
+fn fix1_o3_visit_arr_uses(n: Node, st0: Fix1O3ArrState, allowed: bool) -> Fix1O3ArrState {
+    let mut st: Fix1O3ArrState = st0;
+    if n.kind == 34 {
+        if !allowed {
+            st.cands = fix1_o3_discard(st.cands, n.name);
+        }
+        return st;
+    }
+    if n.kind == 12 && len(n.kids) >= 2 {
+        if n.kids[0].kind == 36 && len(n.kids[0].kids) >= 1 && n.kids[0].kids[0].kind == 34 {
+            st.cands = fix1_o3_discard(st.cands, n.kids[0].kids[0].name);
+        }
+        st = fix1_o3_visit_arr_uses(n.kids[0], st, false);
+        st = fix1_o3_visit_arr_uses(n.kids[1], st, false);
+        return st;
+    }
+    if n.kind == 13 && len(n.kids) >= 1 {
+        let base: str = fix1_ivdep_ultimate_base(n.kids[0]);
+        if base != "" {
+            st.cands = fix1_o3_discard(st.cands, base);
+        }
+    }
+    if n.kind == 36 && len(n.kids) == 2 && n.kids[0].kind == 34 {
+        st = fix1_o3_visit_arr_uses(n.kids[0], st, true);
+        st = fix1_o3_visit_arr_uses(n.kids[1], st, false);
+        return st;
+    }
+    if n.kind == 35 && n.name == "push" && len(n.kids) == 2 && n.kids[0].kind == 34 {
+        if fix1_o3_str_in(st.cands, n.kids[0].name) {
+            push(st.push_arrs, n.kids[0].name);
+            push(st.push_nodes, n.kids[1]);
+        }
+        st = fix1_o3_visit_arr_uses(n.kids[1], st, false);
+        return st;
+    }
+    if n.kind == 35 && n.name == "len" && len(n.kids) == 1 && n.kids[0].kind == 34 {
+        return st;
+    }
+    if n.kind == 33 && n.name == "push" && len(n.kids) == 2 && n.kids[0].kind == 34 {
+        if fix1_o3_str_in(st.cands, n.kids[0].name) {
+            push(st.push_arrs, n.kids[0].name);
+            push(st.push_nodes, n.kids[1]);
+        }
+        st = fix1_o3_visit_arr_uses(n.kids[1], st, false);
+        return st;
+    }
+    if n.kind == 33 && n.name == "len" && len(n.kids) == 1 && n.kids[0].kind == 34 {
+        return st;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        st = fix1_o3_visit_arr_uses(n.kids[i], st, false);
+        i = i + 1;
+    }
+    return st;
+}
+
+fn fix1_o3_safe_arr_mags(body: Node, d: Fix1O3Decls, var_mags: Fix1O3MagMap) -> Fix1O3MagMap {
+    let ec: [str] = [];
+    let cands: [str] = fix1_o3_collect_arr_cands(body, d, ec);
+    let es: [str] = [];
+    let en: [Node] = [];
+    let mut out_n: [str] = [];
+    let mut out_m: [int] = [];
+    if len(cands) == 0 {
+        return Fix1O3MagMap { names: out_n, mags: out_m };
+    }
+    let empty_ns: [str] = [];
+    let empty_is: [int] = [];
+    let empty_am: Fix1O3MagMap = Fix1O3MagMap { names: empty_ns, mags: empty_is };
+    let st: Fix1O3ArrState = fix1_o3_visit_arr_uses(body, Fix1O3ArrState { cands: cands, push_arrs: es, push_nodes: en }, false);
+    let mut i: int = 0;
+    while i < len(st.cands) {
+        let arr: str = st.cands[i];
+        let mut count: int = 0;
+        let mut ok: bool = true;
+        let mut mx: int = 0;
+        let mut j: int = 0;
+        while j < len(st.push_arrs) {
+            if st.push_arrs[j] == arr {
+                count = count + 1;
+                let mg: int = fix1_o3_expr_mag(st.push_nodes[j], empty_am, var_mags, d);
+                if mg < 0 {
+                    ok = false;
+                } else if mg > mx {
+                    mx = mg;
+                }
+            }
+            j = j + 1;
+        }
+        if ok && count > 0 {
+            push(out_n, arr);
+            push(out_m, mx);
+        }
+        i = i + 1;
+    }
+    return Fix1O3MagMap { names: out_n, mags: out_m };
+}
+
+fn fix1_o3_has_var(n: Node, name: str) -> bool {
+    if n.kind == 34 && n.name == name {
+        return true;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if fix1_o3_has_var(n.kids[i], name) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn fix1_o3_try_sum_site(site: Node, stmt: Node, stmts: [Node], pos: int, env: Fix1Env, trip_t: int, d: Fix1O3Decls, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, res0: Fix1Res) -> Fix1Res {
+    let mut res: Fix1Res = res0;
+    let body: Node = stmt.kids[1];
+    let ctr: str = stmt.kids[0].kids[0].name;
+    let acc: str = site.name;
+    if acc == ctr || fix1_o3_type_get(d, acc) != "int" {
+        return res;
+    }
+    if fix1_write_count(body, acc) != 1 {
+        return res;
+    }
+    let k: int = fix1_nearest_entry(stmts, pos, acc);
+    if k < 0 || fix1_entry_stale(stmts, k, pos, acc) {
+        return res;
+    }
+    let w: Node = stmts[k];
+    if (w.kind != 10 && w.kind != 11) || len(w.kids) == 0 {
+        return res;
+    }
+    let eiv: [int] = fix1_interval(w.kids[0], env);
+    let mut e_mag: int = -1;
+    if eiv[0] == 1 && eiv[2] == 1 {
+        let a1: int = fix1_o3_abs_safe(eiv[1]);
+        let a2: int = fix1_o3_abs_safe(eiv[3]);
+        if a1 >= 0 && a2 >= 0 {
+            e_mag = a1;
+            if a2 > e_mag {
+                e_mag = a2;
+            }
+        }
+    } else {
+        e_mag = fix1_o3_expr_mag(w.kids[0], arr_mags, var_mags, d);
+    }
+    if e_mag < 0 {
+        return res;
+    }
+    let mut spine: [Node] = [];
+    let mut terms: [Node] = [];
+    let mut cur: Node = site.kids[0];
+    let mut matched: bool = false;
+    while cur.kind == 40 && (cur.name == "+" || cur.name == "-") && len(cur.kids) == 2 {
+        push(spine, cur);
+        push(terms, cur.kids[1]);
+        cur = cur.kids[0];
+        if cur.kind == 34 && cur.name == acc {
+            matched = true;
+            cur = new_node(0, 0, 0);
+        }
+    }
+    if !matched {
+        return res;
+    }
+    let imax: int = fix1_int_max();
+    let mut total_d: int = 0;
+    let mut ti: int = 0;
+    while ti < len(terms) {
+        if fix1_o3_has_var(terms[ti], acc) {
+            return res;
+        }
+        let mg: int = fix1_o3_expr_mag(terms[ti], arr_mags, var_mags, d);
+        if mg < 0 || total_d > imax - mg {
+            return res;
+        }
+        total_d = total_d + mg;
+        ti = ti + 1;
+    }
+    if trip_t > 0 && total_d > (imax - e_mag) / trip_t {
+        return res;
+    }
+    let mut si: int = 0;
+    while si < len(spine) {
+        res = fix1_res_add_plain(res, spine[si].line, spine[si].col);
+        si = si + 1;
+    }
+    let mut tj: int = 0;
+    while tj < len(terms) {
+        res = fix1_o3_mark_plain(terms[tj], res);
+        tj = tj + 1;
+    }
+    return res;
+}
+
+fn fix1_o3_walk_loop_sites(n: Node, nested: bool, stmt: Node, stmts: [Node], pos: int, env: Fix1Env, trip_t: int, d: Fix1O3Decls, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, res0: Fix1Res) -> Fix1Res {
+    let mut res: Fix1Res = res0;
+    if n.kind == 11 && !nested && len(n.kids) > 0 {
+        res = fix1_o3_try_sum_site(n, stmt, stmts, pos, env, trip_t, d, arr_mags, var_mags, res);
+    }
+    let next_nested: bool = nested || n.kind == 15 || n.kind == 16;
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        res = fix1_o3_walk_loop_sites(n.kids[i], next_nested, stmt, stmts, pos, env, trip_t, d, arr_mags, var_mags, res);
+        i = i + 1;
+    }
+    return res;
+}
+
+fn fix1_o3_scan_block(stmts: [Node], env0: Fix1Env, d: Fix1O3Decls, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, res0: Fix1Res) -> Fix1Res {
+    let mut env: Fix1Env = env0;
+    let mut res: Fix1Res = res0;
+    let mut pos: int = 0;
+    while pos < len(stmts) {
+        let stmt: Node = stmts[pos];
+        if stmt.kind == 15 {
+            let benv: Fix1Env = fix1_body_env(stmt, stmts, pos, env);
+            let trip: [int] = fix1_trip_bound(stmt, benv);
+            if trip[0] == 1 && trip[1] >= 0 && !fix1_has_continue(stmt.kids[1]) && !fix1_has_spawn_defer(stmt.kids[1]) {
+                res = fix1_o3_walk_loop_sites(stmt.kids[1], false, stmt, stmts, pos, env, trip[1], d, arr_mags, var_mags, res);
+            }
+            res = fix1_o3_scan_block(stmt.kids[1].kids, benv, d, arr_mags, var_mags, res);
+            env = fix1_loop_exit(stmt, stmts, pos, env);
+        } else if stmt.kind == 16 {
+            let benv2: Fix1Env = fix1_body_env(stmt, stmts, pos, env);
+            res = fix1_o3_scan_block(stmt.kids[1].kids, benv2, d, arr_mags, var_mags, res);
+            env = fix1_drop_written(stmt.kids[1], env);
+            env = fix1_env_drop_interval(env, stmt.name);
+            env = fix1_env_drop_rel(env, stmt.name);
+        } else if stmt.kind == 14 {
+            res = fix1_o3_scan_block(stmt.kids[1].kids, env, d, arr_mags, var_mags, res);
+            if len(stmt.kids) == 3 {
+                res = fix1_o3_scan_block(stmt.kids[2].kids, env, d, arr_mags, var_mags, res);
+            }
+            env = fix1_drop_written(stmt, env);
+        } else if stmt.kind == 10 {
+            env = fix1_apply_let(stmt, env);
+        } else if stmt.kind == 11 {
+            env = fix1_env_set_interval(env, stmt.name, fix1_interval(stmt.kids[0], env));
+            env = fix1_env_drop_rel(env, stmt.name);
+        } else {
+            env = fix1_drop_written(stmt, env);
+        }
+        pos = pos + 1;
+    }
+    return res;
+}
+
+fn fix1_o3_scan_fn(fn_node: Node, res0: Fix1Res) -> Fix1Res {
+    if len(fn_node.kids) == 0 {
+        return res0;
+    }
+    let body: Node = fn_node.kids[len(fn_node.kids) - 1];
+    if body.kind != 9 {
+        return res0;
+    }
+    let d: Fix1O3Decls = fix1_o3_collect_decls(fn_node);
+    let var_mags: Fix1O3MagMap = fix1_o3_safe_var_mags(body, d);
+    let arr_mags: Fix1O3MagMap = fix1_o3_safe_arr_mags(body, d, var_mags);
+    if len(arr_mags.names) == 0 {
+        return res0;
+    }
+    let mut env: Fix1Env = fix1_env_new();
+    let mut i: int = 0;
+    while i < len(fn_node.kids) - 1 {
+        let p: Node = fn_node.kids[i];
+        if p.kind == 43 {
+            env = fix1_env_set_type(env, p.name, p.sval);
+        }
+        i = i + 1;
+    }
+    return fix1_o3_scan_block(body.kids, env, d, arr_mags, var_mags, res0);
+}
+
 // Analyze one FuncDef with a fresh result and tag only its own
 // subtree. Returns the number of nodes tagged.
 fn fix1_tag_function(fn_node: Node) -> int {
-    let res: Fix1Res = fix1_analyze_node(fn_node, fix1_res_new());
+    let mut res: Fix1Res = fix1_analyze_node(fn_node, fix1_res_new());
+    res = fix1_o3_scan_fn(fn_node, res);
     let mut n: int = fix1_tag_node(fn_node, res);
     n = n + fix1_ivdep_tag_function(fn_node);
     return n;

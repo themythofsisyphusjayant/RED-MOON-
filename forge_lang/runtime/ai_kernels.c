@@ -128,6 +128,7 @@ void qas_q8_0_quantize(const float *src, uint8_t *dst, int64_t n) {
 
 typedef struct {
     float d;
+    int32_t xsum;
     int8_t qs[32];
 } QasBlockQ8;
 
@@ -148,32 +149,39 @@ static inline int32_t qas_hsum256_epi32(__m256i v) {
     return _mm_cvtsi128_si32(s);
 }
 
-static inline int32_t qas_dot_s8_s8_32(__m256i a, __m256i b, __m256i ones16) {
-    /* _mm256_maddubs_epi16 wants (unsigned, signed): flip signs via sign_epi8. */
-    __m256i ax = _mm256_sign_epi8(a, a);
-    __m256i sy = _mm256_sign_epi8(b, a);
-    __m256i p16 = _mm256_maddubs_epi16(ax, sy);
-    __m256i p32 = _mm256_madd_epi16(p16, ones16);
-    return qas_hsum256_epi32(p32);
-}
-
 static void qas_quantize_x_q8(const float *x, QasBlockQ8 *dst, int64_t nblocks) {
+    const __m256 absmask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7fffffff));
+    const __m256i ones16 = _mm256_set1_epi16(1);
     for (int64_t b = 0; b < nblocks; b++) {
         const float *xb = x + b * 32;
-        float amax = 0.0f;
-        for (int i = 0; i < 32; i++) {
-            float a = fabsf(xb[i]);
-            if (a > amax) amax = a;
-        }
-        float d = amax / 127.0f;
+        __m256 v0 = _mm256_loadu_ps(xb);
+        __m256 v1 = _mm256_loadu_ps(xb + 8);
+        __m256 v2 = _mm256_loadu_ps(xb + 16);
+        __m256 v3 = _mm256_loadu_ps(xb + 24);
+        __m256 m01 = _mm256_max_ps(_mm256_and_ps(v0, absmask), _mm256_and_ps(v1, absmask));
+        __m256 m23 = _mm256_max_ps(_mm256_and_ps(v2, absmask), _mm256_and_ps(v3, absmask));
+        __m256 mv = _mm256_max_ps(m01, m23);
+        __m128 mh = _mm_max_ps(_mm256_castps256_ps128(mv), _mm256_extractf128_ps(mv, 1));
+        mh = _mm_max_ps(mh, _mm_movehl_ps(mh, mh));
+        mh = _mm_max_ss(mh, _mm_shuffle_ps(mh, mh, 1));
+        float amax = _mm_cvtss_f32(mh);
+        float d = amax * (1.0f / 127.0f);
         float id = d > 0.0f ? 1.0f / d : 0.0f;
+        __m256 vid = _mm256_set1_ps(id);
+        __m256i q0 = _mm256_cvtps_epi32(_mm256_mul_ps(v0, vid));
+        __m256i q1 = _mm256_cvtps_epi32(_mm256_mul_ps(v1, vid));
+        __m256i q2 = _mm256_cvtps_epi32(_mm256_mul_ps(v2, vid));
+        __m256i q3 = _mm256_cvtps_epi32(_mm256_mul_ps(v3, vid));
+        __m256i q01 = _mm256_packs_epi32(q0, q1);
+        __m256i q23 = _mm256_packs_epi32(q2, q3);
+        q01 = _mm256_permute4x64_epi64(q01, _MM_SHUFFLE(3, 1, 2, 0));
+        q23 = _mm256_permute4x64_epi64(q23, _MM_SHUFFLE(3, 1, 2, 0));
+        __m256i q8 = _mm256_packs_epi16(q01, q23);
+        q8 = _mm256_permute4x64_epi64(q8, _MM_SHUFFLE(3, 1, 2, 0));
+        _mm256_storeu_si256((__m256i *)dst[b].qs, q8);
+        __m256i s16 = _mm256_add_epi16(q01, q23);
         dst[b].d = d;
-        for (int i = 0; i < 32; i++) {
-            int32_t q = (int32_t)lrintf(xb[i] * id);
-            if (q > 127) q = 127;
-            if (q < -127) q = -127;
-            dst[b].qs[i] = (int8_t)q;
-        }
+        dst[b].xsum = qas_hsum256_epi32(_mm256_madd_epi16(s16, ones16));
     }
 }
 
@@ -186,6 +194,11 @@ typedef struct {
     int64_t blocks_per_row;
     int64_t row_bytes;
 } QasQuantTask;
+
+static inline __m256i qas_dot32_ax(__m256i ax, __m256i vx, __m256i w, __m256i ones16) {
+    __m256i sw = _mm256_sign_epi8(w, vx);
+    return _mm256_madd_epi16(_mm256_maddubs_epi16(ax, sw), ones16);
+}
 
 static void qas_q8_0_rows(const QasQuantTask *t) {
     const __m256i ones16 = _mm256_set1_epi16(1);
@@ -203,15 +216,27 @@ static void qas_q8_0_rows(const QasQuantTask *t) {
             const uint8_t *k1 = r1 + b * 34;
             const uint8_t *k2 = r2 + b * 34;
             const uint8_t *k3 = r3 + b * 34;
+            if (b + 2 < bpr) {
+                _mm_prefetch((const char *)(k0 + 68), _MM_HINT_T0);
+                _mm_prefetch((const char *)(k1 + 68), _MM_HINT_T0);
+                _mm_prefetch((const char *)(k2 + 68), _MM_HINT_T0);
+                _mm_prefetch((const char *)(k3 + 68), _MM_HINT_T0);
+            }
             __m256i vx = _mm256_loadu_si256((const __m256i *)t->xq[b].qs);
+            /* Hoist |vx| once across all 4 rows; only 1 sign_epi8 per row below. */
+            __m256i ax = _mm256_sign_epi8(vx, vx);
             float dx = t->xq[b].d;
             uint16_t d0, d1, d2, d3;
             memcpy(&d0, k0, 2); memcpy(&d1, k1, 2);
             memcpy(&d2, k2, 2); memcpy(&d3, k3, 2);
-            s0 += (qas_f16_fast(d0) * dx) * (float)qas_dot_s8_s8_32(_mm256_loadu_si256((const __m256i *)(k0 + 2)), vx, ones16);
-            s1 += (qas_f16_fast(d1) * dx) * (float)qas_dot_s8_s8_32(_mm256_loadu_si256((const __m256i *)(k1 + 2)), vx, ones16);
-            s2 += (qas_f16_fast(d2) * dx) * (float)qas_dot_s8_s8_32(_mm256_loadu_si256((const __m256i *)(k2 + 2)), vx, ones16);
-            s3 += (qas_f16_fast(d3) * dx) * (float)qas_dot_s8_s8_32(_mm256_loadu_si256((const __m256i *)(k3 + 2)), vx, ones16);
+            __m256i p0 = qas_dot32_ax(ax, vx, _mm256_loadu_si256((const __m256i *)(k0 + 2)), ones16);
+            __m256i p1 = qas_dot32_ax(ax, vx, _mm256_loadu_si256((const __m256i *)(k1 + 2)), ones16);
+            __m256i p2 = qas_dot32_ax(ax, vx, _mm256_loadu_si256((const __m256i *)(k2 + 2)), ones16);
+            __m256i p3 = qas_dot32_ax(ax, vx, _mm256_loadu_si256((const __m256i *)(k3 + 2)), ones16);
+            s0 += (qas_f16_fast(d0) * dx) * (float)qas_hsum256_epi32(p0);
+            s1 += (qas_f16_fast(d1) * dx) * (float)qas_hsum256_epi32(p1);
+            s2 += (qas_f16_fast(d2) * dx) * (float)qas_hsum256_epi32(p2);
+            s3 += (qas_f16_fast(d3) * dx) * (float)qas_hsum256_epi32(p3);
         }
         t->out[r + 0] = s0; t->out[r + 1] = s1;
         t->out[r + 2] = s2; t->out[r + 3] = s3;
@@ -223,9 +248,10 @@ static void qas_q8_0_rows(const QasQuantTask *t) {
             const uint8_t *blk = row + b * 34;
             uint16_t dh;
             memcpy(&dh, blk, 2);
-            __m256i vw = _mm256_loadu_si256((const __m256i *)(blk + 2));
             __m256i vx = _mm256_loadu_si256((const __m256i *)t->xq[b].qs);
-            sum += (qas_f16_fast(dh) * t->xq[b].d) * (float)qas_dot_s8_s8_32(vw, vx, ones16);
+            __m256i ax = _mm256_sign_epi8(vx, vx);
+            __m256i p = qas_dot32_ax(ax, vx, _mm256_loadu_si256((const __m256i *)(blk + 2)), ones16);
+            sum += (qas_f16_fast(dh) * t->xq[b].d) * (float)qas_hsum256_epi32(p);
         }
         t->out[r] = sum;
     }
@@ -233,7 +259,6 @@ static void qas_q8_0_rows(const QasQuantTask *t) {
 
 static void qas_q4_0_rows(const QasQuantTask *t) {
     const __m128i mask4 = _mm_set1_epi8(0x0f);
-    const __m256i off8 = _mm256_set1_epi8(8);
     const __m256i ones16 = _mm256_set1_epi16(1);
     int64_t bpr = t->blocks_per_row;
     int64_t rb = t->row_bytes;
@@ -249,8 +274,17 @@ static void qas_q4_0_rows(const QasQuantTask *t) {
             const uint8_t *k1 = r1 + b * 18;
             const uint8_t *k2 = r2 + b * 18;
             const uint8_t *k3 = r3 + b * 18;
+            if (b + 2 < bpr) {
+                _mm_prefetch((const char *)(k0 + 36), _MM_HINT_T0);
+                _mm_prefetch((const char *)(k1 + 36), _MM_HINT_T0);
+                _mm_prefetch((const char *)(k2 + 36), _MM_HINT_T0);
+                _mm_prefetch((const char *)(k3 + 36), _MM_HINT_T0);
+            }
+            /* Unpacked nibbles are already unsigned [0..15]: skip sign_epi8
+               entirely by subtracting 8 * xsum once per block! */
             __m256i vx = _mm256_loadu_si256((const __m256i *)t->xq[b].qs);
             float dx = t->xq[b].d;
+            int32_t xoff = 8 * t->xq[b].xsum;
             uint16_t d0, d1, d2, d3;
             memcpy(&d0, k0, 2); memcpy(&d1, k1, 2);
             memcpy(&d2, k2, 2); memcpy(&d3, k3, 2);
@@ -258,14 +292,18 @@ static void qas_q4_0_rows(const QasQuantTask *t) {
             __m128i p1 = _mm_loadu_si128((const __m128i *)(k1 + 2));
             __m128i p2 = _mm_loadu_si128((const __m128i *)(k2 + 2));
             __m128i p3 = _mm_loadu_si128((const __m128i *)(k3 + 2));
-            __m256i w0 = _mm256_sub_epi8(_mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(p0, 4), mask4), _mm_and_si128(p0, mask4)), off8);
-            __m256i w1 = _mm256_sub_epi8(_mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(p1, 4), mask4), _mm_and_si128(p1, mask4)), off8);
-            __m256i w2 = _mm256_sub_epi8(_mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(p2, 4), mask4), _mm_and_si128(p2, mask4)), off8);
-            __m256i w3 = _mm256_sub_epi8(_mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(p3, 4), mask4), _mm_and_si128(p3, mask4)), off8);
-            s0 += (qas_f16_fast(d0) * dx) * (float)qas_dot_s8_s8_32(w0, vx, ones16);
-            s1 += (qas_f16_fast(d1) * dx) * (float)qas_dot_s8_s8_32(w1, vx, ones16);
-            s2 += (qas_f16_fast(d2) * dx) * (float)qas_dot_s8_s8_32(w2, vx, ones16);
-            s3 += (qas_f16_fast(d3) * dx) * (float)qas_dot_s8_s8_32(w3, vx, ones16);
+            __m256i u0 = _mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(p0, 4), mask4), _mm_and_si128(p0, mask4));
+            __m256i u1 = _mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(p1, 4), mask4), _mm_and_si128(p1, mask4));
+            __m256i u2 = _mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(p2, 4), mask4), _mm_and_si128(p2, mask4));
+            __m256i u3 = _mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(p3, 4), mask4), _mm_and_si128(p3, mask4));
+            int32_t q0 = qas_hsum256_epi32(_mm256_madd_epi16(_mm256_maddubs_epi16(u0, vx), ones16)) - xoff;
+            int32_t q1 = qas_hsum256_epi32(_mm256_madd_epi16(_mm256_maddubs_epi16(u1, vx), ones16)) - xoff;
+            int32_t q2 = qas_hsum256_epi32(_mm256_madd_epi16(_mm256_maddubs_epi16(u2, vx), ones16)) - xoff;
+            int32_t q3 = qas_hsum256_epi32(_mm256_madd_epi16(_mm256_maddubs_epi16(u3, vx), ones16)) - xoff;
+            s0 += (qas_f16_fast(d0) * dx) * (float)q0;
+            s1 += (qas_f16_fast(d1) * dx) * (float)q1;
+            s2 += (qas_f16_fast(d2) * dx) * (float)q2;
+            s3 += (qas_f16_fast(d3) * dx) * (float)q3;
         }
         t->out[r + 0] = s0; t->out[r + 1] = s1;
         t->out[r + 2] = s2; t->out[r + 3] = s3;
@@ -278,9 +316,10 @@ static void qas_q4_0_rows(const QasQuantTask *t) {
             uint16_t dh;
             memcpy(&dh, blk, 2);
             __m128i p = _mm_loadu_si128((const __m128i *)(blk + 2));
-            __m256i w8 = _mm256_sub_epi8(_mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(p, 4), mask4), _mm_and_si128(p, mask4)), off8);
+            __m256i u8 = _mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(p, 4), mask4), _mm_and_si128(p, mask4));
             __m256i vx = _mm256_loadu_si256((const __m256i *)t->xq[b].qs);
-            sum += (qas_f16_fast(dh) * t->xq[b].d) * (float)qas_dot_s8_s8_32(w8, vx, ones16);
+            int32_t q = qas_hsum256_epi32(_mm256_madd_epi16(_mm256_maddubs_epi16(u8, vx), ones16)) - 8 * t->xq[b].xsum;
+            sum += (qas_f16_fast(dh) * t->xq[b].d) * (float)q;
         }
         t->out[r] = sum;
     }

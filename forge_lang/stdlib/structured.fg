@@ -1,0 +1,97 @@
+// Qasida — structured concurrency primitives & deterministic virtual clock.
+// Import with: import "structured.fg";
+//
+// Models Blood-style structured concurrency:
+//   - sc_scope_run_all: executes all tasks inside a scope and guarantees every
+//     task finishes before returning (no leaked background work).
+//   - sc_det_race: deterministic virtual-clock race scheduler — picks the task
+//     with the smallest completion latency (ties broken deterministically by
+//     declaration order), enabling zero-flake race tests without real sleep().
+//   - sc_det_timeout: returns [timed_out(1/0), elapsed_ms, value] against a
+//     virtual deadline.
+
+struct DetTask {
+    name: str;
+    delay_ms: int;
+    value: int;
+}
+
+struct RaceOutcome {
+    winner: str;
+    winner_index: int;
+    elapsed_ms: int;
+    value: int;
+    cancelled: int;
+}
+
+fn sc_task(name: str, delay_ms: int, value: int) -> DetTask {
+    return DetTask { name: name, delay_ms: delay_ms, value: value };
+}
+
+fn sc_det_race(tasks: [DetTask]) -> RaceOutcome {
+    if len(tasks) == 0 {
+        return RaceOutcome {
+            winner: "",
+            winner_index: -1,
+            elapsed_ms: 0,
+            value: 0,
+            cancelled: 0,
+        };
+    }
+    let mut best: int = 0;
+    let mut i: int = 1;
+    while i < len(tasks) {
+        if tasks[i].delay_ms < tasks[best].delay_ms {
+            best = i;
+        }
+        i = i + 1;
+    }
+    return RaceOutcome {
+        winner: tasks[best].name,
+        winner_index: best,
+        elapsed_ms: tasks[best].delay_ms,
+        value: tasks[best].value,
+        cancelled: len(tasks) - 1,
+    };
+}
+
+fn sc_det_timeout(task: DetTask, deadline_ms: int) -> [int] {
+    if task.delay_ms <= deadline_ms {
+        return [0, task.delay_ms, task.value];
+    }
+    return [1, deadline_ms, 0];
+}
+
+fn sc_scope_run_all(tasks: [fn() -> int]) -> [int] {
+    let mut results: [int] = [];
+    let mut i: int = 0;
+    while i < len(tasks) {
+        let f = tasks[i];
+        push(results, f());
+        i = i + 1;
+    }
+    return results;
+}
+
+fn sc_scope_sum(tasks: [fn() -> int]) -> int {
+    let vals: [int] = sc_scope_run_all(tasks);
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(vals) {
+        total = total + vals[i];
+        i = i + 1;
+    }
+    return total;
+}
+
+fn sc_det_all_done_ms(tasks: [DetTask]) -> int {
+    let mut mx: int = 0;
+    let mut i: int = 0;
+    while i < len(tasks) {
+        if tasks[i].delay_ms > mx {
+            mx = tasks[i].delay_ms;
+        }
+        i = i + 1;
+    }
+    return mx;
+}

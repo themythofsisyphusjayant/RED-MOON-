@@ -21,7 +21,7 @@ def _cc():
     return os.environ.get("QASIDA_CC", "cc")
 
 
-def load_program(path, seen=None):
+def load_program(path, seen=None, _source=None):
     """Parse a file and recursively resolve its imports into one Program.
 
     `seen` is a true visited set, not just the current path:
@@ -44,8 +44,11 @@ def load_program(path, seen=None):
     if real in seen:
         return A.Program([], [], [], [])
     seen.add(real)
-    with open(path, "r", encoding="utf-8") as f:
-        source = f.read()
+    if _source is None:
+        with open(path, "r", encoding="utf-8") as f:
+            source = f.read()
+    else:
+        source = _source
     prog = parse(source)
     # Stamp this file's own functions with their source
     # file (imports are merged below, after stamping,

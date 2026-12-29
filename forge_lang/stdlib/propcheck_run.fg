@@ -1,0 +1,97 @@
+// Qasida — first-class property-based testing with automatic shrinking.
+// Import with: import "propcheck_run.fg";
+//
+// Unlike proptest.fg (which only generated inputs before Qasida had
+// function values), propcheck_run takes a real predicate `fn(int) -> bool`,
+// runs seeded randomized trials, and binary-shrinks the first failing
+// value down to a minimal counterexample (just like Blood's std.Tape).
+
+struct PropResult {
+    passed: bool;
+    trials: int;
+    raw_fail: int;
+    shrunk_fail: int;
+    shrink_steps: int;
+}
+
+fn pc_next(seed: int) -> int {
+    let v: int = (1103515245 * seed + 12345) % 2147483647;
+    if v < 0 {
+        return 0 - v;
+    }
+    return v;
+}
+
+fn pc_shrink_int(bad: int, lo: int, prop: fn(int) -> bool) -> [int] {
+    let mut cur: int = bad;
+    let mut steps: int = 0;
+    let mut best_pass: int = lo;
+    if !prop(lo) {
+        return [lo, 1];
+    }
+    // Binary search between known-passing `best_pass` and known-failing `cur`.
+    while cur > best_pass + 1 && steps < 64 {
+        let mid: int = best_pass + (cur - best_pass) / 2;
+        steps = steps + 1;
+        if !prop(mid) {
+            cur = mid;
+        } else {
+            best_pass = mid;
+        }
+    }
+    return [cur, steps];
+}
+
+fn pc_for_all_int(seed: int, count: int, lo: int, hi: int, prop: fn(int) -> bool) -> PropResult {
+    let span: int = hi - lo + 1;
+    let mut s: int = seed;
+    let mut i: int = 0;
+    while i < count {
+        s = pc_next(s);
+        let x: int = lo + (s % span);
+        if !prop(x) {
+            let sh: [int] = pc_shrink_int(x, lo, prop);
+            return PropResult {
+                passed: false,
+                trials: i + 1,
+                raw_fail: x,
+                shrunk_fail: sh[0],
+                shrink_steps: sh[1],
+            };
+        }
+        i = i + 1;
+    }
+    return PropResult {
+        passed: true,
+        trials: count,
+        raw_fail: 0,
+        shrunk_fail: 0,
+        shrink_steps: 0,
+    };
+}
+
+fn pc_for_all_pair(seed: int, count: int, lo: int, hi: int, prop: fn(int, int) -> bool) -> [int] {
+    // Returns [passed(1/0), trials, raw_a, raw_b, shrunk_a, shrunk_b].
+    let span: int = hi - lo + 1;
+    let mut s: int = seed;
+    let mut i: int = 0;
+    while i < count {
+        s = pc_next(s);
+        let a: int = lo + (s % span);
+        s = pc_next(s);
+        let b: int = lo + (s % span);
+        if !prop(a, b) {
+            let mut sa: int = a;
+            let mut sb: int = b;
+            while sa > lo && !prop(sa - 1, sb) {
+                sa = sa - 1;
+            }
+            while sb > lo && !prop(sa, sb - 1) {
+                sb = sb - 1;
+            }
+            return [0, i + 1, a, b, sa, sb];
+        }
+        i = i + 1;
+    }
+    return [1, count, 0, 0, 0, 0];
+}

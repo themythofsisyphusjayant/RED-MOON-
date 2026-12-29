@@ -2642,5 +2642,17 @@ def parse(source):
     # Top-500 batch M: macro/module/const expansion layer
     # (forge_lang/expand.py). Identity for files using none
     # of the new forms.
+    import sys
+
     from .expand import expand_source
-    return Parser(tokenize(expand_source(source))).parse_program()
+    old_limit = sys.getrecursionlimit()
+    target_limit = max(old_limit, 4096)
+    if target_limit > old_limit:
+        sys.setrecursionlimit(target_limit)
+    try:
+        return Parser(tokenize(expand_source(source))).parse_program()
+    except RecursionError as exc:
+        raise ForgeError("expression nesting too deep (maximum parse depth exceeded)", 1, 1) from exc
+    finally:
+        if target_limit > old_limit:
+            sys.setrecursionlimit(old_limit)

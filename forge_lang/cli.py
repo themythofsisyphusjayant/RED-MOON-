@@ -139,6 +139,9 @@ def main(argv=None):
             p.add_argument("--incremental", action="store_true",
                            help="reuse cached diagnostics for an "
                                 "unchanged file (content-hash cache)")
+            p.add_argument("--def-incremental", action="store_true",
+                           help="definition-addressed incremental check "
+                                "(recheck only changed functions and callers)")
             p.add_argument("--minimize", action="store_true",
                            help="show only the primary, non-cascade "
                                 "diagnostics in friendly format")
@@ -617,6 +620,38 @@ def _cmd_expand(args):
     return 0
 
 
+def _cmd_check_def_incremental(args):
+    from forge_lang.def_store import check_file_def_incremental
+
+    res = check_file_def_incremental(
+        args.file, mode=args.mode, target=args.target,
+        freestanding=args.freestanding,
+    )
+    print(
+        f"def-store: checked {res['rechecked']}/{res['total']} fns "
+        f"({res['cached']} cached) in {res['elapsed_ms']:.1f}ms",
+        file=sys.stderr,
+    )
+    if args.error_format == "json":
+        print(json.dumps({
+            "ok": res["ok"],
+            "file": args.file,
+            "error_count": len(res["errors"]),
+            "diagnostics": res["errors"],
+            "rechecked": res["rechecked"],
+            "cached": res["cached"],
+            "total": res["total"],
+            "elapsed_ms": round(res["elapsed_ms"], 2),
+        }, indent=2))
+    elif res["ok"]:
+        print("ok: no errors")
+    else:
+        for e in res["errors"]:
+            print(f"qasida: error: {e['line']}:{e['col']}: {e['message']}",
+                  file=sys.stderr)
+    return 0 if res["ok"] else 1
+
+
 def _cmd_check_gates(args):
     """Refinements / untrusted gates; None when neither flag is set."""
     if getattr(args, "refinements", False):
@@ -679,6 +714,8 @@ def _cmd_check(args):
     gate = _cmd_check_gates(args)
     if gate is not None:
         return gate
+    if getattr(args, "def_incremental", False):
+        return _cmd_check_def_incremental(args)
     diag_flags = any(getattr(args, name, False) for name in
                      ("warnings", "Werror", "fix", "incremental",
                       "minimize"))
