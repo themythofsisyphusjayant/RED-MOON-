@@ -2145,7 +2145,7 @@ fn slice_len(s: Slice) -> int
 ### `slice_of`
 
 ```qasida
-fn slice_of(arr: [int], off: int, len: int) -> Slice
+fn slice_of(mut arr: [int], off: int, len: int) -> Slice
     requires off >= 0 && len >= 0 && off + len <= len(arr)
     ensures result.len == len && result.off == off
 ```
