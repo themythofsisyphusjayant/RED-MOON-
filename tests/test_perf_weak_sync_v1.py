@@ -128,9 +128,9 @@ def main():
         # compiler (that is what made incremental hits slow).
         r = subprocess.run(
             [sys.executable, "-c",
-             "import sys; sys.path.insert(0, %r);"
+             "import sys; sys.path.insert(0, {!r});"
              "import forge_lang.cli;"
-             "print('forge_lang.compiler' in sys.modules)" % ROOT],
+             "print('forge_lang.compiler' in sys.modules)".format(ROOT)],
             capture_output=True, text=True, check=False)
         check("cli import does not import compiler",
               r.stdout.strip() == "False", repr(r.stdout + r.stderr))
