@@ -247,17 +247,46 @@ def _raise_hosted_stack():
     return None
 
 
+def _stdlib_dir():
+    """Package stdlib directory for the hosted compiler, or None.
+
+    QASIDA_STDLIB (when set and non-empty) overrides the in-package
+    forge_lang/stdlib directory. The hosted binary has no getenv
+    and, off Linux, no /proc/self/exe to locate itself with, so
+    dispatch hands it the directory explicitly via the hidden
+    --stdlib-dir flag. An override is passed through even when it
+    does not exist (the hosted driver then falls back to its
+    cwd-relative candidates and reports a missing import clearly);
+    the package directory is only passed when it exists.
+    """
+    override = os.environ.get("QASIDA_STDLIB")
+    if override:
+        return override
+    pkg = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stdlib")
+    return pkg if os.path.isdir(pkg) else None
+
+
 def _hosted_argv(argv):
     """Raise the stack for the hosted compiler and return argv.
 
-    For `run`, inserts the hidden --orig-stack-kb flag (after
-    `run`, before the file, so the hosted driver's flag parser
-    consumes it and it never reaches the program's args) when the
-    raise actually happened, so the spawned program runs under the
-    shell's original limit. Other commands need no flag: they spawn
-    no user program.
+    For core commands, inserts the hidden --stdlib-dir flag right
+    after the subcommand (before the file, so the hosted driver's
+    flag parser consumes it and it never reaches the program's
+    args): cross-platform stdlib resolution for the hosted binary
+    (macOS/Windows have no /proc/self/exe fallback). For `run`,
+    also inserts the hidden --orig-stack-kb flag when the raise
+    actually happened, so the spawned program runs under the
+    shell's original limit. Bare header forms (--version, --help,
+    unknown subcommands) get no flags: they resolve no imports.
     """
     orig_kb = _raise_hosted_stack()
-    if argv and argv[0] == "run" and orig_kb is not None:
-        return [argv[0], "--orig-stack-kb", str(orig_kb)] + list(argv[1:])
-    return list(argv)
+    argv = list(argv)
+    if not argv or argv[0] not in CORE_COMMANDS:
+        return argv
+    hidden = []
+    stdlib_dir = _stdlib_dir()
+    if stdlib_dir:
+        hidden += ["--stdlib-dir", stdlib_dir]
+    if argv[0] == "run" and orig_kb is not None:
+        hidden += ["--orig-stack-kb", str(orig_kb)]
+    return [argv[0]] + hidden + argv[1:]

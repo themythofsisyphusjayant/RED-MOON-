@@ -56,9 +56,12 @@
 //   builtin): the driver always uses `cc` with -lssl -lcrypto,
 //   retrying once without them when cc reports
 //   "cannot find -lssl", exactly like Python's build/run.
-// - Import lookup mirrors the 4g driver (spelling as-is, then
-//   forge_lang/stdlib/<base>, then stdlib/<base>), NOT Python's
-//   alongside-the-file-first order.
+// - Import lookup: alongside the importing file, then the
+//   spelling as-is (user-local wins), then the hidden
+//   --stdlib-dir dispatch passes (package stdlib / QASIDA_STDLIB
+//   override — the cross-platform route), then cwd-relative
+//   forge_lang/stdlib/<base> and stdlib/<base>, then the Linux
+//   /proc/self/exe-relative fallbacks.
 
 import "selfhost_check.fg";
 import "copy.fg";
@@ -255,12 +258,15 @@ fn dir_of(path: str) -> str {
 }
 
 // Resolved filesystem path of an import, or "" when it cannot be
-// found. Candidates mirror compiler.load_program order: alongside
-// the importing file (dir), then the spelling as-is (CWD), then
-// forge_lang/stdlib/<basename>, then stdlib/<basename>. Absolute
-// spellings skip the alongside candidate (the spelling already
-// is the path).
-fn import_resolve(path: str, dir: str) -> str {
+// found. Candidates: alongside the importing file (dir), then the
+// spelling as-is (CWD) — user-local imports win — then the hidden
+// --stdlib-dir directory dispatch passes (package stdlib, or the
+// QASIDA_STDLIB override; the cross-platform route, since macOS /
+// Windows have no /proc/self/exe), then the cwd-relative
+// forge_lang/stdlib/<basename> and stdlib/<basename>, then the
+// Linux /proc/self/exe-relative fallbacks. Absolute spellings skip
+// the alongside candidate (the spelling already is the path).
+fn import_resolve(path: str, dir: str, stdlib_dir: str) -> str {
     if dir != "" && !starts_with(path, "/") {
         let cand0: str = dir + "/" + path;
         if file_exists(cand0) {
@@ -271,6 +277,12 @@ fn import_resolve(path: str, dir: str) -> str {
         return path;
     }
     let base: str = import_basename(path);
+    if stdlib_dir != "" {
+        let cand_sd: str = stdlib_dir + "/" + base;
+        if file_exists(cand_sd) {
+            return cand_sd;
+        }
+    }
     let cand: str = "forge_lang/stdlib/" + base;
     if file_exists(cand) {
         return cand;
@@ -300,8 +312,8 @@ fn import_resolve(path: str, dir: str) -> str {
 }
 
 // Source text of an import, or "" when it cannot be found.
-fn import_source(path: str, dir: str) -> str {
-    let r: str = import_resolve(path, dir);
+fn import_source(path: str, dir: str, stdlib_dir: str) -> str {
+    let r: str = import_resolve(path, dir, stdlib_dir);
     if r == "" {
         return "";
     }
@@ -420,7 +432,7 @@ fn cache_digits_only(s: str) -> bool {
 // gets a DIFFERENT cache filename from a release compile of the
 // same source — otherwise a debug store would clobber the release
 // entry (same K1/K2) and a later release lookup would read debug C.
-fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool) -> [int] {
+fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, stdlib_dir: str) -> [int] {
     let mut fs: int = 0;
     if freestanding {
         fs = 1;
@@ -449,17 +461,28 @@ fn cache_seeds(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflo
         hmix = (hmix * 33 + ord_hex(ch)) & 2147483647;
         hi = hi + 1;
     }
-    let mut k1: int = cache_mix(16180339, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, hmix, 1000003);
-    let mut k2: int = cache_mix(271828182, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, hmix, 999983);
+    // The stdlib dir joins the seed mix: compiles resolving
+    // imports from different stdlib directories never share a
+    // cache filename (the fingerprint prefix carries it too).
+    let mut sdmix: int = 5381;
+    let mut sdi: int = 0;
+    while sdi < len(stdlib_dir) {
+        sdmix = ((sdmix * 33) + cache_char_val(stdlib_dir[sdi])) & 2147483647;
+        sdi = sdi + 1;
+    }
+    let mut k1: int = cache_mix(16180339, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, hmix ^ sdmix, 1000003);
+    let mut k2: int = cache_mix(271828182, fs + mode_n * 2 + nb * 4 + no * 8 + dbg * 16 + 1, hmix ^ sdmix, 999983);
     return [k1, k2];
 }
 
 // Fingerprint prefix: version + epoch + flags + header SHA-256 prefix.
-// Bump "step6s" on ANY hosted-compiler change (see the rule above).
+// Bump "step6t" on ANY hosted-compiler change (see the rule above).
+// step6t: --stdlib-dir cross-platform stdlib resolution; the
+// stdlib dir joins the fingerprint (|sd=...) and the seed mix.
 // #47 backtraces: the debug flag joins the prefix (|dbg=0/1) so
 // old entries (no dbg segment) miss and debug/release entries
 // never validate against each other.
-fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool) -> str {
+fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, stdlib_dir: str) -> str {
     let mut fs: int = 0;
     if freestanding {
         fs = 1;
@@ -477,7 +500,7 @@ fn cache_prefix(freestanding: bool, mode: str, no_bounds_checks: bool, no_overfl
         dbg = 1;
     }
     let hh: str = cg_header_hash();
-    return "QASIDA6|3.0.1|step6s|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hh=" + hh + "|";
+    return "QASIDA6|3.0.1|step6t|fs=" + qasida_itoa(fs) + "|mode=" + mode + "|nb=" + qasida_itoa(nb) + "|no=" + qasida_itoa(no) + "|dbg=" + qasida_itoa(dbg) + "|hh=" + hh + "|sd=" + stdlib_dir + "|";
 }
 
 fn ord_hex(ch: str) -> int {
@@ -498,6 +521,21 @@ fn ord_hex(ch: str) -> int {
     if ch == "e" { return 14; }
     if ch == "f" { return 15; }
     return 16;
+}
+
+// Small deterministic value for one character of a short string
+// (the stdlib-dir seed mix). Not a general ord(): it only needs
+// to distinguish paths, so a fixed alphabet scan is enough.
+fn cache_char_val(ch: str) -> int {
+    let alpha: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_-.~: ";
+    let mut i: int = 0;
+    while i < len(alpha) {
+        if alpha[i] == ch {
+            return i + 1;
+        }
+        i = i + 1;
+    }
+    return 97;
 }
 
 // Best-effort file write for cache files: try the write, and if
@@ -587,7 +625,7 @@ fn cache_verify_segments(fp: str, prefix: str) -> bool {
 // magic, the main path and the fingerprint prefix (version /
 // epoch / flags), re-hash every listed file, and only then read
 // the cache entry. Returns the cached C, or "" on any doubt.
-fn cache_manifest_lookup(path: str, freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool) -> str {
+fn cache_manifest_lookup(path: str, freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, stdlib_dir: str) -> str {
     let mpath: str = cache_manifest_path(path);
     if !file_exists(mpath) {
         return "";
@@ -604,7 +642,7 @@ fn cache_manifest_lookup(path: str, freestanding: bool, mode: str, no_bounds_che
         return "";
     }
     let fp: str = lines[2];
-    let prefix: str = cache_prefix(freestanding, mode, no_bounds_checks, no_overflow_checks, debug);
+    let prefix: str = cache_prefix(freestanding, mode, no_bounds_checks, no_overflow_checks, debug, stdlib_dir);
     if !starts_with(fp, prefix) {
         return "";
     }
@@ -781,7 +819,7 @@ fn parse_src(src: str) -> Node {
 // would not reach the caller); the (fn name, file) pairs
 // (flat [str]: name, file, name, file, ...) are the return
 // value, for codegen's per-function #line + frame file.
-fn load_merged(path: str, mut fp_box: [str], freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, mut merged_box: [Node]) -> [str] {
+fn load_merged(path: str, mut fp_box: [str], freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, mut merged_box: [Node], stdlib_dir: str) -> [str] {
     let src: str = read_file(path);
     // Slice A program cache: the AUTHORITATIVE fingerprint — one
     // segment per file the loader actually reads (main first, then
@@ -789,10 +827,10 @@ fn load_merged(path: str, mut fp_box: [str], freestanding: bool, mode: str, no_b
     // fp_box is a 1-element [str] out-param; it is updated ONLY by
     // index assignment (push on a shared array is CoW and would not
     // be visible to the caller — Step 3 pattern).
-    let seeds: [int] = cache_seeds(freestanding, mode, no_bounds_checks, no_overflow_checks, debug);
+    let seeds: [int] = cache_seeds(freestanding, mode, no_bounds_checks, no_overflow_checks, debug, stdlib_dir);
     let mut k1: int = seeds[0];
     let mut k2: int = seeds[1];
-    fp_box[0] = cache_prefix(freestanding, mode, no_bounds_checks, no_overflow_checks, debug);
+    fp_box[0] = cache_prefix(freestanding, mode, no_bounds_checks, no_overflow_checks, debug, stdlib_dir);
     let mh: [int] = cache_file_hash(path);
     fp_box[0] = fp_box[0] + path + "=" + qasida_itoa(mh[0]) + "," + qasida_itoa(mh[1]) + "," + qasida_itoa(mh[2]) + ";";
     k1 = cache_mix(k1, mh[0], mh[2], 1000003);
@@ -819,7 +857,7 @@ fn load_merged(path: str, mut fp_box: [str], freestanding: bool, mode: str, no_b
             idx = idx + 1;
             if n.kind == 1 {
                 let ipath: str = n.sval;
-                let r: str = import_resolve(ipath, dir);
+                let r: str = import_resolve(ipath, dir, stdlib_dir);
                 if r == "" {
                     fail_compile("import not found: " + ipath + " (looked in . and stdlib)");
                 }
@@ -901,7 +939,7 @@ fn load_merged(path: str, mut fp_box: [str], freestanding: bool, mode: str, no_b
             let mut scn: Node = spp.kids[sci];
             scn.label = spf;
             if scn.kind == 1 {
-                scn.name = import_resolve(scn.sval, dir_of(spf));
+                scn.name = import_resolve(scn.sval, dir_of(spf), stdlib_dir);
             }
             spp.kids[sci] = scn;
             sci = sci + 1;
@@ -979,7 +1017,7 @@ fn load_merged(path: str, mut fp_box: [str], freestanding: bool, mode: str, no_b
 // anything the lookup computed (see the design doc,
 // speed/step6_design.md §9). The manifest is stored alongside
 // the entry so the next run can find it.
-fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, dump_capabilities: bool, target: str) -> str {
+fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, dump_capabilities: bool, target: str, stdlib_dir: str) -> str {
     // Top-500 #50: a dump run must not take the Step-6
     // cache hit — the cached C is returned without running
     // check, so the dump would never print. The C itself
@@ -991,7 +1029,7 @@ fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool
     // Capability effects: same for --dump-capabilities.
     let mut hit: str = "";
     if !dump_error_sets && !dump_tail_calls && !dump_contracts && !dump_effects && !dump_assurance && !dump_capabilities {
-        hit = cache_manifest_lookup(path, freestanding, mode, no_bounds_checks, no_overflow_checks, debug);
+        hit = cache_manifest_lookup(path, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, stdlib_dir);
     }
     if hit != "" {
         return hit;
@@ -1001,7 +1039,7 @@ fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool
     // loader overwrites slot 0 by index assignment (fp_box
     // pattern) and returns the (fn name, file) pairs.
     let mut merged_box: [Node] = [parse_src("")];
-    let fn_files: [str] = load_merged(path, fp_box, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, merged_box);
+    let fn_files: [str] = load_merged(path, fp_box, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, merged_box, stdlib_dir);
     let mut merged: Node = merged_box[0];
     // Top-500 #74: desugar generators (`yield`) once, here —
     // check_program, run_infer and codegen_program all see the
@@ -1204,6 +1242,11 @@ fn cmd_run(argv: [str]) -> int {
     // forge.py shim raised from, or "" when the shim did not raise
     // (direct invocation, or an already-big limit).
     let mut orig_stack_kb: str = "";
+    // Hidden --stdlib-dir from dispatch (package stdlib dir, or
+    // the QASIDA_STDLIB override): cross-platform stdlib import
+    // resolution. "" = not passed (direct invocation; the
+    // cwd-relative + /proc/self/exe fallbacks still apply).
+    let mut stdlib_dir: str = "";
     let mut file: str = "";
     let mut have_file: bool = false;
     let mut unknowns: [str] = [];
@@ -1268,6 +1311,16 @@ fn cmd_run(argv: [str]) -> int {
                 }
                 continue;
             }
+            if tok == "--stdlib-dir" || starts_with(tok, "--stdlib-dir=") {
+                let fv2: FlagVal = flag_value(argv, i, "--stdlib-dir", "--stdlib-dir", usage_for("run"), "qasida run");
+                if fv2.err != "" {
+                    eprintln(fv2.err);
+                    return 2;
+                }
+                i = fv2.next;
+                stdlib_dir = fv2.val;
+                continue;
+            }
             push(unknowns, tok);
             i = i + 1;
             continue;
@@ -1302,7 +1355,7 @@ fn cmd_run(argv: [str]) -> int {
         }
         prog_args = rest;
     }
-    let c: str = compile_to_c(file, false, mode, no_bounds_checks, no_overflow_checks, false, false, false, false, false, false, false, "native");
+    let c: str = compile_to_c(file, false, mode, no_bounds_checks, no_overflow_checks, false, false, false, false, false, false, false, "native", stdlib_dir);
     let stamp: str = qasida_itoa(clock_micros());
     let c_path: str = "/tmp/qasida_run_" + stamp + ".c";
     let prog: str = "/tmp/qasida_run_" + stamp;
@@ -1405,6 +1458,8 @@ fn cmd_check_emit_build(argv: [str], cmd: str) -> int {
     let mut dump_effects: bool = false;
     let mut dump_assurance: bool = false;
     let mut dump_capabilities: bool = false;
+    // Hidden --stdlib-dir from dispatch (see cmd_run).
+    let mut stdlib_dir: str = "";
     let mut file: str = "";
     let mut have_file: bool = false;
     let mut unknowns: [str] = [];
@@ -1492,6 +1547,16 @@ fn cmd_check_emit_build(argv: [str], cmd: str) -> int {
             if cmd != "check" && tok == "--no-overflow-checks" {
                 no_overflow_checks = true;
                 i = i + 1;
+                continue;
+            }
+            if tok == "--stdlib-dir" || starts_with(tok, "--stdlib-dir=") {
+                let fv_sd: FlagVal = flag_value(argv, i, "--stdlib-dir", "--stdlib-dir", usage, prog);
+                if fv_sd.err != "" {
+                    eprintln(fv_sd.err);
+                    return 2;
+                }
+                i = fv_sd.next;
+                stdlib_dir = fv_sd.val;
                 continue;
             }
             if tok == "--mode" || starts_with(tok, "--mode=") {
@@ -1628,7 +1693,7 @@ fn cmd_check_emit_build(argv: [str], cmd: str) -> int {
     if cmd == "check" && target != "native" {
         fail_compile("--target is not supported by the hosted driver yet");
     }
-    let c: str = compile_to_c(file, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, dump_error_sets, dump_tail_calls, dump_contracts, dump_effects, dump_assurance, dump_capabilities, target);
+    let c: str = compile_to_c(file, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, dump_error_sets, dump_tail_calls, dump_contracts, dump_effects, dump_assurance, dump_capabilities, target, stdlib_dir);
     if cmd == "check" {
         println("ok: no errors");
         return 0;
