@@ -21,6 +21,7 @@ import json
 import os
 import re
 
+from . import __version__ as _COMPILER_VERSION
 from . import ast_nodes as A
 from .errors import ForgeError
 
@@ -534,8 +535,12 @@ def _cache_dir():
 def _content_key(path, mode, target, freestanding, werror):
     """Hash of the file plus its transitive local imports."""
     digest = hashlib.sha256()
-    digest.update(f"v{DIAGNOSTICS_VERSION}|{mode}|{target}|"
-                  f"{freestanding}|{werror}\n".encode())
+    # The compiler version is part of the key (perf slice,
+    # 30 Dec 2026): diagnostics semantics can change across
+    # releases without DIAGNOSTICS_VERSION being bumped, and a
+    # stale entry from an older compiler must never be served.
+    digest.update(f"v{DIAGNOSTICS_VERSION}|qasida-{_COMPILER_VERSION}|"
+                  f"{mode}|{target}|{freestanding}|{werror}\n".encode())
     seen = set()
     stack = [os.path.realpath(path)]
     while stack:
