@@ -20,6 +20,7 @@ Run/check:  qasida run prog.fg | qasida check prog.fg | qasida fmt prog.fg
             qasida graph --json prog.fg                (contracts/effects/calls)
             qasida signatures result.fg                (stdlib signatures, JSON)
             qasida explain E201                        (what an error code means)
+            qasida test --selective [--changed P ...]  (skip unchanged passes)
             --python first = Python compiler; default = hosted (self-hosted).
 
 Core:       fn main() -> int { ... return 0; }  Semicolons required.

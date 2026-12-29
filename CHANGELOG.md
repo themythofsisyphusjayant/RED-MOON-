@@ -8,6 +8,20 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Selective test running: `qasida test --selective` skips
+  standalone tests with an unchanged cached pass (content
+  fingerprint over the test, its statically resolved
+  dependencies, and the core compiler for tests that invoke
+  it); `--changed PATH` (repeatable) runs only tests affected
+  by those paths, with core, CI, packaging, or unknown paths
+  selecting every test. `--list` prints the run/skip plan
+  without executing, `--json` makes it machine-readable, and
+  positional patterns filter test names. Plain `qasida test`
+  still runs the full suite. V1 limits: dependency extraction
+  is static and conservative, the first cache-mode run runs
+  everything uncached, and a core compiler change reruns
+  every compiler-invoking test. Regression:
+  `tests/test_selective_tests_v1.py`.
 - Explicit `mut` parameters: a plain array parameter now binds
   as a readonly view inside the callee in both compilers;
   write-through must be declared `fn poke(mut xs: [int])`.

@@ -16,6 +16,7 @@ Usage:
     qasida graph <file.fg> [--mode safe|fast] [--target native|big32|wasm|cuda] [--json]
     qasida stack <file.fg> [--mode safe|fast] [--limit N]
     qasida test
+    qasida test --selective [PATTERN ...] [--changed PATH ...] [--list] [--json]
     qasida fmt <file.fg> [--check]
     qasida lsp
     qasida mcp
@@ -198,7 +199,34 @@ def main(argv=None):
     p.add_argument("--make", nargs=5, type=int, default=None,
                    metavar=("SEED", "COUNT", "LO", "HI", "MINIMAL"),
                    help="print a replay token for a failing run")
-    sub.add_parser("test")
+    p = sub.add_parser(
+        "test",
+        help="run the test suite (full suite by default; "
+             "--selective skips unchanged cached passes, or with "
+             "--changed runs only tests affected by those paths)")
+    p.add_argument("patterns", nargs="*", metavar="PATTERN",
+                   help="selective mode: substring/glob filters on "
+                        "test file names")
+    p.add_argument("--selective", action="store_true",
+                   help="run only tests with no unchanged cached "
+                        "pass (first run runs everything uncached)")
+    p.add_argument("--changed", action="append", default=[],
+                   metavar="PATH",
+                   help="selective mode: run only tests affected "
+                        "by this changed path (repeatable; core or "
+                        "unknown paths select every test)")
+    p.add_argument("--list", action="store_true", dest="list_only",
+                   help="selective mode: print the run/skip plan, "
+                        "execute nothing")
+    p.add_argument("--json", action="store_true",
+                   help="selective mode: machine-readable plan/result")
+    p.add_argument("--cache", default=None, metavar="PATH",
+                   help="selective pass-cache file (default "
+                        "~/.cache/qasida/selective-tests.json, or "
+                        "$QASIDA_TEST_CACHE)")
+    p.add_argument("--timeout", type=float, default=None,
+                   metavar="SECONDS",
+                   help="selective mode: per-test timeout")
     p = sub.add_parser("fmt")
     p.add_argument("file")
     p.add_argument("--check", action="store_true")
@@ -771,13 +799,27 @@ def _cmd_emit_wasm(args):
     return 0
 
 
-def _cmd_test(_args):
+def _cmd_test(args):
     suite = os.path.join(REPO_ROOT, "tests", "run_tests.py")
     if not os.path.exists(suite):
         raise ForgeError("the test suite ships only with a source checkout "
                          "(clone https://github.com/themythofsisyphusjayant/RED-MOON-)")
-    proc = subprocess.run([sys.executable, suite], cwd=REPO_ROOT, check=False)
-    return proc.returncode
+    selective = (args.selective or args.patterns or args.changed
+                 or args.list_only or args.json or args.cache
+                 or args.timeout is not None)
+    if not selective:
+        proc = subprocess.run([sys.executable, suite], cwd=REPO_ROOT,
+                              check=False)
+        return proc.returncode
+    from forge_lang.selective_tests import selective_main
+    return selective_main(
+        REPO_ROOT,
+        patterns=args.patterns,
+        changed=args.changed if args.changed else None,
+        list_only=args.list_only,
+        as_json=args.json,
+        cache_path=args.cache,
+        timeout=args.timeout)
 
 
 def _cmd_verify(args):

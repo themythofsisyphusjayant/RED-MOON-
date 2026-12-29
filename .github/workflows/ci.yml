@@ -61,6 +61,7 @@ jobs:
           python3 tests/test_verify_v1.py
           python3 tests/test_ai_formats_v1.py
           python3 tests/test_incremental_cache_v1.py
+          python3 tests/test_selective_tests_v1.py
           python3 tests/test_run_command_argv_v1.py
           python3 tests/test_comp_v1.py
           python3 tests/test_library_day_20261222.py
