@@ -7,14 +7,15 @@ return in sub-millisecond time instead of re-lexing, re-parsing, and re-checking
 
 import hashlib
 import os
+import re
 from collections import OrderedDict
 
 from .checker import check_multi
 from .compiler import load_program
 from .errors import ForgeError
 from .graph import build_graph
-from .lexer import tokenize
 
+_IMPORT_RE = re.compile(r'^[ \t]*import[ \t]+"([^"\n]+)"', re.MULTILINE)
 _MAX_ENTRIES = 64
 _STDLIB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stdlib")
 # Avoid re-reading/re-hashing unchanged files when (realpath, mtime_ns, size) match.
@@ -46,16 +47,12 @@ def _stat_digest_and_imports(real):
 
 
 def _extract_imports_from_text(text):
-    """Extract imported path strings using the real lexer when possible."""
-    try:
-        toks = tokenize(text)
-    except ForgeError:
-        return ()
-    out = []
-    for i in range(len(toks) - 1):
-        if toks[i].kind == "KEYWORD" and toks[i].value == "import" and toks[i + 1].kind == "STR":
-            out.append(toks[i + 1].value)
-    return tuple(out)
+    """Extract imported path strings without lexing the entire file.
+
+    A false positive inside a multiline string literal is harmless because
+    cache invalidation only uses paths that resolve on disk.
+    """
+    return tuple(_IMPORT_RE.findall(text))
 
 
 def _resolve_import(base, imp):

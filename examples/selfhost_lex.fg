@@ -60,13 +60,19 @@ fn fail_at(line: int, col: int, msg: str) {
 }
 
 fn is_digit(ch: str) -> bool {
-    let parts: [str] = split("0123456789", ch);
-    return len(parts) > 1;
+    if len(ch) != 1 {
+        return false;
+    }
+    return str_compare(ch, "0") >= 0 && str_compare(ch, "9") <= 0;
 }
 
 fn is_alpha(ch: str) -> bool {
-    let parts: [str] = split("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", ch);
-    return len(parts) > 1;
+    if len(ch) != 1 {
+        return false;
+    }
+    return (str_compare(ch, "a") >= 0 && str_compare(ch, "z") <= 0)
+        || (str_compare(ch, "A") >= 0 && str_compare(ch, "Z") <= 0)
+        || ch == "_";
 }
 
 fn is_alnum(ch: str) -> bool {
@@ -78,8 +84,12 @@ fn is_space(ch: str) -> bool {
 }
 
 fn is_hex(ch: str) -> bool {
-    let parts: [str] = split("0123456789abcdefABCDEF", ch);
-    return len(parts) > 1;
+    if len(ch) != 1 {
+        return false;
+    }
+    return (str_compare(ch, "0") >= 0 && str_compare(ch, "9") <= 0)
+        || (str_compare(ch, "a") >= 0 && str_compare(ch, "f") <= 0)
+        || (str_compare(ch, "A") >= 0 && str_compare(ch, "F") <= 0);
 }
 
 fn is_bin(ch: str) -> bool {
@@ -87,15 +97,22 @@ fn is_bin(ch: str) -> bool {
 }
 
 fn is_oct(ch: str) -> bool {
-    let parts: [str] = split("01234567", ch);
-    return len(parts) > 1;
+    if len(ch) != 1 {
+        return false;
+    }
+    return str_compare(ch, "0") >= 0 && str_compare(ch, "7") <= 0;
+}
+
+fn has_prefix_n(src: str, n: int, i: int, pat: str) -> bool {
+    let plen: int = len(pat);
+    if i + plen > n {
+        return false;
+    }
+    return substr(src, i, plen) == pat;
 }
 
 fn has_prefix(src: str, i: int, pat: str) -> bool {
-    if i + len(pat) > len(src) {
-        return false;
-    }
-    return substr(src, i, len(pat)) == pat;
+    return has_prefix_n(src, len(src), i, pat);
 }
 
 fn is_keyword(text: str) -> bool {
@@ -107,8 +124,11 @@ fn is_two_op(text: str) -> bool {
 }
 
 fn is_one_op(ch: str) -> bool {
-    let parts: [str] = split("+-*/%<>=!;,:(){}[].?&|^~", ch);
-    return len(parts) > 1;
+    return ch == "+" || ch == "-" || ch == "*" || ch == "/" || ch == "%"
+        || ch == "<" || ch == ">" || ch == "=" || ch == "!" || ch == ";"
+        || ch == "," || ch == ":" || ch == "(" || ch == ")" || ch == "{"
+        || ch == "}" || ch == "[" || ch == "]" || ch == "." || ch == "?"
+        || ch == "&" || ch == "|" || ch == "^" || ch == "~";
 }
 
 fn has_bad_underscore(text: str) -> bool {
@@ -161,7 +181,8 @@ fn lex(src: str) -> LexOut {
     let mut col: int = 1;
     let mut prev_kind: int = 6;
     let mut prev_text: str = "";
-    while i < len(src) {
+    let n: int = len(src);
+    while i < n {
         let ch: str = substr(src, i, 1);
         let sl: int = line;
         let sc: int = col;
@@ -175,19 +196,19 @@ fn lex(src: str) -> LexOut {
             i = i + 1;
             continue;
         }
-        if has_prefix(src, i, "//") {
-            while i < len(src) && substr(src, i, 1) != "\n" {
+        if has_prefix_n(src, n, i, "//") {
+            while i < n && substr(src, i, 1) != "\n" {
                 i = i + 1;
                 col = col + 1;
             }
             continue;
         }
-        if has_prefix(src, i, "/*") {
+        if has_prefix_n(src, n, i, "/*") {
             i = i + 2;
             col = col + 2;
             let mut closed: bool = false;
-            while i < len(src) {
-                if has_prefix(src, i, "*/") {
+            while i < n {
+                if has_prefix_n(src, n, i, "*/") {
                     i = i + 2;
                     col = col + 2;
                     closed = true;
@@ -209,13 +230,13 @@ fn lex(src: str) -> LexOut {
         if is_digit(ch) {
             let mut is_float: bool = false;
             let mut tok: str = "";
-            if has_prefix(src, i, "0x") || has_prefix(src, i, "0X") || has_prefix(src, i, "0b") || has_prefix(src, i, "0B") || has_prefix(src, i, "0o") || has_prefix(src, i, "0O") {
+            if has_prefix_n(src, n, i, "0x") || has_prefix_n(src, n, i, "0X") || has_prefix_n(src, n, i, "0b") || has_prefix_n(src, n, i, "0B") || has_prefix_n(src, n, i, "0o") || has_prefix_n(src, n, i, "0O") {
                 let pre: str = substr(src, i, 2);
                 tok = pre;
                 i = i + 2;
                 col = col + 2;
-                let mut digits: str = "";
-                while i < len(src) {
+                let dstart: int = i;
+                while i < n {
                     let c: str = substr(src, i, 1);
                     let mut ok: bool = false;
                     if pre == "0x" || pre == "0X" {
@@ -228,11 +249,11 @@ fn lex(src: str) -> LexOut {
                     if !ok {
                         break;
                     }
-                    digits = digits + c;
-                    tok = tok + c;
                     i = i + 1;
                     col = col + 1;
                 }
+                let digits: str = substr(src, dstart, i - dstart);
+                tok = pre + digits;
                 if len(digits) == 0 || has_bad_underscore(digits) {
                     // Message wording mirrors the Python lexer
                     // exactly: the kind word (hex/binary/octal)
@@ -255,49 +276,45 @@ fn lex(src: str) -> LexOut {
                 prev_text = tok;
                 continue;
             }
-            while i < len(src) {
+            let nstart: int = i;
+            while i < n {
                 let c: str = substr(src, i, 1);
                 if !is_digit(c) && c != "_" {
                     break;
                 }
-                tok = tok + c;
                 i = i + 1;
                 col = col + 1;
             }
+            tok = substr(src, nstart, i - nstart);
             if has_bad_underscore(tok) {
                 fail_at(sl, sc, "integer literal has a leading, trailing, or doubled underscore");
             }
             let after_dot: bool = prev_kind == 5 && prev_text == ".";
-            if !after_dot && i < len(src) && substr(src, i, 1) == "." && i + 1 < len(src) && is_digit(substr(src, i + 1, 1)) {
+            if !after_dot && i < n && substr(src, i, 1) == "." && i + 1 < n && is_digit(substr(src, i + 1, 1)) {
                 is_float = true;
-                tok = tok + ".";
                 i = i + 1;
                 col = col + 1;
-                while i < len(src) && is_digit(substr(src, i, 1)) {
-                    tok = tok + substr(src, i, 1);
+                while i < n && is_digit(substr(src, i, 1)) {
                     i = i + 1;
                     col = col + 1;
                 }
             }
-            if i < len(src) && (substr(src, i, 1) == "e" || substr(src, i, 1) == "E") {
+            if i < n && (substr(src, i, 1) == "e" || substr(src, i, 1) == "E") {
                 let mut k: int = i + 1;
-                if k < len(src) && (substr(src, k, 1) == "+" || substr(src, k, 1) == "-") {
+                if k < n && (substr(src, k, 1) == "+" || substr(src, k, 1) == "-") {
                     k = k + 1;
                 }
-                if k < len(src) && is_digit(substr(src, k, 1)) {
+                if k < n && is_digit(substr(src, k, 1)) {
                     is_float = true;
-                    while i < k {
-                        tok = tok + substr(src, i, 1);
-                        i = i + 1;
-                        col = col + 1;
-                    }
-                    while i < len(src) && is_digit(substr(src, i, 1)) {
-                        tok = tok + substr(src, i, 1);
+                    col = col + (k - i);
+                    i = k;
+                    while i < n && is_digit(substr(src, i, 1)) {
                         i = i + 1;
                         col = col + 1;
                     }
                 }
             }
+            tok = substr(src, nstart, i - nstart);
             if is_float {
                 push(kinds, 1);
             } else {
@@ -316,12 +333,12 @@ fn lex(src: str) -> LexOut {
             continue;
         }
         if is_alpha(ch) {
-            let mut tok: str = "";
-            while i < len(src) && is_alnum(substr(src, i, 1)) {
-                tok = tok + substr(src, i, 1);
+            let astart: int = i;
+            while i < n && is_alnum(substr(src, i, 1)) {
                 i = i + 1;
                 col = col + 1;
             }
+            let tok: str = substr(src, astart, i - astart);
             if is_keyword(tok) {
                 push(kinds, 4);
                 prev_kind = 4;
@@ -345,7 +362,7 @@ fn lex(src: str) -> LexOut {
             // into out (see below); carried on the token so the
             // codegen emitter can map the sentinel back to \0.
             let mut out_has_nul: bool = false;
-            while i < len(src) {
+            while i < n {
                 let c: str = substr(src, i, 1);
                 if c == "\"" {
                     i = i + 1;
@@ -361,7 +378,7 @@ fn lex(src: str) -> LexOut {
                     let ec: int = col;
                     i = i + 1;
                     col = col + 1;
-                    if i >= len(src) {
+                    if i >= n {
                         break;
                     }
                     let e: str = substr(src, i, 1);
@@ -416,7 +433,7 @@ fn lex(src: str) -> LexOut {
             prev_text = out;
             continue;
         }
-        if i + 1 < len(src) && is_two_op(substr(src, i, 2)) {
+        if i + 1 < n && is_two_op(substr(src, i, 2)) {
             let tok: str = substr(src, i, 2);
             push(kinds, 5);
             push(texts, tok);

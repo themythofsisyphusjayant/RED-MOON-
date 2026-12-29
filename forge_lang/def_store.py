@@ -445,12 +445,23 @@ def _try_fast_check(path, source, prev_data, meta_key, import_sig, mode, target,
     }
 
 
-def _import_sig_for(path):
-    from .cache import _collect_import_sigs
+def _import_sig_for(path, source=None):
+    from .cache import _collect_import_sigs, _extract_imports_from_text, _resolve_import
     real = os.path.realpath(path)
-    sigs = _collect_import_sigs(real)
-    # Exclude the entry file itself so body-only edits stay on the fast path.
-    return _blake([s for s in sigs if s[0] != real])
+    if source is None:
+        sigs = _collect_import_sigs(real)
+        return _blake([s for s in sigs if s[0] != real])
+    imports = _extract_imports_from_text(source)
+    if not imports:
+        return _blake([])
+    base = os.path.dirname(real)
+    seen = {real}
+    out = []
+    for imp in imports:
+        found = _resolve_import(base, imp)
+        if found is not None:
+            out.extend(_collect_import_sigs(found, seen))
+    return _blake(sorted(set(out)))
 
 
 def check_file_def_incremental(path, mode="safe", target="native",
@@ -469,7 +480,7 @@ def check_file_def_incremental(path, mode="safe", target="native",
     try:
         with open(path, encoding="utf-8") as f:
             source = f.read()
-        import_sig = _import_sig_for(path)
+        import_sig = _import_sig_for(path, source=source)
         fast = _try_fast_check(
             path, source, prev_data, meta_key, import_sig,
             mode, target, freestanding, require_main,

@@ -72,6 +72,24 @@ static void *qs_worker(void *arg) {
     const uint8_t *p = t->base + t->lo;
     const uint8_t *end = t->base + t->hi;
     uint64_t count = 0;
+    if (t->plen == 1u && t->pat[0] == '\n') {
+#if defined(__AVX2__)
+        const __m256i vnl = _mm256_set1_epi8('\n');
+        while ((size_t)(end - p) >= 128u) {
+            uint32_t m0 = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i *)(p + 0)), vnl));
+            uint32_t m1 = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i *)(p + 32)), vnl));
+            uint32_t m2 = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i *)(p + 64)), vnl));
+            uint32_t m3 = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i *)(p + 96)), vnl));
+            count += (uint64_t)(__builtin_popcount(m0) + __builtin_popcount(m1) + __builtin_popcount(m2) + __builtin_popcount(m3));
+            p += 128u;
+        }
+#endif
+        while (p < end) {
+            if (*p++ == '\n') count++;
+        }
+        t->matches = count;
+        return NULL;
+    }
     while (p < end) {
         const uint8_t *hit = qs_find_bytes(p, end, t->pat, t->plen);
         if (!hit) break;

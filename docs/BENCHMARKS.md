@@ -183,3 +183,41 @@ All numbers measured live on Linux x86_64 (Intel Xeon @ 2.00 GHz, 4 vCPU, AVX2/F
 - **`fstr.h` (ASan+UBSan+`-Wpedantic` clean, Phase 1 runtime foundation — not yet default `str` ABI):** `sizeof(QasFStr) == 24`, 22-byte inline SSO (`0` heap allocs), NUL-safe (`len("ab\0cd") == 5`), 1 MB append in **`1.07 ms`**, 1M SSO strings in **`2.17 ms` (`0` heap allocs)**.
 - **`def_store.py` (`qasida check --def-incremental` on 4,767-line `examples/selfhost_parse.fg`, 111 fns):** cold `1,093.5 ms` → **1-line body edit `154.9 ms`** (`1/111` rechecked, 110 cached) → unchanged warm **`36.7 ms`**.
 
+## Wave 3 update (29 Dec 2026: `qjson_sum` vs `jq`, `qgrep` vs `wc -l`, `def_store` 60K scaling, O(N) `selfhost_lex`)
+
+### Pure Qasida `mmap` JSON aggregator (`tools/bench_vs/qjson_sum.fg` vs `jq` & Python `json`)
+
+Exact integer checksums verified identical across all four runs (`[.[] | select(.active) | .score] | add`):
+
+| Dataset | Qasida SAFE | Qasida FAST | `jq` | Python 3 `json` |
+|---|---:|---:|---:|---:|
+| **6.42 MB** (100K objs, `16662321`) | **33.2 ms** (193.2 MB/s, **11.6×** vs `jq`) | **21.7 ms** (295.3 MB/s, **17.8×** vs `jq`) | 386.9 ms | 159.1 ms |
+| **32.96 MB** (500K objs, `83262321`) | **159.9 ms** (206.1 MB/s, **13.4×** vs `jq`) | **103.0 ms** (320.0 MB/s, **20.8×** vs `jq`) | 2,145.3 ms | 854.7 ms |
+
+*Honest note:* `qjson_sum.fg` is a specialized zero-copy streaming aggregator, whereas `jq` is a general-purpose JSON query VM.
+
+### `qgrep` AVX2 newline fast path vs GNU `wc -l` (95.4 MB log, 1.3M lines, 5-run median)
+
+| Tool | Median | Min | Throughput | Count |
+|---|---:|---:|---:|---:|
+| **`qgrep` 4T (`\n`)** | **15.47 ms** | **13.20 ms** | **6.03 GB/s** (1.83× vs `wc -l`) | `1,300,000` |
+| **`qgrep` 1T (`\n`)** | **20.81 ms** | **20.64 ms** | **4.48 GB/s** (1.36× vs `wc -l`) | `1,300,000` |
+| GNU `wc -l` | 28.31 ms | 28.15 ms | 3.29 GB/s | `1,300,000` |
+
+### `def_store.py` + `cache.py` scaling fix (regex import scan instead of full `tokenize()`)
+
+| Scale | Cold (Before → After) | 1-line edit (Before → After) | Rechecked | Warm |
+|---|---:|---:|---:|---:|
+| **500 fns (15,004 lines)** | 4,895.5 → **4,292.0 ms** | 797.1 → **178.3 ms** (**4.47×**) | `1/501` | 114.8 ms |
+| **1,000 fns (30,004 lines)** | 10,041.9 → **8,920.5 ms** | 1,844.3 → **520.8 ms** (**3.54×**) | `1/1,001` | 251.3 ms |
+| **2,000 fns (60,004 lines)** | 21,202.4 → **18,425.1 ms** | 4,510.6 → **699.1 ms** (**6.45×**, **26.4×** vs cold) | `1/2,001` | 461.3 ms |
+
+### `examples/selfhost_lex.fg` A/B benchmark (lexing 4,767-line `selfhost_parse.fg`, 35,680 tokens, 5-run median)
+- **Before (`split()` classifiers + `len(src)`):** `2,148.1 ms` (min `2,143.2 ms`)
+- **After (`str_compare` classifiers + hoisted `n` + identifier slice):** **`1,389.3 ms`** (min `1,383.3 ms`, **1.55× faster**, **-35.3%**)
+- *Honest note:* Full cold `qasida-hosted check selfhost_parse.fg` (`~8.5–10.4 s`) and `selfhost_loopproof.fg` (`~26.2 s`) remain dominated by `~`-delimited string metadata splitting in `selfhost_check.fg`, not lexing.
+
+### Quantized AI kernel ablations (reverted losers kept honest)
+- Current **AVX2 `HEAD`** kernel on `4096×4096` (15-run median): `Q8_0` **`512.4 µs`** (min `433.4 µs`, **`34.8 GB/s`**), `Q4_0` **`571.1 µs`** (min `531.1 µs`, `16.5 GB/s`); `2048×2048`: `Q8_0` **`200.3 µs`** (min `151.5 µs`, `22.2 GB/s`), `Q4_0` **`207.5 µs`** (min `178.6 µs`).
+- **AVX-512BW (tested & reverted):** `4096×4096 Q8_0` dropped to `979.5 µs` (`1.91×` slower) and `Q4_0` to `1,130.7 µs` (`1.98×` slower) due to Xeon AVX-512 frequency downclocking + `inserti64x4` overhead.
+- **Hoisted `__m256` FMA accumulators (tested & reverted):** `1024×1024` improved `~7 µs`, but `2048×2048 Q8_0` regressed `200.3 → 292.9 µs` and `4096×4096 Q8_0` regressed `512.4 → 698.7 µs`.
