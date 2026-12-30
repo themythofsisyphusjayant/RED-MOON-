@@ -109,6 +109,7 @@ def main():
         '"ratio:float", "ok:bool"];\n'
         "    println(sg_derive_supported(fields));\n"
         '    println(sg_derive_supported(["p:Point"]));\n'
+        '    println(sg_derive_supported(["p:[Point]"]));\n'
         '    print(sg_derive_all_text("Point", fields));\n'
         "    return 0;\n}\n")
     with tempfile.TemporaryDirectory() as td:
@@ -119,9 +120,10 @@ def main():
         check("derive generator runs", r.returncode == 0, r.stderr[:300])
         out_lines = r.stdout.split("\n")
         check("derive supported true/false",
-              out_lines[0] == "true" and out_lines[1] == "false",
+              out_lines[0] == "true" and out_lines[1] == "true"
+              and out_lines[2] == "false",
               r.stdout[:100])
-        body = "\n".join(out_lines[2:])
+        body = "\n".join(out_lines[3:])
         use = ("struct Point { x: int; name: str; ratio: float; "
                "ok: bool; }\n" + body +
                "fn main() -> int {\n"
@@ -134,7 +136,10 @@ def main():
                '    let q: Point = Point_from_cli(["--x", "7", '
                '"--name", "jay", "--ratio", "2.25", "--ok", "true"]);\n'
                "    println(Point_to_json(q));\n"
-               '    let s: Point = Point_from_cli(["--bogus", "1"]);\n'
+               '    let bad: Result<Point, str> = '
+               'Point_try_from_cli(["--bogus", "1"]);\n'
+               "    println(bad.error);\n"
+               '    let s: Point = Point_from_cli(["-x", "9"]);\n'
                "    println(Point_debug(s));\n"
                "    return 0;\n}\n")
         use_path = os.path.join(td, "use.fg")
@@ -144,9 +149,11 @@ def main():
             '{"x": -3, "name": "a\\"b", "ratio": 1.5, "ok": true}\n'
             'Point { x: -3, name: "a\\"b", ratio: 1.5, ok: true }\n'
             "true\n"
-            "--x <int>\n--name <str>\n--ratio <float>\n--ok <bool>\n"
+            "--x <int> (-x)\n--name <str> (-n)\n"
+            "--ratio <float> (-r)\n--ok <bool> (-o)\n"
             '{"x": 7, "name": "jay", "ratio": 2.25, "ok": true}\n'
-            'Point { x: 0, name: "", ratio: 0.0, ok: false }\n')
+            "Point_from_cli: unknown flag '--bogus'\n"
+            'Point { x: 9, name: "", ratio: 0.0, ok: false }\n')
         for label, py in (("python", True), ("hosted", False)):
             r = run_cli("run", use_path, python=py)
             check(f"derive generated runs {label}",
