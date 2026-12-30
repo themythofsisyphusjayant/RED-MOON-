@@ -85,8 +85,9 @@ fn main() -> int {
             }
             let tape: Ag = build_tape(st.params);
             let logits: NodeVec = gpt_logits(tape, x, 8, 8, 16, 12);
-            let loss: Ag = gpt_loss(logits.ag, logits.ids, y, 8, 12);
-            let back: Ag = ag_backward(loss, loss.last);
+            let loss: Ag = gpt_loss(logits.ag, copy_arr(logits.ids), y, 8, 12);
+            let loss_last: int = loss.last;
+            let back: Ag = ag_backward(loss, loss_last);
             total = total + back.tape.vals[loss.last];
             let mut grads: [float] = [];
             i = 0;
