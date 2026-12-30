@@ -16,7 +16,7 @@ fn sbom_new() -> Sbom {
     return Sbom { names: [], versions: [], licenses: [] };
 }
 
-fn sbom_add(b: Sbom, name: str, version: str, license: str) -> Sbom {
+fn sbom_add(mut b: Sbom, name: str, version: str, license: str) -> Sbom {
     let mut q = b;
     push(q.names, name);
     push(q.versions, version);
