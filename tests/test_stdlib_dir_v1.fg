@@ -1,0 +1,66 @@
+// Cross-platform stdlib resolution via hidden --stdlib-dir.
+//
+// Dispatch (forge_lang/dispatch.py) passes the package stdlib dir —
+// or the QASIDA_STDLIB override — to the hosted binary, whose
+// import_resolve tries user-local candidates first, then
+// --stdlib-dir, then the cwd-relative and /proc/self/exe fallbacks.
+// This is the macOS/Windows route (no /proc/self/exe there); the
+// tests exercise it directly so it is proven on Linux too:
+//
+// 1. hosted binary + --stdlib-dir imports provide.fg from a random
+//    cwd (no local copy, cwd has no forge_lang/stdlib);
+// 2. QASIDA_STDLIB override through forge.py dispatch (hosted route
+//    asserted via QASIDA_DISPATCH_LOG) resolves from the override;
+// 3. a user-local provide.fg beside the program shadows the
+//    override (local imports win);
+// 4. a missing import is a clear "import not found" error;
+// 5. the program-cache fingerprint records the stdlib dir (|sd=).
+//
+// Converted from tests/test_stdlib_dir_v1.py (128 Python lines, deleted):
+// the same program(s), cases, expected
+// outputs, and checks, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_stdlib_dir_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_stdlib_dir_v1() -> bool {
+    return mt_run_bespoke12(
+        "stdlib_dir_v1", 1, "stdlib_dir_v1: PASS (hosted --stdlib-dir, QASIDA_STDLIB override, local shadowing, missing-import error, fingerprint |sd=)",
+        "",
+        "",
+        [],
+        [
+        "import \"provide.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let mut fs: MemFs = memfs_new();\n"
+            + "    fs = memfs_write(fs, \"k\", \"v42\");\n"
+            + "    println(memfs_read(fs, \"k\"));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "import \"provide.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    println(provide_marker());\n"
+            + "    return 0;\n"
+            + "}\n",
+        "import \"nope_missing_xyz.fg\";\n"
+            + "fn main() -> int { return 0; }\n",
+        "fn provide_marker() -> int { return 777; }\n",
+        "fn provide_marker() -> int { return 111; }\n"
+    ],
+        [
+        "v42",
+        "777",
+        "111"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_stdlib_dir_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,83 @@
+// Verify opt-in `qasida run --fat-strings` / `emit --fat-strings` (24B SSO, NUL-safe).
+//
+// Converted from tests/test_fat_strings_cli_v1.py (134 Python lines, deleted):
+// the same program(s), cases, expected
+// outputs, and checks, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_fat_strings_cli_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_fat_strings_cli_v1() -> bool {
+    return mt_run_bespoke12(
+        "fat_strings_cli_v1", 4, "fat_strings_cli_v1: PASS (Phase 2b leak-free + len('ab\\0cd')==5, ASan+UBSan+-Wpedantic clean)",
+        "\n"
+        + "fn greet(a: str, b: str) -> str {\n"
+        + "    return a + b;\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    let s: str = \"ab\\0cd\";\n"
+        + "    let t: str = \"ab\\0ce\";\n"
+        + "    let u: str = \"नमस्ते\";\n"
+        + "    let j: str = greet(\"ab\\0\", \"cd\");\n"
+        + "    let sub: str = substr(s, 3, 2);\n"
+        + "    println(\"nul_len=\", len(s));\n"
+        + "    println(\"utf8_bytes=\", len(u));\n"
+        + "    println(\"eq_same=\", s == j);\n"
+        + "    println(\"eq_diff=\", s == t);\n"
+        + "    println(\"sub=\", sub);\n"
+        + "    println(\"sub_len=\", len(sub));\n"
+        + "    return 0;\n"
+        + "}\n",
+        "nul_len= 5\n"
+        + "utf8_bytes= 18\n"
+        + "eq_same= true\n"
+        + "eq_diff= false\n"
+        + "sub= cd\n"
+        + "sub_len= 2\n",
+        [],
+        [
+        "\n"
+            + "fn main() -> int {\n"
+            + "    let mut sum: int = 0;\n"
+            + "    for i in 0..10 {\n"
+            + "        if i % 2 == 0 {\n"
+            + "            continue;\n"
+            + "        }\n"
+            + "        if i == 9 {\n"
+            + "            break;\n"
+            + "        }\n"
+            + "        sum = sum + i;\n"
+            + "    }\n"
+            + "    let mut s: str = \"x\";\n"
+            + "    for j in 0..12 {\n"
+            + "        s = s + \"abc\";\n"
+            + "    }\n"
+            + "    println(\"sum=\", sum, \"div=\", 17 / 5, \"mod=\", 17 % 5);\n"
+            + "    println(\"heap_len=\", len(s));\n"
+            + "    println(\"tmp_len=\", len(s + \"!!\"));\n"
+            + "    println(\"tmp_print=\", \"hi:\" + s);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "struct S { x: int; }\n"
+            + "fn main() -> int { return 0; }\n"
+    ],
+        [
+        "sum= 16 div= 3 mod= 2\n"
+            + "heap_len= 37\n"
+            + "tmp_len= 39\n"
+            + "tmp_print= hi:xabcabcabcabcabcabcabcabcabcabcabcabc\n",
+        "--fat-strings v2"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_fat_strings_cli_v1() { return 0; }
+    return 1;
+}

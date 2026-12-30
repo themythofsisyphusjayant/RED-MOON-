@@ -1,0 +1,50 @@
+// `qasida test <file.fg>`: test_*/prop_* discovery in a user
+// program, property shrinking to the boundary, replay tokens,
+// selective pass cache, and JSON output.
+//
+// Falsifiable checks: a passing file passes (and its main does not
+// run), a failing property shrinks exactly to the boundary (42 for
+// x < 42) with a replay token that reproduces the failure, an
+// unchanged second run is served from the selective cache, editing
+// the file invalidates the cache, and an assert abort in one test
+// does not stop the others.
+//
+// Converted from tests/test_user_test_cmd_v1.py (144 Python lines, deleted):
+// the same program(s), cases, expected
+// outputs, and checks, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_user_test_cmd_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_user_test_cmd_v1() -> bool {
+    return mt_run_bespoke12(
+        "user_test_cmd_v1", 2, "user_test_cmd_v1: all checks passed",
+        "",
+        "",
+        [],
+        [
+        "fn twice(x: int) -> int { return x * 2; }\n"
+            + "fn test_twice() -> bool { return twice(21) == 42; }\n"
+            + "fn test_asserts() { assert(twice(2) == 4, \"twice\"); }\n"
+            + "fn test_count() -> int { return 0; }\n"
+            + "fn prop_twice_even(x: int) -> bool { return twice(x) % 2 == 0; }\n"
+            + "fn main() -> int { println(\"USER MAIN RAN\"); return 0; }\n",
+        "fn test_ok() -> bool { return true; }\n"
+            + "fn prop_under_42(x: int) -> bool { return x < 42; }\n",
+        "fn test_aborts() { assert(1 == 2, \"boom\"); }\n"
+            + "fn test_still_runs() -> bool { return true; }\n"
+            + "fn prop_pair_sum(a: int, b: int) -> bool { return a + b < 20; }\n"
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_user_test_cmd_v1() { return 0; }
+    return 1;
+}

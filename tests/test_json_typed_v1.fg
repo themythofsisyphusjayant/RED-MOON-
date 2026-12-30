@@ -1,0 +1,119 @@
+// Typed JSON front door (tests/test_json_typed_v1.fg).
+//
+// forge_lang/stdlib/json.fg exposes Result-returning accessors
+// (json_get_str/num/int/bool and *_path variants for nested
+// objects) over the json2.fg parser: a missing key or a
+// wrong-typed value is a named error, never a silent "".
+// The legacy stringly json_get keeps its old behaviour
+// (string values only, "" otherwise) and is deprecated in
+// place. Also pins the http_server.fg fix: building a program
+// that calls http_serve_n must not leak a C unused-variable
+// warning for the discarded http_close result.
+//
+// Every program runs under BOTH compilers (hosted default and
+// QASIDA_COMPILER=python) and must match exactly.
+//
+// Converted from tests/test_json_typed_v1.py (182 Python lines, deleted):
+// the same program(s), cases, expected
+// outputs, and checks, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_json_typed_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_json_typed_v1() -> bool {
+    return mt_run_bespoke12(
+        "json_typed_v1", 3, "typed JSON front door + http warning fix",
+        "import \"json.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let text: str = \"{\\\"name\\\": \\\"qasida\\\", \\\"age\\\": 42, \\\"admin\\\": true, \\\"user\\\": {\\\"score\\\": 9.5, \\\"active\\\": false}, \\\"tags\\\": [1, 2], \\\"nothing\\\": null}\";\n"
+        + "    let age: Result<float, str> = json_get_num(text, \"age\");\n"
+        + "    println(age.ok, age.value);\n"
+        + "    let ai: Result<int, str> = json_get_int(text, \"age\");\n"
+        + "    println(ai.ok, ai.value);\n"
+        + "    let nm: Result<str, str> = json_get_str(text, \"name\");\n"
+        + "    println(nm.ok, nm.value);\n"
+        + "    let ad: Result<bool, str> = json_get_bool(text, \"admin\");\n"
+        + "    println(ad.ok, ad.value);\n"
+        + "    let sc: Result<float, str> = json_get_num_path(text, [\"user\", \"score\"]);\n"
+        + "    println(sc.ok, sc.value);\n"
+        + "    let act: Result<bool, str> = json_get_bool_path(text, [\"user\", \"active\"]);\n"
+        + "    println(act.ok, act.value);\n"
+        + "    let miss: Result<float, str> = json_get_num(text, \"nope\");\n"
+        + "    println(miss.ok, miss.error);\n"
+        + "    let miss2: Result<str, str> = json_get_str_path(text, [\"user\", \"nope\"]);\n"
+        + "    println(miss2.ok, miss2.error);\n"
+        + "    let wrong: Result<float, str> = json_get_num(text, \"name\");\n"
+        + "    println(wrong.ok, wrong.error);\n"
+        + "    let wrong2: Result<str, str> = json_get_str(text, \"age\");\n"
+        + "    println(wrong2.ok, wrong2.error);\n"
+        + "    let wrong3: Result<bool, str> = json_get_bool(text, \"age\");\n"
+        + "    println(wrong3.ok, wrong3.error);\n"
+        + "    let wrong4: Result<str, str> = json_get_str(text, \"nothing\");\n"
+        + "    println(wrong4.ok, wrong4.error);\n"
+        + "    let frac: Result<int, str> = json_get_int_path(text, [\"user\", \"score\"]);\n"
+        + "    println(frac.ok, frac.error);\n"
+        + "    let deep: Result<str, str> = json_get_str_path(text, [\"age\", \"x\"]);\n"
+        + "    println(deep.ok, deep.error);\n"
+        + "    let root: Result<str, str> = json_get_str(\"[1, 2]\", \"a\");\n"
+        + "    println(root.ok, root.error);\n"
+        + "    let empty: Result<str, str> = json_get_str_path(text, []);\n"
+        + "    println(empty.ok, empty.error);\n"
+        + "    println(\"legacy=[\", json_get(text, \"age\"), \"]\");\n"
+        + "    println(json_get(text, \"name\"));\n"
+        + "    println(json_make(\"lang\", \"qasida\"));\n"
+        + "    return 0;\n"
+        + "}\n",
+        "true 42\n"
+        + "true 42\n"
+        + "true qasida\n"
+        + "true true\n"
+        + "true 9.5\n"
+        + "true false\n"
+        + "false json: missing key 'nope'\n"
+        + "false json: missing key 'nope'\n"
+        + "false json: key 'name' is string, not number\n"
+        + "false json: key 'age' is number, not string\n"
+        + "false json: key 'age' is number, not bool\n"
+        + "false json: key 'nothing' is null, not string\n"
+        + "false json: key 'score' is not an integer in exact range\n"
+        + "false json: key 'age' is number, not object\n"
+        + "false json: root is array, not object\n"
+        + "false json: empty key path\n"
+        + "legacy=[  ]\n"
+        + "qasida\n"
+        + "{\"lang\": \"qasida\"}\n",
+        [],
+        [
+        "import \"http_server.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let a: [str] = args();\n"
+            + "    if len(a) > 99 {\n"
+            + "        println(http_serve_n(18766, \"ok\", 1));\n"
+            + "    }\n"
+            + "    println(http_get_path(\"GET /x HTTP/1.1\\r\\n\\r\\n\"));\n"
+            + "    return 0;\n"
+            + "}\n"
+    ],
+        [
+        "/x\n",
+        "qasida\n"
+            + "42\n"
+            + "true\n"
+            + "9.5\n"
+            + "json: missing key 'version'\n"
+            + "json: key 'name' is string, not number\n"
+            + "{\"lang\": \"qasida\"}\n"
+            + "legacy age=[  ]\n"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_json_typed_v1() { return 0; }
+    return 1;
+}

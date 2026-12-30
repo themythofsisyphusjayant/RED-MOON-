@@ -8,6 +8,69 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The checked_casts/sizedarrays/sizedunif_fix
+  trio and the next safe CLI/stdlib/docs
+  bespoke test files are now Qasida-only
+  (batch 12): 10 more tests (checked_casts,
+  sizedarrays, and sizedunif_fix, the
+  PROG/CASES files whose big32 gate was
+  fixed separately, checked_casts pinning
+  big32 acceptance via forge_f2i in the
+  emitted assembly; run_command_argv, the
+  shell-free argv builtin under both
+  compilers; stdlib_dir, hosted
+  --stdlib-dir, the QASIDA_STDLIB override
+  and dispatch log, local shadowing, the
+  missing-import error, and the cache
+  fingerprint; user_test_cmd, test/prop
+  discovery, the selective cache and JSON
+  output, shrink/replay tokens, and assert
+  isolation; json_typed, the typed JSON
+  accessors and http probe under both
+  compilers; fat_strings_cli, run/emit
+  --fat-strings under ASan+UBSan+-Wpedantic;
+  agent_skill, every SKILL.md program
+  fmt-checked and run under both compilers
+  with pinned output; and driver_builtins,
+  run_command/fail_compile/eprintln exact
+  stdout/stderr/rc, rejects, and big32/wasm
+  gates) move from `tests/test_<name>.py`
+  (1,543 Python lines, deleted, no launcher)
+  to `tests/test_<name>.fg` data files
+  (1,142 lines) run by the shared Qasida
+  harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +836 lines). These are the next safe
+  files outside the compiler-core, safety,
+  performance, and effects-semantics test
+  files, the files needing the external
+  big32 model, and cow and tour_snippets,
+  whose checks still fail identically in
+  the Python originals (readonly refcount;
+  tour snippet 5 readonly push); wave2,
+  read_line, and library_day were also run
+  alongside and left, their originals
+  failing at this head (ASan run, the
+  long-line split, the complexity ratchet).
+  The trio reuses `mt_run_prog_cases` (new
+  backend kind 8 for the big32-accepts
+  gate); the new `mt_run_bespoke12` and
+  `mt_run_driver12` entry points preserve
+  each other file as written: compiler
+  order, stdin, timeouts, env handling,
+  check names, order, detail text,
+  failure-list names, and the final lines
+  match the originals; assert-style
+  originals stop at the first failure with
+  a FAIL line instead of a Python
+  traceback. 242 checks, all PASS through
+  the selective runner in 4 partitions
+  (`ulimit -s 65536`); all 10 Python
+  originals were also run alongside and
+  PASS. 141 `tests/test_*.py` files
+  remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - Fuzz seed 189 no longer crashes the hosted
   compiler: a valid program with calls nested
   85 deep segfaulted silently (rc=139, empty

@@ -1946,7 +1946,7 @@ fn mt_prog_backends(mut ctx0: MtCtx, src_path: str, backend_names: [str], backen
         }
         let bkind: int = backend_kinds[bi];
         let mut br: MtRes = MtRes { rc: 0, out: "", err: "" };
-        if bkind == 0 || bkind == 4 {
+        if bkind == 0 || bkind == 4 || bkind == 8 {
             br = mt_forge_timed(ctx, ["build", "--target", "big32", "--freestanding", "-o", ctx.scratch + "/b", bprog_path], use_timeout);
         } else if bkind == 1 || bkind == 2 {
             br = mt_forge_timed(ctx, ["emit-wasm", "-o", ctx.scratch + "/w.wasm", bprog_path], use_timeout);
@@ -1962,6 +1962,13 @@ fn mt_prog_backends(mut ctx0: MtCtx, src_path: str, backend_names: [str], backen
         let mut bok: bool = br.rc != 0 && mt_contains(br.err + br.out, backend_frags[bi]);
         if bkind == 2 {
             bok = br.rc == 0;
+        }
+        if bkind == 8 {
+            let mut asm_text: str = "";
+            if file_exists(ctx.scratch + "/b.s") {
+                asm_text = read_file(ctx.scratch + "/b.s");
+            }
+            bok = br.rc == 0 && mt_contains(asm_text, backend_frags[bi]);
         }
         let mut bdetail: str = mt_tail(mt_trim(br.err), 120);
         if bkind == 3 || bkind == 4 || bkind == 5 || bkind == 6 || bkind == 7 {
@@ -2537,4 +2544,833 @@ fn mt_run_bespoke11(tag: str, mode: int, title: str, prog: str, expected: str, n
     }
     let _c8: int = run_command_argv("rm", ["-rf", ctx.scratch]);
     return false;
+}
+
+// Batch 12 bespoke entry points. The trio
+// checked_casts/sizedarrays/sizedunif_fix
+// reuse mt_run_prog_cases; its backend kind 8
+// is the checked_casts big32 gate as fixed:
+// build --target big32 --freestanding must
+// succeed and the emitted b.s must contain
+// the fragment (forge_f2i). The other seven
+// files had no shared template, so each mode
+// of mt_run_bespoke12 (and mt_run_driver12)
+// preserves its file's checks as written:
+// mode 0 run_command_argv (python then
+// hosted, shell-metachar marker, bad-arg
+// check), mode 1 stdlib_dir (hosted
+// --stdlib-dir, QASIDA_STDLIB override and
+// dispatch log, local shadowing, missing
+// import, cache fingerprint), mode 2
+// user_test_cmd (discovery, selective cache
+// and JSON, shrink/replay token, assert
+// isolation, errors, --list), mode 3
+// json_typed (typed accessors, demo, module
+// checks, http probe and warning-free
+// build, hosted scrubbed then
+// QASIDA_COMPILER=python), mode 4
+// fat_strings_cli (run/emit --fat-strings,
+// ASan+UBSan+-Wpedantic builds, named
+// reject), mode 5 agent_skill (SKILL.md
+// fence extraction, coverage needles, every
+// program fmt-checked and run under both
+// compilers with pinned output), and
+// mt_run_driver12 for driver_builtins
+// (build/run exact stdout/stderr/rc, emit
+// needles, arity/statement/freestanding
+// rejects, big32/wasm gates). Assert-style
+// originals stop at the first failure; the
+// conversion prints a FAIL line with the
+// same detail instead of a Python
+// traceback. Check names, order, detail
+// text, failure lists, and final lines
+// match the originals.
+
+fn mt_index(s: str, sub: str) -> int {
+    if len(sub) == 0 {
+        return 0;
+    }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn mt_index_from(s: str, sub: str, from: int) -> int {
+    let mut i: int = from;
+    if i < 0 {
+        i = 0;
+    }
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn mt_starts(s: str, prefix: str) -> bool {
+    return len(s) >= len(prefix) && substr(s, 0, len(prefix)) == prefix;
+}
+
+fn mt_ends(s: str, suffix: str) -> bool {
+    return len(s) >= len(suffix) && substr(s, len(s) - len(suffix), len(suffix)) == suffix;
+}
+
+fn mt_join(parts: [str], sep: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(parts) {
+        if i > 0 {
+            out = out + sep;
+        }
+        out = out + parts[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn mt_parse_int12(s0: str) -> int {
+    let s: str = mt_trim(s0);
+    let mut i: int = 0;
+    let mut neg: bool = false;
+    if i < len(s) && substr(s, i, 1) == "-" {
+        neg = true;
+        i = i + 1;
+    }
+    let mut v: int = 0;
+    let mut any: bool = false;
+    while i < len(s) {
+        let idx: int = mt_char_index("0123456789", substr(s, i, 1));
+        if idx < 0 {
+            break;
+        }
+        v = v * 10 + idx;
+        any = true;
+        i = i + 1;
+    }
+    if !any {
+        return 0;
+    }
+    if neg {
+        return 0 - v;
+    }
+    return v;
+}
+
+fn mt_args_str(args: [str]) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(args) {
+        out = out + " " + mt_shell_quote(args[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn mt_forge12(ctx: MtCtx, env_str: str, prefix: str, args: [str], stdin_file: str, timeout_secs: int) -> MtRes {
+    let mut cmd: str = env_str;
+    if timeout_secs > 0 {
+        cmd = cmd + "timeout " + mt_itoa(timeout_secs) + " ";
+    }
+    cmd = cmd + mt_shell_quote(ctx.python) + " " + mt_shell_quote(ctx.root + "/forge.py") + prefix + mt_args_str(args);
+    if stdin_file != "" {
+        cmd = cmd + " < " + mt_shell_quote(stdin_file);
+    }
+    return mt_capture(ctx, cmd);
+}
+
+fn mt_check12(mut ctx0: MtCtx, style: int, name: str, ok: bool, detail: str) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    if style == 0 {
+        if ok {
+            println("ok: " + name);
+        } else {
+            println("FAIL: " + name + " " + detail);
+            push(ctx.failures, name);
+        }
+        return ctx;
+    }
+    if style == 1 {
+        if ok {
+            println("  PASS " + name);
+        } else {
+            println("  FAIL " + name + " " + detail);
+            push(ctx.failures, name);
+        }
+        return ctx;
+    }
+    return mt_check(ctx, name, ok, detail);
+}
+
+fn mt_field_pos(s: str, anchor: str, key: str) -> int {
+    let mut start: int = 0;
+    if anchor != "" {
+        start = mt_index(s, anchor);
+        if start < 0 {
+            return 0 - 1;
+        }
+    }
+    let pat: str = "\"" + key + "\":";
+    let pos: int = mt_index_from(s, pat, start);
+    if pos < 0 {
+        return 0 - 1;
+    }
+    let mut i: int = pos + len(pat);
+    while i < len(s) && substr(s, i, 1) == " " {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn mt_json_bool_after(s: str, anchor: str, key: str) -> int {
+    let pos: int = mt_field_pos(s, anchor, key);
+    if pos < 0 {
+        return 0 - 1;
+    }
+    if substr(s, pos, 4) == "true" {
+        return 1;
+    }
+    if substr(s, pos, 5) == "false" {
+        return 0;
+    }
+    return 0 - 1;
+}
+
+fn mt_json_int_after(s: str, anchor: str, key: str) -> int {
+    let pos: int = mt_field_pos(s, anchor, key);
+    if pos < 0 || substr(s, pos, 4) == "null" {
+        return 0 - 1;
+    }
+    return mt_parse_int12(substr(s, pos, len(s) - pos));
+}
+
+fn mt_json_str_after(s: str, anchor: str, key: str) -> str {
+    let pos: int = mt_field_pos(s, anchor, key);
+    if pos < 0 || substr(s, pos, 1) != "\"" {
+        return "";
+    }
+    let mut out: str = "";
+    let mut i: int = pos + 1;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "\\" && i + 1 < len(s) {
+            out = out + substr(s, i + 1, 1);
+            i = i + 2;
+        } else if c == "\"" {
+            return out;
+        } else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn mt_json_pair_sum_after(s: str, anchor: str, key: str) -> int {
+    let pos: int = mt_field_pos(s, anchor, key);
+    if pos < 0 || substr(s, pos, 1) != "[" {
+        return 0 - 1;
+    }
+    let close: int = mt_index_from(s, "]", pos);
+    if close < 0 {
+        return 0 - 1;
+    }
+    let inner: str = substr(s, pos + 1, close - pos - 1);
+    let parts: [str] = split(inner, ",");
+    if len(parts) != 2 {
+        return 0 - 1;
+    }
+    return mt_parse_int12(parts[0]) + mt_parse_int12(parts[1]);
+}
+
+fn mt_json_run_both(mut ctx0: MtCtx, name: str, prog_text: str, expected: str, file_name: str) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let path: str = ctx.scratch + "/" + file_name;
+    let _w: bool = write_file(path, prog_text);
+    let labels: [str] = ["hosted", "python"];
+    let envs: [str] = ["env -u QASIDA_COMPILER ", "env QASIDA_COMPILER=python "];
+    let mut i: int = 0;
+    while i < 2 {
+        let r: MtRes = mt_forge12(ctx, envs[i], "", ["run", path], "", 0);
+        ctx = mt_check(ctx, name + " [" + labels[i] + "] rc0", r.rc == 0, mt_tail(r.err, 300));
+        let mut detail: str = "";
+        if r.out != expected {
+            detail = "got " + mt_py_repr(r.out);
+        }
+        ctx = mt_check(ctx, name + " [" + labels[i] + "] exact stdout", r.out == expected, detail);
+        i = i + 1;
+    }
+    return ctx;
+}
+
+fn mt_run_bespoke12(tag: str, mode: int, title: str, prog: str, expected: str, names: [str], progs: [str], expecteds: [str], extra: str) -> bool {
+    let env: [str] = mt_daily_env(tag);
+    let scratch_name: str = ".migtest-" + tag + "-" + mt_itoa(clock_micros());
+    let scratch: str = env[0] + "/tests/" + scratch_name;
+    let _mk: int = run_command_argv("mkdir", ["-p", scratch]);
+    let mut ctx: MtCtx = MtCtx { root: env[0], python: env[1], scratch: scratch, failures: [] };
+    if mode == 0 {
+        let marker: str = ctx.scratch + "/pwned";
+        let path0: str = ctx.scratch + "/argv_test.fg";
+        let _w0: bool = write_file(path0, mt_replace_all(prog, "{marker}", marker));
+        let labels0: [str] = ["python", "hosted"];
+        let prefixes0: [str] = [" --python", ""];
+        let mut i0: int = 0;
+        while i0 < 2 {
+            let r0: MtRes = mt_forge12(ctx, "", prefixes0[i0], ["run", path0], "", 0);
+            if r0.rc != 0 {
+                return mt_bespoke_fail(ctx, "FAIL " + tag + ": " + labels0[i0] + " failed: " + r0.err);
+            }
+            let lines0: [str] = split(mt_trim(r0.out), "\n");
+            if len(lines0) < 1 || lines0[0] != "ok; touch " + marker {
+                return mt_bespoke_fail(ctx, "FAIL " + tag + ": " + labels0[i0] + " lines=" + mt_py_repr(r0.out));
+            }
+            if len(lines0) != 3 || lines0[1] != "0" || lines0[2] != "7" {
+                return mt_bespoke_fail(ctx, "FAIL " + tag + ": " + labels0[i0] + " lines=" + mt_py_repr(r0.out));
+            }
+            if file_exists(marker) {
+                return mt_bespoke_fail(ctx, "FAIL " + tag + ": " + labels0[i0] + " executed shell metacharacter!");
+            }
+            i0 = i0 + 1;
+        }
+        let bad0: str = ctx.scratch + "/bad_argv.fg";
+        let _wb0: bool = write_file(bad0, extra);
+        i0 = 0;
+        while i0 < 2 {
+            let rb0: MtRes = mt_forge12(ctx, "", prefixes0[i0], ["check", bad0], "", 0);
+            if rb0.rc == 0 || !mt_contains(rb0.err, "run_command_argv()") {
+                return mt_bespoke_fail(ctx, "FAIL " + tag + ": " + labels0[i0] + " bad check rc=" + mt_itoa(rb0.rc) + " err=" + rb0.err);
+            }
+            i0 = i0 + 1;
+        }
+        println(title);
+        let _c0: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    if mode == 1 {
+        let abs_root: str = mt_abs_root(ctx);
+        let scratch_abs: str = abs_root + "/tests/" + scratch_name;
+        let hosted: str = abs_root + "/bin/qasida-hosted";
+        let pkg: str = abs_root + "/forge_lang/stdlib";
+        if !file_exists(hosted) {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": hosted binary missing: " + hosted);
+        }
+        let prog1: str = scratch_abs + "/uses_provide.fg";
+        let _w1: bool = write_file(prog1, progs[0]);
+        let cmd1: str = "env -u QASIDA_STDLIB " + mt_shell_quote(hosted) + " run --stdlib-dir " + mt_shell_quote(pkg) + " " + mt_shell_quote(prog1);
+        let r1: MtRes = mt_capture_cwd(ctx, cmd1, scratch_abs);
+        if r1.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": rc=" + mt_itoa(r1.rc) + " stderr=" + r1.err);
+        }
+        if mt_trim(r1.out) != expecteds[0] {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": stdout=" + mt_py_repr(r1.out));
+        }
+        let override_dir: str = scratch_abs + "/override_stdlib";
+        let _mo: int = run_command_argv("mkdir", ["-p", override_dir]);
+        let _wo: bool = write_file(override_dir + "/provide.fg", progs[3]);
+        let marker1: str = scratch_abs + "/uses_marker.fg";
+        let _wm1: bool = write_file(marker1, progs[1]);
+        let log1: str = scratch_abs + "/dispatch.log";
+        let cmd2: str = "env QASIDA_STDLIB=" + mt_shell_quote(override_dir) + " QASIDA_DISPATCH_LOG=" + mt_shell_quote(log1) + " " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(abs_root + "/forge.py") + " run " + mt_shell_quote(marker1);
+        let r2: MtRes = mt_capture_cwd(ctx, cmd2, scratch_abs);
+        if r2.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": rc=" + mt_itoa(r2.rc) + " stderr=" + r2.err);
+        }
+        if mt_trim(r2.out) != expecteds[1] {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": stdout=" + mt_py_repr(r2.out));
+        }
+        let mut log_text: str = "";
+        if file_exists(log1) {
+            log_text = read_file(log1);
+        }
+        if !mt_contains("\t" + mt_replace_all(log_text, "\n", "\t") + "\t", "\thosted\t") {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": override run did not take the hosted route");
+        }
+        let shadow_dir: str = scratch_abs + "/shadow";
+        let _ms: int = run_command_argv("mkdir", ["-p", shadow_dir]);
+        let _ws: bool = write_file(shadow_dir + "/provide.fg", progs[4]);
+        let shadow_prog: str = shadow_dir + "/uses_marker.fg";
+        let _wsp: bool = write_file(shadow_prog, progs[1]);
+        let cmd3: str = "env QASIDA_STDLIB=" + mt_shell_quote(override_dir) + " " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(abs_root + "/forge.py") + " run " + mt_shell_quote(shadow_prog);
+        let r3: MtRes = mt_capture_cwd(ctx, cmd3, scratch_abs);
+        if r3.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": rc=" + mt_itoa(r3.rc) + " stderr=" + r3.err);
+        }
+        if mt_trim(r3.out) != expecteds[2] {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": stdout=" + mt_py_repr(r3.out));
+        }
+        let missing1: str = scratch_abs + "/uses_missing.fg";
+        let _wmiss: bool = write_file(missing1, progs[2]);
+        let empty_dir: str = scratch_abs + "/empty_stdlib";
+        let _me: int = run_command_argv("mkdir", ["-p", empty_dir]);
+        let cmd4: str = "env -u QASIDA_STDLIB " + mt_shell_quote(hosted) + " run --stdlib-dir " + mt_shell_quote(empty_dir) + " " + mt_shell_quote(missing1);
+        let r4: MtRes = mt_capture_cwd(ctx, cmd4, scratch_abs);
+        if r4.rc == 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": rc=0 stdout=" + mt_py_repr(r4.out));
+        }
+        if !mt_contains(r4.err, "import not found: nope_missing_xyz.fg") {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": stderr=" + mt_py_repr(r4.err));
+        }
+        let cmd5: str = "env -u QASIDA_STDLIB " + mt_shell_quote(hosted) + " emit --stdlib-dir " + mt_shell_quote(pkg) + " " + mt_shell_quote(prog1);
+        let r5: MtRes = mt_capture_cwd(ctx, cmd5, scratch_abs);
+        if r5.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": rc=" + mt_itoa(r5.rc) + " stderr=" + r5.err);
+        }
+        let mangled: str = mt_replace_all(prog1, "/", "_");
+        let manifest: str = "/tmp/qasida_cache/m_" + substr(mangled, 0, 80) + ".manifest";
+        if !file_exists(manifest) {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": manifest missing: " + manifest);
+        }
+        let body1: str = read_file(manifest);
+        if !mt_contains(body1, "|sd=" + pkg + "|") {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": manifest=" + mt_trunc(body1, 400));
+        }
+        println(title);
+        let _c1: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    if mode == 2 {
+        let cache2: str = ctx.scratch + "/cache.json";
+        let ok_file: str = ctx.scratch + "/ok.fg";
+        let _wok: bool = write_file(ok_file, progs[0]);
+        let start1: int = clock_micros();
+        let r21: MtRes = mt_forge12(ctx, "", "", ["test", ok_file, "--cache", cache2], "", 0);
+        let first_us: int = clock_micros() - start1;
+        if r21.rc != 0 || !mt_contains(r21.out, "4/4 passed") || mt_contains(r21.out, "USER MAIN RAN") || mt_contains(r21.out, "cached") {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": first run rc=" + mt_itoa(r21.rc) + " out=" + mt_trunc(r21.out, 400) + " err=" + mt_trunc(r21.err, 200));
+        }
+        let start2: int = clock_micros();
+        let r22: MtRes = mt_forge12(ctx, "", "", ["test", ok_file, "--cache", cache2, "--json"], "", 0);
+        let second_us: int = clock_micros() - start2;
+        if r22.rc != 0 || mt_json_bool_after(r22.out, "", "ok") != 1 || mt_json_bool_after(r22.out, "", "cached") != 1 || mt_json_int_after(r22.out, "", "passed") != 4 || mt_json_int_after(r22.out, "", "failed") != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": cached json rc=" + mt_itoa(r22.rc) + " out=" + mt_trunc(r22.out, 400));
+        }
+        let n1: int = mt_index(r22.out, "\"name\": \"test_twice\"");
+        let n2: int = mt_index(r22.out, "\"name\": \"test_asserts\"");
+        let n3: int = mt_index(r22.out, "\"name\": \"test_count\"");
+        let n4: int = mt_index(r22.out, "\"name\": \"prop_twice_even\"");
+        if n1 < 0 || n2 <= n1 || n3 <= n2 || n4 <= n3 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": result names out=" + mt_trunc(r22.out, 400));
+        }
+        if second_us >= first_us {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": second run not faster first_us=" + mt_itoa(first_us) + " second_us=" + mt_itoa(second_us));
+        }
+        let _wedit: bool = write_file(ok_file, progs[0] + "// changed\n");
+        let r23: MtRes = mt_forge12(ctx, "", "", ["test", ok_file, "--cache", cache2, "--json"], "", 0);
+        if r23.rc != 0 || mt_json_bool_after(r23.out, "", "cached") != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": edit invalidation rc=" + mt_itoa(r23.rc) + " out=" + mt_trunc(r23.out, 400));
+        }
+        let fail_file: str = ctx.scratch + "/fail.fg";
+        let _wfail: bool = write_file(fail_file, progs[1]);
+        let r24: MtRes = mt_forge12(ctx, "", "", ["test", fail_file, "--cache", cache2, "--json"], "", 0);
+        let prop_anchor: str = "\"name\": \"prop_under_42\"";
+        let token2: str = mt_json_str_after(r24.out, prop_anchor, "replay_token");
+        if r24.rc != 1 || mt_json_bool_after(r24.out, "", "ok") != 0 || mt_json_int_after(r24.out, "", "failed") != 1 || mt_json_str_after(r24.out, prop_anchor, "status") != "fail" || mt_json_int_after(r24.out, prop_anchor, "raw_fail") < 42 || mt_json_int_after(r24.out, prop_anchor, "shrunk_fail") != 42 || token2 == "" || !mt_ends(token2, "minimal=42") {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": shrink json rc=" + mt_itoa(r24.rc) + " out=" + mt_trunc(r24.out, 600));
+        }
+        let r25: MtRes = mt_forge12(ctx, "", "", ["test", fail_file, "--replay", token2], "", 0);
+        if r25.rc != 0 || !mt_contains(r25.out, "replay reproduced the failure") {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": replay rc=" + mt_itoa(r25.rc) + " out=" + mt_trunc(r25.out, 400) + " err=" + mt_trunc(r25.err, 200));
+        }
+        let r26: MtRes = mt_forge12(ctx, "", "", ["test", fail_file, "--no-cache"], "", 0);
+        if r26.rc != 1 || !mt_contains(r26.out, "shrunk to minimal 42") || !mt_contains(r26.out, "--replay " + token2) {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": text shrink rc=" + mt_itoa(r26.rc) + " out=" + mt_trunc(r26.out, 400));
+        }
+        let mixed_file: str = ctx.scratch + "/mixed.fg";
+        let _wmix: bool = write_file(mixed_file, progs[2]);
+        let r27: MtRes = mt_forge12(ctx, "", "", ["test", mixed_file, "--no-cache", "--json", "--lo", "0", "--hi", "50"], "", 0);
+        if r27.rc != 1 || mt_json_str_after(r27.out, "\"name\": \"test_aborts\"", "status") != "fail" || mt_json_str_after(r27.out, "\"name\": \"test_still_runs\"", "status") != "pass" || mt_json_str_after(r27.out, "\"name\": \"prop_pair_sum\"", "status") != "fail" || mt_json_pair_sum_after(r27.out, "\"name\": \"prop_pair_sum\"", "shrunk_fail") != 20 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": mixed rc=" + mt_itoa(r27.rc) + " out=" + mt_trunc(r27.out, 600));
+        }
+        let empty_file: str = ctx.scratch + "/empty.fg";
+        let _wempty: bool = write_file(empty_file, "fn main() -> int { return 0; }\n");
+        let r28: MtRes = mt_forge12(ctx, "", "", ["test", empty_file, "--no-cache"], "", 0);
+        if r28.rc != 1 || !mt_contains(r28.err, "no test_*/prop_*") {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": empty rc=" + mt_itoa(r28.rc) + " err=" + mt_trunc(r28.err, 200));
+        }
+        let bad_file: str = ctx.scratch + "/bad.fg";
+        let _wbad: bool = write_file(bad_file, "fn prop_bad(x: str) -> bool { return true; }\n");
+        let r29: MtRes = mt_forge12(ctx, "", "", ["test", bad_file, "--no-cache"], "", 0);
+        if r29.rc != 1 || !mt_contains(r29.err, "prop_bad") {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": bad signature rc=" + mt_itoa(r29.rc) + " err=" + mt_trunc(r29.err, 200));
+        }
+        let r2a: MtRes = mt_forge12(ctx, "", "", ["test", ok_file, "--list"], "", 0);
+        if r2a.rc != 0 || !mt_contains(r2a.out, "prop_twice_even") {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": list rc=" + mt_itoa(r2a.rc) + " out=" + mt_trunc(r2a.out, 400));
+        }
+        println(title);
+        let _c2: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    if mode == 3 {
+        println(title);
+        ctx = mt_json_run_both(ctx, "typed accessors", prog, expected, "prog.fg");
+        let demo3: str = ctx.root + "/examples/json_demo.fg";
+        let labels3: [str] = ["hosted", "python"];
+        let envs3: [str] = ["env -u QASIDA_COMPILER ", "env QASIDA_COMPILER=python "];
+        let mut i3: int = 0;
+        while i3 < 2 {
+            let rd3: MtRes = mt_forge12(ctx, envs3[i3], "", ["run", demo3], "", 0);
+            ctx = mt_check(ctx, "json_demo [" + labels3[i3] + "] rc0", rd3.rc == 0, mt_tail(rd3.err, 300));
+            let mut ddetail: str = "";
+            if rd3.out != expecteds[1] {
+                ddetail = "got " + mt_py_repr(rd3.out);
+            }
+            ctx = mt_check(ctx, "json_demo [" + labels3[i3] + "] exact stdout", rd3.out == expecteds[1], ddetail);
+            i3 = i3 + 1;
+        }
+        let mods3: [str] = ["json.fg", "http_server.fg"];
+        i3 = 0;
+        while i3 < 2 {
+            let rm3: MtRes = mt_forge12(ctx, envs3[0], "", ["check", ctx.root + "/forge_lang/stdlib/" + mods3[i3]], "", 0);
+            ctx = mt_check(ctx, "check " + mods3[i3] + " [hosted] rc0", rm3.rc == 0, mt_tail(rm3.out + rm3.err, 300));
+            i3 = i3 + 1;
+        }
+        ctx = mt_json_run_both(ctx, "http probe", progs[0], expecteds[0], "prog.fg");
+        let src3: str = ctx.scratch + "/http_probe.fg";
+        let _w3: bool = write_file(src3, progs[0]);
+        let exe3: str = ctx.scratch + "/http_probe";
+        let rb3: MtRes = mt_forge12(ctx, envs3[0], "", ["build", src3, "-o", exe3], "", 0);
+        let combined3: str = rb3.out + rb3.err;
+        ctx = mt_check(ctx, "http build rc0", rb3.rc == 0, mt_tail(combined3, 300));
+        let mut wdetail: str = "";
+        if mt_contains(combined3, "warning:") {
+            wdetail = mt_tail(combined3, 300);
+        }
+        ctx = mt_check(ctx, "http build no C warning", !mt_contains(combined3, "warning:"), wdetail);
+        if rb3.rc == 0 {
+            let rr3: MtRes = mt_capture(ctx, mt_shell_quote(exe3));
+            ctx = mt_check(ctx, "http probe runs", rr3.rc == 0 && rr3.out == expecteds[0], rr3.out + rr3.err);
+        }
+        let _c3: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        if len(ctx.failures) > 0 {
+            println("FAILURES: " + mt_failures_repr(ctx.failures));
+            return false;
+        }
+        println("all checks passed");
+        return true;
+    }
+    if mode == 4 {
+        let fp4: str = ctx.scratch + "/fstr_demo.fg";
+        let _w4: bool = write_file(fp4, prog);
+        let r4: MtRes = mt_forge12(ctx, "", "", ["run", "--fat-strings", fp4], "", 0);
+        if r4.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": rc=" + mt_itoa(r4.rc) + "\nstderr=" + r4.err);
+        }
+        if r4.out != expected {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": got:\n" + mt_py_repr(r4.out) + "\nwant:\n" + mt_py_repr(expected));
+        }
+        let re4: MtRes = mt_forge12(ctx, "", "", ["emit", "--fat-strings", fp4], "", 0);
+        if re4.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": emit rc=" + mt_itoa(re4.rc) + " err=" + mt_trunc(re4.err, 300));
+        }
+        let c4: str = ctx.scratch + "/out.c";
+        let exe4: str = ctx.scratch + "/out";
+        let _wc4: bool = write_file(c4, re4.out);
+        let cc4: MtRes = mt_capture(ctx, "cc -O2 -std=c11 -fsanitize=address,undefined -Wall -Wextra -Wpedantic " + mt_shell_quote(c4) + " -o " + mt_shell_quote(exe4));
+        if cc4.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": cc rc=" + mt_itoa(cc4.rc) + " err=" + mt_trunc(cc4.err, 300));
+        }
+        let ra4: MtRes = mt_capture(ctx, mt_shell_quote(exe4));
+        if ra4.rc != 0 || ra4.out != expected {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": asan rc=" + mt_itoa(ra4.rc) + " out=" + mt_py_repr(ra4.out) + " err=" + mt_trunc(ra4.err, 300));
+        }
+        let p2b4: str = ctx.scratch + "/fstr_p2b.fg";
+        let _wp4: bool = write_file(p2b4, progs[0]);
+        let r42: MtRes = mt_forge12(ctx, "", "", ["emit", "--fat-strings", p2b4], "", 0);
+        if r42.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": emit p2b rc=" + mt_itoa(r42.rc) + " err=" + mt_trunc(r42.err, 300));
+        }
+        let c42: str = ctx.scratch + "/out2.c";
+        let exe42: str = ctx.scratch + "/out2";
+        let _wc42: bool = write_file(c42, r42.out);
+        let cc42: MtRes = mt_capture(ctx, "cc -O2 -std=c11 -fsanitize=address,undefined -Wall -Wextra -Wpedantic " + mt_shell_quote(c42) + " -o " + mt_shell_quote(exe42));
+        if cc42.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": cc p2b rc=" + mt_itoa(cc42.rc) + " err=" + mt_trunc(cc42.err, 300));
+        }
+        let ra42: MtRes = mt_capture(ctx, mt_shell_quote(exe42));
+        if ra42.rc != 0 || ra42.out != expecteds[0] {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": p2b rc=" + mt_itoa(ra42.rc) + " got:\n" + mt_py_repr(ra42.out) + "\nwant:\n" + mt_py_repr(expecteds[0]));
+        }
+        let bad4: str = ctx.scratch + "/bad.fg";
+        let _wb4: bool = write_file(bad4, progs[1]);
+        let rb4: MtRes = mt_forge12(ctx, "", "", ["emit", "--fat-strings", bad4], "", 0);
+        if rb4.rc == 0 || !mt_contains(rb4.err, expecteds[1]) {
+            return mt_bespoke_fail(ctx, "FAIL " + tag + ": bad emit rc=" + mt_itoa(rb4.rc) + " err=" + rb4.err);
+        }
+        println(title);
+        let _c4: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    if mode == 5 {
+        let skill_path: str = ctx.root + "/skills/qasida/SKILL.md";
+        let exists5: bool = file_exists(skill_path);
+        ctx = mt_check12(ctx, 0, "skills/qasida/SKILL.md exists", exists5, "");
+        if !exists5 {
+            println("0/1 checks pass");
+            println("FAILURES: skills/qasida/SKILL.md exists");
+            let _cx5: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        let skill: str = read_file(skill_path);
+        ctx = mt_check12(ctx, 0, "frontmatter has name: qasida", mt_starts(skill, "---\nname: qasida\n"), "");
+        let fm_end: int = mt_index(skill, "\n---");
+        let mut fm_head: str = skill;
+        if fm_end >= 0 {
+            fm_head = substr(skill, 0, fm_end);
+        }
+        ctx = mt_check12(ctx, 0, "frontmatter has a description", mt_contains(fm_head, "\ndescription: "), "");
+        let lines5: [str] = split(skill, "\n");
+        let mut codes5: [str] = [];
+        let mut wants5: [str] = [];
+        let mut exits5: [int] = [];
+        let mut frags5: [str] = [];
+        let mut has_frag5: [int] = [];
+        let mut stdins5: [str] = [];
+        let mut line_nos5: [int] = [];
+        let mut frag_codes5: [str] = [];
+        let mut problems5: [str] = [];
+        let mut i5: int = 0;
+        while i5 < len(lines5) {
+            let line5: str = lines5[i5];
+            if !mt_starts(line5, "```") {
+                i5 = i5 + 1;
+                continue;
+            }
+            let info5: str = mt_trim(substr(line5, 3, len(line5) - 3));
+            if mt_contains(info5, " ") || mt_contains(info5, "\t") {
+                i5 = i5 + 1;
+                continue;
+            }
+            let start5: int = i5 + 1;
+            let mut j5: int = start5;
+            let mut closed5: bool = false;
+            while j5 < len(lines5) {
+                if mt_trim(lines5[j5]) == "```" {
+                    closed5 = true;
+                    break;
+                }
+                j5 = j5 + 1;
+            }
+            if !closed5 {
+                push(problems5, "unclosed fence at line " + mt_itoa(i5 + 1));
+                break;
+            }
+            let mut body5: str = "";
+            let mut k5: int = start5;
+            while k5 < j5 {
+                body5 = body5 + lines5[k5] + "\n";
+                k5 = k5 + 1;
+            }
+            if info5 == "qasida" {
+                let mut want5: str = "";
+                let mut exit5: int = 0;
+                let mut frag5: str = "";
+                let mut has5: int = 0;
+                let mut stdin5: str = "";
+                k5 = start5;
+                while k5 < j5 {
+                    let bl5: str = lines5[k5];
+                    if mt_starts(bl5, "// expect: ") {
+                        want5 = want5 + substr(bl5, 11, len(bl5) - 11) + "\n";
+                    } else if mt_starts(bl5, "// expect-exit: ") {
+                        exit5 = mt_parse_int12(substr(bl5, 16, len(bl5) - 16));
+                    } else if mt_starts(bl5, "// expect-stderr-contains: ") {
+                        frag5 = substr(bl5, 28, len(bl5) - 28);
+                        has5 = 1;
+                    } else if mt_starts(bl5, "// stdin: ") {
+                        stdin5 = stdin5 + substr(bl5, 10, len(bl5) - 10) + "\n";
+                    }
+                    k5 = k5 + 1;
+                }
+                push(codes5, body5);
+                push(wants5, want5);
+                push(exits5, exit5);
+                push(frags5, frag5);
+                push(has_frag5, has5);
+                push(stdins5, stdin5);
+                push(line_nos5, i5 + 1);
+            } else if info5 == "qasida-fragment" {
+                push(frag_codes5, body5);
+            } else if mt_starts(info5, "qasida") {
+                push(problems5, "unknown fence info " + mt_py_repr(info5) + " at line " + mt_itoa(i5 + 1) + " (only qasida / qasida-fragment)");
+            }
+            i5 = j5 + 1;
+        }
+        ctx = mt_check12(ctx, 0, "extraction has no problems", len(problems5) == 0, mt_join(problems5, "; "));
+        ctx = mt_check12(ctx, 0, "at least 10 complete programs extracted (got " + mt_itoa(len(codes5)) + ")", len(codes5) >= 10, "");
+        ctx = mt_check12(ctx, 0, "fragments declared and few (got " + mt_itoa(len(frag_codes5)) + ")", len(frag_codes5) >= 1 && len(frag_codes5) <= 4, "");
+        let mut no_main5: bool = true;
+        i5 = 0;
+        while i5 < len(frag_codes5) {
+            if mt_contains(frag_codes5[i5], "fn main") {
+                no_main5 = false;
+            }
+            i5 = i5 + 1;
+        }
+        ctx = mt_check12(ctx, 0, "no fragment hides a runnable main", no_main5, "");
+        let mut unpinned5: [str] = [];
+        i5 = 0;
+        while i5 < len(codes5) {
+            if wants5[i5] == "" {
+                push(unpinned5, mt_itoa(line_nos5[i5]));
+            }
+            i5 = i5 + 1;
+        }
+        ctx = mt_check12(ctx, 0, "every complete program pins expected stdout", len(unpinned5) == 0, "[" + mt_join(unpinned5, ", ") + "]");
+        let all_code5: str = mt_join(codes5, "\n");
+        i5 = 0;
+        while i5 < len(names) {
+            ctx = mt_check12(ctx, 0, "coverage: " + names[i5], mt_contains(all_code5, progs[i5]), "");
+            i5 = i5 + 1;
+        }
+        let mut readme5: str = "";
+        if file_exists(ctx.root + "/README.md") {
+            readme5 = read_file(ctx.root + "/README.md");
+        }
+        ctx = mt_check12(ctx, 0, "README points at skills/qasida/SKILL.md", mt_contains(readme5, "skills/qasida/SKILL.md"), "");
+        let example_file5: str = ctx.root + "/agent_skill_example.txt";
+        let mut idx5: int = 0;
+        while idx5 < len(codes5) {
+            let label5: str = "example " + mt_itoa(idx5 + 1) + " (skill line " + mt_itoa(line_nos5[idx5]) + ")";
+            let path5: str = ctx.scratch + "/example_" + mt_itoa(idx5 + 1) + ".fg";
+            let _w5: bool = write_file(path5, codes5[idx5]);
+            let fmt_path5: str = ctx.scratch + "/example_" + mt_itoa(idx5 + 1) + "_fmt.fg";
+            let code_lines5: [str] = split(codes5[idx5], "\n");
+            let mut fmt_text5: str = "";
+            let mut li5: int = 0;
+            while li5 < len(code_lines5) {
+                let cl5: str = code_lines5[li5];
+                if li5 == len(code_lines5) - 1 && cl5 == "" {
+                    li5 = li5 + 1;
+                    continue;
+                }
+                if !mt_starts(cl5, "// expect") && !mt_starts(cl5, "// stdin:") {
+                    fmt_text5 = fmt_text5 + cl5 + "\n";
+                }
+                li5 = li5 + 1;
+            }
+            let _wf5: bool = write_file(fmt_path5, fmt_text5);
+            let rf5: MtRes = mt_forge12(ctx, "env -u QASIDA_COMPILER ", " --python", ["fmt", "--check", fmt_path5], "", 180);
+            ctx = mt_check12(ctx, 0, label5 + ": fmt --check clean", rf5.rc == 0, mt_trunc(mt_trim(rf5.out + rf5.err), 200));
+            let stdin_path5: str = ctx.scratch + "/stdin.txt";
+            let _wsin5: bool = write_file(stdin_path5, stdins5[idx5]);
+            let labels5: [str] = ["hosted", "python"];
+            let prefixes5: [str] = ["", " --python"];
+            let mut mi5: int = 0;
+            while mi5 < 2 {
+                let _rm_a: int = run_command_argv("rm", ["-f", example_file5]);
+                let r5: MtRes = mt_forge12(ctx, "env -u QASIDA_COMPILER ", prefixes5[mi5], ["run", path5], stdin_path5, 180);
+                let _rm_b: int = run_command_argv("rm", ["-f", example_file5]);
+                let mut ok5: bool = r5.rc == exits5[idx5] && r5.out == wants5[idx5];
+                if has_frag5[idx5] == 1 {
+                    ok5 = ok5 && mt_contains(r5.err, frags5[idx5]);
+                }
+                let detail5: str = "rc=" + mt_itoa(r5.rc) + " want " + mt_itoa(exits5[idx5]) + ", stdout=" + mt_py_repr(r5.out) + " want " + mt_py_repr(wants5[idx5]) + ", stderr=" + mt_py_repr(mt_trunc(mt_trim(r5.err), 200));
+                ctx = mt_check12(ctx, 0, label5 + ": " + labels5[mi5] + " run matches pinned output", ok5, detail5);
+                mi5 = mi5 + 1;
+            }
+            idx5 = idx5 + 1;
+        }
+        let total5: int = 9 + len(names) + 3 * len(codes5);
+        println(mt_itoa(total5 - len(ctx.failures)) + "/" + mt_itoa(total5) + " checks pass");
+        let _c5: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        if len(ctx.failures) > 0 {
+            println("FAILURES: " + mt_join(ctx.failures, ", "));
+            return false;
+        }
+        println("ALL PASS");
+        return true;
+    }
+    let _c9: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+    return false;
+}
+
+fn mt_run_driver12(tag: str, title: str, br_names: [str], br_progs: [str], br_outs: [str], br_errs: [str], br_rcs: [int], emit_prog: str, rej_names: [str], rej_progs: [str], rej_needles: [str], rej_args: [str], gate_names: [str], gate_progs: [str], gate_cmds: [str], gate_needles: [str]) -> bool {
+    let mut ctx: MtCtx = mt_ctx(tag);
+    println(title);
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(br_names) {
+        let path: str = ctx.scratch + "/prog.fg";
+        let _w: bool = write_file(path, br_progs[i]);
+        let exe: str = ctx.scratch + "/prog";
+        let r: MtRes = mt_forge12(ctx, "", "", ["build", path, "-o", exe], "", 120);
+        total = total + 1;
+        ctx = mt_check12(ctx, 1, br_names[i] + " builds", r.rc == 0, "err=" + mt_py_repr(mt_trunc(r.err, 300)));
+        if r.rc == 0 {
+            let r2: MtRes = mt_capture(ctx, "timeout 30 " + mt_shell_quote(exe));
+            let ok: bool = r2.rc == br_rcs[i] && r2.out == br_outs[i] && r2.err == br_errs[i];
+            total = total + 1;
+            ctx = mt_check12(ctx, 1, br_names[i] + " runs rc=" + mt_itoa(br_rcs[i]) + " out=" + mt_py_repr(br_outs[i]) + " err=" + mt_py_repr(br_errs[i]), ok, "rc=" + mt_itoa(r2.rc) + " out=" + mt_py_repr(r2.out) + " err=" + mt_py_repr(r2.err));
+        }
+        i = i + 1;
+    }
+    let emit_path: str = ctx.scratch + "/prog.fg";
+    let _we: bool = write_file(emit_path, emit_prog);
+    let re: MtRes = mt_forge12(ctx, "", "", ["emit", emit_path], "", 120);
+    total = total + 1;
+    ctx = mt_check12(ctx, 1, "emit contains forge_run_command helper", re.rc == 0 && mt_contains(re.out, "forge_run_command") && mt_contains(re.out, "WIFEXITED"), "rc=" + mt_itoa(re.rc) + " err=" + mt_py_repr(mt_trunc(re.err, 200)));
+    total = total + 1;
+    ctx = mt_check12(ctx, 1, "emit contains qasida: error: prefix", mt_contains(re.out, "qasida: error: %s"), "rc=" + mt_itoa(re.rc));
+    i = 0;
+    while i < len(rej_names) {
+        let rpath: str = ctx.scratch + "/prog.fg";
+        let _wr: bool = write_file(rpath, rej_progs[i]);
+        let mut args: [str] = ["check", rpath];
+        if rej_args[i] != "" {
+            push(args, rej_args[i]);
+        }
+        let rr: MtRes = mt_forge12(ctx, "", "", args, "", 120);
+        let out: str = rr.out + rr.err;
+        let needles: [str] = split(rej_needles[i], "\n");
+        let mut ok2: bool = rr.rc != 0;
+        let mut ni: int = 0;
+        while ni < len(needles) {
+            ok2 = ok2 && mt_contains(out, needles[ni]);
+            ni = ni + 1;
+        }
+        total = total + 1;
+        ctx = mt_check12(ctx, 1, "rejects " + rej_names[i], ok2, "rc=" + mt_itoa(rr.rc) + " out=" + mt_py_repr(mt_trunc(out, 300)));
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(gate_names) {
+        let gpath: str = ctx.scratch + "/prog.fg";
+        let _wg: bool = write_file(gpath, gate_progs[i]);
+        let mut gargs: [str] = split(gate_cmds[i], "\n");
+        push(gargs, gpath);
+        let rg: MtRes = mt_forge12(ctx, "", "", gargs, "", 120);
+        let gout: str = rg.out + rg.err;
+        let gneedles: [str] = split(gate_needles[i], "\n");
+        let mut ok3: bool = rg.rc != 0;
+        let mut gi: int = 0;
+        while gi < len(gneedles) {
+            ok3 = ok3 && mt_contains(gout, gneedles[gi]);
+            gi = gi + 1;
+        }
+        total = total + 1;
+        ctx = mt_check12(ctx, 1, "gate rejects " + gate_names[i], ok3, "rc=" + mt_itoa(rg.rc) + " out=" + mt_py_repr(mt_trunc(gout, 300)));
+        i = i + 1;
+    }
+    println("");
+    println(mt_itoa(total - len(ctx.failures)) + " pass, " + mt_itoa(len(ctx.failures)) + " fail (" + mt_itoa(total) + " checks)");
+    let _clean: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+    if len(ctx.failures) > 0 {
+        println("FAILURES:");
+        let mut fi: int = 0;
+        while fi < len(ctx.failures) {
+            println(" - " + ctx.failures[fi]);
+            fi = fi + 1;
+        }
+        return false;
+    }
+    println("PASS: all driver-builtin tests passed");
+    return true;
 }

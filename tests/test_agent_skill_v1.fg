@@ -1,0 +1,83 @@
+// Agent skill v1: skills/qasida/SKILL.md teaches AI models
+// to write correct Qasida, and this test keeps it honest —
+// every complete program fenced ```qasida in the skill is
+// extracted, compiled and run under BOTH compilers, and its
+// stdout/exit code must match the pinned `// expect:` /
+// `// expect-exit:` / `// expect-stderr-contains:` lines
+// (`// stdin:` feeds one line of stdin). Blocks fenced
+// ```qasida-fragment are declared fragments: counted and
+// skipped, and they must not contain `fn main` (a runnable
+// program may not hide in a fragment). Any other qasida-*
+// fence, an unclosed fence, or a complete program without
+// pinned expectations fails here, so an example cannot rot
+// silently when the language changes.
+//
+// Runs use cwd=repo root: the hosted compiler resolves stdlib
+// imports relative to the current directory (forge_lang/
+// stdlib/), which the skill itself documents. The file-IO
+// example writes agent_skill_example.txt in the repo root;
+// it is removed before and after every run.
+//
+// Exits 0 only if every check passes.
+//
+// Converted from tests/test_agent_skill_v1.py (211 Python lines, deleted):
+// the same program(s), cases, expected
+// outputs, and checks, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_agent_skill_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_agent_skill_v1() -> bool {
+    return mt_run_bespoke12(
+        "agent_skill_v1", 5, "",
+        "",
+        "",
+        [
+        "hello/main",
+        "structs",
+        "enums",
+        "match",
+        "Result",
+        "? propagation",
+        "contracts requires",
+        "contracts ensures",
+        "effect levels",
+        "file IO write",
+        "file IO read",
+        "stdin/EOF",
+        "error handling fail",
+        "assert with message",
+        "variadic",
+        "arrays push"
+    ],
+        [
+        "fn main",
+        "struct ",
+        "enum ",
+        "match ",
+        "Result<",
+        "half(n)?",
+        "requires ",
+        "ensures ",
+        "effect total",
+        "write_file",
+        "read_file",
+        "read_line",
+        "fail(",
+        "assert(",
+        "...int",
+        "push("
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_agent_skill_v1() { return 0; }
+    return 1;
+}

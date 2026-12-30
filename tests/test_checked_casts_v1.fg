@@ -1,0 +1,124 @@
+// Top-500 #17: checked float-to-int casts v1 (tests/test_checked_casts_v1.fg).
+//
+// Float-to-int casts truncate toward zero and, in safe mode,
+// fail when the float is outside the target range, or NaN or
+// infinite. Fast mode keeps the plain truncating C cast.
+// WASM already traps on out-of-range float-to-int conversion.
+// big32 originally rejected float casts outright; since the
+// soft-float v2 backend (0.7.1) it accepts them via forge_f2i,
+// which truncates toward zero and fails with the same
+// "float to int cast out of range" message outside i32 range,
+// so this test now pins acceptance, not rejection.
+//
+// Converted from tests/test_checked_casts_v1.py (149 Python lines, deleted):
+// the same program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// PROG/CASES entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_checked_casts_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_checked_casts_v1() -> bool {
+    return mt_run_prog_cases(
+        "checked_casts_v1",
+        "\n"
+        + "fn main() {\n"
+        + "  println(42.9 as int);\n"
+        + "  println(-42.9 as int);\n"
+        + "  println(2147483647.0 as i32);\n"
+        + "  println((-2147483648.0) as i32);\n"
+        + "  println(255.0 as u8);\n"
+        + "  println(9007199254740992.0 as u64);\n"
+        + "  println(4611686018427387904.0 as int);\n"
+        + "}\n",
+        "42\n"
+        + "-42\n"
+        + "2147483647\n"
+        + "-2147483648\n"
+        + "255\n"
+        + "9007199254740992\n"
+        + "4611686018427387904\n",
+        "checked-cast program builds", "checked-cast results",
+        "", "c.fg",
+        0, true,
+        [
+        "i32 overflow",
+        "negative to unsigned",
+        "NaN to int",
+        "infinity to int"
+    ],
+        [
+        "fn main() {\n"
+            + "  println(2147483648.0 as i32);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  println((-1.0) as u8);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let nan: float = 0.0 / 0.0;\n"
+            + "  println(nan as int);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let inf: float = 1.0 / 0.0;\n"
+            + "  println(inf as int);\n"
+            + "}\n"
+    ],
+        [
+        "float to int cast out of range",
+        "float to int cast out of range",
+        "float to int cast out of range",
+        "float to int cast out of range"
+    ],
+        [
+        2,
+        2,
+        2,
+        2
+    ],
+        [
+        "f.fg",
+        "f.fg",
+        "f.fg",
+        "f.fg"
+    ],
+        "", "fmt.fg", 0,
+        [
+        "big32 accepts float casts (soft-float)",
+        "wasm still accepts float casts (trapping)"
+    ],
+        [
+        "big32 accepts float casts (soft-float)",
+        "wasm still accepts float casts (trapping)"
+    ],
+        [
+        "fn main() {\n"
+            + "  let x: int = 42.9 as int;\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  println(42.9 as int);\n"
+            + "}\n"
+    ],
+        [
+        "forge_f2i",
+        ""
+    ],
+        [
+        8,
+        2
+    ],
+        [
+        "bk.fg",
+        "w.fg"
+    ],
+        false, false);
+}
+
+fn main() -> int {
+    if test_checked_casts_v1() { return 0; }
+    return 1;
+}

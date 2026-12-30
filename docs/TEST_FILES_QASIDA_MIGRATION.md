@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-11)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-12)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -942,6 +942,159 @@ by the harness in chunks with the same
 items and sum as the original's
 `json.dump`; a whitespace-only stderr in
 the push-fix cases yields an empty
+last-line detail where the originals'
+`splitlines()[-1]` would have raised.
+
+## Batch 12
+
+The checked_casts/sizedarrays/sizedunif_fix
+trio and the next safe CLI/stdlib/docs
+bespoke test files are now Qasida-only: 10
+more test files (1,543 Python lines) are
+deleted and replaced by
+`tests/test_<name>.fg` files (1,142 lines
+of data), run by the shared harness. No
+Python launcher remains for these tests,
+and no selective-runner change was needed
+(the harness is already a core file, so
+extending it invalidates cached selective
+passes as intended). 141 `tests/test_*.py`
+files remain.
+
+Converted: checked_casts, sizedarrays, and
+sizedunif_fix (the PROG/CASES files left
+by batches 9-11 while their big32 gate
+failed; the gate was fixed separately and
+all three Python originals PASS again at
+this head, checked_casts now pinning big32
+acceptance via `forge_f2i` in the emitted
+assembly, sizedarrays/sizedunif_fix
+pinning the big32/wasm sized-array
+rejects); run_command_argv (the shell-free
+argv builtin under the Python then hosted
+compiler, the shell-metacharacter marker
+never created, the bad-argument check
+under both); stdlib_dir (hosted
+`--stdlib-dir` from a scratch cwd, the
+`QASIDA_STDLIB` override through dispatch
+with the hosted route asserted in the
+dispatch log, user-local shadowing, the
+missing-import error, and the program
+cache fingerprint recording `|sd=`);
+user_test_cmd (`qasida test` discovery,
+the selective cache served second run and
+edit invalidation, JSON output, property
+shrinking to 42 with its replay token
+reproducing the failure, text-mode shrink
+output, assert isolation with the pair
+property shrinking to a+b=20, no-tests and
+bad-signature errors, `--list`);
+json_typed (typed JSON accessors, the
+json demo, standalone module checks, and
+the http probe under hosted with
+`QASIDA_COMPILER` scrubbed then
+`QASIDA_COMPILER=python`, plus the
+warning-free http build); fat_strings_cli
+(`run`/`emit --fat-strings`, both emitted
+programs built with
+ASan+UBSan+-Wpedantic, the named
+unsupported-construct reject);
+agent_skill (SKILL.md frontmatter, fence
+extraction problems, fragment rules,
+coverage needles, the README pointer, and
+every complete program fmt --check clean
+and run under both compilers against its
+pinned stdout/exit/stderr/stdin); and
+driver_builtins (run_command,
+fail_compile, and eprintln built and run
+with exact stdout/stderr/exit code, the
+emit helper/prefix needles, arity/type,
+statement-vs-expression, and freestanding
+rejects, and the big32/wasm gates). These
+are the next safe files outside the
+compiler-core, safety, performance, and
+effects-semantics test files, which are
+left for their own slices, outside the
+files needing the external big32 model,
+and outside cow and tour_snippets, whose
+checks still fail identically in the
+Python originals (cow's demo: readonly
+refcount; tour snippet 5: push to a
+readonly view). wave2_steals, read_line,
+and library_day_20261222 were also run
+alongside and left for a later batch:
+their originals fail at this head (the
+wave2 ASan binary exits non-zero, the
+read_line long-line split returns
+9000/0 instead of 8191/809, and the
+library_day complexity ratchet reports
+violations), so they convert once those
+pass again.
+
+The trio reuses `mt_run_prog_cases`
+unchanged except for backend kind 8, the
+big32-accepts gate (build succeeds and
+the emitted `b.s` contains the fragment).
+The harness gains `mt_run_bespoke12` and
+`mt_run_driver12` (+836 lines with their
+helpers), one mode per file shape,
+preserving each file's checks as written
+rather than strengthening them to a
+common template. Compiler order
+(run_command_argv Python first, json_typed
+and agent_skill hosted first), stdin,
+timeouts (agent_skill 180 seconds,
+driver_builtins 120/30 seconds,
+sizedunif_fix 60 seconds), env scrubbing
+and overrides, check names, order, detail
+text, failure-list names, and the final
+`ALL PASS`, `FAIL`, `FAILED: [...]`,
+failure-count, checks-pass, and per-file
+PASS lines match the originals.
+
+242 checks across the batch. Verified:
+all 10 converted tests PASS through the
+selective runner (4 partitions, separate
+caches, `ulimit -s 65536` for the hosted
+compiler's recursion). All 10 Python
+originals were also run alongside the
+conversions and PASS.
+
+Batch 12 limits, beyond the shared limits
+below: assert-style originals
+(run_command_argv, stdlib_dir,
+user_test_cmd, fat_strings_cli) stop at
+the first failure with a FAIL line
+carrying the same detail instead of a
+Python traceback, and their `check=True`
+subprocess failures surface the same way;
+the agent_skill and driver_builtins
+timeouts are the shell `timeout` command,
+so a child exiting 124 by itself is
+reported as a failed check where Python
+would have raised; user_test_cmd's JSON
+fields (ok/cached/passed/failed, result
+names in order, status, raw/shrunk
+values, the replay token, the pair
+shrink sum) are extracted by field search
+from the pretty-printed JSON rather than
+a full JSON parse, and its
+second-run-faster check is measured with
+the harness clock around the child;
+agent_skill with a missing SKILL.md or
+README.md reports the failed check
+instead of raising while opening the
+file, and its fence recognition is the
+single-token info-string form of the
+original regexes; scratch files live
+under `tests/` where the originals used
+temp directories (stdlib_dir keeps the
+original `/tmp/qasida_cache` manifest
+formula, with the scratch program path
+in place of the temp path, and
+run_command_argv's marker path is the
+scratch path); a whitespace-only stderr
+in the trio cases yields an empty
 last-line detail where the originals'
 `splitlines()[-1]` would have raised.
 

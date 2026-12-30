@@ -1,0 +1,173 @@
+// Regression test: nested sized-literal unification (fix track).
+//
+// `[[1, 2], [3, 4]]` against `[[int; 2]; 2]` was rejected with
+// "declared [[int; 2]; 2] but initialised with [[int]]": the
+// checker's sized-literal check only compared each element's
+// inferred type against the sized element type, so an inner
+// literal checked as dynamic `[int]` and never matched
+// `[int; 2]`. The fix recurses the sized-literal check into
+// nested literals (at any depth, and under a dynamic outer
+// array), and infer's fill_lit now assigns the sized type to
+// inner literals instead of the dynamic type a plain walk
+// would give. Sized arrays stay native-only: big32 and WASM
+// still reject sized programs with their named errors.
+//
+// Converted from tests/test_sizedunif_fix.py (150 Python lines, deleted):
+// the same program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// PROG/CASES entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_sizedunif_fix.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_sizedunif_fix() -> bool {
+    return mt_run_prog_cases(
+        "sizedunif_fix",
+        "\n"
+        + "struct Grid { cells: [[int; 2]; 2]; }\n"
+        + "fn colsum(g: [[int; 2]; 2]) -> int {\n"
+        + "  return g[0][0] + g[1][0];\n"
+        + "}\n"
+        + "fn make() -> [[int; 2]; 2] {\n"
+        + "  return [[7, 8], [9, 10]];\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  let m: [[int; 2]; 2] = [[1, 2], [3, 4]];\n"
+        + "  println(m[0][1]);\n"
+        + "  println(m[1][0]);\n"
+        + "  println(m[1][1]);\n"
+        + "  println(len(m));\n"
+        + "  println(len(m[0]));\n"
+        + "  println(colsum(m));\n"
+        + "  println(colsum(make()));\n"
+        + "  let g: Grid = Grid { cells: [[5, 6], [7, 8]] };\n"
+        + "  println(g.cells[1][1]);\n"
+        + "  let d: [[int; 2]] = [[1, 2], [3, 4]];\n"
+        + "  println(d[1][0]);\n"
+        + "  println(len(d));\n"
+        + "  let t: [[[int; 2]; 2]; 1] = [[[1, 2], [3, 4]]];\n"
+        + "  println(t[0][1][1]);\n"
+        + "  let mut w: [[int; 2]; 2] = [[1, 2], [3, 4]];\n"
+        + "  w[1][1] = 40;\n"
+        + "  println(w[1][1]);\n"
+        + "  let z: [[int; 0]; 2] = [[], []];\n"
+        + "  println(len(z));\n"
+        + "  println(len(z[0]));\n"
+        + "}\n",
+        "2\n"
+        + "3\n"
+        + "4\n"
+        + "2\n"
+        + "2\n"
+        + "4\n"
+        + "16\n"
+        + "8\n"
+        + "3\n"
+        + "2\n"
+        + "4\n"
+        + "40\n"
+        + "2\n"
+        + "0\n",
+        "nested sized program runs", "",
+        "", "s.fg",
+        2, false,
+        [
+        "outer count mismatch",
+        "inner count mismatch",
+        "wrong inner size is a different type",
+        "inner element type mismatch still rejected",
+        "dynamic outer with sized inner count mismatch",
+        "return position nested sized literal"
+    ],
+        [
+        "fn main() {\n"
+            + "  let m: [[int; 2]; 2] = [[1, 2]];\n"
+            + "  println(m[0][0]);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let m: [[int; 2]; 2] = [[1, 2], [3]];\n"
+            + "  println(m[0][0]);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let m: [[int; 2]; 2] = [[1, 2], [3, 4]];\n"
+            + "  let n: [[int; 3]; 2] = m;\n"
+            + "  println(n[0][0]);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let m: [[int; 2]; 2] = [[1, 2], [3, \"x\"]];\n"
+            + "  println(m[0][0]);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let d: [[int; 2]] = [[1, 2], [3]];\n"
+            + "  println(d[0][0]);\n"
+            + "}\n",
+        "fn make() -> [[int; 2]; 2] {\n"
+            + "  return [[1, 2]];\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  println(make()[0][0]);\n"
+            + "}\n"
+    ],
+        [
+        "needs 2 elements, got 1",
+        "needs 2 elements, got 1",
+        "declared [[int; 3]; 2] but initialised with [[int; 2]; 2]",
+        "array literal elements must all have the same type",
+        "needs 2 elements, got 1",
+        "needs 2 elements, got 1"
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg"
+    ],
+        "", "f.fg", 0,
+        [
+        "big32 rejects nested sized",
+        "wasm rejects nested sized"
+    ],
+        [
+        "big32 rejects nested sized",
+        "wasm rejects nested sized"
+    ],
+        [
+        "fn main() {\n"
+            + "  let m: [[int; 2]; 2] = [[1, 2], [3, 4]];\n"
+            + "}\n",
+        ""
+    ],
+        [
+        "big32: sized arrays are not supported",
+        "wasm: sized arrays are not supported"
+    ],
+        [
+        0,
+        1
+    ],
+        [
+        "bk.fg",
+        ""
+    ],
+        true, false);
+}
+
+fn main() -> int {
+    if test_sizedunif_fix() { return 0; }
+    return 1;
+}
