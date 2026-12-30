@@ -1,0 +1,234 @@
+// Top-500 #53: leveled logging v1 (tests/test_logging_v1.fg).
+// Leveled in-memory logging in forge_lang/stdlib/logging.fg: a Logger
+// carries a threshold and a line buffer; log_write appends a formatted
+// "LEVEL: msg" line only when the level meets the threshold (the caller
+// rebinds, since Qasida structs are value types); log_rotate keeps only
+// the last `keep` lines (rotation-lite over the buffer, no files in v1).
+// Level constants are zero-arg fns (the bi_base() pattern), since no
+// stdlib file exposes top-level let constants. This module is the LEVEL
+// + FORMAT + threshold-filter logger: it does not duplicate logrot.fg's
+// size-based rotation API and does not import it. Note: log.fg already
+// defines log_debug(msg) etc. and a Logger struct with different
+// signatures — import only one of log.fg / logging.fg per program.
+//
+// Converted from tests/test_logging_v1.py (253 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs,
+// stderr needles, fmt files, compiler choice, and
+// assertions, run by the variant entry point of
+// the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_logging_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_logging_v1() -> bool {
+    return mt_run_variant(
+        "logging", "examples/logging_demo.fg",
+        "3\n"
+        + "INFO: server started\n"
+        + "WARN: disk nearly full\n"
+        + "ERROR: connection lost\n"
+        + "2\n"
+        + "WARN: disk nearly full\n"
+        + "ERROR: connection lost\n",
+        [
+        "level constants are 0..3",
+        "threshold DEBUG keeps all four levels",
+        "threshold INFO drops debug only",
+        "threshold WARN keeps warn and error only",
+        "threshold ERROR keeps error only",
+        "level names incl unknown levels",
+        "count, lines and render agree",
+        "rotate keeps the last N lines",
+        "rotate keep 0 and negative keep none",
+        "rotate keep >= n is unchanged; empty logger",
+        "unknown level writes UNKNOWN prefix; threshold above ERROR drops all"
+    ],
+        [
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  println(LOG_DEBUG());\n"
+            + "  println(LOG_INFO());\n"
+            + "  println(LOG_WARN());\n"
+            + "  println(LOG_ERROR());\n"
+            + "}\n",
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut l: Logger = log_new(LOG_DEBUG());\n"
+            + "  l = log_debug(l, \"d\");\n"
+            + "  l = log_info(l, \"i\");\n"
+            + "  l = log_warn(l, \"w\");\n"
+            + "  l = log_error(l, \"e\");\n"
+            + "  println(log_count(l));\n"
+            + "  println(log_render(l));\n"
+            + "}\n",
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut l: Logger = log_new(LOG_INFO());\n"
+            + "  l = log_debug(l, \"d\");\n"
+            + "  l = log_info(l, \"i\");\n"
+            + "  l = log_warn(l, \"w\");\n"
+            + "  l = log_error(l, \"e\");\n"
+            + "  println(log_count(l));\n"
+            + "  println(log_render(l));\n"
+            + "}\n",
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut l: Logger = log_new(LOG_WARN());\n"
+            + "  l = log_debug(l, \"d\");\n"
+            + "  l = log_info(l, \"i\");\n"
+            + "  l = log_warn(l, \"w\");\n"
+            + "  l = log_error(l, \"e\");\n"
+            + "  println(log_count(l));\n"
+            + "  println(log_render(l));\n"
+            + "}\n",
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut l: Logger = log_new(LOG_ERROR());\n"
+            + "  l = log_debug(l, \"d\");\n"
+            + "  l = log_info(l, \"i\");\n"
+            + "  l = log_warn(l, \"w\");\n"
+            + "  l = log_error(l, \"e\");\n"
+            + "  println(log_count(l));\n"
+            + "  println(log_render(l));\n"
+            + "}\n",
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  println(log_level_name(0));\n"
+            + "  println(log_level_name(1));\n"
+            + "  println(log_level_name(2));\n"
+            + "  println(log_level_name(3));\n"
+            + "  println(log_level_name(4));\n"
+            + "  println(log_level_name(-1));\n"
+            + "  println(log_level_name(99));\n"
+            + "}\n",
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut l: Logger = log_new(LOG_DEBUG());\n"
+            + "  l = log_debug(l, \"d\");\n"
+            + "  l = log_info(l, \"i\");\n"
+            + "  l = log_warn(l, \"w\");\n"
+            + "  l = log_error(l, \"e\");\n"
+            + "  println(log_count(l));\n"
+            + "  println(log_lines(l)[0]);\n"
+            + "  println(log_lines(l)[1]);\n"
+            + "  println(log_lines(l)[3]);\n"
+            + "  println(log_render(l));\n"
+            + "}\n",
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut l: Logger = log_new(LOG_DEBUG());\n"
+            + "  l = log_debug(l, \"d\");\n"
+            + "  l = log_info(l, \"i\");\n"
+            + "  l = log_warn(l, \"w\");\n"
+            + "  l = log_error(l, \"e\");\n"
+            + "  l = log_rotate(l, 2);\n"
+            + "  println(log_count(l));\n"
+            + "  println(log_lines(l)[0]);\n"
+            + "  println(log_lines(l)[1]);\n"
+            + "  println(log_render(l));\n"
+            + "}\n",
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut l: Logger = log_new(LOG_DEBUG());\n"
+            + "  l = log_debug(l, \"d\");\n"
+            + "  l = log_info(l, \"i\");\n"
+            + "  l = log_warn(l, \"w\");\n"
+            + "  l = log_error(l, \"e\");\n"
+            + "  let a: Logger = log_rotate(l, 0);\n"
+            + "  println(log_count(a));\n"
+            + "  println(log_render(a) == \"\");\n"
+            + "  let b: Logger = log_rotate(l, -3);\n"
+            + "  println(log_count(b));\n"
+            + "  println(log_render(b) == \"\");\n"
+            + "}\n",
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut l: Logger = log_new(LOG_DEBUG());\n"
+            + "  l = log_debug(l, \"d\");\n"
+            + "  l = log_info(l, \"i\");\n"
+            + "  l = log_warn(l, \"w\");\n"
+            + "  l = log_error(l, \"e\");\n"
+            + "  let big: Logger = log_rotate(l, 10);\n"
+            + "  println(log_count(big));\n"
+            + "  println(log_render(big) == log_render(l));\n"
+            + "  let e: Logger = log_new(LOG_INFO());\n"
+            + "  println(log_count(e));\n"
+            + "  println(log_render(e) == \"\");\n"
+            + "  println(log_count(log_rotate(e, 0)));\n"
+            + "}\n",
+        "import \"logging.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut l: Logger = log_new(LOG_DEBUG());\n"
+            + "  l = log_write(l, 7, \"mystery\");\n"
+            + "  println(log_lines(l)[0]);\n"
+            + "  let mut h: Logger = log_new(4);\n"
+            + "  h = log_error(h, \"never seen\");\n"
+            + "  println(log_count(h));\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "1\n"
+            + "2\n"
+            + "3\n",
+        "4\n"
+            + "DEBUG: d\n"
+            + "INFO: i\n"
+            + "WARN: w\n"
+            + "ERROR: e\n",
+        "3\n"
+            + "INFO: i\n"
+            + "WARN: w\n"
+            + "ERROR: e\n",
+        "2\n"
+            + "WARN: w\n"
+            + "ERROR: e\n",
+        "1\n"
+            + "ERROR: e\n",
+        "DEBUG\n"
+            + "INFO\n"
+            + "WARN\n"
+            + "ERROR\n"
+            + "UNKNOWN\n"
+            + "UNKNOWN\n"
+            + "UNKNOWN\n",
+        "4\n"
+            + "DEBUG: d\n"
+            + "INFO: i\n"
+            + "ERROR: e\n"
+            + "DEBUG: d\n"
+            + "INFO: i\n"
+            + "WARN: w\n"
+            + "ERROR: e\n",
+        "2\n"
+            + "WARN: w\n"
+            + "ERROR: e\n"
+            + "WARN: w\n"
+            + "ERROR: e\n",
+        "0\n"
+            + "true\n"
+            + "0\n"
+            + "true\n",
+        "4\n"
+            + "true\n"
+            + "0\n"
+            + "true\n"
+            + "0\n",
+        "UNKNOWN: mystery\n"
+            + "0\n"
+    ],
+        [],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/logging.fg",
+        "examples/logging_demo.fg"
+    ], 1);
+}
+
+fn main() -> int {
+    if test_logging_v1() { return 0; }
+    return 1;
+}

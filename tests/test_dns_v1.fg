@@ -1,0 +1,185 @@
+// Top-500 #205: DNS resolution v1 (tests/test_dns_v1.fg).
+// Pure Qasida in forge_lang/stdlib/dns.fg: DNS messages
+// (RFC 1035) over [int] byte arrays — the 12-byte header,
+// label-encoded names, and record-type names. All expected
+// values were hand-computed before the first Qasida run;
+// the demo output was cross-checked against the independent
+// Python replica in
+// ~/workspace/blackmoon-iso/daily-20261202/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_dns_v1.py (204 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_dns_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_dns_v1() -> bool {
+    return mt_run(
+        "dns", "examples/dns_demo.fg",
+        "12\n"
+        + "18\n"
+        + "52\n"
+        + "1\n"
+        + "0\n"
+        + "0\n"
+        + "true\n"
+        + "4660\n"
+        + "false\n"
+        + "true\n"
+        + "1\n"
+        + "0\n"
+        + "NOERROR\n"
+        + "13\n"
+        + "7\n"
+        + "3\n"
+        + "99\n"
+        + "0\n"
+        + "13\n"
+        + "11\n"
+        + "101\n"
+        + "46\n"
+        + "99\n"
+        + "A\n"
+        + "AAAA\n"
+        + "unknown\n"
+        + "93\n"
+        + "34\n"
+        + "258\n"
+        + "-1\n"
+        + "false\n",
+        [
+        "a response header round-trips",
+        "rcode names",
+        "a short name encodes and decodes",
+        "decode rejects a compressed name",
+        "u16 reads big-endian",
+        "qtype names"
+    ],
+        [
+        "import \"dns.fg\";\n"
+            + "fn main() {\n"
+            + "  let h = dns_header(1234, true, 0, true, 1, 2);\n"
+            + "  let p = dns_parse_header(h);\n"
+            + "  println(p.ok);\n"
+            + "  println(p.id);\n"
+            + "  println(p.qr);\n"
+            + "  println(p.rd);\n"
+            + "  println(p.qd);\n"
+            + "  println(p.an);\n"
+            + "  println(p.rcode);\n"
+            + "}\n",
+        "import \"dns.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dns_rcode_name(0));\n"
+            + "  println(dns_rcode_name(3));\n"
+            + "  println(dns_rcode_name(5));\n"
+            + "  println(dns_rcode_name(9));\n"
+            + "}\n",
+        "import \"dns.fg\";\n"
+            + "fn main() {\n"
+            + "  let enc = dns_encode_name([97, 46, 98]);\n"
+            + "  println(enc[0]);\n"
+            + "  println(enc[1]);\n"
+            + "  println(enc[2]);\n"
+            + "  println(enc[3]);\n"
+            + "  println(enc[4]);\n"
+            + "  let dec = dns_decode_name(enc, 0);\n"
+            + "  println(dec.0);\n"
+            + "  println(len(dec.1));\n"
+            + "  println(dec.1[0]);\n"
+            + "  println(dec.1[1]);\n"
+            + "  println(dec.1[2]);\n"
+            + "}\n",
+        "import \"dns.fg\";\n"
+            + "fn main() {\n"
+            + "  let dec = dns_decode_name([3, 119, 119, 119, 192, 12], 0);\n"
+            + "  println(dec.0);\n"
+            + "  println(len(dec.1));\n"
+            + "}\n",
+        "import \"dns.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dns_u16([255, 255], 0));\n"
+            + "  println(dns_u16([0, 0], 0));\n"
+            + "  println(dns_u16([1], 0));\n"
+            + "}\n",
+        "import \"dns.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dns_qtype_name(2));\n"
+            + "  println(dns_qtype_name(5));\n"
+            + "  println(dns_qtype_name(6));\n"
+            + "  println(dns_qtype_name(15));\n"
+            + "  println(dns_qtype_name(28));\n"
+            + "  println(dns_qtype_name(99));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "1234\n"
+            + "true\n"
+            + "true\n"
+            + "1\n"
+            + "2\n"
+            + "0\n",
+        "NOERROR\n"
+            + "NXDOMAIN\n"
+            + "REFUSED\n"
+            + "unknown\n",
+        "1\n"
+            + "97\n"
+            + "1\n"
+            + "98\n"
+            + "0\n"
+            + "5\n"
+            + "3\n"
+            + "97\n"
+            + "46\n"
+            + "98\n",
+        "-1\n"
+            + "0\n",
+        "65535\n"
+            + "0\n"
+            + "-1\n",
+        "NS\n"
+            + "CNAME\n"
+            + "SOA\n"
+            + "MX\n"
+            + "AAAA\n"
+            + "unknown\n"
+    ],
+        [
+        "encode_name with an empty name fails",
+        "a_record with 3 bytes fails",
+        "header with id 65536 fails"
+    ],
+        [
+        "import \"dns.fg\";\n"
+            + "fn main() {\n"
+            + "  let enc = dns_encode_name([]);\n"
+            + "  println(len(enc));\n"
+            + "}\n",
+        "import \"dns.fg\";\n"
+            + "fn main() {\n"
+            + "  let ip = dns_a_record([1, 2, 3]);\n"
+            + "  println(len(ip));\n"
+            + "}\n",
+        "import \"dns.fg\";\n"
+            + "fn main() {\n"
+            + "  let h = dns_header(65536, false, 0, true, 1, 0);\n"
+            + "  println(len(h));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/dns.fg",
+        "examples/dns_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_dns_v1() { return 0; }
+    return 1;
+}

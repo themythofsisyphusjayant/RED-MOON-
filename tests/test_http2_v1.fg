@@ -1,0 +1,173 @@
+// Top-500 #203: HTTP/2 and HTTP/3 framing v1 (tests/test_http2_v1.fg).
+// Pure Qasida in forge_lang/stdlib/http2.fg: HTTP/2 frame
+// encoding over [int] byte arrays — the 9-byte header
+// (24-bit length, type, flags, 31-bit stream id) plus
+// SETTINGS entries. All expected values were hand-computed
+// before the first Qasida run; the demo output was
+// cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261202/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_http2_v1.py (210 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_http2_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_http2_v1() -> bool {
+    return mt_run(
+        "http2", "examples/http2_demo.fg",
+        "9\n"
+        + "0\n"
+        + "0\n"
+        + "true\n"
+        + "SETTINGS\n"
+        + "0\n"
+        + "12\n"
+        + "true\n"
+        + "HEADERS\n"
+        + "5\n"
+        + "3\n"
+        + "10\n"
+        + "30\n"
+        + "true\n"
+        + "false\n"
+        + "unknown\n"
+        + "false\n"
+        + "100\n"
+        + "65535\n"
+        + "-1\n",
+        [
+        "encode/decode round-trips a DATA frame",
+        "the stream id is 31-bit",
+        "u24 and u32 read big-endian",
+        "settings entries round-trip",
+        "decode rejects short and length-mismatched frames",
+        "control frames and type names"
+    ],
+        [
+        "import \"http2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f = h2_encode(0, 1, 7, [65, 66]);\n"
+            + "  let d = h2_decode(f);\n"
+            + "  println(d.ok);\n"
+            + "  println(d.len);\n"
+            + "  println(d.typ);\n"
+            + "  println(d.flags);\n"
+            + "  println(d.sid);\n"
+            + "  println(d.payload[0]);\n"
+            + "  println(d.payload[1]);\n"
+            + "}\n",
+        "import \"http2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f = h2_encode(4, 0, 2147483647, []);\n"
+            + "  println(h2_decode(f).sid);\n"
+            + "}\n",
+        "import \"http2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(h2_u24([1, 2, 3], 0));\n"
+            + "  println(h2_u32([1, 2, 3, 4], 0));\n"
+            + "  println(h2_u24([1, 2], 0));\n"
+            + "  println(h2_u32([1, 2, 3], 0));\n"
+            + "}\n",
+        "import \"http2.fg\";\n"
+            + "fn main() {\n"
+            + "  let e1 = h2_settings_entry(1, 4096);\n"
+            + "  let e2 = h2_settings_entry(6, 100);\n"
+            + "  let mut p: [int] = [];\n"
+            + "  push(p, e1[0]);\n"
+            + "  push(p, e1[1]);\n"
+            + "  push(p, e1[2]);\n"
+            + "  push(p, e1[3]);\n"
+            + "  push(p, e1[4]);\n"
+            + "  push(p, e1[5]);\n"
+            + "  push(p, e2[0]);\n"
+            + "  push(p, e2[1]);\n"
+            + "  push(p, e2[2]);\n"
+            + "  push(p, e2[3]);\n"
+            + "  push(p, e2[4]);\n"
+            + "  push(p, e2[5]);\n"
+            + "  println(h2_settings_get(p, 1));\n"
+            + "  println(h2_settings_get(p, 6));\n"
+            + "  println(h2_settings_get(p, 2));\n"
+            + "}\n",
+        "import \"http2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(h2_decode([0, 0, 0]).ok);\n"
+            + "  println(h2_decode([0, 0, 2, 0, 0, 0, 0, 0, 0, 65]).ok);\n"
+            + "  println(h2_decode([0, 0, 0, 0, 0, 0, 0, 0, 0]).ok);\n"
+            + "}\n",
+        "import \"http2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(h2_is_control(6));\n"
+            + "  println(h2_is_control(0));\n"
+            + "  println(h2_type_name(0));\n"
+            + "  println(h2_type_name(3));\n"
+            + "  println(h2_type_name(7));\n"
+            + "  println(h2_type_name(9));\n"
+            + "  println(h2_type_name(5));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "2\n"
+            + "0\n"
+            + "1\n"
+            + "7\n"
+            + "65\n"
+            + "66\n",
+        "2147483647\n",
+        "66051\n"
+            + "16909060\n"
+            + "-1\n"
+            + "-1\n",
+        "4096\n"
+            + "100\n"
+            + "-1\n",
+        "false\n"
+            + "false\n"
+            + "true\n",
+        "true\n"
+            + "false\n"
+            + "DATA\n"
+            + "RST_STREAM\n"
+            + "GOAWAY\n"
+            + "CONTINUATION\n"
+            + "PUSH_PROMISE\n"
+    ],
+        [
+        "encode with type 10 fails",
+        "encode with a negative stream id fails",
+        "encode with flags 256 fails"
+    ],
+        [
+        "import \"http2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f = h2_encode(10, 0, 0, []);\n"
+            + "  println(len(f));\n"
+            + "}\n",
+        "import \"http2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f = h2_encode(0, 0, 0 - 1, []);\n"
+            + "  println(len(f));\n"
+            + "}\n",
+        "import \"http2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f = h2_encode(0, 256, 0, []);\n"
+            + "  println(len(f));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/http2.fg",
+        "examples/http2_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_http2_v1() { return 0; }
+    return 1;
+}

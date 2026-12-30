@@ -1,0 +1,178 @@
+// Top-500 #2: LU decomposition with partial pivoting (tests/test_lu_v1.fg).
+// LU decomposition over nested [[float]] matrices, pure Qasida in
+// forge_lang/stdlib/lu.fg: lu_solve solves Ax = b, lu_det returns the
+// determinant (sign from row swaps), lu_factor returns the combined
+// LU matrix (L strictly below the diagonal with a unit diagonal
+// implied, U on and above it). Partial pivoting picks the
+// largest-magnitude pivot per column, so a zero leading pivot is
+// fine for a nonsingular matrix. lu_solve fails on singular or
+// non-square systems; lu_det returns 0.0 for a singular matrix;
+// lu_factor fails on singular input. Every expected value below was
+// hand-computed with an independent plain-Python replica (cross-
+// checked against numpy) before the first Qasida run.
+//
+// Converted from tests/test_lu_v1.py (184 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs,
+// stderr needles, fmt files, compiler choice, and
+// assertions, run by the variant entry point of
+// the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_lu_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_lu_v1() -> bool {
+    return mt_run_variant(
+        "lu", "examples/lu_demo.fg",
+        "1\n"
+        + "3\n"
+        + "2\n"
+        + "3\n"
+        + "-1\n"
+        + "5\n"
+        + "-1\n"
+        + "2\n"
+        + "1\n"
+        + "0.5\n"
+        + "2.5\n",
+        [
+        "solve needs pivoting: first pivot is 0",
+        "det sign flip from a row swap",
+        "1x1 system: solve and det",
+        "identity solve returns b unchanged",
+        "lu_factor with a row swap: multipliers below the diagonal",
+        "det of a 3x3 with no swaps",
+        "3x3 solve with a first-column pivot swap",
+        "det of a singular matrix is 0, not a fail"
+    ],
+        [
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[0.0, 2.0], [1.0, 1.0]];\n"
+            + "  let x: [float] = lu_solve(a, [4.0, 3.0]);\n"
+            + "  println(x[0]);\n"
+            + "  println(x[1]);\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[1.0, 2.0], [3.0, 4.0]];\n"
+            + "  println(lu_det(a));\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[5.0]];\n"
+            + "  let x: [float] = lu_solve(a, [10.0]);\n"
+            + "  println(x[0]);\n"
+            + "  println(lu_det(a));\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];\n"
+            + "  let x: [float] = lu_solve(a, [7.0, 8.0, 9.0]);\n"
+            + "  println(x[0]);\n"
+            + "  println(x[1]);\n"
+            + "  println(x[2]);\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[1.0, 2.0], [3.0, 4.0]];\n"
+            + "  let f: [[float]] = lu_factor(a);\n"
+            + "  println(f[0][0]);\n"
+            + "  println(f[0][1]);\n"
+            + "  println(f[1][0]);\n"
+            + "  println(f[1][1]);\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[6.0, 1.0, 1.0], [4.0, -2.0, 5.0], [2.0, 8.0, 7.0]];\n"
+            + "  println(lu_det(a));\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[2.0, 1.0, 1.0], [4.0, -6.0, 0.0], [-2.0, 7.0, 2.0]];\n"
+            + "  let x: [float] = lu_solve(a, [4.0, -2.0, 7.0]);\n"
+            + "  println(x[0]);\n"
+            + "  println(x[1]);\n"
+            + "  println(x[2]);\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[1.0, 2.0], [2.0, 4.0]];\n"
+            + "  println(lu_det(a));\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "2\n",
+        "-2\n",
+        "2\n"
+            + "5\n",
+        "7\n"
+            + "8\n"
+            + "9\n",
+        "3\n"
+            + "4\n"
+            + "0.333333\n"
+            + "0.666667\n",
+        "-306\n",
+        "1\n"
+            + "1\n"
+            + "1\n",
+        "0\n"
+    ],
+        [
+        "singular solve fails",
+        "non-square solve fails",
+        "non-square det fails",
+        "singular factor fails",
+        "b of the wrong length fails"
+    ],
+        [
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[1.0, 2.0], [2.0, 4.0]];\n"
+            + "  let x: [float] = lu_solve(a, [1.0, 2.0]);\n"
+            + "  println(x[0]);\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];\n"
+            + "  let x: [float] = lu_solve(a, [1.0, 2.0]);\n"
+            + "  println(x[0]);\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];\n"
+            + "  println(lu_det(a));\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[1.0, 2.0], [2.0, 4.0]];\n"
+            + "  let f: [[float]] = lu_factor(a);\n"
+            + "  println(f[0][0]);\n"
+            + "}\n",
+        "import \"lu.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [[float]] = [[1.0, 0.0], [0.0, 1.0]];\n"
+            + "  let x: [float] = lu_solve(a, [1.0, 2.0, 3.0]);\n"
+            + "  println(x[0]);\n"
+            + "}\n"
+    ],
+        [
+        "lu_solve: singular matrix",
+        "lu: matrix must be square",
+        "lu: matrix must be square",
+        "lu_factor: singular matrix",
+        "lu_solve: b has wrong length"
+    ],
+        [
+        "forge_lang/stdlib/lu.fg",
+        "examples/lu_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_lu_v1() { return 0; }
+    return 1;
+}

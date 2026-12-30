@@ -1,0 +1,207 @@
+// Top-500 #211: MQTT and AMQP messaging v1 (tests/test_mqtt_v1.fg).
+// Pure Qasida in forge_lang/stdlib/mqtt.fg: MQTT packets
+// (v3.1.1) over [int] byte arrays — the fixed header with
+// remaining-length varint, UTF-8 string fields, and
+// builders for CONNECT and PUBLISH. All expected values
+// were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python
+// replica in
+// ~/workspace/blackmoon-iso/daily-20261202/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_mqtt_v1.py (220 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_mqtt_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_mqtt_v1() -> bool {
+    return mt_run(
+        "mqtt", "examples/mqtt_demo.fg",
+        "1\n"
+        + "0\n"
+        + "2\n"
+        + "193\n"
+        + "2\n"
+        + "321\n"
+        + "2\n"
+        + "4\n"
+        + "48\n"
+        + "2\n"
+        + "true\n"
+        + "PUBLISH\n"
+        + "0\n"
+        + "65\n"
+        + "66\n"
+        + "16\n"
+        + "true\n"
+        + "CONNECT\n"
+        + "14\n"
+        + "9\n"
+        + "true\n"
+        + "PUBLISH\n"
+        + "7\n"
+        + "PINGREQ\n"
+        + "unknown\n"
+        + "false\n",
+        [
+        "remaining-length varints round-trip",
+        "encode/decode round-trips a PUBLISH",
+        "utf8 prefixes the length",
+        "connect builds a valid packet",
+        "publish with qos 1 adds a packet id",
+        "type names",
+        "decode rejects a truncated packet"
+    ],
+        [
+        "import \"mqtt.fg\";\n"
+            + "fn main() {\n"
+            + "  println(mqtt_remaining_decode(mqtt_remaining_len(0), 0).0);\n"
+            + "  println(mqtt_remaining_decode(mqtt_remaining_len(127), 0).0);\n"
+            + "  println(mqtt_remaining_decode(mqtt_remaining_len(128), 0).0);\n"
+            + "  println(mqtt_remaining_decode(mqtt_remaining_len(16384), 0).0);\n"
+            + "  println(len(mqtt_remaining_len(128)));\n"
+            + "  println(len(mqtt_remaining_len(16384)));\n"
+            + "}\n",
+        "import \"mqtt.fg\";\n"
+            + "fn main() {\n"
+            + "  let p = mqtt_encode(3, 2, [1, 2]);\n"
+            + "  let d = mqtt_decode(p);\n"
+            + "  println(d.ok);\n"
+            + "  println(d.typ);\n"
+            + "  println(d.flags);\n"
+            + "  println(d.len);\n"
+            + "  println(d.payload[0]);\n"
+            + "  println(d.payload[1]);\n"
+            + "}\n",
+        "import \"mqtt.fg\";\n"
+            + "fn main() {\n"
+            + "  let u = mqtt_utf8([65, 66]);\n"
+            + "  println(u[0]);\n"
+            + "  println(u[1]);\n"
+            + "  println(u[2]);\n"
+            + "  println(u[3]);\n"
+            + "}\n",
+        "import \"mqtt.fg\";\n"
+            + "fn main() {\n"
+            + "  let c = mqtt_connect([120]);\n"
+            + "  println(len(c));\n"
+            + "  let d = mqtt_decode(c);\n"
+            + "  println(d.ok);\n"
+            + "  println(d.typ);\n"
+            + "  println(d.len);\n"
+            + "  println(d.payload[0]);\n"
+            + "  println(d.payload[1]);\n"
+            + "}\n",
+        "import \"mqtt.fg\";\n"
+            + "fn main() {\n"
+            + "  let p = mqtt_publish([116], [109], 1);\n"
+            + "  println(len(p));\n"
+            + "  let d = mqtt_decode(p);\n"
+            + "  println(d.ok);\n"
+            + "  println(d.typ);\n"
+            + "  println(d.flags);\n"
+            + "  println(d.len);\n"
+            + "  println(d.payload[0]);\n"
+            + "  println(d.payload[1]);\n"
+            + "  println(d.payload[2]);\n"
+            + "  println(d.payload[3]);\n"
+            + "  println(d.payload[4]);\n"
+            + "  println(d.payload[5]);\n"
+            + "}\n",
+        "import \"mqtt.fg\";\n"
+            + "fn main() {\n"
+            + "  println(mqtt_type_name(1));\n"
+            + "  println(mqtt_type_name(2));\n"
+            + "  println(mqtt_type_name(4));\n"
+            + "  println(mqtt_type_name(8));\n"
+            + "  println(mqtt_type_name(9));\n"
+            + "  println(mqtt_type_name(13));\n"
+            + "  println(mqtt_type_name(14));\n"
+            + "  println(mqtt_type_name(0));\n"
+            + "}\n",
+        "import \"mqtt.fg\";\n"
+            + "fn main() {\n"
+            + "  println(mqtt_decode([48, 3, 65]).ok);\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "127\n"
+            + "128\n"
+            + "16384\n"
+            + "2\n"
+            + "3\n",
+        "true\n"
+            + "3\n"
+            + "2\n"
+            + "2\n"
+            + "1\n"
+            + "2\n",
+        "0\n"
+            + "2\n"
+            + "65\n"
+            + "66\n",
+        "15\n"
+            + "true\n"
+            + "1\n"
+            + "13\n"
+            + "0\n"
+            + "4\n",
+        "8\n"
+            + "true\n"
+            + "3\n"
+            + "2\n"
+            + "6\n"
+            + "0\n"
+            + "1\n"
+            + "116\n"
+            + "0\n"
+            + "1\n"
+            + "109\n",
+        "CONNECT\n"
+            + "CONNACK\n"
+            + "PUBACK\n"
+            + "SUBSCRIBE\n"
+            + "SUBACK\n"
+            + "PINGRESP\n"
+            + "DISCONNECT\n"
+            + "unknown\n",
+        "false\n"
+    ],
+        [
+        "encode with type 0 fails",
+        "encode with flags 16 fails",
+        "publish with qos 3 fails"
+    ],
+        [
+        "import \"mqtt.fg\";\n"
+            + "fn main() {\n"
+            + "  let p = mqtt_encode(0, 0, []);\n"
+            + "  println(len(p));\n"
+            + "}\n",
+        "import \"mqtt.fg\";\n"
+            + "fn main() {\n"
+            + "  let p = mqtt_encode(3, 16, []);\n"
+            + "  println(len(p));\n"
+            + "}\n",
+        "import \"mqtt.fg\";\n"
+            + "fn main() {\n"
+            + "  let p = mqtt_publish([116], [109], 3);\n"
+            + "  println(len(p));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/mqtt.fg",
+        "examples/mqtt_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_mqtt_v1() { return 0; }
+    return 1;
+}

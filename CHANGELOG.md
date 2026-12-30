@@ -8,6 +8,35 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The variant-main stdlib test files and a safe
+  subset of the systems exact-template files are
+  now Qasida-only (batch 4): 20 more stdlib tests
+  (json3, schemavalidate, randchoice, logging,
+  huff, lu, knn, rat, retry, polyfit, pcap,
+  pagetable, dtb, mqtt, http2, websocket, dns,
+  grpc, dma, stun) move from
+  `tests/test_<name>_v1.py` (4,471 Python lines,
+  deleted, no launcher) to
+  `tests/test_<name>_v1.fg` data files (4,166
+  lines) run by the shared Qasida harness
+  `forge_lang/tools_qasida/migtest_harness.fg`,
+  which gains a variant entry point
+  (`mt_run_variant`) preserving each variant
+  file's own compiler choice, FAIL stderr
+  needles, and extra checks (json3 temp-copy fmt
+  plus real-files-unchanged, randchoice
+  big32/wasm reject) instead of strengthening
+  them to the shared template; the systems files
+  use the unchanged template entry point. The
+  systems subset is the exact-template
+  protocol/format/state files with no live
+  network, OS, timing, signal, sleep, syscall,
+  or panic semantics in their cases. 433 checks,
+  all PASS through the selective runner in 5
+  partitions (`ulimit -s 65536`). 256
+  `tests/test_*.py` files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - The remaining exact-template stdlib test files
   are now Qasida-only (batch 3): 44 more stdlib
   tests (rle, roman, ean13, quotedprintable, fnv1a,
@@ -32,7 +61,11 @@ without a major version bump (see docs/STABILITY.md).
   the systems/network/timing/safety-adjacent
   group and the variant-main group, which are
   left for their own slices. 276
-  `tests/test_*.py` files remain. Limits are in
+  `tests/test_*.py` files remain. The fmt checks
+  also normalized
+  `forge_lang/stdlib/schemavalidate.fg` and
+  `forge_lang/stdlib/pcap.fg` (one blank line
+  each); those are included. Limits are in
   `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 
 - The next largest safe batch of individual test

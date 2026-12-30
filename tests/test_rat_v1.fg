@@ -1,0 +1,156 @@
+// Top-500 #7: exact rational arithmetic v1 (tests/test_rat_v1.fg).
+// Exact rationals in forge_lang/stdlib/rat.fg: a Rat is a struct
+// of two ints, always stored reduced with a positive denominator
+// (the sign lives on the numerator), so equal values always have
+// identical fields and rat_eq is a plain field comparison.
+// rat_new with den=0 and rat_div by a zero rational fail;
+// everything else is a value. Native-only reasoning in v1 is
+// not needed: structs with int fields need no tuple support, so
+// there is no big32/WASM rejection gate here.
+//
+// Converted from tests/test_rat_v1.py (182 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs,
+// stderr needles, fmt files, compiler choice, and
+// assertions, run by the variant entry point of
+// the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_rat_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_rat_v1() -> bool {
+    return mt_run_variant(
+        "rat", "examples/rat_demo.fg",
+        "1/2 + 1/3 = 5/6\n"
+        + "2/3 * 3/4 = 1/2\n"
+        + "1/2 - 1/3 = 1/6\n"
+        + "3/4 / 1/2 = 3/2\n"
+        + "2/4 = 1/2\n"
+        + "-1/-2 = 1/2\n"
+        + "1/2 == 1/3:\n"
+        + "false\n"
+        + "cmp 1/2 vs 1/3:\n"
+        + "1\n"
+        + "cmp 1/3 vs 1/2:\n"
+        + "-1\n"
+        + "cmp 1/2 vs 2/4:\n"
+        + "0\n"
+        + "6/3 = 2\n"
+        + "1/2 as float:\n"
+        + "0.5\n",
+        [
+        "negative denominators normalize to the numerator",
+        "zero numerator is 0, whatever the denominator",
+        "large reduction: 100/250 is 2/5, 99/33 is 3",
+        "cmp of equal values made differently",
+        "chained arithmetic stays exact",
+        "to_float on exact binary fractions"
+    ],
+        [
+        "import \"rat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rat_to_string(rat_new(1, -3)));\n"
+            + "  println(rat_to_string(rat_new(-2, -3)));\n"
+            + "  println(rat_to_string(rat_new(3, -6)));\n"
+            + "  println(rat_to_string(rat_new(-5, 1)));\n"
+            + "}\n",
+        "import \"rat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rat_to_string(rat_new(0, 5)));\n"
+            + "  println(rat_to_string(rat_new(0, -7)));\n"
+            + "  println(rat_to_string(rat_add(rat_new(0, 5), rat_new(1, 2))));\n"
+            + "  println(rat_to_string(rat_mul(rat_new(0, 3), rat_new(7, 8))));\n"
+            + "}\n",
+        "import \"rat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rat_to_string(rat_new(100, 250)));\n"
+            + "  println(rat_to_string(rat_new(99, 33)));\n"
+            + "  println(rat_to_string(rat_new(1000, 4000)));\n"
+            + "  println(rat_to_string(rat_new(17, 34)));\n"
+            + "}\n",
+        "import \"rat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rat_eq(rat_new(1, 2), rat_new(2, 4)));\n"
+            + "  println(rat_cmp(rat_new(1, 2), rat_new(2, 4)));\n"
+            + "  println(rat_eq(rat_new(3, 6), rat_new(1, 2)));\n"
+            + "  println(rat_eq(rat_new(1, 2), rat_new(1, 3)));\n"
+            + "  println(rat_cmp(rat_new(3, 4), rat_new(2, 3)));\n"
+            + "  println(rat_cmp(rat_new(1, 3), rat_new(1, 2)));\n"
+            + "}\n",
+        "import \"rat.fg\";\n"
+            + "fn main() {\n"
+            + "  let s = rat_add(rat_add(rat_new(1, 2), rat_new(1, 3)), rat_new(1, 6));\n"
+            + "  println(rat_to_string(s));\n"
+            + "  println(rat_to_string(rat_sub(rat_new(5, 6), rat_new(1, 2))));\n"
+            + "  println(rat_to_string(rat_mul(rat_new(-2, 3), rat_new(3, 4))));\n"
+            + "  println(rat_to_string(rat_div(rat_new(1, 2), rat_new(2, 1))));\n"
+            + "  println(rat_to_string(rat_sub(rat_new(7, 3), rat_new(1, 3))));\n"
+            + "  println(rat_to_string(rat_mul(rat_new(2, 5), rat_new(5, 2))));\n"
+            + "}\n",
+        "import \"rat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rat_to_float(rat_new(3, 2)));\n"
+            + "  println(rat_to_float(rat_new(1, 4)));\n"
+            + "  println(rat_to_float(rat_new(-1, 2)));\n"
+            + "  println(rat_to_float(rat_new(1, 3)));\n"
+            + "}\n"
+    ],
+        [
+        "-1/3\n"
+            + "2/3\n"
+            + "-1/2\n"
+            + "-5\n",
+        "0\n"
+            + "0\n"
+            + "1/2\n"
+            + "0\n",
+        "2/5\n"
+            + "3\n"
+            + "1/4\n"
+            + "1/2\n",
+        "true\n"
+            + "0\n"
+            + "true\n"
+            + "false\n"
+            + "1\n"
+            + "-1\n",
+        "1\n"
+            + "1/3\n"
+            + "-1/2\n"
+            + "1/4\n"
+            + "2\n"
+            + "1\n",
+        "1.5\n"
+            + "0.25\n"
+            + "-0.5\n"
+            + "0.333333\n"
+    ],
+        [
+        "rat_div by a zero rational fails",
+        "rat_new with a zero denominator fails"
+    ],
+        [
+        "import \"rat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rat_to_string(rat_div(rat_new(1, 2), rat_new(0, 1))));\n"
+            + "}\n",
+        "import \"rat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rat_to_string(rat_new(1, 0)));\n"
+            + "}\n"
+    ],
+        [
+        "",
+        ""
+    ],
+        [
+        "forge_lang/stdlib/rat.fg",
+        "examples/rat_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_rat_v1() { return 0; }
+    return 1;
+}

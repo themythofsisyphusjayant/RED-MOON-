@@ -1,0 +1,184 @@
+// Top-500 #88: device-tree parsing v1 (tests/test_dtb_v1.fg).
+// Pure Qasida in forge_lang/stdlib/dtb.fg: FDT header parse,
+// structure-block token walk, node/property lookup by byte
+// name, u32 property reads. The fixture DTB (root with
+// #address-cells=2, #size-cells=1; child "cpu" with reg=7)
+// was built by the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261201/replica_dtb.py,
+// which also produced every expected value below. Every
+// case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_dtb_v1.py (216 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_dtb_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_dtb_v1() -> bool {
+    return mt_run(
+        "dtb", "examples/dtb_demo.fg",
+        "true\n"
+        + "17\n"
+        + "163\n"
+        + "56\n"
+        + "132\n"
+        + "2\n"
+        + "3\n"
+        + "true\n"
+        + "2\n"
+        + "true\n"
+        + "7\n"
+        + "false\n"
+        + "0\n",
+        [
+        "u32be reads big-endian, 0 out of range",
+        "bad magic rejected",
+        "short buffer rejected",
+        "find_prop reports value offset and length",
+        "prop_u32 missing returns false, root cells read back",
+        "corrupt structure token fails the count with -1"
+    ],
+        [
+        "import \"dtb.fg\";\n"
+            + "fn main() {\n"
+            + "  let b: [int] = [\n"
+            + "    208, 13, 254, 237, 0, 0, 0, 163, 0, 0, 0, 56, 0, 0, 0, 132,\n"
+            + "    0, 0, 0, 40, 0, 0, 0, 17, 0, 0, 0, 16, 0, 0, 0, 0,\n"
+            + "    0, 0, 0, 31, 0, 0, 0, 76, 0, 0, 0, 0, 0, 0, 0, 0,\n"
+            + "    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,\n"
+            + "    0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 2,\n"
+            + "    0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 15, 0, 0, 0, 1,\n"
+            + "    0, 0, 0, 1, 99, 112, 117, 0, 0, 0, 0, 3, 0, 0, 0, 4,\n"
+            + "    0, 0, 0, 27, 0, 0, 0, 7, 0, 0, 0, 2, 0, 0, 0, 2,\n"
+            + "    0, 0, 0, 9, 35, 97, 100, 100, 114, 101, 115, 115, 45, 99, 101, 108,\n"
+            + "    108, 115, 0, 35, 115, 105, 122, 101, 45, 99, 101, 108, 108, 115, 0, 114,\n"
+            + "    101, 103, 0\n"
+            + "];\n"
+            + "  println(dtb_u32be(b, 0));\n"
+            + "  println(dtb_u32be(b, 4));\n"
+            + "  println(dtb_u32be(b, 20));\n"
+            + "  println(dtb_u32be(b, 1000));\n"
+            + "  println(dtb_u32be(b, 0 - 4));\n"
+            + "}\n",
+        "import \"dtb.fg\";\n"
+            + "fn main() {\n"
+            + "  let b: [int] = [0, 13, 254, 237, 0, 0, 0, 163];\n"
+            + "  println(dtb_parse(b).0);\n"
+            + "  println(dtb_magic_ok(b));\n"
+            + "  let c: [int] = [208, 13, 254, 237];\n"
+            + "  println(dtb_magic_ok(c));\n"
+            + "}\n",
+        "import \"dtb.fg\";\n"
+            + "fn main() {\n"
+            + "  let b: [int] = [208, 13];\n"
+            + "  println(dtb_parse(b).0);\n"
+            + "  println(dtb_parse([]).0);\n"
+            + "}\n",
+        "import \"dtb.fg\";\n"
+            + "fn main() {\n"
+            + "  let b: [int] = [\n"
+            + "    208, 13, 254, 237, 0, 0, 0, 163, 0, 0, 0, 56, 0, 0, 0, 132,\n"
+            + "    0, 0, 0, 40, 0, 0, 0, 17, 0, 0, 0, 16, 0, 0, 0, 0,\n"
+            + "    0, 0, 0, 31, 0, 0, 0, 76, 0, 0, 0, 0, 0, 0, 0, 0,\n"
+            + "    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,\n"
+            + "    0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 2,\n"
+            + "    0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 15, 0, 0, 0, 1,\n"
+            + "    0, 0, 0, 1, 99, 112, 117, 0, 0, 0, 0, 3, 0, 0, 0, 4,\n"
+            + "    0, 0, 0, 27, 0, 0, 0, 7, 0, 0, 0, 2, 0, 0, 0, 2,\n"
+            + "    0, 0, 0, 9, 35, 97, 100, 100, 114, 101, 115, 115, 45, 99, 101, 108,\n"
+            + "    108, 115, 0, 35, 115, 105, 122, 101, 45, 99, 101, 108, 108, 115, 0, 114,\n"
+            + "    101, 103, 0\n"
+            + "];\n"
+            + "  let p = dtb_parse(b);\n"
+            + "  let d: Dtb = p.1;\n"
+            + "  let a = dtb_find_prop(b, d, [], [35, 115, 105, 122, 101, 45, 99, 101, 108, 108, 115]);\n"
+            + "  println(a.0);\n"
+            + "  println(a.1);\n"
+            + "  println(a.2);\n"
+            + "  let r = dtb_find_prop(b, d, [99, 112, 117], [114, 101, 103]);\n"
+            + "  println(r.0);\n"
+            + "  println(r.1);\n"
+            + "  println(r.2);\n"
+            + "  let m = dtb_find_prop(b, d, [99, 112, 117], [109, 105, 115, 115, 105, 110, 103]);\n"
+            + "  println(m.0);\n"
+            + "  println(m.1);\n"
+            + "  println(m.2);\n"
+            + "}\n",
+        "import \"dtb.fg\";\n"
+            + "fn main() {\n"
+            + "  let b: [int] = [\n"
+            + "    208, 13, 254, 237, 0, 0, 0, 163, 0, 0, 0, 56, 0, 0, 0, 132,\n"
+            + "    0, 0, 0, 40, 0, 0, 0, 17, 0, 0, 0, 16, 0, 0, 0, 0,\n"
+            + "    0, 0, 0, 31, 0, 0, 0, 76, 0, 0, 0, 0, 0, 0, 0, 0,\n"
+            + "    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,\n"
+            + "    0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 2,\n"
+            + "    0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 15, 0, 0, 0, 1,\n"
+            + "    0, 0, 0, 1, 99, 112, 117, 0, 0, 0, 0, 3, 0, 0, 0, 4,\n"
+            + "    0, 0, 0, 27, 0, 0, 0, 7, 0, 0, 0, 2, 0, 0, 0, 2,\n"
+            + "    0, 0, 0, 9, 35, 97, 100, 100, 114, 101, 115, 115, 45, 99, 101, 108,\n"
+            + "    108, 115, 0, 35, 115, 105, 122, 101, 45, 99, 101, 108, 108, 115, 0, 114,\n"
+            + "    101, 103, 0\n"
+            + "];\n"
+            + "  let p = dtb_parse(b);\n"
+            + "  let d: Dtb = p.1;\n"
+            + "  let s = dtb_prop_u32(b, d, [], [35, 115, 105, 122, 101, 45, 99, 101, 108, 108, 115]);\n"
+            + "  println(s.0);\n"
+            + "  println(s.1);\n"
+            + "  let m = dtb_prop_u32(b, d, [99, 112, 117], [109, 105, 115, 115, 105, 110, 103]);\n"
+            + "  println(m.0);\n"
+            + "  println(m.1);\n"
+            + "}\n",
+        "import \"dtb.fg\";\n"
+            + "fn main() {\n"
+            + "  let b: [int] = [208, 13, 254, 237, 0, 0, 0, 64, 0, 0, 0, 56, 0, 0, 0, 64, 0, 0, 0, 40, 0, 0, 0, 17, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 77, 0, 0, 0, 0];\n"
+            + "  let p = dtb_parse(b);\n"
+            + "  println(p.0);\n"
+            + "  let d: Dtb = p.1;\n"
+            + "  println(dtb_count_nodes(b, d));\n"
+            + "  println(dtb_count_props(b, d));\n"
+            + "}\n"
+    ],
+        [
+        "3490578157\n"
+            + "163\n"
+            + "17\n"
+            + "0\n"
+            + "0\n",
+        "false\n"
+            + "false\n"
+            + "true\n",
+        "false\n"
+            + "false\n",
+        "true\n"
+            + "92\n"
+            + "4\n"
+            + "true\n"
+            + "116\n"
+            + "4\n"
+            + "false\n"
+            + "0\n"
+            + "0\n",
+        "true\n"
+            + "1\n"
+            + "false\n"
+            + "0\n",
+        "true\n"
+            + "-1\n"
+            + "-1\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/dtb.fg",
+        "examples/dtb_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_dtb_v1() { return 0; }
+    return 1;
+}

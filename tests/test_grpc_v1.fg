@@ -1,0 +1,172 @@
+// Top-500 #210: gRPC and protobuf RPC v1 (tests/test_grpc_v1.fg).
+// Pure Qasida in forge_lang/stdlib/grpc.fg: gRPC over the
+// protobuf wire format (#226) — the 5-byte message frame
+// (1 compression byte + 4-byte big-endian length), the 17
+// status codes, and a method registry. All expected values
+// were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python
+// replica in
+// ~/workspace/blackmoon-iso/daily-20261202/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_grpc_v1.py (203 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_grpc_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_grpc_v1() -> bool {
+    return mt_run(
+        "grpc", "examples/grpc_demo.fg",
+        "8\n"
+        + "0\n"
+        + "3\n"
+        + "3\n"
+        + "true\n"
+        + "false\n"
+        + "3\n"
+        + "1\n"
+        + "3\n"
+        + "OK\n"
+        + "NOT_FOUND\n"
+        + "UNAVAILABLE\n"
+        + "unknown\n"
+        + "/greeter/SayHello\n"
+        + "true\n"
+        + "false\n"
+        + "true\n"
+        + "2\n"
+        + "true\n"
+        + "false\n"
+        + "false\n"
+        + "false\n",
+        [
+        "a frame round-trips",
+        "an empty message frames",
+        "status names cover the table",
+        "the registry dedupes and counts",
+        "parse rejects short, mismatched and compressed frames",
+        "paths join with slashes"
+    ],
+        [
+        "import \"grpc.fg\";\n"
+            + "fn main() {\n"
+            + "  let f = grpc_frame([9, 8, 7]);\n"
+            + "  println(len(f));\n"
+            + "  let m = grpc_parse(f);\n"
+            + "  println(m.ok);\n"
+            + "  println(m.len);\n"
+            + "  println(m.data[0]);\n"
+            + "  println(m.data[2]);\n"
+            + "  println(grpc_frame_len(f));\n"
+            + "}\n",
+        "import \"grpc.fg\";\n"
+            + "fn main() {\n"
+            + "  let f = grpc_frame([]);\n"
+            + "  println(len(f));\n"
+            + "  let m = grpc_parse(f);\n"
+            + "  println(m.ok);\n"
+            + "  println(m.len);\n"
+            + "  println(len(m.data));\n"
+            + "}\n",
+        "import \"grpc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(grpc_status_name(0));\n"
+            + "  println(grpc_status_name(1));\n"
+            + "  println(grpc_status_name(2));\n"
+            + "  println(grpc_status_name(3));\n"
+            + "  println(grpc_status_name(4));\n"
+            + "  println(grpc_status_name(5));\n"
+            + "  println(grpc_status_name(6));\n"
+            + "  println(grpc_status_name(7));\n"
+            + "  println(grpc_status_name(8));\n"
+            + "  println(grpc_status_name(9));\n"
+            + "  println(grpc_status_name(10));\n"
+            + "  println(grpc_status_name(11));\n"
+            + "  println(grpc_status_name(12));\n"
+            + "  println(grpc_status_name(13));\n"
+            + "  println(grpc_status_name(14));\n"
+            + "  println(grpc_status_name(15));\n"
+            + "  println(grpc_status_name(16));\n"
+            + "}\n",
+        "import \"grpc.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut r: GrpcRegistry = grpc_registry_new();\n"
+            + "  let a = grpc_register(r, \"a\", \"b\");\n"
+            + "  println(a.0);\n"
+            + "  r = a.1;\n"
+            + "  let b = grpc_register(r, \"a\", \"b\");\n"
+            + "  println(b.0);\n"
+            + "  let c = grpc_register(r, \"a\", \"c\");\n"
+            + "  println(c.0);\n"
+            + "  r = c.1;\n"
+            + "  println(grpc_count(r));\n"
+            + "  println(grpc_lookup(r, \"a\", \"b\"));\n"
+            + "  println(grpc_lookup(r, \"a\", \"d\"));\n"
+            + "}\n",
+        "import \"grpc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(grpc_parse([0, 0, 0]).ok);\n"
+            + "  println(grpc_parse([0, 0, 0, 0, 3, 1, 2]).ok);\n"
+            + "  println(grpc_parse([1, 0, 0, 0, 0]).ok);\n"
+            + "}\n",
+        "import \"grpc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(grpc_path(\"a\", \"b\"));\n"
+            + "}\n"
+    ],
+        [
+        "8\n"
+            + "true\n"
+            + "3\n"
+            + "9\n"
+            + "7\n"
+            + "3\n",
+        "5\n"
+            + "true\n"
+            + "0\n"
+            + "0\n",
+        "OK\n"
+            + "CANCELLED\n"
+            + "UNKNOWN\n"
+            + "INVALID_ARGUMENT\n"
+            + "DEADLINE_EXCEEDED\n"
+            + "NOT_FOUND\n"
+            + "ALREADY_EXISTS\n"
+            + "PERMISSION_DENIED\n"
+            + "RESOURCE_EXHAUSTED\n"
+            + "FAILED_PRECONDITION\n"
+            + "ABORTED\n"
+            + "OUT_OF_RANGE\n"
+            + "UNIMPLEMENTED\n"
+            + "INTERNAL\n"
+            + "UNAVAILABLE\n"
+            + "DATA_LOSS\n"
+            + "UNAUTHENTICATED\n",
+        "true\n"
+            + "false\n"
+            + "true\n"
+            + "2\n"
+            + "true\n"
+            + "false\n",
+        "false\n"
+            + "false\n"
+            + "false\n",
+        "/a/b\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/grpc.fg",
+        "examples/grpc_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_grpc_v1() { return 0; }
+    return 1;
+}

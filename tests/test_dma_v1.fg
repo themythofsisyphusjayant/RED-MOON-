@@ -1,0 +1,162 @@
+// Top-500 #87: safe DMA buffers v1 (tests/test_dma_v1.fg).
+// Pure Qasida in forge_lang/stdlib/dma.fg: DMA descriptors
+// over a [int] memory image, bounds-checked transfers and
+// fills that return the new image as a value. All expected
+// values were hand-computed before the first Qasida run; the
+// demo output was cross-checked against the independent
+// Python replica in
+// ~/workspace/blackmoon-iso/daily-20261201/replica_irq_dma.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_dma_v1.py (203 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_dma_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_dma_v1() -> bool {
+    return mt_run(
+        "dma", "examples/dma_demo.fg",
+        "true\n"
+        + "true\n"
+        + "true\n"
+        + "1\n"
+        + "2\n"
+        + "3\n"
+        + "1\n"
+        + "false\n"
+        + "9\n"
+        + "9\n"
+        + "8\n"
+        + "to-device\n"
+        + "from-device\n"
+        + "bidirectional\n"
+        + "unknown\n",
+        [
+        "transfer copies words, source image untouched",
+        "fill writes only the range",
+        "overlapping transfer reads the source snapshot",
+        "exact-fit transfer is valid, one past is not",
+        "buf_new rejects bad args and keeps good fields",
+        "mark_done sets the flag, new descriptors are not done"
+    ],
+        [
+        "import \"dma.fg\";\n"
+            + "fn main() {\n"
+            + "  let mem: [int] = [10, 20, 30, 40];\n"
+            + "  let d = dma_desc_new(0, 2, 2, 0);\n"
+            + "  let t = dma_transfer(d.1, mem);\n"
+            + "  println(t.0);\n"
+            + "  println(t.1[0]);\n"
+            + "  println(t.1[1]);\n"
+            + "  println(t.1[2]);\n"
+            + "  println(t.1[3]);\n"
+            + "  println(mem[2]);\n"
+            + "}\n",
+        "import \"dma.fg\";\n"
+            + "fn main() {\n"
+            + "  let mem: [int] = [0, 0, 0, 0];\n"
+            + "  let d = dma_desc_new(0, 1, 2, 0);\n"
+            + "  let f = dma_fill(d.1, mem, 7);\n"
+            + "  println(f.0);\n"
+            + "  println(f.1[0]);\n"
+            + "  println(f.1[1]);\n"
+            + "  println(f.1[2]);\n"
+            + "  println(f.1[3]);\n"
+            + "  println(mem[1]);\n"
+            + "}\n",
+        "import \"dma.fg\";\n"
+            + "fn main() {\n"
+            + "  let mem: [int] = [1, 2, 3, 4];\n"
+            + "  let d = dma_desc_new(0, 1, 3, 0);\n"
+            + "  let t = dma_transfer(d.1, mem);\n"
+            + "  println(t.1[0]);\n"
+            + "  println(t.1[1]);\n"
+            + "  println(t.1[2]);\n"
+            + "  println(t.1[3]);\n"
+            + "}\n",
+        "import \"dma.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dma_valid(dma_desc_new(5, 0, 3, 0).1, 8));\n"
+            + "  println(dma_valid(dma_desc_new(6, 0, 3, 0).1, 8));\n"
+            + "  println(dma_valid(dma_desc_new(0, 6, 3, 0).1, 8));\n"
+            + "  println(dma_valid(dma_desc_new(0, 0, 8, 0).1, 8));\n"
+            + "  println(dma_valid(dma_desc_new(0, 0, 0, 0).1, 8));\n"
+            + "}\n",
+        "import \"dma.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dma_buf_new(0 - 1, 4, 0).0);\n"
+            + "  println(dma_buf_new(0, 0, 0).0);\n"
+            + "  println(dma_buf_new(0, 4, 3).0);\n"
+            + "  let b = dma_buf_new(2, 4, 2);\n"
+            + "  println(b.0);\n"
+            + "  let buf: DmaBuf = b.1;\n"
+            + "  println(buf.base);\n"
+            + "  println(buf.len);\n"
+            + "  println(buf.dir);\n"
+            + "}\n",
+        "import \"dma.fg\";\n"
+            + "fn main() {\n"
+            + "  let d = dma_desc_new(0, 4, 3, 1);\n"
+            + "  let desc: DmaDesc = d.1;\n"
+            + "  println(desc.done);\n"
+            + "  let done: DmaDesc = dma_mark_done(desc);\n"
+            + "  println(done.done);\n"
+            + "  println(done.src);\n"
+            + "  println(done.dst);\n"
+            + "  println(done.len);\n"
+            + "  println(done.dir);\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "10\n"
+            + "20\n"
+            + "10\n"
+            + "20\n"
+            + "30\n",
+        "true\n"
+            + "0\n"
+            + "7\n"
+            + "7\n"
+            + "0\n"
+            + "0\n",
+        "1\n"
+            + "1\n"
+            + "2\n"
+            + "3\n",
+        "true\n"
+            + "false\n"
+            + "false\n"
+            + "true\n"
+            + "false\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+            + "true\n"
+            + "2\n"
+            + "4\n"
+            + "2\n",
+        "false\n"
+            + "true\n"
+            + "0\n"
+            + "4\n"
+            + "3\n"
+            + "1\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/dma.fg",
+        "examples/dma_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_dma_v1() { return 0; }
+    return 1;
+}

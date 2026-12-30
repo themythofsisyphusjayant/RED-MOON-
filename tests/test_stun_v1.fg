@@ -1,0 +1,205 @@
+// Top-500 #219: STUN message framing v1 (tests/test_stun_v1.fg).
+// Pure Qasida in forge_lang/stdlib/stun.fg: STUN messages (RFC 5389)
+// over [int] byte arrays — the 20-byte header with the magic cookie
+// 0x2112A442, attribute framing with 4-byte padding, and the
+// XOR-MAPPED-ADDRESS attribute. v1 limits: framing only — no
+// transport, no auth, no TURN.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261203/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_stun_v1.py (136 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_stun_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_stun_v1() -> bool {
+    return mt_run(
+        "stun", "examples/stun_demo.fg",
+        "20\n"
+        + "0\n"
+        + "1\n"
+        + "1\n"
+        + "0\n"
+        + "true\n"
+        + "0\n"
+        + "1\n"
+        + "245\n"
+        + "35\n"
+        + "225\n"
+        + "186\n"
+        + "165\n"
+        + "72\n"
+        + "8\n"
+        + "65\n"
+        + "66\n"
+        + "0\n"
+        + "0\n"
+        + "40\n"
+        + "257\n"
+        + "20\n"
+        + "true\n"
+        + "81\n"
+        + "54321\n"
+        + "192\n"
+        + "168\n"
+        + "1\n"
+        + "10\n"
+        + "binding request\n"
+        + "binding success response\n"
+        + "binding error response\n"
+        + "unknown\n"
+        + "false\n",
+        [
+        "binding request has a 20-byte header",
+        "decode round-trips the request",
+        "attribute values pad to a multiple of 4",
+        "xor address round-trips",
+        "decode rejects a bad magic cookie",
+        "decode rejects a truncated message",
+        "type names",
+        "attr_find returns empty when absent"
+    ],
+        [
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  let req = stun_binding_request([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);\n"
+            + "  println(len(req));\n"
+            + "  println(req[0]);\n"
+            + "  println(req[1]);\n"
+            + "  println(req[2]);\n"
+            + "  println(req[3]);\n"
+            + "  println(req[4]);\n"
+            + "  println(req[5]);\n"
+            + "  println(req[6]);\n"
+            + "  println(req[7]);\n"
+            + "}\n",
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  let d = stun_decode(stun_binding_request([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]));\n"
+            + "  println(d.typ);\n"
+            + "  println(d.len);\n"
+            + "  println(d.ok);\n"
+            + "  println(len(d.txid));\n"
+            + "  println(d.txid[0]);\n"
+            + "  println(d.txid[11]);\n"
+            + "}\n",
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = stun_attr(6, [65]);\n"
+            + "  println(len(a));\n"
+            + "  println(a[0]);\n"
+            + "  println(a[1]);\n"
+            + "  println(a[2]);\n"
+            + "  println(a[3]);\n"
+            + "  println(a[4]);\n"
+            + "  println(a[5]);\n"
+            + "  println(a[6]);\n"
+            + "  println(a[7]);\n"
+            + "}\n",
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  let dec = stun_xor_decode(stun_xor_addr(8080, [10, 0, 0, 1]));\n"
+            + "  println(dec.0);\n"
+            + "  println(dec.1[0]);\n"
+            + "  println(dec.1[1]);\n"
+            + "  println(dec.1[2]);\n"
+            + "  println(dec.1[3]);\n"
+            + "}\n",
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  println(stun_decode([0, 1, 0, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).ok);\n"
+            + "}\n",
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  println(stun_decode([0, 1, 0, 0, 33, 18, 164, 66]).ok);\n"
+            + "}\n",
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  println(stun_type_name(1));\n"
+            + "  println(stun_type_name(257));\n"
+            + "  println(stun_type_name(273));\n"
+            + "  println(stun_type_name(0));\n"
+            + "}\n",
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  let resp = stun_encode(257, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], stun_attr(32, stun_xor_addr(1, [127, 0, 0, 1])));\n"
+            + "  println(len(stun_attr_find(resp, 6)));\n"
+            + "}\n"
+    ],
+        [
+        "20\n"
+            + "0\n"
+            + "1\n"
+            + "0\n"
+            + "0\n"
+            + "33\n"
+            + "18\n"
+            + "164\n"
+            + "66\n",
+        "1\n"
+            + "0\n"
+            + "true\n"
+            + "12\n"
+            + "1\n"
+            + "12\n",
+        "8\n"
+            + "0\n"
+            + "6\n"
+            + "0\n"
+            + "1\n"
+            + "65\n"
+            + "0\n"
+            + "0\n"
+            + "0\n",
+        "8080\n"
+            + "10\n"
+            + "0\n"
+            + "0\n"
+            + "1\n",
+        "false\n",
+        "false\n",
+        "binding request\n"
+            + "binding success response\n"
+            + "binding error response\n"
+            + "unknown\n",
+        "0\n"
+    ],
+        [
+        "encode with an 11-byte transaction id fails",
+        "xor_addr with a 3-byte address fails",
+        "xor_addr with port 65536 fails"
+    ],
+        [
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  let r = stun_encode(1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], []);\n"
+            + "  println(len(r));\n"
+            + "}\n",
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = stun_xor_addr(80, [10, 0, 0]);\n"
+            + "  println(len(a));\n"
+            + "}\n",
+        "import \"stun.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = stun_xor_addr(65536, [10, 0, 0, 1]);\n"
+            + "  println(len(a));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/stun.fg",
+        "examples/stun_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_stun_v1() { return 0; }
+    return 1;
+}

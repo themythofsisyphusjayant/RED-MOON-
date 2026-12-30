@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-3)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-4)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -194,6 +194,82 @@ Verified: all 44 converted tests PASS through
 the selective runner (6 partitions, separate
 caches, `ulimit -s 65536` for the hosted
 compiler's recursion).
+
+## Batch 4
+
+The variant-main template files and a safe
+subset of the systems exact-template files are
+now Qasida-only: 20 more stdlib test files
+(4,471 Python lines) are deleted and replaced
+by `tests/test_<name>_v1.fg` files (4,166 lines
+of data). No Python launcher remains for these
+tests, and no selective-runner change was
+needed (the harness is already a core file, so
+extending it invalidates cached selective
+passes as intended).
+
+Converted variant-main: json3, schemavalidate,
+randchoice, logging, huff, lu, knn, rat, retry,
+polyfit (all `_v1`). These are every remaining
+file whose `main()` differed from the shared
+template. The harness gains `mt_run_variant`,
+which preserves each file's checks as written
+rather than strengthening them to the template:
+schemavalidate and logging run under the Python
+compiler only (`--python`, equivalent to their
+`QASIDA_COMPILER=python`); huff, lu, knn, rat,
+retry, and polyfit under the default
+hosted-first compiler only, with lu, retry, and
+polyfit FAIL cases also requiring their stderr
+needle; randchoice runs its demo under both
+compilers, its cases under the default
+compiler, and keeps its big32/wasm
+tuples-not-supported reject checks; json3 runs
+demo and cases under both compilers combined
+into one check each (FAIL cases with stderr
+needles), keeps fmt on temp copies only (fmt
+strips `//` comments), the
+real-files-byte-identical check afterwards, and
+its ASan stderr free of `AddressSanitizer`.
+
+Converted systems subset: pcap, pagetable,
+dtb, mqtt, http2, websocket, dns, grpc, dma,
+stun (all `_v1`), run by the unchanged template
+entry point `mt_run` (pcap and pagetable differ
+from the template only in line-wrapping of the
+fmt file tuple). These are the exact-template
+systems files whose cases are pure
+protocol/format/state logic, with no live
+network, OS, timing, signal, sleep, syscall, or
+panic semantics. Left for their own slices: the
+remaining systems template files (socket, irq,
+chan, inotify, signal, flock, nbio, driver, pm,
+panic, sleep, watchdog, syscall, netif, pmap,
+tls). 256 `tests/test_*.py` files remain.
+
+433 checks across the batch, with the same
+limits as batch 1 below, plus two detail-only
+differences in the variant path: json3's demo
+check no longer prints the two stdout md5s
+(both outputs are still compared exactly
+against the expected stdout), and its
+real-files-unchanged check compares bytes
+directly instead of md5 hashes. Verified: all
+20 converted tests PASS through the selective
+runner (5 partitions of 4, separate caches,
+`ulimit -s 65536` for the hosted compiler's
+recursion; `ASAN_OPTIONS=use_sigaltstack=0` in
+the verification sandbox, whose munmap
+restriction otherwise kills every ASan binary
+at thread exit, including under the Python
+originals). The fmt checks also normalized
+`forge_lang/stdlib/schemavalidate.fg` and
+`forge_lang/stdlib/pcap.fg` in place (one blank
+line after the import in each, as the Python
+originals' in-place fmt would have); those two
+fmt-normalized files are included in this
+batch so the converted tests leave a clean
+tree.
 
 ## Limits
 

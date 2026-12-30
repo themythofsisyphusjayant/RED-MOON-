@@ -1,0 +1,313 @@
+// Top-500 #86: page-table helpers v1 (tests/test_pagetable_v1.fg).
+// Pure Qasida in forge_lang/stdlib/pagetable.fg: a flat single-level
+// page table in the RISC-V Sv39 flavour — map, unmap, protect and
+// translate pages, with permission checks, over a [int] entry array.
+// All expected values were hand-computed before the first Qasida run.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_pagetable_v1.py (294 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_pagetable_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_pagetable_v1() -> bool {
+    return mt_run(
+        "pagetable", "examples/pagetable_demo.fg",
+        "0\n"
+        + "0\n"
+        + "1\n"
+        + "32768\n"
+        + "32772\n"
+        + "r-x\n"
+        + "0\n"
+        + "0\n"
+        + "0\n"
+        + "3\n"
+        + "40960\n"
+        + "rw-\n"
+        + "0\n"
+        + "0\n"
+        + "1\n"
+        + "0\n"
+        + "2\n"
+        + "false\n"
+        + "-1\n",
+        [
+        "map then translate, offsets preserved",
+        "double map rejected, original entry kept",
+        "unaligned va/pa and bad flags rejected",
+        "unmap frees the slot and drops the count",
+        "protect changes permissions, keeps the page",
+        "check reads the right bit per access",
+        "entry pack/unpack round-trips",
+        "new_cap bounds",
+        "perm_str spells all three bits",
+        "value semantics: map does not touch the old table",
+        "count tracks map/unmap"
+    ],
+        [
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = pt_new();\n"
+            + "  let m = pt_map(t, 4096, 32768, 10);\n"
+            + "  println(m.0);\n"
+            + "  let t1: PageTable = m.1;\n"
+            + "  println(pt_translate(t1, 4096));\n"
+            + "  println(pt_translate(t1, 5000));\n"
+            + "  println(pt_translate(t1, 8192));\n"
+            + "  println(pt_translate(t1, 4097));\n"
+            + "  println(pt_translate(t1, 2097152));\n"
+            + "  println(pt_translate(t1, 0 - 4096));\n"
+            + "}\n",
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = pt_new();\n"
+            + "  let m1 = pt_map(t, 4096, 32768, 6);\n"
+            + "  println(m1.0);\n"
+            + "  let t1: PageTable = m1.1;\n"
+            + "  let m2 = pt_map(t1, 4096, 40960, 10);\n"
+            + "  println(m2.0);\n"
+            + "  println(pt_translate(t1, 4096));\n"
+            + "  println(pt_count(t1));\n"
+            + "}\n",
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = pt_new();\n"
+            + "  println(pt_map(t, 4097, 32768, 6).0);\n"
+            + "  println(pt_map(t, 4096, 32769, 6).0);\n"
+            + "  println(pt_map(t, 4096, 0 - 4096, 6).0);\n"
+            + "  println(pt_map(t, 4096, 32768, 4).0);\n"
+            + "  println(pt_map(t, 4096, 32768, 256).0);\n"
+            + "  println(pt_map(t, 4096, 32768, 0 - 1).0);\n"
+            + "  println(pt_map(t, 2097152, 32768, 6).0);\n"
+            + "  println(pt_map(t, 0 - 4096, 32768, 6).0);\n"
+            + "  println(pt_count(t));\n"
+            + "}\n",
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = pt_new();\n"
+            + "  let m1 = pt_map(t, 4096, 32768, 6);\n"
+            + "  let t1: PageTable = m1.1;\n"
+            + "  let m2 = pt_map(t1, 8192, 36864, 6);\n"
+            + "  let t2: PageTable = m2.1;\n"
+            + "  println(pt_count(t2));\n"
+            + "  let u1 = pt_unmap(t2, 4096);\n"
+            + "  println(u1.0);\n"
+            + "  let t3: PageTable = u1.1;\n"
+            + "  println(pt_count(t3));\n"
+            + "  println(pt_is_mapped(t3, 4096));\n"
+            + "  println(pt_translate(t3, 4096));\n"
+            + "  println(pt_is_mapped(t3, 8192));\n"
+            + "  let u2 = pt_unmap(t3, 4096);\n"
+            + "  println(u2.0);\n"
+            + "  println(pt_unmap(t3, 4097).0);\n"
+            + "  println(pt_unmap(t3, 2097152).0);\n"
+            + "}\n",
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = pt_new();\n"
+            + "  let m1 = pt_map(t, 4096, 32768, 6);\n"
+            + "  let t1: PageTable = m1.1;\n"
+            + "  let p1 = pt_protect(t1, 4096, 2);\n"
+            + "  println(p1.0);\n"
+            + "  let t2: PageTable = p1.1;\n"
+            + "  println(pt_check(t2, 4096, 1));\n"
+            + "  println(pt_check(t2, 4096, 0));\n"
+            + "  println(pt_translate(t2, 4096));\n"
+            + "  println(pt_flags(t2, 4096));\n"
+            + "  println(pt_count(t2));\n"
+            + "  let p2 = pt_protect(t2, 8192, 2);\n"
+            + "  println(p2.0);\n"
+            + "  println(pt_protect(t2, 4096, 4).0);\n"
+            + "  println(pt_protect(t2, 4097, 2).0);\n"
+            + "  println(pt_protect(t2, 2097152, 2).0);\n"
+            + "}\n",
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = pt_new();\n"
+            + "  let m1 = pt_map(t, 4096, 32768, 10);\n"
+            + "  let t1: PageTable = m1.1;\n"
+            + "  println(pt_check(t1, 4096, 0));\n"
+            + "  println(pt_check(t1, 4096, 1));\n"
+            + "  println(pt_check(t1, 4096, 2));\n"
+            + "  println(pt_check(t1, 4096, 7));\n"
+            + "  println(pt_check(t1, 8192, 0));\n"
+            + "  println(pt_check(t1, 4097, 0));\n"
+            + "  println(pt_check(t1, 2097152, 0));\n"
+            + "}\n",
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  println(pt_entry_pack(32768, 11));\n"
+            + "  println(pt_entry_ppn(8203));\n"
+            + "  println(pt_entry_flags(8203));\n"
+            + "  println(pt_entry_pack(0, 1));\n"
+            + "  println(pt_vpn(4096));\n"
+            + "  println(pt_vpn(5000));\n"
+            + "  println(pt_vpn(8192));\n"
+            + "  println(pt_offset(5000));\n"
+            + "  println(pt_align_down(5000));\n"
+            + "  println(pt_align_down(4096));\n"
+            + "}\n",
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  println(pt_new_cap(0).0);\n"
+            + "  println(pt_new_cap(513).0);\n"
+            + "  println(pt_new_cap(0 - 1).0);\n"
+            + "  let c = pt_new_cap(4);\n"
+            + "  println(c.0);\n"
+            + "  let t: PageTable = c.1;\n"
+            + "  println(pt_count(t));\n"
+            + "  println(pt_map(t, 16384, 32768, 6).0);\n"
+            + "  println(pt_map(t, 12288, 32768, 6).0);\n"
+            + "  let t2: PageTable = pt_map(t, 12288, 32768, 6).1;\n"
+            + "  println(pt_count(t2));\n"
+            + "}\n",
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  println(pt_perm_str(2));\n"
+            + "  println(pt_perm_str(6));\n"
+            + "  println(pt_perm_str(10));\n"
+            + "  println(pt_perm_str(14));\n"
+            + "  println(pt_perm_str(0));\n"
+            + "  println(pt_perm_str(22));\n"
+            + "  println(pt_perm_str(255));\n"
+            + "}\n",
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  let t0 = pt_new();\n"
+            + "  let m = pt_map(t0, 4096, 32768, 6);\n"
+            + "  println(m.0);\n"
+            + "  println(pt_count(t0));\n"
+            + "  println(pt_is_mapped(t0, 4096));\n"
+            + "  let t1: PageTable = m.1;\n"
+            + "  println(pt_count(t1));\n"
+            + "  println(pt_is_mapped(t1, 4096));\n"
+            + "  let u = pt_unmap(t1, 4096);\n"
+            + "  println(pt_count(t1));\n"
+            + "  println(pt_count(u.1));\n"
+            + "}\n",
+        "import \"pagetable.fg\";\n"
+            + "fn main() {\n"
+            + "  let t0 = pt_new();\n"
+            + "  let m1 = pt_map(t0, 4096, 32768, 6);\n"
+            + "  let t1: PageTable = m1.1;\n"
+            + "  let m2 = pt_map(t1, 8192, 36864, 10);\n"
+            + "  let t2: PageTable = m2.1;\n"
+            + "  let m3 = pt_map(t2, 12288, 40960, 22);\n"
+            + "  let t3: PageTable = m3.1;\n"
+            + "  println(pt_count(t3));\n"
+            + "  println(pt_flags(t3, 4096));\n"
+            + "  println(pt_flags(t3, 8192));\n"
+            + "  println(pt_flags(t3, 12288));\n"
+            + "  println(pt_flags(t3, 16384));\n"
+            + "  println(pt_flags(t3, 4097));\n"
+            + "  let u = pt_unmap(t3, 8192);\n"
+            + "  println(pt_count(u.1));\n"
+            + "  println(pt_flags(u.1, 8192));\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "32768\n"
+            + "33672\n"
+            + "-1\n"
+            + "32769\n"
+            + "-2\n"
+            + "-2\n",
+        "0\n"
+            + "-4\n"
+            + "32768\n"
+            + "1\n",
+        "-1\n"
+            + "-2\n"
+            + "-2\n"
+            + "-5\n"
+            + "-5\n"
+            + "-5\n"
+            + "-3\n"
+            + "-3\n"
+            + "0\n",
+        "2\n"
+            + "0\n"
+            + "1\n"
+            + "false\n"
+            + "-1\n"
+            + "true\n"
+            + "-3\n"
+            + "-1\n"
+            + "-2\n",
+        "0\n"
+            + "0\n"
+            + "1\n"
+            + "32768\n"
+            + "2\n"
+            + "1\n"
+            + "-3\n"
+            + "-4\n"
+            + "-1\n"
+            + "-2\n",
+        "1\n"
+            + "0\n"
+            + "1\n"
+            + "0\n"
+            + "-1\n"
+            + "1\n"
+            + "-2\n",
+        "8203\n"
+            + "8\n"
+            + "11\n"
+            + "1\n"
+            + "1\n"
+            + "1\n"
+            + "2\n"
+            + "904\n"
+            + "4096\n"
+            + "4096\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+            + "true\n"
+            + "0\n"
+            + "-3\n"
+            + "0\n"
+            + "1\n",
+        "r--\n"
+            + "rw-\n"
+            + "r-x\n"
+            + "rwx\n"
+            + "---\n"
+            + "rw-\n"
+            + "rwx\n",
+        "0\n"
+            + "0\n"
+            + "false\n"
+            + "1\n"
+            + "true\n"
+            + "1\n"
+            + "0\n",
+        "3\n"
+            + "6\n"
+            + "10\n"
+            + "22\n"
+            + "-1\n"
+            + "6\n"
+            + "2\n"
+            + "-1\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/pagetable.fg",
+        "examples/pagetable_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_pagetable_v1() { return 0; }
+    return 1;
+}

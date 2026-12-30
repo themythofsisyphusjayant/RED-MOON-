@@ -1,0 +1,198 @@
+// Top-500 json3: JSON \u escapes + duplicate-key detection
+// (tests/test_json3_v1.fg). forge_lang/stdlib/json3.fg extends json2.fg:
+// \uXXXX decodes for 0x0020-0x007E via a 95-char lookup table, anything
+// else fails; j3_has_dup / j3_dup_keys / j3_get_all expose duplicate keys
+// (first match still wins in j2_get). Every expected value was
+// hand-computed before the first Qasida run. Each case runs under BOTH
+// compilers (hosted default and QASIDA_COMPILER=python) and must match.
+// fmt is run on TEMP COPIES only (forge.py fmt strips // comments), and
+// the real files are verified byte-identical afterwards.
+//
+// Converted from tests/test_json3_v1.py (271 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs,
+// stderr needles, fmt files, compiler choice, and
+// assertions, run by the variant entry point of
+// the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_json3_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_json3_v1() -> bool {
+    return mt_run_variant(
+        "json3", "examples/json3_demo.fg",
+        "A ~\n"
+        + "7\n"
+        + "true\n"
+        + "a\n"
+        + "x\n"
+        + "2\n"
+        + "1\n"
+        + "3\n"
+        + "2\n"
+        + "1\n"
+        + "2\n"
+        + "false\n"
+        + "0\n"
+        + "{\"a\":1,\"b\":{\"x\":1,\"x\":2},\"a\":3}\n",
+        [
+        "\\u endpoints and middle: ! A ~",
+        "\\u0022 quote and \\u005C backslash decode, generate re-escapes",
+        "mixed text, \\u and standard escapes in one string",
+        "standard escapes round-trip exactly like j2",
+        "duplicate key in a nested object only",
+        "triple duplicate: one key listed once, all three values found",
+        "no dups incl. empty object/array; missing key gives empty list",
+        "j3_parse matches j2 on plain JSON (round-trip generate)"
+    ],
+        [
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"\\\"\\\\u0021\\\\u0041\\\\u007E\\\"\");\n"
+            + "  println(j2_str(p.doc, p.root));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"\\\"\\\\u0022\\\\u005C\\\"\");\n"
+            + "  println(j2_generate(p.doc, p.root));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"\\\"a\\\\u0042c\\\\n\\\\u007E\\\"\");\n"
+            + "  println(j2_str(p.doc, p.root));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"\\\"a\\\\\\\"b\\\\\\\\c\\\\/d\\\\ne\\\\tf\\\\rg\\\"\");\n"
+            + "  println(j2_generate(p.doc, p.root));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"{\\\"o\\\": {\\\"k\\\": 1, \\\"k\\\": 2}}\");\n"
+            + "  let d: JDoc = p.doc;\n"
+            + "  println(j3_has_dup(d));\n"
+            + "  let ks: [str] = j3_dup_keys(d);\n"
+            + "  println(ks[0]);\n"
+            + "  let o: int = j2_get(d, p.root, \"o\");\n"
+            + "  let ids: [int] = j3_get_all(d, o, \"k\");\n"
+            + "  println(len(ids));\n"
+            + "  for id in ids {\n"
+            + "    println(j2_num(d, id));\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"{\\\"a\\\": 1, \\\"a\\\": 2, \\\"a\\\": 3}\");\n"
+            + "  let d: JDoc = p.doc;\n"
+            + "  println(j3_has_dup(d));\n"
+            + "  println(len(j3_dup_keys(d)));\n"
+            + "  let ks: [str] = j3_dup_keys(d);\n"
+            + "  println(ks[0]);\n"
+            + "  let ids: [int] = j3_get_all(d, p.root, \"a\");\n"
+            + "  println(len(ids));\n"
+            + "  for id in ids {\n"
+            + "    println(j2_num(d, id));\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"{\\\"a\\\": {}, \\\"b\\\": []}\");\n"
+            + "  let d: JDoc = p.doc;\n"
+            + "  println(j3_has_dup(d));\n"
+            + "  println(len(j3_dup_keys(d)));\n"
+            + "  println(len(j3_get_all(d, p.root, \"zz\")));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"{\\\"name\\\": \\\"Ada\\\", \\\"age\\\": 36, \\\"pi\\\": 3.14, \\\"ok\\\": true, \\\"tags\\\": [\\\"a\\\", \\\"b\\\"], \\\"none\\\": null}\");\n"
+            + "  println(j2_generate(p.doc, p.root));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "!A~\n",
+        "\"\\\"\\\\\"\n",
+        "aBc\n"
+            + "~\n",
+        "\"a\\\"b\\\\c/d\\ne\\tf\\rg\"\n",
+        "true\n"
+            + "k\n"
+            + "2\n"
+            + "1\n"
+            + "2\n",
+        "true\n"
+            + "1\n"
+            + "a\n"
+            + "3\n"
+            + "1\n"
+            + "2\n"
+            + "3\n",
+        "false\n"
+            + "0\n"
+            + "0\n",
+        "{\"name\":\"Ada\",\"age\":36,\"pi\":3.14,\"ok\":true,\"tags\":[\"a\",\"b\"],\"none\":null}\n"
+    ],
+        [
+        "\\u00E9 out of range fails",
+        "\\u001F control char fails",
+        "surrogate \\uD83D fails (no surrogate pairs in v1)",
+        "\\b still fails, matching j2 (no \\b/\\f in v1)",
+        "short \\u escape fails"
+    ],
+        [
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"\\\"\\\\u00E9\\\"\");\n"
+            + "  println(\"unreached\");\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"\\\"\\\\u001F\\\"\");\n"
+            + "  println(\"unreached\");\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"\\\"\\\\uD83D\\\"\");\n"
+            + "  println(\"unreached\");\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"\\\"a\\\\bb\\\"\");\n"
+            + "  println(\"unreached\");\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"json3.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let p: JParse = j3_parse(\"\\\"\\\\u04\\\"\");\n"
+            + "  println(\"unreached\");\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "out of range",
+        "out of range",
+        "out of range",
+        "bad escape",
+        "short"
+    ],
+        [
+        "forge_lang/stdlib/json3.fg",
+        "examples/json3_demo.fg"
+    ], 3);
+}
+
+fn main() -> int {
+    if test_json3_v1() { return 0; }
+    return 1;
+}
