@@ -17,7 +17,7 @@ fn rb_new() -> RelBin {
     return RelBin { triples: [], artifacts: [], sizes: [], shas: [] };
 }
 
-fn rb_add(r: RelBin, triple: str, artifact: str, size: int, sha: str) -> RelBin {
+fn rb_add(mut r: RelBin, triple: str, artifact: str, size: int, sha: str) -> RelBin {
     let mut n: RelBin = r;
     push(n.triples, triple);
     push(n.artifacts, artifact);
