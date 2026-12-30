@@ -12,6 +12,17 @@
 // decimal places with trailing zeros trimmed. v1 limits:
 // no \u escapes in strings (fail on unknown escape), no
 // duplicate-key check (first match wins in j2_get).
+//
+// j2_parse aborts on malformed input, like the legacy
+// parse_int / read_file builtins. j2_try_parse is the
+// fallible front door: it validates the document first and
+// returns Result<JParse, str>, so malformed JSON is a named
+// error ("json: expected ':' at byte 8") the caller can
+// handle instead of a program abort. json.fg builds its
+// typed accessors on it, so they return errors for malformed
+// documents too.
+
+import "result.fg";
 
 struct JDoc {
     kind: [int];
@@ -418,4 +429,205 @@ fn j2_gen(doc: JDoc, id: int) -> str {
 
 fn j2_generate(doc: JDoc, root: int) -> str {
     return j2_gen(doc, root);
+}
+
+// --- Fallible front door -----------------------------------
+// A validating pass over the same grammar j2_parse accepts,
+// returning the first problem as a named error with its byte
+// offset instead of calling fail. The validator is stricter
+// than the parser where the parser is lax (trailing garbage,
+// leading-zero numbers, unquoted object keys, raw control
+// characters in strings, numbers out of float range), and it
+// rejects the escapes the parser cannot decode (\u, \b, \f)
+// by name, so a document that validates is one j2_parse
+// parses without aborting. Nesting deeper than 512 levels is
+// an error rather than a stack overflow in either pass.
+
+struct JCheck {
+    pos: int;
+    error: str;
+}
+
+fn j2_check_err(pos: int, what: str) -> JCheck {
+    return JCheck { pos: pos, error: "json: " + what + " at byte " + j2_int_str(pos) };
+}
+
+fn j2_check_str(text: str, pos: int) -> JCheck {
+    if pos >= len(text) || text[pos] != "\"" {
+        return j2_check_err(pos, "expected string");
+    }
+    let mut i: int = pos + 1;
+    while i < len(text) {
+        let c: str = text[i];
+        if c == "\"" {
+            return JCheck { pos: i + 1, error: "" };
+        }
+        if c == "\n" || c == "\r" || c == "\t" {
+            return j2_check_err(i, "control character in string");
+        }
+        if c == "\\" {
+            if i + 1 >= len(text) {
+                return j2_check_err(i, "bad escape");
+            }
+            let e: str = text[i + 1];
+            if e == "u" || e == "b" || e == "f" {
+                return j2_check_err(i, "unsupported escape \\" + e);
+            }
+            if e != "\"" && e != "\\" && e != "/" && e != "n" && e != "t" && e != "r" {
+                return j2_check_err(i, "bad escape");
+            }
+            i = i + 2;
+        } else {
+            i = i + 1;
+        }
+    }
+    return j2_check_err(pos, "unterminated string");
+}
+
+fn j2_check_num(text: str, pos: int) -> JCheck {
+    let mut i: int = pos;
+    if i < len(text) && text[i] == "-" {
+        i = i + 1;
+    }
+    if i >= len(text) || !j2_is_digit(text[i]) {
+        return j2_check_err(pos, "bad number");
+    }
+    if text[i] == "0" {
+        i = i + 1;
+    } else {
+        while i < len(text) && j2_is_digit(text[i]) {
+            i = i + 1;
+        }
+    }
+    if i < len(text) && text[i] == "." {
+        i = i + 1;
+        if i >= len(text) || !j2_is_digit(text[i]) {
+            return j2_check_err(pos, "bad number");
+        }
+        while i < len(text) && j2_is_digit(text[i]) {
+            i = i + 1;
+        }
+    }
+    if i < len(text) && (text[i] == "e" || text[i] == "E") {
+        i = i + 1;
+        if i < len(text) && (text[i] == "+" || text[i] == "-") {
+            i = i + 1;
+        }
+        if i >= len(text) || !j2_is_digit(text[i]) {
+            return j2_check_err(pos, "bad number");
+        }
+        while i < len(text) && j2_is_digit(text[i]) {
+            i = i + 1;
+        }
+    }
+    let v: Result<float, str> = try_parse_float(substr(text, pos, i - pos));
+    if !v.ok {
+        return j2_check_err(pos, "number out of range");
+    }
+    return JCheck { pos: i, error: "" };
+}
+
+fn j2_check_value(text: str, pos: int, depth: int) -> JCheck {
+    let p: int = j2_skip(text, pos);
+    if p >= len(text) {
+        return j2_check_err(p, "unexpected end of input");
+    }
+    if depth > 512 {
+        return j2_check_err(p, "nesting too deep (limit 512)");
+    }
+    let c: str = text[p];
+    if c == "{" {
+        let mut i: int = j2_skip(text, p + 1);
+        if i < len(text) && text[i] == "}" {
+            return JCheck { pos: i + 1, error: "" };
+        }
+        while true {
+            i = j2_skip(text, i);
+            if i >= len(text) || text[i] != "\"" {
+                return j2_check_err(i, "expected string key");
+            }
+            let ks: JCheck = j2_check_str(text, i);
+            if ks.error != "" {
+                return ks;
+            }
+            i = j2_skip(text, ks.pos);
+            if i >= len(text) || text[i] != ":" {
+                return j2_check_err(i, "expected ':'");
+            }
+            let v: JCheck = j2_check_value(text, i + 1, depth + 1);
+            if v.error != "" {
+                return v;
+            }
+            i = j2_skip(text, v.pos);
+            if i < len(text) && text[i] == "," {
+                i = i + 1;
+            } else if i < len(text) && text[i] == "}" {
+                return JCheck { pos: i + 1, error: "" };
+            } else {
+                return j2_check_err(i, "expected ',' or '}'");
+            }
+        }
+    }
+    if c == "[" {
+        let mut i: int = j2_skip(text, p + 1);
+        if i < len(text) && text[i] == "]" {
+            return JCheck { pos: i + 1, error: "" };
+        }
+        while true {
+            let v: JCheck = j2_check_value(text, i, depth + 1);
+            if v.error != "" {
+                return v;
+            }
+            i = j2_skip(text, v.pos);
+            if i < len(text) && text[i] == "," {
+                i = i + 1;
+            } else if i < len(text) && text[i] == "]" {
+                return JCheck { pos: i + 1, error: "" };
+            } else {
+                return j2_check_err(i, "expected ',' or ']'");
+            }
+        }
+    }
+    if c == "\"" {
+        return j2_check_str(text, p);
+    }
+    if c == "t" {
+        if substr(text, p, 4) == "true" {
+            return JCheck { pos: p + 4, error: "" };
+        }
+        return j2_check_err(p, "bad literal");
+    }
+    if c == "f" {
+        if substr(text, p, 5) == "false" {
+            return JCheck { pos: p + 5, error: "" };
+        }
+        return j2_check_err(p, "bad literal");
+    }
+    if c == "n" {
+        if substr(text, p, 4) == "null" {
+            return JCheck { pos: p + 4, error: "" };
+        }
+        return j2_check_err(p, "bad literal");
+    }
+    if c == "-" || j2_is_digit(c) {
+        return j2_check_num(text, p);
+    }
+    return j2_check_err(p, "unexpected character");
+}
+
+// Parse JSON, returning malformed input as a named error
+// instead of aborting. On success the value is the same
+// JParse j2_parse returns; on failure the dummy JParse has
+// root -1 and must not be read.
+fn j2_try_parse(text: str) -> Result<JParse, str> {
+    let chk: JCheck = j2_check_value(text, 0, 0);
+    if chk.error != "" {
+        return Result { ok: false, value: JParse { doc: j2_new(), root: -1 }, error: chk.error };
+    }
+    let end: int = j2_skip(text, chk.pos);
+    if end < len(text) {
+        let e: JCheck = j2_check_err(end, "trailing characters");
+        return Result { ok: false, value: JParse { doc: j2_new(), root: -1 }, error: e.error };
+    }
+    return Result { ok: true, value: j2_parse(text), error: "" };
 }
