@@ -1132,6 +1132,8 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); if ({var_code}.ref) memset({var_code}.ref, 0, sizeof(long long)); free({var_code}.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }}")
 
     def struct_type_name(self, t):
+        if is_readonly(t):
+            t = readonly_inner(t)
         if "<" in t:
             return mangle_type(t)
         return t
@@ -1156,6 +1158,8 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
 
     def is_struct_type(self, t):
         t = self.resolve_newtype(t)
+        if is_readonly(t):
+            t = readonly_inner(t)
         if not t or t in ("int", "float", "bool", "str", "void"):
             return False
         if self.is_array_type(t):
