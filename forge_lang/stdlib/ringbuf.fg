@@ -47,7 +47,7 @@ fn rb_empty(r: Ring) -> bool {
     return r.count == 0;
 }
 
-fn rb_push(r: Ring, v: int) -> (bool, Ring) {
+fn rb_push(mut r: Ring, v: int) -> (bool, Ring) {
     if r.count == r.cap {
         return (false, r);
     }
@@ -57,7 +57,7 @@ fn rb_push(r: Ring, v: int) -> (bool, Ring) {
     return (true, Ring { buf: buf, head: r.head, tail: tail, count: r.count + 1, cap: r.cap });
 }
 
-fn rb_pop(r: Ring) -> (Ring, int, bool) {
+fn rb_pop(mut r: Ring) -> (Ring, int, bool) {
     if r.count == 0 {
         return (r, 0 - 1, false);
     }
