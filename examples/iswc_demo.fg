@@ -1,0 +1,9 @@
+import "iswc.fg";
+
+fn main() {
+    println(iswc_check_digit("034524680"));
+    println(iswc_complete("034524680"));
+    println(iswc_valid("T-034.524.680-1"));
+    println(iswc_valid("T-034.524.680-2"));
+    println(iswc_complete("123456789"));
+}

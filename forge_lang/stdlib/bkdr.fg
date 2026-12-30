@@ -1,0 +1,33 @@
+fn bkdr_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("bkdr: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn bkdr_hash_seed(s: str, seed: int) -> int {
+    if seed < 0 || seed > 2147483647 {
+        fail("bkdr_hash_seed: seed out of range 0-2147483647");
+    }
+    let mut hash: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let code: int = bkdr_char_code(substr(s, i, 1));
+        hash = hash * seed + code & 2147483647;
+        i = i + 1;
+    }
+    return hash;
+}
+
+fn bkdr_hash(s: str) -> int {
+    return bkdr_hash_seed(s, 131);
+}

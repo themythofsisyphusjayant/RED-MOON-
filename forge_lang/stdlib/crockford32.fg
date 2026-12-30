@@ -1,0 +1,87 @@
+fn crockford32_value(c: str) -> int {
+    if c == "O" || c == "o" {
+        return 0;
+    }
+    if c == "I" || c == "i" || c == "L" || c == "l" {
+        return 1;
+    }
+    let alpha: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let lower: str = "0123456789abcdefghjkmnpqrstvwxyz";
+    let mut j: int = 0;
+    while j < 32 {
+        if alpha[j] == c || lower[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn crockford32_encode_int(n: int) -> str {
+    if n < 0 {
+        fail("crockford32_encode_int: negative input");
+    }
+    if n == 0 {
+        return "0";
+    }
+    let alpha: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut out: str = "";
+    let mut m: int = n;
+    while m > 0 {
+        out = alpha[m % 32] + out;
+        m = m / 32;
+    }
+    return out;
+}
+
+fn crockford32_decode_int(s: str) -> int {
+    if len(s) == 0 {
+        fail("crockford32_decode_int: empty string");
+    }
+    let mut result: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let v: int = crockford32_value(substr(s, i, 1));
+        if v < 0 {
+            fail("crockford32_decode_int: character outside alphabet");
+        }
+        if result > 288230376151711743 {
+            fail("crockford32_decode_int: overflow");
+        }
+        result = result * 32 + v;
+        i = i + 1;
+    }
+    return result;
+}
+
+fn crockford32_check_char(n: int) -> str {
+    if n < 0 {
+        fail("crockford32_check_char: negative input");
+    }
+    let alpha: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U";
+    return alpha[n % 37];
+}
+
+fn crockford32_encode_check_int(n: int) -> str {
+    return crockford32_encode_int(n) + crockford32_check_char(n);
+}
+
+fn crockford32_valid_check(s: str) -> bool {
+    if len(s) < 2 {
+        return false;
+    }
+    let mut result: int = 0;
+    let mut i: int = 0;
+    while i < len(s) - 1 {
+        let v: int = crockford32_value(substr(s, i, 1));
+        if v < 0 {
+            return false;
+        }
+        if result > 288230376151711743 {
+            return false;
+        }
+        result = result * 32 + v;
+        i = i + 1;
+    }
+    return substr(s, len(s) - 1, 1) == crockford32_check_char(result);
+}

@@ -1,0 +1,9 @@
+import "rshash.fg";
+
+fn main() {
+    println(rshash_hash("hello"));
+    println(rshash_hash(""));
+    println(rshash_hash("a"));
+    println(rshash_hash("Qasida"));
+    println(rshash_hash("abcdefghijklmnopqrstuvwxyz"));
+}

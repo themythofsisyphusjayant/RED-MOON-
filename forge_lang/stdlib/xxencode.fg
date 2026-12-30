@@ -1,0 +1,102 @@
+fn xxencode_char_code(c: str) -> int {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("xxencode: unsupported character (printable ASCII only)");
+    return 0;
+}
+
+fn xxencode_val(c: str) -> int {
+    let alpha: str = "+-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let mut j: int = 0;
+    while j < 64 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn xxencode_str(s: str) -> str {
+    if len(s) > 45 {
+        fail("xxencode_str: at most 45 characters per line");
+    }
+    let alpha: str = "+-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let mut out: str = alpha[len(s)];
+    let mut i: int = 0;
+    while i < len(s) {
+        let b0: int = xxencode_char_code(substr(s, i, 1));
+        let mut b1: int = 0;
+        if i + 1 < len(s) {
+            b1 = xxencode_char_code(substr(s, i + 1, 1));
+        }
+        let mut b2: int = 0;
+        if i + 2 < len(s) {
+            b2 = xxencode_char_code(substr(s, i + 2, 1));
+        }
+        out = out + alpha[b0 / 4];
+        out = out + alpha[(b0 & 3) * 16 + b1 / 16];
+        out = out + alpha[(b1 & 15) * 4 + b2 / 64];
+        out = out + alpha[b2 & 63];
+        i = i + 3;
+    }
+    return out;
+}
+
+fn xxdecode_str(line: str) -> str {
+    if len(line) == 0 {
+        fail("xxdecode_str: empty line");
+    }
+    let n: int = xxencode_val(substr(line, 0, 1));
+    if n < 0 || n > 45 {
+        fail("xxdecode_str: bad length character");
+    }
+    if len(line) != 1 + (n + 2) / 3 * 4 {
+        fail("xxdecode_str: data length does not match length character");
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: str = "";
+    let mut produced: int = 0;
+    let mut i: int = 1;
+    while i < len(line) {
+        let v0: int = xxencode_val(substr(line, i, 1));
+        let v1: int = xxencode_val(substr(line, i + 1, 1));
+        let v2: int = xxencode_val(substr(line, i + 2, 1));
+        let v3: int = xxencode_val(substr(line, i + 3, 1));
+        if v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0 {
+            fail("xxdecode_str: character outside alphabet");
+        }
+        let b0: int = v0 * 4 + v1 / 16;
+        let b1: int = (v1 & 15) * 16 + v2 / 4;
+        let b2: int = (v2 & 3) * 64 + v3;
+        if produced < n {
+            if b0 < 32 || b0 > 126 {
+                fail("xxdecode_str: byte is not printable ASCII");
+            }
+            out = out + substr(t, b0 - 32, 1);
+            produced = produced + 1;
+        }
+        if produced < n {
+            if b1 < 32 || b1 > 126 {
+                fail("xxdecode_str: byte is not printable ASCII");
+            }
+            out = out + substr(t, b1 - 32, 1);
+            produced = produced + 1;
+        }
+        if produced < n {
+            if b2 < 32 || b2 > 126 {
+                fail("xxdecode_str: byte is not printable ASCII");
+            }
+            out = out + substr(t, b2 - 32, 1);
+            produced = produced + 1;
+        }
+        i = i + 4;
+    }
+    return out;
+}

@@ -1,0 +1,10 @@
+import "crockford32.fg";
+
+fn main() {
+    println(crockford32_encode_int(0));
+    println(crockford32_encode_int(123456789));
+    println(crockford32_decode_int("3NQK8N"));
+    println(crockford32_encode_check_int(12345));
+    println(crockford32_valid_check("C1SR"));
+    println(crockford32_check_char(36));
+}

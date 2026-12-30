@@ -1,0 +1,9 @@
+import "base32hex.fg";
+
+fn main() {
+    println(base32hex_encode_str("foobar"));
+    println(base32hex_encode_str("f"));
+    println(base32hex_decode_str("CPNMUOJ1E8======"));
+    println(base32hex_encode_bytes([72, 105]));
+    println(base32hex_decode_str("91KG===="));
+}

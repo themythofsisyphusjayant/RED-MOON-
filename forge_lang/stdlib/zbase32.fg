@@ -1,0 +1,107 @@
+fn zbase32_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("zbase32: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn zbase32_str_bytes(s: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, zbase32_char_code(substr(s, i, 1)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn zbase32_val(c: str) -> int {
+    let alpha: str = "ybndrfg8ejkmcpqxot1uwisza345h769";
+    let mut j: int = 0;
+    while j < 32 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn zbase32_encode_bytes(data: [int]) -> str {
+    let alpha: str = "ybndrfg8ejkmcpqxot1uwisza345h769";
+    let mut out: str = "";
+    let mut acc: int = 0;
+    let mut nbits: int = 0;
+    for b in data {
+        if b < 0 || b > 255 {
+            fail("zbase32_encode_bytes: byte out of range 0-255");
+        }
+        acc = acc << 8 | b;
+        nbits = nbits + 8;
+        while nbits >= 5 {
+            nbits = nbits - 5;
+            out = out + alpha[acc >> nbits & 31];
+        }
+        acc = acc & (1 << nbits) - 1;
+    }
+    if nbits > 0 {
+        out = out + alpha[acc << 5 - nbits & 31];
+    }
+    return out;
+}
+
+fn zbase32_encode_str(s: str) -> str {
+    return zbase32_encode_bytes(zbase32_str_bytes(s));
+}
+
+fn zbase32_decode(s: str) -> [int] {
+    let r: int = len(s) % 8;
+    if r == 1 || r == 3 || r == 6 {
+        fail("zbase32_decode: illegal length");
+    }
+    let mut out: [int] = [];
+    let mut acc: int = 0;
+    let mut nbits: int = 0;
+    let mut j: int = 0;
+    while j < len(s) {
+        let v: int = zbase32_val(substr(s, j, 1));
+        if v < 0 {
+            fail("zbase32_decode: character outside alphabet");
+        }
+        acc = acc << 5 | v;
+        nbits = nbits + 5;
+        if nbits >= 8 {
+            nbits = nbits - 8;
+            push(out, acc >> nbits & 255);
+            acc = acc & (1 << nbits) - 1;
+        }
+        j = j + 1;
+    }
+    return out;
+}
+
+fn zbase32_decode_str(s: str) -> str {
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let data: [int] = zbase32_decode(s);
+    let mut out: str = "";
+    for b in data {
+        if b == 10 {
+            out = out + "\n";
+        } else {
+            if b < 32 || b > 126 {
+                fail("zbase32_decode_str: byte is not printable ASCII");
+            }
+            out = out + substr(t, b - 32, 1);
+        }
+    }
+    return out;
+}

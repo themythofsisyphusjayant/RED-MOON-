@@ -1,0 +1,9 @@
+import "bkdr.fg";
+
+fn main() {
+    println(bkdr_hash("hello"));
+    println(bkdr_hash(""));
+    println(bkdr_hash_seed("hello", 1313));
+    println(bkdr_hash("Qasida"));
+    println(bkdr_hash("a"));
+}

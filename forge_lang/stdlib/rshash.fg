@@ -1,0 +1,39 @@
+fn rshash_char_code(c: str) -> int {
+    if c == "\n" {
+        return 10;
+    }
+    let t: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut j: int = 0;
+    while j < len(t) {
+        if substr(t, j, 1) == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    fail("rshash: unsupported character (printable ASCII or newline only)");
+    return 0;
+}
+
+fn rshash_mul32(a: int, b: int) -> int {
+    let a_lo: int = a & 65535;
+    let a_hi: int = a / 65536;
+    let b_lo: int = b & 65535;
+    let b_hi: int = b / 65536;
+    let p: int = a_lo * b_lo;
+    let mid: int = a_lo * b_hi + a_hi * b_lo;
+    return p + (mid & 65535) * 65536 & 4294967295;
+}
+
+fn rshash_hash(s: str) -> int {
+    let b: int = 63689;
+    let mut a: int = 378551;
+    let mut hash: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let code: int = rshash_char_code(substr(s, i, 1));
+        hash = rshash_mul32(hash, a) + code & 4294967295;
+        a = rshash_mul32(a, b);
+        i = i + 1;
+    }
+    return hash;
+}

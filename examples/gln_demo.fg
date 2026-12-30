@@ -1,0 +1,9 @@
+import "gln.fg";
+
+fn main() {
+    println(gln_check_digit("123456789012"));
+    println(gln_complete("123456789012"));
+    println(gln_valid("1234567890128"));
+    println(gln_valid("1234567890129"));
+    println(gln_complete("000000000000"));
+}

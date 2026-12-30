@@ -1,0 +1,9 @@
+import "sscc.fg";
+
+fn main() {
+    println(sscc_check_digit("12345678901234567"));
+    println(sscc_complete("12345678901234567"));
+    println(sscc_valid("123456789012345675"));
+    println(sscc_valid("123456789012345676"));
+    println(sscc_complete("00000000000000000"));
+}

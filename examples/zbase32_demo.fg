@@ -1,0 +1,9 @@
+import "zbase32.fg";
+
+fn main() {
+    println(zbase32_encode_str("hello"));
+    println(zbase32_decode_str("pb1sa5dx"));
+    println(zbase32_encode_bytes([0, 255]));
+    println(zbase32_encode_str("Qasida!"));
+    println(zbase32_decode_str("kfozg4mrcroo"));
+}

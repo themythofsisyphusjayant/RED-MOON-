@@ -1,0 +1,9 @@
+import "ismn.fg";
+
+fn main() {
+    println(ismn_check_digit("979012345678"));
+    println(ismn_complete("979012345678"));
+    println(ismn_valid("9790123456785"));
+    println(ismn_valid("9780123456789"));
+    println(ismn_complete("979000000000"));
+}

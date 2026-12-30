@@ -1,0 +1,9 @@
+import "xxencode.fg";
+
+fn main() {
+    println(xxencode_str("Hello, world!"));
+    println(xxdecode_str("BG4JgP4wg65RjQalY6E++"));
+    println(xxencode_str("Cat"));
+    println(xxencode_str(""));
+    println(xxdecode_str("+"));
+}
