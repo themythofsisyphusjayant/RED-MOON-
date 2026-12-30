@@ -39,7 +39,7 @@ fn log_level_name(level: int) -> str {
     return "UNKNOWN";
 }
 
-fn log_write(l: Logger, level: int, msg: str) -> Logger {
+fn log_write(mut l: Logger, level: int, msg: str) -> Logger {
     if level < l.threshold {
         return l;
     }
@@ -48,19 +48,19 @@ fn log_write(l: Logger, level: int, msg: str) -> Logger {
     return out;
 }
 
-fn log_debug(l: Logger, msg: str) -> Logger {
+fn log_debug(mut l: Logger, msg: str) -> Logger {
     return log_write(l, 0, msg);
 }
 
-fn log_info(l: Logger, msg: str) -> Logger {
+fn log_info(mut l: Logger, msg: str) -> Logger {
     return log_write(l, 1, msg);
 }
 
-fn log_warn(l: Logger, msg: str) -> Logger {
+fn log_warn(mut l: Logger, msg: str) -> Logger {
     return log_write(l, 2, msg);
 }
 
-fn log_error(l: Logger, msg: str) -> Logger {
+fn log_error(mut l: Logger, msg: str) -> Logger {
     return log_write(l, 3, msg);
 }
 
@@ -68,7 +68,7 @@ fn log_count(l: Logger) -> int {
     return len(l.lines);
 }
 
-fn log_lines(l: Logger) -> [str] {
+fn log_lines(mut l: Logger) -> [str] {
     return l.lines;
 }
 
@@ -85,7 +85,7 @@ fn log_render(l: Logger) -> str {
     return out;
 }
 
-fn log_rotate(l: Logger, keep: int) -> Logger {
+fn log_rotate(mut l: Logger, keep: int) -> Logger {
     if keep <= 0 {
         return Logger { threshold: l.threshold, lines: [] };
     }
