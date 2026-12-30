@@ -2062,12 +2062,15 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                             deepen=self._deepen_type)
                         if n in deepen_names
                         else (mut_inner(t) if is_mut_param(t) else t),
-                        False)
+                        is_mut_param(t))
                     for i, (n, t) in enumerate(params)}
+        # A mut parameter binds mutable: it is a true inout,
+        # so field assignment and rebinding write through to
+        # the caller's place (native codegen pointer).
         return {n: (param_binding_type(
                         t, variadic=(i == variadic),
                         deepen=self._deepen_type),
-                    False)
+                    is_mut_param(t))
                 for i, (n, t) in enumerate(params)}
 
     def _expr_diverges(self, e):
@@ -3857,6 +3860,13 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     raise ForgeError("crash_handler() must take exactly "
                                      "(code: int, pc: int) and return nothing",
                                      fn.line, fn.col)
+            if getattr(fn, "is_extern", False) and any(
+                    is_mut_param(pt) for _pn, pt in fn.params):
+                raise ForgeError(
+                    f"mut parameter is not supported on extern "
+                    f"function '{fn.name}' in v1 (the C ABI passes "
+                    f"by value; wrap it in a Qasida function)",
+                    fn.line, fn.col)
             if getattr(fn, "is_extern", False):
                 # No body to check; the C function must exist at link time.
                 if self.freestanding:
@@ -3945,6 +3955,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         if getattr(fn, "type_params", None):
             raise ForgeError(f"generic function '{name}' cannot be used as a value; "
                              f"call it (the call instantiates it)",
+                             line, col)
+        if any(is_mut_param(pt) for _pn, pt in fn.params):
+            raise ForgeError(f"function '{name}' with a mut parameter "
+                             f"cannot be used as a value in v1 (a fn "
+                             f"type cannot spell mut; call it directly "
+                             f"so the inout write-back reaches a place)",
                              line, col)
         if getattr(fn, "is_extern", False):
             raise ForgeError(f"extern function '{name}' cannot be used as a value "
@@ -5758,6 +5774,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 raise ForgeError(f"duplicate parameter '{pn}' in lambda",
                                  expr.line, expr.col)
             seen.add(pn)
+            if is_mut_param(pt):
+                raise ForgeError(
+                    "mut parameter is not supported on a lambda "
+                    "in v1 (a fn type cannot spell mut; use a "
+                    "named function and call it directly)",
+                    expr.line, expr.col)
             if not self.valid_type(pt) or pt == "void":
                 raise ForgeError(f"lambda parameter type '{pt}' is not a value type",
                                  expr.line, expr.col)
