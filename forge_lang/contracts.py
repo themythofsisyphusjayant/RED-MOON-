@@ -906,30 +906,35 @@ def _assigned_vars(node, out=None):
     return out
 
 
-def _has_call(node):
-    nt = type(node)
-    if nt in _SCALAR_TYPES:
-        return False
-    if nt is list or nt is tuple:
-        for x in node:
-            if _has_call(x):
-                return True
-        return False
-    if nt is A.Call:
-        if node.name in ("len", "old"):
-            for a in node.args:
-                if _has_call(a):
-                    return True
-            return False
-        return True
-    if nt is A.MethodCall or nt is A.IndirectCall:
-        return True
+_LEAF_EXPR_TYPES = frozenset((A.Var, A.IntLit, A.FloatLit, A.StrLit, A.BoolLit))
+
+
+def _has_call_dict(node):
     d = getattr(node, "__dict__", None)
     if d is not None:
         for v in d.values():
             if type(v) not in _SCALAR_TYPES and _has_call(v):
                 return True
     return False
+
+
+def _has_call(node):
+    nt = type(node)
+    if nt in _SCALAR_TYPES or nt in _LEAF_EXPR_TYPES:
+        return False
+    if nt is A.BinOp:
+        return _has_call(node.left) or _has_call(node.right)
+    if nt is A.UnaryOp:
+        return _has_call(node.expr)
+    if nt is list or nt is tuple:
+        return any(_has_call(x) for x in node)
+    if nt is A.Call:
+        if node.name in ("len", "old"):
+            return any(_has_call(a) for a in node.args)
+        return True
+    if nt is A.MethodCall or nt is A.IndirectCall:
+        return True
+    return _has_call_dict(node)
 
 
 def _fact_vars(expr, subst, out=None):

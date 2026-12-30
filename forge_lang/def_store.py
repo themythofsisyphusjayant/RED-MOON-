@@ -37,7 +37,7 @@ def _store_dir():
     )
 
 
-_AST_FIELDS_CACHE: dict[type, tuple[str, tuple[str, ...] | None]] = {}
+_AST_FIELDS_CACHE: dict[type, tuple[str, tuple[tuple[str, str], ...] | None]] = {}
 _REF_CALL = A.Call
 _REF_METHOD = A.MethodCall
 _REF_STRUCT = A.StructLit
@@ -45,6 +45,7 @@ _REF_VAR = A.Var
 
 
 def _emit_hash_obj(parts, obj, t, d, refs):
+    append = parts.append
     if refs is not None:
         if t is _REF_CALL:
             refs.add(obj.name)
@@ -56,22 +57,29 @@ def _emit_hash_obj(parts, obj, t, d, refs):
     if meta is None:
         df = getattr(t, "__dataclass_fields__", None)
         if df is not None:
-            meta = (f"O{t.__name__}(", tuple(k for k in df if k not in _POS_FIELDS))
+            pairs = tuple((k, f"{k}=") for k in df if k not in _POS_FIELDS)
+            meta = (f"O{t.__name__}(", pairs)
         else:
             meta = (f"O{t.__name__}(", None)
         _AST_FIELDS_CACHE[t] = meta
-    header, fnames = meta
-    parts.append(header)
-    if fnames is not None:
-        for k in fnames:
-            parts.append(f"{k}=")
-            _emit_hash_parts(parts, d[k], refs)
+    header, pairs = meta
+    append(header)
+    if pairs is not None:
+        for k, prefix in pairs:
+            append(prefix)
+            v = d[k]
+            if v is None:
+                append("N;")
+            elif type(v) is str:
+                append(f"S{len(v)}:{v}")
+            else:
+                _emit_hash_parts(parts, v, refs)
     else:
         for k in sorted(d):
             if k not in _POS_FIELDS:
-                parts.append(f"{k}=")
+                append(f"{k}=")
                 _emit_hash_parts(parts, d[k], refs)
-    parts.append(")")
+    append(")")
 
 
 def _emit_hash_fallback(parts, obj, refs):
@@ -114,17 +122,19 @@ def _emit_hash_parts(parts, obj, refs=None):
     elif t is float:
         parts.append(f"D{obj!r};")
     elif t is list or t is tuple:
-        parts.append(f"L{len(obj)}[")
+        append = parts.append
+        append(f"L{len(obj)}[")
         for x in obj:
             _emit_hash_parts(parts, x, refs)
-        parts.append("]")
+        append("]")
     elif t is dict:
-        parts.append(f"M{len(obj)}{{")
+        append = parts.append
+        append(f"M{len(obj)}{{")
         for k in sorted(obj):
             ks = str(k)
-            parts.append(f"S{len(ks)}:{ks}")
+            append(f"S{len(ks)}:{ks}")
             _emit_hash_parts(parts, obj[k], refs)
-        parts.append("}")
+        append("}")
     else:
         d = getattr(obj, "__dict__", None)
         if d is not None:
@@ -352,14 +362,18 @@ def _fast_chunk_plan(source, prev_data, meta_key, import_sig):
             continue
         if name in raw_hashes:
             return None
-        rh = _blake(_strip_leading_comments(ch))
+        stripped = _strip_leading_comments(ch)
+        rh = hashlib.blake2b(
+            f"S{len(stripped)}:{stripped}".encode("utf-8", errors="surrogatepass"),
+            digest_size=16,
+        ).hexdigest()
         raw_hashes[name] = rh
         headers[name] = hdr
         fn_order.append(name)
         if prev_hdrs.get(name) != hdr:
             return None
         if prev_raw.get(name) != rh:
-            dirty[name] = _strip_leading_comments(ch)
+            dirty[name] = stripped
     if fn_order != prev_order:
         return None
     non_fn_hash = _blake(non_fn_parts)
@@ -386,7 +400,11 @@ def _build_chunk_meta(source):
             continue
         if name in raw_hashes:
             return None
-        raw_hashes[name] = _blake(_strip_leading_comments(ch))
+        stripped = _strip_leading_comments(ch)
+        raw_hashes[name] = hashlib.blake2b(
+            f"S{len(stripped)}:{stripped}".encode("utf-8", errors="surrogatepass"),
+            digest_size=16,
+        ).hexdigest()
         headers[name] = hdr
         fn_order.append(name)
     return {
@@ -539,7 +557,7 @@ def check_file_def_incremental(path, mode="safe", target="native",
         }
 
     prev_fns = prev_data.get("fns", {})
-    program = load_program(path)
+    program = load_program(path, _source=source) if source is not None else load_program(path)
     tgt = make_target(target, mode=mode, freestanding=freestanding)
     checker = Checker(program, freestanding, target=tgt)
     reg_errors = []

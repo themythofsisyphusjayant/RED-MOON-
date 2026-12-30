@@ -887,11 +887,14 @@ class EffectAnalysis:
             if expr.op == "~":
                 return t
             if expr.op == "-":
-                if t != "float" and not self._neg_safe(expr, t, facts):
+                if (t != "float"
+                        and (self._level < 2
+                             or (self._witness is None and self._threshold < 2))
+                        and not self._neg_safe(expr, t, facts)):
                     self._join(2, "arithmetic operation '-'", expr)
                 return t
             return t
-        if isinstance(expr, A.BinOp):
+        if type(expr) is A.BinOp:
             lt = self._walk_expr(expr.left, facts)
             rt = self._walk_expr(expr.right, facts)
             joined = self._join_operator(expr)
@@ -902,35 +905,36 @@ class EffectAnalysis:
     def _walk_expr(self, expr, facts):
         if expr is None:
             return "?"
-        if isinstance(expr, A.IntLit):
+        t = type(expr)
+        if t is A.IntLit:
             return "int"
-        if isinstance(expr, A.FloatLit):
-            return "float"
-        if isinstance(expr, A.StrLit):
-            return "str"
-        if isinstance(expr, A.BoolLit):
-            return "bool"
-        if isinstance(expr, A.Var):
-            t = self._lookup(expr.name)
-            if t is not None:
-                return t
+        if t is A.Var:
+            vt = self._lookup(expr.name)
+            if vt is not None:
+                return vt
             if expr.name in self.enum_variants:
                 return self.enum_variants[expr.name]
             return "?"
-        if isinstance(expr, A.NamedArg):
+        if t is A.FloatLit:
+            return "float"
+        if t is A.StrLit:
+            return "str"
+        if t is A.BoolLit:
+            return "bool"
+        if t is A.NamedArg:
             return self._walk_expr(expr.expr, facts)
-        if isinstance(expr, A.NamedExpr):
-            t = self._walk_expr(expr.expr, facts)
-            self._scopes[-1][expr.name] = t
-            return t
-        if isinstance(expr, A.Lambda):
+        if t is A.NamedExpr:
+            vt = self._walk_expr(expr.expr, facts)
+            self._scopes[-1][expr.name] = vt
+            return vt
+        if t is A.Lambda:
             return "fn"
-        if isinstance(expr, A.ArrayLit):
+        if t is A.ArrayLit:
             et = "?"
             for e in expr.elems:
                 et = self._walk_expr(e, facts)
             return f"[{et}]" if expr.elems else "[?]"
-        if isinstance(expr, A.TupleLit):
+        if t is A.TupleLit:
             ts = [self._walk_expr(e, facts) for e in expr.elems]
             return "(" + ", ".join(ts) + ")"
         if isinstance(expr, A.StructLit):
@@ -1081,7 +1085,8 @@ class EffectAnalysis:
         if lt != "int" or rt != "int":
             self._join(2, f"arithmetic operation '{op}'", expr)
             return lt if lt != "?" else rt
-        if not self._arith_safe(expr, facts):
+        if (self._level < 2 or (self._witness is None and self._threshold < 2)) \
+                and not self._arith_safe(expr, facts):
             self._join(2, f"arithmetic operation '{op}'", expr)
         return "int"
 

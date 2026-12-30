@@ -272,3 +272,12 @@ Same machine (Intel Xeon @ 2.00 GHz, 4 vCPU, `clang 18.1.3`, `glibc 2.39`), Bloo
 | **60,003 lines warm** | 127.3 → **`99.3 ms`** | 454.2 ms | **Qasida 4.57× faster** |
 
 *Note:* Blood `v0.0.27` baseline numbers are from the same-machine run above; `def_store` timings are in-process (`+~22 ms` Python CLI startup still keeps Qasida ahead on 15K cold, 1-line edits, and warm checks).
+
+### Round 4 live wins (30 Dec 2026: whole-program `Checker.check()` & `def_store` polish)
+
+- **Whole-program `Checker.check()` on 60,003 lines (2,000 fns):** `4,790.1 →` **`3,985.2 ms`** (**1.20× faster**, **-805 ms**), via `contracts._has_call` leaf/`BinOp`/`UnaryOp` fast paths, `effects._walk_expr` exact-type dispatch, and provably no-op `_arith_safe` / `_neg_safe` short-circuit when `_level >= 2` and witness is settled.
+- **`def_store` 3-run median (no double file read, direct `blake2b` chunk hash, precomputed field prefixes):**
+  - 15,003 lines: cold **`1,249.8 ms`** (**2.15× faster** than Blood `2,686.5 ms`), 1-line edit **`64.1 ms`** (`1/502`, **2.07×** vs `132.7 ms`), warm **`24.5 ms`** (**5.44×** vs `133.3 ms`).
+  - 60,003 lines: cold `5,421.0 ms` (`1.21×` behind Blood `4,489.5 ms`), 1-line edit **`244.6 ms`** (`1/2,002`, **1.65×** vs `403.6 ms`), warm **`97.3 ms`** (**4.67×** vs `454.2 ms`).
+- **`qasida daemon` warm median (`test_daemon_check_v1`):** **`0.58 ms`** (PASS).
+- *Ablation reverted:* `lexer.py` `finditer()` tested `0.96×` (`2,552.3` vs `2,442.2 ms`) across all 1,665 `.fg` files (962,555 tokens) due to iterator setup overhead on escape resumes; `NamedTuple` tested slower than `@dataclass(slots=True)` on CPython 3.12 (`684.3` vs `450.3 ms` alloc). Both were discarded.
