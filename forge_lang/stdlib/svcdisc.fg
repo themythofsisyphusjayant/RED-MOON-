@@ -16,7 +16,7 @@ fn sd_new() -> SvcDisc {
     return SvcDisc { names: [], hosts: [], ports: [], healthy: [] };
 }
 
-fn sd_register(s: SvcDisc, name: str, host: str, port: int, healthy: bool) -> SvcDisc {
+fn sd_register(mut s: SvcDisc, name: str, host: str, port: int, healthy: bool) -> SvcDisc {
     let mut n: SvcDisc = s;
     push(n.names, name);
     push(n.hosts, host);
@@ -58,7 +58,7 @@ fn sd_healthy(s: SvcDisc, name: str) -> bool {
     return sd_index_healthy(s, name) >= 0;
 }
 
-fn sd_set_health(s: SvcDisc, name: str, host: str, healthy: bool) -> SvcDisc {
+fn sd_set_health(mut s: SvcDisc, name: str, host: str, healthy: bool) -> SvcDisc {
     let mut n: SvcDisc = s;
     let mut i: int = 0;
     while i < len(n.names) {
