@@ -16,7 +16,7 @@ Qasida guide -- the rules on one screen (long form: skills/qasida/SKILL.md)
 
 Run/check:  qasida run prog.fg | qasida check prog.fg | qasida fmt prog.fg
             qasida check --error-format json prog.fg   (all errors, E-codes, hints, suggested_edits)
-            qasida check --incremental|--apply-fixes prog.fg (cached / apply edits, re-check)
+            qasida check --incremental|--apply-fixes prog.fg; qasida daemon (warm JSON-lines checks)
             qasida graph --json prog.fg                (contracts/effects/calls)
             qasida signatures result.fg | qasida explain E201 | qasida lint prog.fg (JSON sigs; codes; lints)
             qasida test --selective [--changed P ...]  (skip unchanged passes)
