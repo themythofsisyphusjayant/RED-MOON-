@@ -11425,11 +11425,20 @@ fn cg_gen_func_named(mut g0: HCodegen, mut fn_node: Node, fname: str) -> HCodege
         }
         i = i + 1;
     }
+    // Big-stack main (30 Dec 2026): mirror of forge_lang/codegen.py.
+    // Hosted entry runs on a 256 MB-stack thread via forge_run_main
+    // (runtime header); thin C main emitted first so tools that
+    // locate it in emitted C keep working.
+    if fname == "main" && !g.freestanding {
+        g = cg_emit(g, "int forge_qasida_main(int __forge_argc, char **__forge_argv);");
+        g = cg_emit(g, "int main(int __forge_argc, char **__forge_argv) { return forge_run_main(forge_qasida_main, __forge_argc, __forge_argv); }");
+        g = cg_emit_raw(g, "");
+    }
     let mut msig: str = "";
     if fname == "main" && g.freestanding {
         msig = "long long qasida_main(void)";
     } else if fname == "main" {
-        msig = "int main(int __forge_argc, char **__forge_argv)";
+        msig = "int forge_qasida_main(int __forge_argc, char **__forge_argv)";
     } else {
         msig = cg_c_sig_named(g, fn_node, fname);
     }
