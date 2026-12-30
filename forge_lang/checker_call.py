@@ -14,7 +14,7 @@ from .errors import ForgeError
 from .fntypes import fn_parts, is_fn_type
 from .generics import contains_type_param, substitute_type, unify
 from .opaques import is_opaque_type
-from .readonly import is_readonly, strip_mut
+from .readonly import is_mut_param, is_readonly, strip_mut
 from .sizedarrays import is_sized_array, sized_len
 
 
@@ -162,6 +162,22 @@ class CheckerCallMixin:
         arg = call.args[0]
         if not isinstance(arg, (A.Var, A.FieldAccess)):
             raise ForgeError("move needs a variable or field", call.line, call.col)
+        # A mut parameter is a borrowed inout place, not an
+        # owned value: moving it (or a field of it) would
+        # leave the caller's place holding a moved-from
+        # header. Copy it into a let first, then move that.
+        _root = arg
+        while isinstance(_root, A.FieldAccess):
+            _root = _root.base
+        _fn = getattr(self, "current_fn", None)
+        if isinstance(_root, A.Var) and _fn is not None and any(
+                pn == _root.name and is_mut_param(pt)
+                for pn, pt in getattr(_fn, "params", [])):
+            raise ForgeError(
+                f"cannot move mut parameter '{_root.name}' "
+                f"(it is a borrowed inout place; copy it into "
+                f"a let first, then move that)",
+                call.line, call.col)
         in_conditional = self.loop_depth > 0 or self.branch_depth > 0
         if isinstance(arg, A.Var) and arg.name in self.loop_vars:
             raise ForgeError("move of a for-loop variable is not supported in v2; "
