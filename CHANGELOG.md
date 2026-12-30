@@ -8,6 +8,73 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe Qasida-tools parity / CLI
+  bespoke test files are now Qasida-only
+  (batch 13): 10 more tests
+  (bootstrap_launcher, the shared cache
+  launcher API; validation_kit, kit
+  structure, 3 tasks, and fuzz
+  determinism; ffi_flags, dispatch routing
+  and the C shared library build/run with
+  -L/-l, its CI line updated to the .fg
+  test; runners_qasida, thin LSP/big32/WASM
+  launchers with stub node/iverilog/vvp and
+  runners_parity.fg; registry_qasida, thin
+  transport, the real HTTP server
+  publish/auth/hash/traversal behaviour,
+  and registry_parity.fg; run_tests_qasida,
+  thin launcher, synthetic-root report
+  shape, and run_tests_parity.fg;
+  pkg_qasida, init/add/list/lock/verify/
+  build/run/test through the pkg CLI and
+  pkg_parity.fg; lint, seeded/clean JSON
+  findings, --fix, [lint] allow, and pkg
+  init ergonomics; user_tests_qasida,
+  discovery shapes/rejects, local-import
+  cache invalidation, per-test timeout,
+  replay-token errors, and
+  user_tests_parity.fg; and
+  plain_check_rich, rich plain check
+  diagnostics, parse recovery, refactor
+  cascade, hosted-verbatim edges, and JSON
+  shape) move from `tests/test_<name>.py`
+  (1,490 Python lines, deleted, no launcher)
+  to `tests/test_<name>.fg` data files
+  (548 lines) run by the shared Qasida
+  harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +731 lines). These are the next safe
+  files outside the compiler-core, safety,
+  performance, and effects-semantics test
+  files and the files needing the external
+  big32 model; guide_qasida and
+  selective_qasida were also run alongside
+  and left, their originals failing at this
+  head (the guide is 73 lines, not the
+  pinned 70; the selective oracle still
+  names test_crc32_v1.py), as do cow,
+  tour_snippets, wave2_steals, read_line,
+  and library_day_20261222 from earlier
+  batches. The new `mt_run_bespoke13`
+  entry point preserves each file as
+  written: check names, order, failure
+  counts, and final lines match the
+  originals; where an original imported a
+  Python launcher API, the harness drives
+  that same API through a one-line Python
+  launcher invocation and compares the
+  printed result in Qasida, and the rest
+  runs through the CLI, the filesystem, or
+  curl; assert-style ffi_flags stops at the
+  first failure with a FAIL line instead of
+  a Python traceback. 160 checks, all PASS
+  through the selective runner in 4
+  partitions (`ulimit -s 65536`); all 10
+  Python originals were also run alongside
+  and PASS. 131 `tests/test_*.py` files
+  remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - The checked_casts/sizedarrays/sizedunif_fix
   trio and the next safe CLI/stdlib/docs
   bespoke test files are now Qasida-only

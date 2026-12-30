@@ -54,7 +54,7 @@ jobs:
           python3 tests/test_fences_v1.py
           python3 tests/test_dispatch_parity_v1.py
           python3 tests/test_stdlib_dir_v1.py
-          python3 tests/test_ffi_flags_v1.py
+          python3 forge.py test tests/test_ffi_flags_v1.fg --no-cache --timeout 3600
           python3 tests/test_blas_v1.py
           python3 tests/test_str_order_v1.py
           python3 tests/test_print_arrays_v1.py

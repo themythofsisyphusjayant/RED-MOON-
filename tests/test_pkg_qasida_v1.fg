@@ -1,0 +1,54 @@
+// Own test: Qasida pkg implementation parity.
+//
+// The package manager lives in forge_lang/tools_qasida/pkg.fg;
+// this is the minimal harness exception. It drives
+// forge_lang.pkg.dispatch (the thin launcher) through the
+// init/add/list behaviour recorded from the previous Python
+// implementation, checks lock/verify and build/run/test, then
+// builds and runs tests/pkg_parity.fg (the Qasida-side test).
+//
+// Run: python3 tests/test_pkg_qasida_v1.fg
+//
+// Converted from tests/test_pkg_qasida_v1.py (172 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_pkg_qasida_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_pkg_qasida_v1() -> bool {
+    return mt_run_bespoke13(
+        "pkg_qasida_v1", 6, "",
+        "[package]\n"
+        + "name = \"my-pkg\"\n"
+        + "version = \"0.1.0\"\n"
+        + "description = \"\"\n"
+        + "\n"
+        + "[dependencies]\n"
+        + "\n"
+        + "# Lint rules to allow for this package, e.g. allow = \"W005, W006\".\n"
+        + "[lint]\n"
+        + "allow = \"\"\n",
+        "",
+        [
+        "src/main.fg",
+        "tests/test_main.fg",
+        "tests/smoke.fg",
+        "README.md",
+        "AGENTS.md",
+        ".gitignore"
+    ],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_pkg_qasida_v1() { return 0; }
+    return 1;
+}

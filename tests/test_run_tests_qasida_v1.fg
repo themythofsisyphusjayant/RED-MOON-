@@ -1,0 +1,60 @@
+// Own test: test-suite runner core Qasida migration.
+//
+// tests/run_tests.py (522 lines) is now a thin launcher;
+// the runner core is Qasida
+// (forge_lang/tools_qasida/run_tests.fg): same checks in
+// the same order, same selection (none: argv ignored,
+// suite always runs in full), same failure messages,
+// SKIP lines, PASS/FAIL report, and exit codes. The
+// individual tests/test_*.py files are not converted.
+// This is the minimal harness exception: it pins the
+// pre-migration report shape against a synthetic root
+// whose forge.py stub always exits 3 (every check fails
+// deterministically), the launcher-only shape, and runs
+// tests/run_tests_parity.fg (Qasida-side). The real
+// suite passing is `python3 tests/run_tests.py` itself.
+//
+// Run: python3 tests/test_run_tests_qasida_v1.fg
+//
+// Converted from tests/test_run_tests_qasida_v1.py (169 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_run_tests_qasida_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_run_tests_qasida_v1() -> bool {
+    return mt_run_bespoke13(
+        "run_tests_qasida_v1", 5, "",
+        "",
+        "",
+        [],
+        [
+        "import sys\n"
+            + "print('stub out')\n"
+            + "print('stub err',file=sys.stderr)\n"
+            + "raise SystemExit(3)\n",
+        "def format_source(s):\n"
+            + "    if 'BOOM' in s: raise ValueError('boom fmt')\n"
+            + "    if s.startswith('GROW'): return s+'x'\n"
+            + "    return s\n",
+        "GROW\n",
+        "BOOM\n",
+        "fn main() -> int { return 0; }\n"
+    ],
+        [
+        " - examples/hello2.fg (safe): expected 'sum = 7.5 len = 3\\ni = 0 xs[i] = 1.5\\ni = 1 xs[i] = 2.5\\ni = 2 xs[i] = 3.5\\nsqrt(2) = 1.41421 exp(1) = 2.71828\\n', got rc=3 out='stub out\\n' err='stub err\\n'",
+        " - tests/bad_break_fn.fg: expected error 'break outside a loop', got rc=3 out='stub out\\n' err='stub err\\n'"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_run_tests_qasida_v1() { return 0; }
+    return 1;
+}

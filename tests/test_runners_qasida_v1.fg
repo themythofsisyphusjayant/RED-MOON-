@@ -1,0 +1,70 @@
+// Own test: LSP/big32/WASM runner Qasida migration.
+//
+// tests/lsp_smoke.py (267 lines), tests/run_big32_tests.py
+// (138), and tests/run_wasm_tests.py (85) are now thin
+// launchers; the implementations are Qasida
+// (forge_lang/tools_qasida/lsp_smoke.fg,
+// run_big32_tests.fg, run_wasm_tests.fg): same cases in
+// the same order, same failure messages, PASS/FAIL
+// reports, and exit codes. This is the minimal harness
+// exception: it pins the launcher-only shape, builds
+// the three programs, provides stub node/iverilog/vvp,
+// and runs tests/runners_parity.fg (Qasida-side)
+// against a synthetic root. The real PASS paths are
+// the three launchers themselves (run_big32_tests
+// needs a big32 checkout and iverilog).
+//
+// Run: python3 tests/test_runners_qasida_v1.fg
+//
+// Converted from tests/test_runners_qasida_v1.py (156 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_runners_qasida_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_runners_qasida_v1() -> bool {
+    return mt_run_bespoke13(
+        "runners_qasida_v1", 3, "",
+        "",
+        "",
+        [
+        "lsp_smoke",
+        "run_wasm_tests",
+        "run_big32_tests"
+    ],
+        [
+        "#!/usr/bin/env python3\n"
+            + "import os, sys\n"
+            + "WASM = {'sum': '55', 'fib': '55', 'float_demo': '12566', 'break_nested': '6', 'str_index': '2', 'wit_add': '42', 'wit_list': '42'}\n"
+            + "name = os.path.basename(sys.argv[2])[:-5]\n"
+            + "print(WASM[name])\n",
+        "#!/usr/bin/env python3\n"
+            + "import os, sys\n"
+            + "WASM = {'sum': '55', 'fib': '55', 'float_demo': '12566', 'break_nested': '6', 'str_index': '2', 'wit_add': '42', 'wit_list': '42'}\n"
+            + "name = os.path.basename(sys.argv[2])[:-5]\n"
+            + "print('54' if name == 'sum' else WASM[name])\n",
+        "#!/usr/bin/env python3\n"
+            + "import sys\n"
+            + "a = sys.argv[1:]\n"
+            + "open(a[a.index('-o') + 1], 'w').write(a[-1] + '\\n')\n",
+        "#!/usr/bin/env python3\n"
+            + "import re, sys\n"
+            + "EXP = {'hello': 'hello from Forge on big32\\nforge + big32\\n', 'sum': 'sum = 55\\n', 'fib': 'fib = 55\\n', 'muldiv': 'mul = 83810205\\ndiv = 14 rem = 2\\nneg = -42\\nflag = true false\\n', 'loop_call': 'total = 14\\nlen = 5 xs[2] = 4\\n', 'break': 'total = 10\\n', 'forge_os': 'forge OS on big32\\nboot ok\\napp_sum = 55\\napp_mul = 42\\ndone\\n'}\n"
+            + "tb = open(open(sys.argv[1]).read().strip()).read()\n"
+            + "name = re.search(r'/([a-z_]+)\\.hex\"', tb).group(1)\n"
+            + "sys.stdout.write('WARNING: stub\\n' + EXP[name] + '\\n[verilog] halted=1 cycles=2 a0=0\\n')\n"
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_runners_qasida_v1() { return 0; }
+    return 1;
+}

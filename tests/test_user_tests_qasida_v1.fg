@@ -1,0 +1,68 @@
+// Own test: user-program tests Qasida implementation parity.
+//
+// The implementation lives in
+// forge_lang/tools_qasida/user_tests.fg; forge_lang/user_tests.py
+// is only a launcher. Checks discovery/signature errors through
+// the launcher API, local-import absolutisation plus fingerprint
+// invalidation when an imported file changes, per-test timeout,
+// replay-token errors, and the Qasida-side parity program
+// (tests/user_tests_parity.fg). The end-to-end command behaviour
+// (pass/shrink/cache/JSON/replay) is pinned unchanged by
+// tests/test_user_test_cmd_v1.py.
+//
+// Run: python3 tests/test_user_tests_qasida_v1.fg
+//
+// Converted from tests/test_user_tests_qasida_v1.py (191 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_user_tests_qasida_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_user_tests_qasida_v1() -> bool {
+    return mt_run_bespoke13(
+        "user_tests_qasida_v1", 8, "",
+        "fn test_a() -> bool { return true; }\n"
+        + "fn test_b() -> int { return 0; }\n"
+        + "fn test_c() { }\n"
+        + "fn prop_d(x: int) -> bool { return true; }\n"
+        + "fn prop_e(a: int, b: int) -> bool { return true; }\n"
+        + "fn helper() -> int { return 1; }\n",
+        "[{\"name\": \"test_a\", \"kind\": \"test\", \"arity\": 0, \"ret\": \"bool\"}, {\"name\": \"test_b\", \"kind\": \"test\", \"arity\": 0, \"ret\": \"int\"}, {\"name\": \"test_c\", \"kind\": \"test\", \"arity\": 0, \"ret\": \"void\"}, {\"name\": \"prop_d\", \"kind\": \"prop\", \"arity\": 1, \"ret\": \"bool\"}, {\"name\": \"prop_e\", \"kind\": \"prop\", \"arity\": 2, \"ret\": \"bool\"}]",
+        [
+        "fn prop_bad(x: str) -> bool { return true; }",
+        "fn test_bad(x: int) -> bool { return true; }",
+        "extern fn test_ext() -> bool;",
+        "fn test_gen<T>() -> bool { return true; }"
+    ],
+        [
+        "fn answer() -> int { return 42; }\n",
+        "import \"helper.fg\";\n"
+            + "fn test_answer() -> bool { return answer() == 42; }\n",
+        "fn answer() -> int { return 41; }\n",
+        "fn test_slow() -> bool {\n"
+            + "    let start: int = clock_micros();\n"
+            + "    let mut i: int = 0;\n"
+            + "    while clock_micros() - start < 5000000 { i = i + 1; }\n"
+            + "    println(i);\n"
+            + "    return true;\n"
+            + "}\n"
+    ],
+        [
+        "prop_bad must be",
+        "test_bad must be",
+        "cannot be a test/property",
+        "cannot be a test/property"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_user_tests_qasida_v1() { return 0; }
+    return 1;
+}

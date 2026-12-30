@@ -1,0 +1,36 @@
+// Own test: shared bootstrap launcher for Qasida tools.
+//
+// Seeds the content-keyed cache with fake executables and checks
+// lint/daemon resolve through the shared helper without building,
+// plus cache-dir env handling. Real build/run parity is covered
+// unchanged by test_lint_qasida_v1.py / test_daemon_qasida_v1.py.
+//
+// Run: python3 tests/test_bootstrap_launcher_v1.fg
+//
+// Converted from tests/test_bootstrap_launcher_v1.py (65 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_bootstrap_launcher_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_bootstrap_launcher_v1() -> bool {
+    return mt_run_bespoke13(
+        "bootstrap_launcher_v1", 0, "",
+        "",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_bootstrap_launcher_v1() { return 0; }
+    return 1;
+}

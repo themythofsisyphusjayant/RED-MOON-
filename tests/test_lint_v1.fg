@@ -1,0 +1,77 @@
+// Own test: `qasida lint` + pkg init ergonomics slice.
+//
+// Seeded file flags W001/W003/W004/W005/W006, clean file passes,
+// JSON shape, --fix safe edits only, [lint] allow config, W002
+// suppressed for library files, dispatch routes lint to the
+// Python launcher for the Qasida implementation
+// (forge_lang/tools_qasida/lint.fg),
+// and pkg init creates AGENTS.md / test skeleton / README stub,
+// supports --lib, and refuses to overwrite existing files.
+//
+// Run: python3 tests/test_lint_v1.fg
+//
+// Converted from tests/test_lint_v1.py (213 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_lint_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_lint_v1() -> bool {
+    return mt_run_bespoke13(
+        "lint_v1", 7, "",
+        "import \"result.fg\";\n"
+        + "import \"option.fg\";\n"
+        + "fn helper(x: int) -> Result<int, str> {\n"
+        + "    return Result { ok: true, value: x, error: \"\" };\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let unused_v = 3;\n"
+        + "    let mut never_written = 4;\n"
+        + "    let x = 1;\n"
+        + "    if true { let x = 2; println(x); }\n"
+        + "    helper(1);\n"
+        + "    write_file(\"a.txt\", \"b\");\n"
+        + "    println(x, never_written);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "import \"result.fg\";\n"
+        + "fn helper(x: int) -> Result<int, str> {\n"
+        + "    return Result { ok: true, value: x, error: \"\" };\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let r = helper(1);\n"
+        + "    let ok: bool = write_file(\"a.txt\", \"b\");\n"
+        + "    if r.ok && ok { println(r.value); }\n"
+        + "    return 0;\n"
+        + "}\n",
+        [
+        "forge.toml",
+        "src/main.fg",
+        "tests/test_main.fg",
+        "tests/smoke.fg",
+        "README.md",
+        "AGENTS.md",
+        ".gitignore"
+    ],
+        [
+        "fn helper(x: int) -> int { return x; }\n",
+        "[package]\n"
+            + "name = \"t\"\n"
+            + "\n"
+            + "[lint]\n"
+            + "allow = \"W004, W005, W006\"\n"
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_lint_v1() { return 0; }
+    return 1;
+}

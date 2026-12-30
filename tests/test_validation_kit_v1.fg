@@ -1,0 +1,50 @@
+// Own test: external validation kit v1 (27 Dec 2026).
+//
+// Checked existing first: docs/BENCHMARKS*.md existed, but no
+// validation/ kit, no independent task runner, no issue template.
+// This test checks the kit structure and runs a fast subset
+// (3 tasks + fuzz with fewer cases) through the repo compiler so
+// CI stays quick; the full kit is run by validation/run_validation.py
+// against the installed release.
+//
+// Converted from tests/test_validation_kit_v1.py (80 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_validation_kit_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_validation_kit_v1() -> bool {
+    return mt_run_bespoke13(
+        "validation_kit_v1", 1, "",
+        "",
+        "",
+        [
+        "README.md",
+        "LIMITATIONS.md",
+        "REVIEWER_GUIDE.md",
+        "RESULTS.md",
+        "run_validation.py",
+        "fuzz_differential.py",
+        "bench.py",
+        "expected.json",
+        "known_failures/README.md"
+    ],
+        [
+        "01_fizzbuzz.fg",
+        "09_csv_parse.fg",
+        "22_contracts.fg"
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_validation_kit_v1() { return 0; }
+    return 1;
+}

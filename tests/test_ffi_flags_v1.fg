@@ -1,0 +1,43 @@
+// Verify C FFI link flags (-l, -L, -I) on `qasida build` and `qasida run`.
+//
+// Compiles a real local C shared library (libqtestmath.so) in a temporary
+// directory and calls it from Qasida via `extern fn`. Also verifies
+// dispatch.py routes FFI flags to the Python compiler.
+//
+// Converted from tests/test_ffi_flags_v1.py (83 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_ffi_flags_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_ffi_flags_v1() -> bool {
+    return mt_run_bespoke13(
+        "ffi_flags_v1", 2, "",
+        "\n"
+        + "#include <stdint.h>\n"
+        + "int64_t qtest_add_mul(int64_t a, int64_t b, int64_t k) {\n"
+        + "    return (a + b) * k;\n"
+        + "}\n",
+        "\n"
+        + "extern fn qtest_add_mul(a: int, b: int, k: int) -> int;\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    println(qtest_add_mul(3, 4, 6));\n"
+        + "    return 0;\n"
+        + "}\n",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_ffi_flags_v1() { return 0; }
+    return 1;
+}

@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-12)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-13)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -1097,6 +1097,177 @@ scratch path); a whitespace-only stderr
 in the trio cases yields an empty
 last-line detail where the originals'
 `splitlines()[-1]` would have raised.
+
+## Batch 13
+
+The next safe Qasida-tools parity / CLI
+bespoke test files are now Qasida-only: 10
+more test files (1,490 Python lines) are
+deleted and replaced by
+`tests/test_<name>.fg` files (548 lines
+of data), run by the shared harness. No
+Python launcher remains for these tests,
+and no selective-runner change was needed
+(the harness is already a core file, so
+extending it invalidates cached selective
+passes as intended). The ffi_flags CI line
+now runs the `.fg` test. 131
+`tests/test_*.py` files remain.
+
+Converted: bootstrap_launcher (cache-dir
+env handling, stdlib path, CLI prefix,
+raise_stack, seeded lint/daemon cache hits
+through the shared helper, missing-tool
+raise); validation_kit (kit files, issue
+template, 22 tasks covered by
+expected.json, 3 known failures, 3 tasks
+through the Python compiler against the
+live expected.json, fuzz determinism and
+case count); ffi_flags (dispatch routes
+-L/-l/-lfoo to Python, a real C shared
+library built and called from Qasida via
+`qasida build` and `qasida run` with
+-L/-l); runners_qasida (thin
+lsp_smoke/run_wasm_tests/run_big32_tests
+launchers with line limits, forwarding,
+and no test logic, stub node/iverilog/vvp,
+runners_parity.fg against a synthetic
+root); registry_qasida (thin transport,
+loopback serve default, 10 MB body cap,
+the real HTTP server on an ephemeral
+loopback port through health, publish
+without/with token, re-publish 409,
+version hashes, raw file bytes, traversal
+400, tamper changing the served hash, and
+registry_parity.fg); run_tests_qasida
+(thin launcher, PASS/FAIL report needles,
+the synthetic-root report shape pinned
+exactly: 146 failures, prefixed lines,
+first/last failure text, fmt diff/error
+order, big32 shape with no SKIP, empty
+stderr, and run_tests_parity.fg);
+pkg_qasida (thin launcher, usage/unknown/
+no-manifest errors, init skeleton and
+exact forge.toml, overwrite refusal,
+init --lib, list, add vendoring with
+byte-exact lib and recorded dependency,
+lock/verify, tamper detection, build/run/
+test, and pkg_parity.fg, driven through
+the pkg CLI in the package directory);
+lint (seeded W001/W003/W004/W005/W006
+JSON findings with hints, clean and
+library files, --allow, dispatch routing,
+JSON shape, clean CLI exit, --fix safe
+edits leaving the W004/W005/W006 set,
+[lint] allow config, and pkg init
+ergonomics including clobber refusal and
+--lib); user_tests_qasida (launcher
+shape, discovery shapes and signature
+rejects, local-import pass, cached second
+run, import-edit cache invalidation,
+per-test timeout, lo/hi, trials, and
+replay-token errors, and the Qasida-side
+parity program built and run); and
+plain_check_rich (default-arg contract
+code E501, rich plain check with all 4
+errors, codes, locations, snippets,
+carets, hints, and the explain pointer,
+byte-identical Python path, parse
+recovery, refactor cascade, import-file
+errors, mode/freestanding/target flags,
+clean/missing/argparse/dump/opt-out
+hosted-verbatim edges, and the JSON
+schema with codes in order). These are
+the next safe files outside the
+compiler-core, safety, performance, and
+effects-semantics test files, which are
+left for their own slices, and outside
+the files needing the external big32
+model. guide_qasida and selective_qasida
+were also run alongside and left for a
+later batch: their originals fail at this
+head (the guide is 73 lines, not the
+pinned 70, so its exact-bytes hash and
+guide_parity.fg fail too; the selective
+oracle still names test_crc32_v1.py, so
+the crc32 superset check misses), as do
+cow, tour_snippets, wave2_steals,
+read_line, and library_day_20261222 from
+earlier batches, so they convert once
+those pass again.
+
+The harness gains `mt_run_bespoke13`
+(+731 lines with its helpers), one mode
+per file shape, preserving each file's
+checks as written rather than
+strengthening them to a common template.
+Check names, order, failure counts, and
+the final passed/failed, validation-kit,
+user-tests, and ALL PASS lines match the
+originals.
+
+160 checks across the batch. Verified:
+all 10 converted tests PASS through the
+selective runner (4 partitions, separate
+caches, `ulimit -s 65536` for the hosted
+compiler's recursion). All 10 Python
+originals were also run alongside the
+conversions and PASS.
+
+Batch 13 limits, beyond the shared limits
+below: where an original imported a
+Python launcher API (bootstrap_launcher's
+cache_dir/cache_target/cached_binary and
+the lint/daemon cache helpers,
+cached_binary paths for the parity
+programs, user_tests discover and its
+reject line numbers, classify_error_code,
+dispatch routing for ffi_flags and lint,
+the registry serve default and body cap,
+and the validation fuzzer's build_cases),
+the harness drives that same API through
+a one-line Python launcher invocation and
+compares the printed result in Qasida,
+rather than reimplementing the launcher
+in Qasida; pkg dispatch/cmd_init and
+run_user_tests run through their CLIs
+(`qasida pkg` in the package directory,
+`qasida test` with --cache/--json/
+--timeout/--lo/--hi/--trials/--replay),
+so the per-test timeout line reads
+"timed out after 1.0s" where the API
+printed "1s", and the error checks compare
+exit code and needle in combined output
+instead of the ForgeError object;
+registry requests go through curl
+against the module server on a
+clock-derived loopback port (the original
+bound port 0 in-process), the health body
+is compared exactly, other JSON bodies by
+status and field search, and the server
+is killed by pid afterwards; validation
+expected-covers is the 22 task names
+quoted in expected.json plus its 22
+`.fg":` keys rather than a full JSON
+parse, and task expected values are read
+from the live expected.json by field
+search; lint and plain-check JSON fields
+(codes, finding/error counts, hints) are
+extracted by field search rather than a
+full JSON parse, the lint --fix check
+compares the remaining code set (W004
+appears twice), and the plain-check hint
+count includes the two warning hints
+alongside the four diagnostic hints;
+ffi_flags is assert-style and stops at
+the first failure with a FAIL line
+carrying the same detail instead of a
+Python traceback, and its
+LD_LIBRARY_PATH is the scratch directory
+only, not prepended to any inherited
+value; scratch files live under `tests/`
+where the originals used temp
+directories.
 
 ## Limits
 

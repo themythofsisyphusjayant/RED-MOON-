@@ -1,0 +1,41 @@
+// Own test: Qasida registry server parity.
+//
+// The registry implementation lives in
+// forge_lang/tools_qasida/registry_server.fg; this is the
+// minimal harness exception. It checks the Python side is a
+// thin transport/launcher, drives the real HTTP server
+// (make_handler on an ephemeral loopback port) through
+// publish/auth/hash/traversal behaviour, then builds and runs
+// tests/registry_parity.fg (the Qasida-side parity test).
+//
+// Run: python3 tests/test_registry_qasida_v1.fg
+//
+// Converted from tests/test_registry_qasida_v1.py (150 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_registry_qasida_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_registry_qasida_v1() -> bool {
+    return mt_run_bespoke13(
+        "registry_qasida_v1", 4, "",
+        "test-token-123",
+        "fn main() -> int {\n"
+        + "  return 0;\n"
+        + "}\n",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_registry_qasida_v1() { return 0; }
+    return 1;
+}

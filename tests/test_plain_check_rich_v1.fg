@@ -1,0 +1,49 @@
+// Own test: rich plain `qasida check` diagnostics (30 Dec 2026).
+//
+// Default dispatch (hosted-first) plain check must show every
+// collected error with code, location, snippet, caret, hint, and
+// the explain pointer -- the same friendly format as the Python
+// path -- without needing --error-format json. The hosted checker
+// still runs first: a clean file, argparse errors, dump flags,
+// and a missing file keep their exact hosted behaviour, and JSON
+// output is unchanged. QASIDA_RICH_DIAGNOSTICS=0 restores the
+// one-line hosted error.
+//
+// Converted from tests/test_plain_check_rich_v1.py (211 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_plain_check_rich_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_plain_check_rich_v1() -> bool {
+    return mt_run_bespoke13(
+        "plain_check_rich_v1", 9, "",
+        "fn helper(x: int) -> int {\n"
+        + "    return x + missing_one;\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "    let a: int = \"text\";\n"
+        + "    println(unknown_fn(1, 2));\n"
+        + "    println(missing_two);\n"
+        + "}\n",
+        "",
+        [
+        "fn main() {\n    let x: int = ;\n    println(missing_a);\n}\nfn other() {\n    let y: int = ;\n}\n",
+        "fn helper(x: int) -> int { return x + 1; }\nfn main() -> int {\n    println(oldname(2));\n    println(oldname(3));\n    println(oldname(4));\n    return 0;\n}\n",
+        "import \"json.fg\";\nfn main() {\n    println(missing_a);\n    println(missing_b);\n}\n"
+    ],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_plain_check_rich_v1() { return 0; }
+    return 1;
+}
