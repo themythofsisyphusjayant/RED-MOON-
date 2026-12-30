@@ -2,7 +2,7 @@
 
 import "arena.fg";
 
-fn grab(a: Arena) -> (int, Arena) {
+fn grab(mut a: Arena) -> (int, Arena) {
   return arena_alloc(a);
 }
 
