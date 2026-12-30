@@ -18,7 +18,7 @@ fn db_new() -> MapStrStr {
     return MapStrStr { keys: [], vals: [] };
 }
 
-fn db_put(m: MapStrStr, key: str, val: str) -> MapStrStr {
+fn db_put(mut m: MapStrStr, key: str, val: str) -> MapStrStr {
     let mut i: int = 0;
     while i < len(m.keys) {
         if m.keys[i] == key {
