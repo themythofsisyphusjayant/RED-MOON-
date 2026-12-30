@@ -136,7 +136,7 @@ fn j3_parse_str(text: str, pos: int) -> JStr {
     return JStr { s: "", pos: 0 };
 }
 
-fn j3_parse_value(doc: JDoc, text: str, pos: int) -> JRes {
+fn j3_parse_value(mut doc: JDoc, text: str, pos: int) -> JRes {
     let mut p: int = j2_skip(text, pos);
     if p >= len(text) {
         fail("j3: unexpected end");
@@ -177,7 +177,7 @@ fn j3_parse_value(doc: JDoc, text: str, pos: int) -> JRes {
     return j2_parse_num(doc, text, p);
 }
 
-fn j3_parse_array(doc: JDoc, text: str, pos: int) -> JRes {
+fn j3_parse_array(mut doc: JDoc, text: str, pos: int) -> JRes {
     let a: JAdd = j2_add(doc, 4, 0.0, false, "");
     let mut d: JDoc = a.doc;
     let arr: int = a.id;
@@ -207,7 +207,7 @@ fn j3_parse_array(doc: JDoc, text: str, pos: int) -> JRes {
     return JRes { doc: d, pos: p, id: arr };
 }
 
-fn j3_parse_object(doc: JDoc, text: str, pos: int) -> JRes {
+fn j3_parse_object(mut doc: JDoc, text: str, pos: int) -> JRes {
     let a: JAdd = j2_add(doc, 5, 0.0, false, "");
     let mut d: JDoc = a.doc;
     let obj: int = a.id;
