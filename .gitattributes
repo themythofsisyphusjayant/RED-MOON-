@@ -1,4 +1,21 @@
-# Qasida source files (.fg) — GitHub's Linguist doesn't recognise .fg,
-# so it was invisible in the language breakdown (Python showed 97.1%).
-# Map .fg to Go, the closest syntax, until Qasida is added to Linguist.
-*.fg linguist-language=Go
+# Qasida source files (.fg) are not recognised by GitHub Linguist yet,
+# so they do not appear in the language breakdown. They are deliberately
+# not mapped to another language: reporting Qasida as Go would be false.
+# This file is a config exception under the Qasida-only rule, not code.
+# Hand-written Python (tests/, forge_lang/) is intentionally left
+# unmarked so it keeps counting until it is migrated.
+
+# The self-hosted compiler is real Qasida code, not documentation,
+# even though it lives under examples/.
+examples/selfhost*.fg -linguist-documentation
+
+# Generated files and data, not hand-written code.
+examples/selfhost_codegen_header.fg linguist-generated
+examples/imported_weights.fg linguist-generated
+examples/big32/out/** linguist-generated
+data/** linguist-generated
+data_scaled/** linguist-generated
+data_scaled2/** linguist-generated
+
+# Duplicate published copies of packages/**.
+registry-static/** linguist-vendored
