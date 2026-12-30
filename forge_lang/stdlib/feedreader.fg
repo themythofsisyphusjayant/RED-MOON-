@@ -79,7 +79,7 @@ fn fr_unread(f: Feed) -> int {
     return n;
 }
 
-fn fr_mark_read(f: Feed, idx: int) -> Feed {
+fn fr_mark_read(mut f: Feed, idx: int) -> Feed {
     let mut read: [int] = f.read;
     read[idx] = 1;
     return Feed { titles: f.titles, links: f.links, read: read };
