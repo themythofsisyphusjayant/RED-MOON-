@@ -50,7 +50,7 @@ fn df_mean_col(f: Frame, name: str) -> float {
     return s / f.nrows as float;
 }
 
-fn df_filter_gt(f: Frame, name: str, v: float) -> Frame {
+fn df_filter_gt(mut f: Frame, name: str, v: float) -> Frame {
     let ci: int = df_col_index(f, name);
     if ci < 0 {
         fail("df_filter_gt: unknown column");
@@ -74,7 +74,7 @@ fn df_filter_gt(f: Frame, name: str, v: float) -> Frame {
 
 // Sort rows ascending by one column (bubble sort, whole rows
 // swapped together so columns stay aligned).
-fn df_sort_by(f: Frame, name: str) -> Frame {
+fn df_sort_by(mut f: Frame, name: str) -> Frame {
     let ci: int = df_col_index(f, name);
     if ci < 0 {
         fail("df_sort_by: unknown column");
