@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Typed workers and typed/string channels.
 
 spawn_task(f, arg) -> Worker<T> runs a typed function on a

@@ -107,7 +107,7 @@ jobs:
           pip install --break-system-packages .
           printf 'fn main() -> int { println("hello"); return 0; }\n' > /tmp/hello.fg
           qasida run /tmp/hello.fg
-          python3 tests/test_openssl_conditional_v1.py
+          qasida run tests/test_openssl_conditional_v1.fg
 
   cross-platform:
     runs-on: ${{ matrix.os }}

@@ -1728,8 +1728,8 @@ def _dv_render_text(struct_name, fields, mode):
 
 
 def _dv_eq_text(struct_name, fields):
-    lines = [f"fn {struct_name}_eq(a: {struct_name}, "
-             f"b: {struct_name}) -> bool {{"]
+    lines = [(f"fn {struct_name}_eq(a: {struct_name}, "
+             f"b: {struct_name}) -> bool {{")]
     for name, t in fields:
         kind, elem = _dv_type(t)
         if kind == "arr_struct":
@@ -1763,8 +1763,8 @@ def _dv_eq_text(struct_name, fields):
 
 
 def _dv_from_json_text(struct_name, fields):
-    lines = [f"fn {struct_name}_from_json(text: str) "
-             f"-> Result<{struct_name}, str> {{",
+    lines = [(f"fn {struct_name}_from_json(text: str) "
+             f"-> Result<{struct_name}, str> {{"),
              "    if !dv_j_object_ok(text) {",
              _dv_err(struct_name, "        ",
                      f'"{struct_name}_from_json: '
@@ -1794,8 +1794,8 @@ def _dv_from_json_text(struct_name, fields):
               "        }",
               "        dv_ki = dv_ki + 1;",
               "    }",
-              f"    let mut out: {struct_name} = "
-              f"{struct_name}_default();"]
+              (f"    let mut out: {struct_name} = "
+              f"{struct_name}_default();")]
     for name, t in fields:
         kind, elem = _dv_type(t)
         raw = f"dv_raw_{name}"
@@ -1883,10 +1883,10 @@ def _dv_cli_text(struct_name, fields):
     lines = [f"fn {struct_name}_cli_help() -> str {{",
              f'    return "{help_text}";',
              "}",
-             f"fn {struct_name}_try_from_cli(argv: [str]) "
-             f"-> Result<{struct_name}, str> {{",
-             f"    let mut out: {struct_name} = "
-             f"{struct_name}_default();",
+             (f"fn {struct_name}_try_from_cli(argv: [str]) "
+             f"-> Result<{struct_name}, str> {{"),
+             (f"    let mut out: {struct_name} = "
+             f"{struct_name}_default();"),
              "    let mut dv_i: int = 0;",
              "    while dv_i < len(argv) {"]
     first = True
@@ -1929,13 +1929,13 @@ def _dv_cli_text(struct_name, fields):
     lines += ["        }",
               "        dv_i = dv_i + 2;",
               "    }",
-              "    return Result { ok: true, value: out, "
-              'error: "" };',
+              ("    return Result { ok: true, value: out, "
+              'error: "" };'),
               "}",
-              f"fn {struct_name}_from_cli(argv: [str]) "
-              f"-> {struct_name} {{",
-              f"    let dv_r: Result<{struct_name}, str> = "
-              f"{struct_name}_try_from_cli(argv);",
+              (f"fn {struct_name}_from_cli(argv: [str]) "
+              f"-> {struct_name} {{"),
+              (f"    let dv_r: Result<{struct_name}, str> = "
+              f"{struct_name}_try_from_cli(argv);"),
               "    if !dv_r.ok {",
               "        fail(dv_r.error);",
               "    }",

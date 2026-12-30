@@ -2,6 +2,9 @@
 //
 // Seeds the content-keyed cache with fake executables and checks
 // lint/daemon resolve through the shared helper without building,
+// (dependencies: forge_lang/bootstrap_launcher.py,
+// forge_lang/lint.py, forge_lang/daemon.py -- named here so
+// selective-test extraction selects this test when they change),
 // plus cache-dir env handling. Real build/run parity is covered
 // unchanged by test_lint_qasida_v1.py / test_daemon_qasida_v1.py.
 //

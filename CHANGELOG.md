@@ -8,6 +8,28 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- CI repair (31 Dec 2026): ruff ISC004
+  parenthesised in expand.py derive
+  generators and the derive-attribute
+  test, shebangs dropped from the
+  mut-inout/typed-workers tests
+  (EXE001), clean-hello now runs the
+  converted
+  tests/test_openssl_conditional_v1.fg
+  (the .py was deleted in migration,
+  so the job failed on a missing
+  file), the guide pin moves 70 -> 73
+  lines with a new byte hash (the
+  typed-fails/concurrency lines are
+  intentional surface, kept rather
+  than merged away), and the
+  selective-test oracle names the
+  converted .fg tests
+  (crc32, bootstrap_launcher; the
+  bootstrap test names its
+  lint/daemon dependencies so
+  extraction selects it).
+
 - The next safe Qasida-tools parity / CLI
   bespoke test files are now Qasida-only
   (batch 13): 10 more tests

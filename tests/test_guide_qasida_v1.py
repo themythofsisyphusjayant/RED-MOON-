@@ -3,7 +3,7 @@
 The guide text and stdlib count live in
 forge_lang/tools_qasida/guide.fg; this is the minimal harness
 exception. It pins the exact guide bytes (sha256 with the live
-module count normalised back to {n}), the 70-line one-screen shape, the
+module count normalised back to {n}), the 73-line one-screen shape, the
 load-bearing needles, the live stdlib count, CLI dispatch
 equality, and runs tests/guide_parity.fg (Qasida-side).
 
@@ -27,9 +27,10 @@ FAIL = 0
 
 # sha256 of the guide text with "(<n> modules" normalised to
 # "({n} modules" (needs/provide Services section with env
-# and the Result front doors included, still exactly 70 lines).
-GUIDE_SHA256 = ("be8c50a2eef47dc6f191cd1d5431146b03b6a51bcff"
-                "099657faaa000ad2f1146")
+# and the Result front doors included; 73 lines since the
+# typed-fails/concurrency additions, re-pinned 31 Dec 2026).
+GUIDE_SHA256 = ("7a9db7db9dca012af6f926c41d9e0c6dc920e26f"
+                "be8e01270725126ec50acd7b")
 
 
 def check(name, cond, detail=""):
@@ -45,7 +46,7 @@ def check(name, cond, detail=""):
 def main():
     text = guide_text()
     lines = text.rstrip("\n").split("\n")
-    check("guide exactly 70 lines", len(lines) == 70,
+    check("guide exactly 73 lines", len(lines) == 73,
           f"{len(lines)} lines")
     check("guide ends with single newline",
           text.endswith("\n") and not text.endswith("\n\n"))

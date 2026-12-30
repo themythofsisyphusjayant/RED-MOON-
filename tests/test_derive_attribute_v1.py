@@ -165,36 +165,36 @@ EXPECTED = (
 
 REJECTS = [
     ("unknown derive",
-     "@derive(Http)\nstruct S { x: int; }\n"
-     "fn main() -> int { return 0; }\n",
+     ("@derive(Http)\nstruct S { x: int; }\n"
+     "fn main() -> int { return 0; }\n"),
      "unknown derive 'Http'"),
     ("duplicate derive",
-     "@derive(Json, Json)\nstruct S { x: int; }\n"
-     "fn main() -> int { return 0; }\n",
+     ("@derive(Json, Json)\nstruct S { x: int; }\n"
+     "fn main() -> int { return 0; }\n"),
      "duplicate derive 'Json'"),
     ("empty derive",
-     "@derive()\nstruct S { x: int; }\n"
-     "fn main() -> int { return 0; }\n",
+     ("@derive()\nstruct S { x: int; }\n"
+     "fn main() -> int { return 0; }\n"),
      "@derive needs at least one"),
     ("unknown attribute",
-     "@foo\nstruct S { x: int; }\n"
-     "fn main() -> int { return 0; }\n",
+     ("@foo\nstruct S { x: int; }\n"
+     "fn main() -> int { return 0; }\n"),
      "unknown attribute '@foo'"),
     ("derive on fn",
      "@derive(Json)\nfn main() -> int { return 0; }\n",
      "must be followed by a struct"),
     ("generic struct",
-     "@derive(Json)\nstruct S<T> { x: T; }\n"
-     "fn main() -> int { return 0; }\n",
+     ("@derive(Json)\nstruct S<T> { x: T; }\n"
+     "fn main() -> int { return 0; }\n"),
      "does not support generic struct 'S'"),
     ("nested array field",
-     "@derive(Json)\nstruct S { xs: [[int]]; }\n"
-     "fn main() -> int { return 0; }\n",
+     ("@derive(Json)\nstruct S { xs: [[int]]; }\n"
+     "fn main() -> int { return 0; }\n"),
      "unsupported type '[[int]]'"),
     ("embed item",
-     "struct A { x: int; }\n"
+     ("struct A { x: int; }\n"
      "@derive(Json)\nstruct S { embed A; y: int; }\n"
-     "fn main() -> int { return 0; }\n",
+     "fn main() -> int { return 0; }\n"),
      "may not contain embed/mixin/invariant"),
 ]
 

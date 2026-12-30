@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Mut parameters are true inout (beat-Blood safety3).
 
 `mut xs: [int]` passes the caller's place by address: push

@@ -39,13 +39,13 @@ ORACLE = {
     "forge_lang/stdlib/crc32.fg": {
         "tests/test_assurance_v1.py",
         "tests/test_capabilities_v1.py",
-        "tests/test_crc32_v1.py",
+        "tests/test_crc32_v1.fg",
         "tests/test_file_effects_v1.py",
         "tests/test_guide_qasida_v1.py",
         "tests/test_specs_v1.py",
     },
     "forge_lang/lint.py": {
-        "tests/test_bootstrap_launcher_v1.py",
+        "tests/test_bootstrap_launcher_v1.fg",
         "tests/test_lint_qasida_v1.py",
     },
 }
