@@ -28,7 +28,7 @@ fn prom_find(s: PromStore, name: str) -> int {
     return -1;
 }
 
-fn prom_inc(s: PromStore, name: str, n: int) -> PromStore {
+fn prom_inc(mut s: PromStore, name: str, n: int) -> PromStore {
     let mut q = s;
     let at: int = prom_find(q, name);
     if at >= 0 {
@@ -41,7 +41,7 @@ fn prom_inc(s: PromStore, name: str, n: int) -> PromStore {
     return q;
 }
 
-fn prom_gauge_set(s: PromStore, name: str, v: int) -> PromStore {
+fn prom_gauge_set(mut s: PromStore, name: str, v: int) -> PromStore {
     let mut q = s;
     let at: int = prom_find(q, name);
     if at >= 0 {
