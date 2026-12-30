@@ -153,7 +153,7 @@ fn gpt_init_params(seed: int) -> [float] {
     return out;
 }
 
-fn nv_linear(s: Ag, inp: [int], woff: int, boff: int, in_dim: int, out_dim: int) -> NodeVec {
+fn nv_linear(mut s: Ag, inp: [int], woff: int, boff: int, in_dim: int, out_dim: int) -> NodeVec {
     let mut cur: Ag = s;
     let mut out: [int] = [];
     let mut j: int = 0;
@@ -173,7 +173,7 @@ fn nv_linear(s: Ag, inp: [int], woff: int, boff: int, in_dim: int, out_dim: int)
     return NodeVec { ag: cur, ids: out };
 }
 
-fn nv_add_vec(s: Ag, a: [int], b: [int]) -> NodeVec {
+fn nv_add_vec(mut s: Ag, a: [int], b: [int]) -> NodeVec {
     let mut cur: Ag = s;
     let mut out: [int] = [];
     let mut i: int = 0;
@@ -185,7 +185,7 @@ fn nv_add_vec(s: Ag, a: [int], b: [int]) -> NodeVec {
     return NodeVec { ag: cur, ids: out };
 }
 
-fn nv_layernorm(s: Ag, inp: [int], goff: int, boff: int) -> NodeVec {
+fn nv_layernorm(mut s: Ag, inp: [int], goff: int, boff: int) -> NodeVec {
     let d: int = len(inp);
     let mut cur: Ag = s;
     cur = ag_input(cur.tape, d as float);
@@ -242,7 +242,7 @@ fn nv_layernorm(s: Ag, inp: [int], goff: int, boff: int) -> NodeVec {
     return NodeVec { ag: cur, ids: out };
 }
 
-fn nv_gelu(s: Ag, inp: [int]) -> NodeVec {
+fn nv_gelu(mut s: Ag, inp: [int]) -> NodeVec {
     let mut cur: Ag = s;
     cur = ag_input(cur.tape, 1.702);
     let c: int = cur.last;
@@ -258,7 +258,7 @@ fn nv_gelu(s: Ag, inp: [int]) -> NodeVec {
     return NodeVec { ag: cur, ids: out };
 }
 
-fn nv_attention(s: Ag, x: [int], seq: int, d: int) -> NodeVec {
+fn nv_attention(mut s: Ag, x: [int], seq: int, d: int) -> NodeVec {
     let mut cur: Ag = s;
     let mut qs: [int] = [];
     let mut ks: [int] = [];
@@ -357,7 +357,7 @@ fn nv_attention(s: Ag, x: [int], seq: int, d: int) -> NodeVec {
     return NodeVec { ag: cur, ids: out };
 }
 
-fn nv_block(s: Ag, x: [int], seq: int, d: int, hidden: int) -> NodeVec {
+fn nv_block(mut s: Ag, x: [int], seq: int, d: int, hidden: int) -> NodeVec {
     let mut cur: Ag = s;
     let mut ln1: [int] = [];
     let mut p: int = 0;
@@ -406,7 +406,7 @@ fn nv_block(s: Ag, x: [int], seq: int, d: int, hidden: int) -> NodeVec {
     return NodeVec { ag: cur, ids: out };
 }
 
-fn gpt_logits(s: Ag, x_tokens: [int], seq: int, d: int, hidden: int, vocab: int) -> NodeVec {
+fn gpt_logits(mut s: Ag, x_tokens: [int], seq: int, d: int, hidden: int, vocab: int) -> NodeVec {
     let mut cur: Ag = s;
     let mut x: [int] = [];
     let mut p: int = 0;
@@ -456,7 +456,7 @@ fn gpt_logits(s: Ag, x_tokens: [int], seq: int, d: int, hidden: int, vocab: int)
     return NodeVec { ag: cur, ids: logits };
 }
 
-fn gpt_loss(s: Ag, logits: [int], targets: [int], seq: int, vocab: int) -> Ag {
+fn gpt_loss(mut s: Ag, logits: [int], targets: [int], seq: int, vocab: int) -> Ag {
     let mut cur: Ag = s;
     cur = ag_input(cur.tape, seq as float);
     let const_seq: int = cur.last;
