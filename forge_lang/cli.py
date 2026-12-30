@@ -690,7 +690,7 @@ def _cmd_check_gates(args):
     return None
 
 
-def _cmd_check(args):
+def _cmd_check_releasekit(args):
     if getattr(args, "fixpoint", None):
         from forge_lang.releasekit import fixpoint_compare
         ok, lines = fixpoint_compare(args.file, args.fixpoint)
@@ -729,6 +729,13 @@ def _cmd_check(args):
         for line in lines:
             print(line, file=sys.stderr if flagged else sys.stdout)
         return 1 if flagged else 0
+    return None
+
+
+def _cmd_check(args):
+    releasekit = _cmd_check_releasekit(args)
+    if releasekit is not None:
+        return releasekit
     gate = _cmd_check_gates(args)
     if gate is not None:
         return gate
