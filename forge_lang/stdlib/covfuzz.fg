@@ -23,7 +23,7 @@ fn cf_new(seed: int) -> CovFuzz {
     return CovFuzz { corpus: [], edges: [], state: seed, runs: 0, last_rand: 0, last_mut: "" };
 }
 
-fn cf_next(f: CovFuzz) -> CovFuzz {
+fn cf_next(mut f: CovFuzz) -> CovFuzz {
     let mut n: CovFuzz = f;
     n.state = (n.state * 1103515245 + 12345) % 2147483648;
     n.last_rand = n.state;
@@ -59,7 +59,7 @@ fn cf_target(input: str) -> int {
     return k;
 }
 
-fn cf_add_seed(f: CovFuzz, input: str) -> CovFuzz {
+fn cf_add_seed(mut f: CovFuzz, input: str) -> CovFuzz {
     let mut n: CovFuzz = f;
     push(n.corpus, input);
     let e: int = cf_target(input);
@@ -69,7 +69,7 @@ fn cf_add_seed(f: CovFuzz, input: str) -> CovFuzz {
     return n;
 }
 
-fn cf_mutate(f: CovFuzz, input: str) -> CovFuzz {
+fn cf_mutate(mut f: CovFuzz, input: str) -> CovFuzz {
     let mut n: CovFuzz = f;
     let alpha: str = "ABCD";
     n = cf_next(n);
@@ -114,7 +114,7 @@ fn cf_mutate(f: CovFuzz, input: str) -> CovFuzz {
     return n;
 }
 
-fn cf_step(f: CovFuzz) -> CovFuzz {
+fn cf_step(mut f: CovFuzz) -> CovFuzz {
     let mut n: CovFuzz = f;
     let parent: str = n.corpus[n.runs % len(n.corpus)];
     n = cf_mutate(n, parent);
@@ -128,7 +128,7 @@ fn cf_step(f: CovFuzz) -> CovFuzz {
     return n;
 }
 
-fn cf_run(f: CovFuzz, n: int) -> CovFuzz {
+fn cf_run(mut f: CovFuzz, n: int) -> CovFuzz {
     let mut m: CovFuzz = f;
     let mut i: int = 0;
     while i < n {
@@ -138,7 +138,7 @@ fn cf_run(f: CovFuzz, n: int) -> CovFuzz {
     return m;
 }
 
-fn cf_edges(f: CovFuzz) -> [int] {
+fn cf_edges(mut f: CovFuzz) -> [int] {
     return f.edges;
 }
 
