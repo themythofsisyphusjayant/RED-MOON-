@@ -30,7 +30,7 @@ fn sp_find(s: Samples, fn_name: str) -> int {
     return -1;
 }
 
-fn sp_sample(s: Samples, fn_name: str) -> Samples {
+fn sp_sample(mut s: Samples, fn_name: str) -> Samples {
     let mut n: Samples = s;
     let at: int = sp_find(n, fn_name);
     if at >= 0 {
