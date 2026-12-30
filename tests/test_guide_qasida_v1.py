@@ -26,10 +26,10 @@ PASS = 0
 FAIL = 0
 
 # sha256 of the guide text with "(<n> modules" normalised to
-# "({n} modules" (needs/provide Services section included,
-# still exactly 70 lines).
-GUIDE_SHA256 = ("60b61e187c4911fbaf9e49a1badfee6a858dc830739fdb"
-                "d4fdbfa457c9ce4ffd")
+# "({n} modules" (needs/provide Services section and the
+# Result front doors included, still exactly 70 lines).
+GUIDE_SHA256 = ("51ec22e5deb94d1de938ed546607703535300fb437c8"
+                "bd9aac9ecc19d58d7c7f")
 
 
 def check(name, cond, detail=""):
