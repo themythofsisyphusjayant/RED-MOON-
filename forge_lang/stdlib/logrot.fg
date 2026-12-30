@@ -22,7 +22,7 @@ fn lr_new(max_lines: int) -> LogRot {
     return LogRot { lines: [], max_lines: max_lines };
 }
 
-fn lr_add(r: LogRot, line: str) -> LrOut {
+fn lr_add(mut r: LogRot, line: str) -> LrOut {
     if len(r.lines) < r.max_lines {
         let mut rr: LogRot = r;
         push(rr.lines, line);
@@ -32,7 +32,7 @@ fn lr_add(r: LogRot, line: str) -> LrOut {
     return LrOut { rot: fresh, rotated: r.lines };
 }
 
-fn lr_lines(r: LogRot) -> [str] {
+fn lr_lines(mut r: LogRot) -> [str] {
     return r.lines;
 }
 
