@@ -29,7 +29,7 @@ fn at_index(a: Atomic, name: str) -> int {
     return -1;
 }
 
-fn at_create(a: Atomic, name: str, init: int) -> Atomic {
+fn at_create(mut a: Atomic, name: str, init: int) -> Atomic {
     let mut n: Atomic = a;
     push(n.names, name);
     push(n.vals, init);
@@ -52,7 +52,7 @@ fn at_last_ok(a: Atomic) -> bool {
     return a.last_ok;
 }
 
-fn at_inc(a: Atomic, name: str) -> Atomic {
+fn at_inc(mut a: Atomic, name: str) -> Atomic {
     let mut n: Atomic = a;
     let i: int = at_index(n, name);
     if i >= 0 {
@@ -65,7 +65,7 @@ fn at_inc(a: Atomic, name: str) -> Atomic {
     return n;
 }
 
-fn at_dec(a: Atomic, name: str) -> Atomic {
+fn at_dec(mut a: Atomic, name: str) -> Atomic {
     let mut n: Atomic = a;
     let i: int = at_index(n, name);
     if i >= 0 {
@@ -78,7 +78,7 @@ fn at_dec(a: Atomic, name: str) -> Atomic {
     return n;
 }
 
-fn at_add(a: Atomic, name: str, d: int) -> Atomic {
+fn at_add(mut a: Atomic, name: str, d: int) -> Atomic {
     let mut n: Atomic = a;
     let i: int = at_index(n, name);
     if i >= 0 {
@@ -91,7 +91,7 @@ fn at_add(a: Atomic, name: str, d: int) -> Atomic {
     return n;
 }
 
-fn at_fetch_add(a: Atomic, name: str, d: int) -> Atomic {
+fn at_fetch_add(mut a: Atomic, name: str, d: int) -> Atomic {
     let mut n: Atomic = a;
     let i: int = at_index(n, name);
     if i >= 0 {
@@ -104,7 +104,7 @@ fn at_fetch_add(a: Atomic, name: str, d: int) -> Atomic {
     return n;
 }
 
-fn at_cas(a: Atomic, name: str, expected: int, newv: int) -> Atomic {
+fn at_cas(mut a: Atomic, name: str, expected: int, newv: int) -> Atomic {
     let mut n: Atomic = a;
     let i: int = at_index(n, name);
     if i >= 0 {
