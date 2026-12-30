@@ -16,7 +16,7 @@ fn cow_get(c: Cow, i: int) -> int {
 }
 
 fn cow_set(mut c: Cow, i: int, v: int) -> Cow {
-    let shared = refcount(c.data) > 2;
+    let shared = refcount(c.data) > 1;
     let mut m = c;
     let mut d = m.data;
     if shared {
@@ -56,7 +56,7 @@ fn cow_detach(c: Cow) -> Cow {
 }
 
 fn cow_push(mut c: Cow, v: int) -> Cow {
-    let shared = refcount(c.data) > 2;
+    let shared = refcount(c.data) > 1;
     let mut m = c;
     if shared {
         m = cow_detach(m);
@@ -102,7 +102,7 @@ fn cowf_detach(c: CowFloat) -> CowFloat {
 }
 
 fn cowf_set(mut c: CowFloat, i: int, v: float) -> CowFloat {
-    let shared = refcount(c.data) > 2;
+    let shared = refcount(c.data) > 1;
     let mut m = c;
     if shared {
         m = cowf_detach(m);
@@ -114,7 +114,7 @@ fn cowf_set(mut c: CowFloat, i: int, v: float) -> CowFloat {
 }
 
 fn cowf_push(mut c: CowFloat, v: float) -> CowFloat {
-    let shared = refcount(c.data) > 2;
+    let shared = refcount(c.data) > 1;
     let mut m = c;
     if shared {
         m = cowf_detach(m);
