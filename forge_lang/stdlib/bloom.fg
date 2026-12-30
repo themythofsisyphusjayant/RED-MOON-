@@ -14,7 +14,7 @@ fn bloom_h2(k: int) -> int {
     return (k * 7 + 3) % 16;
 }
 
-fn bloom_add(b: Bloom, k: int) -> Bloom {
+fn bloom_add(mut b: Bloom, k: int) -> Bloom {
     let mut q = b;
     q.bits[bloom_h1(k)] = 1;
     q.bits[bloom_h2(k)] = 1;
