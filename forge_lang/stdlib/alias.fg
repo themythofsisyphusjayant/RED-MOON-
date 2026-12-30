@@ -27,7 +27,7 @@ fn al_index(a: Alias, name: str) -> int {
     return -1;
 }
 
-fn al_add(a: Alias, name: str, target: str) -> Alias {
+fn al_add(mut a: Alias, name: str, target: str) -> Alias {
     let mut m: Alias = a;
     let i: int = al_index(m, name);
     if i >= 0 {
