@@ -5,7 +5,7 @@ struct HqPop {
     heap: MinHeap;
 }
 
-fn hq_push(h: MinHeap, v: int) -> MinHeap {
+fn hq_push(mut h: MinHeap, v: int) -> MinHeap {
     return heap_push(h, v);
 }
 
