@@ -16,11 +16,16 @@
 // An empty path is an error, and descending through a
 // non-object names the key and the type found there.
 //
-// Limits (v1): malformed JSON still fails inside the json2
-// parser with its own message (for example "j2: expected :")
-// rather than returning an error Result, because the stdlib
-// has no panic-catching surface yet. Duplicate keys keep the
-// json2 rule: first match wins. Numbers are float; use
+// Malformed JSON is an error Result too, not an abort:
+// json_parse (and every accessor below) validates the
+// document first, so "{\"age\": }" returns
+// "json: unexpected character at byte 8" and the program
+// survives. The legacy j2_parse in json2.fg still aborts.
+// Limits (v1): \u, \b, and \f escapes are rejected by
+// name as unsupported (the json2 parser cannot decode
+// them; json3.fg decodes \u for printable ASCII), nesting
+// deeper than 512 levels is an error, and duplicate keys
+// keep the json2 rule: first match wins. Numbers are float; use
 // json_get_int when an integral value is required — it
 // rejects fractions and magnitudes beyond exact float
 // integers instead of truncating.
@@ -43,10 +48,24 @@ fn json_kind_name(kind: int) -> str {
     return "object";
 }
 
+// Parse a whole document, returning malformed input as a
+// named error instead of aborting. On success the value is
+// the JParse the json2 accessors (j2_kind, j2_get, ...)
+// read; the typed accessors below are the usual front door
+// when only a few fields are needed.
+fn json_parse(text: str) -> Result<JParse, str> {
+    return j2_try_parse(text);
+}
+
 // Walk a key path from the document root. On failure id is
-// -1 and error names the key that could not be resolved.
+// -1 and error names the key that could not be resolved, or
+// the malformed-document error from j2_try_parse.
 fn json_walk(text: str, path: [str]) -> JsonNode {
-    let p: JParse = j2_parse(text);
+    let parsed: Result<JParse, str> = j2_try_parse(text);
+    if !parsed.ok {
+        return JsonNode { doc: j2_new(), id: -1, error: parsed.error };
+    }
+    let p: JParse = parsed.value;
     if len(path) == 0 {
         return JsonNode { doc: p.doc, id: -1, error: "json: empty key path" };
     }
