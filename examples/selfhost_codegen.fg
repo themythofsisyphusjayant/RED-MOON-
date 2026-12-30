@@ -579,7 +579,7 @@ fn cg_map_get(m: CGStrMap, key: str) -> int {
 // arrays are fresh (refcount 1), so building them with push and
 // index assignment is in place; the caller's stale copy is
 // replaced when the returned map is assigned back.
-fn cg_map_grow(m0: CGStrMap) -> CGStrMap {
+fn cg_map_grow(mut m0: CGStrMap) -> CGStrMap {
     let mut m: CGStrMap = m0;
     let ncap: int = m.cap * 2;
     let nm: CGStrMap = cg_map_new(ncap);
@@ -614,7 +614,7 @@ fn cg_map_grow(m0: CGStrMap) -> CGStrMap {
 // no caller uses a pre-put copy of g afterwards). Grow at load
 // 0.7. The caller MUST assign the result back into the HCodegen
 // array slot (len/cap changes live in the returned struct).
-fn cg_map_put(m0: CGStrMap, key: str, val: int) -> CGStrMap {
+fn cg_map_put(mut m0: CGStrMap, key: str, val: int) -> CGStrMap {
     let mut m: CGStrMap = m0;
     if m.cap == 0 {
         m = cg_map_new(256);
@@ -641,7 +641,7 @@ fn cg_map_put(m0: CGStrMap, key: str, val: int) -> CGStrMap {
 // (first enum holding the variant) and cg_template_lookup (first
 // template with the base name). Build-time only, so the extra
 // probe is cold.
-fn cg_map_put_first(m0: CGStrMap, key: str, val: int) -> CGStrMap {
+fn cg_map_put_first(mut m0: CGStrMap, key: str, val: int) -> CGStrMap {
     let mut m: CGStrMap = m0;
     if m.cap == 0 {
         m = cg_map_new(256);
@@ -664,7 +664,7 @@ fn cg_map_put_first(m0: CGStrMap, key: str, val: int) -> CGStrMap {
     return m;
 }
 
-fn cg_new(inf: HInfer) -> HCodegen {
+fn cg_new(mut inf: HInfer) -> HCodegen {
     let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], contract_reqs: [], contract_ensures: [], contract_in_ensures: false, old_keys: [], inv_names: [], inv_clauses: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
     // Speed step 4: pre-sized buckets (funcs ~419 in the
     // codegen wrap; structs gain concrete mangled names during
@@ -694,7 +694,7 @@ fn cg_fn_index(g: HCodegen, name: str) -> int {
     return idx;
 }
 
-fn cg_trunc_node(a0: [Node], n: int) -> [Node] {
+fn cg_trunc_node(mut a0: [Node], n: int) -> [Node] {
     let mut out: [Node] = [];
     let mut i: int = 0;
     while i < n && i < len(a0) {
@@ -734,7 +734,7 @@ fn cg_trunc_bool(a0: [bool], n: int) -> [bool] {
     return out;
 }
 
-fn cg_trunc_snap(a0: [FactSnap], n: int) -> [FactSnap] {
+fn cg_trunc_snap(mut a0: [FactSnap], n: int) -> [FactSnap] {
     let mut out: [FactSnap] = [];
     let mut i: int = 0;
     while i < n && i < len(a0) {
@@ -763,11 +763,11 @@ fn cg_subst(g: HCodegen, t: str) -> str {
 // The inferred type of a node, with the current instantiation
 // bindings substituted (4d). The raw walk is cg_expr_type_raw;
 // substitution at inner levels is idempotent (bindings are concrete).
-fn cg_expr_type(g: HCodegen, n: Node) -> str {
+fn cg_expr_type(g: HCodegen, mut n: Node) -> str {
     return cg_subst(g, cg_expr_type_raw(g, n));
 }
 
-fn cg_expr_type_raw(g: HCodegen, n: Node) -> str {
+fn cg_expr_type_raw(g: HCodegen, mut n: Node) -> str {
     // Inside an instantiation body (subst non-empty), template
     // entries win over concrete entries sharing the line:col key
     // (4d v32 fix). Template keys are the bare line:col encoding
@@ -862,7 +862,8 @@ fn cg_expr_type_raw(g: HCodegen, n: Node) -> str {
                     return found2[1];
                 }
                 let mut synth111: Node = n;
-                let mut kids111: [Node] = [emb_cg_wrap_receiver(g, n.kids[0], rt, n.name)];
+                let mname111: str = n.name;
+                let mut kids111: [Node] = [emb_cg_wrap_receiver(g, n.kids[0], rt, mname111)];
                 let mut ki111: int = 1;
                 while ki111 < len(n.kids) {
                     push(kids111, n.kids[ki111]);
@@ -953,7 +954,7 @@ fn cg_struct_fields_concrete(g: HCodegen, t: str) -> str {
 // "Base<a, b>" for generic templates, unified from the field
 // values (mirrors the checker's StructLit handling). Falls back
 // to the base name when a param cannot be bound.
-fn cg_structlit_concrete(g: HCodegen, e: Node) -> str {
+fn cg_structlit_concrete(g: HCodegen, mut e: Node) -> str {
     let tps: str = cg_struct_tparams(g, e.name);
     if tps == "" {
         return e.name;
@@ -998,7 +999,7 @@ fn cg_structlit_concrete(g: HCodegen, e: Node) -> str {
 // Concrete enum type of a variant-construction Call: the base
 // name for plain enums, "Base<a, b>" for generic enums, unified
 // from the payload argument (mirrors enum_concrete_info).
-fn cg_enum_concrete_call(g: HCodegen, e: Node) -> str {
+fn cg_enum_concrete_call(g: HCodegen, mut e: Node) -> str {
     // The infer pass fills a variant's concrete type from its
     // constraining use (annotated let, call arg, return); when it
     // did, that type wins — payload unification alone cannot see
@@ -1178,7 +1179,7 @@ fn cg_lines_grow(a0: [str], n: int) -> [str] {
 // Raw line append: no indent, no empty-line special case — the
 // caller supplies the exact line. Grows lines (doubling) when the
 // logical length reaches capacity, then writes in place.
-fn cg_emit_raw(g0: HCodegen, text: str) -> HCodegen {
+fn cg_emit_raw(mut g0: HCodegen, text: str) -> HCodegen {
     let mut g: HCodegen = g0;
     if g.lines_len >= len(g.lines) {
         g.lines = cg_lines_grow(g.lines, g.lines_len);
@@ -1189,7 +1190,7 @@ fn cg_emit_raw(g0: HCodegen, text: str) -> HCodegen {
 }
 
 // emit(): one indented C line, or "" for an empty line.
-fn cg_emit(g0: HCodegen, text: str) -> HCodegen {
+fn cg_emit(mut g0: HCodegen, text: str) -> HCodegen {
     let mut g: HCodegen = g0;
     if text == "" {
         g = cg_emit_raw(g, "");
@@ -1199,7 +1200,7 @@ fn cg_emit(g0: HCodegen, text: str) -> HCodegen {
     return g;
 }
 
-fn cg_build_tables(g0: HCodegen, prog: Node) -> HCodegen {
+fn cg_build_tables(mut g0: HCodegen, mut prog: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -1575,7 +1576,11 @@ fn cg_tuple_c_name(t: str) -> str {
     return "ForgeTuple_" + join(parts, "_");
 }
 
-fn cg_struct_type_name(g: HCodegen, t: str) -> str {
+fn cg_struct_type_name(g: HCodegen, t0: str) -> str {
+    let mut t: str = t0;
+    if is_readonly(t) {
+        t = cg_readonly_inner(t);
+    }
     if infer_find_str(t, "<") >= 0 {
         return infer_mangle_type(t);
     }
@@ -1583,7 +1588,10 @@ fn cg_struct_type_name(g: HCodegen, t: str) -> str {
 }
 
 fn cg_is_struct_type(g: HCodegen, t: str) -> bool {
-    let r: str = cg_resolve_newtype(g, t);
+    let mut r: str = cg_resolve_newtype(g, t);
+    if is_readonly(r) {
+        r = cg_readonly_inner(r);
+    }
     if r == "" || r == "int" || r == "float" || r == "bool" || r == "str" || r == "void" {
         return false;
     }
@@ -1926,7 +1934,7 @@ fn cg_contract_generic_site_arg(g: HCodegen, name: str, site: str) -> str {
 // as this contract failure. Facts/cache are cleared for the
 // clause so no body proof leaks into it, and the measurement
 // toggles do not disable clause-internal checks.
-fn cg_inv_clause(g: HCodegen, name: str) -> Node {
+fn cg_inv_clause(mut g: HCodegen, name: str) -> Node {
     let mut i: int = 0;
     while i < len(g.inv_names) {
         if g.inv_names[i] == name {
@@ -1950,7 +1958,7 @@ fn cg_inv_msg(g: HCodegen, clause: Node, line: int) -> str {
 // innermost first. `limit` is how many prefixes are
 // containers (all for index assignment, all but the last for
 // field assignment); proved depths ride in stmt.sval.
-fn cg_emit_invariant_checks(g0: HCodegen, stmt: Node, chain: Node, limit: int) -> HCodegen {
+fn cg_emit_invariant_checks(mut g0: HCodegen, stmt: Node, mut chain: Node, limit: int) -> HCodegen {
     let mut g: HCodegen = g0;
     if len(g.inv_names) == 0 {
         return g;
@@ -1989,7 +1997,7 @@ fn cg_emit_invariant_checks(g0: HCodegen, stmt: Node, chain: Node, limit: int) -
     return g;
 }
 
-fn cg_chain_len(chain: Node) -> int {
+fn cg_chain_len(mut chain: Node) -> int {
     let mut n: int = 1;
     let mut cur: Node = chain;
     while cur.kind == 32 {
@@ -2011,7 +2019,7 @@ fn cg_chain_len(chain: Node) -> int {
 // The caller must already have set the clause context
 // (contract_ensures / contract_in_ensures, cleared facts),
 // exactly as for generating the clause itself.
-fn cg_blame_lines(g0: HCodegen, clause: Node) -> CGExpr {
+fn cg_blame_lines(mut g0: HCodegen, mut clause: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     let mut type_names: [str] = [];
     let mut type_vals: [str] = [];
@@ -2129,7 +2137,7 @@ fn cg_blame_lines(g0: HCodegen, clause: Node) -> CGExpr {
     return CGExpr { g: g, code: join(lines, "\n") };
 }
 
-fn cg_emit_contract_check(g0: HCodegen, clause: Node, msg_code: str, is_ensures: bool, guard_site: bool) -> HCodegen {
+fn cg_emit_contract_check(mut g0: HCodegen, mut clause: Node, msg_code: str, is_ensures: bool, guard_site: bool) -> HCodegen {
     let mut g: HCodegen = g0;
     let saved_fact_names: [str] = g.fact_names;
     let saved_fact_los: [int] = g.fact_los;
@@ -2191,7 +2199,7 @@ fn cg_emit_contract_check(g0: HCodegen, clause: Node, msg_code: str, is_ensures:
 }
 
 // Param nodes of a FuncDef as "name:type" entries.
-fn cg_param_entries(fn_node: Node) -> [str] {
+fn cg_param_entries(mut fn_node: Node) -> [str] {
     let mut out: [str] = [];
     let mut i: int = 0;
     while i < len(fn_node.kids) {
@@ -2205,14 +2213,15 @@ fn cg_param_entries(fn_node: Node) -> [str] {
 }
 
 // c_sig (codegen.py:2340).
-fn cg_c_sig(g: HCodegen, fn_node: Node) -> str {
-    return cg_c_sig_named(g, fn_node, fn_node.name);
+fn cg_c_sig(g: HCodegen, mut fn_node: Node) -> str {
+    let fname0: str = fn_node.name;
+    return cg_c_sig_named(g, fn_node, fname0);
 }
 
 // c_sig (codegen.py:2355) with an overridden function name:
 // impl methods are emitted under their mangled Struct__method
 // name, but their node still carries the plain method name.
-fn cg_c_sig_named(g: HCodegen, fn_node: Node, fname: str) -> str {
+fn cg_c_sig_named(g: HCodegen, mut fn_node: Node, fname: str) -> str {
     let params: [str] = cg_param_entries(fn_node);
     let mut plist: str = "";
     let mut i: int = 0;
@@ -2250,7 +2259,7 @@ fn cg_c_sig_named(g: HCodegen, fn_node: Node, fname: str) -> str {
 
 // c_sig_extern (codegen.py:2324): C-ABI override int -> int,
 // str -> const char *.
-fn cg_c_sig_extern(g: HCodegen, fn_node: Node) -> str {
+fn cg_c_sig_extern(g: HCodegen, mut fn_node: Node) -> str {
     let params: [str] = cg_param_entries(fn_node);
     let mut plist: str = "";
     let mut i: int = 0;
@@ -2303,7 +2312,7 @@ fn cg_real_mangled(g: HCodegen, sname: str, m: Node) -> str {
 
 // Top-500 #109: e is a struct operator expression (its
 // result is the fresh owned return of the operator method).
-fn cg_is_operator_expr(g: HCodegen, e: Node) -> bool {
+fn cg_is_operator_expr(g: HCodegen, mut e: Node) -> bool {
     if e.kind == 40 && op_method_name(e.name) != "" {
         return cg_is_struct_type(g, cg_expr_type(g, e.kids[0]));
     }
@@ -2313,7 +2322,7 @@ fn cg_is_operator_expr(g: HCodegen, e: Node) -> bool {
     return false;
 }
 
-fn cg_is_fresh_str(g: HCodegen, e: Node) -> bool {
+fn cg_is_fresh_str(g: HCodegen, mut e: Node) -> bool {
     if cg_is_operator_expr(g, e) {
         return cg_expr_type(g, e) == "str";
     }
@@ -2379,7 +2388,7 @@ fn cg_is_fresh_str(g: HCodegen, e: Node) -> bool {
     return false;
 }
 
-fn cg_is_fresh_array(g: HCodegen, e: Node) -> bool {
+fn cg_is_fresh_array(g: HCodegen, mut e: Node) -> bool {
     if cg_is_operator_expr(g, e) {
         return cg_is_array_type(g, cg_expr_type(g, e));
     }
@@ -2424,7 +2433,7 @@ fn cg_is_fresh_array(g: HCodegen, e: Node) -> bool {
     return false;
 }
 
-fn cg_is_fresh_struct(g: HCodegen, e: Node) -> bool {
+fn cg_is_fresh_struct(g: HCodegen, mut e: Node) -> bool {
     if cg_is_operator_expr(g, e) {
         return cg_is_struct_type(g, cg_expr_type(g, e));
     }
@@ -2480,7 +2489,7 @@ fn cg_is_fresh_struct(g: HCodegen, e: Node) -> bool {
     return false;
 }
 
-fn cg_is_fresh_tuple(g: HCodegen, e: Node) -> bool {
+fn cg_is_fresh_tuple(g: HCodegen, mut e: Node) -> bool {
     if cg_is_operator_expr(g, e) {
         return true;
     }
@@ -2498,7 +2507,7 @@ fn cg_is_fresh_tuple(g: HCodegen, e: Node) -> bool {
     return false;
 }
 
-fn cg_is_fresh_union(g: HCodegen, e: Node) -> bool {
+fn cg_is_fresh_union(g: HCodegen, mut e: Node) -> bool {
     if cg_is_operator_expr(g, e) {
         return true;
     }
@@ -2551,7 +2560,7 @@ fn cg_is_bare_fn(g: HCodegen, name: str) -> bool {
 // is_fresh_fn (codegen.py:2060): true when the expression yields
 // a fresh, solely-owned closure (env ref=1) or a NULL-env value,
 // so a receiving site must not inc it.
-fn cg_is_fresh_fn(g: HCodegen, e: Node) -> bool {
+fn cg_is_fresh_fn(g: HCodegen, mut e: Node) -> bool {
     if cg_is_operator_expr(g, e) {
         return is_fn_type(cg_expr_type(g, e));
     }
@@ -2616,7 +2625,7 @@ fn cg_is_fresh_fn(g: HCodegen, e: Node) -> bool {
 // creates a fresh enum value (sole owner, no copy needed at the
 // receiving site). No IndirectCall case, matching Python: a
 // closure returning an enum is treated as shared there.
-fn cg_is_fresh_enum(g: HCodegen, e: Node) -> bool {
+fn cg_is_fresh_enum(g: HCodegen, mut e: Node) -> bool {
     if cg_is_operator_expr(g, e) {
         return cg_is_enum_type(g, cg_expr_type(g, e));
     }
@@ -2663,7 +2672,7 @@ fn cg_is_fresh_enum(g: HCodegen, e: Node) -> bool {
 // Index/FieldAccess base) is fresh, per the base's own type
 // predicate. Each call goes to a strictly smaller AST node, so
 // the mutual recursion with the is_fresh_* predicates terminates.
-fn cg_is_fresh_base(g: HCodegen, e: Node) -> bool {
+fn cg_is_fresh_base(g: HCodegen, mut e: Node) -> bool {
     let t: str = cg_expr_type(g, e);
     if cg_is_array_type(g, t) {
         return cg_is_fresh_array(g, e);
@@ -2695,7 +2704,7 @@ fn cg_is_fresh_base(g: HCodegen, e: Node) -> bool {
 // _get copy is owned, but the element's storage lives in the
 // array, so `arr[0].x` on a shared array is a borrowed view (the
 // special case) and must NOT be treated as fresh.
-fn cg_is_fresh_storage(g: HCodegen, e: Node) -> bool {
+fn cg_is_fresh_storage(g: HCodegen, mut e: Node) -> bool {
     if e.kind == 36 {
         return cg_is_fresh_storage(g, e.kids[0]);
     }
@@ -2790,7 +2799,7 @@ fn cg_capture_type(g: HCodegen, name: str) -> str {
 // Push a capture-map frame for a lambda's captures (encoded
 // "name:type;name:type"); the C code for a capture is
 // "__forge_e->" + name, so only the names are stored.
-fn cg_capmap_push(g0: HCodegen, caps: str) -> HCodegen {
+fn cg_capmap_push(mut g0: HCodegen, caps: str) -> HCodegen {
     let mut g: HCodegen = g0;
     push(g.capmap_marks, len(g.capmap_names));
     if caps != "" {
@@ -2812,7 +2821,7 @@ fn cg_capmap_push(g0: HCodegen, caps: str) -> HCodegen {
     return g;
 }
 
-fn cg_capmap_pop(g0: HCodegen) -> HCodegen {
+fn cg_capmap_pop(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     let mark: int = g.capmap_marks[len(g.capmap_marks) - 1];
     g.capmap_marks = cg_trunc_int(g.capmap_marks, len(g.capmap_marks) - 1);
@@ -2824,7 +2833,7 @@ fn cg_capmap_pop(g0: HCodegen) -> HCodegen {
 // Push a shadow frame, seeded with "~"-joined names (a for-loop
 // variable, a match binding, a trampoline's parameters); each
 // block pushes one more (empty) frame of its own.
-fn cg_shadow_push(g0: HCodegen, seed: str) -> HCodegen {
+fn cg_shadow_push(mut g0: HCodegen, seed: str) -> HCodegen {
     let mut g: HCodegen = g0;
     push(g.shadow_marks, len(g.shadow_names));
     if seed != "" {
@@ -2838,7 +2847,7 @@ fn cg_shadow_push(g0: HCodegen, seed: str) -> HCodegen {
     return g;
 }
 
-fn cg_shadow_pop(g0: HCodegen) -> HCodegen {
+fn cg_shadow_pop(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     let mark: int = g.shadow_marks[len(g.shadow_marks) - 1];
     g.shadow_marks = cg_trunc_int(g.shadow_marks, len(g.shadow_marks) - 1);
@@ -2849,7 +2858,7 @@ fn cg_shadow_pop(g0: HCodegen) -> HCodegen {
 // A Let binding shadows a capture of the same name from here on
 // (the RHS above still read the capture, because the binding did
 // not exist yet) — Top-500 #101.
-fn cg_shadow_add(g0: HCodegen, name: str) -> HCodegen {
+fn cg_shadow_add(mut g0: HCodegen, name: str) -> HCodegen {
     let mut g: HCodegen = g0;
     if len(g.shadow_marks) > 0 {
         push(g.shadow_names, name);
@@ -2934,7 +2943,7 @@ fn cg_closure_own_code(g: HCodegen, var_code: str, t: str) -> str {
 
 // closure_free_code (codegen.py:1919): C statements freeing a
 // value, for a closure env field — mirrors closure_own_code.
-fn cg_closure_free_code(g0: HCodegen, var_code: str, t: str) -> CGExpr {
+fn cg_closure_free_code(mut g0: HCodegen, var_code: str, t: str) -> CGExpr {
     let mut g: HCodegen = g0;
     if t == "str" {
         return CGExpr { g: g, code: "forge_free_str(" + var_code + ");" };
@@ -3000,7 +3009,7 @@ fn cg_facts_find(g: HCodegen, name: str) -> [int] {
     return [0, 0, 0];
 }
 
-fn cg_facts_set(g0: HCodegen, name: str, lo: int, hi: int) -> HCodegen {
+fn cg_facts_set(mut g0: HCodegen, name: str, lo: int, hi: int) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut nn: [str] = [];
     let mut nl: [int] = [];
@@ -3023,7 +3032,7 @@ fn cg_facts_set(g0: HCodegen, name: str, lo: int, hi: int) -> HCodegen {
     return g;
 }
 
-fn cg_facts_pop(g0: HCodegen, name: str) -> HCodegen {
+fn cg_facts_pop(mut g0: HCodegen, name: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut nn: [str] = [];
     let mut nl: [int] = [];
@@ -3043,7 +3052,7 @@ fn cg_facts_pop(g0: HCodegen, name: str) -> HCodegen {
     return g;
 }
 
-fn cg_facts_clear(g0: HCodegen) -> HCodegen {
+fn cg_facts_clear(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     g.fact_names = cg_trunc_str(g.fact_names, 0);
     g.fact_los = cg_trunc_int(g.fact_los, 0);
@@ -3053,7 +3062,7 @@ fn cg_facts_clear(g0: HCodegen) -> HCodegen {
 
 // _narrow (codegen.py:2477): intersect facts[var] with (lo, hi),
 // clamped to int64; drop the var if empty.
-fn cg_facts_narrow(g0: HCodegen, name: str, lo: int, hi: int) -> HCodegen {
+fn cg_facts_narrow(mut g0: HCodegen, name: str, lo: int, hi: int) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut l: int = lo;
     let mut h: int = hi;
@@ -3129,7 +3138,7 @@ fn cg_flip_op_swap(op: str) -> str {
     return op;
 }
 
-fn cg_apply_cond_facts(g0: HCodegen, cond: Node, truth: bool) -> HCodegen {
+fn cg_apply_cond_facts(mut g0: HCodegen, mut cond: Node, truth: bool) -> HCodegen {
     let mut g: HCodegen = g0;
     if cond.kind != 40 {
         return g;
@@ -3376,7 +3385,7 @@ fn cg_binop_safe(g: HCodegen, op: str, lnode: Node, rnode: Node) -> bool {
 }
 
 // _subtree_has_call (codegen.py:2440): a call anywhere below.
-fn cg_subtree_has_call(g: HCodegen, node: Node) -> bool {
+fn cg_subtree_has_call(g: HCodegen, mut node: Node) -> bool {
     if node.kind == 35 || node.kind == 33 {
         return true;
     }
@@ -3406,7 +3415,7 @@ fn cg_cache_key(parts: [str]) -> str {
     return out;
 }
 
-fn cg_cache_clear(g0: HCodegen) -> HCodegen {
+fn cg_cache_clear(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     g.check_keys = cg_trunc_str(g.check_keys, 0);
     return g;
@@ -3423,7 +3432,7 @@ fn cg_cache_has(g: HCodegen, key: str) -> bool {
     return false;
 }
 
-fn cg_cache_add(g0: HCodegen, key: str) -> HCodegen {
+fn cg_cache_add(mut g0: HCodegen, key: str) -> HCodegen {
     let mut g: HCodegen = g0;
     push(g.check_keys, key);
     return g;
@@ -3434,7 +3443,7 @@ fn cg_facts_snap(g: HCodegen) -> FactSnap {
     return FactSnap { names: cg_trunc_str(g.fact_names, len(g.fact_names)), los: cg_trunc_int(g.fact_los, len(g.fact_los)), his: cg_trunc_int(g.fact_his, len(g.fact_his)) };
 }
 
-fn cg_facts_restore(g0: HCodegen, snap: FactSnap) -> HCodegen {
+fn cg_facts_restore(mut g0: HCodegen, mut snap: FactSnap) -> HCodegen {
     let mut g: HCodegen = g0;
     g.fact_names = snap.names;
     g.fact_los = snap.los;
@@ -3509,7 +3518,7 @@ fn cg_facts_filter_lets(snap: FactSnap, names: [str], start: int) -> FactSnap {
 // Scope facts revert (codegen.py:3360): lets bound inside the scope
 // revert to their pre-scope facts (or drop); assignments to outer
 // variables keep their updated facts.
-fn cg_facts_revert_scope(g0: HCodegen, pre: FactSnap, names: [str], start: int) -> HCodegen {
+fn cg_facts_revert_scope(mut g0: HCodegen, pre: FactSnap, names: [str], start: int) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut j: int = start;
     while j < len(names) {
@@ -3528,7 +3537,7 @@ fn cg_facts_revert_scope(g0: HCodegen, pre: FactSnap, names: [str], start: int) 
 // _facts_update_from_rhs (codegen.py:2645): after `let name = rhs` /
 // `name = rhs`, refresh name's facts. A let also records the name in
 // the flat let_names list, visible to every open branch frame.
-fn cg_facts_update_from_rhs(g0: HCodegen, name: str, rhs: Node, is_let: bool) -> HCodegen {
+fn cg_facts_update_from_rhs(mut g0: HCodegen, name: str, rhs: Node, is_let: bool) -> HCodegen {
     let mut g: HCodegen = g0;
     if rhs.kind == 25 {
         let mut v: int = rhs.ival;
@@ -3557,7 +3566,7 @@ fn cg_facts_update_from_rhs(g0: HCodegen, name: str, rhs: Node, is_let: bool) ->
 
 // _branch_exits (codegen.py:2583): a block's last statement always
 // leaves it (Return/Break/Continue, or a fail()/fail_compile() call).
-fn cg_branch_exits(blk: Node) -> bool {
+fn cg_branch_exits(mut blk: Node) -> bool {
     if len(blk.kids) == 0 {
         return false;
     }
@@ -3665,7 +3674,7 @@ fn cg_is_enum_type(g: HCodegen, t: str) -> bool {
 // cg_closure_free_code. A zero-initialised enum (tag 0, NULL
 // payload) is safe: forge_free_str null-checks, and every other
 // free path tolerates NULL.
-fn cg_enum_free_code(g0: HCodegen, var_code: str, ut: str) -> CGExpr {
+fn cg_enum_free_code(mut g0: HCodegen, var_code: str, ut: str) -> CGExpr {
     let mut g: HCodegen = g0;
     let variants: str = cg_enum_concrete_variants(g, ut);
     if variants == "" {
@@ -3760,7 +3769,7 @@ fn cg_opaque_wrap(g: HCodegen, value_code: str, struct_t: str, opaque_t: str) ->
 }
 
 // opaque_convert (codegen.py:1425).
-fn cg_opaque_convert(g0: HCodegen, code: str, vt: str, opaque_t: str, e: Node) -> CGExpr {
+fn cg_opaque_convert(mut g0: HCodegen, code: str, vt: str, opaque_t: str, mut e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     let impls: [str] = cg_impls_for_trait(g, cg_opaque_trait(opaque_t));
     if cg_str_in(vt, impls) {
@@ -3857,7 +3866,7 @@ fn cg_tuple_own_code(g: HCodegen, var_code: str, t: str) -> str {
 // struct_free_code (codegen.py:1764): free a struct value's owned
 // fields; `path` is the variable's dotted path ("" when unknown),
 // and fields recorded in moved_fields are skipped.
-fn cg_struct_free_code(g0: HCodegen, var_code: str, t: str, path: str) -> CGExpr {
+fn cg_struct_free_code(mut g0: HCodegen, var_code: str, t: str, path: str) -> CGExpr {
     let mut g: HCodegen = g0;
     let enc: str = cg_struct_fields_concrete(g, t);
     let parts: [str] = infer_parse_fields(enc);
@@ -3914,7 +3923,7 @@ fn cg_struct_free_code(g0: HCodegen, var_code: str, t: str, path: str) -> CGExpr
 }
 
 // tuple_free_code (codegen.py:1730).
-fn cg_tuple_free_code(g0: HCodegen, var_code: str, t: str) -> CGExpr {
+fn cg_tuple_free_code(mut g0: HCodegen, var_code: str, t: str) -> CGExpr {
     let mut g: HCodegen = g0;
     let elems: [str] = tuple_elems(t);
     let mut pieces: [str] = [];
@@ -3957,7 +3966,7 @@ fn cg_tuple_free_code(g0: HCodegen, var_code: str, t: str) -> CGExpr {
     return CGExpr { g: g, code: join(pieces, " ") };
 }
 
-fn cg_emit_struct_own(g0: HCodegen, var_code: str, t: str) -> HCodegen {
+fn cg_emit_struct_own(mut g0: HCodegen, var_code: str, t: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let code: str = cg_struct_own_code(g, var_code, t);
     if code != "" {
@@ -3966,7 +3975,7 @@ fn cg_emit_struct_own(g0: HCodegen, var_code: str, t: str) -> HCodegen {
     return g;
 }
 
-fn cg_emit_tuple_own(g0: HCodegen, var_code: str, t: str) -> HCodegen {
+fn cg_emit_tuple_own(mut g0: HCodegen, var_code: str, t: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let code: str = cg_tuple_own_code(g, var_code, t);
     if code != "" {
@@ -3975,7 +3984,7 @@ fn cg_emit_tuple_own(g0: HCodegen, var_code: str, t: str) -> HCodegen {
     return g;
 }
 
-fn cg_emit_struct_free(g0: HCodegen, var_code: str, t: str, path: str) -> HCodegen {
+fn cg_emit_struct_free(mut g0: HCodegen, var_code: str, t: str, path: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let fc: CGExpr = cg_struct_free_code(g, var_code, t, path);
     g = fc.g;
@@ -3985,7 +3994,7 @@ fn cg_emit_struct_free(g0: HCodegen, var_code: str, t: str, path: str) -> HCodeg
     return g;
 }
 
-fn cg_emit_tuple_free(g0: HCodegen, var_code: str, t: str) -> HCodegen {
+fn cg_emit_tuple_free(mut g0: HCodegen, var_code: str, t: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let fc: CGExpr = cg_tuple_free_code(g, var_code, t);
     g = fc.g;
@@ -4008,7 +4017,7 @@ fn cg_moved_contains(g: HCodegen, path: str) -> bool {
     return false;
 }
 
-fn cg_moved_add(g0: HCodegen, path: str) -> HCodegen {
+fn cg_moved_add(mut g0: HCodegen, path: str) -> HCodegen {
     let mut g: HCodegen = g0;
     if !cg_moved_contains(g, path) {
         push(g.moved_fields, path);
@@ -4016,7 +4025,7 @@ fn cg_moved_add(g0: HCodegen, path: str) -> HCodegen {
     return g;
 }
 
-fn cg_moved_discard(g0: HCodegen, path: str) -> HCodegen {
+fn cg_moved_discard(mut g0: HCodegen, path: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut out: [str] = [];
     let mut i: int = 0;
@@ -4030,7 +4039,7 @@ fn cg_moved_discard(g0: HCodegen, path: str) -> HCodegen {
     return g;
 }
 
-fn cg_moved_discard_prefix(g0: HCodegen, prefix: str) -> HCodegen {
+fn cg_moved_discard_prefix(mut g0: HCodegen, prefix: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut out: [str] = [];
     let mut i: int = 0;
@@ -4058,7 +4067,7 @@ fn cg_moved_has_prefix(g: HCodegen, prefix: str) -> bool {
 // owned_forget (codegen.py:1210): drop a variable from ownership
 // tracking (straight-line move); frame-start indices past the
 // removed entry shift down by one to stay valid.
-fn cg_owned_forget(g0: HCodegen, name: str) -> HCodegen {
+fn cg_owned_forget(mut g0: HCodegen, name: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut idx: int = -1;
     let mut i: int = len(g.owned_names) - 1;
@@ -4175,7 +4184,7 @@ fn cg_drop_hook_name(g: HCodegen, typ: str) -> str {
 }
 
 // emit_drop_hook (codegen.py:1505).
-fn cg_emit_drop_hook(g0: HCodegen, name: str, typ: str) -> HCodegen {
+fn cg_emit_drop_hook(mut g0: HCodegen, name: str, typ: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let fname: str = cg_drop_hook_name(g, typ);
     if fname == "" {
@@ -4295,14 +4304,14 @@ fn cg_is_widening(from_t: str, to_t: str) -> bool {
 }
 
 // _fx_temp (codegen.py:1283): increment-then-read.
-fn cg_fx_temp(g0: HCodegen) -> CGExpr {
+fn cg_fx_temp(mut g0: HCodegen) -> CGExpr {
     let mut g: HCodegen = g0;
     g.assign_counter = g.assign_counter + 1;
     return CGExpr { g: g, code: "__forge_fx" + qasida_itoa(g.assign_counter) };
 }
 
 // int_cast_code (codegen.py:1346).
-fn cg_int_cast_code(g0: HCodegen, code: str, from_t: str, to_t: str) -> CGExpr {
+fn cg_int_cast_code(mut g0: HCodegen, code: str, from_t: str, to_t: str) -> CGExpr {
     let mut g: HCodegen = g0;
     let ct: str = cg_c_type(g, to_t);
     if cg_is_widening(from_t, to_t) {
@@ -4326,7 +4335,7 @@ fn cg_int_cast_code(g0: HCodegen, code: str, from_t: str, to_t: str) -> CGExpr {
 }
 
 // float_to_int_cast (codegen.py:1374), safe mode only.
-fn cg_float_to_int_cast(g0: HCodegen, code: str, to_t: str) -> CGExpr {
+fn cg_float_to_int_cast(mut g0: HCodegen, code: str, to_t: str) -> CGExpr {
     let mut g: HCodegen = g0;
     let ct: str = cg_c_type(g, to_t);
     let b: [str] = cg_float_bound_str(to_t);
@@ -4350,7 +4359,7 @@ fn cg_float_to_int_cast(g0: HCodegen, code: str, to_t: str) -> CGExpr {
 // (codegen.py:4378); the hosted version used to copy always at
 // every site, which made fresh substr/concat results gain a
 // spurious forge_copy_str (lex bootstrap diffs).
-fn cg_convert_owned(g0: HCodegen, code0: str, child_t: str, et: str, child: Node, str_copy_always: bool) -> CGExpr {
+fn cg_convert_owned(mut g0: HCodegen, code0: str, child_t: str, et: str, mut child: Node, str_copy_always: bool) -> CGExpr {
     let mut g: HCodegen = g0;
     let mut code: str = code0;
     if child_t == "never" && et != "" {
@@ -4579,7 +4588,7 @@ fn cg_has_bare_tparam(t: str, names: [str]) -> bool {
 // Register one concrete generic struct ("Option<int>" -> a
 // "Option_int" entry with substituted fields), unless it is
 // already present or its args still mention type params.
-fn cg_register_concrete_struct(g0: HCodegen, t: str) -> HCodegen {
+fn cg_register_concrete_struct(mut g0: HCodegen, t: str) -> HCodegen {
     let mut g: HCodegen = g0;
     if !infer_is_generic(t) {
         return g;
@@ -4676,7 +4685,7 @@ fn cg_type_has_tparam(t: str) -> bool {
 // Collect the composite types one type spelling uses, into the
 // generate() collections (concrete structs/enums, tuples,
 // unions, nested arrays).
-fn cg_collect_type(g0: HCodegen, t: str) -> HCodegen {
+fn cg_collect_type(mut g0: HCodegen, t: str) -> HCodegen {
     let mut g: HCodegen = g0;
     if t == "" {
         return g;
@@ -4772,7 +4781,7 @@ fn cg_collect_type(g0: HCodegen, t: str) -> HCodegen {
 // weak use, spawn call names. Generic function templates are
 // NOT walked (their bodies mention type params; Python only
 // instantiates types actually used).
-fn cg_collect_walk(g0: HCodegen, node: Node) -> HCodegen {
+fn cg_collect_walk(mut g0: HCodegen, mut node: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     // BinOp spine: walk iteratively, innermost-first (a chain
     // of N terms recursed N deep at ~34KB/frame, overflowing
@@ -4885,7 +4894,7 @@ fn cg_collect_walk(g0: HCodegen, node: Node) -> HCodegen {
 // with its infer key (template key inside an instantiation),
 // its enclosing function name, its enclosing fn index, and its
 // node; its (substituted) fn type is collected for the typedef.
-fn cg_collect_lambdas_walk(g0: HCodegen, node: Node) -> HCodegen {
+fn cg_collect_lambdas_walk(mut g0: HCodegen, mut node: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     // BinOp spine: same iterative flattening as cg_collect_walk
     // (a long chain recursed N deep overflows the C stack).
@@ -4931,7 +4940,7 @@ fn cg_collect_lambdas_walk(g0: HCodegen, node: Node) -> HCodegen {
 // own ids for the template's lambdas, because their trampolines
 // differ by substituted types). Generic templates themselves are
 // skipped (their lambdas are unchecked and never codegen'd).
-fn cg_collect_lambdas(g0: HCodegen, prog: Node) -> HCodegen {
+fn cg_collect_lambdas(mut g0: HCodegen, mut prog: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -4988,7 +4997,7 @@ fn cg_collect_lambdas(g0: HCodegen, prog: Node) -> HCodegen {
 // Collect pass (runs after cg_build_tables, before cg_generate):
 // every composite type the program uses, from the infer table,
 // signatures, struct/enum/trait declarations, and a body walk.
-fn cg_collect(g0: HCodegen, prog: Node) -> HCodegen {
+fn cg_collect(mut g0: HCodegen, mut prog: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     // Signature types first: the Python checker instantiates
     // generic structs from function signatures (in program
@@ -4996,7 +5005,8 @@ fn cg_collect(g0: HCodegen, prog: Node) -> HCodegen {
     // registered in signature order, then body order.
     let mut i: int = 0;
     while i < len(g.func_rets) {
-        g = cg_collect_type(g, g.func_rets[i]);
+        let fret0: str = g.func_rets[i];
+        g = cg_collect_type(g, fret0);
         i = i + 1;
     }
     i = 0;
@@ -5036,7 +5046,8 @@ fn cg_collect(g0: HCodegen, prog: Node) -> HCodegen {
     while i < len(ord) {
         let kk: int = g.map_keys[ord[i]];
         if !infer_key_is_template(kk) {
-            g = cg_collect_type(g, g.map_vals[ord[i]]);
+            let mval0: str = g.map_vals[ord[i]];
+            g = cg_collect_type(g, mval0);
         }
         i = i + 1;
     }
@@ -5124,7 +5135,7 @@ fn cg_collect(g0: HCodegen, prog: Node) -> HCodegen {
 // ---- ownership frees (4a: str + scalar arrays only) ----
 
 // Array free code for a scalar-element array value.
-fn cg_array_free_code(g0: HCodegen, var_code: str, typ: str) -> CGExpr {
+fn cg_array_free_code(mut g0: HCodegen, var_code: str, typ: str) -> CGExpr {
     let mut g: HCodegen = g0;
     let r0: str = cg_resolve_newtype(g, typ);
     if starts_with(r0, "mut ") {
@@ -5180,7 +5191,7 @@ fn cg_moved_flag(name: str) -> str {
 }
 
 // _emit_free_one (codegen.py:1536): guarded free of one owned var.
-fn cg_emit_free_one(g0: HCodegen, name: str, typ: str) -> HCodegen {
+fn cg_emit_free_one(mut g0: HCodegen, name: str, typ: str) -> HCodegen {
     let mut g: HCodegen = g0;
     g = cg_emit(g, "if (!" + cg_moved_flag(name) + ") {");
     g.indent = g.indent + 1;
@@ -5241,7 +5252,7 @@ fn cg_emit_free_one(g0: HCodegen, name: str, typ: str) -> HCodegen {
     return g;
 }
 
-fn cg_owned_add(g0: HCodegen, name: str, typ: str) -> HCodegen {
+fn cg_owned_add(mut g0: HCodegen, name: str, typ: str) -> HCodegen {
     let mut g: HCodegen = g0;
     // Python's owned_stack[-1] is a dict: re-adding a name to the
     // CURRENT frame overwrites its type instead of duplicating it
@@ -5297,7 +5308,7 @@ fn cg_owned_type(g: HCodegen, name: str) -> str {
 
 // emit_guarded (codegen.py:1202): emit a free only when the moved
 // flag is clear.
-fn cg_emit_guarded(g0: HCodegen, name: str, code: str) -> HCodegen {
+fn cg_emit_guarded(mut g0: HCodegen, name: str, code: str) -> HCodegen {
     let mut g: HCodegen = g0;
     if code != "" {
         g = cg_emit(g, "if (!" + cg_moved_flag(name) + ") { " + code + " }");
@@ -5307,7 +5318,7 @@ fn cg_emit_guarded(g0: HCodegen, name: str, code: str) -> HCodegen {
 
 // _field_path (codegen.py:1189): dotted path for a field access
 // rooted at a variable, or "" for any other base.
-fn cg_field_path(e: Node) -> str {
+fn cg_field_path(mut e: Node) -> str {
     let mut parts: [str] = [];
     let mut node: Node = e;
     while node.kind == 32 {
@@ -5345,13 +5356,13 @@ fn cg_local_type(g: HCodegen, name: str) -> str {
 
 // ---- owned / defer frames (codegen.py:1135, 1571-1611, 2668-2681) ----
 
-fn cg_push_owned_frame(g0: HCodegen) -> HCodegen {
+fn cg_push_owned_frame(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     push(g.owned_frame_starts, len(g.owned_names));
     return g;
 }
 
-fn cg_pop_owned_frame(g0: HCodegen) -> HCodegen {
+fn cg_pop_owned_frame(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     let start: int = g.owned_frame_starts[len(g.owned_frame_starts) - 1];
     g.owned_names = cg_trunc_str(g.owned_names, start);
@@ -5360,13 +5371,13 @@ fn cg_pop_owned_frame(g0: HCodegen) -> HCodegen {
     return g;
 }
 
-fn cg_push_defer_frame(g0: HCodegen) -> HCodegen {
+fn cg_push_defer_frame(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     push(g.defer_frame_starts, len(g.defer_calls));
     return g;
 }
 
-fn cg_pop_defer_frame(g0: HCodegen) -> HCodegen {
+fn cg_pop_defer_frame(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     let start: int = g.defer_frame_starts[len(g.defer_frame_starts) - 1];
     g.defer_calls = cg_trunc_node(g.defer_calls, start);
@@ -5378,7 +5389,7 @@ fn cg_pop_defer_frame(g0: HCodegen) -> HCodegen {
 // emit_free_frame (codegen.py:1571): free only the innermost
 // frame's vars, skipping names also held by an outer frame (the
 // outer frame frees them) and skipping duplicates in this frame.
-fn cg_emit_free_frame(g0: HCodegen) -> HCodegen {
+fn cg_emit_free_frame(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     let start: int = g.owned_frame_starts[len(g.owned_frame_starts) - 1];
     let mut seen: [str] = [];
@@ -5413,7 +5424,7 @@ fn cg_emit_free_frame(g0: HCodegen) -> HCodegen {
 // emit_free_frames_downto (codegen.py:1595): free frames from the
 // innermost down to frame idx inclusive, without popping; a name
 // is freed by exactly one frame (a frame below it wins).
-fn cg_emit_free_frames_downto(g0: HCodegen, idx: int) -> HCodegen {
+fn cg_emit_free_frames_downto(mut g0: HCodegen, idx: int) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut f: int = len(g.owned_frame_starts) - 1;
     while f >= idx {
@@ -5455,7 +5466,7 @@ fn cg_emit_free_frames_downto(g0: HCodegen, idx: int) -> HCodegen {
 
 // emit_free_owned (codegen.py:1562 + owned_all, 1446): all frames,
 // innermost first, each name freed once.
-fn cg_emit_free_owned(g0: HCodegen) -> HCodegen {
+fn cg_emit_free_owned(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     if g.freestanding {
         // No owned values can exist: strings/arrays have no
@@ -5496,7 +5507,7 @@ fn cg_emit_free_owned(g0: HCodegen) -> HCodegen {
 
 // _emit_defer_frame (codegen.py:2668): one frame's deferred calls,
 // LIFO, each re-emitted as an ExprStmt through gen_stmt.
-fn cg_emit_defer_frame(g0: HCodegen, frame_idx: int, ret_type: str) -> HCodegen {
+fn cg_emit_defer_frame(mut g0: HCodegen, frame_idx: int, ret_type: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let start: int = g.defer_frame_starts[frame_idx];
     let mut end: int = len(g.defer_calls);
@@ -5522,7 +5533,7 @@ fn cg_emit_defer_frame(g0: HCodegen, frame_idx: int, ret_type: str) -> HCodegen 
 
 // _emit_defers_downto (codegen.py:2675): frames from depth upward,
 // innermost first, each LIFO. Emits only — frames stay on the stack.
-fn cg_emit_defers_downto(g0: HCodegen, depth: int, ret_type: str) -> HCodegen {
+fn cg_emit_defers_downto(mut g0: HCodegen, depth: int, ret_type: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut f: int = len(g.defer_frame_starts) - 1;
     while f >= depth {
@@ -5533,7 +5544,7 @@ fn cg_emit_defers_downto(g0: HCodegen, depth: int, ret_type: str) -> HCodegen {
 }
 
 // _emit_all_defers (codegen.py:2681).
-fn cg_emit_all_defers(g0: HCodegen, ret_type: str) -> HCodegen {
+fn cg_emit_all_defers(mut g0: HCodegen, ret_type: str) -> HCodegen {
     return cg_emit_defers_downto(g0, 0, ret_type);
 }
 
@@ -5671,7 +5682,7 @@ fn cg_fix1_idx_wrap(e: Node, fast: str, no_bounds_checks: bool) -> str {
 // comes first in the Index branch, so fresh bases bypass the
 // Fix-1 fast paths and the check cache (which would return a
 // bare read with no free).
-fn cg_index_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
+fn cg_index_fresh_wrap(mut g0: HCodegen, mut e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     let base_t: str = cg_expr_type(g, e.kids[0]);
     let et: str = cg_expr_type(g, e);
@@ -5759,7 +5770,7 @@ fn cg_index_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
 // special case (which would inline a fresh array and leak it).
 // Chained f()[0].x composes: the inner Index wrap frees the
 // array, this wrap frees the (owned) struct.
-fn cg_fieldaccess_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
+fn cg_fieldaccess_fresh_wrap(mut g0: HCodegen, mut e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     let base_t: str = cg_expr_type(g, e.kids[0]);
     let ft: str = cg_expr_type(g, e);
@@ -5786,7 +5797,7 @@ fn cg_fieldaccess_fresh_wrap(g0: HCodegen, e: Node) -> CGExpr {
     return CGExpr { g: g, code: "({ " + base_c + " __forge_base" + qasida_itoa(n) + " = " + bout.code + "; " + field_c + " __forge_field" + qasida_itoa(n) + " = __forge_base" + qasida_itoa(n) + emb_cg_field_suffix(g, base_t, e.name) + "; " + own + free_base + " __forge_field" + qasida_itoa(n) + "; })" };
 }
 
-fn cg_gen_expr(g0: HCodegen, e: Node) -> CGExpr {
+fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     if g.freestanding {
         // Freestanding v1 has no allocator: strings and arrays
@@ -6506,7 +6517,7 @@ fn cg_fixed_unsigned_c_type(t: str) -> str {
 
 // fixed_checked_binop (codegen.py:1287): safe-mode checked
 // BinOp on a fixed-width integer type.
-fn cg_fixed_checked_binop(g0: HCodegen, op: str, left_code: str, right_code: str, t: str) -> CGExpr {
+fn cg_fixed_checked_binop(mut g0: HCodegen, op: str, left_code: str, right_code: str, t: str) -> CGExpr {
     let mut g: HCodegen = g0;
     let ct: str = cg_c_type(g, t);
     let is_signed: bool = t == "i8" || t == "i16" || t == "i32";
@@ -6578,7 +6589,7 @@ fn cg_fixed_checked_binop(g0: HCodegen, op: str, left_code: str, right_code: str
 // The literal must be exactly 1 byte: Qasida len() counts
 // characters, so a 1-char non-ASCII literal is misdetected
 // (known 4c limitation; the corpus uses ASCII only).
-fn cg_str_index_cmp(g0: HCodegen, e: Node) -> CGExpr {
+fn cg_str_index_cmp(mut g0: HCodegen, mut e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     let left: Node = e.kids[0];
     let right: Node = e.kids[1];
@@ -6745,7 +6756,7 @@ fn emb_cg_method_owner(g: HCodegen, rt: str, name: str) -> str {
 
 // Wrap a receiver node in the explicit embedded FieldAccess
 // chain when the method is promoted; unchanged otherwise.
-fn emb_cg_wrap_receiver(g: HCodegen, node: Node, rt: str, name: str) -> Node {
+fn emb_cg_wrap_receiver(g: HCodegen, mut node: Node, rt: str, name: str) -> Node {
     let recvs: [str] = emb_recvs_codegen(g, name);
     if emb_recvs_has(recvs, rt) || emb_recvs_has(recvs, generic_base(rt)) {
         return node;
@@ -6769,7 +6780,7 @@ fn emb_cg_wrap_receiver(g: HCodegen, node: Node, rt: str, name: str) -> Node {
 
 // Expand every promoted segment of a field chain into the
 // explicit chain (invariant prefix checks).
-fn emb_cg_expand_chain(g: HCodegen, node: Node) -> Node {
+fn emb_cg_expand_chain(g: HCodegen, mut node: Node) -> Node {
     if node.kind != 32 {
         return node;
     }
@@ -6803,7 +6814,7 @@ fn emb_cg_expand_chain(g: HCodegen, node: Node) -> Node {
 }
 
 // Explicit dotted path of a field chain (moved bookkeeping).
-fn emb_cg_resolved_path(g: HCodegen, node: Node) -> str {
+fn emb_cg_resolved_path(g: HCodegen, mut node: Node) -> str {
     if node.kind == 34 {
         return node.name;
     }
@@ -6818,7 +6829,7 @@ fn emb_cg_resolved_path(g: HCodegen, node: Node) -> str {
 }
 
 
-fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
+fn cg_gen_method_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     let struct_t: str = cg_expr_type(g, e.kids[0]);
     if struct_t == "range" {
@@ -6933,7 +6944,8 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
     // Top-500 #111: a promoted method's receiver is the
     // explicit embedded value.
     let mut e2: Node = e;
-    let wrapped111: Node = emb_cg_wrap_receiver(g, e.kids[0], struct_t, e.name);
+    let ename111: str = e.name;
+    let wrapped111: Node = emb_cg_wrap_receiver(g, e.kids[0], struct_t, ename111);
     if wrapped111.kind == 32 {
         let mut kids111: [Node] = [wrapped111];
         let mut ki111: int = 1;
@@ -6980,7 +6992,7 @@ fn cg_gen_method_call(g0: HCodegen, e: Node) -> CGExpr {
 // same innermost-first order). The str-index special case is NOT
 // here: it generates the kids itself, so the spine driver in
 // cg_gen_binop handles it for the innermost node only.
-fn cg_binop_combine(g0: HCodegen, e: Node, left: str, right: str) -> CGExpr {
+fn cg_binop_combine(mut g0: HCodegen, mut e: Node, left: str, right: str) -> CGExpr {
     let mut g: HCodegen = g0;
     let lt: str = cg_expr_type(g, e.kids[0]);
     let rt: str = cg_expr_type(g, e.kids[1]);
@@ -7075,7 +7087,7 @@ fn cg_binop_combine(g0: HCodegen, e: Node, left: str, right: str) -> CGExpr {
 // two field reads. Note != is the OR of the field inequalities,
 // not the AND. Temps are allocated BEFORE the sides generate,
 // exactly like Python (counter order).
-fn cg_fn_eq(g0: HCodegen, e: Node) -> CGExpr {
+fn cg_fn_eq(mut g0: HCodegen, mut e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     if cg_is_simple_lvalue(g, e.kids[0]) && cg_is_simple_lvalue(g, e.kids[1]) {
         let lout: CGExpr = cg_gen_expr(g, e.kids[0]);
@@ -7106,7 +7118,7 @@ fn cg_fn_eq(g0: HCodegen, e: Node) -> CGExpr {
     return CGExpr { g: g, code: "({ " + lt + " __forge_fn" + qasida_itoa(n) + " = " + lout.code + "; " + rt + " __forge_fn" + qasida_itoa(m) + " = " + rout.code + "; " + cmp + "; })" };
 }
 
-fn cg_gen_binop(g0: HCodegen, e: Node) -> CGExpr {
+fn cg_gen_binop(mut g0: HCodegen, mut e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     // Top-500 #109: struct operator desugars to the method
     // call; != negates eq, ordering compares cmp with 0
@@ -7220,7 +7232,7 @@ fn cg_gen_binop(g0: HCodegen, e: Node) -> CGExpr {
 // temp. Every arg's generated code is used exactly once in the
 // emitted C (verified per branch), so binding it to a temp
 // cannot change evaluation count.
-fn cg_builtin_call(g0: HCodegen, e: Node, parts: [str], codes: [str], skip: int) -> CGExpr {
+fn cg_builtin_call(mut g0: HCodegen, mut e: Node, parts: [str], codes: [str], skip: int) -> CGExpr {
     let mut g: HCodegen = g0;
     let mut temps: [str] = [];
     let mut binds: [str] = [];
@@ -7289,7 +7301,7 @@ fn cg_builtin_call(g0: HCodegen, e: Node, parts: [str], codes: [str], skip: int)
 // check_expr returns only a type). An unresolvable named kid
 // (the checker rejects those first) keeps its value in place
 // rather than failing a checked program.
-fn cg_resolve_call_kids(g: HCodegen, e: Node, params: [str]) -> [Node] {
+fn cg_resolve_call_kids(g: HCodegen, mut e: Node, params: [str]) -> [Node] {
     let mut has_named: bool = false;
     let mut i: int = 0;
     while i < len(e.kids) {
@@ -7492,7 +7504,7 @@ fn ovl_impl_pairs_codegen(g: HCodegen) -> [str] {
     return out;
 }
 
-fn ovl_pick_codegen(g: HCodegen, e: Node) -> OvlPick {
+fn ovl_pick_codegen(g: HCodegen, mut e: Node) -> OvlPick {
     let cands: [OvlCand] = ovl_cands_codegen(g, e.name);
     let empty: OvlCand = OvlCand { mangled: "", params: [], pnames: [], defs: [], variadic: "", tparams: [], ret: "void", is_extern: false };
     if len(cands) == 0 {
@@ -7571,7 +7583,7 @@ fn ext_cands_codegen(g: HCodegen, rt: str, name: str) -> [OvlCand] {
     return out;
 }
 
-fn ext_pick_codegen(g: HCodegen, e: Node) -> OvlPick {
+fn ext_pick_codegen(g: HCodegen, mut e: Node) -> OvlPick {
     let empty: OvlCand = OvlCand { mangled: "", params: [], pnames: [], defs: [], variadic: "", tparams: [], ret: "void", is_extern: false };
     let rt: str = cg_expr_type(g, e.kids[0]);
     let cands: [OvlCand] = ext_cands_codegen(g, rt, e.name);
@@ -7597,7 +7609,7 @@ fn ext_pick_codegen(g: HCodegen, e: Node) -> OvlPick {
     return OvlPick { ok: true, cand: cands[matches[0]] };
 }
 
-fn ext_pick_ret_codegen(g: HCodegen, e: Node) -> str {
+fn ext_pick_ret_codegen(g: HCodegen, mut e: Node) -> str {
     let pick: OvlPick = ext_pick_codegen(g, e);
     if !pick.ok {
         return "";
@@ -7667,7 +7679,7 @@ fn ovl_pick_spawn_codegen(g: HCodegen, call: Node) -> OvlPick {
     return OvlPick { ok: true, cand: cands[found] };
 }
 
-fn cg_gen_call(g0: HCodegen, e: Node) -> CGExpr {
+fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     // A call may mutate shared state, so it ends any
     // duplicate-check run inside this expression (codegen.py:4073).
@@ -8532,7 +8544,7 @@ fn cg_is_prim_arr_print(t: str) -> bool {
     return t == "[int]" || t == "[float]" || t == "[bool]" || t == "[str]";
 }
 
-fn cg_gen_print_prim_array(g0: HCodegen, arg: Node, t: str, code: str) -> HCodegen {
+fn cg_gen_print_prim_array(mut g0: HCodegen, mut arg: Node, t: str, code: str) -> HCodegen {
     let mut g: HCodegen = g0;
     g.assign_counter = g.assign_counter + 1;
     let ns: str = qasida_itoa(g.assign_counter);
@@ -8565,7 +8577,7 @@ fn cg_gen_print_prim_array(g0: HCodegen, arg: Node, t: str, code: str) -> HCodeg
     return g;
 }
 
-fn cg_gen_print_with_arrays(g0: HCodegen, call: Node, newline: bool) -> HCodegen {
+fn cg_gen_print_with_arrays(mut g0: HCodegen, mut call: Node, newline: bool) -> HCodegen {
     let mut g: HCodegen = g0;
     g = cg_emit(g, "{");
     g.indent = g.indent + 1;
@@ -8614,7 +8626,7 @@ fn cg_gen_print_with_arrays(g0: HCodegen, call: Node, newline: bool) -> HCodegen
     return g;
 }
 
-fn cg_gen_print(g0: HCodegen, call: Node) -> HCodegen {
+fn cg_gen_print(mut g0: HCodegen, mut call: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     let newline: bool = call.name == "println";
     let mut ai: int = 0;
@@ -8698,7 +8710,7 @@ fn cg_gen_print(g0: HCodegen, call: Node) -> HCodegen {
 // Let type rule (codegen.py:2712): the annotation wins only when
 // it is opaque/union, the init is never, or the init is an empty
 // array literal; otherwise the init's inferred type.
-fn cg_let_type(g: HCodegen, st: Node) -> str {
+fn cg_let_type(g: HCodegen, mut st: Node) -> str {
     let init: Node = st.kids[0];
     if st.sval != "" && (cg_is_opaque_type(st.sval) || is_union_type(st.sval) || cg_expr_type(g, init) == "never" || (init.kind == 29 && len(init.kids) == 0)) {
         return cg_subst(g, st.sval);
@@ -8708,7 +8720,7 @@ fn cg_let_type(g: HCodegen, st: Node) -> str {
 
 // gen_arm_block (codegen.py:2684): a match arm's block gets its own
 // defer frame (run at arm exit); arms have no owned frame of their own.
-fn cg_gen_arm_block(g0: HCodegen, body: Node, ret_type: str, seed: str) -> HCodegen {
+fn cg_gen_arm_block(mut g0: HCodegen, mut body: Node, ret_type: str, seed: str) -> HCodegen {
     let mut g: HCodegen = g0;
     g = cg_push_defer_frame(g);
     g.branch_depth = g.branch_depth + 1;
@@ -8756,7 +8768,7 @@ fn cg_int_lit_c(v: int) -> str {
 // (strcmp); struct patterns are a conjunction of per-field
 // comparisons; binding/wildcard fields match anything and
 // contribute no condition.
-fn cg_value_pattern_cond(g0: HCodegen, pat: Node, temp: str, et: str) -> CGExpr {
+fn cg_value_pattern_cond(mut g0: HCodegen, mut pat: Node, temp: str, et: str) -> CGExpr {
     let mut g: HCodegen = g0;
     if pat.label == "lit_int" {
         return CGExpr { g: g, code: "(" + temp + " == " + cg_int_lit_c(pat.ival) + ")" };
@@ -8806,7 +8818,7 @@ fn cg_value_pattern_cond(g0: HCodegen, pat: Node, temp: str, et: str) -> CGExpr 
 
 // Match (codegen.py:3027): three shapes — union, non-payload enum,
 // payload enum. Exhaustiveness is the checker's job.
-fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
+fn cg_gen_match(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let et: str = cg_expr_type(g, st.kids[0]);
     if is_union_type(et) {
@@ -8838,7 +8850,8 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 // Arm frame: the arm body's lets are freed at arm
                 // end, not at the enclosing scope end.
                 g = cg_push_owned_frame(g);
-                g = cg_gen_arm_block(g, arm.kids[0], ret_type, arm.sval);
+                let seed1: str = arm.sval;
+                g = cg_gen_arm_block(g, arm.kids[0], ret_type, seed1);
                 g = cg_emit_free_frame(g);
                 g = cg_pop_owned_frame(g);
                 g.indent = g.indent - 1;
@@ -8876,7 +8889,8 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                     g = cg_owned_add(g, arm.sval, "str");
                 }
                 g = cg_facts_pop(g, arm.sval);
-                g = cg_gen_arm_block(g, arm.kids[0], ret_type, arm.sval);
+                let seed2: str = arm.sval;
+                g = cg_gen_arm_block(g, arm.kids[0], ret_type, seed2);
                 g = cg_emit_free_frame(g);
                 g = cg_pop_owned_frame(g);
                 g.indent = g.indent - 1;
@@ -8926,7 +8940,8 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 }
                 g.indent = g.indent + 1;
                 g = cg_push_owned_frame(g);
-                g = cg_gen_arm_block(g, arm.kids[0], ret_type, arm.sval);
+                let seed3: str = arm.sval;
+                g = cg_gen_arm_block(g, arm.kids[0], ret_type, seed3);
                 g = cg_emit_free_frame(g);
                 g = cg_pop_owned_frame(g);
                 g.indent = g.indent - 1;
@@ -9046,7 +9061,8 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                     g = cg_emit(g, "} else {");
                 }
                 g.indent = g.indent + 1;
-                g = cg_gen_arm_block(g, arm.kids[0], ret_type, arm.sval);
+                let seed4: str = arm.sval;
+                g = cg_gen_arm_block(g, arm.kids[0], ret_type, seed4);
                 g.indent = g.indent - 1;
                 g = cg_emit(g, "}");
             } else {
@@ -9056,7 +9072,8 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 }
                 g = cg_emit(g, kw + " (" + target + " == " + arm.name + ") {");
                 g.indent = g.indent + 1;
-                g = cg_gen_arm_block(g, arm.kids[0], ret_type, arm.sval);
+                let seed5: str = arm.sval;
+                g = cg_gen_arm_block(g, arm.kids[0], ret_type, seed5);
                 g.indent = g.indent - 1;
                 if a == len(st.kids) - 1 {
                     g = cg_emit(g, "}");
@@ -9100,7 +9117,8 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             // Arm frame: the arm body's lets are freed at arm
             // end, not at the enclosing scope end.
             g = cg_push_owned_frame(g);
-            g = cg_gen_arm_block(g, arm.kids[0], ret_type, arm.sval);
+            let seed6: str = arm.sval;
+            g = cg_gen_arm_block(g, arm.kids[0], ret_type, seed6);
             g = cg_emit_free_frame(g);
             g = cg_pop_owned_frame(g);
             g.indent = g.indent - 1;
@@ -9143,7 +9161,8 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
                 }
                 g = cg_facts_pop(g, arm.sval);
             }
-            g = cg_gen_arm_block(g, arm.kids[0], ret_type, arm.sval);
+            let seed7: str = arm.sval;
+            g = cg_gen_arm_block(g, arm.kids[0], ret_type, seed7);
             g = cg_emit_free_frame(g);
             g = cg_pop_owned_frame(g);
             g.indent = g.indent - 1;
@@ -9169,7 +9188,7 @@ fn cg_gen_match(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
 // Spawn (codegen.py:3155): allocate the single-arg box when the call
 // has an argument, create the thread under the pre-emitted wrapper,
 // and record it for the join at function return / main exit.
-fn cg_gen_spawn(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
+fn cg_gen_spawn(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let call: Node = st.kids[0];
     let mut spawn_name: str = call.name;
@@ -9235,9 +9254,10 @@ fn cg_loop_target(g: HCodegen, label: str) -> int {
 // is NOT freed here: the landing point runs its post-loop free.
 // For target == innermost this is exactly the old unlabeled
 // behaviour (depth > len-1 is depth == len).
-fn cg_emit_loop_exit(g0: HCodegen, target: int, ret_type: str) -> HCodegen {
+fn cg_emit_loop_exit(mut g0: HCodegen, target: int, ret_type: str) -> HCodegen {
     let mut g: HCodegen = g0;
-    g = cg_emit_defers_downto(g, g.defer_loop_stack[target], ret_type);
+    let ddepth0: int = g.defer_loop_stack[target];
+    g = cg_emit_defers_downto(g, ddepth0, ret_type);
     let mut si: int = len(g.scope_vars) - 1;
     while si >= 0 {
         if g.scope_depths[si] > target {
@@ -9245,7 +9265,8 @@ fn cg_emit_loop_exit(g0: HCodegen, target: int, ret_type: str) -> HCodegen {
         }
         si = si - 1;
     }
-    g = cg_emit_free_frames_downto(g, g.loop_frames[target]);
+    let lframe0: int = g.loop_frames[target];
+    g = cg_emit_free_frames_downto(g, lframe0);
     return g;
 }
 
@@ -9275,7 +9296,7 @@ fn cg_emit_loop_exit(g0: HCodegen, target: int, ret_type: str) -> HCodegen {
 // normal path — the normal path then fails with its own error if
 // the call is genuinely bad). Pure: takes g by value and returns
 // no g, so calling it speculatively changes nothing.
-fn cg_tc_resolve_call(g: HCodegen, e: Node) -> [str] {
+fn cg_tc_resolve_call(g: HCodegen, mut e: Node) -> [str] {
     let found: [str] = cg_fn_lookup(g, e.name);
     if found[0] == "1" {
         let mut out: [str] = ["1", e.name];
@@ -9320,7 +9341,7 @@ fn cg_tc_resolve_call(g: HCodegen, e: Node) -> [str] {
     return ["0"];
 }
 
-fn cg_tc_can_split_return(g: HCodegen, e: Node, ret_type: str) -> bool {
+fn cg_tc_can_split_return(g: HCodegen, mut e: Node, ret_type: str) -> bool {
     // e is the Return's expression node (must be a Call, kind 35).
     if e.kind != 35 {
         return false;
@@ -9387,7 +9408,7 @@ fn cg_tc_can_split_return(g: HCodegen, e: Node, ret_type: str) -> bool {
     return true;
 }
 
-fn cg_tc_emit_split_return(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
+fn cg_tc_emit_split_return(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
     let mut g: HCodegen = g0;
     let e: Node = st.kids[0];
     let resolved: [str] = cg_tc_resolve_call(g, e);
@@ -9464,7 +9485,7 @@ fn cg_tc_emit_split_return(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
     return g;
 }
 
-fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
+fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
     let mut g: HCodegen = g0;
     // Duplicate checks live within one statement only: every
     // statement starts with an empty cache (codegen.py:2702).
@@ -9850,6 +9871,23 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
             g = bc.g;
             base_code = bc.code;
             base_is_temp = false;
+            if inner.kind == 32 {
+                // bs[0].xs[0] = v: field access on an indexed
+                // struct is a statement-expression value, not
+                // an lvalue; bind the shared array handle to
+                // a temp and write through it (Python parity).
+                let mut root_node: Node = inner;
+                while root_node.kind == 32 {
+                    root_node = root_node.kids[0];
+                }
+                if root_node.kind == 36 || root_node.kind == 37 {
+                    let tmp2: str = "__forge_base" + qasida_itoa(g.assign_counter);
+                    g.assign_counter = g.assign_counter + 1;
+                    g = cg_emit(g, cg_c_type(g, cg_expr_type(g, inner)) + " " + tmp2 + " = " + base_code + ";");
+                    base_code = tmp2;
+                    base_is_temp = true;
+                }
+            }
         } else {
             fail("index assignment target must be a variable or a field");
         }
@@ -10432,7 +10470,8 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
         g = cg_push_owned_frame(g);
         g = cg_push_defer_frame(g);
         g = cg_gen_block(g, st.kids[0], ret_type);
-        g = cg_facts_revert_scope(g, scope_pre, g.let_names, scope_start);
+        let lnames0: [str] = g.let_names;
+        g = cg_facts_revert_scope(g, scope_pre, lnames0, scope_start);
         g.let_starts = cg_trunc_int(g.let_starts, len(g.let_starts) - 1);
         g = cg_emit_defer_frame(g, len(g.defer_frame_starts) - 1, ret_type);
         g = cg_pop_defer_frame(g);
@@ -11020,7 +11059,7 @@ fn cg_gen_stmt(g0: HCodegen, st: Node, ret_type: str) -> HCodegen {
     return g;
 }
 
-fn cg_gen_block(g0: HCodegen, blk: Node, ret_type: str) -> HCodegen {
+fn cg_gen_block(mut g0: HCodegen, mut blk: Node, ret_type: str) -> HCodegen {
     let mut g: HCodegen = g0;
     // Every block gets its own shadow frame (Top-500 #101): a Let
     // inside it shadows a capture of the same name from its
@@ -11069,7 +11108,7 @@ fn cg_gen_block(g0: HCodegen, blk: Node, ret_type: str) -> HCodegen {
 // lambda-id lookups), and the instantiation bindings when the
 // lambda belongs to a generic instantiation (its node is the
 // template's; types and captures substitute per instantiation).
-fn cg_lambda_ctx(g0: HCodegen, lid: int) -> HCodegen {
+fn cg_lambda_ctx(mut g0: HCodegen, lid: int) -> HCodegen {
     let mut g: HCodegen = g0;
     g.current_fn_idx = g.lam_fn_idx[lid];
     g.lam_fn = g.lam_fn_names[lid];
@@ -11096,7 +11135,7 @@ fn cg_lambda_ctx(g0: HCodegen, lid: int) -> HCodegen {
 // function parameters, defers + owned frees at the end for void
 // lambdas. The trampoline's own parameters seed the body's
 // shadow frame, so a parameter shadows a capture of the same name.
-fn cg_gen_lambda_trampoline(g0: HCodegen, lid: int) -> HCodegen {
+fn cg_gen_lambda_trampoline(mut g0: HCodegen, lid: int) -> HCodegen {
     let mut g: HCodegen = g0;
     let lam: Node = g.lam_nodes[lid];
     g = cg_lambda_ctx(g, lid);
@@ -11246,8 +11285,9 @@ fn cg_gen_lambda_trampoline(g0: HCodegen, lid: int) -> HCodegen {
 
 // ---- gen_func ----
 
-fn cg_gen_func(g0: HCodegen, fn_node: Node) -> HCodegen {
-    return cg_gen_func_named(g0, fn_node, fn_node.name);
+fn cg_gen_func(mut g0: HCodegen, mut fn_node: Node) -> HCodegen {
+    let fname1: str = fn_node.name;
+    return cg_gen_func_named(g0, fn_node, fname1);
 }
 
 // gen_func (codegen.py:2361) with an overridden function name:
@@ -11293,7 +11333,7 @@ fn cg_fn_file(g0: HCodegen, fname: str) -> str {
     return "";
 }
 
-fn cg_gen_func_named(g0: HCodegen, fn_node: Node, fname: str) -> HCodegen {
+fn cg_gen_func_named(mut g0: HCodegen, mut fn_node: Node, fname: str) -> HCodegen {
     let mut g: HCodegen = g0;
     g.current_fn = fname;
     g.current_fn_idx = cg_fn_index(g, fname);
@@ -11434,7 +11474,8 @@ fn cg_gen_func_named(g0: HCodegen, fn_node: Node, fname: str) -> HCodegen {
     // the ensures contract failure via forge_contract_ctx.
     // Snapshot types are value types, so no free is needed.
     if ens_clause0.kind == 56 {
-        let inners: [Node] = contract_old_exprs(ens_clause0.kids[0], []);
+        let empty3: [Node] = [];
+        let inners: [Node] = contract_old_exprs(ens_clause0.kids[0], empty3);
         if len(inners) > 0 {
             let ens_msg: str = cg_c_str_literal("contract failed: " + split_tparams(fn_node.name)[0] + " broke its ensures (" + ens_clause0.sval + ")", false);
             let mut oi: int = 0;
@@ -11509,7 +11550,7 @@ fn cg_gen_func_named(g0: HCodegen, fn_node: Node, fname: str) -> HCodegen {
 // prototypes (trampolines and wrappers call user functions) and
 // before the function bodies (which reference the trampolines
 // and wrappers).
-fn cg_emit_lambda_support(g0: HCodegen) -> HCodegen {
+fn cg_emit_lambda_support(mut g0: HCodegen) -> HCodegen {
     let mut g: HCodegen = g0;
     if len(g.lam_nodes) == 0 && len(g.fn_uses) == 0 {
         return g;
@@ -11657,7 +11698,7 @@ fn cg_fn_typedef_early(t: str) -> bool {
     return false;
 }
 
-fn cg_emit_fn_typedefs(g0: HCodegen, deferred: bool) -> HCodegen {
+fn cg_emit_fn_typedefs(mut g0: HCodegen, deferred: bool) -> HCodegen {
     let mut g: HCodegen = g0;
     let fns: [str] = cg_sorted_mode(g.fn_types, 3);
     let mut fi: int = 0;
@@ -11688,7 +11729,7 @@ fn cg_emit_fn_typedefs(g0: HCodegen, deferred: bool) -> HCodegen {
     return g;
 }
 
-fn cg_generate(g0: HCodegen, prog: Node) -> str {
+fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
     let mut g: HCodegen = g0;
     // #47 backtraces: the debug flag is a single #define at the
     // very top of the emitted C, before either header; the
@@ -12286,7 +12327,8 @@ fn cg_generate(g0: HCodegen, prog: Node) -> str {
         if tmpl.kind == 2 {
             g.subst_names = split(g.inst_bnames[i], "~");
             g.subst_types = split(g.inst_btypes[i], "~");
-            g = cg_gen_func_named(g, tmpl, g.inst_mangled[i]);
+            let mangled0: str = g.inst_mangled[i];
+            g = cg_gen_func_named(g, tmpl, mangled0);
             g.subst_names = cg_trunc_str(g.subst_names, 0);
             g.subst_types = cg_trunc_str(g.subst_types, 0);
         }
@@ -12345,7 +12387,7 @@ fn cg_template_lookup(g: HCodegen, name: str) -> [str] {
 // param type with the corresponding argument's inferred type.
 // Mangling mirrors Python instantiate_func: name + "_" +
 // "_".join(mangle_type(binding) for each type param).
-fn cg_generic_bindings(g: HCodegen, tmpl: [str], base: str, call: Node) -> CGBind {
+fn cg_generic_bindings(g: HCodegen, tmpl: [str], base: str, mut call: Node) -> CGBind {
     let mut names: [str] = split(tmpl[3], "~");
     let mut types: [str] = [];
     let mut ti: int = 0;
@@ -12443,7 +12485,7 @@ fn cg_generic_bindings(g: HCodegen, tmpl: [str], base: str, call: Node) -> CGBin
 }
 
 // The template FuncDef node for a base name, or kind 0 if absent.
-fn cg_find_fn_node(prog: Node, base: str) -> Node {
+fn cg_find_fn_node(mut prog: Node, base: str) -> Node {
     let mut i: int = 0;
     while i < len(prog.kids) {
         let n: Node = prog.kids[i];
@@ -12476,7 +12518,7 @@ fn cg_inst_lookup(g: HCodegen, mangled: str) -> [str] {
 // nested generic calls in the body register their own instantiations.
 // inst_busy guards directly recursive instantiations (Python returns
 // None for those; here the inner call resolves to the same entry).
-fn cg_register_inst(g0: HCodegen, prog: Node, base: str, b: CGBind) -> HCodegen {
+fn cg_register_inst(mut g0: HCodegen, mut prog: Node, base: str, mut b: CGBind) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut i: int = 0;
     while i < len(g.inst_mangled) {
@@ -12532,7 +12574,7 @@ fn cg_register_inst(g0: HCodegen, prog: Node, base: str, b: CGBind) -> HCodegen 
 // Recursive walk finding generic calls: args first, then the call
 // itself (postorder, mirroring Python's check_expr, which checks
 // arguments before instantiating the callee).
-fn cg_collect_inst_walk(g0: HCodegen, prog: Node, node: Node) -> HCodegen {
+fn cg_collect_inst_walk(mut g0: HCodegen, mut prog: Node, mut node: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     // BinOp spine: walk iteratively, innermost-first (same stack
     // reason as cg_collect_walk: ~18KB/frame over a chain of N
@@ -12579,7 +12621,8 @@ fn cg_collect_inst_walk(g0: HCodegen, prog: Node, node: Node) -> HCodegen {
         } else {
             let tf: [str] = cg_template_lookup(g, node.name);
             if tf[0] == "1" {
-                let b: CGBind = cg_generic_bindings(g, tf, node.name, node);
+                let nname2: str = node.name;
+            let b: CGBind = cg_generic_bindings(g, tf, nname2, node);
                 if b.ok {
                     g = cg_register_inst(g, prog, node.name, b);
                 }
@@ -12590,7 +12633,8 @@ fn cg_collect_inst_walk(g0: HCodegen, prog: Node, node: Node) -> HCodegen {
         // Top-500 #108: generic extension instantiation.
         // (#111: wrap a promoted receiver first.)
         let mut node111: Node = node;
-        let mut kids111: [Node] = [emb_cg_wrap_receiver(g, node.kids[0], cg_expr_type(g, node.kids[0]), node.name)];
+        let nname111: str = node.name;
+        let mut kids111: [Node] = [emb_cg_wrap_receiver(g, node.kids[0], cg_expr_type(g, node.kids[0]), nname111)];
         let mut ki111: int = 1;
         while ki111 < len(node.kids) {
             push(kids111, node.kids[ki111]);
@@ -12619,7 +12663,7 @@ fn cg_collect_inst_walk(g0: HCodegen, prog: Node, node: Node) -> HCodegen {
 // functions in program order first (collect_impls appends impl
 // methods to program.funcs before the check loop), then impl
 // methods — discovery order follows.
-fn cg_collect_instantiations(g0: HCodegen, prog: Node) -> HCodegen {
+fn cg_collect_instantiations(mut g0: HCodegen, mut prog: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -12675,14 +12719,14 @@ fn cg_collect_instantiations(g0: HCodegen, prog: Node) -> HCodegen {
 // carries has_nul (set only by the fix1 tagger; the parser sets
 // it only on StrLit nodes), and a guarded loop carries its guard
 // texts joined with "\n" in sval (split at the While/For sites).
-fn cg_fix1_run(g0: HCodegen, prog: Node) -> HCodegen {
+fn cg_fix1_run(mut g0: HCodegen, mut prog: Node) -> HCodegen {
     let mut g: HCodegen = g0;
     fix1_tag_program_fns(prog);
     return g;
 }
 
 // Entry point: infer + generate, mode safe.
-fn codegen_program(prog: Node, inf: HInfer, freestanding: bool, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, main_path: str, fn_files: [str]) -> str {
+fn codegen_program(mut prog: Node, mut inf: HInfer, freestanding: bool, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, main_path: str, fn_files: [str]) -> str {
     let mut p: Node = expand_aliases_prog(prog);
     // Top-500 #108: extension impls become appended
     // FuncDefs; Top-500 #107: rename overload definitions
