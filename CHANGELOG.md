@@ -8,6 +8,81 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Real shared-state concurrency for spawned workers (previously
+  `spawn`/`scope` joined real threads but workers could share
+  nothing; the atomic/mutex/channel stdlib modules were
+  single-threaded models). New builtins, both compilers:
+  `atomic_new/load/store/fetch_add/cas/free` — a cache-line-padded
+  seq-cst atomic int cell behind an int handle, so it can be
+  passed as a spawned worker's single int argument;
+  `chan_new(cap)/chan_send/chan_recv` — a bounded blocking int
+  channel (mutex + condition variables), plus `chan_try_send`,
+  `chan_try_recv` (`[value]` or `[]`), `chan_close` (blocked
+  senders wake with `false`, receivers drain), `chan_len`,
+  `chan_free`; and a deterministic gate for replayable
+  interleavings: `det_gate_begin(seed, parties)`, bracket each
+  chunk with `det_yield(id)` ... `det_yield(id)` (seeded
+  splitmix64 order per round, one chunk at a time),
+  `det_gate_end()`. Handles are tagged registry indices: a
+  freed or wrong-kind handle traps instead of dereferencing
+  freed memory; free only after the spawning scope joins.
+  Freestanding/WASM/big32 reject the new builtins by name.
+  `structured.fg` gains `sc_det_schedule(seed, steps)`, the
+  pure seeded interleaving harness. Regression:
+  `tests/test_concurrency_atomic_channel_v1.py` (shared counter
+  exact over 20 runs, channel producer/consumer exact sequence,
+  close/drain semantics, deterministic-gate replay identical
+  across runs, rejections, ASan/TSan probe where available).
+
+
+- Typed JSON front door: `json.fg` now imports the real
+  `json2.fg` parser and exposes `json_get_str` /
+  `json_get_num` / `json_get_int` / `json_get_bool` plus
+  `*_path` variants for nested objects, all returning
+  `Result<T, str>` with named errors for a missing key
+  (`json: missing key 'age'`) or a wrong-typed value
+  (`json: key 'age' is string, not number`) instead of a
+  silent empty string or zero. `json_get_int` rejects
+  fractions and magnitudes beyond exact float integers.
+  The legacy stringly `json_get` is deprecated in place
+  (string values only, `""` for missing or non-string)
+  and kept for existing callers; `examples/json_demo.fg`,
+  the tour, and `qasida guide` now show the typed path.
+  Limit: malformed JSON still fails inside the json2
+  parser with its own message rather than returning an
+  error Result (no panic-catching surface in the stdlib
+  yet). Regression: `tests/test_json_typed_v1.py`.
+- `http_server.fg`: `http_serve_n` now checks the
+  `http_close` result (returns -1 if closing the listener
+  ever reports failure; the current runtime close always
+  succeeds), so building a program that uses it no longer
+  leaks a C unused-variable warning for the discarded
+  close result.
+- Derive Json round-trip: `sg_derive_from_json_text` in
+  `srcgen.fg` generates `Name_default` and a typed
+  `Name_from_json(text) -> Result<Name, str>` that rejects
+  missing, unknown, duplicate and wrong-typed fields with an
+  error naming the struct and field; nested struct fields
+  decode through the nested type's own `from_json` and
+  `[int]`/`[float]`/`[str]`/`[bool]` fields element by
+  element, so `Name_from_json(Name_to_json(v))` round-trips
+  (encode now covers nested/array fields too, as do the
+  generated Eq/Debug). Emit `sg_derive_helper_text` once plus
+  `sg_derive_struct_text` per struct for several structs;
+  `sg_derive_all_text` bundles both for one. CLI derive gains
+  unique-first-letter short flags (`-x` for `--x`, shown in
+  `Name_cli_help`) and `Name_try_from_cli`, which rejects
+  unknown flags, missing values and wrong-typed values by
+  name instead of silently skipping/defaulting them;
+  `Name_from_cli` now `fail()`s with that error. Limits: no
+  `@derive` attribute syntax yet (expansion is emitting the
+  generated text), arrays of structs and nested arrays are
+  unsupported, CLI flags cover primitive fields only, JSON
+  string escapes are the json2.fg set (no `\u`). Regression:
+  `tests/test_derive_from_json_v1.py`.
+
+
+
 - `qasida daemon`: persistent JSON-lines check server over
   stdin/stdout (`{"method":"check","file":"prog.fg"}` ->
   diagnostics, `exit_code`, `cache_hit`, `elapsed_ms`; plus
