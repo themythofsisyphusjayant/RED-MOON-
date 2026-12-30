@@ -29,7 +29,9 @@ FAILURES = []
 
 EXPECTED = {
     "csv_demo": "2\n2\n1\n20\n2\n19\ngorakhpur\nkanpur\nid\nage\ncity\n0\n1\n",
-    "json_demo": "qasida\n2.0.0\nmissing=[  ]\n{\"lang\": \"qasida\"}\n",
+    "json_demo": ("qasida\n42\ntrue\n9.5\njson: missing key 'version'\n"
+                  "json: key 'name' is string, not number\n"
+                  "{\"lang\": \"qasida\"}\nlegacy age=[  ]\n"),
     "log_demo": ("[DEBUG] boot\n0\n[INFO] ready\n0\n[WARN] low disk\n0\n"
                  "[ERROR] disk full\n0\n0\n0\n[WARN] warn shown\n0\n"
                  "[ERROR] error shown\n0\n"),
