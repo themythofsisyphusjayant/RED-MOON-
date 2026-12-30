@@ -319,6 +319,7 @@ class Infer:
     def _walk_tuple_index(self, expr):
         bt = self.walk_expr(expr.base)
         from .tuples import is_tuple_type, tuple_elems
+        bt = bt.removeprefix("readonly ") if bt else bt
         if is_tuple_type(bt):
             elems = tuple_elems(bt)
             if expr.index < len(elems):

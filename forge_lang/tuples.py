@@ -126,6 +126,9 @@ def find_tuples(program, extra_types=None):
     found = set()
 
     def add(t):
+        if isinstance(t, str) and t.startswith("readonly "):
+            add(t[len("readonly "):])
+            return
         if isinstance(t, str) and is_tuple_type(t):
             found.add(t)
             for e in tuple_elems(t):

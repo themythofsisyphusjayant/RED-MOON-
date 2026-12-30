@@ -62,10 +62,12 @@ def cast_hint(got, want):
     return ""
 
 
-def elem_type(arr_type, is_struct=None):
+def elem_type(arr_type, is_struct=None, deepen=None):
     from .sizedarrays import is_sized_array, sized_elem
     if is_readonly(arr_type):
-        et = elem_type(readonly_inner(arr_type), is_struct)
+        et = elem_type(readonly_inner(arr_type), is_struct, deepen)
+        if deepen is not None:
+            return deepen(et) if et is not None else None
         # Deep: an element array or struct retrieved from a
         # readonly view is itself a readonly view, so neither
         # xs[0][0] = v nor bs[0].xs[0] = v can write through

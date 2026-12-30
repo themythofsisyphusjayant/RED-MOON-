@@ -140,7 +140,7 @@ CASES = [
     ("readonly scalar type rejected",
      ("fn f(x: readonly int) -> int { return x; }\n"
       "fn main() -> int { return f(1); }\n"),
-     "readonly only applies to array and struct types"),
+     "readonly only applies to array, struct, tuple and enum types"),
 ]
 
 

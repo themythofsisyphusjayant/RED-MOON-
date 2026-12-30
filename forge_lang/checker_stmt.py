@@ -256,7 +256,7 @@ class CheckerStmtMixin:
                 break
             ft = fields[fname]
             if is_readonly(cur):
-                ft = deep_readonly(ft, self._deepenable_struct)
+                ft = deep_readonly(ft, deepen=self._deepen_type)
             cur = ft
         if cur is not None and is_readonly(cur):
             raise ForgeError(f"cannot assign through a readonly view {cur} "
@@ -321,7 +321,7 @@ class CheckerStmtMixin:
             # for the array and the C compile fails with
             # `'buf' undeclared` in the lambda.
             self._record_capture(base.name)
-            et = elem_type(vt, self._deepenable_struct)
+            et = elem_type(vt, deepen=self._deepen_type)
         elif isinstance(base, A.FieldAccess):
             # e.g. m.vals[i] = v — array contents, not a rebinding,
             # so mutability of the struct variable is not required.
@@ -332,7 +332,7 @@ class CheckerStmtMixin:
                 vt = self.check_expr(base)
             finally:
                 self._pinned_write_root = None
-            et = elem_type(vt, self._deepenable_struct)
+            et = elem_type(vt, deepen=self._deepen_type)
         elif isinstance(base, A.Index):
             # Chained index assignment (m[i][j] = v): the inner
             # index yields the array being assigned into.
@@ -341,7 +341,7 @@ class CheckerStmtMixin:
                 vt = self.check_expr(base)
             finally:
                 self._pinned_write_root = None
-            et = elem_type(vt, self._deepenable_struct)
+            et = elem_type(vt, deepen=self._deepen_type)
         else:
             raise ForgeError("index assignment target must be a variable or a field",
                              stmt.line, stmt.col)
@@ -456,7 +456,7 @@ class CheckerStmtMixin:
             seen.add(key)
             scope = ({fp.value: (
                           deep_readonly(fields[fname],
-                                        self._deepenable_struct)
+                                        deepen=self._deepen_type)
                           if is_readonly(et) else fields[fname],
                           False)
                       for fname, fp in (pat.fields or [])
@@ -503,7 +503,13 @@ class CheckerStmtMixin:
             if payload_type is not None and pat.binding is None:
                 raise ForgeError(f"variant '{pat.value}' has a payload; write {pat.value}(name) => ...",
                                  stmt.line, stmt.col)
-            scope = {pat.binding: (payload_type, False)} if pat.binding is not None else None
+            # Extraction from a readonly enum deepens the
+            # payload, like a field read from a readonly
+            # struct: V(xs) binds xs as readonly [int].
+            bound = (self._deepen_type(payload_type)
+                     if is_readonly(et) and payload_type is not None
+                     else payload_type)
+            scope = {pat.binding: (bound, False)} if pat.binding is not None else None
             match_results.append(self._check_match_arm(body, *before, scope=scope))
         # Top-500 #50: exhaustiveness verdict deferred to post-fixpoint pass.
         self._pending_matches[id(stmt)] = (
@@ -639,7 +645,7 @@ class CheckerStmtMixin:
         if at == "range":
             et = "int"
         else:
-            et = elem_type(at, self._deepenable_struct)
+            et = elem_type(at, deepen=self._deepen_type)
         if et is None:
             raise ForgeError(f"for loop needs an array or range, got {at}", stmt.line, stmt.col)
         # GPU backend (Phase 1): a `parallel for` body runs one
@@ -986,7 +992,7 @@ class CheckerStmtMixin:
             vt, _m = self.lookup(call.args[0].name, call.line, call.col)
         else:
             vt = self.check_expr(call.args[0])
-        et = elem_type(vt, self._deepenable_struct)
+        et = elem_type(vt, deepen=self._deepen_type)
         if et is None:
             raise ForgeError(f"push() needs an array, got {vt}", call.line, call.col)
         from .sizedarrays import is_sized_array

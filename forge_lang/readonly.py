@@ -42,9 +42,16 @@ Semantics, all checked:
 - Representation is the existing heap array / struct value:
   like sized arrays, the view is a type-level contract over
   shared runtime.
-- Limits: readonly applies to array and struct types
-  (strings are already immutable; tuple/enum payloads are
-  not deepened in v1); `mut self` is not supported (a
+- Tuple and enum interiors deepen too: a plain
+  ``(int, [int])`` parameter binds as ``(int, readonly
+  [int])`` and a plain enum parameter whose payloads
+  transitively contain an array binds as ``readonly E``;
+  match bindings extracted from a readonly enum are
+  themselves readonly views. ``readonly (int, [int])``
+  and ``readonly E`` may also be written directly.
+- Limits: readonly applies to array, struct, tuple and
+  enum types (strings are already immutable); `mut self`
+  is not supported (a
   method that must write takes the struct as an explicit
   mut parameter of a free function); big32 and WASM reject
   readonly programs with named errors.
@@ -96,10 +103,13 @@ def strip_mut_params(program):
     walk(program)
 
 
-def deep_readonly(t, is_struct=None):
-    """The readonly view of an array/struct type, else t.
-    is_struct(t) decides struct-ness (the checker owns the
-    struct registry; enums and scalars stay plain)."""
+def deep_readonly(t, is_struct=None, deepen=None):
+    """The readonly view of a heap-carrying type, else t.
+    deepen(t), when given, is the checker's full deepening
+    (arrays, heap structs, tuples element-wise, heap
+    enums); is_struct(t) is the legacy struct-only form."""
+    if deepen is not None:
+        return deepen(t)
     if not isinstance(t, str) or is_readonly(t) or is_mut_param(t):
         return t
     if t.startswith("[") and t.endswith("]"):
@@ -109,7 +119,7 @@ def deep_readonly(t, is_struct=None):
     return t
 
 
-def param_binding_type(t, variadic=False, is_struct=None):
+def param_binding_type(t, variadic=False, is_struct=None, deepen=None):
     """Type a parameter is bound as inside the callee body.
     A non-mut array or struct parameter is a readonly view
     (deep: elements and fields retrieved from it are
@@ -121,7 +131,7 @@ def param_binding_type(t, variadic=False, is_struct=None):
         return mut_inner(t)
     if variadic:
         return t
-    return deep_readonly(t, is_struct)
+    return deep_readonly(t, is_struct, deepen)
 
 
 def is_readonly(t):

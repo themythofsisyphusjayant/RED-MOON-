@@ -624,6 +624,23 @@ fn is_struct_type(c: HChecker, t: str) -> bool {
     return false;
 }
 
+// True when the type names an enum (plain or generic).
+fn is_enum_type(c: HChecker, t: str) -> bool {
+    let mut bare: str = t;
+    if is_readonly(bare) {
+        bare = readonly_inner(bare);
+    }
+    let base: str = generic_base(bare);
+    let mut i: int = 0;
+    while i < len(c.enum_names) {
+        if c.enum_names[i] == base {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 // Render one value-pattern Arm for an error message (Top-500
 // #69), mirroring the Python checker's pattern_text.
 fn arm_pat_text(mut arm: Node) -> str {
@@ -722,25 +739,20 @@ fn mut_inner(t: str) -> str {
 }
 
 // Type a parameter binds as inside the callee (Python
-// readonly.param_binding_type): non-mut array params and
-// plain struct params with a heap interior are readonly
-// views, mut params bind mutable, the variadic pack binds
-// mutable, and a heap-free struct binds plain (a value
-// copy whose writes are never caller-visible).
+// readonly.param_binding_type): non-mut heap-carrying
+// params (array, heap struct/enum, tuple element-wise)
+// are readonly views, mut params bind mutable, the
+// variadic pack binds mutable, and a heap-free type binds
+// plain (a value copy whose writes are never
+// caller-visible).
 fn param_binding_type(c: HChecker, t: str, variadic: bool) -> str {
     if is_mut_param(t) {
         return mut_inner(t);
     }
-    if variadic || is_readonly(t) {
+    if variadic {
         return t;
     }
-    if is_array(t) {
-        return "readonly " + t;
-    }
-    if deepenable_struct(c, t) {
-        return "readonly " + t;
-    }
-    return t;
+    return deep_readonly_type(c, t);
 }
 
 // True when a value of type t transitively contains an
@@ -863,16 +875,43 @@ fn deepenable_struct(c: HChecker, t: str) -> bool {
     return is_struct_type(c, t) && has_heap_interior_top(c, t);
 }
 
-// The readonly view of an array/heap-struct type, else t
-// (Python readonly.deep_readonly).
+// The readonly view of a heap-carrying type, else t
+// (Python Checker._deepen_type): arrays and heap
+// structs/enums take the readonly prefix, tuples deepen
+// element-wise ((int, [int]) binds as (int, readonly
+// [int])), a written readonly tuple normalises to the
+// element-wise form, heap-free types stay plain.
 fn deep_readonly_type(c: HChecker, t: str) -> str {
-    if is_readonly(t) || is_mut_param(t) {
+    if is_mut_param(t) {
+        return t;
+    }
+    if is_readonly(t) {
+        let inner: str = readonly_inner(t);
+        if is_tuple(inner) {
+            return deep_readonly_type(c, inner);
+        }
         return t;
     }
     if is_array(t) {
         return "readonly " + t;
     }
+    if is_tuple(t) {
+        let elems: [str] = tuple_elems(t);
+        let mut out: str = "(";
+        let mut i: int = 0;
+        while i < len(elems) {
+            if i > 0 {
+                out = out + ", ";
+            }
+            out = out + deep_readonly_type(c, elems[i]);
+            i = i + 1;
+        }
+        return out + ")";
+    }
     if deepenable_struct(c, t) {
+        return "readonly " + t;
+    }
+    if is_enum_type(c, t) && has_heap_interior_top(c, t) {
         return "readonly " + t;
     }
     return t;
@@ -1347,9 +1386,27 @@ fn accepts(c: HChecker, got: str, want: str) -> bool {
         }
     }
     if is_readonly(want) {
-        // A mutable array coerces to a readonly view of the
-        // same array; a view never coerces back.
-        return got == want || got == readonly_inner(want);
+        // A mutable array, struct, enum or tuple coerces to
+        // a readonly view of the same type; a view never
+        // coerces back.
+        return got == want || got == deep_readonly_type(c, want) || accepts(c, got, readonly_inner(want));
+    }
+    if is_tuple(got) && is_tuple(want) {
+        // Element-wise: a plain element coerces to a
+        // readonly element, never the reverse.
+        let ve: [str] = tuple_elems(got);
+        let ee: [str] = tuple_elems(want);
+        if len(ve) != len(ee) {
+            return false;
+        }
+        let mut i: int = 0;
+        while i < len(ve) {
+            if !accepts(c, ve[i], ee[i]) {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
     }
     if got != "?" && matches_up_to_unknown(got, want) {
         return true;
@@ -1357,14 +1414,42 @@ fn accepts(c: HChecker, got: str, want: str) -> bool {
     return false;
 }
 
+// A readonly view (or tuple carrying readonly elements)
+// may be passed to a plain parameter: the callee re-binds
+// it readonly (Python _readonly_param_compatible).
+fn readonly_param_compatible(c: HChecker, got: str, want: str) -> bool {
+    if got == "readonly " + want && (is_array(want) || is_tuple(want) || is_struct_type(c, want) || is_enum_type(c, want)) {
+        return true;
+    }
+    if is_readonly(got) && is_tuple(readonly_inner(got)) {
+        return readonly_param_compatible(c, deep_readonly_type(c, got), want);
+    }
+    if is_tuple(got) && is_tuple(want) {
+        let ve: [str] = tuple_elems(got);
+        let ee: [str] = tuple_elems(want);
+        if len(ve) != len(ee) {
+            return false;
+        }
+        let mut i: int = 0;
+        while i < len(ve) {
+            if ve[i] != ee[i] && !readonly_param_compatible(c, ve[i], ee[i]) && !accepts(c, ve[i], ee[i]) {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+    return false;
+}
+
 // Call-argument acceptance (Python Checker.accepts_param):
-// a non-mut array parameter binds readonly, so mutable and
+// a non-mut heap parameter binds readonly, so mutable and
 // readonly arguments both pass; mut needs mutable.
 fn accepts_param(c: HChecker, got: str, want: str) -> bool {
     if is_mut_param(want) {
         return got == mut_inner(want);
     }
-    if got == "readonly " + want && (is_array(want) || is_struct_type(c, want)) {
+    if readonly_param_compatible(c, got, want) {
         return true;
     }
     return accepts(c, got, want);
@@ -5800,10 +5885,15 @@ fn check_expr_inner(mut c0: HChecker, mut n: Node) -> COut {
         let b: COut = check_expr(c, n.kids[0]);
         c = b.c;
         c.pinned_base_depth = c.pinned_base_depth - 1;
-        if !is_tuple(b.typ) {
+        let mut btuple: str = b.typ;
+        if is_readonly(btuple) && is_tuple(readonly_inner(btuple)) {
+            // Extraction from a readonly tuple deepens.
+            btuple = deep_readonly_type(c, btuple);
+        }
+        if !is_tuple(btuple) {
             fail_at(n.line, n.col, "tuple index ." + qasida_itoa(n.ival) + " needs a tuple value, got " + b.typ);
         }
-        let elems: [str] = tuple_elems(b.typ);
+        let elems: [str] = tuple_elems(btuple);
         let idx: int = n.ival;
         if idx < 0 || idx >= len(elems) {
             fail_at(n.line, n.col, "tuple index ." + qasida_itoa(n.ival) + " out of range");
@@ -9591,7 +9681,7 @@ fn check_stmt(mut c0: HChecker, mut n: Node) -> HChecker {
             }
             return join_moved(before, results);
         }
-        let base: str = generic_base(et.typ);
+        let base: str = generic_base(bare_et2);
         if !is_enum(c, base) {
             fail_at(n.line, n.col, "match needs an enum, union, int, bool, str, or struct value, got " + et.typ);
         }
@@ -9650,13 +9740,18 @@ fn check_stmt(mut c0: HChecker, mut n: Node) -> HChecker {
                 // into the payload (generic enums): the binding
                 // of Some(v) over OptionE<int> is int, not T.
                 let mut bpt: str = payload;
-                let gargs: [str] = generic_args(et.typ);
+                let gargs: [str] = generic_args(bare_et2);
                 let etps: str = enum_tparams(c, base);
                 if len(gargs) > 0 && etps != "" {
                     let enames: [str] = split(etps, "~");
                     if len(enames) == len(gargs) {
                         bpt = substitute_type(payload, enames, gargs);
                     }
+                }
+                if is_readonly(et.typ) {
+                    // Extraction from a readonly enum deepens
+                    // the payload binding.
+                    bpt = deep_readonly_type(c, bpt);
                 }
                 c = env_declare(c, arm.sval, bpt);
             }
@@ -10830,7 +10925,7 @@ fn hc_valid_type(c: HChecker, t: str, tparams: [str]) -> bool {
         if is_readonly(inner) || is_mut_param(inner) {
             return false;
         }
-        if !is_array(inner) && !is_struct_type(c, inner) {
+        if !is_array(inner) && !is_struct_type(c, inner) && !is_tuple(inner) && !is_enum_type(c, inner) {
             return false;
         }
         return hc_valid_type(c, inner, tparams);
@@ -11089,11 +11184,15 @@ fn es_sort_str(parts: [str]) -> [str] {
 // The enum a type denotes (itself, or the base of a generic
 // instantiation), or "" when it is not an enum.
 fn es_enum_base(c: HChecker, t: str) -> str {
-    if is_enum(c, t) {
-        return t;
+    let mut bare: str = t;
+    if is_readonly(bare) {
+        bare = readonly_inner(bare);
     }
-    let base: str = generic_base(t);
-    if base != "" && base != t && is_enum(c, base) {
+    if is_enum(c, bare) {
+        return bare;
+    }
+    let base: str = generic_base(bare);
+    if base != "" && base != bare && is_enum(c, base) {
         return base;
     }
     return "";

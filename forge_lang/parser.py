@@ -1386,9 +1386,11 @@ class Parser:
                 ret = self.parse_type()
             base = f"fn({', '.join(params)}) -> {ret}"
         elif self.at_kw("readonly"):
-            # `readonly [T]` / `readonly Box`: a read-only view
-            # of an array or a struct. The inner type must be a
-            # plain array or a named (possibly generic) type;
+            # `readonly [T]` / `readonly Box` / `readonly E` /
+            # `readonly (int, [int])`: a read-only view of an
+            # array, struct, enum or tuple. The inner type must
+            # be a plain array, tuple or named (possibly
+            # generic) type;
             # nesting and other shapes are rejected here, with
             # a clear message, rather than surfacing as an
             # unknown type later. Whether the named type is
@@ -1403,12 +1405,13 @@ class Parser:
                          "i8", "i16", "i32", "u8", "u16", "u32",
                          "u64", "never", "void") or not (
                     (inner.startswith("[") and inner.endswith("]"))
+                    or (inner.startswith("(") and inner.endswith(")"))
                     or (inner[:1].isalpha() or inner[:1] == "_")
                     and all(ch.isalnum() or ch in "_<>, "
                             for ch in inner)):
                 tok = self.peek()
                 raise ForgeError(
-                    "readonly only applies to array and struct types",
+                    "readonly only applies to array, struct, tuple and enum types",
                     tok.line, tok.col)
             base = f"readonly {inner}"
         else:

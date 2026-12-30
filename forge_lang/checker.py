@@ -376,14 +376,59 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         return (self._is_struct_type(t)
                 and self._has_heap_interior(t))
 
+    def _is_enum_type(self, t):
+        if not isinstance(t, str):
+            return False
+        if is_readonly(t):
+            t = readonly_inner(t)
+        if t in self.enums:
+            return True
+        g = parse_generic(t)
+        return g is not None and g[0] in self.enums
+
+    def _deepen_type(self, t):
+        """Readonly view of any heap-carrying type: arrays and
+        heap structs/enums take the readonly prefix, tuples
+        deepen element-wise ((int, [int]) binds as (int,
+        readonly [int]), so extraction cannot write through
+        a plain parameter). Heap-free types bind plain: their
+        copies are never caller-visible. A written readonly
+        tuple normalises to the element-wise form; other
+        readonly/mut spellings pass through."""
+        if not isinstance(t, str) or is_mut_param(t):
+            return t
+        if is_readonly(t):
+            inner = readonly_inner(t)
+            if is_tuple_type(inner):
+                return self._deepen_type(inner)
+            return t
+        if t.startswith("[") and t.endswith("]"):
+            return "readonly " + t
+        if is_tuple_type(t):
+            return "(" + ", ".join(
+                self._deepen_type(e) for e in tuple_elems(t)) + ")"
+        if (self._deepenable_struct(t)
+                or (self._is_enum_type(t)
+                    and self._has_heap_interior(t))):
+            return "readonly " + t
+        return t
+
     def _valid_prefixed_type(self, t):
         # mut [T] / readonly [T] / mut Box / readonly Box: a
         # plain, valid array or struct inside.
         inner = mut_inner(t) if is_mut_param(t) else readonly_inner(t)
-        return (not is_readonly(inner) and not is_mut_param(inner)
-                and ((inner.startswith("[") and inner.endswith("]")
-                      and self.valid_type(inner))
-                     or self._is_struct_type(inner)))
+        if is_readonly(inner) or is_mut_param(inner):
+            return False
+        if ((inner.startswith("[") and inner.endswith("]")
+                and self.valid_type(inner))
+                or self._is_struct_type(inner)):
+            return True
+        # Written readonly tuple/enum views; mut stays
+        # array/struct only (no mut tuple/enum parameter).
+        return (is_readonly(t)
+                and ((is_tuple_type(inner) and self.valid_type(inner))
+                     or (self._is_enum_type(inner)
+                         and self.valid_type(inner))))
 
     def valid_type(self, t):
         if t in SCALARS:
@@ -456,7 +501,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         return False
 
     def enum_info_for(self, t):
-        """Return (base, {variant: (tag, concrete payload type)}) for an enum type."""
+        """Return (base, {variant: (tag, concrete payload type)}) for an enum type.
+        A readonly enum view has the same variants; match
+        bindings deepen the payload (see _check_match_enum)."""
+        if is_readonly(t):
+            t = readonly_inner(t)
         if t in self.enums and not self.enum_params.get(t):
             return t, {v: (i, self.enum_payloads[t][v])
                        for i, v in enumerate(self.enums[t])}
@@ -1892,11 +1941,22 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             trait = opaque_trait(expected)
             return value in getattr(self, "trait_impls", {}).get(trait, [])
         if is_readonly(expected):
-            # A mutable array or struct coerces to a readonly
-            # view of the same type (arrays: same kind, dynamic
-            # to dynamic, sized to the same sized type); a view
-            # never coerces back, and kinds never mix.
-            return value == expected or value == readonly_inner(expected)
+            # A mutable array, struct, enum or tuple coerces
+            # to a readonly view of the same type (arrays:
+            # same kind, dynamic to dynamic, sized to the same
+            # sized type); a view never coerces back, and
+            # kinds never mix.
+            return (value == expected
+                    or value == self._deepen_type(expected)
+                    or self.accepts(value, readonly_inner(expected),
+                                    expr))
+        if is_tuple_type(value) and is_tuple_type(expected):
+            # Element-wise: a plain element coerces to a
+            # readonly element, never the reverse, so a
+            # deepened tuple cannot launder back to mutable.
+            ve, ee = tuple_elems(value), tuple_elems(expected)
+            return (len(ve) == len(ee)
+                    and all(self.accepts(v, e) for v, e in zip(ve, ee)))
         if expr is not None and is_fixed_int(expected):
             v = literal_value(expr)
             if v is not None:
@@ -1916,13 +1976,34 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         readonly view cannot be laundered back to mutable."""
         if is_mut_param(expected):
             return value == mut_inner(expected)
-        if (isinstance(expected, str)
-                and value == "readonly " + expected
-                and ((expected.startswith("[")
-                      and expected.endswith("]"))
-                     or self._is_struct_type(expected))):
+        if self._readonly_param_compatible(value, expected):
             return True
         return self.accepts(value, expected, expr)
+
+    def _readonly_param_compatible(self, value, expected):
+        """A readonly view (or a tuple carrying readonly
+        elements) may be passed to a plain parameter: the
+        callee re-binds it readonly, so no write can leak.
+        The reverse (mutable expected, e.g. a mut parameter
+        or a let/return) never goes through here."""
+        if not isinstance(value, str) or not isinstance(expected, str):
+            return False
+        if value == "readonly " + expected and (
+                (expected.startswith("[") and expected.endswith("]"))
+                or is_tuple_type(expected)
+                or self._is_struct_type(expected)
+                or self._is_enum_type(expected)):
+            return True
+        if is_readonly(value) and is_tuple_type(readonly_inner(value)):
+            return self._readonly_param_compatible(
+                self._deepen_type(value), expected)
+        if is_tuple_type(value) and is_tuple_type(expected):
+            ve, ee = tuple_elems(value), tuple_elems(expected)
+            return (len(ve) == len(ee) and all(
+                v == e or self._readonly_param_compatible(v, e)
+                or self.accepts(v, e)
+                for v, e in zip(ve, ee)))
+        return False
 
     def _check_mut_exclusivity(self, params, args, line, col,
                                receiver=None, what="call"):
@@ -1967,11 +2048,25 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
 
     def _param_scope(self, params, variadic=-1):
         if getattr(self, "_in_generic_instantiation", False):
-            return {n: (mut_inner(t) if is_mut_param(t) else t, False)
-                    for n, t in params}
+            # Type-parameter-derived params bind plain (the
+            # call-site unify keeps a readonly argument
+            # readonly in the result; re-deepening would
+            # reject sound generic bodies like copy_arr).
+            # Concrete params of a generic function deepen
+            # like any plain parameter: f<T>(t: (int, [int]))
+            # must not write through t either.
+            deepen_names = getattr(
+                self, "_instantiation_deepen_params", None) or set()
+            return {n: (param_binding_type(
+                            t, variadic=(i == variadic),
+                            deepen=self._deepen_type)
+                        if n in deepen_names
+                        else (mut_inner(t) if is_mut_param(t) else t),
+                        False)
+                    for i, (n, t) in enumerate(params)}
         return {n: (param_binding_type(
                         t, variadic=(i == variadic),
-                        is_struct=self._deepenable_struct),
+                        deepen=self._deepen_type),
                     False)
                 for i, (n, t) in enumerate(params)}
 
@@ -3283,6 +3378,9 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         # call-site unify already keeps a readonly argument
         # readonly in the result type.
         spec._generic_instantiation = True
+        spec._deepen_params = {
+            n for n, t in fn.params
+            if not contains_type_param(t, fn.type_params or [])}
         spec.name = mangled
         spec.overload_name = None
         spec.contract_origin = fn.name
@@ -3632,7 +3730,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                  self.moved_fields, self.loop_vars, self.pinned,
                  self._for_iterables, self._lambda_frames, self.label_stack,
                  self._loop_var_entries, self._loop_info,
-                 getattr(self, "_in_generic_instantiation", False))
+                 getattr(self, "_in_generic_instantiation", False),
+                 getattr(self, "_instantiation_deepen_params", None))
         try:
             if fn.name == "old":
                 raise ForgeError("'old' is reserved for ensures "
@@ -3645,6 +3744,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             self.current_type_params = list(getattr(fn, "type_params", None) or [])
             self._in_generic_instantiation = bool(
                 getattr(fn, "_generic_instantiation", False))
+            self._instantiation_deepen_params = getattr(
+                fn, "_deepen_params", None)
             self.loop_depth = 0
             self.branch_depth = 0
             self.label_stack = []
@@ -3799,7 +3900,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 self.moved_fields, self.loop_vars, self.pinned, \
                 self._for_iterables, self._lambda_frames, self.label_stack, \
                 self._loop_var_entries, self._loop_info, \
-                self._in_generic_instantiation = saved
+                self._in_generic_instantiation, \
+                self._instantiation_deepen_params = saved
 
     def lookup(self, name, line, col):
         for scope in reversed(self.scopes):
@@ -5176,6 +5278,9 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             bt = self.check_expr(expr.base)
         finally:
             self._in_pinned_base -= 1
+        if is_readonly(bt) and is_tuple_type(readonly_inner(bt)):
+            # Extraction from a readonly tuple deepens.
+            bt = self._deepen_type(bt)
         if not is_tuple_type(bt):
             raise ForgeError(f"tuple index .{expr.index} needs a tuple value, "
                              f"got {bt}", expr.line, expr.col)
@@ -5373,7 +5478,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             # so b.xs[0] = v / push(b.xs, v) / b.inner.xs[0]
             # cannot write through a plain parameter.
             return deep_readonly(fields[expr.field],
-                                 self._deepenable_struct)
+                                 deepen=self._deepen_type)
         return fields[expr.field]
 
 
@@ -5398,7 +5503,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                  f"change it in place through its fields "
                                  f"or indexes)", expr.line, expr.col)
             return "str"
-        et = elem_type(bt, self._deepenable_struct)
+        et = elem_type(bt, deepen=self._deepen_type)
         if et is None:
             raise ForgeError(f"cannot index a non-array value of type {bt}",
                              expr.line, expr.col)

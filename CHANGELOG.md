@@ -8,6 +8,25 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Deep readonly closure for tuples and enums: a plain
+  tuple parameter binds element-wise readonly
+  (`(int, [int])` as `(int, readonly [int])`) and a plain
+  enum parameter whose payloads transitively contain an
+  array binds as `readonly E`, with match bindings,
+  struct fields, array elements, loop variables, lambda
+  captures, generic identity and concrete parameters of
+  generic functions all deepening the same way, so no
+  extraction route can write through to the caller or
+  launder a view back to mutable. Written
+  `readonly (int, [int])` / `readonly E` views are
+  accepted; heap-free tuples and enums still bind plain.
+  Both compilers check it identically. Regression:
+  `tests/test_deep_readonly_closure_v1.py`. This is a
+  breaking change for programs that mutated a tuple or
+  enum parameter interior without declaring it; there is
+  no `mut` tuple/enum parameter in v1, so pass the array
+  as its own `mut` parameter instead.
+
 - The remaining systems exact-template stdlib
   test files are now Qasida-only (batch 5): 16
   more stdlib tests (socket, irq, chan, inotify,

@@ -72,7 +72,7 @@ CASES = [
      "declared readonly [int; 3] but initialised with [int]"),
     ("readonly of a non-array",
      "fn main() {\n  let x: readonly int = 5;\n  println(x);\n}\n",
-     "readonly only applies to array and struct types"),
+     "readonly only applies to array, struct, tuple and enum types"),
     ("nested readonly",
      "fn main() {\n  let a: [int] = [1];\n  let v: readonly readonly [int] = a;\n  println(v[0]);\n}\n",
      "readonly cannot be nested"),

@@ -59,7 +59,16 @@ shipping the binary to another machine.
 - `let` is immutable; `let mut` is mutable. A plain array
   parameter is readonly inside the callee; declare
   `mut xs: [int]` to write through it, or `copy_arr(xs)`
-  (stdlib `copy.fg`) for a mutable local copy.
+  (stdlib `copy.fg`) for a mutable local copy. The same
+  deep readonly rule covers heap-carrying structs, tuples
+  (a plain `(int, [int])` parameter binds as
+  `(int, readonly [int])`) and enums (a plain enum whose
+  payloads contain an array binds as `readonly E`, and a
+  match binding extracted from it is itself readonly), so
+  no parameter interior can be written through without a
+  `mut` declaration. `readonly (int, [int])` and
+  `readonly E` may also be written directly; there is no
+  `mut` tuple/enum parameter in v1.
 - No null. No implicit conversion: write `x as float` and
   `x as int` explicitly. Floats print with 6 significant
   digits (`%g`).

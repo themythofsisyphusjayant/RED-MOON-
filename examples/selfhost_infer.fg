@@ -2340,7 +2340,10 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
     if e.kind == 37 {
         // TupleIndex: in-range tuple elem, else fall through to "int".
         h = infer_walk_expr(h, e.kids[0]);
-        let bt: str = infer_type_of(h, e.kids[0]);
+        let mut bt: str = infer_type_of(h, e.kids[0]);
+        if starts_with(bt, "readonly ") {
+            bt = substr(bt, 9, len(bt) - 9);
+        }
         if infer_is_tuple_type(bt) {
             let elems: [str] = tuple_elems(bt);
             if e.ival < len(elems) {

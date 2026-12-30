@@ -748,7 +748,7 @@ fn parse_type(mut p0: HParser, allow_union: bool) -> TOut {
         let inner: TOut = parse_type(p, true);
         p = inner.p;
         if inner.text == "int" || inner.text == "float" || inner.text == "bool" || inner.text == "str" || inner.text == "range" || inner.text == "i8" || inner.text == "i16" || inner.text == "i32" || inner.text == "u8" || inner.text == "u16" || inner.text == "u32" || inner.text == "u64" || inner.text == "never" || inner.text == "void" {
-            fail_at(peek_line(p), peek_col(p), "readonly only applies to array and struct types");
+            fail_at(peek_line(p), peek_col(p), "readonly only applies to array, struct, tuple and enum types");
         }
         base = "readonly " + inner.text;
     } else {
