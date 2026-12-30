@@ -26,7 +26,7 @@ fn table_col_index(t: Table, col: str) -> int {
     return -1;
 }
 
-fn table_insert(t: Table, row: [str]) -> Table {
+fn table_insert(mut t: Table, row: [str]) -> Table {
     if len(row) != t.ncols {
         fail("table_insert: row length must match column count");
     }
