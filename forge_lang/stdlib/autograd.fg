@@ -44,7 +44,7 @@ fn tape_new() -> Tape {
     return Tape { vals: [], grads: [], left: [], right: [], op: [] };
 }
 
-fn ag_push(t: Tape, v: float, l: int, r: int, o: int) -> Ag {
+fn ag_push(mut t: Tape, v: float, l: int, r: int, o: int) -> Ag {
     let mut nt: Tape = t;
     push(nt.vals, v);
     push(nt.grads, 0.0);
@@ -54,36 +54,36 @@ fn ag_push(t: Tape, v: float, l: int, r: int, o: int) -> Ag {
     return Ag { tape: nt, last: len(nt.vals) - 1 };
 }
 
-fn ag_input(t: Tape, v: float) -> Ag {
+fn ag_input(mut t: Tape, v: float) -> Ag {
     return ag_push(t, v, -1, -1, 0);
 }
 
-fn ag_add(s: Ag, a: int, b: int) -> Ag {
+fn ag_add(mut s: Ag, a: int, b: int) -> Ag {
     return ag_push(s.tape, s.tape.vals[a] + s.tape.vals[b], a, b, 1);
 }
 
-fn ag_sub(s: Ag, a: int, b: int) -> Ag {
+fn ag_sub(mut s: Ag, a: int, b: int) -> Ag {
     return ag_push(s.tape, s.tape.vals[a] - s.tape.vals[b], a, b, 3);
 }
 
-fn ag_mul(s: Ag, a: int, b: int) -> Ag {
+fn ag_mul(mut s: Ag, a: int, b: int) -> Ag {
     return ag_push(s.tape, s.tape.vals[a] * s.tape.vals[b], a, b, 2);
 }
 
-fn ag_div(s: Ag, a: int, b: int) -> Ag {
+fn ag_div(mut s: Ag, a: int, b: int) -> Ag {
     return ag_push(s.tape, s.tape.vals[a] / s.tape.vals[b], a, b, 6);
 }
 
-fn ag_neg(s: Ag, a: int) -> Ag {
+fn ag_neg(mut s: Ag, a: int) -> Ag {
     return ag_push(s.tape, -s.tape.vals[a], a, -1, 9);
 }
 
-fn ag_sigmoid(s: Ag, a: int) -> Ag {
+fn ag_sigmoid(mut s: Ag, a: int) -> Ag {
     let v: float = 1.0 / (1.0 + exp(-s.tape.vals[a]));
     return ag_push(s.tape, v, a, -1, 4);
 }
 
-fn ag_relu(s: Ag, a: int) -> Ag {
+fn ag_relu(mut s: Ag, a: int) -> Ag {
     let v: float = s.tape.vals[a];
     if v > 0.0 {
         return ag_push(s.tape, v, a, -1, 5);
@@ -91,15 +91,15 @@ fn ag_relu(s: Ag, a: int) -> Ag {
     return ag_push(s.tape, 0.0, a, -1, 5);
 }
 
-fn ag_exp(s: Ag, a: int) -> Ag {
+fn ag_exp(mut s: Ag, a: int) -> Ag {
     return ag_push(s.tape, exp(s.tape.vals[a]), a, -1, 7);
 }
 
-fn ag_sqrt(s: Ag, a: int) -> Ag {
+fn ag_sqrt(mut s: Ag, a: int) -> Ag {
     return ag_push(s.tape, sqrt(s.tape.vals[a]), a, -1, 10);
 }
 
-fn ag_log(s: Ag, a: int) -> Ag {
+fn ag_log(mut s: Ag, a: int) -> Ag {
     return ag_push(s.tape, log(s.tape.vals[a]), a, -1, 8);
 }
 
@@ -111,7 +111,7 @@ fn ag_grad(s: Ag, id: int) -> float {
     return s.tape.grads[id];
 }
 
-fn ag_backward(s: Ag, out: int) -> Ag {
+fn ag_backward(mut s: Ag, out: int) -> Ag {
     let mut nt: Tape = s.tape;
     nt.grads[out] = 1.0;
     let mut i: int = len(nt.vals) - 1;
