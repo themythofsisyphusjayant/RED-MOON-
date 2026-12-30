@@ -1,0 +1,1323 @@
+// tools/constfold_dump.py, in Qasida: constant-folding
+// dump (Top-500 #410).
+//
+// Checks a program, runs the constant-folding pass
+// semantics of forge_lang/constfold.py, and reports how
+// many constant expressions were evaluated at compile
+// time. With QASIDA_CONST_FOLD=1 the same pass runs
+// inside compile_file before codegen.
+//
+// The checking and desugaring are the compiler's own:
+// this program runs the reference compiler's
+// `expand` view (re-applying the fn-main gate the
+// Python original's in-process check had), in
+// which generics are instantiated, operator overloads
+// are mangled method calls (the original pass never
+// folds checker-resolved nodes), and imports are
+// merged -- exactly the program the original pass
+// walked. The fold counting itself lives here: a
+// tokenizer and precedence parser for the expand view
+// evaluating literal expressions bottom-up with the
+// original rules (i64-checked integer arithmetic,
+// division/modulo by zero and INT_MIN / -1 left alone,
+// finite floats only, short-circuit folds dropping
+// only the never-evaluated side, literal casts). Two
+// original walk quirks are preserved: struct-literal
+// field expressions and match-arm bodies are not
+// walked by the Python pass (tuple-carried fields), so
+// they are not counted here either.
+//
+// The Python side (tools/constfold_dump.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap launcher
+// and forwards the values Qasida cannot read itself
+// (repo root, cwd, the Python interpreter for the
+// reference compiler, a scratch file) plus argv.
+//
+// Usage: python3 tools/constfold_dump.py <program.fg>
+//
+// Internal argv (from the launcher):
+//   constfold_dump --root DIR --cwd DIR --python PY
+//       --tmp FILE -- [user argv...]
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    if len(sub) == 0 { return 0; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b {
+        let c: str = substr(s, a, 1);
+        if c != " " && c != "\t" && c != "\r"
+            && c != "\n" {
+            break;
+        }
+        a = a + 1;
+    }
+    while b > a {
+        let c2: str = substr(s, b - 1, 1);
+        if c2 != " " && c2 != "\t" && c2 != "\r"
+            && c2 != "\n" {
+            break;
+        }
+        b = b - 1;
+    }
+    return substr(s, a, b - a);
+}
+
+fn is_digit(c: str) -> bool {
+    return find_sub("0123456789", c) >= 0;
+}
+
+fn is_ident_start(c: str) -> bool {
+    return find_sub("abcdefghijklmnopqrstuvwxyz"
+        + "ABCDEFGHIJKLMNOPQRSTUVWXYZ_", c) >= 0;
+}
+
+fn is_ident_char(c: str) -> bool {
+    return is_ident_start(c) || is_digit(c);
+}
+
+// ---- tokenizer -------------------------------------------
+
+struct Tokens {
+    kinds: [str];
+    texts: [str];
+}
+
+fn decode_string(raw: str) -> str {
+    // raw includes the surrounding quotes.
+    let mut out: str = "";
+    let mut i: int = 1;
+    while i + 1 < len(raw) {
+        let c: str = substr(raw, i, 1);
+        if c == "\\" && i + 2 < len(raw) {
+            let e: str = substr(raw, i + 1, 1);
+            if e == "n" { out = out + "\n"; }
+            else if e == "t" { out = out + "\t"; }
+            else if e == "r" { out = out + "\r"; }
+            else if e == "0" {
+                out = out + "";
+            } else { out = out + e; }
+            i = i + 2;
+        } else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn tokenize(text: str) -> Tokens {
+    let mut kinds: [str] = [];
+    let mut texts: [str] = [];
+    let n: int = len(text);
+    let mut i: int = 0;
+    while i < n {
+        let c: str = substr(text, i, 1);
+        if c == " " || c == "\t" || c == "\r"
+            || c == "\n" {
+            i = i + 1;
+            continue;
+        }
+        if c == "/" && i + 1 < n
+            && substr(text, i + 1, 1) == "/" {
+            while i < n && substr(text, i, 1) != "\n" {
+                i = i + 1;
+            }
+            continue;
+        }
+        if c == "\"" {
+            let mut j: int = i + 1;
+            while j < n {
+                let d: str = substr(text, j, 1);
+                if d == "\\" { j = j + 2; continue; }
+                if d == "\"" { j = j + 1; break; }
+                j = j + 1;
+            }
+            push(kinds, "str");
+            push(texts, decode_string(
+                substr(text, i, j - i)));
+            i = j;
+            continue;
+        }
+        if is_digit(c) {
+            let mut j2: int = i;
+            let mut is_float: bool = false;
+            if c == "0" && i + 1 < n
+                && (substr(text, i + 1, 1) == "x"
+                    || substr(text, i + 1, 1) == "X") {
+                j2 = i + 2;
+                while j2 < n {
+                    let h: str = substr(text, j2, 1);
+                    if is_digit(h)
+                        || find_sub("abcdefABCDEF_",
+                                    h) >= 0 {
+                        j2 = j2 + 1;
+                    } else { break; }
+                }
+                push(kinds, "hex");
+                push(texts, substr(text, i, j2 - i));
+                i = j2;
+                continue;
+            }
+            while j2 < n {
+                let d2: str = substr(text, j2, 1);
+                if is_digit(d2) || d2 == "_" {
+                    j2 = j2 + 1;
+                } else { break; }
+            }
+            if j2 < n && substr(text, j2, 1) == "."
+                && j2 + 1 < n
+                && is_digit(substr(text, j2 + 1, 1)) {
+                is_float = true;
+                j2 = j2 + 1;
+                while j2 < n
+                    && is_digit(substr(text, j2, 1)) {
+                    j2 = j2 + 1;
+                }
+            }
+            if j2 < n && (substr(text, j2, 1) == "e"
+                || substr(text, j2, 1) == "E") {
+                let mut k: int = j2 + 1;
+                if k < n && (substr(text, k, 1) == "+"
+                    || substr(text, k, 1) == "-") {
+                    k = k + 1;
+                }
+                if k < n
+                    && is_digit(substr(text, k, 1)) {
+                    is_float = true;
+                    j2 = k;
+                    while j2 < n && is_digit(
+                        substr(text, j2, 1)) {
+                        j2 = j2 + 1;
+                    }
+                }
+            }
+            if is_float { push(kinds, "float"); }
+            else { push(kinds, "int"); }
+            push(texts, substr(text, i, j2 - i));
+            i = j2;
+            continue;
+        }
+        if is_ident_start(c) {
+            let mut j3: int = i;
+            while j3 < n
+                && is_ident_char(substr(text, j3, 1)) {
+                j3 = j3 + 1;
+            }
+            push(kinds, "ident");
+            push(texts, substr(text, i, j3 - i));
+            i = j3;
+            continue;
+        }
+        // Operators: longest match first.
+        let mut op: str = c;
+        if i + 2 < n {
+            let three: str = substr(text, i, 3);
+            if three == "..." { op = three; }
+        }
+        if len(op) == 1 && i + 1 < n {
+            let two: str = substr(text, i, 2);
+            if two == "==" || two == "!="
+                || two == "<=" || two == ">="
+                || two == "&&" || two == "||"
+                || two == "<<" || two == ">>"
+                || two == "->" || two == "=>"
+                || two == ".." || two == ":="
+                || two == "|>" || two == "??"
+                || two == "?." || two == "+="
+                || two == "-=" || two == "*="
+                || two == "/=" || two == "%="
+                || two == "::" {
+                op = two;
+            }
+        }
+        push(kinds, "op");
+        push(texts, op);
+        i = i + len(op);
+    }
+    return Tokens { kinds: kinds, texts: texts };
+}
+
+// ---- values and fold rules -------------------------------
+
+struct Value {
+    kind: str;
+    i: int;
+    f: float;
+    b: bool;
+    s: str;
+}
+
+fn v_none() -> Value {
+    return Value { kind: "none", i: 0, f: 0.0,
+                   b: false, s: "" };
+}
+
+fn v_int(v: int) -> Value {
+    return Value { kind: "int", i: v, f: 0.0,
+                   b: false, s: "" };
+}
+
+fn v_float(v: float) -> Value {
+    return Value { kind: "float", i: 0, f: v,
+                   b: false, s: "" };
+}
+
+fn v_bool(v: bool) -> Value {
+    return Value { kind: "bool", i: 0, f: 0.0,
+                   b: v, s: "" };
+}
+
+fn v_str(v: str) -> Value {
+    return Value { kind: "str", i: 0, f: 0.0,
+                   b: false, s: v };
+}
+
+fn i64_max() -> int { return 9223372036854775807; }
+fn i64_min() -> int {
+    return 0 - 9223372036854775807 - 1;
+}
+
+struct Folded {
+    value: Value;
+    folded: bool;
+}
+
+fn no_fold() -> Folded {
+    return Folded { value: v_none(), folded: false };
+}
+
+fn yes_fold(v: Value) -> Folded {
+    return Folded { value: v, folded: true };
+}
+
+fn is_finite(v: float) -> bool {
+    return v == v && v - v == 0.0;
+}
+
+// forge_lang/constfold.py _fold_binop, rule for rule.
+fn fold_binop(op: str, left: Value,
+              right: Value) -> Folded {
+    if op == "&&" && left.kind == "bool" {
+        if !left.b { return yes_fold(v_bool(false)); }
+        return yes_fold(right);
+    }
+    if op == "||" && left.kind == "bool" {
+        if left.b { return yes_fold(v_bool(true)); }
+        return yes_fold(right);
+    }
+    if left.kind == "int" && right.kind == "int" {
+        let a: int = left.i;
+        let b: int = right.i;
+        if op == "+" {
+            if (b > 0 && a > i64_max() - b)
+                || (b < 0 && a < i64_min() - b) {
+                return no_fold();
+            }
+            return yes_fold(v_int(a + b));
+        }
+        if op == "-" {
+            if (b < 0 && a > i64_max() + b)
+                || (b > 0 && a < i64_min() + b) {
+                return no_fold();
+            }
+            return yes_fold(v_int(a - b));
+        }
+        if op == "*" {
+            if a == 0 || b == 0 {
+                return yes_fold(v_int(0));
+            }
+            if (a == 0 - 1 && b == i64_min())
+                || (b == 0 - 1 && a == i64_min()) {
+                return no_fold();
+            }
+            if a > 0 && b > 0 && a > i64_max() / b {
+                return no_fold();
+            }
+            if a > 0 && b < 0 && b < i64_min() / a {
+                return no_fold();
+            }
+            if a < 0 && b > 0 && a < i64_min() / b {
+                return no_fold();
+            }
+            if a < 0 && b < 0 && a < i64_max() / b {
+                return no_fold();
+            }
+            return yes_fold(v_int(a * b));
+        }
+        if op == "/" || op == "%" {
+            if b == 0
+                || (a == i64_min() && b == 0 - 1) {
+                return no_fold();
+            }
+            let q: int = a / b;
+            if op == "/" { return yes_fold(v_int(q)); }
+            return yes_fold(v_int(a - q * b));
+        }
+        if op == "<<" || op == ">>" {
+            if b < 0 || b >= 64 { return no_fold(); }
+            if op == ">>" {
+                return yes_fold(v_int(a >> b));
+            }
+            if a > 0 && a > i64_max() >> b {
+                return no_fold();
+            }
+            if a < 0 && a < i64_min() >> b {
+                return no_fold();
+            }
+            return yes_fold(v_int(a << b));
+        }
+        if op == "==" {
+            return yes_fold(v_bool(a == b));
+        }
+        if op == "!=" {
+            return yes_fold(v_bool(a != b));
+        }
+        if op == "<" { return yes_fold(v_bool(a < b)); }
+        if op == "<=" {
+            return yes_fold(v_bool(a <= b));
+        }
+        if op == ">" { return yes_fold(v_bool(a > b)); }
+        if op == ">=" {
+            return yes_fold(v_bool(a >= b));
+        }
+        return no_fold();
+    }
+    if left.kind == "float" && right.kind == "float" {
+        let a2: float = left.f;
+        let b2: float = right.f;
+        if op == "+" || op == "-" || op == "*"
+            || op == "/" {
+            if op == "/" && b2 == 0.0 {
+                return no_fold();
+            }
+            let mut v: float = 0.0;
+            if op == "+" { v = a2 + b2; }
+            else if op == "-" { v = a2 - b2; }
+            else if op == "*" { v = a2 * b2; }
+            else { v = a2 / b2; }
+            if !is_finite(v) { return no_fold(); }
+            return yes_fold(v_float(v));
+        }
+        if op == "==" {
+            return yes_fold(v_bool(a2 == b2));
+        }
+        if op == "!=" {
+            return yes_fold(v_bool(a2 != b2));
+        }
+        if op == "<" {
+            return yes_fold(v_bool(a2 < b2));
+        }
+        if op == "<=" {
+            return yes_fold(v_bool(a2 <= b2));
+        }
+        if op == ">" {
+            return yes_fold(v_bool(a2 > b2));
+        }
+        if op == ">=" {
+            return yes_fold(v_bool(a2 >= b2));
+        }
+        return no_fold();
+    }
+    if left.kind == "bool" && right.kind == "bool" {
+        if op == "==" {
+            return yes_fold(v_bool(left.b == right.b));
+        }
+        if op == "!=" {
+            return yes_fold(v_bool(left.b != right.b));
+        }
+        return no_fold();
+    }
+    if left.kind == "str" && right.kind == "str" {
+        if op == "+" {
+            return yes_fold(v_str(left.s + right.s));
+        }
+        if op == "==" {
+            return yes_fold(v_bool(left.s == right.s));
+        }
+        if op == "!=" {
+            return yes_fold(v_bool(left.s != right.s));
+        }
+        return no_fold();
+    }
+    return no_fold();
+}
+
+fn fold_unary(op: str, inner: Value) -> Folded {
+    if op == "-" && inner.kind == "int" {
+        if inner.i == i64_min() { return no_fold(); }
+        return yes_fold(v_int(0 - inner.i));
+    }
+    if op == "-" && inner.kind == "big"
+        && inner.s == "9223372036854775808" {
+        return yes_fold(v_int(i64_min()));
+    }
+    if op == "-" && inner.kind == "float" {
+        return yes_fold(v_float(0.0 - inner.f));
+    }
+    if op == "!" && inner.kind == "bool" {
+        return yes_fold(v_bool(!inner.b));
+    }
+    return no_fold();
+}
+
+fn fold_cast(target: str, inner: Value) -> Folded {
+    if target == "float" && inner.kind == "int" {
+        return yes_fold(v_float(inner.i as float));
+    }
+    if target == "int" && inner.kind == "float" {
+        if !is_finite(inner.f) { return no_fold(); }
+        if inner.f < 0.0 - 9223372036854775808.0
+            || inner.f >= 9223372036854775808.0 {
+            return no_fold();
+        }
+        return yes_fold(v_int(inner.f as int));
+    }
+    return no_fold();
+}
+
+// Decimal/hex integer literal value; literals past
+// i64 max are "big" (only the INT_MIN spelling folds,
+// under unary minus, as in the original).
+fn int_literal(kind: str, text: str) -> Value {
+    let mut digits: str = "";
+    let mut i: int = 0;
+    while i < len(text) {
+        let c: str = substr(text, i, 1);
+        if c != "_" { digits = digits + c; }
+        i = i + 1;
+    }
+    if kind == "hex" {
+        let mut v: int = 0;
+        let mut big: bool = false;
+        let mut j: int = 2;
+        while j < len(digits) {
+            let h: str = substr(digits, j, 1);
+            let mut d: int = 0;
+            if is_digit(h) { d = parse_int(h); }
+            else {
+                let at: int = find_sub(
+                    "abcdef", h);
+                if at >= 0 { d = 10 + at; }
+                else {
+                    d = 10 + find_sub("ABCDEF", h);
+                }
+            }
+            if v > (i64_max() - d) / 16 { big = true; }
+            if !big { v = v * 16 + d; }
+            j = j + 1;
+        }
+        if big {
+            return Value { kind: "big", i: 0, f: 0.0,
+                           b: false, s: "" };
+        }
+        return v_int(v);
+    }
+    if len(digits) > 19
+        || (len(digits) == 19
+            && digits > "9223372036854775807") {
+        return Value { kind: "big", i: 0, f: 0.0,
+                       b: false, s: digits };
+    }
+    return v_int(parse_int(digits));
+}
+
+// ---- parser over the expand view -------------------------
+
+struct Parser {
+    kinds: [str];
+    texts: [str];
+    pos: int;
+    count: int;
+}
+
+fn peek(p: Parser) -> str {
+    if p.pos >= len(p.texts) { return ""; }
+    return p.texts[p.pos];
+}
+
+fn peek_kind(p: Parser) -> str {
+    if p.pos >= len(p.kinds) { return ""; }
+    return p.kinds[p.pos];
+}
+
+fn peek_at(p: Parser, off: int) -> str {
+    if p.pos + off >= len(p.texts) { return ""; }
+    return p.texts[p.pos + off];
+}
+
+fn advance(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    if p.pos < len(p.texts) { p.pos = p.pos + 1; }
+    return p;
+}
+
+// Skip a balanced bracket group starting at the
+// current token (which must be an opener); returns the
+// parser past the matching closer.
+fn skip_balanced(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    let mut depth: int = 0;
+    while p.pos < len(p.texts) {
+        let t: str = peek(p);
+        if t == "{" || t == "(" || t == "[" {
+            depth = depth + 1;
+        } else if t == "}" || t == ")" || t == "]" {
+            depth = depth - 1;
+            p = advance(p);
+            if depth <= 0 { return p; }
+            continue;
+        }
+        p = advance(p);
+    }
+    return p;
+}
+
+// Skip an angle-bracket group <...> (generic
+// arguments/parameters); >> closes two levels.
+fn skip_angles(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    let mut depth: int = 0;
+    while p.pos < len(p.texts) {
+        let t: str = peek(p);
+        if t == "<" { depth = depth + 1; }
+        else if t == ">" { depth = depth - 1; }
+        else if t == ">>" { depth = depth - 2; }
+        else if t == ">=" { depth = depth - 1; }
+        p = advance(p);
+        if depth <= 0 { return p; }
+    }
+    return p;
+}
+
+// Skip a type annotation. Stops before =, ;, ,, ), ],
+// } and block braces at the outer level.
+fn skip_type(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    let t: str = peek(p);
+    if t == "readonly" || t == "mut" || t == "ref"
+        || t == "&" {
+        p = advance(p);
+        return skip_type(p);
+    }
+    if t == "[" {
+        p = advance(p);
+        p = skip_type(p);
+        if peek(p) == ";" {
+            p = advance(p);
+            while peek(p) != "]" && peek(p) != "" {
+                p = advance(p);
+            }
+        }
+        if peek(p) == "]" { p = advance(p); }
+        return p;
+    }
+    if t == "(" {
+        p = advance(p);
+        while peek(p) != ")" && peek(p) != "" {
+            p = skip_type(p);
+            if peek(p) == "," { p = advance(p); }
+            else { break; }
+        }
+        if peek(p) == ")" { p = advance(p); }
+        if peek(p) == "->" {
+            p = advance(p);
+            p = skip_type(p);
+        }
+        return p;
+    }
+    if peek_kind(p) == "ident" {
+        p = advance(p);
+        if peek(p) == "<" { p = skip_angles(p); }
+        if peek(p) == "::" {
+            p = advance(p);
+            return skip_type(p);
+        }
+        // Union member in an annotation.
+        if peek(p) == "|" && peek_at(p, 1) != ">" {
+            p = advance(p);
+            return skip_type(p);
+        }
+        return p;
+    }
+    return p;
+}
+
+fn bin_prec(op: str) -> int {
+    if op == "||" { return 1; }
+    if op == "&&" { return 2; }
+    if op == "|" { return 3; }
+    if op == "^" { return 4; }
+    if op == "&" { return 5; }
+    if op == "==" || op == "!=" { return 6; }
+    if op == "<" || op == "<=" || op == ">"
+        || op == ">=" {
+        return 7;
+    }
+    if op == "<<" || op == ">>" { return 8; }
+    if op == "+" || op == "-" { return 9; }
+    if op == "*" || op == "/" || op == "%" {
+        return 10;
+    }
+    return 0;
+}
+
+// Forward declarations are not needed: Qasida resolves
+// every fn in the file. parse_expr / parse_stmt /
+// parse_block / parse_decl are mutually recursive.
+
+fn parse_args(mut p0: Parser) -> Parser {
+    // Current token is "(".
+    let mut p: Parser = advance(p0);
+    while peek(p) != ")" && peek(p) != "" {
+        if peek(p) == "..." { p = advance(p); }
+        if peek_kind(p) == "ident"
+            && peek_at(p, 1) == ":" {
+            p = advance(p);
+            p = advance(p);
+        }
+        let (ignored, p2) = parse_expr(p);
+        p = p2;
+        if peek(p) == "," { p = advance(p); }
+        else { break; }
+    }
+    if peek(p) == ")" { p = advance(p); }
+    return p;
+}
+
+fn parse_primary(mut p0: Parser) -> (Value, Parser) {
+    let mut p: Parser = p0;
+    let kind: str = peek_kind(p);
+    let t: str = peek(p);
+    if kind == "int" || kind == "hex" {
+        p = advance(p);
+        return (int_literal(kind, t), p);
+    }
+    if kind == "float" {
+        p = advance(p);
+        let mut clean: str = "";
+        let mut i: int = 0;
+        while i < len(t) {
+            let c: str = substr(t, i, 1);
+            if c != "_" { clean = clean + c; }
+            i = i + 1;
+        }
+        return (v_float(parse_float(clean)), p);
+    }
+    if kind == "str" {
+        p = advance(p);
+        return (v_str(t), p);
+    }
+    if t == "(" {
+        p = advance(p);
+        if peek(p) == ")" {
+            p = advance(p);
+            return (v_none(), p);
+        }
+        let (v, p2) = parse_expr(p);
+        p = p2;
+        if peek(p) == "," {
+            while peek(p) == "," {
+                p = advance(p);
+                if peek(p) == ")" { break; }
+                let (ignored, p3) = parse_expr(p);
+                p = p3;
+            }
+            if peek(p) == ")" { p = advance(p); }
+            return (v_none(), p);
+        }
+        if peek(p) == ")" { p = advance(p); }
+        return (v, p);
+    }
+    if t == "[" {
+        p = advance(p);
+        while peek(p) != "]" && peek(p) != "" {
+            let (ignored2, p4) = parse_expr(p);
+            p = p4;
+            if peek(p) == ";" {
+                p = advance(p);
+                let (ignored3, p5) = parse_expr(p);
+                p = p5;
+            }
+            if peek(p) == "," { p = advance(p); }
+            else { break; }
+        }
+        if peek(p) == "]" { p = advance(p); }
+        return (v_none(), p);
+    }
+    if t == "{" {
+        // Block expression: statements inside count.
+        p = parse_block(p);
+        return (v_none(), p);
+    }
+    if kind == "ident" {
+        if t == "true" {
+            p = advance(p);
+            return (v_bool(true), p);
+        }
+        if t == "false" {
+            p = advance(p);
+            return (v_bool(false), p);
+        }
+        if t == "fn" {
+            // Lambda: header, then body block.
+            p = advance(p);
+            if peek(p) == "<" { p = skip_angles(p); }
+            if peek(p) == "(" { p = skip_balanced(p); }
+            while peek(p) != "{" && peek(p) != ""
+                && peek(p) != ";" {
+                p = advance(p);
+            }
+            if peek(p) == "{" { p = parse_block(p); }
+            return (v_none(), p);
+        }
+        if t == "if" {
+            p = advance(p);
+            let (ignored4, p6) = parse_expr(p);
+            p = p6;
+            if peek(p) == "{" { p = parse_block(p); }
+            if peek(p) == "else" {
+                p = advance(p);
+                if peek(p) == "if" {
+                    let (ignored5, p7) = parse_primary(p);
+                    p = p7;
+                } else if peek(p) == "{" {
+                    p = parse_block(p);
+                }
+            }
+            return (v_none(), p);
+        }
+        if t == "match" {
+            p = advance(p);
+            let (ignored6, p8) = parse_expr(p);
+            p = p8;
+            // Arm bodies are tuple-carried in the
+            // original AST and never walked.
+            if peek(p) == "{" { p = skip_balanced(p); }
+            return (v_none(), p);
+        }
+        // Struct literal: Name { field: expr, ... }.
+        // Field expressions are tuple-carried in the
+        // original AST and never walked.
+        if peek_at(p, 1) == "{"
+            && ((p.pos + 3 < len(p.texts)
+                 && p.kinds[p.pos + 2] == "ident"
+                 && p.texts[p.pos + 3] == ":")
+                || peek_at(p, 2) == "}") {
+            p = advance(p);
+            p = skip_balanced(p);
+            return (v_none(), p);
+        }
+        p = advance(p);
+        return (v_none(), p);
+    }
+    // Unknown token: consume one to guarantee progress.
+    if t != "" { p = advance(p); }
+    return (v_none(), p);
+}
+
+fn parse_postfix(mut p0: Parser) -> (Value, Parser) {
+    let (value0, p1) = parse_primary(p0);
+    let mut value: Value = value0;
+    let mut p: Parser = p1;
+    while true {
+        let t: str = peek(p);
+        if t == "(" {
+            p = parse_args(p);
+            value = v_none();
+        } else if t == "[" {
+            p = advance(p);
+            let (ignored, p2) = parse_expr(p);
+            p = p2;
+            if peek(p) == "]" { p = advance(p); }
+            value = v_none();
+        } else if t == "." || t == "?." {
+            p = advance(p);
+            if peek(p) != "" { p = advance(p); }
+            value = v_none();
+        } else if t == "::" {
+            p = advance(p);
+            if peek(p) != "" { p = advance(p); }
+            value = v_none();
+        } else if t == "?" {
+            p = advance(p);
+            value = v_none();
+        } else if t == "as" {
+            p = advance(p);
+            let target: str = peek(p);
+            let before: int = p.pos;
+            p = skip_type(p);
+            let mut simple: str = "";
+            if p.pos == before + 1 { simple = target; }
+            let folded: Folded = fold_cast(simple, value);
+            if folded.folded {
+                p.count = p.count + 1;
+                value = folded.value;
+            } else {
+                value = v_none();
+            }
+        } else {
+            break;
+        }
+    }
+    return (value, p);
+}
+
+fn parse_unary(mut p0: Parser) -> (Value, Parser) {
+    let mut p: Parser = p0;
+    let t: str = peek(p);
+    if t == "-" || t == "!" || t == "~" {
+        p = advance(p);
+        let (inner, p2) = parse_unary(p);
+        p = p2;
+        let folded: Folded = fold_unary(t, inner);
+        if folded.folded {
+            p.count = p.count + 1;
+            return (folded.value, p);
+        }
+        return (v_none(), p);
+    }
+    return parse_postfix(p);
+}
+
+fn parse_bin(mut p0: Parser,
+             min_prec: int) -> (Value, Parser) {
+    let (left0, p1) = parse_unary(p0);
+    let mut left: Value = left0;
+    let mut p: Parser = p1;
+    while true {
+        let op: str = peek(p);
+        let prec: int = bin_prec(op);
+        if prec == 0 || prec < min_prec { break; }
+        if op == "|" && peek_at(p, 1) == ">" { break; }
+        p = advance(p);
+        let (right, p2) = parse_bin(p, prec + 1);
+        p = p2;
+        let folded: Folded = fold_binop(op, left, right);
+        if folded.folded {
+            p.count = p.count + 1;
+            left = folded.value;
+        } else {
+            left = v_none();
+        }
+    }
+    return (left, p);
+}
+
+fn parse_expr(mut p0: Parser) -> (Value, Parser) {
+    let (left0, p1) = parse_bin(p0, 1);
+    let mut left: Value = left0;
+    let mut p: Parser = p1;
+    if peek(p) == ".." {
+        p = advance(p);
+        if peek(p) != "{" && peek(p) != ")"
+            && peek(p) != "]" && peek(p) != ","
+            && peek(p) != ";" {
+            let (ignored, p2) = parse_bin(p, 1);
+            p = p2;
+        }
+        left = v_none();
+    }
+    while peek(p) == "|>" {
+        p = advance(p);
+        let (ignored2, p3) = parse_postfix(p);
+        p = p3;
+        left = v_none();
+    }
+    if peek(p) == "??" {
+        p = advance(p);
+        let (ignored3, p4) = parse_expr(p);
+        p = p4;
+        left = v_none();
+    }
+    if peek(p) == ":=" {
+        p = advance(p);
+        let (ignored4, p5) = parse_expr(p);
+        p = p5;
+        left = v_none();
+    }
+    return (left, p);
+}
+
+fn parse_block(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    if peek(p) == "{" { p = advance(p); }
+    while peek(p) != "}" && peek(p) != "" {
+        let before: int = p.pos;
+        p = parse_stmt(p);
+        if p.pos == before { p = advance(p); }
+    }
+    if peek(p) == "}" { p = advance(p); }
+    return p;
+}
+
+fn skip_to_semi(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    let mut depth: int = 0;
+    while peek(p) != "" {
+        let t: str = peek(p);
+        if t == "(" || t == "[" || t == "{" {
+            depth = depth + 1;
+        } else if t == ")" || t == "]" || t == "}" {
+            if depth == 0 { return p; }
+            depth = depth - 1;
+        } else if t == ";" && depth == 0 {
+            return advance(p);
+        }
+        p = advance(p);
+    }
+    return p;
+}
+
+fn parse_decl(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    let t: str = peek(p);
+    if t == "pub" || t == "async" || t == "unsafe"
+        || t == "comptime" || t == "export" {
+        p = advance(p);
+        return parse_decl(p);
+    }
+    if t == "extern" {
+        p = advance(p);
+        if peek(p) == "fn" { return parse_decl(p); }
+        return skip_to_semi(p);
+    }
+    if t == "fn" {
+        p = advance(p);
+        if peek_kind(p) == "ident" { p = advance(p); }
+        if peek(p) == "<" { p = skip_angles(p); }
+        if peek(p) == "(" { p = skip_balanced(p); }
+        // Return type and clauses up to the body.
+        while peek(p) != "{" && peek(p) != ";"
+            && peek(p) != "" {
+            if peek(p) == "(" || peek(p) == "[" {
+                p = skip_balanced(p);
+            } else {
+                p = advance(p);
+            }
+        }
+        if peek(p) == "{" { return parse_block(p); }
+        if peek(p) == ";" { p = advance(p); }
+        return p;
+    }
+    if t == "struct" || t == "enum" || t == "union" {
+        p = advance(p);
+        if peek_kind(p) == "ident" { p = advance(p); }
+        if peek(p) == "<" { p = skip_angles(p); }
+        if peek(p) == "(" { p = skip_balanced(p); }
+        if peek(p) == "{" { return skip_balanced(p); }
+        return skip_to_semi(p);
+    }
+    if t == "trait" || t == "impl" {
+        p = advance(p);
+        while peek(p) != "{" && peek(p) != ";"
+            && peek(p) != "" {
+            if peek(p) == "<" {
+                p = skip_angles(p);
+            } else if peek(p) == "("
+                || peek(p) == "[" {
+                p = skip_balanced(p);
+            } else {
+                p = advance(p);
+            }
+        }
+        if peek(p) == ";" { return advance(p); }
+        if peek(p) == "{" {
+            p = advance(p);
+            while peek(p) != "}" && peek(p) != "" {
+                let before: int = p.pos;
+                p = parse_decl(p);
+                if p.pos == before { p = advance(p); }
+            }
+            if peek(p) == "}" { p = advance(p); }
+        }
+        return p;
+    }
+    if t == "const" || t == "static" {
+        p = advance(p);
+        if peek(p) == "mut" { p = advance(p); }
+        if peek_kind(p) == "ident" { p = advance(p); }
+        if peek(p) == ":" {
+            p = advance(p);
+            p = skip_type(p);
+        }
+        if peek(p) == "=" {
+            p = advance(p);
+            let (ignored, p2) = parse_expr(p);
+            p = p2;
+        }
+        if peek(p) == ";" { p = advance(p); }
+        return p;
+    }
+    if t == "type" || t == "import" || t == "use"
+        || t == "mod" {
+        return skip_to_semi(p);
+    }
+    return parse_stmt(p);
+}
+
+fn parse_stmt(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    let t: str = peek(p);
+    if t == "let" {
+        p = advance(p);
+        if peek(p) == "mut" { p = advance(p); }
+        // Binding pattern up to : or = or ;
+        while peek(p) != ":" && peek(p) != "="
+            && peek(p) != ";" && peek(p) != "" {
+            if peek(p) == "(" || peek(p) == "["
+                || peek(p) == "{" {
+                p = skip_balanced(p);
+            } else {
+                p = advance(p);
+            }
+        }
+        if peek(p) == ":" {
+            p = advance(p);
+            p = skip_type(p);
+        }
+        if peek(p) == "=" {
+            p = advance(p);
+            let (ignored, p2) = parse_expr(p);
+            p = p2;
+        }
+        if peek(p) == ";" { p = advance(p); }
+        return p;
+    }
+    if t == "return" {
+        p = advance(p);
+        if peek(p) != ";" && peek(p) != "}"
+            && peek(p) != "" {
+            let (ignored2, p3) = parse_expr(p);
+            p = p3;
+        }
+        if peek(p) == ";" { p = advance(p); }
+        return p;
+    }
+    if t == "if" {
+        p = advance(p);
+        let (ignored3, p4) = parse_expr(p);
+        p = p4;
+        if peek(p) == "{" { p = parse_block(p); }
+        if peek(p) == "else" {
+            p = advance(p);
+            if peek(p) == "if" {
+                p = parse_stmt(p);
+            } else if peek(p) == "{" {
+                p = parse_block(p);
+            }
+        }
+        return p;
+    }
+    if t == "while" {
+        p = advance(p);
+        let (ignored4, p5) = parse_expr(p);
+        p = p5;
+        if peek(p) == "{" { p = parse_block(p); }
+        return p;
+    }
+    if t == "for" {
+        p = advance(p);
+        while peek(p) != "in" && peek(p) != "{"
+            && peek(p) != "" {
+            p = advance(p);
+        }
+        if peek(p) == "in" {
+            p = advance(p);
+            let (ignored5, p6) = parse_expr(p);
+            p = p6;
+        }
+        if peek(p) == "{" { p = parse_block(p); }
+        return p;
+    }
+    if t == "match" {
+        p = advance(p);
+        let (ignored6, p7) = parse_expr(p);
+        p = p7;
+        if peek(p) == "{" { p = skip_balanced(p); }
+        if peek(p) == ";" { p = advance(p); }
+        return p;
+    }
+    if t == "break" || t == "continue" {
+        return skip_to_semi(p);
+    }
+    if t == "{" {
+        return parse_block(p);
+    }
+    if t == "fn" || t == "struct" || t == "enum"
+        || t == "trait" || t == "impl" || t == "const"
+        || t == "static" || t == "type" || t == "extern"
+        || t == "pub" || t == "import" {
+        return parse_decl(p);
+    }
+    // Expression or assignment statement.
+    let (ignored7, p8) = parse_expr(p);
+    p = p8;
+    let op: str = peek(p);
+    if op == "=" || op == "+=" || op == "-="
+        || op == "*=" || op == "/=" || op == "%=" {
+        p = advance(p);
+        let (ignored8, p9) = parse_expr(p);
+        p = p9;
+    }
+    if peek(p) == ";" { p = advance(p); }
+    return p;
+}
+
+fn count_folds(text: str) -> int {
+    let toks: Tokens = tokenize(text);
+    let mut p: Parser = Parser {
+        kinds: toks.kinds, texts: toks.texts,
+        pos: 0, count: 0 };
+    while p.pos < len(p.texts) {
+        let before: int = p.pos;
+        p = parse_decl(p);
+        if p.pos == before { p = advance(p); }
+    }
+    return p.count;
+}
+
+fn usage() -> str {
+    return "Constant-folding dump (Top-500 #410).\n"
+        + "\n"
+        + "Checks a program, runs forge_lang.constfold.fold_constants, and\n"
+        + "reports how many constant expressions were evaluated at compile\n"
+        + "time. With QASIDA_CONST_FOLD=1 the same pass runs inside\n"
+        + "compile_file before codegen.\n"
+        + "\n"
+        + "Usage: python3 tools/constfold_dump.py <program.fg>\n";
+}
+
+fn compiler_cmd(root: str, python: str, sub: str,
+                path: str, tmp: str,
+                out_suffix: str) -> str {
+    return "PYTHONPATH=" + shell_quote(root) + " "
+        + shell_quote(python) + " -c "
+        + shell_quote("import sys; "
+            + "from forge_lang.cli import main; "
+            + "raise SystemExit(main(sys.argv[1:]))")
+        + " " + sub + " " + shell_quote(path)
+        + " > " + shell_quote(tmp + out_suffix)
+        + " 2> " + shell_quote(tmp + ".err");
+}
+
+// The original's in-process check required fn main;
+// expand does not, so the gate is re-applied here on
+// the expand view (top-level fn main at column 0).
+fn has_main(text: str) -> bool {
+    let lines: [str] = split(text, "\n");
+    let mut i: int = 0;
+    while i < len(lines) {
+        if starts_with(lines[i], "fn main(")
+            || starts_with(lines[i], "fn main (") {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut cwd: str = "";
+    let mut python: str = "";
+    let mut tmp: str = "";
+    let mut user: [str] = [];
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            push(user, a);
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python" && i + 1 < len(argv) {
+            python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user, a);
+        }
+        i = i + 1;
+    }
+    if len(user) != 1 {
+        println(usage());
+        return 2;
+    }
+    let mut path: str = user[0];
+    if cwd != "" && !starts_with(path, "/") {
+        path = join_path(cwd, path);
+    }
+    if !file_exists(path) || is_dir(path) {
+        eprintln("constfold_dump: cannot read "
+            + user[0]);
+        return 1;
+    }
+    let mut rc: int = run_command(compiler_cmd(root, python,
+        "expand", path, tmp, ".expand"));
+    if rc != 0 {
+        let mut msg2: str = "";
+        if file_exists(tmp + ".err") {
+            msg2 = trim_ws(read_file(tmp + ".err"));
+        }
+        if msg2 == "" { msg2 = "expand failed"; }
+        eprintln("constfold_dump: " + msg2);
+        return 1;
+    }
+    let expanded: str = read_file(tmp + ".expand");
+    if !has_main(expanded) {
+        eprintln("constfold_dump: a Forge program "
+            + "must define fn main()");
+        return 1;
+    }
+    println("folded: " + itoa(count_folds(expanded)));
+    return 0;
+}

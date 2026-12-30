@@ -1,6 +1,6 @@
 # tools/ scripts: Qasida migration (migrated)
 
-Thirteen `tools/*.py` scripts are now thin launchers (the
+Seventeen `tools/*.py` scripts are now thin launchers (the
 named Python exception) forwarding argv — plus, where
 needed, the values Qasida cannot read itself (repo root, `$RUFF`, `$PATH`,
 `$HOME`, the Python interpreter, a scratch file,
@@ -31,7 +31,11 @@ in CI (`tools/complexity_ratchet.py` in the tools job,
 | `simulate_cu.py` | 172 | 54 | `simulate_cu.fg` |
 | `fuzz.py` | 665 | 60 | `fuzz.fg` |
 | `interop.py` | 733 | 57 | `interop.fg` |
-| total | 3052 | 639 | net 2413 fewer Python lines |
+| `forge_py.py` | 246 | 70 | `forge_py.fg` |
+| `dist_train_demo.py` | 105 | 61 | `dist_train_demo.fg` |
+| `monomorph_dump.py` | 63 | 51 | `monomorph_dump.fg` |
+| `constfold_dump.py` | 26 | 51 | `constfold_dump.fg` |
+| total | 3492 | 872 | net 2620 fewer Python lines |
 
 What moved: glyph data/validation/emission (gen_font);
 dot/matmul/embedding/layernorm/causal-attention/fp16
@@ -61,7 +65,15 @@ CPython, N-API, JNI + Java class + stub header, Go
 c-shared, safe wrappers, Win32, Objective-C,
 bit-exact floats, callback registry, dlopen), the
 Itanium/JNI manglers, and the stable-ABI manifest
-+ symbol checker (interop). gen_specs/check_stdlib
++ symbol checker (interop); the ctypes binding module
+generator (forge_py, byte-identical generated module,
+import surface preserved by the launcher loading it);
+coordinator/worker gradient, all-reduce, SGD, and
+reporting over localhost TCP (dist_train_demo);
+template/instantiation grouping and reporting over
+the compiler's expand view (monomorph_dump); and the
+fold-counting pass over the expand view
+(constfold_dump). gen_specs/check_stdlib
 delegate the checking itself to the compiler — one reference-
 compiler invocation per module, through a scratch
 wrapper importing the module plus a dummy main, which
@@ -125,7 +137,18 @@ Full-tree gen_specs parity is byte-exact:
 (191 functions in 38 modules, 4 invariant structs),
 pinned by `tests/test_specs_v1.py`; check_stdlib
 reports the full `743/743 passed` count.
-`tests/tools_parity.fg` (Qasida-side, driving the built
+monomorph_dump/constfold_dump reports, usage docs,
+and counts are byte-identical on the pinned programs
+(generics_demo, constfold_demo, plus synthetic
+void/array-type, struct-literal/match-arm quirk, and
+overflow/div-by-zero cases); dist_train_demo's
+loss/params lines are byte-identical at 0/1/10/200
+rounds (parameters and gradients travel as exact
+sign/exponent/mantissa triples); forge_py's generated
+module is sha256-identical to the pre-migration file
+and its import surface is exercised against built
+shared libraries (scalar, bool, int-array, and struct
+calls). `tests/tools_parity.fg` (Qasida-side, driving the built
 binaries directly) pins the same shapes from inside
 Qasida. Existing gates that exercise these tools
 keep passing unchanged: `tests/test_pkg_remote_v1.py`
@@ -239,10 +262,43 @@ keep passing unchanged: `tests/test_pkg_remote_v1.py`
   Python for ASCII names; non-ASCII `\uXXXX`
   escapes in a manifest decode to the replacement
   character.
-- Not migrated in this batch: `constfold_dump.py`,
-  `monomorph_dump.py` (they drive compiler internals
-  / parser / checker directly),
-  `forge_py.py` (ctypes library surface),
+- monomorph_dump/constfold_dump read the compiler's
+  `expand` view instead of compiler internals, so
+  rendering follows expand's formatter-canonical
+  declarations: a signature shape expand prints
+  differently from the checker's tuples (exotic
+  clause/union/fn-type spellings) can render
+  differently from the old tools, and constfold
+  counting is a parser for that view (enum
+  discriminants, trait/impl clause expressions, and
+  integer literals past i64 other than the INT_MIN
+  spelling are not counted). The fn-main gate and
+  the struct-literal/match-arm non-walk quirks of
+  the original pass are preserved. Error paths that
+  were Python tracebacks (missing file, check
+  failure) now print a one-line message to stderr
+  and exit 1; success and usage outputs are
+  byte-identical.
+- dist_train_demo's wire protocol is HTTP over
+  localhost TCP (Qasida's socket surface) instead of
+  raw JSON lines, and `http_listen` binds all
+  interfaces, so requests must carry the launcher's
+  per-run token (anything else gets 400); workers
+  connect to 127.0.0.1 only. The internal `--worker`
+  invocation changed shape, invalid `--rounds`
+  values print a one-line message and exit 1 instead
+  of a traceback, and there is no accept timeout if
+  a worker dies mid-round.
+- forge_py import now builds/caches the Qasida
+  generator and generates the binding module on
+  first import (needs the compiler and a writable
+  cache); the generated module itself is
+  byte-identical, so ctypes behaviour is unchanged.
+  As a script, `gen <out.py>` is new; no arguments
+  remains the original silent no-op.
+- Named exceptions, not migrated:
+  `prepare_tinystories.py` (network fetch from the
+  Hugging Face datasets-server API; Qasida has no
+  HTTPS JSON client surface for it) and
   `import_torch_weights.py` (the `.pt` branch needs
-  torch), `prepare_tinystories.py` (network fetch),
-  `dist_train_demo.py`.
+  torch on the machine running it).

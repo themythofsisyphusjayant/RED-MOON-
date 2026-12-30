@@ -1,0 +1,348 @@
+// tools/forge_py.py, in Qasida: call Forge functions
+// from Python via ctypes.
+//
+// The caller is Python, so the binding surface itself
+// is a Python module -- exactly as the interop
+// generators emit C++/Java/Go shims in those
+// languages. This program is the generator of that
+// module: `gen <out.py>` emits it byte-identically to
+// the pre-migration tools/forge_py.py (sha256 pinned
+// in tests/test_tools_qasida_v1.py), section by
+// section, with the ownership rules each section
+// implements:
+//   - Forge int -> c_longlong, bool -> c_bool,
+//     float -> c_double, str -> c_char_p on the way
+//     in, and a malloc'd char* on the way out (read
+//     and freed with libc free, so it does not leak).
+//   - Arrays [int]/[float]/[str] cross as a C struct
+//     {data, len, cap, ref} with data and ref malloc'd;
+//     Forge frees input arrays on return (its array
+//     GC), so Python must NOT free an input array
+//     after the call. A returned array is read into a
+//     Python list, then its data/ref are freed with
+//     libc free.
+//   - Structs: only simple structs whose fields are
+//     int/str in declaration order, via a ctypes
+//     Structure with the same layout (str fields
+//     malloc'd, as for plain str arguments).
+//
+// The Python side (tools/forge_py.py) is only a
+// launcher (the named Python exception): on import it
+// builds/caches this program via the shared bootstrap
+// launcher, generates the module into the cache, and
+// loads it, so `from tools.forge_py import ForgeLib`
+// is unchanged; as a script it forwards argv here
+// (no arguments is the original silent no-op).
+//
+// Usage:
+//   python3 tools/forge_py.py            (no-op)
+//   python3 tools/forge_py.py gen <out.py>
+
+// Module docstring, ctypes setup, and the libc handles.
+fn section_header() -> str {
+    return "\"\"\"Call Forge functions from Python via ctypes.\n"
+        + "\n"
+        + "Build the library first:\n"
+        + "    python3 forge.py build --shared examples/py_interop/lib.fg -o /tmp/libforge.so\n"
+        + "\n"
+        + "Then:\n"
+        + "    from tools.forge_py import ForgeLib\n"
+        + "    lib = ForgeLib(\"/tmp/libforge.so\")\n"
+        + "    lib.call_int(\"add\", 40, 2)          # -> 42\n"
+        + "    lib.call_str(\"greet\", \"Jayant\")     # -> \"hello Jayant\" (freed correctly)\n"
+        + "\n"
+        + "Types: Forge int -> c_longlong, bool -> c_bool, float -> c_double,\n"
+        + "str -> c_char_p on the way in, and a malloc'd char* on the way out\n"
+        + "(which this helper reads and frees with libc free, so it does not leak).\n"
+        + "Arrays: [int] / [float] are passed as a C struct {data, len, cap, ref}\n"
+        + "with data and ref malloc'd — Forge frees them on return (its array\n"
+        + "GC), so Python must NOT free an input array after the call. A\n"
+        + "returned array is read into a Python list, then its data/ref are\n"
+        + "freed here with libc free.\n"
+        + "Structs: only simple structs whose fields are int/str in declaration\n"
+        + "order are supported here, via a ctypes Structure with the same layout\n"
+        + "(str fields must be malloc'd, as for plain str arguments).\n"
+        + "\"\"\"\n"
+        + "\n"
+        + "import ctypes\n"
+        + "import os\n"
+        + "\n";
+}
+
+// Malloc'd C string helper (Forge frees it).
+fn section_c_str() -> str {
+    return "_libc = ctypes.CDLL(None)\n"
+        + "_libc.free.argtypes = [ctypes.c_void_p]\n"
+        + "_libc.malloc.argtypes = [ctypes.c_size_t]\n"
+        + "_libc.malloc.restype = ctypes.c_void_p\n"
+        + "\n"
+        + "\n"
+        + "def _c_str(s):\n"
+        + "    \"\"\"Malloc a C copy of a Python string. Forge frees string\n"
+        + "    parameters on return (its GC), so do NOT free this pointer\n"
+        + "    in Python after the call — Forge already did.\"\"\"\n";
+}
+
+// [int] array struct, builder, and reader.
+fn section_int_array() -> str {
+    return "    b = s.encode()\n"
+        + "    ptr = _libc.malloc(len(b) + 1)\n"
+        + "    ctypes.memmove(ptr, b, len(b) + 1)\n"
+        + "    return ptr\n"
+        + "\n"
+        + "\n"
+        + "class ForgeIntArray(ctypes.Structure):\n"
+        + "    _fields_ = [(\"data\", ctypes.POINTER(ctypes.c_longlong)),\n"
+        + "                (\"len\", ctypes.c_longlong),\n"
+        + "                (\"cap\", ctypes.c_longlong),\n"
+        + "                (\"ref\", ctypes.POINTER(ctypes.c_longlong))]\n"
+        + "\n"
+        + "\n"
+        + "class ForgeFloatArray(ctypes.Structure):\n"
+        + "    _fields_ = [(\"data\", ctypes.POINTER(ctypes.c_double)),\n"
+        + "                (\"len\", ctypes.c_longlong),\n"
+        + "                (\"cap\", ctypes.c_longlong),\n"
+        + "                (\"ref\", ctypes.POINTER(ctypes.c_longlong))]\n"
+        + "\n"
+        + "\n"
+        + "def _c_int_array(values):\n"
+        + "    \"\"\"Malloc a Forge [int] array. Forge frees it on return, so do\n"
+        + "    NOT free it in Python after the call.\"\"\"\n"
+        + "    n = len(values)\n"
+        + "    data = _libc.malloc(ctypes.sizeof(ctypes.c_longlong) * max(n, 1))\n"
+        + "    arr = (ctypes.c_longlong * n).from_address(data) if n else None\n"
+        + "    for i, v in enumerate(values):\n"
+        + "        arr[i] = v\n"
+        + "    ref = _libc.malloc(ctypes.sizeof(ctypes.c_longlong))\n"
+        + "    ctypes.cast(ref, ctypes.POINTER(ctypes.c_longlong))[0] = 1\n"
+        + "    return ForgeIntArray(ctypes.cast(data, ctypes.POINTER(ctypes.c_longlong)),\n"
+        + "                         n, n, ctypes.cast(ref, ctypes.POINTER(ctypes.c_longlong)))\n"
+        + "\n"
+        + "\n";
+}
+
+// [float] array struct, builder, and reader.
+fn section_float_array() -> str {
+    return "def _read_int_array(struct):\n"
+        + "    out = [struct.data[i] for i in range(struct.len)]\n"
+        + "    # Returned array is owned by Python now: free its data and ref.\n"
+        + "    if struct.data:\n"
+        + "        _libc.free(ctypes.cast(struct.data, ctypes.c_void_p))\n"
+        + "    if struct.ref:\n"
+        + "        _libc.free(ctypes.cast(struct.ref, ctypes.c_void_p))\n"
+        + "    return out\n"
+        + "\n"
+        + "\n"
+        + "def _c_float_array(values):\n"
+        + "    n = len(values)\n"
+        + "    data = _libc.malloc(ctypes.sizeof(ctypes.c_double) * max(n, 1))\n"
+        + "    arr = (ctypes.c_double * n).from_address(data) if n else None\n"
+        + "    for i, v in enumerate(values):\n"
+        + "        arr[i] = v\n"
+        + "    ref = _libc.malloc(ctypes.sizeof(ctypes.c_longlong))\n"
+        + "    ctypes.cast(ref, ctypes.POINTER(ctypes.c_longlong))[0] = 1\n"
+        + "    return ForgeFloatArray(ctypes.cast(data, ctypes.POINTER(ctypes.c_double)),\n"
+        + "                           n, n, ctypes.cast(ref, ctypes.POINTER(ctypes.c_longlong)))\n"
+        + "\n"
+        + "\n"
+        + "def _read_float_array(struct):\n"
+        + "    out = [struct.data[i] for i in range(struct.len)]\n"
+        + "    if struct.data:\n"
+        + "        _libc.free(ctypes.cast(struct.data, ctypes.c_void_p))\n"
+        + "    if struct.ref:\n"
+        + "        _libc.free(ctypes.cast(struct.ref, ctypes.c_void_p))\n";
+}
+
+// [str] array struct, builder, and reader.
+fn section_str_array() -> str {
+    return "    return out\n"
+        + "\n"
+        + "\n"
+        + "class ForgeStrArray(ctypes.Structure):\n"
+        + "    _fields_ = [(\"data\", ctypes.POINTER(ctypes.c_void_p)),\n"
+        + "                (\"len\", ctypes.c_longlong),\n"
+        + "                (\"cap\", ctypes.c_longlong),\n"
+        + "                (\"ref\", ctypes.POINTER(ctypes.c_longlong))]\n"
+        + "\n"
+        + "\n"
+        + "def _c_str_array(values):\n"
+        + "    \"\"\"Malloc a Forge [str] array. Each element is malloc'd, and Forge\n"
+        + "    frees the elements, data, and ref on return — do NOT free in Python.\"\"\"\n"
+        + "    n = len(values)\n"
+        + "    data = _libc.malloc(ctypes.sizeof(ctypes.c_void_p) * max(n, 1))\n"
+        + "    ptrs = (ctypes.c_void_p * n).from_address(data) if n else None\n"
+        + "    for i, v in enumerate(values):\n"
+        + "        ptrs[i] = _c_str(v)\n"
+        + "    ref = _libc.malloc(ctypes.sizeof(ctypes.c_longlong))\n"
+        + "    ctypes.cast(ref, ctypes.POINTER(ctypes.c_longlong))[0] = 1\n"
+        + "    return ForgeStrArray(ctypes.cast(data, ctypes.POINTER(ctypes.c_void_p)),\n"
+        + "                         n, n, ctypes.cast(ref, ctypes.POINTER(ctypes.c_longlong)))\n"
+        + "\n"
+        + "\n"
+        + "def _read_str_array(struct):\n"
+        + "    out = []\n"
+        + "    for i in range(struct.len):\n"
+        + "        ptr = struct.data[i]\n"
+        + "        out.append(ctypes.string_at(ptr).decode() if ptr else \"\")\n"
+        + "        if ptr:\n"
+        + "            _libc.free(ptr)\n";
+}
+
+// ForgeLib: load, argument preparation, scalar calls.
+fn section_forge_lib() -> str {
+    return "    if struct.data:\n"
+        + "        _libc.free(ctypes.cast(struct.data, ctypes.c_void_p))\n"
+        + "    if struct.ref:\n"
+        + "        _libc.free(ctypes.cast(struct.ref, ctypes.c_void_p))\n"
+        + "    return out\n"
+        + "\n"
+        + "\n"
+        + "class ForgeLib:\n"
+        + "    def __init__(self, path):\n"
+        + "        if not os.path.exists(path):\n"
+        + "            raise FileNotFoundError(path)\n"
+        + "        self.lib = ctypes.CDLL(path)\n"
+        + "\n"
+        + "    def _prep_args(self, args):\n"
+        + "        out = []\n"
+        + "        types = []\n"
+        + "        for a in args:\n"
+        + "            if isinstance(a, str):\n"
+        + "                out.append(_c_str(a))\n"
+        + "                types.append(ctypes.c_void_p)\n"
+        + "            elif isinstance(a, bool):\n"
+        + "                out.append(a)\n"
+        + "                types.append(ctypes.c_bool)\n"
+        + "            elif isinstance(a, int):\n"
+        + "                out.append(a)\n"
+        + "                types.append(ctypes.c_longlong)\n"
+        + "            else:\n"
+        + "                out.append(a)\n"
+        + "                types.append(ctypes.c_double)\n"
+        + "        return out, types\n"
+        + "\n"
+        + "    def call_int(self, name, *args):\n"
+        + "        fn = getattr(self.lib, name)\n"
+        + "        vals, types = self._prep_args(args)\n"
+        + "        fn.argtypes = types\n"
+        + "        fn.restype = ctypes.c_longlong\n"
+        + "        return fn(*vals)\n"
+        + "\n"
+        + "    def call_float(self, name, *args):\n";
+}
+
+// ForgeLib array calls.
+fn section_array_calls() -> str {
+    return "        fn = getattr(self.lib, name)\n"
+        + "        vals, types = self._prep_args(args)\n"
+        + "        fn.argtypes = types\n"
+        + "        fn.restype = ctypes.c_double\n"
+        + "        return fn(*vals)\n"
+        + "\n"
+        + "    def call_bool(self, name, *args):\n"
+        + "        fn = getattr(self.lib, name)\n"
+        + "        vals, types = self._prep_args(args)\n"
+        + "        fn.argtypes = types\n"
+        + "        fn.restype = ctypes.c_bool\n"
+        + "        return fn(*vals)\n"
+        + "\n"
+        + "    def call_int_array(self, name, values):\n"
+        + "        \"\"\"Call a Forge fn([int]) -> int, e.g. sum_arr([1,2,3]) -> 6.\"\"\"\n"
+        + "        fn = getattr(self.lib, name)\n"
+        + "        fn.argtypes = [ForgeIntArray]\n"
+        + "        fn.restype = ctypes.c_longlong\n"
+        + "        return fn(_c_int_array(values))\n"
+        + "\n"
+        + "    def call_int_array_out(self, name, values):\n"
+        + "        \"\"\"Call a Forge fn([int]) -> [int], returning a Python list.\"\"\"\n"
+        + "        fn = getattr(self.lib, name)\n"
+        + "        fn.argtypes = [ForgeIntArray]\n"
+        + "        fn.restype = ForgeIntArray\n"
+        + "        return _read_int_array(fn(_c_int_array(values)))\n"
+        + "\n"
+        + "    def call_float_array(self, name, values):\n"
+        + "        fn = getattr(self.lib, name)\n"
+        + "        fn.argtypes = [ForgeFloatArray]\n"
+        + "        fn.restype = ctypes.c_double\n"
+        + "        return fn(_c_float_array(values))\n"
+        + "\n"
+        + "    def call_float_array_out(self, name, values):\n"
+        + "        fn = getattr(self.lib, name)\n"
+        + "        fn.argtypes = [ForgeFloatArray]\n"
+        + "        fn.restype = ForgeFloatArray\n"
+        + "        return _read_float_array(fn(_c_float_array(values)))\n"
+        + "\n"
+        + "    def call_str_array(self, name, values):\n"
+        + "        fn = getattr(self.lib, name)\n"
+        + "        fn.argtypes = [ForgeStrArray]\n"
+        + "        fn.restype = ctypes.c_void_p\n"
+        + "        ptr = fn(_c_str_array(values))\n"
+        + "        try:\n"
+        + "            return ctypes.string_at(ptr).decode() if ptr else \"\"\n";
+}
+
+// ForgeLib struct and string calls.
+fn section_struct_str_calls() -> str {
+    return "        finally:\n"
+        + "            if ptr:\n"
+        + "                _libc.free(ptr)\n"
+        + "\n"
+        + "    def call_str_array_out(self, name, values):\n"
+        + "        fn = getattr(self.lib, name)\n"
+        + "        fn.argtypes = [ForgeStrArray]\n"
+        + "        fn.restype = ForgeStrArray\n"
+        + "        return _read_str_array(fn(_c_str_array(values)))\n"
+        + "\n"
+        + "    def call_struct(self, name, struct_type, struct_value, restype=ctypes.c_longlong):\n"
+        + "        \"\"\"Call a Forge fn(Struct) -> int, with a ctypes Structure value.\n"
+        + "        Struct str fields must be malloc'd (see _c_str); Forge frees\n"
+        + "        the struct's fields on return, so do not free them in Python.\"\"\"\n"
+        + "        fn = getattr(self.lib, name)\n"
+        + "        fn.argtypes = [struct_type]\n"
+        + "        fn.restype = restype\n"
+        + "        return fn(struct_value)\n"
+        + "\n"
+        + "    def call_str(self, name, *args):\n"
+        + "        fn = getattr(self.lib, name)\n"
+        + "        vals, types = self._prep_args(args)\n"
+        + "        fn.argtypes = types\n"
+        + "        fn.restype = ctypes.c_void_p\n"
+        + "        ptr = fn(*vals)\n"
+        + "        if not ptr:\n"
+        + "            return \"\"\n"
+        + "        try:\n"
+        + "            return ctypes.string_at(ptr).decode()\n"
+        + "        finally:\n"
+        + "            _libc.free(ptr)\n";
+}
+
+fn module_source() -> str {
+    return section_header()
+        + section_c_str()
+        + section_int_array()
+        + section_float_array()
+        + section_str_array()
+        + section_forge_lib()
+        + section_array_calls()
+        + section_struct_str_calls();
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) == 0 {
+        // The pre-migration module as a script was a
+        // silent no-op; keep that.
+        return 0;
+    }
+    if len(argv) == 2 && argv[0] == "gen" {
+        if !write_file(argv[1], module_source()) {
+            eprintln("forge_py: cannot write "
+                + argv[1]);
+            return 1;
+        }
+        return 0;
+    }
+    eprintln("usage: python3 tools/forge_py.py "
+        + "[gen <out.py>]");
+    return 2;
+}

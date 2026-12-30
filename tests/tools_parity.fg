@@ -7,8 +7,9 @@
 // where bin-dir holds the built gen_font, simulate_cuda,
 // rebase_soc2, read_coredump, make_static_registry,
 // gen_specs, check_stdlib, bootstrap_check,
-// bench_compile, simulate_cu, fuzz, and interop
-// programs
+// bench_compile, simulate_cu, fuzz, interop,
+// monomorph_dump, constfold_dump, dist_train_demo,
+// and forge_py programs
 // (complexity_ratchet is pinned Python-side with a fake
 // ruff, since it needs a repo root). Optional extra
 // args: <repo-root> <python> for the tools that need
@@ -384,6 +385,82 @@ fn main() -> int {
             "interop mangle exact",
             rc == 0
             && mangled == "_ZN4demo4Calc3addEii\n");
+
+        // monomorph_dump / constfold_dump, through
+        // their internal launcher argv.
+        rc = capture(bin + "/monomorph_dump --root "
+            + root2 + " --cwd " + root2 + " --python "
+            + python2 + " --tmp " + tmp
+            + "/parity_mono -- " + root2
+            + "/examples/generics_demo.fg",
+            tmp + "/mono.txt");
+        let mono: str = read_file(tmp + "/mono.txt");
+        fails = fails + check(
+            "monomorph_dump exit 0", rc == 0);
+        fails = fails + check(
+            "monomorph_dump exact report",
+            mono == "template fn identity<T> -> 2 "
+                + "instantiation(s)\n"
+                + "  identity_int(x: int) -> int\n"
+                + "  identity_str(x: str) -> str\n"
+                + "template fn first<T> -> 1 "
+                + "instantiation(s)\n"
+                + "  first_float(xs: [float]) "
+                + "-> float\n"
+                + "template struct Pair<T, U> -> 1 "
+                + "instantiation(s)\n"
+                + "  struct Pair_int_str { first: int, "
+                + "second: str }\n"
+                + "total instantiations: 4\n");
+        rc = capture(bin + "/constfold_dump --root "
+            + root2 + " --cwd " + root2 + " --python "
+            + python2 + " --tmp " + tmp
+            + "/parity_fold -- " + root2
+            + "/examples/constfold_demo.fg",
+            tmp + "/fold.txt");
+        let fold: str = read_file(tmp + "/fold.txt");
+        fails = fails + check(
+            "constfold_dump exit 0", rc == 0);
+        fails = fails + check(
+            "constfold_dump exact count",
+            fold == "folded: 8\n");
+
+        // dist_train_demo: two worker processes over
+        // localhost TCP, exact loss/params line.
+        rc = capture(bin + "/dist_train_demo --self "
+            + bin + "/dist_train_demo --port 18799 "
+            + "--token paritytoken --tmp " + tmp
+            + "/parity_dt -- --rounds 10",
+            tmp + "/dist_train.txt");
+        let dist_train: str = read_file(
+            tmp + "/dist_train.txt");
+        fails = fails + check(
+            "dist_train_demo exit 1 at 10 rounds",
+            rc == 1);
+        fails = fails + check(
+            "dist_train_demo exact output",
+            dist_train == "workers=2 rounds=10 loss "
+                + "179.5000 -> 3.512039 params "
+                + "w=2.6279 b=0.6333\nFAILED\n");
+
+        // forge_py: generated module shape and the
+        // script no-op.
+        rc = capture(bin + "/forge_py gen " + tmp
+            + "/forge_py_gen.py", tmp + "/forge_py.txt");
+        let forge_py_gen: str = read_file(
+            tmp + "/forge_py_gen.py");
+        fails = fails + check(
+            "forge_py gen exit 0", rc == 0);
+        fails = fails + check(
+            "forge_py generated module shape",
+            count_char(forge_py_gen, "\n") == 246
+            && contains(forge_py_gen, "class ForgeLib:")
+            && contains(forge_py_gen,
+                        "def call_str_array_out"));
+        rc = capture(bin + "/forge_py",
+                     tmp + "/forge_py_noop.txt");
+        fails = fails + check(
+            "forge_py no-op exit 0", rc == 0);
     }
 
     if fails == 0 {

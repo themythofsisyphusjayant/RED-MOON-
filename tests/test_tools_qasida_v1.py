@@ -3,7 +3,8 @@
 gen_font, simulate_cuda, rebase_soc2, read_coredump,
 make_static_registry, gen_specs, check_stdlib,
 bootstrap_check, bench_compile, simulate_cu, fuzz,
-interop, and complexity_ratchet are
+interop, monomorph_dump, constfold_dump,
+dist_train_demo, forge_py, and complexity_ratchet are
 implemented in Qasida (forge_lang/tools_qasida/*.fg);
 the tools/*.py files are thin launchers (the named
 Python exception). This is the minimal harness
@@ -36,6 +37,8 @@ TOOLS = ["gen_font", "simulate_cuda", "rebase_soc2",
          "gen_specs", "check_stdlib",
          "bootstrap_check", "bench_compile",
          "simulate_cu", "fuzz", "interop",
+         "monomorph_dump", "constfold_dump",
+         "dist_train_demo", "forge_py",
          "complexity_ratchet"]
 
 # sha256 of the pre-migration `python3 tools/gen_font.py`
@@ -94,6 +97,10 @@ def main():
         "simulate_cu": "_forge_g",
         "fuzz": "fuzz done",
         "interop": "cb_trampoline",
+        "monomorph_dump": "total instantiations",
+        "constfold_dump": "folded: ",
+        "dist_train_demo": "ALL PASS",
+        "forge_py": "ForgeIntArray",
     }
     for name in TOOLS:
         with open(os.path.join(REPO, "tools", name + ".py"),
@@ -873,6 +880,214 @@ def main():
                   '    "gamma2"\n  ],\n'
                   '  "version": "1.0"\n}\n'),
               f"rc={r.returncode} out={r.stdout!r}")
+
+
+        # monomorph_dump: exact report and usage.
+        r = run_tool("monomorph_dump", [os.path.join(
+            REPO, "examples", "generics_demo.fg")])
+        check("monomorph_dump exact report",
+              r.returncode == 0 and r.stdout == (
+                  "template fn identity<T> -> 2 "
+                  "instantiation(s)\n"
+                  "  identity_int(x: int) -> int\n"
+                  "  identity_str(x: str) -> str\n"
+                  "template fn first<T> -> 1 "
+                  "instantiation(s)\n"
+                  "  first_float(xs: [float]) -> float\n"
+                  "template struct Pair<T, U> -> 1 "
+                  "instantiation(s)\n"
+                  "  struct Pair_int_str { first: int, "
+                  "second: str }\n"
+                  "total instantiations: 4\n"),
+              f"rc={r.returncode} out={r.stdout!r} "
+              f"err={r.stderr[:200]}")
+        r = run_tool("monomorph_dump", [])
+        check("monomorph_dump usage exit 2",
+              r.returncode == 2 and r.stdout == (
+                  "Monomorphization dump (Top-500 #407).\n"
+                  "\n"
+                  "Qasida generics are monomorphized: the "
+                  "checker appends one\n"
+                  "concrete function/struct per "
+                  "instantiation (identity_int,\n"
+                  "identity_str, Pair_int_str, ...) and "
+                  "codegen emits each as an\n"
+                  "ordinary specialized definition \u2014 "
+                  "no boxing, no dictionary\n"
+                  "passing, no runtime type dispatch. "
+                  "This tool proves it for a\n"
+                  "program: it checks the program and "
+                  "lists every generic template\n"
+                  "with the concrete instantiations the "
+                  "checker produced.\n"
+                  "\n"
+                  "Usage: python3 tools/monomorph_dump.py "
+                  "<program.fg>\n\n"),
+              f"rc={r.returncode} out={r.stdout[:120]!r}")
+        mono_prog = os.path.join(td, "mono.fg")
+        with open(mono_prog, "w", encoding="utf-8") as f:
+            f.write("fn sink<T>(x: T) { println(x); }\n"
+                    "fn wrap<T>(b: [T]) -> [T] "
+                    "{ return b; }\n"
+                    "fn main() { sink(1); "
+                    "println(wrap([\"t\"])); }\n")
+        r = run_tool("monomorph_dump", [mono_prog])
+        check("monomorph_dump void and array types",
+              r.returncode == 0 and r.stdout == (
+                  "template fn sink<T> -> 1 "
+                  "instantiation(s)\n"
+                  "  sink_int(x: int) -> void\n"
+                  "template fn wrap<T> -> 1 "
+                  "instantiation(s)\n"
+                  "  wrap_str(b: [str]) -> [str]\n"
+                  "total instantiations: 2\n"),
+              f"rc={r.returncode} out={r.stdout!r}")
+
+        # constfold_dump: exact counts and usage,
+        # including the original walk quirks
+        # (struct-literal fields and match arms are
+        # not folded) and the no-fold overflow /
+        # div-by-zero / shift / non-finite rules.
+        r = run_tool("constfold_dump", [os.path.join(
+            REPO, "examples", "constfold_demo.fg")])
+        check("constfold_dump demo count",
+              r.returncode == 0
+              and r.stdout == "folded: 8\n",
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_tool("constfold_dump", [])
+        check("constfold_dump usage exit 2",
+              r.returncode == 2 and r.stdout == (
+                  "Constant-folding dump (Top-500 "
+                  "#410).\n\n"
+                  "Checks a program, runs "
+                  "forge_lang.constfold.fold_constants, "
+                  "and\n"
+                  "reports how many constant expressions "
+                  "were evaluated at compile\n"
+                  "time. With QASIDA_CONST_FOLD=1 the "
+                  "same pass runs inside\n"
+                  "compile_file before codegen.\n\n"
+                  "Usage: python3 "
+                  "tools/constfold_dump.py "
+                  "<program.fg>\n\n"),
+              f"rc={r.returncode} out={r.stdout[:120]!r}")
+        fold_prog = os.path.join(td, "fold.fg")
+        with open(fold_prog, "w", encoding="utf-8") as f:
+            f.write(
+                "struct P { x: int; y: int; }\n"
+                "fn main() {\n"
+                "    let xs: [int] = [1 + 2, 3 * 4];\n"
+                "    let p: P = P { x: 5 - 2, "
+                "y: 6 / 2 };\n"
+                "    match xs[0] {\n"
+                "        3 => { println(4 + 5); }\n"
+                "        _ => { println(6 + 7); }\n"
+                "    }\n"
+                "    let a: int = "
+                "9223372036854775807 + 1;\n"
+                "    let b: int = 10 / 0;\n"
+                "    let c: bool = false && "
+                "(1 + 2 == 3);\n"
+                "    println(xs, p.x, a, b, c);\n"
+                "}\n")
+        r = run_tool("constfold_dump", [fold_prog])
+        check("constfold_dump quirks and no-fold rules",
+              r.returncode == 0
+              and r.stdout == "folded: 5\n",
+              f"rc={r.returncode} out={r.stdout!r} "
+              f"err={r.stderr[:200]}")
+
+        # dist_train_demo: exact loss/params lines at
+        # several round counts (bit-exact float
+        # transport), and the invalid-rounds error.
+        for rounds, want, want_rc in (
+                ("0", "workers=2 rounds=0 loss 179.5000 "
+                 "-> 179.500000 params w=0.0000 "
+                 "b=0.0000\nFAILED\n", 1),
+                ("1", "workers=2 rounds=1 loss 179.5000 "
+                 "-> 121.052500 params w=5.6000 "
+                 "b=1.1500\nFAILED\n", 1),
+                ("10", "workers=2 rounds=10 loss 179.5000 "
+                 "-> 3.512039 params w=2.6279 "
+                 "b=0.6333\nFAILED\n", 1),
+                (None, "workers=2 rounds=200 loss "
+                 "179.5000 -> 0.000000 params w=3.0002 "
+                 "b=0.9989\nALL PASS\n", 0)):
+            args = [] if rounds is None else [
+                "--rounds", rounds]
+            r = run_tool("dist_train_demo", args)
+            check(f"dist_train_demo rounds={rounds} exact",
+                  r.returncode == want_rc
+                  and r.stdout == want,
+                  f"rc={r.returncode} out={r.stdout!r} "
+                  f"err={r.stderr[:200]}")
+        r = run_tool("dist_train_demo",
+                     ["--rounds", "many"])
+        check("dist_train_demo invalid rounds",
+              r.returncode == 1 and r.stdout == ""
+              and r.stderr == (
+                  "dist_train_demo: invalid --rounds "
+                  "value: many\n"),
+              f"rc={r.returncode} err={r.stderr!r}")
+
+        # forge_py: generated module byte-identical to
+        # the pre-migration file (sha256), script
+        # no-op, and the import surface against built
+        # shared libraries.
+        gen_out = os.path.join(td, "forge_py_gen.py")
+        r = run_tool("forge_py", ["gen", gen_out])
+        with open(gen_out, "rb") as f:
+            gen_sha = hashlib.sha256(f.read()).hexdigest()
+        check("forge_py generated module exact",
+              r.returncode == 0 and r.stdout == ""
+              and gen_sha == (
+                  "96fbd93ab5f931d5751a409ad639ae8f"
+                  "9c2c0ec5367e570ddcb6137b6d5b2837"),
+              f"rc={r.returncode} sha={gen_sha}")
+        r = run_tool("forge_py", [])
+        check("forge_py script no-op",
+              r.returncode == 0 and r.stdout == ""
+              and r.stderr == "",
+              f"rc={r.returncode} out={r.stdout!r}")
+        lib1 = os.path.join(td, "libforge.so")
+        lib2 = os.path.join(td, "libforge2.so")
+        for src_name, out_path in (
+                ("lib.fg", lib1), ("lib2.fg", lib2)):
+            subprocess.run(
+                [sys.executable,
+                 os.path.join(REPO, "forge.py"), "build",
+                 "--shared",
+                 os.path.join(REPO, "examples",
+                              "py_interop", src_name),
+                 "-o", out_path],
+                cwd=REPO, capture_output=True, text=True,
+                check=True)
+        import ctypes as _ctypes
+        from tools.forge_py import ForgeLib
+        flib = ForgeLib(lib1)
+        flib2 = ForgeLib(lib2)
+
+        class _Point(_ctypes.Structure):
+            _fields_ = [("x", _ctypes.c_longlong),
+                        ("y", _ctypes.c_longlong)]
+
+        check("forge_py import surface calls",
+              flib.call_int("add", 40, 2) == 42
+              and flib.call_bool("is_even", 4) is True
+              and flib.call_bool("is_even", 5) is False
+              and flib2.call_int_array(
+                  "sum_arr", [1, 2, 3]) == 6
+              and flib2.call_int_array_out(
+                  "double_arr", [1, 2, 3]) == [2, 4, 6]
+              and flib2.call_struct(
+                  "point_sum", _Point, _Point(3, 4)) == 7)
+        try:
+            ForgeLib(os.path.join(td, "missing.so"))
+            missing_raised = False
+        except FileNotFoundError:
+            missing_raised = True
+        check("forge_py missing library raises",
+              missing_raised)
 
         # Qasida-side parity program.
         bin_dir = os.path.join(td, "bin")

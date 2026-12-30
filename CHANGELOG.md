@@ -8,6 +8,32 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The remaining `tools/` scripts are now implemented
+  in Qasida: `tools/forge_py.py` (246 to 70 launcher
+  lines; `forge_lang/tools_qasida/forge_py.fg`
+  generates the ctypes binding module
+  byte-identically and the launcher loads it on
+  import, so `from tools.forge_py import ForgeLib` is
+  unchanged), `tools/dist_train_demo.py` (105 to 61;
+  coordinator and two worker processes over localhost
+  TCP, exact sign/exponent/mantissa float transport),
+  `tools/monomorph_dump.py` (63 to 51; grouping and
+  reporting over the compiler's expand view), and
+  `tools/constfold_dump.py` (26 to 51; fold counting
+  over the expand view, original walk quirks
+  preserved) -- net 207 fewer Python lines across the
+  four. Parity: reports, usage docs, fold counts, and
+  dist-train loss/params lines are byte-identical on
+  the pinned cases, and the generated forge_py module
+  is sha256-identical, all pinned in
+  `tests/test_tools_qasida_v1.py` plus
+  `tests/tools_parity.fg` Qasida-side. Named
+  exceptions left in Python:
+  `tools/prepare_tinystories.py` (network fetch) and
+  `tools/import_torch_weights.py` (the `.pt` branch
+  needs torch). Limits are listed in
+  `docs/TOOLS_QASIDA_MIGRATION.md`.
+
 - `tools/interop.py` is now implemented in Qasida
   (`forge_lang/tools_qasida/interop.fg`): every
   interop shim generator (C++, embedded CPython,

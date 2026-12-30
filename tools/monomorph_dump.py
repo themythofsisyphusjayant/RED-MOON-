@@ -1,63 +1,51 @@
 #!/usr/bin/env python3
 """Monomorphization dump (Top-500 #407).
 
-Qasida generics are monomorphized: the checker appends one
-concrete function/struct per instantiation (identity_int,
-identity_str, Pair_int_str, ...) and codegen emits each as an
-ordinary specialized definition — no boxing, no dictionary
-passing, no runtime type dispatch. This tool proves it for a
-program: it checks the program and lists every generic template
-with the concrete instantiations the checker produced.
+Launcher only (the named Python exception): the
+implementation is Qasida,
+``forge_lang/tools_qasida/monomorph_dump.fg``
+(template/instantiation grouping and reporting live there). This module builds/caches that
+program via the shared bootstrap launcher and forwards
+the values Qasida cannot read itself (repo root, cwd,
+the Python interpreter for the reference compiler, a
+scratch file) plus argv; it holds no tool logic.
 
 Usage: python3 tools/monomorph_dump.py <program.fg>
 """
+
 import os
+import subprocess
 import sys
+import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
-from forge_lang.checker import check, make_target
-from forge_lang.compiler import load_program
+from forge_lang.bootstrap_launcher import cached_binary, raise_stack
 
 
-def dump(path):
-    program = load_program(path)
-    check(program, target=make_target("native"))
-    templates = [fn for fn in program.funcs
-                 if getattr(fn, "type_params", None)]
-    concrete = [fn for fn in program.funcs
-                if not getattr(fn, "type_params", None)]
-    lines = []
-    total = 0
-    for tpl in templates:
-        insts = [fn for fn in concrete
-                 if fn.name.startswith(tpl.name + "_")]
-        total += len(insts)
-        lines.append(f"template fn {tpl.name}<{', '.join(tpl.type_params)}>"
-                     f" -> {len(insts)} instantiation(s)")
-        for fn in insts:
-            params = ", ".join(f"{n}: {t}" for n, t in fn.params)
-            lines.append(f"  {fn.name}({params}) -> {fn.ret}")
-    struct_templates = [sd for sd in (program.structs or [])
-                        if getattr(sd, "type_params", None)]
-    concrete_structs = [sd for sd in (program.structs or [])
-                        if not getattr(sd, "type_params", None)]
-    for tpl in struct_templates:
-        insts = [sd for sd in concrete_structs
-                 if sd.name.startswith(tpl.name + "_")]
-        total += len(insts)
-        lines.append(f"template struct {tpl.name}"
-                     f"<{', '.join(tpl.type_params)}>"
-                     f" -> {len(insts)} instantiation(s)")
-        for sd in insts:
-            fields = ", ".join(f"{n}: {t}" for n, t in sd.fields)
-            lines.append(f"  struct {sd.name} {{ {fields} }}")
-    lines.append(f"total instantiations: {total}")
-    return lines
+def main():
+    try:
+        binary = cached_binary("monomorph_dump")
+    except OSError as e:
+        print(f"monomorph_dump: {e}", file=sys.stderr)
+        return 1
+    fd, tmp = tempfile.mkstemp(prefix="qasida-monomorph_dump-")
+    os.close(fd)
+    cmd = [binary, "--root", ROOT, "--cwd", os.getcwd(),
+           "--python", sys.executable,
+           "--tmp", tmp, "--", *sys.argv[1:]]
+    raise_stack()
+    try:
+        return subprocess.run(cmd, check=False).returncode
+    finally:
+        for suffix in ("", ".out", ".err", ".expand"):
+            try:
+                os.unlink(tmp + suffix)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print(__doc__)
-        sys.exit(2)
-    print("\n".join(dump(sys.argv[1])))
+    raise SystemExit(main())

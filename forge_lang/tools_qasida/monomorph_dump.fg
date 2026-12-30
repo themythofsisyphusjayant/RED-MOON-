@@ -1,0 +1,687 @@
+// tools/monomorph_dump.py, in Qasida: monomorphization
+// dump (Top-500 #407).
+//
+// Qasida generics are monomorphized: the checker appends
+// one concrete function/struct per instantiation
+// (identity_int, identity_str, Pair_int_str, ...) and
+// codegen emits each as an ordinary specialized
+// definition. This tool proves it for a program: it
+// checks the program and lists every generic template
+// with the concrete instantiations the checker produced.
+//
+// The checking and instantiation are the compiler's own:
+// this program runs the reference compiler's
+// `expand` desugared view (re-applying the fn-main
+// gate the Python original's in-process check had), in which generic templates
+// and their checker-produced instantiations appear as
+// ordinary declarations. Template/instantiation
+// grouping (the original's name-prefix rule), parameter
+// and field rendering, ordering, and the report live
+// here.
+//
+// The Python side (tools/monomorph_dump.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap launcher
+// and forwards the values Qasida cannot read itself
+// (repo root, cwd, the Python interpreter for the
+// reference compiler, a scratch file) plus argv.
+//
+// Usage: python3 tools/monomorph_dump.py <program.fg>
+//
+// Internal argv (from the launcher):
+//   monomorph_dump --root DIR --cwd DIR --python PY
+//       --tmp FILE -- [user argv...]
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    if len(sub) == 0 { return 0; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn is_ws(c: str) -> bool {
+    return c == " " || c == "\t" || c == "\r"
+        || c == "\n";
+}
+
+fn trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b && is_ws(substr(s, a, 1)) { a = a + 1; }
+    while b > a && is_ws(substr(s, b - 1, 1)) {
+        b = b - 1;
+    }
+    return substr(s, a, b - a);
+}
+
+// Collapse every whitespace run to one space (the
+// expand view is formatter-canonical already; this only
+// normalises line joins).
+fn squash_ws(s: str) -> str {
+    let mut out: str = "";
+    let mut pending: bool = false;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if is_ws(c) {
+            pending = len(out) > 0;
+        } else {
+            if pending { out = out + " "; }
+            pending = false;
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn is_ident_start(c: str) -> bool {
+    return contains_str(
+        "abcdefghijklmnopqrstuvwxyz"
+        + "ABCDEFGHIJKLMNOPQRSTUVWXYZ_", c);
+}
+
+fn is_ident_char(c: str) -> bool {
+    return is_ident_start(c)
+        || contains_str("0123456789", c);
+}
+
+fn contains_str(hay: str, needle: str) -> bool {
+    return find_sub(hay, needle) >= 0;
+}
+
+// Read an identifier starting at i; returns it and the
+// caller re-derives the end from its length.
+fn read_ident(s: str, i: int) -> str {
+    let mut j: int = i;
+    while j < len(s) && is_ident_char(substr(s, j, 1)) {
+        j = j + 1;
+    }
+    return substr(s, i, j - i);
+}
+
+fn skip_ws(s: str, i: int) -> int {
+    let mut j: int = i;
+    while j < len(s) && is_ws(substr(s, j, 1)) {
+        j = j + 1;
+    }
+    return j;
+}
+
+// Index just past the bracket matching s[i] (one of
+// <([ {), honouring nesting of every bracket kind and
+// string literals; -1 if unbalanced.
+fn match_bracket(s: str, i: int) -> int {
+    let mut depth: int = 0;
+    let mut instr: bool = false;
+    let mut j: int = i;
+    while j < len(s) {
+        let c: str = substr(s, j, 1);
+        if instr {
+            if c == "\\" { j = j + 2; continue; }
+            if c == "\"" { instr = false; }
+        } else if c == "\"" {
+            instr = true;
+        } else if c == "<" || c == "(" || c == "["
+            || c == "{" {
+            depth = depth + 1;
+        } else if c == ">" || c == ")" || c == "]"
+            || c == "}" {
+            depth = depth - 1;
+            if depth == 0 { return j + 1; }
+            if depth < 0 { return 0 - 1; }
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+// Split on top-level commas (bracket depth 0, outside
+// strings). Empty pieces are dropped.
+fn split_top(s: str) -> [str] {
+    let mut out: [str] = [];
+    let mut depth: int = 0;
+    let mut instr: bool = false;
+    let mut start: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if instr {
+            if c == "\\" { i = i + 2; continue; }
+            if c == "\"" { instr = false; }
+        } else if c == "\"" {
+            instr = true;
+        } else if c == "<" || c == "(" || c == "["
+            || c == "{" {
+            depth = depth + 1;
+        } else if c == ">" || c == ")" || c == "]"
+            || c == "}" {
+            depth = depth - 1;
+        } else if c == "," && depth == 0 {
+            let piece: str = trim_ws(
+                substr(s, start, i - start));
+            if piece != "" { push(out, piece); }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    let last: str = trim_ws(substr(s, start, len(s) - start));
+    if last != "" { push(out, last); }
+    return out;
+}
+
+// First top-level occurrence of `needle` (a single
+// character), or -1.
+fn find_top(s: str, needle: str) -> int {
+    let mut depth: int = 0;
+    let mut instr: bool = false;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if instr {
+            if c == "\\" { i = i + 2; continue; }
+            if c == "\"" { instr = false; }
+        } else if c == "\"" {
+            instr = true;
+        } else if c == needle && depth == 0 {
+            return i;
+        } else if c == "<" || c == "(" || c == "["
+            || c == "{" {
+            depth = depth + 1;
+        } else if c == ">" || c == ")" || c == "]"
+            || c == "}" {
+            depth = depth - 1;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+// Render one parameter as the original did from its
+// (name, type) tuple: "name: type". A default value and
+// a leading `mut` are not part of the tuple.
+fn render_param(p: str) -> str {
+    let mut s: str = trim_ws(p);
+    if starts_with(s, "mut ") {
+        s = trim_ws(substr(s, 4, len(s) - 4));
+    }
+    let eq: int = find_top(s, "=");
+    if eq >= 0 { s = trim_ws(substr(s, 0, eq)); }
+    let colon: int = find_top(s, ":");
+    if colon < 0 { return squash_ws(s); }
+    let name: str = trim_ws(substr(s, 0, colon));
+    let typ: str = squash_ws(
+        substr(s, colon + 1, len(s) - colon - 1));
+    return name + ": " + typ;
+}
+
+fn render_params(inner: str) -> str {
+    let parts: [str] = split_top(inner);
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(parts) {
+        if i > 0 { out = out + ", "; }
+        out = out + render_param(parts[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+// Type-parameter names from the inside of <...>: each
+// entry may carry a bound ("T: Trait"); the original
+// joined the bare names.
+fn render_type_params(inner: str) -> str {
+    let parts: [str] = split_top(inner);
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(parts) {
+        if i > 0 { out = out + ", "; }
+        let mut p: str = parts[i];
+        let colon: int = find_top(p, ":");
+        if colon >= 0 { p = substr(p, 0, colon); }
+        out = out + trim_ws(p);
+        i = i + 1;
+    }
+    return out;
+}
+
+struct Decl {
+    name: str;
+    type_params: str;
+    detail: str;
+}
+
+struct Decls {
+    fn_templates: [Decl];
+    fn_concrete: [Decl];
+    struct_templates: [Decl];
+    struct_concrete: [Decl];
+}
+
+// Brace delta of one line, ignoring strings/comments.
+fn brace_delta(s: str) -> int {
+    let mut d: int = 0;
+    let mut instr: bool = false;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if instr {
+            if c == "\\" { i = i + 2; continue; }
+            if c == "\"" { instr = false; }
+        } else if c == "\"" {
+            instr = true;
+        } else if c == "/" && i + 1 < len(s)
+            && substr(s, i + 1, 1) == "/" {
+            break;
+        } else if c == "{" {
+            d = d + 1;
+        } else if c == "}" {
+            d = d - 1;
+        }
+        i = i + 1;
+    }
+    return d;
+}
+
+// Parse one fn header line (already trimmed, starting
+// "fn " or "extern fn "). detail is "(params) -> ret"
+// exactly as the original rendered a concrete fn.
+fn parse_fn_header(line: str) -> Decl {
+    let mut i: int = 0;
+    if starts_with(line, "extern ") { i = 7; }
+    i = i + 3;
+    i = skip_ws(line, i);
+    let name: str = read_ident(line, i);
+    i = i + len(name);
+    i = skip_ws(line, i);
+    let mut type_params: str = "";
+    if i < len(line) && substr(line, i, 1) == "<" {
+        let end: int = match_bracket(line, i);
+        if end > i {
+            type_params = render_type_params(
+                substr(line, i + 1, end - i - 2));
+            i = end;
+        }
+    }
+    i = skip_ws(line, i);
+    let mut params: str = "";
+    if i < len(line) && substr(line, i, 1) == "(" {
+        let end2: int = match_bracket(line, i);
+        if end2 > i {
+            params = render_params(
+                substr(line, i + 1, end2 - i - 2));
+            i = end2;
+        }
+    }
+    let rest: str = trim_ws(substr(line, i, len(line) - i));
+    let mut ret: str = "void";
+    if starts_with(rest, "->") {
+        let mut tail: str = trim_ws(
+            substr(rest, 2, len(rest) - 2));
+        // Cut at the body brace or a trailing clause
+        // keyword the original never rendered.
+        let brace: int = find_top(tail, "{");
+        if brace >= 0 {
+            tail = trim_ws(substr(tail, 0, brace));
+        }
+        let clauses: [str] = [" fails", " needs",
+            " effects", " requires", " ensures",
+            " where"];
+        let mut ci: int = 0;
+        while ci < len(clauses) {
+            let at: int = find_sub(tail, clauses[ci]);
+            if at >= 0 {
+                tail = trim_ws(substr(tail, 0, at));
+            }
+            ci = ci + 1;
+        }
+        if ends_with(tail, ";") {
+            tail = trim_ws(substr(tail, 0, len(tail) - 1));
+        }
+        if tail != "" { ret = squash_ws(tail); }
+    }
+    return Decl { name: name, type_params: type_params,
+                  detail: "(" + params + ") -> " + ret };
+}
+
+// Parse the expand view's top-level declarations.
+// Struct bodies are collected line by line until the
+// closing brace; every other top-level block (fn
+// bodies, impl/trait/enum) is skipped by brace depth.
+fn parse_decls(text: str) -> Decls {
+    let mut fn_templates: [Decl] = [];
+    let mut fn_concrete: [Decl] = [];
+    let mut struct_templates: [Decl] = [];
+    let mut struct_concrete: [Decl] = [];
+    let lines: [str] = split(text, "\n");
+    let mut depth: int = 0;
+    let mut in_struct: bool = false;
+    let mut struct_name: str = "";
+    let mut struct_params: str = "";
+    let mut struct_fields: [str] = [];
+    let mut i: int = 0;
+    while i < len(lines) {
+        let raw: str = lines[i];
+        let line: str = trim_ws(raw);
+        if in_struct {
+            if depth == 1 && starts_with(line, "}") {
+                let mut fields: str = "";
+                let mut fi: int = 0;
+                while fi < len(struct_fields) {
+                    if fi > 0 { fields = fields + ", "; }
+                    fields = fields + struct_fields[fi];
+                    fi = fi + 1;
+                }
+                let d: Decl = Decl {
+                    name: struct_name,
+                    type_params: struct_params,
+                    detail: fields };
+                if struct_params != "" {
+                    push(struct_templates, d);
+                } else {
+                    push(struct_concrete, d);
+                }
+                in_struct = false;
+                depth = 0;
+            } else if depth == 1 && line != ""
+                && !starts_with(line, "//") {
+                let mut f: str = line;
+                if ends_with(f, ";") {
+                    f = substr(f, 0, len(f) - 1);
+                }
+                push(struct_fields, render_param(f));
+                depth = depth + brace_delta(raw);
+            } else {
+                depth = depth + brace_delta(raw);
+                if depth < 1 { depth = 1; }
+            }
+            i = i + 1;
+            continue;
+        }
+        if depth == 0 && (starts_with(line, "fn ")
+            || starts_with(line, "extern fn ")) {
+            let d2: Decl = parse_fn_header(line);
+            if d2.type_params != "" {
+                push(fn_templates, d2);
+            } else {
+                push(fn_concrete, d2);
+            }
+        } else if depth == 0
+            && starts_with(line, "struct ") {
+            let mut j: int = skip_ws(line, 7);
+            struct_name = read_ident(line, j);
+            j = j + len(struct_name);
+            j = skip_ws(line, j);
+            struct_params = "";
+            if j < len(line)
+                && substr(line, j, 1) == "<" {
+                let end: int = match_bracket(line, j);
+                if end > j {
+                    struct_params = render_type_params(
+                        substr(line, j + 1, end - j - 2));
+                    j = end;
+                }
+            }
+            struct_fields = [];
+            if find_sub(line, "{") >= 0
+                && find_sub(line, "}") > find_sub(line, "{")
+                && brace_delta(raw) == 0 {
+                // One-line struct: fields between braces.
+                let open: int = find_sub(line, "{");
+                let close: int = find_sub(line, "}");
+                let inner: str = substr(
+                    line, open + 1, close - open - 1);
+                let parts: [str] = split_top(
+                    trim_ws(inner));
+                let mut pi: int = 0;
+                while pi < len(parts) {
+                    let mut f2: str = trim_ws(parts[pi]);
+                    if ends_with(f2, ";") {
+                        f2 = substr(f2, 0, len(f2) - 1);
+                    }
+                    if f2 != "" {
+                        push(struct_fields,
+                             render_param(f2));
+                    }
+                    pi = pi + 1;
+                }
+                let mut fields2: str = "";
+                let mut fi2: int = 0;
+                while fi2 < len(struct_fields) {
+                    if fi2 > 0 {
+                        fields2 = fields2 + ", ";
+                    }
+                    fields2 = fields2
+                        + struct_fields[fi2];
+                    fi2 = fi2 + 1;
+                }
+                let d3: Decl = Decl {
+                    name: struct_name,
+                    type_params: struct_params,
+                    detail: fields2 };
+                if struct_params != "" {
+                    push(struct_templates, d3);
+                } else {
+                    push(struct_concrete, d3);
+                }
+            } else {
+                in_struct = true;
+                depth = brace_delta(raw);
+                if depth < 1 { depth = 1; }
+            }
+            i = i + 1;
+            continue;
+        }
+        depth = depth + brace_delta(raw);
+        if depth < 0 { depth = 0; }
+        i = i + 1;
+    }
+    return Decls { fn_templates: fn_templates,
+                   fn_concrete: fn_concrete,
+                   struct_templates: struct_templates,
+                   struct_concrete: struct_concrete };
+}
+
+fn usage() -> str {
+    return "Monomorphization dump (Top-500 #407).\n"
+        + "\n"
+        + "Qasida generics are monomorphized: the checker appends one\n"
+        + "concrete function/struct per instantiation (identity_int,\n"
+        + "identity_str, Pair_int_str, ...) and codegen emits each as an\n"
+        + "ordinary specialized definition — no boxing, no dictionary\n"
+        + "passing, no runtime type dispatch. This tool proves it for a\n"
+        + "program: it checks the program and lists every generic template\n"
+        + "with the concrete instantiations the checker produced.\n"
+        + "\n"
+        + "Usage: python3 tools/monomorph_dump.py <program.fg>\n";
+}
+
+fn compiler_cmd(root: str, python: str, sub: str,
+                path: str, tmp: str,
+                out_suffix: str) -> str {
+    return "PYTHONPATH=" + shell_quote(root) + " "
+        + shell_quote(python) + " -c "
+        + shell_quote("import sys; "
+            + "from forge_lang.cli import main; "
+            + "raise SystemExit(main(sys.argv[1:]))")
+        + " " + sub + " " + shell_quote(path)
+        + " > " + shell_quote(tmp + out_suffix)
+        + " 2> " + shell_quote(tmp + ".err");
+}
+
+// The original's in-process check required fn main;
+// expand does not, so the gate is re-applied here on
+// the expand view (top-level fn main at column 0).
+fn has_main(text: str) -> bool {
+    let lines: [str] = split(text, "\n");
+    let mut i: int = 0;
+    while i < len(lines) {
+        if starts_with(lines[i], "fn main(")
+            || starts_with(lines[i], "fn main (") {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut cwd: str = "";
+    let mut python: str = "";
+    let mut tmp: str = "";
+    let mut user: [str] = [];
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            push(user, a);
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python" && i + 1 < len(argv) {
+            python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user, a);
+        }
+        i = i + 1;
+    }
+    if len(user) != 1 {
+        println(usage());
+        return 2;
+    }
+    let mut path: str = user[0];
+    if cwd != "" && !starts_with(path, "/") {
+        path = join_path(cwd, path);
+    }
+    if !file_exists(path) || is_dir(path) {
+        eprintln("monomorph_dump: cannot read "
+            + user[0]);
+        return 1;
+    }
+    // The original checked in-process (fn main
+    // required); the reference compiler's check is the
+    // same gate.
+    let mut rc: int = run_command(compiler_cmd(root, python,
+        "expand", path, tmp, ".expand"));
+    if rc != 0 {
+        let mut msg2: str = "";
+        if file_exists(tmp + ".err") {
+            msg2 = trim_ws(read_file(tmp + ".err"));
+        }
+        if msg2 == "" { msg2 = "expand failed"; }
+        eprintln("monomorph_dump: " + msg2);
+        return 1;
+    }
+    let expanded: str = read_file(tmp + ".expand");
+    if !has_main(expanded) {
+        eprintln("monomorph_dump: a Forge program "
+            + "must define fn main()");
+        return 1;
+    }
+    let decls: Decls = parse_decls(expanded);
+    let mut total: int = 0;
+    let mut ti: int = 0;
+    while ti < len(decls.fn_templates) {
+        let tpl: Decl = decls.fn_templates[ti];
+        let prefix: str = tpl.name + "_";
+        let mut count: int = 0;
+        let mut ci: int = 0;
+        while ci < len(decls.fn_concrete) {
+            if starts_with(decls.fn_concrete[ci].name,
+                           prefix) {
+                count = count + 1;
+            }
+            ci = ci + 1;
+        }
+        total = total + count;
+        println("template fn " + tpl.name + "<"
+            + tpl.type_params + "> -> " + itoa(count)
+            + " instantiation(s)");
+        ci = 0;
+        while ci < len(decls.fn_concrete) {
+            let fn_decl: Decl = decls.fn_concrete[ci];
+            if starts_with(fn_decl.name, prefix) {
+                println("  " + fn_decl.name
+                    + fn_decl.detail);
+            }
+            ci = ci + 1;
+        }
+        ti = ti + 1;
+    }
+    ti = 0;
+    while ti < len(decls.struct_templates) {
+        let tpl2: Decl = decls.struct_templates[ti];
+        let prefix2: str = tpl2.name + "_";
+        let mut count2: int = 0;
+        let mut ci2: int = 0;
+        while ci2 < len(decls.struct_concrete) {
+            if starts_with(
+                decls.struct_concrete[ci2].name,
+                prefix2) {
+                count2 = count2 + 1;
+            }
+            ci2 = ci2 + 1;
+        }
+        total = total + count2;
+        println("template struct " + tpl2.name + "<"
+            + tpl2.type_params + "> -> " + itoa(count2)
+            + " instantiation(s)");
+        ci2 = 0;
+        while ci2 < len(decls.struct_concrete) {
+            let sd: Decl = decls.struct_concrete[ci2];
+            if starts_with(sd.name, prefix2) {
+                println("  struct " + sd.name + " { "
+                    + sd.detail + " }");
+            }
+            ci2 = ci2 + 1;
+        }
+        ti = ti + 1;
+    }
+    println("total instantiations: " + itoa(total));
+    return 0;
+}

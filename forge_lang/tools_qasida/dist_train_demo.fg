@@ -1,0 +1,436 @@
+// tools/dist_train_demo.py, in Qasida: distributed
+// training demo (Top-500 #438): two worker processes.
+//
+// Synchronous data-parallel training of a 2-parameter
+// linear model (y ~= w*x + b, true w=3, b=1) across
+// two real worker processes connected by TCP sockets
+// on localhost. Each round the coordinator broadcasts
+// the parameters, each worker computes the MSE
+// gradient on its own shard and sends it back, the
+// coordinator averages the gradients (the all-reduce
+// mean, same rule as forge_lang/stdlib/disttrain.fg
+// dt_average_gradients) and applies one SGD step.
+// Loss must fall and parameters must approach (3, 1).
+//
+// Transport: Qasida's socket surface is the HTTP
+// builtins, so the wire protocol is HTTP over the
+// same localhost TCP: a worker asks
+// GET /<token>/ready/<shard>/<round> and the
+// coordinator answers with the parameters once both
+// workers are ready; the worker then sends
+// GET /<token>/grad/<shard>/<g0>/<g1> and is acked
+// once both gradients are in and the SGD step is
+// applied. Parameters and gradients travel as exact
+// sign/exponent/mantissa triples, so every double is
+// bit-identical to the Python original's JSON floats
+// and the printed loss/params match byte for byte.
+// http_listen binds all interfaces (the builtin has
+// no loopback mode), so every request must carry the
+// per-run token the launcher forwards; anything else
+// is answered 400 and ignored. Workers still connect
+// to 127.0.0.1 only.
+//
+// The Python side (tools/dist_train_demo.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap
+// launcher and forwards the values Qasida cannot read
+// itself (its own binary path for spawning workers, a
+// free port, a per-run token, a scratch prefix) plus
+// argv. Gradient, loss, averaging, SGD, formatting,
+// and reporting live here.
+//
+// Usage: python3 tools/dist_train_demo.py [--rounds N]
+//
+// Internal argv (from the launcher):
+//   dist_train_demo --self BIN --port N --token T
+//       --tmp FILE -- [user argv...]
+// Worker argv (spawned by the coordinator):
+//   dist_train_demo --worker SHARD PORT TOKEN ROUNDS
+//       TMP
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut neg: bool = false;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+// Exact double transport: sign.exponent.mantissa with
+// value = sign * (mantissa / 2^52) * 2^exponent and
+// mantissa in [2^52, 2^53). Every step is a power-of-
+// two scaling, so the round trip is bit-exact.
+fn enc_float(v: float) -> str {
+    if v == 0.0 { return "0.0.0"; }
+    let mut sign: int = 1;
+    let mut a: float = v;
+    if a < 0.0 { sign = 0 - 1; a = 0.0 - a; }
+    let mut exp: int = 0;
+    while a >= 2.0 { a = a / 2.0; exp = exp + 1; }
+    while a < 1.0 { a = a * 2.0; exp = exp - 1; }
+    let m: int = (a * 4503599627370496.0) as int;
+    return itoa(sign) + "." + itoa(exp) + "."
+        + itoa(m);
+}
+
+fn dec_float(s: str) -> float {
+    let parts: [str] = split(s, ".");
+    if len(parts) != 3 { return 0.0; }
+    let sign: int = parse_int(parts[0]);
+    let exp: int = parse_int(parts[1]);
+    let m: int = parse_int(parts[2]);
+    if m == 0 || sign == 0 { return 0.0; }
+    let mut v: float = (m as float)
+        / 4503599627370496.0;
+    let mut e: int = exp;
+    while e > 0 { v = v * 2.0; e = e - 1; }
+    while e < 0 { v = v / 2.0; e = e + 1; }
+    if sign < 0 { return 0.0 - v; }
+    return v;
+}
+
+// Python f"{v:.4f}" / f"{v:.6f}" for the magnitudes
+// this demo prints (loss and two parameters).
+fn fmt_fixed(v: float, digits: int) -> str {
+    let mut scale: float = 1.0;
+    let mut iscale: int = 1;
+    let mut i: int = 0;
+    while i < digits {
+        scale = scale * 10.0;
+        iscale = iscale * 10;
+        i = i + 1;
+    }
+    let mut neg: bool = false;
+    let mut a: float = v;
+    if a < 0.0 { neg = true; a = 0.0 - a; }
+    let rounded: int = (a * scale + 0.5) as int;
+    let int_part: int = rounded / iscale;
+    let mut frac: str = itoa(rounded % iscale);
+    while len(frac) < digits { frac = "0" + frac; }
+    let mut out: str = itoa(int_part) + "." + frac;
+    if neg { out = "-" + out; }
+    return out;
+}
+
+fn shard_xs(shard: int) -> [float] {
+    if shard == 0 { return [0.0, 1.0, 2.0, 3.0]; }
+    return [4.0, 5.0, 6.0, 7.0];
+}
+
+fn shard_ys(shard: int) -> [float] {
+    if shard == 0 { return [1.0, 4.0, 7.0, 10.0]; }
+    return [13.0, 16.0, 19.0, 22.0];
+}
+
+// Same accumulation order as the Python gradient().
+fn gradient(w: float, b: float, shard: int) -> [float] {
+    let xs: [float] = shard_xs(shard);
+    let ys: [float] = shard_ys(shard);
+    let mut g0: float = 0.0;
+    let mut g1: float = 0.0;
+    let mut i: int = 0;
+    while i < len(xs) {
+        let err: float = w * xs[i] + b - ys[i];
+        g0 = g0 + 2.0 * err * xs[i] / 4.0;
+        g1 = g1 + 2.0 * err / 4.0;
+        i = i + 1;
+    }
+    return [g0, g1];
+}
+
+fn loss(w: float, b: float) -> float {
+    let mut total: float = 0.0;
+    let mut shard: int = 0;
+    while shard < 2 {
+        let xs: [float] = shard_xs(shard);
+        let ys: [float] = shard_ys(shard);
+        let mut i: int = 0;
+        while i < len(xs) {
+            let d: float = w * xs[i] + b - ys[i];
+            total = total + d * d;
+            i = i + 1;
+        }
+        shard = shard + 1;
+    }
+    return total / 8.0;
+}
+
+fn worker(shard: int, port: int, token: str,
+          rounds: int, tmp: str) -> int {
+    let base: str = "http://127.0.0.1:" + itoa(port)
+        + "/" + token;
+    let mut round: int = 0;
+    while round < rounds {
+        let body: str = http_get(base + "/ready/"
+            + itoa(shard) + "/" + itoa(round));
+        let parts: [str] = split(body, " ");
+        let w: float = dec_float(parts[0]);
+        let b: float = dec_float(parts[1]);
+        let grad: [float] = gradient(w, b, shard);
+        let ack: str = http_get(base + "/grad/"
+            + itoa(shard) + "/" + enc_float(grad[0])
+            + "/" + enc_float(grad[1]));
+        if ack != "ok" { return 1; }
+        round = round + 1;
+    }
+    let wrote: bool = write_file(
+        tmp + ".w" + itoa(shard) + ".done", "done\n");
+    if !wrote { return 1; }
+    return 0;
+}
+
+struct Request {
+    ok: bool;
+    kind: str;
+    shard: int;
+    g0: float;
+    g1: float;
+}
+
+// Parse "GET /<token>/<kind>/<shard>[/...] HTTP/1.0".
+fn parse_request(req: str, token: str) -> Request {
+    let bad: Request = Request { ok: false, kind: "",
+        shard: 0, g0: 0.0, g1: 0.0 };
+    let parts: [str] = split(req, "/");
+    if len(parts) < 4 { return bad; }
+    if parts[1] != token { return bad; }
+    let kind: str = parts[2];
+    if kind != "ready" && kind != "grad" { return bad; }
+    let shard_text: str = split(parts[3], " ")[0];
+    if shard_text != "0" && shard_text != "1" {
+        return bad;
+    }
+    let shard: int = parse_int(shard_text);
+    if kind == "ready" {
+        return Request { ok: true, kind: kind,
+            shard: shard, g0: 0.0, g1: 0.0 };
+    }
+    if len(parts) < 6 { return bad; }
+    let g1_text: str = split(parts[5], " ")[0];
+    return Request { ok: true, kind: kind,
+        shard: shard, g0: dec_float(parts[4]),
+        g1: dec_float(g1_text) };
+}
+
+// Strict integer for --rounds; ok=false on garbage
+// (the original crashed with a traceback here).
+fn parse_rounds(s: str) -> (bool, int) {
+    if s == "" { return (false, 0); }
+    let mut i: int = 0;
+    if substr(s, 0, 1) == "-" || substr(s, 0, 1) == "+" {
+        i = 1;
+    }
+    if i >= len(s) { return (false, 0); }
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let mut digit: bool = false;
+        let mut d: int = 0;
+        while d < 10 {
+            if substr("0123456789", d, 1) == c {
+                digit = true;
+            }
+            d = d + 1;
+        }
+        if !digit { return (false, 0); }
+        i = i + 1;
+    }
+    return (true, parse_int(s));
+}
+
+fn coordinator(self_path: str, port: int, token: str,
+               tmp: str, rounds: int) -> int {
+    let listener: int = http_listen(port);
+    let mut spawn_cmd: str = "";
+    let mut shard: int = 0;
+    while shard < 2 {
+        if shard > 0 { spawn_cmd = spawn_cmd + " "; }
+        spawn_cmd = spawn_cmd + shell_quote(self_path)
+            + " --worker " + itoa(shard) + " "
+            + itoa(port) + " " + shell_quote(token)
+            + " " + itoa(rounds) + " "
+            + shell_quote(tmp)
+            + " >/dev/null 2>&1 &";
+        shard = shard + 1;
+    }
+    let spawn_rc: int = run_command(spawn_cmd);
+    if spawn_rc != 0 {
+        eprintln("dist_train_demo: cannot spawn "
+            + "workers");
+        let closed0: int = http_close(listener);
+        return 1;
+    }
+    let mut w: float = 0.0;
+    let mut b: float = 0.0;
+    let first_loss: float = loss(w, b);
+    let mut round: int = 0;
+    while round < rounds {
+        // Collect both ready requests, holding the
+        // connections so the parameter broadcast is
+        // synchronous.
+        let mut ready_fds: [int] = [0 - 1, 0 - 1];
+        let mut ready_seen: int = 0;
+        while ready_seen < 2 {
+            let client: int = http_accept(listener);
+            let req: Request = parse_request(
+                http_read_request(client), token);
+            if !req.ok || req.kind != "ready"
+                || ready_fds[req.shard] >= 0 {
+                let sent: int = http_respond_status(
+                    client, 400, "bad request");
+            } else {
+                ready_fds[req.shard] = client;
+                ready_seen = ready_seen + 1;
+            }
+        }
+        let params: str = enc_float(w) + " "
+            + enc_float(b);
+        shard = 0;
+        while shard < 2 {
+            let sent2: int = http_respond(
+                ready_fds[shard], params);
+            shard = shard + 1;
+        }
+        // Collect both gradients; ack only after the
+        // SGD step so no worker runs ahead a round.
+        let mut grad_fds: [int] = [0 - 1, 0 - 1];
+        let mut grad0: [float] = [0.0, 0.0];
+        let mut grad1: [float] = [0.0, 0.0];
+        let mut grad_seen: int = 0;
+        while grad_seen < 2 {
+            let client2: int = http_accept(listener);
+            let req2: Request = parse_request(
+                http_read_request(client2), token);
+            if !req2.ok || req2.kind != "grad"
+                || grad_fds[req2.shard] >= 0 {
+                let sent3: int = http_respond_status(
+                    client2, 400, "bad request");
+            } else {
+                grad_fds[req2.shard] = client2;
+                grad0[req2.shard] = req2.g0;
+                grad1[req2.shard] = req2.g1;
+                grad_seen = grad_seen + 1;
+            }
+        }
+        let avg0: float = (grad0[0] + grad0[1]) / 2.0;
+        let avg1: float = (grad1[0] + grad1[1]) / 2.0;
+        w = w - 0.05 * avg0;
+        b = b - 0.05 * avg1;
+        shard = 0;
+        while shard < 2 {
+            let sent4: int = http_respond(
+                grad_fds[shard], "ok");
+            shard = shard + 1;
+        }
+        round = round + 1;
+    }
+    // Workers write a done file after their final ack
+    // (immediately when rounds <= 0).
+    let mut waited: int = 0;
+    while waited < 600 {
+        if file_exists(tmp + ".w0.done")
+            && file_exists(tmp + ".w1.done") {
+            break;
+        }
+        let slept: int = run_command("sleep 0.05");
+        waited = waited + 1;
+    }
+    let closed: int = http_close(listener);
+    let final_loss: float = loss(w, b);
+    println("workers=2 rounds=" + itoa(rounds)
+        + " loss " + fmt_fixed(first_loss, 4)
+        + " -> " + fmt_fixed(final_loss, 6)
+        + " params w=" + fmt_fixed(w, 4)
+        + " b=" + fmt_fixed(b, 4));
+    let mut dw: float = w - 3.0;
+    if dw < 0.0 { dw = 0.0 - dw; }
+    let ok: bool = final_loss < first_loss * 0.01
+        && dw < 0.1;
+    if ok {
+        println("ALL PASS");
+        return 0;
+    }
+    println("FAILED");
+    return 1;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) >= 1 && argv[0] == "--worker" {
+        if len(argv) != 6 { return 2; }
+        return worker(parse_int(argv[1]),
+                      parse_int(argv[2]), argv[3],
+                      parse_int(argv[4]), argv[5]);
+    }
+    let mut self_path: str = "";
+    let mut port: int = 0;
+    let mut token: str = "";
+    let mut tmp: str = "";
+    let mut user: [str] = [];
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            push(user, a);
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--self" && i + 1 < len(argv) {
+            self_path = argv[i + 1];
+            i = i + 1;
+        } else if a == "--port" && i + 1 < len(argv) {
+            port = parse_int(argv[i + 1]);
+            i = i + 1;
+        } else if a == "--token" && i + 1 < len(argv) {
+            token = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user, a);
+        }
+        i = i + 1;
+    }
+    // The original took the first --rounds and ignored
+    // everything else.
+    let mut rounds: int = 200;
+    i = 0;
+    while i < len(user) {
+        if user[i] == "--rounds" {
+            if i + 1 >= len(user) {
+                eprintln("dist_train_demo: --rounds "
+                    + "needs a value");
+                return 1;
+            }
+            let (ok, value) = parse_rounds(user[i + 1]);
+            if !ok {
+                eprintln("dist_train_demo: invalid "
+                    + "--rounds value: " + user[i + 1]);
+                return 1;
+            }
+            rounds = value;
+            break;
+        }
+        i = i + 1;
+    }
+    return coordinator(self_path, port, token, tmp,
+                       rounds);
+}
