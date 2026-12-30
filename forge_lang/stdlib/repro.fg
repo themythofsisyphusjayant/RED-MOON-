@@ -15,7 +15,7 @@ fn rp_new() -> Repro {
     return Repro { inputs: [], outputs: [] };
 }
 
-fn rp_record(r: Repro, input: str, output: str) -> Repro {
+fn rp_record(mut r: Repro, input: str, output: str) -> Repro {
     let mut n: Repro = r;
     push(n.inputs, input);
     push(n.outputs, output);
