@@ -8,6 +8,46 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Fuzz seed 189 no longer crashes the hosted
+  compiler: a valid program with calls nested
+  85 deep segfaulted silently (rc=139, empty
+  output) in hosted emit/run while the Python
+  compiler ran it fine. Root cause: the hosted
+  codegen walk spends ~3.5 MB of stack per
+  call-nesting level at -O0 (cg_gen_expr
+  ~1.2 MB + cg_gen_call ~2.2 MB frames,
+  HCodegen threaded by value), so 75-deep
+  nesting overflowed the 256 MB entry-thread
+  stack, and the SIGSEGV handler missed it
+  because a frame larger than the remaining
+  stack faults a few KB above sp, not below.
+  Fix, in both compilers (runtime header
+  native.h and its selfhost mirror): the
+  entry thread stack is 1 GB with a
+  quartering fallback ladder (down to 16 MB,
+  then inline) so a platform that refuses
+  the full virtual reservation degrades
+  gracefully, and the handler recognises
+  fault addresses within 64 MB either side
+  of sp, so recursion past the new ceiling
+  still fails readably with exit 1. The
+  shipped hosted binary is rebuilt at -O1
+  (the documented bootstrap flags), halving
+  the codegen frames again. Regression:
+  test_hosted_stack_v1 gains 160-deep nested
+  calls (emit + run, over twice the old
+  ceiling; rc=139 before the fix);
+  test_deep_recursion_v1 builds its overflow
+  case with a 16 MB stack override, since
+  depth alone (even 100M) now fits in the
+  1 GB stack and returns normally.
+  Limit: nesting depth is still bounded by
+  stack size — roughly 4x the old ceiling
+  from the larger stack — not eliminated;
+  past it the
+  failure is a readable stack-overflow
+  error, never a silent segfault.
+
 - Typed workers and typed/string channels: `import
   "workers.fg";` adds `spawn_task(f, arg) -> Worker<T>`
   (bare fn, 0/1 int parameter, typed non-void return),

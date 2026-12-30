@@ -37,10 +37,17 @@
 /* Deep recursion must fail readably, not segfault silently
    (external review, 28 Dec 2026). A SIGSEGV handler on an
    alternate stack distinguishes stack overflow (fault address
-   just below the stack pointer) from a genuine wild access:
+   near the stack pointer) from a genuine wild access:
    overflow prints a readable error and exits 1; anything else
    re-raises with the default handler so real bugs still crash
-   visibly. Opt out with -DFORGE_NO_SEGV_HANDLER. */
+   visibly. The window extends above sp as well as below it:
+   a frame larger than the remaining stack (the hosted
+   compiler's cg_gen_call frame is over 2 MB at -O0) moves sp
+   below the guard page in one `sub`, so the first faulting
+   write lands a few KB ABOVE sp, not below it — the old
+   addr < sp test missed exactly that case and the process
+   died with a silent 139 (fuzz seed 189, 30 Dec 2026).
+   Opt out with -DFORGE_NO_SEGV_HANDLER. */
 #include <signal.h>
 #include <ucontext.h>
 static char forge_segv_altstack[65536];
@@ -57,7 +64,8 @@ static void forge_segv_handler(int sig, siginfo_t *info, void *uctx) {
 #elif defined(__aarch64__)
     sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext.sp;
 #endif
-    if (sp && addr < sp && sp - addr < (uintptr_t)64 * 1024 * 1024) {
+    if (sp && addr + (uintptr_t)64 * 1024 * 1024 >= sp
+            && addr < sp + (uintptr_t)64 * 1024 * 1024) {
         const char msg[] = "qasida: runtime error: stack overflow "
             "(recursion too deep)\n";
         ssize_t w = write(2, msg, sizeof(msg) - 1);
@@ -96,14 +104,24 @@ static void forge_install_segv_handler(void) {
    or importing strings.fg/stats.fg, segfaulted at ulimit -s 8192
    and passed at 12288). Codegen therefore emits the program entry
    as forge_qasida_main plus a thin C main that runs it on a
-   dedicated thread with a 256 MB stack (virtual; pages commit on
+   dedicated thread with a 1 GB stack (virtual; pages commit on
    use), which behaves the same on Linux, macOS and MinGW.
+   256 MB was not enough for the hosted compiler itself: its
+   recursive codegen walk spends ~3.5 MB of stack per nesting
+   level of a call expression at -O0 (cg_gen_expr ~1.2 MB +
+   cg_gen_call ~2.2 MB frames, HCodegen threaded by value), so
+   a valid program with calls nested 75 deep — fuzz seed 189
+   nests 85 — overflowed and segfaulted while the Python
+   compiler ran it fine. 1 GB raises that ceiling ~4x.
    RLIMIT_STACK is also raised best-effort so the initial thread
-   and any child processes inherit the larger limit. If thread
-   creation fails for any reason, fall back to running inline.
+   and any child processes inherit the larger limit. If a
+   platform refuses the full stack size, the size is quartered
+   and retried down to 16 MB before falling back to running
+   inline, so a huge virtual reservation can never make things
+   worse than the old fixed size.
    Override the size with -DFORGE_MAIN_STACK_BYTES=<bytes>. */
 #ifndef FORGE_MAIN_STACK_BYTES
-#define FORGE_MAIN_STACK_BYTES ((size_t)256 * 1024 * 1024)
+#define FORGE_MAIN_STACK_BYTES ((size_t)1024 * 1024 * 1024)
 #endif
 typedef int (*ForgeMainFn)(int, char **);
 typedef struct {
@@ -133,25 +151,30 @@ static int forge_run_main(ForgeMainFn fn, int argc, char **argv) {
         (void)setrlimit(RLIMIT_STACK, &rl);
     }
 #endif
-    pthread_attr_t attr;
-    if (pthread_attr_init(&attr) != 0) return fn(argc, argv);
-    if (pthread_attr_setstacksize(&attr, FORGE_MAIN_STACK_BYTES) != 0) {
-        pthread_attr_destroy(&attr);
-        return fn(argc, argv);
-    }
     ForgeMainArgs a;
     a.fn = fn;
     a.argc = argc;
     a.argv = argv;
     a.rc = 0;
-    pthread_t th;
-    if (pthread_create(&th, &attr, forge_main_thread, &a) != 0) {
+    /* Fallback ladder: try the full size, quartering down to
+       16 MB, before running inline on the caller's stack. */
+    size_t stack_bytes = FORGE_MAIN_STACK_BYTES;
+    for (;;) {
+        pthread_attr_t attr;
+        if (pthread_attr_init(&attr) != 0) break;
+        int ok = pthread_attr_setstacksize(&attr, stack_bytes) == 0;
+        pthread_t th;
+        if (ok && pthread_create(&th, &attr, forge_main_thread,
+                                 &a) == 0) {
+            pthread_attr_destroy(&attr);
+            pthread_join(th, NULL);
+            return a.rc;
+        }
         pthread_attr_destroy(&attr);
-        return fn(argc, argv);
+        if (stack_bytes <= (size_t)16 * 1024 * 1024) break;
+        stack_bytes /= 4;
     }
-    pthread_attr_destroy(&attr);
-    pthread_join(th, NULL);
-    return a.rc;
+    return fn(argc, argv);
 }
 
 static void forge_free_str(char *p);

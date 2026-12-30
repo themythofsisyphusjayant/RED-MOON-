@@ -2790,7 +2790,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                     or self.is_enum_type(pt):
                 self.owned_stack[0][pn] = pt
         # Big-stack main (30 Dec 2026): hosted entry runs on a
-        # 256 MB-stack thread via forge_run_main (runtime header);
+        # 1 GB-stack thread via forge_run_main (runtime header);
         # the default 8 MB main-thread stack segfaulted the hosted
         # compiler on nested loops with an inner if. The thin C
         # main is emitted first so tools that locate
