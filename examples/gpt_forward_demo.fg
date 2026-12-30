@@ -1,6 +1,7 @@
 // GPT forward demo (no training): one window, cross-entropy loss,
 // and the size of the autograd graph the forward pass builds.
 import "gpt.fg";
+import "copy.fg";
 import "tokenizer.fg";
 
 fn main() -> int {
@@ -25,7 +26,7 @@ fn main() -> int {
     }
     let logits: NodeVec = gpt_logits(s, x, 8, 8, 16, 12);
     println("logits =", len(logits.ids));
-    let loss: Ag = gpt_loss(logits.ag, logits.ids, y, 8, 12);
+    let loss: Ag = gpt_loss(logits.ag, copy_arr(logits.ids), y, 8, 12);
     println("loss =", loss.tape.vals[loss.last]);
     println("graph nodes =", len(loss.tape.vals));
     return 0;
