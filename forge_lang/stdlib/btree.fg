@@ -7,7 +7,7 @@ struct Bt {
     nnodes: int;
 }
 
-fn bt_add_node(tin: Bt, is_leaf: int) -> Bt {
+fn bt_add_node(mut tin: Bt, is_leaf: int) -> Bt {
     let mut t: Bt = tin;
     let mut i: int = 0;
     while i < 3 {
@@ -31,11 +31,12 @@ fn bt_new() -> Bt {
     return t;
 }
 
-fn bt_split_child(tin: Bt, parent: int, ci: int) -> Bt {
+fn bt_split_child(mut tin: Bt, parent: int, ci: int) -> Bt {
     let mut t: Bt = tin;
     let full: int = t.child[parent * 4 + ci];
     let z: int = t.nnodes;
-    t = bt_add_node(t, t.leaf[full]);
+    let leaf: int = t.leaf[full];
+    t = bt_add_node(t, leaf);
     t.keys[z * 3] = t.keys[full * 3 + 2];
     t.nkeys[z] = 1;
     if t.leaf[full] == 0 {
@@ -60,7 +61,7 @@ fn bt_split_child(tin: Bt, parent: int, ci: int) -> Bt {
     return t;
 }
 
-fn bt_insert_nonfull(tin: Bt, node: int, k: int) -> Bt {
+fn bt_insert_nonfull(mut tin: Bt, node: int, k: int) -> Bt {
     let mut t: Bt = tin;
     if t.leaf[node] == 1 {
         let mut i: int = 0;
@@ -101,7 +102,7 @@ fn bt_insert_nonfull(tin: Bt, node: int, k: int) -> Bt {
     return t;
 }
 
-fn bt_insert(tin: Bt, k: int) -> Bt {
+fn bt_insert(mut tin: Bt, k: int) -> Bt {
     let mut t: Bt = tin;
     if t.nkeys[t.root] == 3 {
         let old: int = t.root;
@@ -113,7 +114,8 @@ fn bt_insert(tin: Bt, k: int) -> Bt {
         t = bt_insert_nonfull(t, r, k);
         return t;
     }
-    t = bt_insert_nonfull(t, t.root, k);
+    let root: int = t.root;
+    t = bt_insert_nonfull(t, root, k);
     return t;
 }
 
