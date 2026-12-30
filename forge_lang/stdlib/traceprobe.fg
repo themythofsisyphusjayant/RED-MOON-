@@ -25,7 +25,7 @@ fn probe_find(p: Probes, name: str) -> int {
     return 0 - 1;
 }
 
-fn probe_register(p: Probes, name: str) -> (int, Probes) {
+fn probe_register(mut p: Probes, name: str) -> (int, Probes) {
     let mut m: Probes = p;
     let found: int = probe_find(m, name);
     if found != 0 - 1 {
@@ -38,7 +38,7 @@ fn probe_register(p: Probes, name: str) -> (int, Probes) {
     return (id, m);
 }
 
-fn probe_enable(p: Probes, name: str) -> Probes {
+fn probe_enable(mut p: Probes, name: str) -> Probes {
     let mut m: Probes = p;
     let id: int = probe_find(m, name);
     if id != 0 - 1 {
@@ -47,7 +47,7 @@ fn probe_enable(p: Probes, name: str) -> Probes {
     return m;
 }
 
-fn probe_disable(p: Probes, name: str) -> Probes {
+fn probe_disable(mut p: Probes, name: str) -> Probes {
     let mut m: Probes = p;
     let id: int = probe_find(m, name);
     if id != 0 - 1 {
@@ -61,7 +61,7 @@ fn probe_is_enabled(p: Probes, name: str) -> bool {
     return id != 0 - 1 && p.enabled[id];
 }
 
-fn probe_fire(p: Probes, name: str) -> Probes {
+fn probe_fire(mut p: Probes, name: str) -> Probes {
     let mut m: Probes = p;
     let id: int = probe_find(m, name);
     if id != 0 - 1 && m.enabled[id] {
