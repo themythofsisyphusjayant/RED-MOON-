@@ -581,7 +581,7 @@ fn infer_map_get(keys: [int], vals: [str], cap: int, k: int, dflt: str) -> str {
 // arrays are fresh (refcount 1), so building them with push and
 // index assignment is in place; the old arrays are released when
 // the caller's stale copy is reassigned.
-fn infer_map_grow(h0: HInfer) -> HInfer {
+fn infer_map_grow(mut h0: HInfer) -> HInfer {
     let mut h: HInfer = h0;
     let ncap: int = h.map_cap * 2;
     let mut nk: [int] = [];
@@ -622,7 +622,7 @@ fn infer_map_grow(h0: HInfer) -> HInfer {
 // copy-on-write — which is observably identical here because the
 // infer walk always threads h sequentially (h = f(h, ...)) and
 // never reuses a pre-call copy after a put.
-fn infer_map_put(h0: HInfer, k: int, v: str) -> HInfer {
+fn infer_map_put(mut h0: HInfer, k: int, v: str) -> HInfer {
     let mut h: HInfer = h0;
     if (h.map_len + 1) * 10 > h.map_cap * 7 {
         h = infer_map_grow(h);
@@ -642,7 +642,7 @@ fn infer_map_put(h0: HInfer, k: int, v: str) -> HInfer {
 
 // Record a node's type. Last-wins: duplicate keys cannot occur
 // for distinct nodes, and re-walks set the same type again.
-fn infer_set(h0: HInfer, n: Node, t: str) -> HInfer {
+fn infer_set(mut h0: HInfer, n: Node, t: str) -> HInfer {
     let mut h: HInfer = h0;
     // Template-walk entries live under a template key (4d fix
     // for the v32 regression): infer keys are line:col only, and
@@ -671,13 +671,13 @@ fn infer_type_of(h: HInfer, n: Node) -> str {
     return infer_map_get(h.map_keys, h.map_vals, h.map_cap, infer_key_int(h.current_fn_idx, n.line, n.col), "int");
 }
 
-fn infer_push_scope(h0: HInfer) -> HInfer {
+fn infer_push_scope(mut h0: HInfer) -> HInfer {
     let mut h: HInfer = h0;
     push(h.scope_marks, h.scope_len);
     return h;
 }
 
-fn infer_pop_scope(h0: HInfer) -> HInfer {
+fn infer_pop_scope(mut h0: HInfer) -> HInfer {
     let mut h: HInfer = h0;
     let mark: int = h.scope_marks[len(h.scope_marks) - 1];
     h.scope_marks = infer_trunc_int(h.scope_marks, len(h.scope_marks) - 1);
@@ -693,7 +693,7 @@ fn infer_pop_scope(h0: HInfer) -> HInfer {
 // left behind, so the arrays never rebuild. Lookup scans only
 // the live prefix [0, scope_len), so a redeclare in the same
 // scope shadows correctly and both entries vanish on pop.
-fn infer_declare(h0: HInfer, name: str, t: str) -> HInfer {
+fn infer_declare(mut h0: HInfer, name: str, t: str) -> HInfer {
     let mut h: HInfer = h0;
     if len(h.scope_names) > h.scope_len {
         h.scope_names[h.scope_len] = name;
@@ -743,7 +743,7 @@ fn infer_scope_type(h: HInfer, name: str) -> str {
 // form preserves that unreachability exactly by storing at
 // key + 10^17, which is outside both the template (< 10^12) and
 // the concrete (< 10^17) ranges.
-fn infer_set_key(h0: HInfer, key: int, t: str) -> HInfer {
+fn infer_set_key(mut h0: HInfer, key: int, t: str) -> HInfer {
     let mut h: HInfer = h0;
     if h.in_template {
         return infer_map_put(h, key + 100000000000000000, t);
@@ -769,7 +769,7 @@ fn infer_decl_index(h: HInfer, name: str) -> int {
 // whose boundary is above the name's binding scope (Top-500 #101,
 // CL-C2): the transitive chain nested lambdas need. First-use
 // order within each frame.
-fn infer_cap_record(h0: HInfer, name: str, typ: str) -> HInfer {
+fn infer_cap_record(mut h0: HInfer, name: str, typ: str) -> HInfer {
     let mut h: HInfer = h0;
     let di: int = infer_decl_index(h, name);
     if di < 0 {
@@ -806,7 +806,7 @@ fn infer_cap_record(h0: HInfer, name: str, typ: str) -> HInfer {
 }
 
 // Push a lambda capture frame (boundary = scope_len at entry).
-fn infer_cap_push(h0: HInfer, boundary: int) -> HInfer {
+fn infer_cap_push(mut h0: HInfer, boundary: int) -> HInfer {
     let mut h: HInfer = h0;
     push(h.cap_boundaries, boundary);
     push(h.cap_caps, "");
@@ -814,7 +814,7 @@ fn infer_cap_push(h0: HInfer, boundary: int) -> HInfer {
 }
 
 // Pop the innermost lambda capture frame.
-fn infer_cap_pop(h0: HInfer) -> HInfer {
+fn infer_cap_pop(mut h0: HInfer) -> HInfer {
     let mut h: HInfer = h0;
     h.cap_boundaries = infer_trunc_int(h.cap_boundaries, len(h.cap_boundaries) - 1);
     h.cap_caps = infer_trunc_str(h.cap_caps, len(h.cap_caps) - 1);
@@ -826,7 +826,7 @@ fn infer_cap_pop(h0: HInfer) -> HInfer {
 // stores under the bare template key infer_key_int(-1, line, col)
 // (codegen reads it back through the same template-key fallback
 // cg_expr_type_raw uses); a concrete walk under the fn key.
-fn infer_cap_put(h0: HInfer, lam: Node, caps: str) -> HInfer {
+fn infer_cap_put(mut h0: HInfer, lam: Node, caps: str) -> HInfer {
     let mut h: HInfer = h0;
     let mut k: int = infer_key_int(h.current_fn_idx, lam.line, lam.col);
     if h.in_template {
@@ -886,7 +886,7 @@ fn infer_is_concrete_array(t: str) -> bool {
 // let y = x) is not in the list and stays unresolved. The
 // checker already validated the resolution; this only carries
 // the decision to codegen.
-fn infer_resolve_empty(h0: HInfer, name: str, concrete: str) -> HInfer {
+fn infer_resolve_empty(mut h0: HInfer, name: str, concrete: str) -> HInfer {
     let mut h: HInfer = h0;
     if !infer_is_concrete_array(concrete) {
         return h;
@@ -905,7 +905,8 @@ fn infer_resolve_empty(h0: HInfer, name: str, concrete: str) -> HInfer {
     if infer_lookup(h, name) != "[?]" {
         return h;
     }
-    h = infer_set_key(h, h.unres_keys[idx], concrete);
+    let key0: int = h.unres_keys[idx];
+    h = infer_set_key(h, key0, concrete);
     // Update the binding in place (syntax-sugar batch): a
     // redeclare inside a nested scope (a spread builder's
     // for loop) would vanish on scope pop, reverting the
@@ -1145,7 +1146,11 @@ fn infer_subst_fields(enc: str, names: [str], types: [str]) -> str {
 
 // Struct field map encoding for a struct name, or "" if unknown.
 // Mangled name first, then the plain name (mirrors infer.py).
-fn infer_struct_fields(h: HInfer, name: str) -> str {
+fn infer_struct_fields(h: HInfer, name0: str) -> str {
+    let mut name: str = name0;
+    if starts_with(name, "readonly ") {
+        name = substr(name, 9, len(name) - 9);
+    }
     let mangled: str = infer_mangle_type(name);
     let mut i: int = 0;
     while i < len(h.struct_names) {
@@ -1280,7 +1285,7 @@ fn infer_payload_type(h: HInfer, key: str) -> str {
     return infer_table_get(h.payload_keys, h.payload_types, key, "");
 }
 
-fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
+fn infer_build_tables(mut h0: HInfer, mut prog: Node) -> HInfer {
     let mut h: HInfer = h0;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -1450,7 +1455,7 @@ fn infer_build_tables(h0: HInfer, prog: Node) -> HInfer {
 
 // Set a literal's type from context, filling holes in nested
 // empty literals. Only ArrayLit / TupleLit nodes recurse.
-fn infer_fill_lit(h0: HInfer, e: Node, expected: str) -> HInfer {
+fn infer_fill_lit(mut h0: HInfer, mut e: Node, expected: str) -> HInfer {
     let mut h: HInfer = h0;
     h = infer_set(h, e, expected);
     if e.kind == 29 && len(e.kids) > 0 {
@@ -1502,7 +1507,7 @@ fn infer_fill_lit(h0: HInfer, e: Node, expected: str) -> HInfer {
     return h;
 }
 
-fn infer_walk_block(h0: HInfer, blk: Node) -> HInfer {
+fn infer_walk_block(mut h0: HInfer, mut blk: Node) -> HInfer {
     let mut h: HInfer = h0;
     h = infer_push_scope(h);
     let mut i: int = 0;
@@ -1517,7 +1522,7 @@ fn infer_walk_block(h0: HInfer, blk: Node) -> HInfer {
 // Walk one call argument against its declared param type: the
 // fill rule applies only when the arg is an ArrayLit/TupleLit
 // and the param type is an array or tuple type.
-fn infer_walk_arg(h0: HInfer, arg: Node, pt: str) -> HInfer {
+fn infer_walk_arg(mut h0: HInfer, mut arg: Node, pt: str) -> HInfer {
     if (arg.kind == 29 || arg.kind == 30) && (starts_with(pt, "[") || infer_is_tuple_type(pt)) {
         return infer_fill_lit(h0, arg, pt);
     }
@@ -1540,7 +1545,7 @@ fn infer_walk_arg(h0: HInfer, arg: Node, pt: str) -> HInfer {
     return infer_walk_expr(h0, arg);
 }
 
-fn infer_walk_stmt(h0: HInfer, st: Node) -> HInfer {
+fn infer_walk_stmt(mut h0: HInfer, mut st: Node) -> HInfer {
     let mut h: HInfer = h0;
     if st.kind == 9 {
         return infer_walk_block(h, st);
@@ -1798,11 +1803,13 @@ fn infer_walk_stmt(h0: HInfer, st: Node) -> HInfer {
         }
         let e: Node = st.kids[0];
         if e.kind == 29 && starts_with(h.current_ret, "[") {
-            return infer_fill_lit(h, e, h.current_ret);
+            let cret0: str = h.current_ret;
+            return infer_fill_lit(h, e, cret0);
         }
         if e.kind == 30 {
             if infer_is_tuple_type(h.current_ret) {
-                return infer_fill_lit(h, e, h.current_ret);
+                let cret1: str = h.current_ret;
+                return infer_fill_lit(h, e, cret1);
             }
             return infer_walk_expr(h, e);
         }
@@ -1810,7 +1817,8 @@ fn infer_walk_stmt(h0: HInfer, st: Node) -> HInfer {
             // Returning an unresolved array from a concretely
             // typed function resolves it to the return type.
             h = infer_walk_expr(h, e);
-            h = infer_resolve_empty(h, e.name, h.current_ret);
+            let cret2: str = h.current_ret;
+            h = infer_resolve_empty(h, e.name, cret2);
             return h;
         }
         if e.kind == 35 && infer_table_find(h.variant_names, e.name) >= 0 {
@@ -1819,7 +1827,8 @@ fn infer_walk_stmt(h0: HInfer, st: Node) -> HInfer {
             // the Let case).
             h = infer_walk_expr(h, e);
             if h.current_ret != "" && h.current_ret != "?" && find_lt(h.current_ret) >= 0 {
-                h = infer_set(h, e, h.current_ret);
+                let cret3: str = h.current_ret;
+                h = infer_set(h, e, cret3);
             }
             return h;
         }
@@ -1883,7 +1892,7 @@ fn infer_binop_type(op: str, lt: str, rt: str, ln: Node, rn: Node) -> str {
 // variadic one ("[T]"), so the elements walk against the
 // element type. Only runs when the call really has extra
 // positionals (the checker already validated the call).
-fn infer_walk_pack_extras(h0: HInfer, kids: [Node], params: [str]) -> HInfer {
+fn infer_walk_pack_extras(mut h0: HInfer, mut kids: [Node], params: [str]) -> HInfer {
     let mut h: HInfer = h0;
     let mut npos: int = 0;
     let mut i: int = 0;
@@ -1916,7 +1925,7 @@ fn infer_walk_pack_extras(h0: HInfer, kids: [Node], params: [str]) -> HInfer {
     return h;
 }
 
-fn infer_resolve_call_kids(kids: [Node], params: [str]) -> [Node] {
+fn infer_resolve_call_kids(mut kids: [Node], params: [str]) -> [Node] {
     let mut supplied: [Node] = [];
     let mut has_value: [bool] = [];
     let mut i: int = 0;
@@ -2106,7 +2115,7 @@ fn ext_cands_infer(h: HInfer, rt: str, name: str) -> [OvlCand] {
 // exact-match like the checker. Returns "" when no unique
 // candidate (built-in operator; checker already proved
 // struct operators valid).
-fn infer_operator_ret(h: HInfer, op: str, lt: str, rt: str, kids: [Node]) -> str {
+fn infer_operator_ret(h: HInfer, op: str, lt: str, rt: str, mut kids: [Node]) -> str {
     let mut method: str = "neg";
     let mut types: [str] = [lt];
     if rt != "" {
@@ -2201,7 +2210,7 @@ fn infer_lambda_ret(h: HInfer, body: Node) -> str {
     return candidate;
 }
 
-fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
+fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
     let mut h: HInfer = h0;
     // Top-500 #105: a named argument types as its value.
     if e.kind == 54 {
@@ -2689,7 +2698,8 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
                 h = infer_walk_expr(h, e.kids[i]);
                 i = i + 1;
             }
-            return infer_set(h, e, h.variant_enums[vi]);
+            let venum0: str = h.variant_enums[vi];
+            return infer_set(h, e, venum0);
         }
         if e.name != "print" && e.name != "println" && e.name != "push" && e.name != "fail" && e.name != "fail_compile" && e.name != "eprintln" {
             // Top-500 #107: overload call — walk supplied args
@@ -3019,7 +3029,7 @@ fn infer_walk_expr(h0: HInfer, e: Node) -> HInfer {
 // Entry point: build the tables, walk every non-extern,
 // non-generic function body. The map (map_keys/map_vals/map_seq)
 // is the output.
-fn run_infer(prog: Node) -> HInfer {
+fn run_infer(mut prog: Node) -> HInfer {
     let mut p: Node = expand_aliases_prog(prog);
     // Top-500 #108: extension impls become appended
     // FuncDefs; Top-500 #107: rename overload definitions
