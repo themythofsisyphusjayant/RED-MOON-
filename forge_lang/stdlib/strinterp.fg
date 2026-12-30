@@ -15,7 +15,7 @@ fn si_new() -> StrInterp {
     return StrInterp { names: [], vals: [] };
 }
 
-fn si_bind(t: StrInterp, name: str, val: str) -> StrInterp {
+fn si_bind(mut t: StrInterp, name: str, val: str) -> StrInterp {
     let mut m: StrInterp = t;
     push(m.names, name);
     push(m.vals, val);
