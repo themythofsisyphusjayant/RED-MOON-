@@ -1288,6 +1288,331 @@ static void forge_join_threads(void) {
     for (long long i = 0; i < 1024; i++) forge_thread_joined[i] = 0;
 }
 
+/* Shared atomic cells, bounded channels, deterministic gate.
+   Handles are plain ints (tagged registry indices), so a handle
+   can be passed as the single int argument of a spawned worker
+   and used from any thread. The registry mutex only guards slot
+   allocation/free; cell operations themselves are lock-free
+   __atomic builtins on a cache-line-padded cell, and channel
+   operations use the channel's own mutex + condition variables.
+   Freeing a handle while another thread may still use it is a
+   program error: free only after the scope that spawned the
+   users has joined. A stale, freed, or wrong-kind handle traps
+   instead of dereferencing freed memory. */
+#define FORGE_ATOMIC_CAP 256
+#define FORGE_CHAN_CAP 256
+#define FORGE_ATOMIC_TAG 0xA00000LL
+#define FORGE_CHAN_TAG 0xC00000LL
+typedef struct {
+    _Alignas(64) volatile long long value;
+    char _pad[64 - sizeof(long long)];
+    int live;
+} ForgeAtomicCell;
+static ForgeAtomicCell forge_atomics[FORGE_ATOMIC_CAP];
+static pthread_mutex_t forge_registry_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static ForgeAtomicCell *forge_atomic_cell(long long h) {
+    long long idx = h - FORGE_ATOMIC_TAG;
+    if (idx < 0 || idx >= FORGE_ATOMIC_CAP || !forge_atomics[idx].live)
+        forge_fail("atomic handle is not live (freed or wrong kind)",
+                   FORGE_FAIL_OTHER);
+    return &forge_atomics[idx];
+}
+static long long forge_atomic_new(long long init) {
+    pthread_mutex_lock(&forge_registry_mu);
+    for (long long i = 0; i < FORGE_ATOMIC_CAP; i++) {
+        if (!forge_atomics[i].live) {
+            forge_atomics[i].live = 1;
+            __atomic_store_n(&forge_atomics[i].value, init,
+                             __ATOMIC_SEQ_CST);
+            pthread_mutex_unlock(&forge_registry_mu);
+            return FORGE_ATOMIC_TAG + i;
+        }
+    }
+    pthread_mutex_unlock(&forge_registry_mu);
+    forge_fail("too many live atomic cells (max 256)", FORGE_FAIL_OOM);
+}
+static long long forge_atomic_load(long long h) {
+    return __atomic_load_n(&forge_atomic_cell(h)->value,
+                           __ATOMIC_SEQ_CST);
+}
+static long long forge_atomic_store(long long h, long long v) {
+    __atomic_store_n(&forge_atomic_cell(h)->value, v, __ATOMIC_SEQ_CST);
+    return v;
+}
+static long long forge_atomic_fetch_add(long long h, long long delta) {
+    return __atomic_fetch_add(&forge_atomic_cell(h)->value, delta,
+                              __ATOMIC_SEQ_CST);
+}
+static bool forge_atomic_cas(long long h, long long expected,
+                             long long desired) {
+    long long exp = expected;
+    return __atomic_compare_exchange_n(&forge_atomic_cell(h)->value,
+                                       &exp, desired, false,
+                                       __ATOMIC_SEQ_CST,
+                                       __ATOMIC_SEQ_CST);
+}
+static bool forge_atomic_free(long long h) {
+    long long idx = h - FORGE_ATOMIC_TAG;
+    pthread_mutex_lock(&forge_registry_mu);
+    bool ok = idx >= 0 && idx < FORGE_ATOMIC_CAP
+              && forge_atomics[idx].live;
+    if (ok) forge_atomics[idx].live = 0;
+    pthread_mutex_unlock(&forge_registry_mu);
+    return ok;
+}
+
+typedef struct {
+    long long *buf;
+    long long cap, head, len;
+    int closed, live;
+    pthread_mutex_t mu;
+    pthread_cond_t not_full, not_empty;
+} ForgeChan;
+static ForgeChan forge_chans[FORGE_CHAN_CAP];
+
+static ForgeChan *forge_chan(long long h) {
+    long long idx = h - FORGE_CHAN_TAG;
+    if (idx < 0 || idx >= FORGE_CHAN_CAP || !forge_chans[idx].live)
+        forge_fail("channel handle is not live (freed or wrong kind)",
+                   FORGE_FAIL_OTHER);
+    return &forge_chans[idx];
+}
+static long long forge_chan_new(long long cap) {
+    if (cap < 1)
+        forge_fail("chan_new capacity must be at least 1",
+                   FORGE_FAIL_OTHER);
+    pthread_mutex_lock(&forge_registry_mu);
+    for (long long i = 0; i < FORGE_CHAN_CAP; i++) {
+        if (!forge_chans[i].live) {
+            ForgeChan *c = &forge_chans[i];
+            c->buf = (long long *)malloc((size_t)cap * sizeof(long long));
+            if (!c->buf) {
+                pthread_mutex_unlock(&forge_registry_mu);
+                forge_fail("out of memory", FORGE_FAIL_OOM);
+            }
+            c->cap = cap; c->head = 0; c->len = 0;
+            c->closed = 0; c->live = 1;
+            pthread_mutex_init(&c->mu, NULL);
+            pthread_cond_init(&c->not_full, NULL);
+            pthread_cond_init(&c->not_empty, NULL);
+            pthread_mutex_unlock(&forge_registry_mu);
+            return FORGE_CHAN_TAG + i;
+        }
+    }
+    pthread_mutex_unlock(&forge_registry_mu);
+    forge_fail("too many live channels (max 256)", FORGE_FAIL_OOM);
+}
+/* Blocking send: waits for space; false if the channel is closed
+   (the value is not queued). */
+static bool forge_chan_send(long long h, long long v) {
+    ForgeChan *c = forge_chan(h);
+    pthread_mutex_lock(&c->mu);
+    while (c->len == c->cap && !c->closed)
+        pthread_cond_wait(&c->not_full, &c->mu);
+    if (c->closed) { pthread_mutex_unlock(&c->mu); return false; }
+    c->buf[(c->head + c->len) % c->cap] = v;
+    c->len++;
+    pthread_cond_signal(&c->not_empty);
+    pthread_mutex_unlock(&c->mu);
+    return true;
+}
+static bool forge_chan_try_send(long long h, long long v) {
+    ForgeChan *c = forge_chan(h);
+    pthread_mutex_lock(&c->mu);
+    if (c->closed || c->len == c->cap) {
+        pthread_mutex_unlock(&c->mu);
+        return false;
+    }
+    c->buf[(c->head + c->len) % c->cap] = v;
+    c->len++;
+    pthread_cond_signal(&c->not_empty);
+    pthread_mutex_unlock(&c->mu);
+    return true;
+}
+/* Blocking receive: waits for a value; queued values are still
+   delivered after close. Traps when closed and drained. */
+static long long forge_chan_recv(long long h) {
+    ForgeChan *c = forge_chan(h);
+    pthread_mutex_lock(&c->mu);
+    while (c->len == 0 && !c->closed)
+        pthread_cond_wait(&c->not_empty, &c->mu);
+    if (c->len == 0) {
+        pthread_mutex_unlock(&c->mu);
+        forge_fail("chan_recv on a closed, drained channel",
+                   FORGE_FAIL_OTHER);
+    }
+    long long v = c->buf[c->head];
+    c->head = (c->head + 1) % c->cap;
+    c->len--;
+    pthread_cond_signal(&c->not_full);
+    pthread_mutex_unlock(&c->mu);
+    return v;
+}
+/* Non-blocking receive: [value] if one was queued, [] otherwise
+   (empty, or closed and drained). */
+static ForgeIntArray forge_chan_try_recv(long long h) {
+    ForgeChan *c = forge_chan(h);
+    ForgeIntArray a;
+    a.len = 0; a.cap = 1; a.ref = forge_arr_ref_new();
+    a.data = (long long *)malloc(sizeof(long long));
+    if (!a.data) forge_fail("out of memory", FORGE_FAIL_OOM);
+    pthread_mutex_lock(&c->mu);
+    if (c->len > 0) {
+        a.data[0] = c->buf[c->head];
+        c->head = (c->head + 1) % c->cap;
+        c->len--;
+        a.len = 1;
+        pthread_cond_signal(&c->not_full);
+    }
+    pthread_mutex_unlock(&c->mu);
+    return a;
+}
+/* Close: no further sends; blocked senders wake and return
+   false, receivers drain what is queued. True only for the
+   first close. */
+static bool forge_chan_close(long long h) {
+    ForgeChan *c = forge_chan(h);
+    pthread_mutex_lock(&c->mu);
+    bool first = !c->closed;
+    c->closed = 1;
+    pthread_cond_broadcast(&c->not_full);
+    pthread_cond_broadcast(&c->not_empty);
+    pthread_mutex_unlock(&c->mu);
+    return first;
+}
+static long long forge_chan_len(long long h) {
+    ForgeChan *c = forge_chan(h);
+    pthread_mutex_lock(&c->mu);
+    long long n = c->len;
+    pthread_mutex_unlock(&c->mu);
+    return n;
+}
+static bool forge_chan_free(long long h) {
+    long long idx = h - FORGE_CHAN_TAG;
+    pthread_mutex_lock(&forge_registry_mu);
+    bool ok = idx >= 0 && idx < FORGE_CHAN_CAP && forge_chans[idx].live;
+    if (ok) {
+        ForgeChan *c = &forge_chans[idx];
+        c->live = 0;
+        free(c->buf); c->buf = NULL;
+        pthread_mutex_destroy(&c->mu);
+        pthread_cond_destroy(&c->not_full);
+        pthread_cond_destroy(&c->not_empty);
+    }
+    pthread_mutex_unlock(&forge_registry_mu);
+    return ok;
+}
+
+/* Deterministic gate: seeded, replayable interleavings for
+   structured tasks. det_gate_begin(seed, parties) arms the gate.
+   Each of the `parties` spawned workers brackets every chunk of
+   work with det_yield(id) calls, id being its stable party id in
+   0..parties-1 (pass it as the spawn argument):
+
+       det_yield(id);  chunk();  det_yield(id);
+
+   Calls alternate acquire/release per party: an acquire waits
+   until the seeded order for this round reaches this party and
+   the previous party has released, so exactly one chunk runs at
+   a time and the chunk order is identical on every run with the
+   same seed and party count (splitmix64 shuffle per round).
+   Taking the id as an argument, instead of claiming a slot on
+   arrival, is what makes this reproducible: arrival order is
+   exactly what varies between runs. Returns 1 on acquire, 0 on
+   release. All parties must run the same number of chunks and
+   must not block on anything else inside a chunk (a blocking
+   chan_send to a full channel would stall the round); call
+   det_gate_end() after the scope joins. */
+#define FORGE_DET_MAX 64
+static pthread_mutex_t forge_det_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t forge_det_cv = PTHREAD_COND_INITIALIZER;
+static long long forge_det_parties = 0;
+static long long forge_det_pos = 0;
+static long long forge_det_runner = -1;
+static long long forge_det_order[FORGE_DET_MAX];
+static long long forge_det_holding[FORGE_DET_MAX];
+static unsigned long long forge_det_rng = 0;
+
+static unsigned long long forge_det_next(void) {
+    /* splitmix64: deterministic across platforms and runs. */
+    unsigned long long z = (forge_det_rng += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+static void forge_det_shuffle(void) {
+    for (long long i = 0; i < forge_det_parties; i++)
+        forge_det_order[i] = i;
+    for (long long i = forge_det_parties - 1; i > 0; i--) {
+        long long j = (long long)(forge_det_next()
+                                  % (unsigned long long)(i + 1));
+        long long t = forge_det_order[i];
+        forge_det_order[i] = forge_det_order[j];
+        forge_det_order[j] = t;
+    }
+}
+static bool forge_det_gate_begin(long long seed, long long parties) {
+    if (parties < 1 || parties > FORGE_DET_MAX)
+        forge_fail("det_gate_begin parties must be 1..64",
+                   FORGE_FAIL_OTHER);
+    pthread_mutex_lock(&forge_det_mu);
+    if (forge_det_parties != 0) {
+        pthread_mutex_unlock(&forge_det_mu);
+        return false;
+    }
+    forge_det_parties = parties;
+    forge_det_pos = 0;
+    forge_det_runner = -1;
+    forge_det_rng = (unsigned long long)seed;
+    for (long long i = 0; i < FORGE_DET_MAX; i++)
+        forge_det_holding[i] = 0;
+    forge_det_shuffle();
+    pthread_mutex_unlock(&forge_det_mu);
+    return true;
+}
+static long long forge_det_yield(long long party) {
+    pthread_mutex_lock(&forge_det_mu);
+    if (forge_det_parties == 0) {
+        pthread_mutex_unlock(&forge_det_mu);
+        forge_fail("det_yield without det_gate_begin", FORGE_FAIL_OTHER);
+    }
+    if (party < 0 || party >= forge_det_parties) {
+        pthread_mutex_unlock(&forge_det_mu);
+        forge_fail("det_yield party id out of range", FORGE_FAIL_OTHER);
+    }
+    if (forge_det_holding[party]) {
+        /* Release: hand the token to the next party in order. */
+        forge_det_holding[party] = 0;
+        forge_det_runner = -1;
+        forge_det_pos++;
+        if (forge_det_pos == forge_det_parties) {
+            forge_det_pos = 0;
+            forge_det_shuffle();
+        }
+        pthread_cond_broadcast(&forge_det_cv);
+        pthread_mutex_unlock(&forge_det_mu);
+        return 0;
+    }
+    /* Acquire: wait for my turn and a free token. */
+    while (forge_det_runner != -1
+           || forge_det_order[forge_det_pos] != party)
+        pthread_cond_wait(&forge_det_cv, &forge_det_mu);
+    forge_det_runner = party;
+    forge_det_holding[party] = 1;
+    pthread_mutex_unlock(&forge_det_mu);
+    return 1;
+}
+static bool forge_det_gate_end(void) {
+    pthread_mutex_lock(&forge_det_mu);
+    bool was = forge_det_parties != 0;
+    forge_det_parties = 0;
+    forge_det_runner = -1;
+    pthread_cond_broadcast(&forge_det_cv);
+    pthread_mutex_unlock(&forge_det_mu);
+    return was;
+}
+
 /* HTTPS proxy (CONNECT) support, native backend only.
    Env: https_proxy (else HTTPS_PROXY), form http://[user[:pass]@]host[:port]
    (bare host[:port] also works; port defaults to 8080). Only plain HTTP
