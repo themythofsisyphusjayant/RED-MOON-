@@ -1450,7 +1450,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         if isinstance(expr, A.ArrayLit):
             return True
         if isinstance(expr, A.Call):
-            if expr.name in ("range", "split", "parallel_matmul", "args", "move", "read_bytes", "readdir"):
+            if expr.name in ("range", "split", "parallel_matmul", "args", "move", "read_bytes", "readdir", "chan_try_recv"):
                 return True
             return bool(self.func_ret.get(expr.name) and self.is_array_type(self.func_ret[expr.name]))
         if isinstance(expr, A.Index):
