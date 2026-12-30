@@ -1451,7 +1451,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         if isinstance(expr, A.ArrayLit):
             return True
         if isinstance(expr, A.Call):
-            if expr.name in ("range", "split", "parallel_matmul", "args", "move", "read_bytes", "readdir", "chan_try_recv"):
+            if expr.name in ("range", "split", "parallel_matmul", "args", "move", "read_bytes", "readdir", "fill", "chan_try_recv"):
                 return True
             return bool(self.func_ret.get(expr.name) and self.is_array_type(self.func_ret[expr.name]))
         if isinstance(expr, A.Index):
@@ -1511,6 +1511,19 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             # storage (e.g. f().name).
             return self._is_fresh_storage(expr.base)
         return False
+
+    def _str_has_header(self, expr):
+        """True if expr's str value is provably an owned,
+        header-carrying string (see ForgeStrHdr in native.h):
+        a fresh producer result, or a read out of owned storage
+        (variable / field / element / tuple slot -- every stored
+        str is an owned copy). Literals, branch/match results
+        that may be literals, and extern-fn results are foreign:
+        they take the strlen variants, never a header read."""
+        if self.is_fresh_str(expr):
+            return True
+        return isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex,
+                                 A.Index, A.Try))
 
     def _capture_code(self, name):
         """C code for reading a captured variable `name` inside the
@@ -3456,7 +3469,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             # Str index yields a fresh 1-char string (forge_str_at
             # allocates): no own step; the receiving site frees it
             # (is_fresh_str(Index on str) is True).
-            read = (f"forge_str_at_loc(__forge_base{n}, __forge_idx{n}{self.trap_loc_args(expr)})"
+            read = (f"forge_str_at_loc_hdr(__forge_base{n}, __forge_idx{n}{self.trap_loc_args(expr)})"
                     if self._bounds_on_for(expr)
                     else f"forge_str_at_fast(__forge_base{n}, __forge_idx{n})")
             return (f"({{ char * __forge_base{n} = {base}; "

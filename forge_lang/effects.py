@@ -88,7 +88,7 @@ BUILTIN_LEVEL = {
     "wrapping_add": 0, "wrapping_sub": 0, "wrapping_mul": 0,
     "wrapping_neg": 0, "split": 0, "join": 0, "trim": 0,
     "starts_with": 0, "ends_with": 0, "str_compare": 0,
-    "push": 0, "pin": 0, "fence": 0, "move": 0, "refcount": 0,
+    "push": 0, "reserve": 2, "fill": 2, "char_at": 2, "pin": 0, "fence": 0, "move": 0, "refcount": 0,
     # never_panics: IO / observable state, failure as a value
     "print": 1, "println": 1, "eprintln": 1,
     "clock_micros": 1, "panicked_tasks": 1, "last_errno": 1,
@@ -189,7 +189,7 @@ def format_cap_set(caps):
 # Builtin return types for the walker's local type tracking
 # (only the int/float/str/bool/array distinctions matter).
 BUILTIN_RET = {
-    "len": "int", "range": "[int]", "clock_micros": "int",
+    "len": "int", "char_at": "int", "range": "[int]", "clock_micros": "int",
     "panicked_tasks": "int", "last_errno": "int",
     "sqrt": "float", "exp": "float", "log": "float",
     "sin": "float", "cos": "float", "tan": "float",

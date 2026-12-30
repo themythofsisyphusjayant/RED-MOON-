@@ -573,19 +573,63 @@ FORGE_NORETURN_COLD static void forge_fail_oob_loc(const char *kind, long long i
 static long long forge_str_allocs = 0;
 static long long forge_str_frees = 0;
 
+/* Owned-string header (hardware slice, 30 Dec 2026): every OWNED
+   str value (variable, parameter, field, element, fresh result)
+   is a char* to NUL-terminated bytes with this header immediately
+   BEFORE the bytes, so the char* surface (strcmp, printf, libc)
+   is unchanged while len is O(1) and self-append grows
+   geometrically instead of strlen + exact realloc per iteration
+   (the old append was O(n^2) in strlen alone). cap is the byte
+   capacity excluding the NUL. Foreign pointers -- string
+   literals, extern-fn results, libc buffers -- have NO header and
+   must never reach a _hdr entry point or forge_free_str; codegen
+   picks the foreign-safe (strlen) variant for any expression
+   that is not provably an owned value, and every runtime
+   producer of an owned str allocates through forge_str_new_cap.
+   The magic word is a debugging tripwire for that contract, not
+   a runtime discriminator: reading it on a foreign pointer would
+   itself be out of bounds, so nothing branches on it. */
+#define FORGE_STR_MAGIC 0x5141534944415354ULL
+typedef struct { uint64_t magic; long long len; long long cap; } ForgeStrHdr;
+static ForgeStrHdr *forge_str_hdr(char *p) { return ((ForgeStrHdr *)p) - 1; }
+static const ForgeStrHdr *forge_str_chdr(const char *p) { return ((const ForgeStrHdr *)p) - 1; }
+static char *forge_str_new_cap(long long len, long long cap) {
+    if (cap < len) cap = len;
+    if (cap < 0 || (uint64_t)cap > (uint64_t)SIZE_MAX - sizeof(ForgeStrHdr) - 1)
+        forge_fail("out of memory", FORGE_FAIL_OOM);
+    ForgeStrHdr *h = (ForgeStrHdr *)malloc(sizeof(ForgeStrHdr) + (size_t)cap + 1);
+    if (!h) forge_fail("out of memory", FORGE_FAIL_OOM);
+    h->magic = FORGE_STR_MAGIC; h->len = len; h->cap = cap;
+    char *p = (char *)(h + 1);
+    p[len] = '\0';
+    return p;
+}
+static long long forge_str_len_hdr(const char *s) { return forge_str_chdr(s)->len; }
+/* For generated code that fills a fresh buffer itself
+   (try_read_file / try_readlink): publish the filled length. */
+static void forge_str_set_len(char *p, long long n) { forge_str_hdr(p)->len = n; p[n] = '\0'; }
+
 static char *forge_copy_str(const char *s) {
-    size_t n = strlen(s) + 1;
-    char *p = (char *)malloc(n);
-    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
-    memcpy(p, s, n);
+    size_t n = strlen(s);
+    char *p = forge_str_new_cap((long long)n, (long long)n);
+    memcpy(p, s, n + 1);
     forge_str_allocs++;
     return p;
 }
 
 static void forge_free_str(char *p) {
     if (p) {
-        memset(p, 0, strlen(p) + 1);
-        free(p);
+        /* Zero-on-free retained (shipped security feature): the
+           live bytes plus NUL are wiped, then the header, so no
+           length/capacity metadata survives either. Spare
+           capacity past the NUL may hold stale bytes from an
+           earlier, longer value of an appended string; wiping
+           cap+1 instead of len+1 keeps the old guarantee whole
+           for grown strings too. */
+        ForgeStrHdr *h = forge_str_hdr(p);
+        memset(p, 0, (size_t)h->cap + 1);
+        memset(h, 0, sizeof(ForgeStrHdr));
+        free(h);
         forge_str_frees++;
     }
 }
@@ -593,10 +637,8 @@ static void forge_free_str(char *p) {
 static char *forge_str_at(const char *s, long long i) {
     long long n = (long long)strlen(s);
     if (i < 0 || i >= n) forge_fail("string index out of bounds", FORGE_FAIL_BOUNDS);
-    char *p = (char *)malloc(2);
-    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
+    char *p = forge_str_new_cap(1, 1);
     p[0] = s[i];
-    p[1] = '\0';
     forge_str_allocs++;
     return p;
 }
@@ -604,47 +646,86 @@ static char *forge_str_at(const char *s, long long i) {
 static char *forge_str_at_loc(const char *s, long long i, const char *file, int line) {
     long long n = (long long)strlen(s);
     if (i < 0 || i >= n) forge_fail_oob_loc("string", i, n, file, line);
-    char *p = (char *)malloc(2);
-    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
+    char *p = forge_str_new_cap(1, 1);
     p[0] = s[i];
-    p[1] = '\0';
+    forge_str_allocs++;
+    return p;
+}
+
+/* Owned-base index: the bounds check reads the header length
+   instead of rescanning the string. */
+static char *forge_str_at_loc_hdr(const char *s, long long i, const char *file, int line) {
+    long long n = forge_str_chdr(s)->len;
+    if (i < 0 || i >= n) forge_fail_oob_loc("string", i, n, file, line);
+    char *p = forge_str_new_cap(1, 1);
+    p[0] = s[i];
     forge_str_allocs++;
     return p;
 }
 
 static char *forge_str_at_fast(const char *s, long long i) {
-    char *p = (char *)malloc(2);
-    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
+    char *p = forge_str_new_cap(1, 1);
     p[0] = s[i];
-    p[1] = '\0';
     forge_str_allocs++;
     return p;
 }
 
+/* char_at(s, i): the byte at i as an int (0-255), zero
+   allocation -- the analyzer-loop primitive s[i] cannot be,
+   since s[i] materialises a fresh 1-char string per read.
+   Safe mode bounds-traps exactly like s[i]; fast mode is
+   unchecked, also like s[i]. The _hdr form reads the owned
+   length; the plain form is foreign-safe (strlen). */
+static long long forge_char_at_loc(const char *s, long long i, const char *file, int line) {
+    long long n = (long long)strlen(s);
+    if (i < 0 || i >= n) forge_fail_oob_loc("string", i, n, file, line);
+    return (long long)(unsigned char)s[i];
+}
+static long long forge_char_at_loc_hdr(const char *s, long long i, const char *file, int line) {
+    long long n = forge_str_chdr(s)->len;
+    if (i < 0 || i >= n) forge_fail_oob_loc("string", i, n, file, line);
+    return (long long)(unsigned char)s[i];
+}
+static long long forge_char_at_fast(const char *s, long long i) {
+    return (long long)(unsigned char)s[i];
+}
+
 static char *forge_concat(const char *a, const char *b) {
+    /* Either side may be foreign (a literal), so lengths come
+       from strlen; the copy itself is O(na+nb) regardless. */
     size_t na = strlen(a), nb = strlen(b);
-    char *p = (char *)malloc(na + nb + 1);
-    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
+    char *p = forge_str_new_cap((long long)(na + nb), (long long)(na + nb));
     memcpy(p, a, na);
     memcpy(p + na, b, nb + 1);
     return p;
 }
 
-/* Self-append s = s + x (25 Dec 2026): realloc in place instead
-   of malloc+copy+free on every iteration. glibc realloc extends
-   a growing heap chunk in place in the common case, turning the
-   classic string-builder loop from O(n^2) copying + allocator
-   churn into near-linear. Alias-safe: b may point inside *a
-   (s = s + s), so remember its offset before realloc moves it. */
+/* Self-append s = s + x: geometric growth through the header.
+   The old form strlen'd the whole accumulator and realloc'd to
+   the exact size on every iteration -- O(n^2) scanning even when
+   realloc extended in place. Now the accumulator length is O(1),
+   capacity doubles, and realloc happens O(log n) times. strlen(b)
+   stays: b may be foreign, and copying it costs O(|b|) anyway.
+   Alias-safe: b may point inside *a (s = s + s), so remember its
+   offset before realloc moves it; nb is measured before the
+   move, while b is still valid. */
 static void forge_str_append_inplace(char **a, const char *b) {
-    size_t na = strlen(*a), nb = strlen(b);
+    ForgeStrHdr *h = forge_str_hdr(*a);
+    size_t na = (size_t)h->len, nb = strlen(b);
     long long alias_off = -1;
     if (b >= *a && b <= *a + na) alias_off = (long long)(b - *a);
-    char *p = (char *)realloc(*a, na + nb + 1);
-    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
-    if (alias_off >= 0) b = p + alias_off;
-    memcpy(p + na, b, nb + 1);
-    *a = p;
+    if (na + nb > (size_t)h->cap) {
+        size_t nc = h->cap > 0 ? (size_t)h->cap * 2 : 16;
+        while (nc < na + nb) nc *= 2;
+        ForgeStrHdr *nh = (ForgeStrHdr *)realloc(h, sizeof(ForgeStrHdr) + nc + 1);
+        if (!nh) forge_fail("out of memory", FORGE_FAIL_OOM);
+        h = nh;
+        h->cap = (long long)nc;
+        *a = (char *)(h + 1);
+        if (alias_off >= 0) b = *a + alias_off;
+    }
+    memcpy(*a + na, b, nb + 1);
+    h->len = (long long)(na + nb);
 }
 
 static long long forge_add(long long a, long long b) {
@@ -832,12 +913,68 @@ static void FN##_set(ST *a, long long i, CT v) { \
 static void FN##_set_loc(ST *a, long long i, CT v, const char *file, int line) { \
     if (FORGE_UNLIKELY(i < 0 || i >= a->len)) forge_fail_oob_loc("array", i, a->len, file, line); \
     a->data[i] = v; \
+} \
+static void FN##_reserve(ST *a, long long want) { \
+    /* reserve(xs, n): capacity at least n, len unchanged. A \
+       no-op when capacity already suffices (shared or not: \
+       nothing is written). Growing a shared array detaches \
+       first, exactly like push, so other holders keep their \
+       buffer. Negative want traps in both modes. */ \
+    if (FORGE_UNLIKELY(want < 0)) forge_fail("reserve: negative capacity", FORGE_FAIL_BOUNDS); \
+    if (want <= a->cap) return; \
+    if (a->ref && __atomic_load_n(a->ref, __ATOMIC_ACQUIRE) > 1) { \
+        CT *nd = (CT *)malloc(sizeof(CT) * (size_t)want); \
+        if (!nd) forge_fail("out of memory", FORGE_FAIL_OOM); \
+        for (long long i = 0; i < a->len; i++) nd[i] = COPY; \
+        __atomic_sub_fetch(a->ref, 1, __ATOMIC_ACQ_REL); \
+        a->data = nd; a->cap = want; a->ref = forge_arr_ref_new(); \
+        SYNC \
+        return; \
+    } \
+    CT *nd = (CT *)realloc(a->data, sizeof(CT) * (size_t)want); \
+    if (!nd) forge_fail("out of memory", FORGE_FAIL_OOM); \
+    a->data = nd; a->cap = want; \
+    SYNC \
 }
 
 FORGE_ARRAY_HELPERS(long long, ForgeIntArray, forge_int, a->data[i], forge_weak_sync(a);)
 FORGE_ARRAY_HELPERS(double, ForgeFloatArray, forge_float, a->data[i], )
 FORGE_ARRAY_HELPERS(bool, ForgeBoolArray, forge_bool, a->data[i], )
 FORGE_ARRAY_HELPERS(char *, ForgeStrArray, forge_str, forge_copy_str(a->data[i]), )
+
+/* fill(n, v): a fresh [T] of length n, every element v, in one
+   allocation -- the sieve/DP-table constructor the push loop
+   cannot be (push pays a bounds/refcount check and geometric
+   realloc copying per element). Zero values go through calloc
+   so the kernel/memset does the work. Negative n traps in both
+   modes (an explicit size request, unlike range's clamp). */
+static ForgeIntArray forge_fill_int(long long n, long long v) {
+    if (FORGE_UNLIKELY(n < 0)) forge_fail("fill: negative size", FORGE_FAIL_BOUNDS);
+    ForgeIntArray a; a.len = n; a.cap = n; a.ref = forge_arr_ref_new();
+    a.data = n ? (long long *)(v == 0 ? calloc((size_t)n, sizeof(long long))
+                                      : malloc(sizeof(long long) * (size_t)n)) : NULL;
+    if (n && !a.data) forge_fail("out of memory", FORGE_FAIL_OOM);
+    if (v != 0) for (long long i = 0; i < n; i++) a.data[i] = v;
+    return a;
+}
+static ForgeFloatArray forge_fill_float(long long n, double v) {
+    if (FORGE_UNLIKELY(n < 0)) forge_fail("fill: negative size", FORGE_FAIL_BOUNDS);
+    ForgeFloatArray a; a.len = n; a.cap = n; a.ref = forge_arr_ref_new();
+    a.data = n ? (double *)(v == 0.0 ? calloc((size_t)n, sizeof(double))
+                                     : malloc(sizeof(double) * (size_t)n)) : NULL;
+    if (n && !a.data) forge_fail("out of memory", FORGE_FAIL_OOM);
+    if (v != 0.0) for (long long i = 0; i < n; i++) a.data[i] = v;
+    return a;
+}
+static ForgeBoolArray forge_fill_bool(long long n, bool v) {
+    if (FORGE_UNLIKELY(n < 0)) forge_fail("fill: negative size", FORGE_FAIL_BOUNDS);
+    ForgeBoolArray a; a.len = n; a.cap = n; a.ref = forge_arr_ref_new();
+    a.data = n ? (bool *)(v == false ? calloc((size_t)n, sizeof(bool))
+                                     : malloc(sizeof(bool) * (size_t)n)) : NULL;
+    if (n && !a.data) forge_fail("out of memory", FORGE_FAIL_OOM);
+    if (v) memset(a.data, 1, (size_t)n * sizeof(bool));
+    return a;
+}
 
 static ForgeIntArray forge_range(long long n) {
     ForgeIntArray a;
@@ -872,10 +1009,9 @@ static char *forge_read_file(const char *path) {
     long sz = ftell(f);
     if (sz < 0) { fclose(f); forge_fail("cannot read file", FORGE_FAIL_OTHER); }
     fseek(f, 0, SEEK_SET);
-    char *buf = (char *)malloc((size_t)sz + 1);
-    if (!buf) { fclose(f); forge_fail("out of memory", FORGE_FAIL_OOM); }
+    char *buf = forge_str_new_cap(0, sz);
     size_t got = fread(buf, 1, (size_t)sz, f);
-    buf[got] = '\0';
+    forge_str_set_len(buf, (long long)got);
     fclose(f);
     return buf;
 }
@@ -901,7 +1037,11 @@ static char *forge_read_line(void) {
     }
     while (n > 0 && buf[n-1] == '\r') buf[--n] = '\0';
     buf[n] = '\0';
-    return buf;
+    char *out = forge_str_new_cap((long long)n, (long long)n);
+    memcpy(out, buf, n + 1);
+    memset(buf, 0, cap);
+    free(buf);
+    return out;
 }
 
 // Raw 32-bit memory access for bare-metal code (Phase B of the
@@ -1020,11 +1160,10 @@ static char *forge_readlink(const char *path) {
     struct stat st;
     if (lstat(path, &st) != 0) forge_fail("cannot read link", FORGE_FAIL_OTHER);
     long long cap = st.st_size > 0 ? (long long)st.st_size + 1 : 4096;
-    char *buf = (char *)malloc((size_t)cap);
-    if (!buf) forge_fail("out of memory", FORGE_FAIL_OOM);
+    char *buf = forge_str_new_cap(0, cap - 1);
     long long n = (long long)readlink(path, buf, (size_t)cap - 1);
-    if (n < 0) { free(buf); forge_fail("cannot read link", FORGE_FAIL_OTHER); }
-    buf[n] = 0;
+    if (n < 0) { forge_free_str(buf); forge_fail("cannot read link", FORGE_FAIL_OTHER); }
+    forge_str_set_len(buf, n);
     return buf;
 }
 static bool forge_chmod(const char *path, long long mode) {
@@ -1316,8 +1455,8 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
     const char *hit;
     while ((hit = strstr(start, sep)) != NULL) {
         size_t n = (size_t)(hit - start);
-        char *piece = (char *)malloc(n + 1);
-        memcpy(piece, start, n); piece[n] = '\0';
+        char *piece = forge_str_new_cap((long long)n, (long long)n);
+        memcpy(piece, start, n);
         forge_str_push(&out, piece);
         start = hit + sl;
     }
@@ -1328,11 +1467,11 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
 static char *forge_join(ForgeStrArray arr, const char *sep) {
     /* Cursor + memcpy (22 Dec 2026): strcat rescanned the buffer
        on every piece, O(n^2) on many pieces. The buffer is still
-       exact-sized (1 + sum of piece+sep lengths); the cursor
+       exact-sized (sum of piece lengths plus separators); the cursor
        writes each byte once. Empty array -> empty string. */
-    size_t sl = strlen(sep), total = 1;
-    for (long long i = 0; i < arr.len; i++) total += strlen(arr.data[i]) + sl;
-    char *buf = (char *)malloc(total);
+    size_t sl = strlen(sep), total = 0;
+    for (long long i = 0; i < arr.len; i++) total += strlen(arr.data[i]) + (i ? sl : 0);
+    char *buf = forge_str_new_cap((long long)total, (long long)total);
     char *cur = buf;
     for (long long i = 0; i < arr.len; i++) {
         if (i) { memcpy(cur, sep, sl); cur += sl; }
@@ -1348,8 +1487,8 @@ static char *forge_substr(const char *s, long long start, long long len) {
     if (start < 0 || start > sl) forge_fail("substr: start out of range", FORGE_FAIL_OTHER);
     if (len < 0) forge_fail("substr: negative length", FORGE_FAIL_OTHER);
     if (start + len > sl) len = sl - start;
-    char *buf = (char *)malloc((size_t)len + 1);
-    memcpy(buf, s + start, (size_t)len); buf[len] = '\0';
+    char *buf = forge_str_new_cap(len, len);
+    memcpy(buf, s + start, (size_t)len);
     return buf;
 }
 
@@ -1366,8 +1505,8 @@ static char *forge_trim(const char *s) {
     while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
     size_t n = strlen(s);
     while (n > 0 && (s[n-1] == ' ' || s[n-1] == '\t' || s[n-1] == '\n' || s[n-1] == '\r')) n--;
-    char *buf = (char *)malloc(n + 1);
-    memcpy(buf, s, n); buf[n] = '\0';
+    char *buf = forge_str_new_cap((long long)n, (long long)n);
+    memcpy(buf, s, n);
     return buf;
 }
 
@@ -1940,7 +2079,7 @@ static char *forge_https_get(const char *url) {
     buf[len] = '\0';
     char *sep = strstr(buf, "\r\n\r\n");
     if (!sep) forge_fail("https_get: bad HTTP response", FORGE_FAIL_OTHER);
-    return forge_copy_str(sep + 4);
+    { char *body = forge_copy_str(sep + 4); memset(buf, 0, (size_t)len); free(buf); return body; }
 #endif
 }
 
@@ -1992,7 +2131,7 @@ static char *forge_http_get(const char *url) {
     buf[len] = '\0';
     char *sep = strstr(buf, "\r\n\r\n");
     if (!sep) forge_fail("http_get: bad HTTP response", FORGE_FAIL_OTHER);
-    return forge_copy_str(sep + 4);
+    { char *body = forge_copy_str(sep + 4); memset(buf, 0, (size_t)len); free(buf); return body; }
 }
 
 /* Minimal HTTP server (native backend only). One request per
@@ -2020,10 +2159,10 @@ static long long forge_http_accept(long long fd) {
     return client;
 }
 static char *forge_http_read_request(long long client) {
-    char *buf = (char *)malloc(8192);
+    char *buf = forge_str_new_cap(0, 8191);
     ssize_t n = recv((forge_sock_t)client, buf, 8191, 0);
-    if (n < 0) { memset(buf, 0, 8192); free(buf); forge_fail("http_read_request: recv failed", FORGE_FAIL_OTHER); }
-    buf[n] = '\0';
+    if (n < 0) { forge_free_str(buf); forge_fail("http_read_request: recv failed", FORGE_FAIL_OTHER); }
+    forge_str_set_len(buf, (long long)n);
     return buf;
 }
 static long long forge_http_send_response(long long client, long long status, const char *reason, const char *body) {

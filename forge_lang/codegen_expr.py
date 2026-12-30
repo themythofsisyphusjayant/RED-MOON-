@@ -405,6 +405,8 @@ class CodegenExprMixin:
                     return f"forge_str_at_fast({base}, {idx})"
                 if idx_pure:
                     self._check_cache[key] = True
+                if self._str_has_header(expr.base):
+                    return f"forge_str_at_loc_hdr({base}, {idx}{self.trap_loc_args(expr)})"
                 return f"forge_str_at_loc({base}, {idx}{self.trap_loc_args(expr)})"
             return f"forge_str_at_fast({base}, {idx})"
         et = self.expr_type(expr)
@@ -893,10 +895,18 @@ class CodegenExprMixin:
         arg = expr.args[0]
         code = self.gen_expr(arg)
         if self.expr_type(arg) == "str":
+            # Owned strings carry their length in the header:
+            # O(1). Foreign values (literals, extern results)
+            # keep strlen -- they have no header to read.
+            if self._str_has_header(arg):
+                if self.is_fresh_str(arg):
+                    return self._builtin_call(expr, ["forge_str_len_hdr(", ")"],
+                                              [code])
+                return f"forge_str_len_hdr({code})"
             if self.is_fresh_str(arg):
                 return self._builtin_call(expr, ["(long long)strlen(", ")"],
                                           [code])
-            return f"strlen({code})"
+            return f"(long long)strlen({code})"
         if self.is_fresh_array(arg):
             return self._builtin_call(expr, ["", ".len"], [code])
         return f"({code}).len"
@@ -904,6 +914,30 @@ class CodegenExprMixin:
 
     def _gen_call_range(self, expr):
         return f"forge_range({self.gen_expr(expr.args[0])})"
+
+
+    def _gen_call_fill(self, expr):
+        vt = self.expr_type(expr.args[1])
+        fn = {"int": "forge_fill_int", "float": "forge_fill_float",
+              "bool": "forge_fill_bool"}[vt]
+        return f"{fn}({self.gen_expr(expr.args[0])}, {self.gen_expr(expr.args[1])})"
+
+
+    def _gen_call_char_at(self, expr):
+        # Zero allocation: the byte as an int. Safe mode traps
+        # with location (header length for owned strings, strlen
+        # for foreign ones); fast mode is unchecked, like s[i].
+        # A fresh str arg is bound and freed by _builtin_call.
+        a = self.gen_expr(expr.args[0])
+        b = self.gen_expr(expr.args[1])
+        if self._bounds_on_for(expr):
+            fn = ("forge_char_at_loc_hdr" if self._str_has_header(expr.args[0])
+                  else "forge_char_at_loc")
+            return self._builtin_call(
+                expr, [f"{fn}(", ", ", f"{self.trap_loc_args(expr)})"],
+                [a, b], [expr.args[0], expr.args[1]])
+        return self._builtin_call(expr, ["forge_char_at_fast(", ", ", ")"],
+                                  [a, b], [expr.args[0], expr.args[1]])
 
 
     def _gen_call_clock_micros(self, expr):
@@ -1122,10 +1156,9 @@ class CodegenExprMixin:
             f"__forge_tryread{n} = ({rt}){{ .ok = false, .value = forge_copy_str(\"\"), .error = __forge_e{n} }}; }} "
             f"else {{ "
             f"fseek(__forge_f{n}, 0, SEEK_SET); "
-            f"char *__forge_buf{n} = (char *)malloc((size_t)__forge_sz{n} + 1); "
-            f"if (!__forge_buf{n}) {{ fclose(__forge_f{n}); forge_fail(\"out of memory\", FORGE_FAIL_OOM); }} "
+            f"char *__forge_buf{n} = forge_str_new_cap(0, __forge_sz{n}); "
             f"size_t __forge_got{n} = fread(__forge_buf{n}, 1, (size_t)__forge_sz{n}, __forge_f{n}); "
-            f"__forge_buf{n}[__forge_got{n}] = 0; "
+            f"forge_str_set_len(__forge_buf{n}, (long long)__forge_got{n}); "
             f"fclose(__forge_f{n}); "
             f"__forge_tryread{n} = ({rt}){{ .ok = true, .value = __forge_buf{n}, .error = 0 }}; }} }} "
             f"{pfree}__forge_tryread{n}; }})"
@@ -1339,12 +1372,11 @@ class CodegenExprMixin:
             f"__forge_tryrl{n} = ({rt}){{ .ok = false, .value = forge_copy_str(\"\"), .error = __forge_e{n} }}; }} "
             f"else {{ "
             f"long long __forge_cap{n} = __forge_st{n}.st_size > 0 ? (long long)__forge_st{n}.st_size + 1 : 4096; "
-            f"char *__forge_buf{n} = (char *)malloc((size_t)__forge_cap{n}); "
-            f"if (!__forge_buf{n}) {{ forge_fail(\"out of memory\", FORGE_FAIL_OOM); }} "
+            f"char *__forge_buf{n} = forge_str_new_cap(0, __forge_cap{n} - 1); "
             f"long long __forge_n{n} = (long long)readlink(__forge_p{n}, __forge_buf{n}, (size_t)__forge_cap{n} - 1); "
-            f"if (__forge_n{n} < 0) {{ int __forge_e{n} = errno; free(__forge_buf{n}); "
+            f"if (__forge_n{n} < 0) {{ int __forge_e{n} = errno; forge_free_str(__forge_buf{n}); "
             f"__forge_tryrl{n} = ({rt}){{ .ok = false, .value = forge_copy_str(\"\"), .error = __forge_e{n} }}; }} "
-            f"else {{ __forge_buf{n}[__forge_n{n}] = 0; "
+            f"else {{ forge_str_set_len(__forge_buf{n}, __forge_n{n}); "
             f"__forge_tryrl{n} = ({rt}){{ .ok = true, .value = __forge_buf{n}, .error = 0 }}; }} }} "
             f"{pfree}__forge_tryrl{n}; }})"
         )
@@ -1700,6 +1732,8 @@ _EXPR_HANDLERS = {
 _CALL_BUILTIN_HANDLERS = {
     "len": CodegenExprMixin._gen_call_len,
     "range": CodegenExprMixin._gen_call_range,
+    "fill": CodegenExprMixin._gen_call_fill,
+    "char_at": CodegenExprMixin._gen_call_char_at,
     "clock_micros": CodegenExprMixin._gen_call_clock_micros,
     "panicked_tasks": CodegenExprMixin._gen_call_panicked_tasks,
     "atomic_new": CodegenExprMixin._gen_call_concurrency,

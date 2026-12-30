@@ -1007,6 +1007,55 @@ class CheckerStmtMixin:
             raise ForgeError(f"push() value must be {et}, got {vt2}", call.line, call.col)
 
 
+    def _check_builtin_reserve(self, call):
+        # reserve(xs, n): capacity at least n, len unchanged --
+        # the pre-size half of push, so a known-size build loop
+        # pays no geometric realloc copying. Same guards as push
+        # (pinned/readonly/moved/sized/freestanding); v1 covers
+        # the scalar and str arrays with runtime helpers.
+        if self.freestanding:
+            raise ForgeError("reserve() reallocates the heap buffer "
+                             "(not in freestanding v1; freestanding "
+                             "code has no heap allocator)",
+                             call.line, call.col)
+        if len(call.args) != 2 or not isinstance(call.args[0], (A.Var, A.FieldAccess)):
+            raise ForgeError("reserve() takes a variable or field and a capacity",
+                             call.line, call.col)
+        if isinstance(call.args[0], A.Var) and call.args[0].name in self.pinned:
+            raise ForgeError(f"cannot reserve on pinned value '{call.args[0].name}' "
+                             f"(reserve can reallocate the buffer)",
+                             call.line, call.col)
+        if isinstance(call.args[0], A.FieldAccess):
+            _proot = self._access_root(call.args[0])
+            if _proot in self.pinned:
+                raise ForgeError(f"cannot reserve on a field of pinned value '{_proot}' "
+                                 f"(reserve can reallocate the buffer)",
+                                 call.line, call.col)
+        if isinstance(call.args[0], A.Var):
+            if call.args[0].name in self.moved:
+                raise ForgeError(f"use of moved value '{call.args[0].name}'",
+                                 call.line, call.col)
+            vt, _m = self.lookup(call.args[0].name, call.line, call.col)
+        else:
+            vt = self.check_expr(call.args[0])
+        et = elem_type(vt, self._deepenable_struct)
+        if et is None:
+            raise ForgeError(f"reserve() needs an array, got {vt}", call.line, call.col)
+        if is_sized_array(vt):
+            raise ForgeError(f"cannot reserve on a sized array {vt} "
+                             f"(its length is fixed)",
+                             call.line, call.col)
+        if is_readonly(vt):
+            raise ForgeError(f"cannot reserve on a readonly view {vt} "
+                             f"(declare the parameter mut to write through it)",
+                             call.line, call.col)
+        if et not in ("int", "float", "bool", "str"):
+            raise ForgeError(f"reserve() covers [int], [float], [bool] and [str] in v1, got {vt}",
+                             call.line, call.col)
+        if self.check_expr(call.args[1]) != "int":
+            raise ForgeError("reserve() capacity must be int", call.line, call.col)
+
+
     def _check_builtin_pin(self, call):
         # Pinning (Top-500 #34): `pin(x);` marks an owned
         # binding immovable for the rest of its scope — no
@@ -1131,6 +1180,7 @@ _STMT_BUILTIN_HANDLERS = {
     "mmap_set32": CheckerStmtMixin._check_builtin_mmap_set32,
     "mmap_close": CheckerStmtMixin._check_builtin_mmap_close,
     "push": CheckerStmtMixin._check_builtin_push,
+    "reserve": CheckerStmtMixin._check_builtin_reserve,
     "pin": CheckerStmtMixin._check_builtin_pin,
     "poke32": CheckerStmtMixin._check_builtin_poke32,
     "csr_write": CheckerStmtMixin._check_builtin_csr_write,

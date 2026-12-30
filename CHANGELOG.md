@@ -8,6 +8,18 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Hardware slice: `fill(n, v)` builds a `[int]`/`[float]`/`[bool]`
+  in one allocation, `reserve(xs, n)` pre-sizes array capacity
+  without changing length (scalar and `[str]` arrays in v1), and
+  `char_at(s, i)` returns the byte at `i` as an `int` with zero
+  allocation (bounds-trapped in safe mode like `s[i]`). Owned
+  strings now carry a hidden length/capacity header before their
+  bytes: `len(s)` is O(1) for owned values and `s = s + piece`
+  append loops grow geometrically instead of rescanning and
+  exact-reallocating per iteration. Zero-on-free is retained and
+  now wipes the full capacity. Foreign strings (literals, extern
+  results) keep the previous `strlen` paths. Regression:
+  `tests/test_hw_string_fill_v1.py`.
 - `qasida guide` is now implemented in Qasida
   (`forge_lang/tools_qasida/guide.fg`, shipped as package data):
   the one-screen guide text (exactly 70 lines) and the live

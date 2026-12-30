@@ -1439,6 +1439,17 @@ class CodegenStmtMixin:
             self.emit(f"{PUSH_FN[et]}(&{var_code}, {val});")
 
 
+    def _gen_expr_stmt_reserve(self, call):
+        # reserve(xs, n): runtime helper per element type; the
+        # checker has already limited v1 to int/float/bool/str.
+        et = self.expr_type(call.args[0])[1:-1]
+        fn = {"int": "forge_int_reserve", "float": "forge_float_reserve",
+              "bool": "forge_bool_reserve", "str": "forge_str_reserve"}[et]
+        var_code = self.gen_expr(call.args[0])
+        cap = self.gen_expr(call.args[1])
+        self.emit(f"{fn}(&{var_code}, {cap});")
+
+
     def _gen_expr_stmt_fail(self, call):
         if self.freestanding:
             # Top-500 #60 (D1): the message is a string
@@ -1585,6 +1596,7 @@ _EXPR_STMT_BUILTIN_HANDLERS = {
     "print": CodegenStmtMixin._gen_expr_stmt_print,
     "println": CodegenStmtMixin._gen_expr_stmt_print,
     "push": CodegenStmtMixin._gen_expr_stmt_push,
+    "reserve": CodegenStmtMixin._gen_expr_stmt_reserve,
     "fail": CodegenStmtMixin._gen_expr_stmt_fail,
     "fail_compile": CodegenStmtMixin._gen_expr_stmt_fail_compile,
     "eprintln": CodegenStmtMixin._gen_expr_stmt_eprintln,

@@ -256,6 +256,43 @@ class CheckerCallMixin:
         return "[int]"
 
 
+    def _check_call_fill(self, call):
+        # fill(n, v) -> [T]: one allocation, every element v.
+        # v1 element types are the scalar array types with a
+        # runtime fill helper (int/float/bool); str/struct/nested
+        # fills would need per-element ownership copies and are a
+        # named limit, not a silent shallow alias.
+        if self.freestanding:
+            raise ForgeError("fill() allocates a heap array "
+                             "(not in freestanding v1; freestanding "
+                             "code has no heap allocator)",
+                             call.line, call.col)
+        if len(call.args) != 2:
+            raise ForgeError("fill() takes a size and a value", call.line, call.col)
+        if self.check_expr(call.args[0]) != "int":
+            raise ForgeError("fill() size must be int", call.line, call.col)
+        vt = self.check_expr(call.args[1])
+        if vt not in ("int", "float", "bool"):
+            raise ForgeError(f"fill() value must be int, float or bool in v1, got {vt}",
+                             call.line, call.col)
+        call.concrete_type = f"[{vt}]"
+        return call.concrete_type
+
+
+    def _check_call_char_at(self, call):
+        # char_at(s, i) -> int: the byte at i (0-255), zero
+        # allocation. Bounds trap in safe mode, unchecked in
+        # fast mode, exactly like s[i].
+        if len(call.args) != 2:
+            raise ForgeError("char_at() takes a str and an index", call.line, call.col)
+        st = self._check_observed(call.args[0])
+        if st != "str":
+            raise ForgeError(f"char_at() needs a str, got {st}", call.line, call.col)
+        if self.check_expr(call.args[1]) != "int":
+            raise ForgeError("char_at() index must be int", call.line, call.col)
+        return "int"
+
+
     def _check_call_clock_micros(self, call):
         if call.args:
             raise ForgeError("clock_micros() takes no arguments", call.line, call.col)
@@ -1192,6 +1229,8 @@ _CALL_BUILTIN_HANDLERS = {
     "mmap_grow": CheckerCallMixin._check_call_mmap_grow,
     "mmap_get32": CheckerCallMixin._check_call_mmap_get32,
     "range": CheckerCallMixin._check_call_range,
+    "fill": CheckerCallMixin._check_call_fill,
+    "char_at": CheckerCallMixin._check_call_char_at,
     "clock_micros": CheckerCallMixin._check_call_clock_micros,
     "panicked_tasks": CheckerCallMixin._check_call_panicked_tasks,
     "last_errno": CheckerCallMixin._check_call_last_errno,

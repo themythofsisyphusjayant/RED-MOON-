@@ -527,6 +527,13 @@ of structs and nested arrays (`[[int]]` matrices) work too —
 see `examples/struct_array_demo.fg` and
 `examples/nested_array_demo.fg`.
 
+Two construction helpers for known-size work: `fill(n, v)` builds
+a `[int]`, `[float]` or `[bool]` of length `n` with every element
+`v` in one allocation (the sieve/DP-table shape), and
+`reserve(xs, n)` pre-sizes an array's capacity to at least `n`
+without changing its length, so a following push loop pays no
+growth copying. A negative size or capacity traps at runtime.
+
 ## 6. Strings
 
 `examples/tour/step06_strings.fg`
@@ -551,7 +558,11 @@ upper check: true
 in safe mode. Strings are immutable: `s[i] = ...` is a compile
 error. String builtins: `split`, `join`, `substr`, `trim`,
 `starts_with`, `ends_with`; strings support `==`/`!=` only
-(no `<` ordering).
+(no `<` ordering). For byte-scanning loops, `char_at(s, i)`
+returns the byte at `i` as an `int` (0-255) with no allocation,
+bounds-checked exactly like `s[i]`. Building a string with
+`s = s + piece` in a loop grows geometrically, and `len(s)` on
+an owned string is O(1).
 
 ## 7. Structs
 

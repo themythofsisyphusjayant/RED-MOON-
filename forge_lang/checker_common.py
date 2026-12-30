@@ -15,13 +15,13 @@ C_KEYWORDS = {"auto", "case", "char", "const", "continue", "default",
               "void", "volatile", "_Bool", "_Complex", "_Imaginary"}
 
 
-STMT_BUILTINS = {"print", "println", "push", "pin", "fail", "assert", "poke32",
+STMT_BUILTINS = {"print", "println", "push", "reserve", "pin", "fail", "assert", "poke32",
                  "mmap_set", "mmap_close", "mmap_set32",
                  "csr_write", "csr_set", "csr_clear",
                  "fail_compile", "eprintln", "asm", "fence"}
 
 
-EXPR_BUILTINS = {"len", "range", "clock_micros", "panicked_tasks", "last_errno", "try_read_file", "try_read_bytes", "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs",
+EXPR_BUILTINS = {"len", "range", "fill", "char_at", "clock_micros", "panicked_tasks", "last_errno", "try_read_file", "try_read_bytes", "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs",
                  "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg",
                  "read_file", "read_line", "write_file", "read_bytes", "write_bytes",
                  "file_exists", "args", "parse_int", "parse_float",

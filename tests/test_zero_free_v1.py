@@ -76,9 +76,9 @@ OK_CASES = [
 # Fragments that must appear in the emitted C of the demo.
 EMIT_FRAGS = [
     "memset(a.data, 0, (size_t)a.cap * sizeof(*a.data))",
-    "memset(p, 0, strlen(p) + 1)",
+    "memset(p, 0, (size_t)h->cap + 1)",
     "memset(raw, 0, (size_t)sz)",
-    "memset(buf, 0, 8192)",
+    "forge_free_str(buf); forge_fail(\"http_read_request: recv failed\"" ,
 ]
 
 PROBE_MAIN = r"""

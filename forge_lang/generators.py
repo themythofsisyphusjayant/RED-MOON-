@@ -94,6 +94,7 @@ GEN_STRUCT_TPARAMS = ["T"]
 # where the desugar must know the type).
 _BUILTIN_RET = {
     "len": "int",
+    "char_at": "int",
     "clock_micros": "int",
     "panicked_tasks": "int",
     "last_errno": "int",

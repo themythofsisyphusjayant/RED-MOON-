@@ -2432,6 +2432,17 @@ fn cg_is_fresh_str(g: HCodegen, mut e: Node) -> bool {
     return false;
 }
 
+fn cg_str_has_header(g: HCodegen, mut e: Node) -> bool {
+    // Mirror of codegen.py _str_has_header: fresh producer or a
+    // read out of owned storage (Var 34, FieldAccess 32,
+    // TupleIndex 37, Index 36, Try 42) carries the owned-string
+    // header; literals and other foreign values do not.
+    if cg_is_fresh_str(g, e) {
+        return true;
+    }
+    return e.kind == 34 || e.kind == 32 || e.kind == 37 || e.kind == 36 || e.kind == 42;
+}
+
 fn cg_is_fresh_array(g: HCodegen, mut e: Node) -> bool {
     if cg_is_operator_expr(g, e) {
         return cg_is_array_type(g, cg_expr_type(g, e));
@@ -2440,7 +2451,7 @@ fn cg_is_fresh_array(g: HCodegen, mut e: Node) -> bool {
         return true;
     }
     if e.kind == 35 {
-        if e.name == "range" || e.name == "split" || e.name == "parallel_matmul" || e.name == "args" || e.name == "move" || e.name == "read_bytes" || e.name == "readdir" || e.name == "chan_try_recv" {
+        if e.name == "range" || e.name == "split" || e.name == "parallel_matmul" || e.name == "args" || e.name == "move" || e.name == "read_bytes" || e.name == "readdir" || e.name == "fill" || e.name == "chan_try_recv" {
             return true;
         }
         let found: [str] = cg_fn_lookup(g, e.name);
@@ -5744,7 +5755,7 @@ fn cg_index_fresh_wrap(mut g0: HCodegen, mut e: Node) -> CGExpr {
         if g.no_bounds_checks || e.has_nul {
             read = "forge_str_at_fast(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
         } else {
-            read = "forge_str_at_loc(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + cg_trap_loc_args(g, e.line) + ")";
+            read = "forge_str_at_loc_hdr(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + cg_trap_loc_args(g, e.line) + ")";
         }
         return CGExpr { g: g, code: "({ char * __forge_base" + qasida_itoa(n) + " = " + bout.code + "; long long __forge_idx" + qasida_itoa(n) + " = " + iout.code + "; char * __forge_elem" + qasida_itoa(n) + " = " + read + "; forge_free_str(__forge_base" + qasida_itoa(n) + "); __forge_elem" + qasida_itoa(n) + "; })" };
     }
@@ -6150,6 +6161,9 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             // Contracts v1: a contract-proved str index does too.
             if g.no_bounds_checks || e.has_nul {
                 return CGExpr { g: g, code: "forge_str_at_fast(" + bout.code + ", " + iout.code + ")" };
+            }
+            if cg_str_has_header(g, e.kids[0]) {
+                return CGExpr { g: g, code: "forge_str_at_loc_hdr(" + bout.code + ", " + iout.code + cg_trap_loc_args(g, e.line) + ")" };
             }
             return CGExpr { g: g, code: "forge_str_at_loc(" + bout.code + ", " + iout.code + cg_trap_loc_args(g, e.line) + ")" };
         }
@@ -7745,10 +7759,16 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = aout.g;
         if cg_expr_type(g, e.kids[0]) == "str" {
+            if cg_str_has_header(g, e.kids[0]) {
+                if cg_is_fresh_str(g, e.kids[0]) {
+                    return cg_builtin_call(g, e, ["forge_str_len_hdr(", ")"], [aout.code], -1);
+                }
+                return CGExpr { g: g, code: "forge_str_len_hdr(" + aout.code + ")" };
+            }
             if cg_is_fresh_str(g, e.kids[0]) {
                 return cg_builtin_call(g, e, ["(long long)strlen(", ")"], [aout.code], -1);
             }
-            return CGExpr { g: g, code: "strlen(" + aout.code + ")" };
+            return CGExpr { g: g, code: "(long long)strlen(" + aout.code + ")" };
         }
         if cg_is_fresh_array(g, e.kids[0]) {
             return cg_builtin_call(g, e, ["", ".len"], [aout.code], -1);
@@ -7759,6 +7779,32 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = aout.g;
         return CGExpr { g: g, code: "forge_range(" + aout.code + ")" };
+    }
+    if e.name == "fill" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        let vt: str = cg_expr_type(g, e.kids[1]);
+        let mut fn_name: str = "forge_fill_int";
+        if vt == "float" {
+            fn_name = "forge_fill_float";
+        }
+        if vt == "bool" {
+            fn_name = "forge_fill_bool";
+        }
+        return CGExpr { g: g, code: fn_name + "(" + aout.code + ", " + bout.code + ")" };
+    }
+    if e.name == "char_at" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        let mut fn_name: str = "forge_char_at_loc";
+        if cg_str_has_header(g, e.kids[0]) {
+            fn_name = "forge_char_at_loc_hdr";
+        }
+        return cg_builtin_call(g, e, [fn_name + "(", ", ", cg_trap_loc_args(g, e.line) + ")"], [aout.code, bout.code], -1);
     }
     if e.name == "clock_micros" {
         return CGExpr { g: g, code: "forge_clock_micros()" };
@@ -8011,7 +8057,7 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         if cg_is_fresh_str(g, e.kids[0]) {
             pfree = "forge_free_str(__forge_p" + qasida_itoa(n) + "); ";
         }
-        let code: str = "({ " + rt + " __forge_tryread" + qasida_itoa(n) + "; const char *__forge_p" + qasida_itoa(n) + " = " + pout.code + "; FILE *__forge_f" + qasida_itoa(n) + " = fopen(__forge_p" + qasida_itoa(n) + ", \"rb\"); if (!__forge_f" + qasida_itoa(n) + ") { int __forge_e" + qasida_itoa(n) + " = errno; __forge_tryread" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { fseek(__forge_f" + qasida_itoa(n) + ", 0, SEEK_END); long __forge_sz" + qasida_itoa(n) + " = ftell(__forge_f" + qasida_itoa(n) + "); if (__forge_sz" + qasida_itoa(n) + " < 0) { int __forge_e" + qasida_itoa(n) + " = errno; fclose(__forge_f" + qasida_itoa(n) + "); __forge_tryread" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { fseek(__forge_f" + qasida_itoa(n) + ", 0, SEEK_SET); char *__forge_buf" + qasida_itoa(n) + " = (char *)malloc((size_t)__forge_sz" + qasida_itoa(n) + " + 1); if (!__forge_buf" + qasida_itoa(n) + ") { fclose(__forge_f" + qasida_itoa(n) + "); forge_fail(\"out of memory\", FORGE_FAIL_OOM); } size_t __forge_got" + qasida_itoa(n) + " = fread(__forge_buf" + qasida_itoa(n) + ", 1, (size_t)__forge_sz" + qasida_itoa(n) + ", __forge_f" + qasida_itoa(n) + "); __forge_buf" + qasida_itoa(n) + "[__forge_got" + qasida_itoa(n) + "] = 0; fclose(__forge_f" + qasida_itoa(n) + "); __forge_tryread" + qasida_itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_buf" + qasida_itoa(n) + ", .error = 0 }; } } " + pfree + "__forge_tryread" + qasida_itoa(n) + "; })";
+        let code: str = "({ " + rt + " __forge_tryread" + qasida_itoa(n) + "; const char *__forge_p" + qasida_itoa(n) + " = " + pout.code + "; FILE *__forge_f" + qasida_itoa(n) + " = fopen(__forge_p" + qasida_itoa(n) + ", \"rb\"); if (!__forge_f" + qasida_itoa(n) + ") { int __forge_e" + qasida_itoa(n) + " = errno; __forge_tryread" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { fseek(__forge_f" + qasida_itoa(n) + ", 0, SEEK_END); long __forge_sz" + qasida_itoa(n) + " = ftell(__forge_f" + qasida_itoa(n) + "); if (__forge_sz" + qasida_itoa(n) + " < 0) { int __forge_e" + qasida_itoa(n) + " = errno; fclose(__forge_f" + qasida_itoa(n) + "); __forge_tryread" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { fseek(__forge_f" + qasida_itoa(n) + ", 0, SEEK_SET); char *__forge_buf" + qasida_itoa(n) + " = forge_str_new_cap(0, __forge_sz" + qasida_itoa(n) + "); size_t __forge_got" + qasida_itoa(n) + " = fread(__forge_buf" + qasida_itoa(n) + ", 1, (size_t)__forge_sz" + qasida_itoa(n) + ", __forge_f" + qasida_itoa(n) + "); forge_str_set_len(__forge_buf" + qasida_itoa(n) + ", (long long)__forge_got" + qasida_itoa(n) + "); fclose(__forge_f" + qasida_itoa(n) + "); __forge_tryread" + qasida_itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_buf" + qasida_itoa(n) + ", .error = 0 }; } } " + pfree + "__forge_tryread" + qasida_itoa(n) + "; })";
         return CGExpr { g: g, code: code };
     }
     if e.name == "try_read_bytes" {
@@ -8144,7 +8190,7 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         if cg_is_fresh_str(g, e.kids[0]) {
             pfree = "forge_free_str(__forge_p" + qasida_itoa(n) + "); ";
         }
-        let code: str = "({ " + rt + " __forge_tryrl" + qasida_itoa(n) + "; const char *__forge_p" + qasida_itoa(n) + " = " + pout.code + "; struct stat __forge_st" + qasida_itoa(n) + "; if (lstat(__forge_p" + qasida_itoa(n) + ", &__forge_st" + qasida_itoa(n) + ") != 0) { int __forge_e" + qasida_itoa(n) + " = errno; __forge_tryrl" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { long long __forge_cap" + qasida_itoa(n) + " = __forge_st" + qasida_itoa(n) + ".st_size > 0 ? (long long)__forge_st" + qasida_itoa(n) + ".st_size + 1 : 4096; char *__forge_buf" + qasida_itoa(n) + " = (char *)malloc((size_t)__forge_cap" + qasida_itoa(n) + "); if (!__forge_buf" + qasida_itoa(n) + ") { forge_fail(\"out of memory\", FORGE_FAIL_OOM); } long long __forge_n" + qasida_itoa(n) + " = (long long)readlink(__forge_p" + qasida_itoa(n) + ", __forge_buf" + qasida_itoa(n) + ", (size_t)__forge_cap" + qasida_itoa(n) + " - 1); if (__forge_n" + qasida_itoa(n) + " < 0) { int __forge_e" + qasida_itoa(n) + " = errno; free(__forge_buf" + qasida_itoa(n) + "); __forge_tryrl" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { __forge_buf" + qasida_itoa(n) + "[__forge_n" + qasida_itoa(n) + "] = 0; __forge_tryrl" + qasida_itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_buf" + qasida_itoa(n) + ", .error = 0 }; } } " + pfree + "__forge_tryrl" + qasida_itoa(n) + "; })";
+        let code: str = "({ " + rt + " __forge_tryrl" + qasida_itoa(n) + "; const char *__forge_p" + qasida_itoa(n) + " = " + pout.code + "; struct stat __forge_st" + qasida_itoa(n) + "; if (lstat(__forge_p" + qasida_itoa(n) + ", &__forge_st" + qasida_itoa(n) + ") != 0) { int __forge_e" + qasida_itoa(n) + " = errno; __forge_tryrl" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { long long __forge_cap" + qasida_itoa(n) + " = __forge_st" + qasida_itoa(n) + ".st_size > 0 ? (long long)__forge_st" + qasida_itoa(n) + ".st_size + 1 : 4096; char *__forge_buf" + qasida_itoa(n) + " = forge_str_new_cap(0, __forge_cap" + qasida_itoa(n) + " - 1); long long __forge_n" + qasida_itoa(n) + " = (long long)readlink(__forge_p" + qasida_itoa(n) + ", __forge_buf" + qasida_itoa(n) + ", (size_t)__forge_cap" + qasida_itoa(n) + " - 1); if (__forge_n" + qasida_itoa(n) + " < 0) { int __forge_e" + qasida_itoa(n) + " = errno; forge_free_str(__forge_buf" + qasida_itoa(n) + "); __forge_tryrl" + qasida_itoa(n) + " = (" + rt + "){ .ok = false, .value = forge_copy_str(\"\")" + ", .error = __forge_e" + qasida_itoa(n) + " }; } else { forge_str_set_len(__forge_buf" + qasida_itoa(n) + ", __forge_n" + qasida_itoa(n) + "); __forge_tryrl" + qasida_itoa(n) + " = (" + rt + "){ .ok = true, .value = __forge_buf" + qasida_itoa(n) + ", .error = 0 }; } } " + pfree + "__forge_tryrl" + qasida_itoa(n) + "; })";
         return CGExpr { g: g, code: code };
     }
     if e.name == "chmod" {
@@ -10948,6 +10994,26 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
         }
         if call.kind == 35 && (call.name == "print" || call.name == "println") {
             return cg_gen_print(g, call);
+        }
+        if call.kind == 35 && call.name == "reserve" {
+            let vout: CGExpr = cg_gen_expr(g, call.kids[0]);
+            g = vout.g;
+            let at: str = cg_expr_type(g, call.kids[0]);
+            let et: str = substr(at, 1, len(at) - 2);
+            let aout: CGExpr = cg_gen_expr(g, call.kids[1]);
+            g = aout.g;
+            let mut fn_name: str = "forge_int_reserve";
+            if et == "float" {
+                fn_name = "forge_float_reserve";
+            }
+            if et == "bool" {
+                fn_name = "forge_bool_reserve";
+            }
+            if et == "str" {
+                fn_name = "forge_str_reserve";
+            }
+            g = cg_emit(g, fn_name + "(&" + vout.code + ", " + aout.code + ");");
+            return g;
         }
         if call.kind == 35 && call.name == "push" {
             // push (codegen.py:3450): scalar via PUSH_FN, str copied
