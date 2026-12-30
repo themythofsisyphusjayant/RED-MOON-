@@ -40,7 +40,7 @@ fn ct_new() -> CancelToken {
     return CancelToken { flag: [0] };
 }
 
-fn ct_cancel(t: CancelToken) {
+fn ct_cancel(mut t: CancelToken) {
     t.flag[0] = 1;
 }
 
@@ -63,13 +63,13 @@ fn gs_new() -> GreenSched {
     return GreenSched { tasks: [] };
 }
 
-fn gs_spawn(s: GreenSched, name: str, step: fn() -> int) -> GreenSched {
+fn gs_spawn(mut s: GreenSched, name: str, step: fn() -> int) -> GreenSched {
     let mut n: GreenSched = s;
     push(n.tasks, GreenTask { name: name, step: step, done: false, runs: 0 });
     return n;
 }
 
-fn gs_run(s: GreenSched, max_rounds: int) -> (int, GreenSched) {
+fn gs_run(mut s: GreenSched, max_rounds: int) -> (int, GreenSched) {
     let mut cur: GreenSched = s;
     let mut total: int = 0;
     let mut round: int = 0;
@@ -126,7 +126,7 @@ fn ai_new(vals: [int], pending: int) -> AsyncIterInt {
     return AsyncIterInt { vals: copy_arr(vals), idx: 0, pending: pending };
 }
 
-fn ai_next(it: AsyncIterInt) -> (int, int, AsyncIterInt) {
+fn ai_next(mut it: AsyncIterInt) -> (int, int, AsyncIterInt) {
     if it.idx >= len(it.vals) {
         return (2, 0, it);
     }
@@ -146,7 +146,7 @@ fn ais_new(vals: [str], pending: int) -> AsyncIterStr {
     return AsyncIterStr { vals: copy_arr(vals), idx: 0, pending: pending };
 }
 
-fn ais_next(it: AsyncIterStr) -> (int, str, AsyncIterStr) {
+fn ais_next(mut it: AsyncIterStr) -> (int, str, AsyncIterStr) {
     if it.idx >= len(it.vals) {
         return (2, "", it);
     }
@@ -216,7 +216,7 @@ fn ah_new() -> AsyncHttp {
     return AsyncHttp { routes: [] };
 }
 
-fn ah_route(app: AsyncHttp, path: str, code: int) -> AsyncHttp {
+fn ah_route(mut app: AsyncHttp, path: str, code: int) -> AsyncHttp {
     let mut n: AsyncHttp = app;
     push(n.routes, AsyncRoute { path: path, code: code });
     return n;
