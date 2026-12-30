@@ -48,7 +48,7 @@ fn j2_new() -> JDoc {
     return JDoc { kind: [], num: [], b: [], s: [], first: [], next: [], key: [] };
 }
 
-fn j2_add(doc: JDoc, kind: int, num: float, b: bool, s: str) -> JAdd {
+fn j2_add(mut doc: JDoc, kind: int, num: float, b: bool, s: str) -> JAdd {
     let mut d: JDoc = doc;
     push(d.kind, kind);
     push(d.num, num);
@@ -115,7 +115,7 @@ fn j2_parse_str(text: str, pos: int) -> JStr {
     return JStr { s: "", pos: 0 };
 }
 
-fn j2_parse_num(doc: JDoc, text: str, pos: int) -> JRes {
+fn j2_parse_num(mut doc: JDoc, text: str, pos: int) -> JRes {
     let mut end: int = pos;
     while end < len(text) {
         let c: str = text[end];
@@ -130,7 +130,7 @@ fn j2_parse_num(doc: JDoc, text: str, pos: int) -> JRes {
     return JRes { doc: a.doc, pos: end, id: a.id };
 }
 
-fn j2_parse_value(doc: JDoc, text: str, pos: int) -> JRes {
+fn j2_parse_value(mut doc: JDoc, text: str, pos: int) -> JRes {
     let mut p: int = j2_skip(text, pos);
     if p >= len(text) {
         fail("j2: unexpected end");
@@ -171,7 +171,7 @@ fn j2_parse_value(doc: JDoc, text: str, pos: int) -> JRes {
     return j2_parse_num(doc, text, p);
 }
 
-fn j2_parse_array(doc: JDoc, text: str, pos: int) -> JRes {
+fn j2_parse_array(mut doc: JDoc, text: str, pos: int) -> JRes {
     let a: JAdd = j2_add(doc, 4, 0.0, false, "");
     let mut d: JDoc = a.doc;
     let arr: int = a.id;
@@ -201,7 +201,7 @@ fn j2_parse_array(doc: JDoc, text: str, pos: int) -> JRes {
     return JRes { doc: d, pos: p, id: arr };
 }
 
-fn j2_parse_object(doc: JDoc, text: str, pos: int) -> JRes {
+fn j2_parse_object(mut doc: JDoc, text: str, pos: int) -> JRes {
     let a: JAdd = j2_add(doc, 5, 0.0, false, "");
     let mut d: JDoc = a.doc;
     let obj: int = a.id;
