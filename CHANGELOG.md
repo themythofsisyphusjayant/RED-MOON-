@@ -8,6 +8,29 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Typed JSON front door: `json.fg` now imports the real
+  `json2.fg` parser and exposes `json_get_str` /
+  `json_get_num` / `json_get_int` / `json_get_bool` plus
+  `*_path` variants for nested objects, all returning
+  `Result<T, str>` with named errors for a missing key
+  (`json: missing key 'age'`) or a wrong-typed value
+  (`json: key 'age' is string, not number`) instead of a
+  silent empty string or zero. `json_get_int` rejects
+  fractions and magnitudes beyond exact float integers.
+  The legacy stringly `json_get` is deprecated in place
+  (string values only, `""` for missing or non-string)
+  and kept for existing callers; `examples/json_demo.fg`,
+  the tour, and `qasida guide` now show the typed path.
+  Limit: malformed JSON still fails inside the json2
+  parser with its own message rather than returning an
+  error Result (no panic-catching surface in the stdlib
+  yet). Regression: `tests/test_json_typed_v1.py`.
+- `http_server.fg`: `http_serve_n` now checks the
+  `http_close` result (returns -1 if closing the listener
+  ever reports failure; the current runtime close always
+  succeeds), so building a program that uses it no longer
+  leaks a C unused-variable warning for the discarded
+  close result.
 - Derive Json round-trip: `sg_derive_from_json_text` in
   `srcgen.fg` generates `Name_default` and a typed
   `Name_from_json(text) -> Result<Name, str>` that rejects
