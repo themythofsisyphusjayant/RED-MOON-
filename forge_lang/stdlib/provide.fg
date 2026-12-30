@@ -8,6 +8,11 @@
 // PvEnv (test variables), PvHttp (loopback routes).
 // Limits: explicit passing, no provide-block syntax yet;
 // string contents only; no directories in MemFs.
+// Writers copy the arrays they extend (copy_arr), so a
+// plain parameter is never mutated through the fake:
+// the old value stays usable after a write.
+
+import "copy.fg";
 
 struct MemFs {
     names: [str];
@@ -32,8 +37,8 @@ fn memfs_index(fs: MemFs, name: str) -> int {
 }
 
 fn memfs_write(fs: MemFs, name: str, data: str) -> MemFs {
-    let mut names: [str] = fs.names;
-    let mut contents: [str] = fs.contents;
+    let mut names: [str] = copy_arr(fs.names);
+    let mut contents: [str] = copy_arr(fs.contents);
     let idx: int = memfs_index(fs, name);
     if idx >= 0 {
         contents[idx] = data;
@@ -86,7 +91,7 @@ fn pvstdio_capture() -> PvStdio {
 }
 
 fn pvstdio_print(io: PvStdio, line: str) -> PvStdio {
-    let mut lines: [str] = io.lines;
+    let mut lines: [str] = copy_arr(io.lines);
     push(lines, line);
     return PvStdio { lines: lines };
 }
@@ -116,8 +121,8 @@ fn pvenv_test() -> PvEnv {
 }
 
 fn pvenv_set(env: PvEnv, key: str, val: str) -> PvEnv {
-    let mut keys: [str] = env.keys;
-    let mut vals: [str] = env.vals;
+    let mut keys: [str] = copy_arr(env.keys);
+    let mut vals: [str] = copy_arr(env.vals);
     push(keys, key);
     push(vals, val);
     return PvEnv { keys: keys, vals: vals };
@@ -147,8 +152,8 @@ fn pvhttp_loopback() -> PvHttp {
 }
 
 fn pvhttp_route(h: PvHttp, route: str, response: str) -> PvHttp {
-    let mut routes: [str] = h.routes;
-    let mut responses: [str] = h.responses;
+    let mut routes: [str] = copy_arr(h.routes);
+    let mut responses: [str] = copy_arr(h.responses);
     push(routes, route);
     push(responses, response);
     return PvHttp { routes: routes, responses: responses, calls: h.calls };
