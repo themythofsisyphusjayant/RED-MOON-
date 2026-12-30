@@ -77,7 +77,7 @@ fn guide_text(stdlib: str) -> str {
     out = out + "            struct Point { x: int; y: int; }  Point { x: 3, y: 4 }\n";
     out = out + "            impl Point { fn norm2(p: Point) -> int { ... } }\n";
     out = out + "            enum Shape { Circle(int), Dot } + match (cover every variant).\n";
-    out = out + "            Absence/errors: Option<T> / Result<T, E>, `expr?` propagates.\n";
+    out = out + "            Absence/errors: Option<T> / Result<T, E>, `expr?` propagates; try_parse_int/float and try_read_file/read_file_io return Result (legacy parse_int/read_file abort).\n";
     out = out + "            Overloading, extension/operator methods, trait defaults, struct embedding; exact-match only.\n";
     out = out + "\n";
     out = out + "Promises:   requires = caller's promise, ensures = callee's promise about\n";
@@ -108,7 +108,7 @@ fn guide_text(stdlib: str) -> str {
     out = out + "            Before writing a helper, check `qasida signatures <module>`\n";
     out = out + "            or specs/stdlib.md. Derive: import \"srcgen.fg\"; sg_derive_all_text\n";
     out = out + "            -> Name_to_json/from_json (Result, named errors), eq/debug, try_from_cli.\n";
-    out = out + "            JSON: json.fg json_get_num/int/str/bool (+ *_path) -> Result<T, str>; json_get deprecated.\n";
+    out = out + "            JSON: json.fg json_parse + json_get_num/int/str/bool (+ *_path) -> Result<T, str> (malformed JSON = named Err, not abort); json_get deprecated.\n";
     out = out + "Limits:     contracts/effects/assurance are top-level-only in v1;\n";
     out = out + "            big32/WASM/CUDA reject some features by name; hosted stdlib\n";
     out = out + "            imports resolve relative to cwd (repo root or --python).\n";
