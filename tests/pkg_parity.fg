@@ -1,0 +1,160 @@
+// Parity test for the Qasida pkg implementation, in Qasida.
+//
+// Run by tests/test_pkg_qasida_v1.py (the minimal harness
+// exception: it builds the pkg program and this test, then
+// compares init/add/list behaviour against the expectations
+// recorded from the previous Python implementation).
+//
+// Args: <pkg-binary> <tmp-dir> <python> <forge-path>
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+struct Runner {
+    bin: str;
+    tmp: str;
+    python: str;
+    forge_path: str;
+    seq: int;
+}
+
+fn quote(s: str) -> str {
+    return "'" + s + "'";
+}
+
+// Run pkg in cwd with the launcher's internal argv; capture
+// stdout+stderr to a file and return [rc-as-text, output].
+fn run_pkg(mut r0: Runner, cwd: str, argv: str) -> [str] {
+    let mut r: Runner = r0;
+    r.seq = r.seq + 1;
+    let out_path: str = r.tmp + "/cap" + substr("0123456789",
+        r.seq % 10, 1) + ".txt";
+    let cmd: str = quote(r.bin)
+        + " --cwd " + quote(cwd)
+        + " --home " + quote(r.tmp)
+        + " --tmp " + quote(r.tmp + "/scratch")
+        + " --registry " + quote(r.tmp + "/registry")
+        + " --reg-host '' --token-file ''"
+        + " --python " + quote(r.python)
+        + " --forge-path " + quote(r.forge_path)
+        + " -- " + argv
+        + " > " + quote(out_path) + " 2>&1";
+    let rc: int = run_command(cmd);
+    let mut out: [str] = [];
+    if rc == 0 { push(out, "0"); }
+    else if rc == 1 { push(out, "1"); }
+    else { push(out, "other"); }
+    push(out, read_file(out_path));
+    return out;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) < 4 {
+        eprintln("usage: pkg_parity <pkg-bin> <tmp> "
+            + "<python> <forge-path>");
+        return 2;
+    }
+    let mut r: Runner = Runner {
+        bin: argv[0], tmp: argv[1], python: argv[2],
+        forge_path: argv[3], seq: 0
+    };
+    let alpha: str = r.tmp + "/alpha";
+    let beta: str = r.tmp + "/beta";
+    let ok_a: bool = mkdir(alpha);
+    let ok_b: bool = mkdir(beta);
+    let mut fails: int = 0;
+    fails = fails + check("mkdirs", ok_a && ok_b);
+
+    let init: [str] = run_pkg(r, alpha, "init my-pkg");
+    fails = fails + check("init rc", init[0] == "0");
+    fails = fails + check("init message",
+        init[1] == "created package 'my-pkg' in " + alpha + "\n");
+    fails = fails + check("init forge.toml",
+        read_file(alpha + "/forge.toml")
+            == "[package]\nname = \"my-pkg\"\n"
+            + "version = \"0.1.0\"\ndescription = \"\"\n\n"
+            + "[dependencies]\n\n"
+            + "# Lint rules to allow for this package, e.g. "
+            + "allow = \"W005, W006\".\n[lint]\nallow = \"\"\n");
+    fails = fails + check("init main.fg",
+        contains(read_file(alpha + "/src/main.fg"),
+                 "hello from my-pkg"));
+    fails = fails + check("init tests exist",
+        file_exists(alpha + "/tests/smoke.fg")
+        && file_exists(alpha + "/tests/test_main.fg")
+        && file_exists(alpha + "/.gitignore"));
+
+    let again: [str] = run_pkg(r, alpha, "init my-pkg");
+    fails = fails + check("init conflict rc", again[0] == "1");
+    fails = fails + check("init conflict message",
+        contains(again[1],
+                 "refusing to overwrite existing file(s): "
+                 + ".gitignore, AGENTS.md, README.md, "
+                 + "forge.toml, src/main.fg, tests/smoke.fg, "
+                 + "tests/test_main.fg"));
+
+    let lib: [str] = run_pkg(r, beta, "init stats --lib");
+    fails = fails + check("init --lib rc", lib[0] == "0");
+    fails = fails + check("init --lib entry",
+        contains(read_file(beta + "/src/lib.fg"),
+                 "fn stats_version() -> str"));
+
+    let list0: [str] = run_pkg(r, alpha, "list");
+    fails = fails + check("list before add",
+        list0[0] == "0" && list0[1] == "my-pkg 0.1.0\n");
+
+    let add: [str] = run_pkg(r, alpha, "add ../beta");
+    fails = fails + check("add rc", add[0] == "0");
+    fails = fails + check("add message",
+        add[1] == "vendored 'stats' into vendor/stats/ "
+            + "(lib.fg)\nimport it with: import "
+            + "\"vendor/stats/lib.fg\";\n");
+    fails = fails + check("add vendored bytes",
+        read_file(alpha + "/vendor/stats/lib.fg")
+            == read_file(beta + "/src/lib.fg"));
+    fails = fails + check("add dep recorded",
+        contains(read_file(alpha + "/forge.toml"),
+                 "stats = \"../beta\"\n"));
+
+    let lock: [str] = run_pkg(r, alpha, "lock");
+    fails = fails + check("lock rc/message",
+        lock[0] == "0"
+        && lock[1] == "wrote forge.lock (1 dependencies)\n");
+    fails = fails + check("lock shape",
+        contains(read_file(alpha + "/forge.lock"),
+                 "\"package\": \"my-pkg\""));
+    let verify: [str] = run_pkg(r, alpha, "verify");
+    fails = fails + check("verify ok",
+        verify[0] == "0" && contains(verify[1],
+            "forge.lock verified: all vendored files match"));
+
+    let unknown: [str] = run_pkg(r, alpha, "bogus");
+    fails = fails + check("unknown subcommand",
+        unknown[0] == "1" && contains(unknown[1],
+            "qasida pkg: unknown subcommand 'bogus'"));
+
+    let publish: [str] = run_pkg(r, beta, "publish");
+    fails = fails + check("publish rc", publish[0] == "0");
+    fails = fails + check("publish landed",
+        file_exists(r.tmp + "/registry/stats/0.1.0/src/lib.fg"));
+
+    if fails > 0 { return 1; }
+    println("pkg parity (Qasida): all passed");
+    return 0;
+}

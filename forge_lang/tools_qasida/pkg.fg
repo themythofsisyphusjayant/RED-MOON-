@@ -1,0 +1,2301 @@
+// qasida pkg: package manager, in Qasida.
+//
+// This program is the implementation behind `qasida pkg`. The
+// Python side (forge_lang/pkg.py) is only a launcher: it builds
+// and caches this file via the shared bootstrap launcher and
+// forwards argv plus the environment values Qasida cannot read
+// itself (no getenv builtin). All package logic lives here:
+// init/add/list/publish/lock/verify, the local registry, the
+// remote/static registry client (URL scheme + token-over-
+// cleartext guards, 10 MB body cap, sha256 hash verification
+// before vendoring), and dispatch/usage/error text.
+//
+// A package is a directory with:
+//   forge.toml        [package] name/version, [dependencies]
+//   src/main.fg       the program (entry point)
+//   tests/*.fg        programs that must exit 0 (`pkg test`)
+//   vendor/<name>/    vendored dependencies (`pkg add`)
+// Dependencies are vendored, Go-style, not downloaded at build
+// time: `pkg add` copies files, so a build never needs the
+// network. Import a vendored package with a path relative to
+// the package root, e.g. `import "vendor/stats/stats.fg";`.
+//
+// Delegations (the daemon precedent -- one argv prefix out):
+// `pkg build`/`run` delegate compilation to the Python CLI
+// `build` command, `pkg test` runs each test through the
+// forge entry point, and `pkg serve` delegates to the Python
+// registry server (forge_lang/registry_server.py, not yet
+// migrated). HTTP transport uses curl (status, headers, POST,
+// size cap); Qasida's http_get builtin has none of those.
+// Every guard, parse, and decision around those calls is here.
+//
+// Internal argv (from the launcher):
+//   pkg --cwd DIR --home DIR --tmp FILE --registry ENV
+//       --reg-host ENV --token-file FILE --python EXE
+//       --python-path DIR --forge-path PATH -- <pkg argv...>
+// --tmp is a scratch file prefix (body/status/staging files
+// hang off it); --token-file holds the env registry token
+// (0600, deleted by the launcher) so it never rides argv.
+
+struct Ctx {
+    cwd: str;
+    home: str;
+    tmp: str;
+    registry_env: str;
+    reg_host_env: str;
+    token_file: str;
+    python: str;
+    python_path: str;
+    forge_path: str;
+    warned: [str];
+}
+
+fn new_ctx() -> Ctx {
+    return Ctx {
+        cwd: "", home: "", tmp: "", registry_env: "",
+        reg_host_env: "", token_file: "", python: "", python_path: "",
+        forge_path: "", warned: []
+    };
+}
+
+// ---- small helpers ---------------------------------------------
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn is_digit(c: str) -> bool {
+    return c >= "0" && c <= "9";
+}
+
+fn is_alpha(c: str) -> bool {
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+}
+
+fn char_at(s: str, i: int) -> str {
+    if i < 0 || i >= len(s) { return ""; }
+    return substr(s, i, 1);
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    if len(sub) == 0 { return 0; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn contains_sub(s: str, sub: str) -> bool {
+    return find_sub(s, sub) >= 0;
+}
+
+fn lower(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower_t: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let at: int = find_sub(upper, c);
+        if at >= 0 { out = out + substr(lower_t, at, 1); }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn rstrip_ws(s: str) -> str {
+    let mut end: int = len(s);
+    while end > 0 {
+        let c: str = substr(s, end - 1, 1);
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            end = end - 1;
+        } else {
+            return substr(s, 0, end);
+        }
+    }
+    return "";
+}
+
+fn sort_strs(mut xs0: [str]) -> [str] {
+    let mut xs: [str] = xs0;
+    let mut i: int = 1;
+    while i < len(xs) {
+        let key: str = xs[i];
+        let mut j: int = i - 1;
+        while j >= 0 && str_compare(xs[j], key) > 0 {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = key;
+        i = i + 1;
+    }
+    return xs;
+}
+
+fn has_str(xs: [str], s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] == s { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn slice_strs(xs: [str], from: int) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = from;
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+// ---- paths ------------------------------------------------------
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn path_base(path: str) -> str {
+    let mut end: int = len(path);
+    while end > 1 && substr(path, end - 1, 1) == "/" {
+        end = end - 1;
+    }
+    let mut i: int = end - 1;
+    while i >= 0 {
+        if substr(path, i, 1) == "/" {
+            return substr(path, i + 1, end - i - 1);
+        }
+        i = i - 1;
+    }
+    return substr(path, 0, end);
+}
+
+fn path_dir(path: str) -> str {
+    let mut i: int = len(path) - 1;
+    while i >= 0 {
+        if substr(path, i, 1) == "/" {
+            if i == 0 { return "/"; }
+            return substr(path, 0, i);
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+// os.path.normpath for the absolute paths pkg deals in.
+fn normpath(path: str) -> str {
+    let absolute: bool = starts_with(path, "/");
+    let parts: [str] = split(path, "/");
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(parts) {
+        let p: str = parts[i];
+        if p == "" || p == "." {
+            i = i + 1;
+        } else if p == ".." {
+            if len(out) > 0 && out[len(out) - 1] != ".." {
+                let mut kept: [str] = [];
+                let mut k: int = 0;
+                while k < len(out) - 1 {
+                    push(kept, out[k]);
+                    k = k + 1;
+                }
+                out = kept;
+            } else if !absolute {
+                push(out, p);
+            }
+            i = i + 1;
+        } else {
+            push(out, p);
+            i = i + 1;
+        }
+    }
+    let joined: str = join(out, "/");
+    if absolute { return "/" + joined; }
+    if joined == "" { return "."; }
+    return joined;
+}
+
+fn abspath(ctx: Ctx, path: str) -> str {
+    if starts_with(path, "/") { return normpath(path); }
+    return normpath(join_path(ctx.cwd, path));
+}
+
+fn mkdir_p(path: str) {
+    if path == "" || path == "/" { return; }
+    let parts: [str] = split(path, "/");
+    let mut cur: str = "";
+    if starts_with(path, "/") { cur = "/"; }
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] != "" {
+            if cur == "" || cur == "/" {
+                cur = cur + parts[i];
+            } else {
+                cur = cur + "/" + parts[i];
+            }
+            let ok: bool = mkdir(cur);
+            if !ok && !is_dir(cur) {
+                // Exists as a file or cannot be created; the
+                // write that follows reports the failure.
+                return;
+            }
+        }
+        i = i + 1;
+    }
+}
+
+fn copy_file(src: str, dest: str) -> bool {
+    return write_bytes(dest, read_bytes(src));
+}
+
+fn sorted_dir(path: str) -> [str] {
+    if !is_dir(path) {
+        let empty: [str] = [];
+        return empty;
+    }
+    return sort_strs(readdir(path));
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn rm_rf(path: str) {
+    if path != "" && file_exists(path) {
+        let rc: int = run_command_argv("rm", ["-rf", path]);
+        if rc != 0 { eprintln("qasida pkg: warning: could not remove " + path); }
+    }
+}
+
+// ---- SHA-256 (FIPS 180-4, same construction as stdlib) --------
+
+fn sha256_rotr(x: int, n: int) -> int {
+    return (x >> n | x << 32 - n) & 4294967295;
+}
+
+fn sha256_hex(data: [int]) -> str {
+    let k: [int] = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298];
+    let mut h0: int = 1779033703;
+    let mut h1: int = 3144134277;
+    let mut h2: int = 1013904242;
+    let mut h3: int = 2773480762;
+    let mut h4: int = 1359893119;
+    let mut h5: int = 2600822924;
+    let mut h6: int = 528734635;
+    let mut h7: int = 1541459225;
+    let bitlen: int = len(data) * 8;
+    let len_lo: int = bitlen & 4294967295;
+    let len_hi: int = bitlen >> 32;
+    let mut total: int = len(data) + 9;
+    while total % 64 != 0 { total = total + 1; }
+    let mut msg: [int] = [];
+    let mut di: int = 0;
+    while di < len(data) {
+        push(msg, data[di]);
+        di = di + 1;
+    }
+    push(msg, 128);
+    while len(msg) < total - 8 { push(msg, 0); }
+    push(msg, len_hi / 16777216);
+    push(msg, len_hi / 65536 % 256);
+    push(msg, len_hi / 256 % 256);
+    push(msg, len_hi % 256);
+    push(msg, len_lo / 16777216);
+    push(msg, len_lo / 65536 % 256);
+    push(msg, len_lo / 256 % 256);
+    push(msg, len_lo % 256);
+    let mut block: int = 0;
+    while block < total / 64 {
+        let mut w: [int] = [];
+        let mut wi: int = 0;
+        while wi < 64 {
+            push(w, 0);
+            wi = wi + 1;
+        }
+        let mut j: int = 0;
+        while j < 16 {
+            let base: int = block * 64 + j * 4;
+            w[j] = msg[base] * 16777216 + msg[base + 1] * 65536
+                + msg[base + 2] * 256 + msg[base + 3] & 4294967295;
+            j = j + 1;
+        }
+        j = 16;
+        while j < 64 {
+            let s0: int = sha256_rotr(w[j - 15], 7)
+                ^ sha256_rotr(w[j - 15], 18) ^ w[j - 15] >> 3;
+            let s1: int = sha256_rotr(w[j - 2], 17)
+                ^ sha256_rotr(w[j - 2], 19) ^ w[j - 2] >> 10;
+            w[j] = w[j - 16] + s0 + w[j - 7] + s1 & 4294967295;
+            j = j + 1;
+        }
+        let mut a: int = h0;
+        let mut b: int = h1;
+        let mut c: int = h2;
+        let mut d: int = h3;
+        let mut e: int = h4;
+        let mut f: int = h5;
+        let mut g: int = h6;
+        let mut h: int = h7;
+        let mut r: int = 0;
+        while r < 64 {
+            let big_s1: int = sha256_rotr(e, 6)
+                ^ sha256_rotr(e, 11) ^ sha256_rotr(e, 25);
+            let ch: int = e & f ^ 4294967295 - e & g;
+            let temp1: int = h + big_s1 + ch + k[r] + w[r]
+                & 4294967295;
+            let big_s0: int = sha256_rotr(a, 2)
+                ^ sha256_rotr(a, 13) ^ sha256_rotr(a, 22);
+            let maj: int = a & b ^ a & c ^ b & c;
+            let temp2: int = big_s0 + maj & 4294967295;
+            h = g;
+            g = f;
+            f = e;
+            e = d + temp1 & 4294967295;
+            d = c;
+            c = b;
+            b = a;
+            a = temp1 + temp2 & 4294967295;
+            r = r + 1;
+        }
+        h0 = h0 + a & 4294967295;
+        h1 = h1 + b & 4294967295;
+        h2 = h2 + c & 4294967295;
+        h3 = h3 + d & 4294967295;
+        h4 = h4 + e & 4294967295;
+        h5 = h5 + f & 4294967295;
+        h6 = h6 + g & 4294967295;
+        h7 = h7 + h & 4294967295;
+        block = block + 1;
+    }
+    let hs: [int] = [h0, h1, h2, h3, h4, h5, h6, h7];
+    let hexd: str = "0123456789abcdef";
+    let mut out: str = "";
+    let mut hi: int = 0;
+    while hi < 8 {
+        let mut shift: int = 28;
+        while shift >= 0 {
+            out = out + substr(hexd, hs[hi] >> shift & 15, 1);
+            shift = shift - 4;
+        }
+        hi = hi + 1;
+    }
+    return out;
+}
+
+// ---- minimal JSON (validate + field/element raw spans) --------
+
+struct Json {
+    s: str;
+    pos: int;
+    err: bool;
+}
+
+fn j_peek(j: Json) -> str {
+    return char_at(j.s, j.pos);
+}
+
+fn j_ws(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    while j.pos < len(j.s) {
+        let c: str = substr(j.s, j.pos, 1);
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            j.pos = j.pos + 1;
+        } else {
+            return j;
+        }
+    }
+    return j;
+}
+
+fn j_scan_string(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    if j_peek(j) != "\"" { j.err = true; return j; }
+    j.pos = j.pos + 1;
+    while j.pos < len(j.s) {
+        let c: str = substr(j.s, j.pos, 1);
+        if c == "\"" {
+            j.pos = j.pos + 1;
+            return j;
+        }
+        if c == "\\" {
+            if j.pos + 1 >= len(j.s) { j.err = true; return j; }
+            let e: str = substr(j.s, j.pos + 1, 1);
+            if e == "u" {
+                if j.pos + 5 >= len(j.s) { j.err = true; return j; }
+                let mut k: int = 0;
+                while k < 4 {
+                    let h: str = substr(j.s, j.pos + 2 + k, 1);
+                    let hex: bool = is_digit(h)
+                        || (h >= "a" && h <= "f")
+                        || (h >= "A" && h <= "F");
+                    if !hex { j.err = true; return j; }
+                    k = k + 1;
+                }
+                j.pos = j.pos + 6;
+            } else if e == "\"" || e == "\\" || e == "/"
+                || e == "b" || e == "f" || e == "n" || e == "r"
+                || e == "t" {
+                j.pos = j.pos + 2;
+            } else {
+                j.err = true;
+                return j;
+            }
+        } else if c < " " {
+            j.err = true;
+            return j;
+        } else {
+            j.pos = j.pos + 1;
+        }
+    }
+    j.err = true;
+    return j;
+}
+
+fn hex_val(c: str) -> int {
+    if is_digit(c) { return parse_int(c); }
+    let at: int = find_sub("abcdef", lower(c));
+    if at >= 0 { return 10 + at; }
+    return 0;
+}
+
+// Decode the string span s[start..end) (quotes included).
+// Non-ASCII \u points become their UTF-8 bytes (BMP).
+fn j_string_value(s: str, start: int, end: int) -> str {
+    let mut out: str = "";
+    let mut i: int = start + 1;
+    while i < end - 1 {
+        let c: str = substr(s, i, 1);
+        if c != "\\" {
+            out = out + c;
+            i = i + 1;
+        } else {
+            let e: str = substr(s, i + 1, 1);
+            if e == "n" { out = out + "\n"; i = i + 2; }
+            else if e == "r" { out = out + "\r"; i = i + 2; }
+            else if e == "t" { out = out + "\t"; i = i + 2; }
+            else if e == "b" || e == "f" { i = i + 2; }
+            else if e == "u" {
+                let cp: int = hex_val(substr(s, i + 2, 1)) * 4096
+                    + hex_val(substr(s, i + 3, 1)) * 256
+                    + hex_val(substr(s, i + 4, 1)) * 16
+                    + hex_val(substr(s, i + 5, 1));
+                if cp < 128 {
+                    if cp >= 32 {
+                        let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+                        out = out + substr(table, cp - 32, 1);
+                    }
+                }
+                i = i + 6;
+            } else {
+                out = out + e;
+                i = i + 2;
+            }
+        }
+    }
+    return out;
+}
+
+fn j_scan_number(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    if j_peek(j) == "-" { j.pos = j.pos + 1; }
+    if !is_digit(j_peek(j)) { j.err = true; return j; }
+    while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    if j_peek(j) == "." {
+        j.pos = j.pos + 1;
+        if !is_digit(j_peek(j)) { j.err = true; return j; }
+        while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    }
+    let e: str = j_peek(j);
+    if e == "e" || e == "E" {
+        j.pos = j.pos + 1;
+        let sign: str = j_peek(j);
+        if sign == "+" || sign == "-" { j.pos = j.pos + 1; }
+        if !is_digit(j_peek(j)) { j.err = true; return j; }
+        while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    }
+    return j;
+}
+
+fn j_scan_value(mut j0: Json) -> Json {
+    let mut j: Json = j_ws(j0);
+    let c: str = j_peek(j);
+    if c == "\"" { return j_scan_string(j); }
+    if c == "{" {
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        if j_peek(j) == "}" { j.pos = j.pos + 1; return j; }
+        while true {
+            j = j_ws(j);
+            j = j_scan_string(j);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) != ":" { j.err = true; return j; }
+            j.pos = j.pos + 1;
+            j = j_scan_value(j);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) == "," { j.pos = j.pos + 1; }
+            else if j_peek(j) == "}" {
+                j.pos = j.pos + 1;
+                return j;
+            } else { j.err = true; return j; }
+        }
+    }
+    if c == "[" {
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        if j_peek(j) == "]" { j.pos = j.pos + 1; return j; }
+        while true {
+            j = j_scan_value(j);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) == "," { j.pos = j.pos + 1; }
+            else if j_peek(j) == "]" {
+                j.pos = j.pos + 1;
+                return j;
+            } else { j.err = true; return j; }
+        }
+    }
+    if c == "t" && substr(j.s, j.pos, 4) == "true" {
+        j.pos = j.pos + 4;
+        return j;
+    }
+    if c == "f" && substr(j.s, j.pos, 5) == "false" {
+        j.pos = j.pos + 5;
+        return j;
+    }
+    if c == "n" && substr(j.s, j.pos, 4) == "null" {
+        j.pos = j.pos + 4;
+        return j;
+    }
+    if c == "-" || is_digit(c) { return j_scan_number(j); }
+    j.err = true;
+    return j;
+}
+
+fn json_valid(s: str) -> bool {
+    let mut j: Json = Json { s: s, pos: 0, err: false };
+    j = j_scan_value(j);
+    if j.err { return false; }
+    j = j_ws(j);
+    return j.pos >= len(s);
+}
+
+struct Fields {
+    ok: bool;
+    key: [str];
+    raw: [str];
+    is_str: [bool];
+    text: [str];
+}
+
+// Top-level fields of a JSON object document/span.
+fn j_fields(s: str) -> Fields {
+    let mut f: Fields = Fields {
+        ok: false, key: [], raw: [], is_str: [], text: []
+    };
+    let mut j: Json = Json { s: s, pos: 0, err: false };
+    j = j_ws(j);
+    if j_peek(j) != "{" { return f; }
+    j.pos = j.pos + 1;
+    j = j_ws(j);
+    if j_peek(j) == "}" { f.ok = true; return f; }
+    while true {
+        j = j_ws(j);
+        let kstart: int = j.pos;
+        j = j_scan_string(j);
+        if j.err { return f; }
+        let key: str = j_string_value(s, kstart, j.pos);
+        j = j_ws(j);
+        if j_peek(j) != ":" { return f; }
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        let vstart: int = j.pos;
+        let is_str: bool = j_peek(j) == "\"";
+        j = j_scan_value(j);
+        if j.err { return f; }
+        push(f.key, key);
+        push(f.raw, substr(s, vstart, j.pos - vstart));
+        push(f.is_str, is_str);
+        if is_str {
+            push(f.text, j_string_value(s, vstart, j.pos));
+        } else {
+            push(f.text, "");
+        }
+        j = j_ws(j);
+        if j_peek(j) == "," { j.pos = j.pos + 1; }
+        else if j_peek(j) == "}" { f.ok = true; return f; }
+        else { return f; }
+    }
+    return f;
+}
+
+fn field_at(f: Fields, key: str) -> int {
+    let mut i: int = 0;
+    while i < len(f.key) {
+        if f.key[i] == key { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+struct Elems {
+    ok: bool;
+    raw: [str];
+    is_str: [bool];
+    text: [str];
+}
+
+fn j_elems(s: str) -> Elems {
+    let mut el: Elems = Elems {
+        ok: false, raw: [], is_str: [], text: []
+    };
+    let mut j: Json = Json { s: s, pos: 0, err: false };
+    j = j_ws(j);
+    if j_peek(j) != "[" { return el; }
+    j.pos = j.pos + 1;
+    j = j_ws(j);
+    if j_peek(j) == "]" { el.ok = true; return el; }
+    while true {
+        j = j_ws(j);
+        let vstart: int = j.pos;
+        let is_str: bool = j_peek(j) == "\"";
+        j = j_scan_value(j);
+        if j.err { return el; }
+        push(el.raw, substr(s, vstart, j.pos - vstart));
+        push(el.is_str, is_str);
+        if is_str {
+            push(el.text, j_string_value(s, vstart, j.pos));
+        } else {
+            push(el.text, "");
+        }
+        j = j_ws(j);
+        if j_peek(j) == "," { j.pos = j.pos + 1; }
+        else if j_peek(j) == "]" { el.ok = true; return el; }
+        else { return el; }
+    }
+    return el;
+}
+
+fn json_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "\"" { out = out + "\\\""; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else if c < " " {
+            // Other control characters: byte value is not
+            // recoverable from a 1-char string portably; emit
+            // the replacement escape (source files reaching
+            // publish-remote are printable in practice).
+            out = out + "\\ufffd";
+        } else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn json_quote(s: str) -> str {
+    return "\"" + json_escape(s) + "\"";
+}
+
+// ---- manifest (forge.toml) --------------------------------------
+
+struct Manifest {
+    ok: bool;
+    text: str;
+    pkg_key: [str];
+    pkg_val: [str];
+    dep_key: [str];
+    dep_val: [str];
+}
+
+fn map_get(keys: [str], vals: [str], key: str, fallback: str)
+        -> str {
+    let mut i: int = 0;
+    while i < len(keys) {
+        if keys[i] == key { return vals[i]; }
+        i = i + 1;
+    }
+    return fallback;
+}
+
+fn map_has(keys: [str], key: str) -> bool {
+    return has_str(keys, key);
+}
+
+// Parse one `key = "value"` line the way the old regex
+// (\w[\w-]*)\s*=\s*"([^"]*)" did. Returns [key, value] or [].
+fn parse_kv(line: str) -> [str] {
+    let empty: [str] = [];
+    let mut i: int = 0;
+    if i >= len(line) { return empty; }
+    let c0: str = substr(line, 0, 1);
+    if !is_alpha(c0) && !is_digit(c0) && c0 != "_" {
+        return empty;
+    }
+    while i < len(line) {
+        let c: str = substr(line, i, 1);
+        if is_alpha(c) || is_digit(c) || c == "_" || c == "-" {
+            i = i + 1;
+        } else {
+            break;
+        }
+    }
+    let key: str = substr(line, 0, i);
+    while i < len(line) && (char_at(line, i) == " "
+            || char_at(line, i) == "\t") {
+        i = i + 1;
+    }
+    if char_at(line, i) != "=" { return empty; }
+    i = i + 1;
+    while i < len(line) && (char_at(line, i) == " "
+            || char_at(line, i) == "\t") {
+        i = i + 1;
+    }
+    if char_at(line, i) != "\"" { return empty; }
+    i = i + 1;
+    let vstart: int = i;
+    while i < len(line) && char_at(line, i) != "\"" {
+        i = i + 1;
+    }
+    if i >= len(line) { return empty; }
+    let mut out: [str] = [];
+    push(out, key);
+    push(out, substr(line, vstart, i - vstart));
+    return out;
+}
+
+fn read_manifest(dir: str) -> Manifest {
+    let mut m: Manifest = Manifest {
+        ok: false, text: "", pkg_key: [], pkg_val: [],
+        dep_key: [], dep_val: []
+    };
+    let path: str = join_path(dir, "forge.toml");
+    if !file_exists(path) || is_dir(path) {
+        eprintln("qasida: error: no forge.toml in this "
+            + "directory (run 'qasida pkg init' first)");
+        return m;
+    }
+    let text: str = read_file(path);
+    m.text = text;
+    let mut section: str = "";
+    let lines: [str] = split(text, "\n");
+    let mut li: int = 0;
+    while li < len(lines) {
+        let line: str = trim(lines[li]);
+        if starts_with(line, "[") && ends_with(line, "]")
+                && len(line) >= 2 {
+            section = trim(substr(line, 1, len(line) - 2));
+        } else if section == "package"
+                || section == "dependencies" {
+            let kv: [str] = parse_kv(line);
+            if len(kv) == 2 {
+                if section == "package" {
+                    let mut at: int = 0 - 1;
+                    let mut i: int = 0;
+                    while i < len(m.pkg_key) {
+                        if m.pkg_key[i] == kv[0] { at = i; }
+                        i = i + 1;
+                    }
+                    if at >= 0 { m.pkg_val[at] = kv[1]; }
+                    else {
+                        push(m.pkg_key, kv[0]);
+                        push(m.pkg_val, kv[1]);
+                    }
+                } else {
+                    let mut at: int = 0 - 1;
+                    let mut i: int = 0;
+                    while i < len(m.dep_key) {
+                        if m.dep_key[i] == kv[0] { at = i; }
+                        i = i + 1;
+                    }
+                    if at >= 0 { m.dep_val[at] = kv[1]; }
+                    else {
+                        push(m.dep_key, kv[0]);
+                        push(m.dep_val, kv[1]);
+                    }
+                }
+            }
+        }
+        li = li + 1;
+    }
+    m.ok = true;
+    return m;
+}
+
+fn registry_dir(ctx: Ctx) -> str {
+    if ctx.registry_env != "" { return ctx.registry_env; }
+    return join_path(ctx.home, ".forge_registry");
+}
+
+struct FlagVal {
+    present: bool;
+    ok: bool;
+    value: str;
+}
+
+// Parse `flag <value>` out of an argv tail. A flag with no
+// following value is a usage error, never a crash.
+fn flag_value(rest: [str], flag: str) -> FlagVal {
+    let mut out: FlagVal = FlagVal {
+        present: false, ok: true, value: ""
+    };
+    let mut i: int = 0;
+    while i < len(rest) {
+        if rest[i] == flag {
+            out.present = true;
+            if i + 1 >= len(rest) {
+                eprintln("qasida pkg: " + flag
+                    + " needs a value");
+                out.ok = false;
+                return out;
+            }
+            out.value = rest[i + 1];
+            return out;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// ---- init --------------------------------------------------------
+
+fn sanitize_name(name: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(name) {
+        let c: str = substr(name, i, 1);
+        if is_alpha(c) || is_digit(c) || c == "_" || c == "-" {
+            out = out + c;
+        } else {
+            out = out + "-";
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn cmd_init(ctx: Ctx, name_arg: str, lib: bool) -> int {
+    let mut name: str = name_arg;
+    if name == "" {
+        name = path_base(abspath(ctx, ctx.cwd));
+        if name == "" || name == "/" { name = "mytool"; }
+    }
+    name = sanitize_name(name);
+    let mut entry: str = "main.fg";
+    if lib { entry = "lib.fg"; }
+    let mut entry_src: str = "";
+    if lib {
+        let mut i: int = 0;
+        let mut ident: str = "";
+        while i < len(name) {
+            let c: str = substr(name, i, 1);
+            if c == "-" { ident = ident + "_"; }
+            else { ident = ident + c; }
+            i = i + 1;
+        }
+        entry_src = "// " + name
+            + ": library entry point. Import it with:\n"
+            + "//   import \"src/lib.fg\";\n"
+            + "fn " + ident + "_version() -> str {\n"
+            + "    return \"0.1.0\";\n}\n";
+    } else {
+        entry_src = "// " + name + ": a Qasida package.\n"
+            + "fn main() -> int {\n"
+            + "    println(\"hello from " + name + "\");\n"
+            + "    return 0;\n}\n";
+    }
+    let toml: str = "[package]\nname = \"" + name + "\"\n"
+        + "version = \"0.1.0\"\ndescription = \"\"\n\n"
+        + "[dependencies]\n\n"
+        + "# Lint rules to allow for this package, e.g. "
+        + "allow = \"W005, W006\".\n[lint]\nallow = \"\"\n";
+    let test_main: str = "// Test skeleton for src/" + entry
+        + ": each tests/*.fg\n"
+        + "// program must exit 0 (run with `qasida pkg test`).\n"
+        + "// Replace the placeholder check with real assertions.\n"
+        + "fn main() -> int {\n"
+        + "    assert(1 + 1 == 2, \"arithmetic sanity\");\n"
+        + "    println(\"test_main ok\");\n"
+        + "    return 0;\n}\n";
+    let smoke: str = "fn main() -> int {\n"
+        + "    println(\"smoke ok\");\n    return 0;\n}\n";
+    let mut usage: str = "Build with `qasida pkg build`, "
+        + "run with `qasida pkg run`.\n\n";
+    if lib {
+        usage = "Import the library with "
+            + "`import \"src/lib.fg\";`.\n\n";
+    }
+    let readme: str = "# " + name + "\n\nA Qasida package.\n\n"
+        + "## Usage\n\n" + usage
+        + "## Development\n\n"
+        + "- Test: `qasida pkg test`\n"
+        + "- Lint: `qasida lint src/" + entry + "`\n"
+        + "- Format: `qasida fmt src/" + entry + "`\n";
+    let agents: str = "# " + name + " -- agent notes\n\n"
+        + "Qasida package. Entry point: `src/" + entry
+        + "`; tests in `tests/` (each `*.fg` must exit 0).\n\n"
+        + "## Commands\n\n"
+        + "- Build: `qasida pkg build`\n"
+        + "- Test: `qasida pkg test`\n"
+        + "- Lint: `qasida lint src/" + entry + "` "
+        + "(`--json` for machine output, `--fix` for safe fixes)\n"
+        + "- Check: `qasida check src/" + entry + "`\n"
+        + "- Guide: `qasida guide` prints the language rules on "
+        + "one screen; `qasida signatures <module>` lists stdlib "
+        + "signatures as JSON.\n\n"
+        + "## Rules\n\n"
+        + "- Immutable by default: `let` cannot be reassigned; "
+        + "use `let mut` only when the binding is written again.\n"
+        + "- No null and no implicit conversion; absence/errors "
+        + "are `Option<T>` / `Result<T, E>` -- do not discard a "
+        + "Result/bool return value silently.\n"
+        + "- Prefix intentionally unused bindings with `_`.\n"
+        + "- Lint allowances live in `forge.toml` under `[lint]` "
+        + "(`allow = \"W005\"`); prefer fixing the finding.\n";
+    let mut rels: [str] = [];
+    let mut contents: [str] = [];
+    push(rels, "forge.toml"); push(contents, toml);
+    push(rels, "src/" + entry); push(contents, entry_src);
+    push(rels, "tests/test_main.fg"); push(contents, test_main);
+    push(rels, "tests/smoke.fg"); push(contents, smoke);
+    push(rels, "README.md"); push(contents, readme);
+    push(rels, "AGENTS.md"); push(contents, agents);
+    push(rels, ".gitignore"); push(contents, "build/\n");
+    let mut conflicts: [str] = [];
+    let mut i: int = 0;
+    while i < len(rels) {
+        if file_exists(join_path(ctx.cwd, rels[i])) {
+            push(conflicts, rels[i]);
+        }
+        i = i + 1;
+    }
+    if len(conflicts) > 0 {
+        eprintln("qasida pkg: refusing to overwrite existing "
+            + "file(s): " + join(sort_strs(conflicts), ", "));
+        return 1;
+    }
+    i = 0;
+    while i < len(rels) {
+        let path: str = join_path(ctx.cwd, rels[i]);
+        mkdir_p(path_dir(path));
+        let ok: bool = write_file(path, contents[i]);
+        if !ok {
+            eprintln("qasida pkg: could not write " + path);
+            return 1;
+        }
+        i = i + 1;
+    }
+    mkdir_p(join_path(ctx.cwd, "build"));
+    println("created package '" + name + "' in " + ctx.cwd);
+    return 0;
+}
+
+fn dispatch_init(ctx: Ctx, rest: [str]) -> int {
+    let mut lib: bool = false;
+    let mut names: [str] = [];
+    let mut unknown: bool = false;
+    let mut i: int = 0;
+    while i < len(rest) {
+        let a: str = rest[i];
+        if a == "--lib" { lib = true; }
+        else if starts_with(a, "-") { unknown = true; }
+        else { push(names, a); }
+        i = i + 1;
+    }
+    if unknown || len(names) > 1 {
+        eprintln("usage: qasida pkg init [name] [--lib]");
+        return 1;
+    }
+    let mut name: str = "";
+    if len(names) == 1 { name = names[0]; }
+    return cmd_init(ctx, name, lib);
+}
+
+// ---- add / publish / list ---------------------------------------
+
+fn cmd_add(ctx: Ctx, src_path: str) -> int {
+    let m: Manifest = read_manifest(ctx.cwd);
+    if !m.ok { return 1; }
+    let src_abs: str = abspath(ctx, src_path);
+    let src_manifest: str = join_path(src_abs, "forge.toml");
+    if !file_exists(src_manifest) {
+        eprintln("qasida pkg: " + src_path
+            + " is not a Forge package (no forge.toml)");
+        return 1;
+    }
+    let src_pkg: Manifest = read_manifest(src_abs);
+    if !src_pkg.ok { return 1; }
+    let dep_name: str = map_get(src_pkg.pkg_key,
+                                src_pkg.pkg_val, "name", "");
+    if dep_name == "" {
+        eprintln("qasida pkg: source package has no name "
+            + "in forge.toml");
+        return 1;
+    }
+    let src_dir: str = join_path(src_abs, "src");
+    if !is_dir(src_dir) {
+        eprintln("qasida pkg: source package has no src/ "
+            + "directory");
+        return 1;
+    }
+    let dest: str = join_path(ctx.cwd, "vendor/" + dep_name);
+    mkdir_p(dest);
+    let mut copied: [str] = [];
+    let names: [str] = sorted_dir(src_dir);
+    let mut i: int = 0;
+    while i < len(names) {
+        let fn_name: str = names[i];
+        // main.fg is the package's own entry point, not a
+        // library: vendoring it would duplicate fn main.
+        if ends_with(fn_name, ".fg") && fn_name != "main.fg"
+                && !is_dir(join_path(src_dir, fn_name)) {
+            let ok: bool = copy_file(
+                join_path(src_dir, fn_name),
+                join_path(dest, fn_name));
+            if ok { push(copied, fn_name); }
+        }
+        i = i + 1;
+    }
+    if !map_has(m.dep_key, dep_name) {
+        let mut text: str = m.text;
+        if !contains_sub(text, "[dependencies]") {
+            text = rstrip_ws(text) + "\n\n[dependencies]\n";
+        }
+        text = rstrip_ws(text) + "\n" + dep_name + " = \""
+            + src_path + "\"\n";
+        let ok: bool = write_file(
+            join_path(ctx.cwd, "forge.toml"), text);
+        if !ok {
+            eprintln("qasida pkg: could not write forge.toml");
+            return 1;
+        }
+    }
+    println("vendored '" + dep_name + "' into vendor/"
+        + dep_name + "/ (" + join(copied, ", ") + ")");
+    if len(copied) > 0 {
+        println("import it with: import \"vendor/" + dep_name
+            + "/" + copied[0] + "\";");
+    } else {
+        println("");
+    }
+    return 0;
+}
+
+fn cmd_add_registry(ctx: Ctx, spec: str) -> int {
+    let at: int = find_sub(spec, "@");
+    let mut name: str = spec;
+    let mut version: str = "";
+    if at >= 0 {
+        name = substr(spec, 0, at);
+        version = substr(spec, at + 1, len(spec) - at - 1);
+    }
+    if name == "" || version == "" {
+        eprintln("usage: qasida pkg add name@version");
+        return 1;
+    }
+    let src: str = join_path(registry_dir(ctx),
+                             name + "/" + version);
+    if !is_dir(src) {
+        eprintln("qasida pkg: " + name + "@" + version
+            + " not in registry " + registry_dir(ctx));
+        return 1;
+    }
+    return cmd_add(ctx, src);
+}
+
+fn dispatch_add(ctx: Ctx, rest: [str]) -> int {
+    if len(rest) == 0 {
+        eprintln("usage: qasida pkg add <path-to-package> "
+            + "or <name@version>");
+        return 1;
+    }
+    if contains_sub(rest[0], "@") && !file_exists(rest[0]) {
+        return cmd_add_registry(ctx, rest[0]);
+    }
+    return cmd_add(ctx, rest[0]);
+}
+
+fn cmd_publish(ctx: Ctx) -> int {
+    let m: Manifest = read_manifest(ctx.cwd);
+    if !m.ok { return 1; }
+    let name: str = map_get(m.pkg_key, m.pkg_val, "name", "");
+    let version: str = map_get(m.pkg_key, m.pkg_val,
+                               "version", "0.1.0");
+    if name == "" {
+        eprintln("qasida pkg: package has no name");
+        return 1;
+    }
+    let dest: str = join_path(registry_dir(ctx),
+                              name + "/" + version);
+    mkdir_p(join_path(dest, "src"));
+    let src_dir: str = join_path(ctx.cwd, "src");
+    let mut copied: [str] = [];
+    let names: [str] = sorted_dir(src_dir);
+    let mut i: int = 0;
+    while i < len(names) {
+        let fn_name: str = names[i];
+        if ends_with(fn_name, ".fg") && fn_name != "main.fg"
+                && !is_dir(join_path(src_dir, fn_name)) {
+            let ok: bool = copy_file(
+                join_path(src_dir, fn_name),
+                join_path(dest, "src/" + fn_name));
+            if ok { push(copied, fn_name); }
+        }
+        i = i + 1;
+    }
+    let ok: bool = copy_file(join_path(ctx.cwd, "forge.toml"),
+                             join_path(dest, "forge.toml"));
+    if !ok {
+        eprintln("qasida pkg: could not publish forge.toml");
+        return 1;
+    }
+    println("published " + name + "@" + version + " to "
+        + dest + " (" + join(copied, ", ") + ")");
+    return 0;
+}
+
+fn cmd_list(ctx: Ctx) -> int {
+    let m: Manifest = read_manifest(ctx.cwd);
+    if !m.ok { return 1; }
+    println(map_get(m.pkg_key, m.pkg_val, "name", "?") + " "
+        + map_get(m.pkg_key, m.pkg_val, "version", "?"));
+    let mut i: int = 0;
+    while i < len(m.dep_key) {
+        println("  " + m.dep_key[i] + " = " + m.dep_val[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// ---- lock / verify ----------------------------------------------
+
+fn cmd_lock(ctx: Ctx) -> int {
+    let m: Manifest = read_manifest(ctx.cwd);
+    if !m.ok { return 1; }
+    let pkg_name: str = map_get(m.pkg_key, m.pkg_val,
+                                "name", "?");
+    let vendor_dir: str = join_path(ctx.cwd, "vendor");
+    let mut dep_names: [str] = [];
+    let mut dep_json: [str] = [];
+    let entries: [str] = sorted_dir(vendor_dir);
+    let mut i: int = 0;
+    while i < len(entries) {
+        let dep: str = entries[i];
+        let dep_dir: str = join_path(vendor_dir, dep);
+        if is_dir(dep_dir) {
+            let mut file_json: [str] = [];
+            let files: [str] = sorted_dir(dep_dir);
+            let mut k: int = 0;
+            while k < len(files) {
+                let fn_name: str = files[k];
+                if ends_with(fn_name, ".fg")
+                        && !is_dir(join_path(dep_dir, fn_name)) {
+                    let hex: str = sha256_hex(read_bytes(
+                        join_path(dep_dir, fn_name)));
+                    push(file_json, "      "
+                        + json_quote(fn_name) + ": "
+                        + json_quote(hex));
+                }
+                k = k + 1;
+            }
+            push(dep_names, dep);
+            if len(file_json) == 0 {
+                push(dep_json, "    " + json_quote(dep) + ": {}");
+            } else {
+                push(dep_json, "    " + json_quote(dep)
+                    + ": {\n" + join(file_json, ",\n")
+                    + "\n    }");
+            }
+        }
+        i = i + 1;
+    }
+    let mut lock: str = "{\n  \"package\": "
+        + json_quote(pkg_name) + ",\n  \"dependencies\": ";
+    if len(dep_json) == 0 {
+        lock = lock + "{}\n}\n";
+    } else {
+        lock = lock + "{\n" + join(dep_json, ",\n")
+            + "\n  }\n}\n";
+    }
+    let ok: bool = write_file(join_path(ctx.cwd, "forge.lock"),
+                              lock);
+    if !ok {
+        eprintln("qasida pkg: could not write forge.lock");
+        return 1;
+    }
+    println("wrote forge.lock (" + itoa(len(dep_names))
+        + " dependencies)");
+    return 0;
+}
+
+fn cmd_verify(ctx: Ctx) -> int {
+    let lock_path: str = join_path(ctx.cwd, "forge.lock");
+    if !file_exists(lock_path) {
+        eprintln("qasida pkg: no forge.lock (run "
+            + "'qasida pkg lock' first)");
+        return 1;
+    }
+    let top: Fields = j_fields(read_file(lock_path));
+    let deps_at: int = field_at(top, "dependencies");
+    let mut bad: [str] = [];
+    if top.ok && deps_at >= 0 {
+        let deps: Fields = j_fields(top.raw[deps_at]);
+        let mut i: int = 0;
+        while i < len(deps.key) {
+            let files: Fields = j_fields(deps.raw[i]);
+            let mut k: int = 0;
+            while k < len(files.key) {
+                let path: str = join_path(ctx.cwd,
+                    "vendor/" + deps.key[i] + "/"
+                    + files.key[k]);
+                if !file_exists(path) || is_dir(path) {
+                    push(bad, deps.key[i] + "/" + files.key[k]
+                        + " missing");
+                } else {
+                    let got: str = sha256_hex(
+                        read_bytes(path));
+                    if got != files.text[k] {
+                        push(bad, deps.key[i] + "/"
+                            + files.key[k] + " changed");
+                    }
+                }
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+    }
+    if len(bad) > 0 {
+        let mut i: int = 0;
+        while i < len(bad) {
+            println("MISMATCH " + bad[i]);
+            i = i + 1;
+        }
+        return 1;
+    }
+    println("forge.lock verified: all vendored files match");
+    return 0;
+}
+
+// ---- HTTP registry client ---------------------------------------
+//
+// Guards (all decided here, transport is curl): http/https
+// only; a Bearer token is never sent over plain http:// to a
+// non-local target (local http warns once per registry);
+// response bodies are capped at 10 MB.
+
+struct UrlParts {
+    scheme: str;
+    netloc: str;
+    host: str;
+}
+
+fn parse_url(url: str) -> UrlParts {
+    let mut p: UrlParts = UrlParts {
+        scheme: "", netloc: "", host: ""
+    };
+    let sep: int = find_sub(url, "://");
+    let mut rest: str = url;
+    if sep >= 0 {
+        p.scheme = lower(substr(url, 0, sep));
+        rest = substr(url, sep + 3, len(url) - sep - 3);
+    } else {
+        let colon: int = find_sub(url, ":");
+        if colon > 0 {
+            let slash: int = find_sub(url, "/");
+            if slash < 0 || colon < slash {
+                p.scheme = lower(substr(url, 0, colon));
+            }
+        }
+        return p;
+    }
+    let mut end: int = len(rest);
+    let mut i: int = 0;
+    while i < len(rest) {
+        let c: str = substr(rest, i, 1);
+        if c == "/" || c == "?" || c == "#" {
+            end = i;
+            i = len(rest);
+        } else {
+            i = i + 1;
+        }
+    }
+    p.netloc = substr(rest, 0, end);
+    let mut hostport: str = p.netloc;
+    // Strip userinfo (last '@').
+    let mut at: int = 0 - 1;
+    i = 0;
+    while i < len(hostport) {
+        if substr(hostport, i, 1) == "@" { at = i; }
+        i = i + 1;
+    }
+    if at >= 0 {
+        hostport = substr(hostport, at + 1,
+                          len(hostport) - at - 1);
+    }
+    if starts_with(hostport, "[") {
+        let close: int = find_sub(hostport, "]");
+        if close > 0 {
+            p.host = lower(substr(hostport, 1, close - 1));
+        } else {
+            p.host = lower(hostport);
+        }
+    } else {
+        let colon: int = find_sub(hostport, ":");
+        if colon >= 0 {
+            p.host = lower(substr(hostport, 0, colon));
+        } else {
+            p.host = lower(hostport);
+        }
+    }
+    return p;
+}
+
+fn env_token(ctx: Ctx) -> str {
+    if ctx.token_file != "" && file_exists(ctx.token_file)
+            && !is_dir(ctx.token_file) {
+        return read_file(ctx.token_file);
+    }
+    return "";
+}
+
+struct HttpOut {
+    ctx: Ctx;
+    ok: bool;
+    status: int;
+    err: str;
+    body_file: str;
+}
+
+// One HTTP request. err is the ForgeError message (no prefix);
+// callers print "qasida: error: " + err, exactly as dispatch
+// did for the Python implementation. Body lands in a scratch
+// file so binary payloads and hashes stay byte-exact.
+fn http_request(mut ctx0: Ctx, url: str, method: str,
+                body: str, has_body: bool, token: str)
+        -> HttpOut {
+    let mut ctx: Ctx = ctx0;
+    let mut out: HttpOut = HttpOut {
+        ctx: ctx, ok: false, status: 0, err: "",
+        body_file: ctx.tmp + ".body"
+    };
+    let parts: UrlParts = parse_url(url);
+    if parts.scheme != "http" && parts.scheme != "https" {
+        out.err = "qasida pkg: unsupported URL scheme '"
+            + parts.scheme + "' in " + url
+            + " — only http:// and https:// are allowed";
+        out.ctx = ctx;
+        return out;
+    }
+    if token != "" && parts.scheme == "http" {
+        let local: bool = parts.host == "localhost"
+            || parts.host == "127.0.0.1" || parts.host == "::1"
+            || parts.host == "localhost.";
+        if local {
+            let netloc: str = lower(parts.netloc);
+            if !has_str(ctx.warned, netloc) {
+                push(ctx.warned, netloc);
+                eprintln("qasida pkg: WARNING: sending "
+                    + "credentials over plain http:// to a "
+                    + "local registry — use https:// for "
+                    + "anything non-local");
+            }
+        } else {
+            out.err = "qasida pkg: refusing to send "
+                + "credentials over plain http:// to "
+                + parts.netloc + " — use https:// or a local "
+                + "registry (127.0.0.1/localhost)";
+            out.ctx = ctx;
+            return out;
+        }
+    }
+    let body_file: str = ctx.tmp + ".body";
+    let status_file: str = ctx.tmp + ".status";
+    let err_file: str = ctx.tmp + ".curlerr";
+    let mut cmd: str = "curl -sS --max-time 10 "
+        + "--max-filesize 10485760 ";
+    if token == "" {
+        // Redirects are followed only without credentials, so
+        // a Bearer header can never leak to a redirect target.
+        cmd = cmd + "-L --max-redirs 10 ";
+    }
+    if token != "" {
+        // Auth header via a 0600 config file, never argv.
+        let cfg: str = ctx.tmp + ".curlcfg";
+        let mut esc: str = "";
+        let mut i: int = 0;
+        while i < len(token) {
+            let c: str = substr(token, i, 1);
+            if c == "\\" || c == "\"" { esc = esc + "\\" + c; }
+            else { esc = esc + c; }
+            i = i + 1;
+        }
+        let wok: bool = write_file(cfg,
+            "header = \"Authorization: Bearer " + esc + "\"\n");
+        let cok: bool = chmod(cfg, 384);
+        if !wok || !cok {
+            out.err = "qasida pkg: could not stage registry "
+                + "credentials";
+            out.ctx = ctx;
+            return out;
+        }
+        cmd = cmd + "-K " + shell_quote(cfg) + " ";
+    }
+    if has_body {
+        let req_file: str = ctx.tmp + ".req";
+        let wok: bool = write_file(req_file, body);
+        if !wok {
+            out.err = "qasida pkg: could not stage request";
+            out.ctx = ctx;
+            return out;
+        }
+        cmd = cmd + "-H 'Content-Type: application/json' "
+            + "--data-binary @" + shell_quote(req_file) + " ";
+    }
+    if method != "GET" && !has_body {
+        cmd = cmd + "-X " + method + " ";
+    }
+    cmd = cmd + "-o " + shell_quote(body_file)
+        + " -w '%{http_code}' " + shell_quote(url)
+        + " > " + shell_quote(status_file)
+        + " 2> " + shell_quote(err_file);
+    let rc: int = run_command(cmd);
+    if rc != 0 {
+        if rc == 63 {
+            out.err = "qasida pkg: response from " + url
+                + " exceeds the 10 MB cap";
+        } else {
+            let mut reason: str = "curl exited " + itoa(rc);
+            if file_exists(err_file) {
+                let raw: str = trim(read_file(err_file));
+                if raw != "" {
+                    let lines: [str] = split(raw, "\n");
+                    reason = trim(lines[0]);
+                    // Strip curl's "curl: (7) " prefix.
+                    if starts_with(reason, "curl: (") {
+                        let close: int = find_sub(reason, ") ");
+                        if close >= 0 {
+                            reason = substr(reason, close + 2,
+                                len(reason) - close - 2);
+                        }
+                    }
+                }
+            }
+            out.err = "qasida pkg: could not reach " + url
+                + ": " + reason;
+        }
+        out.ctx = ctx;
+        return out;
+    }
+    let mut status: int = 0;
+    if file_exists(status_file) {
+        let text: str = trim(read_file(status_file));
+        let mut digits: bool = len(text) > 0;
+        let mut i: int = 0;
+        while i < len(text) {
+            if !is_digit(substr(text, i, 1)) { digits = false; }
+            i = i + 1;
+        }
+        if digits { status = parse_int(text); }
+    }
+    if file_exists(body_file)
+            && len(read_bytes(body_file)) > 10485760 {
+        out.err = "qasida pkg: response from " + url
+            + " exceeds the 10 MB cap";
+        out.ctx = ctx;
+        return out;
+    }
+    out.ok = true;
+    out.status = status;
+    out.ctx = ctx;
+    return out;
+}
+
+fn http_error(out: HttpOut) -> int {
+    eprintln("qasida: error: " + out.err);
+    return 1;
+}
+
+fn strip_trailing_slash(url: str) -> str {
+    let mut out: str = url;
+    while ends_with(out, "/") && len(out) > 0 {
+        out = substr(out, 0, len(out) - 1);
+    }
+    return out;
+}
+
+fn safe_fetch_name(fname: str) -> bool {
+    return fname != "" && fname == path_base(fname)
+        && ends_with(fname, ".fg")
+        && !contains_sub(fname, "/");
+}
+
+// Verify one fetched file against a manifest hash map. No
+// hashes at all is the caller's warn-and-proceed case.
+fn verify_hash(fname: str, data: [int], hashes: Fields,
+               has_hashes: bool, where: str) -> bool {
+    if !has_hashes { return true; }
+    let at: int = field_at(hashes, fname);
+    if at < 0 {
+        eprintln("qasida pkg: integrity error: " + where
+            + " sent hashes but none for " + fname
+            + " — refusing to vendor an unverified file");
+        return false;
+    }
+    let got: str = sha256_hex(data);
+    if got != hashes.text[at] {
+        eprintln("qasida pkg: integrity error: hash mismatch "
+            + "for " + fname + " from " + where + " (expected "
+            + hashes.text[at] + ", got " + got
+            + ") — refusing to vendor");
+        return false;
+    }
+    return true;
+}
+
+fn cmd_publish_remote(mut ctx0: Ctx, url: str, token: str)
+        -> int {
+    let mut ctx: Ctx = ctx0;
+    let m: Manifest = read_manifest(ctx.cwd);
+    if !m.ok { return 1; }
+    let name: str = map_get(m.pkg_key, m.pkg_val, "name", "");
+    let version: str = map_get(m.pkg_key, m.pkg_val,
+                               "version", "0.1.0");
+    if name == "" {
+        eprintln("qasida pkg: package has no name");
+        return 1;
+    }
+    let src_dir: str = join_path(ctx.cwd, "src");
+    let mut file_json: [str] = [];
+    let names: [str] = sorted_dir(src_dir);
+    let mut i: int = 0;
+    while i < len(names) {
+        let fn_name: str = names[i];
+        if ends_with(fn_name, ".fg") && fn_name != "main.fg"
+                && !is_dir(join_path(src_dir, fn_name)) {
+            push(file_json, json_quote(fn_name) + ": "
+                + json_quote(read_file(
+                    join_path(src_dir, fn_name))));
+        }
+        i = i + 1;
+    }
+    if len(file_json) == 0 {
+        eprintln("qasida pkg: nothing to publish (src/ has "
+            + "no library files)");
+        return 1;
+    }
+    let body: str = "{\"name\": " + json_quote(name)
+        + ", \"version\": " + json_quote(version)
+        + ", \"files\": {" + join(file_json, ", ") + "}}";
+    let out: HttpOut = http_request(ctx,
+        strip_trailing_slash(url) + "/api/publish", "POST",
+        body, true, token);
+    ctx = out.ctx;
+    if !out.ok { return http_error(out); }
+    if out.status != 200 {
+        eprintln("qasida pkg: publish failed ("
+            + itoa(out.status) + "): "
+            + read_file(out.body_file));
+        return 1;
+    }
+    println("published " + name + "@" + version + " to " + url);
+    return 0;
+}
+
+fn dispatch_publish_remote(mut ctx0: Ctx, rest: [str]) -> int {
+    let mut ctx: Ctx = ctx0;
+    if len(rest) == 0 {
+        eprintln("usage: qasida pkg publish-remote <url> "
+            + "[--token TOKEN]");
+        return 1;
+    }
+    let tok: FlagVal = flag_value(rest, "--token");
+    if !tok.ok { return 1; }
+    let mut token: str = "";
+    if tok.present {
+        eprintln("qasida pkg: WARNING: --token passes the "
+            + "registry token on the command line (visible in "
+            + "process lists) — prefer FORGE_REGISTRY_TOKEN");
+        token = tok.value;
+    } else {
+        token = env_token(ctx);
+    }
+    return cmd_publish_remote(ctx, rest[0], token);
+}
+
+fn split_spec(spec: str) -> [str] {
+    let at: int = find_sub(spec, "@");
+    let mut out: [str] = [];
+    if at < 0 {
+        push(out, spec);
+        push(out, "");
+        return out;
+    }
+    push(out, substr(spec, 0, at));
+    push(out, substr(spec, at + 1, len(spec) - at - 1));
+    return out;
+}
+
+// Stage fetched files as a local package, then reuse cmd_add.
+// Any verification failure returns 1 before vendoring, and the
+// staging directory is removed either way.
+fn stage_and_add(mut ctx0: Ctx, stage: str, toml: str,
+                 files: [str], urls: [str], hashes: Fields,
+                 has_hashes: bool, where: str,
+                 fetch_fail_prefix: str) -> int {
+    let mut ctx: Ctx = ctx0;
+    rm_rf(stage);
+    mkdir_p(join_path(stage, "src"));
+    let wok: bool = write_file(join_path(stage, "forge.toml"),
+                               toml);
+    if !wok {
+        eprintln("qasida pkg: could not stage package");
+        rm_rf(stage);
+        return 1;
+    }
+    let mut i: int = 0;
+    while i < len(files) {
+        let fn_name: str = files[i];
+        if !safe_fetch_name(fn_name) {
+            eprintln("qasida pkg: refusing unsafe file name '"
+                + fn_name + "' from registry");
+            rm_rf(stage);
+            return 1;
+        }
+        let out: HttpOut = http_request(ctx, urls[i], "GET",
+                                        "", false, "");
+        ctx = out.ctx;
+        if !out.ok {
+            let rc: int = http_error(out);
+            rm_rf(stage);
+            return rc;
+        }
+        if out.status != 200 {
+            eprintln(fetch_fail_prefix + fn_name + " ("
+                + itoa(out.status) + ")");
+            rm_rf(stage);
+            return 1;
+        }
+        let data: [int] = read_bytes(out.body_file);
+        if !verify_hash(fn_name, data, hashes, has_hashes,
+                        where) {
+            rm_rf(stage);
+            return 1;
+        }
+        let wok2: bool = write_bytes(
+            join_path(stage, "src/" + fn_name), data);
+        if !wok2 {
+            eprintln("qasida pkg: could not stage " + fn_name);
+            rm_rf(stage);
+            return 1;
+        }
+        i = i + 1;
+    }
+    let rc: int = cmd_add(ctx, stage);
+    rm_rf(stage);
+    return rc;
+}
+
+fn cmd_add_remote(mut ctx0: Ctx, url: str, spec: str) -> int {
+    let mut ctx: Ctx = ctx0;
+    let nv: [str] = split_spec(spec);
+    let name: str = nv[0];
+    let version: str = nv[1];
+    if name == "" || version == "" {
+        eprintln("usage: qasida pkg add-remote <url> "
+            + "name@version");
+        return 1;
+    }
+    let base: str = strip_trailing_slash(url);
+    let out: HttpOut = http_request(ctx,
+        base + "/api/packages/" + name + "/" + version,
+        "GET", "", false, "");
+    ctx = out.ctx;
+    if !out.ok { return http_error(out); }
+    if out.status != 200 {
+        eprintln("qasida pkg: " + name + "@" + version
+            + " not on " + url + " (" + itoa(out.status) + ")");
+        return 1;
+    }
+    let body: str = read_file(out.body_file);
+    if !json_valid(body) {
+        eprintln("qasida: error: qasida pkg: invalid "
+            + "manifest from " + url + " for " + name + "@"
+            + version);
+        return 1;
+    }
+    let manifest: Fields = j_fields(body);
+    let mut files: [str] = [];
+    let files_at: int = field_at(manifest, "files");
+    if files_at >= 0 {
+        let elems: Elems = j_elems(manifest.raw[files_at]);
+        let mut i: int = 0;
+        while i < len(elems.text) {
+            push(files, elems.text[i]);
+            i = i + 1;
+        }
+    }
+    let hashes_at: int = field_at(manifest, "hashes");
+    let mut hashes: Fields = Fields {
+        ok: false, key: [], raw: [], is_str: [], text: []
+    };
+    let mut has_hashes: bool = false;
+    if hashes_at >= 0 && manifest.raw[hashes_at] != "null" {
+        hashes = j_fields(manifest.raw[hashes_at]);
+        has_hashes = len(hashes.key) > 0;
+    }
+    if !has_hashes {
+        eprintln("qasida pkg: WARNING: registry at " + url
+            + " sent no file hashes for " + name + "@"
+            + version + " — vendoring unverified files");
+    }
+    let mut urls: [str] = [];
+    let mut i: int = 0;
+    while i < len(files) {
+        push(urls, base + "/api/packages/" + name + "/"
+            + version + "/" + files[i]);
+        i = i + 1;
+    }
+    let toml: str = "[package]\nname = \"" + name
+        + "\"\nversion = \"" + version
+        + "\"\n\n[dependencies]\n";
+    return stage_and_add(ctx, ctx.tmp + "-stage", toml, files,
+        urls, hashes, has_hashes,
+        url + " " + name + "@" + version,
+        "qasida pkg: could not fetch ");
+}
+
+fn dispatch_add_remote(mut ctx0: Ctx, rest: [str]) -> int {
+    if len(rest) < 2 {
+        eprintln("usage: qasida pkg add-remote <url> "
+            + "name@version");
+        return 1;
+    }
+    return cmd_add_remote(ctx0, rest[0], rest[1]);
+}
+
+fn dispatch_list_remote(mut ctx0: Ctx, rest: [str],
+                        suffix: str, label: str,
+                        usage_name: str) -> int {
+    let mut ctx: Ctx = ctx0;
+    if len(rest) == 0 {
+        eprintln("usage: qasida pkg " + usage_name + " <url>");
+        return 1;
+    }
+    let out: HttpOut = http_request(ctx,
+        strip_trailing_slash(rest[0]) + suffix, "GET", "",
+        false, "");
+    ctx = out.ctx;
+    if !out.ok { return http_error(out); }
+    if out.status != 200 {
+        eprintln("qasida pkg: " + label + " unreachable ("
+            + itoa(out.status) + ")");
+        return 1;
+    }
+    let top: Fields = j_fields(read_file(out.body_file));
+    let pkgs_at: int = field_at(top, "packages");
+    if pkgs_at >= 0 {
+        let pkgs: Elems = j_elems(top.raw[pkgs_at]);
+        let mut i: int = 0;
+        while i < len(pkgs.raw) {
+            let entry: Fields = j_fields(pkgs.raw[i]);
+            let name_at: int = field_at(entry, "name");
+            let vers_at: int = field_at(entry, "versions");
+            let mut versions: [str] = [];
+            if vers_at >= 0 {
+                let elems: Elems = j_elems(
+                    entry.raw[vers_at]);
+                let mut k: int = 0;
+                while k < len(elems.text) {
+                    push(versions, elems.text[k]);
+                    k = k + 1;
+                }
+            }
+            let mut pkg_name: str = "";
+            if name_at >= 0 { pkg_name = entry.text[name_at]; }
+            println(pkg_name + " " + join(versions, ", "));
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+fn dispatch_add_static(mut ctx0: Ctx, rest: [str]) -> int {
+    let mut ctx: Ctx = ctx0;
+    if len(rest) < 2 || !contains_sub(rest[1], "@") {
+        eprintln("usage: qasida pkg add-static <base_url> "
+            + "name@version");
+        return 1;
+    }
+    let base: str = strip_trailing_slash(rest[0]);
+    let spec: str = rest[1];
+    let nv: [str] = split_spec(spec);
+    let name: str = nv[0];
+    let version: str = nv[1];
+    let out: HttpOut = http_request(ctx, base + "/packages.json",
+                                    "GET", "", false, "");
+    ctx = out.ctx;
+    if !out.ok { return http_error(out); }
+    if out.status != 200 {
+        eprintln("qasida pkg: static registry unreachable ("
+            + itoa(out.status) + ")");
+        return 1;
+    }
+    let body: str = read_file(out.body_file);
+    if !json_valid(body) {
+        eprintln("qasida: error: qasida pkg: invalid "
+            + "packages.json from " + base);
+        return 1;
+    }
+    let top: Fields = j_fields(body);
+    let mut files: [str] = [];
+    let mut found: bool = false;
+    let mut hashes: Fields = Fields {
+        ok: false, key: [], raw: [], is_str: [], text: []
+    };
+    let mut has_hashes: bool = false;
+    let pkgs_at: int = field_at(top, "packages");
+    if pkgs_at >= 0 {
+        let pkgs: Elems = j_elems(top.raw[pkgs_at]);
+        let mut i: int = 0;
+        while i < len(pkgs.raw) {
+            let entry: Fields = j_fields(pkgs.raw[i]);
+            let name_at: int = field_at(entry, "name");
+            if name_at >= 0 && entry.text[name_at] == name {
+                let files_at: int = field_at(entry, "files");
+                if files_at >= 0 {
+                    let by_ver: Fields = j_fields(
+                        entry.raw[files_at]);
+                    let ver_at: int = field_at(by_ver, version);
+                    if ver_at >= 0 {
+                        found = true;
+                        let elems: Elems = j_elems(
+                            by_ver.raw[ver_at]);
+                        let mut k: int = 0;
+                        while k < len(elems.text) {
+                            push(files, elems.text[k]);
+                            k = k + 1;
+                        }
+                    }
+                }
+                let hashes_at: int = field_at(entry, "hashes");
+                if hashes_at >= 0
+                        && entry.raw[hashes_at] != "null" {
+                    let by_ver2: Fields = j_fields(
+                        entry.raw[hashes_at]);
+                    let ver_at2: int = field_at(by_ver2,
+                                                version);
+                    if ver_at2 >= 0
+                            && by_ver2.raw[ver_at2] != "null" {
+                        hashes = j_fields(by_ver2.raw[ver_at2]);
+                        has_hashes = len(hashes.key) > 0;
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+    if !found {
+        eprintln("qasida pkg: " + spec
+            + " not in static registry");
+        return 1;
+    }
+    if !has_hashes {
+        eprintln("qasida pkg: WARNING: static registry at "
+            + base + " sent no file hashes for " + spec
+            + " — vendoring unverified files");
+    }
+    let mut urls: [str] = [];
+    let mut i: int = 0;
+    while i < len(files) {
+        push(urls, base + "/packages/" + name + "/" + version
+            + "/" + files[i]);
+        i = i + 1;
+    }
+    let toml: str = "[package]\nname = \"" + name
+        + "\"\nversion = \"" + version + "\"\n";
+    let stage: str = ctx.tmp + "-stage/" + name;
+    let rc: int = stage_and_add(ctx, stage, toml, files, urls,
+        hashes, has_hashes, base + " " + spec,
+        "qasida pkg: could not fetch ");
+    rm_rf(ctx.tmp + "-stage");
+    return rc;
+}
+
+// ---- serve (delegates to the Python registry server) -----------
+
+fn parse_port(text: str) -> int {
+    let t: str = trim(text);
+    if t == "" { return 0 - 1; }
+    let mut i: int = 0;
+    let mut neg: bool = false;
+    if char_at(t, 0) == "-" || char_at(t, 0) == "+" {
+        neg = char_at(t, 0) == "-";
+        i = 1;
+    }
+    if i >= len(t) { return 0 - 1; }
+    let mut value: int = 0;
+    while i < len(t) {
+        let c: str = substr(t, i, 1);
+        if !is_digit(c) { return 0 - 1; }
+        value = value * 10 + parse_int(c);
+        i = i + 1;
+    }
+    if neg { return 0 - value; }
+    return value;
+}
+
+fn cmd_serve(ctx: Ctx, rest: [str]) -> int {
+    let mut root: str = join_path(ctx.home,
+                                  ".forge_registry_server");
+    let mut port: int = 8765;
+    let mut host: str = "127.0.0.1";
+    if ctx.reg_host_env != "" { host = ctx.reg_host_env; }
+    let mut token: str = env_token(ctx);
+    let dir_v: FlagVal = flag_value(rest, "--dir");
+    if !dir_v.ok { return 1; }
+    if dir_v.present { root = dir_v.value; }
+    let port_v: FlagVal = flag_value(rest, "--port");
+    if !port_v.ok { return 1; }
+    if port_v.present {
+        let parsed: int = parse_port(port_v.value);
+        if parsed < 0 && trim(port_v.value) != "-0" {
+            // Python int() also accepts negatives; the server
+            // bind then fails. Only non-integers are usage
+            // errors here, matching the old message.
+            let t: str = trim(port_v.value);
+            let mut digits: bool = len(t) > 1;
+            let mut i: int = 1;
+            while i < len(t) {
+                if !is_digit(substr(t, i, 1)) {
+                    digits = false;
+                }
+                i = i + 1;
+            }
+            if !(digits && char_at(t, 0) == "-") {
+                eprintln("qasida pkg: --port needs an "
+                    + "integer value");
+                return 1;
+            }
+        }
+        port = parsed;
+    }
+    let host_v: FlagVal = flag_value(rest, "--host");
+    if !host_v.ok { return 1; }
+    if host_v.present { host = host_v.value; }
+    let tok_v: FlagVal = flag_value(rest, "--token");
+    if !tok_v.ok { return 1; }
+    if tok_v.present { token = tok_v.value; }
+    // Token reaches the server through a 0600 file, not argv.
+    let token_path: str = ctx.tmp + ".serve-token";
+    let wok: bool = write_file(token_path, token);
+    let cok: bool = chmod(token_path, 384);
+    if !wok || !cok {
+        eprintln("qasida pkg: could not stage registry token");
+        return 1;
+    }
+    let code: str = "import sys; "
+        + "sys.path.insert(0, sys.argv[1]); "
+        + "from forge_lang.registry_server import serve; "
+        + "serve(sys.argv[2], int(sys.argv[3]), "
+        + "token=open(sys.argv[4]).read() or None, "
+        + "host=sys.argv[5])";
+    return run_command_argv(ctx.python,
+        ["-c", code, ctx.python_path, root, itoa(port),
+         token_path, host]);
+}
+
+// ---- build / run / test (delegate compilation) ------------------
+
+struct BuildOut {
+    rc: int;
+    out_path: str;
+}
+
+fn do_build(ctx: Ctx, mode: str, portable: bool) -> BuildOut {
+    let mut result: BuildOut = BuildOut { rc: 1, out_path: "" };
+    let m: Manifest = read_manifest(ctx.cwd);
+    if !m.ok { return result; }
+    let name: str = map_get(m.pkg_key, m.pkg_val, "name", "app");
+    let main_fg: str = join_path(ctx.cwd, "src/main.fg");
+    if !file_exists(main_fg) {
+        eprintln("qasida pkg: src/main.fg not found");
+        return result;
+    }
+    mkdir_p(join_path(ctx.cwd, "build"));
+    let out_path: str = join_path(ctx.cwd, "build/" + name);
+    // The CLI only accepts safe|fast; any other mode built as
+    // safe before, and the printed line keeps the given mode.
+    let mut cli_mode: str = "safe";
+    if mode == "fast" { cli_mode = "fast"; }
+    let code: str = "import sys; "
+        + "sys.path.insert(0, sys.argv[1]); "
+        + "from forge_lang.cli import main; "
+        + "raise SystemExit(main(sys.argv[2:]))";
+    let mut cmd: str = "cd " + shell_quote(ctx.cwd) + " && "
+        + shell_quote(ctx.python) + " -c " + shell_quote(code)
+        + " " + shell_quote(ctx.python_path) + " build " + shell_quote(main_fg)
+        + " -o " + shell_quote(out_path)
+        + " --mode " + cli_mode;
+    if portable { cmd = cmd + " --portable"; }
+    cmd = cmd + " > " + shell_quote(ctx.tmp + ".build-out");
+    let rc: int = run_command(cmd);
+    if rc != 0 { return result; }
+    let mut line: str = "built: " + out_path + " (mode="
+        + mode;
+    if portable { line = line + ", portable"; }
+    println(line + ")");
+    result.rc = 0;
+    result.out_path = out_path;
+    return result;
+}
+
+fn dispatch_build(ctx: Ctx, rest: [str]) -> int {
+    let mode_v: FlagVal = flag_value(rest, "--mode");
+    if !mode_v.ok { return 1; }
+    let mut mode: str = "safe";
+    if mode_v.present { mode = mode_v.value; }
+    let built: BuildOut = do_build(ctx, mode,
+                                   has_str(rest, "--portable"));
+    return built.rc;
+}
+
+fn dispatch_run(ctx: Ctx, rest: [str]) -> int {
+    let mut before: [str] = slice_strs(rest, 0);
+    let mut prog_args: [str] = slice_strs(rest, 0);
+    let mut i: int = 0;
+    while i < len(rest) {
+        if rest[i] == "--" {
+            before = [];
+            let mut k: int = 0;
+            while k < i {
+                push(before, rest[k]);
+                k = k + 1;
+            }
+            prog_args = slice_strs(rest, i + 1);
+            i = len(rest);
+        } else {
+            i = i + 1;
+        }
+    }
+    let mode_v: FlagVal = flag_value(before, "--mode");
+    if !mode_v.ok { return 1; }
+    let mut mode: str = "safe";
+    if mode_v.present { mode = mode_v.value; }
+    let built: BuildOut = do_build(ctx, mode,
+                                   has_str(before, "--portable"));
+    if built.rc != 0 { return built.rc; }
+    return run_command_argv(built.out_path, prog_args);
+}
+
+fn dispatch_test(ctx: Ctx, rest: [str]) -> int {
+    let test_dir: str = join_path(ctx.cwd, "tests");
+    let mut files: [str] = [];
+    let names: [str] = sorted_dir(test_dir);
+    let mut i: int = 0;
+    while i < len(names) {
+        if ends_with(names[i], ".fg") { push(files, names[i]); }
+        i = i + 1;
+    }
+    if len(files) == 0 {
+        println("no tests");
+        return 0;
+    }
+    let mut failures: int = 0;
+    i = 0;
+    while i < len(files) {
+        let fn_name: str = files[i];
+        let out_file: str = ctx.tmp + ".test-out";
+        let err_file: str = ctx.tmp + ".test-err";
+        let cmd: str = "cd " + shell_quote(ctx.cwd) + " && "
+            + shell_quote(ctx.python) + " "
+            + shell_quote(ctx.forge_path) + " run "
+            + shell_quote(join_path(test_dir, fn_name))
+            + " > " + shell_quote(out_file)
+            + " 2> " + shell_quote(err_file);
+        let rc: int = run_command(cmd);
+        if rc != 0 {
+            failures = failures + 1;
+            println("FAIL " + fn_name);
+            if file_exists(out_file) {
+                print(read_file(out_file));
+            }
+            if file_exists(err_file) {
+                print(read_file(err_file));
+            }
+            println("");
+        } else {
+            println("PASS " + fn_name);
+        }
+        i = i + 1;
+    }
+    if failures > 0 {
+        println("qasida pkg test: " + itoa(failures)
+            + " failure(s)");
+        return 1;
+    }
+    println("qasida pkg test: all " + itoa(len(files))
+        + " test(s) passed");
+    return 0;
+}
+
+// ---- dispatch / main ---------------------------------------------
+
+fn dispatch(mut ctx0: Ctx, argv: [str]) -> int {
+    let mut ctx: Ctx = ctx0;
+    if len(argv) == 0 {
+        eprintln("usage: qasida pkg "
+            + "<init|add|build|run|test|list> ...");
+        return 1;
+    }
+    let cmd: str = argv[0];
+    let rest: [str] = slice_strs(argv, 1);
+    if cmd == "init" { return dispatch_init(ctx, rest); }
+    if cmd == "add" { return dispatch_add(ctx, rest); }
+    if cmd == "publish" { return cmd_publish(ctx); }
+    if cmd == "serve" { return cmd_serve(ctx, rest); }
+    if cmd == "publish-remote" {
+        return dispatch_publish_remote(ctx, rest);
+    }
+    if cmd == "add-remote" {
+        return dispatch_add_remote(ctx, rest);
+    }
+    if cmd == "list-remote" {
+        return dispatch_list_remote(ctx, rest, "/api/packages",
+                                    "registry", "list-remote");
+    }
+    if cmd == "list-static" {
+        return dispatch_list_remote(ctx, rest, "/packages.json",
+                                    "static registry",
+                                    "list-static");
+    }
+    if cmd == "add-static" {
+        return dispatch_add_static(ctx, rest);
+    }
+    if cmd == "build" { return dispatch_build(ctx, rest); }
+    if cmd == "run" { return dispatch_run(ctx, rest); }
+    if cmd == "test" { return dispatch_test(ctx, rest); }
+    if cmd == "list" { return cmd_list(ctx); }
+    if cmd == "lock" { return cmd_lock(ctx); }
+    if cmd == "verify" { return cmd_verify(ctx); }
+    eprintln("qasida pkg: unknown subcommand '" + cmd + "'");
+    return 1;
+}
+
+// Internal: one HTTP request for the launcher's _http_json
+// compatibility shim. Prints the status; the body is left in
+// <tmp>.body; a guard/transport error prints the bare
+// ForgeError message to stderr and exits 1.
+fn internal_http_json(mut ctx0: Ctx, rest: [str]) -> int {
+    let mut ctx: Ctx = ctx0;
+    if len(rest) < 3 {
+        eprintln("usage: __http_json METHOD URL BODYFILE");
+        return 2;
+    }
+    let mut body: str = "";
+    let mut has_body: bool = false;
+    if rest[2] != "" && file_exists(rest[2]) {
+        body = read_file(rest[2]);
+        has_body = true;
+    }
+    let out: HttpOut = http_request(ctx, rest[1], rest[0], body,
+                                    has_body, env_token(ctx));
+    ctx = out.ctx;
+    if !out.ok {
+        eprintln(out.err);
+        return 1;
+    }
+    println(itoa(out.status));
+    return 0;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut ctx: Ctx = new_ctx();
+    let mut user: [str] = [];
+    let mut i: int = 0;
+    let mut seen_dashdash: bool = false;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_dashdash {
+            push(user, a);
+        } else if a == "--" {
+            seen_dashdash = true;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            ctx.cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--home" && i + 1 < len(argv) {
+            ctx.home = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            ctx.tmp = argv[i + 1];
+            i = i + 1;
+        } else if a == "--registry" && i + 1 < len(argv) {
+            ctx.registry_env = argv[i + 1];
+            i = i + 1;
+        } else if a == "--reg-host" && i + 1 < len(argv) {
+            ctx.reg_host_env = argv[i + 1];
+            i = i + 1;
+        } else if a == "--token-file" && i + 1 < len(argv) {
+            ctx.token_file = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python" && i + 1 < len(argv) {
+            ctx.python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python-path" && i + 1 < len(argv) {
+            ctx.python_path = argv[i + 1];
+            i = i + 1;
+        } else if a == "--forge-path" && i + 1 < len(argv) {
+            ctx.forge_path = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user, a);
+        }
+        i = i + 1;
+    }
+    if len(user) > 0 && user[0] == "__init" {
+        // Internal: exact cmd_init(cwd, name, lib) semantics
+        // for the launcher shim (name may start with '-').
+        let mut init_name: str = "";
+        let mut init_lib: bool = false;
+        if len(user) > 1 { init_name = user[1]; }
+        if len(user) > 2 && user[2] == "1" { init_lib = true; }
+        return cmd_init(ctx, init_name, init_lib);
+    }
+    if len(user) > 0 && user[0] == "__http_json" {
+        return internal_http_json(ctx, slice_strs(user, 1));
+    }
+    return dispatch(ctx, user);
+}
