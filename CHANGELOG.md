@@ -8,6 +8,88 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe tools-parity / CLI /
+  diagnostics bespoke test files are now
+  Qasida-only (batch 14): 8 more tests
+  (dispatch_parity, the shared dispatch
+  rule identity, 60 argv shapes agreeing
+  between forge.py and the launcher, and
+  34 documented routes, its CI line
+  updated to the .fg test; qsearch, the
+  mmap SIMD literal searcher under
+  ASan+UBSan with 1T/4T/8T parity;
+  selective_tests, the fixture mini-repo
+  cache/changed/pattern/fingerprint/
+  corrupt-cache/JSON plan behaviour, its
+  CI line updated; agent_tooling, check
+  --error-format json clean/multi-error/
+  parse/missing, graph --json, and the
+  MCP server with all 10 tools, its CI
+  line updated; diagnostics_tooling,
+  warnings vs errors, minimization,
+  auto-fix, comptime E801, expand,
+  incremental cache, and LSP recovery;
+  diagnostics_hints, hint/explain
+  coverage for every code, E303/E402
+  classification, suggested edits,
+  ambiguity refusal, plain/JSON check,
+  and --apply-fixes round-trips;
+  daemon_qasida, the daemon protocol
+  battery over a FIFO with warm-cache
+  latency and daemon_parity.fg; and
+  lint_qasida, the recorded 20-case
+  findings battery compared field for
+  field and lint_parity.fg) move from
+  `tests/test_<name>.py` (1,738 Python
+  lines, deleted, no launcher) to
+  `tests/test_<name>.fg` data files
+  (782 lines) run by the shared Qasida
+  harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +912 lines). These are the next safe
+  files outside the compiler-core,
+  safety, performance, and
+  effects-semantics test files and the
+  files needing the external big32
+  model; tool_cache was also run
+  alongside and left, its original
+  failing at this head (the shipped
+  tools manifest is stale: guide source
+  hash and every compiler id mismatch,
+  so the fresh-cache shipped install
+  fails), as do guide_qasida,
+  selective_qasida, cow, tour_snippets,
+  wave2_steals, read_line, and
+  library_day_20261222 from earlier
+  batches. The new `mt_run_bespoke14`
+  entry point preserves each file as
+  written: check names, order, failure
+  counts, and final lines match the
+  originals; where an original imported
+  a Python launcher API (dispatch
+  _decide identity, selective_tests
+  plan/cache/fingerprint, diagnostics
+  collect/minimize/apply_fixes/expand/
+  cached diagnostics, LSP diagnostics,
+  hint/explain tables, and the daemon/
+  lint cache-binary paths), the harness
+  drives that same API through a
+  one-line Python launcher invocation
+  and compares the printed result in
+  Qasida, and the rest runs through the
+  CLI, the filesystem, a FIFO, or cc;
+  assert-style dispatch_parity, qsearch,
+  and agent_tooling stop at the first
+  failure with a FAIL line instead of a
+  Python traceback. 326 checks, all PASS
+  through the selective runner in 4
+  partitions (`ulimit -s 65536`); all 8
+  Python originals were also run
+  alongside and PASS. 126
+  `tests/test_*.py` files remain. Limits
+  are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - CI repair (31 Dec 2026): ruff ISC004
   parenthesised in expand.py derive
   generators and the derive-attribute

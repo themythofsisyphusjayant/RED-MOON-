@@ -1,0 +1,41 @@
+// Own test: Qasida daemon implementation parity.
+//
+// The daemon protocol lives in forge_lang/tools_qasida/daemon.fg;
+// this is the minimal harness exception. It drives `qasida
+// daemon` over the protocol battery (ready/check/ping/shutdown,
+// bad JSON, unknown method, validation, missing file, warm
+// cache hit + latency) and builds/runs tests/daemon_parity.fg
+// (the Qasida-side test). The pre-existing
+// tests/test_daemon_check_v1.py pins diagnostics parity against
+// one-shot `check --incremental --error-format json` and
+// invalidation on edit/import edit.
+//
+// Run: python3 tests/test_daemon_qasida_v1.fg
+//
+// Converted from tests/test_daemon_qasida_v1.py (149 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_daemon_qasida_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daemon_qasida_v1() -> bool {
+    return mt_run_bespoke14(
+        "daemon_qasida_v1", 6, "",
+        "",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_daemon_qasida_v1() { return 0; }
+    return 1;
+}

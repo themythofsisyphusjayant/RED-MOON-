@@ -1,0 +1,98 @@
+// Own test: selective test running v1 (`qasida test --selective`).
+//
+// Checked existing first: incremental check caching
+// (forge_lang/cache.py) and the binary build cache existed, but
+// `qasida test` ran the whole suite with no selection. This adds
+// Blood-style selective running: skip unchanged cached passes,
+// or run only tests affected by --changed paths, falling back
+// to every test for core/unknown changes.
+//
+// Everything runs against a temp mini-repo fixture; the real
+// suite is never executed here.
+//
+// Converted from tests/test_selective_tests_v1.py (265 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_selective_tests_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_selective_tests_v1() -> bool {
+    return mt_run_bespoke14(
+        "selective_tests_v1", 2, "",
+        "",
+        "",
+        [
+        "forge.py",
+        "pyproject.toml",
+        "forge_lang/__init__.py",
+        "forge_lang/lexer.py",
+        "forge_lang/toolmod.py",
+        "forge_lang/stdlib/alpha.fg",
+        "forge_lang/stdlib/beta.fg",
+        "forge_lang/stdlib/gamma.fg",
+        "tests/run_tests.py",
+        "tests/test_alpha_v1.py",
+        "tests/test_beta_v1.py",
+        "tests/test_gamma_v1.py",
+        "tests/test_fail_v1.py",
+        "tests/test_glob_v1.py",
+        "tests/test_delta_v1.fg",
+        "tests/test_tool_v1.py"
+    ],
+        [
+        "# fixture shim\n",
+        "[project]\n"
+            + "name = 'fixture'\n",
+        "",
+        "# core fixture\n",
+        "VALUE = 1\n",
+        "fn alpha_value() -> int { return 1; }\n",
+        "fn beta_value() -> int { return 2; }\n",
+        "import \"alpha.fg\";\n"
+            + "fn gamma_value() -> int { return alpha_value(); }\n",
+        "# fixture suite\n",
+        "import os\n"
+            + "PROG = 'import \"alpha.fg\";\\n'\n"
+            + "with open(os.path.join(os.getcwd(), 'marker_alpha.txt'), 'a') as fh:\n"
+            + "    fh.write('ran\\n')\n"
+            + "print('ok')\n",
+        "import os\n"
+            + "PROG = 'import \"beta.fg\";\\n'\n"
+            + "with open(os.path.join(os.getcwd(), 'marker_beta.txt'), 'a') as fh:\n"
+            + "    fh.write('ran\\n')\n"
+            + "print('ok')\n",
+        "import os\n"
+            + "PROG = 'import \"gamma.fg\";\\n'\n"
+            + "with open(os.path.join(os.getcwd(), 'marker_gamma.txt'), 'a') as fh:\n"
+            + "    fh.write('ran\\n')\n"
+            + "print('ok')\n",
+        "import os\n"
+            + "with open(os.path.join(os.getcwd(), 'marker_fail.txt'), 'a') as fh:\n"
+            + "    fh.write('ran\\n')\n"
+            + "raise SystemExit(1)\n",
+        "import glob\n"
+            + "print(len(glob.glob('forge_lang/stdlib/*.fg')))\n",
+        "import \"forge_lang/tools_qasida/migtest_harness.fg\";\n"
+            + "fn test_delta_v1() -> bool { return true; }\n"
+            + "# case program: import \"alpha.fg\";\n",
+        "import os\n"
+            + "import sys\n"
+            + "sys.path.insert(0, os.getcwd())\n"
+            + "from forge_lang.toolmod import VALUE\n"
+            + "assert VALUE == 1\n"
+            + "print('ok')\n"
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_selective_tests_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,84 @@
+// Own test: diagnostics hints/fixes slice (30 Dec 2026).
+//
+// Per-code default hints, E303/E402 classification, friendly plain
+// check with all error sites, JSON hint + suggested_edits shape,
+// --apply-fixes round-trips (immutable, readonly, typo), ambiguity
+// refusal, and explain coverage for every emitted code.
+//
+// Converted from tests/test_diagnostics_hints_v1.py (186 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_diagnostics_hints_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_diagnostics_hints_v1() -> bool {
+    return mt_run_bespoke14(
+        "diagnostics_hints_v1", 5, "",
+        "",
+        "",
+        [
+        "immutable",
+        "readonly",
+        "type",
+        "unknown",
+        "arity"
+    ],
+        [
+        "fn main() -> int {\n"
+            + "    let x: int = 1;\n"
+            + "    x = 2;\n"
+            + "    return x;\n"
+            + "}\n",
+        "fn f(xs: [int]) -> int {\n"
+            + "    xs[0] = 9;\n"
+            + "    return xs[0];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut a: [int] = [1];\n"
+            + "    return f(a);\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    let x: int = \"hi\";\n"
+            + "    return x;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    let count: int = 2;\n"
+            + "    println(coutn);\n"
+            + "    return count;\n"
+            + "}\n",
+        "fn g(a: int) -> int { return a; }\n"
+            + "fn main() -> int { return g(1, 2); }\n",
+        "fn helper(x: int) -> int { return x + 1; }\n"
+            + "fn main() -> int {\n"
+            + "    println(oldname(2));\n"
+            + "    println(oldname(3));\n"
+            + "    println(oldname(4));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    let x: int = 1;\n"
+            + "    if true { let x: int = 2; println(x); }\n"
+            + "    x = 3;\n"
+            + "    return x;\n"
+            + "}\n"
+    ],
+        [
+        "E303\tlet mut\timmutable-let-mut",
+        "E402\tparameter mut\treadonly-mut-param",
+        "E301\texpected type\t",
+        "E201\tDid you mean 'count'?\tdid-you-mean",
+        "E302\tdeclared number of arguments\t"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_diagnostics_hints_v1() { return 0; }
+    return 1;
+}

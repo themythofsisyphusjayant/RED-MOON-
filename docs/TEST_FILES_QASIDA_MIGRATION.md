@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-13)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-14)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -1268,6 +1268,197 @@ only, not prepended to any inherited
 value; scratch files live under `tests/`
 where the originals used temp
 directories.
+
+## Batch 14
+
+The next safe tools-parity / CLI /
+diagnostics bespoke test files are now
+Qasida-only: 8 more test files (1,738
+Python lines) are deleted and replaced
+by `tests/test_<name>.fg` files (782
+lines of data), run by the shared
+harness. No Python launcher remains
+for these tests, and no
+selective-runner change was needed
+(the harness is already a core file,
+so extending it invalidates cached
+selective passes as intended). The
+dispatch_parity, agent_tooling, and
+selective_tests CI lines now run the
+`.fg` tests. 126 `tests/test_*.py`
+files remain.
+
+Converted: dispatch_parity (the shared
+dispatch rule is the same function
+object in forge.py, launcher.py, and
+dispatch.py, both entry points agree
+on all 60 probed argv shapes, the 34
+documented routes hold, and the two
+fixed divergences route hosted/python
+as pinned); qsearch (the zero-copy
+mmap SIMD literal searcher built with
+-Wall -Wextra -Wpedantic and
+ASan+UBSan: empty file 0, missing file
+non-zero, single/multi-byte needles,
+multiple hits per line counted once,
+no trailing newline, and the >1 MB
+file agreeing at 1T/4T/8T);
+selective_tests (the temp mini-repo
+fixture: first run executes, second
+skips the unchanged cached pass, --list
+executes nothing, changed alpha selects
+alpha/transitive gamma/stdlib-glob/
+converted-fg and skips beta/tool,
+toolmod/test/core/unknown/ci/fg-test
+selection, substring and glob patterns,
+failed tests rerun and stay out of the
+cache, fingerprint invalidation on
+dependency edit, corrupt cache loads
+empty and reruns, and the JSON plan
+shape); agent_tooling (check
+--error-format json clean and
+equals-form, multi-error recovery with
+E-codes/severity/line/col/file per
+diagnostic, parse and missing-file
+E001 with no traceback, graph --json
+schema/structs/functions/contracts/
+inferred effect/doc/call edge, and the
+MCP stdio server: initialize, ping,
+the exact 10-tool list, every tool
+call succeeding, and the check/verify/
+doc/symbols/definition/references/
+rename payloads); diagnostics_tooling
+(unused variable warns W001 without
+erroring, underscore opt-out,
+--warnings/-Werror/demo, minimization
+dropping dup/cascade/repeat, friendly
+format snippet/caret/hint, did-you-mean
+auto-fix and idempotence, CLI --fix and
+JSON suggested_edits, comptime div/mod/
+shift/index E801 at line 2 with the
+runtime division kept, expand showing
+embedded paths and trait defaults plus
+the CLI expand, incremental cache hit
+and edit invalidation plus CLI
+--incremental, and parser/LSP recovery
+with warning severity 2);
+diagnostics_hints (hint table covers
+the explain table, explain with a Fix
+for every known code, explain in the
+dispatch deferred set, immutable/
+readonly/type/unknown/arity code+hint
+classification, explicit hint wins,
+suggested-edit shape and kinds with no
+unsafe edit for type/arity, ambiguous
+immutable gets no edit, refactor
+reports all 3 stale sites while
+minimized collapses to 1, plain check
+friendly/ok/all-sites, JSON hint and
+suggested_edits schema, --apply-fixes
+round-trips for immutable/readonly/
+typo, and CLI explain for E801/W001/
+W002); daemon_qasida (ready, cold
+check, 11 warm checks with cache hit
+and median latency under 50 ms, bad
+JSON, unknown method, missing file
+field, bad mode, missing file E001,
+ping hits/misses, shutdown, exit 0,
+and daemon_parity.fg built and run);
+and lint_qasida (the recorded 20-case
+battery through `qasida lint --json`,
+every finding field -- code, severity,
+message, line, col, hint, and
+suggested_edits -- compared against
+the captured expectations, exit code
+per case, and lint_parity.fg). These
+are the next safe files outside the
+compiler-core, safety, performance,
+and effects-semantics test files,
+which are left for their own slices,
+and outside the files needing the
+external big32 model. tool_cache was
+also run alongside and left for a
+later batch: its original fails at
+this head (the shipped tools manifest
+is stale -- the guide source hash and
+every tool's compiler id mismatch, so
+the fresh-cache shipped guide install
+fails; 24 passed, 7 failed), as do
+guide_qasida, selective_qasida, cow,
+tour_snippets, wave2_steals, read_line,
+and library_day_20261222 from earlier
+batches, so they convert once those
+pass again.
+
+The harness gains `mt_run_bespoke14`
+(+912 lines with its helpers), one
+mode per file shape, preserving each
+file's checks as written rather than
+strengthening them to a common
+template. Check names, order, failure
+counts, and the final PASS, passed/
+failed, and ALL PASS lines match the
+originals.
+
+326 checks across the batch. Verified:
+all 8 converted tests PASS through the
+selective runner (4 partitions,
+separate caches, `ulimit -s 65536` for
+the hosted compiler's recursion). All
+8 Python originals were also run
+alongside the conversions and PASS.
+
+Batch 14 limits, beyond the shared
+limits below: where an original
+imported a Python launcher API
+(dispatch _decide/_log_dispatch
+identity and routes, selective_tests
+selective_main/plan_tests/load_cache/
+extract_dependencies/test_fingerprint/
+core_fingerprint, diagnostics
+collect_diagnostics/minimize/
+format_diagnostic/apply_fixes/
+expand_file/cached_file_diagnostics,
+LSP diagnostics_for, the hint/explain
+tables and suggested_fix, and the
+daemon/lint cache-binary paths), the
+harness drives that same API through
+a one-line Python launcher invocation
+and compares the printed result in
+Qasida, rather than reimplementing
+the launcher in Qasida; agent_tooling
+and diagnostics JSON fields (codes,
+counts, graph fields, MCP payloads)
+are extracted by field search from
+the pretty/escaped JSON rather than a
+full JSON parse, the MCP references
+count is the number of uri entries and
+the verify contract count the number
+of requires entries after
+contract_items; lint findings are
+compared as canonical JSON lines with
+the file and end_line/end_col fields
+stripped, which are exactly the fields
+the original ignored; the daemon is
+driven over a FIFO in the scratch
+directory with a holder process
+keeping the write end open, responses
+polled from its stdout file, and warm
+latency measured around the shell
+write plus poll, so the printed median
+includes shell spawn where the
+original measured an in-process pipe
+write; assert-style dispatch_parity,
+qsearch, and agent_tooling stop at the
+first failure with a FAIL line instead
+of a Python traceback, and their check
+totals count the grouped assertions
+as written (dispatch 4 identity + 60
+shapes + 34 routes + 2 core, qsearch
+compile + 8 runs, agent_tooling 55
+grouped assertions); scratch files
+live under `tests/` where the
+originals used temp directories.
 
 ## Limits
 

@@ -1,0 +1,174 @@
+// Own test: Qasida lint implementation parity.
+//
+// The lint rules live in forge_lang/tools_qasida/lint.fg; this is
+// the minimal harness exception. It runs `qasida lint --json` over
+// the recorded battery and compares every finding field (code,
+// severity, message, line, col, hint, suggested_edits) against the
+// expectations captured from the previous implementation, then
+// builds and runs tests/lint_parity.fg (the Qasida-side test).
+//
+// Run: python3 tests/test_lint_qasida_v1.fg
+//
+// Converted from tests/test_lint_qasida_v1.py (462 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_lint_qasida_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_lint_qasida_v1() -> bool {
+    return mt_run_bespoke14(
+        "lint_qasida_v1", 7, "",
+        "",
+        "",
+        [
+        "seeded",
+        "clean",
+        "w002",
+        "w002_lib",
+        "w002_libflag",
+        "allow",
+        "shadow_param",
+        "shadow_for",
+        "for_body_same",
+        "same_scope",
+        "mut_written",
+        "mut_readonly",
+        "underscore",
+        "fn_value",
+        "method_scope",
+        "lambda_reset",
+        "strings_comments",
+        "discarded_builtin",
+        "extern_unused",
+        "nested_fn"
+    ],
+        [
+        "import \"result.fg\";\n"
+            + "import \"option.fg\";\n"
+            + "fn helper(x: int) -> Result<int, str> {\n"
+            + "    return Result { ok: true, value: x, error: \"\" };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let unused_v = 3;\n"
+            + "    let mut never_written = 4;\n"
+            + "    let x = 1;\n"
+            + "    if true { let x = 2; println(x); }\n"
+            + "    helper(1);\n"
+            + "    write_file(\"a.txt\", \"b\");\n"
+            + "    println(x, never_written);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "import \"result.fg\";\n"
+            + "fn helper(x: int) -> Result<int, str> {\n"
+            + "    return Result { ok: true, value: x, error: \"\" };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let r = helper(1);\n"
+            + "    let ok: bool = write_file(\"a.txt\", \"b\");\n"
+            + "    if r.ok && ok { println(r.value); }\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn helper(x: int) -> int { return x; }\n"
+            + "fn main() -> int { return 0; }\n",
+        "fn helper(x: int) -> int { return x; }\n",
+        "fn helper(x: int) -> int { return x; }\n"
+            + "fn main() -> int { return 0; }\n",
+        "import \"result.fg\";\n"
+            + "import \"option.fg\";\n"
+            + "fn helper(x: int) -> Result<int, str> {\n"
+            + "    return Result { ok: true, value: x, error: \"\" };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let unused_v = 3;\n"
+            + "    let mut never_written = 4;\n"
+            + "    let x = 1;\n"
+            + "    if true { let x = 2; println(x); }\n"
+            + "    helper(1);\n"
+            + "    write_file(\"a.txt\", \"b\");\n"
+            + "    println(x, never_written);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn f(x: int) -> int { let x = 2; return x; }\n"
+            + "fn main() -> int { return f(1); }\n",
+        "fn main() -> int { let i = 0; for i in 0..3 { println(i); } return i; }\n",
+        "fn main() -> int { for i in 0..3 { let i = 9; println(i); } return 0; }\n",
+        "fn main() -> int { let x = 1; let x = 2; return x; }\n",
+        "fn touch(mut v: int) -> int { v = v + 1; return v; }\n"
+            + "fn main() -> int {\n"
+            + "    let mut a = 1; a = 2;\n"
+            + "    let mut b = 1; b += 2;\n"
+            + "    let mut c: [int] = [1]; push(c, 2);\n"
+            + "    let mut d = 1; let e = touch(d);\n"
+            + "    let mut g: [int] = [1]; g[0] = 5;\n"
+            + "    println(a, b, c, e, g);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int { let mut a = 1; println(a); println(len([1, 2])); return a; }\n",
+        "fn main() -> int { let _u = 1; let mut _m = 2; let x = 1; if true { let _x = 2; println(_x); } return x; }\n",
+        "fn helper(x: int) -> int { return x; }\n"
+            + "fn main() -> int { let f = helper; return f(1); }\n",
+        "struct P { x: int; }\n"
+            + "impl P {\n"
+            + "    fn get(self) -> int {\n"
+            + "        let unused_m = 3;\n"
+            + "        let mut never_w = 4;\n"
+            + "        let x = 1;\n"
+            + "        if true { let x = 2; println(x); }\n"
+            + "        return x + never_w;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int { let p = P { x: 1 }; return p.get(); }\n",
+        "fn main() -> int { let x = 1; let f = fn(x: int) -> int { let y = x; return y; }; return f(x); }\n",
+        "fn main() -> int { let unused_v = 3; println(\"unused_v helper\"); // unused_v\n"
+            + " return 0; }\n",
+        "fn main() -> int { try_read_file(\"x\"); file_exists(\"y\"); let ok = file_exists(\"z\"); println(ok); return 0; }\n",
+        "extern fn puts(s: str) -> int;\n"
+            + "fn main() -> int { return 0; }\n",
+        "fn main() -> int { let x = 1; fn inner(x: int) -> int { return x; } return inner(x); }\n"
+    ],
+        [
+        "{\"code\": \"W003\", \"severity\": \"warning\", \"message\": \"unused import 'option.fg': no symbol it defines is used in this file\", \"line\": 2, \"col\": 1, \"hint\": \"remove the import, or use one of its symbols\", \"suggested_edits\": [{\"line\": 2, \"col\": 1, \"old\": \"import \\\"option.fg\\\";\", \"new\": \"\", \"kind\": \"unused-import\"}]}\n"
+            + "{\"code\": \"W001\", \"severity\": \"warning\", \"message\": \"unused variable 'unused_v'; prefix it with '_' (_unused_v) if it is intentional\", \"line\": 7, \"col\": 5, \"hint\": \"rename to '_unused_v' or use the value\", \"suggested_edits\": [{\"line\": 7, \"col\": 9, \"old\": \"unused_v\", \"new\": \"_unused_v\", \"kind\": \"unused-variable\"}]}\n"
+            + "{\"code\": \"W006\", \"severity\": \"warning\", \"message\": \"'never_written' is declared 'let mut' but is never written after declaration\", \"line\": 8, \"col\": 5, \"hint\": \"drop 'mut' (let never_written = ...) or write to it\", \"suggested_edits\": []}\n"
+            + "{\"code\": \"W005\", \"severity\": \"warning\", \"message\": \"binding 'x' shadows an outer binding of the same name\", \"line\": 10, \"col\": 15, \"hint\": \"rename one of the bindings so both stay readable\", \"suggested_edits\": []}\n"
+            + "{\"code\": \"W004\", \"severity\": \"warning\", \"message\": \"return value of 'helper' (Result<int, str>) is silently discarded\", \"line\": 11, \"col\": 5, \"hint\": \"check the Result<int, str> result, or bind it explicitly with 'let _ = helper(...);' if ignoring it is intentional\", \"suggested_edits\": []}\n"
+            + "{\"code\": \"W004\", \"severity\": \"warning\", \"message\": \"return value of 'write_file' (bool) is silently discarded\", \"line\": 12, \"col\": 5, \"hint\": \"check the bool result, or bind it explicitly with 'let _ = write_file(...);' if ignoring it is intentional\", \"suggested_edits\": []}",
+        "",
+        "{\"code\": \"W002\", \"severity\": \"warning\", \"message\": \"unused function 'helper' is never called\", \"line\": 1, \"col\": 1, \"hint\": \"call it, export it, or remove it\", \"suggested_edits\": []}",
+        "",
+        "",
+        "{\"code\": \"W003\", \"severity\": \"warning\", \"message\": \"unused import 'option.fg': no symbol it defines is used in this file\", \"line\": 2, \"col\": 1, \"hint\": \"remove the import, or use one of its symbols\", \"suggested_edits\": [{\"line\": 2, \"col\": 1, \"old\": \"import \\\"option.fg\\\";\", \"new\": \"\", \"kind\": \"unused-import\"}]}\n"
+            + "{\"code\": \"W001\", \"severity\": \"warning\", \"message\": \"unused variable 'unused_v'; prefix it with '_' (_unused_v) if it is intentional\", \"line\": 7, \"col\": 5, \"hint\": \"rename to '_unused_v' or use the value\", \"suggested_edits\": [{\"line\": 7, \"col\": 9, \"old\": \"unused_v\", \"new\": \"_unused_v\", \"kind\": \"unused-variable\"}]}\n"
+            + "{\"code\": \"W004\", \"severity\": \"warning\", \"message\": \"return value of 'helper' (Result<int, str>) is silently discarded\", \"line\": 11, \"col\": 5, \"hint\": \"check the Result<int, str> result, or bind it explicitly with 'let _ = helper(...);' if ignoring it is intentional\", \"suggested_edits\": []}\n"
+            + "{\"code\": \"W004\", \"severity\": \"warning\", \"message\": \"return value of 'write_file' (bool) is silently discarded\", \"line\": 12, \"col\": 5, \"hint\": \"check the bool result, or bind it explicitly with 'let _ = write_file(...);' if ignoring it is intentional\", \"suggested_edits\": []}",
+        "{\"code\": \"W005\", \"severity\": \"warning\", \"message\": \"binding 'x' shadows an outer binding of the same name\", \"line\": 1, \"col\": 23, \"hint\": \"rename one of the bindings so both stay readable\", \"suggested_edits\": []}",
+        "{\"code\": \"W005\", \"severity\": \"warning\", \"message\": \"loop variable 'i' shadows an outer binding of the same name\", \"line\": 1, \"col\": 31, \"hint\": \"rename one of the bindings so both stay readable\", \"suggested_edits\": []}",
+        "",
+        "",
+        "",
+        "{\"code\": \"W006\", \"severity\": \"warning\", \"message\": \"'a' is declared 'let mut' but is never written after declaration\", \"line\": 1, \"col\": 20, \"hint\": \"drop 'mut' (let a = ...) or write to it\", \"suggested_edits\": []}",
+        "",
+        "{\"code\": \"W002\", \"severity\": \"warning\", \"message\": \"unused function 'helper' is never called\", \"line\": 1, \"col\": 1, \"hint\": \"call it, export it, or remove it\", \"suggested_edits\": []}\n"
+            + "{\"code\": \"W001\", \"severity\": \"warning\", \"message\": \"unused variable 'f'; prefix it with '_' (_f) if it is intentional\", \"line\": 2, \"col\": 20, \"hint\": \"rename to '_f' or use the value\", \"suggested_edits\": [{\"line\": 2, \"col\": 24, \"old\": \"f\", \"new\": \"_f\", \"kind\": \"unused-variable\"}]}",
+        "{\"code\": \"W006\", \"severity\": \"warning\", \"message\": \"'never_w' is declared 'let mut' but is never written after declaration\", \"line\": 5, \"col\": 9, \"hint\": \"drop 'mut' (let never_w = ...) or write to it\", \"suggested_edits\": []}\n"
+            + "{\"code\": \"W005\", \"severity\": \"warning\", \"message\": \"binding 'x' shadows an outer binding of the same name\", \"line\": 7, \"col\": 19, \"hint\": \"rename one of the bindings so both stay readable\", \"suggested_edits\": []}",
+        "{\"code\": \"W001\", \"severity\": \"warning\", \"message\": \"unused variable 'f'; prefix it with '_' (_f) if it is intentional\", \"line\": 1, \"col\": 31, \"hint\": \"rename to '_f' or use the value\", \"suggested_edits\": [{\"line\": 1, \"col\": 35, \"old\": \"f\", \"new\": \"_f\", \"kind\": \"unused-variable\"}]}",
+        "{\"code\": \"W001\", \"severity\": \"warning\", \"message\": \"unused variable 'unused_v'; prefix it with '_' (_unused_v) if it is intentional\", \"line\": 1, \"col\": 20, \"hint\": \"rename to '_unused_v' or use the value\", \"suggested_edits\": [{\"line\": 1, \"col\": 24, \"old\": \"unused_v\", \"new\": \"_unused_v\", \"kind\": \"unused-variable\"}]}",
+        "{\"code\": \"W004\", \"severity\": \"warning\", \"message\": \"return value of 'try_read_file' (Result<str, str>) is silently discarded\", \"line\": 1, \"col\": 20, \"hint\": \"check the Result<str, str> result, or bind it explicitly with 'let _ = try_read_file(...);' if ignoring it is intentional\", \"suggested_edits\": []}\n"
+            + "{\"code\": \"W004\", \"severity\": \"warning\", \"message\": \"return value of 'file_exists' (bool) is silently discarded\", \"line\": 1, \"col\": 40, \"hint\": \"check the bool result, or bind it explicitly with 'let _ = file_exists(...);' if ignoring it is intentional\", \"suggested_edits\": []}",
+        "",
+        ""
+    ],
+        ";;;;lib;allow:W005,W006;;;;;;;;;;;;;;");
+}
+
+fn main() -> int {
+    if test_lint_qasida_v1() { return 0; }
+    return 1;
+}

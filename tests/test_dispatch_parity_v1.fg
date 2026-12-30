@@ -1,0 +1,177 @@
+// Dispatch parity (audit items 7 + 11): forge.py and the installed
+// `qasida` entry point (forge_lang/launcher.py) must route every argv
+// shape identically, because the rule now lives exactly once in
+// forge_lang/dispatch.py.
+//
+// The argv matrix is ported from the switchover probe
+// (~/workspace/blackmoon-iso/switchover/probes/probe_argv.py), which
+// compared `python3 forge.py` against the hosted binary end to end.
+// That probe lives outside the repo and needs a hosted binary at a
+// hardcoded path, so the in-repo form asserts the unit-level property
+// instead: both entry points' _decide agree on (route, reason) for
+// every shape, and the documented routes hold for the key shapes —
+// including the two divergences the dedup fixed (launcher.py used to
+// route `build --debug` to Python and `check --target` to hosted,
+// while forge.py did the opposite; forge.py is canonical).
+//
+// Hermetic: no files are read or written, no binary is executed.
+// Run: python3 tests/test_dispatch_parity_v1.fg
+//
+// Converted from tests/test_dispatch_parity_v1.py (152 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_dispatch_parity_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_dispatch_parity_v1() -> bool {
+    return mt_run_bespoke14(
+        "dispatch_parity_v1", 0, "",
+        "",
+        "",
+        [
+        "",
+        "--version",
+        "-V",
+        "version",
+        "-h",
+        "--help",
+        "-V\textra",
+        "-V\tcheck",
+        "--bogus",
+        "frobnicate",
+        "frobnicate\t--help",
+        "check\t--version",
+        "check\t-V",
+        "stack\t--limit\t--help",
+        "stack\t--help",
+        "fmt\t--help",
+        "test\t-h",
+        "version\t--help",
+        "--version\t--help",
+        "-V\t--help",
+        "check\texamples/hello2.fg\t--bogus",
+        "check\texamples/hello2.fg\t--target\twasm",
+        "check\texamples/hello2.fg\t--mode\tbogus",
+        "check\t--mode\t--help",
+        "check\t--\t--help",
+        "build\texamples/hello2.fg\t--target\tbig32",
+        "build\texamples/hello2.fg\t--debug",
+        "build\texamples/hello2.fg\t--shared",
+        "build\texamples/hello2.fg\t--wit\tx.wit",
+        "build\texamples/hello2.fg\t--stack-top\t123",
+        "build\texamples/hello2.fg\t--target\tnative",
+        "run\t--freestanding\texamples/hello2.fg",
+        "run\texamples/hello2.fg\t--freestanding",
+        "run\texamples/hello2.fg\t--\t--version",
+        "emit\texamples/hello2.fg\t--mode\tfast",
+        "check\texamples/hello2.fg\t--mode\tfast",
+        "fmt\texamples/hello2.fg",
+        "stack\texamples/hello2.fg",
+        "doc\texamples/hello2.fg",
+        "check\texamples/hello2.fg\t--mode",
+        "build\texamples/hello2.fg\t-o",
+        "check",
+        "run",
+        "emit-big32\texamples/hello2.fg",
+        "emit-wasm\texamples/hello2.fg",
+        "emit-cuda\texamples/hello2.fg",
+        "repl\t--help",
+        "check\texamples/hello2.fg\textra",
+        "check\texamples/hello2.fg\t--freestanding",
+        "emit\texamples/hello2.fg\t--freestanding",
+        "build\texamples/hello2.fg\t--freestanding\t-o\tb_fs",
+        "run\texamples/hello2.fg\t--mode\tfast",
+        "build\texamples/hello2.fg\t-o\tb1",
+        "check\t--bogus\t--help",
+        "check\texamples/hello2.fg\t--help",
+        "build\t-o\t--help",
+        "check\texamples/hello2.fg\t--target\tbig32",
+        "check\texamples/hello2.fg\t--target\tnative",
+        "build\texamples/hello2.fg\t--mode\tfast",
+        "build\texamples/hello2.fg\t--mode\tsafe"
+    ],
+        [
+        "",
+        "--version",
+        "-V",
+        "-V\textra",
+        "version",
+        "version\t--help",
+        "version\tx",
+        "-h",
+        "--bogus",
+        "frobnicate",
+        "frobnicate\t--help",
+        "frobnicate\tx\ty",
+        "check\texamples/hello2.fg",
+        "check\texamples/hello2.fg\t--mode\tfast",
+        "emit\texamples/hello2.fg\t--mode\tfast",
+        "run\t--mode\tfast\texamples/hello2.fg",
+        "run\texamples/hello2.fg\t--mode\tfast",
+        "build\texamples/hello2.fg\t--mode\tfast",
+        "build\texamples/hello2.fg\t--mode\tsafe",
+        "check\texamples/hello2.fg\t--target\twasm",
+        "check\texamples/hello2.fg\t--target\tbig32",
+        "check\texamples/hello2.fg\t--target\tnative",
+        "build\texamples/hello2.fg\t--target\tbig32",
+        "build\texamples/hello2.fg\t--target\tnative",
+        "build\texamples/hello2.fg\t--debug",
+        "build\texamples/hello2.fg\t--shared",
+        "build\texamples/hello2.fg\t--wit\tx.wit",
+        "check\t--version",
+        "stack\t--limit\t--help",
+        "fmt\t--help",
+        "fmt\texamples/hello2.fg",
+        "test\t-h",
+        "run\texamples/hello2.fg\t--\t--version",
+        "check\texamples/hello2.fg\t--\t--help"
+    ],
+        [
+        "hosted",
+        "hosted",
+        "hosted",
+        "python",
+        "hosted",
+        "hosted",
+        "python",
+        "hosted",
+        "python",
+        "hosted",
+        "hosted",
+        "python",
+        "hosted",
+        "hosted",
+        "python",
+        "python",
+        "hosted",
+        "python",
+        "hosted",
+        "python",
+        "python",
+        "hosted",
+        "python",
+        "hosted",
+        "hosted",
+        "python",
+        "python",
+        "python",
+        "python",
+        "hosted",
+        "python",
+        "hosted",
+        "hosted",
+        "hosted"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_dispatch_parity_v1() { return 0; }
+    return 1;
+}
