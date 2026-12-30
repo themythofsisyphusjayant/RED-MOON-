@@ -23,7 +23,7 @@ fn kd_coord(t: Kd, p: int, axis: int) -> float {
     return t.ys[p];
 }
 
-fn kd_build_rec(tin: Kd, idx: [int], lo: int, hi: int, depth: int) -> Kd {
+fn kd_build_rec(mut tin: Kd, idx: [int], lo: int, hi: int, depth: int) -> Kd {
     let mut t: Kd = tin;
     if lo > hi {
         t.last = -1;
