@@ -20,7 +20,7 @@ fn ve_new() -> VList {
     return VList { errs: [] };
 }
 
-fn ve_add(v: VList, field: str, msg: str) -> VList {
+fn ve_add(mut v: VList, field: str, msg: str) -> VList {
     let mut errs: [VErr] = v.errs;
     push(errs, VErr { field: field, msg: msg });
     return VList { errs: errs };
