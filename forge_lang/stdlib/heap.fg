@@ -14,7 +14,7 @@ fn heap_peek(h: MinHeap) -> int {
     return h.items[0];
 }
 
-fn heap_push(h: MinHeap, v: int) -> MinHeap {
+fn heap_push(mut h: MinHeap, v: int) -> MinHeap {
     let mut items: [int] = h.items;
     push(items, v);
     let mut i: int = len(items) - 1;
