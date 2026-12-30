@@ -1,29 +1,53 @@
-"""Readonly collection views (Top-500 #13, v1).
+"""Readonly views, deep for arrays and structs (Top-500 #13).
 
 A readonly view is spelled ``readonly [T]`` (or ``readonly
-[T; N]`` for a sized array): a handle through which a collection
-can be read (index, len, iteration) but not written (no push,
-no index assignment). A mutable array coerces to a readonly
-view of the same array kind (dynamic to dynamic, sized to
-sized with the same length); a view never coerces back to a
-mutable array, and kinds never mix.
+[T; N]`` for a sized array) or ``readonly Box`` for a struct:
+a handle through which a value can be read (index, len,
+iteration, field reads) but not written (no push, no index
+assignment, no field assignment, and no write through any
+array or struct reachable from it). A mutable array or struct
+coerces to a readonly view of the same type; a view never
+coerces back, and array kinds never mix.
 
-v1 semantics, all checked:
-- The underlying array is shared (the same refcounted buffer),
-  so mutations through the original mutable handle are visible
-  through the view. Array elements retrieved from a view are
-  themselves readonly views (deep for arrays); struct elements
-  are copies, as everywhere in Qasida.
-- Explicit mut parameters: `fn f(mut xs: [int])` may write
-  through xs; a plain `[int]` parameter binds as a readonly
-  view inside the body, so mutation through a call is visible
-  in the signature, never hidden. The spelling is stored as
-  the type prefix "mut " (like "readonly ").
-- Representation is the existing heap array: like sized arrays,
-  the view is a type-level contract over shared runtime.
-- v1 limits: readonly applies to array types only (strings are
-  already immutable; readonly structs are a later slice);
-  big32 and WASM reject readonly programs with named errors.
+Semantics, all checked:
+- The underlying arrays are shared (the same refcounted
+  buffers), so mutations through the original mutable handle
+  are visible through the view. Deep: an array or struct
+  retrieved from a view (element, field, match binding,
+  loop variable) is itself a readonly view, so interior
+  mutation through a plain parameter is a compile error,
+  never a hidden caller-visible write.
+- Explicit mut parameters: `fn f(mut xs: [int])` /
+  `fn f(mut b: Box)` may write through the parameter; a
+  plain array parameter, and a plain struct parameter whose
+  type transitively contains an array (a heap interior),
+  bind as readonly views inside the body, so mutation
+  through a call is visible in the signature, never hidden.
+  A heap-free struct (only scalars, strings and heap-free
+  composites) is a plain value copy: writes on the copy are
+  never caller-visible, so it binds plain and the
+  copy-to-let-mut idiom keeps working. A method receiver
+  follows the same rule.
+  The spelling is stored as the type prefix "mut " (like
+  "readonly "). A mut parameter is exclusive at the call
+  site: no other argument (or the receiver) may come from
+  the same root variable. Note a mut array parameter still
+  receives the array handle by value: index writes are
+  caller-visible, but push (which may reallocate) grows
+  only the callee's handle, so the caller's length is
+  unchanged. Likewise a mut struct parameter is the struct
+  value itself: scalar field assignment is local to the
+  callee, array index writes through it are caller-visible,
+  and push on an array field grows only the callee's handle.
+- Representation is the existing heap array / struct value:
+  like sized arrays, the view is a type-level contract over
+  shared runtime.
+- Limits: readonly applies to array and struct types
+  (strings are already immutable; tuple/enum payloads are
+  not deepened in v1); `mut self` is not supported (a
+  method that must write takes the struct as an explicit
+  mut parameter of a free function); big32 and WASM reject
+  readonly programs with named errors.
 """
 
 PREFIX = "readonly "
@@ -72,20 +96,32 @@ def strip_mut_params(program):
     walk(program)
 
 
-def param_binding_type(t, variadic=False):
+def deep_readonly(t, is_struct=None):
+    """The readonly view of an array/struct type, else t.
+    is_struct(t) decides struct-ness (the checker owns the
+    struct registry; enums and scalars stay plain)."""
+    if not isinstance(t, str) or is_readonly(t) or is_mut_param(t):
+        return t
+    if t.startswith("[") and t.endswith("]"):
+        return PREFIX + t
+    if is_struct is not None and is_struct(t):
+        return PREFIX + t
+    return t
+
+
+def param_binding_type(t, variadic=False, is_struct=None):
     """Type a parameter is bound as inside the callee body.
-    A non-mut array parameter is a readonly view (deep: its
-    array elements are readonly too, via elem_type); a mut
-    array parameter binds as the plain mutable array. The
-    variadic pack is a fresh caller-built array, so it binds
-    mutable. Everything else binds as declared."""
+    A non-mut array or struct parameter is a readonly view
+    (deep: elements and fields retrieved from it are
+    readonly too, via elem_type and field access); a mut
+    parameter binds as the plain mutable type. The variadic
+    pack is a fresh caller-built array, so it binds mutable.
+    Everything else binds as declared."""
     if is_mut_param(t):
         return mut_inner(t)
     if variadic:
         return t
-    if isinstance(t, str) and t.startswith("[") and t.endswith("]"):
-        return PREFIX + t
-    return t
+    return deep_readonly(t, is_struct)
 
 
 def is_readonly(t):
