@@ -58,8 +58,15 @@ shipping the binary to another machine.
   `bool`, `str`, arrays `[T]`, structs, enums.
 - `let` is immutable; `let mut` is mutable. A plain array
   parameter is readonly inside the callee; declare
-  `mut xs: [int]` to write through it, or `copy_arr(xs)`
-  (stdlib `copy.fg`) for a mutable local copy. The same
+  `mut xs: [int]` for a true inout parameter: the callee
+  borrows the caller's place, so `push`, field writes, and
+  rebinding (`xs = [...]`) are all caller-visible, through
+  nested `mut` calls and field/index/tuple places. A
+  non-place argument binds to a temporary whose write-back
+  is discarded, and closures capture by value. There is no
+  `mut self`, and no `mut` on extern functions, lambdas, or
+  function values. Or use `copy_arr(xs)` (stdlib `copy.fg`)
+  for a mutable local copy. The same
   deep readonly rule covers heap-carrying structs, tuples
   (a plain `(int, [int])` parameter binds as
   `(int, readonly [int])`) and enums (a plain enum whose
