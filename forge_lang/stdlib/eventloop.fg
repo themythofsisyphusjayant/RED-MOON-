@@ -67,19 +67,19 @@ fn el_new() -> EventLoop {
     return el_new_cap(64);
 }
 
-fn el_post(l: EventLoop, cb: fn() -> int) -> EventLoop {
+fn el_post(mut l: EventLoop, cb: fn() -> int) -> EventLoop {
     let mut n: EventLoop = l;
     push(n.tasks, EvTask { kind: 1, due_us: 0, interval_us: 0, cb: cb });
     return n;
 }
 
-fn el_after(l: EventLoop, now_us: int, delay_us: int, cb: fn() -> int) -> EventLoop {
+fn el_after(mut l: EventLoop, now_us: int, delay_us: int, cb: fn() -> int) -> EventLoop {
     let mut n: EventLoop = l;
     push(n.tasks, EvTask { kind: 1, due_us: now_us + delay_us, interval_us: 0, cb: cb });
     return n;
 }
 
-fn el_every(l: EventLoop, now_us: int, interval_us: int, cb: fn() -> int) -> EventLoop {
+fn el_every(mut l: EventLoop, now_us: int, interval_us: int, cb: fn() -> int) -> EventLoop {
     let mut n: EventLoop = l;
     let mut iv: int = interval_us;
     if iv < 1 {
@@ -89,7 +89,7 @@ fn el_every(l: EventLoop, now_us: int, interval_us: int, cb: fn() -> int) -> Eve
     return n;
 }
 
-fn el_post_out(l: EventLoop, kind: int, due_us: int, interval_us: int, cb: fn() -> int) -> int {
+fn el_post_out(mut l: EventLoop, kind: int, due_us: int, interval_us: int, cb: fn() -> int) -> int {
     let mut n: EventLoop = l;
     let idx: int = n.out_n[0];
     if idx >= len(n.outbox) {
@@ -100,15 +100,15 @@ fn el_post_out(l: EventLoop, kind: int, due_us: int, interval_us: int, cb: fn() 
     return 0;
 }
 
-fn el_post_now(l: EventLoop, cb: fn() -> int) -> int {
+fn el_post_now(mut l: EventLoop, cb: fn() -> int) -> int {
     return el_post_out(l, 1, 0, 0, cb);
 }
 
-fn el_post_at(l: EventLoop, due_us: int, cb: fn() -> int) -> int {
+fn el_post_at(mut l: EventLoop, due_us: int, cb: fn() -> int) -> int {
     return el_post_out(l, 1, due_us, 0, cb);
 }
 
-fn el_post_every(l: EventLoop, first_due_us: int, interval_us: int, cb: fn() -> int) -> int {
+fn el_post_every(mut l: EventLoop, first_due_us: int, interval_us: int, cb: fn() -> int) -> int {
     let mut iv: int = interval_us;
     if iv < 1 {
         iv = 1;
@@ -136,7 +136,7 @@ fn el_stopped(l: EventLoop) -> bool {
     return l.stopped;
 }
 
-fn el_tick(l: EventLoop, now_us: int) -> EventLoop {
+fn el_tick(mut l: EventLoop, now_us: int) -> EventLoop {
     let mut n: EventLoop = l;
     while true {
         let mut order: [int] = [];
@@ -209,7 +209,7 @@ fn el_tick(l: EventLoop, now_us: int) -> EventLoop {
     return n;
 }
 
-fn el_run(l: EventLoop) -> EventLoop {
+fn el_run(mut l: EventLoop) -> EventLoop {
     let mut n: EventLoop = l;
     while !n.stopped {
         if el_pending(n) == 0 {
