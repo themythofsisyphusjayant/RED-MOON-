@@ -1,7 +1,8 @@
 """Own test: tools/ Qasida migration parity.
 
 gen_font, simulate_cuda, rebase_soc2, read_coredump,
-make_static_registry, and complexity_ratchet are
+make_static_registry, gen_specs, check_stdlib, and
+complexity_ratchet are
 implemented in Qasida (forge_lang/tools_qasida/*.fg);
 the tools/*.py files are thin launchers (the named
 Python exception). This is the minimal harness
@@ -31,6 +32,7 @@ FAIL = 0
 
 TOOLS = ["gen_font", "simulate_cuda", "rebase_soc2",
          "read_coredump", "make_static_registry",
+         "gen_specs", "check_stdlib",
          "complexity_ratchet"]
 
 # sha256 of the pre-migration `python3 tools/gen_font.py`
@@ -82,6 +84,8 @@ def main():
         "read_coredump": "checksum mismatch",
         "make_static_registry": "hashlib",
         "complexity_ratchet": "is too complex",
+        "gen_specs": "specs drift",
+        "check_stdlib": "stdlib check:",
     }
     for name in TOOLS:
         with open(os.path.join(REPO, "tools", name + ".py"),
@@ -360,6 +364,121 @@ def main():
                   "RUFF=/path/to/ruff)\n"),
               f"rc={r.returncode} out={r.stdout!r}")
 
+
+        # gen_specs / check_stdlib: synthetic stdlib.
+        # Exact counts, clause rendering, inferred
+        # levels, unknown for a non-standalone module,
+        # drift messages, and check counts/failure shape
+        # (the full-tree byte parity is pinned by
+        # tests/test_specs_v1.py and CI's
+        # gen_specs --check + check_stdlib step).
+        syn = os.path.join(td, "synthetic")
+        os.makedirs(syn)
+        with open(os.path.join(syn, "synth.fg"), "w",
+                  encoding="utf-8") as f:
+            f.write(
+                "capabilities console;\n"
+                "fn greet(name: str) -> void\n"
+                "    effect never_panics\n"
+                "{\n"
+                "    println(\"hello\", name);\n"
+                "}\n"
+                "fn at<T>(xs: [T], i: int) -> T\n"
+                "    requires i >= 0 && i < len(xs)\n"
+                "    effect total\n"
+                "    capabilities partial\n"
+                "{\n"
+                "    return xs[i];\n"
+                "}\n"
+                "struct Box {\n"
+                "    v: int;\n"
+                "    invariant v >= 0;\n"
+                "}\n")
+        with open(os.path.join(syn, "broken.fg"), "w",
+                  encoding="utf-8") as f:
+            f.write(
+                "fn needs_import(x: int) -> int\n"
+                "    requires x > 0\n"
+                "{\n"
+                "    return undefined_helper(x);\n"
+                "}\n")
+        r = run_tool("gen_specs",
+                     ["--stdout", "--stdlib-dir", syn])
+        check("gen_specs synthetic counts",
+              r.returncode == 0
+              and "3 contracted/declared function(s) in "
+                  "2 module(s); 1 invariant struct(s)."
+                  in r.stdout,
+              f"rc={r.returncode} {r.stderr[:200]}")
+        check("gen_specs synthetic clauses/levels",
+              "fn at<T>(xs: [T], i: int) -> T" in r.stdout
+              and "requires i >= 0 && i < len(xs)"
+                  in r.stdout
+              and "capabilities partial" in r.stdout
+              and "Declared capabilities: `console` "
+                  "(file default)" in r.stdout
+              and "Inferred effect: `never_panics`"
+                  in r.stdout
+              and "Inferred effect: `total`" in r.stdout
+              and "Inferred effect: unknown" in r.stdout
+              and "invariant v >= 0;" in r.stdout,
+              r.stdout[-600:])
+        syn_specs = os.path.join(td, "specs", "stdlib.md")
+        r = run_tool("gen_specs",
+                     ["--stdlib-dir", syn,
+                      "--specs-path", syn_specs])
+        check("gen_specs write mode exact message",
+              r.returncode == 0
+              and r.stdout == f"wrote {syn_specs} "
+                  "(3 function entries, "
+                  "1 invariant structs)\n",
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_tool("gen_specs",
+                     ["--check", "--stdlib-dir", syn,
+                      "--specs-path", syn_specs])
+        check("gen_specs --check up to date exact",
+              r.returncode == 0
+              and r.stdout == "specs up to date\n",
+              f"rc={r.returncode} out={r.stdout!r}")
+        with open(syn_specs, encoding="utf-8") as f:
+            syn_text = f.read()
+        with open(syn_specs, "w", encoding="utf-8") as f:
+            f.write(syn_text.replace("requires i >= 0",
+                                     "requires i > 0", 1))
+        r = run_tool("gen_specs",
+                     ["--check", "--stdlib-dir", syn,
+                      "--specs-path", syn_specs])
+        check("gen_specs --check drift exact shape",
+              r.returncode == 1
+              and "specs drift at line " in r.stdout
+              and "committed:     requires i > 0"
+                  in r.stdout
+              and "generated:     requires i >= 0"
+                  in r.stdout,
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_tool("check_stdlib",
+                     ["--stdlib-dir", syn])
+        check("check_stdlib synthetic count/failure",
+              r.returncode == 1
+              and r.stdout.startswith(
+                  "stdlib check: 1/2 passed\n"
+                  "  FAIL broken.fg: "),
+              f"rc={r.returncode} out={r.stdout!r}")
+        good = os.path.join(td, "good")
+        os.makedirs(good)
+        with open(os.path.join(good, "a.fg"), "w",
+                  encoding="utf-8") as f:
+            f.write("fn a() -> int { return 1; }\n")
+        with open(os.path.join(good, "b.fg"), "w",
+                  encoding="utf-8") as f:
+            f.write("fn main() -> int { return 0; }\n")
+        r = run_tool("check_stdlib",
+                     ["--stdlib-dir", good])
+        check("check_stdlib synthetic all-pass exact",
+              r.returncode == 0
+              and r.stdout == "stdlib check: 2/2 passed\n",
+              f"rc={r.returncode} out={r.stdout!r}")
+
         # Qasida-side parity program.
         bin_dir = os.path.join(td, "bin")
         os.makedirs(bin_dir)
@@ -370,7 +489,7 @@ def main():
             [sys.executable, os.path.join(REPO, "forge.py"),
              "run", os.path.join(REPO, "tests",
                                  "tools_parity.fg"),
-             "--", bin_dir, td],
+             "--", bin_dir, td, REPO, sys.executable],
             cwd=REPO, capture_output=True, text=True,
             check=False)
         check("tools_parity.fg passes",

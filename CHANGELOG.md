@@ -8,6 +8,38 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `tools/gen_specs.py` and `tools/check_stdlib.py` are
+  now implemented in Qasida
+  (`forge_lang/tools_qasida/gen_specs.fg`,
+  `check_stdlib.fg`): declaration scanning, specs
+  rendering/drift checking, and stdlib
+  listing/counting/reporting move out of Python
+  (425 to 107 launcher lines, net 318 fewer); the
+  checking itself is delegated to the reference
+  compiler, one invocation per module through a
+  scratch wrapper importing the module plus a dummy
+  main, preserving the old standalone
+  `require_main=False` semantics (the hosted compiler
+  lags typed-`fails`/`readonly` syntax and cannot
+  check every stdlib module yet). Parity:
+  `gen_specs.py --stdout` byte-reproduces the committed
+  `specs/stdlib.md` (191 functions, 38 modules, 4
+  invariant structs), `--check` reports up to date,
+  and `check_stdlib.py` reports `743/743 passed`;
+  synthetic counts/clauses/drift/failure shapes are
+  pinned in `tests/test_tools_qasida_v1.py` plus
+  `tests/tools_parity.fg` Qasida-side, and
+  `tests/test_specs_v1.py` now drives the CLI.
+  Limits: extraction is a whitespace-normalised
+  textual scan (formatter-canonical sources render
+  byte-identically; unformatted clause spacing can
+  differ, and an invalid stdlib file reports
+  `unknown` inferred levels instead of crashing
+  gen_specs); one compiler process per module makes
+  both tools slower than the in-process originals;
+  check failure messages are the first diagnostics
+  message. New `--stdlib-dir`/`--specs-path`
+  overrides exist for tests; defaults unchanged.
 - needs/provide v1: `fn load(p: str) -> str needs { fs }`
   declares a service (kinds: fs, clock, stdio); callers
   either declare the same `needs` (propagation, with a

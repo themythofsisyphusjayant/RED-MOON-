@@ -1,0 +1,353 @@
+// tools/check_stdlib.py, in Qasida: check every module
+// in forge_lang/stdlib/*.fg standalone
+// (require_main=False).
+//
+// Each module is checked by the compiler itself: one
+// `check --error-format json` invocation per module,
+// through a scratch wrapper importing the module plus a
+// dummy main (the CLI check requires main; the old tool
+// checked standalone with require_main=False, and the
+// wrapper preserves exactly that checking of the module
+// and its imports; a module defining its own main is
+// checked directly). The compiler is the Python
+// reference compiler (forwarded by the launcher): the
+// hosted compiler lags its syntax (typed fails,
+// readonly) and cannot check every stdlib module yet,
+// so delegating to it would report false failures.
+//
+// The Python side (tools/check_stdlib.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap launcher
+// and forwards the values Qasida cannot read itself
+// (repo root, the Python interpreter, a scratch file)
+// plus argv. Listing, wrapping, counting, and reporting
+// live here.
+//
+// Usage: python3 tools/check_stdlib.py
+//        [--stdlib-dir DIR]  override (for tests)
+// Exit 0 = every module checks, 1 = failures listed.
+//
+// Internal argv (from the launcher):
+//   check_stdlib --root DIR --cwd DIR --python PY
+//       --tmp FILE
+//       -- [user argv...]
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    if len(sub) == 0 { return 0; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn sort_strs(mut xs0: [str]) -> [str] {
+    let mut xs: [str] = xs0;
+    let mut i: int = 1;
+    while i < len(xs) {
+        let key: str = xs[i];
+        let mut j: int = i - 1;
+        while j >= 0 && str_compare(xs[j], key) > 0 {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = key;
+        i = i + 1;
+    }
+    return xs;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b {
+        let c: str = substr(s, a, 1);
+        if c != " " && c != "\t" && c != "\r" {
+            break;
+        }
+        a = a + 1;
+    }
+    while b > a {
+        let c: str = substr(s, b - 1, 1);
+        if c != " " && c != "\t" && c != "\r" {
+            break;
+        }
+        b = b - 1;
+    }
+    return substr(s, a, b - a);
+}
+
+fn brace_delta(s: str) -> int {
+    let mut d: int = 0;
+    let mut i: int = 0;
+    let mut instr: bool = false;
+    let mut incomment: bool = false;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if incomment {
+            i = i + 1;
+            continue;
+        }
+        if instr {
+            if c == "\\" { i = i + 2; continue; }
+            if c == "\"" { instr = false; }
+        } else if c == "\"" {
+            instr = true;
+        } else if c == "/" && i + 1 < len(s)
+            && substr(s, i + 1, 1) == "/" {
+            incomment = true;
+        } else if c == "{" {
+            d = d + 1;
+        } else if c == "}" {
+            d = d - 1;
+        }
+        i = i + 1;
+    }
+    return d;
+}
+
+// Does the module define a top-level fn main?
+fn defines_main(path: str) -> bool {
+    let lines: [str] = split(read_file(path), "\n");
+    let mut depth: int = 0;
+    let mut i: int = 0;
+    while i < len(lines) {
+        if depth == 0 {
+            let t: str = trim_ws(lines[i]);
+            if starts_with(t, "fn main(")
+                || starts_with(t, "fn main (")
+                || starts_with(t, "fn main<") {
+                return true;
+            }
+        }
+        depth = depth + brace_delta(lines[i]);
+        if depth < 0 { depth = 0; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// First "message": "..." value in the diagnostics JSON,
+// with the common escapes decoded; "" if none.
+fn first_message(json: str) -> str {
+    // Only a diagnostics (error) message counts; the
+    // warnings array also carries "message" fields.
+    let diag: int = find_sub(json, "\"diagnostics\":");
+    if diag < 0 { return ""; }
+    let rest: str = substr(json, diag,
+                           len(json) - diag);
+    let needle: str = "\"message\": \"";
+    let mut at: int = find_sub(rest, needle);
+    if at < 0 { return ""; }
+    let close: int = find_sub(rest, "]");
+    if close >= 0 && close < at { return ""; }
+    at = diag + at;
+    let mut i: int = at + len(needle);
+    let mut out: str = "";
+    while i < len(json) {
+        let c: str = substr(json, i, 1);
+        if c == "\"" { return out; }
+        if c == "\\" && i + 1 < len(json) {
+            let e: str = substr(json, i + 1, 1);
+            if e == "n" { out = out + "\n"; }
+            else if e == "t" { out = out + "\t"; }
+            else if e == "r" { out = out + "\r"; }
+            else { out = out + e; }
+            i = i + 2;
+            continue;
+        }
+        out = out + c;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut cwd: str = "";
+    let mut python: str = "";
+    let mut tmp: str = "";
+    let mut user: [str] = [];
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            push(user, a);
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python" && i + 1 < len(argv) {
+            python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user, a);
+        }
+        i = i + 1;
+    }
+    let mut stdlib_dir: str = join_path(
+        join_path(root, "forge_lang"), "stdlib");
+    i = 0;
+    while i < len(user) {
+        let a: str = user[i];
+        if a == "--stdlib-dir" && i + 1 < len(user) {
+            stdlib_dir = user[i + 1];
+            i = i + 1;
+        } else if a == "-h" || a == "--help" {
+            println("Check every module in "
+                + "forge_lang/stdlib/*.fg standalone "
+                + "(require_main=False).\n\nUsage: "
+                + "python3 tools/check_stdlib.py "
+                + "[--stdlib-dir DIR]");
+            return 0;
+        } else {
+            eprintln("check_stdlib: unrecognized "
+                + "argument: " + a);
+            return 2;
+        }
+        i = i + 1;
+    }
+    if cwd != "" && !starts_with(stdlib_dir, "/") {
+        stdlib_dir = join_path(cwd, stdlib_dir);
+    }
+    if !is_dir(stdlib_dir) {
+        eprintln("check_stdlib: no such directory: "
+            + stdlib_dir);
+        return 1;
+    }
+    let names: [str] = sort_strs(readdir(stdlib_dir));
+    let mut files: [str] = [];
+    i = 0;
+    while i < len(names) {
+        if ends_with(names[i], ".fg") {
+            push(files, names[i]);
+        }
+        i = i + 1;
+    }
+    let mut fail_names: [str] = [];
+    let mut fail_msgs: [str] = [];
+    let mut fi: int = 0;
+    while fi < len(files) {
+        let name: str = files[fi];
+        let path: str = join_path(stdlib_dir, name);
+        let mut msg: str = "";
+        if is_dir(path) {
+            msg = "Is a directory";
+        } else {
+            let mut target: str = path;
+            if !defines_main(path) {
+                target = tmp + ".wrap.fg";
+                let mut imp: str = path;
+                if !starts_with(imp, "/") {
+                    imp = join_path(root, imp);
+                }
+                let mut esc: str = "";
+                let mut ei: int = 0;
+                while ei < len(imp) {
+                    let ch: str = substr(imp, ei, 1);
+                    if ch == "\\" || ch == "\"" {
+                        esc = esc + "\\";
+                    }
+                    esc = esc + ch;
+                    ei = ei + 1;
+                }
+                if !write_file(target,
+                        "import \"" + esc + "\";\n"
+                        + "fn main() -> int "
+                        + "{ return 0; }\n") {
+                    msg = "cannot write scratch wrapper";
+                }
+            }
+            if msg == "" {
+                let cmd: str = "PYTHONPATH="
+                    + shell_quote(root) + " "
+                    + shell_quote(python) + " -c "
+                    + shell_quote("import sys; "
+                        + "from forge_lang.cli "
+                        + "import main; "
+                        + "raise SystemExit("
+                        + "main(sys.argv[1:]))")
+                    + " check " + shell_quote(target)
+                    + " --error-format json"
+                    + " > " + shell_quote(tmp + ".out")
+                    + " 2> " + shell_quote(tmp + ".err");
+                let rc: int = run_command(cmd);
+                if rc != 0 {
+                    let mut text: str = "";
+                    if file_exists(tmp + ".out") {
+                        text = read_file(tmp + ".out");
+                    }
+                    msg = first_message(text);
+                    if msg == ""
+                        && file_exists(tmp + ".err") {
+                        msg = trim_ws(read_file(
+                            tmp + ".err"));
+                    }
+                    if msg == "" {
+                        msg = "check failed";
+                    }
+                }
+            }
+        }
+        if msg != "" {
+            push(fail_names, name);
+            push(fail_msgs, msg);
+        }
+        fi = fi + 1;
+    }
+    println("stdlib check: "
+        + itoa(len(files) - len(fail_names)) + "/"
+        + itoa(len(files)) + " passed");
+    if len(fail_names) > 0 {
+        let mut shown: int = len(fail_names);
+        if shown > 20 { shown = 20; }
+        let mut k: int = 0;
+        while k < shown {
+            println("  FAIL " + fail_names[k] + ": "
+                + fail_msgs[k]);
+            k = k + 1;
+        }
+        return 1;
+    }
+    return 0;
+}

@@ -5,9 +5,12 @@
 // harness exception: it pins the exact pre-migration
 // bytes and runs this file). Args: <bin-dir> <tmp-dir>
 // where bin-dir holds the built gen_font, simulate_cuda,
-// rebase_soc2, read_coredump, and make_static_registry
-// programs (complexity_ratchet is pinned Python-side
-// with a fake ruff, since it needs a repo root).
+// rebase_soc2, read_coredump, make_static_registry,
+// gen_specs, and check_stdlib programs
+// (complexity_ratchet is pinned Python-side with a fake
+// ruff, since it needs a repo root). Optional extra
+// args: <repo-root> <python> for the two tools that
+// delegate checking to the reference compiler.
 
 fn contains(s: str, sub: str) -> bool {
     let mut i: int = 0;
@@ -153,6 +156,63 @@ fn main() -> int {
     fails = fails + check("static empty manifest",
         read_file(tmp + "/static_out/packages.json")
             == "{\n  \"packages\": []\n}");
+
+    // gen_specs + check_stdlib: synthetic stdlib dir,
+    // driven through their internal launcher argv.
+    if len(argv) >= 4 {
+        let root: str = argv[2];
+        let python: str = argv[3];
+        let syn: str = tmp + "/parity_stdlib";
+        let made: bool = mkdir(syn);
+        fails = fails + check("parity stdlib dir", made);
+        wrote = write_file(syn + "/synth.fg",
+            "fn at(xs: [int], i: int) -> int\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "    effect total\n"
+            + "{\n    return xs[i];\n}\n");
+        fails = fails + check("parity synth written",
+                              wrote);
+        wrote = write_file(syn + "/broken.fg",
+            "fn needs_import(x: int) -> int\n"
+            + "    requires x > 0\n"
+            + "{\n    return undefined_helper(x);\n}\n");
+        fails = fails + check("parity broken written",
+                              wrote);
+        let internal: str = " --root " + root
+            + " --python " + python
+            + " --tmp " + tmp + "/parity_scratch -- ";
+        rc = capture(bin + "/gen_specs" + internal
+            + "--stdout --stdlib-dir " + syn,
+            tmp + "/gen_specs.txt");
+        let specs: str = read_file(
+            tmp + "/gen_specs.txt");
+        fails = fails + check("gen_specs exit 0",
+                              rc == 0);
+        fails = fails + check("gen_specs counts",
+            contains(specs,
+                "2 contracted/declared function(s) in "
+                + "2 module(s); 0 invariant struct(s)."));
+        fails = fails + check("gen_specs clause",
+            contains(specs,
+                "requires i >= 0 && i < len(xs)"));
+        fails = fails + check("gen_specs inferred",
+            contains(specs,
+                "Inferred effect: `total`"));
+        fails = fails + check("gen_specs unknown",
+            contains(specs, "Inferred effect: unknown"));
+        rc = capture(bin + "/check_stdlib" + internal
+            + "--stdlib-dir " + syn,
+            tmp + "/check_stdlib.txt");
+        let checked: str = read_file(
+            tmp + "/check_stdlib.txt");
+        fails = fails + check("check_stdlib exit 1",
+                              rc == 1);
+        fails = fails + check("check_stdlib count",
+            starts_with(checked,
+                "stdlib check: 1/2 passed\n"
+                + "  FAIL broken.fg: "));
+    }
+
 
     if fails == 0 {
         println("tools_parity: all passed");

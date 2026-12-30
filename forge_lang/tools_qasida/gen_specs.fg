@@ -1,0 +1,1362 @@
+// tools/gen_specs.py, in Qasida: generate specs/stdlib.md,
+// the contracted stdlib surface, readable without reading
+// the bodies.
+//
+// Every top-level stdlib function carrying a contract
+// (requires / ensures), a declared effect level, a
+// governing file effect default, a declared assurance
+// level, a governing file assurance default, a declared
+// capability ceiling, a typed fails set, or a governing
+// file capabilities default, and every struct carrying an
+// invariant clause, gets one entry: signature, clauses,
+// declared levels, and the inferred effect level and
+// capability set. The file is GENERATED from the .fg
+// sources; tests/test_specs_v1.py regenerates it and
+// byte-compares, so specs cannot silently drift.
+//
+// Extraction is a textual scan of the declaration lines
+// (top-level fn/struct headers, clause lines, file
+// defaults), whitespace-normalised: the stdlib sources
+// are formatter-canonical, so the rendered signature and
+// clause text byte-match the old parser + fmt_expr
+// rendering (pinned by the parity test). The inferred
+// levels come from the compiler itself: one
+// `check --dump-effects --dump-capabilities` invocation
+// per module that has entries, through a scratch wrapper
+// importing the module plus a dummy main (the CLI check
+// requires main; the old tool checked standalone with
+// require_main=False, and the wrapper preserves exactly
+// that checking of the module and its imports). A module
+// that does not check standalone is reported as
+// `unknown`, never guessed. The compiler is the Python
+// reference compiler (forwarded by the launcher): the
+// hosted compiler lags its syntax (typed fails,
+// readonly), so it cannot check every stdlib module yet.
+//
+// The Python side (tools/gen_specs.py) is only a launcher
+// (the named Python exception): it builds and caches this
+// program via the shared bootstrap launcher and forwards
+// the values Qasida cannot read itself (repo root, the
+// Python interpreter, a scratch file) plus argv. Scanning,
+// rendering, drift checking, and writing live here.
+//
+// Usage:
+//   python3 tools/gen_specs.py            rewrite specs
+//   python3 tools/gen_specs.py --check    exit 1 if stale
+//   python3 tools/gen_specs.py --stdout   print, no write
+//   [--stdlib-dir DIR] [--specs-path FILE]  overrides
+//       (for tests; defaults are the repo paths)
+//
+// Internal argv (from the launcher):
+//   gen_specs --root DIR --cwd DIR --python PY
+//       --tmp FILE
+//       -- [user argv...]
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    if len(sub) == 0 { return 0; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn sort_strs(mut xs0: [str]) -> [str] {
+    let mut xs: [str] = xs0;
+    let mut i: int = 1;
+    while i < len(xs) {
+        let key: str = xs[i];
+        let mut j: int = i - 1;
+        while j >= 0 && str_compare(xs[j], key) > 0 {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = key;
+        i = i + 1;
+    }
+    return xs;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn mkdir_p(path: str) {
+    let parts: [str] = split(path, "/");
+    let mut cur: str = "";
+    if starts_with(path, "/") { cur = "/"; }
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] != "" && parts[i] != "." {
+            if cur == "" || cur == "/" {
+                cur = cur + parts[i];
+            } else {
+                cur = cur + "/" + parts[i];
+            }
+            let ok: bool = mkdir(cur);
+            if !ok && !is_dir(cur) { return; }
+        }
+        i = i + 1;
+    }
+}
+
+fn is_space(c: str) -> bool {
+    return c == " " || c == "\t" || c == "\r"
+        || c == "\n";
+}
+
+fn trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b && is_space(substr(s, a, 1)) {
+        a = a + 1;
+    }
+    while b > a && is_space(substr(s, b - 1, 1)) {
+        b = b - 1;
+    }
+    return substr(s, a, b - a);
+}
+
+// Collapse whitespace runs outside string literals to a
+// single space, trimmed: the formatter's spacing for the
+// canonical sources this scans.
+fn norm(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    let mut instr: bool = false;
+    let mut pending: bool = false;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if instr {
+            out = out + c;
+            if c == "\\" && i + 1 < len(s) {
+                out = out + substr(s, i + 1, 1);
+                i = i + 2;
+                continue;
+            }
+            if c == "\"" { instr = false; }
+            i = i + 1;
+            continue;
+        }
+        if is_space(c) {
+            if len(out) > 0 { pending = true; }
+            i = i + 1;
+            continue;
+        }
+        if pending {
+            out = out + " ";
+            pending = false;
+        }
+        if c == "\"" { instr = true; }
+        out = out + c;
+        i = i + 1;
+    }
+    return out;
+}
+
+// Strip a // comment, respecting string literals.
+fn strip_comment(s: str) -> str {
+    let mut i: int = 0;
+    let mut instr: bool = false;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if instr {
+            if c == "\\" { i = i + 2; continue; }
+            if c == "\"" { instr = false; }
+            i = i + 1;
+            continue;
+        }
+        if c == "\"" { instr = true; i = i + 1; continue; }
+        if c == "/" && i + 1 < len(s)
+            && substr(s, i + 1, 1) == "/" {
+            return substr(s, 0, i);
+        }
+        i = i + 1;
+    }
+    return s;
+}
+
+fn brace_delta(s: str) -> int {
+    let mut d: int = 0;
+    let mut i: int = 0;
+    let mut instr: bool = false;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if instr {
+            if c == "\\" { i = i + 2; continue; }
+            if c == "\"" { instr = false; }
+        } else if c == "\"" {
+            instr = true;
+        } else if c == "{" {
+            d = d + 1;
+        } else if c == "}" {
+            d = d - 1;
+        }
+        i = i + 1;
+    }
+    return d;
+}
+
+fn is_word(c: str) -> bool {
+    return (c >= "a" && c <= "z")
+        || (c >= "A" && c <= "Z")
+        || (c >= "0" && c <= "9") || c == "_";
+}
+
+// Identifier starting at s[at], or "".
+fn ident_at(s: str, at: int) -> str {
+    let mut i: int = at;
+    while i < len(s) && is_word(substr(s, i, 1)) {
+        i = i + 1;
+    }
+    return substr(s, at, i - at);
+}
+
+// "a, b" / "none" / "partial" capability rendering, and
+// whether the clause was present at all is the caller's
+// flag. Input is the raw clause value.
+fn caps_shown(raw: str) -> str {
+    let v: str = norm(raw);
+    if v == "partial" { return "partial"; }
+    if v == "none" { return "none"; }
+    let parts: [str] = split(v, ",");
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(parts) {
+        let p: str = trim_ws(parts[i]);
+        if p != "" {
+            if out != "" { out = out + ", "; }
+            out = out + p;
+        }
+        i = i + 1;
+    }
+    if out == "" { return "none"; }
+    return out;
+}
+
+// Collected entries as parallel arrays ("" = absent for
+// the level/clause fields; presence flags where "" is a
+// real value, e.g. an empty fails set).
+struct Collect {
+    e_module: [str];
+    e_name: [str];
+    e_sig: [str];
+    e_requires: [str];
+    e_ensures: [str];
+    e_effect: [str];
+    e_file_effect: [str];
+    e_assurance: [str];
+    e_file_assurance: [str];
+    e_caps: [str];
+    e_caps_present: [int];
+    e_file_caps: [str];
+    e_file_caps_present: [int];
+    e_fails: [str];
+    e_fails_present: [int];
+    smodule: [str];
+    sname: [str];
+    sfields: [str];
+    sinvariant: [str];
+    has_main: [str];
+}
+
+fn new_collect() -> Collect {
+    let e: [str] = [];
+    let n: [int] = [];
+    return Collect {
+        e_module: e, e_name: e, e_sig: e, e_requires: e,
+        e_ensures: e, e_effect: e, e_file_effect: e,
+        e_assurance: e, e_file_assurance: e, e_caps: e,
+        e_caps_present: n, e_file_caps: e,
+        e_file_caps_present: n, e_fails: e,
+        e_fails_present: n, smodule: e, sname: e,
+        sfields: e, sinvariant: e, has_main: e
+    };
+}
+
+fn clause_kw(line: str) -> str {
+    let kws: [str] = ["requires", "ensures", "effect",
+        "capabilities", "fails", "needs", "assurance"];
+    let mut i: int = 0;
+    while i < len(kws) {
+        let kw: str = kws[i];
+        if starts_with(line, kw)
+            && (len(line) == len(kw)
+                || !is_word(substr(line, len(kw), 1))) {
+            return kw;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// One top-level fn declaration (header + clause lines,
+// body excluded) -> entry if it carries a contract, a
+// declared level, or a governing file default. Mirrors
+// the old collect(): extern fns never listed; a needs
+// clause alone does not list a function.
+fn add_fn(mut c0: Collect, module: str, decl: [str],
+          extern_fn: bool, file_effect: str,
+          file_assurance: str, file_caps: str,
+          file_caps_present: int) -> Collect {
+    let mut c: Collect = c0;
+    if extern_fn { return c; }
+    if len(decl) == 0 { return c; }
+    // Header lines until the parameter list closes.
+    let mut header: str = "";
+    let mut idx: int = 0;
+    while idx < len(decl) {
+        header = header + " " + decl[idx];
+        idx = idx + 1;
+        let mut pd: int = 0;
+        let mut k: int = 0;
+        let mut instr: bool = false;
+        while k < len(header) {
+            let ch: str = substr(header, k, 1);
+            if instr {
+                if ch == "\\" { k = k + 2; continue; }
+                if ch == "\"" { instr = false; }
+            } else if ch == "\"" {
+                instr = true;
+            } else if ch == "(" || ch == "[" {
+                pd = pd + 1;
+            } else if ch == ")" || ch == "]" {
+                pd = pd - 1;
+            }
+            k = k + 1;
+        }
+        if pd <= 0 && find_sub(header, "(") >= 0 {
+            break;
+        }
+    }
+    let mut s: str = norm(header);
+    if starts_with(s, "async ") {
+        s = substr(s, 6, len(s) - 6);
+    }
+    if !starts_with(s, "fn ") { return c; }
+    s = substr(s, 3, len(s) - 3);
+    let name: str = ident_at(s, 0);
+    if name == "" { return c; }
+    s = trim_ws(substr(s, len(name), len(s) - len(name)));
+    let mut tp: str = "";
+    if starts_with(s, "<") {
+        let mut d: int = 0;
+        let mut end: int = 0;
+        let mut k: int = 0;
+        while k < len(s) {
+            let ch: str = substr(s, k, 1);
+            if ch == "<" { d = d + 1; }
+            if ch == ">" {
+                d = d - 1;
+                if d == 0 { end = k; break; }
+            }
+            k = k + 1;
+        }
+        tp = substr(s, 0, end + 1);
+        s = trim_ws(substr(s, end + 1, len(s) - end - 1));
+    }
+    if !starts_with(s, "(") { return c; }
+    let mut d2: int = 0;
+    let mut pend: int = 0;
+    let mut k2: int = 0;
+    let mut instr2: bool = false;
+    while k2 < len(s) {
+        let ch: str = substr(s, k2, 1);
+        if instr2 {
+            if ch == "\\" { k2 = k2 + 2; continue; }
+            if ch == "\"" { instr2 = false; }
+        } else if ch == "\"" {
+            instr2 = true;
+        } else if ch == "(" || ch == "[" {
+            d2 = d2 + 1;
+        } else if ch == ")" || ch == "]" {
+            d2 = d2 - 1;
+            if d2 == 0 { pend = k2; break; }
+        }
+        k2 = k2 + 1;
+    }
+    let params: str = substr(s, 1, pend - 1);
+    let mut rest: str = trim_ws(substr(s, pend + 1,
+                                     len(s) - pend - 1));
+    let mut ret: str = "";
+    if starts_with(rest, "->") {
+        ret = trim_ws(substr(rest, 2, len(rest) - 2));
+    } else {
+        ret = rest;
+    }
+    // Clause lines; a non-clause line continues the
+    // return type (before any clause) or the last clause.
+    let mut req: str = "";
+    let mut ens: str = "";
+    let mut eff: str = "";
+    let mut ass: str = "";
+    let mut caps: str = "";
+    let mut caps_present: int = 0;
+    let mut fails: str = "";
+    let mut fails_present: int = 0;
+    let mut cur: str = "";
+    let mut li: int = idx;
+    while li < len(decl) {
+        let line: str = trim_ws(decl[li]);
+        let kw: str = clause_kw(line);
+        if kw != "" {
+            cur = kw;
+            let val: str = trim_ws(substr(line, len(kw),
+                                        len(line)
+                                        - len(kw)));
+            if kw == "requires" { req = val; }
+            if kw == "ensures" { ens = val; }
+            if kw == "effect" { eff = val; }
+            if kw == "assurance" { ass = val; }
+            if kw == "capabilities" {
+                caps = val;
+                caps_present = 1;
+            }
+            if kw == "fails" {
+                fails = val;
+                fails_present = 1;
+            }
+        } else if line != "" {
+            if cur == "" {
+                ret = trim_ws(ret + " " + line);
+            } else if cur == "requires" {
+                req = req + " " + line;
+            } else if cur == "ensures" {
+                ens = ens + " " + line;
+            } else if cur == "capabilities" {
+                caps = caps + " " + line;
+            } else if cur == "fails" {
+                fails = fails + " " + line;
+            }
+        }
+        li = li + 1;
+    }
+    if req == "" && ens == "" && eff == ""
+        && file_effect == "" && ass == ""
+        && file_assurance == "" && caps_present == 0
+        && fails_present == 0
+        && file_caps_present == 0 {
+        return c;
+    }
+    let mut sig: str = "fn " + name + tp + "("
+        + norm(params) + ")";
+    if ret != "" && norm(ret) != "void" {
+        sig = sig + " -> " + norm(ret);
+    }
+    let mut fails_shown: str = "";
+    if fails_present == 1 {
+        let mut fv: str = norm(fails);
+        if starts_with(fv, "{") && ends_with(fv, "}") {
+            fv = substr(fv, 1, len(fv) - 2);
+        }
+        let parts: [str] = split(fv, ",");
+        let mut pi: int = 0;
+        while pi < len(parts) {
+            let p: str = trim_ws(parts[pi]);
+            if p != "" {
+                if fails_shown != "" {
+                    fails_shown = fails_shown + ", ";
+                }
+                fails_shown = fails_shown + p;
+            }
+            pi = pi + 1;
+        }
+    }
+    push(c.e_module, module);
+    push(c.e_name, name);
+    push(c.e_sig, sig);
+    push(c.e_requires, norm(req));
+    push(c.e_ensures, norm(ens));
+    push(c.e_effect, norm(eff));
+    push(c.e_file_effect, file_effect);
+    push(c.e_assurance, norm(ass));
+    push(c.e_file_assurance, file_assurance);
+    push(c.e_caps, caps_shown(caps));
+    push(c.e_caps_present, caps_present);
+    push(c.e_file_caps, file_caps);
+    push(c.e_file_caps_present, file_caps_present);
+    push(c.e_fails, fails_shown);
+    push(c.e_fails_present, fails_present);
+    return c;
+}
+
+// Scan one stdlib module: file defaults, top-level fn
+// declarations, invariant structs, whether it defines
+// main. Bodies are skipped by brace depth (strings and
+// comments respected); only depth-0 declarations count,
+// exactly the old parser's prog.funcs / prog.structs.
+fn scan_file(mut c0: Collect, module: str,
+             path: str) -> Collect {
+    let mut c: Collect = c0;
+    let raw: [str] = split(read_file(path), "\n");
+    let mut lines: [str] = [];
+    let mut ri: int = 0;
+    while ri < len(raw) {
+        push(lines, strip_comment(raw[ri]));
+        ri = ri + 1;
+    }
+    let mut file_effect: str = "";
+    let mut file_assurance: str = "";
+    let mut file_caps: str = "";
+    let mut file_caps_present: int = 0;
+    let mut depth: int = 0;
+    let mut i: int = 0;
+    while i < len(lines) {
+        let t: str = trim_ws(lines[i]);
+        if depth == 0 {
+            // File defaults: `effect <level>;` and kin.
+            let mut handled: bool = false;
+            let dkws: [str] = ["effect", "assurance",
+                               "capabilities"];
+            let mut di: int = 0;
+            while di < len(dkws) && !handled {
+                let kw: str = dkws[di];
+                if starts_with(t, kw + " ")
+                    && ends_with(t, ";") {
+                    let val: str = trim_ws(substr(
+                        t, len(kw) + 1,
+                        len(t) - len(kw) - 2));
+                    if kw == "effect" {
+                        file_effect = val;
+                    }
+                    if kw == "assurance" {
+                        file_assurance = val;
+                    }
+                    if kw == "capabilities" {
+                        file_caps = caps_shown(val);
+                        file_caps_present = 1;
+                    }
+                    handled = true;
+                }
+                di = di + 1;
+            }
+            if handled {
+                i = i + 1;
+                continue;
+            }
+            let is_fn: bool = starts_with(t, "fn ")
+                || starts_with(t, "extern fn ")
+                || starts_with(t, "async fn ");
+            if is_fn {
+                let extern_fn: bool =
+                    starts_with(t, "extern ");
+                // Accumulate declaration lines until the
+                // body brace (paren depth 0, fails/needs
+                // braces excluded) or a terminating ;.
+                let mut decl: [str] = [];
+                let mut j: int = i;
+                let mut pd: int = 0;
+                let mut bd: int = 0;
+                let mut done: bool = false;
+                let mut body_rest: str = "";
+                let mut has_body: bool = false;
+                while j < len(lines) && !done {
+                    let s: str = lines[j];
+                    let mut k: int = 0;
+                    let mut instr: bool = false;
+                    let mut cut: int = len(s);
+                    while k < len(s) && !done {
+                        let ch: str = substr(s, k, 1);
+                        if instr {
+                            if ch == "\\" {
+                                k = k + 2;
+                                continue;
+                            }
+                            if ch == "\"" {
+                                instr = false;
+                            }
+                        } else if ch == "\"" {
+                            instr = true;
+                        } else if ch == "(" || ch == "[" {
+                            pd = pd + 1;
+                        } else if ch == ")" || ch == "]" {
+                            pd = pd - 1;
+                        } else if ch == "{" && pd == 0 {
+                            let before: str = trim_ws(
+                                substr(s, 0, k));
+                            if ends_with(before, "fails")
+                                || ends_with(before,
+                                             "needs")
+                                || bd > 0 {
+                                bd = bd + 1;
+                            } else {
+                                done = true;
+                                has_body = true;
+                                cut = k;
+                                body_rest = substr(
+                                    s, k + 1,
+                                    len(s) - k - 1);
+                            }
+                        } else if ch == "}" && pd == 0
+                            && bd > 0 {
+                            bd = bd - 1;
+                        } else if ch == ";" && pd == 0
+                            && bd == 0 {
+                            done = true;
+                            cut = k;
+                        }
+                        k = k + 1;
+                    }
+                    push(decl, substr(s, 0, cut));
+                    j = j + 1;
+                }
+                let mut nm: str = t;
+                if starts_with(nm, "extern ") {
+                    nm = substr(nm, 7, len(nm) - 7);
+                }
+                if starts_with(nm, "async ") {
+                    nm = substr(nm, 6, len(nm) - 6);
+                }
+                if starts_with(nm, "fn main(")
+                    || starts_with(nm, "fn main (")
+                    || starts_with(nm, "fn main<") {
+                    push(c.has_main, module);
+                }
+                c = add_fn(c, module, decl, extern_fn,
+                           file_effect, file_assurance,
+                           file_caps, file_caps_present);
+                if has_body {
+                    depth = 1 + brace_delta(body_rest);
+                    i = j;
+                    while i < len(lines) && depth > 0 {
+                        depth = depth
+                            + brace_delta(lines[i]);
+                        i = i + 1;
+                    }
+                    depth = 0;
+                    continue;
+                }
+                i = j;
+                continue;
+            }
+            if starts_with(t, "struct ") {
+                let sname: str = ident_at(t, 7);
+                let mut fields: str = "";
+                let mut inv: str = "";
+                let mut j: int = i;
+                let mut d: int = 0;
+                let mut started: bool = false;
+                while j < len(lines) {
+                    let line: str = trim_ws(lines[j]);
+                    if j > i && started && d == 1 {
+                        if starts_with(line, "invariant ") {
+                            let mut v: str = trim_ws(substr(
+                                line, 10,
+                                len(line) - 10));
+                            if ends_with(v, ";") {
+                                v = substr(v, 0,
+                                           len(v) - 1);
+                            }
+                            inv = norm(v);
+                        } else if ends_with(line, ";")
+                            && find_sub(line, ":") > 0 {
+                            let mut fl: str = line;
+                            if starts_with(fl, "mut ") {
+                                fl = substr(fl, 4,
+                                            len(fl) - 4);
+                            }
+                            if starts_with(fl,
+                                           "readonly ") {
+                                fl = substr(fl, 9,
+                                            len(fl) - 9);
+                            }
+                            fields = fields + "    "
+                                + norm(fl) + "\n";
+                        }
+                    }
+                    d = d + brace_delta(lines[j]);
+                    if find_sub(lines[j], "{") >= 0 {
+                        started = true;
+                    }
+                    j = j + 1;
+                    if started && d <= 0 { break; }
+                }
+                if inv != "" {
+                    push(c.smodule, module);
+                    push(c.sname, sname);
+                    push(c.sfields, fields);
+                    push(c.sinvariant, inv);
+                }
+                i = j;
+                continue;
+            }
+        }
+        depth = depth + brace_delta(lines[i]);
+        if depth < 0 { depth = 0; }
+        i = i + 1;
+    }
+    return c;
+}
+
+fn has_str(xs: [str], v: str) -> bool {
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] == v { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Inferred levels/capabilities per (module, fn), from
+// the compiler's dump lines. ok_modules lists modules
+// that checked standalone; absent = unknown.
+struct Inferred {
+    key: [str];
+    level: [str];
+    caps: [str];
+    ok_modules: [str];
+}
+
+fn lookup_level(inf: Inferred, module: str,
+                name: str) -> str {
+    if !has_str(inf.ok_modules, module) { return ""; }
+    let key: str = module + "\n" + name;
+    let mut i: int = 0;
+    while i < len(inf.key) {
+        if inf.key[i] == key { return inf.level[i]; }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn lookup_caps(inf: Inferred, module: str,
+               name: str) -> str {
+    if !has_str(inf.ok_modules, module) { return ""; }
+    let key: str = module + "\n" + name;
+    let mut i: int = 0;
+    while i < len(inf.key) {
+        if inf.key[i] == key { return inf.caps[i]; }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn infer_module(mut inf0: Inferred, module: str,
+                stdlib_dir: str, root: str,
+                python: str, tmp: str,
+                has_main: bool) -> Inferred {
+    let mut inf: Inferred = inf0;
+    let mpath: str = join_path(stdlib_dir, module);
+    let mut target: str = mpath;
+    if !has_main {
+        target = tmp + ".wrap.fg";
+        let mut imp: str = mpath;
+        if !starts_with(imp, "/") {
+            imp = join_path(root, imp);
+        }
+        let mut esc: str = "";
+        let mut ei: int = 0;
+        while ei < len(imp) {
+            let ch: str = substr(imp, ei, 1);
+            if ch == "\\" || ch == "\"" {
+                esc = esc + "\\";
+            }
+            esc = esc + ch;
+            ei = ei + 1;
+        }
+        if !write_file(target,
+                "import \"" + esc + "\";\n"
+                + "fn main() -> int { return 0; }\n") {
+            return inf;
+        }
+    }
+    let cmd: str = "PYTHONPATH=" + shell_quote(root)
+        + " " + shell_quote(python) + " -c "
+        + shell_quote("import sys; "
+            + "from forge_lang.cli import main; "
+            + "raise SystemExit(main(sys.argv[1:]))")
+        + " check " + shell_quote(target)
+        + " --dump-effects --dump-capabilities"
+        + " > " + shell_quote(tmp + ".out")
+        + " 2> " + shell_quote(tmp + ".err");
+    let rc: int = run_command(cmd);
+    if rc != 0 { return inf; }
+    push(inf.ok_modules, module);
+    if !file_exists(tmp + ".err") { return inf; }
+    let dump: [str] = split(read_file(tmp + ".err"),
+                             "\n");
+    let mut i: int = 0;
+    while i < len(dump) {
+        let line: str = dump[i];
+        if starts_with(line, "fn ") {
+            let colon: int = find_sub(line, ": ");
+            if colon > 3 {
+                let fname: str = substr(line, 3,
+                                         colon - 3);
+                let rest: str = substr(line, colon + 2,
+                    len(line) - colon - 2);
+                let key: str = module + "\n" + fname;
+                if starts_with(rest, "[") {
+                    let close: int = find_sub(rest, "]");
+                    if close >= 0 {
+                        let inner: str = substr(
+                            rest, 1, close - 1);
+                        let mut shown: str = inner;
+                        if shown == "" {
+                            shown = "none";
+                        }
+                        let mut found: bool = false;
+                        let mut k: int = 0;
+                        while k < len(inf.key) {
+                            if inf.key[k] == key {
+                                inf.caps[k] = shown;
+                                found = true;
+                            }
+                            k = k + 1;
+                        }
+                        if !found {
+                            push(inf.key, key);
+                            push(inf.level, "");
+                            push(inf.caps, shown);
+                        }
+                    }
+                } else {
+                    let sp: int = find_sub(rest, " ");
+                    let mut level: str = rest;
+                    if sp > 0 {
+                        level = substr(rest, 0, sp);
+                    }
+                    if level == "total"
+                        || level == "never_panics"
+                        || level == "unconfined" {
+                        let mut found: bool = false;
+                        let mut k: int = 0;
+                        while k < len(inf.key) {
+                            if inf.key[k] == key {
+                                inf.level[k] = level;
+                                found = true;
+                            }
+                            k = k + 1;
+                        }
+                        if !found {
+                            push(inf.key, key);
+                            push(inf.level, level);
+                            push(inf.caps, "");
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return inf;
+}
+
+fn header_text() -> str {
+    return ""
+        + "# Qasida stdlib specs — contracted functions and invariant structs\n"
+        + "\n"
+        + "<!-- GENERATED FILE — DO NOT EDIT.\n"
+        + "     Regenerate with: python3 tools/gen_specs.py\n"
+        + "     tests/test_specs_v1.py regenerates this file and\n"
+        + "     byte-compares it, so a hand edit (or a source change\n"
+        + "     without regeneration) fails the test suite. -->\n"
+        + "\n"
+        + "Every top-level standard-library function that carries a\n"
+        + "contract (`requires` / `ensures`), a declared effect\n"
+        + "level, a governing file effect default, a declared\n"
+        + "assurance level, a governing file assurance default, a\n"
+        + "declared capability ceiling, or a governing file\n"
+        + "capabilities default,\n"
+        + "and every struct that carries an `invariant`\n"
+        + "clause, extracted from `forge_lang/stdlib/*.fg` so the\n"
+        + "promise can be read without reading the body.\n"
+        + "\n"
+        + "- `requires` is the caller's promise, checked at entry in\n"
+        + "  safe mode; breaking it blames the caller.\n"
+        + "- `ensures` is the callee's promise about `result`,\n"
+        + "  checked at every return; breaking it blames the callee.\n"
+        + "- The inferred effect level (`total` < `never_panics` <\n"
+        + "  `unconfined`) is what effect inference proves about the\n"
+        + "  body standalone: `total` never panics, does no IO and\n"
+        + "  terminates; `never_panics` cannot panic but may do IO\n"
+        + "  or loop; `unconfined` is the conservative default when\n"
+        + "  a panic source is unproved. `unknown` means the module\n"
+        + "  does not check standalone, so no level is claimed.\n"
+        + "  Ambient out-of-memory / stack overflow are outside the\n"
+        + "  ladder. A kept contract proves only the promise that\n"
+        + "  was written — this is a checked promise, not a proof\n"
+        + "  that the function computes the right answer.\n"
+        + "\n"
+        + "Functions without contracts, a declared level or a file\n"
+        + "effect default are not listed; their inferred levels are\n"
+        + "available per module via `qasida check --dump-effects\n"
+        + "<file>` (which also prints each level's governing source:\n"
+        + "declared / file-default / opt-out / inferred).\n"
+        + "\n"
+        + "- A file may open with `effect <level>;`: every top-level\n"
+        + "  function defined in that file is held to the level\n"
+        + "  unless it declares its own level or opts out with\n"
+        + "  `effect partial`. Entries below name the file default\n"
+        + "  where it governs; an opt-out entry says so.\n"
+        + "- Assurance levels (`checked` < `contracted` < `proved`)\n"
+        + "  state how much evidence stands behind a function's\n"
+        + "  promises: `checked` is type/safe-mode runtime checks\n"
+        + "  only, `contracted` carries a clause (runtime residue\n"
+        + "  allowed), `proved` additionally has a governing\n"
+        + "  `total`/`never_panics` effect promise and zero runtime\n"
+        + "  residue at counted contract sites in the program being\n"
+        + "  checked. `proved` is program-relative, so no stdlib\n"
+        + "  function declares it; stdlib adoption is `contracted`\n"
+        + "  where a clause already exists. A file may open with\n"
+        + "  `assurance <level>;` like the effect default, with\n"
+        + "  `assurance partial` as the per-function opt-out.\n"
+        + "  `qasida check --dump-assurance <file>` lists each\n"
+        + "  function's level with its evidence counts.\n"
+        + "- Capability ceilings (`capabilities clock, console, file,\n"
+        + "  machine, net, process`, or `capabilities none`) state\n"
+        + "  which IO domains a function may touch, inferred as the\n"
+        + "  union over its builtins and callees (unknown callees —\n"
+        + "  extern, indirect, `try_call` — widen to all six). A\n"
+        + "  declared set narrower than the inferred set is a checker\n"
+        + "  error with a witness chain. `total` implies the empty\n"
+        + "  set; `never_panics` constrains panics, not capabilities.\n"
+        + "  A file may open with `capabilities <set>;` like the\n"
+        + "  effect default, with `capabilities partial` as the\n"
+        + "  per-function opt-out. `qasida check\n"
+        + "  --dump-capabilities <file>` lists each function's\n"
+        + "  inferred set with its governing ceiling. A ceiling is a\n"
+        + "  compile-time promise, not a sandbox: it says which\n"
+        + "  domains, not which files/hosts, and not read-vs-write.\n"
+        + "\n"
+        + "- `old(expr)` inside `ensures` snapshots expr's entry\n"
+        + "  value (scalar shapes only in v1, e.g. `old(len(xs))`,\n"
+        + "  `old(xs[i])`, `old(s.field)`), so `result` can be promised\n"
+        + "  against what the caller passed in.\n"
+        + "- `invariant` is a struct's promise about its own fields,\n"
+        + "  checked at construction and after field mutation in\n"
+        + "  safe mode; breaking it blames the site that broke it.\n"
+        + "  Inside functions taking the struct, the prover may use\n"
+        + "  the invariant as a fact.\n"
+        ;
+}
+
+// Entry indices sorted by (module, name), stable.
+fn sorted_entries(c: Collect) -> [int] {
+    let mut idx: [int] = [];
+    let mut i: int = 0;
+    while i < len(c.e_module) {
+        push(idx, i);
+        i = i + 1;
+    }
+    i = 1;
+    while i < len(idx) {
+        let key: int = idx[i];
+        let mut j: int = i - 1;
+        while j >= 0 {
+            let a: int = idx[j];
+            let mut cmp: int = str_compare(
+                c.e_module[a], c.e_module[key]);
+            if cmp == 0 {
+                cmp = str_compare(c.e_name[a],
+                                  c.e_name[key]);
+            }
+            if cmp <= 0 { break; }
+            idx[j + 1] = idx[j];
+            j = j - 1;
+        }
+        idx[j + 1] = key;
+        i = i + 1;
+    }
+    return idx;
+}
+
+fn sorted_structs(c: Collect) -> [int] {
+    let mut idx: [int] = [];
+    let mut i: int = 0;
+    while i < len(c.smodule) {
+        push(idx, i);
+        i = i + 1;
+    }
+    i = 1;
+    while i < len(idx) {
+        let key: int = idx[i];
+        let mut j: int = i - 1;
+        while j >= 0 {
+            let a: int = idx[j];
+            let mut cmp: int = str_compare(
+                c.smodule[a], c.smodule[key]);
+            if cmp == 0 {
+                cmp = str_compare(c.sname[a],
+                                  c.sname[key]);
+            }
+            if cmp <= 0 { break; }
+            idx[j + 1] = idx[j];
+            j = j - 1;
+        }
+        idx[j + 1] = key;
+        i = i + 1;
+    }
+    return idx;
+}
+
+struct Generated {
+    text: str;
+    functions: int;
+    structs: int;
+}
+
+fn generate(stdlib_dir: str, root: str, python: str,
+            tmp: str) -> Generated {
+    let mut c: Collect = new_collect();
+    let names: [str] = sort_strs(readdir(stdlib_dir));
+    let mut ni: int = 0;
+    while ni < len(names) {
+        if ends_with(names[ni], ".fg") {
+            c = scan_file(c, names[ni],
+                          join_path(stdlib_dir,
+                                    names[ni]));
+        }
+        ni = ni + 1;
+    }
+    let order: [int] = sorted_entries(c);
+    // Inferred levels, once per module with entries.
+    let mut inf: Inferred = Inferred {
+        key: [], level: [], caps: [], ok_modules: []
+    };
+    let mut modules: [str] = [];
+    let mut oi: int = 0;
+    while oi < len(order) {
+        let m: str = c.e_module[order[oi]];
+        if !has_str(modules, m) {
+            push(modules, m);
+            inf = infer_module(
+                inf, m, stdlib_dir, root, python, tmp,
+                has_str(c.has_main, m));
+        }
+        oi = oi + 1;
+    }
+    let mut out: str = header_text() + "\n";
+    out = out + itoa(len(order))
+        + " contracted/declared function(s) in "
+        + itoa(len(modules)) + " module(s); "
+        + itoa(len(c.smodule))
+        + " invariant struct(s).\n";
+    let mut current: str = "";
+    oi = 0;
+    while oi < len(order) {
+        let e: int = order[oi];
+        let module: str = c.e_module[e];
+        if module != current {
+            current = module;
+            out = out + "\n## `forge_lang/stdlib/"
+                + module + "`\n";
+        }
+        out = out + "\n### `" + c.e_name[e] + "`\n\n"
+            + "```qasida\n" + c.e_sig[e] + "\n";
+        if c.e_requires[e] != "" {
+            out = out + "    requires "
+                + c.e_requires[e] + "\n";
+        }
+        if c.e_ensures[e] != "" {
+            out = out + "    ensures "
+                + c.e_ensures[e] + "\n";
+        }
+        if c.e_effect[e] != "" {
+            out = out + "    effect " + c.e_effect[e]
+                + "\n";
+        }
+        if c.e_caps_present[e] == 1 {
+            out = out + "    capabilities "
+                + c.e_caps[e] + "\n";
+        }
+        if c.e_fails_present[e] == 1 {
+            if c.e_fails[e] != "" {
+                out = out + "    fails { "
+                    + c.e_fails[e] + " }\n";
+            } else {
+                out = out + "    fails {}\n";
+            }
+        }
+        if c.e_assurance[e] != "" {
+            out = out + "    assurance "
+                + c.e_assurance[e] + "\n";
+        }
+        out = out + "```\n\n";
+        let level: str = lookup_level(inf, module,
+                                       c.e_name[e]);
+        let mut inferred: str =
+            "unknown (module does not check standalone)";
+        if level != "" {
+            inferred = "`" + level + "`";
+        }
+        let mut declared: str = "none";
+        if c.e_effect[e] == "partial" {
+            declared = "opt-out (`effect partial`; "
+                + "the file default `"
+                + c.e_file_effect[e]
+                + "` does not apply)";
+        } else if c.e_effect[e] != "" {
+            declared = "`" + c.e_effect[e] + "`";
+        } else if c.e_file_effect[e] != "" {
+            declared = "`" + c.e_file_effect[e]
+                + "` (file default)";
+        }
+        out = out + "- Declared effect: " + declared
+            + "\n- Inferred effect: " + inferred + "\n";
+        let mut declared_a: str = "none";
+        if c.e_assurance[e] == "partial" {
+            declared_a = "opt-out (`assurance partial`; "
+                + "the file default `"
+                + c.e_file_assurance[e]
+                + "` does not apply)";
+        } else if c.e_assurance[e] != "" {
+            declared_a = "`" + c.e_assurance[e] + "`";
+        } else if c.e_file_assurance[e] != "" {
+            declared_a = "`" + c.e_file_assurance[e]
+                + "` (file default)";
+        }
+        out = out + "- Declared assurance: " + declared_a
+            + "\n";
+        let mut declared_c: str = "none";
+        if c.e_caps_present[e] == 1
+            && c.e_caps[e] == "partial" {
+            declared_c = "opt-out (`capabilities "
+                + "partial`; the file default `"
+                + c.e_file_caps[e]
+                + "` does not apply)";
+        } else if c.e_caps_present[e] == 1 {
+            declared_c = "`" + c.e_caps[e] + "`";
+        } else if c.e_file_caps_present[e] == 1 {
+            declared_c = "`" + c.e_file_caps[e]
+                + "` (file default)";
+        }
+        out = out + "- Declared capabilities: "
+            + declared_c + "\n";
+        let caps: str = lookup_caps(inf, module,
+                                     c.e_name[e]);
+        let mut inferred_c: str =
+            "unknown (module does not check standalone)";
+        if caps != "" {
+            inferred_c = "`" + caps + "`";
+        }
+        out = out + "- Inferred capabilities: "
+            + inferred_c + "\n";
+        oi = oi + 1;
+    }
+    let sorder: [int] = sorted_structs(c);
+    current = "";
+    let mut si: int = 0;
+    while si < len(sorder) {
+        let e: int = sorder[si];
+        if c.smodule[e] != current {
+            current = c.smodule[e];
+            out = out + "\n## `forge_lang/stdlib/"
+                + current + "` — invariant structs\n";
+        }
+        out = out + "\n### `" + c.sname[e] + "`\n\n"
+            + "```qasida\nstruct " + c.sname[e] + " {\n"
+            + c.sfields[e]
+            + "    invariant " + c.sinvariant[e]
+            + ";\n}\n```\n";
+        si = si + 1;
+    }
+    // The old render joins lines and rstrips to one
+    // trailing newline; construction above already ends
+    // each entry with exactly that shape, except the
+    // final entry needs no extra blank line. Normalise:
+    while ends_with(out, "\n\n") {
+        out = substr(out, 0, len(out) - 1);
+    }
+    if !ends_with(out, "\n") { out = out + "\n"; }
+    return Generated {
+        text: out, functions: len(order),
+        structs: len(c.smodule)
+    };
+}
+
+fn usage() -> str {
+    return "Generate specs/stdlib.md: the contracted "
+        + "stdlib surface,\nreadable without reading "
+        + "the bodies.\n\nUsage:\n"
+        + "    python3 tools/gen_specs.py"
+        + "            # rewrite specs/stdlib.md\n"
+        + "    python3 tools/gen_specs.py --check"
+        + "    # exit 1 if specs/ is stale\n"
+        + "    python3 tools/gen_specs.py --stdout"
+        + "   # print, write nothing\n"
+        + "    [--stdlib-dir DIR] [--specs-path FILE]"
+        + "  # overrides (tests)\n";
+}
+
+fn dirname_of(path: str) -> str {
+    let mut i: int = len(path) - 1;
+    while i > 0 {
+        if substr(path, i, 1) == "/" {
+            return substr(path, 0, i);
+        }
+        i = i - 1;
+    }
+    if starts_with(path, "/") { return "/"; }
+    return ".";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut cwd: str = "";
+    let mut python: str = "";
+    let mut tmp: str = "";
+    let mut user: [str] = [];
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            push(user, a);
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python" && i + 1 < len(argv) {
+            python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user, a);
+        }
+        i = i + 1;
+    }
+    let mut check: bool = false;
+    let mut to_stdout: bool = false;
+    let mut stdlib_dir: str = join_path(
+        join_path(root, "forge_lang"), "stdlib");
+    let mut specs_path: str = join_path(
+        join_path(root, "specs"), "stdlib.md");
+    i = 0;
+    while i < len(user) {
+        let a: str = user[i];
+        if a == "--check" {
+            check = true;
+        } else if a == "--stdout" {
+            to_stdout = true;
+        } else if a == "--stdlib-dir"
+            && i + 1 < len(user) {
+            stdlib_dir = user[i + 1];
+            i = i + 1;
+        } else if a == "--specs-path"
+            && i + 1 < len(user) {
+            specs_path = user[i + 1];
+            i = i + 1;
+        } else if a == "-h" || a == "--help" {
+            print(usage());
+            return 0;
+        } else {
+            eprintln("gen_specs: unrecognized argument: "
+                + a);
+            eprintln(usage());
+            return 2;
+        }
+        i = i + 1;
+    }
+    if cwd != "" && !starts_with(stdlib_dir, "/") {
+        stdlib_dir = join_path(cwd, stdlib_dir);
+    }
+    if cwd != "" && !starts_with(specs_path, "/") {
+        specs_path = join_path(cwd, specs_path);
+    }
+    if !is_dir(stdlib_dir) {
+        eprintln("gen_specs: no such directory: "
+            + stdlib_dir);
+        return 1;
+    }
+    let gen: Generated = generate(stdlib_dir, root,
+                                   python, tmp);
+    if check {
+        if !file_exists(specs_path) {
+            println(specs_path
+                + " does not exist; run: "
+                + "python3 tools/gen_specs.py");
+            return 1;
+        }
+        let committed: str = read_file(specs_path);
+        if committed == gen.text {
+            println("specs up to date");
+            return 0;
+        }
+        let old_lines: [str] = split(committed, "\n");
+        let new_lines: [str] = split(gen.text, "\n");
+        // splitlines() drops the final empty piece.
+        let mut old_n: int = len(old_lines);
+        if old_n > 0 && old_lines[old_n - 1] == "" {
+            old_n = old_n - 1;
+        }
+        let mut new_n: int = len(new_lines);
+        if new_n > 0 && new_lines[new_n - 1] == "" {
+            new_n = new_n - 1;
+        }
+        let mut li: int = 0;
+        while li < old_n && li < new_n {
+            if old_lines[li] != new_lines[li] {
+                println("specs drift at line "
+                    + itoa(li + 1) + ":\n"
+                    + "  committed: " + old_lines[li]
+                    + "\n  generated: " + new_lines[li]
+                    + "\nregenerate with: "
+                    + "python3 tools/gen_specs.py");
+                return 1;
+            }
+            li = li + 1;
+        }
+        println("specs drift: committed " + itoa(old_n)
+            + " lines, generated " + itoa(new_n)
+            + " lines; regenerate with: "
+            + "python3 tools/gen_specs.py");
+        return 1;
+    }
+    if to_stdout {
+        print(gen.text);
+        return 0;
+    }
+    mkdir_p(dirname_of(specs_path));
+    if !write_file(specs_path, gen.text) {
+        eprintln("gen_specs: cannot write "
+            + specs_path);
+        return 1;
+    }
+    let mut shown: str = specs_path;
+    if starts_with(shown, root + "/") {
+        shown = substr(shown, len(root) + 1,
+                       len(shown) - len(root) - 1);
+    }
+    println("wrote " + shown + " ("
+        + itoa(gen.functions) + " function entries, "
+        + itoa(gen.structs) + " invariant structs)");
+    return 0;
+}

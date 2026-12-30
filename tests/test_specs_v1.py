@@ -18,7 +18,6 @@ standalone is listed as `unknown`, never guessed.
 
 Exits 0 only if every check passes.
 """
-import importlib.util
 import os
 import shutil
 import subprocess
@@ -31,10 +30,33 @@ sys.path.insert(0, ROOT)
 FAILURES = []
 CHECKS = [0]
 
-spec = importlib.util.spec_from_file_location(
-    "gen_specs", os.path.join(ROOT, "tools", "gen_specs.py"))
-gen_specs = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gen_specs)
+# gen_specs is implemented in Qasida
+# (forge_lang/tools_qasida/gen_specs.fg); this test drives
+# its CLI, with --stdlib-dir/--specs-path overrides for
+# the synthetic cases.
+def gen_specs_generate(stdlib_dir=None):
+    args = [sys.executable,
+            os.path.join(ROOT, "tools", "gen_specs.py"),
+            "--stdout"]
+    if stdlib_dir is not None:
+        args += ["--stdlib-dir", stdlib_dir]
+    r = subprocess.run(args, capture_output=True, text=True,
+                       cwd=ROOT, check=False)
+    assert r.returncode == 0, (r.returncode, r.stderr[:400])
+    return r.stdout
+
+
+def gen_specs_check(specs_path=None, stdlib_dir=None):
+    args = [sys.executable,
+            os.path.join(ROOT, "tools", "gen_specs.py"),
+            "--check"]
+    if specs_path is not None:
+        args += ["--specs-path", specs_path]
+    if stdlib_dir is not None:
+        args += ["--stdlib-dir", stdlib_dir]
+    r = subprocess.run(args, capture_output=True, text=True,
+                       cwd=ROOT, check=False)
+    return r.returncode == 0, r.stdout.strip()
 
 SPECS_PATH = os.path.join(ROOT, "specs", "stdlib.md")
 STDLIB_DIR = os.path.join(ROOT, "forge_lang", "stdlib")
@@ -67,16 +89,16 @@ def main():
           and "python3 tools/gen_specs.py" in committed)
 
     # Drift check: regeneration byte-equals the committed file.
-    fresh = gen_specs.generate()
+    fresh = gen_specs_generate()
     check("regenerated specs byte-equal committed specs",
           fresh == committed,
           "(run: python3 tools/gen_specs.py)")
-    ok, message = gen_specs.check()
-    check("gen_specs.check() reports up to date", ok, message)
+    ok, message = gen_specs_check()
+    check("gen_specs_check() reports up to date", ok, message)
 
     # Determinism: two generations are identical.
     check("generation is deterministic",
-          gen_specs.generate() == fresh)
+          gen_specs_generate() == fresh)
 
     # Coverage, counted independently of the generator:
     # parse the stdlib here and count contracted/declared
@@ -103,6 +125,7 @@ def main():
                     is not None
                     or getattr(fn, "capabilities", None)
                     is not None
+                    or getattr(fn, "fails", None) is not None
                     or getattr(fn, "file_capabilities", None)
                     is not None):
                 contracted.append(fn.name)
@@ -191,10 +214,10 @@ def main():
         with open(op_path, "w", encoding="utf-8") as f:
             f.write(src.replace("requires b != 0",
                                 "requires b > 0", 1))
-        mutated = gen_specs.generate(mut_dir)
+        mutated = gen_specs_generate(mut_dir)
         check("negative: mutated source regenerates differently",
               mutated != committed and "requires b > 0" in mutated)
-        ok, message = gen_specs.check(SPECS_PATH, mut_dir)
+        ok, message = gen_specs_check(SPECS_PATH, mut_dir)
         check("negative: checker reports source drift",
               not ok and "drift" in message, message)
 
@@ -203,7 +226,7 @@ def main():
         with open(edited, "w", encoding="utf-8") as f:
             f.write(committed.replace("requires b != 0",
                                       "requires b > 0", 1))
-        ok, message = gen_specs.check(edited)
+        ok, message = gen_specs_check(edited)
         check("negative: checker reports hand-edited specs",
               not ok and "drift" in message, message)
 
@@ -234,7 +257,7 @@ def main():
                 "{\n"
                 "    return undefined_helper(x);\n"
                 "}\n")
-        synth = gen_specs.generate(syn_dir)
+        synth = gen_specs_generate(syn_dir)
         check("declared-effect-only function listed with levels",
               "### `greet`" in synth
               and "effect never_panics" in synth
