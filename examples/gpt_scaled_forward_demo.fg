@@ -1,6 +1,7 @@
 // Scaled GPT forward demo (no training): one window, loss, and
 // the size of the autograd graph for the 2-block, 2-head model.
 import "gpt2.fg";
+import "copy.fg";
 import "tokenizer.fg";
 
 fn main() -> int {
@@ -25,7 +26,7 @@ fn main() -> int {
     }
     let logits: NodeVec = g2_logits(s, x, 16, 16, 2, 32, 29, 2);
     println("logits =", len(logits.ids));
-    let loss: Ag = g2_loss(logits.ag, logits.ids, y, 16, 29);
+    let loss: Ag = g2_loss(logits.ag, copy_arr(logits.ids), y, 16, 29);
     println("loss =", loss.tape.vals[loss.last]);
     println("graph nodes =", len(loss.tape.vals));
     return 0;
