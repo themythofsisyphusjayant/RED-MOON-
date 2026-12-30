@@ -43,7 +43,7 @@ fn bw_new() -> BufWriter {
     return BufWriter { parts: [] };
 }
 
-fn bw_write(w: BufWriter, s: str) -> BufWriter {
+fn bw_write(mut w: BufWriter, s: str) -> BufWriter {
     let mut ww: BufWriter = w;
     push(ww.parts, s);
     return ww;
