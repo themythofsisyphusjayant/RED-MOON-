@@ -1,3 +1,149 @@
+// Qasida — JSON front door: typed accessors over json2.fg.
+// Import with: import "json.fg";
+//
+// The typed accessors parse the document with the real
+// recursive-descent parser in json2.fg and return
+// Result<T, str>: a missing key or a value of the wrong JSON
+// type is a named error ("json: missing key 'age'",
+// "json: key 'age' is string, not number"), never a silent
+// empty string or zero. Check r.ok before reading r.value.
+//
+//   let age: Result<float, str> = json_get_num(text, "age");
+//   if age.ok { println(age.value); } else { println(age.error); }
+//
+// Nested objects are reached with a key path:
+//   json_get_bool_path(text, ["user", "admin"])
+// An empty path is an error, and descending through a
+// non-object names the key and the type found there.
+//
+// Limits (v1): malformed JSON still fails inside the json2
+// parser with its own message (for example "j2: expected :")
+// rather than returning an error Result, because the stdlib
+// has no panic-catching surface yet. Duplicate keys keep the
+// json2 rule: first match wins. Numbers are float; use
+// json_get_int when an integral value is required — it
+// rejects fractions and magnitudes beyond exact float
+// integers instead of truncating.
+
+import "json2.fg";
+import "result.fg";
+
+struct JsonNode {
+    doc: JDoc;
+    id: int;
+    error: str;
+}
+
+fn json_kind_name(kind: int) -> str {
+    if kind == 0 { return "null"; }
+    if kind == 1 { return "bool"; }
+    if kind == 2 { return "number"; }
+    if kind == 3 { return "string"; }
+    if kind == 4 { return "array"; }
+    return "object";
+}
+
+// Walk a key path from the document root. On failure id is
+// -1 and error names the key that could not be resolved.
+fn json_walk(text: str, path: [str]) -> JsonNode {
+    let p: JParse = j2_parse(text);
+    if len(path) == 0 {
+        return JsonNode { doc: p.doc, id: -1, error: "json: empty key path" };
+    }
+    let mut id: int = p.root;
+    let mut i: int = 0;
+    while i < len(path) {
+        let key: str = path[i];
+        if j2_kind(p.doc, id) != 5 {
+            let found: str = json_kind_name(j2_kind(p.doc, id));
+            if i == 0 {
+                return JsonNode { doc: p.doc, id: -1, error: "json: root is " + found + ", not object" };
+            }
+            return JsonNode { doc: p.doc, id: -1, error: "json: key '" + path[i - 1] + "' is " + found + ", not object" };
+        }
+        let child: int = j2_get(p.doc, id, key);
+        if child == -1 {
+            return JsonNode { doc: p.doc, id: -1, error: "json: missing key '" + key + "'" };
+        }
+        id = child;
+        i = i + 1;
+    }
+    return JsonNode { doc: p.doc, id: id, error: "" };
+}
+
+fn json_get_str_path(text: str, path: [str]) -> Result<str, str> {
+    let n: JsonNode = json_walk(text, path);
+    if n.id == -1 {
+        return Result { ok: false, value: "", error: n.error };
+    }
+    if j2_kind(n.doc, n.id) != 3 {
+        let found: str = json_kind_name(j2_kind(n.doc, n.id));
+        return Result { ok: false, value: "", error: "json: key '" + path[len(path) - 1] + "' is " + found + ", not string" };
+    }
+    return Result { ok: true, value: j2_str(n.doc, n.id), error: "" };
+}
+
+fn json_get_num_path(text: str, path: [str]) -> Result<float, str> {
+    let n: JsonNode = json_walk(text, path);
+    if n.id == -1 {
+        return Result { ok: false, value: 0.0, error: n.error };
+    }
+    if j2_kind(n.doc, n.id) != 2 {
+        let found: str = json_kind_name(j2_kind(n.doc, n.id));
+        return Result { ok: false, value: 0.0, error: "json: key '" + path[len(path) - 1] + "' is " + found + ", not number" };
+    }
+    return Result { ok: true, value: j2_num(n.doc, n.id), error: "" };
+}
+
+fn json_get_int_path(text: str, path: [str]) -> Result<int, str> {
+    let r: Result<float, str> = json_get_num_path(text, path);
+    if !r.ok {
+        return Result { ok: false, value: 0, error: r.error };
+    }
+    if r.value > 9007199254740991.0 || r.value < -9007199254740991.0 {
+        return Result { ok: false, value: 0, error: "json: key '" + path[len(path) - 1] + "' is not an integer in exact range" };
+    }
+    let whole: int = r.value as int;
+    if r.value != whole as float {
+        return Result { ok: false, value: 0, error: "json: key '" + path[len(path) - 1] + "' is not an integer in exact range" };
+    }
+    return Result { ok: true, value: whole, error: "" };
+}
+
+fn json_get_bool_path(text: str, path: [str]) -> Result<bool, str> {
+    let n: JsonNode = json_walk(text, path);
+    if n.id == -1 {
+        return Result { ok: false, value: false, error: n.error };
+    }
+    if j2_kind(n.doc, n.id) != 1 {
+        let found: str = json_kind_name(j2_kind(n.doc, n.id));
+        return Result { ok: false, value: false, error: "json: key '" + path[len(path) - 1] + "' is " + found + ", not bool" };
+    }
+    return Result { ok: true, value: j2_bool(n.doc, n.id), error: "" };
+}
+
+fn json_get_str(text: str, key: str) -> Result<str, str> {
+    return json_get_str_path(text, [key]);
+}
+
+fn json_get_num(text: str, key: str) -> Result<float, str> {
+    return json_get_num_path(text, [key]);
+}
+
+fn json_get_int(text: str, key: str) -> Result<int, str> {
+    return json_get_int_path(text, [key]);
+}
+
+fn json_get_bool(text: str, key: str) -> Result<bool, str> {
+    return json_get_bool_path(text, [key]);
+}
+
+// Deprecated: stringly lookup kept for existing callers.
+// It only finds string values, and returns "" both for a
+// missing key and for a non-string value, so a numeric
+// field such as {"age": 42} reads as silently empty.
+// Prefer json_get_str / json_get_num / json_get_int /
+// json_get_bool, which name the failure instead.
 fn json_get(text: str, key: str) -> str {
     let needle: str = "\"" + key + "\":";
     let parts: [str] = split(text, needle);
@@ -13,6 +159,9 @@ fn json_get(text: str, key: str) -> str {
     return val_parts[0];
 }
 
+// One-field object builder. The value is inserted verbatim
+// with no escaping; for anything beyond a plain token,
+// build a JDoc and use j2_generate from json2.fg instead.
 fn json_make(key: str, value: str) -> str {
     return "{\"" + key + "\": \"" + value + "\"}";
 }
