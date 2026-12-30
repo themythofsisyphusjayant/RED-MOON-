@@ -1,0 +1,59 @@
+// Error-handling Result front doors
+// (tests/test_result_frontdoors_v1.fg).
+// try_parse_int / try_parse_float (result.fg), json_parse
+// and the typed accessors (json.fg over j2_try_parse in
+// json2.fg), and try_read_file / read_file_io (errcode.fg)
+// return named errors for malformed numbers, malformed
+// JSON, and missing files instead of aborting; the legacy
+// parse_int / j2_parse / read_file keep aborting, which the
+// FAIL cases pin. Every case runs under BOTH compilers
+// (hosted default and the Python compiler) with exact
+// stdout through the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg), plus the
+// json_demo under both compilers and ASan. Run with
+// `qasida test --timeout 3600
+// tests/test_result_frontdoors_v1.fg` or the selective
+// runner. The fmt list is empty: fmt strips // comments
+// in place, and no file here should lose them.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_result_frontdoors_v1() -> bool {
+    return mt_run(
+        "resultfrontdoors", "examples/json_demo.fg",
+        "qasida\n42\ntrue\n9.5\njson: missing key 'version'\njson: key 'name' is string, not number\n{\"lang\": \"qasida\"}\nlegacy age=[  ]\n",
+        [
+        "try_parse_int valid, malformed, empty, and out-of-range are Results",
+        "try_parse_float valid, malformed, and out-of-range are Results",
+        "malformed JSON is a named Err and the program survives",
+        "missing file is a named Err and the program survives"
+    ],
+        [
+        "import \"result.fg\";\nfn show(s: str) {\n    let r: Result<int, str> = try_parse_int(s);\n    if r.ok { println(\"ok\", r.value); } else { println(\"err\", r.error); }\n}\nfn main() -> int {\n    show(\"42\");\n    show(\" -7 \");\n    show(\"12x\");\n    show(\"\");\n    show(\"9223372036854775807\");\n    show(\"9223372036854775808\");\n    show(\"-9223372036854775808\");\n    println(\"survived\");\n    return 0;\n}\n",
+        "import \"result.fg\";\nfn show(s: str) {\n    let r: Result<float, str> = try_parse_float(s);\n    if r.ok { println(\"ok\", r.value); } else { println(\"err\", r.error); }\n}\nfn main() -> int {\n    show(\"2.5\");\n    show(\".5\");\n    show(\"1e3\");\n    show(\"abc\");\n    show(\"inf\");\n    show(\"1e999\");\n    show(\"1e-999\");\n    println(\"survived\");\n    return 0;\n}\n",
+        "import \"json.fg\";\nfn show(text: str) {\n    let r: Result<JParse, str> = json_parse(text);\n    if r.ok { println(\"ok\", j2_generate(r.value.doc, r.value.root)); } else { println(\"err\", r.error); }\n}\nfn main() -> int {\n    show(\"{\\\"age\\\": 42}\");\n    show(\"{\\\"age\\\": }\");\n    show(\"[1,]\");\n    show(\"{\\\"a\\\": 1} garbage\");\n    show(\"\\\"uni\\\\u0041\\\"\");\n    let age: Result<int, str> = json_get_int(\"{\\\"age\\\": }\", \"age\");\n    println(age.ok, age.error);\n    let good: Result<int, str> = json_get_int(\"{\\\"age\\\": 42}\", \"age\");\n    println(good.ok, good.value);\n    println(\"survived\");\n    return 0;\n}\n",
+        "import \"errcode.fg\";\nfn main() -> int {\n    let missing = read_file_io(\"no_such_file_frontdoors_xyz.txt\");\n    println(missing.ok, err_name(missing.error));\n    let raw = try_read_file(\"no_such_file_frontdoors_xyz.txt\");\n    println(raw.ok, raw.error);\n    let present = read_file_io(\"examples/json_demo.fg\");\n    println(present.ok, len(present.value) > 0);\n    println(\"survived\");\n    return 0;\n}\n"
+    ],
+        [
+        "ok 42\nok -7\nerr parse_int: not an integer\nerr parse_int: empty string\nok 9223372036854775807\nerr parse_int: out of range\nok -9223372036854775808\nsurvived\n",
+        "ok 2.5\nok 0.5\nok 1000\nerr parse_float: not a number\nerr parse_float: not a number\nerr parse_float: out of range\nerr parse_float: out of range\nsurvived\n",
+        "ok {\"age\":42}\nerr json: unexpected character at byte 8\nerr json: unexpected character at byte 3\nerr json: trailing characters at byte 9\nerr json: unsupported escape \\u at byte 4\nfalse json: unexpected character at byte 8\ntrue 42\nsurvived\n",
+        "false NotFound\nfalse 2\ntrue true\nsurvived\n"
+    ],
+        [
+        "legacy parse_int still aborts on bad input",
+        "legacy j2_parse still aborts on malformed JSON",
+        "legacy read_file still aborts on a missing file"
+    ],
+        [
+        "fn main() -> int {\n    println(parse_int(\"12x\"));\n    println(\"survived\");\n    return 0;\n}\n",
+        "import \"json2.fg\";\nfn main() -> int {\n    let p: JParse = j2_parse(\"{\\\"age\\\": }\");\n    println(p.root);\n    println(\"survived\");\n    return 0;\n}\n",
+        "fn main() -> int {\n    println(read_file(\"no_such_file_frontdoors_xyz.txt\"));\n    println(\"survived\");\n    return 0;\n}\n"
+    ],
+        []);
+}
+
+fn main() -> int {
+    if test_result_frontdoors_v1() { return 0; }
+    return 1;
+}
