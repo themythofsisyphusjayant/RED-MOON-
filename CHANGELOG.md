@@ -8,6 +8,26 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Error-handling front doors: common failures are now
+  catchable `Result` values with named errors instead of
+  program aborts. `try_parse_int` / `try_parse_float`
+  (`result.fg`) reject empty, malformed, and out-of-range
+  numbers by name (overflow no longer clamps silently, and
+  `inf` / `nan` / hex are not numbers here). `j2_try_parse`
+  (`json2.fg`) validates a document before parsing and
+  returns `Result<JParse, str>`; `json_parse` and every
+  typed accessor in `json.fg` build on it, so malformed
+  JSON such as `{"age": }` returns
+  `json: unexpected character at byte 8` and the program
+  survives. The validator also names trailing garbage,
+  unquoted keys, bad escapes, unsupported `\u` / `\b` /
+  `\f` escapes, out-of-range numbers, and nesting deeper
+  than 512. File reading already had this shape
+  (`try_read_file`, `read_file_err`, `read_file_io`); the
+  legacy `parse_int`, `read_file`, and `j2_parse` keep
+  their aborting behaviour unchanged. Regression:
+  `tests/test_result_frontdoors_v1.fg`.
+
 - The demo/cases template test files are now
   Qasida-only (batch 8): 21 more tests (comp,
   dict, guard, ifexpr, iflet, multireport,
