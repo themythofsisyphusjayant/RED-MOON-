@@ -62,7 +62,7 @@ fn hm_find(m: HashMap, key: str) -> int {
     return 0 - 1;
 }
 
-fn hm_put(m: HashMap, key: str, val: int) -> HashMap {
+fn hm_put(mut m: HashMap, key: str, val: int) -> HashMap {
     let mut mm: HashMap = m;
     let found: int = hm_find(mm, key);
     if found != 0 - 1 {
@@ -95,7 +95,7 @@ fn hm_len(m: HashMap) -> int {
     return m.count;
 }
 
-fn hm_remove(m: HashMap, key: str) -> HashMap {
+fn hm_remove(mut m: HashMap, key: str) -> HashMap {
     if hm_has(m, key) == false {
         return m;
     }
