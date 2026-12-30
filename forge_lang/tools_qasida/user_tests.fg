@@ -1,0 +1,2019 @@
+// qasida test <file.fg>: user-program tests, in Qasida.
+//
+// This program is the implementation behind `qasida test
+// <file.fg>`. The Python side (forge_lang/user_tests.py) is
+// only a launcher (the named Python exception): it builds and
+// caches this file via the shared bootstrap launcher and
+// forwards the file path (as given, absolute, and realpath),
+// repo root, cwd, stdlib dir, this file's own path, a tmp
+// prefix, the Python executable, and the run options.
+// Everything else lives here: test_*/prop_* discovery and
+// signature validation, harness generation (user main renamed
+// out of the way, local imports absolutised, propcheck_run
+// imported when needed), compiling the harness in safe mode
+// through the compiler CLI, running each test in its own
+// process with a timeout, interpreting QTEST result lines,
+// property shrink reporting, replay tokens (make and parse),
+// the content fingerprint, the selective pass-cache decision,
+// and text/JSON reporting.
+//
+// Conventions (unchanged):
+//   fn test_name() -> bool        passes when it returns true
+//   fn test_name() -> int         passes when it returns 0
+//   fn test_name()                passes when it returns
+//   fn prop_name(x: int) -> bool  seeded property over [lo, hi]
+//   fn prop_name(a: int, b: int) -> bool
+//                                 pair property over [lo, hi]^2
+// A failing one-argument property is shrunk by
+// propcheck_run.fg's binary shrink and reported with a replay
+// token; --replay re-checks every one-argument property at
+// the token's minimal case. Only all-pass runs are cached,
+// keyed by a fingerprint of the file, its transitive imports,
+// the run parameters, propcheck_run, this tool, and the core
+// compiler fingerprint, so any change reruns. The cache file
+// itself is the selective pass cache: load/save/default-path
+// and the core fingerprint are read through the selective
+// tool (also Qasida, tools_qasida/selective.fg) via its
+// launcher entry points, so the cache format has one owner.
+//
+// Limits, honestly: discovery is a lexical top-level scan
+// (comments and strings skipped, nested/impl functions
+// ignored, extern/generic/async recognised), not the full
+// parser -- a syntactically invalid file can list tests and
+// then fail at harness compile, where the compiler reports
+// the real error. Int properties only; shrinking assumes a
+// threshold-like property (the shrunk case always still
+// fails, but may not be the global minimum for a
+// non-monotonic property). Pair properties shrink by
+// decrement and get no replay token. The user's main is
+// renamed and not run; tests must not call main. The
+// fingerprint composition is version 2 (transitive imports
+// are identified by normalised absolute path, not realpath,
+// and this tool's own bytes are included), so version 1
+// cache entries simply do not match and rerun. Per-test
+// timeout uses the external timeout command (a test exiting
+// 124 itself is reported as a timeout, still a failure,
+// never cached). Compile and cache failures surface as
+// ForgeError through the launcher.
+//
+// Internal argv (from the launcher): flags parsed in main().
+// Exit codes: 0 pass, 1 fail/no tests, 3 ForgeError (stderr
+// line "QERR\t<line>\t<col>\t<message>"), 2 usage.
+
+struct Ctx {
+    root: str;
+    python: str;
+    cwd: str;
+    tmp: str;
+    stdlib: str;
+    self_path: str;
+    path: str;
+    path_abs: str;
+    path_real: str;
+}
+
+fn new_ctx() -> Ctx {
+    return Ctx {
+        root: "", python: "python3", cwd: "", tmp: "",
+        stdlib: "", self_path: "", path: "", path_abs: "",
+        path_real: ""
+    };
+}
+
+struct Opts {
+    seed: int;
+    trials: int;
+    lo: int;
+    hi: int;
+    as_json: bool;
+    cache_path: str;
+    use_cache: bool;
+    timeout: str;
+    replay: str;
+    list_only: bool;
+}
+
+fn new_opts() -> Opts {
+    return Opts {
+        seed: 17, trials: 200, lo: 0, hi: 1000,
+        as_json: false, cache_path: "", use_cache: true,
+        timeout: "", replay: "", list_only: false
+    };
+}
+
+// ---- small helpers (shared shape with selective.fg) ----
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn is_digit(c: str) -> bool {
+    return c >= "0" && c <= "9";
+}
+
+fn is_alpha(c: str) -> bool {
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+}
+
+fn is_ident(c: str) -> bool {
+    return is_alpha(c) || is_digit(c) || c == "_";
+}
+
+fn char_at(s: str, i: int) -> str {
+    if i < 0 || i >= len(s) { return ""; }
+    return s[i];
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    if len(sub) == 0 { return 0; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if s[i] == sub[0] && substr(s, i, len(sub)) == sub {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn contains_sub(s: str, sub: str) -> bool {
+    return find_sub(s, sub) >= 0;
+}
+
+fn lower(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower_t: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        let at: int = find_sub(upper, c);
+        if at >= 0 { out = out + lower_t[at]; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b {
+        let c: str = s[a];
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            a = a + 1;
+        } else { break; }
+    }
+    while b > a {
+        let c2: str = s[b - 1];
+        if c2 == " " || c2 == "\t" || c2 == "\n" || c2 == "\r" {
+            b = b - 1;
+        } else { break; }
+    }
+    return substr(s, a, b - a);
+}
+
+fn has_str(xs: [str], s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] == s { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn path_base(path: str) -> str {
+    let mut end: int = len(path);
+    while end > 1 && path[end - 1] == "/" {
+        end = end - 1;
+    }
+    let mut i: int = end - 1;
+    while i >= 0 {
+        if path[i] == "/" {
+            return substr(path, i + 1, end - i - 1);
+        }
+        i = i - 1;
+    }
+    return substr(path, 0, end);
+}
+
+fn path_dir(path: str) -> str {
+    let mut i: int = len(path) - 1;
+    while i >= 0 {
+        if path[i] == "/" {
+            if i == 0 { return "/"; }
+            return substr(path, 0, i);
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+fn mkdir_p(path: str) -> bool {
+    if path == "" || path == "/" { return true; }
+    let parts: [str] = split(path, "/");
+    let mut cur: str = "";
+    if starts_with(path, "/") { cur = "/"; }
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] != "" {
+            if cur == "" || cur == "/" {
+                cur = cur + parts[i];
+            } else {
+                cur = cur + "/" + parts[i];
+            }
+            let ok: bool = mkdir(cur);
+            if !ok && !is_dir(cur) { return false; }
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn sha256_rotr(x: int, n: int) -> int {
+    return (x >> n | x << 32 - n) & 4294967295;
+}
+
+fn sha256_hex(data: [int]) -> str {
+    let k: [int] = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298];
+    let mut h0: int = 1779033703;
+    let mut h1: int = 3144134277;
+    let mut h2: int = 1013904242;
+    let mut h3: int = 2773480762;
+    let mut h4: int = 1359893119;
+    let mut h5: int = 2600822924;
+    let mut h6: int = 528734635;
+    let mut h7: int = 1541459225;
+    let bitlen: int = len(data) * 8;
+    let len_lo: int = bitlen & 4294967295;
+    let len_hi: int = bitlen >> 32;
+    let mut total: int = len(data) + 9;
+    while total % 64 != 0 { total = total + 1; }
+    let mut msg: [int] = [];
+    let mut di: int = 0;
+    while di < len(data) {
+        push(msg, data[di]);
+        di = di + 1;
+    }
+    push(msg, 128);
+    while len(msg) < total - 8 { push(msg, 0); }
+    push(msg, len_hi / 16777216);
+    push(msg, len_hi / 65536 % 256);
+    push(msg, len_hi / 256 % 256);
+    push(msg, len_hi % 256);
+    push(msg, len_lo / 16777216);
+    push(msg, len_lo / 65536 % 256);
+    push(msg, len_lo / 256 % 256);
+    push(msg, len_lo % 256);
+    let mut block: int = 0;
+    while block < total / 64 {
+        let mut w: [int] = [];
+        let mut wi: int = 0;
+        while wi < 64 {
+            push(w, 0);
+            wi = wi + 1;
+        }
+        let mut j: int = 0;
+        while j < 16 {
+            let base: int = block * 64 + j * 4;
+            w[j] = msg[base] * 16777216 + msg[base + 1] * 65536
+                + msg[base + 2] * 256 + msg[base + 3] & 4294967295;
+            j = j + 1;
+        }
+        j = 16;
+        while j < 64 {
+            let s0: int = sha256_rotr(w[j - 15], 7)
+                ^ sha256_rotr(w[j - 15], 18) ^ w[j - 15] >> 3;
+            let s1: int = sha256_rotr(w[j - 2], 17)
+                ^ sha256_rotr(w[j - 2], 19) ^ w[j - 2] >> 10;
+            w[j] = w[j - 16] + s0 + w[j - 7] + s1 & 4294967295;
+            j = j + 1;
+        }
+        let mut a: int = h0;
+        let mut b: int = h1;
+        let mut c: int = h2;
+        let mut d: int = h3;
+        let mut e: int = h4;
+        let mut f: int = h5;
+        let mut g: int = h6;
+        let mut h: int = h7;
+        let mut r: int = 0;
+        while r < 64 {
+            let big_s1: int = sha256_rotr(e, 6)
+                ^ sha256_rotr(e, 11) ^ sha256_rotr(e, 25);
+            let ch: int = e & f ^ 4294967295 - e & g;
+            let temp1: int = h + big_s1 + ch + k[r] + w[r]
+                & 4294967295;
+            let big_s0: int = sha256_rotr(a, 2)
+                ^ sha256_rotr(a, 13) ^ sha256_rotr(a, 22);
+            let maj: int = a & b ^ a & c ^ b & c;
+            let temp2: int = big_s0 + maj & 4294967295;
+            h = g;
+            g = f;
+            f = e;
+            e = d + temp1 & 4294967295;
+            d = c;
+            c = b;
+            b = a;
+            a = temp1 + temp2 & 4294967295;
+            r = r + 1;
+        }
+        h0 = h0 + a & 4294967295;
+        h1 = h1 + b & 4294967295;
+        h2 = h2 + c & 4294967295;
+        h3 = h3 + d & 4294967295;
+        h4 = h4 + e & 4294967295;
+        h5 = h5 + f & 4294967295;
+        h6 = h6 + g & 4294967295;
+        h7 = h7 + h & 4294967295;
+        block = block + 1;
+    }
+    let hs: [int] = [h0, h1, h2, h3, h4, h5, h6, h7];
+    let hexd: str = "0123456789abcdef";
+    let mut out: str = "";
+    let mut hi: int = 0;
+    while hi < 8 {
+        let mut shift: int = 28;
+        while shift >= 0 {
+            out = out + substr(hexd, hs[hi] >> shift & 15, 1);
+            shift = shift - 4;
+        }
+        hi = hi + 1;
+    }
+    return out;
+}
+
+fn str_bytes(s: str) -> [int] {
+    let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        let mut code: int = 63;
+        let at: int = find_sub(table, c);
+        if at >= 0 { code = at + 32; }
+        if c == "\n" { code = 10; }
+        if c == "\t" { code = 9; }
+        if c == "\r" { code = 13; }
+        push(out, code);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn push_bytes(mut out0: [int], data: [int]) -> [int] {
+    let mut out: [int] = out0;
+    let mut i: int = 0;
+    while i < len(data) {
+        push(out, data[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn push_str(mut out0: [int], s: str) -> [int] {
+    return push_bytes(out0, str_bytes(s));
+}
+
+fn json_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if c == "\"" { out = out + "\\\""; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else if c < " " {
+            // Other control characters: byte value is not
+            // recoverable from a 1-char string portably; emit
+            // the replacement escape (paths reaching here are
+            // printable in practice).
+            out = out + "\\ufffd";
+        } else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn json_quote(s: str) -> str {
+    return "\"" + json_escape(s) + "\"";
+}
+
+// ---- byte scanning ----------------------------------------------
+
+fn b_alpha(c: int) -> bool {
+    return (c >= 97 && c <= 122) || (c >= 65 && c <= 90);
+}
+
+fn b_digit(c: int) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+fn b_ident(c: int) -> bool {
+    return b_alpha(c) || b_digit(c) || c == 95;
+}
+
+fn b_ws(c: int) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+fn b_at(bytes: [int], i: int) -> int {
+    if i < 0 || i >= len(bytes) { return 0; }
+    return bytes[i];
+}
+
+fn skip_ws(bytes: [int], start: int) -> int {
+    let mut i: int = start;
+    while i < len(bytes) && b_ws(bytes[i]) { i = i + 1; }
+    return i;
+}
+
+struct Scan {
+    text: str;
+    end: int;
+}
+
+fn scan_ident(text: str, bytes: [int], start: int) -> Scan {
+    let mut i: int = start;
+    while i < len(bytes) && b_ident(bytes[i]) { i = i + 1; }
+    return Scan {
+        text: substr(text, start, i - start), end: i
+    };
+}
+
+fn line_col(text: str, idx: int) -> [int] {
+    let mut line: int = 1;
+    let mut col: int = 1;
+    let mut i: int = 0;
+    while i < idx && i < len(text) {
+        if text[i] == "\n" { line = line + 1; col = 1; }
+        else { col = col + 1; }
+        i = i + 1;
+    }
+    return [line, col];
+}
+
+fn qerr(line: int, col: int, msg: str) -> int {
+    eprintln("QERR\t" + itoa(line) + "\t" + itoa(col)
+             + "\t" + msg);
+    return 3;
+}
+
+// ---- paths --------------------------------------------------------
+
+fn normalize_path(path: str) -> str {
+    let absolute: bool = starts_with(path, "/");
+    let parts: [str] = split(path, "/");
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(parts) {
+        let p: str = parts[i];
+        if p == "" || p == "." {
+            // skip
+        } else if p == ".." {
+            if len(out) > 0 && out[len(out) - 1] != ".." {
+                let mut rest: [str] = [];
+                let mut k: int = 0;
+                while k < len(out) - 1 {
+                    push(rest, out[k]);
+                    k = k + 1;
+                }
+                out = rest;
+            } else if !absolute {
+                push(out, p);
+            }
+        } else {
+            push(out, p);
+        }
+        i = i + 1;
+    }
+    let mut joined: str = "";
+    let mut j: int = 0;
+    while j < len(out) {
+        if j > 0 { joined = joined + "/"; }
+        joined = joined + out[j];
+        j = j + 1;
+    }
+    if absolute { return "/" + joined; }
+    if joined == "" { return "."; }
+    return joined;
+}
+
+fn abs_join(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return normalize_path(rel); }
+    return normalize_path(join_path(base, rel));
+}
+
+fn file_ok(path: str) -> bool {
+    return file_exists(path) && !is_dir(path);
+}
+
+// ---- import "x"; occurrences (the old regex, raw text) ----------
+
+struct Imports {
+    name: [str];
+    start: [int];  // span of the quoted name, quotes excluded
+    end: [int];
+}
+
+fn scan_imports(text: str, bytes: [int]) -> Imports {
+    let mut out: Imports = Imports {
+        name: [], start: [], end: []
+    };
+    let mut i: int = 0;
+    while i < len(bytes) {
+        if bytes[i] == 105 && substr(text, i, 6) == "import"
+            && !b_ident(b_at(bytes, i - 1))
+            && !b_ident(b_at(bytes, i + 6)) {
+            let j: int = skip_ws(bytes, i + 6);
+            if j > i + 6 && b_at(bytes, j) == 34 {
+                let start: int = j + 1;
+                let mut k: int = start;
+                while k < len(bytes) && bytes[k] != 34 {
+                    k = k + 1;
+                }
+                if k < len(bytes) && k > start {
+                    let after: int = skip_ws(bytes, k + 1);
+                    if b_at(bytes, after) == 59 {
+                        push(out.name,
+                             substr(text, start, k - start));
+                        push(out.start, start);
+                        push(out.end, k);
+                        i = after;
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// ---- discovery -----------------------------------------------------
+
+struct Tests {
+    name: [str];
+    kind: [str];
+    arity: [int];
+    ret: [str];
+    err: str;
+    err_line: int;
+    err_col: int;
+}
+
+fn new_tests() -> Tests {
+    return Tests {
+        name: [], kind: [], arity: [], ret: [],
+        err: "", err_line: 0, err_col: 0
+    };
+}
+
+// Split a parameter list body on top-level commas.
+fn split_params(body: str) -> [str] {
+    let mut out: [str] = [];
+    if trim_ws(body) == "" { return out; }
+    let mut depth: int = 0;
+    let mut start: int = 0;
+    let mut i: int = 0;
+    let mut in_str: bool = false;
+    while i < len(body) {
+        let c: str = body[i];
+        if in_str {
+            if c == "\\" { i = i + 1; }
+            else if c == "\"" { in_str = false; }
+        } else if c == "\"" { in_str = true; }
+        else if c == "(" || c == "[" || c == "<" || c == "{" {
+            depth = depth + 1;
+        } else if c == ")" || c == "]" || c == ">"
+            || c == "}" {
+            depth = depth - 1;
+        } else if c == "," && depth == 0 {
+            push(out, substr(body, start, i - start));
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    push(out, substr(body, start, len(body) - start));
+    return out;
+}
+
+fn strip_spaces(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if c != " " && c != "\t" && c != "\n" && c != "\r" {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// The declared type of one parameter ("x: int", "mut xs: [int]",
+// "x: int = 3"); "" when there is no colon.
+fn param_type(param: str) -> str {
+    let p: str = trim_ws(param);
+    let mut depth: int = 0;
+    let mut colon: int = 0 - 1;
+    let mut i: int = 0;
+    while i < len(p) {
+        let c: str = p[i];
+        if c == "(" || c == "[" || c == "<" {
+            depth = depth + 1;
+        } else if c == ")" || c == "]" || c == ">" {
+            depth = depth - 1;
+        } else if c == ":" && depth == 0 && colon < 0 {
+            colon = i;
+        } else if c == "=" && depth == 0 && colon >= 0 {
+            // Default value: type ends here (but not "==",
+            // "->", ">=" inside a fn type at depth 0 is rare
+            // enough to leave to the compiler).
+            if char_at(p, i + 1) != "="
+                && char_at(p, i - 1) != "-"
+                && char_at(p, i - 1) != ">"
+                && char_at(p, i - 1) != "<"
+                && char_at(p, i - 1) != "!" {
+                let ty: str = trim_ws(
+                    substr(p, colon + 1, i - colon - 1));
+                if starts_with(p, "mut ") {
+                    return "mut " + ty;
+                }
+                return ty;
+            }
+        }
+        i = i + 1;
+    }
+    if colon < 0 { return ""; }
+    let ty2: str = trim_ws(
+        substr(p, colon + 1, len(p) - colon - 1));
+    if starts_with(p, "mut ") { return "mut " + ty2; }
+    return ty2;
+}
+
+fn params_repr(types: [str]) -> str {
+    let mut out: str = "[";
+    let mut i: int = 0;
+    while i < len(types) {
+        if i > 0 { out = out + ", "; }
+        out = out + "'" + types[i] + "'";
+        i = i + 1;
+    }
+    return out + "]";
+}
+
+// Validate one discovered signature; appends or sets err.
+fn note_test(mut tests0: Tests, label: str, name: str,
+             types: [str], ret: str, is_extern: bool,
+             generic: bool, line: int, col: int) -> Tests {
+    let mut tests: Tests = tests0;
+    if tests.err != "" { return tests; }
+    if is_extern || generic {
+        tests.err = label + ": " + name
+            + " cannot be a test/property "
+            + "(extern or generic)";
+        tests.err_line = line;
+        tests.err_col = col;
+        return tests;
+    }
+    if starts_with(name, "test_") {
+        if len(types) > 0
+            || (ret != "bool" && ret != "int"
+                && ret != "void") {
+            tests.err = label + ": " + name
+                + " must be fn test_x() -> bool, -> int "
+                + "(0 passes), or fn test_x(); got params="
+                + params_repr(types) + " ret=" + ret;
+            tests.err_line = line;
+            tests.err_col = col;
+            return tests;
+        }
+        push(tests.name, name);
+        push(tests.kind, "test");
+        push(tests.arity, 0);
+        push(tests.ret, ret);
+        return tests;
+    }
+    let ok_params: bool = (len(types) == 1
+            && strip_spaces(types[0]) == "int")
+        || (len(types) == 2
+            && strip_spaces(types[0]) == "int"
+            && strip_spaces(types[1]) == "int");
+    if ret != "bool" || !ok_params {
+        tests.err = label + ": " + name
+            + " must be fn prop_x(x: int) -> bool or "
+            + "fn prop_x(a: int, b: int) -> bool; got "
+            + "params=" + params_repr(types)
+            + " ret=" + ret;
+        tests.err_line = line;
+        tests.err_col = col;
+        return tests;
+    }
+    push(tests.name, name);
+    push(tests.kind, "prop");
+    push(tests.arity, len(types));
+    push(tests.ret, ret);
+    return tests;
+}
+
+// Lexical top-level scan for fn declarations. Comments and
+// strings are skipped; only brace depth 0 counts, so nested
+// functions and impl methods are not tests (as with the old
+// parser-based discovery over prog.funcs).
+fn discover(source: str, label: str) -> Tests {
+    let bytes: [int] = str_bytes(source);
+    // str_bytes maps non-ASCII to "?", which is fine for the
+    // ASCII structure scanned here; names/types are ASCII.
+    let mut tests: Tests = new_tests();
+    let mut depth: int = 0;
+    let mut i: int = 0;
+    while i < len(bytes) {
+        let c: int = bytes[i];
+        if c == 47 && b_at(bytes, i + 1) == 47 {
+            while i < len(bytes) && bytes[i] != 10 {
+                i = i + 1;
+            }
+            continue;
+        }
+        if c == 47 && b_at(bytes, i + 1) == 42 {
+            i = i + 2;
+            while i + 1 < len(bytes)
+                && !(bytes[i] == 42
+                     && bytes[i + 1] == 47) {
+                i = i + 1;
+            }
+            i = i + 2;
+            continue;
+        }
+        if c == 34 {
+            i = i + 1;
+            while i < len(bytes) && bytes[i] != 34 {
+                if bytes[i] == 92 { i = i + 1; }
+                i = i + 1;
+            }
+            i = i + 1;
+            continue;
+        }
+        if c == 123 { depth = depth + 1; i = i + 1; continue; }
+        if c == 125 { depth = depth - 1; i = i + 1; continue; }
+        if depth == 0 && b_alpha(c)
+            && !b_ident(b_at(bytes, i - 1)) {
+            let kw: Scan = scan_ident(source, bytes, i);
+            let mut is_extern: bool = false;
+            let mut is_async: bool = false;
+            let mut fn_at: int = i;
+            let mut after_kw: int = kw.end;
+            if kw.text == "extern" || kw.text == "async" {
+                let j: int = skip_ws(bytes, kw.end);
+                let nxt: Scan = scan_ident(source, bytes, j);
+                if nxt.text == "fn" {
+                    is_extern = kw.text == "extern";
+                    is_async = kw.text == "async";
+                    fn_at = j;
+                    after_kw = nxt.end;
+                }
+            }
+            if kw.text == "fn" || is_extern || is_async {
+                let name_at: int = skip_ws(bytes, after_kw);
+                let nm: Scan = scan_ident(
+                    source, bytes, name_at);
+                if nm.text != ""
+                    && (starts_with(nm.text, "test_")
+                        || starts_with(nm.text, "prop_")) {
+                    let mut p: int = skip_ws(bytes, nm.end);
+                    let mut generic: bool = false;
+                    if b_at(bytes, p) == 60 {
+                        generic = true;
+                        let mut gd: int = 0;
+                        while p < len(bytes) {
+                            if bytes[p] == 60 {
+                                gd = gd + 1;
+                            }
+                            if bytes[p] == 62 {
+                                gd = gd - 1;
+                                if gd == 0 {
+                                    p = p + 1;
+                                    break;
+                                }
+                            }
+                            p = p + 1;
+                        }
+                        p = skip_ws(bytes, p);
+                    }
+                    let mut types: [str] = [];
+                    if b_at(bytes, p) == 40 {
+                        let mut pd: int = 0;
+                        let mut q: int = p;
+                        let mut in_str: bool = false;
+                        while q < len(bytes) {
+                            let bc: int = bytes[q];
+                            if in_str {
+                                if bc == 92 { q = q + 1; }
+                                else if bc == 34 {
+                                    in_str = false;
+                                }
+                            } else if bc == 34 {
+                                in_str = true;
+                            } else if bc == 40 {
+                                pd = pd + 1;
+                            } else if bc == 41 {
+                                pd = pd - 1;
+                                if pd == 0 { break; }
+                            }
+                            q = q + 1;
+                        }
+                        let body: str = substr(
+                            source, p + 1, q - p - 1);
+                        let params: [str] = split_params(body);
+                        let mut pi: int = 0;
+                        while pi < len(params) {
+                            push(types,
+                                 param_type(params[pi]));
+                            pi = pi + 1;
+                        }
+                        p = q + 1;
+                    }
+                    p = skip_ws(bytes, p);
+                    let mut ret: str = "void";
+                    if substr(source, p, 2) == "->" {
+                        let rstart: int = skip_ws(
+                            bytes, p + 2);
+                        let mut q2: int = rstart;
+                        let mut rd: int = 0;
+                        while q2 < len(bytes) {
+                            let bc2: int = bytes[q2];
+                            if bc2 == 40 || bc2 == 91
+                                || bc2 == 60 {
+                                rd = rd + 1;
+                            } else if bc2 == 41
+                                || bc2 == 93
+                                || bc2 == 62 {
+                                if rd == 0 { break; }
+                                rd = rd - 1;
+                            } else if rd == 0
+                                && (bc2 == 123
+                                    || bc2 == 59) {
+                                break;
+                            }
+                            q2 = q2 + 1;
+                        }
+                        ret = trim_ws(substr(
+                            source, rstart, q2 - rstart));
+                        // Strip contract clauses.
+                        let clauses: [str] = [
+                            " requires ", " ensures ",
+                            " effect ", " assurance ",
+                            " fails ", " requires\n",
+                            " ensures\n", " effect\n",
+                            " assurance\n", " fails\n"];
+                        let mut ci: int = 0;
+                        while ci < len(clauses) {
+                            let at: int = find_sub(
+                                ret, clauses[ci]);
+                            if at >= 0 {
+                                ret = trim_ws(
+                                    substr(ret, 0, at));
+                            }
+                            ci = ci + 1;
+                        }
+                        p = q2;
+                    }
+                    if is_async {
+                        ret = "Generator<" + ret + ">";
+                    }
+                    let lc: [int] = line_col(source, fn_at);
+                    tests = note_test(
+                        tests, label, nm.text, types, ret,
+                        is_extern, generic, lc[0], lc[1]);
+                    if tests.err != "" { return tests; }
+                    i = p;
+                    continue;
+                }
+            }
+            i = kw.end;
+            continue;
+        }
+        i = i + 1;
+    }
+    return tests;
+}
+
+// ---- harness -------------------------------------------------------
+
+// Rename the first line-start `fn main(` (the old regex
+// ^(\s*fn\s+)main(\s*\(), count 1).
+fn rename_main(source: str) -> str {
+    let bytes: [int] = str_bytes(source);
+    let mut i: int = 0;
+    while i < len(bytes) {
+        let mut j: int = i;
+        while j < len(bytes)
+            && (bytes[j] == 32 || bytes[j] == 9) {
+            j = j + 1;
+        }
+        if substr(source, j, 2) == "fn"
+            && b_ws(b_at(bytes, j + 2)) {
+            let k: int = skip_ws(bytes, j + 2);
+            if substr(source, k, 4) == "main" {
+                let after: int = skip_ws(bytes, k + 4);
+                if b_at(bytes, after) == 40 {
+                    return substr(source, 0, k)
+                        + "__qasida_user_main"
+                        + substr(source, k + 4,
+                                 len(source) - k - 4);
+                }
+            }
+        }
+        while i < len(bytes) && bytes[i] != 10 {
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    return source;
+}
+
+fn harness_source(ctx: Ctx, source: str, tests: Tests,
+                  opts: Opts, replay_minimal: int,
+                  has_replay: bool) -> str {
+    let user_dir: str = path_dir(ctx.path_abs);
+    let bytes: [int] = str_bytes(source);
+    let imports: Imports = scan_imports(source, bytes);
+    let mut body: str = "";
+    let mut pos: int = 0;
+    let mut i: int = 0;
+    while i < len(imports.name) {
+        let local: str = abs_join(user_dir, imports.name[i]);
+        if file_ok(local) {
+            body = body + substr(
+                source, pos, imports.start[i] - pos) + local;
+            pos = imports.end[i];
+        }
+        i = i + 1;
+    }
+    body = body + substr(source, pos, len(source) - pos);
+    body = rename_main(body);
+    let mut out: str = "";
+    let mut any_prop: bool = false;
+    let mut ti: int = 0;
+    while ti < len(tests.name) {
+        if tests.kind[ti] == "prop" { any_prop = true; }
+        ti = ti + 1;
+    }
+    if any_prop && !contains_sub(source, "propcheck_run.fg") {
+        out = out + "import \"propcheck_run.fg\";\n";
+    }
+    out = out + body + "\nfn main() -> int {\n"
+        + "    let a: [str] = args();\n"
+        + "    if len(a) < 1 { return 2; }\n";
+    ti = 0;
+    while ti < len(tests.name) {
+        let name: str = tests.name[ti];
+        out = out + "    if a[0] == \"" + name + "\" {\n";
+        if has_replay {
+            if tests.kind[ti] == "prop"
+                && tests.arity[ti] == 1 {
+                out = out + "        if " + name + "("
+                    + itoa(replay_minimal) + ") {\n"
+                    + "            println(\"QTEST\", \""
+                    + name + "\", 1);\n"
+                    + "        } else {\n"
+                    + "            println(\"QTEST\", \""
+                    + name + "\", 0);\n"
+                    + "        }\n";
+            } else {
+                out = out + "        println(\"QTEST\", \""
+                    + name + "\", 2);\n";
+            }
+        } else if tests.kind[ti] == "test"
+            && tests.ret[ti] == "bool" {
+            out = out + "        if " + name + "() {\n"
+                + "            println(\"QTEST\", \"" + name
+                + "\", 1);\n"
+                + "        } else {\n"
+                + "            println(\"QTEST\", \"" + name
+                + "\", 0);\n"
+                + "        }\n";
+        } else if tests.kind[ti] == "test"
+            && tests.ret[ti] == "int" {
+            out = out + "        let r: int = " + name
+                + "();\n"
+                + "        println(\"QTEST\", \"" + name
+                + "\", r);\n";
+        } else if tests.kind[ti] == "test" {
+            out = out + "        " + name + "();\n"
+                + "        println(\"QTEST\", \"" + name
+                + "\", 1);\n";
+        } else if tests.arity[ti] == 1 {
+            out = out
+                + "        let r: PropResult = "
+                + "pc_for_all_int(" + itoa(opts.seed)
+                + ", " + itoa(opts.trials) + ", "
+                + itoa(opts.lo) + ", " + itoa(opts.hi)
+                + ", " + name + ");\n"
+                + "        if r.passed {\n"
+                + "            println(\"QTEST\", \"" + name
+                + "\", 1, r.trials, 0, 0, 0);\n"
+                + "        } else {\n"
+                + "            println(\"QTEST\", \"" + name
+                + "\", 0, r.trials, r.raw_fail, "
+                + "r.shrunk_fail, r.shrink_steps);\n"
+                + "        }\n";
+        } else {
+            out = out
+                + "        let r: [int] = pc_for_all_pair("
+                + itoa(opts.seed) + ", "
+                + itoa(opts.trials) + ", " + itoa(opts.lo)
+                + ", " + itoa(opts.hi) + ", " + name
+                + ");\n"
+                + "        println(\"QTEST\", \"" + name
+                + "\", r[0], r[1], r[2], r[3], r[4], "
+                + "r[5]);\n";
+        }
+        out = out + "        return 0;\n    }\n";
+        ti = ti + 1;
+    }
+    return out + "    return 2;\n}\n";
+}
+
+// ---- shell callbacks (compiler + selective cache owner) ----------
+
+struct ShellOut {
+    code: int;
+    out: str;
+    err: str;
+}
+
+fn shell_capture(ctx: Ctx, cmd: str, tag: str) -> ShellOut {
+    let out_file: str = ctx.tmp + "." + tag + ".out";
+    let err_file: str = ctx.tmp + "." + tag + ".err";
+    let full: str = cmd + " > " + shell_quote(out_file)
+        + " 2> " + shell_quote(err_file);
+    let code: int = run_command(full);
+    let mut out: str = "";
+    let mut err: str = "";
+    if file_ok(out_file) { out = read_file(out_file); }
+    if file_ok(err_file) { err = read_file(err_file); }
+    return ShellOut { code: code, out: out, err: err };
+}
+
+fn python_env(ctx: Ctx) -> str {
+    return "PYTHONPATH=" + shell_quote(ctx.root) + " "
+        + shell_quote(ctx.python);
+}
+
+// One selective-launcher entry point, printed as JSON/text.
+// The selective implementation is Qasida (selective.fg); this
+// only invokes its launcher, exactly as the old Python code
+// imported selective_tests.
+fn selective_call(ctx: Ctx, snippet: str, a1: str,
+                  a2: str, a3: str, tag: str) -> ShellOut {
+    let cmd: str = python_env(ctx) + " -c "
+        + shell_quote(snippet) + " " + shell_quote(a1)
+        + " " + shell_quote(a2) + " " + shell_quote(a3);
+    return shell_capture(ctx, cmd, tag);
+}
+
+fn core_fingerprint(ctx: Ctx) -> str {
+    let r: ShellOut = selective_call(ctx,
+        "import sys; from forge_lang.selective_tests "
+        + "import core_fingerprint; "
+        + "print(core_fingerprint(sys.argv[1]))",
+        ctx.root, "", "", "corefp");
+    if r.code != 0 { return ""; }
+    return trim_ws(r.out);
+}
+
+fn default_cache_path(ctx: Ctx) -> str {
+    let r: ShellOut = selective_call(ctx,
+        "from forge_lang.selective_tests import "
+        + "default_cache_path; print(default_cache_path())",
+        "", "", "", "defcache");
+    if r.code != 0 { return ""; }
+    return trim_ws(r.out);
+}
+
+// Cached fingerprint for cache_key, "" when absent/unreadable.
+fn cache_lookup(ctx: Ctx, cache_path: str, cache_root: str,
+                cache_key: str) -> str {
+    let r: ShellOut = selective_call(ctx,
+        "import json,sys; from forge_lang.selective_tests "
+        + "import load_cache; "
+        + "print(json.dumps(load_cache(sys.argv[1], "
+        + "sys.argv[2])))",
+        cache_path, cache_root, "", "loadcache");
+    if r.code != 0 { return ""; }
+    // The reply is a flat {key: fingerprint} JSON object.
+    let needle: str = json_quote(cache_key) + ": \"";
+    let at: int = find_sub(r.out, needle);
+    if at < 0 { return ""; }
+    let start: int = at + len(needle);
+    let mut end: int = start;
+    while end < len(r.out) && r.out[end] != "\"" {
+        end = end + 1;
+    }
+    return substr(r.out, start, end - start);
+}
+
+// "" on success, else the error text for the warning line.
+fn cache_save(ctx: Ctx, cache_path: str, cache_root: str,
+              cache_key: str, fingerprint: str) -> str {
+    let r: ShellOut = selective_call(ctx,
+        "import sys; from forge_lang.selective_tests "
+        + "import save_cache; "
+        + "save_cache(sys.argv[1], sys.argv[2], "
+        + "{sys.argv[3].split(chr(10))[0]: "
+        + "sys.argv[3].split(chr(10))[1] or None})",
+        cache_path, cache_root,
+        cache_key + "\n" + fingerprint, "savecache");
+    if r.code == 0 { return ""; }
+    let mut detail: str = trim_ws(r.err);
+    if detail == "" { detail = "exit " + itoa(r.code); }
+    return detail;
+}
+
+// ---- fingerprint ---------------------------------------------------
+
+fn fingerprint(ctx: Ctx, source: str, opts: Opts) -> str {
+    let mut data: [int] = [];
+    data = push_str(data, "user-test v2 seed="
+        + itoa(opts.seed) + " trials=" + itoa(opts.trials)
+        + " lo=" + itoa(opts.lo) + " hi=" + itoa(opts.hi));
+    push(data, 0);
+    let mut seen: [str] = [];
+    let mut queue: [str] = [ctx.path_real];
+    let mut first: bool = true;
+    while len(queue) > 0 {
+        let file_path: str = queue[len(queue) - 1];
+        let mut rest: [str] = [];
+        let mut qi: int = 0;
+        while qi < len(queue) - 1 {
+            push(rest, queue[qi]);
+            qi = qi + 1;
+        }
+        queue = rest;
+        if has_str(seen, file_path) { continue; }
+        push(seen, file_path);
+        data = push_str(data, file_path);
+        push(data, 0);
+        let mut text: str = "";
+        if first && file_path == ctx.path_real {
+            text = source;
+            data = push_bytes(data, read_bytes(file_path));
+        } else if file_ok(file_path) {
+            text = read_file(file_path);
+            data = push_bytes(data, read_bytes(file_path));
+        }
+        first = false;
+        push(data, 0);
+        let imports: Imports = scan_imports(
+            text, str_bytes(text));
+        let mut i: int = 0;
+        while i < len(imports.name) {
+            let imp: str = imports.name[i];
+            let cands: [str] = [
+                abs_join(path_dir(file_path), imp),
+                abs_join(ctx.cwd, imp),
+                join_path(ctx.stdlib, path_base(imp))];
+            let mut ci: int = 0;
+            while ci < len(cands) {
+                if file_ok(cands[ci]) {
+                    push(queue, cands[ci]);
+                    break;
+                }
+                ci = ci + 1;
+            }
+            i = i + 1;
+        }
+    }
+    let pc: str = join_path(ctx.stdlib, "propcheck_run.fg");
+    if file_ok(pc) && !has_str(seen, pc) {
+        data = push_bytes(data, read_bytes(pc));
+    }
+    data = push_str(data, "tool");
+    push(data, 0);
+    if file_ok(ctx.self_path) {
+        data = push_bytes(data, read_bytes(ctx.self_path));
+    }
+    push(data, 0);
+    data = push_str(data, core_fingerprint(ctx));
+    return sha256_hex(data);
+}
+
+// ---- replay tokens ---------------------------------------------------
+
+fn make_token(seed: int, count: int, lo: int, hi: int,
+              minimal: int) -> str {
+    return "qasida-replay:v1:seed=" + itoa(seed)
+        + ":count=" + itoa(count) + ":lo=" + itoa(lo)
+        + ":hi=" + itoa(hi) + ":minimal=" + itoa(minimal);
+}
+
+struct Token {
+    ok: bool;
+    err: str;
+    seed: int;
+    count: int;
+    lo: int;
+    hi: int;
+    minimal: int;
+}
+
+fn parse_int_strict(s: str) -> [int] {
+    // [ok, value]; Python int() shape: optional sign, digits.
+    let t: str = trim_ws(s);
+    if t == "" { return [0, 0]; }
+    let mut i: int = 0;
+    let mut neg: bool = false;
+    if t[0] == "-" { neg = true; i = 1; }
+    else if t[0] == "+" { i = 1; }
+    if i >= len(t) { return [0, 0]; }
+    let mut v: int = 0;
+    while i < len(t) {
+        if !is_digit(t[i]) { return [0, 0]; }
+        v = v * 10 + parse_int(t[i]);
+        i = i + 1;
+    }
+    if neg { v = 0 - v; }
+    return [1, v];
+}
+
+fn parse_token(token: str) -> Token {
+    let mut out: Token = Token {
+        ok: false, err: "", seed: 0, count: 0, lo: 0,
+        hi: 0, minimal: 0
+    };
+    let prefix: str = "qasida-replay:v1:";
+    if !starts_with(token, prefix) {
+        out.err = "not a replay token: '" + token + "'";
+        return out;
+    }
+    let rest: str = substr(token, len(prefix),
+                           len(token) - len(prefix));
+    let parts: [str] = split(rest, ":");
+    let mut seen: [str] = [];
+    let mut i: int = 0;
+    while i < len(parts) {
+        let eq: int = find_sub(parts[i], "=");
+        let mut name: str = parts[i];
+        let mut value: str = "";
+        if eq >= 0 {
+            name = substr(parts[i], 0, eq);
+            value = substr(parts[i], eq + 1,
+                           len(parts[i]) - eq - 1);
+        }
+        let parsed: [int] = parse_int_strict(value);
+        if parsed[0] == 0 {
+            out.err = "invalid literal for int() with "
+                + "base 10: '" + value + "'";
+            return out;
+        }
+        push(seen, name);
+        if name == "seed" { out.seed = parsed[1]; }
+        else if name == "count" { out.count = parsed[1]; }
+        else if name == "lo" { out.lo = parsed[1]; }
+        else if name == "hi" { out.hi = parsed[1]; }
+        else if name == "minimal" {
+            out.minimal = parsed[1];
+        }
+        i = i + 1;
+    }
+    let required: [str] = ["seed", "count", "lo", "hi",
+                           "minimal"];
+    let mut ri: int = 0;
+    while ri < len(required) {
+        if !has_str(seen, required[ri]) {
+            out.err = "replay token missing "
+                + required[ri];
+            return out;
+        }
+        ri = ri + 1;
+    }
+    out.ok = true;
+    return out;
+}
+
+// ---- results and reporting -------------------------------------------
+
+struct Results {
+    name: [str];
+    kind: [str];
+    passed: [bool];
+    has_trials: [bool];
+    trials: [int];
+    has_raw: [bool];
+    raw_pair: [bool];
+    raw_a: [int];
+    raw_b: [int];
+    has_shrunk: [bool];
+    shrunk_pair: [bool];
+    shrunk_a: [int];
+    shrunk_b: [int];
+    has_steps: [bool];
+    steps: [int];
+    token: [str];
+    has_detail: [bool];
+    detail: [str];
+}
+
+fn new_results() -> Results {
+    return Results {
+        name: [], kind: [], passed: [], has_trials: [],
+        trials: [], has_raw: [], raw_pair: [], raw_a: [],
+        raw_b: [], has_shrunk: [], shrunk_pair: [],
+        shrunk_a: [], shrunk_b: [], has_steps: [],
+        steps: [], token: [], has_detail: [], detail: []
+    };
+}
+
+fn push_result(mut r0: Results, name: str, kind: str,
+               passed: bool) -> Results {
+    let mut r: Results = r0;
+    push(r.name, name);
+    push(r.kind, kind);
+    push(r.passed, passed);
+    push(r.has_trials, false);
+    push(r.trials, 0);
+    push(r.has_raw, false);
+    push(r.raw_pair, false);
+    push(r.raw_a, 0);
+    push(r.raw_b, 0);
+    push(r.has_shrunk, false);
+    push(r.shrunk_pair, false);
+    push(r.shrunk_a, 0);
+    push(r.shrunk_b, 0);
+    push(r.has_steps, false);
+    push(r.steps, 0);
+    push(r.token, "");
+    push(r.has_detail, false);
+    push(r.detail, "");
+    return r;
+}
+
+fn last_line(s: str) -> str {
+    let lines: [str] = split(s, "\n");
+    let mut i: int = len(lines) - 1;
+    while i >= 0 {
+        if trim_ws(lines[i]) != "" { return lines[i]; }
+        i = i - 1;
+    }
+    return "";
+}
+
+// Interpret one QTEST run. nums empty means no result line.
+fn interpret(mut r0: Results, tests: Tests, ti: int,
+             nums: [int], detail: str, opts: Opts,
+             replay_minimal: int,
+             has_replay: bool) -> Results {
+    let name: str = tests.name[ti];
+    let kind: str = tests.kind[ti];
+    if len(nums) == 0 {
+        let mut r: Results = push_result(
+            r0, name, kind, false);
+        let at: int = len(r.name) - 1;
+        r.has_detail[at] = true;
+        r.detail[at] = detail;
+        return r;
+    }
+    if has_replay {
+        if nums[0] == 2 {
+            let mut r2: Results = push_result(
+                r0, name, kind, true);
+            let at2: int = len(r2.name) - 1;
+            r2.has_detail[at2] = true;
+            r2.detail[at2] = "not a one-argument "
+                + "property; replay token does not apply";
+            return r2;
+        }
+        let reproduced: bool = nums[0] == 0;
+        let mut r3: Results = push_result(
+            r0, name, kind, reproduced);
+        let at3: int = len(r3.name) - 1;
+        r3.has_trials[at3] = true;
+        r3.trials[at3] = opts.trials;
+        r3.has_shrunk[at3] = true;
+        r3.shrunk_a[at3] = replay_minimal;
+        r3.has_detail[at3] = true;
+        if reproduced {
+            r3.detail[at3] = "replay reproduced the "
+                + "failure";
+        } else {
+            r3.detail[at3] = "replay did NOT reproduce: "
+                + "property passes at minimal="
+                + itoa(replay_minimal);
+        }
+        return r3;
+    }
+    if kind == "test" {
+        let mut passed: bool = nums[0] == 1;
+        if tests.ret[ti] == "int" {
+            passed = nums[0] == 0;
+        }
+        let mut r4: Results = push_result(
+            r0, name, kind, passed);
+        if !passed {
+            let at4: int = len(r4.name) - 1;
+            r4.has_detail[at4] = true;
+            if tests.ret[ti] == "int" {
+                r4.detail[at4] = "returned "
+                    + itoa(nums[0]);
+            } else {
+                r4.detail[at4] = "returned false";
+            }
+        }
+        return r4;
+    }
+    if tests.arity[ti] == 1 {
+        let passed1: bool = nums[0] != 0;
+        let mut r5: Results = push_result(
+            r0, name, kind, passed1);
+        let at5: int = len(r5.name) - 1;
+        r5.has_trials[at5] = true;
+        r5.trials[at5] = nums[1];
+        if !passed1 {
+            r5.has_raw[at5] = true;
+            r5.raw_a[at5] = nums[2];
+            r5.has_shrunk[at5] = true;
+            r5.shrunk_a[at5] = nums[3];
+            r5.has_steps[at5] = true;
+            r5.steps[at5] = nums[4];
+            r5.token[at5] = make_token(
+                opts.seed, opts.trials, opts.lo, opts.hi,
+                nums[3]);
+        }
+        return r5;
+    }
+    let passed2: bool = nums[0] != 0;
+    let mut r6: Results = push_result(
+        r0, name, kind, passed2);
+    let at6: int = len(r6.name) - 1;
+    r6.has_trials[at6] = true;
+    r6.trials[at6] = nums[1];
+    if !passed2 {
+        r6.has_raw[at6] = true;
+        r6.raw_pair[at6] = true;
+        r6.raw_a[at6] = nums[2];
+        r6.raw_b[at6] = nums[3];
+        r6.has_shrunk[at6] = true;
+        r6.shrunk_pair[at6] = true;
+        r6.shrunk_a[at6] = nums[4];
+        r6.shrunk_b[at6] = nums[5];
+        r6.has_detail[at6] = true;
+        r6.detail[at6] = "pair properties get no replay "
+            + "token in v1";
+    }
+    return r6;
+}
+
+fn json_int_or_null(has: bool, v: int) -> str {
+    if has { return itoa(v); }
+    return "null";
+}
+
+fn json_case_or_null(has: bool, pair: bool, a: int,
+                     b: int, pad: str) -> str {
+    if !has { return "null"; }
+    if !pair { return itoa(a); }
+    return "[\n" + pad + "  " + itoa(a) + ",\n" + pad
+        + "  " + itoa(b) + "\n" + pad + "]";
+}
+
+fn json_str_or_null(has: bool, s: str) -> str {
+    if has { return json_quote(s); }
+    return "null";
+}
+
+fn report_json(ctx: Ctx, r: Results, opts: Opts,
+               cached: bool) -> str {
+    let mut passed: int = 0;
+    let mut i: int = 0;
+    while i < len(r.name) {
+        if r.passed[i] { passed = passed + 1; }
+        i = i + 1;
+    }
+    let mut out: str = "{\n  \"file\": "
+        + json_quote(ctx.path) + ",\n  \"ok\": ";
+    if passed == len(r.name) { out = out + "true"; }
+    else { out = out + "false"; }
+    out = out + ",\n  \"cached\": ";
+    if cached { out = out + "true"; }
+    else { out = out + "false"; }
+    out = out + ",\n  \"seed\": " + itoa(opts.seed)
+        + ",\n  \"trials\": " + itoa(opts.trials)
+        + ",\n  \"lo\": " + itoa(opts.lo)
+        + ",\n  \"hi\": " + itoa(opts.hi)
+        + ",\n  \"passed\": " + itoa(passed)
+        + ",\n  \"failed\": "
+        + itoa(len(r.name) - passed)
+        + ",\n  \"results\": [";
+    i = 0;
+    while i < len(r.name) {
+        if i > 0 { out = out + ","; }
+        out = out + "\n    {\n      \"name\": "
+            + json_quote(r.name[i])
+            + ",\n      \"kind\": " + json_quote(r.kind[i])
+            + ",\n      \"status\": ";
+        if r.passed[i] { out = out + "\"pass\""; }
+        else { out = out + "\"fail\""; }
+        out = out + ",\n      \"trials\": "
+            + json_int_or_null(r.has_trials[i], r.trials[i])
+            + ",\n      \"raw_fail\": "
+            + json_case_or_null(r.has_raw[i], r.raw_pair[i],
+                                r.raw_a[i], r.raw_b[i],
+                                "      ")
+            + ",\n      \"shrunk_fail\": "
+            + json_case_or_null(r.has_shrunk[i],
+                                r.shrunk_pair[i],
+                                r.shrunk_a[i],
+                                r.shrunk_b[i], "      ")
+            + ",\n      \"shrink_steps\": "
+            + json_int_or_null(r.has_steps[i], r.steps[i])
+            + ",\n      \"replay_token\": "
+            + json_str_or_null(r.token[i] != "", r.token[i])
+            + ",\n      \"detail\": "
+            + json_str_or_null(r.has_detail[i],
+                               r.detail[i])
+            + "\n    }";
+        i = i + 1;
+    }
+    if len(r.name) > 0 { out = out + "\n  "; }
+    return out + "]\n}";
+}
+
+fn case_text(pair: bool, a: int, b: int) -> str {
+    if pair {
+        return "[" + itoa(a) + ", " + itoa(b) + "]";
+    }
+    return itoa(a);
+}
+
+fn elapsed_text(us: int) -> str {
+    let centis: int = (us + 5000) / 10000;
+    let whole: int = centis / 100;
+    let frac: int = centis % 100;
+    let mut frac_s: str = itoa(frac);
+    if frac < 10 { frac_s = "0" + frac_s; }
+    return itoa(whole) + "." + frac_s;
+}
+
+fn report(ctx: Ctx, r: Results, opts: Opts, cached: bool,
+          elapsed_us: int, has_elapsed: bool,
+          has_replay: bool) {
+    if opts.as_json {
+        println(report_json(ctx, r, opts, cached));
+        return;
+    }
+    let mut passed: int = 0;
+    let mut i: int = 0;
+    while i < len(r.name) {
+        let mut line: str = "FAIL " + r.name[i];
+        if r.passed[i] {
+            line = "PASS " + r.name[i];
+            passed = passed + 1;
+        }
+        if r.kind[i] == "prop" && r.passed[i]
+            && !has_replay {
+            line = line + " (" + itoa(r.trials[i])
+                + " trials, seed " + itoa(opts.seed) + ")";
+        }
+        if r.has_shrunk[i] && !has_replay {
+            line = line + " raw failing case "
+                + case_text(r.raw_pair[i], r.raw_a[i],
+                            r.raw_b[i])
+                + " shrunk to minimal "
+                + case_text(r.shrunk_pair[i],
+                            r.shrunk_a[i],
+                            r.shrunk_b[i]);
+            if r.has_steps[i] {
+                line = line + " (" + itoa(r.steps[i])
+                    + " shrink steps)";
+            }
+        }
+        if r.has_detail[i] {
+            line = line + " [" + r.detail[i] + "]";
+        }
+        println(line);
+        if r.token[i] != "" {
+            println("  replay: qasida test " + ctx.path
+                    + " --replay " + r.token[i]);
+        }
+        i = i + 1;
+    }
+    let mut suffix: str = "";
+    if cached { suffix = " (cached pass, unchanged)"; }
+    if has_elapsed {
+        suffix = suffix + " in "
+            + elapsed_text(elapsed_us) + "s";
+    }
+    println(itoa(passed) + "/" + itoa(len(r.name))
+            + " passed" + suffix);
+}
+
+// ---- running ---------------------------------------------------------
+
+fn cleanup(ctx: Ctx) {
+    let _rc: int = run_command(
+        "rm -rf " + shell_quote(ctx.tmp + ".dir")
+        + " " + shell_quote(ctx.tmp + ".corefp.out")
+        + " " + shell_quote(ctx.tmp + ".corefp.err")
+        + " " + shell_quote(ctx.tmp + ".defcache.out")
+        + " " + shell_quote(ctx.tmp + ".defcache.err")
+        + " " + shell_quote(ctx.tmp + ".loadcache.out")
+        + " " + shell_quote(ctx.tmp + ".loadcache.err")
+        + " " + shell_quote(ctx.tmp + ".savecache.out")
+        + " " + shell_quote(ctx.tmp + ".savecache.err")
+        + " " + shell_quote(ctx.tmp + ".compile.out")
+        + " " + shell_quote(ctx.tmp + ".compile.err")
+        + " " + shell_quote(ctx.tmp + ".run.out")
+        + " " + shell_quote(ctx.tmp + ".run.err"));
+}
+
+fn run_one(ctx: Ctx, exe: str, name: str,
+           timeout: str) -> ShellOut {
+    let mut cmd: str = "";
+    if timeout != "" && timeout != "0"
+        && timeout != "0.0" {
+        cmd = "timeout -k 5 " + timeout + " ";
+    } else {
+        cmd = "timeout -k 5 60 ";
+    }
+    cmd = cmd + shell_quote(exe) + " " + shell_quote(name);
+    return shell_capture(ctx, cmd, "run");
+}
+
+fn parse_qtest(out: str, name: str) -> [int] {
+    let lines: [str] = split(out, "\n");
+    let mut i: int = 0;
+    while i < len(lines) {
+        let parts: [str] = split(trim_ws(lines[i]), " ");
+        let mut clean: [str] = [];
+        let mut pi: int = 0;
+        while pi < len(parts) {
+            if parts[pi] != "" { push(clean, parts[pi]); }
+            pi = pi + 1;
+        }
+        if len(clean) >= 3 && clean[0] == "QTEST"
+            && clean[1] == name {
+            let mut nums: [int] = [];
+            let mut ok: bool = true;
+            let mut ni: int = 2;
+            while ni < len(clean) {
+                let parsed: [int] = parse_int_strict(
+                    clean[ni]);
+                if parsed[0] == 0 { ok = false; break; }
+                push(nums, parsed[1]);
+                ni = ni + 1;
+            }
+            if ok { return nums; }
+            let empty: [int] = [];
+            return empty;
+        }
+        i = i + 1;
+    }
+    let none: [int] = [];
+    return none;
+}
+
+fn run_user_tests(ctx: Ctx, mut opts0: Opts) -> int {
+    let mut opts: Opts = opts0;
+    if opts.hi < opts.lo {
+        return qerr(0, 0, "--hi " + itoa(opts.hi)
+                    + " is below --lo " + itoa(opts.lo));
+    }
+    if opts.trials < 1 {
+        return qerr(0, 0, "--trials must be at least 1");
+    }
+    if !file_ok(ctx.path) {
+        return qerr(0, 0,
+                    "file not found: " + ctx.path);
+    }
+    let source: str = read_file(ctx.path);
+    let tests: Tests = discover(source, ctx.path);
+    if tests.err != "" {
+        return qerr(tests.err_line, tests.err_col,
+                    tests.err);
+    }
+    if opts.list_only {
+        if opts.as_json {
+            let mut out: str = "{\n  \"file\": "
+                + json_quote(ctx.path)
+                + ",\n  \"tests\": [";
+            let mut i: int = 0;
+            while i < len(tests.name) {
+                if i > 0 { out = out + ","; }
+                out = out + "\n    {\n      \"name\": "
+                    + json_quote(tests.name[i])
+                    + ",\n      \"kind\": "
+                    + json_quote(tests.kind[i])
+                    + ",\n      \"arity\": "
+                    + itoa(tests.arity[i])
+                    + ",\n      \"ret\": "
+                    + json_quote(tests.ret[i])
+                    + "\n    }";
+                i = i + 1;
+            }
+            if len(tests.name) > 0 {
+                out = out + "\n  ";
+            }
+            println(out + "]\n}");
+        } else {
+            let mut i2: int = 0;
+            while i2 < len(tests.name) {
+                println(tests.kind[i2] + " "
+                        + tests.name[i2]);
+                i2 = i2 + 1;
+            }
+            println(itoa(len(tests.name))
+                    + " test(s) discovered in "
+                    + ctx.path);
+        }
+        if len(tests.name) > 0 { return 0; }
+        return 1;
+    }
+    if len(tests.name) == 0 {
+        let msg: str = "no test_*/prop_* functions found "
+            + "in " + ctx.path + " (define fn test_x() "
+            + "-> bool or fn prop_x(x: int) -> bool)";
+        if opts.as_json {
+            println("{\n  \"file\": "
+                    + json_quote(ctx.path)
+                    + ",\n  \"ok\": false,\n  \"error\": "
+                    + json_quote(msg)
+                    + ",\n  \"results\": []\n}");
+        } else {
+            eprintln("qasida: " + msg);
+        }
+        return 1;
+    }
+    let mut replay_minimal: int = 0;
+    let mut has_replay: bool = false;
+    if opts.replay != "" {
+        let token: Token = parse_token(opts.replay);
+        if !token.ok { return qerr(0, 0, token.err); }
+        replay_minimal = token.minimal;
+        has_replay = true;
+        opts.seed = token.seed;
+        opts.trials = token.count;
+        opts.lo = token.lo;
+        opts.hi = token.hi;
+        opts.use_cache = false;
+    }
+    let cache_root: str = path_dir(ctx.path_abs);
+    let cache_key: str = "user-test:"
+        + path_base(ctx.path);
+    let mut cache_path: str = opts.cache_path;
+    let mut fp: str = "";
+    if opts.use_cache {
+        if cache_path == "" {
+            cache_path = default_cache_path(ctx);
+        }
+        fp = fingerprint(ctx, source, opts);
+        if cache_path != ""
+            && cache_lookup(ctx, cache_path, cache_root,
+                            cache_key) == fp
+            && fp != "" {
+            let mut results: Results = new_results();
+            let mut i3: int = 0;
+            while i3 < len(tests.name) {
+                results = push_result(
+                    results, tests.name[i3],
+                    tests.kind[i3], true);
+                let at: int = len(results.name) - 1;
+                if tests.kind[i3] == "prop" {
+                    results.has_trials[at] = true;
+                    results.trials[at] = opts.trials;
+                }
+                results.has_detail[at] = true;
+                results.detail[at] = "cached";
+                i3 = i3 + 1;
+            }
+            report(ctx, results, opts, true, 0, false,
+                   has_replay);
+            cleanup(ctx);
+            return 0;
+        }
+    }
+    let harness: str = harness_source(
+        ctx, source, tests, opts, replay_minimal,
+        has_replay);
+    let started: int = clock_micros();
+    let dir: str = ctx.tmp + ".dir";
+    let _mk: bool = mkdir_p(dir);
+    let src_path: str = dir + "/qasida_user_tests.fg";
+    let exe: str = dir + "/prog";
+    if !write_file(src_path, harness) {
+        cleanup(ctx);
+        return qerr(0, 0, "could not write harness "
+                    + src_path);
+    }
+    let compile_cmd: str = python_env(ctx)
+        + " -c " + shell_quote(
+            "import sys; from forge_lang.cli import "
+            + "main; raise SystemExit(main(sys.argv[1:]))")
+        + " build " + shell_quote(src_path)
+        + " --mode safe -o " + shell_quote(exe);
+    let compiled: ShellOut = shell_capture(
+        ctx, compile_cmd, "compile");
+    if compiled.code != 0 || !file_ok(exe) {
+        let mut detail: str = trim_ws(compiled.err);
+        if detail == "" {
+            detail = trim_ws(compiled.out);
+        }
+        if starts_with(detail, "qasida: error: ") {
+            detail = substr(detail, 15,
+                            len(detail) - 15);
+        }
+        if detail == "" {
+            detail = "harness compile failed (exit "
+                + itoa(compiled.code) + ")";
+        }
+        cleanup(ctx);
+        return qerr(0, 0, detail);
+    }
+    let mut results2: Results = new_results();
+    let mut ti: int = 0;
+    while ti < len(tests.name) {
+        let run: ShellOut = run_one(
+            ctx, exe, tests.name[ti], opts.timeout);
+        let nums: [int] = parse_qtest(
+            run.out, tests.name[ti]);
+        let mut detail2: str = "";
+        if len(nums) == 0 {
+            if run.code == 124 {
+                let mut t: str = opts.timeout;
+                if t == "" || t == "0" || t == "0.0" {
+                    t = "60";
+                }
+                detail2 = "timed out after " + t + "s";
+            } else {
+                detail2 = trim_ws(run.err);
+                if detail2 == "" {
+                    detail2 = trim_ws(run.out);
+                }
+                if detail2 == "" {
+                    detail2 = "exit " + itoa(run.code);
+                }
+                detail2 = last_line(detail2);
+                if detail2 == "" { detail2 = "crashed"; }
+            }
+        }
+        results2 = interpret(
+            results2, tests, ti, nums, detail2, opts,
+            replay_minimal, has_replay);
+        ti = ti + 1;
+    }
+    let mut ok: bool = true;
+    let mut ri: int = 0;
+    while ri < len(results2.name) {
+        if !results2.passed[ri] { ok = false; }
+        ri = ri + 1;
+    }
+    if opts.use_cache && fp != "" && cache_path != "" {
+        let mut value: str = "";
+        if ok { value = fp; }
+        let err: str = cache_save(
+            ctx, cache_path, cache_root, cache_key, value);
+        if err != "" {
+            eprintln("warning: could not write test "
+                     + "cache: " + err);
+        }
+    }
+    let elapsed: int = clock_micros() - started;
+    report(ctx, results2, opts, false, elapsed, true,
+           has_replay);
+    cleanup(ctx);
+    if ok { return 0; }
+    return 1;
+}
+
+// ---- internal argv ---------------------------------------------------
+
+fn arg_at(argv: [str], i: int) -> str {
+    if i < 0 || i >= len(argv) { return ""; }
+    return argv[i];
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut ctx: Ctx = new_ctx();
+    let mut opts: Opts = new_opts();
+    let mut cmd: str = "run";
+    let mut label: str = "";
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        let v: str = arg_at(argv, i + 1);
+        if a == "--cmd" { cmd = v; i = i + 2; }
+        else if a == "--root" { ctx.root = v; i = i + 2; }
+        else if a == "--python" {
+            ctx.python = v; i = i + 2;
+        } else if a == "--cwd" { ctx.cwd = v; i = i + 2; }
+        else if a == "--tmp" { ctx.tmp = v; i = i + 2; }
+        else if a == "--stdlib" {
+            ctx.stdlib = v; i = i + 2;
+        } else if a == "--self" {
+            ctx.self_path = v; i = i + 2;
+        } else if a == "--path" {
+            ctx.path = v; i = i + 2;
+        } else if a == "--path-abs" {
+            ctx.path_abs = v; i = i + 2;
+        } else if a == "--path-real" {
+            ctx.path_real = v; i = i + 2;
+        } else if a == "--label" { label = v; i = i + 2; }
+        else if a == "--seed" {
+            opts.seed = parse_int(v); i = i + 2;
+        } else if a == "--trials" {
+            opts.trials = parse_int(v); i = i + 2;
+        } else if a == "--lo" {
+            opts.lo = parse_int(v); i = i + 2;
+        } else if a == "--hi" {
+            opts.hi = parse_int(v); i = i + 2;
+        } else if a == "--json" {
+            opts.as_json = v == "1"; i = i + 2;
+        } else if a == "--cache" {
+            opts.cache_path = v; i = i + 2;
+        } else if a == "--use-cache" {
+            opts.use_cache = v == "1"; i = i + 2;
+        } else if a == "--timeout" {
+            opts.timeout = v; i = i + 2;
+        } else if a == "--replay" {
+            opts.replay = v; i = i + 2;
+        } else if a == "--list" {
+            opts.list_only = v == "1"; i = i + 2;
+        } else {
+            eprintln("usage: user_tests --root R "
+                     + "--python PY --cwd D --tmp PREFIX "
+                     + "--stdlib DIR --self FG --path FILE "
+                     + "--path-abs FILE --path-real FILE "
+                     + "[--cmd run|discover] [options]");
+            return 2;
+        }
+    }
+    if ctx.root == "" { ctx.root = "."; }
+    if ctx.tmp == "" { ctx.tmp = "/tmp/qasida-user-tests"; }
+    if ctx.path_abs == "" { ctx.path_abs = ctx.path; }
+    if ctx.path_real == "" { ctx.path_real = ctx.path_abs; }
+    if cmd == "discover" {
+        if label == "" { label = ctx.path; }
+        if !file_ok(ctx.path) {
+            return qerr(0, 0,
+                        "file not found: " + ctx.path);
+        }
+        let source: str = read_file(ctx.path);
+        let tests: Tests = discover(source, label);
+        if tests.err != "" {
+            return qerr(tests.err_line, tests.err_col,
+                        tests.err);
+        }
+        let mut out: str = "[";
+        let mut ti: int = 0;
+        while ti < len(tests.name) {
+            if ti > 0 { out = out + ", "; }
+            out = out + "{\"name\": "
+                + json_quote(tests.name[ti])
+                + ", \"kind\": "
+                + json_quote(tests.kind[ti])
+                + ", \"arity\": " + itoa(tests.arity[ti])
+                + ", \"ret\": "
+                + json_quote(tests.ret[ti]) + "}";
+            ti = ti + 1;
+        }
+        println(out + "]");
+        return 0;
+    }
+    if cmd != "run" {
+        eprintln("usage: user_tests --cmd run|discover");
+        return 2;
+    }
+    return run_user_tests(ctx, opts);
+}

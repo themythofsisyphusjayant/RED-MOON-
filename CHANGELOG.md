@@ -8,6 +8,38 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- User-program tests (`qasida test <file.fg>`) are now
+  implemented in Qasida
+  (`forge_lang/tools_qasida/user_tests.fg`, shipped as
+  package data): test_*/prop_* discovery and signature
+  validation, harness generation (user main renamed, local
+  imports absolutised), safe-mode harness compile, per-test
+  process runs with timeouts, property shrink reporting,
+  replay tokens, the content fingerprint, the selective
+  pass-cache decision, and text/JSON reporting live in the
+  Qasida program, built and cached via the shared bootstrap
+  launcher. `forge_lang/user_tests.py` shrinks 403 to 89
+  lines: a thin launcher (the named Python exception, no
+  user-test logic) forwarding path/root/cwd/stdlib/tmp/
+  Python/options; net 314 fewer Python lines. The cache file
+  stays owned by the selective tool (also Qasida): load/save,
+  default path, and the core fingerprint are read through
+  its launcher entry points. Parity:
+  `tests/test_user_test_cmd_v1.py` passes unchanged, and
+  `tests/test_user_tests_qasida_v1.py` (17/17) plus
+  `tests/user_tests_parity.fg` pin discovery shapes and
+  rejections, local-import absolutisation, fingerprint
+  invalidation on imported-file edits, timeout, and
+  replay/range errors. Fingerprint composition bumps to
+  version 2 (normalised absolute import paths, this tool's
+  own bytes included; v1 entries simply do not match and
+  rerun). Limits: discovery is a lexical top-level scan, so
+  a syntactically invalid file can `--list` and then fail at
+  harness compile with the compiler's real error; per-test
+  timeout uses the external `timeout` command (a test
+  exiting 124 itself is reported as a timeout, still a
+  failure, never cached).
+
 - Selective test running is now implemented in Qasida
   (`forge_lang/tools_qasida/selective.fg`, shipped as package
   data): discovery, dependency extraction, the core-import

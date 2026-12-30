@@ -1,0 +1,174 @@
+// Parity test for the Qasida user-tests implementation, in
+// Qasida.
+//
+// Run by tests/test_user_tests_qasida_v1.py (the minimal
+// harness exception: it builds the user-tests program and
+// this test, then checks discovery/list/error behaviour on
+// fixture files written here).
+//
+// Args: <user-tests-binary> <fixture-dir> <repo-root>
+//       <python> <stdlib-dir> <self-fg>
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if s[i] == sub[0] && substr(s, i, len(sub)) == sub {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) < 6 {
+        eprintln("usage: user_tests_parity <bin> <dir> "
+                 + "<root> <python> <stdlib> <self>");
+        return 2;
+    }
+    let bin: str = argv[0];
+    let dir: str = argv[1];
+    let root: str = argv[2];
+    let python: str = argv[3];
+    let stdlib: str = argv[4];
+    let self_fg: str = argv[5];
+    let mut fails: int = 0;
+
+    let prog: str = dir + "/prog.fg";
+    let _w1: bool = write_file(prog,
+        "// fn test_in_comment() -> bool { return false; }\n"
+        + "fn helper() -> int { return 1; }\n"
+        + "fn test_ok() -> bool { return helper() == 1; }\n"
+        + "fn test_void() { assert(true, \"x\"); }\n"
+        + "fn prop_small(x: int) -> bool "
+        + "{ return x >= 0; }\n"
+        + "fn prop_pair(a: int, b: int) -> bool "
+        + "{ return a + b >= 0; }\n"
+        + "fn main() -> int { return 0; }\n");
+    let prefix: str = shell_quote(bin)
+        + " --root " + shell_quote(root)
+        + " --python " + shell_quote(python)
+        + " --cwd " + shell_quote(dir)
+        + " --tmp " + shell_quote(dir + "/parity-tmp")
+        + " --stdlib " + shell_quote(stdlib)
+        + " --self " + shell_quote(self_fg)
+        + " --path " + shell_quote(prog)
+        + " --path-abs " + shell_quote(prog)
+        + " --path-real " + shell_quote(prog);
+
+    // Discovery: order, kinds, arity, comment ignored.
+    let out1: str = dir + "/discover.txt";
+    let rc1: int = run_command(
+        prefix + " --cmd discover > " + shell_quote(out1));
+    let disc: str = read_file(out1);
+    fails = fails + check("discover exit 0", rc1 == 0);
+    fails = fails + check(
+        "discover finds test_ok",
+        contains(disc, "\"name\": \"test_ok\""));
+    fails = fails + check(
+        "discover ignores comment",
+        !contains(disc, "test_in_comment"));
+    fails = fails + check(
+        "discover pair arity 2",
+        contains(disc, "\"name\": \"prop_pair\", "
+                 + "\"kind\": \"prop\", \"arity\": 2"));
+
+    // --list text and JSON.
+    let out2: str = dir + "/list.txt";
+    let rc2: int = run_command(
+        prefix + " --cmd run --list 1 --json 0 "
+        + "--use-cache 0 > " + shell_quote(out2));
+    let list_out: str = read_file(out2);
+    fails = fails + check("list exit 0", rc2 == 0);
+    fails = fails + check(
+        "list summary",
+        contains(list_out,
+                 "4 test(s) discovered in " + prog));
+    let out3: str = dir + "/list.json";
+    let rc3: int = run_command(
+        prefix + " --cmd run --list 1 --json 1 "
+        + "--use-cache 0 > " + shell_quote(out3));
+    let list_json: str = read_file(out3);
+    fails = fails + check("list json exit 0", rc3 == 0);
+    fails = fails + check(
+        "list json shape",
+        contains(list_json, "\"tests\": [")
+        && contains(list_json, "\"ret\": \"void\""));
+
+    // Bad signature: QERR protocol, exit 3, named shapes.
+    let bad: str = dir + "/bad.fg";
+    let _w2: bool = write_file(bad,
+        "fn prop_bad(x: str) -> bool { return true; }\n");
+    let out4: str = dir + "/bad.txt";
+    let err4: str = dir + "/bad.err";
+    let rc4: int = run_command(
+        shell_quote(bin)
+        + " --root " + shell_quote(root)
+        + " --python " + shell_quote(python)
+        + " --cwd " + shell_quote(dir)
+        + " --tmp " + shell_quote(dir + "/parity-tmp2")
+        + " --stdlib " + shell_quote(stdlib)
+        + " --self " + shell_quote(self_fg)
+        + " --path " + shell_quote(bad)
+        + " --path-abs " + shell_quote(bad)
+        + " --path-real " + shell_quote(bad)
+        + " --cmd run --use-cache 0 > "
+        + shell_quote(out4) + " 2> " + shell_quote(err4));
+    let bad_err: str = read_file(err4);
+    fails = fails + check("bad signature exit 3", rc4 == 3);
+    fails = fails + check(
+        "bad signature QERR",
+        contains(bad_err, "QERR\t1\t1\t")
+        && contains(bad_err, "prop_bad must be"));
+
+    // Bad replay token and --hi below --lo are QERR too.
+    let err5: str = dir + "/replay.err";
+    let rc5: int = run_command(
+        prefix + " --cmd run --use-cache 0 "
+        + "--replay not-a-token > /dev/null 2> "
+        + shell_quote(err5));
+    fails = fails + check("bad replay exit 3", rc5 == 3);
+    fails = fails + check(
+        "bad replay message",
+        contains(read_file(err5),
+                 "not a replay token: 'not-a-token'"));
+    let err6: str = dir + "/range.err";
+    let rc6: int = run_command(
+        prefix + " --cmd run --use-cache 0 "
+        + "--lo 10 --hi 5 > /dev/null 2> "
+        + shell_quote(err6));
+    fails = fails + check("hi below lo exit 3", rc6 == 3);
+    fails = fails + check(
+        "hi below lo message",
+        contains(read_file(err6),
+                 "--hi 5 is below --lo 10"));
+
+    if fails == 0 {
+        println("user_tests_parity: all checks passed");
+        return 0;
+    }
+    println("user_tests_parity: failures above");
+    return 1;
+}
