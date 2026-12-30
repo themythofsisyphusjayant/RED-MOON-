@@ -70,13 +70,13 @@ Promises:   requires = caller's promise, ensures = callee's promise about
             witness. Dump: check --dump-contracts/-effects/-capabilities/
             -assurance. Authority: check --capability-diff OLD NEW flags
             growth; check --untrusted flags untrusted data reaching a sink.
-
 Stdlib:     import "result.fg";  ({n} modules in forge_lang/stdlib/)
             Before writing a helper, check `qasida signatures <module>`
             or specs/stdlib.md. Derive: import "srcgen.fg";
             sg_derive_all_text -> Name_to_json/from_json (Result, named
             errors, nested/array), eq/debug, try_from_cli (strict).
-
+            JSON: json.fg json_get_num/int/str/bool (+ *_path) ->
+            Result<T, str>, named errors; json_get deprecated.
 Limits:     contracts/effects/assurance are top-level-only in v1;
             big32/WASM/CUDA reject some features by name; hosted stdlib
             imports resolve relative to the current directory (run from
