@@ -1,0 +1,197 @@
+// Top-500 unicode extension: unicode2 v1 (tests/test_unicode2_v1.fg).
+// ASCII-only whole-string case conversion, title case, swap case,
+// alpha/alnum predicates (single char and whole string), character-class
+// counters, and strip-non-alnum, in forge_lang/stdlib/unicode2.fg, built
+// on unicode.fg's single-char predicates (uni_is_upper / uni_is_lower /
+// uni_is_digit / uni_to_upper / uni_to_lower).
+// Every expected value was hand-computed before the first Qasida run:
+// "Qasida 3.0 Rocks!" upper is "QASIDA 3.0 ROCKS!", lower is
+// "qasida 3.0 rocks!", swap is "qASIDA 3.0 rOCKS!" (each letter flips,
+// digits/punctuation/space unchanged), title of "hello WORLD foo" is
+// "Hello World Foo", alpha count is 11 (Qasida 6 + Rocks 5), digit count
+// is 2 (3 and 0), strip-non-alnum is "Qasida30Rocks" (spaces, '.' and '!'
+// removed). Empty string is false for both whole-string predicates.
+// fmt is NEVER run in place here: it strips // comments, so fmt and
+// fmt --check run on temp copies only, and the real files are verified
+// byte-identical afterwards.
+//
+// Converted from tests/test_unicode2_v1.py (227 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, compiler choice, and assertions, run by
+// the second-generation stdlib entry point
+// (mt_run_stdlib2, mode 18) of the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_unicode2_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_unicode2_v1() -> bool {
+    return mt_run_stdlib2(
+        "unicode2", "examples/unicode2_demo.fg",
+        "upper:\n"
+        + "QASIDA 3.0 ROCKS!\n"
+        + "lower:\n"
+        + "qasida 3.0 rocks!\n"
+        + "title:\n"
+        + "Hello World Foo\n"
+        + "swap:\n"
+        + "qASIDA 3.0 rOCKS!\n"
+        + "is-alpha a:\n"
+        + "true\n"
+        + "is-alpha 5:\n"
+        + "false\n"
+        + "is-alnum 5:\n"
+        + "true\n"
+        + "is-alnum !:\n"
+        + "false\n"
+        + "is-alpha-str empty:\n"
+        + "false\n"
+        + "is-alpha-str Abc:\n"
+        + "true\n"
+        + "is-alpha-str Ab1:\n"
+        + "false\n"
+        + "is-alnum-str empty:\n"
+        + "false\n"
+        + "is-alnum-str Ab12:\n"
+        + "true\n"
+        + "is-alnum-str Ab 1:\n"
+        + "false\n"
+        + "count-alpha:\n"
+        + "11\n"
+        + "count-digits:\n"
+        + "2\n"
+        + "strip:\n"
+        + "Qasida30Rocks\n",
+        [
+        "upper/lower incl. empty and punctuation unchanged",
+        "title case incl. double space, leading space, empty",
+        "swap case incl. digits unchanged and empty",
+        "single-char alpha/alnum predicates",
+        "whole-string predicates incl. empty is false",
+        "counters incl. empty and mixed",
+        "strip-non-alnum incl. empty and all-punctuation",
+        "round-trips: lower(upper(x)) and swap(swap(x))"
+    ],
+        [
+        "import \"unicode2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(u2_to_upper(\"Qasida 3.0 Rocks!\"));\n"
+            + "  println(u2_to_lower(\"Qasida 3.0 Rocks!\"));\n"
+            + "  println(\"[\" + u2_to_upper(\"\") + \"]\");\n"
+            + "  println(u2_to_lower(\"ABC123!@#\"));\n"
+            + "  println(u2_to_upper(\"abc123!@#\"));\n"
+            + "}\n",
+        "import \"unicode2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(u2_title_case(\"hello WORLD foo\"));\n"
+            + "  println(u2_title_case(\"hello  world\"));\n"
+            + "  println(u2_title_case(\" hello\"));\n"
+            + "  println(\"[\" + u2_title_case(\"\") + \"]\");\n"
+            + "  println(u2_title_case(\"a\"));\n"
+            + "}\n",
+        "import \"unicode2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(u2_swap_case(\"Qasida 3.0 Rocks!\"));\n"
+            + "  println(u2_swap_case(\"ABCxyz123\"));\n"
+            + "  println(\"[\" + u2_swap_case(\"\") + \"]\");\n"
+            + "}\n",
+        "import \"unicode2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(u2_is_alpha(\"a\"));\n"
+            + "  println(u2_is_alpha(\"Z\"));\n"
+            + "  println(u2_is_alpha(\"5\"));\n"
+            + "  println(u2_is_alpha(\"!\"));\n"
+            + "  println(u2_is_alnum(\"5\"));\n"
+            + "  println(u2_is_alnum(\"b\"));\n"
+            + "  println(u2_is_alnum(\"!\"));\n"
+            + "  println(u2_is_alnum(\" \"));\n"
+            + "}\n",
+        "import \"unicode2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(u2_is_alpha_str(\"\"));\n"
+            + "  println(u2_is_alpha_str(\"Abc\"));\n"
+            + "  println(u2_is_alpha_str(\"Ab1\"));\n"
+            + "  println(u2_is_alpha_str(\"Ab c\"));\n"
+            + "  println(u2_is_alnum_str(\"\"));\n"
+            + "  println(u2_is_alnum_str(\"Ab12\"));\n"
+            + "  println(u2_is_alnum_str(\"Ab 1\"));\n"
+            + "  println(u2_is_alnum_str(\"!\"));\n"
+            + "}\n",
+        "import \"unicode2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(u2_count_alpha(\"Qasida 3.0 Rocks!\"));\n"
+            + "  println(u2_count_digits(\"Qasida 3.0 Rocks!\"));\n"
+            + "  println(u2_count_alpha(\"\"));\n"
+            + "  println(u2_count_digits(\"\"));\n"
+            + "  println(u2_count_alpha(\"a1b2c3\"));\n"
+            + "  println(u2_count_digits(\"a1b2c3\"));\n"
+            + "}\n",
+        "import \"unicode2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(u2_strip_non_alnum(\"Qasida 3.0 Rocks!\"));\n"
+            + "  println(u2_strip_non_alnum(\"a-b_c d!\"));\n"
+            + "  println(\"[\" + u2_strip_non_alnum(\"\") + \"]\");\n"
+            + "  println(\"[\" + u2_strip_non_alnum(\"!!! \") + \"]\");\n"
+            + "}\n",
+        "import \"unicode2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(u2_to_lower(u2_to_upper(\"Mixed Case 9\")));\n"
+            + "  println(u2_swap_case(u2_swap_case(\"AbC 123\")));\n"
+            + "  println(u2_title_case(u2_to_lower(\"HELLO world\")));\n"
+            + "}\n"
+    ],
+        [
+        "QASIDA 3.0 ROCKS!\n"
+            + "qasida 3.0 rocks!\n"
+            + "[]\n"
+            + "abc123!@#\n"
+            + "ABC123!@#\n",
+        "Hello World Foo\n"
+            + "Hello  World\n"
+            + " Hello\n"
+            + "[]\n"
+            + "A\n",
+        "qASIDA 3.0 rOCKS!\n"
+            + "abcXYZ123\n"
+            + "[]\n",
+        "true\n"
+            + "true\n"
+            + "false\n"
+            + "false\n"
+            + "true\n"
+            + "true\n"
+            + "false\n"
+            + "false\n",
+        "false\n"
+            + "true\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "true\n"
+            + "false\n"
+            + "false\n",
+        "11\n"
+            + "2\n"
+            + "0\n"
+            + "0\n"
+            + "3\n"
+            + "3\n",
+        "Qasida30Rocks\n"
+            + "abcd\n"
+            + "[]\n"
+            + "[]\n",
+        "mixed case 9\n"
+            + "AbC 123\n"
+            + "Hello World\n"
+    ],
+        [
+        "forge_lang/stdlib/unicode2.fg",
+        "examples/unicode2_demo.fg"
+    ], 18);
+}
+
+fn main() -> int {
+    if test_unicode2_v1() { return 0; }
+    return 1;
+}

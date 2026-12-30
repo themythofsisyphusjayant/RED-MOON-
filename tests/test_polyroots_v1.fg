@@ -1,0 +1,190 @@
+// Top-500 roadmap item 11 extension: polyroots (tests/test_polyroots_v1.fg).
+// Bisection + Newton root finding, derivative, sign-change counting and the
+// closed-form quadratic solver in forge_lang/stdlib/polyroots.fg.
+// Every expected value was hand-computed with a plain-Python reference
+// implementation before the first Qasida run (sqrt(2) = 1.41421356...,
+// x^2-5x+6 roots 2 and 3, x^3-2x sign-change counts 3 for both n=8 and n=5,
+// bisect with max_iter=1 on [1,2] returns 1.25 (one step: mid 1.5,
+// f(1.5)=+0.25, bracket becomes [1, 1.5], return (1+1.5)/2).
+//
+// NOTE on fmt: `forge.py fmt` strips ALL `//` comments, so it must never run
+// on the real files. The fmt checks below run fmt only on TEMP COPIES and
+// verify the second fmt is a no-op (idempotent) and the formatted demo still
+// prints the same stdout.
+//
+// Converted from tests/test_polyroots_v1.py (230 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, compiler choice, and assertions, run by
+// the second-generation stdlib entry point
+// (mt_run_stdlib2, mode 14) of the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_polyroots_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_polyroots_v1() -> bool {
+    return mt_run_stdlib2(
+        "polyroots", "examples/polyroots_demo.fg",
+        "bisect sqrt2:\n"
+        + "1.41421\n"
+        + "newton sqrt2:\n"
+        + "1.41421\n"
+        + "quadratic x^2-5x+6:\n"
+        + "2\n"
+        + "2\n"
+        + "3\n"
+        + "quadratic x^2+1 roots:\n"
+        + "0\n"
+        + "sign changes x^3-2x:\n"
+        + "3\n"
+        + "deriv [1,2,3]:\n"
+        + "2\n"
+        + "6\n"
+        + "bisect no bracket ok:\n"
+        + "false\n"
+        + "bisect no bracket value:\n"
+        + "2\n",
+        [
+        "bisect sqrt2, bisect_ok, max_iter=1 returns 1.25",
+        "newton sqrt2, zero-derivative guard, max_iter=0",
+        "quadratic: two roots, none, linear fallback, degenerate, double root",
+        "deriv: quadratic, constant, x^2",
+        "sign changes: n=8, n=5 (exact zero), x^2-2, constant, n=1",
+        "bisect_ok: endpoint root, no bracket returns lo",
+        "bisect + newton on cubic x^3-2x, newton_ok on result",
+        "quadratic with negative a sorts ascending; 2x^2-8"
+    ],
+        [
+        "import \"polyroots.fg\";\n"
+            + "fn main() {\n"
+            + "  println(pr_bisect([-2.0, 0.0, 1.0], 1.0, 2.0, 0.000000001, 100));\n"
+            + "  println(pr_bisect_ok([-2.0, 0.0, 1.0], 1.0, 2.0));\n"
+            + "  println(pr_bisect([-2.0, 0.0, 1.0], 1.0, 2.0, 0.000000001, 1));\n"
+            + "}\n",
+        "import \"polyroots.fg\";\n"
+            + "fn main() {\n"
+            + "  println(pr_newton([-2.0, 0.0, 1.0], 1.0, 0.000000001, 100));\n"
+            + "  println(pr_newton_ok([-2.0, 0.0, 1.0], pr_newton([-2.0, 0.0, 1.0], 1.0, 0.000000001, 100), 0.000000001));\n"
+            + "  println(pr_newton([-2.0, 0.0, 1.0], 0.0, 0.000000001, 100));\n"
+            + "  println(pr_newton_ok([-2.0, 0.0, 1.0], 0.0, 0.000000001));\n"
+            + "  println(pr_newton([-2.0, 0.0, 1.0], 1.0, 0.000000001, 0));\n"
+            + "}\n",
+        "import \"polyroots.fg\";\n"
+            + "fn main() {\n"
+            + "  let r1: [float] = pr_solve_quadratic(1.0, -5.0, 6.0);\n"
+            + "  println(len(r1));\n"
+            + "  println(r1[0]);\n"
+            + "  println(r1[1]);\n"
+            + "  let r2: [float] = pr_solve_quadratic(1.0, 0.0, 1.0);\n"
+            + "  println(len(r2));\n"
+            + "  let r3: [float] = pr_solve_quadratic(0.0, 2.0, -4.0);\n"
+            + "  println(len(r3));\n"
+            + "  println(r3[0]);\n"
+            + "  let r4: [float] = pr_solve_quadratic(0.0, 0.0, 5.0);\n"
+            + "  println(len(r4));\n"
+            + "  let r5: [float] = pr_solve_quadratic(1.0, -2.0, 1.0);\n"
+            + "  println(len(r5));\n"
+            + "  println(r5[0]);\n"
+            + "}\n",
+        "import \"polyroots.fg\";\n"
+            + "fn main() {\n"
+            + "  let d1: [float] = pr_deriv([1.0, 2.0, 3.0]);\n"
+            + "  println(len(d1));\n"
+            + "  println(d1[0]);\n"
+            + "  println(d1[1]);\n"
+            + "  let d2: [float] = pr_deriv([5.0]);\n"
+            + "  println(len(d2));\n"
+            + "  let d3: [float] = pr_deriv([0.0, 0.0, 1.0]);\n"
+            + "  println(len(d3));\n"
+            + "  println(d3[0]);\n"
+            + "  println(d3[1]);\n"
+            + "}\n",
+        "import \"polyroots.fg\";\n"
+            + "fn main() {\n"
+            + "  println(pr_count_sign_changes([0.0, -2.0, 0.0, 1.0], -2.0, 2.0, 8));\n"
+            + "  println(pr_count_sign_changes([0.0, -2.0, 0.0, 1.0], -2.0, 2.0, 5));\n"
+            + "  println(pr_count_sign_changes([-2.0, 0.0, 1.0], 0.0, 2.0, 3));\n"
+            + "  println(pr_count_sign_changes([1.0], -1.0, 1.0, 5));\n"
+            + "  println(pr_count_sign_changes([0.0, -2.0, 0.0, 1.0], -2.0, 2.0, 1));\n"
+            + "}\n",
+        "import \"polyroots.fg\";\n"
+            + "fn main() {\n"
+            + "  println(pr_bisect_ok([0.0, 1.0], 0.0, 1.0));\n"
+            + "  println(pr_bisect([0.0, 1.0], 0.0, 1.0, 0.000000001, 100));\n"
+            + "  println(pr_bisect_ok([-2.0, 0.0, 1.0], 2.0, 3.0));\n"
+            + "  println(pr_bisect([-2.0, 0.0, 1.0], 2.0, 3.0, 0.000000001, 100));\n"
+            + "}\n",
+        "import \"polyroots.fg\";\n"
+            + "fn main() {\n"
+            + "  println(pr_bisect([0.0, -2.0, 0.0, 1.0], 1.0, 2.0, 0.000000001, 100));\n"
+            + "  let xn: float = pr_newton([0.0, -2.0, 0.0, 1.0], 2.0, 0.000000001, 100);\n"
+            + "  println(xn);\n"
+            + "  println(pr_newton_ok([0.0, -2.0, 0.0, 1.0], xn, 0.000000001));\n"
+            + "}\n",
+        "import \"polyroots.fg\";\n"
+            + "fn main() {\n"
+            + "  let r: [float] = pr_solve_quadratic(-1.0, 5.0, -6.0);\n"
+            + "  println(len(r));\n"
+            + "  println(r[0]);\n"
+            + "  println(r[1]);\n"
+            + "  let r2: [float] = pr_solve_quadratic(2.0, 0.0, -8.0);\n"
+            + "  println(len(r2));\n"
+            + "  println(r2[0]);\n"
+            + "  println(r2[1]);\n"
+            + "}\n"
+    ],
+        [
+        "1.41421\n"
+            + "true\n"
+            + "1.25\n",
+        "1.41421\n"
+            + "true\n"
+            + "0\n"
+            + "false\n"
+            + "1\n",
+        "2\n"
+            + "2\n"
+            + "3\n"
+            + "0\n"
+            + "1\n"
+            + "2\n"
+            + "0\n"
+            + "1\n"
+            + "1\n",
+        "2\n"
+            + "2\n"
+            + "6\n"
+            + "0\n"
+            + "2\n"
+            + "0\n"
+            + "2\n",
+        "3\n"
+            + "3\n"
+            + "1\n"
+            + "0\n"
+            + "0\n",
+        "true\n"
+            + "0\n"
+            + "false\n"
+            + "2\n",
+        "1.41421\n"
+            + "1.41421\n"
+            + "true\n",
+        "2\n"
+            + "2\n"
+            + "3\n"
+            + "2\n"
+            + "-2\n"
+            + "2\n"
+    ],
+        [
+        "forge_lang/stdlib/polyroots.fg",
+        "examples/polyroots_demo.fg"
+    ], 14);
+}
+
+fn main() -> int {
+    if test_polyroots_v1() { return 0; }
+    return 1;
+}

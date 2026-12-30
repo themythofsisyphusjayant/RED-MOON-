@@ -524,3 +524,389 @@ fn mt_run_variant(tag: str, demo_rel: str, demo_expected: str, ok_names: [str], 
     }
     return mt_finish(ctx, total);
 }
+
+// Second-generation stdlib entry point (batch 6):
+// the stdlib tests whose Python main() ran the
+// demo and/or cases under one or both compilers
+// with their own fmt handling. Modes 0/1 of
+// mt_run_variant already cover the default-only
+// and Python-only in-place-fmt files; the modes
+// here preserve the rest as written:
+// mode 10 pool (default compiler, in-place fmt,
+// big32/wasm tuple-reject checks), mode 11 csv3
+// and mode 18 unicode2 (demo/cases under both
+// compilers, demo parity, fmt on temp copies
+// with the real file checked untouched, ASan
+// stderr free of AddressSanitizer and ERROR;
+// unicode2 also counts its ASan build check),
+// mode 12 feedreader2 (demo under both with
+// parity, cases Python-only, fmt twice on temp
+// copies, real files byte-identical), mode 13
+// ini2 (demo/cases under both, fmt --check on
+// the demo, fmt on a library copy changing only
+// comments, library byte-identical, ASan build
+// counted), mode 14 polyroots (demo/cases under
+// both with parity, fmt twice on temp copies,
+// the formatted demo re-run), mode 15 semver3
+// (demo/cases under both, fmt on temp copies
+// leaving code unchanged), mode 16 template3
+// (demo under both with parity, cases combined
+// into one check each, in-place fmt restored
+// byte-identical), and mode 17 yaml2 (demo under
+// both, cases combined, fmt on temp copies
+// changing comments only). Parity and untouched
+// checks compare bytes directly instead of md5
+// digests, and md5 detail text is dropped; no
+// assertion changes. Check totals are the
+// Python originals' formulas, including where
+// they undercount the checks actually printed.
+
+fn mt_basename(rel: str) -> str {
+    let mut slash: int = 0 - 1;
+    let mut i: int = 0;
+    while i < len(rel) {
+        if substr(rel, i, 1) == "/" {
+            slash = i;
+        }
+        i = i + 1;
+    }
+    return substr(rel, slash + 1, len(rel) - slash - 1);
+}
+
+fn mt_code_only(text: str) -> str {
+    let lines: [str] = split(text, "\n");
+    let mut out: str = "";
+    let mut first: bool = true;
+    let mut i: int = 0;
+    while i < len(lines) {
+        let s: str = mt_trim(lines[i]);
+        if s != "" && substr(s, 0, 2) != "//" {
+            if !first {
+                out = out + "\n";
+            }
+            out = out + lines[i];
+            first = false;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn mt_ini_stripped(text: str) -> str {
+    let lines: [str] = split(text, "\n");
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(lines) {
+        if substr(lines[i], 0, 2) != "//" {
+            if i > 0 {
+                out = out + "\n";
+            }
+            out = out + lines[i];
+        }
+        i = i + 1;
+    }
+    while len(out) > 0 && substr(out, 0, 1) == "\n" {
+        out = substr(out, 1, len(out) - 1);
+    }
+    return out;
+}
+
+fn mt_asan2(mut ctx0: MtCtx, tag: str, demo_rel: str, demo_expected: str, forbid: str, forbid2: str, count_build: bool) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let emit: MtRes = mt_forge(ctx, "", ["emit", demo_rel]);
+    let c_path: str = ctx.scratch + "/" + tag + ".c";
+    let bin_path: str = ctx.scratch + "/" + tag + "_asan";
+    let _wc: bool = write_file(c_path, emit.out);
+    let cc: MtRes = mt_capture(ctx, "cc -g -fsanitize=address -o " + mt_shell_quote(bin_path) + " " + mt_shell_quote(c_path) + " -lssl -lcrypto -lm");
+    if cc.rc != 0 {
+        ctx = mt_check_as(ctx, "ASan build", "ASan build", false, "(cc err=" + mt_py_repr(mt_trunc(cc.err, 300)) + ")");
+    } else {
+        if count_build {
+            ctx = mt_check(ctx, "ASan build", true, "");
+        }
+        let ra: MtRes = mt_capture(ctx, mt_shell_quote(bin_path));
+        let mut ok: bool = ra.rc == 0 && ra.out == demo_expected;
+        if forbid != "" {
+            ok = ok && !mt_contains(ra.err, forbid);
+        }
+        if forbid2 != "" {
+            ok = ok && !mt_contains(ra.err, forbid2);
+        }
+        ctx = mt_check_as(ctx, "ASan run clean", "ASan run", ok, "(rc=" + mt_itoa(ra.rc) + " out=" + mt_py_repr(ra.out) + " err=" + mt_py_repr(mt_trunc(ra.err, 300)) + ")");
+    }
+    return ctx;
+}
+
+fn mt_demo_both(mut ctx0: MtCtx, tag: str, demo_rel: str, demo_expected: str, parity_name: str, parity_fail: str, mode: int) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let prefixes: [str] = ["", " --python"];
+    let labels: [str] = ["hosted", "python"];
+    let mut outs: [str] = ["", ""];
+    let mut mi: int = 0;
+    while mi < 2 {
+        let r: MtRes = mt_forge(ctx, prefixes[mi], ["run", demo_rel]);
+        outs[mi] = r.out;
+        let name: str = tag + " demo (" + labels[mi] + ")";
+        let mut fail_name: str = name;
+        if mode == 12 {
+            fail_name = "demo " + labels[mi];
+        }
+        ctx = mt_check_as(ctx, name, fail_name, r.rc == 0 && r.out == demo_expected, mt_detail(r));
+        mi = mi + 1;
+    }
+    if parity_name != "" {
+        ctx = mt_check_as(ctx, parity_name, parity_fail, outs[0] == outs[1], "");
+    }
+    return ctx;
+}
+
+fn mt_cases(mut ctx0: MtCtx, ok_names: [str], ok_progs: [str], ok_expected: [str], style: int) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let case_path: str = ctx.scratch + "/case.fg";
+    let prefixes: [str] = ["", " --python"];
+    let labels: [str] = ["hosted", "python"];
+    let mut ci: int = 0;
+    while ci < len(ok_names) {
+        let _w: bool = write_file(case_path, ok_progs[ci]);
+        if style == 0 {
+            let mut mi: int = 0;
+            while mi < 2 {
+                let r: MtRes = mt_forge(ctx, prefixes[mi], ["run", case_path]);
+                ctx = mt_check(ctx, ok_names[ci] + " (" + labels[mi] + ")", r.rc == 0 && r.out == ok_expected[ci], mt_detail(r));
+                mi = mi + 1;
+            }
+        } else if style == 1 {
+            let r1: MtRes = mt_forge(ctx, " --python", ["run", case_path]);
+            ctx = mt_check(ctx, ok_names[ci], r1.rc == 0 && r1.out == ok_expected[ci], mt_detail(r1));
+        } else if style == 2 {
+            let mut ok_all: bool = true;
+            let mut detail: str = "";
+            let mut mi2: int = 0;
+            while mi2 < 2 && ok_all {
+                let r2: MtRes = mt_forge(ctx, prefixes[mi2], ["run", case_path]);
+                if r2.rc != 0 || r2.out != ok_expected[ci] {
+                    ok_all = false;
+                    detail = "(" + labels[mi2] + " rc=" + mt_itoa(r2.rc) + " out=" + mt_py_repr(r2.out) + " err=" + mt_py_repr(mt_trunc(r2.err, 200)) + ")";
+                }
+                mi2 = mi2 + 1;
+            }
+            ctx = mt_check(ctx, ok_names[ci], ok_all, detail);
+        } else {
+            let mut ok3: bool = true;
+            let mut mi3: int = 0;
+            while mi3 < 2 && ok3 {
+                let r3: MtRes = mt_forge(ctx, prefixes[mi3], ["run", case_path]);
+                if r3.rc != 0 || r3.out != ok_expected[ci] {
+                    ok3 = false;
+                    ctx = mt_check(ctx, ok_names[ci] + " (" + labels[mi3] + ")", false, mt_detail(r3));
+                }
+                mi3 = mi3 + 1;
+            }
+            if ok3 {
+                ctx = mt_check(ctx, ok_names[ci], true, "");
+            }
+        }
+        ci = ci + 1;
+    }
+    return ctx;
+}
+
+fn mt_fmt_temp(mut ctx0: MtCtx, tag: str, demo_rel: str, demo_expected: str, fmt_rels: [str], mode: int) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let mut before_all: [str] = [];
+    let mut bi: int = 0;
+    while bi < len(fmt_rels) {
+        push(before_all, read_file(ctx.root + "/" + fmt_rels[bi]));
+        bi = bi + 1;
+    }
+    let mut fi: int = 0;
+    while fi < len(fmt_rels) {
+        let rel: str = fmt_rels[fi];
+        let before: str = before_all[fi];
+        let copy_path: str = ctx.scratch + "/" + mt_basename(rel);
+        let _cp: int = run_command_argv("cp", [ctx.root + "/" + rel, copy_path]);
+        let rf: MtRes = mt_forge(ctx, "", ["fmt", copy_path]);
+        if mode == 17 {
+            if rf.rc != 0 {
+                ctx = mt_check(ctx, "fmt runs (" + rel + ")", false, mt_trim(rf.err));
+                fi = fi + 1;
+                continue;
+            }
+        } else {
+            let mut runs_name: str = "fmt runs (" + rel + ")";
+            if mode == 11 {
+                runs_name = "fmt runs on temp copy (" + rel + ")";
+            }
+            if mode == 14 {
+                runs_name = "fmt runs (copy of " + rel + ")";
+            }
+            ctx = mt_check_as(ctx, runs_name, "fmt runs (" + rel + ")", rf.rc == 0, mt_trim(rf.err));
+            if rf.rc != 0 {
+                fi = fi + 1;
+                continue;
+            }
+        }
+        if mode == 11 || mode == 18 || mode == 15 || mode == 17 {
+            let rf2: MtRes = mt_forge(ctx, "", ["fmt", "--check", copy_path]);
+            if mode == 17 {
+                let ok17: bool = rf2.rc == 0 && mt_code_only(read_file(copy_path)) == mt_code_only(before);
+                ctx = mt_check_as(ctx, "fmt idempotent, comments only (" + rel + ")", "fmt idempotent (" + rel + ")", ok17, mt_trim(rf2.err));
+            } else if mode == 18 {
+                ctx = mt_check_as(ctx, "fmt idempotent on temp copy (" + rel + ")", "fmt idempotent (" + rel + ")", rf2.rc == 0, mt_trim(rf2.err));
+            } else {
+                ctx = mt_check_as(ctx, "fmt idempotent (" + rel + ")", "fmt idempotent (" + rel + ")", rf2.rc == 0, mt_trim(rf2.err));
+                if mode == 15 && rf2.rc == 0 {
+                    let unchanged_code: bool = mt_code_only(before) == mt_code_only(read_file(copy_path));
+                    ctx = mt_check(ctx, "fmt code unchanged (" + rel + ")", unchanged_code, "");
+                }
+            }
+        } else {
+            let m1: str = read_file(copy_path);
+            let rf3: MtRes = mt_forge(ctx, "", ["fmt", copy_path]);
+            let idem: bool = rf3.rc == 0 && read_file(copy_path) == m1;
+            if mode == 14 {
+                ctx = mt_check_as(ctx, "fmt idempotent (copy of " + rel + ")", "fmt idempotent (copy of " + rel + ")", idem, mt_trim(rf3.err));
+                if rel == demo_rel {
+                    let rd: MtRes = mt_forge(ctx, "", ["run", copy_path]);
+                    ctx = mt_check(ctx, "fmt'd demo prints same stdout", rd.rc == 0 && rd.out == demo_expected, "(rc=" + mt_itoa(rd.rc) + " out=" + mt_py_repr(rd.out) + ")");
+                }
+            } else {
+                ctx = mt_check_as(ctx, "fmt idempotent (" + rel + ")", "fmt idempotent (" + rel + ")", idem, mt_trim(rf3.err));
+            }
+        }
+        if mode == 11 {
+            ctx = mt_check(ctx, "real file untouched (" + rel + ")", read_file(ctx.root + "/" + rel) == before, "");
+        }
+        if mode == 18 {
+            ctx = mt_check_as(ctx, "real file untouched by fmt (" + rel + ")", "real file untouched (" + rel + ")", read_file(ctx.root + "/" + rel) == before, "");
+        }
+        if mode == 17 && read_file(ctx.root + "/" + rel) != before {
+            ctx = mt_check(ctx, "real file untouched (" + rel + ")", false, "");
+        }
+        fi = fi + 1;
+    }
+    if mode == 12 {
+        let mut same: bool = true;
+        let mut ai: int = 0;
+        while ai < len(fmt_rels) {
+            if read_file(ctx.root + "/" + fmt_rels[ai]) != before_all[ai] {
+                same = false;
+            }
+            ai = ai + 1;
+        }
+        ctx = mt_check_as(ctx, "real .fg files byte-identical after fmt", "real files changed by fmt", same, "");
+    }
+    return ctx;
+}
+
+fn mt_run_stdlib2(tag: str, demo_rel: str, demo_expected: str, ok_names: [str], ok_progs: [str], ok_expected: [str], fmt_rels: [str], mode: int) -> bool {
+    let mut ctx: MtCtx = mt_ctx(tag);
+    let n: int = len(ok_names);
+    if mode == 10 {
+        let rd: MtRes = mt_forge(ctx, "", ["run", demo_rel]);
+        ctx = mt_check(ctx, tag + " demo", rd.rc == 0 && rd.out == demo_expected, mt_detail(rd));
+        let case_path: str = ctx.scratch + "/case.fg";
+        let mut ci: int = 0;
+        while ci < n {
+            let _w: bool = write_file(case_path, ok_progs[ci]);
+            let r: MtRes = mt_forge(ctx, "", ["run", case_path]);
+            ctx = mt_check(ctx, ok_names[ci], r.rc == 0 && r.out == ok_expected[ci], mt_detail(r));
+            ci = ci + 1;
+        }
+        ctx = mt_fmt_inplace(ctx, fmt_rels, "");
+        let targets: [str] = ["big32", "wasm"];
+        let mut ti: int = 0;
+        while ti < 2 {
+            let rb: MtRes = mt_forge(ctx, "", ["build", "--target", targets[ti], demo_rel]);
+            let okb: bool = rb.rc != 0 && mt_contains(rb.err + rb.out, "tuples are not supported");
+            ctx = mt_check_as(ctx, targets[ti] + " rejects " + tag + " demo", targets[ti] + " gate", okb, "(rc=" + mt_itoa(rb.rc) + " err=" + mt_py_repr(mt_trunc(rb.err, 200)) + ")");
+            ti = ti + 1;
+        }
+        ctx = mt_asan2(ctx, tag, demo_rel, demo_expected, "", "", false);
+        return mt_finish(ctx, 1 + n + 4 + 2 + 1);
+    }
+    if mode == 11 {
+        ctx = mt_demo_both(ctx, tag, demo_rel, demo_expected, "demo byte-identical both compilers", "demo byte-identical", mode);
+        ctx = mt_cases(ctx, ok_names, ok_progs, ok_expected, 0);
+        ctx = mt_fmt_temp(ctx, tag, demo_rel, demo_expected, fmt_rels, mode);
+        ctx = mt_asan2(ctx, tag, demo_rel, demo_expected, "AddressSanitizer", "ERROR", false);
+        return mt_finish(ctx, 3 + 2 * n + 4 + 2);
+    }
+    if mode == 18 {
+        ctx = mt_demo_both(ctx, tag, demo_rel, demo_expected, "demo md5 identical (hosted vs python)", "demo md5 identical", mode);
+        ctx = mt_cases(ctx, ok_names, ok_progs, ok_expected, 0);
+        ctx = mt_fmt_temp(ctx, tag, demo_rel, demo_expected, fmt_rels, mode);
+        ctx = mt_asan2(ctx, tag, demo_rel, demo_expected, "AddressSanitizer", "ERROR", true);
+        return mt_finish(ctx, 11 + 2 * n);
+    }
+    if mode == 12 {
+        ctx = mt_demo_both(ctx, tag, demo_rel, demo_expected, "demo md5 identical across compilers", "demo md5", mode);
+        ctx = mt_cases(ctx, ok_names, ok_progs, ok_expected, 1);
+        ctx = mt_fmt_temp(ctx, tag, demo_rel, demo_expected, fmt_rels, mode);
+        ctx = mt_asan2(ctx, tag, demo_rel, demo_expected, "AddressSanitizer", "", false);
+        return mt_finish(ctx, 3 + n + 4 + 1 + 1);
+    }
+    if mode == 13 {
+        ctx = mt_demo_both(ctx, tag, demo_rel, demo_expected, "", "", mode);
+        ctx = mt_cases(ctx, ok_names, ok_progs, ok_expected, 0);
+        let lib_rel: str = fmt_rels[0];
+        let lib_before: str = read_file(ctx.root + "/" + lib_rel);
+        let rf: MtRes = mt_forge(ctx, "", ["fmt", "--check", demo_rel]);
+        ctx = mt_check(ctx, "fmt --check (" + tag + "_demo.fg)", rf.rc == 0, mt_trim(rf.err));
+        let copy_path: str = ctx.scratch + "/" + tag + ".fg";
+        let _w2: bool = write_file(copy_path, lib_before);
+        let rf2: MtRes = mt_forge(ctx, "", ["fmt", copy_path]);
+        ctx = mt_check(ctx, "fmt runs (" + tag + ".fg copy)", rf2.rc == 0, mt_trim(rf2.err));
+        if rf2.rc == 0 {
+            let rf3: MtRes = mt_forge(ctx, "", ["fmt", "--check", copy_path]);
+            ctx = mt_check(ctx, "fmt idempotent (" + tag + ".fg copy)", rf3.rc == 0, mt_trim(rf3.err));
+            let formatted: str = read_file(copy_path);
+            ctx = mt_check(ctx, "fmt changes only comments (" + tag + ".fg)", formatted == mt_ini_stripped(lib_before), "(formatted copy differs from comment-stripped original)");
+        }
+        ctx = mt_check(ctx, tag + ".fg byte-identical after fmt checks", read_file(ctx.root + "/" + lib_rel) == lib_before, "");
+        ctx = mt_asan2(ctx, tag, demo_rel, demo_expected, "ERROR: AddressSanitizer", "", true);
+        return mt_finish(ctx, 9 + 2 * n);
+    }
+    if mode == 14 {
+        ctx = mt_demo_both(ctx, tag, demo_rel, demo_expected, "demo byte-identical across compilers", "demo byte-identical across compilers", mode);
+        ctx = mt_cases(ctx, ok_names, ok_progs, ok_expected, 0);
+        ctx = mt_fmt_temp(ctx, tag, demo_rel, demo_expected, fmt_rels, mode);
+        ctx = mt_asan2(ctx, tag, demo_rel, demo_expected, "AddressSanitizer", "", false);
+        return mt_finish(ctx, 2 + 1 + 2 * n + 5 + 1);
+    }
+    if mode == 15 {
+        ctx = mt_demo_both(ctx, tag, demo_rel, demo_expected, "", "", mode);
+        ctx = mt_cases(ctx, ok_names, ok_progs, ok_expected, 0);
+        ctx = mt_fmt_temp(ctx, tag, demo_rel, demo_expected, fmt_rels, mode);
+        ctx = mt_asan2(ctx, tag, demo_rel, demo_expected, "ERROR: AddressSanitizer", "", false);
+        return mt_finish(ctx, 2 + 2 * n + 6 + 1);
+    }
+    if mode == 16 {
+        ctx = mt_demo_both(ctx, tag, demo_rel, demo_expected, "demo byte-identical both compilers", "demo byte-identical both compilers", mode);
+        ctx = mt_cases(ctx, ok_names, ok_progs, ok_expected, 2);
+        let mut fi: int = 0;
+        while fi < len(fmt_rels) {
+            let rel: str = fmt_rels[fi];
+            let before: str = read_file(ctx.root + "/" + rel);
+            let rf: MtRes = mt_forge(ctx, "", ["fmt", rel]);
+            ctx = mt_check(ctx, "fmt runs (" + rel + ")", rf.rc == 0, mt_trim(rf.err));
+            if rf.rc != 0 {
+                let _restore: bool = write_file(ctx.root + "/" + rel, before);
+                fi = fi + 1;
+                continue;
+            }
+            let rf2: MtRes = mt_forge(ctx, "", ["fmt", "--check", rel]);
+            let _restore2: bool = write_file(ctx.root + "/" + rel, before);
+            let restored: bool = read_file(ctx.root + "/" + rel) == before;
+            ctx = mt_check_as(ctx, "fmt idempotent + restore byte-identical (" + rel + ")", "fmt idempotent (" + rel + ")", rf2.rc == 0 && restored, mt_trim(rf2.err));
+            fi = fi + 1;
+        }
+        ctx = mt_asan2(ctx, tag, demo_rel, demo_expected, "AddressSanitizer", "", false);
+        return mt_finish(ctx, 3 + n + 4 + 1);
+    }
+    ctx = mt_demo_both(ctx, tag, demo_rel, demo_expected, "", "", mode);
+    ctx = mt_cases(ctx, ok_names, ok_progs, ok_expected, 3);
+    ctx = mt_fmt_temp(ctx, tag, demo_rel, demo_expected, fmt_rels, mode);
+    ctx = mt_asan2(ctx, tag, demo_rel, demo_expected, "AddressSanitizer", "", false);
+    return mt_finish(ctx, 2 + n + 2 + 1);
+}

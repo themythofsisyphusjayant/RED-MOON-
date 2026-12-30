@@ -1,0 +1,206 @@
+// Top-500 #222 extension: YAML flow style v1 (tests/test_yaml2_v1.fg).
+// Flow collections in forge_lang/stdlib/yaml2.fg, built on yaml.fg's
+// flat ordered (dotted-path, raw-value) YamlDoc: "[a, b]" becomes
+// key[0]/key[1], "{k: v}" becomes key.k, one level of nesting is
+// supported ("a: {b: [1, 2]}" -> a.b[0]/a.b[1]), and plain block
+// lines are handled by yml_parse so mixed documents work. Empty
+// flow keeps the key with value "[]" / "{}" and yields no indexed
+// entries. Every expected value was hand-computed before the first
+// Qasida run. NOTE: `forge.py fmt` strips ALL `//` comments, so the
+// fmt checks below run on temp copies only and verify fmt changes
+// nothing but comments; the real files are never formatted in place.
+//
+// Converted from tests/test_yaml2_v1.py (241 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, compiler choice, and assertions, run by
+// the second-generation stdlib entry point
+// (mt_run_stdlib2, mode 17) of the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_yaml2_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_yaml2_v1() -> bool {
+    return mt_run_stdlib2(
+        "yaml2", "examples/yaml2_demo.fg",
+        "fast\n"
+        + "small\n"
+        + "with space\n"
+        + "1\n"
+        + "2\n"
+        + "1\n"
+        + "2\n"
+        + "qasida\n"
+        + "3\n"
+        + "small\n"
+        + "1\n"
+        + "[]\n"
+        + "{}\n"
+        + "0\n"
+        + "3\n"
+        + "fast\n"
+        + "small\n"
+        + "with space\n"
+        + "point.x\n"
+        + "point.y\n",
+        [
+        "flow list: single-quoted items, comma inside quotes does not split",
+        "flow map of int and bool",
+        "nested flow: map-of-list and list-of-maps",
+        "mixed block + flow, indented flow under a block map",
+        "empty flow collections keep the key, yield no entries",
+        "y2_get_list order, missing key is []",
+        "y2_get_map_keys lists direct sub-keys only",
+        "block list of flow maps",
+        "comma and colon inside quoted flow items",
+        "single-quote escape and plain scalars pass through",
+        "flow map nested under a block key",
+        "y2_get_list on a flow map key is empty"
+    ],
+        [
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"tags: ['a', 'b c', \\\"d,e\\\"]\");\n"
+            + "  println(\"[\" + yml_get(doc, \"tags[0]\") + \"]\");\n"
+            + "  println(\"[\" + yml_get(doc, \"tags[1]\") + \"]\");\n"
+            + "  println(\"[\" + yml_get(doc, \"tags[2]\") + \"]\");\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"cfg: {port: 8080, debug: true}\");\n"
+            + "  println(yml_get_int(doc, \"cfg.port\"));\n"
+            + "  println(yml_get_bool(doc, \"cfg.debug\"));\n"
+            + "  println(yml_get(doc, \"cfg.port\"));\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let d1: YamlDoc = y2_parse_flow(\"a: {b: [1, 2]}\");\n"
+            + "  println(yml_get(d1, \"a.b[0]\"));\n"
+            + "  println(yml_get(d1, \"a.b[1]\"));\n"
+            + "  println(len(y2_get_list(d1, \"a.b\")));\n"
+            + "  let d2: YamlDoc = y2_parse_flow(\"rows: [{x: 1}, {x: 2}]\");\n"
+            + "  println(yml_get(d2, \"rows[0].x\"));\n"
+            + "  println(yml_get(d2, \"rows[1].x\"));\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"name: qasida\\nserver:\\n  host: localhost\\n  tags: [a, b]\\nversion: 3\");\n"
+            + "  println(yml_get(doc, \"name\"));\n"
+            + "  println(yml_get(doc, \"server.host\"));\n"
+            + "  println(yml_get(doc, \"server.tags[0]\"));\n"
+            + "  println(yml_get(doc, \"server.tags[1]\"));\n"
+            + "  println(yml_get_int(doc, \"version\"));\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"empty_list: []\\nempty_map: {}\");\n"
+            + "  println(yml_get(doc, \"empty_list\"));\n"
+            + "  println(yml_get(doc, \"empty_map\"));\n"
+            + "  println(len(y2_get_list(doc, \"empty_list\")));\n"
+            + "  println(len(y2_get_map_keys(doc, \"empty_map\")));\n"
+            + "  println(\"[\" + yml_get(doc, \"nope\") + \"]\");\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"tags: [z, y, x]\");\n"
+            + "  let items: [str] = y2_get_list(doc, \"tags\");\n"
+            + "  println(len(items));\n"
+            + "  for s in items {\n"
+            + "    println(s);\n"
+            + "  }\n"
+            + "  println(len(y2_get_list(doc, \"nope\")));\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"point: {x: 1, y: 2}\\na: {b: [1, 2]}\");\n"
+            + "  let keys: [str] = y2_get_map_keys(doc, \"point\");\n"
+            + "  println(len(keys));\n"
+            + "  for s in keys {\n"
+            + "    println(s);\n"
+            + "  }\n"
+            + "  println(len(y2_get_map_keys(doc, \"a\")));\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"items:\\n  - {a: 1}\\n  - {a: 2}\");\n"
+            + "  println(yml_get(doc, \"items[0].a\"));\n"
+            + "  println(yml_get(doc, \"items[1].a\"));\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"tags: [\\\"a, b\\\", \\\"c: d\\\"]\");\n"
+            + "  println(yml_get(doc, \"tags[0]\"));\n"
+            + "  println(yml_get(doc, \"tags[1]\"));\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"name: 'it''s'\\ncount: 5\");\n"
+            + "  println(yml_get(doc, \"name\"));\n"
+            + "  println(yml_get_int(doc, \"count\"));\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"outer:\\n  inner: {xs: [7, 8]}\");\n"
+            + "  println(yml_get(doc, \"outer.inner.xs[0]\"));\n"
+            + "  println(yml_get(doc, \"outer.inner.xs[1]\"));\n"
+            + "}\n",
+        "import \"yaml2.fg\";\n"
+            + "fn main() {\n"
+            + "  let doc: YamlDoc = y2_parse_flow(\"point: {x: 1, y: 2}\");\n"
+            + "  println(len(y2_get_list(doc, \"point\")));\n"
+            + "  println(yml_get(doc, \"point.x\"));\n"
+            + "}\n"
+    ],
+        [
+        "[a]\n"
+            + "[b c]\n"
+            + "[d,e]\n",
+        "8080\n"
+            + "true\n"
+            + "8080\n",
+        "1\n"
+            + "2\n"
+            + "2\n"
+            + "1\n"
+            + "2\n",
+        "qasida\n"
+            + "localhost\n"
+            + "a\n"
+            + "b\n"
+            + "3\n",
+        "[]\n"
+            + "{}\n"
+            + "0\n"
+            + "0\n"
+            + "[]\n",
+        "3\n"
+            + "z\n"
+            + "y\n"
+            + "x\n"
+            + "0\n",
+        "2\n"
+            + "point.x\n"
+            + "point.y\n"
+            + "0\n",
+        "1\n"
+            + "2\n",
+        "a, b\n"
+            + "c: d\n",
+        "it's\n"
+            + "5\n",
+        "7\n"
+            + "8\n",
+        "0\n"
+            + "1\n"
+    ],
+        [
+        "forge_lang/stdlib/yaml2.fg",
+        "examples/yaml2_demo.fg"
+    ], 17);
+}
+
+fn main() -> int {
+    if test_yaml2_v1() { return 0; }
+    return 1;
+}

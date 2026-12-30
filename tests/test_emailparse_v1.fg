@@ -1,0 +1,137 @@
+// Top-500 #118: email message parsing v1 (tests/test_emailparse_v1.fg).
+// Parse only, no sending, pure Qasida in forge_lang/stdlib/emailparse.fg:
+// headers split from the body at the first blank line, header names
+// match case-insensitively, folded headers unfold (a continuation
+// line joins the previous value with a single space), and the body is
+// everything after the blank line, preserved verbatim. A missing
+// header yields "". No tuples are used, so no big32/WASM gate
+// applies.
+//
+// Converted from tests/test_emailparse_v1.py (169 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, and assertions, run by the variant entry
+// point of the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under the default compiler, as in the original. Run with
+// `qasida test --timeout 3600 tests/test_emailparse_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_emailparse_v1() -> bool {
+    return mt_run_variant(
+        "emailparse", "examples/emailparse_demo.fg",
+        "from: Ada Lovelace <ada@example.com>\n"
+        + "to: charles@example.com\n"
+        + "subject: Planning the second meeting\n"
+        + "date: Fri, 28 Nov 2026 09:00:00 +0530\n"
+        + "body:\n"
+        + "Hello Charles,\n"
+        + "See you soon.\n",
+        [
+        "lowercase header names match",
+        "folded To header unfolds with a single space",
+        "missing Subject yields an empty string",
+        "a colon inside a header value is kept whole",
+        "a body containing a blank line is preserved verbatim",
+        "email_has_header true and false",
+        "email_header for a missing header returns empty string",
+        "a header-like line in the body is not a header"
+    ],
+        [
+        "import \"emailparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = [\"from: ada@example.com\", \"to: bob@example.com\", \"subject: hi\", \"date: Mon, 01 Jan 2024 00:00:00 +0000\", \"\", \"body text\"];\n"
+            + "  let raw: str = join(lines, \"\\n\");\n"
+            + "  let e: Email = email_parse(raw);\n"
+            + "  println(e.from);\n"
+            + "  println(e.to);\n"
+            + "  println(e.subject);\n"
+            + "  println(e.date);\n"
+            + "  println(e.body);\n"
+            + "}\n",
+        "import \"emailparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = [\"From: a@x.com\", \"To: one@example.com,\", \" two@example.com\", \"\", \"b\"];\n"
+            + "  let raw: str = join(lines, \"\\n\");\n"
+            + "  let e: Email = email_parse(raw);\n"
+            + "  println(e.to);\n"
+            + "}\n",
+        "import \"emailparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = [\"From: a@x.com\", \"To: b@x.com\", \"\", \"hello\"];\n"
+            + "  let raw: str = join(lines, \"\\n\");\n"
+            + "  let e: Email = email_parse(raw);\n"
+            + "  println(e.from);\n"
+            + "  println(\"[\" + e.subject + \"]\");\n"
+            + "}\n",
+        "import \"emailparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = [\"Subject: Re: hello: world\", \"\", \"x\"];\n"
+            + "  let raw: str = join(lines, \"\\n\");\n"
+            + "  let e: Email = email_parse(raw);\n"
+            + "  println(e.subject);\n"
+            + "}\n",
+        "import \"emailparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = [\"From: a@x.com\", \"\", \"line1\", \"\", \"line3\"];\n"
+            + "  let raw: str = join(lines, \"\\n\");\n"
+            + "  let e: Email = email_parse(raw);\n"
+            + "  println(e.body);\n"
+            + "}\n",
+        "import \"emailparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = [\"From: a@x.com\", \"X-Custom: test\", \"\", \"b\"];\n"
+            + "  let raw: str = join(lines, \"\\n\");\n"
+            + "  println(email_has_header(raw, \"From\"));\n"
+            + "  println(email_has_header(raw, \"x-custom\"));\n"
+            + "  println(email_has_header(raw, \"Subject\"));\n"
+            + "}\n",
+        "import \"emailparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = [\"From: a@x.com\", \"\", \"b\"];\n"
+            + "  let raw: str = join(lines, \"\\n\");\n"
+            + "  println(\"[\" + email_header(raw, \"Subject\") + \"]\");\n"
+            + "  println(email_header(raw, \"FROM\"));\n"
+            + "}\n",
+        "import \"emailparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = [\"From: real@x.com\", \"\", \"Subject: fake subject\", \"more body\"];\n"
+            + "  let raw: str = join(lines, \"\\n\");\n"
+            + "  println(\"[\" + email_header(raw, \"Subject\") + \"]\");\n"
+            + "  println(email_body(raw));\n"
+            + "}\n"
+    ],
+        [
+        "ada@example.com\n"
+            + "bob@example.com\n"
+            + "hi\n"
+            + "Mon, 01 Jan 2024 00:00:00 +0000\n"
+            + "body text\n",
+        "one@example.com, two@example.com\n",
+        "a@x.com\n"
+            + "[]\n",
+        "Re: hello: world\n",
+        "line1\n"
+            + "\n"
+            + "line3\n",
+        "true\n"
+            + "true\n"
+            + "false\n",
+        "[]\n"
+            + "a@x.com\n",
+        "[]\n"
+            + "Subject: fake subject\n"
+            + "more body\n"
+    ],
+        [], [], [],
+        [
+        "forge_lang/stdlib/emailparse.fg",
+        "examples/emailparse_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_emailparse_v1() { return 0; }
+    return 1;
+}

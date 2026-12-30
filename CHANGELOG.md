@@ -8,6 +8,43 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The second-generation stdlib template-like test
+  files are now Qasida-only (batch 6): 19 more
+  stdlib tests (cliparse, csv3, datasets2,
+  dotenv2, emailparse, feedreader2, ini2, md5,
+  polyroots, pool, ragpack, semver3, shellutils,
+  template3, timezone2, toml2, unicode2, xml2,
+  yaml2) move from `tests/test_<name>_v1.py`
+  (4,018 Python lines, deleted, no launcher) to
+  `tests/test_<name>_v1.fg` data files (3,705
+  lines) run by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +386 lines): the default-only and Python-only
+  in-place-fmt files use the existing variant
+  entry point, and a new second-generation entry
+  point (`mt_run_stdlib2`) preserves the rest as
+  written -- demo/cases under both compilers
+  with parity where the original had it, cases
+  Python-only for feedreader2, combined case
+  checks for template3/yaml2, fmt on temp copies
+  with real files checked untouched or
+  byte-identical (csv3, feedreader2, ini2,
+  polyroots, semver3, unicode2, yaml2),
+  in-place fmt restored byte-identical for
+  template3, pool's big32/wasm tuple-reject
+  checks, and each file's ASan stderr rule.
+  Parity/untouched checks compare bytes instead
+  of md5 digests. 377 checks, all PASS through
+  the selective runner in 4 partitions
+  (`ulimit -s 65536`). The fmt checks also
+  normalized `forge_lang/stdlib/cliparse.fg`
+  in place, as the Python original's in-place
+  fmt would have; that file is included so the
+  converted tests leave a clean tree. 222
+  `tests/test_*.py`
+  files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - Deep readonly closure for tuples and enums: a plain
   tuple parameter binds element-wise readonly
   (`(int, [int])` as `(int, readonly [int])`) and a plain

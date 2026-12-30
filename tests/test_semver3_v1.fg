@@ -1,0 +1,183 @@
+// Top-500 #322 extension: semver prerelease + unions + wildcards v1
+// (tests/test_semver3_v1.fg).
+//
+// forge_lang/stdlib/semver3.fg extends semver.fg / semver2.fg past the
+// documented v1 limits: prerelease identifiers and build metadata,
+// full precedence including prerelease (build metadata ignored),
+// "||" unions and "1.x" / "1.2.x" / "1.*" wildcards.
+//
+// Every expected value was hand-computed from semver 2.0.0 section 11
+// before the first Qasida run — in particular the canonical chain
+// 1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-alpha.beta < 1.0.0-beta <
+// 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0 (numeric 2 < 11,
+// not lexical; numeric identifiers sort before alphanumeric ones).
+//
+// fmt note: `forge.py fmt` strips ALL `//` comments, so this test
+// formats TEMPORARY copies of the new files (never the real ones)
+// and checks the formatted copy is --check clean and differs from
+// the original only in comment lines.
+//
+// Converted from tests/test_semver3_v1.py (216 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, compiler choice, and assertions, run by
+// the second-generation stdlib entry point
+// (mt_run_stdlib2, mode 15) of the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_semver3_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_semver3_v1() -> bool {
+    return mt_run_stdlib2(
+        "semver3", "examples/semver3_demo.fg",
+        "pre 1.2.3-alpha.1+build.5:\n"
+        + "alpha\n"
+        + "1\n"
+        + "build 1.2.3-alpha.1+build.5:\n"
+        + "build.5\n"
+        + "pre-len 1.2.3:\n"
+        + "0\n"
+        + "build 1.2.3:\n"
+        + "[]\n"
+        + "cmp-pre alpha vs release:\n"
+        + "-1\n"
+        + "cmp 1.2.3-alpha vs 1.2.3:\n"
+        + "-1\n"
+        + "chain:\n"
+        + "-1\n"
+        + "-1\n"
+        + "-1\n"
+        + "-1\n"
+        + "-1\n"
+        + "-1\n"
+        + "-1\n"
+        + "build ignored 1.0.0+build vs 1.0.0:\n"
+        + "0\n"
+        + "union 1.5.0:\n"
+        + "true\n"
+        + "union 2.5.0:\n"
+        + "false\n"
+        + "union 3.1.0:\n"
+        + "true\n"
+        + "wildcard 1.2.9 vs 1.2.x:\n"
+        + "true\n"
+        + "wildcard 1.3.0 vs 1.2.x:\n"
+        + "false\n"
+        + "wildcard 1.9.9 vs 1.x:\n"
+        + "true\n"
+        + "wildcard 2.0.0 vs 1.x:\n"
+        + "false\n",
+        [
+        "prerelease parse incl. spec example",
+        "build parse incl. hyphenated build",
+        "cmp_pre rules: empty, numeric, prefix",
+        "compare: core precedence, v prefix, build ignored",
+        "union: prerelease branch, bare branches, 3-part branch",
+        "wildcard forms incl. star and major-only"
+    ],
+        [
+        "import \"semver3.fg\";\n"
+            + "fn main() {\n"
+            + "  for part in sv3_parse_prerelease(\"1.0.0-x.7.z.92\") {\n"
+            + "    println(part);\n"
+            + "  }\n"
+            + "  for part in sv3_parse_prerelease(\"1.0.0-alpha+001\") {\n"
+            + "    println(part);\n"
+            + "  }\n"
+            + "  println(len(sv3_parse_prerelease(\"1.0.0\")));\n"
+            + "}\n",
+        "import \"semver3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sv3_parse_build(\"1.0.0+21AF26D3-117B344092BD\"));\n"
+            + "  println(sv3_parse_build(\"1.0.0-alpha+001\"));\n"
+            + "  println(\"[\" + sv3_parse_build(\"1.0.0\") + \"]\");\n"
+            + "}\n",
+        "import \"semver3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sv3_cmp_pre(\"\", \"\"));\n"
+            + "  println(sv3_cmp_pre(\"\", \"alpha\"));\n"
+            + "  println(sv3_cmp_pre(\"beta.2\", \"beta.11\"));\n"
+            + "  println(sv3_cmp_pre(\"1\", \"alpha\"));\n"
+            + "  println(sv3_cmp_pre(\"alpha\", \"1\"));\n"
+            + "  println(sv3_cmp_pre(\"alpha.1\", \"alpha\"));\n"
+            + "  println(sv3_cmp_pre(\"alpha\", \"alpha\"));\n"
+            + "}\n",
+        "import \"semver3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sv3_compare(\"2.0.0\", \"1.9.9\"));\n"
+            + "  println(sv3_compare(\"1.0.0\", \"1.0.0\"));\n"
+            + "  println(sv3_compare(\"v1.2.3\", \"1.2.3\"));\n"
+            + "  println(sv3_compare(\"1.0.0-alpha+001\", \"1.0.0-alpha\"));\n"
+            + "  println(sv3_compare(\"1.0.0-rc.1\", \"1.0.0-beta.11\"));\n"
+            + "  println(sv3_compare(\"1.0.0-alpha\", \"1.0.0-alpha.1\"));\n"
+            + "}\n",
+        "import \"semver3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sv3_satisfies_union(\"1.0.0-alpha\", \">=1.0.0-alpha <1.0.0\"));\n"
+            + "  println(sv3_satisfies_union(\"1.0.0-beta\", \">=1.0.0-alpha <1.0.0\"));\n"
+            + "  println(sv3_satisfies_union(\"1.0.0\", \">=1.0.0-alpha <1.0.0\"));\n"
+            + "  println(sv3_satisfies_union(\"1.2.3\", \"1.2.3 || 2.0.0\"));\n"
+            + "  println(sv3_satisfies_union(\"2.0.1\", \"1.2.3 || 2.0.0\"));\n"
+            + "  println(sv3_satisfies_union(\"1.5.0\", \">=1.0.0 <2.0.0 <=1.5.0\"));\n"
+            + "  println(sv3_satisfies_union(\"1.6.0\", \">=1.0.0 <2.0.0 <=1.5.0\"));\n"
+            + "}\n",
+        "import \"semver3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sv3_satisfies_wildcard(\"1.2.3\", \"1.*\"));\n"
+            + "  println(sv3_satisfies_wildcard(\"1.2.3\", \"1.2.*\"));\n"
+            + "  println(sv3_satisfies_wildcard(\"1.2.3\", \"2.x\"));\n"
+            + "  println(sv3_satisfies_wildcard(\"1.2.3\", \"1.2.3\"));\n"
+            + "  println(sv3_satisfies_wildcard(\"1.2.4\", \"1.2.3\"));\n"
+            + "  println(sv3_satisfies_wildcard(\"1.2.3\", \"1\"));\n"
+            + "  println(sv3_satisfies_wildcard(\"0.5.0\", \"x\"));\n"
+            + "}\n"
+    ],
+        [
+        "x\n"
+            + "7\n"
+            + "z\n"
+            + "92\n"
+            + "alpha\n"
+            + "0\n",
+        "21AF26D3-117B344092BD\n"
+            + "001\n"
+            + "[]\n",
+        "0\n"
+            + "1\n"
+            + "-1\n"
+            + "-1\n"
+            + "1\n"
+            + "1\n"
+            + "0\n",
+        "1\n"
+            + "0\n"
+            + "0\n"
+            + "0\n"
+            + "1\n"
+            + "-1\n",
+        "true\n"
+            + "true\n"
+            + "false\n"
+            + "true\n"
+            + "false\n"
+            + "true\n"
+            + "false\n",
+        "true\n"
+            + "true\n"
+            + "false\n"
+            + "true\n"
+            + "false\n"
+            + "true\n"
+            + "true\n"
+    ],
+        [
+        "forge_lang/stdlib/semver3.fg",
+        "examples/semver3_demo.fg"
+    ], 15);
+}
+
+fn main() -> int {
+    if test_semver3_v1() { return 0; }
+    return 1;
+}

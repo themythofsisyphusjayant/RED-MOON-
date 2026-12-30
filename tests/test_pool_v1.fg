@@ -1,0 +1,234 @@
+// Top-500 #37: pool allocators v1 (tests/test_pool_v1.fg).
+// Fixed-size object pools for drivers, pure Qasida in
+// forge_lang/stdlib/pool.fg: a pool serves one fixed object size
+// (an int slot in v1), never grows, alloc is O(1) via a separate
+// free stack, and out-of-memory is a value (-1). Unlike #22's
+// intrusive freelist, a freed slot's value is never clobbered by a
+// next-pointer, and an occupancy bitmap makes double-free and
+// use-after-free detectable: pool_free / pool_set / pool_get on a
+// free or out-of-range slot return false and leave the pool
+// unchanged. Freed slots are zeroed, so reuse never leaks the old
+// value. Native-only in v1: big32 and WASM reject tuple programs.
+//
+// Converted from tests/test_pool_v1.py (208 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, compiler choice, and assertions, run by
+// the second-generation stdlib entry point
+// (mt_run_stdlib2, mode 10) of the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_pool_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_pool_v1() -> bool {
+    return mt_run_stdlib2(
+        "pool", "examples/pool_demo.fg",
+        "4\n"
+        + "4\n"
+        + "0\n"
+        + "1\n"
+        + "2\n"
+        + "3\n"
+        + "true\n"
+        + "true\n"
+        + "100\n"
+        + "false\n"
+        + "3\n"
+        + "true\n"
+        + "-1\n"
+        + "true\n"
+        + "false\n"
+        + "false\n"
+        + "1\n"
+        + "0\n"
+        + "0\n"
+        + "4\n"
+        + "0\n",
+        [
+        "alloc order 0,1,2 then -1 when full",
+        "set/get round-trip; get on a free slot is false",
+        "double-free is false and the pool is unchanged",
+        "free is LIFO: last freed is first reused",
+        "reset restores all slots and zeroes values",
+        "cap 0 and negative cap: empty pool, alloc is -1",
+        "cap 1 pool: alloc, full, free, alloc again",
+        "bad slots rejected, pool unchanged",
+        "free does not disturb neighbouring slots",
+        "set on a free slot is false until it is allocated"
+    ],
+        [
+        "import \"pool.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut p: Pool = pool_new(3);\n"
+            + "  let a = pool_alloc(p); println(a.0); p = a.1;\n"
+            + "  let b = pool_alloc(p); println(b.0); p = b.1;\n"
+            + "  let c = pool_alloc(p); println(c.0); p = c.1;\n"
+            + "  let d = pool_alloc(p); println(d.0); p = d.1;\n"
+            + "  println(pool_used(p));\n"
+            + "  println(pool_full(p));\n"
+            + "}\n",
+        "import \"pool.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut p: Pool = pool_new(2);\n"
+            + "  let a = pool_alloc(p); p = a.1;\n"
+            + "  let s = pool_set(p, a.0, 55); println(s.0); p = s.1;\n"
+            + "  let g = pool_get(p, a.0); println(g.0); println(g.1);\n"
+            + "  let h = pool_get(p, 1); println(h.0); println(h.1);\n"
+            + "}\n",
+        "import \"pool.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut p: Pool = pool_new(2);\n"
+            + "  let a = pool_alloc(p); p = a.1;\n"
+            + "  let b = pool_alloc(p); p = b.1;\n"
+            + "  let f1 = pool_free(p, a.0); println(f1.0); p = f1.1;\n"
+            + "  let f2 = pool_free(p, a.0); println(f2.0); p = f2.1;\n"
+            + "  let r = pool_alloc(p); println(r.0); p = r.1;\n"
+            + "  println(pool_used(p));\n"
+            + "}\n",
+        "import \"pool.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut p: Pool = pool_new(3);\n"
+            + "  let a = pool_alloc(p); p = a.1;\n"
+            + "  let b = pool_alloc(p); p = b.1;\n"
+            + "  let c = pool_alloc(p); p = c.1;\n"
+            + "  let f1 = pool_free(p, a.0); p = f1.1;\n"
+            + "  let f2 = pool_free(p, c.0); p = f2.1;\n"
+            + "  let r1 = pool_alloc(p); println(r1.0); p = r1.1;\n"
+            + "  let r2 = pool_alloc(p); println(r2.0); p = r2.1;\n"
+            + "}\n",
+        "import \"pool.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut p: Pool = pool_new(2);\n"
+            + "  let a = pool_alloc(p); p = a.1;\n"
+            + "  let s = pool_set(p, a.0, 77); p = s.1;\n"
+            + "  let b = pool_alloc(p); p = b.1;\n"
+            + "  p = pool_reset(p);\n"
+            + "  println(pool_used(p));\n"
+            + "  println(pool_free_count(p));\n"
+            + "  let r = pool_alloc(p); println(r.0); p = r.1;\n"
+            + "  let g = pool_get(p, r.0); println(g.0); println(g.1);\n"
+            + "}\n",
+        "import \"pool.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut p: Pool = pool_new(0);\n"
+            + "  println(pool_cap(p));\n"
+            + "  println(pool_used(p));\n"
+            + "  println(pool_free_count(p));\n"
+            + "  println(pool_full(p));\n"
+            + "  let a = pool_alloc(p); println(a.0); p = a.1;\n"
+            + "  let mut q: Pool = pool_new(-3);\n"
+            + "  println(pool_cap(q));\n"
+            + "  let b = pool_alloc(q); println(b.0); q = b.1;\n"
+            + "}\n",
+        "import \"pool.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut p: Pool = pool_new(1);\n"
+            + "  let a = pool_alloc(p); println(a.0); p = a.1;\n"
+            + "  let b = pool_alloc(p); println(b.0); p = b.1;\n"
+            + "  let f = pool_free(p, a.0); println(f.0); p = f.1;\n"
+            + "  let c = pool_alloc(p); println(c.0); p = c.1;\n"
+            + "}\n",
+        "import \"pool.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut p: Pool = pool_new(2);\n"
+            + "  let f1 = pool_free(p, -1); println(f1.0); p = f1.1;\n"
+            + "  let f2 = pool_free(p, 2); println(f2.0); p = f2.1;\n"
+            + "  let f3 = pool_free(p, 99); println(f3.0); p = f3.1;\n"
+            + "  let s1 = pool_set(p, -1, 1); println(s1.0); p = s1.1;\n"
+            + "  let s2 = pool_set(p, 2, 1); println(s2.0); p = s2.1;\n"
+            + "  let g1 = pool_get(p, -1); println(g1.0);\n"
+            + "  let g2 = pool_get(p, 2); println(g2.0);\n"
+            + "  let a = pool_alloc(p); println(a.0); p = a.1;\n"
+            + "}\n",
+        "import \"pool.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut p: Pool = pool_new(3);\n"
+            + "  let a = pool_alloc(p); p = a.1;\n"
+            + "  let b = pool_alloc(p); p = b.1;\n"
+            + "  let c = pool_alloc(p); p = c.1;\n"
+            + "  let s1 = pool_set(p, a.0, 10); p = s1.1;\n"
+            + "  let s2 = pool_set(p, c.0, 30); p = s2.1;\n"
+            + "  let f = pool_free(p, b.0); println(f.0); p = f.1;\n"
+            + "  let g0 = pool_get(p, a.0); println(g0.0); println(g0.1);\n"
+            + "  let g2 = pool_get(p, c.0); println(g2.0); println(g2.1);\n"
+            + "  let g1 = pool_get(p, b.0); println(g1.0); println(g1.1);\n"
+            + "}\n",
+        "import \"pool.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut p: Pool = pool_new(2);\n"
+            + "  let a = pool_alloc(p); p = a.1;\n"
+            + "  let s1 = pool_set(p, 1, 5); println(s1.0); p = s1.1;\n"
+            + "  let g1 = pool_get(p, 1); println(g1.0); println(g1.1);\n"
+            + "  let b = pool_alloc(p); println(b.0); p = b.1;\n"
+            + "  let s2 = pool_set(p, 1, 5); println(s2.0); p = s2.1;\n"
+            + "  let g2 = pool_get(p, 1); println(g2.0); println(g2.1);\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "1\n"
+            + "2\n"
+            + "-1\n"
+            + "3\n"
+            + "true\n",
+        "true\n"
+            + "true\n"
+            + "55\n"
+            + "false\n"
+            + "0\n",
+        "true\n"
+            + "false\n"
+            + "0\n"
+            + "2\n",
+        "2\n"
+            + "0\n",
+        "0\n"
+            + "2\n"
+            + "0\n"
+            + "true\n"
+            + "0\n",
+        "0\n"
+            + "0\n"
+            + "0\n"
+            + "true\n"
+            + "-1\n"
+            + "0\n"
+            + "-1\n",
+        "0\n"
+            + "-1\n"
+            + "true\n"
+            + "0\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "0\n",
+        "true\n"
+            + "true\n"
+            + "10\n"
+            + "true\n"
+            + "30\n"
+            + "false\n"
+            + "0\n",
+        "false\n"
+            + "false\n"
+            + "0\n"
+            + "1\n"
+            + "true\n"
+            + "true\n"
+            + "5\n"
+    ],
+        [
+        "forge_lang/stdlib/pool.fg",
+        "examples/pool_demo.fg"
+    ], 10);
+}
+
+fn main() -> int {
+    if test_pool_v1() { return 0; }
+    return 1;
+}

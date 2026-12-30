@@ -1,0 +1,213 @@
+// Top-500 #119 extension: feed-reader v2 (tests/test_feedreader2_v1.fg).
+// Atom parsing extended in forge_lang/stdlib/feedreader2.fg: double-quoted
+// href, the <link>url</link> element form, and <summary> / <updated> per
+// entry (Feed2 struct with parallel arrays). RSS <item> parsing is ADDED
+// here: rss.fg only has title/link helpers and no description parsing and
+// no Feed builder, so fr2_parse_rss_items builds a Feed2 with the
+// description as the summary. Also: entry count, summary/updated
+// accessors, mark-one / mark-all read, unread count and unread titles.
+// Every expected value was hand-computed before the first Qasida run.
+// fmt is run on TEMP COPIES only (fmt strips // comments); the real
+// files are verified byte-identical afterwards.
+//
+// Converted from tests/test_feedreader2_v1.py (272 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, compiler choice, and assertions, run by
+// the second-generation stdlib entry point
+// (mt_run_stdlib2, mode 12) of the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_feedreader2_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_feedreader2_v1() -> bool {
+    return mt_run_stdlib2(
+        "feedreader2", "examples/feedreader2_demo.fg",
+        "count:\n"
+        + "3\n"
+        + "titles:\n"
+        + "Double Post\n"
+        + "Element Post\n"
+        + "Single Post\n"
+        + "links:\n"
+        + "https://example.com/double\n"
+        + "https://example.com/element\n"
+        + "/single\n"
+        + "summaries:\n"
+        + "A double-quoted link entry.\n"
+        + "Link as an element.\n"
+        + "Old-style single quotes.\n"
+        + "updated:\n"
+        + "2026-11-30T08:00:00Z\n"
+        + "2026-11-29T09:30:00Z\n"
+        + "2026-11-28T10:00:00Z\n"
+        + "unread:\n"
+        + "3\n"
+        + "after mark 1:\n"
+        + "2\n"
+        + "unread titles:\n"
+        + "Double Post\n"
+        + "Single Post\n"
+        + "after mark all:\n"
+        + "0\n"
+        + "rss count:\n"
+        + "1\n"
+        + "rss title:\n"
+        + "RSS One\n"
+        + "rss link:\n"
+        + "https://example.com/rss1\n"
+        + "rss summary:\n"
+        + "First RSS item.\n",
+        [
+        "double-quoted href link",
+        "element-form link",
+        "single-quoted href still works (v1)",
+        "summary and updated extraction",
+        "missing summary/updated/link give empty strings",
+        "unterminated double-quoted href falls back to empty link",
+        "empty feed: count 0, unread 0, no unread titles",
+        "RSS single item: title, link, description",
+        "RSS multiple items",
+        "RSS item missing description, empty RSS feed",
+        "mark all read clears unread count",
+        "unread titles after marking one read",
+        "mark_read single + accessors"
+    ],
+        [
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f: Feed2 = fr2_parse_atom2(\"<feed><entry><title>A</title><link href=\\\"https://x.test/a\\\"/></entry></feed>\");\n"
+            + "  println(f.links[0]);\n"
+            + "  println(f.titles[0]);\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f: Feed2 = fr2_parse_atom2(\"<feed><entry><title>B</title><link>https://x.test/b</link></entry></feed>\");\n"
+            + "  println(f.links[0]);\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f: Feed2 = fr2_parse_atom2(\"<feed><entry><title>C</title><link href='/c'/></entry></feed>\");\n"
+            + "  println(f.links[0]);\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f: Feed2 = fr2_parse_atom2(\"<feed><entry><title>A</title><link href='/a'/><summary>S1</summary><updated>2026-01-02T03:04:05Z</updated></entry></feed>\");\n"
+            + "  println(fr2_summary(f, 0));\n"
+            + "  println(fr2_updated(f, 0));\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f: Feed2 = fr2_parse_atom2(\"<feed><entry><title>Only</title></entry></feed>\");\n"
+            + "  println(\"[\" + f.links[0] + \"]\");\n"
+            + "  println(\"[\" + fr2_summary(f, 0) + \"]\");\n"
+            + "  println(\"[\" + fr2_updated(f, 0) + \"]\");\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f: Feed2 = fr2_parse_atom2(\"<feed><entry><title>No Close</title><link href=\\\"https://x.test/noclose></entry></feed>\");\n"
+            + "  println(\"[\" + f.links[0] + \"]\");\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let f: Feed2 = fr2_parse_atom2(\"<feed></feed>\");\n"
+            + "  println(fr2_entry_count(f));\n"
+            + "  println(fr2_unread_count(f));\n"
+            + "  println(len(fr2_unread_titles(f)));\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let r: Feed2 = fr2_parse_rss_items(\"<rss><channel><item><title>RSS One</title><link>https://x.test/rss1</link><description>First RSS item.</description></item></channel></rss>\");\n"
+            + "  println(r.titles[0]);\n"
+            + "  println(r.links[0]);\n"
+            + "  println(fr2_summary(r, 0));\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let r: Feed2 = fr2_parse_rss_items(\"<rss><item><title>One</title><link>https://x.test/1</link><description>First desc.</description></item><item><title>Two</title><link>https://x.test/2</link><description>Second desc.</description></item></rss>\");\n"
+            + "  println(fr2_entry_count(r));\n"
+            + "  println(r.titles[0]);\n"
+            + "  println(r.titles[1]);\n"
+            + "  println(r.links[0]);\n"
+            + "  println(r.links[1]);\n"
+            + "  println(fr2_summary(r, 1));\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let r: Feed2 = fr2_parse_rss_items(\"<rss><item><title>T</title><link>https://x.test/t</link></item></rss>\");\n"
+            + "  println(\"[\" + fr2_summary(r, 0) + \"]\");\n"
+            + "  let e: Feed2 = fr2_parse_rss_items(\"<rss></rss>\");\n"
+            + "  println(fr2_entry_count(e));\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut f: Feed2 = fr2_parse_atom2(\"<feed><entry><title>A</title><link href=\\\"https://x.test/a\\\"/><summary>S1</summary><updated>2026-11-01T00:00:00Z</updated></entry><entry><title>B</title><link>https://x.test/b</link><summary>S2</summary><updated>2026-11-02T00:00:00Z</updated></entry><entry><title>C</title><link href='/c'/><summary>S3</summary><updated>2026-11-03T00:00:00Z</updated></entry></feed>\");\n"
+            + "  println(fr2_unread_count(f));\n"
+            + "  f = fr2_mark_all_read(f);\n"
+            + "  println(fr2_unread_count(f));\n"
+            + "  println(len(fr2_unread_titles(f)));\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut f: Feed2 = fr2_parse_atom2(\"<feed><entry><title>A</title><link href=\\\"https://x.test/a\\\"/><summary>S1</summary><updated>2026-11-01T00:00:00Z</updated></entry><entry><title>B</title><link>https://x.test/b</link><summary>S2</summary><updated>2026-11-02T00:00:00Z</updated></entry><entry><title>C</title><link href='/c'/><summary>S3</summary><updated>2026-11-03T00:00:00Z</updated></entry></feed>\");\n"
+            + "  f = fr2_mark_read(f, 1);\n"
+            + "  println(fr2_unread_count(f));\n"
+            + "  for t in fr2_unread_titles(f) {\n"
+            + "    println(t);\n"
+            + "  }\n"
+            + "}\n",
+        "import \"feedreader2.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut f: Feed2 = fr2_parse_atom2(\"<feed><entry><title>A</title><link href=\\\"https://x.test/a\\\"/><summary>S1</summary><updated>2026-11-01T00:00:00Z</updated></entry><entry><title>B</title><link>https://x.test/b</link><summary>S2</summary><updated>2026-11-02T00:00:00Z</updated></entry><entry><title>C</title><link href='/c'/><summary>S3</summary><updated>2026-11-03T00:00:00Z</updated></entry></feed>\");\n"
+            + "  f = fr2_mark_read(f, 0);\n"
+            + "  println(fr2_unread_count(f));\n"
+            + "  println(fr2_summary(f, 1));\n"
+            + "  println(fr2_updated(f, 0));\n"
+            + "}\n"
+    ],
+        [
+        "https://x.test/a\n"
+            + "A\n",
+        "https://x.test/b\n",
+        "/c\n",
+        "S1\n"
+            + "2026-01-02T03:04:05Z\n",
+        "[]\n"
+            + "[]\n"
+            + "[]\n",
+        "[]\n",
+        "0\n"
+            + "0\n"
+            + "0\n",
+        "RSS One\n"
+            + "https://x.test/rss1\n"
+            + "First RSS item.\n",
+        "2\n"
+            + "One\n"
+            + "Two\n"
+            + "https://x.test/1\n"
+            + "https://x.test/2\n"
+            + "Second desc.\n",
+        "[]\n"
+            + "0\n",
+        "3\n"
+            + "0\n"
+            + "0\n",
+        "2\n"
+            + "A\n"
+            + "C\n",
+        "2\n"
+            + "S2\n"
+            + "2026-11-01T00:00:00Z\n"
+    ],
+        [
+        "forge_lang/stdlib/feedreader2.fg",
+        "examples/feedreader2_demo.fg"
+    ], 12);
+}
+
+fn main() -> int {
+    if test_feedreader2_v1() { return 0; }
+    return 1;
+}

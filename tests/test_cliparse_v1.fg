@@ -1,0 +1,183 @@
+// Top-500 #54: cliparse v1 (tests/test_cliparse_v1.fg).
+// Command-line flag/subcommand parser, pure Qasida in
+// forge_lang/stdlib/cliparse.fg: a Cli struct wraps the raw
+// args; the subcommand is the first positional; flags are
+// --long / -s short forms (clusters like -abc count as -a -b
+// -c); options take values as --name value, --name=value, or
+// -n value; "--" stops flag parsing. A bare long flag consumes
+// the following non-dash arg as its value, so that value is
+// not a positional; short flags never consume a following arg
+// for positional purposes (their -n value is still honoured by
+// cli_opt). cli_opt returns "" when the option is absent or
+// present without a value; cli_has_opt tells those apart.
+// No tuples anywhere, so big32 and WASM accept this file and
+// there are no named-rejection checks.
+//
+// Converted from tests/test_cliparse_v1.py (190 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, and assertions, run by the variant entry
+// point of the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under the default compiler, as in the original. Run with
+// `qasida test --timeout 3600 tests/test_cliparse_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_cliparse_v1() -> bool {
+    return mt_run_variant(
+        "cliparse", "examples/cliparse_demo.fg",
+        "subcommand: build\n"
+        + "release: true\n"
+        + "jobs: 4\n"
+        + "verbose: true\n"
+        + "pos_count: 2\n"
+        + "pos0: build\n"
+        + "output: out.bin\n",
+        [
+        "--opt=value form; value not a positional",
+        "short-flag cluster -abc counts as -a -b -c",
+        "missing opt returns \"\" and has_opt false; opt_or default",
+        "subcommand absent returns \"\"; no positionals",
+        "positional indexing incl. out-of-range \"\"",
+        "\"--\" separator stops flag parsing",
+        "short -n value and long space form; -n value still positional in v1",
+        "--name= empty value; bare long flag consumes next arg"
+    ],
+        [
+        "import \"cliparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Cli = cli_parse([\"run\", \"--jobs=8\", \"--mode=fast\", \"x.fg\"]);\n"
+            + "  println(cli_sub(c));\n"
+            + "  println(cli_opt(c, \"jobs\"));\n"
+            + "  println(cli_opt(c, \"mode\"));\n"
+            + "  println(cli_has_opt(c, \"jobs\"));\n"
+            + "  println(cli_pos_count(c));\n"
+            + "  println(cli_pos(c, 1));\n"
+            + "}\n",
+        "import \"cliparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Cli = cli_parse([\"-abc\", \"prog\", \"--quiet\"]);\n"
+            + "  println(cli_flag(c, \"a\"));\n"
+            + "  println(cli_flag(c, \"b\"));\n"
+            + "  println(cli_flag(c, \"c\"));\n"
+            + "  println(cli_flag(c, \"d\"));\n"
+            + "  println(cli_sub(c));\n"
+            + "  println(cli_flag(c, \"quiet\"));\n"
+            + "}\n",
+        "import \"cliparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Cli = cli_parse([\"build\", \"--release\"]);\n"
+            + "  println(cli_opt(c, \"jobs\"));\n"
+            + "  println(cli_has_opt(c, \"jobs\"));\n"
+            + "  println(cli_opt_or(c, \"jobs\", \"1\"));\n"
+            + "  println(cli_opt_or(c, \"release\", \"x\"));\n"
+            + "}\n",
+        "import \"cliparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Cli = cli_parse([\"--verbose\", \"-q\"]);\n"
+            + "  println(cli_sub(c));\n"
+            + "  println(cli_pos_count(c));\n"
+            + "  println(cli_pos(c, 0));\n"
+            + "  println(cli_flag(c, \"verbose\"));\n"
+            + "  println(cli_flag(c, \"q\"));\n"
+            + "}\n",
+        "import \"cliparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Cli = cli_parse([\"a\", \"b\", \"c\"]);\n"
+            + "  println(cli_pos(c, 0));\n"
+            + "  println(cli_pos(c, 2));\n"
+            + "  println(cli_pos(c, 3));\n"
+            + "  println(cli_pos(c, 99));\n"
+            + "  println(cli_pos(c, -1));\n"
+            + "  println(cli_pos_count(c));\n"
+            + "}\n",
+        "import \"cliparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Cli = cli_parse([\"run\", \"--\", \"--not-a-flag\", \"-x\", \"file.txt\"]);\n"
+            + "  println(cli_sub(c));\n"
+            + "  println(cli_flag(c, \"not-a-flag\"));\n"
+            + "  println(cli_flag(c, \"x\"));\n"
+            + "  println(cli_pos_count(c));\n"
+            + "  println(cli_pos(c, 1));\n"
+            + "  println(cli_pos(c, 2));\n"
+            + "  println(cli_pos(c, 3));\n"
+            + "}\n",
+        "import \"cliparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Cli = cli_parse([\"prog\", \"-j\", \"2\", \"--out\", \"a.txt\"]);\n"
+            + "  println(cli_opt(c, \"j\"));\n"
+            + "  println(cli_opt(c, \"out\"));\n"
+            + "  println(cli_sub(c));\n"
+            + "  println(cli_pos_count(c));\n"
+            + "  println(cli_has_opt(c, \"j\"));\n"
+            + "  println(cli_pos(c, 1));\n"
+            + "}\n",
+        "import \"cliparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Cli = cli_parse([\"--out=\", \"--mode\", \"run\"]);\n"
+            + "  println(cli_opt(c, \"out\"));\n"
+            + "  println(cli_has_opt(c, \"out\"));\n"
+            + "  println(cli_opt(c, \"mode\"));\n"
+            + "  println(cli_sub(c));\n"
+            + "  println(cli_pos_count(c));\n"
+            + "}\n"
+    ],
+        [
+        "run\n"
+            + "8\n"
+            + "fast\n"
+            + "true\n"
+            + "2\n"
+            + "x.fg\n",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "false\n"
+            + "prog\n"
+            + "true\n",
+        "\n"
+            + "false\n"
+            + "1\n"
+            + "\n",
+        "\n"
+            + "0\n"
+            + "\n"
+            + "true\n"
+            + "true\n",
+        "a\n"
+            + "c\n"
+            + "\n"
+            + "\n"
+            + "\n"
+            + "3\n",
+        "run\n"
+            + "false\n"
+            + "false\n"
+            + "4\n"
+            + "--not-a-flag\n"
+            + "-x\n"
+            + "file.txt\n",
+        "2\n"
+            + "a.txt\n"
+            + "prog\n"
+            + "2\n"
+            + "true\n"
+            + "2\n",
+        "\n"
+            + "true\n"
+            + "run\n"
+            + "\n"
+            + "0\n"
+    ],
+        [], [], [],
+        [
+        "forge_lang/stdlib/cliparse.fg",
+        "examples/cliparse_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_cliparse_v1() { return 0; }
+    return 1;
+}

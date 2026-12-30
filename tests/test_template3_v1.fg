@@ -1,0 +1,158 @@
+// Top-500 #150 extension: template engine v3 (tests/test_template3_v1.fg).
+// {{#if}}...{{else}}...{{/if}}, nested {{#if}} blocks, and dotted
+// paths {{user.name}} in forge_lang/stdlib/template3.fg, pure .fg on
+// top of template2.fg. Every expected value was hand-traced from
+// the matching/branching logic before the first Qasida run.
+// Missing keys stay literal (template.fg behaviour); an unclosed
+// {{#if}} is left literal; {{#each}} is NOT handled by t3_render.
+// Each case runs under BOTH compilers (hosted default and
+// QASIDA_COMPILER=python) and must match exactly under both.
+//
+// Converted from tests/test_template3_v1.py (224 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, compiler choice, and assertions, run by
+// the second-generation stdlib entry point
+// (mt_run_stdlib2, mode 16) of the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_template3_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_template3_v1() -> bool {
+    return mt_run_stdlib2(
+        "template3", "examples/template3_demo.fg",
+        "Hello Ada!\n"
+        + "Visible\n"
+        + "Yes\n"
+        + "No\n"
+        + "No\n"
+        + "AbC\n"
+        + "\n"
+        + "Ada is 36\n"
+        + "on\n"
+        + "off\n"
+        + "Hi {{missing}}!\n"
+        + "N\n"
+        + "&lt;a &amp; &quot;b&quot;&gt;\n"
+        + "ABC\n",
+        [
+        "plain + dotted substitution",
+        "if/else true, false, missing key",
+        "empty and false values take the else branch",
+        "nested if: outer true, inner true and inner false",
+        "nested if: outer false skips the whole block",
+        "dotted-path if condition",
+        "missing key stays literal (template.fg behaviour)",
+        "if without else, false renders nothing",
+        "nested if inside the else branch",
+        "multiple sequential ifs with surrounding text",
+        "unclosed if is left literal",
+        "t2_escape still available via template3 import"
+    ],
+        [
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(t3_render(\"{{user.name}} is {{user.age}}\", [\"user.name\", \"user.age\"], [\"Ada\", \"36\"]));\n"
+            + "  println(t3_render(\"Hi {{name}}!\", [\"name\"], [\"Bo\"]));\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(t3_render(\"{{#if show}}Yes{{else}}No{{/if}}\", [\"show\"], [\"true\"]));\n"
+            + "  println(t3_render(\"{{#if show}}Yes{{else}}No{{/if}}\", [\"show\"], [\"false\"]));\n"
+            + "  println(t3_render(\"{{#if show}}Yes{{else}}No{{/if}}\", [], []));\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(t3_render(\"{{#if x}}Y{{else}}N{{/if}}\", [\"x\"], [\"\"]));\n"
+            + "  println(t3_render(\"{{#if x}}Y{{else}}N{{/if}}\", [\"x\"], [\"false\"]));\n"
+            + "  println(t3_render(\"{{#if x}}Y{{else}}N{{/if}}\", [\"x\"], [\"0\"]));\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(t3_render(\"{{#if a}}A{{#if b}}B{{else}}b{{/if}}C{{/if}}\", [\"a\", \"b\"], [\"true\", \"true\"]));\n"
+            + "  println(t3_render(\"{{#if a}}A{{#if b}}B{{else}}b{{/if}}C{{/if}}\", [\"a\", \"b\"], [\"true\", \"false\"]));\n"
+            + "  println(t3_render(\"{{#if a}}A{{#if b}}B{{/if}}C{{/if}}\", [\"a\", \"b\"], [\"true\", \"true\"]));\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(\"[\" + t3_render(\"{{#if a}}A{{#if b}}B{{else}}b{{/if}}C{{/if}}\", [\"a\", \"b\"], [\"false\", \"true\"]) + \"]\");\n"
+            + "  println(\"[\" + t3_render(\"{{#if a}}A{{#if b}}B{{/if}}C{{/if}}\", [\"a\", \"b\"], [\"false\", \"false\"]) + \"]\");\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(t3_render(\"{{#if user.active}}on{{else}}off{{/if}}\", [\"user.active\"], [\"yes\"]));\n"
+            + "  println(t3_render(\"{{#if user.active}}on{{else}}off{{/if}}\", [\"user.active\"], [\"false\"]));\n"
+            + "  println(t3_render(\"{{#if user.active}}on{{else}}off{{/if}}\", [], []));\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(t3_render(\"Hi {{missing}}!\", [], []));\n"
+            + "  println(t3_render(\"{{a}} and {{b}}\", [\"a\"], [\"1\"]));\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(\"[\" + t3_render(\"{{#if show}}Visible{{/if}}\", [\"show\"], [\"false\"]) + \"]\");\n"
+            + "  println(\"[\" + t3_render(\"pre {{#if show}}mid{{/if}} post\", [\"show\"], [\"false\"]) + \"]\");\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(t3_render(\"{{#if a}}X{{else}}Y{{#if b}}Z{{/if}}W{{/if}}\", [\"a\", \"b\"], [\"false\", \"true\"]));\n"
+            + "  println(t3_render(\"{{#if a}}X{{else}}Y{{#if b}}Z{{/if}}W{{/if}}\", [\"a\", \"b\"], [\"false\", \"false\"]));\n"
+            + "  println(t3_render(\"{{#if a}}X{{else}}Y{{#if b}}Z{{/if}}W{{/if}}\", [\"a\", \"b\"], [\"true\", \"true\"]));\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(t3_render(\"A{{#if p}}1{{else}}0{{/if}}B{{#if q}}2{{else}}3{{/if}}C\", [\"p\", \"q\"], [\"true\", \"false\"]));\n"
+            + "  println(t3_render(\"A{{#if p}}1{{else}}0{{/if}}B{{#if q}}2{{else}}3{{/if}}C\", [\"p\", \"q\"], [\"false\", \"true\"]));\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(t3_render(\"{{#if a}}X\", [\"a\"], [\"true\"]));\n"
+            + "}\n",
+        "import \"template3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(t2_escape(\"<a & \\\"b\\\">\"));\n"
+            + "  println(t2_escape(\"plain\"));\n"
+            + "}\n"
+    ],
+        [
+        "Ada is 36\n"
+            + "Hi Bo!\n",
+        "Yes\n"
+            + "No\n"
+            + "No\n",
+        "N\n"
+            + "N\n"
+            + "Y\n",
+        "ABC\n"
+            + "AbC\n"
+            + "ABC\n",
+        "[]\n"
+            + "[]\n",
+        "on\n"
+            + "off\n"
+            + "off\n",
+        "Hi {{missing}}!\n"
+            + "1 and {{b}}\n",
+        "[]\n"
+            + "[pre  post]\n",
+        "YZW\n"
+            + "YW\n"
+            + "X\n",
+        "A1B3C\n"
+            + "A0B2C\n",
+        "{{#if a}}X\n",
+        "&lt;a &amp; &quot;b&quot;&gt;\n"
+            + "plain\n"
+    ],
+        [
+        "forge_lang/stdlib/template3.fg",
+        "examples/template3_demo.fg"
+    ], 16);
+}
+
+fn main() -> int {
+    if test_template3_v1() { return 0; }
+    return 1;
+}

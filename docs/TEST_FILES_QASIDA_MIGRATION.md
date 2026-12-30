@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-5)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-6)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -333,6 +333,92 @@ blank line after the import, as the Python
 original's in-place fmt would have); that
 fmt-normalized file is included so the
 converted tests leave a clean tree.
+
+## Batch 6
+
+The second-generation stdlib template-like
+files are now Qasida-only: 19 more stdlib test
+files (4,018 Python lines) are deleted and
+replaced by `tests/test_<name>_v1.fg` files
+(3,705 lines of data), run by the shared
+harness. No Python launcher remains for these
+tests, and no selective-runner change was
+needed (the harness is already a core file, so
+extending it invalidates cached selective
+passes as intended). 222 `tests/test_*.py`
+files remain.
+
+Converted: cliparse, csv3, datasets2, dotenv2,
+emailparse, feedreader2, ini2, md5, polyroots,
+pool, ragpack, semver3, shellutils, template3,
+timezone2, toml2, unicode2, xml2, yaml2 (all
+`_v1`). These are the remaining stdlib tests
+sharing the demo/OK-cases shape
+(`DEMO_EXPECTED` / `OK_CASES` of name, program,
+expected stdout, a stdlib module and demo, fmt
+checks, and an ASan demo run) outside the
+language-feature, diagnostics, safety, and
+performance test files, which are left for
+their own slices. Also left: eigpower (float
+tolerance specs instead of exact stdout) and
+dataaugment (bounds cases), the two remaining
+files of this shape whose case assertions are
+not exact-stdout.
+
+The default-only files (cliparse, emailparse,
+md5) and Python-only files (datasets2, dotenv2,
+ragpack, shellutils, timezone2, toml2, xml2;
+Python-only meaning the originals'
+`QASIDA_COMPILER=python`) run through the
+existing variant entry point `mt_run_variant`
+unchanged. The harness gains `mt_run_stdlib2`
+(+386 lines) for the rest, preserving each
+file's checks as written rather than
+strengthening them to a common template: pool
+keeps its big32/wasm tuple-reject checks;
+csv3, polyroots, template3, and unicode2 keep
+demo parity across both compilers, as does
+feedreader2 (whose cases stay Python-only);
+ini2, semver3, and yaml2 run demo and cases
+under both compilers with no parity check;
+template3 and yaml2 keep their combined
+one-check-per-case form; fmt stays on temp
+copies with the real files checked untouched
+or byte-identical for csv3, feedreader2, ini2
+(library copy, comment-only change, demo
+`fmt --check` in place), polyroots (formatted
+demo re-run), semver3 (code unchanged),
+unicode2, and yaml2 (comments only), and
+in-place with byte-identical restore for
+template3; each file's ASan stderr rule
+(no check, `AddressSanitizer`, `ERROR`, or
+`ERROR: AddressSanitizer`) and counted ASan
+build check (ini2, unicode2) are preserved.
+Check totals are the Python originals'
+formulas, including csv3's and yaml2's, which
+undercount the checks actually printed.
+
+377 checks across the batch, with the same
+limits as batch 1 below, plus: parity and
+untouched checks compare bytes directly
+instead of md5 digests and md5 detail text
+(including unicode2's printed demo md5 line)
+is dropped, and the comment-stripped fmt
+comparisons join lines, so a difference only
+in a final newline would not be caught.
+Verified: all 19 converted tests PASS through
+the selective runner (4 partitions, separate
+caches, `ulimit -s 65536` for the hosted
+compiler's recursion; `ASAN_OPTIONS=
+use_sigaltstack=0` in the verification
+sandbox, whose munmap restriction otherwise
+kills every ASan binary at thread exit,
+including under the Python originals). The
+fmt checks also normalized
+`forge_lang/stdlib/cliparse.fg` in place, as
+the Python original's in-place fmt would
+have; that fmt-normalized file is included
+so the converted tests leave a clean tree.
 
 ## Limits
 

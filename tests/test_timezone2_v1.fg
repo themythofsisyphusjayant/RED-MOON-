@@ -1,0 +1,189 @@
+// Top-500 #114 extension: DST-aware timezone offsets v1 (tests/test_timezone2_v1.fg).
+// DST-aware offsets for a FIXED year 2026 in forge_lang/stdlib/timezone2.fg.
+// Standard offsets in minutes: Delhi 330, London 0, New York -300,
+// Tokyo 540, Sydney 600, Dubai 240; unknown city gives 0.
+// DST offsets: London 60, New York -240, Sydney 660; cities without DST
+// give their standard offset; unknown city gives 0.
+// 2026 DST windows (boundary dates computed in code by nth/last-Sunday
+// arithmetic from the 1 Jan 2026 Thursday anchor, never hardcoded):
+// London last Sunday of March to last Sunday of October (29 Mar-25 Oct),
+// New York second Sunday of March to first Sunday of November
+// (8 Mar-1 Nov), Sydney 1 Jan-5 Apr and 4 Oct-31 Dec (southern
+// hemisphere: first Sunday of April to first Sunday of October).
+// All expected values below were hand-computed with Python's datetime
+// before the first Qasida run.
+//
+// Converted from tests/test_timezone2_v1.py (186 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, and assertions, run by the variant entry
+// point of the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under the Python compiler only, as in the
+// original (QASIDA_COMPILER=python). Run with
+// `qasida test --timeout 3600 tests/test_timezone2_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_timezone2_v1() -> bool {
+    return mt_run_variant(
+        "timezone2", "examples/timezone2_demo.fg",
+        "London offset Jan:\n"
+        + "0\n"
+        + "London offset Jul:\n"
+        + "60\n"
+        + "New York offset Jan:\n"
+        + "-300\n"
+        + "New York offset Jul:\n"
+        + "-240\n"
+        + "Sydney offset Jan:\n"
+        + "660\n"
+        + "Sydney offset Jul:\n"
+        + "600\n"
+        + "Delhi offset Jan:\n"
+        + "330\n"
+        + "Delhi offset Jul:\n"
+        + "330\n"
+        + "12:00 London in July -> New York:\n"
+        + "420\n",
+        [
+        "standard offsets for all six cities, unknown city is 0",
+        "DST offsets: DST cities shift, others keep standard, unknown is 0",
+        "London is_dst at each boundary: 28 Mar no, 29 Mar yes, 25 Oct yes, 26 Oct no",
+        "New York is_dst at each boundary: 7 Mar no, 8 Mar yes, 1 Nov yes, 2 Nov no",
+        "Sydney is_dst at each boundary: 1 Jan yes, 5 Apr yes, 6 Apr no, 3 Oct no, 4 Oct yes, 31 Dec yes",
+        "tz2_offset in and out of DST, Delhi unchanged",
+        "tz2_shift conversions incl midnight wrap both ways",
+        "Delhi never DST, unknown and non-DST cities never DST"
+    ],
+        [
+        "import \"timezone2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tz2_std_offset(\"Delhi\"));\n"
+            + "  println(tz2_std_offset(\"London\"));\n"
+            + "  println(tz2_std_offset(\"New York\"));\n"
+            + "  println(tz2_std_offset(\"Tokyo\"));\n"
+            + "  println(tz2_std_offset(\"Sydney\"));\n"
+            + "  println(tz2_std_offset(\"Dubai\"));\n"
+            + "  println(tz2_std_offset(\"Paris\"));\n"
+            + "}\n",
+        "import \"timezone2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tz2_dst_offset(\"London\"));\n"
+            + "  println(tz2_dst_offset(\"New York\"));\n"
+            + "  println(tz2_dst_offset(\"Sydney\"));\n"
+            + "  println(tz2_dst_offset(\"Delhi\"));\n"
+            + "  println(tz2_dst_offset(\"Tokyo\"));\n"
+            + "  println(tz2_dst_offset(\"Dubai\"));\n"
+            + "  println(tz2_dst_offset(\"Paris\"));\n"
+            + "}\n",
+        "import \"timezone2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tz2_is_dst(\"London\", 3, 28));\n"
+            + "  println(tz2_is_dst(\"London\", 3, 29));\n"
+            + "  println(tz2_is_dst(\"London\", 10, 25));\n"
+            + "  println(tz2_is_dst(\"London\", 10, 26));\n"
+            + "}\n",
+        "import \"timezone2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tz2_is_dst(\"New York\", 3, 7));\n"
+            + "  println(tz2_is_dst(\"New York\", 3, 8));\n"
+            + "  println(tz2_is_dst(\"New York\", 11, 1));\n"
+            + "  println(tz2_is_dst(\"New York\", 11, 2));\n"
+            + "}\n",
+        "import \"timezone2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tz2_is_dst(\"Sydney\", 1, 1));\n"
+            + "  println(tz2_is_dst(\"Sydney\", 4, 5));\n"
+            + "  println(tz2_is_dst(\"Sydney\", 4, 6));\n"
+            + "  println(tz2_is_dst(\"Sydney\", 10, 3));\n"
+            + "  println(tz2_is_dst(\"Sydney\", 10, 4));\n"
+            + "  println(tz2_is_dst(\"Sydney\", 12, 31));\n"
+            + "}\n",
+        "import \"timezone2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tz2_offset(\"London\", 1, 15));\n"
+            + "  println(tz2_offset(\"London\", 7, 15));\n"
+            + "  println(tz2_offset(\"New York\", 1, 15));\n"
+            + "  println(tz2_offset(\"New York\", 7, 15));\n"
+            + "  println(tz2_offset(\"Sydney\", 1, 15));\n"
+            + "  println(tz2_offset(\"Sydney\", 7, 15));\n"
+            + "  println(tz2_offset(\"Delhi\", 1, 15));\n"
+            + "  println(tz2_offset(\"Delhi\", 7, 15));\n"
+            + "}\n",
+        "import \"timezone2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tz2_shift(720, \"London\", \"New York\", 7, 15));\n"
+            + "  println(tz2_shift(0, \"New York\", \"London\", 1, 15));\n"
+            + "  println(tz2_shift(60, \"Delhi\", \"New York\", 1, 15));\n"
+            + "  println(tz2_shift(1380, \"New York\", \"Sydney\", 1, 15));\n"
+            + "  println(tz2_shift(1380, \"London\", \"New York\", 7, 15));\n"
+            + "}\n",
+        "import \"timezone2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tz2_is_dst(\"Delhi\", 1, 15));\n"
+            + "  println(tz2_is_dst(\"Delhi\", 7, 15));\n"
+            + "  println(tz2_is_dst(\"Tokyo\", 7, 15));\n"
+            + "  println(tz2_is_dst(\"Dubai\", 7, 15));\n"
+            + "  println(tz2_is_dst(\"Paris\", 7, 15));\n"
+            + "}\n"
+    ],
+        [
+        "330\n"
+            + "0\n"
+            + "-300\n"
+            + "540\n"
+            + "600\n"
+            + "240\n"
+            + "0\n",
+        "60\n"
+            + "-240\n"
+            + "660\n"
+            + "330\n"
+            + "540\n"
+            + "240\n"
+            + "0\n",
+        "false\n"
+            + "true\n"
+            + "true\n"
+            + "false\n",
+        "false\n"
+            + "true\n"
+            + "true\n"
+            + "false\n",
+        "true\n"
+            + "true\n"
+            + "false\n"
+            + "false\n"
+            + "true\n"
+            + "true\n",
+        "0\n"
+            + "60\n"
+            + "-300\n"
+            + "-240\n"
+            + "660\n"
+            + "600\n"
+            + "330\n"
+            + "330\n",
+        "420\n"
+            + "300\n"
+            + "870\n"
+            + "900\n"
+            + "1080\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [], [], [],
+        [
+        "forge_lang/stdlib/timezone2.fg",
+        "examples/timezone2_demo.fg"
+    ], 1);
+}
+
+fn main() -> int {
+    if test_timezone2_v1() { return 0; }
+    return 1;
+}

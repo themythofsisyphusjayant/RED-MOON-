@@ -1,0 +1,246 @@
+// Top-500 #98 extension: chunking + prompt packing (tests/test_ragpack_v1.fg).
+// ragpack.fg is self-contained (it does NOT import rag.fg): word-chunking
+// with overlap, case-insensitive punctuation-stripped word-overlap
+// scoring, ranking by score with lower-index tie-break, and prompt
+// packing that truncates by dropping the lowest-ranked chunk whole.
+// Every expected value was hand-computed with plain Python before
+// the first Qasida run.
+//
+// Converted from tests/test_ragpack_v1.py (235 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, and assertions, run by the variant entry
+// point of the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under the Python compiler only, as in the
+// original (QASIDA_COMPILER=python). Run with
+// `qasida test --timeout 3600 tests/test_ragpack_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_ragpack_v1() -> bool {
+    return mt_run_variant(
+        "ragpack", "examples/ragpack_demo.fg",
+        "3\n"
+        + "the quick brown fox jumps\n"
+        + "jumps over the lazy dog\n"
+        + "dog and runs fast\n"
+        + "2\n"
+        + "1\n"
+        + "0\n"
+        + "1\n"
+        + "Q: quick fox dog\n"
+        + "C0: the quick brown fox jumps\n"
+        + "C1: jumps over the lazy dog\n",
+        [
+        "chunk 12-word sentence, size 5 overlap 1",
+        "chunk overlap 0 steps by the full size",
+        "chunk overlap size-1 steps one word at a time",
+        "short text and exactly-size text each give one chunk",
+        "chunk size <= 0 gives no chunks",
+        "chunk overlap above size-1 clamps to size-1",
+        "chunk negative overlap clamps to 0",
+        "chunk collapses runs of spaces",
+        "chunk of empty text gives no chunks",
+        "score is case-insensitive",
+        "score strips punctuation from word ends",
+        "score counts duplicate query words once, misses are 0",
+        "rank orders by score, ties break to the lower index",
+        "rank k bounds: k <= 0 empty, k > len ranks all",
+        "pack builds the exact prompt text",
+        "pack truncates by dropping the lowest-ranked chunk whole",
+        "pack tiny max_chars truncates the query line itself",
+        "pack max_chars <= 0 gives empty string",
+        "pack max_chars fitting only the query line drops all chunks"
+    ],
+        [
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: [str] = ragpack_chunk(\"the quick brown fox jumps over the lazy dog and runs fast\", 5, 1);\n"
+            + "  println(len(c));\n"
+            + "  println(c[0]);\n"
+            + "  println(c[1]);\n"
+            + "  println(c[2]);\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: [str] = ragpack_chunk(\"the quick brown fox jumps over the lazy dog and runs fast\", 5, 0);\n"
+            + "  println(len(c));\n"
+            + "  println(c[0]);\n"
+            + "  println(c[1]);\n"
+            + "  println(c[2]);\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: [str] = ragpack_chunk(\"the quick brown fox jumps over the lazy dog and runs fast\", 5, 4);\n"
+            + "  println(len(c));\n"
+            + "  println(c[0]);\n"
+            + "  println(c[3]);\n"
+            + "  println(c[7]);\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [str] = ragpack_chunk(\"one two three\", 5, 1);\n"
+            + "  println(len(a));\n"
+            + "  println(a[0]);\n"
+            + "  let b: [str] = ragpack_chunk(\"a b c d e\", 5, 1);\n"
+            + "  println(len(b));\n"
+            + "  println(b[0]);\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(ragpack_chunk(\"the quick brown fox jumps over the lazy dog and runs fast\", 0, 1)));\n"
+            + "  println(len(ragpack_chunk(\"the quick brown fox jumps over the lazy dog and runs fast\", -3, 1)));\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: [str] = ragpack_chunk(\"the quick brown fox jumps over the lazy dog and runs fast\", 5, 9);\n"
+            + "  println(len(c));\n"
+            + "  println(c[0]);\n"
+            + "  println(c[7]);\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: [str] = ragpack_chunk(\"the quick brown fox jumps over the lazy dog and runs fast\", 5, -2);\n"
+            + "  println(len(c));\n"
+            + "  println(c[1]);\n"
+            + "  println(c[2]);\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: [str] = ragpack_chunk(\"the  quick   brown fox\", 2, 0);\n"
+            + "  println(len(c));\n"
+            + "  println(c[0]);\n"
+            + "  println(c[1]);\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(ragpack_chunk(\"\", 5, 1)));\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ragpack_score(\"Quick FOX\", \"quick fox jumps\"));\n"
+            + "  println(ragpack_score(\"QUICK\", \"quick\"));\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ragpack_score(\"fox, dog!\", \"The fox. A dog?\"));\n"
+            + "  println(ragpack_score(\"(runs)\", \"he runs.\"));\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ragpack_score(\"fox fox fox\", \"fox jumps\"));\n"
+            + "  println(ragpack_score(\"zebra\", \"fox jumps\"));\n"
+            + "  println(ragpack_score(\"\", \"fox jumps\"));\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let docs: [str] = [\"fox jumps\", \"dog runs\", \"fox dog\", \"cat naps\"];\n"
+            + "  let r: [int] = ragpack_rank(\"fox dog cat\", docs, 3);\n"
+            + "  println(r[0]);\n"
+            + "  println(r[1]);\n"
+            + "  println(r[2]);\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let docs: [str] = [\"fox\", \"dog\"];\n"
+            + "  println(len(ragpack_rank(\"fox\", docs, 0)));\n"
+            + "  println(len(ragpack_rank(\"fox\", docs, -1)));\n"
+            + "  let r: [int] = ragpack_rank(\"fox dog\", docs, 9);\n"
+            + "  println(len(r));\n"
+            + "  println(r[0]);\n"
+            + "  println(r[1]);\n"
+            + "  println(len(ragpack_rank(\"fox\", [], 3)));\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let docs: [str] = [\"fox jumps high\", \"dog runs fast\", \"cat sleeps\"];\n"
+            + "  print(ragpack_pack(\"fox dog\", docs, 2, 500));\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let docs: [str] = [\"fox jumps high\", \"dog runs fast\", \"cat sleeps\"];\n"
+            + "  print(ragpack_pack(\"fox dog\", docs, 3, 40));\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let docs: [str] = [\"fox jumps high\"];\n"
+            + "  print(ragpack_pack(\"fox dog\", docs, 1, 5));\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let docs: [str] = [\"fox jumps high\"];\n"
+            + "  print(ragpack_pack(\"fox dog\", docs, 1, 0));\n"
+            + "  println(\"done\");\n"
+            + "}\n",
+        "import \"ragpack.fg\";\n"
+            + "fn main() {\n"
+            + "  let docs: [str] = [\"fox jumps high\"];\n"
+            + "  print(ragpack_pack(\"fox dog\", docs, 1, 11));\n"
+            + "}\n"
+    ],
+        [
+        "3\n"
+            + "the quick brown fox jumps\n"
+            + "jumps over the lazy dog\n"
+            + "dog and runs fast\n",
+        "3\n"
+            + "the quick brown fox jumps\n"
+            + "over the lazy dog and\n"
+            + "runs fast\n",
+        "8\n"
+            + "the quick brown fox jumps\n"
+            + "fox jumps over the lazy\n"
+            + "lazy dog and runs fast\n",
+        "1\n"
+            + "one two three\n"
+            + "1\n"
+            + "a b c d e\n",
+        "0\n"
+            + "0\n",
+        "8\n"
+            + "the quick brown fox jumps\n"
+            + "lazy dog and runs fast\n",
+        "3\n"
+            + "over the lazy dog and\n"
+            + "runs fast\n",
+        "2\n"
+            + "the quick\n"
+            + "brown fox\n",
+        "0\n",
+        "2\n"
+            + "1\n",
+        "2\n"
+            + "1\n",
+        "1\n"
+            + "0\n"
+            + "0\n",
+        "2\n"
+            + "0\n"
+            + "1\n",
+        "0\n"
+            + "0\n"
+            + "2\n"
+            + "0\n"
+            + "1\n"
+            + "0\n",
+        "Q: fox dog\n"
+            + "C0: fox jumps high\n"
+            + "C1: dog runs fast\n",
+        "Q: fox dog\n"
+            + "C0: fox jumps high\n",
+        "Q: fo",
+        "done\n",
+        "Q: fox dog\n"
+    ],
+        [], [], [],
+        [
+        "forge_lang/stdlib/ragpack.fg",
+        "examples/ragpack_demo.fg"
+    ], 1);
+}
+
+fn main() -> int {
+    if test_ragpack_v1() { return 0; }
+    return 1;
+}

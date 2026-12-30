@@ -1,0 +1,219 @@
+// Top-500 ini2 extension: last-wins lookup, typed getters, section/key
+// listing (tests/test_ini2_v1.fg). Library in forge_lang/stdlib/ini2.fg,
+// built on ini.fg (Ini, ini_parse). Every expected value was hand-computed
+// before the first Qasida run; the demo expected output was verified by hand
+// against ini.fg's storage (keys stored as "section.key", top-level keys
+// bare, first occurrence wins in ini_get).
+//
+// NOTE on fmt: `forge.py fmt` strips ALL `//` comments, so it must never run
+// on forge_lang/stdlib/ini2.fg in place (its header documents the API).
+// The fmt checks below therefore run on a temp copy and assert the copy is
+// fmt-stable and differs from the original only by stripped comments.
+// examples/ini2_demo.fg has no comments and is checked in place.
+//
+// Converted from tests/test_ini2_v1.py (246 Python lines, deleted):
+// the same demo, OK cases, expected outputs, fmt
+// files, compiler choice, and assertions, run by
+// the second-generation stdlib entry point
+// (mt_run_stdlib2, mode 13) of the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg). Run with
+// `qasida test --timeout 3600 tests/test_ini2_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_ini2_v1() -> bool {
+    return mt_run_stdlib2(
+        "ini2", "examples/ini2_demo.fg",
+        "first port:\n"
+        + "8080\n"
+        + "last port:\n"
+        + "9090\n"
+        + "int port:\n"
+        + "9090\n"
+        + "int db port:\n"
+        + "5432\n"
+        + "int missing:\n"
+        + "42\n"
+        + "int garbage:\n"
+        + "7\n"
+        + "float ratio:\n"
+        + "2.25\n"
+        + "float missing:\n"
+        + "0.5\n"
+        + "float garbage:\n"
+        + "9.5\n"
+        + "bool debug:\n"
+        + "true\n"
+        + "bool enabled:\n"
+        + "false\n"
+        + "bool missing:\n"
+        + "true\n"
+        + "bool garbage:\n"
+        + "false\n"
+        + "sections:\n"
+        + "app\n"
+        + "db\n"
+        + "app keys:\n"
+        + "name\n"
+        + "port\n"
+        + "debug\n"
+        + "ratio\n"
+        + "badint\n"
+        + "db keys:\n"
+        + "host\n"
+        + "port\n"
+        + "enabled\n"
+        + "top keys:\n"
+        + "title\n",
+        [
+        "last-wins incl. top-level key and missing key",
+        "int getter: signs, leading zeros, garbage, empty, float text",
+        "float getter: exponent, .5, 1., bad spellings, plain int",
+        "bool getter: all spellings, garbage and missing take default",
+        "sections: first-seen order, deduped, dotted section; keys deduped",
+        "empty doc and top-level keys"
+    ],
+        [
+        "import \"ini2.fg\";\n"
+            + "fn main() {\n"
+            + "  let cfg: Ini = ini_parse(\"mode = fast\\n[a]\\nx = 1\\nx = 2\\n[b]\\nx = 9\\n\");\n"
+            + "  println(i2_get_last(cfg, \"\", \"mode\"));\n"
+            + "  println(i2_get_last(cfg, \"a\", \"x\"));\n"
+            + "  println(i2_get_last(cfg, \"b\", \"x\"));\n"
+            + "  println(\"[\" + i2_get_last(cfg, \"a\", \"nope\") + \"]\");\n"
+            + "  println(\"[\" + i2_get_last(cfg, \"zz\", \"x\") + \"]\");\n"
+            + "}\n",
+        "import \"ini2.fg\";\n"
+            + "fn main() {\n"
+            + "  let cfg: Ini = ini_parse(\"[n]\\na = -42\\nb = +7\\nc = 007\\nd = 12x\\ne = \\nf = 3.5\\n\");\n"
+            + "  println(i2_get_int(cfg, \"n\", \"a\", 0));\n"
+            + "  println(i2_get_int(cfg, \"n\", \"b\", 0));\n"
+            + "  println(i2_get_int(cfg, \"n\", \"c\", 0));\n"
+            + "  println(i2_get_int(cfg, \"n\", \"d\", 99));\n"
+            + "  println(i2_get_int(cfg, \"n\", \"e\", 99));\n"
+            + "  println(i2_get_int(cfg, \"n\", \"f\", 99));\n"
+            + "  println(i2_get_int(cfg, \"n\", \"zz\", 99));\n"
+            + "}\n",
+        "import \"ini2.fg\";\n"
+            + "fn main() {\n"
+            + "  let cfg: Ini = ini_parse(\"[n]\\na = 1.5e3\\nb = .5\\nc = 1.\\nd = 1.2.3\\ne = nan\\nf = -2.5\\ng = 10\\n\");\n"
+            + "  println(i2_get_float(cfg, \"n\", \"a\", 0.0));\n"
+            + "  println(i2_get_float(cfg, \"n\", \"b\", 0.0));\n"
+            + "  println(i2_get_float(cfg, \"n\", \"c\", 0.0));\n"
+            + "  println(i2_get_float(cfg, \"n\", \"d\", 8.5));\n"
+            + "  println(i2_get_float(cfg, \"n\", \"e\", 8.5));\n"
+            + "  println(i2_get_float(cfg, \"n\", \"f\", 0.0));\n"
+            + "  println(i2_get_float(cfg, \"n\", \"g\", 0.0));\n"
+            + "}\n",
+        "import \"ini2.fg\";\n"
+            + "fn main() {\n"
+            + "  let cfg: Ini = ini_parse(\"[b]\\nt1 = TRUE\\nt2 = Yes\\nt3 = ON\\nt4 = 1\\nf1 = FALSE\\nf2 = No\\nf3 = OFF\\nf4 = 0\\ng = maybe\\n\");\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"t1\", false));\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"t2\", false));\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"t3\", false));\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"t4\", false));\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"f1\", true));\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"f2\", true));\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"f3\", true));\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"f4\", true));\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"g\", true));\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"g\", false));\n"
+            + "  println(i2_get_bool(cfg, \"b\", \"zz\", true));\n"
+            + "}\n",
+        "import \"ini2.fg\";\n"
+            + "fn main() {\n"
+            + "  let cfg: Ini = ini_parse(\"[app]\\na = 1\\n[db]\\nb = 2\\n[app]\\nc = 3\\n[a.b]\\nd = 4\\n[db]\\ne = 5\\n\");\n"
+            + "  for s in i2_sections(cfg) {\n"
+            + "    println(s);\n"
+            + "  }\n"
+            + "  println(\"--\");\n"
+            + "  for k in i2_keys_in(cfg, \"app\") {\n"
+            + "    println(k);\n"
+            + "  }\n"
+            + "  println(\"--\");\n"
+            + "  for k in i2_keys_in(cfg, \"a.b\") {\n"
+            + "    println(k);\n"
+            + "  }\n"
+            + "  println(\"--\");\n"
+            + "  println(len(i2_keys_in(cfg, \"zz\")));\n"
+            + "  println(len(i2_sections(cfg)));\n"
+            + "}\n",
+        "import \"ini2.fg\";\n"
+            + "fn main() {\n"
+            + "  let cfg: Ini = ini_parse(\"\");\n"
+            + "  println(\"[\" + i2_get_last(cfg, \"a\", \"x\") + \"]\");\n"
+            + "  println(i2_get_int(cfg, \"a\", \"x\", 5));\n"
+            + "  println(i2_get_float(cfg, \"a\", \"x\", 2.5));\n"
+            + "  println(i2_get_bool(cfg, \"a\", \"x\", true));\n"
+            + "  println(len(i2_sections(cfg)));\n"
+            + "  println(len(i2_keys_in(cfg, \"a\")));\n"
+            + "  let cfg2: Ini = ini_parse(\"k1 = v\\nk2 = w\\n[s]\\nk1 = x\\n\");\n"
+            + "  for k in i2_keys_in(cfg2, \"\") {\n"
+            + "    println(k);\n"
+            + "  }\n"
+            + "  println(len(i2_keys_in(cfg2, \"s\")));\n"
+            + "}\n"
+    ],
+        [
+        "fast\n"
+            + "2\n"
+            + "9\n"
+            + "[]\n"
+            + "[]\n",
+        "-42\n"
+            + "7\n"
+            + "7\n"
+            + "99\n"
+            + "99\n"
+            + "99\n"
+            + "99\n",
+        "1500\n"
+            + "0.5\n"
+            + "1\n"
+            + "8.5\n"
+            + "8.5\n"
+            + "-2.5\n"
+            + "10\n",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "true\n"
+            + "false\n"
+            + "true\n",
+        "app\n"
+            + "db\n"
+            + "a.b\n"
+            + "--\n"
+            + "a\n"
+            + "c\n"
+            + "--\n"
+            + "d\n"
+            + "--\n"
+            + "0\n"
+            + "3\n",
+        "[]\n"
+            + "5\n"
+            + "2.5\n"
+            + "true\n"
+            + "0\n"
+            + "0\n"
+            + "k1\n"
+            + "k2\n"
+            + "1\n"
+    ],
+        [
+        "forge_lang/stdlib/ini2.fg",
+        "examples/ini2_demo.fg"
+    ], 13);
+}
+
+fn main() -> int {
+    if test_ini2_v1() { return 0; }
+    return 1;
+}

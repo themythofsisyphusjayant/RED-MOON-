@@ -1,4 +1,5 @@
 import "copy.fg";
+
 struct Cli {
     args: [str];
 }
