@@ -29,7 +29,7 @@ fn it_current(it: Iter) -> int {
     return 0;
 }
 
-fn it_next(it: Iter) -> Iter {
+fn it_next(mut it: Iter) -> Iter {
     let mut p: int = it.pos + 1;
     if p > len(it.items) {
         p = len(it.items);
@@ -62,7 +62,7 @@ fn it_take(it: Iter, n: int) -> [int] {
     return out;
 }
 
-fn it_skip(it: Iter, n: int) -> Iter {
+fn it_skip(mut it: Iter, n: int) -> Iter {
     let mut p: int = it.pos + n;
     if p > len(it.items) {
         p = len(it.items);
