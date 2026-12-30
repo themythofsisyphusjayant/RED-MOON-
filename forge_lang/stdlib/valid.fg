@@ -24,7 +24,7 @@ fn vd_new() -> Rules {
     return Rules { fields: [], kinds: [], mins: [], maxs: [], reqs: [] };
 }
 
-fn vd_add_rule(r: Rules, field: str, kind: str, min: int, max: int, required: bool) -> Rules {
+fn vd_add_rule(mut r: Rules, field: str, kind: str, min: int, max: int, required: bool) -> Rules {
     let mut rr: Rules = r;
     push(rr.fields, field);
     push(rr.kinds, kind);
