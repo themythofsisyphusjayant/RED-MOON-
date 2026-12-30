@@ -1,0 +1,81 @@
+// Library daily-ten 29 Dec 2026: sedol v1 (tests/test_sedol_v1.fg).
+// Pure Qasida in forge_lang/stdlib/sedol.fg: SEDOL check digit, completion and validation (no vowels).
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_sedol_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_sedol_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_sedol_v1() -> bool {
+    return mt_run(
+        "sedol", "examples/sedol_demo.fg",
+        "4\n"
+        + "0263494\n"
+        + "true\n"
+        + "false\n"
+        + "B0YBKJ7\n",
+        [
+        "known vectors",
+        "complete",
+        "invalid checks"
+    ],
+        [
+        "import \"sedol.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sedol_valid(\"0540528\"));\n"
+            + "  println(sedol_valid(\"7108899\"));\n"
+            + "}\n",
+        "import \"sedol.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sedol_complete(\"123456\"));\n"
+            + "}\n",
+        "import \"sedol.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sedol_valid(\"AE12345\"));\n"
+            + "  println(sedol_valid(\"026349\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "true\n",
+        "1234563\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "short fails",
+        "vowel fails",
+        "long fails"
+    ],
+        [
+        "import \"sedol.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sedol_check_digit(\"02634\"));\n"
+            + "}\n",
+        "import \"sedol.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sedol_check_digit(\"02634A\"));\n"
+            + "}\n",
+        "import \"sedol.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sedol_complete(\"0263494\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/sedol.fg",
+        "examples/sedol_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_sedol_v1() { return 0; }
+    return 1;
+}

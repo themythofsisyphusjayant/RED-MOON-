@@ -1,0 +1,110 @@
+// Library daily-ten 23 Dec 2026: base32 v1 (tests/test_base32_v1.fg).
+// Pure Qasida in forge_lang/stdlib/base32.fg: RFC 4648 Base32 encode/decode with canonical padding.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_base32_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_base32_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_base32_v1() -> bool {
+    return mt_run(
+        "base32", "examples/base32_demo.fg",
+        "\n"
+        + "MY======\n"
+        + "MZXQ====\n"
+        + "MZXW6===\n"
+        + "MZXW6YQ=\n"
+        + "MZXW6YTB\n"
+        + "MZXW6YTBOI======\n"
+        + "foobar\n"
+        + "1\n"
+        + "102\n",
+        [
+        "RFC 4648 vectors",
+        "empty both ways",
+        "round trip string",
+        "non-printable bytes"
+    ],
+        [
+        "import \"base32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base32_encode_str(\"f\"));\n"
+            + "  println(base32_encode_str(\"fo\"));\n"
+            + "  println(base32_encode_str(\"foo\"));\n"
+            + "  println(base32_encode_str(\"foob\"));\n"
+            + "  println(base32_encode_str(\"fooba\"));\n"
+            + "  println(base32_encode_str(\"foobar\"));\n"
+            + "}\n",
+        "import \"base32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(base32_encode_str(\"\")));\n"
+            + "  println(len(base32_decode(\"\")));\n"
+            + "}\n",
+        "import \"base32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base32_decode_str(base32_encode_str(\"hello world\")));\n"
+            + "}\n",
+        "import \"base32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base32_encode_bytes([0, 255]));\n"
+            + "  let d: [int] = base32_decode(\"AD7Q====\");\n"
+            + "  println(d[0]);\n"
+            + "  println(d[1]);\n"
+            + "}\n"
+    ],
+        [
+        "MY======\n"
+            + "MZXQ====\n"
+            + "MZXW6===\n"
+            + "MZXW6YQ=\n"
+            + "MZXW6YTB\n"
+            + "MZXW6YTBOI======\n",
+        "0\n"
+            + "0\n",
+        "hello world\n",
+        "AD7Q====\n"
+            + "0\n"
+            + "255\n"
+    ],
+        [
+        "unpadded length fails",
+        "illegal pad count fails",
+        "bad character fails",
+        "byte out of range fails"
+    ],
+        [
+        "import \"base32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(base32_decode(\"MY\")));\n"
+            + "}\n",
+        "import \"base32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(base32_decode(\"MZXW6Y==\")));\n"
+            + "}\n",
+        "import \"base32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(base32_decode(\"MZXW6YT!\")));\n"
+            + "}\n",
+        "import \"base32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base32_encode_bytes([256]));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/base32.fg",
+        "examples/base32_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_base32_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,81 @@
+// Library daily-ten 29 Dec 2026: bic v1 (tests/test_bic_v1.fg).
+// Pure Qasida in forge_lang/stdlib/bic.fg: BIC (ISO 9362) validation, normalization, institution/country/branch.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_bic_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_bic_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_bic_v1() -> bool {
+    return mt_run(
+        "bic", "examples/bic_demo.fg",
+        "true\n"
+        + "DEUTDEFF500\n"
+        + "DEUT\n"
+        + "DE\n"
+        + "XXX\n",
+        [
+        "known formats",
+        "normalize spaces",
+        "branch and country"
+    ],
+        [
+        "import \"bic.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bic_valid(\"DEUTDEFFXXX\"));\n"
+            + "  println(bic_valid(\"DEUTDEFF5\"));\n"
+            + "}\n",
+        "import \"bic.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bic_normalize(\" deut deff \"));\n"
+            + "}\n",
+        "import \"bic.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bic_branch(\"DEUTDEFF500\"));\n"
+            + "  println(bic_country(\"ABNANL2A\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "false\n",
+        "DEUTDEFF\n",
+        "500\n"
+            + "NL\n"
+    ],
+        [
+        "short fails",
+        "digit institution fails",
+        "digit country fails"
+    ],
+        [
+        "import \"bic.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bic_normalize(\"DEUTDE\"));\n"
+            + "}\n",
+        "import \"bic.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bic_institution(\"DEU1DEFF\"));\n"
+            + "}\n",
+        "import \"bic.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bic_country(\"DEUTD1FF\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/bic.fg",
+        "examples/bic_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_bic_v1() { return 0; }
+    return 1;
+}

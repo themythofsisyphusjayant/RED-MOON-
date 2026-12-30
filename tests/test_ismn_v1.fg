@@ -1,0 +1,82 @@
+// Library daily-ten 30 Dec 2026: ismn v1 (tests/test_ismn_v1.fg).
+// Pure Qasida in forge_lang/stdlib/ismn.fg: ISMN-13 check digit, completion and validation (9790 prefix).
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261230/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_sedol_v1.py.
+//
+// Converted from tests/test_ismn_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_ismn_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_ismn_v1() -> bool {
+    return mt_run(
+        "ismn", "examples/ismn_demo.fg",
+        "5\n"
+        + "9790123456785\n"
+        + "true\n"
+        + "false\n"
+        + "9790000000001\n",
+        [
+        "valid roundtrip",
+        "prefix required",
+        "check digit"
+    ],
+        [
+        "import \"ismn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ismn_valid(\"9790123456785\"));\n"
+            + "  println(ismn_valid(\"9790123456786\"));\n"
+            + "}\n",
+        "import \"ismn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ismn_valid(\"9780123456789\"));\n"
+            + "  println(ismn_valid(\"97901234567\"));\n"
+            + "}\n",
+        "import \"ismn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ismn_check_digit(\"979000000000\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "false\n",
+        "false\n"
+            + "false\n",
+        "1\n"
+    ],
+        [
+        "wrong prefix fails",
+        "short fails",
+        "non-digit fails"
+    ],
+        [
+        "import \"ismn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ismn_check_digit(\"978012345678\"));\n"
+            + "}\n",
+        "import \"ismn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ismn_check_digit(\"97901234567\"));\n"
+            + "}\n",
+        "import \"ismn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ismn_check_digit(\"97901234567A\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/ismn.fg",
+        "examples/ismn_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_ismn_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,84 @@
+// Library daily-ten 30 Dec 2026: zbase32 v1 (tests/test_zbase32_v1.fg).
+// Pure Qasida in forge_lang/stdlib/zbase32.fg: z-base-32 encode/decode, no padding.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261230/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_sedol_v1.py.
+//
+// Converted from tests/test_zbase32_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_zbase32_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_zbase32_v1() -> bool {
+    return mt_run(
+        "zbase32", "examples/zbase32_demo.fg",
+        "pb1sa5dx\n"
+        + "hello\n"
+        + "yd9o\n"
+        + "kfozg4mrcroo\n"
+        + "Qasida!\n",
+        [
+        "roundtrip",
+        "byte edges",
+        "empty"
+    ],
+        [
+        "import \"zbase32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zbase32_encode_str(\"abc\"));\n"
+            + "  println(zbase32_decode_str(\"cftgg\"));\n"
+            + "}\n",
+        "import \"zbase32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zbase32_encode_bytes([0]));\n"
+            + "  println(zbase32_encode_bytes([255]));\n"
+            + "}\n",
+        "import \"zbase32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zbase32_encode_str(\"\"));\n"
+            + "  println(zbase32_decode_str(\"\"));\n"
+            + "}\n"
+    ],
+        [
+        "cftgg\n"
+            + "abc\n",
+        "yy\n"
+            + "9h\n",
+        "\n"
+            + "\n"
+    ],
+        [
+        "length 1 fails",
+        "bad char fails",
+        "length 3 fails"
+    ],
+        [
+        "import \"zbase32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zbase32_decode(\"y\"));\n"
+            + "}\n",
+        "import \"zbase32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zbase32_decode(\"yl\"));\n"
+            + "}\n",
+        "import \"zbase32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zbase32_decode(\"yyy\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/zbase32.fg",
+        "examples/zbase32_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_zbase32_v1() { return 0; }
+    return 1;
+}

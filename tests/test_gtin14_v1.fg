@@ -1,0 +1,79 @@
+// Library daily-ten 28 Dec 2026: gtin14 v1 (tests/test_gtin14_v1.fg).
+// Pure Qasida in forge_lang/stdlib/gtin14.fg: GTIN-14 check digit, completion and validation.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_gtin14_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_gtin14_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_gtin14_v1() -> bool {
+    return mt_run(
+        "gtin14", "examples/gtin14_demo.fg",
+        "2\n"
+        + "10012345678902\n"
+        + "true\n"
+        + "false\n"
+        + "09521101530001\n",
+        [
+        "known vector",
+        "complete",
+        "invalid checks"
+    ],
+        [
+        "import \"gtin14.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gtin14_valid(\"10012345678902\"));\n"
+            + "}\n",
+        "import \"gtin14.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gtin14_complete(\"1234567890123\"));\n"
+            + "}\n",
+        "import \"gtin14.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gtin14_valid(\"10012345678903\"));\n"
+            + "  println(gtin14_valid(\"1001234567890\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n",
+        "12345678901231\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "short fails",
+        "letter fails",
+        "long fails"
+    ],
+        [
+        "import \"gtin14.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gtin14_check_digit(\"100123456789\"));\n"
+            + "}\n",
+        "import \"gtin14.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gtin14_check_digit(\"100123456789A\"));\n"
+            + "}\n",
+        "import \"gtin14.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gtin14_complete(\"10012345678902\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/gtin14.fg",
+        "examples/gtin14_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_gtin14_v1() { return 0; }
+    return 1;
+}

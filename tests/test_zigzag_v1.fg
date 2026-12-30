@@ -1,0 +1,102 @@
+// Library daily-ten 23 Dec 2026: zigzag v1 (tests/test_zigzag_v1.fg).
+// Pure Qasida in forge_lang/stdlib/zigzag.fg: zigzag signed-to-unsigned mapping and inverse.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_zigzag_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_zigzag_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_zigzag_v1() -> bool {
+    return mt_run(
+        "zigzag", "examples/zigzag_demo.fg",
+        "0\n"
+        + "1\n"
+        + "2\n"
+        + "3\n"
+        + "4\n"
+        + "0\n"
+        + "-1\n"
+        + "1\n"
+        + "-2\n"
+        + "2\n"
+        + "-123456789\n",
+        [
+        "mapping table",
+        "inverse table",
+        "round trips",
+        "range edge"
+    ],
+        [
+        "import \"zigzag.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zigzag_encode(0));\n"
+            + "  println(zigzag_encode(0 - 1));\n"
+            + "  println(zigzag_encode(1));\n"
+            + "  println(zigzag_encode(0 - 2));\n"
+            + "  println(zigzag_encode(2));\n"
+            + "}\n",
+        "import \"zigzag.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zigzag_decode(0));\n"
+            + "  println(zigzag_decode(1));\n"
+            + "  println(zigzag_decode(5));\n"
+            + "  println(zigzag_decode(6));\n"
+            + "}\n",
+        "import \"zigzag.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zigzag_decode(zigzag_encode(123456789)));\n"
+            + "  println(zigzag_decode(zigzag_encode(0 - 987654321)));\n"
+            + "}\n",
+        "import \"zigzag.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zigzag_encode(4611686018427387903));\n"
+            + "  println(zigzag_decode(9223372036854775806));\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "1\n"
+            + "2\n"
+            + "3\n"
+            + "4\n",
+        "0\n"
+            + "-1\n"
+            + "-3\n"
+            + "3\n",
+        "123456789\n"
+            + "-987654321\n",
+        "9223372036854775806\n"
+            + "4611686018427387903\n"
+    ],
+        [
+        "negative decode fails",
+        "too-large encode fails"
+    ],
+        [
+        "import \"zigzag.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zigzag_decode(0 - 1));\n"
+            + "}\n",
+        "import \"zigzag.fg\";\n"
+            + "fn main() {\n"
+            + "  println(zigzag_encode(4611686018427387904));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/zigzag.fg",
+        "examples/zigzag_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_zigzag_v1() { return 0; }
+    return 1;
+}

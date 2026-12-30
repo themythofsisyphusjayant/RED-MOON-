@@ -1,0 +1,88 @@
+// Library daily-ten 30 Dec 2026: base32hex v1 (tests/test_base32hex_v1.fg).
+// Pure Qasida in forge_lang/stdlib/base32hex.fg: RFC 4648 base32hex encode/decode with padding.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261230/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_sedol_v1.py.
+//
+// Converted from tests/test_base32hex_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_base32hex_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_base32hex_v1() -> bool {
+    return mt_run(
+        "base32hex", "examples/base32hex_demo.fg",
+        "CPNMUOJ1E8======\n"
+        + "CO======\n"
+        + "foobar\n"
+        + "91KG====\n"
+        + "Hi\n",
+        [
+        "rfc vectors",
+        "decode",
+        "empty encode"
+    ],
+        [
+        "import \"base32hex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base32hex_encode_str(\"fo\"));\n"
+            + "  println(base32hex_encode_str(\"foo\"));\n"
+            + "  println(base32hex_encode_str(\"foob\"));\n"
+            + "  println(base32hex_encode_str(\"fooba\"));\n"
+            + "}\n",
+        "import \"base32hex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base32hex_decode_str(\"CPNMU===\"));\n"
+            + "  println(base32hex_decode_str(\"\"));\n"
+            + "}\n",
+        "import \"base32hex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base32hex_encode_str(\"\"));\n"
+            + "  println(base32hex_encode_bytes([]));\n"
+            + "}\n"
+    ],
+        [
+        "CPNG====\n"
+            + "CPNMU===\n"
+            + "CPNMUOG=\n"
+            + "CPNMUOJ1\n",
+        "foo\n"
+            + "\n",
+        "\n"
+            + "\n"
+    ],
+        [
+        "bad char fails",
+        "bad length fails",
+        "byte range fails"
+    ],
+        [
+        "import \"base32hex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base32hex_decode(\"CPNMUOJW\"));\n"
+            + "}\n",
+        "import \"base32hex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base32hex_decode(\"CPN\"));\n"
+            + "}\n",
+        "import \"base32hex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base32hex_encode_bytes([256]));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/base32hex.fg",
+        "examples/base32hex_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_base32hex_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,81 @@
+// Library daily-ten 29 Dec 2026: isin v1 (tests/test_isin_v1.fg).
+// Pure Qasida in forge_lang/stdlib/isin.fg: ISIN check digit, completion, validation and country.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_isin_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_isin_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_isin_v1() -> bool {
+    return mt_run(
+        "isin", "examples/isin_demo.fg",
+        "5\n"
+        + "US0378331005\n"
+        + "true\n"
+        + "false\n"
+        + "US\n",
+        [
+        "known vectors",
+        "complete",
+        "invalid checks"
+    ],
+        [
+        "import \"isin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isin_valid(\"US5949181045\"));\n"
+            + "  println(isin_valid(\"GB0002374006\"));\n"
+            + "}\n",
+        "import \"isin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isin_complete(\"DE000377463\"));\n"
+            + "}\n",
+        "import \"isin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isin_valid(\"US037833100\"));\n"
+            + "  println(isin_valid(\"1S0378331005\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "true\n",
+        "DE0003774634\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "short fails",
+        "bad char fails",
+        "bad country fails"
+    ],
+        [
+        "import \"isin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isin_check_digit(\"US03783310\"));\n"
+            + "}\n",
+        "import \"isin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isin_check_digit(\"US03783310!\"));\n"
+            + "}\n",
+        "import \"isin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isin_country(\"US0378331006\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/isin.fg",
+        "examples/isin_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_isin_v1() { return 0; }
+    return 1;
+}

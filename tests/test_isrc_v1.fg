@@ -1,0 +1,81 @@
+// Library daily-ten 28 Dec 2026: isrc v1 (tests/test_isrc_v1.fg).
+// Pure Qasida in forge_lang/stdlib/isrc.fg: ISRC (CC-XXX-YY-NNNNN) validation, normalization, country and year.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_isrc_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_isrc_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_isrc_v1() -> bool {
+    return mt_run(
+        "isrc", "examples/isrc_demo.fg",
+        "true\n"
+        + "US-RC1-76-07839\n"
+        + "US\n"
+        + "76\n"
+        + "false\n",
+        [
+        "known format",
+        "normalize",
+        "invalid checks"
+    ],
+        [
+        "import \"isrc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isrc_valid(\"US-RC1-76-07839\"));\n"
+            + "  println(isrc_valid(\"usrc17607839\"));\n"
+            + "}\n",
+        "import \"isrc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isrc_normalize(\"gbxyz2400001\"));\n"
+            + "}\n",
+        "import \"isrc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isrc_valid(\"US-RC1-76-0783A\"));\n"
+            + "  println(isrc_valid(\"US-RC1-76\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "true\n",
+        "GB-XYZ-24-00001\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "bad country fails",
+        "short fails",
+        "bad year fails"
+    ],
+        [
+        "import \"isrc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isrc_normalize(\"U1-RC1-76-07839\"));\n"
+            + "}\n",
+        "import \"isrc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isrc_country(\"US-RC1-76\"));\n"
+            + "}\n",
+        "import \"isrc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isrc_year(\"US-RC1-7A-07839\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/isrc.fg",
+        "examples/isrc_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_isrc_v1() { return 0; }
+    return 1;
+}

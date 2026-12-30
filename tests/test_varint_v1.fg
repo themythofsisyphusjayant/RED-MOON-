@@ -1,0 +1,117 @@
+// Library daily-ten 23 Dec 2026: varint v1 (tests/test_varint_v1.fg).
+// Pure Qasida in forge_lang/stdlib/varint.fg: unsigned LEB128 varint encode/decode/size.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_varint_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_varint_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_varint_v1() -> bool {
+    return mt_run(
+        "varint", "examples/varint_demo.fg",
+        "0\n"
+        + "172\n"
+        + "2\n"
+        + "128\n"
+        + "128\n"
+        + "1\n"
+        + "300\n"
+        + "2\n"
+        + "3\n"
+        + "34359738368\n",
+        [
+        "known encodings",
+        "boundaries",
+        "decode reports consumed",
+        "large round trip and size"
+    ],
+        [
+        "import \"varint.fg\";\n"
+            + "fn main() {\n"
+            + "  let a: [int] = varint_encode(300);\n"
+            + "  println(a[0]);\n"
+            + "  println(a[1]);\n"
+            + "  let b: [int] = varint_encode(16384);\n"
+            + "  println(len(b));\n"
+            + "  println(b[0]);\n"
+            + "  println(b[2]);\n"
+            + "}\n",
+        "import \"varint.fg\";\n"
+            + "fn main() {\n"
+            + "  println(varint_encode(0)[0]);\n"
+            + "  println(varint_encode(127)[0]);\n"
+            + "  let c: [int] = varint_encode(128);\n"
+            + "  println(c[0]);\n"
+            + "  println(c[1]);\n"
+            + "}\n",
+        "import \"varint.fg\";\n"
+            + "fn main() {\n"
+            + "  let d = varint_decode([128, 1, 7, 7]);\n"
+            + "  println(d.0);\n"
+            + "  println(d.1);\n"
+            + "}\n",
+        "import \"varint.fg\";\n"
+            + "fn main() {\n"
+            + "  println(varint_decode(varint_encode(9223372036854775807)).0);\n"
+            + "  println(varint_size(9223372036854775807));\n"
+            + "  println(varint_size(0));\n"
+            + "}\n"
+    ],
+        [
+        "172\n"
+            + "2\n"
+            + "3\n"
+            + "128\n"
+            + "1\n",
+        "0\n"
+            + "127\n"
+            + "128\n"
+            + "1\n",
+        "128\n"
+            + "2\n",
+        "9223372036854775807\n"
+            + "9\n"
+            + "1\n"
+    ],
+        [
+        "negative encode fails",
+        "truncated decode fails",
+        "empty decode fails",
+        "over-long decode fails"
+    ],
+        [
+        "import \"varint.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(varint_encode(0 - 1)));\n"
+            + "}\n",
+        "import \"varint.fg\";\n"
+            + "fn main() {\n"
+            + "  println(varint_decode([172]).0);\n"
+            + "}\n",
+        "import \"varint.fg\";\n"
+            + "fn main() {\n"
+            + "  println(varint_decode([]).0);\n"
+            + "}\n",
+        "import \"varint.fg\";\n"
+            + "fn main() {\n"
+            + "  println(varint_decode([128, 128, 128, 128, 128, 128, 128, 128, 128, 1]).0);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/varint.fg",
+        "examples/varint_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_varint_v1() { return 0; }
+    return 1;
+}

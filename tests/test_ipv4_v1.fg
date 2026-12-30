@@ -1,0 +1,83 @@
+// Library daily-ten 28 Dec 2026: ipv4 v1 (tests/test_ipv4_v1.fg).
+// Pure Qasida in forge_lang/stdlib/ipv4.fg: IPv4 validation, octets, int conversion, private/loopback checks.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_ipv4_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_ipv4_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_ipv4_v1() -> bool {
+    return mt_run(
+        "ipv4", "examples/ipv4_demo.fg",
+        "true\n"
+        + "3232235777\n"
+        + "192.168.1.1\n"
+        + "true\n"
+        + "false\n",
+        [
+        "known values",
+        "private and loopback",
+        "invalid checks"
+    ],
+        [
+        "import \"ipv4.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ipv4_to_int(\"10.0.0.1\"));\n"
+            + "  println(ipv4_from_int(167772161));\n"
+            + "}\n",
+        "import \"ipv4.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ipv4_is_private(\"8.8.8.8\"));\n"
+            + "  println(ipv4_is_loopback(\"127.0.0.1\"));\n"
+            + "}\n",
+        "import \"ipv4.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ipv4_valid(\"01.2.3.4\"));\n"
+            + "  println(ipv4_valid(\"1.2.3\"));\n"
+            + "}\n"
+    ],
+        [
+        "167772161\n"
+            + "10.0.0.1\n",
+        "false\n"
+            + "true\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "octet too large fails",
+        "negative int fails",
+        "letters fail"
+    ],
+        [
+        "import \"ipv4.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ipv4_to_int(\"256.1.1.1\"));\n"
+            + "}\n",
+        "import \"ipv4.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ipv4_from_int(0 - 1));\n"
+            + "}\n",
+        "import \"ipv4.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ipv4_octets(\"a.b.c.d\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/ipv4.fg",
+        "examples/ipv4_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_ipv4_v1() { return 0; }
+    return 1;
+}

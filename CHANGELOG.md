@@ -8,6 +8,32 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next largest safe batch of individual test
+  files is now Qasida-only (batch 2): 36 more
+  stdlib tests (xxencode, base32hex, crockford32,
+  sscc, iswc, ismn, zbase32, gln, bkdr, rshash,
+  base64url, macaddr, xxhash32, railfence,
+  murmur3, playfair, autokey, ipv4, beaufort,
+  crc32c, isrc, gtin14, lei, base16, isin, cusip,
+  bic, sedol, imei, aba, base32, varint, isbn13,
+  crc32, zigzag, hexcolor) move from
+  `tests/test_<name>_v1.py` (4,756 Python lines,
+  deleted, no launcher) to
+  `tests/test_<name>_v1.fg` data files run by the
+  shared Qasida harness
+  `forge_lang/tools_qasida/migtest_harness.fg`
+  from batch 1, unchanged, with the same
+  demo/OK/FAIL cases, expected outputs,
+  both-compiler runs, fmt checks, and ASan demo
+  check (730 checks, all PASS through the
+  selective runner in 6 partitions). These are
+  the next largest exact-template files;
+  systems/network/timing/safety-adjacent and
+  variant-main template tests are left for their
+  own slices. 320 `tests/test_*.py` files remain.
+  Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - The largest safe batch of individual test files
   is now Qasida-only: 36 stdlib tests (urlparse,
   kdtree, html, functools, colorsys, trie,

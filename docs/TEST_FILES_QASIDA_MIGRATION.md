@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batch 1)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-2)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -104,6 +104,50 @@ selection, changed-path selection, and
 dependency extraction (execution itself is
 covered on the real repo, since the fixture
 has no real `forge.py`).
+
+## Batch 2
+
+The next largest safe batch is now Qasida-only:
+36 more stdlib test files (4,756 Python lines)
+are deleted and replaced by
+`tests/test_<name>_v1.fg` files (3,041 lines of
+data) run by the same shared harness,
+`forge_lang/tools_qasida/migtest_harness.fg`,
+unchanged from batch 1. No Python launcher
+remains for these tests, and no selective-runner
+change was needed.
+
+Converted: xxencode, base32hex, crockford32,
+sscc, iswc, ismn, zbase32, gln, bkdr, rshash,
+base64url, macaddr, xxhash32, railfence,
+murmur3, playfair, autokey, ipv4, beaufort,
+crc32c, isrc, gtin14, lei, base16, isin, cusip,
+bic, sedol, imei, aba, base32, varint, isbn13,
+crc32, zigzag, hexcolor (all `_v1`).
+
+These are the next largest files sharing the
+exact stdlib test template (`DEMO_EXPECTED` /
+`OK_CASES` / `FAIL_CASES` / `MODES`, `main()`
+identical modulo the module name and the total
+formula), 133-131 lines each. Excluded for
+their own slices: the systems, network, timing,
+and safety-adjacent template files (pcap,
+pagetable, socket, irq, chan, inotify, signal,
+mqtt, dtb, flock, nbio, driver, pm, http2,
+websocket, dns, grpc, dma, panic, sleep,
+watchdog, syscall, netif, pmap, stun, tls) and
+the variant-main template files whose `main()`
+differs from the shared template (json3,
+schemavalidate, randchoice, logging, huff, lu,
+knn, rat, retry, polyfit). 320
+`tests/test_*.py` files remain.
+
+The harness performs the Python template's
+checks in the same order, 730 checks across the
+batch, with the same limits as batch 1 below.
+Verified: all 36 converted tests PASS through
+the selective runner (6 partitions of 6,
+separate caches).
 
 ## Limits
 

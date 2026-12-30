@@ -1,0 +1,79 @@
+// Library daily-ten 28 Dec 2026: base16 v1 (tests/test_base16_v1.fg).
+// Pure Qasida in forge_lang/stdlib/base16.fg: Base16 (hex) encode/decode/valid, RFC 4648.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_base16_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_base16_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_base16_v1() -> bool {
+    return mt_run(
+        "base16", "examples/base16_demo.fg",
+        "666F6F626172\n"
+        + "foobar\n"
+        + "516173696461\n"
+        + "true\n"
+        + "false\n",
+        [
+        "rfc vector",
+        "round trip",
+        "lowercase decode"
+    ],
+        [
+        "import \"base16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base16_encode_str(\"foobar\"));\n"
+            + "}\n",
+        "import \"base16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base16_decode_str(base16_encode_str(\"Qasida\")));\n"
+            + "}\n",
+        "import \"base16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base16_decode_str(\"666f\"));\n"
+            + "  println(base16_valid(\"\"));\n"
+            + "}\n"
+    ],
+        [
+        "666F6F626172\n",
+        "Qasida\n",
+        "fo\n"
+            + "true\n"
+    ],
+        [
+        "odd length fails",
+        "bad char fails",
+        "byte too large fails"
+    ],
+        [
+        "import \"base16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base16_decode_str(\"666\"));\n"
+            + "}\n",
+        "import \"base16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base16_decode_str(\"66GG\"));\n"
+            + "}\n",
+        "import \"base16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base16_encode_bytes([256]));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/base16.fg",
+        "examples/base16_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_base16_v1() { return 0; }
+    return 1;
+}

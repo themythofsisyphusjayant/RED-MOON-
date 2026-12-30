@@ -1,0 +1,83 @@
+// Library daily-ten 28 Dec 2026: murmur3 v1 (tests/test_murmur3_v1.fg).
+// Pure Qasida in forge_lang/stdlib/murmur3.fg: MurmurHash3 x86_32 with seed over bytes and strings.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_murmur3_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_murmur3_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_murmur3_v1() -> bool {
+    return mt_run(
+        "murmur3", "examples/murmur3_demo.fg",
+        "0\n"
+        + "1009084850\n"
+        + "613153351\n"
+        + "3036607362\n"
+        + "2395250034\n",
+        [
+        "known vectors",
+        "seeded",
+        "bytes match string"
+    ],
+        [
+        "import \"murmur3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(murmur3_str(\"a\", 0));\n"
+            + "  println(murmur3_str(\"hello\", 0));\n"
+            + "}\n",
+        "import \"murmur3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(murmur3_str(\"\", 42));\n"
+            + "  println(murmur3_str(\"abc\", 42));\n"
+            + "}\n",
+        "import \"murmur3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(murmur3_bytes([97], 0));\n"
+            + "  println(murmur3_str(\"a\", 0));\n"
+            + "}\n"
+    ],
+        [
+        "1009084850\n"
+            + "613153351\n",
+        "142593372\n"
+            + "1313807976\n",
+        "1009084850\n"
+            + "1009084850\n"
+    ],
+        [
+        "byte too large fails",
+        "negative seed fails",
+        "unsupported char fails"
+    ],
+        [
+        "import \"murmur3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(murmur3_bytes([256], 0));\n"
+            + "}\n",
+        "import \"murmur3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(murmur3_str(\"a\", 0 - 1));\n"
+            + "}\n",
+        "import \"murmur3.fg\";\n"
+            + "fn main() {\n"
+            + "  println(murmur3_str(\"caf\\u00e9\", 0));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/murmur3.fg",
+        "examples/murmur3_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_murmur3_v1() { return 0; }
+    return 1;
+}

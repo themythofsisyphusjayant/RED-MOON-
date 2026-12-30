@@ -1,0 +1,93 @@
+// Library daily-ten 23 Dec 2026: isbn13 v1 (tests/test_isbn13_v1.fg).
+// Pure Qasida in forge_lang/stdlib/isbn13.fg: ISBN-13 check digit compute/complete/validate plus 978/979 prefix.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_isbn13_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_isbn13_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_isbn13_v1() -> bool {
+    return mt_run(
+        "isbn13", "examples/isbn13_demo.fg",
+        "7\n"
+        + "9780306406157\n"
+        + "true\n"
+        + "false\n"
+        + "true\n"
+        + "9791090636071\n"
+        + "true\n"
+        + "false\n",
+        [
+        "known code",
+        "wrong check digit",
+        "979 prefix code",
+        "zero check digit and bad prefix"
+    ],
+        [
+        "import \"isbn13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn13_check_digit(\"978030640615\"));\n"
+            + "  println(isbn13_valid(\"9780306406157\"));\n"
+            + "  println(isbn13_complete(\"978030640615\"));\n"
+            + "}\n",
+        "import \"isbn13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn13_valid(\"9780306406158\"));\n"
+            + "}\n",
+        "import \"isbn13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn13_complete(\"979109063607\"));\n"
+            + "  println(isbn13_valid(\"9791090636071\"));\n"
+            + "  println(isbn13_prefix_valid(\"9791090636071\"));\n"
+            + "}\n",
+        "import \"isbn13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn13_check_digit(\"978316148410\"));\n"
+            + "  println(isbn13_prefix_valid(\"9770306406157\"));\n"
+            + "  println(isbn13_valid(\"978030640615\"));\n"
+            + "}\n"
+    ],
+        [
+        "7\n"
+            + "true\n"
+            + "9780306406157\n",
+        "false\n",
+        "9791090636071\n"
+            + "true\n"
+            + "true\n",
+        "0\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [
+        "short input to check_digit fails",
+        "non-digit to complete fails"
+    ],
+        [
+        "import \"isbn13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn13_check_digit(\"97803064061\"));\n"
+            + "}\n",
+        "import \"isbn13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn13_complete(\"97803064061x\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/isbn13.fg",
+        "examples/isbn13_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_isbn13_v1() { return 0; }
+    return 1;
+}

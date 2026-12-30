@@ -1,0 +1,84 @@
+// Library daily-ten 30 Dec 2026: gln v1 (tests/test_gln_v1.fg).
+// Pure Qasida in forge_lang/stdlib/gln.fg: GS1 GLN check digit, completion and validation (12/13 digits).
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261230/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_sedol_v1.py.
+//
+// Converted from tests/test_gln_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_gln_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_gln_v1() -> bool {
+    return mt_run(
+        "gln", "examples/gln_demo.fg",
+        "8\n"
+        + "1234567890128\n"
+        + "true\n"
+        + "false\n"
+        + "0000000000000\n",
+        [
+        "valid roundtrip",
+        "zeros",
+        "short invalid"
+    ],
+        [
+        "import \"gln.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gln_valid(\"1234567890128\"));\n"
+            + "  println(gln_valid(\"1234567890129\"));\n"
+            + "}\n",
+        "import \"gln.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gln_check_digit(\"000000000000\"));\n"
+            + "  println(gln_valid(\"0000000000000\"));\n"
+            + "}\n",
+        "import \"gln.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gln_valid(\"123\"));\n"
+            + "  println(gln_valid(\"12345678901A3\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "false\n",
+        "0\n"
+            + "true\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "short fails",
+        "non-digit fails",
+        "long fails"
+    ],
+        [
+        "import \"gln.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gln_check_digit(\"12345678901\"));\n"
+            + "}\n",
+        "import \"gln.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gln_check_digit(\"12345678901A\"));\n"
+            + "}\n",
+        "import \"gln.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gln_complete(\"1234567890128\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/gln.fg",
+        "examples/gln_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_gln_v1() { return 0; }
+    return 1;
+}

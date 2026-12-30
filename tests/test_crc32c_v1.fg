@@ -1,0 +1,83 @@
+// Library daily-ten 29 Dec 2026: crc32c v1 (tests/test_crc32c_v1.fg).
+// Pure Qasida in forge_lang/stdlib/crc32c.fg: CRC-32C (Castagnoli) over bytes and strings.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_crc32c_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_crc32c_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_crc32c_v1() -> bool {
+    return mt_run(
+        "crc32c", "examples/crc32c_demo.fg",
+        "0\n"
+        + "3808858755\n"
+        + "910901175\n"
+        + "1941257398\n"
+        + "3251651376\n",
+        [
+        "known vectors",
+        "bytes match string",
+        "empty"
+    ],
+        [
+        "import \"crc32c.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc32c_str(\"a\"));\n"
+            + "  println(crc32c_str(\"hello\"));\n"
+            + "}\n",
+        "import \"crc32c.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc32c_bytes([97, 98, 99]));\n"
+            + "  println(crc32c_str(\"abc\"));\n"
+            + "}\n",
+        "import \"crc32c.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc32c_bytes([]));\n"
+            + "  println(crc32c_str(\"\"));\n"
+            + "}\n"
+    ],
+        [
+        "3251651376\n"
+            + "2591144780\n",
+        "910901175\n"
+            + "910901175\n",
+        "0\n"
+            + "0\n"
+    ],
+        [
+        "byte too large fails",
+        "negative byte fails",
+        "later byte fails"
+    ],
+        [
+        "import \"crc32c.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc32c_bytes([256]));\n"
+            + "}\n",
+        "import \"crc32c.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc32c_bytes([0 - 1]));\n"
+            + "}\n",
+        "import \"crc32c.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc32c_bytes([65, 300]));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/crc32c.fg",
+        "examples/crc32c_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_crc32c_v1() { return 0; }
+    return 1;
+}

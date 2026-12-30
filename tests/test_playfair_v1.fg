@@ -1,0 +1,77 @@
+// Library daily-ten 29 Dec 2026: playfair v1 (tests/test_playfair_v1.fg).
+// Pure Qasida in forge_lang/stdlib/playfair.fg: Playfair cipher square, prepare, encode and decode.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_playfair_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_playfair_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_playfair_v1() -> bool {
+    return mt_run(
+        "playfair", "examples/playfair_demo.fg",
+        "PLAYFIREXMBCDGHKNOQSTUVWZ\n"
+        + "BMODZBXDNABEKUDMUIXMMOUVIF\n"
+        + "HIDETHEGOLDINTHETREXESTUMP\n"
+        + "TMRKFO\n"
+        + "QASIDA\n",
+        [
+        "prepare",
+        "encode",
+        "round trip"
+    ],
+        [
+        "import \"playfair.fg\";\n"
+            + "fn main() {\n"
+            + "  println(playfair_prepare(\"HELLO\"));\n"
+            + "}\n",
+        "import \"playfair.fg\";\n"
+            + "fn main() {\n"
+            + "  println(playfair_encode(\"HELLO\", \"KEY\"));\n"
+            + "}\n",
+        "import \"playfair.fg\";\n"
+            + "fn main() {\n"
+            + "  println(playfair_decode(playfair_encode(\"QASIDA\", \"MOON\"), \"MOON\"));\n"
+            + "}\n"
+    ],
+        [
+        "HELXLO\n",
+        "DBNVMI\n",
+        "QASIDA\n"
+    ],
+        [
+        "empty text fails",
+        "empty key fails",
+        "odd decode fails"
+    ],
+        [
+        "import \"playfair.fg\";\n"
+            + "fn main() {\n"
+            + "  println(playfair_encode(\"\", \"KEY\"));\n"
+            + "}\n",
+        "import \"playfair.fg\";\n"
+            + "fn main() {\n"
+            + "  println(playfair_encode(\"HELLO\", \"\"));\n"
+            + "}\n",
+        "import \"playfair.fg\";\n"
+            + "fn main() {\n"
+            + "  println(playfair_decode(\"ABC\", \"KEY\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/playfair.fg",
+        "examples/playfair_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_playfair_v1() { return 0; }
+    return 1;
+}

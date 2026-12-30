@@ -1,0 +1,78 @@
+// Library daily-ten 30 Dec 2026: rshash v1 (tests/test_rshash_v1.fg).
+// Pure Qasida in forge_lang/stdlib/rshash.fg: RS hash mod 2^32 via 16-bit-half multiplication.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261230/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_sedol_v1.py.
+//
+// Converted from tests/test_rshash_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_rshash_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_rshash_v1() -> bool {
+    return mt_run(
+        "rshash", "examples/rshash_demo.fg",
+        "2408649874\n"
+        + "0\n"
+        + "97\n"
+        + "3863913251\n"
+        + "2091847085\n",
+        [
+        "known values",
+        "overflow path",
+        "newline"
+    ],
+        [
+        "import \"rshash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rshash_hash(\"abc\"));\n"
+            + "}\n",
+        "import \"rshash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rshash_hash(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"));\n"
+            + "}\n",
+        "import \"rshash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rshash_hash(\"a\\nb\"));\n"
+            + "}\n"
+    ],
+        [
+        "778868378\n",
+        "3794105728\n",
+        "1342071601\n"
+    ],
+        [
+        "tab fails",
+        "leading tab fails",
+        "trailing tab fails"
+    ],
+        [
+        "import \"rshash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rshash_hash(\"a\\tb\"));\n"
+            + "}\n",
+        "import \"rshash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rshash_hash(\"\\thello\"));\n"
+            + "}\n",
+        "import \"rshash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rshash_hash(\"hello\\t\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/rshash.fg",
+        "examples/rshash_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_rshash_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,80 @@
+// Library daily-ten 30 Dec 2026: bkdr v1 (tests/test_bkdr_v1.fg).
+// Pure Qasida in forge_lang/stdlib/bkdr.fg: BKDR hash, seed 131 default, masked to 31 bits.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261230/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_sedol_v1.py.
+//
+// Converted from tests/test_bkdr_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_bkdr_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_bkdr_v1() -> bool {
+    return mt_run(
+        "bkdr", "examples/bkdr_demo.fg",
+        "792145550\n"
+        + "0\n"
+        + "450121588\n"
+        + "1259504371\n"
+        + "97\n",
+        [
+        "known values",
+        "newline",
+        "long string"
+    ],
+        [
+        "import \"bkdr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bkdr_hash(\"abc\"));\n"
+            + "  println(bkdr_hash_seed(\"abc\", 131));\n"
+            + "}\n",
+        "import \"bkdr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bkdr_hash(\"a\\nb\"));\n"
+            + "}\n",
+        "import \"bkdr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bkdr_hash(\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"));\n"
+            + "}\n"
+    ],
+        [
+        "1677554\n"
+            + "1677554\n",
+        "1666025\n",
+        "936956832\n"
+    ],
+        [
+        "negative seed fails",
+        "huge seed fails",
+        "tab fails"
+    ],
+        [
+        "import \"bkdr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bkdr_hash_seed(\"hi\", 0 - 1));\n"
+            + "}\n",
+        "import \"bkdr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bkdr_hash_seed(\"hi\", 2147483648));\n"
+            + "}\n",
+        "import \"bkdr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bkdr_hash(\"a\\tb\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/bkdr.fg",
+        "examples/bkdr_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_bkdr_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,92 @@
+// Library daily-ten 24 Dec 2026: hexcolor v1 (tests/test_hexcolor_v1.fg).
+// Pure Qasida in forge_lang/stdlib/hexcolor.fg: CSS hex colors #RGB/#RRGGBB: channels, from_rgb, normalize, valid.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_hexcolor_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_hexcolor_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_hexcolor_v1() -> bool {
+    return mt_run(
+        "hexcolor", "examples/hexcolor_demo.fg",
+        "255\n"
+        + "128\n"
+        + "0\n"
+        + "#FF8800\n"
+        + "#FF8000\n"
+        + "false\n",
+        [
+        "long form channels",
+        "short form expands",
+        "valid forms"
+    ],
+        [
+        "import \"hexcolor.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hexcolor_red(\"#123456\"));\n"
+            + "  println(hexcolor_green(\"#123456\"));\n"
+            + "  println(hexcolor_blue(\"#123456\"));\n"
+            + "}\n",
+        "import \"hexcolor.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hexcolor_red(\"#F80\"));\n"
+            + "  println(hexcolor_green(\"#F80\"));\n"
+            + "  println(hexcolor_blue(\"#F80\"));\n"
+            + "  println(hexcolor_normalize(\"#abc\"));\n"
+            + "}\n",
+        "import \"hexcolor.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hexcolor_valid(\"#fff\"));\n"
+            + "  println(hexcolor_valid(\"FFFFFF\"));\n"
+            + "  println(hexcolor_valid(\"#FFFF\"));\n"
+            + "}\n"
+    ],
+        [
+        "18\n"
+            + "52\n"
+            + "86\n",
+        "255\n"
+            + "136\n"
+            + "0\n"
+            + "#AABBCC\n",
+        "true\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [
+        "malformed fails",
+        "channel out of range fails",
+        "negative channel fails"
+    ],
+        [
+        "import \"hexcolor.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hexcolor_red(\"#GG0000\"));\n"
+            + "}\n",
+        "import \"hexcolor.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hexcolor_from_rgb(256, 0, 0));\n"
+            + "}\n",
+        "import \"hexcolor.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hexcolor_from_rgb(0, 0 - 1, 0));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/hexcolor.fg",
+        "examples/hexcolor_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_hexcolor_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,84 @@
+// Library daily-ten 30 Dec 2026: sscc v1 (tests/test_sscc_v1.fg).
+// Pure Qasida in forge_lang/stdlib/sscc.fg: GS1 SSCC check digit, completion and validation (17/18 digits).
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261230/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_sedol_v1.py.
+//
+// Converted from tests/test_sscc_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_sscc_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_sscc_v1() -> bool {
+    return mt_run(
+        "sscc", "examples/sscc_demo.fg",
+        "5\n"
+        + "123456789012345675\n"
+        + "true\n"
+        + "false\n"
+        + "000000000000000000\n",
+        [
+        "valid roundtrip",
+        "zeros",
+        "short invalid"
+    ],
+        [
+        "import \"sscc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sscc_valid(\"123456789012345675\"));\n"
+            + "  println(sscc_valid(\"123456789012345676\"));\n"
+            + "}\n",
+        "import \"sscc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sscc_check_digit(\"00000000000000000\"));\n"
+            + "  println(sscc_valid(\"000000000000000000\"));\n"
+            + "}\n",
+        "import \"sscc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sscc_valid(\"123\"));\n"
+            + "  println(sscc_valid(\"12345678901234567A\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "false\n",
+        "0\n"
+            + "true\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "short fails",
+        "non-digit fails",
+        "long fails"
+    ],
+        [
+        "import \"sscc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sscc_check_digit(\"1234567890123456\"));\n"
+            + "}\n",
+        "import \"sscc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sscc_check_digit(\"1234567890123456A\"));\n"
+            + "}\n",
+        "import \"sscc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sscc_complete(\"123456789012345675\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/sscc.fg",
+        "examples/sscc_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_sscc_v1() { return 0; }
+    return 1;
+}

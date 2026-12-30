@@ -1,0 +1,83 @@
+// Library daily-ten 28 Dec 2026: xxhash32 v1 (tests/test_xxhash32_v1.fg).
+// Pure Qasida in forge_lang/stdlib/xxhash32.fg: XXH32 hash with seed over bytes and strings.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_xxhash32_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_xxhash32_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_xxhash32_v1() -> bool {
+    return mt_run(
+        "xxhash32", "examples/xxhash32_demo.fg",
+        "46947589\n"
+        + "1426945110\n"
+        + "852579327\n"
+        + "755776795\n"
+        + "626350821\n",
+        [
+        "known vectors",
+        "seeded",
+        "bytes match string"
+    ],
+        [
+        "import \"xxhash32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(xxhash32_str(\"\", 0));\n"
+            + "  println(xxhash32_str(\"a\", 0));\n"
+            + "}\n",
+        "import \"xxhash32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(xxhash32_str(\"\", 42));\n"
+            + "  println(xxhash32_str(\"abc\", 42));\n"
+            + "}\n",
+        "import \"xxhash32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(xxhash32_bytes([97], 0));\n"
+            + "  println(xxhash32_str(\"a\", 0));\n"
+            + "}\n"
+    ],
+        [
+        "46947589\n"
+            + "1426945110\n",
+        "3586027192\n"
+            + "21474302\n",
+        "1426945110\n"
+            + "1426945110\n"
+    ],
+        [
+        "byte too large fails",
+        "negative seed fails",
+        "unsupported char fails"
+    ],
+        [
+        "import \"xxhash32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(xxhash32_bytes([256], 0));\n"
+            + "}\n",
+        "import \"xxhash32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(xxhash32_str(\"a\", 0 - 1));\n"
+            + "}\n",
+        "import \"xxhash32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(xxhash32_str(\"caf\\u00e9\", 0));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/xxhash32.fg",
+        "examples/xxhash32_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_xxhash32_v1() { return 0; }
+    return 1;
+}

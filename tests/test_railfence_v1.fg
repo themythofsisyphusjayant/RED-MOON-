@@ -1,0 +1,77 @@
+// Library daily-ten 28 Dec 2026: railfence v1 (tests/test_railfence_v1.fg).
+// Pure Qasida in forge_lang/stdlib/railfence.fg: Rail-fence cipher encode/decode for any rail count >= 2.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_railfence_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_railfence_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_railfence_v1() -> bool {
+    return mt_run(
+        "railfence", "examples/railfence_demo.fg",
+        "WECRLTEERDSOEEFEAOCAIVDEN\n"
+        + "WEAREDISCOVEREDFLEEATONCE\n"
+        + "HLOWRDEL OL\n"
+        + "HELLO WORLD\n"
+        + "QDAIAS\n",
+        [
+        "known vector",
+        "round trip",
+        "two rails"
+    ],
+        [
+        "import \"railfence.fg\";\n"
+            + "fn main() {\n"
+            + "  println(railfence_encode(\"WEAREDISCOVEREDFLEEATONCE\", 3));\n"
+            + "}\n",
+        "import \"railfence.fg\";\n"
+            + "fn main() {\n"
+            + "  println(railfence_decode(railfence_encode(\"Qasida Moon\", 4), 4));\n"
+            + "}\n",
+        "import \"railfence.fg\";\n"
+            + "fn main() {\n"
+            + "  println(railfence_encode(\"HELLO WORLD\", 2));\n"
+            + "}\n"
+    ],
+        [
+        "WECRLTEERDSOEEFEAOCAIVDEN\n",
+        "Qasida Moon\n",
+        "HLOWRDEL OL\n"
+    ],
+        [
+        "one rail fails",
+        "zero rails fails",
+        "empty fails"
+    ],
+        [
+        "import \"railfence.fg\";\n"
+            + "fn main() {\n"
+            + "  println(railfence_encode(\"HELLO\", 1));\n"
+            + "}\n",
+        "import \"railfence.fg\";\n"
+            + "fn main() {\n"
+            + "  println(railfence_decode(\"HELLO\", 0));\n"
+            + "}\n",
+        "import \"railfence.fg\";\n"
+            + "fn main() {\n"
+            + "  println(railfence_encode(\"\", 3));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/railfence.fg",
+        "examples/railfence_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_railfence_v1() { return 0; }
+    return 1;
+}

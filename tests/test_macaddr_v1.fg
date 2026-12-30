@@ -1,0 +1,81 @@
+// Library daily-ten 28 Dec 2026: macaddr v1 (tests/test_macaddr_v1.fg).
+// Pure Qasida in forge_lang/stdlib/macaddr.fg: MAC address validation, normalization, int conversion, flags.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_macaddr_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_macaddr_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_macaddr_v1() -> bool {
+    return mt_run(
+        "macaddr", "examples/macaddr_demo.fg",
+        "true\n"
+        + "00:1A:2B:3C:4D:5E\n"
+        + "112394521950\n"
+        + "00:1A:2B:3C:4D:5E\n"
+        + "true\n",
+        [
+        "normalize",
+        "multicast",
+        "invalid checks"
+    ],
+        [
+        "import \"macaddr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(macaddr_normalize(\"aa-bb-cc-dd-ee-ff\"));\n"
+            + "}\n",
+        "import \"macaddr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(macaddr_is_multicast(\"01:00:5E:00:00:01\"));\n"
+            + "  println(macaddr_is_multicast(\"00:1A:2B:3C:4D:5E\"));\n"
+            + "}\n",
+        "import \"macaddr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(macaddr_valid(\"00:1A:2B:3C:4D\"));\n"
+            + "  println(macaddr_valid(\"00:1A:2B:3C:4D:5G\"));\n"
+            + "}\n"
+    ],
+        [
+        "AA:BB:CC:DD:EE:FF\n",
+        "true\n"
+            + "false\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "bad hex fails",
+        "short fails",
+        "int too large fails"
+    ],
+        [
+        "import \"macaddr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(macaddr_normalize(\"00:1A:2B:3C:4D:5G\"));\n"
+            + "}\n",
+        "import \"macaddr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(macaddr_to_int(\"00:1A:2B\"));\n"
+            + "}\n",
+        "import \"macaddr.fg\";\n"
+            + "fn main() {\n"
+            + "  println(macaddr_from_int(281474976710656));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/macaddr.fg",
+        "examples/macaddr_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_macaddr_v1() { return 0; }
+    return 1;
+}

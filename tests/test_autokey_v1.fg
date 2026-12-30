@@ -1,0 +1,77 @@
+// Library daily-ten 29 Dec 2026: autokey v1 (tests/test_autokey_v1.fg).
+// Pure Qasida in forge_lang/stdlib/autokey.fg: Autokey cipher encode/decode (primer, case preserved).
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_autokey_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_autokey_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_autokey_v1() -> bool {
+    return mt_run(
+        "autokey", "examples/autokey_demo.fg",
+        "QNXEPVYTWTWP\n"
+        + "ATTACKATDAWN\n"
+        + "Aeqyds Uroz!\n"
+        + "Qasida Moon!\n"
+        + "RIJSS\n",
+        [
+        "known vector",
+        "round trip",
+        "case preserved"
+    ],
+        [
+        "import \"autokey.fg\";\n"
+            + "fn main() {\n"
+            + "  println(autokey_encode(\"ATTACKATDAWN\", \"QUEENLY\"));\n"
+            + "}\n",
+        "import \"autokey.fg\";\n"
+            + "fn main() {\n"
+            + "  println(autokey_decode(autokey_encode(\"Qasida 123!\", \"Moon\"), \"Moon\"));\n"
+            + "}\n",
+        "import \"autokey.fg\";\n"
+            + "fn main() {\n"
+            + "  println(autokey_encode(\"abc\", \"B\"));\n"
+            + "}\n"
+    ],
+        [
+        "QNXEPVYTWTWP\n",
+        "Qasida 123!\n",
+        "bbd\n"
+    ],
+        [
+        "empty text fails",
+        "empty primer fails",
+        "primer digit fails"
+    ],
+        [
+        "import \"autokey.fg\";\n"
+            + "fn main() {\n"
+            + "  println(autokey_encode(\"\", \"KEY\"));\n"
+            + "}\n",
+        "import \"autokey.fg\";\n"
+            + "fn main() {\n"
+            + "  println(autokey_encode(\"HELLO\", \"\"));\n"
+            + "}\n",
+        "import \"autokey.fg\";\n"
+            + "fn main() {\n"
+            + "  println(autokey_encode(\"HELLO\", \"K3Y\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/autokey.fg",
+        "examples/autokey_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_autokey_v1() { return 0; }
+    return 1;
+}

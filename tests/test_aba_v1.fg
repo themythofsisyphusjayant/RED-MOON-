@@ -1,0 +1,79 @@
+// Library daily-ten 29 Dec 2026: aba v1 (tests/test_aba_v1.fg).
+// Pure Qasida in forge_lang/stdlib/aba.fg: ABA routing number check digit, completion and validation.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_aba_v1.py (132 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_aba_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_aba_v1() -> bool {
+    return mt_run(
+        "aba", "examples/aba_demo.fg",
+        "1\n"
+        + "021000021\n"
+        + "true\n"
+        + "false\n"
+        + "011401533\n",
+        [
+        "known vector",
+        "complete",
+        "invalid checks"
+    ],
+        [
+        "import \"aba.fg\";\n"
+            + "fn main() {\n"
+            + "  println(aba_valid(\"111000025\"));\n"
+            + "}\n",
+        "import \"aba.fg\";\n"
+            + "fn main() {\n"
+            + "  println(aba_complete(\"12345678\"));\n"
+            + "}\n",
+        "import \"aba.fg\";\n"
+            + "fn main() {\n"
+            + "  println(aba_valid(\"02100002\"));\n"
+            + "  println(aba_valid(\"02100002A\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n",
+        "123456780\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "short fails",
+        "letter fails",
+        "long fails"
+    ],
+        [
+        "import \"aba.fg\";\n"
+            + "fn main() {\n"
+            + "  println(aba_check_digit(\"0210000\"));\n"
+            + "}\n",
+        "import \"aba.fg\";\n"
+            + "fn main() {\n"
+            + "  println(aba_check_digit(\"0210000A\"));\n"
+            + "}\n",
+        "import \"aba.fg\";\n"
+            + "fn main() {\n"
+            + "  println(aba_complete(\"021000021\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/aba.fg",
+        "examples/aba_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_aba_v1() { return 0; }
+    return 1;
+}

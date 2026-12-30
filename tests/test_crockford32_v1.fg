@@ -1,0 +1,85 @@
+// Library daily-ten 30 Dec 2026: crockford32 v1 (tests/test_crockford32_v1.fg).
+// Pure Qasida in forge_lang/stdlib/crockford32.fg: Crockford base32 integer encode/decode with mod-37 check char.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261230/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_sedol_v1.py.
+//
+// Converted from tests/test_crockford32_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_crockford32_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_crockford32_v1() -> bool {
+    return mt_run(
+        "crockford32", "examples/crockford32_demo.fg",
+        "0\n"
+        + "3NQK8N\n"
+        + "123456789\n"
+        + "C1SR\n"
+        + "true\n"
+        + "U\n",
+        [
+        "aliases",
+        "boundaries",
+        "check char"
+    ],
+        [
+        "import \"crockford32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crockford32_decode_int(\"oIl\"));\n"
+            + "  println(crockford32_decode_int(\"3nqk8n\"));\n"
+            + "}\n",
+        "import \"crockford32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crockford32_encode_int(31));\n"
+            + "  println(crockford32_encode_int(32));\n"
+            + "}\n",
+        "import \"crockford32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crockford32_valid_check(\"Z81\"));\n"
+            + "  println(crockford32_valid_check(\"Z80\"));\n"
+            + "}\n"
+    ],
+        [
+        "33\n"
+            + "123456789\n",
+        "Z\n"
+            + "10\n",
+        "true\n"
+            + "false\n"
+    ],
+        [
+        "negative fails",
+        "U fails",
+        "empty fails"
+    ],
+        [
+        "import \"crockford32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crockford32_encode_int(0 - 1));\n"
+            + "}\n",
+        "import \"crockford32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crockford32_decode_int(\"U\"));\n"
+            + "}\n",
+        "import \"crockford32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crockford32_decode_int(\"\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/crockford32.fg",
+        "examples/crockford32_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_crockford32_v1() { return 0; }
+    return 1;
+}
