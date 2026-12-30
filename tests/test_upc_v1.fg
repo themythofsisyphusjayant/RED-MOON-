@@ -1,0 +1,80 @@
+// Library daily-ten 24 Dec 2026: upc v1 (tests/test_upc_v1.fg).
+// Pure Qasida in forge_lang/stdlib/upc.fg: UPC-A check digit: validate, check digit, complete.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_upc_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_upc_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_upc_v1() -> bool {
+    return mt_run(
+        "upc", "examples/upc_demo.fg",
+        "2\n"
+        + "036000291452\n"
+        + "true\n"
+        + "false\n"
+        + "012345678905\n",
+        [
+        "known valid/invalid",
+        "check digit and complete",
+        "edge invalid forms"
+    ],
+        [
+        "import \"upc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(upc_valid(\"036000291452\"));\n"
+            + "  println(upc_valid(\"036000291453\"));\n"
+            + "}\n",
+        "import \"upc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(upc_check_digit(\"01234567890\"));\n"
+            + "  println(upc_complete(\"01234567890\"));\n"
+            + "}\n",
+        "import \"upc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(upc_valid(\"\"));\n"
+            + "  println(upc_valid(\"03600029145\"));\n"
+            + "  println(upc_valid(\"03600029145a\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "false\n",
+        "5\n"
+            + "012345678905\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [
+        "short input fails",
+        "non-digit fails"
+    ],
+        [
+        "import \"upc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(upc_check_digit(\"0360002914\"));\n"
+            + "}\n",
+        "import \"upc.fg\";\n"
+            + "fn main() {\n"
+            + "  println(upc_check_digit(\"0360002914a\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/upc.fg",
+        "examples/upc_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_upc_v1() { return 0; }
+    return 1;
+}

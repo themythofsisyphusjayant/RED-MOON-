@@ -1,0 +1,62 @@
+// Library daily-ten 24 Dec 2026: rot13 v1 (tests/test_rot13_v1.fg).
+// Pure Qasida in forge_lang/stdlib/rot13.fg: ROT13 encode/decode (same involution), case preserved, non-letters unchanged.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_rot13_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_rot13_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_rot13_v1() -> bool {
+    return mt_run(
+        "rot13", "examples/rot13_demo.fg",
+        "Uryyb, Jbeyq!\n"
+        + "Hello, World!\n"
+        + "NOPQRSTUVWXYZABCDEFGHIJKLM\n",
+        [
+        "known vector",
+        "involution",
+        "non-letters and empty"
+    ],
+        [
+        "import \"rot13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rot13(\"Hello\"));\n"
+            + "  println(rot13_decode(\"Uryyb\"));\n"
+            + "}\n",
+        "import \"rot13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rot13(rot13(\"Attack at Dawn 123!\")));\n"
+            + "}\n",
+        "import \"rot13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rot13(\"123 !?\"));\n"
+            + "  println(rot13(\"\"));\n"
+            + "}\n"
+    ],
+        [
+        "Uryyb\n"
+            + "Hello\n",
+        "Attack at Dawn 123!\n",
+        "123 !?\n"
+            + "\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/rot13.fg",
+        "examples/rot13_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_rot13_v1() { return 0; }
+    return 1;
+}

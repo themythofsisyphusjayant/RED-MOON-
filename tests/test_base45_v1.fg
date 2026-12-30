@@ -1,0 +1,81 @@
+// Library daily-ten 26 Dec 2026: base45 v1 (tests/test_base45_v1.fg).
+// Pure Qasida in forge_lang/stdlib/base45.fg: Base45 encoding (RFC 9285) encode/decode/valid.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc16_v1.py.
+//
+// Converted from tests/test_base45_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_base45_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_base45_v1() -> bool {
+    return mt_run(
+        "base45", "examples/base45_demo.fg",
+        "BB8\n"
+        + "%69 VD92EX0\n"
+        + "AB\n"
+        + "K1\n"
+        + "true\n",
+        [
+        "rfc vectors",
+        "round trip",
+        "empty"
+    ],
+        [
+        "import \"base45.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base45_encode(\"AB\"));\n"
+            + "  println(base45_encode(\"Hello!!\"));\n"
+            + "}\n",
+        "import \"base45.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base45_decode(base45_encode(\"Hello!!\")));\n"
+            + "}\n",
+        "import \"base45.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base45_encode(\"\"));\n"
+            + "  println(base45_valid(\"\"));\n"
+            + "}\n"
+    ],
+        [
+        "BB8\n"
+            + "%69 VD92EX0\n",
+        "Hello!!\n",
+        "\n"
+            + "true\n"
+    ],
+        [
+        "bad length fails",
+        "bad char fails",
+        "overflow triple fails"
+    ],
+        [
+        "import \"base45.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base45_decode(\"A\"));\n"
+            + "}\n",
+        "import \"base45.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base45_decode(\"ab\"));\n"
+            + "}\n",
+        "import \"base45.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base45_decode(\":::\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/base45.fg",
+        "examples/base45_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_base45_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,81 @@
+// Library daily-ten 24 Dec 2026: morse v1 (tests/test_morse_v1.fg).
+// Pure Qasida in forge_lang/stdlib/morse.fg: Morse code encode/decode for A-Z, 0-9 and spaces (word separator /).
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_morse_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_morse_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_morse_v1() -> bool {
+    return mt_run(
+        "morse", "examples/morse_demo.fg",
+        "... --- ...\n"
+        + ".... . .-.. .-.. ---\n"
+        + "SOS\n"
+        + "... --- ... / ... --- ...\n"
+        + "SOS SOS\n",
+        [
+        "letters and digits",
+        "lowercase input",
+        "empty round trip"
+    ],
+        [
+        "import \"morse.fg\";\n"
+            + "fn main() {\n"
+            + "  println(morse_encode(\"ABC123\"));\n"
+            + "  println(morse_decode(\".- -... -.-. .---- ..--- ...--\"));\n"
+            + "}\n",
+        "import \"morse.fg\";\n"
+            + "fn main() {\n"
+            + "  println(morse_encode(\"sos\"));\n"
+            + "}\n",
+        "import \"morse.fg\";\n"
+            + "fn main() {\n"
+            + "  println(morse_encode(\"\"));\n"
+            + "  println(morse_decode(\"\"));\n"
+            + "}\n"
+    ],
+        [
+        ".- -... -.-. .---- ..--- ...--\n"
+            + "ABC123\n",
+        "... --- ...\n",
+        "\n"
+            + "\n"
+    ],
+        [
+        "unsupported char fails",
+        "unknown token fails",
+        "double space fails"
+    ],
+        [
+        "import \"morse.fg\";\n"
+            + "fn main() {\n"
+            + "  println(morse_encode(\"HI!\"));\n"
+            + "}\n",
+        "import \"morse.fg\";\n"
+            + "fn main() {\n"
+            + "  println(morse_decode(\"......\"));\n"
+            + "}\n",
+        "import \"morse.fg\";\n"
+            + "fn main() {\n"
+            + "  println(morse_decode(\"...  ---\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/morse.fg",
+        "examples/morse_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_morse_v1() { return 0; }
+    return 1;
+}

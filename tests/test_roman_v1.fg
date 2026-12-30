@@ -1,0 +1,95 @@
+// Library daily-ten 24 Dec 2026: roman v1 (tests/test_roman_v1.fg).
+// Pure Qasida in forge_lang/stdlib/roman.fg: Roman numerals 1-3999: from int, to int (canonical only), valid.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_roman_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_roman_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_roman_v1() -> bool {
+    return mt_run(
+        "roman", "examples/roman_demo.fg",
+        "MCMXCIV\n"
+        + "MMXXVI\n"
+        + "1994\n"
+        + "XLIX\n"
+        + "true\n"
+        + "false\n",
+        [
+        "known values",
+        "round trip",
+        "non-canonical invalid"
+    ],
+        [
+        "import \"roman.fg\";\n"
+            + "fn main() {\n"
+            + "  println(roman_from_int(4));\n"
+            + "  println(roman_from_int(9));\n"
+            + "  println(roman_from_int(3999));\n"
+            + "  println(roman_to_int(\"MMMCMXCIX\"));\n"
+            + "}\n",
+        "import \"roman.fg\";\n"
+            + "fn main() {\n"
+            + "  println(roman_to_int(roman_from_int(2026)));\n"
+            + "  println(roman_from_int(roman_to_int(\"CDXLIV\")));\n"
+            + "}\n",
+        "import \"roman.fg\";\n"
+            + "fn main() {\n"
+            + "  println(roman_valid(\"VX\"));\n"
+            + "  println(roman_valid(\"\"));\n"
+            + "  println(roman_valid(\"IC\"));\n"
+            + "}\n"
+    ],
+        [
+        "IV\n"
+            + "IX\n"
+            + "MMMCMXCIX\n"
+            + "3999\n",
+        "2026\n"
+            + "CDXLIV\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [
+        "zero fails",
+        "too large fails",
+        "non-canonical fails",
+        "bad char fails"
+    ],
+        [
+        "import \"roman.fg\";\n"
+            + "fn main() {\n"
+            + "  println(roman_from_int(0));\n"
+            + "}\n",
+        "import \"roman.fg\";\n"
+            + "fn main() {\n"
+            + "  println(roman_from_int(4000));\n"
+            + "}\n",
+        "import \"roman.fg\";\n"
+            + "fn main() {\n"
+            + "  println(roman_to_int(\"IIII\"));\n"
+            + "}\n",
+        "import \"roman.fg\";\n"
+            + "fn main() {\n"
+            + "  println(roman_to_int(\"ABC\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/roman.fg",
+        "examples/roman_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_roman_v1() { return 0; }
+    return 1;
+}

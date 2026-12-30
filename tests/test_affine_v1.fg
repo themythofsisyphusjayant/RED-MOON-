@@ -1,0 +1,77 @@
+// Library daily-ten 27 Dec 2026: affine v1 (tests/test_affine_v1.fg).
+// Pure Qasida in forge_lang/stdlib/affine.fg: Affine cipher encode/decode with coprime-multiplier check.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_affine_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_affine_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_affine_v1() -> bool {
+    return mt_run(
+        "affine", "examples/affine_demo.fg",
+        "RCLLA\n"
+        + "HELLO\n"
+        + "rclla\n"
+        + "ABC\n"
+        + "Qasida\n",
+        [
+        "known vector",
+        "round trip",
+        "identity"
+    ],
+        [
+        "import \"affine.fg\";\n"
+            + "fn main() {\n"
+            + "  println(affine_encode(\"HELLO\", 5, 8));\n"
+            + "}\n",
+        "import \"affine.fg\";\n"
+            + "fn main() {\n"
+            + "  println(affine_decode(affine_encode(\"Qasida\", 7, 3), 7, 3));\n"
+            + "}\n",
+        "import \"affine.fg\";\n"
+            + "fn main() {\n"
+            + "  println(affine_encode(\"ABC xyz\", 1, 0));\n"
+            + "}\n"
+    ],
+        [
+        "RCLLA\n",
+        "Qasida\n",
+        "ABC xyz\n"
+    ],
+        [
+        "even multiplier fails",
+        "multiplier 13 fails",
+        "empty fails"
+    ],
+        [
+        "import \"affine.fg\";\n"
+            + "fn main() {\n"
+            + "  println(affine_encode(\"HELLO\", 2, 0));\n"
+            + "}\n",
+        "import \"affine.fg\";\n"
+            + "fn main() {\n"
+            + "  println(affine_decode(\"HELLO\", 13, 0));\n"
+            + "}\n",
+        "import \"affine.fg\";\n"
+            + "fn main() {\n"
+            + "  println(affine_encode(\"\", 5, 8));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/affine.fg",
+        "examples/affine_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_affine_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,83 @@
+// Library daily-ten 25 Dec 2026: base85 v1 (tests/test_base85_v1.fg).
+// Pure Qasida in forge_lang/stdlib/base85.fg: Ascii85 (base85) encode and decode over bytes and strings.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_luhn_v1.py.
+//
+// Converted from tests/test_base85_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_base85_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_base85_v1() -> bool {
+    return mt_run(
+        "base85", "examples/base85_demo.fg",
+        "9jqo^\n"
+        + "Man \n"
+        + "BOu!rDZ\n"
+        + "hello\n"
+        + "\n",
+        [
+        "known vectors",
+        "partial groups",
+        "empty"
+    ],
+        [
+        "import \"base85.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base85_encode_str(\"Man sure\"));\n"
+            + "  println(base85_decode_str(\"9jqo^F*2M7\"));\n"
+            + "}\n",
+        "import \"base85.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base85_encode_str(\"a\"));\n"
+            + "  println(base85_decode_str(base85_encode_str(\"ab\")));\n"
+            + "}\n",
+        "import \"base85.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(base85_encode_bytes([])));\n"
+            + "  println(len(base85_decode(\"\")));\n"
+            + "}\n"
+    ],
+        [
+        "9jqo^F*2M7\n"
+            + "Man sure\n",
+        "@/\n"
+            + "ab\n",
+        "0\n"
+            + "0\n"
+    ],
+        [
+        "bad length fails",
+        "bad character fails",
+        "byte too large fails"
+    ],
+        [
+        "import \"base85.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base85_decode_str(\"9\"));\n"
+            + "}\n",
+        "import \"base85.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base85_decode_str(\"9jqo~\"));\n"
+            + "}\n",
+        "import \"base85.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base85_encode_bytes([256]));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/base85.fg",
+        "examples/base85_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_base85_v1() { return 0; }
+    return 1;
+}

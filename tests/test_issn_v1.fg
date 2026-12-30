@@ -1,0 +1,81 @@
+// Library daily-ten 26 Dec 2026: issn v1 (tests/test_issn_v1.fg).
+// Pure Qasida in forge_lang/stdlib/issn.fg: ISSN check digit, completion and validation.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc16_v1.py.
+//
+// Converted from tests/test_issn_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_issn_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_issn_v1() -> bool {
+    return mt_run(
+        "issn", "examples/issn_demo.fg",
+        "5\n"
+        + "0378-5955\n"
+        + "true\n"
+        + "false\n"
+        + "2049-3630\n",
+        [
+        "check digits",
+        "complete",
+        "valid checks"
+    ],
+        [
+        "import \"issn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(issn_check_digit(\"0378595\"));\n"
+            + "  println(issn_check_digit(\"2049363\"));\n"
+            + "}\n",
+        "import \"issn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(issn_complete(\"2049363\"));\n"
+            + "}\n",
+        "import \"issn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(issn_valid(\"20493630\"));\n"
+            + "  println(issn_valid(\"2049-3631\"));\n"
+            + "}\n"
+    ],
+        [
+        "5\n"
+            + "0\n",
+        "2049-3630\n",
+        "true\n"
+            + "false\n"
+    ],
+        [
+        "short fails",
+        "letter fails",
+        "long fails"
+    ],
+        [
+        "import \"issn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(issn_check_digit(\"037859\"));\n"
+            + "}\n",
+        "import \"issn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(issn_check_digit(\"037859A\"));\n"
+            + "}\n",
+        "import \"issn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(issn_complete(\"03785955\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/issn.fg",
+        "examples/issn_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_issn_v1() { return 0; }
+    return 1;
+}

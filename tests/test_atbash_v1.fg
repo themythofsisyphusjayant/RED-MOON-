@@ -1,0 +1,77 @@
+// Library daily-ten 27 Dec 2026: atbash v1 (tests/test_atbash_v1.fg).
+// Pure Qasida in forge_lang/stdlib/atbash.fg: Atbash cipher encode/decode (letters mirrored, others unchanged).
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_atbash_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_atbash_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_atbash_v1() -> bool {
+    return mt_run(
+        "atbash", "examples/atbash_demo.fg",
+        "Svool, Dliow!\n"
+        + "Hello, World!\n"
+        + "zyxCBA\n"
+        + "Jzhrwz\n"
+        + "Moon\n",
+        [
+        "known vector",
+        "round trip",
+        "alphabet"
+    ],
+        [
+        "import \"atbash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(atbash_encode(\"Hello, World!\"));\n"
+            + "}\n",
+        "import \"atbash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(atbash_decode(atbash_encode(\"Qasida\")));\n"
+            + "}\n",
+        "import \"atbash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(atbash_encode(\"abcXYZ\"));\n"
+            + "}\n"
+    ],
+        [
+        "Svool, Dliow!\n",
+        "Qasida\n",
+        "zyxCBA\n"
+    ],
+        [
+        "empty encode fails",
+        "empty decode fails",
+        "empty transform fails"
+    ],
+        [
+        "import \"atbash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(atbash_encode(\"\"));\n"
+            + "}\n",
+        "import \"atbash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(atbash_decode(\"\"));\n"
+            + "}\n",
+        "import \"atbash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(atbash_transform(\"\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/atbash.fg",
+        "examples/atbash_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_atbash_v1() { return 0; }
+    return 1;
+}

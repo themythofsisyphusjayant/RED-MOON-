@@ -1,0 +1,77 @@
+// Library daily-ten 27 Dec 2026: rot47 v1 (tests/test_rot47_v1.fg).
+// Pure Qasida in forge_lang/stdlib/rot47.fg: ROT47 encode/decode over printable ASCII (space unchanged).
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_rot47_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_rot47_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_rot47_v1() -> bool {
+    return mt_run(
+        "rot47", "examples/rot47_demo.fg",
+        "w6==@[ (@C=5P\n"
+        + "Hello, World!\n"
+        + "234\n"
+        + "`ab\n"
+        + "Qasida\n",
+        [
+        "known vector",
+        "round trip",
+        "digits"
+    ],
+        [
+        "import \"rot47.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rot47_encode(\"Hello, World!\"));\n"
+            + "}\n",
+        "import \"rot47.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rot47_decode(rot47_encode(\"Qasida 123!\")));\n"
+            + "}\n",
+        "import \"rot47.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rot47_encode(\"123\"));\n"
+            + "}\n"
+    ],
+        [
+        "w6==@[ (@C=5P\n",
+        "Qasida 123!\n",
+        "`ab\n"
+    ],
+        [
+        "empty fails",
+        "newline fails",
+        "unsupported char fails"
+    ],
+        [
+        "import \"rot47.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rot47_encode(\"\"));\n"
+            + "}\n",
+        "import \"rot47.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rot47_encode(\"a\\nb\"));\n"
+            + "}\n",
+        "import \"rot47.fg\";\n"
+            + "fn main() {\n"
+            + "  println(rot47_encode(\"caf\\u00e9\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/rot47.fg",
+        "examples/rot47_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_rot47_v1() { return 0; }
+    return 1;
+}

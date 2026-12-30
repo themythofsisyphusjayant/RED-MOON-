@@ -1,0 +1,87 @@
+// Library daily-ten 25 Dec 2026: hamming74 v1 (tests/test_hamming74_v1.fg).
+// Pure Qasida in forge_lang/stdlib/hamming74.fg: Hamming(7,4) encode, syndrome, validity, and single-error correction.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_luhn_v1.py.
+//
+// Converted from tests/test_hamming74_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_hamming74_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_hamming74_v1() -> bool {
+    return mt_run(
+        "hamming74", "examples/hamming74_demo.fg",
+        "90\n"
+        + "10\n"
+        + "10\n"
+        + "3\n"
+        + "true\n",
+        [
+        "encode table",
+        "corrects parity flip",
+        "validity"
+    ],
+        [
+        "import \"hamming74.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming74_encode(0));\n"
+            + "  println(hamming74_encode(1));\n"
+            + "  println(hamming74_encode(15));\n"
+            + "}\n",
+        "import \"hamming74.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming74_decode(90 ^ 64));\n"
+            + "  println(hamming74_syndrome(90 ^ 64));\n"
+            + "}\n",
+        "import \"hamming74.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming74_valid(105));\n"
+            + "  println(hamming74_valid(104));\n"
+            + "  println(hamming74_valid(200));\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "105\n"
+            + "127\n",
+        "10\n"
+            + "1\n",
+        "true\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [
+        "nibble too large fails",
+        "codeword too large fails",
+        "negative codeword fails"
+    ],
+        [
+        "import \"hamming74.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming74_encode(16));\n"
+            + "}\n",
+        "import \"hamming74.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming74_decode(128));\n"
+            + "}\n",
+        "import \"hamming74.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming74_syndrome(0 - 1));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/hamming74.fg",
+        "examples/hamming74_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_hamming74_v1() { return 0; }
+    return 1;
+}

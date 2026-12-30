@@ -1,0 +1,77 @@
+// Library daily-ten 26 Dec 2026: quotedprintable v1 (tests/test_quotedprintable_v1.fg).
+// Pure Qasida in forge_lang/stdlib/quotedprintable.fg: Quoted-printable encode/decode (=, space and newline escaped).
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc16_v1.py.
+//
+// Converted from tests/test_quotedprintable_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_quotedprintable_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_quotedprintable_v1() -> bool {
+    return mt_run(
+        "quotedprintable", "examples/quotedprintable_demo.fg",
+        "a=3Db\n"
+        + "Hello=20World\n"
+        + "a=b\n"
+        + "Hello World\n"
+        + "plain\n",
+        [
+        "encode escapes",
+        "decode escapes",
+        "round trip"
+    ],
+        [
+        "import \"quotedprintable.fg\";\n"
+            + "fn main() {\n"
+            + "  println(quotedprintable_encode(\"a=b c\"));\n"
+            + "}\n",
+        "import \"quotedprintable.fg\";\n"
+            + "fn main() {\n"
+            + "  println(quotedprintable_decode(\"a=3Db=20c\"));\n"
+            + "}\n",
+        "import \"quotedprintable.fg\";\n"
+            + "fn main() {\n"
+            + "  println(quotedprintable_decode(quotedprintable_encode(\"x = y\")));\n"
+            + "}\n"
+    ],
+        [
+        "a=3Db=20c\n",
+        "a=b c\n",
+        "x = y\n"
+    ],
+        [
+        "truncated escape fails",
+        "bad hex fails",
+        "unsupported char fails"
+    ],
+        [
+        "import \"quotedprintable.fg\";\n"
+            + "fn main() {\n"
+            + "  println(quotedprintable_decode(\"a=3\"));\n"
+            + "}\n",
+        "import \"quotedprintable.fg\";\n"
+            + "fn main() {\n"
+            + "  println(quotedprintable_decode(\"a=ZZ\"));\n"
+            + "}\n",
+        "import \"quotedprintable.fg\";\n"
+            + "fn main() {\n"
+            + "  println(quotedprintable_encode(\"caf\\u00e9\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/quotedprintable.fg",
+        "examples/quotedprintable_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_quotedprintable_v1() { return 0; }
+    return 1;
+}

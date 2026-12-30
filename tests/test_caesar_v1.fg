@@ -1,0 +1,73 @@
+// Library daily-ten 24 Dec 2026: caesar v1 (tests/test_caesar_v1.fg).
+// Pure Qasida in forge_lang/stdlib/caesar.fg: Caesar cipher encode/decode, any integer shift, case preserved, non-letters unchanged.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_caesar_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_caesar_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_caesar_v1() -> bool {
+    return mt_run(
+        "caesar", "examples/caesar_demo.fg",
+        "KHOOR\n"
+        + "Khoor, Zruog!\n"
+        + "Hello, World!\n"
+        + "ZAB\n",
+        [
+        "wrap around",
+        "shift normalization",
+        "non-letters unchanged",
+        "empty string"
+    ],
+        [
+        "import \"caesar.fg\";\n"
+            + "fn main() {\n"
+            + "  println(caesar_encode(\"XYZ xyz\", 3));\n"
+            + "  println(caesar_decode(\"ABC abc\", 3));\n"
+            + "}\n",
+        "import \"caesar.fg\";\n"
+            + "fn main() {\n"
+            + "  println(caesar_encode(\"Hello\", 26));\n"
+            + "  println(caesar_encode(\"Hello\", 29));\n"
+            + "  println(caesar_encode(\"Hello\", 0 - 23));\n"
+            + "}\n",
+        "import \"caesar.fg\";\n"
+            + "fn main() {\n"
+            + "  println(caesar_encode(\"a1! z\", 5));\n"
+            + "}\n",
+        "import \"caesar.fg\";\n"
+            + "fn main() {\n"
+            + "  println(caesar_encode(\"\", 7));\n"
+            + "  println(caesar_decode(\"\", 7));\n"
+            + "}\n"
+    ],
+        [
+        "ABC abc\n"
+            + "XYZ xyz\n",
+        "Hello\n"
+            + "Khoor\n"
+            + "Khoor\n",
+        "f1! e\n",
+        "\n"
+            + "\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/caesar.fg",
+        "examples/caesar_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_caesar_v1() { return 0; }
+    return 1;
+}

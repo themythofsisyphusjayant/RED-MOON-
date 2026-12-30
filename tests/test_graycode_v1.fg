@@ -1,0 +1,87 @@
+// Library daily-ten 25 Dec 2026: graycode v1 (tests/test_graycode_v1.fg).
+// Pure Qasida in forge_lang/stdlib/graycode.fg: Gray code encode, decode, and fixed-width bit strings.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_luhn_v1.py.
+//
+// Converted from tests/test_graycode_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_graycode_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_graycode_v1() -> bool {
+    return mt_run(
+        "graycode", "examples/graycode_demo.fg",
+        "15\n"
+        + "10\n"
+        + "1111\n"
+        + "0100\n"
+        + "0\n",
+        [
+        "encode table",
+        "decode round trip",
+        "bits form"
+    ],
+        [
+        "import \"graycode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gray_encode(1));\n"
+            + "  println(gray_encode(2));\n"
+            + "  println(gray_encode(3));\n"
+            + "  println(gray_encode(4));\n"
+            + "}\n",
+        "import \"graycode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gray_decode(gray_encode(12345)));\n"
+            + "  println(gray_decode(6));\n"
+            + "}\n",
+        "import \"graycode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gray_bits(0, 3));\n"
+            + "  println(gray_bits(5, 3));\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "3\n"
+            + "2\n"
+            + "6\n",
+        "12345\n"
+            + "4\n",
+        "000\n"
+            + "111\n"
+    ],
+        [
+        "negative encode fails",
+        "negative decode fails",
+        "overflow width fails"
+    ],
+        [
+        "import \"graycode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gray_encode(0 - 1));\n"
+            + "}\n",
+        "import \"graycode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gray_decode(0 - 2));\n"
+            + "}\n",
+        "import \"graycode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(gray_bits(16, 4));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/graycode.fg",
+        "examples/graycode_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_graycode_v1() { return 0; }
+    return 1;
+}

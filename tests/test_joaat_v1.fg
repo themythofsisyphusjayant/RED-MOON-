@@ -1,0 +1,83 @@
+// Library daily-ten 27 Dec 2026: joaat v1 (tests/test_joaat_v1.fg).
+// Pure Qasida in forge_lang/stdlib/joaat.fg: Jenkins one-at-a-time 32-bit hash over bytes and strings.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_joaat_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_joaat_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_joaat_v1() -> bool {
+    return mt_run(
+        "joaat", "examples/joaat_demo.fg",
+        "0\n"
+        + "3392050242\n"
+        + "3977453403\n"
+        + "3328923845\n"
+        + "0\n",
+        [
+        "known vectors",
+        "empty and zero",
+        "bytes match string"
+    ],
+        [
+        "import \"joaat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(joaat_str(\"a\"));\n"
+            + "  println(joaat_str(\"abc\"));\n"
+            + "}\n",
+        "import \"joaat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(joaat_bytes([]));\n"
+            + "  println(joaat_bytes([0]));\n"
+            + "}\n",
+        "import \"joaat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(joaat_bytes([97]));\n"
+            + "  println(joaat_str(\"a\"));\n"
+            + "}\n"
+    ],
+        [
+        "3392050242\n"
+            + "3977453403\n",
+        "0\n"
+            + "0\n",
+        "3392050242\n"
+            + "3392050242\n"
+    ],
+        [
+        "byte too large fails",
+        "negative byte fails",
+        "unsupported char fails"
+    ],
+        [
+        "import \"joaat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(joaat_bytes([256]));\n"
+            + "}\n",
+        "import \"joaat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(joaat_bytes([0 - 1]));\n"
+            + "}\n",
+        "import \"joaat.fg\";\n"
+            + "fn main() {\n"
+            + "  println(joaat_str(\"caf\\u00e9\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/joaat.fg",
+        "examples/joaat_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_joaat_v1() { return 0; }
+    return 1;
+}

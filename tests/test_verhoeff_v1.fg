@@ -1,0 +1,85 @@
+// Library daily-ten 25 Dec 2026: verhoeff v1 (tests/test_verhoeff_v1.fg).
+// Pure Qasida in forge_lang/stdlib/verhoeff.fg: Verhoeff check digit: validate, check digit, complete.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_luhn_v1.py.
+//
+// Converted from tests/test_verhoeff_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_verhoeff_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_verhoeff_v1() -> bool {
+    return mt_run(
+        "verhoeff", "examples/verhoeff_demo.fg",
+        "3\n"
+        + "2363\n"
+        + "true\n"
+        + "false\n"
+        + "123451\n",
+        [
+        "known vectors",
+        "transposition caught",
+        "edge invalid forms"
+    ],
+        [
+        "import \"verhoeff.fg\";\n"
+            + "fn main() {\n"
+            + "  println(verhoeff_valid(\"2363\"));\n"
+            + "  println(verhoeff_valid(\"123451\"));\n"
+            + "}\n",
+        "import \"verhoeff.fg\";\n"
+            + "fn main() {\n"
+            + "  println(verhoeff_valid(\"2633\"));\n"
+            + "  println(verhoeff_valid(\"2363\"));\n"
+            + "}\n",
+        "import \"verhoeff.fg\";\n"
+            + "fn main() {\n"
+            + "  println(verhoeff_valid(\"\"));\n"
+            + "  println(verhoeff_valid(\"3\"));\n"
+            + "  println(verhoeff_valid(\"236a\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "true\n",
+        "false\n"
+            + "true\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [
+        "empty payload fails",
+        "non-digit payload fails",
+        "non-digit run fails"
+    ],
+        [
+        "import \"verhoeff.fg\";\n"
+            + "fn main() {\n"
+            + "  println(verhoeff_check_digit(\"\"));\n"
+            + "}\n",
+        "import \"verhoeff.fg\";\n"
+            + "fn main() {\n"
+            + "  println(verhoeff_check_digit(\"12a\"));\n"
+            + "}\n",
+        "import \"verhoeff.fg\";\n"
+            + "fn main() {\n"
+            + "  println(verhoeff_run(\"1x\", 0));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/verhoeff.fg",
+        "examples/verhoeff_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_verhoeff_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,81 @@
+// Library daily-ten 26 Dec 2026: vin v1 (tests/test_vin_v1.fg).
+// Pure Qasida in forge_lang/stdlib/vin.fg: VIN (ISO 3779) check digit and validation.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc16_v1.py.
+//
+// Converted from tests/test_vin_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_vin_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_vin_v1() -> bool {
+    return mt_run(
+        "vin", "examples/vin_demo.fg",
+        "X\n"
+        + "true\n"
+        + "false\n"
+        + "1\n"
+        + "true\n",
+        [
+        "known vin",
+        "all ones",
+        "invalid check"
+    ],
+        [
+        "import \"vin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(vin_check_digit(\"1HGBH41JXMN109186\"));\n"
+            + "  println(vin_valid(\"1HGBH41JXMN109186\"));\n"
+            + "}\n",
+        "import \"vin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(vin_check_digit(\"11111111111111111\"));\n"
+            + "}\n",
+        "import \"vin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(vin_valid(\"1HGBH41JAMN109186\"));\n"
+            + "  println(vin_valid(\"SHORT\"));\n"
+            + "}\n"
+    ],
+        [
+        "X\n"
+            + "true\n",
+        "1\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "short fails",
+        "letter I fails",
+        "lowercase fails"
+    ],
+        [
+        "import \"vin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(vin_check_digit(\"1HGBH41JXMN10918\"));\n"
+            + "}\n",
+        "import \"vin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(vin_check_digit(\"IHGBH41JXMN109186\"));\n"
+            + "}\n",
+        "import \"vin.fg\";\n"
+            + "fn main() {\n"
+            + "  println(vin_check_digit(\"1hgbh41jxmn109186\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/vin.fg",
+        "examples/vin_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_vin_v1() { return 0; }
+    return 1;
+}

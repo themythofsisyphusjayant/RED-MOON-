@@ -1,0 +1,83 @@
+// Library daily-ten 26 Dec 2026: base36 v1 (tests/test_base36_v1.fg).
+// Pure Qasida in forge_lang/stdlib/base36.fg: Base36 integer encode/decode/valid (0-9A-Z).
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc16_v1.py.
+//
+// Converted from tests/test_base36_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_base36_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_base36_v1() -> bool {
+    return mt_run(
+        "base36", "examples/base36_demo.fg",
+        "0\n"
+        + "Z\n"
+        + "10\n"
+        + "1295\n"
+        + "true\n",
+        [
+        "encode values",
+        "decode values",
+        "valid checks"
+    ],
+        [
+        "import \"base36.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base36_encode_int(1295));\n"
+            + "  println(base36_encode_int(46656));\n"
+            + "}\n",
+        "import \"base36.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base36_decode_int(\"10\"));\n"
+            + "  println(base36_decode_int(\"0\"));\n"
+            + "}\n",
+        "import \"base36.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base36_valid(\"Z9\"));\n"
+            + "  println(base36_valid(\"z9\"));\n"
+            + "}\n"
+    ],
+        [
+        "ZZ\n"
+            + "1000\n",
+        "36\n"
+            + "0\n",
+        "true\n"
+            + "false\n"
+    ],
+        [
+        "negative fails",
+        "empty decode fails",
+        "lowercase decode fails"
+    ],
+        [
+        "import \"base36.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base36_encode_int(0 - 1));\n"
+            + "}\n",
+        "import \"base36.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base36_decode_int(\"\"));\n"
+            + "}\n",
+        "import \"base36.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base36_decode_int(\"z9\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/base36.fg",
+        "examples/base36_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_base36_v1() { return 0; }
+    return 1;
+}

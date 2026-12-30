@@ -1,0 +1,81 @@
+// Library daily-ten 27 Dec 2026: orcid v1 (tests/test_orcid_v1.fg).
+// Pure Qasida in forge_lang/stdlib/orcid.fg: ORCID iD check digit (ISO 7064 MOD 11-2), completion and validation.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_orcid_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_orcid_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_orcid_v1() -> bool {
+    return mt_run(
+        "orcid", "examples/orcid_demo.fg",
+        "7\n"
+        + "0000-0002-1825-0097\n"
+        + "true\n"
+        + "0000-0002-1694-233X\n"
+        + "true\n",
+        [
+        "known vectors",
+        "complete",
+        "invalid checks"
+    ],
+        [
+        "import \"orcid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(orcid_valid(\"0000-0002-1825-0097\"));\n"
+            + "  println(orcid_valid(\"000000021694233X\"));\n"
+            + "}\n",
+        "import \"orcid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(orcid_complete(\"000000021694233\"));\n"
+            + "}\n",
+        "import \"orcid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(orcid_valid(\"0000-0002-1825-0098\"));\n"
+            + "  println(orcid_valid(\"0000-0002\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "true\n",
+        "0000-0002-1694-233X\n",
+        "false\n"
+            + "false\n"
+    ],
+        [
+        "short fails",
+        "letter fails",
+        "long fails"
+    ],
+        [
+        "import \"orcid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(orcid_check_digit(\"00000002182500\"));\n"
+            + "}\n",
+        "import \"orcid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(orcid_check_digit(\"00000002182500A\"));\n"
+            + "}\n",
+        "import \"orcid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(orcid_complete(\"0000000218250097\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/orcid.fg",
+        "examples/orcid_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_orcid_v1() { return 0; }
+    return 1;
+}

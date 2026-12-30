@@ -1,0 +1,81 @@
+// Library daily-ten 25 Dec 2026: fletcher16 v1 (tests/test_fletcher16_v1.fg).
+// Pure Qasida in forge_lang/stdlib/fletcher16.fg: Fletcher-16 checksum over bytes and strings.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_luhn_v1.py.
+//
+// Converted from tests/test_fletcher16_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_fletcher16_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_fletcher16_v1() -> bool {
+    return mt_run(
+        "fletcher16", "examples/fletcher16_demo.fg",
+        "51440\n"
+        + "8279\n"
+        + "1575\n"
+        + "0\n"
+        + "24929\n",
+        [
+        "wikipedia vectors",
+        "empty and single",
+        "bytes match string"
+    ],
+        [
+        "import \"fletcher16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher16_str(\"abcde\"));\n"
+            + "  println(fletcher16_str(\"abcdefgh\"));\n"
+            + "}\n",
+        "import \"fletcher16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher16_bytes([]));\n"
+            + "  println(fletcher16_bytes([255]));\n"
+            + "}\n",
+        "import \"fletcher16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher16_bytes([97, 98, 99, 100, 101]));\n"
+            + "}\n"
+    ],
+        [
+        "51440\n"
+            + "1575\n",
+        "0\n"
+            + "0\n",
+        "51440\n"
+    ],
+        [
+        "byte too large fails",
+        "negative byte fails",
+        "unsupported char fails"
+    ],
+        [
+        "import \"fletcher16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher16_bytes([300]));\n"
+            + "}\n",
+        "import \"fletcher16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher16_bytes([0 - 5]));\n"
+            + "}\n",
+        "import \"fletcher16.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher16_str(\"caf\\u00e9\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/fletcher16.fg",
+        "examples/fletcher16_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_fletcher16_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,79 @@
+// Library daily-ten 26 Dec 2026: nato v1 (tests/test_nato_v1.fg).
+// Pure Qasida in forge_lang/stdlib/nato.fg: NATO phonetic alphabet encode/decode.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc16_v1.py.
+//
+// Converted from tests/test_nato_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_nato_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_nato_v1() -> bool {
+    return mt_run(
+        "nato", "examples/nato_demo.fg",
+        "Sierra Oscar Sierra\n"
+        + "Alfa Bravo Charlie\n"
+        + "Alfa One\n"
+        + "SOS\n"
+        + "A1\n",
+        [
+        "encode words",
+        "decode words",
+        "lowercase input"
+    ],
+        [
+        "import \"nato.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nato_encode(\"SOS\"));\n"
+            + "  println(nato_encode(\"Z9\"));\n"
+            + "}\n",
+        "import \"nato.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nato_decode(\"Alfa Bravo Charlie\"));\n"
+            + "}\n",
+        "import \"nato.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nato_encode(\"sos\"));\n"
+            + "}\n"
+    ],
+        [
+        "Sierra Oscar Sierra\n"
+            + "Zulu Nine\n",
+        "ABC\n",
+        "Sierra Oscar Sierra\n"
+    ],
+        [
+        "empty encode fails",
+        "symbol fails",
+        "unknown word fails"
+    ],
+        [
+        "import \"nato.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nato_encode(\"\"));\n"
+            + "}\n",
+        "import \"nato.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nato_encode(\"A!\"));\n"
+            + "}\n",
+        "import \"nato.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nato_decode(\"Alpha Bravo\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/nato.fg",
+        "examples/nato_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_nato_v1() { return 0; }
+    return 1;
+}

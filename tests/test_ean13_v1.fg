@@ -1,0 +1,90 @@
+// Library daily-ten 23 Dec 2026: ean13 v1 (tests/test_ean13_v1.fg).
+// Pure Qasida in forge_lang/stdlib/ean13.fg: EAN-13 check digit compute/complete/validate.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_ean13_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_ean13_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_ean13_v1() -> bool {
+    return mt_run(
+        "ean13", "examples/ean13_demo.fg",
+        "1\n"
+        + "4006381333931\n"
+        + "true\n"
+        + "false\n"
+        + "7\n"
+        + "true\n"
+        + "false\n",
+        [
+        "known code",
+        "wrong check digit",
+        "second known code",
+        "malformed is false, not fail"
+    ],
+        [
+        "import \"ean13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ean13_check_digit(\"400638133393\"));\n"
+            + "  println(ean13_valid(\"4006381333931\"));\n"
+            + "  println(ean13_complete(\"400638133393\"));\n"
+            + "}\n",
+        "import \"ean13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ean13_valid(\"4006381333932\"));\n"
+            + "}\n",
+        "import \"ean13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ean13_check_digit(\"590123412345\"));\n"
+            + "  println(ean13_valid(\"5901234123457\"));\n"
+            + "}\n",
+        "import \"ean13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ean13_valid(\"400638133393\"));\n"
+            + "  println(ean13_valid(\"40063813339a1\"));\n"
+            + "  println(ean13_valid(\"\"));\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "true\n"
+            + "4006381333931\n",
+        "false\n",
+        "7\n"
+            + "true\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [
+        "short input to check_digit fails",
+        "non-digit to check_digit fails"
+    ],
+        [
+        "import \"ean13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ean13_check_digit(\"123\"));\n"
+            + "}\n",
+        "import \"ean13.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ean13_check_digit(\"40063813339a\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/ean13.fg",
+        "examples/ean13_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_ean13_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,85 @@
+// Library daily-ten 24 Dec 2026: isbn10 v1 (tests/test_isbn10_v1.fg).
+// Pure Qasida in forge_lang/stdlib/isbn10.fg: ISBN-10 check character (incl. X): validate, check char, complete.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_isbn10_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_isbn10_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_isbn10_v1() -> bool {
+    return mt_run(
+        "isbn10", "examples/isbn10_demo.fg",
+        "2\n"
+        + "0306406152\n"
+        + "true\n"
+        + "false\n"
+        + "X\n"
+        + "true\n",
+        [
+        "known valid/invalid",
+        "check char and complete",
+        "edge invalid forms"
+    ],
+        [
+        "import \"isbn10.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn10_valid(\"0306406152\"));\n"
+            + "  println(isbn10_valid(\"0306406153\"));\n"
+            + "  println(isbn10_valid(\"097522980X\"));\n"
+            + "  println(isbn10_valid(\"097522980x\"));\n"
+            + "}\n",
+        "import \"isbn10.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn10_check_char(\"097522980\"));\n"
+            + "  println(isbn10_complete(\"030640615\"));\n"
+            + "}\n",
+        "import \"isbn10.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn10_valid(\"\"));\n"
+            + "  println(isbn10_valid(\"030640615\"));\n"
+            + "  println(isbn10_valid(\"03064061a2\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "false\n"
+            + "true\n"
+            + "true\n",
+        "X\n"
+            + "0306406152\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [
+        "short input fails",
+        "non-digit fails"
+    ],
+        [
+        "import \"isbn10.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn10_check_char(\"03064061\"));\n"
+            + "}\n",
+        "import \"isbn10.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isbn10_check_char(\"03064061a\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/isbn10.fg",
+        "examples/isbn10_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_isbn10_v1() { return 0; }
+    return 1;
+}

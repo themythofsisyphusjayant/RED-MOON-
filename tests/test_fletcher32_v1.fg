@@ -1,0 +1,79 @@
+// Library daily-ten 26 Dec 2026: fletcher32 v1 (tests/test_fletcher32_v1.fg).
+// Pure Qasida in forge_lang/stdlib/fletcher32.fg: Fletcher-32 checksum (16-bit big-endian words, zero pad) over bytes and strings.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc16_v1.py.
+//
+// Converted from tests/test_fletcher32_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_fletcher32_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_fletcher32_v1() -> bool {
+    return mt_run(
+        "fletcher32", "examples/fletcher32_demo.fg",
+        "165611989\n"
+        + "0\n"
+        + "640271558\n"
+        + "0\n"
+        + "633717858\n",
+        [
+        "known vector",
+        "empty and zeros",
+        "odd length pad"
+    ],
+        [
+        "import \"fletcher32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher32_str(\"123456789\"));\n"
+            + "}\n",
+        "import \"fletcher32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher32_bytes([]));\n"
+            + "  println(fletcher32_bytes([255, 255]));\n"
+            + "}\n",
+        "import \"fletcher32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher32_str(\"a\"));\n"
+            + "}\n"
+    ],
+        [
+        "165611989\n",
+        "0\n"
+            + "0\n",
+        "1627414784\n"
+    ],
+        [
+        "byte too large fails",
+        "negative byte fails",
+        "unsupported char fails"
+    ],
+        [
+        "import \"fletcher32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher32_bytes([300]));\n"
+            + "}\n",
+        "import \"fletcher32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher32_bytes([0 - 5]));\n"
+            + "}\n",
+        "import \"fletcher32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fletcher32_str(\"caf\\u00e9\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/fletcher32.fg",
+        "examples/fletcher32_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_fletcher32_v1() { return 0; }
+    return 1;
+}

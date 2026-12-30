@@ -1,0 +1,81 @@
+// Library daily-ten 26 Dec 2026: crc8 v1 (tests/test_crc8_v1.fg).
+// Pure Qasida in forge_lang/stdlib/crc8.fg: CRC-8 (poly 0x07, init 0) checksums over bytes and strings.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc16_v1.py.
+//
+// Converted from tests/test_crc8_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_crc8_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_crc8_v1() -> bool {
+    return mt_run(
+        "crc8", "examples/crc8_demo.fg",
+        "244\n"
+        + "0\n"
+        + "0\n"
+        + "192\n"
+        + "243\n",
+        [
+        "check value",
+        "empty and zero",
+        "bytes match string"
+    ],
+        [
+        "import \"crc8.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc8_str(\"123456789\"));\n"
+            + "}\n",
+        "import \"crc8.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc8_bytes([]));\n"
+            + "  println(crc8_bytes([0]));\n"
+            + "}\n",
+        "import \"crc8.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc8_bytes([65]));\n"
+            + "  println(crc8_str(\"A\"));\n"
+            + "}\n"
+    ],
+        [
+        "244\n",
+        "0\n"
+            + "0\n",
+        "192\n"
+            + "192\n"
+    ],
+        [
+        "byte too large fails",
+        "negative byte fails",
+        "unsupported char fails"
+    ],
+        [
+        "import \"crc8.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc8_bytes([256]));\n"
+            + "}\n",
+        "import \"crc8.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc8_bytes([0 - 1]));\n"
+            + "}\n",
+        "import \"crc8.fg\";\n"
+            + "fn main() {\n"
+            + "  println(crc8_str(\"caf\\u00e9\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/crc8.fg",
+        "examples/crc8_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_crc8_v1() { return 0; }
+    return 1;
+}

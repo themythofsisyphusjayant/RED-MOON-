@@ -1,0 +1,87 @@
+// Library daily-ten 24 Dec 2026: luhn v1 (tests/test_luhn_v1.fg).
+// Pure Qasida in forge_lang/stdlib/luhn.fg: Luhn check digit: validate, check digit, complete.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_luhn_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_luhn_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_luhn_v1() -> bool {
+    return mt_run(
+        "luhn", "examples/luhn_demo.fg",
+        "3\n"
+        + "79927398713\n"
+        + "true\n"
+        + "false\n"
+        + "true\n",
+        [
+        "known valid/invalid",
+        "check digit and complete",
+        "edge invalid forms"
+    ],
+        [
+        "import \"luhn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(luhn_valid(\"79927398713\"));\n"
+            + "  println(luhn_valid(\"79927398710\"));\n"
+            + "  println(luhn_valid(\"378282246310005\"));\n"
+            + "}\n",
+        "import \"luhn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(luhn_check_digit(\"7992739871\"));\n"
+            + "  println(luhn_complete(\"424242424242424\"));\n"
+            + "}\n",
+        "import \"luhn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(luhn_valid(\"\"));\n"
+            + "  println(luhn_valid(\"7\"));\n"
+            + "  println(luhn_valid(\"7992739871a\"));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "false\n"
+            + "true\n",
+        "3\n"
+            + "4242424242424242\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [
+        "empty payload fails",
+        "non-digit payload fails",
+        "non-digit sum fails"
+    ],
+        [
+        "import \"luhn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(luhn_check_digit(\"\"));\n"
+            + "}\n",
+        "import \"luhn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(luhn_check_digit(\"12a\"));\n"
+            + "}\n",
+        "import \"luhn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(luhn_sum(\"1x\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/luhn.fg",
+        "examples/luhn_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_luhn_v1() { return 0; }
+    return 1;
+}

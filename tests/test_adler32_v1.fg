@@ -1,0 +1,84 @@
+// Library daily-ten 23 Dec 2026: adler32 v1 (tests/test_adler32_v1.fg).
+// Pure Qasida in forge_lang/stdlib/adler32.fg: Adler-32 checksum over bytes/strings with incremental update.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_adler32_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_adler32_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_adler32_v1() -> bool {
+    return mt_run(
+        "adler32", "examples/adler32_demo.fg",
+        "1\n"
+        + "300286872\n"
+        + "38600999\n"
+        + "6422626\n"
+        + "300286872\n",
+        [
+        "known vectors",
+        "bytes match string",
+        "incremental equals one-shot",
+        "empty update is identity"
+    ],
+        [
+        "import \"adler32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(adler32_of_str(\"Wikipedia\"));\n"
+            + "  println(adler32_of_str(\"\"));\n"
+            + "  println(adler32_of_str(\"hello\"));\n"
+            + "}\n",
+        "import \"adler32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(adler32_of_bytes([97, 98, 99]));\n"
+            + "  println(adler32_of_str(\"abc\"));\n"
+            + "}\n",
+        "import \"adler32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(adler32_update(adler32_of_str(\"Wiki\"), adler32_str_bytes(\"pedia\")));\n"
+            + "}\n",
+        "import \"adler32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(adler32_update(1, []));\n"
+            + "}\n"
+    ],
+        [
+        "300286872\n"
+            + "1\n"
+            + "103547413\n",
+        "38600999\n"
+            + "38600999\n",
+        "300286872\n",
+        "1\n"
+    ],
+        [
+        "byte out of range fails",
+        "unreduced component fails"
+    ],
+        [
+        "import \"adler32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(adler32_of_bytes([300]));\n"
+            + "}\n",
+        "import \"adler32.fg\";\n"
+            + "fn main() {\n"
+            + "  println(adler32_update(65521, [97]));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/adler32.fg",
+        "examples/adler32_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_adler32_v1() { return 0; }
+    return 1;
+}

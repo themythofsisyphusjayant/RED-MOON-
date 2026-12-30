@@ -8,6 +8,33 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The remaining exact-template stdlib test files
+  are now Qasida-only (batch 3): 44 more stdlib
+  tests (rle, roman, ean13, quotedprintable, fnv1a,
+  adler32, hamming74, base58, isbn10, vigenere,
+  verhoeff, luhn, uuencode, djb2, fletcher16,
+  fletcher32, orcid, morse, graycode, base85,
+  crc16, base62, iban, pearson, joaat, damm,
+  base36, base26, bcd, upc, base45, vin, affine,
+  crc24, caesar, atbash, issn, nato, sdbm,
+  soundex, rot47, crc8, ean8, rot13) move from
+  `tests/test_<name>_v1.py` (5,764 Python lines,
+  deleted, no launcher) to
+  `tests/test_<name>_v1.fg` data files run by the
+  shared Qasida harness
+  `forge_lang/tools_qasida/migtest_harness.fg`
+  from batch 1, unchanged, with the same
+  demo/OK/FAIL cases, expected outputs,
+  both-compiler runs, fmt checks, and ASan demo
+  check (868 checks, all PASS through the
+  selective runner in 6 partitions). These are
+  all the remaining exact-template files outside
+  the systems/network/timing/safety-adjacent
+  group and the variant-main group, which are
+  left for their own slices. 276
+  `tests/test_*.py` files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - The next largest safe batch of individual test
   files is now Qasida-only (batch 2): 36 more
   stdlib tests (xxencode, base32hex, crockford32,

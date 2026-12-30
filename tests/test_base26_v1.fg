@@ -1,0 +1,83 @@
+// Library daily-ten 27 Dec 2026: base26 v1 (tests/test_base26_v1.fg).
+// Pure Qasida in forge_lang/stdlib/base26.fg: Base26 integer encode/decode/valid (A-Z, A=0).
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc8_v1.py.
+//
+// Converted from tests/test_base26_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_base26_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_base26_v1() -> bool {
+    return mt_run(
+        "base26", "examples/base26_demo.fg",
+        "A\n"
+        + "Z\n"
+        + "BA\n"
+        + "701\n"
+        + "true\n",
+        [
+        "encode values",
+        "decode values",
+        "valid checks"
+    ],
+        [
+        "import \"base26.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base26_encode_int(701));\n"
+            + "  println(base26_encode_int(702));\n"
+            + "}\n",
+        "import \"base26.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base26_decode_int(\"BA\"));\n"
+            + "  println(base26_decode_int(\"A\"));\n"
+            + "}\n",
+        "import \"base26.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base26_valid(\"BAZ\"));\n"
+            + "  println(base26_valid(\"baz\"));\n"
+            + "}\n"
+    ],
+        [
+        "BAZ\n"
+            + "BBA\n",
+        "26\n"
+            + "0\n",
+        "true\n"
+            + "false\n"
+    ],
+        [
+        "negative fails",
+        "empty decode fails",
+        "lowercase decode fails"
+    ],
+        [
+        "import \"base26.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base26_encode_int(0 - 1));\n"
+            + "}\n",
+        "import \"base26.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base26_decode_int(\"\"));\n"
+            + "}\n",
+        "import \"base26.fg\";\n"
+            + "fn main() {\n"
+            + "  println(base26_decode_int(\"baz\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/base26.fg",
+        "examples/base26_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_base26_v1() { return 0; }
+    return 1;
+}

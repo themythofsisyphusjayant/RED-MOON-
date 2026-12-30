@@ -1,0 +1,79 @@
+// Library daily-ten 26 Dec 2026: soundex v1 (tests/test_soundex_v1.fg).
+// Pure Qasida in forge_lang/stdlib/soundex.fg: American Soundex encode and match.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_crc16_v1.py.
+//
+// Converted from tests/test_soundex_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_soundex_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_soundex_v1() -> bool {
+    return mt_run(
+        "soundex", "examples/soundex_demo.fg",
+        "R163\n"
+        + "R163\n"
+        + "A261\n"
+        + "T522\n"
+        + "true\n",
+        [
+        "known vectors",
+        "padding",
+        "lowercase input"
+    ],
+        [
+        "import \"soundex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(soundex_encode(\"Pfister\"));\n"
+            + "  println(soundex_encode(\"Jackson\"));\n"
+            + "}\n",
+        "import \"soundex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(soundex_encode(\"Lee\"));\n"
+            + "}\n",
+        "import \"soundex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(soundex_encode(\"robert\"));\n"
+            + "}\n"
+    ],
+        [
+        "P236\n"
+            + "J250\n",
+        "L000\n",
+        "R163\n"
+    ],
+        [
+        "empty fails",
+        "digit fails",
+        "space fails"
+    ],
+        [
+        "import \"soundex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(soundex_encode(\"\"));\n"
+            + "}\n",
+        "import \"soundex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(soundex_encode(\"R2D2\"));\n"
+            + "}\n",
+        "import \"soundex.fg\";\n"
+            + "fn main() {\n"
+            + "  println(soundex_encode(\"Van Dam\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/soundex.fg",
+        "examples/soundex_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_soundex_v1() { return 0; }
+    return 1;
+}

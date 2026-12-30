@@ -1,0 +1,88 @@
+// Library daily-ten 25 Dec 2026: bcd v1 (tests/test_bcd_v1.fg).
+// Pure Qasida in forge_lang/stdlib/bcd.fg: Packed binary-coded decimal encode, decode, and validation.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_luhn_v1.py.
+//
+// Converted from tests/test_bcd_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_bcd_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_bcd_v1() -> bool {
+    return mt_run(
+        "bcd", "examples/bcd_demo.fg",
+        "2\n"
+        + "18\n"
+        + "52\n"
+        + "1234\n"
+        + "true\n",
+        [
+        "odd digit count",
+        "zero and nine",
+        "validity"
+    ],
+        [
+        "import \"bcd.fg\";\n"
+            + "fn main() {\n"
+            + "  let p: [int] = bcd_encode(123);\n"
+            + "  println(p[0]);\n"
+            + "  println(p[1]);\n"
+            + "  println(bcd_decode(p));\n"
+            + "}\n",
+        "import \"bcd.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bcd_decode(bcd_encode(0)));\n"
+            + "  println(bcd_encode(9)[0]);\n"
+            + "}\n",
+        "import \"bcd.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bcd_valid([153]));\n"
+            + "  println(bcd_valid([26]));\n"
+            + "  println(bcd_valid([]));\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "35\n"
+            + "123\n",
+        "0\n"
+            + "9\n",
+        "true\n"
+            + "false\n"
+            + "false\n"
+    ],
+        [
+        "negative encode fails",
+        "invalid nibble fails",
+        "empty decode fails"
+    ],
+        [
+        "import \"bcd.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bcd_decode(bcd_encode(0 - 1)));\n"
+            + "}\n",
+        "import \"bcd.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bcd_decode([26]));\n"
+            + "}\n",
+        "import \"bcd.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bcd_decode([]));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/bcd.fg",
+        "examples/bcd_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_bcd_v1() { return 0; }
+    return 1;
+}

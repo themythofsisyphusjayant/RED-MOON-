@@ -1,0 +1,84 @@
+// Library daily-ten 23 Dec 2026: fnv1a v1 (tests/test_fnv1a_v1.fg).
+// Pure Qasida in forge_lang/stdlib/fnv1a.fg: FNV-1a 32-bit hash over bytes/strings with incremental update.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_fnv1a_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_fnv1a_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_fnv1a_v1() -> bool {
+    return mt_run(
+        "fnv1a", "examples/fnv1a_demo.fg",
+        "2166136261\n"
+        + "3826002220\n"
+        + "3214735720\n"
+        + "3826002220\n"
+        + "3214735720\n",
+        [
+        "known vectors",
+        "bytes match string",
+        "incremental equals one-shot",
+        "empty update is identity"
+    ],
+        [
+        "import \"fnv1a.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fnv1a32_of_str(\"\"));\n"
+            + "  println(fnv1a32_of_str(\"a\"));\n"
+            + "  println(fnv1a32_of_str(\"foobar\"));\n"
+            + "}\n",
+        "import \"fnv1a.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fnv1a32_of_bytes([97, 98, 99]));\n"
+            + "  println(fnv1a32_of_str(\"abc\"));\n"
+            + "}\n",
+        "import \"fnv1a.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fnv1a32_update(fnv1a32_of_str(\"foo\"), fnv1a_str_bytes(\"bar\")));\n"
+            + "}\n",
+        "import \"fnv1a.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fnv1a32_update(2166136261, []));\n"
+            + "}\n"
+    ],
+        [
+        "2166136261\n"
+            + "3826002220\n"
+            + "3214735720\n",
+        "440920331\n"
+            + "440920331\n",
+        "3214735720\n",
+        "2166136261\n"
+    ],
+        [
+        "byte out of range fails",
+        "hash out of range fails"
+    ],
+        [
+        "import \"fnv1a.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fnv1a32_of_bytes([256]));\n"
+            + "}\n",
+        "import \"fnv1a.fg\";\n"
+            + "fn main() {\n"
+            + "  println(fnv1a32_update(4294967296, [97]));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/fnv1a.fg",
+        "examples/fnv1a_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_fnv1a_v1() { return 0; }
+    return 1;
+}

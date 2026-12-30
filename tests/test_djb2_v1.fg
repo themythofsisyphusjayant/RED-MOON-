@@ -1,0 +1,84 @@
+// Library daily-ten 23 Dec 2026: djb2 v1 (tests/test_djb2_v1.fg).
+// Pure Qasida in forge_lang/stdlib/djb2.fg: djb2 hash (32-bit variant) over bytes/strings with incremental update.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_flock_v1.py.
+//
+// Converted from tests/test_djb2_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_djb2_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_djb2_v1() -> bool {
+    return mt_run(
+        "djb2", "examples/djb2_demo.fg",
+        "5381\n"
+        + "177670\n"
+        + "193485963\n"
+        + "193485963\n"
+        + "193485963\n",
+        [
+        "known vectors",
+        "bytes match string",
+        "incremental equals one-shot",
+        "wraps at 32 bits"
+    ],
+        [
+        "import \"djb2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(djb2_of_str(\"\"));\n"
+            + "  println(djb2_of_str(\"a\"));\n"
+            + "  println(djb2_of_str(\"hello\"));\n"
+            + "}\n",
+        "import \"djb2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(djb2_of_bytes([97, 98, 99]));\n"
+            + "  println(djb2_of_str(\"abc\"));\n"
+            + "}\n",
+        "import \"djb2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(djb2_update(djb2_of_str(\"hel\"), djb2_str_bytes(\"lo\")));\n"
+            + "}\n",
+        "import \"djb2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(djb2_of_str(\"foobar\"));\n"
+            + "}\n"
+    ],
+        [
+        "5381\n"
+            + "177670\n"
+            + "261238937\n",
+        "193485963\n"
+            + "193485963\n",
+        "261238937\n",
+        "4259602622\n"
+    ],
+        [
+        "byte out of range fails",
+        "hash out of range fails"
+    ],
+        [
+        "import \"djb2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(djb2_of_bytes([0 - 1]));\n"
+            + "}\n",
+        "import \"djb2.fg\";\n"
+            + "fn main() {\n"
+            + "  println(djb2_update(0 - 1, [97]));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/djb2.fg",
+        "examples/djb2_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_djb2_v1() { return 0; }
+    return 1;
+}

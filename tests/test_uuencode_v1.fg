@@ -1,0 +1,83 @@
+// Library daily-ten 25 Dec 2026: uuencode v1 (tests/test_uuencode_v1.fg).
+// Pure Qasida in forge_lang/stdlib/uuencode.fg: uuencode single-line encode and decode over bytes and strings.
+// All expected values are known vectors / hand-computed
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring test_luhn_v1.py.
+//
+// Converted from tests/test_uuencode_v1.py (131 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_uuencode_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_uuencode_v1() -> bool {
+    return mt_run(
+        "uuencode", "examples/uuencode_demo.fg",
+        "#0V%T\n"
+        + "Cat\n"
+        + "#36%N\n"
+        + "Man\n"
+        + "!80  \n",
+        [
+        "known vectors",
+        "partial group",
+        "empty line"
+    ],
+        [
+        "import \"uuencode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(uu_encode_str(\"Cat\"));\n"
+            + "  println(uu_decode_str(\"#0V%T\"));\n"
+            + "}\n",
+        "import \"uuencode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(uu_decode_str(uu_encode_str(\"ab\")));\n"
+            + "  println(len(uu_encode_str(\"ab\")));\n"
+            + "}\n",
+        "import \"uuencode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(uu_encode_bytes([])));\n"
+            + "  println(len(uu_decode(\" \")));\n"
+            + "}\n"
+    ],
+        [
+        "#0V%T\n"
+            + "Cat\n",
+        "ab\n"
+            + "5\n",
+        "1\n"
+            + "0\n"
+    ],
+        [
+        "too long fails",
+        "length mismatch fails",
+        "bad character fails"
+    ],
+        [
+        "import \"uuencode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(uu_encode_str(\"0123456789012345678901234567890123456789012345\"));\n"
+            + "}\n",
+        "import \"uuencode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(uu_decode_str(\"#0V%\"));\n"
+            + "}\n",
+        "import \"uuencode.fg\";\n"
+            + "fn main() {\n"
+            + "  println(uu_decode_str(\"#0V~T\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/uuencode.fg",
+        "examples/uuencode_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_uuencode_v1() { return 0; }
+    return 1;
+}
