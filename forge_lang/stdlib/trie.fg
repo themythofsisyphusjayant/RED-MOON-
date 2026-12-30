@@ -4,7 +4,7 @@ struct Trie {
     nnodes: int;
 }
 
-fn trie_add_node(tin: Trie) -> Trie {
+fn trie_add_node(mut tin: Trie) -> Trie {
     let mut t: Trie = tin;
     let mut i: int = 0;
     while i < 26 {
@@ -52,7 +52,7 @@ fn trie_walk(t: Trie, p: str) -> int {
     return node;
 }
 
-fn trie_insert(tin: Trie, w: str) -> Trie {
+fn trie_insert(mut tin: Trie, w: str) -> Trie {
     let mut t: Trie = tin;
     if len(w) == 0 {
         fail("trie_insert: empty word");
