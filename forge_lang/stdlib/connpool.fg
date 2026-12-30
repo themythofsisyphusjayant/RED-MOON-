@@ -42,7 +42,7 @@ fn cp_first_idle(p: Pool) -> int {
     return -1;
 }
 
-fn cp_checkout(p: Pool, id: str) -> Pool {
+fn cp_checkout(mut p: Pool, id: str) -> Pool {
     let mut n: Pool = p;
     let i: int = cp_index(n, id);
     if i >= 0 {
@@ -73,7 +73,7 @@ fn cp_checkout(p: Pool, id: str) -> Pool {
     return n;
 }
 
-fn cp_checkin(p: Pool, id: str) -> Pool {
+fn cp_checkin(mut p: Pool, id: str) -> Pool {
     let mut n: Pool = p;
     let i: int = cp_index(n, id);
     if i >= 0 && n.in_use[i] {
