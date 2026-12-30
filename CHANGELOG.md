@@ -8,6 +8,23 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `qasida daemon`: persistent JSON-lines check server over
+  stdin/stdout (`{"method":"check","file":"prog.fg"}` ->
+  diagnostics, `exit_code`, `cache_hit`, `elapsed_ms`; plus
+  `ping`/`shutdown` and a startup `ready` line). A one-shot
+  `check --incremental` pays Python/compiler startup even on a
+  cache hit; the daemon pays it once and answers warm checks
+  from an in-memory layer over the existing content-hash
+  diagnostics cache (file + transitive imports + flags +
+  diagnostics/compiler version), so edits, import edits, and
+  compiler upgrades invalidate exactly as the disk cache does.
+  Diagnostics and exit codes are identical to
+  `check --incremental --error-format json`; measured warm
+  median 0.9 ms vs 899 ms one-shot, interleaved under load.
+  Limits: file-based checks only (no unsaved-buffer source),
+  incremental-check semantics (no codegen pass), one request
+  at a time. Regression: `tests/test_daemon_check_v1.py`.
+
 - Typed JSON front door: `json.fg` now imports the real
   `json2.fg` parser and exposes `json_get_str` /
   `json_get_num` / `json_get_int` / `json_get_bool` plus
