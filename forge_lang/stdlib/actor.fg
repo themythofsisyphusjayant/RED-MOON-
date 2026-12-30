@@ -18,7 +18,7 @@ fn ac_new() -> ActorSys {
     return ActorSys { actors: [], processed: [], senders: [], msgs: [], last_msg: "" };
 }
 
-fn ac_spawn(a: ActorSys, name: str) -> ActorSys {
+fn ac_spawn(mut a: ActorSys, name: str) -> ActorSys {
     let mut n: ActorSys = a;
     push(n.actors, name);
     push(n.processed, 0);
@@ -36,7 +36,7 @@ fn ac_index(a: ActorSys, name: str) -> int {
     return -1;
 }
 
-fn ac_send(a: ActorSys, name: str, msg: str) -> ActorSys {
+fn ac_send(mut a: ActorSys, name: str, msg: str) -> ActorSys {
     let mut n: ActorSys = a;
     push(n.senders, name);
     push(n.msgs, msg);
@@ -67,7 +67,7 @@ fn ac_last_msg(a: ActorSys) -> str {
     return a.last_msg;
 }
 
-fn ac_process(a: ActorSys, name: str) -> ActorSys {
+fn ac_process(mut a: ActorSys, name: str) -> ActorSys {
     let mut n: ActorSys = a;
     let mut i: int = 0;
     while i < len(n.senders) {
