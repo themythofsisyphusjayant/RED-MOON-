@@ -15,7 +15,7 @@ fn life_new(size: int) -> LifeAlloc {
     return a;
 }
 
-fn life_alloc_short(a: LifeAlloc, v: int) -> (int, LifeAlloc) {
+fn life_alloc_short(mut a: LifeAlloc, v: int) -> (int, LifeAlloc) {
     if a.short_next > a.long_next {
         return (-1, a);
     }
@@ -28,7 +28,7 @@ fn life_alloc_short(a: LifeAlloc, v: int) -> (int, LifeAlloc) {
     return (idx, m);
 }
 
-fn life_alloc_long(a: LifeAlloc, v: int) -> (int, LifeAlloc) {
+fn life_alloc_long(mut a: LifeAlloc, v: int) -> (int, LifeAlloc) {
     if a.short_next > a.long_next {
         return (-1, a);
     }
@@ -45,7 +45,7 @@ fn life_get(a: LifeAlloc, i: int) -> int {
     return a.mem[i];
 }
 
-fn life_set(a: LifeAlloc, i: int, v: int) -> LifeAlloc {
+fn life_set(mut a: LifeAlloc, i: int, v: int) -> LifeAlloc {
     let mut m = a;
     let mut mem = m.mem;
     mem[i] = v;
@@ -53,7 +53,7 @@ fn life_set(a: LifeAlloc, i: int, v: int) -> LifeAlloc {
     return m;
 }
 
-fn life_reset_short(a: LifeAlloc) -> LifeAlloc {
+fn life_reset_short(mut a: LifeAlloc) -> LifeAlloc {
     let mut m = a;
     m.short_next = 0;
     return m;
