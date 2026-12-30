@@ -83,7 +83,7 @@ declared / file-default / opt-out / inferred).
   Inside functions taking the struct, the prover may use
   the invariant as a fact.
 
-191 contracted/declared function(s) in 38 module(s); 4 invariant struct(s).
+194 contracted/declared function(s) in 38 module(s); 4 invariant struct(s).
 
 ## `forge_lang/stdlib/atomicfile.fg`
 
@@ -1930,6 +1930,18 @@ fn phys_step(b: Body, dt: float, gravity: float) -> Body
 
 ## `forge_lang/stdlib/result.fg`
 
+### `result_is_digit`
+
+```qasida
+fn result_is_digit(c: str) -> bool
+```
+
+- Declared effect: `total` (file default)
+- Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
+
 ### `result_value_or`
 
 ```qasida
@@ -1938,6 +1950,30 @@ fn result_value_or<T, E>(r: Result<T, E>, fallback: T) -> T
 
 - Declared effect: `total` (file default)
 - Inferred effect: `total`
+- Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
+
+### `try_parse_float`
+
+```qasida
+fn try_parse_float(s: str) -> Result<float, str> effect unconfined
+```
+
+- Declared effect: `total` (file default)
+- Inferred effect: `unconfined`
+- Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `none`
+
+### `try_parse_int`
+
+```qasida
+fn try_parse_int(s: str) -> Result<int, str> effect unconfined
+```
+
+- Declared effect: `total` (file default)
+- Inferred effect: `unconfined`
 - Declared assurance: none
 - Declared capabilities: none
 - Inferred capabilities: `none`
