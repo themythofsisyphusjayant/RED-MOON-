@@ -73,9 +73,9 @@ Promises:   requires = caller's promise, ensures = callee's promise about
 
 Stdlib:     import "result.fg";  ({n} modules in forge_lang/stdlib/)
             Before writing a helper, check `qasida signatures <module>`
-            or specs/stdlib.md (contracted surface). Derive codegen:
-            import "srcgen.fg"; sg_derive_json_text / sg_derive_eq_text /
-            sg_derive_debug_text / sg_derive_cli_text generate real code.
+            or specs/stdlib.md. Derive: import "srcgen.fg";
+            sg_derive_all_text -> Name_to_json/from_json (Result, named
+            errors, nested/array), eq/debug, try_from_cli (strict).
 
 Limits:     contracts/effects/assurance are top-level-only in v1;
             big32/WASM/CUDA reject some features by name; hosted stdlib
