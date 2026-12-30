@@ -433,7 +433,7 @@ def main():
             try:
                 got = [{k: d[k] for k in KEYS} for d in
                        json.loads(proc.stdout)["findings"]]
-            except Exception:
+            except Exception:  # noqa: BLE001 — unparseable output = mismatch
                 got = None
             check(f"parity {name}", got == case["findings"],
                   f"rc={proc.returncode} out={proc.stdout[:300]} "

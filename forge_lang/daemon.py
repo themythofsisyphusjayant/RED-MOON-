@@ -14,8 +14,7 @@ import subprocess
 import sys
 
 from . import __version__ as VERSION
-from .bootstrap_launcher import CLI, cache_dir, cached_binary
-from .bootstrap_launcher import raise_stack
+from .bootstrap_launcher import CLI, cache_dir, cached_binary, raise_stack
 
 
 def _cache_bin():  # kept for tests/callers of the old launcher

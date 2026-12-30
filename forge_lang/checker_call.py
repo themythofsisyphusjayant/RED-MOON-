@@ -1,5 +1,7 @@
 """Call checking mixin for Qasida Checker (extracted from checker.py)."""
 
+from typing import ClassVar
+
 from . import ast_nodes as A
 from .checker_common import (
     BUILTINS,
@@ -285,7 +287,7 @@ class CheckerCallMixin:
     # Shared atomic cells / bounded channels / deterministic gate:
     # int handles, int arguments, scalar returns (chan_try_recv
     # returns [int]: [value] or []). Arity/return per builtin.
-    _CONC_SIG = {
+    _CONC_SIG: ClassVar[dict[str, tuple[int, str]]] = {
         "atomic_new": (1, "int"),
         "atomic_load": (1, "int"),
         "atomic_store": (2, "int"),

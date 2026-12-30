@@ -33,8 +33,7 @@ try:
 except ImportError:  # run as a script from the repo root
     sys.path.insert(0, os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
-    from forge_lang.bootstrap_launcher import (
-        cached_binary, raise_stack)
+    from forge_lang.bootstrap_launcher import cached_binary, raise_stack
 
 # POST bodies are .fg text; 10 MB is far above any real package.
 MAX_BODY_BYTES = 10 * 1024 * 1024

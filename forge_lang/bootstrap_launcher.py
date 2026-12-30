@@ -16,8 +16,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 STDLIB = os.path.join(HERE, "stdlib")
 CLI = [sys.executable, "-c",  # argv prefix running the Python CLI
-       "import sys; from forge_lang.cli import main; "
-       "raise SystemExit(main(sys.argv[1:]))"]
+       ("import sys; from forge_lang.cli import main; "
+        "raise SystemExit(main(sys.argv[1:]))")]
 
 
 def _hosted_bin():
