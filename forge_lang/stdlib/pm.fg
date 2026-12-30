@@ -55,7 +55,7 @@ fn pm_find(t: PmTable, name: str) -> int {
     return 0 - 1;
 }
 
-fn pm_add(t: PmTable, name: str) -> (bool, PmTable) {
+fn pm_add(mut t: PmTable, name: str) -> (bool, PmTable) {
     if name == "" || pm_find(t, name) >= 0 {
         return (false, t);
     }
@@ -64,7 +64,7 @@ fn pm_add(t: PmTable, name: str) -> (bool, PmTable) {
     return (true, m);
 }
 
-fn pm_set(t: PmTable, name: str, state: int) -> (bool, PmTable) {
+fn pm_set(mut t: PmTable, name: str, state: int) -> (bool, PmTable) {
     let i: int = pm_find(t, name);
     if i < 0 || state < 0 || state > 3 {
         return (false, t);
@@ -112,13 +112,14 @@ fn pm_transitions(t: PmTable) -> int {
     return t.transitions;
 }
 
-fn pm_suspend_all(t: PmTable) -> (int, PmTable) {
+fn pm_suspend_all(mut t: PmTable) -> (int, PmTable) {
     let mut m: PmTable = t;
     let mut n: int = 0;
     let mut i: int = 0;
     while i < len(m.devs) {
         if m.devs[i].state == 1 {
-            let r = pm_set(m, m.devs[i].name, 2);
+            let dname: str = m.devs[i].name;
+            let r = pm_set(m, dname, 2);
             m = r.1;
             if r.0 {
                 n = n + 1;
@@ -129,13 +130,14 @@ fn pm_suspend_all(t: PmTable) -> (int, PmTable) {
     return (n, m);
 }
 
-fn pm_resume_all(t: PmTable) -> (int, PmTable) {
+fn pm_resume_all(mut t: PmTable) -> (int, PmTable) {
     let mut m: PmTable = t;
     let mut n: int = 0;
     let mut i: int = 0;
     while i < len(m.devs) {
         if m.devs[i].state == 2 {
-            let r = pm_set(m, m.devs[i].name, 1);
+            let dname: str = m.devs[i].name;
+            let r = pm_set(m, dname, 1);
             m = r.1;
             if r.0 {
                 n = n + 1;
