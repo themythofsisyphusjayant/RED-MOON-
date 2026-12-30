@@ -77,9 +77,9 @@ fn nd_set(a: Nd, idx: [int], v: float) -> Nd {
         i = i + 1;
     }
     data[nd_offset(a, idx)] = v;
-    return Nd { data: data, shape: a.shape, strides: a.strides };
+    return Nd { data: data, shape: copy_arr(a.shape), strides: copy_arr(a.strides) };
 }
 
 fn nd_reshape(a: Nd, shape: [int]) -> Nd {
-    return Nd { data: a.data, shape: copy_arr(shape), strides: nd_strides(shape) };
+    return Nd { data: copy_arr(a.data), shape: copy_arr(shape), strides: nd_strides(shape) };
 }
