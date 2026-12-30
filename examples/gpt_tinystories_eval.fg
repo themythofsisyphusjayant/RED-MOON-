@@ -64,7 +64,7 @@ fn window_loss(params: [float], ids: [int], start: int, vocab_len: int) -> float
     }
     let tape: Ag = build_tape(params);
     let logits: NodeVec = g2_logits(tape, x, 8, 16, 2, 32, vocab_len, 2);
-    let loss: Ag = g2_loss(logits.ag, logits.ids, y, 8, vocab_len);
+    let loss: Ag = g2_loss(logits.ag, copy_arr(logits.ids), y, 8, vocab_len);
     return loss.tape.vals[loss.last];
 }
 
