@@ -18,7 +18,7 @@ fn sh_new() -> SigHelp {
     return SigHelp { names: [], sigs: [], params: [] };
 }
 
-fn sh_add(h: SigHelp, name: str, sig: str, params: str) -> SigHelp {
+fn sh_add(mut h: SigHelp, name: str, sig: str, params: str) -> SigHelp {
     let mut m: SigHelp = h;
     push(m.names, name);
     push(m.sigs, sig);
