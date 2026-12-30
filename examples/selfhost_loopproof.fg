@@ -286,7 +286,7 @@ fn fix1_env_interval(env: Fix1Env, name: str) -> [int] {
     return [lok, env.los[idx], hik, env.his[idx]];
 }
 
-fn fix1_env_set_type(env0: Fix1Env, name: str, t: str) -> Fix1Env {
+fn fix1_env_set_type(mut env0: Fix1Env, name: str, t: str) -> Fix1Env {
     let mut env: Fix1Env = env0;
     let idx: int = fix1_env_idx(env, name);
     if idx >= 0 {
@@ -302,7 +302,7 @@ fn fix1_env_set_type(env0: Fix1Env, name: str, t: str) -> Fix1Env {
     return env;
 }
 
-fn fix1_env_set_interval(env0: Fix1Env, name: str, iv: [int]) -> Fix1Env {
+fn fix1_env_set_interval(mut env0: Fix1Env, name: str, iv: [int]) -> Fix1Env {
     let mut env: Fix1Env = env0;
     if iv[0] == 0 && iv[2] == 0 {
         return fix1_env_drop_interval(env, name);
@@ -324,7 +324,7 @@ fn fix1_env_set_interval(env0: Fix1Env, name: str, iv: [int]) -> Fix1Env {
     return env;
 }
 
-fn fix1_env_drop_interval(env0: Fix1Env, name: str) -> Fix1Env {
+fn fix1_env_drop_interval(mut env0: Fix1Env, name: str) -> Fix1Env {
     let mut env: Fix1Env = env0;
     let idx: int = fix1_env_idx(env, name);
     if idx >= 0 {
@@ -345,7 +345,7 @@ fn fix1_env_sized(env: Fix1Env, name: str) -> int {
     return -1;
 }
 
-fn fix1_env_set_sized(env0: Fix1Env, name: str, n: int) -> Fix1Env {
+fn fix1_env_set_sized(mut env0: Fix1Env, name: str, n: int) -> Fix1Env {
     let mut env: Fix1Env = env0;
     let mut i: int = 0;
     while i < len(env.sized_names) {
@@ -360,7 +360,7 @@ fn fix1_env_set_sized(env0: Fix1Env, name: str, n: int) -> Fix1Env {
     return env;
 }
 
-fn fix1_env_drop_sized(env0: Fix1Env, name: str) -> Fix1Env {
+fn fix1_env_drop_sized(mut env0: Fix1Env, name: str) -> Fix1Env {
     let mut env: Fix1Env = env0;
     let mut out_names: [str] = [];
     let mut out_ns: [int] = [];
@@ -389,7 +389,7 @@ fn fix1_env_rel_has(env: Fix1Env, name: str, bound: str) -> bool {
     return false;
 }
 
-fn fix1_env_rel_add(env0: Fix1Env, name: str, bound: str) -> Fix1Env {
+fn fix1_env_rel_add(mut env0: Fix1Env, name: str, bound: str) -> Fix1Env {
     let mut env: Fix1Env = env0;
     if fix1_env_rel_has(env, name, bound) {
         return env;
@@ -399,7 +399,7 @@ fn fix1_env_rel_add(env0: Fix1Env, name: str, bound: str) -> Fix1Env {
     return env;
 }
 
-fn fix1_env_drop_rel(env0: Fix1Env, name: str) -> Fix1Env {
+fn fix1_env_drop_rel(mut env0: Fix1Env, name: str) -> Fix1Env {
     let mut env: Fix1Env = env0;
     let mut out_names: [str] = [];
     let mut out_bounds: [str] = [];
@@ -419,7 +419,7 @@ fn fix1_env_drop_rel(env0: Fix1Env, name: str) -> Fix1Env {
 // Drop both the interval and the relational facts for `name`
 // (used when a narrowed interval turns out empty: the branch is
 // unreachable, so no fact about the var survives it).
-fn fix1_env_drop_interval_rel(env0: Fix1Env, name: str) -> Fix1Env {
+fn fix1_env_drop_interval_rel(mut env0: Fix1Env, name: str) -> Fix1Env {
     let mut env: Fix1Env = env0;
     env = fix1_env_drop_interval(env, name);
     env = fix1_env_drop_rel(env, name);
@@ -438,7 +438,7 @@ fn fix1_int_max() -> int {
 // [nlo, nhi] (both ends int64). Empty intersection drops the
 // interval and the rel facts; an end outside the 2^40 analysis cap
 // becomes unknown on that side (mirrors Python _cap).
-fn fix1_env_narrow_to(env0: Fix1Env, name: str, nlo: int, nhi: int) -> Fix1Env {
+fn fix1_env_narrow_to(mut env0: Fix1Env, name: str, nlo: int, nhi: int) -> Fix1Env {
     let mut env: Fix1Env = env0;
     let iv: [int] = fix1_env_interval(env, name);
     let mut lo: int = nlo;
@@ -644,7 +644,7 @@ fn fix1_interval(e: Node, env: Fix1Env) -> [int] {
 // exactly like cg_apply_cond_facts (lit +/- 1 would trap the
 // hosted compiler itself). Returns env unchanged when the
 // condition proves nothing.
-fn fix1_apply_cond_fact(env0: Fix1Env, cond: Node, truth: bool) -> Fix1Env {
+fn fix1_apply_cond_fact(env0: Fix1Env, mut cond: Node, truth: bool) -> Fix1Env {
     let mut env: Fix1Env = fix1_env_deep_copy(env0);
     if cond.kind != 40 {
         return env;
@@ -798,7 +798,7 @@ fn fix1_mod_iv(expr: Node, env: Fix1Env) -> [int] {
 
 // Best-effort array type of an init expr (annotation handled by
 // the caller): ArrayLit / Var-copy.
-fn fix1_derive_type(e: Node, env: Fix1Env) -> str {
+fn fix1_derive_type(mut e: Node, env: Fix1Env) -> str {
     if e.kind == 29 && len(e.kids) > 0 {
         let first: Node = e.kids[0];
         if first.kind == 25 {
@@ -887,7 +887,7 @@ fn fix1_has_move_of(n: Node, name: str) -> bool {
     return false;
 }
 
-fn fix1_has_field_assign_to(n: Node, name: str) -> bool {
+fn fix1_has_field_assign_to(mut n: Node, name: str) -> bool {
     if n.kind == 13 && len(n.kids) >= 1 {
         let tgt: Node = n.kids[0];
         if tgt.kind == 32 && len(tgt.kids) >= 1 {
@@ -1015,7 +1015,7 @@ fn fix1_index_matches(ix: Node, ctr: str, mode: int) -> bool {
     return false;
 }
 
-fn fix1_collect_rec(n: Node, arr: str, ctr: str, mode: int, pos: int, uses: Fix1Uses) -> Fix1Uses {
+fn fix1_collect_rec(mut n: Node, arr: str, ctr: str, mode: int, pos: int, mut uses: Fix1Uses) -> Fix1Uses {
     let mut out: Fix1Uses = uses;
     // FieldAccess over an Index: the Index node's own check lives
     // in the FieldAccess emitter, so never cover it — but still
@@ -1048,14 +1048,14 @@ fn fix1_collect_rec(n: Node, arr: str, ctr: str, mode: int, pos: int, uses: Fix1
     return out;
 }
 
-fn fix1_collect_uses(body: Node, arr: str, ctr: str, mode: int) -> Fix1Uses {
+fn fix1_collect_uses(mut body: Node, arr: str, ctr: str, mode: int) -> Fix1Uses {
     let uses: Fix1Uses = Fix1Uses { lines: [], cols: [], pos: [] };
     return fix1_collect_rec(body, arr, ctr, mode, -1, uses);
 }
 
 // Distinct Var bases of Index nodes in `body` whose index matches
 // the shape (mode as in fix1_collect_uses).
-fn fix1_candidate_rec(n: Node, ctr: str, mode: int, out: [str]) -> [str] {
+fn fix1_candidate_rec(mut n: Node, ctr: str, mode: int, out: [str]) -> [str] {
     let mut acc: [str] = copy_arr(out);
     if n.kind == 32 && len(n.kids) >= 1 && n.kids[0].kind == 36 {
         let idxnode: Node = n.kids[0];
@@ -1087,14 +1087,14 @@ fn fix1_candidate_rec(n: Node, ctr: str, mode: int, out: [str]) -> [str] {
     return acc;
 }
 
-fn fix1_candidate_arrays(body: Node, ctr: str, mode: int) -> [str] {
+fn fix1_candidate_arrays(mut body: Node, ctr: str, mode: int) -> [str] {
     let out: [str] = [];
     return fix1_candidate_rec(body, ctr, mode, out);
 }
 
 // ---------- result accumulation ----------
 
-fn fix1_res_add_cov(res0: Fix1Res, line: int, col: int) -> Fix1Res {
+fn fix1_res_add_cov(mut res0: Fix1Res, line: int, col: int) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let mut i: int = 0;
     while i < len(res.cov_lines) {
@@ -1110,7 +1110,7 @@ fn fix1_res_add_cov(res0: Fix1Res, line: int, col: int) -> Fix1Res {
 
 // B2: dedupe identical (line, col, guard) triples — the R-scan
 // can attach the same guard text to one loop many times.
-fn fix1_res_add_guard(res0: Fix1Res, line: int, col: int, guard: str) -> Fix1Res {
+fn fix1_res_add_guard(mut res0: Fix1Res, line: int, col: int, guard: str) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let mut i: int = 0;
     while i < len(res.guard_lines) {
@@ -1128,7 +1128,7 @@ fn fix1_res_add_guard(res0: Fix1Res, line: int, col: int, guard: str) -> Fix1Res
 // Fix 2 (b): record a loop's first-entry run verdict (val 1 =
 // provably runs >= 1 iteration). First entry wins; a loop
 // statement is analysed exactly once per function.
-fn fix1_res_add_run(res0: Fix1Res, line: int, col: int, val: int) -> Fix1Res {
+fn fix1_res_add_run(mut res0: Fix1Res, line: int, col: int, val: int) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let mut i: int = 0;
     while i < len(res.run_lines) {
@@ -1157,7 +1157,7 @@ fn fix1_res_runs(res: Fix1Res, line: int, col: int) -> bool {
 }
 
 // B2: a plain BinOp position (R2 '%' / R3 '*' and '+').
-fn fix1_res_add_plain(res0: Fix1Res, line: int, col: int) -> Fix1Res {
+fn fix1_res_add_plain(mut res0: Fix1Res, line: int, col: int) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let mut i: int = 0;
     while i < len(res.plain_lines) {
@@ -1184,7 +1184,7 @@ fn fix1_res_is_plain(res: Fix1Res, line: int, col: int) -> bool {
 
 // B2: a straight-line R5 guard for one Index node (at most one
 // per node; the first wins).
-fn fix1_res_add_idxguard(res0: Fix1Res, line: int, col: int, guard: str) -> Fix1Res {
+fn fix1_res_add_idxguard(mut res0: Fix1Res, line: int, col: int, guard: str) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let mut i: int = 0;
     while i < len(res.ig_lines) {
@@ -1210,7 +1210,7 @@ fn fix1_res_idxguard(res: Fix1Res, line: int, col: int) -> str {
     return "";
 }
 
-fn fix1_res_add_uses(res0: Fix1Res, uses: Fix1Uses) -> Fix1Res {
+fn fix1_res_add_uses(mut res0: Fix1Res, uses: Fix1Uses) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let mut i: int = 0;
     while i < len(uses.lines) {
@@ -1271,7 +1271,7 @@ fn fix1_res_guards(res: Fix1Res, line: int, col: int) -> [str] {
     return out;
 }
 
-fn fix1_tag_node(n: Node, res: Fix1Res) -> int {
+fn fix1_tag_node(mut n: Node, res: Fix1Res) -> int {
     let mut tagged: int = 0;
     let mut i: int = 0;
     while i < len(n.kids) {
@@ -1337,13 +1337,13 @@ fn fix1_tag_node(n: Node, res: Fix1Res) -> int {
 // which collides across files in a merged program. This function
 // is correct only within a single file — lp_test-only. Production
 // must use fix1_tag_program_fns (per-function tagging) instead.
-fn fix1_tag_program(prog: Node, res: Fix1Res) -> int {
+fn fix1_tag_program(mut prog: Node, res: Fix1Res) -> int {
     return fix1_tag_node(prog, res);
 }
 
 // H1-P4/P5 / H1D-P5: exactly one write to `name` in the body, and
 // it is the last direct child, `name = name <step> 1`.
-fn fix1_counter_ok(body: Node, name: str, step: str) -> bool {
+fn fix1_counter_ok(mut body: Node, name: str, step: str) -> bool {
     if len(body.kids) == 0 {
         return false;
     }
@@ -1368,7 +1368,7 @@ fn fix1_counter_ok(body: Node, name: str, step: str) -> bool {
     return e.kids[1].kind == 25 && e.kids[1].ival == 1;
 }
 
-fn fix1_array_ok(body: Node, arr: str) -> bool {
+fn fix1_array_ok(mut body: Node, arr: str) -> bool {
     if fix1_write_count(body, arr) > 0 {
         return false;
     }
@@ -1425,7 +1425,7 @@ fn fix1_guard_bound(arr: str, bound_kind: int, bound_val: int, bound_name: str, 
 
 // Nearest preceding write of `name` before stmts[pos] in the same
 // block (Let/Assign/For binding), or -1.
-fn fix1_nearest_entry(stmts: [Node], pos: int, name: str) -> int {
+fn fix1_nearest_entry(mut stmts: [Node], pos: int, name: str) -> int {
     let mut k: int = pos - 1;
     while k >= 0 {
         let s: Node = stmts[k];
@@ -1456,7 +1456,7 @@ fn fix1_entry_stale(stmts: [Node], k: int, pos: int, name: str) -> bool {
 
 // ---------- H1: counted while ----------
 
-fn fix1_try_h1(stmt: Node, stmts: [Node], pos: int, env: Fix1Env, res0: Fix1Res) -> Fix1Res {
+fn fix1_try_h1(mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let body: Node = stmt.kids[1];
     let cond: Node = stmt.kids[0];
@@ -1535,7 +1535,7 @@ fn fix1_try_h1(stmt: Node, stmts: [Node], pos: int, env: Fix1Env, res0: Fix1Res)
 
 // ---------- H1-D: descending while ----------
 
-fn fix1_try_h1d(stmt: Node, stmts: [Node], pos: int, env: Fix1Env, res0: Fix1Res) -> Fix1Res {
+fn fix1_try_h1d(mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let body: Node = stmt.kids[1];
     let cond: Node = stmt.kids[0];
@@ -1649,7 +1649,7 @@ fn fix1_try_h1d(stmt: Node, stmts: [Node], pos: int, env: Fix1Env, res0: Fix1Res
 
 // ---------- H2: for over range ----------
 
-fn fix1_try_h2(stmt: Node, env: Fix1Env, res0: Fix1Res) -> Fix1Res {
+fn fix1_try_h2(mut stmt: Node, env: Fix1Env, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let body: Node = stmt.kids[1];
     let ctr: str = stmt.name;
@@ -1791,7 +1791,7 @@ fn fix1_has_continue(node: Node) -> bool {
 // cannot co-occur, but neither fact may ever widen the other).
 // Preconditions are read on env_outer (the env outside the loop),
 // exactly as fix1_try_r1 reads them.
-fn fix1_ring_body_facts(stmt: Node, stmts: [Node], pos: int, env_outer: Fix1Env, env_body0: Fix1Env) -> Fix1Env {
+fn fix1_ring_body_facts(mut stmt: Node, mut stmts: [Node], pos: int, env_outer: Fix1Env, mut env_body0: Fix1Env) -> Fix1Env {
     let mut env: Fix1Env = env_body0;
     let body: Node = stmt.kids[1];
     if len(body.kids) == 0 {
@@ -1850,7 +1850,7 @@ fn fix1_ring_body_facts(stmt: Node, stmts: [Node], pos: int, env_outer: Fix1Env,
 // the installation gates, so both mirrors agree. Returns [has, T].
 // "<": T = max(hi, lo) - lo + 1; ">": T = hi - min(lo, hi) + 1
 // (the max/min mirror the install clamps for never-running loops).
-fn fix1_trip_bound(stmt: Node, env_body: Fix1Env) -> [int] {
+fn fix1_trip_bound(mut stmt: Node, env_body: Fix1Env) -> [int] {
     if stmt.kind != 15 {
         return [0, 0];
     }
@@ -1913,7 +1913,7 @@ fn fix1_acc_inc_count(node: Node, acc: str) -> int {
 // check is T <= INT64_MAX - E_hi (E_hi >= 0; automatic when
 // E_hi < 0) and the cap check is T - 1 <= 2^40 - E_hi, computed
 // BEFORE top_hi = E_hi + T - 1.
-fn fix1_acc_body_facts(stmt: Node, stmts: [Node], pos: int, env_outer: Fix1Env, env_body0: Fix1Env) -> Fix1Env {
+fn fix1_acc_body_facts(mut stmt: Node, mut stmts: [Node], pos: int, env_outer: Fix1Env, mut env_body0: Fix1Env) -> Fix1Env {
     let mut env: Fix1Env = env_body0;
     if stmt.kind != 15 {
         return env;
@@ -1981,7 +1981,7 @@ fn fix1_acc_body_facts(stmt: Node, stmts: [Node], pos: int, env_outer: Fix1Env, 
     return env;
 }
 
-fn fix1_body_env(stmt: Node, stmts: [Node], pos: int, env0: Fix1Env) -> Fix1Env {
+fn fix1_body_env(mut stmt: Node, mut stmts: [Node], pos: int, env0: Fix1Env) -> Fix1Env {
     let mut env: Fix1Env = fix1_env_deep_copy(env0);
     let body: Node = stmt.kids[1];
     let written: [str] = fix1_written_names(body);
@@ -2177,7 +2177,7 @@ fn fix1_lt_n(var: str, nnode: Node, env: Fix1Env) -> bool {
 // w >= 1 and invariant, entry literal, no `continue` between
 // increment and reset); whi is w's interval upper end when known
 // (literal w: the literal; var w: env hi), whi_has=0 otherwise.
-fn fix1_ring_candidate(stmt: Node, stmts: [Node], pos: int, env: Fix1Env, idx: str, inc_pos: int) -> [int] {
+fn fix1_ring_candidate(mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, idx: str, inc_pos: int) -> [int] {
     let mut no: [int] = [0, 0, 0, -1];
     let body: Node = stmt.kids[1];
     if len(body.kids) == 0 {
@@ -2283,7 +2283,7 @@ fn fix1_ring_candidate(stmt: Node, stmts: [Node], pos: int, env: Fix1Env, idx: s
 // once per var with exactly one increment. Recognition lives in
 // fix1_ring_candidate (B3); this keeps only the array/coverage
 // work.
-fn fix1_try_r1_var(stmt: Node, stmts: [Node], pos: int, env: Fix1Env, res0: Fix1Res, idx: str, inc_pos: int) -> Fix1Res {
+fn fix1_try_r1_var(mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, mut res0: Fix1Res, idx: str, inc_pos: int) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let body: Node = stmt.kids[1];
     if len(body.kids) == 0 {
@@ -2337,7 +2337,7 @@ fn fix1_try_r1_var(stmt: Node, stmts: [Node], pos: int, env: Fix1Env, res0: Fix1
 // `w <= len(buf)` attaches to the loop; uses before the
 // increment or after the reset are covered, uses between them
 // keep their checks.
-fn fix1_try_r1(stmt: Node, stmts: [Node], pos: int, env: Fix1Env, res0: Fix1Res) -> Fix1Res {
+fn fix1_try_r1(mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let body: Node = stmt.kids[1];
     if len(body.kids) == 0 {
@@ -2388,7 +2388,7 @@ fn fix1_try_r1(stmt: Node, stmts: [Node], pos: int, env: Fix1Env, res0: Fix1Res)
 // the loop statement (the first-entry env), NOT the body env —
 // the body env already assumes the loop runs, which would be
 // circular. Mirrors Python _loop_runs_entry.
-fn fix1_loop_runs(stmt: Node, env: Fix1Env) -> bool {
+fn fix1_loop_runs(mut stmt: Node, env: Fix1Env) -> bool {
     if stmt.kind == 15 {
         let cond: Node = stmt.kids[0];
         if cond.kind != 40 || cond.kids[0].kind != 34 {
@@ -2498,7 +2498,7 @@ fn fix1_prefix_early_exit(body: Node, child: Node) -> bool {
 // exit in the ancestor's body before the child loop. Returns the
 // target loop node; the innermost loop when no ancestor passes
 // (B2 behavior). Mirrors Python _guard_move_target.
-fn fix1_guard_move_target(loops: [Node], arr: str, free_vars: [str], res: Fix1Res) -> Node {
+fn fix1_guard_move_target(mut loops: [Node], arr: str, free_vars: [str], res: Fix1Res) -> Node {
     let mut target: Node = loops[len(loops) - 1];
     let mut j: int = len(loops) - 2;
     while j >= 0 {
@@ -2548,7 +2548,7 @@ fn fix1_guard_move_target(loops: [Node], arr: str, free_vars: [str], res: Fix1Re
 
 // B2 (R2): `a[i % n]` — i >= 0, n > 0 proven, guard
 // `n <= len(a)` on the innermost loop. The '%' node goes plain.
-fn fix1_try_r2(ix: Node, env: Fix1Env, loops: [Node], res0: Fix1Res) -> Fix1Res {
+fn fix1_try_r2(mut ix: Node, env: Fix1Env, mut loops: [Node], mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     if len(loops) == 0 {
         return res;
@@ -2612,7 +2612,7 @@ fn fix1_try_r2(ix: Node, env: Fix1Env, loops: [Node], res0: Fix1Res) -> Fix1Res 
 // B2 (R3): `a[i*n+k]` — i and k each < the SAME n (relational
 // fact), n in [lo,hi] with 1 <= lo and hi*hi <= INT_MAX, guard
 // `n*n <= len(a)`. The '*' and '+' nodes go plain.
-fn fix1_try_r3(ix: Node, env: Fix1Env, loops: [Node], res0: Fix1Res) -> Fix1Res {
+fn fix1_try_r3(mut ix: Node, env: Fix1Env, mut loops: [Node], mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     if len(loops) == 0 {
         return res;
@@ -2721,7 +2721,7 @@ fn fix1_try_r3(ix: Node, env: Fix1Env, loops: [Node], res0: Fix1Res) -> Fix1Res 
 // B2 (R5): `a[e]` with a proven interval [lo,hi], lo >= 0,
 // guard `hi < len(a)`. Inside a loop the guard goes on the
 // innermost loop; straight-line it rides on the Index node.
-fn fix1_try_r5(ix: Node, env: Fix1Env, loops: [Node], res0: Fix1Res) -> Fix1Res {
+fn fix1_try_r5(ix: Node, env: Fix1Env, mut loops: [Node], mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let iv: [int] = fix1_interval(ix.kids[1], env);
     if iv[0] == 0 || iv[1] < 0 || iv[2] == 0 {
@@ -2765,7 +2765,7 @@ fn fix1_try_r5(ix: Node, env: Fix1Env, loops: [Node], res0: Fix1Res) -> Fix1Res 
 // INT_MIN / -1). Mirrors codegen's _binop_safe on the analysis's
 // (loop-aware) intervals. Any known interval end is within
 // ±2^40, so the explicit int64 check below is belt-and-braces.
-fn fix1_o1_plain(e: Node, env: Fix1Env) -> bool {
+fn fix1_o1_plain(mut e: Node, env: Fix1Env) -> bool {
     if e.kind == 41 && e.name == "-" {
         let inner: [int] = fix1_interval(e.kids[0], env);
         return inner[0] == 1;
@@ -2818,7 +2818,7 @@ fn fix1_o1_plain(e: Node, env: Fix1Env) -> bool {
 // deferred call's args are re-evaluated at block exit and a
 // spawned call runs in another thread, so the current env is
 // not valid for either.
-fn fix1_scan_o1_uses(node: Node, env: Fix1Env, res0: Fix1Res) -> Fix1Res {
+fn fix1_scan_o1_uses(mut node: Node, env: Fix1Env, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     if node.kind == 9 || node.kind == 15 || node.kind == 16 || node.kind == 21 || node.kind == 23 {
         return res;
@@ -2847,7 +2847,7 @@ fn fix1_scan_o1_uses(node: Node, env: Fix1Env, res0: Fix1Res) -> Fix1Res {
 // scanned: it varies across iterations. Reuses
 // fix1_scan_o1_uses, so the Defer/Spawn skip applies
 // automatically. Mirrors Python _scan_o1_cond.
-fn fix1_scan_o1_cond(stmt: Node, env: Fix1Env, res0: Fix1Res) -> Fix1Res {
+fn fix1_scan_o1_cond(mut stmt: Node, env: Fix1Env, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let cond: Node = stmt.kids[0];
     if cond.kind != 40 || (cond.name != "<" && cond.name != ">") || cond.kids[0].kind != 34 {
@@ -2861,7 +2861,7 @@ fn fix1_scan_o1_cond(stmt: Node, env: Fix1Env, res0: Fix1Res) -> Fix1Res {
     return fix1_scan_o1_uses(bound, env, res);
 }
 
-fn fix1_scan_r_uses(node: Node, env: Fix1Env, loops: [Node], res0: Fix1Res) -> Fix1Res {
+fn fix1_scan_r_uses(mut node: Node, env: Fix1Env, mut loops: [Node], mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     if node.kind == 9 || node.kind == 15 || node.kind == 16 {
         return res;
@@ -2892,7 +2892,7 @@ fn fix1_scan_r_uses(node: Node, env: Fix1Env, loops: [Node], res0: Fix1Res) -> F
 
 // ---------- block analysis ----------
 
-fn fix1_apply_let(stmt: Node, env0: Fix1Env) -> Fix1Env {
+fn fix1_apply_let(mut stmt: Node, mut env0: Fix1Env) -> Fix1Env {
     let mut env: Fix1Env = env0;
     let name: str = stmt.name;
     let ann: str = stmt.sval;
@@ -2926,7 +2926,7 @@ fn fix1_apply_let(stmt: Node, env0: Fix1Env) -> Fix1Env {
     return env;
 }
 
-fn fix1_drop_written(node: Node, env0: Fix1Env) -> Fix1Env {
+fn fix1_drop_written(node: Node, mut env0: Fix1Env) -> Fix1Env {
     let mut env: Fix1Env = env0;
     let names: [str] = fix1_written_names(node);
     let mut i: int = 0;
@@ -2939,7 +2939,7 @@ fn fix1_drop_written(node: Node, env0: Fix1Env) -> Fix1Env {
 }
 
 // R4 post-loop counter interval + stale intervals after a While.
-fn fix1_loop_exit(stmt: Node, stmts: [Node], pos: int, env0: Fix1Env) -> Fix1Env {
+fn fix1_loop_exit(mut stmt: Node, mut stmts: [Node], pos: int, mut env0: Fix1Env) -> Fix1Env {
     let mut env: Fix1Env = env0;
     let body: Node = stmt.kids[1];
     let cond: Node = stmt.kids[0];
@@ -3052,7 +3052,7 @@ fn fix1_loop_exit(stmt: Node, stmts: [Node], pos: int, env0: Fix1Env) -> Fix1Env
 // here (While/For bodies are handled by their own branches).
 // B2: `loops` is threaded through for the R-scan's guard
 // placement.
-fn fix1_recurse_blocks(node: Node, env: Fix1Env, res0: Fix1Res, loops: [Node]) -> Fix1Res {
+fn fix1_recurse_blocks(mut node: Node, mut env: Fix1Env, mut res0: Fix1Res, mut loops: [Node]) -> Fix1Res {
     let mut res: Fix1Res = res0;
     if node.kind == 9 {
         let pair: Fix1Pair = fix1_analyze_block(node.kids, env, res, loops);
@@ -3072,7 +3072,7 @@ fn fix1_recurse_blocks(node: Node, env: Fix1Env, res0: Fix1Res, loops: [Node]) -
 // has=1 with the union of [c, c] and idx's pre-If interval, or
 // has=0. Sound with no R1 proof needed: after the If, idx is
 // either c (then taken) or its pre-If value.
-fn fix1_reset_fact(stmt: Node, env: Fix1Env) -> Fix1Reset {
+fn fix1_reset_fact(mut stmt: Node, env: Fix1Env) -> Fix1Reset {
     let mut r: Fix1Reset = Fix1Reset { has: 0, name: "", lo: 0, hi: 0 };
     if stmt.kind != 14 || len(stmt.kids) != 2 {
         return r;
@@ -3118,7 +3118,7 @@ fn fix1_reset_fact(stmt: Node, env: Fix1Env) -> Fix1Reset {
 
 // Fix 2 (b): record a loop statement's first-entry run verdict
 // in the res (1 = provably runs >= 1 iteration).
-fn fix1_record_run(stmt: Node, env: Fix1Env, res0: Fix1Res) -> Fix1Res {
+fn fix1_record_run(mut stmt: Node, env: Fix1Env, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let mut run_val: int = 0;
     if fix1_loop_runs(stmt, env) {
@@ -3127,7 +3127,7 @@ fn fix1_record_run(stmt: Node, env: Fix1Env, res0: Fix1Res) -> Fix1Res {
     return fix1_res_add_run(res, stmt.line, stmt.col, run_val);
 }
 
-fn fix1_analyze_block(stmts: [Node], env0: Fix1Env, res0: Fix1Res, loops: [Node]) -> Fix1Pair {
+fn fix1_analyze_block(mut stmts: [Node], mut env0: Fix1Env, mut res0: Fix1Res, mut loops: [Node]) -> Fix1Pair {
     let mut env: Fix1Env = env0;
     let mut res: Fix1Res = res0;
     let mut pos: int = 0;
@@ -3227,7 +3227,7 @@ fn fix1_analyze_block(stmts: [Node], env0: Fix1Env, res0: Fix1Res, loops: [Node]
     return Fix1Pair { env: env, res: res };
 }
 
-fn fix1_analyze_node(n: Node, res0: Fix1Res) -> Fix1Res {
+fn fix1_analyze_node(mut n: Node, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     if n.kind == 2 {
         if len(n.kids) == 0 {
@@ -3262,7 +3262,7 @@ fn fix1_analyze_node(n: Node, res0: Fix1Res) -> Fix1Res {
     return res;
 }
 
-fn fix1_analyze_program(prog: Node) -> Fix1Res {
+fn fix1_analyze_program(mut prog: Node) -> Fix1Res {
     let res: Fix1Res = fix1_res_new();
     return fix1_analyze_node(prog, res);
 }
@@ -3354,7 +3354,7 @@ fn fix1_o3_type_get(d: Fix1O3Decls, name: str) -> str {
     return "";
 }
 
-fn fix1_o3_type_set(d0: Fix1O3Decls, name: str, t: str) -> Fix1O3Decls {
+fn fix1_o3_type_set(mut d0: Fix1O3Decls, name: str, t: str) -> Fix1O3Decls {
     let mut d: Fix1O3Decls = d0;
     let mut i: int = 0;
     while i < len(d.names) {
@@ -3369,7 +3369,7 @@ fn fix1_o3_type_set(d0: Fix1O3Decls, name: str, t: str) -> Fix1O3Decls {
     return d;
 }
 
-fn fix1_o3_let_inc(d0: Fix1O3Decls, name: str) -> Fix1O3Decls {
+fn fix1_o3_let_inc(mut d0: Fix1O3Decls, name: str) -> Fix1O3Decls {
     let mut d: Fix1O3Decls = d0;
     let mut i: int = 0;
     while i < len(d.let_names) {
@@ -3384,7 +3384,7 @@ fn fix1_o3_let_inc(d0: Fix1O3Decls, name: str) -> Fix1O3Decls {
     return d;
 }
 
-fn fix1_o3_ban_vars(n: Node, d0: Fix1O3Decls) -> Fix1O3Decls {
+fn fix1_o3_ban_vars(n: Node, mut d0: Fix1O3Decls) -> Fix1O3Decls {
     let mut d: Fix1O3Decls = d0;
     if n.kind == 34 {
         if !fix1_o3_str_in(d.banned, n.name) {
@@ -3399,7 +3399,7 @@ fn fix1_o3_ban_vars(n: Node, d0: Fix1O3Decls) -> Fix1O3Decls {
     return d;
 }
 
-fn fix1_o3_walk_decls(n: Node, d0: Fix1O3Decls) -> Fix1O3Decls {
+fn fix1_o3_walk_decls(n: Node, mut d0: Fix1O3Decls) -> Fix1O3Decls {
     let mut d: Fix1O3Decls = d0;
     if n.kind == 10 {
         d = fix1_o3_let_inc(d, n.name);
@@ -3425,7 +3425,7 @@ fn fix1_o3_walk_decls(n: Node, d0: Fix1O3Decls) -> Fix1O3Decls {
     return d;
 }
 
-fn fix1_o3_collect_decls(fn_node: Node) -> Fix1O3Decls {
+fn fix1_o3_collect_decls(mut fn_node: Node) -> Fix1O3Decls {
     let empty_s1: [str] = [];
     let empty_s2: [str] = [];
     let empty_s3: [str] = [];
@@ -3525,7 +3525,7 @@ fn fix1_o3_expr_mag(e: Node, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, d: 
     return -1;
 }
 
-fn fix1_o3_mark_plain(e: Node, res0: Fix1Res) -> Fix1Res {
+fn fix1_o3_mark_plain(e: Node, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     if e.kind == 40 && e.name == "%" {
         return fix1_res_add_plain(res, e.line, e.col);
@@ -3541,7 +3541,7 @@ fn fix1_o3_mark_plain(e: Node, res0: Fix1Res) -> Fix1Res {
     return res;
 }
 
-fn fix1_o3_collect_writes(n: Node, mut names0: [str], mut exprs0: [Node]) -> Fix1O3ArrState {
+fn fix1_o3_collect_writes(mut n: Node, mut names0: [str], mut exprs0: [Node]) -> Fix1O3ArrState {
     let empty_c: [str] = [];
     let mut st: Fix1O3ArrState = Fix1O3ArrState { cands: empty_c, push_arrs: names0, push_nodes: exprs0 };
     if (n.kind == 10 || n.kind == 11) && len(n.kids) > 0 {
@@ -3550,13 +3550,15 @@ fn fix1_o3_collect_writes(n: Node, mut names0: [str], mut exprs0: [Node]) -> Fix
     }
     let mut i: int = 0;
     while i < len(n.kids) {
-        st = fix1_o3_collect_writes(n.kids[i], st.push_arrs, st.push_nodes);
+        let parrs0: [str] = st.push_arrs;
+        let pnodes0: [Node] = st.push_nodes;
+        st = fix1_o3_collect_writes(n.kids[i], parrs0, pnodes0);
         i = i + 1;
     }
     return st;
 }
 
-fn fix1_o3_safe_var_mags(body: Node, d: Fix1O3Decls) -> Fix1O3MagMap {
+fn fix1_o3_safe_var_mags(mut body: Node, d: Fix1O3Decls) -> Fix1O3MagMap {
     let es: [str] = [];
     let en: [Node] = [];
     let ws: Fix1O3ArrState = fix1_o3_collect_writes(body, es, en);
@@ -3622,7 +3624,7 @@ fn fix1_o3_collect_arr_cands(n: Node, d: Fix1O3Decls, mut cands0: [str]) -> [str
     return cands;
 }
 
-fn fix1_o3_visit_arr_uses(n: Node, st0: Fix1O3ArrState, allowed: bool) -> Fix1O3ArrState {
+fn fix1_o3_visit_arr_uses(mut n: Node, mut st0: Fix1O3ArrState, allowed: bool) -> Fix1O3ArrState {
     let mut st: Fix1O3ArrState = st0;
     if n.kind == 34 {
         if !allowed {
@@ -3679,7 +3681,7 @@ fn fix1_o3_visit_arr_uses(n: Node, st0: Fix1O3ArrState, allowed: bool) -> Fix1O3
     return st;
 }
 
-fn fix1_o3_safe_arr_mags(body: Node, d: Fix1O3Decls, var_mags: Fix1O3MagMap) -> Fix1O3MagMap {
+fn fix1_o3_safe_arr_mags(mut body: Node, d: Fix1O3Decls, var_mags: Fix1O3MagMap) -> Fix1O3MagMap {
     let ec: [str] = [];
     let cands: [str] = fix1_o3_collect_arr_cands(body, d, ec);
     let es: [str] = [];
@@ -3735,7 +3737,7 @@ fn fix1_o3_has_var(n: Node, name: str) -> bool {
     return false;
 }
 
-fn fix1_o3_try_sum_site(site: Node, stmt: Node, stmts: [Node], pos: int, env: Fix1Env, trip_t: int, d: Fix1O3Decls, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, res0: Fix1Res) -> Fix1Res {
+fn fix1_o3_try_sum_site(mut site: Node, mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, trip_t: int, d: Fix1O3Decls, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     let body: Node = stmt.kids[1];
     let ctr: str = stmt.kids[0].kids[0].name;
@@ -3817,7 +3819,7 @@ fn fix1_o3_try_sum_site(site: Node, stmt: Node, stmts: [Node], pos: int, env: Fi
     return res;
 }
 
-fn fix1_o3_walk_loop_sites(n: Node, nested: bool, stmt: Node, stmts: [Node], pos: int, env: Fix1Env, trip_t: int, d: Fix1O3Decls, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, res0: Fix1Res) -> Fix1Res {
+fn fix1_o3_walk_loop_sites(mut n: Node, nested: bool, mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, trip_t: int, d: Fix1O3Decls, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, mut res0: Fix1Res) -> Fix1Res {
     let mut res: Fix1Res = res0;
     if n.kind == 11 && !nested && len(n.kids) > 0 {
         res = fix1_o3_try_sum_site(n, stmt, stmts, pos, env, trip_t, d, arr_mags, var_mags, res);
@@ -3831,7 +3833,7 @@ fn fix1_o3_walk_loop_sites(n: Node, nested: bool, stmt: Node, stmts: [Node], pos
     return res;
 }
 
-fn fix1_o3_scan_block(stmts: [Node], env0: Fix1Env, d: Fix1O3Decls, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, res0: Fix1Res) -> Fix1Res {
+fn fix1_o3_scan_block(mut stmts: [Node], mut env0: Fix1Env, d: Fix1O3Decls, arr_mags: Fix1O3MagMap, var_mags: Fix1O3MagMap, mut res0: Fix1Res) -> Fix1Res {
     let mut env: Fix1Env = env0;
     let mut res: Fix1Res = res0;
     let mut pos: int = 0;
@@ -3841,7 +3843,8 @@ fn fix1_o3_scan_block(stmts: [Node], env0: Fix1Env, d: Fix1O3Decls, arr_mags: Fi
             let benv: Fix1Env = fix1_body_env(stmt, stmts, pos, env);
             let trip: [int] = fix1_trip_bound(stmt, benv);
             if trip[0] == 1 && trip[1] >= 0 && !fix1_has_continue(stmt.kids[1]) && !fix1_has_spawn_defer(stmt.kids[1]) {
-                res = fix1_o3_walk_loop_sites(stmt.kids[1], false, stmt, stmts, pos, env, trip[1], d, arr_mags, var_mags, res);
+                let stmt0: Node = stmt;
+                res = fix1_o3_walk_loop_sites(stmt.kids[1], false, stmt0, stmts, pos, env, trip[1], d, arr_mags, var_mags, res);
             }
             res = fix1_o3_scan_block(stmt.kids[1].kids, benv, d, arr_mags, var_mags, res);
             env = fix1_loop_exit(stmt, stmts, pos, env);
@@ -3870,7 +3873,7 @@ fn fix1_o3_scan_block(stmts: [Node], env0: Fix1Env, d: Fix1O3Decls, arr_mags: Fi
     return res;
 }
 
-fn fix1_o3_scan_fn(fn_node: Node, res0: Fix1Res) -> Fix1Res {
+fn fix1_o3_scan_fn(mut fn_node: Node, mut res0: Fix1Res) -> Fix1Res {
     if len(fn_node.kids) == 0 {
         return res0;
     }
@@ -3898,7 +3901,7 @@ fn fix1_o3_scan_fn(fn_node: Node, res0: Fix1Res) -> Fix1Res {
 
 // Analyze one FuncDef with a fresh result and tag only its own
 // subtree. Returns the number of nodes tagged.
-fn fix1_tag_function(fn_node: Node) -> int {
+fn fix1_tag_function(mut fn_node: Node) -> int {
     let mut res: Fix1Res = fix1_analyze_node(fn_node, fix1_res_new());
     res = fix1_o3_scan_fn(fn_node, res);
     let mut n: int = fix1_tag_node(fn_node, res);
@@ -3909,7 +3912,7 @@ fn fix1_tag_function(fn_node: Node) -> int {
 // Walk `n`; on every FuncDef, analyze + tag that function only and
 // do not recurse into it; otherwise recurse into kids. Returns the
 // total number of nodes tagged.
-fn fix1_tag_functions(n: Node) -> int {
+fn fix1_tag_functions(mut n: Node) -> int {
     let mut tagged: int = 0;
     if n.kind == 2 {
         return fix1_tag_function(n);
@@ -3925,7 +3928,7 @@ fn fix1_tag_functions(n: Node) -> int {
 // Tag the whole program's proofs, one function at a time.
 // Production entry point (called by cg_fix1_run); the pooled
 // fix1_tag_program above is lp_test-only.
-fn fix1_tag_program_fns(prog: Node) -> int {
+fn fix1_tag_program_fns(mut prog: Node) -> int {
     return fix1_tag_functions(prog);
 }
 
@@ -3952,7 +3955,7 @@ fn fix1_ivdep_is_empty_arraylit(n: Node) -> bool {
 
 // Innermost Var base name of a FieldAccess/Index/TupleIndex chain,
 // "" when the chain bottoms out on anything else.
-fn fix1_ivdep_ultimate_base(n: Node) -> str {
+fn fix1_ivdep_ultimate_base(mut n: Node) -> str {
     let mut cur: Node = n;
     while (cur.kind == 32 || cur.kind == 36 || cur.kind == 37) && len(cur.kids) > 0 {
         cur = cur.kids[0];
@@ -4032,7 +4035,7 @@ fn fix1_ivdep_call_taints(n: Node, name: str) -> bool {
 // True iff `name` is tainted anywhere in n's subtree: a
 // disqualifying call use, a FieldAssign on it, or a Spawn/Defer
 // mention (F-P4..F-P6).
-fn fix1_ivdep_tainted(n: Node, name: str) -> bool {
+fn fix1_ivdep_tainted(mut n: Node, name: str) -> bool {
     if n.kind == 35 || n.kind == 33 {
         if fix1_ivdep_call_taints(n, name) {
             return true;
@@ -4130,7 +4133,7 @@ fn fix1_ivdep_let_names(n: Node) -> [str] {
 }
 
 // Parameter names of a FuncDef node (kind 43 kids), in order.
-fn fix1_ivdep_param_names(fn_node: Node) -> [str] {
+fn fix1_ivdep_param_names(mut fn_node: Node) -> [str] {
     let mut out: [str] = [];
     let mut i: int = 0;
     while i < len(fn_node.kids) {
@@ -4155,7 +4158,7 @@ fn fix1_ivdep_in_list(names: [str], name: str) -> bool {
 }
 
 // Fresh array names in one FuncDef (DESIGN.md §1a).
-fn fix1_ivdep_fresh_names(fn_node: Node) -> [str] {
+fn fix1_ivdep_fresh_names(mut fn_node: Node) -> [str] {
     let params: [str] = fix1_ivdep_param_names(fn_node);
     let lets: [str] = fix1_ivdep_let_names(fn_node);
     let mut out: [str] = [];
@@ -4432,7 +4435,7 @@ fn fix1_ivdep_assigns_local(n: Node, loop_body: Node, fn_node: Node, inc: Node) 
 }
 
 // All gates IV-G1..G11 for one While node (DESIGN.md §1b).
-fn fix1_ivdep_loop_ok(loop_node: Node, fresh: [str], fn_node: Node) -> bool {
+fn fix1_ivdep_loop_ok(mut loop_node: Node, fresh: [str], fn_node: Node) -> bool {
     if loop_node.kind != 15 || len(loop_node.kids) < 2 {
         return false;
     }
@@ -4530,7 +4533,7 @@ fn fix1_ivdep_loop_ok(loop_node: Node, fresh: [str], fn_node: Node) -> bool {
 }
 
 // Walk n; append (line, col) of each eligible While node to out.
-fn fix1_ivdep_collect(n: Node, fresh: [str], fn_node: Node, out0: [int]) -> [int] {
+fn fix1_ivdep_collect(mut n: Node, fresh: [str], fn_node: Node, out0: [int]) -> [int] {
     let mut out: [int] = copy_arr(out0);
     if n.kind == 15 && fix1_ivdep_loop_ok(n, fresh, fn_node) {
         push(out, n.line);
@@ -4545,16 +4548,17 @@ fn fix1_ivdep_collect(n: Node, fresh: [str], fn_node: Node, out0: [int]) -> [int
 }
 
 // Flat [line, col, ...] of eligible While nodes in one FuncDef.
-fn fix1_ivdep_loops(fn_node: Node) -> [int] {
+fn fix1_ivdep_loops(mut fn_node: Node) -> [int] {
     let fresh: [str] = fix1_ivdep_fresh_names(fn_node);
     let mut out: [int] = [];
-    out = fix1_ivdep_collect(fn_node, fresh, fn_node, out);
+    let fn0: Node = fn_node;
+    out = fix1_ivdep_collect(fn_node, fresh, fn0, out);
     return out;
 }
 
 // Set has_nul on While nodes at the listed (line, col) positions
 // in n's subtree. Returns the number stamped.
-fn fix1_ivdep_stamp(n: Node, pairs: [int]) -> int {
+fn fix1_ivdep_stamp(mut n: Node, pairs: [int]) -> int {
     let mut tagged: int = 0;
     let mut i: int = 0;
     while i < len(n.kids) {
@@ -4578,14 +4582,14 @@ fn fix1_ivdep_stamp(n: Node, pairs: [int]) -> int {
 
 // Analyze one FuncDef for ivdep and stamp has_nul on its eligible
 // While nodes. Returns the number stamped.
-fn fix1_ivdep_tag_function(fn_node: Node) -> int {
+fn fix1_ivdep_tag_function(mut fn_node: Node) -> int {
     let pairs: [int] = fix1_ivdep_loops(fn_node);
     return fix1_ivdep_stamp(fn_node, pairs);
 }
 
 // Pooled (line, col) pairs for the whole program (lp_test-only;
 // production uses the per-function tagger above).
-fn fix1_ivdep_program(n: Node) -> [int] {
+fn fix1_ivdep_program(mut n: Node) -> [int] {
     if n.kind == 2 {
         return fix1_ivdep_loops(n);
     }
