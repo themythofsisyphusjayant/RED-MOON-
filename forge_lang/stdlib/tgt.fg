@@ -140,7 +140,7 @@ fn tgt_init_params(v: int, d: int, s: int, h: int, l: int, seed: int) -> [float]
     return out;
 }
 
-fn tgt_logits(s: TAg, x: [int], pids: [int], v: int, d: int, seq: int, hidden: int, blocks: int, heads: int) -> TAg {
+fn tgt_logits(mut s: TAg, x: [int], pids: [int], v: int, d: int, seq: int, hidden: int, blocks: int, heads: int) -> TAg {
     let tok: int = pids[0];
     let pos: int = pids[1];
     let mut cur: TAg = t_gather(s, tok, x);
