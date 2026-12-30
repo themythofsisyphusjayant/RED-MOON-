@@ -807,6 +807,15 @@ networking, ML (`tensor.fg`, `autograd.fg`, `gpt.fg`), and
 OS-building blocks, each with a demo in `examples/` and a
 test in `tests/`.
 
+JSON access is typed: `json.fg` parses with the real
+`json2.fg` parser and `json_get_num` / `json_get_int` /
+`json_get_str` / `json_get_bool` (plus `*_path` variants
+taking a key path for nested objects) return
+`Result<T, str>`, so a missing key or a wrong-typed value
+is a named error instead of a silent empty string. The
+older stringly `json_get` is deprecated: it only finds
+string values and returns `""` for everything else.
+
 ## Where next
 
 - The full reference: `docs/BOOK.md`, `SPEC_V2.md`.
