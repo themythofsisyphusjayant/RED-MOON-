@@ -54,7 +54,7 @@ fn nb_is_done(t: Nbio, id: int) -> bool {
     return false;
 }
 
-fn nb_submit(t: Nbio, kind: int, fd: int, len: int) -> (int, Nbio) {
+fn nb_submit(mut t: Nbio, kind: int, fd: int, len: int) -> (int, Nbio) {
     if kind != 0 && kind != 1 {
         return (0 - 1, t);
     }
@@ -72,7 +72,7 @@ fn nb_submit(t: Nbio, kind: int, fd: int, len: int) -> (int, Nbio) {
     return (id, Nbio { reqs: reqs, cqes: t.cqes, done: t.done, next_id: id + 1 });
 }
 
-fn nb_complete(t: Nbio, id: int, res: int) -> (bool, Nbio) {
+fn nb_complete(mut t: Nbio, id: int, res: int) -> (bool, Nbio) {
     if nb_find_req(t, id) < 0 {
         return (false, t);
     }
@@ -96,7 +96,7 @@ fn nb_complete(t: Nbio, id: int, res: int) -> (bool, Nbio) {
     return (true, Nbio { reqs: t.reqs, cqes: cqes, done: done, next_id: t.next_id });
 }
 
-fn nb_poll(t: Nbio) -> (bool, IoCqe, Nbio) {
+fn nb_poll(mut t: Nbio) -> (bool, IoCqe, Nbio) {
     if len(t.cqes) == 0 {
         return (false, IoCqe { id: 0, res: 0, done: false }, t);
     }
