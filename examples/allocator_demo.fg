@@ -3,7 +3,7 @@
 
 import "allocator.fg";
 
-fn grab(a: Allocator) -> (int, Allocator) {
+fn grab(mut a: Allocator) -> (int, Allocator) {
   return allocator_alloc(a);
 }
 
