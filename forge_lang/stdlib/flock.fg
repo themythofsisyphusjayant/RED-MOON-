@@ -22,7 +22,7 @@ fn flock_kind_name(kind: int) -> str {
     return "none";
 }
 
-fn flock_lock(t: Flock, fd: int, kind: int, owner: int) -> (bool, Flock) {
+fn flock_lock(mut t: Flock, fd: int, kind: int, owner: int) -> (bool, Flock) {
     if kind != 1 && kind != 2 {
         fail("flock_lock: kind must be 1 (shared) or 2 (exclusive)");
     }
@@ -52,7 +52,7 @@ fn flock_lock(t: Flock, fd: int, kind: int, owner: int) -> (bool, Flock) {
     return (true, Flock { locks: locks });
 }
 
-fn flock_unlock(t: Flock, fd: int, owner: int) -> (bool, Flock) {
+fn flock_unlock(mut t: Flock, fd: int, owner: int) -> (bool, Flock) {
     let mut locks: [FlockEntry] = [];
     let mut found: bool = false;
     let mut i: int = 0;
