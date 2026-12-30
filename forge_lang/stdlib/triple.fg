@@ -67,7 +67,7 @@ fn tr_roots_new() -> Sysroots {
     return Sysroots { triples: [], paths: [] };
 }
 
-fn tr_roots_add(r: Sysroots, triple: str, path: str) -> Sysroots {
+fn tr_roots_add(mut r: Sysroots, triple: str, path: str) -> Sysroots {
     let mut n: Sysroots = r;
     push(n.triples, triple);
     push(n.paths, path);
