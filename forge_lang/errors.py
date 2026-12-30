@@ -6,6 +6,19 @@ _ERROR_CODE_RULES = (
     # Before the arity rule: a default argument violating its
     # requires clause is a contract error, not an arity error.
     ("E501", ("default argument violates",)),
+    # Specific families before the generic rules below: an
+    # exclusivity error mentions "arguments" (not arity, E302),
+    # a duplicate derive/service is not a duplicate definition
+    # (E203), and fails/needs/derive/field errors used to fall
+    # through to the unclassified E000 generic hint.
+    ("E403", ("parameter is exclusive",)),
+    ("E504", ("fails clause",)),
+    ("E505", ("needs service", "needs clause",
+              "unknown service", "duplicate service")),
+    ("E506", ("unknown derive", "duplicate derive", "@derive",
+              "unknown attribute")),
+    ("E205", ("has no field", "missing field",
+              "cannot access a field")),
     ("E101", ("unexpected character", "unterminated string", "unterminated comment", "invalid number")),
     ("E102", ("expected ", "unexpected token", "unterminated ", "syntax error")),
     ("E201", ("undefined variable", "unknown variable", "not defined in this scope")),
@@ -54,14 +67,19 @@ DEFAULT_HINTS = {
     "E202": "check the spelling and imports; define the function/trait before calling it",
     "E203": "rename or remove one of the duplicate definitions",
     "E204": "declare the struct/enum/type alias first, or fix the type name spelling",
+    "E205": "check the field name against the struct declaration, or add the field to the struct",
     "E301": "convert the value to the expected type, or change the declared type to match",
     "E302": "pass exactly the declared number of arguments, in order (see the signature in the message)",
     "E303": "declare it with 'let mut' if it must change, or copy it to a new mutable local",
     "E401": "clone the value before the move, or use the new owner instead",
     "E402": "declare the parameter 'mut' (fn f(mut xs: [int])) to write through it, or copy it into a mutable local first",
+    "E403": "a mut parameter is exclusive: pass a copy for one of the overlapping arguments, or use separate variables",
     "E501": "fix the caller to satisfy the contract, or correct the requires/ensures/invariant clause",
     "E502": "declare the missing effect/assurance on the function, or remove the effectful call / relax the assurance level",
     "E503": "grant the capability explicitly at the call site, or drop the operation needing it",
+    "E504": "declare every inferred error variant in the fails { ... } clause, or handle the error before returning",
+    "E505": "declare needs { ... } on the caller, or wrap the call in provide { ... } { ... }",
+    "E506": "use @derive(Json, Eq, Debug, Cli) on a struct, with each name spelled as supported",
     "E601": "add the missing match arms, or a wildcard '_' arm",
     "E701": "gate this construct per-target, or use a portable alternative available on this target",
     "E801": "make the compile-time expression valid (no division by zero, overflow, or out-of-range constant index)",
@@ -86,6 +104,92 @@ def extract_hint(message):
     return m.group(1) if m else None
 
 
+def specific_hint(message, code):
+    """Hint naming the exact fix for the newer diagnostic
+    families (E205/E403/E504/E505/E506), parsed from the
+    message, or None to fall back to the per-code default.
+    The message already names the variant/service/field; the
+    hint turns that into the next edit instead of a generic
+    'read the message'."""
+    msg = message or ""
+    if code == "E403":
+        m = re.search(r"both arguments come from '([^']+)'", msg)
+        root = f" of '{m.group(1)}'" if m else ""
+        return (f"pass a copy{root} for one of the overlapping "
+                f"arguments (copy_arr(...) for an array, with "
+                f"import \"copy.fg\"), or use separate variables; "
+                f"a mut parameter may not alias another argument")
+    if code == "E504":
+        m = re.search(r"fails clause on '([^']+)' does not "
+                      r"declare '([^']+)'", msg)
+        if m:
+            return (f"add '{m.group(2)}' to the fails {{ ... }} "
+                    f"clause on '{m.group(1)}', or handle that "
+                    f"error before returning")
+        m = re.search(r"fails clause on '([^']+)' names "
+                      r"'([^']+)', which is not a variant of (\S+)",
+                      msg)
+        if m:
+            return (f"fix the spelling of '{m.group(2)}' or "
+                    f"remove it from the fails clause on "
+                    f"'{m.group(1)}'; it is not a variant of "
+                    f"{m.group(3)}")
+        if "needs a Result" in msg:
+            return ("change the return type to Result<T, E> with "
+                    "E an enum, or drop the fails clause")
+    if code == "E505":
+        m = re.search(r"needs service '([^']+)': declare needs "
+                      r"\{ [^}]+ \} on '([^']+)'", msg)
+        if m:
+            return (f"declare needs {{ {m.group(1)} }} on "
+                    f"'{m.group(2)}' to propagate the service, or "
+                    f"wrap the call in provide "
+                    f"{{ {m.group(1)}: ... }} {{ ... }} to supply "
+                    f"it here")
+        if "unknown service" in msg:
+            return ("use one of the supported services in the "
+                    "needs clause: fs, clock, stdio, env")
+        if "duplicate service" in msg:
+            return "remove the duplicate service from the needs clause"
+        if "needs clause" in msg:
+            return ("write the clause as needs { fs, clock, "
+                    "stdio, env } with at least one service")
+    if code == "E506":
+        m = re.search(r"unknown derive '([^']+)'", msg)
+        if m:
+            return (f"replace '{m.group(1)}' with one of the "
+                    f"supported derives: Json, Eq, Debug, Cli "
+                    f"(check the spelling)")
+        m = re.search(r"duplicate derive '([^']+)'", msg)
+        if m:
+            return (f"remove the duplicate '{m.group(1)}' from "
+                    f"the @derive(...) list")
+        m = re.search(r"unknown attribute '@([^']+)'", msg)
+        if m:
+            return (f"only @derive(...) is supported; replace "
+                    f"'@{m.group(1)}' with @derive(...) or remove "
+                    f"the attribute")
+        return ("write @derive(Json, Eq, Debug, Cli) directly "
+                "above a non-generic struct declaration")
+    if code == "E205":
+        m = re.search(r"struct '([^']+)' has no field "
+                      r"'([^']+)'", msg)
+        if m:
+            return (f"check the spelling of '{m.group(2)}' "
+                    f"against the fields declared on struct "
+                    f"'{m.group(1)}', or add that field to the "
+                    f"struct")
+        m = re.search(r"missing field\(s\): (.+)$", msg)
+        if m:
+            return (f"add the missing field(s) {m.group(1)} to "
+                    f"the struct literal, with a value of the "
+                    f"declared type")
+        if "cannot access a field" in msg:
+            return ("field access needs a struct value; check "
+                    "the type of the value before the '.'")
+    return None
+
+
 class ForgeError(Exception):
     def __init__(self, message, line=0, col=0, *, code=None,
                  end_line=None, end_col=None, hint=None, suggested_edits=None,
@@ -97,7 +201,9 @@ class ForgeError(Exception):
         self.end_line = end_line if end_line is not None else line
         self.end_col = end_col if end_col is not None else col
         self.hint = (hint if hint is not None
-                     else extract_hint(message) or default_hint(self.code))
+                     else specific_hint(message, self.code)
+                     or extract_hint(message)
+                     or default_hint(self.code))
         self.suggested_edits = list(suggested_edits) if suggested_edits else []
         # Top-500 #346: "error" (default) or "warning". Warnings
         # are reported but do not fail a check unless -Werror.

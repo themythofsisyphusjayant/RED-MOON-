@@ -27,7 +27,7 @@ from .errors import ForgeError
 
 # Bump when diagnostic semantics change so stale disk-cache
 # entries (keyed partly on this) are never served.
-DIAGNOSTICS_VERSION = "3"  # import-file recovery (30 Dec 2026)
+DIAGNOSTICS_VERSION = "4"  # E205/E403/E504/E505/E506 hints+fixes
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 _DID_YOU_MEAN_RE = re.compile(r"Did you mean '(" + _IDENT + r")'\?")
@@ -288,13 +288,236 @@ def format_diagnostic(error, source="", filename=""):
 # #350 auto-fix suggestions
 # ------------------------------------------------------------------
 
+def _close_match(name, candidates):
+    """The one candidate ``name`` is an unambiguous typo of,
+    or None (no candidate close enough, or two equally close)."""
+    import difflib
+    scored = sorted(
+        ((difflib.SequenceMatcher(None, name, c).ratio(), c)
+         for c in candidates if c != name), reverse=True)
+    if not scored or scored[0][0] < 0.6:
+        return None
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.05:
+        return None
+    return scored[0][1]
+
+
+def _set_add_edit(lines, line_no, keyword, item, kind):
+    """Edit adding ``item`` inside ``keyword { ... }`` on one
+    line, or None when the set is absent or already has it."""
+    text = lines[line_no - 1]
+    m = re.search(r"\b" + keyword + r"\s*\{([^}]*)\}", text)
+    if not m or re.search(r"\b" + re.escape(item) + r"\b",
+                          m.group(1)):
+        return None
+    inner = m.group(1)
+    if inner.strip():
+        new = inner.rstrip() + ", " + item
+        new += " " if inner.endswith(" ") else ""
+    else:
+        new = (" " + item + " ") if inner else item
+    return {"line": line_no, "col": m.start(1) + 1,
+            "old": inner, "new": new, "kind": kind}
+
+
+def _clause_lines(lines, decl_line):
+    """Declaration line plus following contract-clause lines
+    (requires/ensures/effect/capabilities/fails/needs/
+    assurance), where a clause set may live in multiline form."""
+    out = [decl_line]
+    for ln in range(decl_line + 1, min(len(lines), decl_line + 10) + 1):
+        stripped = lines[ln - 1].strip()
+        if re.match(r"(requires|ensures|effect|capabilities|"
+                    r"fails|needs|assurance)\b", stripped):
+            out.append(ln)
+        else:
+            break
+    return out
+
+
+def _fn_decl_line(lines, name):
+    """The unique top-level ``fn name(`` line, or None.
+    Indented (method/nested) and extern declarations return
+    None: contract clauses are top-level-only in v1."""
+    hits = [ln for ln, text in enumerate(lines, 1)
+            if re.match(r"fn\s+" + re.escape(name) + r"\s*\(",
+                        text)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _fails_fix(error, lines):
+    """Add the undeclared variant to the fails { ... } set."""
+    m = re.search(r"fails clause on '(" + _IDENT + r")' does "
+                  r"not declare '(" + _IDENT + r")'",
+                  error.message)
+    if not m:
+        return None
+    decl = _fn_decl_line(lines, m.group(1))
+    if decl is None:
+        return None
+    for ln in _clause_lines(lines, decl):
+        fix = _set_add_edit(lines, ln, "fails", m.group(2),
+                            "fails-add-variant")
+        if fix:
+            return fix
+    return None
+
+
+def _needs_fix(error, lines):
+    """Declare the missing service on the caller: add it to an
+    existing needs { ... } set, or insert the clause before
+    assurance / the body brace on a single-line declaration.
+    ``main`` is refused (it has no caller to propagate to;
+    provide { ... } is the fix there), as are declarations
+    whose shape cannot be edited unambiguously."""
+    m = re.search(r"needs service '(" + _IDENT + r")': declare "
+                  r"needs \{ [^}]+ \} on '(" + _IDENT + r")'",
+                  error.message)
+    if not m or m.group(2) == "main":
+        return None
+    kind, caller = m.group(1), m.group(2)
+    decl = _fn_decl_line(lines, caller)
+    if decl is None:
+        return None
+    for ln in _clause_lines(lines, decl):
+        fix = _set_add_edit(lines, ln, "needs", kind,
+                            "needs-add-service")
+        if fix:
+            return fix
+        if re.search(r"\bneeds\s*\{", lines[ln - 1]):
+            return None  # set exists but spans lines / has it
+    text = lines[decl - 1]
+    if '"' in text:
+        return None  # a string default could hide a brace
+    assurance = re.search(r"\bassurance\b", text)
+    if assurance:
+        return {"line": decl, "col": assurance.start() + 1,
+                "old": "assurance",
+                "new": f"needs {{ {kind} }} assurance",
+                "kind": "needs-add-service"}
+    # Body brace: the first '{' after the parameter list that
+    # does not open a fails/capabilities set (needs is absent,
+    # handled above; clause order puts needs before the body).
+    depth = 0
+    close = None
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                close = i
+                break
+    if close is None:
+        return None
+    rest = text[close + 1:]
+    brace = None
+    for bm in re.finditer(r"\{", rest):
+        before = rest[:bm.start()].rstrip()
+        if re.search(r"\b(fails|capabilities)$", before):
+            continue
+        brace = close + 1 + bm.start()
+        break
+    if brace is None:
+        return None
+    return {"line": decl, "col": brace + 1, "old": "{",
+            "new": f"needs {{ {kind} }} {{",
+            "kind": "needs-add-service"}
+
+
+def _derive_fix(error, lines):
+    """Rename an unknown derive/attribute that is an
+    unambiguous typo of a supported name, at the error token.
+    A name with no close match (Bogus) gets no edit."""
+    m = re.search(r"unknown derive '(" + _IDENT + r")'",
+                  error.message)
+    candidates = ["Json", "Eq", "Debug", "Cli"]
+    if not m:
+        m = re.search(r"unknown attribute '@(" + _IDENT + r")'",
+                      error.message)
+        candidates = ["derive"]
+    if not m or not error.line or error.line > len(lines):
+        return None
+    target = _close_match(m.group(1), candidates)
+    if target is None:
+        return None
+    text = lines[error.line - 1]
+    if re.search(r"\b" + target + r"\b", text):
+        return None  # rename would duplicate an existing entry
+    token = re.search(r"\b" + re.escape(m.group(1)) + r"\b",
+                      text)
+    if not token:
+        return None
+    return {"line": error.line, "col": token.start() + 1,
+            "old": m.group(1), "new": target,
+            "kind": "derive-rename"}
+
+
+def _field_fix(error, lines, source):
+    """Rename a has-no-field token that is an unambiguous typo
+    of a field declared on the struct in this source. An
+    imported struct (declaration not in source), no close
+    match, or a rename that would duplicate a literal field
+    all return None."""
+    m = re.search(r"struct '(" + _IDENT + r")' has no field "
+                  r"'(" + _IDENT + r")'", error.message)
+    if not m or not error.line or error.line > len(lines):
+        return None
+    decl = re.search(r"\bstruct\s+" + re.escape(m.group(1))
+                     + r"\s*(?:<[^>]*>)?\s*\{", source)
+    if not decl:
+        return None
+    depth = 0
+    end = None
+    for i in range(decl.end() - 1, len(source)):
+        if source[i] == "{":
+            depth += 1
+        elif source[i] == "}":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+    if end is None:
+        return None
+    body = source[decl.end():end]
+    fields = [f for f in re.findall(
+        r"(?:^|[;{])\s*(?:embed\s+)?(" + _IDENT + r")\s*:",
+        body, re.MULTILINE) if f != "invariant"]
+    target = _close_match(m.group(2), fields)
+    if target is None:
+        return None
+    text = lines[error.line - 1]
+    hits = list(re.finditer(r"\b" + re.escape(m.group(2))
+                            + r"\b", text))
+    token = None
+    for hit in hits:
+        if hit.start() + 1 == error.col:
+            token = hit
+            break
+    if token is None and len(hits) == 1:
+        token = hits[0]
+    if token is None:
+        return None
+    # Literal/pattern context (field: value): renaming onto a
+    # field already present on the line would duplicate it.
+    if text[token.end():].lstrip().startswith(":") and re.search(
+            r"\b" + target + r"\s*:", text):
+        return None
+    return {"line": error.line, "col": token.start() + 1,
+            "old": m.group(2), "new": target,
+            "kind": "field-rename"}
+
+
 def suggested_fix(error, source):
     """A safe mechanical edit for ``error``, or None.
 
     Safe means: a did-you-mean rename of the exact undefined
-    token on the error line, or prefixing an unused variable
-    with ``_``. Anything needing judgement returns None and is
-    only ever shown as a hint.
+    token on the error line, prefixing an unused variable
+    with ``_``, adding the named variant/service to a
+    fails/needs clause set, or renaming an unambiguous typo
+    of a derive/field name. Anything needing judgement (which
+    overlapping argument to copy for E403, a field with no
+    close match) returns None and is only ever shown as a hint.
     """
     src_lines = source.splitlines()
     if not error.line or not 1 <= error.line <= len(src_lines):
@@ -354,6 +577,14 @@ def suggested_fix(error, source):
                             "old": name, "new": "mut " + name,
                             "kind": "readonly-mut-param"}
         return None
+    if error.code == "E504":
+        return _fails_fix(error, src_lines)
+    if error.code == "E505":
+        return _needs_fix(error, src_lines)
+    if error.code == "E506":
+        return _derive_fix(error, src_lines)
+    if error.code == "E205":
+        return _field_fix(error, src_lines, source)
     mean = _DID_YOU_MEAN_RE.search(error.message)
     undef = _UNDEFINED_RE.search(error.message)
     if mean and undef:

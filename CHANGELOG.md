@@ -8,6 +8,28 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Diagnostics hint quality: fails,
+  needs/provide, derive, and field
+  errors no longer classify as E000
+  with the generic hint, and a mut
+  exclusivity error no longer carries
+  the E302 arity hint. New specific
+  codes E205 (unknown/missing field),
+  E403 (mut exclusivity), E504 (fails
+  clause), E505 (unprovided service),
+  and E506 (derive/attribute), each
+  with a hint naming the exact
+  variant/service/field, qasida
+  explain coverage, and safe
+  suggested edits where unambiguous
+  (fails add-variant, needs
+  add-service, derive/field typo
+  rename; --apply-fixes round-trips),
+  identical in plain and JSON check.
+  No suggested edit where the choice
+  is the programmer's (which
+  overlapping argument to copy, a
+  name with no close match).
 - The next safe tools-parity / CLI /
   diagnostics bespoke test files are now
   Qasida-only (batch 14): 8 more tests
