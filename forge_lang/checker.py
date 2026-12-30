@@ -47,6 +47,7 @@ from .generics import (
 )
 from .opaques import is_opaque_type, opaque_trait
 from .readonly import (
+    deep_readonly,
     is_mut_param,
     is_readonly,
     mut_inner,
@@ -326,12 +327,63 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         del self.unresolved[key]
         return True
 
+    def _is_struct_type(self, t):
+        return self.struct_fields_for(t) is not None
+
+    def _has_heap_interior(self, t, _seen=None):
+        """True when a value of type t transitively contains
+        an array: the only interior a callee could write
+        through a shared handle. A heap-free struct (scalars,
+        strings, heap-free structs/enums/tuples) is a plain
+        value copy -- field writes on the copy are never
+        caller-visible -- so plain parameters of heap-free
+        struct type bind plain, not readonly. This exemption
+        is what keeps the copy-to-let-mut idiom working for
+        the large class of scalar state structs."""
+        if not isinstance(t, str):
+            return False
+        if is_readonly(t):
+            t = readonly_inner(t)
+        if is_mut_param(t):
+            t = mut_inner(t)
+        if t.startswith("[") and t.endswith("]"):
+            return True
+        if is_tuple_type(t):
+            return any(self._has_heap_interior(e, _seen)
+                       for e in tuple_elems(t))
+        if t in getattr(self, "newtype_targets", {}):
+            return self._has_heap_interior(
+                self.newtype_targets[t], _seen)
+        _seen = _seen or set()
+        if t in _seen:
+            return False
+        fields = self.struct_fields_for(t)
+        if fields is not None:
+            _seen.add(t)
+            return any(self._has_heap_interior(ft, _seen)
+                       for ft in fields.values())
+        info = self.enum_info_for(t)
+        if info is not None:
+            _seen.add(t)
+            return any(pt is not None
+                       and self._has_heap_interior(pt, _seen)
+                       for _tag, pt in info[1].values())
+        return False
+
+    def _deepenable_struct(self, t):
+        """Struct type whose plain parameter binds readonly:
+        a struct with a heap interior (see above)."""
+        return (self._is_struct_type(t)
+                and self._has_heap_interior(t))
+
     def _valid_prefixed_type(self, t):
-        # mut [T] / readonly [T]: a plain, valid array inside.
+        # mut [T] / readonly [T] / mut Box / readonly Box: a
+        # plain, valid array or struct inside.
         inner = mut_inner(t) if is_mut_param(t) else readonly_inner(t)
         return (not is_readonly(inner) and not is_mut_param(inner)
-                and inner.startswith("[") and inner.endswith("]")
-                and self.valid_type(inner))
+                and ((inner.startswith("[") and inner.endswith("]")
+                      and self.valid_type(inner))
+                     or self._is_struct_type(inner)))
 
     def valid_type(self, t):
         if t in SCALARS:
@@ -436,7 +488,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         return provided
 
     def struct_fields_for(self, t):
-        """Concrete field dict for a struct type string, or None."""
+        """Concrete field dict for a struct type string, or None.
+        A readonly struct view has the same fields; callers
+        that hand field types out deepen them (field access,
+        match bindings)."""
+        if is_readonly(t):
+            t = readonly_inner(t)
         if t in self.structs and not self.struct_params.get(t):
             return self.structs[t]
         g = parse_generic(t)
@@ -480,7 +537,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                  f"scrutinee of type {et}", pat.line, pat.col)
             return ("lit_str", pat.value)
         if pat.kind == "struct":
-            base = parse_generic(et)[0] if parse_generic(et) else et
+            bare = readonly_inner(et) if is_readonly(et) else et
+            base = parse_generic(bare)[0] if parse_generic(bare) else bare
             if pat.value != base:
                 raise ForgeError(f"struct pattern '{pat.value}' does not match "
                                  f"scrutinee of type {et}", pat.line, pat.col)
@@ -1491,7 +1549,18 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 if not self.accepts_param(at, pt, arg):
                     raise ForgeError(f"method '{call.method}' on '{rt}' expects "
                                      f"{pt}, got {at}", call.line, call.col)
+            self._check_mut_exclusivity(
+                [(f"argument {i + 1}", pt) for i, (_pn, pt)
+                 in enumerate(params)],
+                list(call.args), call.line, call.col,
+                receiver=call.base,
+                what=f"call to method '{call.method}'")
             return ret
+        if is_readonly(rt) and self._is_struct_type(rt):
+            # A readonly struct receiver resolves methods on
+            # the struct; the receiver binds readonly inside
+            # the method like any plain struct parameter.
+            rt = readonly_inner(rt)
         return self._check_method_call_resolved(call, rt)
 
     def _check_receiver_moved(self, call):
@@ -1662,6 +1731,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         from .traits import mangle
         if cand[0] == "real":
             _k, params, ret, mangled, _b = cand
+            self._check_mut_exclusivity(
+                [(f"argument {i + 1}", pt) for i, (_pn, pt)
+                 in enumerate(params)],
+                list(call.args), call.line, call.col,
+                receiver=call.base,
+                what=f"call to method '{call.method}'")
             # Empty-array resolution side effect, as in the
             # concrete call loop.
             for a, t, (_pn, pt) in zip(call.args, arg_types,
@@ -1676,6 +1751,13 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         e = cand[1]
         fn = e["fn"]
         bindings = cand[3]
+        self._check_mut_exclusivity(
+            [(f"argument {i + 1}", substitute_type(pt, bindings)
+              if bindings else pt)
+             for i, (_pn, pt) in enumerate(fn.params[1:])],
+            list(call.args), call.line, call.col,
+            receiver=call.base,
+            what=f"call to method '{call.method}'")
         for a, t, (_pn, pt) in zip(call.args, arg_types,
                                    fn.params[1:], strict=True):
             want = substitute_type(pt, bindings) if bindings else pt
@@ -1793,7 +1875,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         does not adapt.
         """
         if is_mut_param(expected):
-            # A mut parameter needs a genuinely mutable array;
+            # A mut parameter needs a genuinely mutable value;
             # a readonly view never satisfies it.
             return value == mut_inner(expected)
         if type_matches(value, expected):
@@ -1806,10 +1888,10 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             trait = opaque_trait(expected)
             return value in getattr(self, "trait_impls", {}).get(trait, [])
         if is_readonly(expected):
-            # A mutable array coerces to a readonly view of the
-            # same array kind (dynamic to dynamic, sized to the
-            # same sized type); a view never coerces back, and
-            # kinds never mix.
+            # A mutable array or struct coerces to a readonly
+            # view of the same type (arrays: same kind, dynamic
+            # to dynamic, sized to the same sized type); a view
+            # never coerces back, and kinds never mix.
             return value == expected or value == readonly_inner(expected)
         if expr is not None and is_fixed_int(expected):
             v = literal_value(expr)
@@ -1822,22 +1904,70 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         return bool(value != "?" and matches_up_to_unknown(value, expected))
 
     def accepts_param(self, value, expected, expr=None):
-        """Call-argument acceptance. A non-mut array parameter
-        binds readonly inside the callee, so both a mutable
-        array and a readonly view may be passed; a mut
-        parameter needs a mutable array. Everywhere else
+        """Call-argument acceptance. A non-mut array or struct
+        parameter binds readonly inside the callee, so both a
+        mutable value and a readonly view may be passed; a mut
+        parameter needs a mutable value. Everywhere else
         (let/return/field) accepts() stays strict, so a
         readonly view cannot be laundered back to mutable."""
         if is_mut_param(expected):
             return value == mut_inner(expected)
-        if (isinstance(expected, str) and expected.startswith("[")
-                and expected.endswith("]")
-                and value == "readonly " + expected):
+        if (isinstance(expected, str)
+                and value == "readonly " + expected
+                and ((expected.startswith("[")
+                      and expected.endswith("]"))
+                     or self._is_struct_type(expected))):
             return True
         return self.accepts(value, expected, expr)
 
+    def _check_mut_exclusivity(self, params, args, line, col,
+                               receiver=None, what="call"):
+        """Mut parameters are exclusive (inout): no other
+        argument, and not the receiver, may come from the same
+        root variable as a mut argument. Root-variable overlap
+        is deliberately conservative: f(mut s, s.field) and
+        f(mut s.field, s) both reject, as do f(mut a, a) and
+        f(mut a, mut a). Only place arguments (variable, field,
+        index, tuple-index chains) have a root; a computed
+        argument cannot alias the mut root through this call.
+        params is [(label, type)], args the aligned argument
+        expressions (None for a defaulted slot)."""
+        places = []
+        if receiver is not None:
+            places.append((None, "the receiver", receiver))
+        for i, ((label, pt), arg) in enumerate(
+                zip(params, args, strict=False)):
+            if arg is not None:
+                places.append((i, label, arg))
+        roots = {}
+        for i, label, arg in places:
+            expr = arg.expr if isinstance(arg, A.NamedArg) else arg
+            root = self._access_root(expr)
+            roots[i] = (root, self._scope_id_for(root)) \
+                if root is not None else None
+        for i, label, _arg in places:
+            if i is None or not is_mut_param(params[i][1]):
+                continue
+            if roots[i] is None:
+                continue
+            for j, other_label, _other in places:
+                if j == i or roots[j] is None:
+                    continue
+                if roots[j] == roots[i]:
+                    raise ForgeError(
+                        f"mut {label} overlaps "
+                        f"{other_label} in {what}: both arguments "
+                        f"come from '{roots[i][0]}', and a mut "
+                        f"parameter is exclusive (pass a copy "
+                        f"for one of them)", line, col)
+
     def _param_scope(self, params, variadic=-1):
-        return {n: (param_binding_type(t, variadic=(i == variadic)),
+        if getattr(self, "_in_generic_instantiation", False):
+            return {n: (mut_inner(t) if is_mut_param(t) else t, False)
+                    for n, t in params}
+        return {n: (param_binding_type(
+                        t, variadic=(i == variadic),
+                        is_struct=self._deepenable_struct),
                     False)
                 for i, (n, t) in enumerate(params)}
 
@@ -2041,6 +2171,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 raise ForgeError("fn main() must return int or nothing", main.line, main.col)
         self._reject_contracts_on_backend()
         self._reject_opaques_on_backend()
+        self._reject_readonly_on_backend()
         for fn in original_funcs:
             self.check_func(fn)
         # Append every generic instantiation found during checking, so
@@ -2181,6 +2312,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         try:
             self._reject_contracts_on_backend()
             self._reject_opaques_on_backend()
+            self._reject_readonly_on_backend()
         except ForgeError as e:
             errors.append(e)
         for fn in original_funcs:
@@ -3050,6 +3182,14 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         joiner = "__inst__" if fn.name.startswith((OVL_PREFIX, EXT_PREFIX)) else "_"
         mangled = fn.name + joiner + "_".join(mangle_type(bindings[p]) for p in (fn.type_params or []))
         spec = copy.deepcopy(fn)
+        # The generic body was checked abstractly, where a
+        # plain [T]/struct param binds readonly and direct
+        # writes reject. The concrete copy binds params
+        # plain: re-deepening would reject sound generic
+        # bodies (copy_arr<T> pushing T elements) whose
+        # call-site unify already keeps a readonly argument
+        # readonly in the result type.
+        spec._generic_instantiation = True
         spec.name = mangled
         spec.overload_name = None
         spec.contract_origin = fn.name
@@ -3147,6 +3287,20 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             raise ForgeError(
                 f"{self.target.target}: opaque types are not supported in v1 "
                 f"(found {opaques[0]})")
+
+    def _reject_readonly_on_backend(self):
+        """big32 and WASM do not support readonly views in v1;
+        reject them before freestanding body checks can mask
+        the named error (the heap gate would otherwise report
+        the array literal first)."""
+        if self.target.target not in ("big32", "wasm"):
+            return
+        from .readonly import find_readonly
+        readonly = find_readonly(self.program)
+        if readonly:
+            raise ForgeError(
+                f"{self.target.target}: readonly views are not "
+                f"supported in v1 (found {readonly[0]})")
 
     def _reject_contracts_on_backend(self):
         """big32/WASM/CUDA have no contract runtime in v1: a
@@ -3384,7 +3538,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                  self.loop_depth, self.branch_depth, self.moved, self.unresolved,
                  self.moved_fields, self.loop_vars, self.pinned,
                  self._for_iterables, self._lambda_frames, self.label_stack,
-                 self._loop_var_entries, self._loop_info)
+                 self._loop_var_entries, self._loop_info,
+                 getattr(self, "_in_generic_instantiation", False))
         try:
             if fn.name == "old":
                 raise ForgeError("'old' is reserved for ensures "
@@ -3395,6 +3550,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 raise ForgeError(f"'{fn.name}' is a C keyword and cannot be used as a "
                                  f"function name; rename it", fn.line, fn.col)
             self.current_type_params = list(getattr(fn, "type_params", None) or [])
+            self._in_generic_instantiation = bool(
+                getattr(fn, "_generic_instantiation", False))
             self.loop_depth = 0
             self.branch_depth = 0
             self.label_stack = []
@@ -3548,7 +3705,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 self.loop_depth, self.branch_depth, self.moved, self.unresolved, \
                 self.moved_fields, self.loop_vars, self.pinned, \
                 self._for_iterables, self._lambda_frames, self.label_stack, \
-                self._loop_var_entries, self._loop_info = saved
+                self._loop_var_entries, self._loop_info, \
+                self._in_generic_instantiation = saved
 
     def lookup(self, name, line, col):
         for scope in reversed(self.scopes):
@@ -4778,6 +4936,18 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 and elem.endswith("]") else elem
         slots = [(ai, fn.params[j][1]) for j, ai in supplied.items()]
         slots += [(ai, elem) for ai in pack]
+        excl_params = [(f"parameter '{pn}'", substitute_type(pt, bindings)
+                        if bindings else pt)
+                       for pn, pt in fn.params]
+        excl_args = [None] * len(fn.params)
+        for j, ai in supplied.items():
+            excl_args[j] = call.args[ai]
+        if pack:
+            excl_params += [("a variadic argument", elem)] * len(pack)
+            excl_args += [call.args[ai] for ai in pack]
+        self._check_mut_exclusivity(
+            excl_params, excl_args, call.line, call.col,
+            what=f"call to '{name}'")
         for ai, pt in slots:
             a = call.args[ai]
             expr = a.expr if isinstance(a, A.NamedArg) else a
@@ -5098,6 +5268,13 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                              f"(pin forbids moving or copying it; "
                              f"change it in place through its fields "
                              f"or indexes)", expr.line, expr.col)
+        if is_readonly(bt):
+            # Deep readonly: an array or struct field read
+            # through a readonly struct is itself readonly,
+            # so b.xs[0] = v / push(b.xs, v) / b.inner.xs[0]
+            # cannot write through a plain parameter.
+            return deep_readonly(fields[expr.field],
+                                 self._deepenable_struct)
         return fields[expr.field]
 
 
@@ -5122,7 +5299,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                  f"change it in place through its fields "
                                  f"or indexes)", expr.line, expr.col)
             return "str"
-        et = elem_type(bt)
+        et = elem_type(bt, self._deepenable_struct)
         if et is None:
             raise ForgeError(f"cannot index a non-array value of type {bt}",
                              expr.line, expr.col)
@@ -5472,6 +5649,10 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                      or f"argument {i} of {what} must be {pt}, got {t}"
                                      f"{cast_hint(t, pt)}",
                                      call.line, call.col)
+        self._check_mut_exclusivity(
+            [(f"argument {i + 1}", pt) for i, pt in enumerate(params)],
+            list(call.args), call.line, call.col,
+            what=f"call to {what}")
         call.fn_type = fn_type
         return ret
 
