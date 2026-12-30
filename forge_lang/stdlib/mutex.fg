@@ -19,7 +19,7 @@ fn mx_new() -> Mutex {
     return Mutex { names: [], kinds: [], locked: [], holders: [], readers: [] };
 }
 
-fn mx_create(m: Mutex, name: str, kind: str) -> Mutex {
+fn mx_create(mut m: Mutex, name: str, kind: str) -> Mutex {
     let mut n: Mutex = m;
     push(n.names, name);
     push(n.kinds, kind);
@@ -40,7 +40,7 @@ fn mx_index(m: Mutex, name: str) -> int {
     return -1;
 }
 
-fn mx_lock(m: Mutex, name: str, holder: str) -> Mutex {
+fn mx_lock(mut m: Mutex, name: str, holder: str) -> Mutex {
     let mut n: Mutex = m;
     let i: int = mx_index(n, name);
     if i < 0 {
@@ -53,7 +53,7 @@ fn mx_lock(m: Mutex, name: str, holder: str) -> Mutex {
     return n;
 }
 
-fn mx_unlock(m: Mutex, name: str, holder: str) -> Mutex {
+fn mx_unlock(mut m: Mutex, name: str, holder: str) -> Mutex {
     let mut n: Mutex = m;
     let i: int = mx_index(n, name);
     if i < 0 {
@@ -68,7 +68,7 @@ fn mx_unlock(m: Mutex, name: str, holder: str) -> Mutex {
     return n;
 }
 
-fn mx_rlock(m: Mutex, name: str) -> Mutex {
+fn mx_rlock(mut m: Mutex, name: str) -> Mutex {
     let mut n: Mutex = m;
     let i: int = mx_index(n, name);
     if i < 0 {
@@ -82,7 +82,7 @@ fn mx_rlock(m: Mutex, name: str) -> Mutex {
     return n;
 }
 
-fn mx_runlock(m: Mutex, name: str) -> Mutex {
+fn mx_runlock(mut m: Mutex, name: str) -> Mutex {
     let mut n: Mutex = m;
     let i: int = mx_index(n, name);
     if i < 0 {
@@ -94,7 +94,7 @@ fn mx_runlock(m: Mutex, name: str) -> Mutex {
     return n;
 }
 
-fn mx_wlock(m: Mutex, name: str, holder: str) -> Mutex {
+fn mx_wlock(mut m: Mutex, name: str, holder: str) -> Mutex {
     let mut n: Mutex = m;
     let i: int = mx_index(n, name);
     if i < 0 {
