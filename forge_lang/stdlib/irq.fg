@@ -39,7 +39,7 @@ fn irq_copy_handlers(hs: [IrqHandler]) -> [IrqHandler] {
     return out;
 }
 
-fn irq_register(t: IrqTable, src: int, cb: fn(int) -> int) -> IrqTable {
+fn irq_register(mut t: IrqTable, src: int, cb: fn(int) -> int) -> IrqTable {
     if src < 0 || src > 15 {
         fail("irq_register: source out of range 0..15");
     }
@@ -63,7 +63,7 @@ fn irq_register(t: IrqTable, src: int, cb: fn(int) -> int) -> IrqTable {
     return m;
 }
 
-fn irq_enable(t: IrqTable, src: int, on: bool) -> IrqTable {
+fn irq_enable(mut t: IrqTable, src: int, on: bool) -> IrqTable {
     let mut m: IrqTable = t;
     let i: int = irq_find(m, src);
     if i >= 0 {
@@ -98,7 +98,7 @@ fn irq_decode(cause: int) -> (bool, int) {
     return (false, cause);
 }
 
-fn irq_dispatch(t: IrqTable, cause: int) -> (int, IrqTable) {
+fn irq_dispatch(mut t: IrqTable, cause: int) -> (int, IrqTable) {
     let d = irq_decode(cause);
     let mut m: IrqTable = t;
     if !d.0 {
