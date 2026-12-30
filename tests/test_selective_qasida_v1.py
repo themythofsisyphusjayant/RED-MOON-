@@ -22,8 +22,14 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 from forge_lang.selective_tests import (
-    _cache_bin, default_cache_path, extract_dependencies,
-    load_cache, plan_tests, save_cache, selective_main)
+    _cache_bin,
+    default_cache_path,
+    extract_dependencies,
+    load_cache,
+    plan_tests,
+    save_cache,
+    selective_main,
+)
 
 PASS = 0
 FAIL = 0
@@ -142,7 +148,8 @@ def main():
         save_cache(cache, root,
                    {"tests/test_mix_v1.py": "fp1",
                     "user-test:prog.fg": "fp2"})
-        data = json.load(open(cache, encoding="utf-8"))
+        with open(cache, encoding="utf-8") as fh:
+            data = json.load(fh)
         check("cache version bumped to 2",
               data.get("version") == 2, str(data)[:200])
         check("cache preserves other root",

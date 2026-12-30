@@ -16,6 +16,7 @@ import time
 
 from .bootstrap_launcher import cache_dir, cached_binary, raise_stack
 
+
 def _cache_bin():  # kept for tests/callers of the old launcher
     return cached_binary("selective")
 
