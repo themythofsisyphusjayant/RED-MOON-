@@ -8330,7 +8330,10 @@ fn check_builtin_call(mut c0: HChecker, mut n: Node) -> COut {
         let a: COut = check_expr(c, n.kids[0]);
         c = a.c;
         c.pinned_observe = c.pinned_observe - 1;
-        if !is_array(a.typ) {
+        // Read-only observation (like len): a readonly view
+        // of an array may be measured; Python checker_call
+        // accepts it via elem_type stripping readonly.
+        if !is_array(a.typ) && !(is_readonly(a.typ) && is_array(readonly_inner(a.typ))) {
             fail_at(n.line, n.col, "refcount() needs an array, got " + a.typ);
         }
         return COut { c: c, typ: "int" };

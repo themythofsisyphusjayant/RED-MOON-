@@ -617,14 +617,16 @@ def collect_file_diagnostics(path, require_main=True, mode="safe",
             break
         errors.extend(fresh)
         blanked = False
-        for e in fresh:
-            if _recoverable_line(scratch, e.line):
+        # Not `e`: that name is the except-block variable above
+        # (mypy: assignment to `e` outside except block).
+        for err in fresh:
+            if _recoverable_line(scratch, err.line):
                 decl = re.search(r"\blet\s+(?:mut\s+)?(" + _IDENT
                                  + r")\b",
-                                 scratch.splitlines()[e.line - 1])
+                                 scratch.splitlines()[err.line - 1])
                 if decl:
                     recovery_declared.add(decl.group(1))
-                scratch = _blank_line(scratch, e.line)
+                scratch = _blank_line(scratch, err.line)
                 blanked = True
         if not blanked:
             break

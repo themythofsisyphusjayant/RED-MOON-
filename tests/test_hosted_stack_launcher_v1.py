@@ -15,8 +15,13 @@ and both entry points use it.
 This test pins:
   1. Both entry points share the same _raise_hosted_stack /
      _hosted_argv function objects (no second copy to drift).
-  2. _hosted_argv inserts --orig-stack-kb only for `run` and only
-     when a raise actually happened.
+  2. _hosted_argv inserts the hidden --stdlib-dir flag right
+     after every core subcommand (intentional: cross-platform
+     stdlib resolution for the hosted binary, which has no
+     getenv and off Linux no /proc/self/exe -- dispatch.py
+     _stdlib_dir, pinned end to end by test_stdlib_dir_v1.py),
+     and --orig-stack-kb only for `run` and only when a raise
+     actually happened. Neither flag may reach program args.
   3. End to end: under an 8 MB soft stack limit (hard limit left
      alone, like a normal shell), the launcher entry point runs
      the three validation-kit repros and minimal variants to the
@@ -135,21 +140,31 @@ def main():
             else:
                 passed += 1
 
-    # 2. --orig-stack-kb insertion rule (unit level, no raise: the
-    # test process stack is whatever the shell gave us, so only
-    # assert the shape when a flag appears).
+    # 2. Hidden-flag insertion rule (unit level). --stdlib-dir
+    # insertion is intentional and correct (see docstring pin
+    # 2): exactly ["--stdlib-dir", D._stdlib_dir()] right after
+    # the subcommand when a stdlib dir resolves, nothing else;
+    # check never gets --orig-stack-kb. For run the stack flag
+    # may also appear (only when a raise actually happened --
+    # the test process stack is whatever the shell gave us, so
+    # accept its presence or absence, but pin its position and
+    # that program args stay last, untouched).
+    stdlib = D._stdlib_dir()
+    hidden = ["--stdlib-dir", stdlib] if stdlib else []
     argv = D._hosted_argv(["check", "x.fg"])
-    if argv != ["check", "x.fg"]:
+    if argv != ["check"] + hidden + ["x.fg"]:
         failures.append(f"check argv mutated: {argv!r}")
     else:
         passed += 1
     argv = D._hosted_argv(["run", "x.fg", "arg"])
-    if argv[0] != "run" or argv[-2:] != ["x.fg", "arg"]:
-        failures.append(f"run argv shape wrong: {argv!r}")
-    elif len(argv) == 5 and argv[1] != "--orig-stack-kb":
+    rest = argv[1 + len(hidden):]
+    if argv[:1 + len(hidden)] != ["run"] + hidden:
         failures.append(f"run argv flag wrong: {argv!r}")
-    else:
+    elif rest == ["x.fg", "arg"] or (len(rest) == 4 and rest[0] == "--orig-stack-kb"
+          and rest[1].isdigit() and rest[2:] == ["x.fg", "arg"]):
         passed += 1
+    else:
+        failures.append(f"run argv shape wrong: {argv!r}")
 
     # 3 + 4. End to end at 8 MB soft limit, launcher + Python agree.
     with tempfile.TemporaryDirectory() as tmp:
