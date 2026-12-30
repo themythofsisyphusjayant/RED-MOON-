@@ -31,14 +31,21 @@ Semantics, all checked:
   The spelling is stored as the type prefix "mut " (like
   "readonly "). A mut parameter is exclusive at the call
   site: no other argument (or the receiver) may come from
-  the same root variable. Note a mut array parameter still
-  receives the array handle by value: index writes are
-  caller-visible, but push (which may reallocate) grows
-  only the callee's handle, so the caller's length is
-  unchanged. Likewise a mut struct parameter is the struct
-  value itself: scalar field assignment is local to the
-  callee, array index writes through it are caller-visible,
-  and push on an array field grows only the callee's handle.
+  the same root variable. A mut parameter is a true inout
+  (native codegen passes a pointer to the caller's place):
+  push/append through a mut array parameter, scalar field
+  assignment and push on an array field of a mut struct
+  parameter, and rebinding the parameter itself are all
+  caller-visible after the call, including through nested
+  mut calls and field/index places. A non-place argument
+  (a literal or call result) binds to a temporary whose
+  write-back is discarded. The callee borrows the place:
+  it neither owns nor frees the parameter value, and
+  push still copy-on-write detaches a shared buffer, so
+  other aliases keep their old header. Named limits:
+  no mut parameter on an extern function, a lambda, or a
+  function used as a value (a fn type cannot spell mut),
+  and a mut parameter cannot be move()d.
 - Representation is the existing heap array / struct value:
   like sized arrays, the view is a type-level contract over
   shared runtime.
@@ -77,8 +84,11 @@ def strip_mut(t):
 
 def strip_mut_params(program):
     """Remove the mut marker from every parameter type in a
-    program (checker-only semantics; called after checking,
-    before infer/codegen, so downstream sees plain types)."""
+    program (called after checking, before infer/codegen,
+    so downstream sees plain types), recording each
+    function's mut parameters as fn.mut_params =
+    [(name, inner_type)] for the native codegen's inout
+    lowering (a pointer to the caller's place)."""
     seen = set()
 
     def walk(node):
@@ -89,6 +99,10 @@ def strip_mut_params(program):
         if isinstance(params, list) and params and all(
                 isinstance(p, tuple) and len(p) == 2
                 and isinstance(p[1], str) for p in params):
+            mut = [(n, mut_inner(t)) for n, t in params
+                   if is_mut_param(t)]
+            if mut:
+                node.mut_params = mut
             node.params = [(n, strip_mut(t)) for n, t in params]
         for v in vars(node).values():
             if isinstance(v, list):
