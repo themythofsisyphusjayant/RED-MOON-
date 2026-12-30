@@ -17,7 +17,7 @@ fn gd_new() -> Godef {
     return Godef { names: [], locs: [] };
 }
 
-fn gd_add(g: Godef, name: str, loc: str) -> Godef {
+fn gd_add(mut g: Godef, name: str, loc: str) -> Godef {
     let mut m: Godef = g;
     push(m.names, name);
     push(m.locs, loc);
