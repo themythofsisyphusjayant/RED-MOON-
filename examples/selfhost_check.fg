@@ -341,7 +341,7 @@ fn int_literal_value(expr: Node) -> [int] {
 // digits (the caller handles the sign). Needed because u64 values
 // above i64 max cannot live in an int: parse_int_lit saturates
 // them, and only the text carries the true magnitude.
-fn int_lit_digits(expr: Node) -> str {
+fn int_lit_digits(mut expr: Node) -> str {
     let mut n: Node = expr;
     if n.kind == 41 && n.name == "-" && len(n.kids) == 1 {
         n = n.kids[0];
@@ -406,7 +406,7 @@ fn dec_le(a: str, b: str) -> bool {
 // the saturated ival; every other fixed type fits in int64,
 // so the ival check is exact there (a saturated literal is
 // above every one of their maxima).
-fn literal_fits_fixed(expr: Node, want: str) -> bool {
+fn literal_fits_fixed(mut expr: Node, want: str) -> bool {
     if !is_fixed_int(want) {
         return false;
     }
@@ -522,7 +522,7 @@ fn pat_int_str(v: int) -> str {
 // wildcard field patterns contribute the same key component
 // ("any") — two struct patterns differing only in binding names
 // match the same values and are duplicates.
-fn value_pattern_key(c: HChecker, pat: Node, et: str) -> str {
+fn value_pattern_key(c: HChecker, mut pat: Node, et: str) -> str {
     if pat.label == "lit_int" {
         if et != "int" {
             fail_at(pat.line, pat.col, "int pattern '" + pat_int_str(pat.ival) + "' does not match scrutinee of type " + et);
@@ -552,7 +552,11 @@ fn value_pattern_key(c: HChecker, pat: Node, et: str) -> str {
         return "str:" + pat.name;
     }
     if pat.label == "struct" {
-        let base: str = generic_base(et);
+        let mut bare_et: str = et;
+        if is_readonly(bare_et) {
+            bare_et = readonly_inner(bare_et);
+        }
+        let base: str = generic_base(bare_et);
         if pat.name != base {
             fail_at(pat.line, pat.col, "struct pattern '" + pat.name + "' does not match scrutinee of type " + et);
         }
@@ -583,7 +587,7 @@ fn value_pattern_key(c: HChecker, pat: Node, et: str) -> str {
             let mut ft: str = ft0;
             let tps: str = struct_tparams(c, base);
             if tps != "" {
-                let args: [str] = generic_args(et);
+                let args: [str] = generic_args(bare_et);
                 let tnames: [str] = split(tps, "~");
                 ft = substitute_type(ft0, tnames, args);
             }
@@ -603,7 +607,14 @@ fn value_pattern_key(c: HChecker, pat: Node, et: str) -> str {
 // True when the type names a struct (plain or a generic
 // instantiation, Top-500 #69).
 fn is_struct_type(c: HChecker, t: str) -> bool {
-    let base: str = generic_base(t);
+    let mut bare: str = t;
+    if is_readonly(bare) {
+        bare = readonly_inner(bare);
+    }
+    if is_mut_param(bare) {
+        bare = mut_inner(bare);
+    }
+    let base: str = generic_base(bare);
     let mut i: int = 0;
     while i < len(c.struct_names) {
         if c.struct_names[i] == base {
@@ -616,7 +627,7 @@ fn is_struct_type(c: HChecker, t: str) -> bool {
 
 // Render one value-pattern Arm for an error message (Top-500
 // #69), mirroring the Python checker's pattern_text.
-fn arm_pat_text(arm: Node) -> str {
+fn arm_pat_text(mut arm: Node) -> str {
     if arm.label == "lit_int" {
         return pat_int_str(arm.ival);
     }
@@ -712,20 +723,173 @@ fn mut_inner(t: str) -> str {
 }
 
 // Type a parameter binds as inside the callee (Python
-// readonly.param_binding_type): non-mut array params are
-// readonly views, mut params bind mutable, the variadic
-// pack binds mutable.
-fn param_binding_type(t: str, variadic: bool) -> str {
+// readonly.param_binding_type): non-mut array params and
+// plain struct params with a heap interior are readonly
+// views, mut params bind mutable, the variadic pack binds
+// mutable, and a heap-free struct binds plain (a value
+// copy whose writes are never caller-visible).
+fn param_binding_type(c: HChecker, t: str, variadic: bool) -> str {
     if is_mut_param(t) {
         return mut_inner(t);
     }
-    if variadic {
+    if variadic || is_readonly(t) {
         return t;
     }
     if is_array(t) {
         return "readonly " + t;
     }
+    if deepenable_struct(c, t) {
+        return "readonly " + t;
+    }
     return t;
+}
+
+// True when a value of type t transitively contains an
+// array (Python Checker._has_heap_interior): the only
+// interior a callee could write through a shared handle.
+// Strings are immutable and do not count.
+fn has_heap_interior(c: HChecker, t: str, seen: [str]) -> bool {
+    if t == "" || t == "?" || t == "void" || t == "range" || t == "str" {
+        return false;
+    }
+    let mut bare: str = t;
+    if is_readonly(bare) {
+        bare = readonly_inner(bare);
+    }
+    if is_mut_param(bare) {
+        bare = mut_inner(bare);
+    }
+    if is_array(bare) {
+        return true;
+    }
+    if is_tuple(bare) {
+        let elems: [str] = tuple_elems(bare);
+        let mut j: int = 0;
+        while j < len(elems) {
+            if has_heap_interior(c, elems[j], seen) {
+                return true;
+            }
+            j = j + 1;
+        }
+        return false;
+    }
+    let mut ni: int = 0;
+    while ni < len(c.nt_names) {
+        if c.nt_names[ni] == bare {
+            return has_heap_interior(c, c.nt_targets[ni], seen);
+        }
+        ni = ni + 1;
+    }
+    let mut i: int = 0;
+    while i < len(seen) {
+        if seen[i] == bare {
+            return false;
+        }
+        i = i + 1;
+    }
+    let mut s2: [str] = copy_arr(seen);
+    push(s2, bare);
+    let base: str = generic_base(bare);
+    let mut si: int = 0;
+    while si < len(c.struct_names) {
+        if c.struct_names[si] == base {
+            let tps: str = struct_tparams(c, base);
+            let mut names: [str] = [];
+            if tps != "" {
+                names = split(tps, "~");
+            }
+            let args: [str] = generic_args(bare);
+            if tps != "" && len(args) != len(names) {
+                return false;
+            }
+            if c.struct_fields[si] == "" {
+                return false;
+            }
+            let fields: [str] = split(c.struct_fields[si], "~");
+            let mut j: int = 0;
+            while j < len(fields) {
+                let kv: [str] = split(fields[j], ":");
+                if len(kv) == 2 {
+                    let mut ft: str = kv[1];
+                    if tps != "" {
+                        ft = substitute_type(ft, names, args);
+                    }
+                    if has_heap_interior(c, ft, s2) {
+                        return true;
+                    }
+                }
+                j = j + 1;
+            }
+            return false;
+        }
+        si = si + 1;
+    }
+    let mut ei: int = 0;
+    while ei < len(c.enum_names) {
+        if c.enum_names[ei] == base {
+            let mut tnames: [str] = [];
+            if c.enum_tparams[ei] != "" {
+                tnames = split(c.enum_tparams[ei], "~");
+            }
+            let args: [str] = generic_args(bare);
+            let vs: [str] = split(c.enum_variants[ei], "~");
+            let mut j: int = 0;
+            while j < len(vs) {
+                let kv: [str] = split(vs[j], ":");
+                if len(kv) == 2 && kv[1] != "" {
+                    let mut pt: str = kv[1];
+                    if len(tnames) > 0 && len(args) == len(tnames) {
+                        pt = substitute_type(pt, tnames, args);
+                    }
+                    if has_heap_interior(c, pt, s2) {
+                        return true;
+                    }
+                }
+                j = j + 1;
+            }
+            return false;
+        }
+        ei = ei + 1;
+    }
+    return false;
+}
+
+fn has_heap_interior_top(c: HChecker, t: str) -> bool {
+    let seen: [str] = [];
+    return has_heap_interior(c, t, seen);
+}
+
+// Struct type whose plain parameter binds readonly.
+fn deepenable_struct(c: HChecker, t: str) -> bool {
+    return is_struct_type(c, t) && has_heap_interior_top(c, t);
+}
+
+// The readonly view of an array/heap-struct type, else t
+// (Python readonly.deep_readonly).
+fn deep_readonly_type(c: HChecker, t: str) -> str {
+    if is_readonly(t) || is_mut_param(t) {
+        return t;
+    }
+    if is_array(t) {
+        return "readonly " + t;
+    }
+    if deepenable_struct(c, t) {
+        return "readonly " + t;
+    }
+    return t;
+}
+
+// Deep element type for value contexts (index, for): an
+// element array or heap struct retrieved from a readonly
+// view is itself readonly (Python checker_common.elem_type
+// with the struct predicate). elem_type stays the raw
+// type-manipulation form.
+fn elem_type_deep(c: HChecker, t: str) -> str {
+    if is_readonly(t) {
+        let et: str = elem_type_deep(c, readonly_inner(t));
+        return deep_readonly_type(c, et);
+    }
+    return elem_type(t);
 }
 
 // True when a value of type t needs the heap (Top-500 #39,
@@ -1201,7 +1365,7 @@ fn accepts_param(c: HChecker, got: str, want: str) -> bool {
     if is_mut_param(want) {
         return got == mut_inner(want);
     }
-    if is_array(want) && got == "readonly " + want {
+    if got == "readonly " + want && (is_array(want) || is_struct_type(c, want)) {
         return true;
     }
     return accepts(c, got, want);
@@ -1246,7 +1410,7 @@ fn matches_up_to_unknown(value: str, expected: str) -> bool {
 // Specific error when an integer literal does not fit an
 // expected fixed type, or "" (the caller falls back to its
 // generic mismatch message). (Python _literal_fit_msg.)
-fn literal_fit_msg(expr: Node, expected: str) -> str {
+fn literal_fit_msg(mut expr: Node, expected: str) -> str {
     if is_fixed_int(expected) {
         let v: [int] = int_literal_value(expr);
         if len(v) == 1 && !literal_fits_fixed(expr, expected) {
@@ -1387,7 +1551,7 @@ fn contains_sized(t: str) -> bool {
 // and expectations with no sized array anywhere return false
 // without raising — so this is a no-op for programs without
 // sized annotations (the whole 62-file slice-3 corpus has none).
-fn sized_literal_ok(c0: HChecker, expr: Node, expected: str) -> bool {
+fn sized_literal_ok(mut c0: HChecker, mut expr: Node, expected: str) -> bool {
     let mut c: HChecker = c0;
     if expr.kind != 29 {
         return false;
@@ -1549,8 +1713,33 @@ fn unify(tmpl: str, conc: str, names0: [str], types0: [str]) -> UOut {
         }
         return unify(readonly_inner(tmpl), inner, names0, types0);
     }
-    if is_readonly(conc) && is_array(tmpl) {
-        return unify(tmpl, readonly_inner(conc), names0, types0);
+    if is_readonly(conc) && !str_in_arr(tmpl, names0) {
+        // Non-mut array/struct parameter: readonly argument
+        // accepted. A type-param pattern binds the readonly
+        // type itself, so a generic identity cannot launder
+        // a view back to mutable. An array pattern [T] binds
+        // T to the deep-readonly element type (copy_arr of a
+        // readonly [Node] is [readonly Node]).
+        let inner_conc: str = readonly_inner(conc);
+        if is_array(tmpl) && is_array(inner_conc) {
+            let te: str = elem_type(tmpl);
+            let mut has_tp: bool = false;
+            let mut qi: int = 0;
+            while qi < len(names0) {
+                if ovl_type_abstract(te, [names0[qi]]) {
+                    has_tp = true;
+                }
+                qi = qi + 1;
+            }
+            if has_tp {
+                let mut elem: str = elem_type(inner_conc);
+                if is_array(elem) || (elem != "int" && elem != "float" && elem != "bool" && elem != "str" && elem != "range" && elem != "i8" && elem != "i16" && elem != "i32" && elem != "u8" && elem != "u16" && elem != "u32" && elem != "u64" && elem != "never" && elem != "void" && !is_tuple(elem) && !is_fn_type(elem)) {
+                    elem = "readonly " + elem;
+                }
+                return unify(te, elem, names0, types0);
+            }
+        }
+        return unify(tmpl, inner_conc, names0, types0);
     }
     let mut names: [str] = copy_arr(names0);
     let mut types: [str] = copy_arr(types0);
@@ -1663,7 +1852,7 @@ fn field_path(n: Node) -> str {
 
 // Root variable name of a Var/FieldAccess/Index/TupleIndex chain,
 // or "" for any other base.
-fn access_root(n: Node) -> str {
+fn access_root(mut n: Node) -> str {
     let mut cur: Node = n;
     while cur.kind == 32 || cur.kind == 36 || cur.kind == 37 {
         cur = cur.kids[0];
@@ -1672,6 +1861,69 @@ fn access_root(n: Node) -> str {
         return cur.name;
     }
     return "";
+}
+
+// Mut exclusivity (Python _check_mut_exclusivity): a mut
+// argument is exclusive — no other argument, and not the
+// receiver, may come from the same root variable. Only
+// place arguments have a root; present[i] false skips a
+// defaulted slot. Root identity is by name (one call
+// expression cannot see two bindings of one name).
+fn check_mut_exclusivity(labels: [str], types: [str], mut args: [Node], present: [bool], line: int, col: int, what: str, mut receiver: Node, has_receiver: bool) {
+    let mut plabels: [str] = [];
+    let mut proots: [str] = [];
+    let mut pmut: [bool] = [];
+    if has_receiver {
+        push(plabels, "the receiver");
+        push(proots, access_root(receiver));
+        push(pmut, false);
+    }
+    let mut i: int = 0;
+    while i < len(labels) {
+        if present[i] {
+            let mut expr: Node = args[i];
+            if expr.kind == 54 {
+                expr = expr.kids[0];
+            }
+            push(plabels, labels[i]);
+            push(proots, access_root(expr));
+            push(pmut, is_mut_param(types[i]));
+        }
+        i = i + 1;
+    }
+    let mut a: int = 0;
+    while a < len(plabels) {
+        if pmut[a] && proots[a] != "" {
+            let mut b: int = 0;
+            while b < len(plabels) {
+                if b != a && proots[b] == proots[a] {
+                    fail_at(line, col, "mut " + plabels[a] + " overlaps " + plabels[b] + " in " + what + ": both arguments come from '" + proots[a] + "', and a mut parameter is exclusive (pass a copy for one of them)");
+                }
+                b = b + 1;
+            }
+        }
+        a = a + 1;
+    }
+}
+
+// Exclusivity for a method-shaped call: receiver plus
+// argument-number labels (the hosted checker stores no
+// method parameter names; Python labels these the same).
+fn check_method_exclusivity(mut n: Node, types: [str]) {
+    let mut labels: [str] = [];
+    let mut args: [Node] = [];
+    let mut present: [bool] = [];
+    let mut i: int = 0;
+    while i < len(types) {
+        push(labels, "argument " + qasida_itoa(i + 1));
+        push(args, n.kids[i + 1]);
+        push(present, true);
+        i = i + 1;
+    }
+    let line0: int = n.line;
+    let col0: int = n.col;
+    let what0: str = "call to method '" + n.name + "'";
+    check_mut_exclusivity(labels, types, args, present, line0, col0, what0, n.kids[0], true);
 }
 
 fn generic_base(t: str) -> str {
@@ -1799,7 +2051,7 @@ struct ResOut {
     ok: bool;
 }
 
-fn try_resolve_empty(c0: HChecker, name: str, concrete: str) -> ResOut {
+fn try_resolve_empty(mut c0: HChecker, name: str, concrete: str) -> ResOut {
     let mut c: HChecker = c0;
     if !is_concrete_array(concrete) {
         return ResOut { c: c, ok: false };
@@ -1945,7 +2197,7 @@ fn lam_is_capture(c: HChecker, name: str) -> bool {
 // #101, CL-C2): the transitive chain nested lambdas need — an
 // inner lambda reads the value through the outer env. First-use
 // order within each frame.
-fn lam_record(c0: HChecker, name: str) -> HChecker {
+fn lam_record(mut c0: HChecker, name: str) -> HChecker {
     let mut c: HChecker = c0;
     let di: int = env_decl_index(c, name);
     if di < 0 {
@@ -1980,7 +2232,7 @@ fn lam_record(c0: HChecker, name: str) -> HChecker {
 }
 
 // Push a lambda frame (boundary = len(var_names) at entry).
-fn lam_push(c0: HChecker, boundary: int) -> HChecker {
+fn lam_push(mut c0: HChecker, boundary: int) -> HChecker {
     let mut c: HChecker = c0;
     push(c.lam_boundaries, boundary);
     push(c.lam_caps, "");
@@ -1988,18 +2240,18 @@ fn lam_push(c0: HChecker, boundary: int) -> HChecker {
 }
 
 // Pop the innermost lambda frame.
-fn lam_pop(c0: HChecker) -> HChecker {
+fn lam_pop(mut c0: HChecker) -> HChecker {
     let mut c: HChecker = c0;
     c.lam_boundaries = trunc_int(c.lam_boundaries, len(c.lam_boundaries) - 1);
     c.lam_caps = trunc_str(c.lam_caps, len(c.lam_caps) - 1);
     return c;
 }
 
-fn env_declare(c0: HChecker, name: str, typ: str) -> HChecker {
+fn env_declare(mut c0: HChecker, name: str, typ: str) -> HChecker {
     return env_declare_mut(c0, name, typ, false);
 }
 
-fn env_declare_mut(c0: HChecker, name: str, typ: str, mutable: bool) -> HChecker {
+fn env_declare_mut(mut c0: HChecker, name: str, typ: str, mutable: bool) -> HChecker {
     let mut c: HChecker = c0;
     push(c.var_names, name);
     push(c.var_types, typ);
@@ -2023,7 +2275,7 @@ fn env_is_mut(c: HChecker, name: str) -> bool {
 
 // A fresh binding is never moved or pinned, even when it shadows
 // an outer variable that was (move v2 / pin v1).
-fn env_revive(c0: HChecker, name: str) -> HChecker {
+fn env_revive(mut c0: HChecker, name: str) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = len(c.var_names) - 1;
     while i >= 0 {
@@ -2047,7 +2299,7 @@ fn env_revive(c0: HChecker, name: str) -> HChecker {
     return c;
 }
 
-fn env_set_pinned(c0: HChecker, name: str) -> HChecker {
+fn env_set_pinned(mut c0: HChecker, name: str) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = len(c.var_names) - 1;
     while i >= 0 {
@@ -2060,7 +2312,7 @@ fn env_set_pinned(c0: HChecker, name: str) -> HChecker {
     return c;
 }
 
-fn env_mark_moved(c0: HChecker, name: str) -> HChecker {
+fn env_mark_moved(mut c0: HChecker, name: str) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = len(c.var_names) - 1;
     while i >= 0 {
@@ -2145,7 +2397,7 @@ fn copy_int(a: [int]) -> [int] {
 // corrupted `before`. The tables (structs/enums/funcs) are
 // append-only during collect_defs and never written during body
 // checking, so they stay shared.
-fn checker_snapshot(c0: HChecker) -> HChecker {
+fn checker_snapshot(mut c0: HChecker) -> HChecker {
     let mut c: HChecker = c0;
     c.var_names = copy_str(c.var_names);
     c.var_types = copy_str(c.var_types);
@@ -2170,7 +2422,7 @@ fn checker_snapshot(c0: HChecker) -> HChecker {
 }
 
 // Drop all bindings added after `mark` (scope exit).
-fn env_restore(c0: HChecker, mark: int) -> HChecker {
+fn env_restore(mut c0: HChecker, mark: int) -> HChecker {
     let mut c: HChecker = c0;
     c.var_names = trunc_str(c.var_names, mark);
     c.var_types = trunc_str(c.var_types, mark);
@@ -2579,7 +2831,7 @@ fn ovl_original_name(mangled: str) -> str {
 
 // Parameter types / names / defaults / variadic marker of a
 // FuncDef node, for the rename pass.
-fn ovl_node_cand(name: str, n: Node) -> OvlCand {
+fn ovl_node_cand(name: str, mut n: Node) -> OvlCand {
     let sp: [str] = split_tparams(n.name);
     let mut tparams: [str] = [];
     if sp[1] != "" {
@@ -2672,7 +2924,7 @@ fn ovl_candidates(name: str, cands: [OvlCand]) -> str {
 // Duplicate identity / second main / extern in a set /
 // contracts on an overload / reserved marker / builtin
 // redefinition are named errors here, mirroring Python.
-fn ovl_rename_prog(prog: Node) -> Node {
+fn ovl_rename_prog(mut prog: Node) -> Node {
     let mut p: Node = prog;
     let mut i: int = 0;
     while i < len(p.kids) {
@@ -2847,7 +3099,7 @@ fn ovl_accepts(impls: [str], got: str, want: str) -> bool {
     return false;
 }
 
-fn ovl_sized_match(impls: [str], expr: Node, t: str, pt: str) -> bool {
+fn ovl_sized_match(impls: [str], mut expr: Node, t: str, pt: str) -> bool {
     if expr.kind != 29 {
         return false;
     }
@@ -2876,7 +3128,7 @@ fn ovl_sized_match(impls: [str], expr: Node, t: str, pt: str) -> bool {
     return true;
 }
 
-fn ovl_arg_matches(impls: [str], expr: Node, t: str, pt: str) -> bool {
+fn ovl_arg_matches(impls: [str], mut expr: Node, t: str, pt: str) -> bool {
     if t == pt {
         return true;
     }
@@ -2898,7 +3150,7 @@ fn ovl_arg_matches(impls: [str], expr: Node, t: str, pt: str) -> bool {
 // Resolve the call shape against one candidate (mirror of
 // checker.py _ovl_shape). supplied[j] is the kid index for
 // parameter j or -1; pack holds the variadic kid indices.
-fn ovl_shape(cand: OvlCand, kids: [Node]) -> OvlShape {
+fn ovl_shape(cand: OvlCand, mut kids: [Node]) -> OvlShape {
     let n: int = len(cand.params);
     let mut var_idx: int = -1;
     if cand.variadic != "" {
@@ -2952,7 +3204,7 @@ fn ovl_shape(cand: OvlCand, kids: [Node]) -> OvlShape {
 
 // Bindings for a generic candidate ("?" = unbound), or []
 // when unification fails. Concrete candidates return [].
-fn ovl_bindings(cand: OvlCand, kids: [Node], types: [str]) -> [str] {
+fn ovl_bindings(mut cand: OvlCand, mut kids: [Node], types: [str]) -> [str] {
     let shape: OvlShape = ovl_shape(cand, kids);
     if !shape.ok {
         return [];
@@ -2997,7 +3249,7 @@ fn ovl_bindings(cand: OvlCand, kids: [Node], types: [str]) -> [str] {
     return bound;
 }
 
-fn ovl_candidate_matches(impls: [str], cand: OvlCand, kids: [Node], types: [str]) -> bool {
+fn ovl_candidate_matches(impls: [str], mut cand: OvlCand, mut kids: [Node], types: [str]) -> bool {
     let shape: OvlShape = ovl_shape(cand, kids);
     if !shape.ok {
         return false;
@@ -3046,7 +3298,7 @@ fn ovl_candidate_matches(impls: [str], cand: OvlCand, kids: [Node], types: [str]
     return true;
 }
 
-fn ovl_match_indices(impls: [str], cands: [OvlCand], kids: [Node], types: [str]) -> [int] {
+fn ovl_match_indices(impls: [str], mut cands: [OvlCand], mut kids: [Node], types: [str]) -> [int] {
     let mut out: [int] = [];
     let mut i: int = 0;
     while i < len(cands) {
@@ -3061,7 +3313,7 @@ fn ovl_match_indices(impls: [str], cands: [OvlCand], kids: [Node], types: [str])
 // Record / look up the checker's chosen overload per call
 // site, for the error-set / effect / tail-call analyses
 // (they walk call nodes by original name).
-fn ovl_record(c0: HChecker, n: Node, mangled: str) -> HChecker {
+fn ovl_record(mut c0: HChecker, n: Node, mangled: str) -> HChecker {
     let mut c: HChecker = c0;
     let key: str = c.current_fn + "~" + qasida_itoa(n.line) + "~" + qasida_itoa(n.col) + "~" + n.name;
     if !str_in_arr(key, c.ovl_sites) {
@@ -3428,7 +3680,7 @@ fn op_arity(name: str) -> int {
 }
 
 // How many real methods share (struct, name) in prog.
-fn op_group_count(prog: Node, sname: str, mname: str) -> int {
+fn op_group_count(mut prog: Node, sname: str, mname: str) -> int {
     let mut count: int = 0;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -3450,7 +3702,7 @@ fn op_group_count(prog: Node, sname: str, mname: str) -> int {
 // Mangled name of one real method node: Struct__method,
 // or the extension mangling for an overloaded operator
 // group (Python parity).
-fn op_real_mangled(prog: Node, sname: str, m: Node) -> str {
+fn op_real_mangled(mut prog: Node, sname: str, m: Node) -> str {
     if op_arity(m.name) >= 0 && op_group_count(prog, sname, m.name) > 1 {
         return ext_mangle(sname, m.name, ext_node_params(m), []);
     }
@@ -3478,7 +3730,7 @@ fn op_real_mangled(prog: Node, sname: str, m: Node) -> str {
 // idempotent: a transformed program already carries the
 // specialised methods in its impl kids.
 
-fn td_clone(n: Node) -> Node {
+fn td_clone(mut n: Node) -> Node {
     let mut kids: [Node] = [];
     let mut i: int = 0;
     while i < len(n.kids) {
@@ -3490,7 +3742,7 @@ fn td_clone(n: Node) -> Node {
     return out;
 }
 
-fn td_has_real(prog: Node, kinds: [str], sname: str, mname: str) -> bool {
+fn td_has_real(mut prog: Node, kinds: [str], sname: str, mname: str) -> bool {
     let mut i: int = 0;
     while i < len(prog.kids) {
         let n: Node = prog.kids[i];
@@ -3508,7 +3760,7 @@ fn td_has_real(prog: Node, kinds: [str], sname: str, mname: str) -> bool {
     return false;
 }
 
-fn td_materialize_defaults(prog: Node, kinds: [str], real_keys0: [str]) -> [str] {
+fn td_materialize_defaults(mut prog: Node, kinds: [str], real_keys0: [str]) -> [str] {
     let mut real_keys: [str] = copy_arr(real_keys0);
     let mut c_struct: [str] = [];
     let mut c_name: [str] = [];
@@ -3616,7 +3868,7 @@ fn td_materialize_defaults(prog: Node, kinds: [str], real_keys0: [str]) -> [str]
 // pass sees the same validation).
 
 // "~"-joined embedded type names of one StructDef node.
-fn emb_node_enc(n: Node) -> str {
+fn emb_node_enc(mut n: Node) -> str {
     let mut enc: str = "";
     let mut j: int = 0;
     while j < len(n.kids) {
@@ -3770,7 +4022,7 @@ fn emb_cycle_walk(names: [str], embeds: [str], start: str, owner: str, chain: st
 // Validate every embed declaration (Python _validate_embeds
 // messages): named non-generic structs only, no duplicates,
 // no cycles.
-fn emb_validate_prog(prog: Node, struct_names: [str], struct_tparams: [str]) {
+fn emb_validate_prog(mut prog: Node, struct_names: [str], struct_tparams: [str]) {
     let mut embeds: [str] = [];
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -3841,7 +4093,7 @@ fn emb_validate_prog(prog: Node, struct_names: [str], struct_tparams: [str]) {
 // Rewrite extension impls into appended FuncDefs (see
 // header). Idempotent: a transformed program has no
 // extension impls left.
-fn ext_transform_prog(prog: Node) -> Node {
+fn ext_transform_prog(mut prog: Node) -> Node {
     let mut struct_names: [str] = [];
     let mut struct_tparams: [str] = [];
     let mut struct_files: [str] = [];
@@ -4004,7 +4256,7 @@ fn ext_transform_prog(prog: Node) -> Node {
 }
 
 
-fn collect_defs(c0: HChecker, prog: Node) -> HChecker {
+fn collect_defs(mut c0: HChecker, mut prog: Node) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -4695,7 +4947,7 @@ fn struct_tparams(c: HChecker, name: str) -> str {
 
 // Method calls: range builtins, opaque (trait) receivers,
 // and struct methods from impl blocks.
-fn check_method_call(c0: HChecker, n: Node) -> COut {
+fn check_method_call(mut c0: HChecker, mut n: Node) -> COut {
     let mut c: HChecker = c0;
     // Top-500 #111: a promoted method's receiver is the
     // embedded value, not the whole outer value, so the
@@ -4764,7 +5016,11 @@ fn check_method_call(c0: HChecker, n: Node) -> COut {
         }
         return check_sig_args(c, n, sig);
     }
-    return check_method_resolved(c, n, rt, [], "");
+    let mut bare_rt: str = rt;
+    if is_readonly(bare_rt) {
+        bare_rt = readonly_inner(bare_rt);
+    }
+    return check_method_resolved(c, n, bare_rt, [], "");
 }
 
 // Real + extension method resolution (#108), shared by
@@ -4807,7 +5063,7 @@ fn emb_check_receiver_moved(c: HChecker, n: Node, rt: str) {
     }
 }
 
-fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_shown: str) -> COut {
+fn check_method_resolved(mut c0: HChecker, mut n: Node, rt: str, pre_types: [str], op_shown: str) -> COut {
     let mut c: HChecker = c0;
     let mut prefix: str = "";
     if op_shown != "" {
@@ -4939,6 +5195,7 @@ fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_sh
             }
             wi = wi + 1;
         }
+        check_method_exclusivity(n, want);
         c = ovl_record(c, n, rt + "__" + n.name);
         return COut { c: c, typ: parts[1] };
     }
@@ -5001,6 +5258,7 @@ fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_sh
                 }
                 wi2 = wi2 + 1;
             }
+            check_method_exclusivity(n, want2);
             c = ovl_record(c, n, rt + "__" + n.name);
             return COut { c: c, typ: parts2[1] };
         }
@@ -5027,6 +5285,21 @@ fn check_method_resolved(c0: HChecker, n: Node, rt: str, pre_types: [str], op_sh
         fail_at(n.line, n.col, prefix + "call to method '" + n.name + "' on '" + rt + "' is ambiguous; matching methods: " + ext_cand_sigs(rt, n.name, matched, matched_real) + "; candidates: " + ext_cand_sigs(rt, n.name, cands, cand_is_real));
     }
     let chosen: OvlCand = cands[matches[0]];
+    let mut chosen_types: [str] = [];
+    let mut bound_pre: [str] = [];
+    if len(chosen.tparams) > 0 {
+        bound_pre = ovl_bindings(chosen, n.kids, arg_types);
+    }
+    let mut cti: int = 1;
+    while cti < len(chosen.params) {
+        let mut cpt: str = chosen.params[cti];
+        if len(bound_pre) > 0 {
+            cpt = substitute_type(cpt, chosen.tparams, bound_pre);
+        }
+        push(chosen_types, cpt);
+        cti = cti + 1;
+    }
+    check_method_exclusivity(n, chosen_types);
     c = ovl_record(c, n, chosen.mangled);
     if len(chosen.tparams) > 0 {
         let bound: [str] = ovl_bindings(chosen, n.kids, arg_types);
@@ -5350,7 +5623,7 @@ fn struct_has_any_method(c: HChecker, sname: str) -> bool {
 
 // Check a call's args against an encoded "params=>ret" sig
 // (params "~"-joined), returning the return type.
-fn check_sig_args(c0: HChecker, n: Node, sig: str) -> COut {
+fn check_sig_args(mut c0: HChecker, mut n: Node, sig: str) -> COut {
     let mut c: HChecker = c0;
     let parts: [str] = split(sig, "=>");
     if len(parts) != 2 {
@@ -5367,6 +5640,11 @@ fn check_sig_args(c0: HChecker, n: Node, sig: str) -> COut {
     if nargs != nwant {
         fail_at(n.line, n.col, "method '" + n.name + "' takes " + qasida_itoa(nwant) + " arguments, got " + qasida_itoa(nargs));
     }
+    let mut want_types: [str] = [];
+    if pstr != "" {
+        want_types = want;
+    }
+    check_method_exclusivity(n, want_types);
     let mut i: int = 1;
     while i < len(n.kids) {
         let a: COut = check_expr(c, n.kids[i]);
@@ -5386,7 +5664,7 @@ fn check_sig_args(c0: HChecker, n: Node, sig: str) -> COut {
 // the per-kind check without the gate (Python:
 // _check_expr_inner). Every other str expression goes
 // through check_expr and is still rejected freestanding.
-fn check_msg_expr(c0: HChecker, n: Node) -> COut {
+fn check_msg_expr(mut c0: HChecker, mut n: Node) -> COut {
     if n.kind == 27 {
         return check_expr_inner(c0, n);
     }
@@ -5399,7 +5677,7 @@ fn check_msg_expr(c0: HChecker, n: Node) -> COut {
 // function is the plain per-kind check; every recursive
 // call goes through this wrapper, exactly like Python's
 // check_expr calling _check_expr_inner.
-fn check_expr(c0: HChecker, n: Node) -> COut {
+fn check_expr(mut c0: HChecker, mut n: Node) -> COut {
     let out: COut = check_expr_inner(c0, n);
     if out.c.freestanding && heap_backed_top(out.c, out.typ) {
         fail_at(n.line, n.col, heap_error(n, out.typ));
@@ -5407,7 +5685,7 @@ fn check_expr(c0: HChecker, n: Node) -> COut {
     return out;
 }
 
-fn check_expr_inner(c0: HChecker, n: Node) -> COut {
+fn check_expr_inner(mut c0: HChecker, mut n: Node) -> COut {
     let mut c: HChecker = c0;
     // Top-500 #72: a NamedExpr reaching the checker means the
     // resolve pass did not desugar it (it is outside an
@@ -5580,7 +5858,11 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
         c = b.c;
         c.pinned_base_depth = c.pinned_base_depth - 1;
         c.field_base_depth = c.field_base_depth - 1;
-        let base: str = generic_base(b.typ);
+        let mut bare_bt: str = b.typ;
+        if is_readonly(bare_bt) {
+            bare_bt = readonly_inner(bare_bt);
+        }
+        let base: str = generic_base(bare_bt);
         let mut ft0: str = "";
         let mut promoted: bool = false;
         if struct_has_field(c, base, n.name) {
@@ -5616,7 +5898,7 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
         let mut ft: str = ft0;
         let tps: str = struct_tparams(c, base);
         if tps != "" && !promoted {
-            let args: [str] = generic_args(b.typ);
+            let args: [str] = generic_args(bare_bt);
             let names: [str] = split(tps, "~");
             ft = substitute_type(ft0, names, args);
         }
@@ -5625,6 +5907,11 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
             if root != "" && is_pinned(c, root) && c.pinned_write_root != root && is_owned_type(c, ft) {
                 fail_at(n.line, n.col, "use of pinned value '" + root + "' (pin forbids moving or copying it; change it in place through its fields or indexes)");
             }
+        }
+        if is_readonly(b.typ) {
+            // Deep readonly: an array/heap-struct field read
+            // through a readonly struct is itself readonly.
+            ft = deep_readonly_type(c, ft);
         }
         return COut { c: c, typ: ft };
     }
@@ -5671,7 +5958,7 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
                 fail_at(n.line, n.col, "use of pinned value '" + root + "' (pin forbids moving or copying it; change it in place through its fields or indexes)");
             }
         }
-        return COut { c: c, typ: elem_type(b.typ) };
+        return COut { c: c, typ: elem_type_deep(c, b.typ) };
     }
     if n.kind == 41 {
         // UnaryOp: name is the operator ("-", "!", "~").
@@ -5683,7 +5970,9 @@ fn check_expr_inner(c0: HChecker, n: Node) -> COut {
             }
             // Top-500 #109: unary - on a struct is neg.
             if op_is_struct(c, o.typ) {
-                return check_operator(c, "-", o.typ, "", n.kids[0], n.kids[0], n.line, n.col);
+                let oline0: int = n.line;
+                let ocol0: int = n.col;
+                return check_operator(c, "-", o.typ, "", n.kids[0], new_node(0, oline0, ocol0), oline0, ocol0);
             }
             let ukind: str = op_reject_kind(c, o.typ);
             if ukind != "" {
@@ -5992,7 +6281,7 @@ fn check_default_lit_node(enc: str, ln: int, cl: int) -> Node {
 // supplied twice, too many args in the #104 message shape,
 // missing required argument naming the parameter). Only
 // called when the call carries at least one NamedArg.
-fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required: int, var_idx: int, var_elem: str) -> [Node] {
+fn resolve_call_kids(mut n: Node, want: [str], pnames: [str], defs: str, n_required: int, var_idx: int, var_elem: str) -> [Node] {
     let mut supplied: [Node] = [];
     let mut i: int = 0;
     while i < len(want) {
@@ -6125,7 +6414,7 @@ fn resolve_call_kids(n: Node, want: [str], pnames: [str], defs: str, n_required:
 // args first, defaults filling any missing fixed slot — the
 // caller already checked the "at least R" arity, so a
 // missing required fixed param is unreachable here).
-fn bundle_variadic_kids(n: Node, want: [str], defs: str, var_idx: int, var_elem: str) -> [Node] {
+fn bundle_variadic_kids(mut n: Node, want: [str], defs: str, var_idx: int, var_elem: str) -> [Node] {
     let mut dent: [str] = [];
     if defs != "" {
         dent = split(defs, "~");
@@ -6170,7 +6459,7 @@ fn bundle_variadic_kids(n: Node, want: [str], defs: str, var_idx: int, var_elem:
 // it from the infer map. kids[first..] are the args: a Call
 // node has no callee kid (first 0), an IndirectCall node has
 // the callee at kids[0] (first 1).
-fn check_indirect_args(c0: HChecker, n: Node, fn_type: str, what: str, first: int) -> COut {
+fn check_indirect_args(mut c0: HChecker, mut n: Node, fn_type: str, what: str, first: int) -> COut {
     let mut c: HChecker = c0;
     // Top-500 #105: no parameter names exist on a fn type, so
     // a named argument here cannot be resolved.
@@ -6209,11 +6498,25 @@ fn check_indirect_args(c0: HChecker, n: Node, fn_type: str, what: str, first: in
         }
         j = j + 1;
     }
+    let mut ilabels: [str] = [];
+    let mut iargs: [Node] = [];
+    let mut ipresent: [bool] = [];
+    let mut ii: int = 0;
+    while ii < len(params) {
+        push(ilabels, "argument " + qasida_itoa(ii + 1));
+        push(iargs, n.kids[first + ii]);
+        push(ipresent, true);
+        ii = ii + 1;
+    }
+    let iline: int = n.line;
+    let icol: int = n.col;
+    let iwhat: str = "call to " + what;
+    check_mut_exclusivity(ilabels, params, iargs, ipresent, iline, icol, iwhat, n, false);
     return COut { c: c, typ: ret };
 }
 
 // handlers[i](x): the callee must be a fn value (FN-C2).
-fn check_indirect_call(c0: HChecker, n: Node) -> COut {
+fn check_indirect_call(mut c0: HChecker, mut n: Node) -> COut {
     let mut c: HChecker = c0;
     let callee: COut = check_expr(c, n.kids[0]);
     c = callee.c;
@@ -6310,7 +6613,7 @@ fn hc_snapshot_safe(c: HChecker, t: str, seen: str) -> bool {
 // wins; zero / 2+ matches are errors listing every
 // candidate. The chosen mangled name is recorded for the
 // analyses; infer/codegen re-resolve from the tables.
-fn check_overload_call(c0: HChecker, n: Node, cands: [OvlCand]) -> COut {
+fn check_overload_call(mut c0: HChecker, mut n: Node, mut cands: [OvlCand]) -> COut {
     let mut c: HChecker = c0;
     let name: str = n.name;
     let mut seen_named: bool = false;
@@ -6357,6 +6660,47 @@ fn check_overload_call(c0: HChecker, n: Node, cands: [OvlCand]) -> COut {
     }
     let cand: OvlCand = cands[matches[0]];
     let shape: OvlShape = ovl_shape(cand, n.kids);
+    let mut excl_bound: [str] = [];
+    if len(cand.tparams) > 0 {
+        excl_bound = ovl_bindings(cand, n.kids, types);
+    }
+    let mut olabels: [str] = [];
+    let mut otypes: [str] = [];
+    let mut oargs: [Node] = [];
+    let mut opresent: [bool] = [];
+    let mut oj: int = 0;
+    while oj < len(cand.params) {
+        let mut opn: str = "";
+        if oj < len(cand.pnames) {
+            opn = cand.pnames[oj];
+        }
+        push(olabels, "parameter '" + opn + "'");
+        let mut opt: str = cand.params[oj];
+        if len(excl_bound) > 0 {
+            opt = substitute_type(opt, cand.tparams, excl_bound);
+        }
+        push(otypes, opt);
+        if shape.supplied[oj] >= 0 {
+            push(oargs, n.kids[shape.supplied[oj]]);
+            push(opresent, true);
+        } else {
+            push(oargs, n);
+            push(opresent, false);
+        }
+        oj = oj + 1;
+    }
+    let mut ok2: int = 0;
+    while ok2 < len(shape.pack) {
+        push(olabels, "a variadic argument");
+        push(otypes, cand.variadic);
+        push(oargs, n.kids[shape.pack[ok2]]);
+        push(opresent, true);
+        ok2 = ok2 + 1;
+    }
+    let oline: int = n.line;
+    let ocol: int = n.col;
+    let owhat: str = "call to '" + name + "'";
+    check_mut_exclusivity(olabels, otypes, oargs, opresent, oline, ocol, owhat, n, false);
     let mut bound: [str] = [];
     if len(cand.tparams) > 0 {
         bound = ovl_bindings(cand, n.kids, types);
@@ -6444,7 +6788,7 @@ fn ovl_expr_abstract(n: Node, names: [str], typs: [str], tparams: [str]) -> bool
     return false;
 }
 
-fn ovl_scan_generic(c: HChecker, n: Node, names: [str], typs: [str], tparams: [str]) {
+fn ovl_scan_generic(c: HChecker, mut n: Node, names: [str], typs: [str], tparams: [str]) {
     if n.kind == 35 {
         let cands: [OvlCand] = ovl_cands_checker(c, n.name);
         if len(cands) > 0 {
@@ -6469,7 +6813,7 @@ fn ovl_scan_generic(c: HChecker, n: Node, names: [str], typs: [str], tparams: [s
     }
 }
 
-fn ovl_check_generic_body(c: HChecker, fn_node: Node, tparams: [str]) {
+fn ovl_check_generic_body(c: HChecker, mut fn_node: Node, tparams: [str]) {
     let mut names: [str] = [];
     let mut typs: [str] = [];
     let mut i: int = 0;
@@ -6486,7 +6830,7 @@ fn ovl_check_generic_body(c: HChecker, fn_node: Node, tparams: [str]) {
     }
 }
 
-fn check_call(c0: HChecker, n: Node) -> COut {
+fn check_call(mut c0: HChecker, mut n: Node) -> COut {
     let mut c: HChecker = c0;
     if n.name == "old" {
         // Old/new v1 (checker.py check_call mirror).
@@ -6731,6 +7075,54 @@ fn check_call(c0: HChecker, n: Node) -> COut {
             q = q + 1;
         }
     }
+    // Mut exclusivity on the resolved slots (Python checks
+    // before the argument loop; rkids aligns with want, the
+    // variadic pack slot expands to its elements, a spread
+    // pack is one place, defaulted slots are absent).
+    let pnames_all: [str] = func_param_names(c, n.name);
+    let mut clabels: [str] = [];
+    let mut ctypes: [str] = [];
+    let mut cargs: [Node] = [];
+    let mut cpresent: [bool] = [];
+    let mut cj: int = 0;
+    while cj < len(want) {
+        let mut cpn: str = "";
+        if cj < len(pnames_all) {
+            cpn = pnames_all[cj];
+        }
+        if var_idx >= 0 && cj == var_idx {
+            if cj < len(rkids) && rkids[cj].kind == 29 {
+                let mut ce: int = 0;
+                while ce < len(rkids[cj].kids) {
+                    push(clabels, "a variadic argument");
+                    push(ctypes, var_elem);
+                    push(cargs, rkids[cj].kids[ce]);
+                    push(cpresent, true);
+                    ce = ce + 1;
+                }
+            } else if cj < len(rkids) {
+                push(clabels, "parameter '" + cpn + "'");
+                push(ctypes, want[cj]);
+                push(cargs, rkids[cj]);
+                push(cpresent, true);
+            }
+        } else {
+            push(clabels, "parameter '" + cpn + "'");
+            push(ctypes, want[cj]);
+            if cj < len(rkids) {
+                push(cargs, rkids[cj]);
+                push(cpresent, true);
+            } else {
+                push(cargs, n);
+                push(cpresent, false);
+            }
+        }
+        cj = cj + 1;
+    }
+    let cline: int = n.line;
+    let ccol: int = n.col;
+    let cwhat: str = "call to '" + n.name + "'";
+    check_mut_exclusivity(clabels, ctypes, cargs, cpresent, cline, ccol, cwhat, n, false);
     let mut j: int = 0;
     while j < len(rkids) {
         if var_idx >= 0 && j == var_idx {
@@ -6888,7 +7280,7 @@ fn check_call(c0: HChecker, n: Node) -> COut {
 
 // Check each arg of a call against the expected types
 // (in order), returning the updated checker.
-fn expect_args(c0: HChecker, n: Node, want: [str]) -> HChecker {
+fn expect_args(mut c0: HChecker, mut n: Node, want: [str]) -> HChecker {
     let mut c: HChecker = c0;
     if len(n.kids) != len(want) {
         fail_at(n.line, n.col, "'" + n.name + "' takes " + qasida_itoa(len(want)) + " argument(s), got " + qasida_itoa(len(n.kids)));
@@ -6912,7 +7304,7 @@ fn expect_args(c0: HChecker, n: Node, want: [str]) -> HChecker {
 // peek32, trim, parallel_dot, parallel_matmul, http_*,
 // mmap_open). Python compares arg types with plain != (no
 // accepts() coercion) for builtins.
-fn expect_builtin_msg(c0: HChecker, n: Node, want: [str], msg: str) -> HChecker {
+fn expect_builtin_msg(mut c0: HChecker, mut n: Node, want: [str], msg: str) -> HChecker {
     let mut c: HChecker = c0;
     if len(n.kids) != len(want) {
         fail_at(n.line, n.col, msg);
@@ -6933,7 +7325,7 @@ fn expect_builtin_msg(c0: HChecker, n: Node, want: [str], msg: str) -> HChecker 
 // (Python's two-message builtins: pow, wrapping_add/sub/mul,
 // ecall, ecall3, write_file, split, starts_with/ends_with,
 // mmap_get, mmap_grow, mmap_get32).
-fn expect_builtin_msgs(c0: HChecker, n: Node, want: [str], arity_msg: str, type_msg: str) -> HChecker {
+fn expect_builtin_msgs(mut c0: HChecker, mut n: Node, want: [str], arity_msg: str, type_msg: str) -> HChecker {
     let mut c: HChecker = c0;
     if len(n.kids) != len(want) {
         fail_at(n.line, n.col, arity_msg);
@@ -6950,7 +7342,7 @@ fn expect_builtin_msgs(c0: HChecker, n: Node, want: [str], arity_msg: str, type_
     return c;
 }
 
-fn check_builtin_call(c0: HChecker, n: Node) -> COut {
+fn check_builtin_call(mut c0: HChecker, mut n: Node) -> COut {
     let mut c: HChecker = c0;
     // A small set of builtins with known signatures.
     if n.name == "len" {
@@ -7689,7 +8081,7 @@ fn op_reject_kind(c: HChecker, t: str) -> str {
 // the operand nodes. The chosen callee is recorded under
 // both the synthetic method node and the operator node so
 // error-set/effect walkers can join it.
-fn check_operator(c0: HChecker, op: str, lt: str, rt: str, ln: Node, rn: Node, line: int, col: int) -> COut {
+fn check_operator(mut c0: HChecker, op: str, lt: str, rt: str, mut ln: Node, mut rn: Node, line: int, col: int) -> COut {
     let mut c: HChecker = c0;
     if c.contract_clause != "" {
         fail_at(line, col, "operator methods are not supported in contract clauses in v1 (clauses must be pure; compare the fields instead)");
@@ -7746,7 +8138,7 @@ fn check_operator(c0: HChecker, op: str, lt: str, rt: str, ln: Node, rn: Node, l
 // when the literal is present but out of range — or when the
 // operator takes no adapted result (mirroring Python, which
 // raises "does not fit" there too).
-fn binop_adapt(op: str, lt: str, rt: str, left: Node, right: Node) -> str {
+fn binop_adapt(op: str, lt: str, rt: str, mut left: Node, mut right: Node) -> str {
     if lt != rt && op != "<<" && op != ">>" {
         if is_fixed_int(lt) {
             let lv: [int] = int_literal_value(right);
@@ -7785,7 +8177,7 @@ fn binop_adapt(op: str, lt: str, rt: str, left: Node, right: Node) -> str {
 // Pure in the operand TYPES: lt/rt are the checked types, ln/rn
 // the operand nodes (for the literal-fit adaptation), line/col
 // the BinOp node's position for errors.
-fn binop_combine(c0: HChecker, op: str, lt: str, rt: str, ln: Node, rn: Node, line: int, col: int) -> COut {
+fn binop_combine(mut c0: HChecker, op: str, lt: str, rt: str, mut ln: Node, mut rn: Node, line: int, col: int) -> COut {
     let mut c: HChecker = c0;
     let adapted: str = binop_adapt(op, lt, rt, ln, rn);
     if adapted != "" {
@@ -7887,7 +8279,7 @@ fn binop_combine(c0: HChecker, op: str, lt: str, rt: str, ln: Node, rn: Node, li
     return COut { c: c, typ: "?" };
 }
 
-fn check_binop(c0: HChecker, n: Node) -> COut {
+fn check_binop(mut c0: HChecker, mut n: Node) -> COut {
     let mut c: HChecker = c0;
     // Flatten a left-nested BinOp spine into an iterative loop.
     // A chain of N terms recursed N deep through check_expr /
@@ -7938,7 +8330,7 @@ fn check_binop(c0: HChecker, n: Node) -> COut {
 // through the branch. Names declared only inside a branch are
 // out of scope after the join and must not poison a later
 // redeclaration, so only names visible in `before` are joined.
-fn join_moved(before: HChecker, results: [HChecker]) -> HChecker {
+fn join_moved(mut before: HChecker, mut results: [HChecker]) -> HChecker {
     // Snapshot: this function writes var_moved/var_pinned in
     // place, which would corrupt the caller's `before` (shared
     // arrays) if it were used directly.
@@ -8036,7 +8428,7 @@ fn env_has_since(c: HChecker, name: str, mark: int) -> bool {
 
 // Statement-only builtins: pin, assert, print/println, fail, fail_compile, eprintln.
 // Called from ExprStmt when the call names one of these.
-fn check_stmt_builtin(c0: HChecker, n: Node) -> HChecker {
+fn check_stmt_builtin(mut c0: HChecker, mut n: Node) -> HChecker {
     let mut c: HChecker = c0;
     // Top-500 #105: named arguments are only supported for user
     // functions in v1 — the checker has no parameter names to
@@ -8300,7 +8692,7 @@ fn check_stmt_builtin(c0: HChecker, n: Node) -> HChecker {
     return c;
 }
 
-fn check_stmt(c0: HChecker, n: Node) -> HChecker {
+fn check_stmt(mut c0: HChecker, mut n: Node) -> HChecker {
     let mut c: HChecker = c0;
     if n.kind == 52 {
         // Top-500 #74: unreachable — resolve_generators_prog in
@@ -8404,8 +8796,10 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
             if !hc_valid_type(c, n.sval, []) || n.sval == "void" {
                 fail_at(n.line, n.col, "unknown type '" + n.sval + "'" + suggest(n.sval, type_name_cands(c)));
             }
-            if !accepts(c, t, n.sval) && !sized_literal_ok(c, n.kids[0], n.sval) && !literal_fits_fixed(n.kids[0], n.sval) {
-                let fit_msg: str = literal_fit_msg(n.kids[0], n.sval);
+            let sval0: str = n.sval;
+            if !accepts(c, t, sval0) && !sized_literal_ok(c, n.kids[0], sval0) && !literal_fits_fixed(n.kids[0], sval0) {
+                let sval1: str = n.sval;
+                let fit_msg: str = literal_fit_msg(n.kids[0], sval1);
                 if fit_msg != "" {
                     fail_at(n.line, n.col, fit_msg);
                 }
@@ -8567,6 +8961,44 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
         if node.kind != 34 {
             fail_at(n.line, n.col, "field assignment target must start from a variable");
         }
+        // Deep readonly: assigning a field of (or through) a
+        // readonly struct view rejects with the readonly
+        // message, not the immutable-variable one. Walk the
+        // chain types (root type, then each field but the
+        // last, deepening through readonly); a promoted
+        // field stops the walk.
+        let mut chain_names: [str] = [];
+        let mut walk_node: Node = n.kids[0];
+        while walk_node.kind == 32 {
+            push(chain_names, walk_node.name);
+            walk_node = walk_node.kids[0];
+        }
+        let mut cur_t: str = env_type_raw(c, node.name);
+        let mut ci: int = len(chain_names) - 1;
+        while ci >= 1 && cur_t != "" {
+            let mut bare_cur: str = cur_t;
+            if is_readonly(bare_cur) {
+                bare_cur = readonly_inner(bare_cur);
+            }
+            let cbase: str = generic_base(bare_cur);
+            if !struct_has_field(c, cbase, chain_names[ci]) {
+                cur_t = "";
+            } else {
+                let mut nft: str = struct_field_type(c, cbase, chain_names[ci], n.line, n.col);
+                let ctps: str = struct_tparams(c, cbase);
+                if ctps != "" {
+                    nft = substitute_type(nft, split(ctps, "~"), generic_args(bare_cur));
+                }
+                if is_readonly(cur_t) {
+                    nft = deep_readonly_type(c, nft);
+                }
+                cur_t = nft;
+            }
+            ci = ci - 1;
+        }
+        if cur_t != "" && is_readonly(cur_t) {
+            fail_at(n.line, n.col, "cannot assign through a readonly view " + cur_t + " (declare the parameter mut to write through it)");
+        }
         if !env_is_mut(c, node.name) {
             fail_at(n.line, n.col, "cannot assign to a field of immutable variable '" + node.name + "' (declare it with 'let mut')");
         }
@@ -8693,7 +9125,7 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
         let mark: int = len(c.var_names);
         let mut vt: str = "int";
         if is_array(it_typ) {
-            vt = elem_type(r.typ);
+            vt = elem_type_deep(c, r.typ);
         }
         c = env_declare(c, n.name, vt);
         push(c.loop_vars, n.name);
@@ -8767,15 +9199,17 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
         // function resolves it to the return type.
         let mut vt: str = v.typ;
         if n.kids[0].kind == 34 {
-            let rr: ResOut = try_resolve_empty(c, n.kids[0].name, c.ret_type);
+            let rtype0: str = c.ret_type;
+            let rr: ResOut = try_resolve_empty(c, n.kids[0].name, rtype0);
             c = rr.c;
             if rr.ok {
                 vt = c.ret_type;
             }
         }
         vt = fill_placeholder(vt, c.ret_type);
-        if !accepts(c, vt, c.ret_type) && !sized_literal_ok(c, n.kids[0], c.ret_type) && !literal_fits_fixed(n.kids[0], c.ret_type) {
-            let fit_msg: str = literal_fit_msg(n.kids[0], c.ret_type);
+        let rtype1: str = c.ret_type;
+        if !accepts(c, vt, rtype1) && !sized_literal_ok(c, n.kids[0], rtype1) && !literal_fits_fixed(n.kids[0], rtype1) {
+            let fit_msg: str = literal_fit_msg(n.kids[0], rtype1);
             if fit_msg != "" {
                 fail_at(n.line, n.col, fit_msg);
             }
@@ -8926,7 +9360,11 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
         // unless both literals appear. Value matches skip the #50
         // ES verdict entirely (no pending-match record; the
         // verdict walk only fires for enum scrutinees).
-        let base0: str = generic_base(et.typ);
+        let mut bare_et2: str = et.typ;
+        if is_readonly(bare_et2) {
+            bare_et2 = readonly_inner(bare_et2);
+        }
+        let base0: str = generic_base(bare_et2);
         if et.typ == "int" || et.typ == "bool" || et.typ == "str" || is_struct_type(c, et.typ) {
             let before: HChecker = checker_snapshot(c);
             let mut seen: [str] = [];
@@ -8975,9 +9413,12 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
                             let mut ft: str = ft0;
                             let tps: str = struct_tparams(c, base0);
                             if tps != "" {
-                                let args: [str] = generic_args(et.typ);
+                                let args: [str] = generic_args(bare_et2);
                                 let tnames: [str] = split(tps, "~");
                                 ft = substitute_type(ft0, tnames, args);
+                            }
+                            if is_readonly(et.typ) {
+                                ft = deep_readonly_type(c, ft);
                             }
                             c = env_declare(c, fp.sval, ft);
                         }
@@ -9240,7 +9681,7 @@ fn check_stmt(c0: HChecker, n: Node) -> HChecker {
     return c;
 }
 
-fn check_block(c0: HChecker, n: Node) -> HChecker {
+fn check_block(mut c0: HChecker, mut n: Node) -> HChecker {
     let mut c: HChecker = c0;
     // Top-500 #494: scope mark for same-scope rebind detection
     // (the Let handler reads the top mark; balanced here, so
@@ -9379,7 +9820,7 @@ fn body_diverges(c: HChecker, body: Node) -> bool {
     return false;
 }
 
-fn check_lambda(c0: HChecker, n: Node) -> COut {
+fn check_lambda(mut c0: HChecker, mut n: Node) -> COut {
     // Lambda expression (Top-500 #101, CL-C1). Node kind 47:
     // kids are Param nodes (kind 43, name + sval) then the body
     // Block; sval is the return type ("void" when `-> R` is
@@ -9430,7 +9871,7 @@ fn check_lambda(c0: HChecker, n: Node) -> COut {
     c = lam_push(c, mark);
     let mut pi: int = 0;
     while pi < len(pnames) {
-        c = env_declare(c, pnames[pi], param_binding_type(params[pi], false));
+        c = env_declare(c, pnames[pi], param_binding_type(c, params[pi], false));
         pi = pi + 1;
     }
     if infer_ret {
@@ -9569,7 +10010,7 @@ fn check_lambda(c0: HChecker, n: Node) -> COut {
     return COut { c: c, typ: ft };
 }
 
-fn check_func(c0: HChecker, fn_node: Node, file: str) -> HChecker {
+fn check_func(mut c0: HChecker, mut fn_node: Node, file: str) -> HChecker {
     let mut c: HChecker = c0;
     // Top-500 #48: the file this function was defined in, for
     // try_call's module boundary (passed in by check_program,
@@ -9718,7 +10159,7 @@ fn check_func(c0: HChecker, fn_node: Node, file: str) -> HChecker {
             if is_c_keyword(k.name) {
                 fail_at(fn_node.line, fn_node.col, "'" + k.name + "' is a C keyword and cannot be used as a parameter name; rename it");
             }
-            c = env_declare(c, k.name, param_binding_type(k.sval, k.bval));
+            c = env_declare(c, k.name, param_binding_type(c, k.sval, k.bval));
         }
         i = i + 1;
     }
@@ -9998,7 +10439,7 @@ fn alias_expand_type(names: [str], targets: [str], t: str, line: int, col: int) 
 // the alias target is a bare struct name). AliasDefs themselves
 // are left as written (the table already holds their resolved
 // targets); everything else recurses into kids.
-fn expand_alias_node(n: Node, names: [str], targets: [str]) -> Node {
+fn expand_alias_node(mut n: Node, names: [str], targets: [str]) -> Node {
     let mut kids: [Node] = [];
     let mut i: int = 0;
     while i < len(n.kids) {
@@ -10040,7 +10481,7 @@ fn expand_alias_node(n: Node, names: [str], targets: [str]) -> Node {
 // with Python's messages) and return the program with every type
 // spelling expanded; the program is returned unchanged when it
 // declares no aliases.
-fn expand_aliases_prog(prog: Node) -> Node {
+fn expand_aliases_prog(mut prog: Node) -> Node {
     let mut names: [str] = [];
     let mut raw: [str] = [];
     let mut lines: [int] = [];
@@ -10156,7 +10597,10 @@ fn opaque_trait(t: str) -> str {
 fn hc_valid_type(c: HChecker, t: str, tparams: [str]) -> bool {
     if is_mut_param(t) {
         let inner: str = mut_inner(t);
-        return is_array(inner) && hc_valid_type(c, inner, tparams);
+        if is_readonly(inner) || is_mut_param(inner) {
+            return false;
+        }
+        return (is_array(inner) || is_struct_type(c, inner)) && hc_valid_type(c, inner, tparams);
     }
     if alias_is_scalar(t) {
         return true;
@@ -10232,10 +10676,10 @@ fn hc_valid_type(c: HChecker, t: str, tparams: [str]) -> bool {
     }
     if is_readonly(t) {
         let inner: str = readonly_inner(t);
-        if is_readonly(inner) {
+        if is_readonly(inner) || is_mut_param(inner) {
             return false;
         }
-        if !starts_with(inner, "[") || substr(inner, len(inner) - 1, 1) != "]" {
+        if !is_array(inner) && !is_struct_type(c, inner) {
             return false;
         }
         return hc_valid_type(c, inner, tparams);
@@ -10633,7 +11077,7 @@ fn es_get_set(c: HChecker, name: str, kind: str) -> str {
     return "";
 }
 
-fn es_put_set(c0: HChecker, name: str, kind: str, enm: str, set: str) -> HChecker {
+fn es_put_set(mut c0: HChecker, name: str, kind: str, enm: str, set: str) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = 0;
     while i < len(c.es_names) {
@@ -10723,7 +11167,7 @@ fn es_loc_lookup(c: HChecker, name: str) -> ESExpr {
     return ESExpr { typ: "", kind: "", enm: "", set: "" };
 }
 
-fn es_loc_bind(c0: HChecker, name: str, e: ESExpr) -> HChecker {
+fn es_loc_bind(mut c0: HChecker, name: str, e: ESExpr) -> HChecker {
     let mut c: HChecker = c0;
     push(c.es_loc_names, name);
     push(c.es_loc_typs, e.typ);
@@ -10735,7 +11179,7 @@ fn es_loc_bind(c0: HChecker, name: str, e: ESExpr) -> HChecker {
 
 // Reassignment unions the new set into the local (ES-C3: sets
 // only grow within a body). A kind/enum change widens to TOP.
-fn es_loc_assign_union(c0: HChecker, name: str, e: ESExpr) -> HChecker {
+fn es_loc_assign_union(mut c0: HChecker, name: str, e: ESExpr) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = len(c.es_loc_names) - 1;
     while i >= 0 {
@@ -10754,13 +11198,13 @@ fn es_loc_assign_union(c0: HChecker, name: str, e: ESExpr) -> HChecker {
     return c;
 }
 
-fn es_push_scope(c0: HChecker) -> HChecker {
+fn es_push_scope(mut c0: HChecker) -> HChecker {
     let mut c: HChecker = c0;
     push(c.es_marks, len(c.es_loc_names));
     return c;
 }
 
-fn es_pop_scope(c0: HChecker) -> HChecker {
+fn es_pop_scope(mut c0: HChecker) -> HChecker {
     let mut c: HChecker = c0;
     let mark: int = c.es_marks[len(c.es_marks) - 1];
     c.es_loc_names = trunc_str(c.es_loc_names, mark);
@@ -10776,7 +11220,7 @@ fn es_pop_scope(c0: HChecker) -> HChecker {
 // are unshared, so index writes inside the arm cannot corrupt
 // the `before` snapshot (index assignment writes through a shared
 // buffer; push is copy-on-write and needs no copy).
-fn es_arm_start(c: HChecker) -> HChecker {
+fn es_arm_start(mut c: HChecker) -> HChecker {
     let mut out: HChecker = c;
     out.es_loc_names = copy_str(c.es_loc_names);
     out.es_loc_typs = copy_str(c.es_loc_typs);
@@ -10793,7 +11237,7 @@ fn es_arm_start(c: HChecker) -> HChecker {
 // bare-enum return. A function returns one type, so at most one
 // is live; both enums are "" for a non-set-bearing return.
 
-fn es_acc_add_error(c0: HChecker, enm: str, set: str) -> HChecker {
+fn es_acc_add_error(mut c0: HChecker, enm: str, set: str) -> HChecker {
     let mut c: HChecker = c0;
     if c.es_acc_err_enum == "" {
         return c;
@@ -10806,7 +11250,7 @@ fn es_acc_add_error(c0: HChecker, enm: str, set: str) -> HChecker {
     return c;
 }
 
-fn es_acc_add_return(c0: HChecker, e: ESExpr) -> HChecker {
+fn es_acc_add_return(mut c0: HChecker, e: ESExpr) -> HChecker {
     let mut c: HChecker = c0;
     if c.es_acc_err_enum != "" {
         if e.kind == "result" && e.enm == c.es_acc_err_enum {
@@ -10852,7 +11296,7 @@ fn es_local_for_ann(c: HChecker, ann: str, e: ESExpr) -> ESExpr {
 // return/store of such a value in a set-bearing position falls
 // back to TOP of the enclosing/declared enum (sound).
 
-fn es_expr(c0: HChecker, n: Node) -> ESOut {
+fn es_expr(mut c0: HChecker, mut n: Node) -> ESOut {
     let mut c: HChecker = c0;
     if n.kind == 34 {
         // Bare name: a local, a bare enum variant, or a fn value.
@@ -10976,7 +11420,7 @@ fn es_expr(c0: HChecker, n: Node) -> ESOut {
     return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
 }
 
-fn es_call(c0: HChecker, n: Node) -> ESOut {
+fn es_call(mut c0: HChecker, mut n: Node) -> ESOut {
     let mut c: HChecker = c0;
     // Variant construction first (mirrors check_call order).
     let ven: str = enum_of_variant(c, n.name);
@@ -11082,7 +11526,7 @@ fn es_call(c0: HChecker, n: Node) -> ESOut {
     return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
 }
 
-fn es_structlit(c0: HChecker, n: Node) -> ESOut {
+fn es_structlit(mut c0: HChecker, mut n: Node) -> ESOut {
     let mut c: HChecker = c0;
     // kids are StructField nodes (kind 44): name = field, kids[0]
     // = value. The error field's enum tag is the concrete E (the
@@ -11126,7 +11570,7 @@ fn es_structlit(c0: HChecker, n: Node) -> ESOut {
     return ESOut { c: c, e: ESExpr { typ: "Result", kind: "result", enm: e, set: "TOP" } };
 }
 
-fn es_fieldaccess(c0: HChecker, n: Node) -> ESOut {
+fn es_fieldaccess(mut c0: HChecker, mut n: Node) -> ESOut {
     let mut c: HChecker = c0;
     let b: ESOut = es_expr(c, n.kids[0]);
     c = b.c;
@@ -11161,7 +11605,7 @@ fn es_fieldaccess(c0: HChecker, n: Node) -> ESOut {
     return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
 }
 
-fn es_methodcall(c0: HChecker, n: Node) -> ESOut {
+fn es_methodcall(mut c0: HChecker, mut n: Node) -> ESOut {
     let mut c: HChecker = c0;
     let b: ESOut = es_expr(c, n.kids[0]);
     c = b.c;
@@ -11220,7 +11664,7 @@ fn es_methodcall(c0: HChecker, n: Node) -> ESOut {
     return ESOut { c: c, e: ESExpr { typ: ret, kind: "other", enm: "", set: "TOP" } };
 }
 
-fn es_indirectcall(c0: HChecker, n: Node) -> ESOut {
+fn es_indirectcall(mut c0: HChecker, mut n: Node) -> ESOut {
     let mut c: HChecker = c0;
     let cal: ESOut = es_expr(c, n.kids[0]);
     c = cal.c;
@@ -11242,7 +11686,7 @@ fn es_indirectcall(c0: HChecker, n: Node) -> ESOut {
 
 // ---------- statement walker ----------
 
-fn es_walk_block(c0: HChecker, block: Node) -> HChecker {
+fn es_walk_block(mut c0: HChecker, mut block: Node) -> HChecker {
     let mut c: HChecker = c0;
     c = es_push_scope(c);
     let mut i: int = 0;
@@ -11260,7 +11704,7 @@ fn es_walk_block(c0: HChecker, block: Node) -> HChecker {
 // returns and `?`s inside a branch still contribute to the
 // function). The arms all started from the same snapshot, so
 // indices below len(before) are the same bindings in every arm.
-fn es_branch_merge(before: HChecker, afters: [HChecker]) -> HChecker {
+fn es_branch_merge(mut before: HChecker, mut afters: [HChecker]) -> HChecker {
     let mut out: HChecker = before;
     out.es_loc_names = copy_str(before.es_loc_names);
     out.es_loc_typs = copy_str(before.es_loc_typs);
@@ -11318,7 +11762,7 @@ fn es_branch_merge(before: HChecker, afters: [HChecker]) -> HChecker {
     return out;
 }
 
-fn es_walk_stmt(c0: HChecker, n: Node) -> HChecker {
+fn es_walk_stmt(mut c0: HChecker, mut n: Node) -> HChecker {
     let mut c: HChecker = c0;
     if n.kind == 9 {
         return es_walk_block(c, n);
@@ -11549,7 +11993,7 @@ fn es_walk_stmt(c0: HChecker, n: Node) -> HChecker {
 
 // ---------- function walk ----------
 
-fn es_walk_fn(c0: HChecker, fn_node: Node, key: str, verdicts: bool) -> ESFnOut {
+fn es_walk_fn(mut c0: HChecker, mut fn_node: Node, key: str, verdicts: bool) -> ESFnOut {
     let mut c: HChecker = c0;
     // Top-500 #107: overload call sites were recorded under
     // the checking function's name (mangled for an overload
@@ -11605,7 +12049,7 @@ fn es_walk_fn(c0: HChecker, fn_node: Node, key: str, verdicts: bool) -> ESFnOut 
 // Struct__method for a method), or a kind -1 node when absent.
 // Template functions (name carries "~" type params) are skipped:
 // their bodies are never checked, so they have no summary.
-fn es_find_fn(prog: Node, key: str) -> Node {
+fn es_find_fn(mut prog: Node, key: str) -> Node {
     let mut i: int = 0;
     while i < len(prog.kids) {
         let n: Node = prog.kids[i];
@@ -11640,7 +12084,7 @@ fn es_find_fn(prog: Node, key: str) -> Node {
 // the 10,000-step bound widens everything not yet stable to TOP
 // on hit (and records it). After the fixpoint, every function is
 // re-walked once with verdicts enabled (ES-C5).
-fn es_infer(c0: HChecker, prog: Node, dump: bool) -> HChecker {
+fn es_infer(mut c0: HChecker, mut prog: Node, dump: bool) -> HChecker {
     let mut c: HChecker = c0;
     // Collect the walkable functions (key, in program order):
     // concrete FuncDefs with a body, and ImplDef methods with a
@@ -11795,7 +12239,7 @@ fn es_format_set(c: HChecker, enm: str, set: str) -> str {
     return "{" + es_join_comma(names) + "}";
 }
 
-fn es_dump_fn(c: HChecker, key: str, ret: str) -> HChecker {
+fn es_dump_fn(mut c: HChecker, key: str, ret: str) -> HChecker {
     let mut k: int = 0;
     while k < len(c.es_names) {
         if c.es_names[k] == key {
@@ -11818,7 +12262,7 @@ fn es_dump_fn(c: HChecker, key: str, ret: str) -> HChecker {
 // collect_impls, then generic instantiations, which hosted never
 // creates): `fn <name> -> Result<_, E>: {A, B}` or `TOP` or `{}`,
 // and `fn <name> -> <Enum>: {...}` for bare-enum returns.
-fn es_dump(c0: HChecker, prog: Node) -> HChecker {
+fn es_dump(mut c0: HChecker, mut prog: Node) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -11884,7 +12328,7 @@ fn tc_is_user_call(c: HChecker, n: Node) -> bool {
     return true;
 }
 
-fn tc_walk_expr(c0: HChecker, n: Node, tail: bool, fn_name: str) -> HChecker {
+fn tc_walk_expr(mut c0: HChecker, mut n: Node, tail: bool, fn_name: str) -> HChecker {
     let mut c: HChecker = c0;
     if n.kind == 35 {
         if tail && tc_is_user_call(c, n) {
@@ -11965,7 +12409,7 @@ fn tc_walk_expr(c0: HChecker, n: Node, tail: bool, fn_name: str) -> HChecker {
     return c;
 }
 
-fn tc_walk_block(c0: HChecker, block: Node, tail_ctx: bool, fn_name: str) -> HChecker {
+fn tc_walk_block(mut c0: HChecker, mut block: Node, tail_ctx: bool, fn_name: str) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = 0;
     while i < len(block.kids) {
@@ -11977,7 +12421,7 @@ fn tc_walk_block(c0: HChecker, block: Node, tail_ctx: bool, fn_name: str) -> HCh
     return c;
 }
 
-fn tc_walk_stmt(c0: HChecker, n: Node, tail_ctx: bool, fn_name: str) -> HChecker {
+fn tc_walk_stmt(mut c0: HChecker, mut n: Node, tail_ctx: bool, fn_name: str) -> HChecker {
     let mut c: HChecker = c0;
     if n.kind == 9 {
         return tc_walk_block(c, n, tail_ctx, fn_name);
@@ -12044,7 +12488,7 @@ fn tc_walk_stmt(c0: HChecker, n: Node, tail_ctx: bool, fn_name: str) -> HChecker
 // externs and generic templates skipped) and print its tail
 // calls, in program order. Called from check_program after
 // es_infer, only when the dump flag is set.
-fn tc_dump(c0: HChecker, prog: Node) -> HChecker {
+fn tc_dump(mut c0: HChecker, mut prog: Node) -> HChecker {
     let mut c: HChecker = c0;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -12093,7 +12537,7 @@ fn tc_dump(c0: HChecker, prog: Node) -> HChecker {
 
 // Rebuild a node with a different kids array (the alias expander's
 // shape: copy the struct, replace kids, return the new node).
-fn ct_with_kids(n: Node, kids: [Node]) -> Node {
+fn ct_with_kids(mut n: Node, mut kids: [Node]) -> Node {
     let mut out: Node = n;
     out.kids = copy_arr(kids);
     return out;
@@ -12154,7 +12598,7 @@ fn ct_eval_pred(c: HChecker, pred: Node) -> bool {
 // kids[0] = Pred, kids[1] = then Block, kids[2] = else Block when
 // present. An `else comptime if` is a one-statement Block wrapping
 // a nested ComptimeIf, so it resolves recursively.
-fn ct_taken_stmts(c: HChecker, n: Node) -> [Node] {
+fn ct_taken_stmts(c: HChecker, mut n: Node) -> [Node] {
     if ct_eval_pred(c, n.kids[0]) {
         return n.kids[1].kids;
     }
@@ -12171,7 +12615,7 @@ fn ct_taken_stmts(c: HChecker, n: Node) -> [Node] {
 // Resolve a statement list: each ComptimeIf is replaced by its
 // taken branch's statements (recursively resolved); every other
 // statement is rebuilt with its nested blocks resolved.
-fn ct_resolve_stmts(c: HChecker, stmts: [Node]) -> [Node] {
+fn ct_resolve_stmts(c: HChecker, mut stmts: [Node]) -> [Node] {
     let mut out: [Node] = [];
     let mut i: int = 0;
     while i < len(stmts) {
@@ -12196,7 +12640,7 @@ fn ct_resolve_stmts(c: HChecker, stmts: [Node]) -> [Node] {
 // Block's kids are statements (resolve_stmts); every other node
 // rebuilds with each kid resolved, which walks expressions to
 // find lambdas (kind 47) whose bodies are Blocks.
-fn ct_resolve_node(c: HChecker, n: Node) -> Node {
+fn ct_resolve_node(c: HChecker, mut n: Node) -> Node {
     if n.kind == 9 {
         return ct_with_kids(n, ct_resolve_stmts(c, n.kids));
     }
@@ -12211,7 +12655,7 @@ fn ct_resolve_node(c: HChecker, n: Node) -> Node {
 
 // The entry point: the program with every ComptimeIf resolved,
 // or the original node untouched when there is nothing to do.
-fn resolve_comptime_prog(c: HChecker, prog: Node) -> Node {
+fn resolve_comptime_prog(c: HChecker, mut prog: Node) -> Node {
     if !ct_has_comptime_if(prog) {
         return prog;
     }
@@ -12269,7 +12713,7 @@ fn g_new() -> GGen {
 // synthetic 100000+syn that no real source line reaches, so no
 // two built nodes share a (line, col) map key. Returns the
 // updated g (syn incremented) and the fresh position.
-fn g_fresh(g0: GGen, line: int, col: int) -> GPosOut {
+fn g_fresh(mut g0: GGen, line: int, col: int) -> GPosOut {
     let mut g: GGen = g0;
     let c: int = 100000 + g.syn;
     g.syn = g.syn + 1;
@@ -12280,7 +12724,7 @@ fn g_fresh(g0: GGen, line: int, col: int) -> GPosOut {
 // Use for every EXPRESSION node the transform builds; statement
 // nodes keep new_node (their types are never read from the map,
 // and their real position is what backtraces report).
-fn g_node(g0: GGen, kind: int, line: int, col: int) -> GNodeOut {
+fn g_node(mut g0: GGen, kind: int, line: int, col: int) -> GNodeOut {
     let po: GPosOut = g_fresh(g0, line, col);
     let nd: Node = new_node(kind, po.line, po.col);
     return GNodeOut { g: po.g, node: nd };
@@ -12319,7 +12763,7 @@ fn g_gen_ret(ret: str) -> str {
 
 // The zero literal of a v1 element type (fresh position: see
 // g_fresh — every built node gets its own (line, col) key).
-fn g_zero(g0: GGen, elem: str, line: int, col: int) -> GNodeOut {
+fn g_zero(mut g0: GGen, elem: str, line: int, col: int) -> GNodeOut {
     if elem == "str" {
         let o: GNodeOut = g_node(g0, 27, line, col);
         let mut n: Node = o.node;
@@ -12338,28 +12782,28 @@ fn g_zero(g0: GGen, elem: str, line: int, col: int) -> GNodeOut {
     return GNodeOut { g: o.g, node: n };
 }
 
-fn g_int(g0: GGen, n: int, line: int, col: int) -> GNodeOut {
+fn g_int(mut g0: GGen, n: int, line: int, col: int) -> GNodeOut {
     let o: GNodeOut = g_node(g0, 25, line, col);
     let mut nd: Node = o.node;
     nd.ival = n;
     return GNodeOut { g: o.g, node: nd };
 }
 
-fn g_var(g0: GGen, name: str, line: int, col: int) -> GNodeOut {
+fn g_var(mut g0: GGen, name: str, line: int, col: int) -> GNodeOut {
     let o: GNodeOut = g_node(g0, 34, line, col);
     let mut nd: Node = o.node;
     nd.name = name;
     return GNodeOut { g: o.g, node: nd };
 }
 
-fn g_str(g0: GGen, s: str, line: int, col: int) -> GNodeOut {
+fn g_str(mut g0: GGen, s: str, line: int, col: int) -> GNodeOut {
     let o: GNodeOut = g_node(g0, 27, line, col);
     let mut nd: Node = o.node;
     nd.sval = s;
     return GNodeOut { g: o.g, node: nd };
 }
 
-fn g_bool(g0: GGen, b: bool, line: int, col: int) -> GNodeOut {
+fn g_bool(mut g0: GGen, b: bool, line: int, col: int) -> GNodeOut {
     let o: GNodeOut = g_node(g0, 28, line, col);
     let mut nd: Node = o.node;
     nd.bval = b;
@@ -12395,7 +12839,7 @@ fn g_name_base(name: str) -> str {
 // Build the fn/struct tables by scanning the program's
 // top-level definitions (the transform runs before
 // collect_defs, so it cannot use the checker's tables).
-fn g_build_tables(g0: GGen, prog: Node) -> GGen {
+fn g_build_tables(mut g0: GGen, mut prog: Node) -> GGen {
     let mut g: GGen = g0;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -12561,7 +13005,7 @@ fn g_has_yield_stmts(stmts: [Node]) -> bool {
 // raises the defer error only when the fn is a generator; the
 // pre-scan itself must not raise it, or ordinary fns with a
 // defer (corpus v23/v24/v27/v89) would fail.
-fn g_find_defer(n: Node) -> Node {
+fn g_find_defer(mut n: Node) -> Node {
     if n.kind == 23 {
         return n;
     }
@@ -12579,7 +13023,7 @@ fn g_find_defer(n: Node) -> Node {
     return new_node(0, 0, 0);
 }
 
-fn g_find_defer_stmts(stmts: [Node]) -> Node {
+fn g_find_defer_stmts(mut stmts: [Node]) -> Node {
     let mut i: int = 0;
     while i < len(stmts) {
         let d: Node = g_find_defer(stmts[i]);
@@ -12766,7 +13210,7 @@ fn g_scan_body(g: GGen, body: Node) -> bool {
 }
 
 // Look up a name in the scope stack (innermost first).
-fn g_lookup(g: GGen, name: str) -> GBinding {
+fn g_lookup(mut g: GGen, name: str) -> GBinding {
     let mut fi: int = len(g.scopes) - 1;
     while fi >= 0 {
         let fr: GScope = g.scopes[fi];
@@ -12782,7 +13226,7 @@ fn g_lookup(g: GGen, name: str) -> GBinding {
     return GBinding { found: false, kind: "", arr: "", idx: 0, typ: "" };
 }
 
-fn g_scope_push(g0: GGen) -> GGen {
+fn g_scope_push(mut g0: GGen) -> GGen {
     let mut g: GGen = g0;
     let mut sc: [GScope] = g.scopes;
     push(sc, GScope { names: [], kinds: [], arrs: [], idxs: [], typs: [] });
@@ -12790,7 +13234,7 @@ fn g_scope_push(g0: GGen) -> GGen {
     return g;
 }
 
-fn g_scope_pop(g0: GGen) -> GGen {
+fn g_scope_pop(mut g0: GGen) -> GGen {
     let mut g: GGen = g0;
     let mut sc: [GScope] = g.scopes;
     let mut out: [GScope] = [];
@@ -12805,7 +13249,7 @@ fn g_scope_pop(g0: GGen) -> GGen {
 
 // Allocate one slot of the given type; returns the array
 // name and index (the counts are part of g).
-fn g_alloc_slot(g0: GGen, typ: str) -> GSlotOut {
+fn g_alloc_slot(mut g0: GGen, typ: str) -> GSlotOut {
     let mut g: GGen = g0;
     if typ == "int" {
         let idx: int = g.int_count;
@@ -12823,7 +13267,7 @@ fn g_alloc_slot(g0: GGen, typ: str) -> GSlotOut {
 }
 
 // Declare a lifted binding in the innermost frame.
-fn g_declare_slot(g0: GGen, name: str, typ: str) -> GGen {
+fn g_declare_slot(mut g0: GGen, name: str, typ: str) -> GGen {
     let mut g: GGen = g0;
     let al: GSlotOut = g_alloc_slot(g, typ);
     g = al.g;
@@ -12850,7 +13294,7 @@ fn g_declare_slot(g0: GGen, name: str, typ: str) -> GGen {
 }
 
 // Declare an opaque binding in the innermost frame.
-fn g_declare_opaque(g0: GGen, name: str, typ: str) -> GGen {
+fn g_declare_opaque(mut g0: GGen, name: str, typ: str) -> GGen {
     let mut g: GGen = g0;
     let mut sc: [GScope] = g.scopes;
     let mut fr: GScope = sc[len(sc) - 1];
@@ -12876,7 +13320,7 @@ fn g_declare_opaque(g0: GGen, name: str, typ: str) -> GGen {
 
 // The type prover (best-effort; the checker is the backstop).
 // Returns a type string, or "" when it cannot be proved.
-fn g_prove_type(g: GGen, e: Node) -> str {
+fn g_prove_type(mut g: GGen, e: Node) -> str {
     if e.kind == 25 {
         return "int";
     }
@@ -13037,7 +13481,7 @@ fn g_prove_type(g: GGen, e: Node) -> str {
 
 // Prove a call's return type: builtin table first, then the
 // fn table (with generic type-param binding from the args).
-fn g_prove_call(g: GGen, e: Node) -> str {
+fn g_prove_call(mut g: GGen, e: Node) -> str {
     let bt: str = g_builtin_ret(e.name);
     if bt != "" {
         return bt;
@@ -13071,7 +13515,7 @@ fn g_prove_call(g: GGen, e: Node) -> str {
 // Bind a generic fn's type params from the call args
 // (positional, first-use order) and substitute into its
 // return type. "" when it cannot be bound.
-fn g_prove_generic_call(g: GGen, fi: int, e: Node, tp: [str]) -> str {
+fn g_prove_generic_call(mut g: GGen, fi: int, e: Node, tp: [str]) -> str {
     let pts: [str] = split(g.fn_param_typs[fi], "~");
     let mut bnames: [str] = [];
     let mut btypes: [str] = [];
@@ -13138,11 +13582,11 @@ fn g_builtin_ret(name: str) -> str {
 }
 
 // The step function's parameter variable.
-fn g_gvar(g0: GGen, line: int, col: int) -> GNodeOut {
+fn g_gvar(mut g0: GGen, line: int, col: int) -> GNodeOut {
     return g_var(g0, "g", line, col);
 }
 
-fn g_slot_read(g0: GGen, b: GBinding, line: int, col: int) -> GNodeOut {
+fn g_slot_read(mut g0: GGen, b: GBinding, line: int, col: int) -> GNodeOut {
     let gv: GNodeOut = g_gvar(g0, line, col);
     let mut g: GGen = gv.g;
     let fao: GNodeOut = g_node(g, 32, line, col);
@@ -13159,7 +13603,7 @@ fn g_slot_read(g0: GGen, b: GBinding, line: int, col: int) -> GNodeOut {
     return GNodeOut { g: g, node: ix };
 }
 
-fn g_slot_write(g0: GGen, b: GBinding, rhs: Node, line: int, col: int) -> GNodeOut {
+fn g_slot_write(mut g0: GGen, b: GBinding, mut rhs: Node, line: int, col: int) -> GNodeOut {
     let gv: GNodeOut = g_gvar(g0, line, col);
     let mut g: GGen = gv.g;
     let fao: GNodeOut = g_node(g, 32, line, col);
@@ -13178,7 +13622,7 @@ fn g_slot_write(g0: GGen, b: GBinding, rhs: Node, line: int, col: int) -> GNodeO
     return GNodeOut { g: g, node: n };
 }
 
-fn g_state_write(g0: GGen, target: int, line: int, col: int) -> GNodeOut {
+fn g_state_write(mut g0: GGen, target: int, line: int, col: int) -> GNodeOut {
     let gv: GNodeOut = g_gvar(g0, line, col);
     let mut g: GGen = gv.g;
     let fao: GNodeOut = g_node(g, 32, line, col);
@@ -13200,7 +13644,7 @@ fn g_state_write(g0: GGen, target: int, line: int, col: int) -> GNodeOut {
 }
 
 // The state read: g.slots_i[0].
-fn g_state_read(g0: GGen, line: int, col: int) -> GNodeOut {
+fn g_state_read(mut g0: GGen, line: int, col: int) -> GNodeOut {
     let gv: GNodeOut = g_gvar(g0, line, col);
     let mut g: GGen = gv.g;
     let fao: GNodeOut = g_node(g, 32, line, col);
@@ -13239,7 +13683,7 @@ fn g_has_inline_loop(loops: GLoops) -> bool {
 // became `state = 2; continue;` inside that while). With no
 // enclosing inline loop the statement is already at segment
 // level, so a plain `continue` targets the dispatch loop.
-fn g_unwind_jump(g0: GGen, tgt: int, line: int, col: int, loops: GLoops) -> GNodesOut {
+fn g_unwind_jump(mut g0: GGen, tgt: int, line: int, col: int, loops: GLoops) -> GNodesOut {
     let sw: GNodeOut = g_state_write(g0, tgt, line, col);
     let mut g: GGen = sw.g;
     let mut nodes: [Node] = [sw.node];
@@ -13265,7 +13709,7 @@ fn g_unwind_jump(g0: GGen, tgt: int, line: int, col: int, loops: GLoops) -> GNod
 // state is unchanged and the guard is a no-op. Emitted
 // unconditionally: the scan that would prove a loop jump-free
 // is more bug surface than the one-line guard.
-fn g_inline_guard(g0: GGen, line: int, col: int, cur_state: int, enclosing: GLoops) -> GNodeOut {
+fn g_inline_guard(mut g0: GGen, line: int, col: int, cur_state: int, enclosing: GLoops) -> GNodeOut {
     let sr: GNodeOut = g_state_read(g0, line, col);
     let mut g: GGen = sr.g;
     let ci: GNodeOut = g_int(g, cur_state, line, col);
@@ -13281,12 +13725,13 @@ fn g_inline_guard(g0: GGen, line: int, col: int, cur_state: int, enclosing: GLoo
         unwind = new_node(18, line, col);
         unwind.label = "";
     }
-    let n: Node = g_if_node(ne, [unwind], [], false, line, col);
+    let no_els: [Node] = [];
+    let n: Node = g_if_node(ne, [unwind], no_els, false, line, col);
     return GNodeOut { g: g, node: n };
 }
 
 // The none literal: Option { present: false, value: zero }.
-fn g_none_lit(g0: GGen, line: int, col: int) -> GNodeOut {
+fn g_none_lit(mut g0: GGen, line: int, col: int) -> GNodeOut {
     let mut g: GGen = g0;
     let pvo: GNodeOut = g_node(g, 28, line, col);
     g = pvo.g;
@@ -13297,7 +13742,8 @@ fn g_none_lit(g0: GGen, line: int, col: int) -> GNodeOut {
     pf.kids = [pv];
     let mut vf: Node = new_node(44, line, col);
     vf.name = "value";
-    let zo: GNodeOut = g_zero(g, g.elem, line, col);
+    let elem0: str = g.elem;
+    let zo: GNodeOut = g_zero(g, elem0, line, col);
     g = zo.g;
     vf.kids = [zo.node];
     let no: GNodeOut = g_node(g, 31, line, col);
@@ -13308,7 +13754,7 @@ fn g_none_lit(g0: GGen, line: int, col: int) -> GNodeOut {
     return GNodeOut { g: g, node: n };
 }
 
-fn g_opt_some(g0: GGen, expr: Node, line: int, col: int) -> GNodeOut {
+fn g_opt_some(mut g0: GGen, mut expr: Node, line: int, col: int) -> GNodeOut {
     let o: GNodeOut = g_node(g0, 35, line, col);
     let mut n: Node = o.node;
     n.name = "opt_some";
@@ -13317,7 +13763,7 @@ fn g_opt_some(g0: GGen, expr: Node, line: int, col: int) -> GNodeOut {
 }
 
 // Append an empty state; returns its id.
-fn g_new_state(g0: GGen) -> GIntOut {
+fn g_new_state(mut g0: GGen) -> GIntOut {
     let mut g: GGen = g0;
     let mut sts: [GState] = g.states;
     push(sts, GState { stmts: [] });
@@ -13325,7 +13771,7 @@ fn g_new_state(g0: GGen) -> GIntOut {
     return GIntOut { g: g, num: len(sts) - 1 };
 }
 
-fn g_emit(g0: GGen, stmt: Node) -> GGen {
+fn g_emit(mut g0: GGen, mut stmt: Node) -> GGen {
     let mut g: GGen = g0;
     let mut sts: [GState] = g.states;
     let mut st: GState = sts[g.cur_state];
@@ -13338,7 +13784,7 @@ fn g_emit(g0: GGen, stmt: Node) -> GGen {
 }
 
 // Seal the current state with `state = target; continue;`.
-fn g_jump(g0: GGen, target: int) -> GGen {
+fn g_jump(mut g0: GGen, target: int) -> GGen {
     let mut g: GGen = g0;
     let line: int = g.fn_line;
     let col: int = g.fn_col;
@@ -13354,7 +13800,7 @@ fn g_jump(g0: GGen, target: int) -> GGen {
 
 // Seal the current state with a bare `continue;` (the state
 // was already set inside the enclosing if).
-fn g_continue_to(g0: GGen, target: int) -> GGen {
+fn g_continue_to(mut g0: GGen, target: int) -> GGen {
     let mut g: GGen = g0;
     let line: int = g.fn_line;
     let col: int = g.fn_col;
@@ -13367,7 +13813,7 @@ fn g_continue_to(g0: GGen, target: int) -> GGen {
 
 // Seal the current state with end-of-iteration: any
 // side-effect statements, then `state = -1; return none;`.
-fn g_seal_return(g0: GGen, extra: [Node]) -> GGen {
+fn g_seal_return(mut g0: GGen, mut extra: [Node]) -> GGen {
     let mut g: GGen = g0;
     let line: int = g.fn_line;
     let col: int = g.fn_col;
@@ -13390,7 +13836,7 @@ fn g_seal_return(g0: GGen, extra: [Node]) -> GGen {
     return g;
 }
 
-fn g_split_block(g0: GGen, stmts: [Node], cont: int) -> GIntOut {
+fn g_split_block(mut g0: GGen, mut stmts: [Node], cont: int) -> GIntOut {
     let mut g: GGen = g0;
     let first: int = g.cur_state;
     g = g_scope_push(g);
@@ -13400,7 +13846,7 @@ fn g_split_block(g0: GGen, stmts: [Node], cont: int) -> GIntOut {
     return GIntOut { g: g, num: first };
 }
 
-fn g_split_block_fresh(g0: GGen, stmts: [Node], cont: int) -> GIntOut {
+fn g_split_block_fresh(mut g0: GGen, mut stmts: [Node], cont: int) -> GIntOut {
     let mut g: GGen = g0;
     let ns: GIntOut = g_new_state(g);
     g = ns.g;
@@ -13408,7 +13854,7 @@ fn g_split_block_fresh(g0: GGen, stmts: [Node], cont: int) -> GIntOut {
     return g_split_block(g, stmts, cont);
 }
 
-fn g_process_stmts(g0: GGen, stmts: [Node]) -> GGen {
+fn g_process_stmts(mut g0: GGen, mut stmts: [Node]) -> GGen {
     let mut g: GGen = g0;
     let mut i: int = 0;
     while i < len(stmts) {
@@ -13419,7 +13865,7 @@ fn g_process_stmts(g0: GGen, stmts: [Node]) -> GGen {
 }
 
 // Push a loop onto the loop stack.
-fn g_loop_push(g0: GGen, label: str, is_split: bool, brk: int, cont: int) -> GGen {
+fn g_loop_push(mut g0: GGen, label: str, is_split: bool, brk: int, cont: int) -> GGen {
     let mut g: GGen = g0;
     let mut ls: [str] = g.loop_labels;
     push(ls, label);
@@ -13436,7 +13882,7 @@ fn g_loop_push(g0: GGen, label: str, is_split: bool, brk: int, cont: int) -> GGe
     return g;
 }
 
-fn g_loop_pop(g0: GGen) -> GGen {
+fn g_loop_pop(mut g0: GGen) -> GGen {
     let mut g: GGen = g0;
     let mut ls: [str] = [];
     let mut i: int = 0;
@@ -13470,7 +13916,7 @@ fn g_loop_pop(g0: GGen) -> GGen {
 }
 
 // Declare an already-allocated binding in the innermost frame.
-fn g_declare_binding(g0: GGen, name: str, b: GBinding) -> GGen {
+fn g_declare_binding(mut g0: GGen, name: str, b: GBinding) -> GGen {
     let mut g: GGen = g0;
     let mut sc: [GScope] = g.scopes;
     let mut fr: GScope = sc[len(sc) - 1];
@@ -13528,7 +13974,7 @@ fn g_loop_target(g: GGen, s: Node) -> int {
 }
 
 // Build an If node with the given condition and branch blocks.
-fn g_if_node(cond: Node, then_stmts: [Node], els_stmts: [Node], has_els: bool, line: int, col: int) -> Node {
+fn g_if_node(mut cond: Node, mut then_stmts: [Node], mut els_stmts: [Node], has_els: bool, line: int, col: int) -> Node {
     let mut th: Node = new_node(9, line, col);
     th.kids = copy_arr(then_stmts);
     let mut kids: [Node] = [cond, th];
@@ -13566,7 +14012,7 @@ fn g_int_str(n: int) -> str {
     return out;
 }
 
-fn g_fa(g0: GGen, base: Node, field: str, line: int, col: int) -> GNodeOut {
+fn g_fa(mut g0: GGen, mut base: Node, field: str, line: int, col: int) -> GNodeOut {
     let o: GNodeOut = g_node(g0, 32, line, col);
     let mut n: Node = o.node;
     n.name = field;
@@ -13574,12 +14020,14 @@ fn g_fa(g0: GGen, base: Node, field: str, line: int, col: int) -> GNodeOut {
     return GNodeOut { g: o.g, node: n };
 }
 
-fn g_gfield(g0: GGen, field: str, line: int, col: int) -> GNodeOut {
+fn g_gfield(mut g0: GGen, field: str, line: int, col: int) -> GNodeOut {
     let gv: GNodeOut = g_gvar(g0, line, col);
-    return g_fa(gv.g, gv.node, field, line, col);
+    let gg: GGen = gv.g;
+    let gn: Node = gv.node;
+    return g_fa(gg, gn, field, line, col);
 }
 
-fn g_call1(g0: GGen, name: str, arg: Node, line: int, col: int) -> GNodeOut {
+fn g_call1(mut g0: GGen, name: str, mut arg: Node, line: int, col: int) -> GNodeOut {
     let o: GNodeOut = g_node(g0, 35, line, col);
     let mut n: Node = o.node;
     n.name = name;
@@ -13587,7 +14035,7 @@ fn g_call1(g0: GGen, name: str, arg: Node, line: int, col: int) -> GNodeOut {
     return GNodeOut { g: o.g, node: n };
 }
 
-fn g_field_node(g0: GGen, name: str, expr: Node, line: int, col: int) -> GNodeOut {
+fn g_field_node(mut g0: GGen, name: str, mut expr: Node, line: int, col: int) -> GNodeOut {
     let fo: GNodeOut = g_node(g0, 44, line, col);
     let mut f: Node = fo.node;
     f.name = name;
@@ -13595,7 +14043,7 @@ fn g_field_node(g0: GGen, name: str, expr: Node, line: int, col: int) -> GNodeOu
     return GNodeOut { g: fo.g, node: f };
 }
 
-fn g_subgen_read(g0: GGen, elem: str, line: int, col: int) -> GNodeOut {
+fn g_subgen_read(mut g0: GGen, elem: str, line: int, col: int) -> GNodeOut {
     let mut g: GGen = g0;
     let mut fields: [Node] = [];
     let k: GNodeOut = g_gfield(g, "sub_kind", line, col);
@@ -13663,7 +14111,7 @@ fn g_subgen_read(g0: GGen, elem: str, line: int, col: int) -> GNodeOut {
     return GNodeOut { g: g, node: lit };
 }
 
-fn g_decompose(g0: GGen, b: GBinding, typ: str, rhs: Node, line: int, col: int) -> GNodesOut {
+fn g_decompose(mut g0: GGen, b: GBinding, typ: str, mut rhs: Node, line: int, col: int) -> GNodesOut {
     let mut g: GGen = g0;
     g.syn = g.syn + 1;
     let tmp: str = "__awt" + g_int_str(g.syn);
@@ -13794,7 +14242,7 @@ fn g_decompose(g0: GGen, b: GBinding, typ: str, rhs: Node, line: int, col: int) 
     return GNodesOut { g: g, nodes: nodes };
 }
 
-fn g_let_stmts(g0: GGen, s: Node) -> GNodesOut {
+fn g_let_stmts(mut g0: GGen, mut s: Node) -> GNodesOut {
     let mut g: GGen = g0;
     let mut typ: str = s.sval;
     if typ == "" {
@@ -13835,7 +14283,7 @@ fn g_let_stmts(g0: GGen, s: Node) -> GNodesOut {
     return GNodesOut { g: sw.g, nodes: [sw.node] };
 }
 
-fn g_assign_stmts(g0: GGen, s: Node) -> GNodesOut {
+fn g_assign_stmts(mut g0: GGen, mut s: Node) -> GNodesOut {
     let mut g: GGen = g0;
     let rw: GNodeOut = g_rewrite_expr(g, s.kids[0]);
     g = rw.g;
@@ -13857,7 +14305,7 @@ fn g_assign_stmts(g0: GGen, s: Node) -> GNodesOut {
     return GNodesOut { g: g, nodes: [n] };
 }
 
-fn g_split_let(g0: GGen, s: Node) -> GGen {
+fn g_split_let(mut g0: GGen, mut s: Node) -> GGen {
     let r: GNodesOut = g_let_stmts(g0, s);
     let mut g: GGen = r.g;
     let mut i: int = 0;
@@ -13868,7 +14316,7 @@ fn g_split_let(g0: GGen, s: Node) -> GGen {
     return g;
 }
 
-fn g_for_source_kind(g: GGen, expr: Node) -> str {
+fn g_for_source_kind(mut g: GGen, expr: Node) -> str {
     if expr.kind == 38 {
         return "range";
     }
@@ -13878,7 +14326,7 @@ fn g_for_source_kind(g: GGen, expr: Node) -> str {
     return "array";
 }
 
-fn g_split_for(g0: GGen, s: Node) -> GGen {
+fn g_split_for(mut g0: GGen, mut s: Node) -> GGen {
     let mut g: GGen = g0;
     let kind: str = g_for_source_kind(g, s.kids[0]);
     if kind != "range" {
@@ -14023,7 +14471,7 @@ fn g_split_for(g0: GGen, s: Node) -> GGen {
 }
 
 // Split-mode statement processing (appends to cur_state).
-fn g_split_stmt(g0: GGen, s: Node) -> GGen {
+fn g_split_stmt(mut g0: GGen, mut s: Node) -> GGen {
     let mut g: GGen = g0;
     if s.kind == 52 {
         let t: str = g_prove_type(g, s.kids[0]);
@@ -14260,7 +14708,7 @@ fn g_split_stmt(g0: GGen, s: Node) -> GGen {
 }
 
 // The generator's loop stack as a GLoops value.
-fn g_loops_of(g: GGen) -> GLoops {
+fn g_loops_of(mut g: GGen) -> GLoops {
     return GLoops { labels: g.loop_labels, is_split: g.loop_is_split, brk: g.loop_brk, cont: g.loop_cont };
 }
 
@@ -14268,7 +14716,7 @@ fn g_loops_of(g: GGen) -> GLoops {
 // a new statement list. Lets become slot writes; break/continue
 // targeting a split loop become [state-write, continue];
 // returns become end-of-iteration sequences.
-fn g_inline_stmts(g0: GGen, stmts: [Node]) -> GNodesOut {
+fn g_inline_stmts(mut g0: GGen, mut stmts: [Node]) -> GNodesOut {
     let mut g: GGen = g0;
     let mut out: [Node] = [];
     let mut i: int = 0;
@@ -14285,7 +14733,7 @@ fn g_inline_stmts(g0: GGen, stmts: [Node]) -> GNodesOut {
     return GNodesOut { g: g, nodes: out };
 }
 
-fn g_inline_stmt(g0: GGen, s: Node) -> GNodesOut {
+fn g_inline_stmt(mut g0: GGen, mut s: Node) -> GNodesOut {
     let mut g: GGen = g0;
     if s.kind == 52 {
         fail_at(s.line, s.col, "internal error: unresolved yield");
@@ -14506,7 +14954,7 @@ fn g_loop_target_in(loops: GLoops, s: Node) -> int {
 }
 
 // Push one loop onto an opaque loop stack value.
-fn g_loops_push(loops0: GLoops, label: str, is_split: bool, brk: int, cont: int) -> GLoops {
+fn g_loops_push(mut loops0: GLoops, label: str, is_split: bool, brk: int, cont: int) -> GLoops {
     let mut loops: GLoops = loops0;
     let mut ls: [str] = loops.labels;
     push(ls, label);
@@ -14528,7 +14976,7 @@ fn g_loops_push(loops0: GLoops, label: str, is_split: bool, brk: int, cont: int)
 // `in_lambda` selects the lambda rules (its own return, its
 // own loop stack); otherwise returns end the iteration and
 // breaks use the generator's loop stack.
-fn g_opaque_stmts(g0: GGen, stmts: [Node], extra_names: [str], extra_typs: [str], in_lambda: bool, loops: GLoops) -> GNodesOut {
+fn g_opaque_stmts(mut g0: GGen, mut stmts: [Node], extra_names: [str], extra_typs: [str], in_lambda: bool, mut loops: GLoops) -> GNodesOut {
     let mut g: GGen = g0;
     g = g_scope_push(g);
     let mut i: int = 0;
@@ -14552,7 +15000,7 @@ fn g_opaque_stmts(g0: GGen, stmts: [Node], extra_names: [str], extra_typs: [str]
     return GNodesOut { g: g, nodes: out };
 }
 
-fn g_opaque_stmt(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNodesOut {
+fn g_opaque_stmt(mut g0: GGen, mut s: Node, in_lambda: bool, mut loops: GLoops) -> GNodesOut {
     let mut g: GGen = g0;
     if s.kind == 52 {
         if in_lambda {
@@ -14697,7 +15145,8 @@ fn g_opaque_stmt(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNodesOut
         if in_lambda {
             return GNodesOut { g: g, nodes: [n] };
         }
-        let ig: GNodeOut = g_inline_guard(g, s.line, s.col, g.cur_state, loops);
+        let cur0: int = g.cur_state;
+        let ig: GNodeOut = g_inline_guard(g, s.line, s.col, cur0, loops);
         return GNodesOut { g: ig.g, nodes: [n, ig.node] };
     }
     if s.kind == 16 {
@@ -14723,7 +15172,8 @@ fn g_opaque_stmt(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNodesOut
         if in_lambda {
             return GNodesOut { g: g, nodes: [n] };
         }
-        let ig: GNodeOut = g_inline_guard(g, s.line, s.col, g.cur_state, loops);
+        let cur1: int = g.cur_state;
+        let ig: GNodeOut = g_inline_guard(g, s.line, s.col, cur1, loops);
         return GNodesOut { g: ig.g, nodes: [n, ig.node] };
     }
     if s.kind == 20 {
@@ -14768,7 +15218,7 @@ fn g_opaque_stmt(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNodesOut
 
 // The bindings one match arm introduces (the variant binding
 // plus struct-pattern field bindings), as names (types "").
-fn g_match_bindings(arm: Node) -> [str] {
+fn g_match_bindings(mut arm: Node) -> [str] {
     let mut out: [str] = [];
     if arm.sval != "" {
         push(out, arm.sval);
@@ -14786,11 +15236,11 @@ fn g_match_bindings(arm: Node) -> [str] {
     return out;
 }
 
-fn g_opaque_match(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNodeOut {
+fn g_opaque_match(mut g0: GGen, mut s: Node, in_lambda: bool, mut loops: GLoops) -> GNodeOut {
     return g_opaque_match_in(g0, s, in_lambda, loops);
 }
 
-fn g_opaque_match_in(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNodeOut {
+fn g_opaque_match_in(mut g0: GGen, mut s: Node, in_lambda: bool, mut loops: GLoops) -> GNodeOut {
     let mut g: GGen = g0;
     let scr_rw: GNodeOut = g_rewrite_expr(g, s.kids[0]);
     g = scr_rw.g;
@@ -14825,11 +15275,11 @@ fn g_opaque_match_in(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNode
     return GNodeOut { g: g, node: n };
 }
 
-fn g_opaque_comptime(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNodeOut {
+fn g_opaque_comptime(mut g0: GGen, mut s: Node, in_lambda: bool, mut loops: GLoops) -> GNodeOut {
     return g_opaque_comptime_in(g0, s, in_lambda, loops);
 }
 
-fn g_opaque_comptime_in(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GNodeOut {
+fn g_opaque_comptime_in(mut g0: GGen, mut s: Node, in_lambda: bool, mut loops: GLoops) -> GNodeOut {
     let mut g: GGen = g0;
     let th: GNodesOut = g_opaque_stmts(g, s.kids[1].kids, [], [], in_lambda, loops);
     g = th.g;
@@ -14849,7 +15299,7 @@ fn g_opaque_comptime_in(g0: GGen, s: Node, in_lambda: bool, loops: GLoops) -> GN
 }
 
 // Expression rewriter: lifted names become slot reads.
-fn g_rewrite_expr(g0: GGen, e: Node) -> GNodeOut {
+fn g_rewrite_expr(mut g0: GGen, mut e: Node) -> GNodeOut {
     let mut g: GGen = g0;
     if e.kind == 34 {
         let b: GBinding = g_lookup(g, e.name);
@@ -14998,7 +15448,7 @@ fn g_rewrite_expr(g0: GGen, e: Node) -> GNodeOut {
 // Best-effort expression rewrite for statement shapes the
 // splitter does not know: rebuild the node with its expression
 // kids rewritten (the checker decides on the rest).
-fn g_rewrite_stmt_generic(g0: GGen, s: Node) -> GNodeOut {
+fn g_rewrite_stmt_generic(mut g0: GGen, mut s: Node) -> GNodeOut {
     let mut g: GGen = g0;
     let mut kids: [Node] = [];
     let mut i: int = 0;
@@ -15069,7 +15519,7 @@ fn g_check_target(g: GGen, fn_node: Node) -> bool {
     return true;
 }
 
-fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
+fn g_transform(mut g0: GGen, mut fn_node: Node, elem: str) -> GTransformOut {
     let mut g: GGen = g0;
     g.kind_counter = g.kind_counter + 1;
     g.fn_name = g_name_base(fn_node.name);
@@ -15120,7 +15570,8 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     g = es_ns.g;
     g.end_state = es_ns.num;
     let body: Node = fn_node.kids[len(fn_node.kids) - 1];
-    let sb: GIntOut = g_split_block(g, body.kids, g.end_state);
+    let end0: int = g.end_state;
+    let sb: GIntOut = g_split_block(g, body.kids, end0);
     g = sb.g;
     let mut sts: [GState] = g.states;
     let mut end_st: GState = sts[g.end_state];
@@ -15209,7 +15660,8 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     sb_let.kids = [sb_arr];
     let mut fk: Node = new_node(44, fn_node.line, fn_node.col);
     fk.name = "kind";
-    let fki: GNodeOut = g_int(g, g.kind, fn_node.line, fn_node.col);
+    let kind0: int = g.kind;
+    let fki: GNodeOut = g_int(g, kind0, fn_node.line, fn_node.col);
     g = fki.g;
     fk.kids = [fki.node];
     let mut fc: Node = new_node(44, fn_node.line, fn_node.col);
@@ -15339,7 +15791,7 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     sbody.kids = [gshadow, wh, tret];
     let mut sparam: Node = new_node(43, fn_node.line, fn_node.col);
     sparam.name = "__g_param";
-    sparam.sval = fn_node.sval;
+    sparam.sval = "mut " + fn_node.sval;
     let mut step: Node = new_node(2, fn_node.line, fn_node.col);
     step.name = step_name;
     step.sval = "Option<" + elem + ">";
@@ -15356,7 +15808,7 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
     push(rrets, "Option<" + elem + ">");
     g.fn_rets = rrets;
     let mut rpts: [str] = g.fn_param_typs;
-    push(rpts, fn_node.sval);
+    push(rpts, "mut " + fn_node.sval);
     g.fn_param_typs = rpts;
     let mut rtp: [str] = g.fn_type_params;
     push(rtp, "");
@@ -15368,7 +15820,7 @@ fn g_transform(g0: GGen, fn_node: Node, elem: str) -> GTransformOut {
 // Returns the (possibly rewritten) program; raises (via
 // fail_at) on any v1 violation. A no-op when the program
 // defines no generator.
-fn resolve_generators_prog(c: HChecker, prog: Node) -> Node {
+fn resolve_generators_prog(c: HChecker, mut prog: Node) -> Node {
     let mut g: GGen = g_new();
     g.target = c.target;
     g.freestanding = c.freestanding;
@@ -15552,7 +16004,7 @@ fn w_bound(names: [str], name: str) -> bool {
 // raises on illegal positions. ctx is "ok" (every ancestor is
 // the condition root, `!`, a comparison, or the LEFT of `&&` /
 // `||`), "andright", "other", or "nested".
-fn w_collect(e: Node, ctx: str) -> [Node] {
+fn w_collect(mut e: Node, ctx: str) -> [Node] {
     if e.kind == 51 {
         if ctx == "nested" {
             fail_at(e.line, e.col, "walrus cannot appear inside another walrus in v1");
@@ -15647,7 +16099,7 @@ fn w_collect(e: Node, ctx: str) -> [Node] {
 // Replace every NamedExpr in `e` with Var(name); rebuilds the
 // tree (the alias pattern). Lambda bodies are not descended
 // into (their walruses belong to the lambda).
-fn w_subst_vars(e: Node) -> Node {
+fn w_subst_vars(mut e: Node) -> Node {
     if e.kind == 51 {
         let mut v: Node = new_node(34, e.line, e.col);
         v.name = e.name;
@@ -15687,7 +16139,7 @@ fn w_subst_vars(e: Node) -> Node {
 // the copied expression's. `has_nul` is cleared ONLY on BinOp
 // (40) and UnaryOp (41), where it means the loop-proof plain
 // tag; on StrLit it is the NUL sentinel and must be preserved.
-fn w_deepcopy(e: Node) -> Node {
+fn w_deepcopy(mut e: Node) -> Node {
     let mut kids: [Node] = [];
     let mut i: int = 0;
     while i < len(e.kids) {
@@ -15708,7 +16160,7 @@ fn w_deepcopy(e: Node) -> Node {
 // so If/While always go through w_rewrite_stmts; the generic
 // case below only rebuilds kids (a walrus surviving there is
 // caught by the checker's guard, loudly, never silently).
-fn w_resolve_node(n: Node, names: [str], loop_labels: [str], loop_walrus: [bool]) -> Node {
+fn w_resolve_node(mut n: Node, names: [str], loop_labels: [str], loop_walrus: [bool]) -> Node {
     if n.kind == 9 {
         // Block: the only place statement lists live.
         return ct_with_kids(n, w_rewrite_stmts(n.kids, names, loop_labels, loop_walrus));
@@ -15800,7 +16252,7 @@ fn w_resolve_node(n: Node, names: [str], loop_labels: [str], loop_walrus: [bool]
 // declarations in this list never leak out of it).
 // `loop_labels`/`loop_walrus` are the enclosing loop stack
 // (parallel arrays; the innermost loop is last).
-fn w_rewrite_stmts(stmts: [Node], names0: [str], loop_labels: [str], loop_walrus: [bool]) -> [Node] {
+fn w_rewrite_stmts(mut stmts: [Node], names0: [str], loop_labels: [str], loop_walrus: [bool]) -> [Node] {
     let mut names: [str] = copy_arr(names0);
     let mut out: [Node] = [];
     let mut i: int = 0;
@@ -15914,7 +16366,7 @@ fn w_rewrite_stmts(stmts: [Node], names0: [str], loop_labels: [str], loop_walrus
 
 // The entry point: the program with every walrus desugared, or
 // the original node untouched when there is nothing to do.
-fn resolve_walrus_prog(prog: Node) -> Node {
+fn resolve_walrus_prog(mut prog: Node) -> Node {
     if !w_has_walrus(prog) {
         return prog;
     }
@@ -15960,7 +16412,7 @@ fn nf_has_nestedfn(n: Node) -> bool {
 // count through it (a Let in the list declares its name for
 // the statements that follow). Returns the shadowed count
 // after the list.
-fn nf_scan_stmts(stmts: [Node], name: str, shadowed: int, enum_vars: [str], builtins: [str]) -> int {
+fn nf_scan_stmts(mut stmts: [Node], name: str, shadowed: int, enum_vars: [str], builtins: [str]) -> int {
     let mut s: int = shadowed;
     let mut i: int = 0;
     while i < len(stmts) {
@@ -15978,7 +16430,7 @@ fn nf_scan_stmts(stmts: [Node], name: str, shadowed: int, enum_vars: [str], buil
 // resolves to the nested fn). Enum variants and builtins of the
 // same name are not references to the binding. Returns the
 // shadowed count after the node.
-fn nf_scan_node(n: Node, name: str, shadowed: int, enum_vars: [str], builtins: [str]) -> int {
+fn nf_scan_node(mut n: Node, name: str, shadowed: int, enum_vars: [str], builtins: [str]) -> int {
     if n.kind == 9 {
         // Block: declarations inside do not leak out.
         nf_scan_stmts(n.kids, name, shadowed, enum_vars, builtins);
@@ -16089,7 +16541,7 @@ fn nf_scan_node(n: Node, name: str, shadowed: int, enum_vars: [str], builtins: [
 // forbidden contexts (reset to false inside a function/lambda
 // body — a new function context). Returns the new statement
 // list.
-fn nf_rewrite_stmts(stmts: [Node], top_fns: [str], params: [str], in_match: bool, in_comptime: bool, enum_vars: [str], builtins: [str]) -> [Node] {
+fn nf_rewrite_stmts(mut stmts: [Node], top_fns: [str], params: [str], in_match: bool, in_comptime: bool, enum_vars: [str], builtins: [str]) -> [Node] {
     let mut out: [Node] = [];
     let mut seen: [str] = [];
     let mut i: int = 0;
@@ -16142,7 +16594,7 @@ fn nf_rewrite_stmts(stmts: [Node], top_fns: [str], params: [str], in_match: bool
     return out;
 }
 
-fn nf_resolve_node(n: Node, top_fns: [str], params: [str], in_match: bool, in_comptime: bool, enum_vars: [str], builtins: [str]) -> Node {
+fn nf_resolve_node(mut n: Node, top_fns: [str], params: [str], in_match: bool, in_comptime: bool, enum_vars: [str], builtins: [str]) -> Node {
     if n.kind == 9 {
         // Block: the only place statement lists live.
         return ct_with_kids(n, nf_rewrite_stmts(n.kids, top_fns, params, in_match, in_comptime, enum_vars, builtins));
@@ -16222,7 +16674,7 @@ fn nf_resolve_node(n: Node, top_fns: [str], params: [str], in_match: bool, in_co
 
 // The entry point: the program with every nested fn desugared,
 // or the original node untouched when there is nothing to do.
-fn resolve_nestedfn_prog(prog: Node) -> Node {
+fn resolve_nestedfn_prog(mut prog: Node) -> Node {
     if !nf_has_nestedfn(prog) {
         return prog;
     }
@@ -16396,7 +16848,7 @@ fn effect_cap_summary(state: EffectState, key: str) -> str {
 
 // Record a direct capability leaf (builtin or unknown-call
 // shape) in body order and join its set into the walk.
-fn effect_cap_leaf(state0: EffectState, caps: str, text: str, node: Node) -> EffectState {
+fn effect_cap_leaf(mut state0: EffectState, caps: str, text: str, node: Node) -> EffectState {
     let mut state: EffectState = state0;
     state.caps = effect_cap_union(state.caps, caps);
     push(state.walk_cap_events, "leaf~" + text + "~" + qasida_itoa(node.line) + "~" + qasida_itoa(node.col) + "~" + caps);
@@ -16405,7 +16857,7 @@ fn effect_cap_leaf(state0: EffectState, caps: str, text: str, node: Node) -> Eff
 
 // Record a callee edge for witness chains and join the
 // callee's current summary.
-fn effect_cap_call(state0: EffectState, key: str) -> EffectState {
+fn effect_cap_call(mut state0: EffectState, key: str) -> EffectState {
     let mut state: EffectState = state0;
     state.caps = effect_cap_union(state.caps, effect_cap_summary(state, key));
     push(state.walk_cap_events, "call~" + key);
@@ -16511,7 +16963,7 @@ fn effect_summary(state: EffectState, key: str) -> int {
     return 2;
 }
 
-fn effect_join(state0: EffectState, level: int, witness: str, node: Node) -> EffectState {
+fn effect_join(mut state0: EffectState, level: int, witness: str, node: Node) -> EffectState {
     let mut state: EffectState = state0;
     if level > state.level {
         state.level = level;
@@ -16522,7 +16974,7 @@ fn effect_join(state0: EffectState, level: int, witness: str, node: Node) -> Eff
     return state;
 }
 
-fn effect_add_callee(state0: EffectState, key: str) -> EffectState {
+fn effect_add_callee(mut state0: EffectState, key: str) -> EffectState {
     let mut state: EffectState = state0;
     if !str_in_arr(key, state.callees) {
         push(state.callees, key);
@@ -16532,7 +16984,7 @@ fn effect_add_callee(state0: EffectState, key: str) -> EffectState {
 
 // Binding a value of a struct type with a drop hook joins the
 // hook's summary (conservative: ownership may transfer out).
-fn effect_note_binding(state0: EffectState, t: str, node: Node) -> EffectState {
+fn effect_note_binding(mut state0: EffectState, t: str, node: Node) -> EffectState {
     let mut state: EffectState = state0;
     if method_sig(state.c, t, "drop") != "" {
         let key: str = t + "__drop";
@@ -16554,13 +17006,13 @@ fn effect_loc_lookup(state: EffectState, name: str) -> str {
     return "";
 }
 
-fn effect_push_scope(state0: EffectState) -> EffectState {
+fn effect_push_scope(mut state0: EffectState) -> EffectState {
     let mut state: EffectState = state0;
     push(state.marks, len(state.loc_names));
     return state;
 }
 
-fn effect_pop_scope(state0: EffectState) -> EffectState {
+fn effect_pop_scope(mut state0: EffectState) -> EffectState {
     let mut state: EffectState = state0;
     let mark: int = state.marks[len(state.marks) - 1];
     state.marks = trunc_int(state.marks, len(state.marks) - 1);
@@ -16569,7 +17021,7 @@ fn effect_pop_scope(state0: EffectState) -> EffectState {
     return state;
 }
 
-fn effect_bind(state0: EffectState, name: str, t: str) -> EffectState {
+fn effect_bind(mut state0: EffectState, name: str, t: str) -> EffectState {
     let mut state: EffectState = state0;
     push(state.loc_names, name);
     push(state.loc_typs, t);
@@ -16675,7 +17127,7 @@ fn effect_payload_type(state: EffectState, scrut_t: str, variant: str) -> str {
     return "?";
 }
 
-fn effect_interval(expr: Node, facts: [ContractFact]) -> ContractBounds {
+fn effect_interval(mut expr: Node, mut facts: [ContractFact]) -> ContractBounds {
     let none: ContractBounds = ContractBounds { has_lo: false, lo: 0, has_hi: false, hi: 0 };
     let form: ContractForm = contract_linear_form(expr, contract_empty_subst());
     if !form.ok {
@@ -16694,7 +17146,7 @@ fn effect_interval(expr: Node, facts: [ContractFact]) -> ContractBounds {
     return contract_interval(prover, form);
 }
 
-fn effect_prove(expr: Node, facts: [ContractFact]) -> bool {
+fn effect_prove(mut expr: Node, mut facts: [ContractFact]) -> bool {
     let prover: ContractProver = contract_prover_from_facts(facts);
     return contract_prove(prover, expr, true, contract_empty_subst());
 }
@@ -16735,7 +17187,7 @@ fn effect_is_fixed(t: str) -> bool {
     return t == "i8" || t == "i16" || t == "i32" || t == "u8" || t == "u16" || t == "u32" || t == "u64";
 }
 
-fn effect_cast_safe(n: Node, inner_t: str, facts: [ContractFact]) -> bool {
+fn effect_cast_safe(mut n: Node, inner_t: str, mut facts: [ContractFact]) -> bool {
     let target: str = n.sval;
     if target == "float" || target == inner_t {
         return true;
@@ -16761,7 +17213,7 @@ fn effect_cast_safe(n: Node, inner_t: str, facts: [ContractFact]) -> bool {
     return true;
 }
 
-fn effect_neg_safe(n: Node, t: str, facts: [ContractFact]) -> bool {
+fn effect_neg_safe(mut n: Node, t: str, mut facts: [ContractFact]) -> bool {
     if t != "int" {
         return false;
     }
@@ -16773,7 +17225,7 @@ fn effect_is_lit(n: Node, value: int) -> bool {
     return n.kind == 25 && n.ival == value;
 }
 
-fn effect_div_safe(left: Node, right: Node, facts: [ContractFact]) -> bool {
+fn effect_div_safe(mut left: Node, mut right: Node, mut facts: [ContractFact]) -> bool {
     let mut zero: Node = new_node(25, right.line, right.col);
     zero.sval = "0";
     zero.ival = 0;
@@ -16799,7 +17251,7 @@ fn effect_div_safe(left: Node, right: Node, facts: [ContractFact]) -> bool {
     return iv.has_lo && iv.lo > contract_int_min();
 }
 
-fn effect_arith_safe(n: Node, facts: [ContractFact]) -> bool {
+fn effect_arith_safe(mut n: Node, mut facts: [ContractFact]) -> bool {
     let op: str = n.name;
     let left: Node = n.kids[0];
     let right: Node = n.kids[1];
@@ -16841,7 +17293,7 @@ fn effect_arith_safe(n: Node, facts: [ContractFact]) -> bool {
     return false;
 }
 
-fn effect_binop(state0: EffectState, n: Node, lt: str, rt: str, facts: [ContractFact]) -> EffectOut {
+fn effect_binop(mut state0: EffectState, mut n: Node, lt: str, rt: str, mut facts: [ContractFact]) -> EffectOut {
     let mut state: EffectState = state0;
     let op: str = n.name;
     // Top-500 #109: a resolved operator joins its callee
@@ -16900,7 +17352,7 @@ fn effect_binop(state0: EffectState, n: Node, lt: str, rt: str, facts: [Contract
     return EffectOut { state: state, typ: "int" };
 }
 
-fn effect_walk_args(state0: EffectState, n: Node, start: int, facts: [ContractFact]) -> EffectState {
+fn effect_walk_args(mut state0: EffectState, mut n: Node, start: int, mut facts: [ContractFact]) -> EffectState {
     let mut state: EffectState = state0;
     let mut i: int = start;
     while i < len(n.kids) {
@@ -16911,7 +17363,7 @@ fn effect_walk_args(state0: EffectState, n: Node, start: int, facts: [ContractFa
     return state;
 }
 
-fn effect_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut {
+fn effect_call(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) -> EffectOut {
     let mut state: EffectState = state0;
     let name: str = n.name;
     let ven: str = enum_of_variant(state.c, name);
@@ -17017,7 +17469,7 @@ fn effect_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
     return EffectOut { state: state, typ: "?" };
 }
 
-fn effect_method_call(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut {
+fn effect_method_call(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) -> EffectOut {
     let mut state: EffectState = state0;
     let b: EffectOut = effect_expr(state, n.kids[0], facts);
     state = b.state;
@@ -17055,7 +17507,7 @@ fn effect_method_call(state0: EffectState, n: Node, facts: [ContractFact]) -> Ef
     return EffectOut { state: state, typ: "?" };
 }
 
-fn effect_has_invariant(state: EffectState, name: str) -> bool {
+fn effect_has_invariant(mut state: EffectState, name: str) -> bool {
     let mut i: int = 0;
     while i < len(state.prog.kids) {
         let n: Node = state.prog.kids[i];
@@ -17085,7 +17537,7 @@ fn effect_depth_proved(enc: str, depth: int) -> bool {
 // Bounds proved by the facts in scope (effects.py
 // _index_proved mirror; a snapshot index old(xs[i]) under
 // requires i < len(xs) is the motivating case).
-fn effect_index_proved(n: Node, facts: [ContractFact]) -> bool {
+fn effect_index_proved(mut n: Node, mut facts: [ContractFact]) -> bool {
     if len(facts) == 0 {
         return false;
     }
@@ -17104,7 +17556,7 @@ fn effect_index_proved(n: Node, facts: [ContractFact]) -> bool {
     return effect_prove(ge, facts) && effect_prove(lt, facts);
 }
 
-fn effect_expr(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut {
+fn effect_expr(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) -> EffectOut {
     let mut state: EffectState = state0;
     if n.kind == 25 {
         return EffectOut { state: state, typ: "int" };
@@ -17281,11 +17733,11 @@ fn effect_expr(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectOut
     return EffectOut { state: state, typ: "?" };
 }
 
-fn effect_fact(expr: Node, truth: bool) -> ContractFact {
+fn effect_fact(mut expr: Node, truth: bool) -> ContractFact {
     return ContractFact { expr: expr, truth: truth, subst: contract_empty_subst() };
 }
 
-fn effect_block(state0: EffectState, blk: Node, facts0: [ContractFact]) -> EffectWalk {
+fn effect_block(mut state0: EffectState, mut blk: Node, mut facts0: [ContractFact]) -> EffectWalk {
     let mut state: EffectState = effect_push_scope(state0);
     let mut facts: [ContractFact] = copy_arr(facts0);
     let mut i: int = 0;
@@ -17299,7 +17751,7 @@ fn effect_block(state0: EffectState, blk: Node, facts0: [ContractFact]) -> Effec
     return EffectWalk { state: state, facts: copy_arr(facts) };
 }
 
-fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWalk {
+fn effect_stmt(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) -> EffectWalk {
     let mut state: EffectState = state0;
     if n.kind == 9 {
         return effect_block(state, n, facts);
@@ -17536,7 +17988,7 @@ fn effect_stmt(state0: EffectState, n: Node, facts: [ContractFact]) -> EffectWal
     return EffectWalk { state: state, facts: contract_drop_facts(facts, contract_assigned_vars(n, []), contract_has_call(n)) };
 }
 
-fn effect_walk_fn(state0: EffectState, fn_node: Node, threshold: int) -> EffectState {
+fn effect_walk_fn(mut state0: EffectState, mut fn_node: Node, threshold: int) -> EffectState {
     let mut state: EffectState = state0;
     // Top-500 #107: see es_walk_fn.
     state.c.current_fn = split_tparams(fn_node.name)[0];
@@ -17571,7 +18023,8 @@ fn effect_walk_fn(state0: EffectState, fn_node: Node, threshold: int) -> EffectS
     // The snapshot allocates nothing (value types only).
     let ens: Node = contract_clause(fn_node, 56);
     if ens.kind == 56 {
-        let inners: [Node] = contract_old_exprs(ens.kids[0], []);
+        let empty1: [Node] = [];
+        let inners: [Node] = contract_old_exprs(ens.kids[0], empty1);
         let mut oi: int = 0;
         while oi < len(inners) {
             let oo: EffectOut = effect_expr(state, inners[oi], facts);
@@ -17601,7 +18054,7 @@ fn effect_entry_index(state: EffectState, key: str) -> int {
 }
 
 // Replace caller key's outgoing edges with its fresh callees.
-fn effect_set_edges(state0: EffectState, key: str) -> EffectState {
+fn effect_set_edges(mut state0: EffectState, key: str) -> EffectState {
     let mut state: EffectState = state0;
     let mut edges: [str] = [];
     let mut i: int = 0;
@@ -17621,7 +18074,7 @@ fn effect_set_edges(state0: EffectState, key: str) -> EffectState {
     return state;
 }
 
-fn effect_analyze(c: HChecker, prog: Node, dump: bool, dump_caps: bool) -> EffectState {
+fn effect_analyze(mut c: HChecker, mut prog: Node, dump: bool, dump_caps: bool) -> EffectState {
     let mut state: EffectState = EffectState { prog: prog, c: c, names: [], nodes: [], levels: [], declared: [], sources: [], externs: [], edges: [], cap_sets: [], cap_declared: [], cap_sources: [], cap_events: [], level: 0, caps: "", walk_cap_events: [], callees: [], threshold: -1, witness: "", loc_names: [], loc_typs: [], marks: [], has_ensures: false };
     // Entries in dump order: functions, then methods.
     let mut i: int = 0;
@@ -17749,7 +18202,8 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool, dump_caps: bool) -> Effec
             head = len(queue);
             continue;
         }
-        state = effect_walk_fn(state, state.nodes[idx], -1);
+        let node0: Node = state.nodes[idx];
+        state = effect_walk_fn(state, node0, -1);
         let key: str = state.names[idx];
         state = effect_set_edges(state, key);
         state.cap_events[idx] = join(state.walk_cap_events, ";");
@@ -17853,7 +18307,8 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool, dump_caps: bool) -> Effec
     while di < len(state.names) {
         let declared: str = state.declared[di];
         if declared != "" && effect_level_of(declared) < state.levels[di] {
-            state = effect_walk_fn(state, state.nodes[di], effect_level_of(declared));
+            let node1: Node = state.nodes[di];
+            state = effect_walk_fn(state, node1, effect_level_of(declared));
             let mut witness: str = state.witness;
             if witness == "" {
                 witness = "inference bound reached";
@@ -17945,7 +18400,7 @@ fn effect_analyze(c: HChecker, prog: Node, dump: bool, dump_caps: bool) -> Effec
 
 // [source, level]: governing assurance promise of a
 // FuncDef node; level "" when opt-out or undeclared.
-fn assurance_governing(fn_node: Node) -> [str] {
+fn assurance_governing(mut fn_node: Node) -> [str] {
     let clause: Node = contract_clause(fn_node, 59);
     if clause.kind == 59 && clause.sval == "partial" {
         return ["opt-out", ""];
@@ -17987,7 +18442,7 @@ fn assurance_reaches(node: Node, target: str, shape: str) -> bool {
 // [shape, container] of the first uncounted call shape
 // reaching target (pinned shape order, entry bodies in
 // dump order), or ["", ""] when none.
-fn assurance_uncounted(state: EffectState, target: str) -> [str] {
+fn assurance_uncounted(mut state: EffectState, target: str) -> [str] {
     let shapes: [str] = ["spawn call", "try_call call", "fn-value reference"];
     let mut si: int = 0;
     while si < len(shapes) {
@@ -18010,7 +18465,7 @@ fn assurance_uncounted(state: EffectState, target: str) -> [str] {
 // Check declared assurance levels against the contract
 // counts and effect summaries; print --dump-assurance
 // lines (level, source, evidence counts) when dump.
-fn assurance_analyze(state: EffectState, counts: ContractCounts, dump: bool) -> int {
+fn assurance_analyze(mut state: EffectState, counts: ContractCounts, dump: bool) -> int {
     // Two passes: every declaration is checked before any
     // dump line prints (the Python analysis raises before
     // printing, and the two must agree on failure output).
@@ -18083,7 +18538,8 @@ fn assurance_analyze(state: EffectState, counts: ContractCounts, dump: bool) -> 
                 }
             }
             if tail == "" && level == "proved" {
-                let unc: [str] = assurance_uncounted(state, state.names[i]);
+                let name0: str = state.names[i];
+                let unc: [str] = assurance_uncounted(state, name0);
                 if unc[0] != "" {
                     tail = "it is reached by an uncounted call site (witness: " + unc[0] + " in '" + unc[1] + "')";
                 }
@@ -18168,7 +18624,7 @@ fn contract_int_max() -> int {
 
 // The clause node of the given kind (55 requires / 56 ensures)
 // on a FuncDef, or a kind-0 dummy when absent.
-fn contract_clause(fn_node: Node, kind: int) -> Node {
+fn contract_clause(mut fn_node: Node, kind: int) -> Node {
     let mut i: int = 0;
     while i < len(fn_node.kids) {
         if fn_node.kids[i].kind == kind {
@@ -18179,12 +18635,12 @@ fn contract_clause(fn_node: Node, kind: int) -> Node {
     return new_node(0, 0, 0);
 }
 
-fn contract_has_clause(fn_node: Node) -> bool {
+fn contract_has_clause(mut fn_node: Node) -> bool {
     return contract_clause(fn_node, 55).kind == 55 || contract_clause(fn_node, 56).kind == 56;
 }
 
 // Param nodes of a FuncDef, in declared order.
-fn contract_params(fn_node: Node) -> [Node] {
+fn contract_params(mut fn_node: Node) -> [Node] {
     let mut out: [Node] = [];
     let mut i: int = 0;
     while i < len(fn_node.kids) {
@@ -18230,7 +18686,7 @@ fn contract_subst_bool_lookup(subst: ContractSubst, name: str) -> int {
 // its ival is the true value (parse_int_lit saturates above
 // INT_MAX). A folded negative default carries sval "-5" and
 // ival -5; the sign is stripped before the magnitude check.
-fn contract_int_lit_exact(e: Node) -> bool {
+fn contract_int_lit_exact(mut e: Node) -> bool {
     let digs: str = int_lit_digits(e);
     if digs != "" {
         return dec_le(digs, "9223372036854775807");
@@ -18309,7 +18765,7 @@ fn contract_subst_applies(e: Node, subst: ContractSubst) -> bool {
 
 // Distinct old(...) inner expressions, deduplicated by
 // canonical text, first-appearance order.
-fn contract_old_exprs(e: Node, out0: [Node]) -> [Node] {
+fn contract_old_exprs(mut e: Node, mut out0: [Node]) -> [Node] {
     let mut out: [Node] = copy_arr(out0);
     if contract_is_old(e) {
         let key: str = contract_expr_text(e.kids[0], 0);
@@ -18354,7 +18810,7 @@ fn contract_old_stable(e: Node, param_names: [str]) -> bool {
     return true;
 }
 
-fn contract_render_term(e: Node, subst: ContractSubst) -> str {
+fn contract_render_term(mut e: Node, subst: ContractSubst) -> str {
     if e.kind == 34 {
         let f: ContractForm = contract_subst_lookup(subst, e.name);
         if f.ok && f.off == 0 && f.term != "0" {
@@ -18468,7 +18924,7 @@ fn contract_add_off(a: int, b: int) -> ContractForm {
 
 // (term, offset) for an expression, or ok=false when it is
 // not a term plus a literal offset (contracts.py linear_form).
-fn contract_linear_form(e: Node, subst: ContractSubst) -> ContractForm {
+fn contract_linear_form(mut e: Node, subst: ContractSubst) -> ContractForm {
     if e.kind == 25 {
         if contract_int_lit_exact(e) {
             return ContractForm { ok: true, term: "0", off: e.ival };
@@ -18554,7 +19010,7 @@ fn contract_linear_form(e: Node, subst: ContractSubst) -> ContractForm {
 // names = ["result"]). present[i] = false skips a parameter
 // (a defaultless slot in the default-vs-requires check, a
 // bare return). Also records len(param) and bool literals.
-fn contract_build_subst(names: [str], args: [Node], present: [bool]) -> ContractSubst {
+fn contract_build_subst(names: [str], mut args: [Node], present: [bool]) -> ContractSubst {
     let mut subst: ContractSubst = contract_empty_subst();
     let empty: ContractSubst = contract_empty_subst();
     let mut i: int = 0;
@@ -18592,7 +19048,7 @@ fn contract_prover_new() -> ContractProver {
     return ContractProver { terms: [], da: [], db: [], dc: [], dlt: [], dlo: [], drt: [], dro: [], bool_terms: [], bool_vals: [], inconsistent: false };
 }
 
-fn contract_prover_add_term(p0: ContractProver, term: str) -> ContractProver {
+fn contract_prover_add_term(mut p0: ContractProver, term: str) -> ContractProver {
     let mut p: ContractProver = p0;
     if !str_in_arr(term, p.terms) {
         push(p.terms, term);
@@ -18601,7 +19057,7 @@ fn contract_prover_add_term(p0: ContractProver, term: str) -> ContractProver {
 }
 
 // Record edge a - b <= c, keeping the tightest bound.
-fn contract_prover_add_edge(p0: ContractProver, a: str, b: str, c: int) -> ContractProver {
+fn contract_prover_add_edge(mut p0: ContractProver, a: str, b: str, c: int) -> ContractProver {
     let mut p: ContractProver = contract_prover_add_term(p0, a);
     p = contract_prover_add_term(p, b);
     let mut i: int = 0;
@@ -18645,7 +19101,7 @@ fn contract_edge_bound(ro: int, lo: int, adj: int) -> ContractForm {
 }
 
 // Record left <op> right (forms) as constraint edges.
-fn contract_comparison_edges(p0: ContractProver, op: str, left: ContractForm, right: ContractForm) -> ContractProver {
+fn contract_comparison_edges(mut p0: ContractProver, op: str, left: ContractForm, right: ContractForm) -> ContractProver {
     let mut p: ContractProver = p0;
     if op == "!=" {
         push(p.dlt, left.term);
@@ -18706,7 +19162,7 @@ fn contract_neg_op(op: str) -> str {
     return "";
 }
 
-fn contract_collect_facts(p0: ContractProver, e: Node, truth: bool, subst: ContractSubst) -> ContractProver {
+fn contract_collect_facts(mut p0: ContractProver, mut e: Node, truth: bool, subst: ContractSubst) -> ContractProver {
     let mut p: ContractProver = p0;
     if e.kind == 40 && e.name == "&&" {
         if truth {
@@ -18756,12 +19212,15 @@ fn contract_dist_get(p: ContractProver, a: str, b: str) -> ContractForm {
 }
 
 // Difference-constraint closure over one fact set.
-fn contract_prover_from_facts(facts: [ContractFact]) -> ContractProver {
+fn contract_prover_from_facts(mut facts: [ContractFact]) -> ContractProver {
     let mut p: ContractProver = contract_prover_new();
     p = contract_prover_add_term(p, "0");
     let mut i: int = 0;
     while i < len(facts) {
-        p = contract_collect_facts(p, facts[i].expr, facts[i].truth, facts[i].subst);
+        let fexpr0: Node = facts[i].expr;
+        let ftruth0: bool = facts[i].truth;
+        let fsubst0: ContractSubst = facts[i].subst;
+        p = contract_collect_facts(p, fexpr0, ftruth0, fsubst0);
         i = i + 1;
     }
     // len(x) >= 0 is inherent for every len term in play.
@@ -18777,7 +19236,8 @@ fn contract_prover_from_facts(facts: [ContractFact]) -> ContractProver {
     while si < len(p.terms) {
         let self_edge: ContractForm = contract_dist_get(p, p.terms[si], p.terms[si]);
         if !self_edge.ok || self_edge.off > 0 {
-            p = contract_prover_add_edge(p, p.terms[si], p.terms[si], 0);
+            let term0: str = p.terms[si];
+            p = contract_prover_add_edge(p, term0, term0, 0);
         }
         si = si + 1;
     }
@@ -18898,7 +19358,7 @@ fn contract_interval(p: ContractProver, form: ContractForm) -> ContractBounds {
 }
 
 // -1 unknown, 0 false, 1 true.
-fn contract_bool_value(p: ContractProver, e: Node, subst: ContractSubst) -> int {
+fn contract_bool_value(p: ContractProver, mut e: Node, subst: ContractSubst) -> int {
     if e.kind == 34 {
         let got: int = contract_subst_bool_lookup(subst, e.name);
         if got >= 0 {
@@ -18921,7 +19381,7 @@ fn contract_bool_value(p: ContractProver, e: Node, subst: ContractSubst) -> int 
     return out;
 }
 
-fn contract_prove(p: ContractProver, e: Node, truth: bool, subst: ContractSubst) -> bool {
+fn contract_prove(p: ContractProver, mut e: Node, truth: bool, subst: ContractSubst) -> bool {
     if p.inconsistent {
         return true;
     }
@@ -19060,13 +19520,13 @@ fn contract_prove(p: ContractProver, e: Node, truth: bool, subst: ContractSubst)
     return false;
 }
 
-fn contract_prove_with_facts(facts: [ContractFact], e: Node, subst: ContractSubst) -> bool {
+fn contract_prove_with_facts(mut facts: [ContractFact], mut e: Node, subst: ContractSubst) -> bool {
     return contract_prove(contract_prover_from_facts(facts), e, true, subst);
 }
 
 // The clause is false under every assignment (used for the
 // default-argument check at definition time).
-fn contract_provably_false(e: Node, subst: ContractSubst) -> bool {
+fn contract_provably_false(mut e: Node, subst: ContractSubst) -> bool {
     let facts: [ContractFact] = [];
     return contract_prove(contract_prover_from_facts(facts), e, false, subst);
 }
@@ -19089,7 +19549,7 @@ fn ce_none() -> str {
     return "; no counterexample found; not proved";
 }
 
-fn ce_add_atom(state0: CeAtoms, e: Node, is_bool: bool) -> CeAtoms {
+fn ce_add_atom(mut state0: CeAtoms, mut e: Node, is_bool: bool) -> CeAtoms {
     let mut state: CeAtoms = state0;
     let label: str = contract_render_term(e, contract_empty_subst());
     let mut i: int = 0;
@@ -19108,7 +19568,7 @@ fn ce_add_atom(state0: CeAtoms, e: Node, is_bool: bool) -> CeAtoms {
     return state;
 }
 
-fn ce_walk_inner(state0: CeAtoms, e: Node) -> CeAtoms {
+fn ce_walk_inner(mut state0: CeAtoms, mut e: Node) -> CeAtoms {
     let mut state: CeAtoms = state0;
     if e.kind == 36 {
         state = ce_walk(state, e.kids[1], false);
@@ -19125,7 +19585,7 @@ fn ce_walk_inner(state0: CeAtoms, e: Node) -> CeAtoms {
     return state;
 }
 
-fn ce_walk(state0: CeAtoms, e: Node, bool_ctx: bool) -> CeAtoms {
+fn ce_walk(mut state0: CeAtoms, mut e: Node, bool_ctx: bool) -> CeAtoms {
     let mut state: CeAtoms = state0;
     if e.kind == 25 {
         if !contract_int_lit_exact(e) || e.ival > 1000000000 || e.ival < 0 - 1000000000 {
@@ -19191,7 +19651,7 @@ fn ce_walk(state0: CeAtoms, e: Node, bool_ctx: bool) -> CeAtoms {
 // invalid, 1 int, 2 bool. Division truncates toward zero
 // (C semantics, matching the Python mirror); overflow
 // guards invalidate the assignment.
-fn ce_eval(e: Node, labels: [str], vals: [int], bools: [bool]) -> [int] {
+fn ce_eval(mut e: Node, labels: [str], vals: [int], bools: [bool]) -> [int] {
     if e.kind == 25 {
         return [1, e.ival];
     }
@@ -19327,7 +19787,7 @@ fn ce_push_cand(cands0: [int], v: int) -> [int] {
     return cands;
 }
 
-fn counterexample_suffix(clause: Node, facts: [ContractFact], subst: ContractSubst) -> str {
+fn counterexample_suffix(mut clause: Node, mut facts: [ContractFact], subst: ContractSubst) -> str {
     let mut atoms: CeAtoms = CeAtoms { labels: [], nodes: [], bools: [], lits: [], supported: true };
     atoms = ce_walk(atoms, clause, true);
     if !atoms.supported || len(atoms.labels) > 6 {
@@ -19534,7 +19994,7 @@ fn counterexample_suffix(clause: Node, facts: [ContractFact], subst: ContractSub
 // for seeding codegen's overflow facts. Only plain variable
 // terms with a literal bound on at least one side; open ends
 // clamp to INT_MIN / INT_MAX.
-fn contract_requires_intervals(clause: Node) -> ContractIntervals {
+fn contract_requires_intervals(mut clause: Node) -> ContractIntervals {
     let mut out: ContractIntervals = ContractIntervals { names: [], los: [], his: [] };
     if clause.kind != 55 {
         return out;
@@ -19588,7 +20048,7 @@ fn contract_requires_intervals(clause: Node) -> ContractIntervals {
 
 // ---------- analysis: walk, mark proved nodes, count sites ----------
 
-fn contract_root_var(e: Node) -> str {
+fn contract_root_var(mut e: Node) -> str {
     let mut cur: Node = e;
     while cur.kind == 32 || cur.kind == 37 || cur.kind == 36 {
         cur = cur.kids[0];
@@ -19599,7 +20059,7 @@ fn contract_root_var(e: Node) -> str {
     return "";
 }
 
-fn contract_assigned_vars(n: Node, out0: [str]) -> [str] {
+fn contract_assigned_vars(mut n: Node, out0: [str]) -> [str] {
     let mut out: [str] = copy_arr(out0);
     if n.kind == 11 || n.kind == 10 || n.kind == 16 || n.kind == 51 {
         if !str_in_arr(n.name, out) {
@@ -19703,7 +20163,7 @@ fn contract_fact_has_len_or_field(e: Node) -> bool {
     return false;
 }
 
-fn contract_drop_facts(facts: [ContractFact], assigned: [str], call_invalidates: bool) -> [ContractFact] {
+fn contract_drop_facts(mut facts: [ContractFact], assigned: [str], call_invalidates: bool) -> [ContractFact] {
     let mut out: [ContractFact] = [];
     let mut i: int = 0;
     while i < len(facts) {
@@ -19765,7 +20225,7 @@ fn contract_stmt_exits(stmt: Node) -> bool {
 }
 
 // Top-level FuncDef by base name, or a kind-0 dummy.
-fn contract_find_fn(prog: Node, name: str) -> Node {
+fn contract_find_fn(mut prog: Node, name: str) -> Node {
     let mut i: int = 0;
     while i < len(prog.kids) {
         let n: Node = prog.kids[i];
@@ -19782,7 +20242,7 @@ fn contract_find_fn(prog: Node, name: str) -> Node {
 // when the args cannot be resolved (the checker rejects
 // those first; a generic template body is not checked
 // concretely, so the analysis must widen, not error).
-fn contract_resolved_args(call: Node, callee: Node) -> ContractArgs {
+fn contract_resolved_args(mut call: Node, mut callee: Node) -> ContractArgs {
     let params: [Node] = contract_params(callee);
     let mut var_idx: int = -1;
     let mut pi: int = 0;
@@ -19883,7 +20343,7 @@ fn contract_resolved_args(call: Node, callee: Node) -> ContractArgs {
     return ContractArgs { ok: true, args: resolved };
 }
 
-fn contract_param_names(fn_node: Node) -> [str] {
+fn contract_param_names(mut fn_node: Node) -> [str] {
     let params: [Node] = contract_params(fn_node);
     let mut out: [str] = [];
     let mut i: int = 0;
@@ -19904,13 +20364,13 @@ fn contract_all_present(n: int) -> [bool] {
     return out;
 }
 
-fn contract_mark(state0: ContractState, node: Node) -> ContractState {
+fn contract_mark(mut state0: ContractState, node: Node) -> ContractState {
     return contract_mark_aux(state0, node, -1);
 }
 
 // Invariants v1: aux carries the proved container depth for a
 // field/index assignment mark (-1 for ordinary marks).
-fn contract_mark_aux(state0: ContractState, node: Node, aux: int) -> ContractState {
+fn contract_mark_aux(mut state0: ContractState, node: Node, aux: int) -> ContractState {
     let mut state: ContractState = state0;
     push(state.mark_kinds, node.kind);
     push(state.mark_lines, node.line);
@@ -19921,7 +20381,7 @@ fn contract_mark_aux(state0: ContractState, node: Node, aux: int) -> ContractSta
 
 // Counterexamples v1: keep the first counted runtime
 // site's counterexample suffix per clause.
-fn contract_record_residue(state0: ContractState, name: str, is_req: bool, clause: Node, facts: [ContractFact], subst: ContractSubst) -> ContractState {
+fn contract_record_residue(mut state0: ContractState, name: str, is_req: bool, mut clause: Node, mut facts: [ContractFact], subst: ContractSubst) -> ContractState {
     let mut state: ContractState = state0;
     if !state.counted {
         return state;
@@ -19942,7 +20402,7 @@ fn contract_record_residue(state0: ContractState, name: str, is_req: bool, claus
     return state;
 }
 
-fn contract_count_call(state0: ContractState, call: Node, proved: bool) -> ContractState {
+fn contract_count_call(mut state0: ContractState, call: Node, proved: bool) -> ContractState {
     let mut state: ContractState = state0;
     if !state.counted {
         return state;
@@ -19964,7 +20424,7 @@ fn contract_count_call(state0: ContractState, call: Node, proved: bool) -> Contr
 
 // `return f(args);` — f's ensures is a fact about the
 // returned value, with result/params substituted.
-fn contract_return_call_ensures(state: ContractState, e: Node) -> [ContractFact] {
+fn contract_return_call_ensures(mut state: ContractState, mut e: Node) -> [ContractFact] {
     let mut out: [ContractFact] = [];
     if e.kind != 35 {
         return out;
@@ -19995,7 +20455,7 @@ fn contract_return_call_ensures(state: ContractState, e: Node) -> [ContractFact]
     return out;
 }
 
-fn contract_for_facts(stmt: Node) -> [ContractFact] {
+fn contract_for_facts(mut stmt: Node) -> [ContractFact] {
     let mut out: [ContractFact] = [];
     let mut var: Node = new_node(34, stmt.line, stmt.col);
     var.name = stmt.name;
@@ -20039,7 +20499,7 @@ fn contract_for_facts(stmt: Node) -> [ContractFact] {
 
 // ---------- invariants v1 (contracts.py mirror) ----------
 
-fn contract_inv_clause(state: ContractState, name: str) -> Node {
+fn contract_inv_clause(mut state: ContractState, name: str) -> Node {
     let mut i: int = 0;
     while i < len(state.st_names) {
         if state.st_names[i] == name {
@@ -20090,7 +20550,7 @@ fn contract_type_lookup(state: ContractState, name: str) -> str {
     return "";
 }
 
-fn contract_type_set(state0: ContractState, name: str, t: str) -> ContractState {
+fn contract_type_set(mut state0: ContractState, name: str, t: str) -> ContractState {
     let mut state: ContractState = state0;
     let mut mark: int = 0;
     if len(state.type_marks) > 0 {
@@ -20109,13 +20569,13 @@ fn contract_type_set(state0: ContractState, name: str, t: str) -> ContractState 
     return state;
 }
 
-fn contract_type_push_scope(state0: ContractState) -> ContractState {
+fn contract_type_push_scope(mut state0: ContractState) -> ContractState {
     let mut state: ContractState = state0;
     push(state.type_marks, len(state.type_names));
     return state;
 }
 
-fn contract_type_pop_scope(state0: ContractState) -> ContractState {
+fn contract_type_pop_scope(mut state0: ContractState) -> ContractState {
     let mut state: ContractState = state0;
     if len(state.type_marks) > 0 {
         let mark: int = state.type_marks[len(state.type_marks) - 1];
@@ -20183,7 +20643,7 @@ fn contract_inv_rewrite(e: Node, base: Node, fields_enc: str) -> Node {
 
 // The invariant of `type_name` as a fact about `base`, or a
 // fact whose expr is kind 0 when the type has no invariant.
-fn contract_inv_fact(state: ContractState, type_name: str, base: Node) -> ContractFact {
+fn contract_inv_fact(mut state: ContractState, type_name: str, base: Node) -> ContractFact {
     let clause: Node = contract_inv_clause(state, type_name);
     if clause.kind != 58 {
         return ContractFact { expr: new_node(0, 0, 0), truth: true, subst: contract_empty_subst() };
@@ -20192,7 +20652,7 @@ fn contract_inv_fact(state: ContractState, type_name: str, base: Node) -> Contra
     return ContractFact { expr: goal, truth: true, subst: contract_empty_subst() };
 }
 
-fn contract_count_inv(state0: ContractState, name: str, proved: bool) -> ContractState {
+fn contract_count_inv(mut state0: ContractState, name: str, proved: bool) -> ContractState {
     let mut state: ContractState = state0;
     if !state.counted {
         return state;
@@ -20215,7 +20675,7 @@ fn contract_count_inv(state0: ContractState, name: str, proved: bool) -> Contrac
 // Tracker type inference: only the shapes that can bind an
 // invariant struct (or lead to one by field/index). Unknown
 // is "" — the site stays a runtime check, uncounted.
-fn contract_expr_type(state: ContractState, e: Node) -> str {
+fn contract_expr_type(mut state: ContractState, e: Node) -> str {
     if e.kind == 34 {
         return contract_type_lookup(state, e.name);
     }
@@ -20308,7 +20768,7 @@ fn contract_expr_type(state: ContractState, e: Node) -> str {
 
 // [(depth, node, type)] for a Var-rooted field chain: depth 0
 // is the root variable, depth d the d-th field access.
-fn contract_prefix_types(state: ContractState, node: Node) -> ContractPrefixes {
+fn contract_prefix_types(state: ContractState, mut node: Node) -> ContractPrefixes {
     let mut chain: [Node] = [];
     let mut cur: Node = node;
     while cur.kind == 32 {
@@ -20333,7 +20793,7 @@ fn contract_prefix_types(state: ContractState, node: Node) -> ContractPrefixes {
     return ContractPrefixes { ok: true, depths: depths, nodes: nodes, types: types };
 }
 
-fn contract_walk_block(state0: ContractState, blk: Node, facts0: [ContractFact]) -> ContractWalk {
+fn contract_walk_block(mut state0: ContractState, mut blk: Node, mut facts0: [ContractFact]) -> ContractWalk {
     let mut state: ContractState = contract_type_push_scope(state0);
     let mut facts: [ContractFact] = copy_arr(facts0);
     let mut i: int = 0;
@@ -20347,7 +20807,7 @@ fn contract_walk_block(state0: ContractState, blk: Node, facts0: [ContractFact])
     return ContractWalk { facts: copy_arr(facts), state: state };
 }
 
-fn contract_walk_generic(state0: ContractState, node: Node, facts: [ContractFact]) -> ContractState {
+fn contract_walk_generic(mut state0: ContractState, mut node: Node, mut facts: [ContractFact]) -> ContractState {
     let mut state: ContractState = state0;
     if node.kind == 35 || node.kind == 33 || node.kind == 46 || node.kind == 36 || node.kind == 40 || node.kind == 47 || node.kind == 31 {
         return contract_walk_expr(state, node, facts);
@@ -20360,7 +20820,7 @@ fn contract_walk_generic(state0: ContractState, node: Node, facts: [ContractFact
     return state;
 }
 
-fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) -> ContractWalk {
+fn contract_walk_stmt(mut state0: ContractState, mut stmt: Node, mut facts: [ContractFact]) -> ContractWalk {
     let mut state: ContractState = state0;
     if stmt.kind == 9 {
         return contract_walk_block(state, stmt, facts);
@@ -20544,7 +21004,9 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
                     ci = ci + 1;
                 }
                 if !proved {
-                    state = contract_record_residue(state, state.current_name, false, state.current_ensures.kids[0], all_facts, subst);
+                    let cname0: str = state.current_name;
+                    let cens0: Node = state.current_ensures.kids[0];
+                    state = contract_record_residue(state, cname0, false, cens0, all_facts, subst);
                 }
             }
         }
@@ -20687,7 +21149,7 @@ fn contract_walk_stmt(state0: ContractState, stmt: Node, facts: [ContractFact]) 
     return ContractWalk { facts: contract_drop_facts(facts, contract_assigned_vars(stmt, []), contract_has_call(stmt)), state: state };
 }
 
-fn contract_walk_expr(state0: ContractState, e: Node, facts: [ContractFact]) -> ContractState {
+fn contract_walk_expr(mut state0: ContractState, mut e: Node, mut facts: [ContractFact]) -> ContractState {
     let mut state: ContractState = state0;
     if e.kind == 47 {
         // Captures carry no facts in v1; calls inside still
@@ -20871,7 +21333,7 @@ fn contract_walk_expr(state0: ContractState, e: Node, facts: [ContractFact]) -> 
 // Tag proved nodes in one function body by (kind, line, col)
 // through the parent kids array, whose buffer is shared with
 // the program tree (the loop-proof tagger's mechanism).
-fn contract_tag_node(node: Node, state: ContractState) -> int {
+fn contract_tag_node(mut node: Node, state: ContractState) -> int {
     let mut tagged: int = 0;
     let mut i: int = 0;
     while i < len(node.kids) {
@@ -20906,7 +21368,7 @@ fn contract_tag_node(node: Node, state: ContractState) -> int {
     return tagged;
 }
 
-fn contract_walk_fn(state0: ContractState, fn_node: Node, display: str) -> ContractState {
+fn contract_walk_fn(mut state0: ContractState, mut fn_node: Node, display: str) -> ContractState {
     let mut state: ContractState = state0;
     state.current_name = display;
     let ens_clause: Node = contract_clause(fn_node, 56);
@@ -20946,7 +21408,8 @@ fn contract_walk_fn(state0: ContractState, fn_node: Node, display: str) -> Contr
             push(pnames, params[ni].name);
             ni = ni + 1;
         }
-        let inners: [Node] = contract_old_exprs(ens_clause.kids[0], []);
+        let empty2: [Node] = [];
+        let inners: [Node] = contract_old_exprs(ens_clause.kids[0], empty2);
         let mut oi: int = 0;
         while oi < len(inners) {
             if contract_old_stable(inners[oi], pnames) {
@@ -20972,7 +21435,7 @@ fn contract_walk_fn(state0: ContractState, fn_node: Node, display: str) -> Contr
 // proved nodes. Generic templates are walked (and counted)
 // once; impl methods are walked for the calls inside them.
 // Returns the counts for --dump-contracts.
-fn contract_analyze(prog: Node) -> ContractCounts {
+fn contract_analyze(mut prog: Node) -> ContractCounts {
     let mut counts: ContractCounts = ContractCounts { names: [], has_req: [], has_ens: [], rp: [], rr: [], ep: [], er: [], inv_names: [], inv_p: [], inv_r: [], res_req: [], res_ens: [] };
     // Invariants v1: struct registry + invariant counts in
     // declaration order.
@@ -21081,7 +21544,7 @@ fn contract_dump(counts: ContractCounts) -> int {
 // binding named result (let/for/match/lambda param) shadows
 // legitimately from its introduction point. Returns
 // [line, col] of the first misuse, or [].
-fn contract_result_in_body(node: Node, shadowed: [str]) -> [int] {
+fn contract_result_in_body(mut node: Node, shadowed: [str]) -> [int] {
     if node.kind == 34 && node.name == "result" && !str_in_arr("result", shadowed) {
         return [node.line, node.col];
     }
@@ -21169,7 +21632,7 @@ fn contract_result_in_body(node: Node, shadowed: [str]) -> [int] {
 // so both compilers reject identically. The clause check
 // runs in a fresh scope over a snapshot, so it cannot
 // consume/move parameters or leak bindings into the body.
-fn contract_check_func(c0: HChecker, fn_node: Node) -> HChecker {
+fn contract_check_func(mut c0: HChecker, mut fn_node: Node) -> HChecker {
     let req_clause: Node = contract_clause(fn_node, 55);
     let ens_clause: Node = contract_clause(fn_node, 56);
     if req_clause.kind != 55 && ens_clause.kind != 56 {
@@ -21247,7 +21710,7 @@ fn contract_check_func(c0: HChecker, fn_node: Node) -> HChecker {
     c.ret_type = fn_node.sval;
     let mut qi: int = 0;
     while qi < len(params) {
-        c = env_declare(c, params[qi].name, param_binding_type(params[qi].sval, params[qi].bval));
+        c = env_declare(c, params[qi].name, param_binding_type(c, params[qi].sval, params[qi].bval));
         qi = qi + 1;
     }
     if ens_clause.kind == 56 {
@@ -21288,7 +21751,7 @@ fn contract_check_func(c0: HChecker, fn_node: Node) -> HChecker {
 // name and must be bool; generic structs are a named v1
 // rejection. Runs after collect_defs (field types validated
 // there), before the backend rejection, mirroring Python.
-fn contract_check_structs(c0: HChecker, prog: Node) -> int {
+fn contract_check_structs(mut c0: HChecker, mut prog: Node) -> int {
     let mut i: int = 0;
     while i < len(prog.kids) {
         let n: Node = prog.kids[i];
@@ -21355,7 +21818,7 @@ fn contract_check_structs(c0: HChecker, prog: Node) -> int {
 // constructor or each step, so v1 rejects it outright. Runs
 // before the generator desugar in both check_program and
 // compile_to_c.
-fn contract_reject_generators(prog: Node) -> int {
+fn contract_reject_generators(mut prog: Node) -> int {
     let mut i: int = 0;
     while i < len(prog.kids) {
         let n: Node = prog.kids[i];
@@ -21385,7 +21848,7 @@ fn contract_reject_generators(prog: Node) -> int {
     return 0;
 }
 
-fn contract_reachable_walk(node: Node, prog: Node, seen0: [str], work0: [str]) -> [str] {
+fn contract_reachable_walk(node: Node, mut prog: Node, seen0: [str], work0: [str]) -> [str] {
     let mut work: [str] = copy_arr(work0);
     if node.kind == 35 {
         if node.name == "try_call" && len(node.kids) > 0 && node.kids[0].kind == 34 {
@@ -21431,7 +21894,7 @@ fn contract_reachable_walk(node: Node, prog: Node, seen0: [str], work0: [str]) -
 // function does not break the backend. (The hosted driver
 // defers non-native targets to Python; this guards direct
 // check_program callers and keeps the verdict identical.)
-fn contract_reject_backend(c: HChecker, prog: Node) -> int {
+fn contract_reject_backend(c: HChecker, mut prog: Node) -> int {
     if c.target != "big32" && c.target != "wasm" {
         return 0;
     }
@@ -21569,7 +22032,7 @@ fn contract_reject_backend(c: HChecker, prog: Node) -> int {
 }
 
 // Function or impl-method node by (mangled) name.
-fn contract_find_body(prog: Node, name: str) -> Node {
+fn contract_find_body(mut prog: Node, name: str) -> Node {
     let top: Node = contract_find_fn(prog, name);
     if top.kind == 2 {
         return top;
@@ -21662,7 +22125,7 @@ fn contract_ref_scan(node: Node, refs0: [str]) -> [str] {
 }
 
 
-fn ct_set_target(c0: HChecker, target: str, mode: str, debug: bool) -> HChecker {
+fn ct_set_target(mut c0: HChecker, target: str, mode: str, debug: bool) -> HChecker {
     let mut c: HChecker = c0;
     c.target = target;
     if target == "native" {
@@ -21682,7 +22145,7 @@ fn ct_set_target(c0: HChecker, target: str, mode: str, debug: bool) -> HChecker 
     return c;
 }
 
-fn check_program(prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, dump_capabilities: bool, target: str, mode: str, debug: bool) -> bool {
+fn check_program(mut prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, dump_capabilities: bool, target: str, mode: str, debug: bool) -> bool {
     let mut p: Node = expand_aliases_prog(prog);
     let mut c: HChecker = new_checker();
     c.freestanding = freestanding;
