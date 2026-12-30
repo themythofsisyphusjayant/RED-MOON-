@@ -81,9 +81,9 @@ runtime string allocation and reports a clear error instead.
   like Python lists: assigning an array does not copy its elements,
   and index assignment `xs[i] = v` is visible through every alias.
   Growth is the exception: `push(xs, v)` is copy-on-write, so
-  aliases and callers do not see a pushed array grow (their `len`
-  is unchanged) — push on the owning `let mut` variable, or return
-  the array. Nested arrays share the same way: `m[i]` is a shared
+  other aliases do not see a pushed array grow (their `len`
+  is unchanged) — push on the owning `let mut` variable, pass
+  it to a `mut` (inout) parameter, or return the array. Nested arrays share the same way: `m[i]` is a shared
   row, so `let row = m[i]; row[j] = v;` mutates the matrix, and
   `m[i][j] = v` assigns through it.
 * Array parameters are readonly by default: a plain
@@ -91,11 +91,20 @@ runtime string allocation and reports a clear error instead.
   callee (index assignment, `push`, aliasing, nested element
   writes, returning it as `[int]`, and storing it in a struct
   field are all rejected). Write-through must be declared in
-  the signature: `fn poke(mut xs: [int])`. A readonly view
-  cannot be passed to a `mut` parameter. `copy_arr` (stdlib
-  `copy.fg`) makes a fresh mutable copy for the
-  copy-then-change pattern. Struct parameters are shallow:
-  an array field of a struct parameter is still shared.
+  the signature: `fn poke(mut xs: [int])`. A `mut` parameter
+  is true inout: the callee borrows the caller's place by
+  address, so `push` (length and contents), struct field
+  writes, and rebinding are caller-visible, through nested
+  `mut` calls and field/index/tuple places; the callee
+  neither owns nor frees the place, and `push` copy-on-write
+  detaches a shared buffer so other aliases keep the old
+  header. A non-place argument binds to a temporary whose
+  write-back is discarded. Closures capture by value. There
+  is no `mut self`, no `mut` on extern functions, lambdas, or
+  function values, and a `mut` parameter cannot be moved.
+  A readonly view cannot be passed to a `mut` parameter.
+  `copy_arr` (stdlib `copy.fg`) makes a fresh mutable copy
+  for the copy-then-change pattern.
 
 ## 4. Builtins
 
