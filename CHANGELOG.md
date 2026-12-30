@@ -8,6 +8,28 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Perf/hardware slice: inline push fast path, split arena,
+  parse_int loop, small-string cache. `push` on scalar and
+  struct arrays now inlines the spare-capacity/unshared append
+  into the caller (copy-on-write detach, geometric growth and
+  the `[int]` weak-table sync stay in an out-of-line slow
+  path; a shared array with spare capacity still detaches).
+  `split` allocates every piece of one call in a single arena
+  block plus an exact-size result array instead of one malloc
+  per piece; pieces keep owned-string semantics (free in any
+  order, last free wipes and releases the arena, zero-on-free
+  retained). `parse_int` drops `strtoll` for a hand loop with
+  identical observable semantics (leading whitespace, sign,
+  trailing junk rejects, overflow clamps). Small owned
+  strings (<=128-byte blocks) recycle through a bounded
+  main-thread freelist by size class; spawned tasks keep
+  plain malloc/free. Hosted mirror updated
+  (`examples/selfhost_codegen.fg` struct-push generator,
+  regenerated `examples/selfhost_codegen_header.fg`); hosted
+  binary rebuild at the wave gate. Regression:
+  `tests/test_perf3_push_split_v1.py`.
+
+
 - The bespoke small test files are now
   Qasida-only (batch 11): 10 more tests
   (hosted_stdlib_cwd, the hosted binary

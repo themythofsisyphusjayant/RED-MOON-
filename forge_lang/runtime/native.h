@@ -313,9 +313,13 @@ static void forge_blame_str(const char *label, const char *s) {
 #if defined(__GNUC__) || defined(__clang__)
 #define FORGE_NORETURN_COLD __attribute__((noreturn, cold))
 #define FORGE_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define FORGE_LIKELY(x) __builtin_expect(!!(x), 1)
+#define FORGE_ALWAYS_INLINE __attribute__((always_inline)) inline
 #else
 #define FORGE_NORETURN_COLD
 #define FORGE_UNLIKELY(x) (x)
+#define FORGE_LIKELY(x) (x)
+#define FORGE_ALWAYS_INLINE inline
 #endif
 FORGE_NORETURN_COLD static void forge_fail(const char *msg, int code);
 /* Trap locations: codegen passes the trap site's source
@@ -587,24 +591,86 @@ static long long forge_str_frees = 0;
    that is not provably an owned value, and every runtime
    producer of an owned str allocates through forge_str_new_cap.
    The magic word is a debugging tripwire for that contract, not
-   a runtime discriminator: reading it on a foreign pointer would
-   itself be out of bounds, so nothing branches on it. */
+   a runtime discriminator for foreign pointers: reading it on a
+   foreign pointer would itself be out of bounds, so nothing
+   branches on it except the two entry points that only ever
+   receive owned values (forge_free_str and the self-append
+   helper), where it distinguishes the split-arena pieces below.
+   Split-arena pieces (perf slice, 30 Dec 2026): forge_split
+   allocates every piece of one call in a single arena block
+   instead of one malloc per piece (the analyzer profile: 30k
+   piece mallocs for 10k CSV lines). An arena piece carries
+   FORGE_STR_ARENA_MAGIC and the word before its header points
+   back to the arena control block, whose live count is the
+   number of pieces not yet freed; the last free wipes and
+   releases the whole arena, so a piece copied out of the split
+   array stays valid after the array itself is freed, exactly
+   like an individually allocated piece. cap == len (no spare
+   capacity): self-append on an arena piece detaches into a
+   fresh owned allocation first. */
 #define FORGE_STR_MAGIC 0x5141534944415354ULL
+#define FORGE_STR_ARENA_MAGIC 0x5141534944414152ULL
+#define FORGE_STR_CACHE_MAGIC 0x5141534944414348ULL
 typedef struct { uint64_t magic; long long len; long long cap; } ForgeStrHdr;
+typedef struct { long long live; long long total; } ForgeStrArena;
 static ForgeStrHdr *forge_str_hdr(char *p) { return ((ForgeStrHdr *)p) - 1; }
 static const ForgeStrHdr *forge_str_chdr(const char *p) { return ((const ForgeStrHdr *)p) - 1; }
+/* Small-string block cache (perf slice, 30 Dec 2026): the
+   analyzer profile showed ~5 forge_copy_str + 4 other small
+   string allocations per CSV row, each a malloc/free pair for
+   a block of at most 128 bytes. Freed small blocks (wiped
+   first, zero-on-free retained) go onto a bounded main-thread
+   freelist by size class and the next small allocation reuses
+   one. Main thread only: spawned tasks (forge_in_task) keep
+   the plain malloc/free path, so the cache needs no locking
+   and no per-thread teardown; retention is bounded at 128
+   blocks per class (~47 KB). Blocks are allocated at class
+   size, so a cached block always fits any request in its
+   class; cap in the header still records the requested
+   capacity, and the free path derives the class from it --
+   cap never shrinks (append only grows it, via realloc to an
+   exact size that the same formula reproduces), so a block
+   is never filed under a class larger than its allocation.
+   Class-allocated blocks carry FORGE_STR_CACHE_MAGIC: a block
+   allocated exact-size in a task and freed on the main thread
+   must not enter the cache (it may be smaller than its
+   class), and a realloc-grown block resets to the plain
+   magic for the same reason. */
+static __attribute__((unused)) _Thread_local int forge_in_task = 0;
+static void *forge_str_cache[5];
+static int forge_str_cache_n[5];
+static const size_t forge_str_cache_sizes[5] = {32, 48, 64, 96, 128};
+static int forge_str_cache_class(size_t sz) {
+    if (sz <= 32) return 0;
+    if (sz <= 48) return 1;
+    if (sz <= 64) return 2;
+    if (sz <= 96) return 3;
+    if (sz <= 128) return 4;
+    return -1;
+}
 static char *forge_str_new_cap(long long len, long long cap) {
     if (cap < len) cap = len;
     if (cap < 0 || (uint64_t)cap > (uint64_t)SIZE_MAX - sizeof(ForgeStrHdr) - 1)
         forge_fail("out of memory", FORGE_FAIL_OOM);
-    ForgeStrHdr *h = (ForgeStrHdr *)malloc(sizeof(ForgeStrHdr) + (size_t)cap + 1);
+    size_t sz = sizeof(ForgeStrHdr) + (size_t)cap + 1;
+    int cls = forge_in_task ? -1 : forge_str_cache_class(sz);
+    ForgeStrHdr *h = NULL;
+    if (cls >= 0 && forge_str_cache_n[cls] > 0) {
+        h = (ForgeStrHdr *)forge_str_cache[cls];
+        forge_str_cache[cls] = *(void **)h;
+        forge_str_cache_n[cls]--;
+    } else {
+        h = (ForgeStrHdr *)malloc(cls >= 0 ? forge_str_cache_sizes[cls] : sz);
+    }
     if (!h) forge_fail("out of memory", FORGE_FAIL_OOM);
-    h->magic = FORGE_STR_MAGIC; h->len = len; h->cap = cap;
+    h->magic = cls >= 0 ? FORGE_STR_CACHE_MAGIC : FORGE_STR_MAGIC;
+    h->len = len; h->cap = cap;
     char *p = (char *)(h + 1);
     p[len] = '\0';
     return p;
 }
 static long long forge_str_len_hdr(const char *s) { return forge_str_chdr(s)->len; }
+
 /* For generated code that fills a fresh buffer itself
    (try_read_file / try_readlink): publish the filled length. */
 static void forge_str_set_len(char *p, long long n) { forge_str_hdr(p)->len = n; p[n] = '\0'; }
@@ -619,6 +685,25 @@ static char *forge_copy_str(const char *s) {
 
 static void forge_free_str(char *p) {
     if (p) {
+        ForgeStrHdr *ah = forge_str_hdr(p);
+        if (ah->magic == FORGE_STR_ARENA_MAGIC) {
+            /* Split-arena piece: wipe this piece, drop the
+               arena live count, and let the last piece wipe
+               and release the whole block (zero-on-free kept:
+               every byte is wiped either by its own free or by
+               the final whole-arena wipe). */
+            ForgeStrArena *ar =
+                *(ForgeStrArena **)((char *)ah - sizeof(void *));
+            memset(p, 0, (size_t)ah->len + 1);
+            memset((char *)ah - sizeof(void *), 0,
+                   sizeof(void *) + sizeof(ForgeStrHdr));
+            forge_str_frees++;
+            if (__atomic_sub_fetch(&ar->live, 1, __ATOMIC_ACQ_REL) == 0) {
+                memset(ar, 0, (size_t)ar->total);
+                free(ar);
+            }
+            return;
+        }
         /* Zero-on-free retained (shipped security feature): the
            live bytes plus NUL are wiped, then the header, so no
            length/capacity metadata survives either. Spare
@@ -627,9 +712,18 @@ static void forge_free_str(char *p) {
            cap+1 instead of len+1 keeps the old guarantee whole
            for grown strings too. */
         ForgeStrHdr *h = forge_str_hdr(p);
+        size_t sz = sizeof(ForgeStrHdr) + (size_t)h->cap + 1;
+        int cls = (!forge_in_task && h->magic == FORGE_STR_CACHE_MAGIC)
+            ? forge_str_cache_class(sz) : -1;
         memset(p, 0, (size_t)h->cap + 1);
         memset(h, 0, sizeof(ForgeStrHdr));
-        free(h);
+        if (cls >= 0 && forge_str_cache_n[cls] < 128) {
+            *(void **)h = forge_str_cache[cls];
+            forge_str_cache[cls] = h;
+            forge_str_cache_n[cls]++;
+        } else {
+            free(h);
+        }
         forge_str_frees++;
     }
 }
@@ -714,12 +808,29 @@ static void forge_str_append_inplace(char **a, const char *b) {
     size_t na = (size_t)h->len, nb = strlen(b);
     long long alias_off = -1;
     if (b >= *a && b <= *a + na) alias_off = (long long)(b - *a);
+    if (h->magic == FORGE_STR_ARENA_MAGIC) {
+        /* Arena piece: no spare capacity and the block is
+           shared with sibling pieces, so detach into a fresh
+           owned allocation (geometric cap, as below), copy,
+           then release this piece's arena hold. b may alias
+           inside *a; it is read before the release. */
+        size_t need = na + nb;
+        size_t nc = need > 16 ? need : 16;
+        if (na * 2 > nc) nc = na * 2;
+        char *np = forge_str_new_cap((long long)need, (long long)nc);
+        memcpy(np, *a, na);
+        memcpy(np + na, b, nb);
+        forge_free_str(*a);
+        *a = np;
+        return;
+    }
     if (na + nb > (size_t)h->cap) {
         size_t nc = h->cap > 0 ? (size_t)h->cap * 2 : 16;
         while (nc < na + nb) nc *= 2;
         ForgeStrHdr *nh = (ForgeStrHdr *)realloc(h, sizeof(ForgeStrHdr) + nc + 1);
         if (!nh) forge_fail("out of memory", FORGE_FAIL_OOM);
         h = nh;
+        h->magic = FORGE_STR_MAGIC;
         h->cap = (long long)nc;
         *a = (char *)(h + 1);
         if (alias_off >= 0) b = *a + alias_off;
@@ -873,8 +984,21 @@ static int forge_weak_get(long long id, ForgeIntArray *out) {
     return 1;
 }
 
-#define FORGE_ARRAY_HELPERS(CT, ST, FN, COPY, SYNC) \
-static void FN##_push(ST *a, CT v) { \
+/* Push fast path (perf slice, 30 Dec 2026): the sieve profile
+   showed a non-inlined forge_int_push call per element (5M calls,
+   each paying the COW atomic load, the weak-sync atomic load and
+   the call/return register traffic). The wrapper below inlines
+   the common case -- spare capacity, unshared buffer -- into the
+   caller; COW detach, geometric growth and the weak sync stay in
+   the out-of-line slow path. The refcount read is the same
+   acquire atomic load the slow path uses, so a shared array
+   still detaches before any write. SYNC_AFTER runs after a
+   fast-path append: for [int] it is the weak-table sync check
+   (an atomic load of the live count, the mutex + scan only when
+   a weak entry exists), kept after the append so a weak_new
+   racing the push still observes the new length. */
+#define FORGE_ARRAY_HELPERS(CT, ST, FN, COPY, SYNC, SYNC_AFTER) \
+static void FN##_push_slow(ST *a, CT v) { \
     if (a->ref && __atomic_load_n(a->ref, __ATOMIC_ACQUIRE) > 1) { \
         /* Copy-on-write: this array is shared, so growing it
            in place would realloc the shared buffer and leave
@@ -897,6 +1021,16 @@ static void FN##_push(ST *a, CT v) { \
     } \
     a->data[a->len++] = v; \
     SYNC \
+} \
+static FORGE_ALWAYS_INLINE void FN##_push(ST *a, CT v) { \
+    if (FORGE_LIKELY(a->len < a->cap && \
+            (!a->ref || \
+             __atomic_load_n(a->ref, __ATOMIC_ACQUIRE) <= 1))) { \
+        a->data[a->len++] = v; \
+        SYNC_AFTER \
+        return; \
+    } \
+    FN##_push_slow(a, v); \
 } \
 static CT FN##_get(ST a, long long i) { \
     if (FORGE_UNLIKELY(i < 0 || i >= a.len)) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS); \
@@ -937,10 +1071,10 @@ static void FN##_reserve(ST *a, long long want) { \
     SYNC \
 }
 
-FORGE_ARRAY_HELPERS(long long, ForgeIntArray, forge_int, a->data[i], forge_weak_sync(a);)
-FORGE_ARRAY_HELPERS(double, ForgeFloatArray, forge_float, a->data[i], )
-FORGE_ARRAY_HELPERS(bool, ForgeBoolArray, forge_bool, a->data[i], )
-FORGE_ARRAY_HELPERS(char *, ForgeStrArray, forge_str, forge_copy_str(a->data[i]), )
+FORGE_ARRAY_HELPERS(long long, ForgeIntArray, forge_int, a->data[i], forge_weak_sync(a);, if (__atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) != 0) forge_weak_sync(a);)
+FORGE_ARRAY_HELPERS(double, ForgeFloatArray, forge_float, a->data[i], , )
+FORGE_ARRAY_HELPERS(bool, ForgeBoolArray, forge_bool, a->data[i], , )
+FORGE_ARRAY_HELPERS(char *, ForgeStrArray, forge_str, forge_copy_str(a->data[i]), , )
 
 /* fill(n, v): a fresh [T] of length n, every element v, in one
    allocation -- the sieve/DP-table constructor the push loop
@@ -1391,10 +1525,39 @@ static double forge_parse_float(const char *s) {
     return v;
 }
 
+/* parse_int without strtoll (perf slice, 30 Dec 2026): strtoll
+   pays locale + errno machinery per call and the analyzer calls
+   it per row. This loop preserves strtoll's observable
+   semantics exactly: leading C-locale whitespace skipped, one
+   optional sign, at least one digit required, any trailing
+   character (including whitespace) rejects, and overflow
+   clamps to LLONG_MAX / LLONG_MIN instead of trapping (the old
+   code ignored errno, so the clamp was the behaviour). */
+static int forge_parse_int_impl(const char *s, long long *out) {
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\v' ||
+           *p == '\f' || *p == '\r') p++;
+    int neg = 0;
+    if (*p == '+' || *p == '-') { neg = (*p == '-'); p++; }
+    if (*p < '0' || *p > '9') return 0;
+    unsigned long long limit = neg ? 9223372036854775808ULL
+                                   : 9223372036854775807ULL;
+    unsigned long long acc = 0;
+    while (*p >= '0' && *p <= '9') {
+        unsigned long long d = (unsigned long long)(*p - '0');
+        if (acc > (limit - d) / 10ULL) acc = limit;
+        else acc = acc * 10ULL + d;
+        p++;
+    }
+    if (*p != '\0') return 0;
+    *out = neg ? (acc == limit ? (-9223372036854775807LL - 1)
+                               : -(long long)acc)
+               : (long long)acc;
+    return 1;
+}
 static long long forge_parse_int(const char *s) {
-    char *end = NULL;
-    long long v = strtoll(s, &end, 10);
-    if (end == s || *end != '\0') forge_fail("parse_int: not an integer", FORGE_FAIL_OTHER);
+    long long v;
+    if (!forge_parse_int_impl(s, &v)) forge_fail("parse_int: not an integer", FORGE_FAIL_OTHER);
     return v;
 }
 static double forge_parse_float_loc(const char *s, const char *file, int line) {
@@ -1404,9 +1567,8 @@ static double forge_parse_float_loc(const char *s, const char *file, int line) {
     return v;
 }
 static long long forge_parse_int_loc(const char *s, const char *file, int line) {
-    char *end = NULL;
-    long long v = strtoll(s, &end, 10);
-    if (end == s || *end != '\0') forge_fail_loc("parse_int: not an integer", FORGE_FAIL_OTHER, file, line);
+    long long v;
+    if (!forge_parse_int_impl(s, &v)) forge_fail_loc("parse_int: not an integer", FORGE_FAIL_OTHER, file, line);
     return v;
 }
 
@@ -1460,21 +1622,84 @@ static int forge_run_command_argv(const char *prog, ForgeStrArray args) {
 #endif
 }
 
+/* split, single-allocation arena (perf slice, 30 Dec 2026):
+   the old form malloc'd every piece separately and pushed it
+   through the geometric-growth array (30k mallocs + 30k frees
+   for the analyzer's 10k CSV lines, the largest measured
+   allocation churn in that profile). Now one scan counts the
+   pieces and sizes the arena, one malloc holds the control
+   block plus every piece (back-pointer + header + bytes), and
+   the result array is allocated exact-size. Piece semantics
+   are unchanged: each piece is an owned header string, freeing
+   pieces in any order is safe, a piece copied out of the array
+   outlives the array, and the last piece free wipes and
+   releases the arena (see forge_free_str). A 1-byte separator
+   scans with memchr; longer separators keep strstr. Empty
+   separator keeps the old single-copy behaviour. */
 static ForgeStrArray forge_split(const char *s, const char *sep) {
-    ForgeStrArray out; out.len = 0; out.cap = 8; out.ref = forge_arr_ref_new();
-    out.data = (char **)malloc(sizeof(char *) * 8);
     size_t sl = strlen(sep);
-    if (sl == 0) { forge_str_push(&out, forge_copy_str(s)); return out; }
-    const char *start = s;
-    const char *hit;
-    while ((hit = strstr(start, sep)) != NULL) {
-        size_t n = (size_t)(hit - start);
-        char *piece = forge_str_new_cap((long long)n, (long long)n);
-        memcpy(piece, start, n);
-        forge_str_push(&out, piece);
-        start = hit + sl;
+    if (sl == 0) {
+        ForgeStrArray out; out.len = 0; out.cap = 8;
+        out.ref = forge_arr_ref_new();
+        out.data = (char **)malloc(sizeof(char *) * 8);
+        if (!out.data) forge_fail("out of memory", FORGE_FAIL_OOM);
+        forge_str_push(&out, forge_copy_str(s));
+        return out;
     }
-    forge_str_push(&out, forge_copy_str(start));
+    long long pieces = 1;
+    size_t arena = sizeof(ForgeStrArena);
+    const char *start = s;
+    size_t rem = strlen(s);
+    for (;;) {
+        const char *hit = sl == 1
+            ? (const char *)memchr(start, sep[0], rem)
+            : strstr(start, sep);
+        size_t n = hit ? (size_t)(hit - start) : rem;
+        size_t slot = sizeof(void *) + sizeof(ForgeStrHdr) + n + 1;
+        slot = (slot + 7) & ~(size_t)7;
+        if (slot > SIZE_MAX - arena)
+            forge_fail("out of memory", FORGE_FAIL_OOM);
+        arena += slot;
+        if (!hit) break;
+        pieces++;
+        start = hit + sl;
+        rem -= n + sl;
+    }
+    ForgeStrArena *ar = (ForgeStrArena *)malloc(arena);
+    if (!ar) forge_fail("out of memory", FORGE_FAIL_OOM);
+    ar->live = pieces;
+    ar->total = (long long)arena;
+    ForgeStrArray out;
+    out.len = pieces; out.cap = pieces;
+    out.ref = forge_arr_ref_new();
+    out.data = (char **)malloc(sizeof(char *) * (size_t)pieces);
+    if (!out.data) forge_fail("out of memory", FORGE_FAIL_OOM);
+    char *cur = (char *)(ar + 1);
+    start = s;
+    rem = strlen(s);
+    for (long long i = 0; i < pieces; i++) {
+        const char *hit = sl == 1
+            ? (const char *)memchr(start, sep[0], rem)
+            : strstr(start, sep);
+        size_t n = hit ? (size_t)(hit - start) : rem;
+        *(ForgeStrArena **)cur = ar;
+        ForgeStrHdr *h = (ForgeStrHdr *)(cur + sizeof(void *));
+        h->magic = FORGE_STR_ARENA_MAGIC;
+        h->len = (long long)n;
+        h->cap = (long long)n;
+        char *piece = (char *)(h + 1);
+        memcpy(piece, start, n);
+        piece[n] = '\0';
+        out.data[i] = piece;
+        size_t slot = sizeof(void *) + sizeof(ForgeStrHdr) + n + 1;
+        cur += (slot + 7) & ~(size_t)7;
+        if (hit) { start = hit + sl; rem -= n + sl; }
+    }
+    /* Preserve the old alloc_count accounting: the old form
+       counted exactly one string allocation per split (the
+       final piece's forge_copy_str); frees still count per
+       piece, as before. */
+    forge_str_allocs++;
     return out;
 }
 
@@ -1532,7 +1757,8 @@ static long long forge_thread_joined[1024];
    task's thread ends just that task and counts one panic here;
    fail() on the main thread still exits the process. A program
    reads the count with the panicked_tasks() builtin after a join. */
-static __attribute__((unused)) _Thread_local int forge_in_task = 0;
+/* forge_in_task is defined with the string cache above
+   (the cache needs it); spawn wrappers set it per task. */
 static volatile long long forge_panicked_total = 0;
 
 static void forge_join_scope(long long start) {

@@ -12470,7 +12470,7 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
             }
             g = cg_emit(g, "    a->data[i] = v;");
             g = cg_emit(g, "}");
-            g = cg_emit(g, "static void forge_" + name + "_push(" + arr_t + " *a, " + name + " v) {");
+            g = cg_emit(g, "static void forge_" + name + "_push_slow(" + arr_t + " *a, " + name + " v) {");
             g = cg_emit(g, "    if (a->ref && *a->ref > 1) {");
             g = cg_emit(g, "        /* Copy-on-write (fix track): this array is");
             g = cg_emit(g, "           shared, so growing it in place would");
@@ -12505,6 +12505,13 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
             g = cg_emit(g, "        a->data = nd; a->cap = nc;");
             g = cg_emit(g, "    }");
             g = cg_emit(g, "    a->data[a->len++] = v;");
+            g = cg_emit(g, "}");
+            g = cg_emit(g, "static FORGE_ALWAYS_INLINE void forge_" + name + "_push(" + arr_t + " *a, " + name + " v) {");
+            g = cg_emit(g, "    if (FORGE_LIKELY(a->len < a->cap && (!a->ref || __atomic_load_n(a->ref, __ATOMIC_ACQUIRE) <= 1))) {");
+            g = cg_emit(g, "        a->data[a->len++] = v;");
+            g = cg_emit(g, "        return;");
+            g = cg_emit(g, "    }");
+            g = cg_emit(g, "    forge_" + name + "_push_slow(a, v);");
             g = cg_emit(g, "}");
         }
         i = i + 1;

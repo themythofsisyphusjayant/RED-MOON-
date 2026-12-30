@@ -2035,7 +2035,11 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         self.emit("}")
 
     def _emit_struct_push(self, name, arr_t):
-        self.emit(f"static void forge_{name}_push({arr_t} *a, {name} v) {{")
+        # Perf slice (30 Dec 2026): slow path out of line, inline
+        # fast-path wrapper below -- mirrors FORGE_ARRAY_HELPERS
+        # in runtime/native.h and cg_emit_struct_helpers in
+        # examples/selfhost_codegen.fg.
+        self.emit(f"static void forge_{name}_push_slow({arr_t} *a, {name} v) {{")
         own = self.struct_own_code("nd[i]", name)
         self.emit("    if (a->ref && *a->ref > 1) {")
         self.emit("        /* Copy-on-write (fix track): this array is")
@@ -2066,6 +2070,13 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         self.emit("        a->data = nd; a->cap = nc;")
         self.emit("    }")
         self.emit("    a->data[a->len++] = v;")
+        self.emit("}")
+        self.emit(f"static FORGE_ALWAYS_INLINE void forge_{name}_push({arr_t} *a, {name} v) {{")
+        self.emit("    if (FORGE_LIKELY(a->len < a->cap && (!a->ref || __atomic_load_n(a->ref, __ATOMIC_ACQUIRE) <= 1))) {")
+        self.emit("        a->data[a->len++] = v;")
+        self.emit("        return;")
+        self.emit("    }")
+        self.emit(f"    forge_{name}_push_slow(a, v);")
         self.emit("}")
 
     def _emit_func_prototypes(self):
