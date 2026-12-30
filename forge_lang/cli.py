@@ -21,6 +21,7 @@ Usage:
     qasida fmt <file.fg> [--check]
     qasida lint <file.fg>... [--json] [--fix] [--allow W005] [--lib]
     qasida lsp
+    qasida daemon   (JSON-lines check server; warm incremental checks)
     qasida mcp
     qasida repl
     qasida pkg <init|add|build|run|test|list> ...
@@ -310,6 +311,8 @@ def main(argv=None):
     p.add_argument("--proof-report", choices=["text", "json"], default="text",
                    help="proof report output format (default: text)")
     sub.add_parser("lsp")
+    sub.add_parser("daemon", help="persistent JSON-lines check server "
+                   "(warm incremental checks over stdin/stdout)")
     sub.add_parser("mcp")
     sub.add_parser("repl")
     p = sub.add_parser("pkg")
@@ -938,6 +941,11 @@ def _cmd_lsp(_args):
     return serve()
 
 
+def _cmd_daemon(_args):
+    from forge_lang.daemon import serve
+    return serve()
+
+
 def _cmd_mcp(_args):
     from forge_lang.mcp_server import serve
     return serve()
@@ -1097,6 +1105,7 @@ _CMD_HANDLERS = {
     "graph": _cmd_graph,
     "verify": _cmd_verify,
     "lsp": _cmd_lsp,
+    "daemon": _cmd_daemon,
     "mcp": _cmd_mcp,
     "repl": _cmd_repl,
     "pkg": _cmd_pkg,
