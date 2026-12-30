@@ -18,7 +18,7 @@ fn tr_new() -> Trace {
     return Trace { names: [], starts: [], ends: [] };
 }
 
-fn tr_start(t: Trace, name: str, now_us: int) -> Trace {
+fn tr_start(mut t: Trace, name: str, now_us: int) -> Trace {
     let mut tt: Trace = t;
     push(tt.names, name);
     push(tt.starts, now_us);
@@ -26,7 +26,7 @@ fn tr_start(t: Trace, name: str, now_us: int) -> Trace {
     return tt;
 }
 
-fn tr_end(t: Trace, name: str, now_us: int) -> Trace {
+fn tr_end(mut t: Trace, name: str, now_us: int) -> Trace {
     let mut tt: Trace = t;
     let mut i: int = len(tt.names) - 1;
     while i >= 0 {
