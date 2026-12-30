@@ -23,7 +23,7 @@ fn slice_get(s: Slice, i: int) -> int
     return s.arr[s.off + i];
 }
 
-fn slice_set(s: Slice, i: int, v: int) -> Slice
+fn slice_set(mut s: Slice, i: int, v: int) -> Slice
     requires i >= 0 && i < s.len
     ensures result.len == old(s.len)
 {
@@ -38,7 +38,7 @@ fn slice_len(s: Slice) -> int
     return s.len;
 }
 
-fn slice_sub(s: Slice, off: int, len: int) -> Slice
+fn slice_sub(mut s: Slice, off: int, len: int) -> Slice
     requires off >= 0 && len >= 0 && off + len <= s.len
     ensures result.len == len
 {
