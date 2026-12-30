@@ -18,7 +18,7 @@ fn deque_back(d: Deque) -> int {
     return d.items[len(d.items) - 1];
 }
 
-fn deque_push_back(d: Deque, v: int) -> Deque {
+fn deque_push_back(mut d: Deque, v: int) -> Deque {
     let mut items: [int] = d.items;
     push(items, v);
     return Deque { items: items };
