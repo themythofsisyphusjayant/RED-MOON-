@@ -86,8 +86,73 @@ static void forge_install_segv_handler(void) {
 #ifndef _WIN32
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <dirent.h>
 #endif
+
+/* Big-stack main (30 Dec 2026): the hosted compiler's recursive
+   check/infer/codegen walk needs well over the default 8 MB main
+   thread stack on Linux/macOS (nested loops with an inner `if`,
+   or importing strings.fg/stats.fg, segfaulted at ulimit -s 8192
+   and passed at 12288). Codegen therefore emits the program entry
+   as forge_qasida_main plus a thin C main that runs it on a
+   dedicated thread with a 256 MB stack (virtual; pages commit on
+   use), which behaves the same on Linux, macOS and MinGW.
+   RLIMIT_STACK is also raised best-effort so the initial thread
+   and any child processes inherit the larger limit. If thread
+   creation fails for any reason, fall back to running inline.
+   Override the size with -DFORGE_MAIN_STACK_BYTES=<bytes>. */
+#ifndef FORGE_MAIN_STACK_BYTES
+#define FORGE_MAIN_STACK_BYTES ((size_t)256 * 1024 * 1024)
+#endif
+typedef int (*ForgeMainFn)(int, char **);
+typedef struct {
+    ForgeMainFn fn;
+    int argc;
+    char **argv;
+    int rc;
+} ForgeMainArgs;
+static void *forge_main_thread(void *p) {
+    ForgeMainArgs *a = (ForgeMainArgs *)p;
+#if !defined(_WIN32) && !defined(FORGE_NO_SEGV_HANDLER)
+    /* sigaltstack is per-thread: reinstall so a genuine overflow
+       on this thread still reports readably. */
+    forge_install_segv_handler();
+#endif
+    a->rc = a->fn(a->argc, a->argv);
+    return NULL;
+}
+static int forge_run_main(ForgeMainFn fn, int argc, char **argv) {
+#ifndef _WIN32
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) == 0
+            && rl.rlim_cur < (rlim_t)FORGE_MAIN_STACK_BYTES) {
+        rl.rlim_cur = (rlim_t)FORGE_MAIN_STACK_BYTES;
+        if (rl.rlim_max != RLIM_INFINITY && rl.rlim_cur > rl.rlim_max)
+            rl.rlim_cur = rl.rlim_max;
+        (void)setrlimit(RLIMIT_STACK, &rl);
+    }
+#endif
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) != 0) return fn(argc, argv);
+    if (pthread_attr_setstacksize(&attr, FORGE_MAIN_STACK_BYTES) != 0) {
+        pthread_attr_destroy(&attr);
+        return fn(argc, argv);
+    }
+    ForgeMainArgs a;
+    a.fn = fn;
+    a.argc = argc;
+    a.argv = argv;
+    a.rc = 0;
+    pthread_t th;
+    if (pthread_create(&th, &attr, forge_main_thread, &a) != 0) {
+        pthread_attr_destroy(&attr);
+        return fn(argc, argv);
+    }
+    pthread_attr_destroy(&attr);
+    pthread_join(th, NULL);
+    return a.rc;
+}
 
 static void forge_free_str(char *p);
 /* Crash codes (Top-500 #60): the failure kind threaded through
