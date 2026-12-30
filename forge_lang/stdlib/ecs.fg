@@ -16,7 +16,7 @@ fn ecs_new() -> World {
     return World { px: [], py: [], vx: [], vy: [], alive: [] };
 }
 
-fn ecs_spawn(w: World, x: float, y: float) -> (World, int) {
+fn ecs_spawn(mut w: World, x: float, y: float) -> (World, int) {
     let mut q = w;
     push(q.px, x);
     push(q.py, y);
@@ -26,7 +26,7 @@ fn ecs_spawn(w: World, x: float, y: float) -> (World, int) {
     return (q, len(q.alive) - 1);
 }
 
-fn ecs_set_vel(w: World, id: int, vx: float, vy: float) -> World {
+fn ecs_set_vel(mut w: World, id: int, vx: float, vy: float) -> World {
     let mut q = w;
     if id < 0 { return q; }
     if id >= len(q.alive) { return q; }
@@ -35,7 +35,7 @@ fn ecs_set_vel(w: World, id: int, vx: float, vy: float) -> World {
     return q;
 }
 
-fn ecs_despawn(w: World, id: int) -> World {
+fn ecs_despawn(mut w: World, id: int) -> World {
     let mut q = w;
     if id < 0 { return q; }
     if id >= len(q.alive) { return q; }
@@ -43,7 +43,7 @@ fn ecs_despawn(w: World, id: int) -> World {
     return q;
 }
 
-fn ecs_step(w: World, dt: float) -> World {
+fn ecs_step(mut w: World, dt: float) -> World {
     let mut q = w;
     let mut i: int = 0;
     while i < len(q.alive) {
