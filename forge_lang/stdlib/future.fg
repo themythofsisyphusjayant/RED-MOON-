@@ -27,7 +27,7 @@ fn fu_index(f: Future, id: str) -> int {
     return -1;
 }
 
-fn fu_create(f: Future, id: str) -> Future {
+fn fu_create(mut f: Future, id: str) -> Future {
     let mut n: Future = f;
     push(n.ids, id);
     push(n.states, "pending");
@@ -35,7 +35,7 @@ fn fu_create(f: Future, id: str) -> Future {
     return n;
 }
 
-fn fu_resolve(f: Future, id: str, val: int) -> Future {
+fn fu_resolve(mut f: Future, id: str, val: int) -> Future {
     let mut n: Future = f;
     let i: int = fu_index(n, id);
     if i >= 0 {
