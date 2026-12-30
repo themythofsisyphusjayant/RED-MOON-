@@ -37,9 +37,12 @@ jobs:
           python3 forge.py --python emit examples/selfhost_cli.fg > qasida_cli.c
           OUT="qasida-hosted-${{ matrix.target }}${{ matrix.ext }}"
           if [[ "${{ matrix.os }}" == windows-* ]]; then
-            # MinGW defaults to a 2 MB stack (Linux is 8 MB); give the
-            # recursive-descent hosted compiler 16 MB to avoid 0xC00000FD.
-            gcc -O1 -std=gnu11 -pthread -Wl,--stack,16777216 -o "$OUT" qasida_cli.c -lm -lws2_32
+            # MinGW defaults to a 2 MB stack (Linux is 8 MB). The
+            # program entry now runs on a 256 MB-stack thread
+            # (forge_run_main), but keep a 64 MB main-thread stack
+            # as belt-and-braces for any pre-main/runtime recursion
+            # (16 MB proved too small for nested-loop programs).
+            gcc -O1 -std=gnu11 -pthread -Wl,--stack,67108864 -o "$OUT" qasida_cli.c -lm -lws2_32
           else
             (cc -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -std=gnu11 -pthread -o "$OUT" qasida_cli.c -lm -lssl -lcrypto || \
              cc -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -DFORGE_NO_OPENSSL -std=gnu11 -pthread -o "$OUT" qasida_cli.c -lm)
