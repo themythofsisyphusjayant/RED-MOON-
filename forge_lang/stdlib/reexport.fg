@@ -16,7 +16,7 @@ fn re_new() -> Reexport {
     return Reexport { mods: [], syms: [], origins: [] };
 }
 
-fn re_add(r: Reexport, module: str, sym: str, origin: str) -> Reexport {
+fn re_add(mut r: Reexport, module: str, sym: str, origin: str) -> Reexport {
     let mut m: Reexport = r;
     push(m.mods, module);
     push(m.syms, sym);
