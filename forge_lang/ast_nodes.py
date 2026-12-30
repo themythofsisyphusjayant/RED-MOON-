@@ -147,6 +147,12 @@ class FuncDef:
     # Checked against the inferred error set (checker
     # _check_fails_clauses); erased at runtime.
     fails: object = None
+    # needs/provide v1: declared service kinds of a
+    # `needs { fs, clock }` clause (canonical lowercase
+    # names in written order) or None. The checker-entry
+    # desugar (needs.py) monomorphises the function per
+    # provider assignment and clears this on every clone.
+    needs: object = None
 
 
 @dataclass
@@ -220,6 +226,18 @@ def pattern_text(pat):
 @dataclass
 class Spawn:
     call: object  # Call node
+    line: int
+    col: int
+
+
+@dataclass
+class Provide:
+    # needs/provide v1: `provide { fs: memfs } { body }`.
+    # bindings: [(service kind, provider expression)] in
+    # written order; body: Block. Desugared away at checker
+    # entry (needs.py) before checking/codegen.
+    bindings: list
+    body: object
     line: int
     col: int
 

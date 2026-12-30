@@ -8,6 +8,30 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- needs/provide v1: `fn load(p: str) -> str needs { fs }`
+  declares a service (kinds: fs, clock, stdio); callers
+  either declare the same `needs` (propagation, with a
+  named error otherwise) or supply a provider lexically
+  with `provide { fs: memfs } { ... }`. The function is
+  monomorphised per provider assignment (static dispatch,
+  no vtables) over a hidden `mut [Provider]` box
+  parameter, so writes inside a provide block are visible
+  in the provider value afterwards; `main` without a
+  provide block gets the real providers. Service
+  operations are fs_read/fs_write/fs_exists, clock_now/
+  clock_advance, and stdio_print. Real providers call the
+  real builtins, so capability inference sees
+  file/clock/console through them; the fakes touch
+  nothing, making `capabilities none` plus
+  `provide { fs: memfs }` a compile-time proof that no
+  real IO is reachable. Service handles cannot escape
+  (return/store/capture/spawn/defer are checker errors).
+  `needs`/`provide` are contextual keywords. Providers
+  and mut writers live in stdlib `provide.fg` (RealFs,
+  RealClock, RealStdio, memfs_write_mut,
+  pvclock_advance_mut, pvstdio_print_mut); env has no
+  real provider yet. Both compilers desugar identically.
+  Regression: `tests/test_needs_provide_v1.py`.
 - Six `tools/` scripts are now implemented in Qasida
   (`forge_lang/tools_qasida/gen_font.fg`,
   `simulate_cuda.fg`, `complexity_ratchet.fg`,
@@ -138,7 +162,7 @@ without a major version bump (see docs/STABILITY.md).
   every transitive caller that declared a narrower set; the error
   names the undeclared variant and the witness caller chain.
   Clause order is pinned (requires, ensures, effect, capabilities,
-  fails, assurance); `fails` is contextual, not a keyword, and is
+  needs, fails, assurance); `fails` is contextual, not a keyword, and is
   erased at runtime. Both compilers check it identically.
   Stdlib: `IoError` (alias over `ErrCode`) and `read_file_io`,
   which declares exactly the variants it maps from errno, so a

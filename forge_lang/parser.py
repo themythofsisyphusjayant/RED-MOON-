@@ -46,11 +46,11 @@ _CONTRACT_KWS = frozenset((
 def _check_contract_context(context, kw):
     """Validate placement/context for contract, effect, capability, fails, and assurance clauses."""
     if context == "placement":
-        noun = kw.value if kw.value in ("effect", "capabilities", "fails", "assurance") else "requires/ensures"
+        noun = kw.value if kw.value in ("effect", "capabilities", "fails", "needs", "assurance") else "requires/ensures"
         raise ForgeError(
             f"{noun} clauses belong between a function's return type and its body",
             kw.line, kw.col)
-    if kw.value in ("effect", "capabilities", "fails", "assurance"):
+    if kw.value in ("effect", "capabilities", "fails", "needs", "assurance"):
         raise ForgeError(
             f"{kw.value} clauses are not supported in {context} in v1",
             kw.line, kw.col)
@@ -644,6 +644,113 @@ class Parser:
                 f"variant '{names[-1]}'",
                 tok.line, tok.col)
 
+    # needs/provide v1: service kinds, canonical order.
+    SERVICE_NAMES = ("fs", "clock", "stdio")
+    SERVICE_ALIASES = {"fs": "fs", "Fs": "fs", "FS": "fs",
+                       "clock": "clock", "Clock": "clock",
+                       "stdio": "stdio", "Stdio": "stdio"}
+
+    def _at_needs_clause(self):
+        # `needs` is contextual only in clause position
+        # (`needs { ... }`), so `let mut needs = 0;` works.
+        return (self._at_ident("needs")
+                and self.peek(1).kind == "OP"
+                and self.peek(1).value == "{")
+
+    def parse_needs_set(self):
+        """Parse `{ fs, clock }` after `needs`. Returns
+        canonical kind names in written order."""
+        tok = self.peek()
+        if not (tok.kind == "OP" and tok.value == "{"):
+            raise ForgeError(
+                "needs clause needs a service set in braces "
+                "(needs { fs, clock })", tok.line, tok.col)
+        self.next()
+        names = []
+        if self.at_op("}"):
+            raise ForgeError(
+                "needs clause needs at least one service "
+                "(needs { fs, clock })", tok.line, tok.col)
+        while True:
+            tok = self.peek()
+            if tok.kind != "IDENT":
+                raise ForgeError(
+                    "needs clause needs a service name "
+                    "(needs { fs, clock })", tok.line, tok.col)
+            self.next()
+            kind = self.SERVICE_ALIASES.get(tok.value)
+            if kind is None:
+                raise ForgeError(
+                    f"unknown service '{tok.value}' in needs "
+                    f"clause (expected fs, clock, or stdio)",
+                    tok.line, tok.col)
+            if kind in names:
+                raise ForgeError(
+                    f"duplicate service '{kind}' in needs "
+                    f"clause in v1", tok.line, tok.col)
+            names.append(kind)
+            if self.at_op(","):
+                self.next()
+                if self.at_op("}"):
+                    self.next()
+                    return names
+                continue
+            if self.at_op("}"):
+                self.next()
+                return names
+            tok = self.peek()
+            raise ForgeError(
+                f"needs clause needs ',' or '}}' after "
+                f"service '{names[-1]}'", tok.line, tok.col)
+
+    def _at_provide_stmt(self):
+        # `provide { fs: expr, ... } { body }` at statement
+        # position only; `provide` stays an ordinary name
+        # elsewhere (`let mut provide = 1;`, `provide();`).
+        # The binding head `provide { IDENT :` is the claim;
+        # a struct literal named provide in statement
+        # position was already a discarded value.
+        return (self._at_ident("provide")
+                and self.peek(1).kind == "OP"
+                and self.peek(1).value == "{"
+                and self.peek(2).kind == "IDENT"
+                and self.peek(3).kind == "OP"
+                and self.peek(3).value == ":")
+
+    def parse_provide_stmt(self):
+        kw = self.next()  # 'provide'
+        self.expect_op("{")
+        bindings = []
+        while True:
+            tok = self.peek()
+            if tok.kind != "IDENT":
+                raise ForgeError(
+                    "provide block needs a service name "
+                    "(provide { fs: memfs } { ... })",
+                    tok.line, tok.col)
+            self.next()
+            kind = self.SERVICE_ALIASES.get(tok.value)
+            if kind is None:
+                raise ForgeError(
+                    f"unknown service '{tok.value}' in "
+                    f"provide block (expected fs, clock, "
+                    f"or stdio)", tok.line, tok.col)
+            if any(k == kind for k, _e in bindings):
+                raise ForgeError(
+                    f"duplicate service '{kind}' in provide "
+                    f"block in v1", tok.line, tok.col)
+            self.expect_op(":")
+            bindings.append((kind, self.parse_expr()))
+            if self.at_op(","):
+                self.next()
+                if self.at_op("}"):
+                    break
+                continue
+            break
+        self.expect_op("}")
+        body = self.parse_block()
+        return A.Provide(bindings, body, kw.line, kw.col)
+
     def _check_clause_order(self, kw, seen):
         """Duplicate + pinned-order checks for one contract
         clause keyword against the clauses already seen
@@ -658,6 +765,7 @@ class Parser:
             "capabilities": "duplicate capabilities clause in v1",
             "assurance": "duplicate assurance clause in v1",
             "fails": "duplicate fails clause in v1",
+            "needs": "duplicate needs clause in v1",
         }
         if kw.value in dup and seen.get(kw.value) is not None:
             raise ForgeError(dup[kw.value], kw.line, kw.col)
@@ -665,9 +773,12 @@ class Parser:
         # the original precedence order.
         order = [
             (("requires", "ensures", "effect", "capabilities",
-              "fails"), "assurance"),
-            (("requires", "ensures", "effect", "capabilities"),
+              "needs", "fails"), "assurance"),
+            (("requires", "ensures", "effect", "capabilities",
+              "needs"),
              "fails"),
+            (("requires", "ensures", "effect", "capabilities"),
+             "needs"),
             (("requires",), "ensures"),
             (("requires",), "effect"),
             (("ensures",), "effect"),
@@ -685,10 +796,11 @@ class Parser:
         `requires <expr>` / `ensures <expr>` /
         `effect <level>` / `capabilities <set>` /
         `fails { Variant, ... }` /
+        `needs { fs, clock, stdio }` /
         `assurance <level>` clauses
         between the return type and the body, in that pinned
         order, each at most once. Returns (requires, ensures,
-        ensures_token, effect, capabilities, assurance, fails).
+        ensures_token, effect, capabilities, assurance, fails, needs).
         Only top-level
         functions may
         carry clauses in v1; every other context (methods,
@@ -705,10 +817,12 @@ class Parser:
         capabilities = None
         assurance = None
         fails = None
+        needs = None
         while (self.at_kw("requires") or self.at_kw("ensures")
                or self.at_kw("invariant") or self.at_kw("effect")
                or self.at_kw("capabilities")
                or self._at_fails_clause()
+               or self._at_needs_clause()
                or self.at_kw("assurance")):
             kw = self.peek()
             if kw.value == "invariant":
@@ -722,7 +836,8 @@ class Parser:
             self._check_clause_order(kw, {
                 "requires": requires, "ensures": ensures,
                 "effect": effect, "capabilities": capabilities,
-                "assurance": assurance, "fails": fails})
+                "assurance": assurance, "fails": fails,
+                "needs": needs})
             if kw.value == "effect":
                 tok = self.peek()
                 if tok.kind != "IDENT":
@@ -747,6 +862,9 @@ class Parser:
                 continue
             if kw.value == "fails":
                 fails = self.parse_fails_set()
+                continue
+            if kw.value == "needs":
+                needs = self.parse_needs_set()
                 continue
             if kw.value == "assurance":
                 tok = self.peek()
@@ -778,7 +896,7 @@ class Parser:
                 ensures = expr
                 ensures_tok = kw
         return (requires, ensures, ensures_tok, effect,
-                capabilities, assurance, fails)
+                capabilities, assurance, fails, needs)
 
     def parse_program(self):
         imports = []
@@ -949,6 +1067,7 @@ class Parser:
                     or self.at_kw("effect")
                     or self.at_kw("capabilities")
                     or self._at_fails_clause()
+                    or self._at_needs_clause()
                     or self.at_kw("assurance")):
                 # Contracts v1: clause keywords only belong
                 # between a function's return type and its body.
@@ -1672,7 +1791,7 @@ class Parser:
             self.next()
             ret = self.parse_type()
         (requires, ensures, ensures_tok, effect,
-         capabilities, assurance, fails) = \
+         capabilities, assurance, fails, needs) = \
             self.parse_contract_clauses(
             context=None if allow_defaults else "methods")
         if ensures is not None and ret == "void":
@@ -1717,7 +1836,7 @@ class Parser:
                          variadic=variadic,
                          requires=requires, ensures=ensures, effect=effect,
                          capabilities=capabilities,
-                         assurance=assurance, fails=fails)
+                         assurance=assurance, fails=fails, needs=needs)
 
     def parse_block(self):
         self.expect_op("{")
@@ -1828,7 +1947,8 @@ class Parser:
             label = name_tok.value
             cur = self.toks[self.pos] if self.pos < self._last else self.toks[self._last]
         if ((cur.kind == "KEYWORD" and cur.value in _CONTRACT_KWS)
-                or self._at_fails_clause()):
+                or self._at_fails_clause()
+                or self._at_needs_clause()):
             # Contracts v1: clauses are not statements.
             self.parse_contract_clauses(context="placement")
         # Top-500 #70: `comptime if <pred> { } else { }`. `comptime`
@@ -2150,6 +2270,8 @@ class Parser:
         # else: only `scope` immediately followed by `{` at statement
         # position takes this branch, so `scope = 5;`, `scope();`,
         # and `let scope = ...;` all still parse as before.
+        if self._at_provide_stmt():
+            return self.parse_provide_stmt()
         if (self.peek().kind == "IDENT" and self.peek().value == "scope"
                 and self.peek(1).kind == "OP" and self.peek(1).value == "{"):
             kw = self.next()

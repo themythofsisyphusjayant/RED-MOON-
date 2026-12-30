@@ -142,6 +142,52 @@ struct GScope {
     typs: [str];
 }
 
+// needs/provide v1 transform state (functions in
+// selfhost_check.fg; structs here for C emit order,
+// see the note there).
+struct NeedsTable {
+    fn_names: [str];
+    fn_needs: [str];
+    fn_rets: [str];
+    fn_prog_idx: [int];
+    queue_names: [str];
+    queue_assign: [str];
+    queued_keys: [str];
+    required_names: [str];
+    required_lines: [int];
+    required_cols: [int];
+    box_counter: int;
+    syn_counter: int;
+    current_fn: str;
+    used_default: [str];
+}
+
+struct NeedsState {
+    providers: [str];
+    boxes: [str];
+    local_names: [str];
+    local_types: [str];
+    mutable_names: [str];
+    provided_vars: [str];
+    provided_kinds: [str];
+    loop_depth: int;
+    provide_loops: [int];
+    ctx: str;
+    capture: bool;
+    capture_names: [str];
+    capture_kinds: [str];
+}
+
+struct NeedsOut {
+    t: NeedsTable;
+    n: Node;
+}
+
+struct NeedsListOut {
+    t: NeedsTable;
+    ns: [Node];
+}
+
 struct GState {
     stmts: [Node];
 }

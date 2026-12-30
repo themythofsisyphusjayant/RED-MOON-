@@ -68,6 +68,16 @@
 // after any capabilities clause, before any assurance
 // clause. `fails` is a contextual keyword (`fails {` in
 // clause position only), so it stays a usable variable name.
+// 63 Needs (needs/provide v1): sval = comma-joined service
+// kinds in written order (fs/clock/stdio, canonical
+// lowercase), kids = []; sits after any capabilities
+// clause, before any fails clause. `needs` is contextual
+// (`needs {` in clause position only).
+// 64 Provide (needs/provide v1): `provide { fs: memfs }
+// { body }` statement; kids = one Field node (kind 44,
+// name = service kind, kids = [provider expr]) per
+// binding, then the body Block last. `provide` is
+// contextual (statement position, `provide { IDENT :`).
 import "selfhost_lex.fg";
 import "copy.fg";
 
@@ -198,6 +208,8 @@ fn node_kind_name(k: int) -> str {
     if k == 60 { return "Capabilities"; }
     if k == 61 { return "Spread"; }
     if k == 62 { return "Fails"; }
+    if k == 63 { return "Needs"; }
+    if k == 64 { return "Provide"; }
     return "?";
 }
 
@@ -2222,6 +2234,145 @@ fn parse_fails_set(mut p0: HParser) -> POut {
     return POut { p: p, n: dummy };
 }
 
+// needs/provide v1: canonical service kind for a written
+// name, or "" when unknown. Mirrors parser.py
+// SERVICE_ALIASES.
+fn service_kind_of(name: str) -> str {
+    if name == "fs" || name == "Fs" || name == "FS" { return "fs"; }
+    if name == "clock" || name == "Clock" { return "clock"; }
+    if name == "stdio" || name == "Stdio" { return "stdio"; }
+    return "";
+}
+
+fn at_needs_clause(p: HParser) -> bool {
+    return peek_kind(p) == 3 && peek(p) == "needs" && peek_kind_at(p, 1) == 5 && peek_at(p, 1) == "{";
+}
+
+// Parse `{ fs, clock }` after `needs`. The returned dummy
+// node's sval is the comma-joined canonical kinds in
+// written order. Mirrors parser.py parse_needs_set.
+fn parse_needs_set(mut p0: HParser) -> POut {
+    let mut p: HParser = p0;
+    if !at_op(p, "{") {
+        fail_at(peek_line(p), peek_col(p), "needs clause needs a service set in braces (needs { fs, clock })");
+    }
+    let open: TOut = expect_op(p, "{");
+    p = open.p;
+    if at_op(p, "}") {
+        fail_at(open.line, open.col, "needs clause needs at least one service (needs { fs, clock })");
+    }
+    let mut names: [str] = [];
+    let mut done: bool = false;
+    while !done {
+        if peek_kind(p) != 3 {
+            fail_at(peek_line(p), peek_col(p), "needs clause needs a service name (needs { fs, clock })");
+        }
+        let tok: TOut = expect_ident(p);
+        p = tok.p;
+        let kind: str = service_kind_of(tok.text);
+        if kind == "" {
+            fail_at(tok.line, tok.col, "unknown service '" + tok.text + "' in needs clause (expected fs, clock, or stdio)");
+        }
+        let mut dup: bool = false;
+        let mut di: int = 0;
+        while di < len(names) {
+            if names[di] == kind { dup = true; }
+            di = di + 1;
+        }
+        if dup {
+            fail_at(tok.line, tok.col, "duplicate service '" + kind + "' in needs clause in v1");
+        }
+        push(names, kind);
+        if at_op(p, ",") {
+            let comma: TOut = expect_op(p, ",");
+            p = comma.p;
+            if at_op(p, "}") {
+                let close1: TOut = expect_op(p, "}");
+                p = close1.p;
+                done = true;
+            }
+        } else {
+            if at_op(p, "}") {
+                let close2: TOut = expect_op(p, "}");
+                p = close2.p;
+                done = true;
+            } else {
+                fail_at(peek_line(p), peek_col(p), "needs clause needs ',' or '}' after service '" + kind + "'");
+            }
+        }
+    }
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(names) {
+        if i > 0 { out = out + ","; }
+        out = out + names[i];
+        i = i + 1;
+    }
+    let mut dummy: Node = new_node(63, open.line, open.col);
+    dummy.sval = out;
+    return POut { p: p, n: dummy };
+}
+
+fn at_provide_stmt(p: HParser) -> bool {
+    return peek_kind(p) == 3 && peek(p) == "provide" && peek_kind_at(p, 1) == 5 && peek_at(p, 1) == "{" && peek_kind_at(p, 2) == 3 && peek_kind_at(p, 3) == 5 && peek_at(p, 3) == ":";
+}
+
+// Parse `provide { fs: expr, ... } { body }` (kind 64).
+// Mirrors parser.py parse_provide_stmt.
+fn parse_provide_stmt(mut p0: HParser) -> POut {
+    let kw: TOut = expect_ident(p0);
+    let mut p: HParser = kw.p;
+    let open: TOut = expect_op(p, "{");
+    p = open.p;
+    let mut kids: [Node] = [];
+    let mut kinds: [str] = [];
+    let mut done: bool = false;
+    while !done {
+        if peek_kind(p) != 3 {
+            fail_at(peek_line(p), peek_col(p), "provide block needs a service name (provide { fs: memfs } { ... })");
+        }
+        let tok: TOut = expect_ident(p);
+        p = tok.p;
+        let kind: str = service_kind_of(tok.text);
+        if kind == "" {
+            fail_at(tok.line, tok.col, "unknown service '" + tok.text + "' in provide block (expected fs, clock, or stdio)");
+        }
+        let mut dup: bool = false;
+        let mut di: int = 0;
+        while di < len(kinds) {
+            if kinds[di] == kind { dup = true; }
+            di = di + 1;
+        }
+        if dup {
+            fail_at(tok.line, tok.col, "duplicate service '" + kind + "' in provide block in v1");
+        }
+        push(kinds, kind);
+        let colon: TOut = expect_op(p, ":");
+        p = colon.p;
+        let ex: POut = parse_expr(p);
+        p = ex.p;
+        let mut field: Node = new_node(44, tok.line, tok.col);
+        field.name = kind;
+        field.kids = [ex.n];
+        push(kids, field);
+        if at_op(p, ",") {
+            let comma: TOut = expect_op(p, ",");
+            p = comma.p;
+            if at_op(p, "}") { done = true; }
+        } else {
+            done = true;
+        }
+    }
+    let close: TOut = expect_op(p, "}");
+    p = close.p;
+    let body: POut = parse_block(p);
+    p = body.p;
+    push(kids, body.n);
+    let mut n: Node = new_node(64, kw.line, kw.col);
+    n.kids = copy_arr(kids);
+    return POut { p: p, n: n };
+}
+
 // Parse `requires <expr>` / `ensures <expr>` /
 // `effect <level>` / `capabilities <set>` /
 // `fails { Variant, ... }` / `assurance <level>` clauses
@@ -2243,10 +2394,11 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
     let mut have_effect: bool = false;
     let mut have_capabilities: bool = false;
     let mut have_fails: bool = false;
+    let mut have_needs: bool = false;
     let mut have_assurance: bool = false;
     let mut ensures_line: int = 0;
     let mut ensures_col: int = 0;
-    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_kw(p, "assurance") {
+    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_needs_clause(p) || at_kw(p, "assurance") {
         let kw_text: str = peek(p);
         let kw_line: int = peek_line(p);
         let kw_col: int = peek_col(p);
@@ -2263,6 +2415,9 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             if kw_text == "fails" {
                 fail_at(kw_line, kw_col, "fails clauses belong between a function's return type and its body");
             }
+            if kw_text == "needs" {
+                fail_at(kw_line, kw_col, "needs clauses belong between a function's return type and its body");
+            }
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses belong between a function's return type and its body");
             }
@@ -2278,6 +2433,9 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             if kw_text == "fails" {
                 fail_at(kw_line, kw_col, "fails clauses are not supported in " + context + " in v1");
             }
+            if kw_text == "needs" {
+                fail_at(kw_line, kw_col, "needs clauses are not supported in " + context + " in v1");
+            }
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses are not supported in " + context + " in v1");
             }
@@ -2286,7 +2444,7 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             }
         }
         let mut kw: TOut = TOut { p: p, text: kw_text, line: kw_line, col: kw_col };
-        if kw_text == "fails" {
+        if kw_text == "fails" || kw_text == "needs" {
             kw = expect_ident(p);
         } else {
             kw = expect_kw(p, kw_text);
@@ -2310,11 +2468,17 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
         if kw_text == "fails" && have_fails {
             fail_at(kw_line, kw_col, "duplicate fails clause in v1");
         }
+        if kw_text == "needs" && have_needs {
+            fail_at(kw_line, kw_col, "duplicate needs clause in v1");
+        }
         if kw_text != "assurance" && have_assurance {
             fail_at(kw_line, kw_col, kw_text + " must come before assurance");
         }
-        if (kw_text == "requires" || kw_text == "ensures" || kw_text == "effect" || kw_text == "capabilities") && have_fails {
+        if (kw_text == "requires" || kw_text == "ensures" || kw_text == "effect" || kw_text == "capabilities" || kw_text == "needs") && have_fails {
             fail_at(kw_line, kw_col, kw_text + " must come before fails");
+        }
+        if (kw_text == "requires" || kw_text == "ensures" || kw_text == "effect" || kw_text == "capabilities") && have_needs {
+            fail_at(kw_line, kw_col, kw_text + " must come before needs");
         }
         if kw_text == "requires" && have_ensures {
             fail_at(kw_line, kw_col, "requires must come before ensures");
@@ -2359,6 +2523,15 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             let mut fclause: Node = new_node(62, kw_line, kw_col);
             fclause.sval = fset.n.sval;
             push(clauses, fclause);
+            continue;
+        }
+        if kw_text == "needs" {
+            let nset: POut = parse_needs_set(p);
+            p = nset.p;
+            have_needs = true;
+            let mut nclause: Node = new_node(63, kw_line, kw_col);
+            nclause.sval = nset.n.sval;
+            push(clauses, nclause);
             continue;
         }
         if kw_text == "assurance" {
@@ -2799,7 +2972,7 @@ fn parse_stmt(mut p0: HParser) -> POut {
         label = nm.text;
     }
     // Contracts v1: clauses are not statements.
-    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_kw(p, "assurance") {
+    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_needs_clause(p) || at_kw(p, "assurance") {
         let clauses: POut = parse_contract_clauses(p, "placement");
         p = clauses.p;
     }
@@ -3276,6 +3449,9 @@ fn parse_stmt(mut p0: HParser) -> POut {
         let mut n: Node = new_node(21, kw.line, kw.col);
         n.kids = [ex.n];
         return POut { p: p, n: n };
+    }
+    if at_provide_stmt(p) {
+        return parse_provide_stmt(p);
     }
     if peek_kind(p) == 3 && peek(p) == "scope" && peek_kind_at(p, 1) == 5 && peek_at(p, 1) == "{" {
         let kw: TOut = expect_ident(p);
@@ -4072,7 +4248,7 @@ fn parse_program(mut p0: HParser) -> POut {
         }
         // Contracts v1: clause keywords only belong between a
         // function's return type and its body.
-        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_kw(p, "assurance") {
+        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_needs_clause(p) || at_kw(p, "assurance") {
             let clauses: POut = parse_contract_clauses(p, "placement");
             p = clauses.p;
         }

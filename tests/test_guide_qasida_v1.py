@@ -3,8 +3,7 @@
 The guide text and stdlib count live in
 forge_lang/tools_qasida/guide.fg; this is the minimal harness
 exception. It pins the exact guide bytes (sha256 with the live
-module count normalised back to {n}, captured from the previous
-Python implementation), the 70-line one-screen shape, the
+module count normalised back to {n}), the 70-line one-screen shape, the
 load-bearing needles, the live stdlib count, CLI dispatch
 equality, and runs tests/guide_parity.fg (Qasida-side).
 
@@ -26,10 +25,11 @@ from forge_lang.guide import _cache_bin, guide_text
 PASS = 0
 FAIL = 0
 
-# sha256 of the pre-migration guide text with "(<n> modules"
-# normalised to "({n} modules".
-GUIDE_SHA256 = ("3cbf9645325f7c3efa506547230a8de79993ec21f95ca9e"
-                "32b2bf6bb6dad55a2")
+# sha256 of the guide text with "(<n> modules" normalised to
+# "({n} modules" (needs/provide Services section included,
+# still exactly 70 lines).
+GUIDE_SHA256 = ("60b61e187c4911fbaf9e49a1badfee6a858dc830739fdb"
+                "d4fdbfa457c9ce4ffd")
 
 
 def check(name, cond, detail=""):
@@ -56,7 +56,8 @@ def main():
     for needle in ("No null", "Immutable by default", "requires",
                    "capabilities", "signatures", "srcgen",
                    "never validate", "[bool]", "0..n", "range(n)",
-                   "materializes"):
+                   "materializes", "needs { fs",
+                   "provide { fs: memfs }"):
         check(f"guide names {needle!r}", needle in text)
     stdlib = os.path.join(REPO, "forge_lang", "stdlib")
     n = sum(1 for f in os.listdir(stdlib) if f.endswith(".fg"))

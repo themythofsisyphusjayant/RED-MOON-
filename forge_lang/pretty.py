@@ -198,6 +198,8 @@ class Formatter:
             else:
                 shown = "none"
             self.emit(1, f"capabilities {shown}")
+        if getattr(fn, "needs", None) is not None:
+            self.emit(1, "needs { " + ", ".join(fn.needs) + " }")
         if getattr(fn, "fails", None) is not None:
             self.emit(1, "fails { " + ", ".join(fn.fails) + " }"
                       if fn.fails else "fails {}")
@@ -286,7 +288,8 @@ class Formatter:
                 self.emit(0, f"extern fn {fn.name}({params}){ret};")
             elif any(getattr(fn, a, None) is not None for a in
                      ("requires", "ensures", "effect",
-                      "capabilities", "fails", "assurance")):
+                      "capabilities", "needs", "fails",
+                      "assurance")):
                 # Contracts v1 + effect/capability/fails/
                 # assurance levels: one clause per line,
                 # indented, fixed order (requires, ensures,
@@ -333,6 +336,14 @@ class Formatter:
         if isinstance(stmt, A.Block):
             self.emit(indent, "{")
             self.fmt_block(stmt, indent + 1)
+            self.emit(indent, "}")
+            return
+        if isinstance(stmt, A.Provide):
+            binds = ", ".join(
+                f"{kind}: {fmt_expr(expr)}"
+                for kind, expr in stmt.bindings)
+            self.emit(indent, f"provide {{ {binds} }} {{")
+            self.fmt_block(stmt.body, indent + 1)
             self.emit(indent, "}")
             return
         if isinstance(stmt, A.Let):

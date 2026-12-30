@@ -2138,6 +2138,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                         found.line, found.col)
 
     def check(self, require_main=True):
+        # needs/provide v1: monomorphise service functions
+        # and desugar provide blocks before anything else,
+        # so checker/infer/codegen see ordinary functions.
+        from .needs import resolve_needs
+        resolve_needs(self.program)
         self.collect_aliases()
         self.collect_newtypes()
         self.collect_impls()
@@ -2243,6 +2248,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
 
     def _prepare_declarations(self):
         """Collect type/impl/trait declarations and desugar generators."""
+        from .needs import resolve_needs
+        resolve_needs(self.program)
         self.collect_aliases()
         self.collect_newtypes()
         self.collect_impls()

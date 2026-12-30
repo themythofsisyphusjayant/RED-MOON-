@@ -12795,6 +12795,1076 @@ fn tc_dump(mut c0: HChecker, mut prog: Node) -> HChecker {
     return c;
 }
 
+
+// ---------- needs/provide v1 ----------
+// Mirrors forge_lang/needs.py: monomorphise each
+// `needs { fs, clock }` function per provider assignment
+// reachable from a provide block or main's real defaults,
+// with one hidden `mut __svc_<kind>: [Provider]` box
+// parameter per service. Static dispatch, no vtables;
+// real providers call the real builtins (capability
+// inference sees file/clock/console), fakes touch nothing
+// (`capabilities none` + provide MemFs proves no real IO).
+// Service handles cannot escape: return/store/capture/
+// spawn/defer/pass of the kind name is a named error with
+// the same message as the Python compiler. Runs at
+// check_program entry and in compile_to_c, before the
+// generator desugar; with no needs/provide in the tree
+// the program is returned untouched. The NeedsTable /
+// NeedsState / NeedsOut / NeedsListOut structs live in
+// selfhost_infer.fg (the G* precedent: a struct holding
+// a Node must be defined in a file merged after
+// selfhost_parse.fg or the generated C calls
+// forge_Node_array_free before its definition).
+
+fn nd_kind_index(kind: str) -> int {
+    if kind == "fs" { return 0; }
+    if kind == "clock" { return 1; }
+    if kind == "stdio" { return 2; }
+    return -1;
+}
+
+fn nd_kind_at(i: int) -> str {
+    if i == 0 { return "fs"; }
+    if i == 1 { return "clock"; }
+    return "stdio";
+}
+
+fn nd_real_provider(kind: str) -> str {
+    if kind == "fs" { return "RealFs"; }
+    if kind == "clock" { return "RealClock"; }
+    return "RealStdio";
+}
+
+fn nd_real_ctor(kind: str) -> str {
+    if kind == "fs" { return "real_fs"; }
+    if kind == "clock" { return "real_clock"; }
+    return "real_stdio";
+}
+
+fn nd_provider_ok(kind: str, provider: str) -> bool {
+    if kind == "fs" { return provider == "RealFs" || provider == "MemFs"; }
+    if kind == "clock" { return provider == "RealClock" || provider == "PvClock"; }
+    return provider == "RealStdio" || provider == "PvStdio";
+}
+
+fn nd_provider_want(kind: str) -> str {
+    if kind == "fs" { return "RealFs or MemFs"; }
+    if kind == "clock" { return "RealClock or PvClock"; }
+    return "RealStdio or PvStdio";
+}
+
+fn nd_op_kind(name: str) -> str {
+    if name == "fs_read" || name == "fs_exists" || name == "fs_write" { return "fs"; }
+    if name == "clock_now" || name == "clock_advance" { return "clock"; }
+    if name == "stdio_print" { return "stdio"; }
+    return "";
+}
+
+fn nd_op_arity(name: str) -> int {
+    if name == "fs_write" { return 2; }
+    if name == "clock_now" { return 0; }
+    return 1;
+}
+
+fn nd_op_mut(name: str) -> bool {
+    return name == "fs_write" || name == "clock_advance" || name == "stdio_print";
+}
+
+fn nd_op_iface(name: str, provider: str) -> str {
+    if name == "fs_read" && provider == "RealFs" { return "realfs_read"; }
+    if name == "fs_read" { return "memfs_read"; }
+    if name == "fs_exists" && provider == "RealFs" { return "realfs_exists"; }
+    if name == "fs_exists" { return "memfs_exists"; }
+    if name == "fs_write" && provider == "RealFs" { return "realfs_write_mut"; }
+    if name == "fs_write" { return "memfs_write_mut"; }
+    if name == "clock_now" && provider == "RealClock" { return "realclock_now"; }
+    if name == "clock_now" { return "pvclock_now"; }
+    if name == "clock_advance" && provider == "RealClock" { return "realclock_advance_mut"; }
+    if name == "clock_advance" { return "pvclock_advance_mut"; }
+    if provider == "RealStdio" { return "realstdio_print_mut"; }
+    return "pvstdio_print_mut";
+}
+
+fn nd_in(name: str, arr: [str]) -> bool {
+    let mut i: int = 0;
+    while i < len(arr) {
+        if arr[i] == name { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn nd_index_of(name: str, arr: [str]) -> int {
+    let mut i: int = 0;
+    while i < len(arr) {
+        if arr[i] == name { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn nd_join_csv(arr: [str]) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(arr) {
+        if i > 0 { out = out + ","; }
+        out = out + arr[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn nd_clone_name(name: str, needs_csv: str, assign_csv: str) -> str {
+    let kinds: [str] = split(needs_csv, ",");
+    let providers: [str] = split(assign_csv, ",");
+    let mut out: str = name + "__svc";
+    let mut i: int = 0;
+    while i < len(kinds) {
+        out = out + "__" + kinds[i] + "__" + providers[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn nd_require(mut t0: NeedsTable, name: str, line: int, col: int) -> NeedsTable {
+    let mut t: NeedsTable = t0;
+    push(t.required_names, name);
+    push(t.required_lines, line);
+    push(t.required_cols, col);
+    return t;
+}
+
+fn nd_enqueue(mut t0: NeedsTable, name: str, assign_csv: str) -> NeedsTable {
+    let mut t: NeedsTable = t0;
+    let key: str = name + "|" + assign_csv;
+    if !nd_in(key, t.queued_keys) {
+        push(t.queued_keys, key);
+        push(t.queue_names, name);
+        push(t.queue_assign, assign_csv);
+    }
+    return t;
+}
+
+fn nd_state_new() -> NeedsState {
+    return NeedsState { providers: ["", "", ""], boxes: ["", "", ""], local_names: [], local_types: [], mutable_names: [], provided_vars: [], provided_kinds: [], loop_depth: 0, provide_loops: [], ctx: "use", capture: false, capture_names: [], capture_kinds: [] };
+}
+
+
+fn nd_copy_strs(xs: [str]) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn nd_copy_ints(xs: [int]) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn nd_clone_state(st: NeedsState) -> NeedsState {
+    return NeedsState { providers: nd_copy_strs(st.providers), boxes: nd_copy_strs(st.boxes), local_names: nd_copy_strs(st.local_names), local_types: nd_copy_strs(st.local_types), mutable_names: nd_copy_strs(st.mutable_names), provided_vars: nd_copy_strs(st.provided_vars), provided_kinds: nd_copy_strs(st.provided_kinds), loop_depth: st.loop_depth, provide_loops: nd_copy_ints(st.provide_loops), ctx: st.ctx, capture: st.capture, capture_names: nd_copy_strs(st.capture_names), capture_kinds: nd_copy_strs(st.capture_kinds) };
+}
+
+fn nd_clone_node(mut n: Node) -> Node {
+    let mut kids: [Node] = [];
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        push(kids, n.kids[i]);
+        i = i + 1;
+    }
+    return Node { kind: n.kind, name: n.name, label: n.label, ival: n.ival, fval: n.fval, sval: n.sval, bval: n.bval, kids: kids, line: n.line, col: n.col, has_nul: n.has_nul };
+}
+
+fn nd_with_ctx(st: NeedsState, ctx: str) -> NeedsState {
+    let mut out: NeedsState = nd_clone_state(st);
+    out.ctx = ctx;
+    return out;
+}
+
+fn nd_arg_ctx(st: NeedsState) -> str {
+    if st.ctx == "spawn" || st.ctx == "defer" || st.ctx == "capture" {
+        return st.ctx;
+    }
+    return "pass";
+}
+
+fn nd_escape(kind: str, ctx: str, line: int, col: int) {
+    fail_at(line, col, "service '" + kind + "' cannot escape its provide scope (" + ctx + ")");
+}
+
+fn nd_type_of(t: NeedsTable, st: NeedsState, expr: Node) -> str {
+    if expr.kind == 31 { return expr.name; }
+    if expr.kind == 35 {
+        let idx: int = nd_index_of(expr.name, t.fn_names);
+        if idx >= 0 {
+            let mut ret: str = t.fn_rets[idx];
+            if len(ret) > 4 && substr(ret, 0, 4) == "mut " {
+                ret = substr(ret, 4, len(ret) - 4);
+            }
+            if len(ret) > 9 && substr(ret, 0, 9) == "readonly " {
+                ret = substr(ret, 9, len(ret) - 9);
+            }
+            return ret;
+        }
+        return "";
+    }
+    if expr.kind == 34 {
+        let mut i: int = len(st.local_names) - 1;
+        while i >= 0 {
+            if st.local_names[i] == expr.name {
+                return st.local_types[i];
+            }
+            i = i - 1;
+        }
+    }
+    return "";
+}
+
+fn nd_has_provide(n: Node) -> bool {
+    if n.kind == 64 { return true; }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if nd_has_provide(n.kids[i]) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn nd_fn_needs_csv(fn_node: Node) -> str {
+    let mut i: int = 0;
+    while i < len(fn_node.kids) {
+        if fn_node.kids[i].kind == 63 {
+            return fn_node.kids[i].sval;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn nd_capture_state(st: NeedsState, local_names: [str], local_types: [str]) -> NeedsState {
+    let mut out: NeedsState = nd_state_new();
+    out.local_names = copy_arr(local_names);
+    out.local_types = copy_arr(local_types);
+    out.ctx = "capture";
+    out.capture = true;
+    out.capture_names = copy_arr(st.capture_names);
+    out.capture_kinds = copy_arr(st.capture_kinds);
+    let mut i: int = 0;
+    while i < 3 {
+        if st.providers[i] != "" {
+            push(out.capture_names, nd_kind_at(i));
+            push(out.capture_kinds, nd_kind_at(i));
+        }
+        i = i + 1;
+    }
+    let mut j: int = 0;
+    while j < len(st.provided_vars) {
+        push(out.capture_names, st.provided_vars[j]);
+        push(out.capture_kinds, st.provided_kinds[j]);
+        j = j + 1;
+    }
+    return out;
+}
+
+fn nd_pattern_locals(mut st0: NeedsState, pat: Node) -> NeedsState {
+    let mut st: NeedsState = nd_clone_state(st0);
+    if pat.label == "binding" && pat.sval != "" {
+        push(st.local_names, pat.sval);
+        push(st.local_types, "");
+    }
+    let mut i: int = 0;
+    while i < len(pat.kids) {
+        st = nd_pattern_locals(st, pat.kids[i]);
+        i = i + 1;
+    }
+    return st;
+}
+
+fn nd_stmts(mut t0: NeedsTable, mut stmts: [Node], st: NeedsState) -> NeedsListOut {
+    let mut t: NeedsTable = t0;
+    let mut out: [Node] = [];
+    let mut cur: NeedsState = nd_clone_state(st);
+    cur.local_names = copy_arr(st.local_names);
+    cur.local_types = copy_arr(st.local_types);
+    cur.mutable_names = copy_arr(st.mutable_names);
+    let mut i: int = 0;
+    while i < len(stmts) {
+        let mut stmt: Node = stmts[i];
+        let mut produced: NeedsListOut = nd_stmt(t, stmt, cur);
+        t = produced.t;
+        let mut j: int = 0;
+        while j < len(produced.ns) {
+            push(out, produced.ns[j]);
+            j = j + 1;
+        }
+        if stmt.kind == 10 {
+            let mut typ: str = stmt.sval;
+            if typ == "" && len(stmt.kids) > 0 {
+                typ = nd_type_of(t, cur, stmt.kids[0]);
+            }
+            push(cur.local_names, stmt.name);
+            push(cur.local_types, typ);
+            if stmt.bval {
+                if !nd_in(stmt.name, cur.mutable_names) {
+                    push(cur.mutable_names, stmt.name);
+                }
+            } else {
+                let mi: int = nd_index_of(stmt.name, cur.mutable_names);
+                if mi >= 0 {
+                    cur.mutable_names[mi] = "";
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return NeedsListOut { t: t, ns: out };
+}
+
+fn nd_block(mut t0: NeedsTable, mut block: Node, st: NeedsState) -> NeedsOut {
+    let mut inner: NeedsListOut = nd_stmts(t0, block.kids, st);
+    let mut out: Node = nd_clone_node(block);
+    out.kids = copy_arr(inner.ns);
+    return NeedsOut { t: inner.t, n: out };
+}
+
+fn nd_provide(mut t0: NeedsTable, mut stmt: Node, st: NeedsState) -> NeedsListOut {
+    let mut t: NeedsTable = t0;
+    if st.capture {
+        nd_escape(stmt.kids[0].name, "capture", stmt.line, stmt.col);
+    }
+    let mut inner: NeedsState = nd_clone_state(st);
+    inner.providers = copy_arr(st.providers);
+    inner.boxes = copy_arr(st.boxes);
+    inner.provided_vars = copy_arr(st.provided_vars);
+    inner.provided_kinds = copy_arr(st.provided_kinds);
+    inner.provide_loops = copy_arr(st.provide_loops);
+    push(inner.provide_loops, st.loop_depth);
+    let mut prelude: [Node] = [];
+    let mut writeback: [Node] = [];
+    let mut i: int = 0;
+    while i + 1 < len(stmt.kids) {
+        let mut binding: Node = stmt.kids[i];
+        let kind: str = binding.name;
+        let mut ex_out: NeedsOut = nd_expr(t, binding.kids[0], nd_with_ctx(st, "store"));
+        t = ex_out.t;
+        let mut expr: Node = ex_out.n;
+        let provider: str = nd_type_of(t, st, expr);
+        if !nd_provider_ok(kind, provider) {
+            let mut got: str = provider;
+            if got == "" { got = "an unknown type"; }
+            fail_at(stmt.line, stmt.col, "provide { " + kind + ": ... } needs a " + nd_provider_want(kind) + " provider (got " + got + ")");
+        }
+        let mut var: str = "";
+        if expr.kind == 34 { var = expr.name; }
+        if var != "" {
+            if nd_in(var, st.provided_vars) {
+                fail_at(stmt.line, stmt.col, "service '" + kind + "' is already provided from '" + var + "' in this scope; nested provide must use a different provider value");
+            }
+            if !nd_in(var, st.mutable_names) {
+                fail_at(stmt.line, stmt.col, "provide { " + kind + ": " + var + " } needs '" + var + "' to be a let mut local so writes are visible after the block");
+            }
+        }
+        t.box_counter = t.box_counter + 1;
+        let box: str = "__svc_" + kind + "_" + qasida_itoa(t.box_counter);
+        t = nd_require(t, provider, stmt.line, stmt.col);
+        t.syn_counter = t.syn_counter + 1;
+        let mut arr: Node = new_node(29, stmt.line, 100000 + t.syn_counter);
+        arr.kids = [expr];
+        t.syn_counter = t.syn_counter + 1;
+        push(prelude, mk_let(box, true, "[" + provider + "]", arr, stmt.line, 100000 + t.syn_counter));
+        let ki: int = nd_kind_index(kind);
+        inner.providers[ki] = provider;
+        inner.boxes[ki] = box;
+        if var != "" {
+            push(inner.provided_vars, var);
+            push(inner.provided_kinds, kind);
+            t.syn_counter = t.syn_counter + 1;
+            let mut box_var: Node = new_node(34, stmt.line, 100000 + t.syn_counter);
+            box_var.name = box;
+            t.syn_counter = t.syn_counter + 1;
+            let mut zero: Node = new_node(25, stmt.line, 100000 + t.syn_counter);
+            zero.ival = 0;
+            zero.sval = "0";
+            t.syn_counter = t.syn_counter + 1;
+            let mut idx: Node = new_node(36, stmt.line, 100000 + t.syn_counter);
+            idx.kids = [box_var, zero];
+            t.syn_counter = t.syn_counter + 1;
+            let mut assign: Node = new_node(11, stmt.line, 100000 + t.syn_counter);
+            assign.name = var;
+            assign.kids = [idx];
+            push(writeback, assign);
+        }
+        i = i + 1;
+    }
+    let mut body_out: NeedsOut = nd_block(t, stmt.kids[len(stmt.kids) - 1], inner);
+    t = body_out.t;
+    let mut out: [Node] = [];
+    let mut j: int = 0;
+    while j < len(prelude) {
+        push(out, prelude[j]);
+        j = j + 1;
+    }
+    push(out, body_out.n);
+    let mut k: int = 0;
+    while k < len(writeback) {
+        push(out, writeback[k]);
+        k = k + 1;
+    }
+    return NeedsListOut { t: t, ns: out };
+}
+
+fn nd_stmt(mut t0: NeedsTable, mut stmt: Node, st: NeedsState) -> NeedsListOut {
+    let mut t: NeedsTable = t0;
+    if stmt.kind == 64 {
+        return nd_provide(t, stmt, st);
+    }
+    if stmt.kind == 9 {
+        let mut b: NeedsOut = nd_block(t, stmt, st);
+        return NeedsListOut { t: b.t, ns: [b.n] };
+    }
+    if stmt.kind == 10 {
+        let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], nd_with_ctx(st, "store"));
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = [ex.n];
+        return NeedsListOut { t: ex.t, ns: [out] };
+    }
+    if stmt.kind == 11 {
+        let ki: int = nd_kind_index(stmt.name);
+        if ki >= 0 && st.providers[ki] != "" && !nd_in(stmt.name, st.local_names) {
+            nd_escape(stmt.name, "store", stmt.line, stmt.col);
+        }
+        if nd_in(stmt.name, st.provided_vars) {
+            fail_at(stmt.line, stmt.col, "provider '" + stmt.name + "' is provided in this scope; assign it after the provide block");
+        }
+        let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], nd_with_ctx(st, "store"));
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = [ex.n];
+        return NeedsListOut { t: ex.t, ns: [out] };
+    }
+    if stmt.kind == 12 || stmt.kind == 13 {
+        let mut kids: [Node] = [];
+        let mut i: int = 0;
+        while i < len(stmt.kids) {
+            let mut ex: NeedsOut = nd_expr(t, stmt.kids[i], nd_with_ctx(st, "store"));
+            t = ex.t;
+            push(kids, ex.n);
+            i = i + 1;
+        }
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = copy_arr(kids);
+        return NeedsListOut { t: t, ns: [out] };
+    }
+    if stmt.kind == 17 {
+        if len(stmt.kids) == 0 {
+            return NeedsListOut { t: t, ns: [stmt] };
+        }
+        let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], nd_with_ctx(st, "return"));
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = [ex.n];
+        return NeedsListOut { t: ex.t, ns: [out] };
+    }
+    if stmt.kind == 14 {
+        let mut cond: NeedsOut = nd_expr(t, stmt.kids[0], st);
+        t = cond.t;
+        let mut then_out: NeedsOut = nd_block(t, stmt.kids[1], st);
+        t = then_out.t;
+        let mut kids: [Node] = [cond.n, then_out.n];
+        if len(stmt.kids) > 2 {
+            let mut els: NeedsOut = nd_block(t, stmt.kids[2], st);
+            t = els.t;
+            push(kids, els.n);
+        }
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = copy_arr(kids);
+        return NeedsListOut { t: t, ns: [out] };
+    }
+    if stmt.kind == 15 {
+        let mut cond: NeedsOut = nd_expr(t, stmt.kids[0], st);
+        t = cond.t;
+        let mut inner: NeedsState = nd_clone_state(st);
+        inner.loop_depth = st.loop_depth + 1;
+        let mut body_out: NeedsOut = nd_block(t, stmt.kids[1], inner);
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = [cond.n, body_out.n];
+        return NeedsListOut { t: body_out.t, ns: [out] };
+    }
+    if stmt.kind == 16 {
+        let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], st);
+        t = ex.t;
+        let mut inner: NeedsState = nd_clone_state(st);
+        inner.loop_depth = st.loop_depth + 1;
+        inner.local_names = copy_arr(st.local_names);
+        inner.local_types = copy_arr(st.local_types);
+        push(inner.local_names, stmt.name);
+        push(inner.local_types, "");
+        let mut body_out: NeedsOut = nd_block(t, stmt.kids[1], inner);
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = [ex.n, body_out.n];
+        return NeedsListOut { t: body_out.t, ns: [out] };
+    }
+    if stmt.kind == 18 || stmt.kind == 19 {
+        if len(st.provide_loops) > 0 && st.loop_depth == st.provide_loops[len(st.provide_loops) - 1] {
+            let mut word: str = "continue";
+            if stmt.kind == 18 { word = "break"; }
+            fail_at(stmt.line, stmt.col, word + " cannot cross a provide block in v1 (writes would not be written back)");
+        }
+        return NeedsListOut { t: t, ns: [stmt] };
+    }
+    if stmt.kind == 21 {
+        let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], nd_with_ctx(st, "spawn"));
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = [ex.n];
+        return NeedsListOut { t: ex.t, ns: [out] };
+    }
+    if stmt.kind == 22 {
+        let mut b: NeedsOut = nd_block(t, stmt.kids[0], st);
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = [b.n];
+        return NeedsListOut { t: b.t, ns: [out] };
+    }
+    if stmt.kind == 23 {
+        let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], nd_with_ctx(st, "defer"));
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = [ex.n];
+        return NeedsListOut { t: ex.t, ns: [out] };
+    }
+    if stmt.kind == 24 {
+        let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], st);
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = [ex.n];
+        return NeedsListOut { t: ex.t, ns: [out] };
+    }
+    if stmt.kind == 20 {
+        let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], st);
+        t = ex.t;
+        let mut kids: [Node] = [ex.n];
+        let mut i: int = 1;
+        while i < len(stmt.kids) {
+            let mut arm: Node = stmt.kids[i];
+            let mut inner: NeedsState = nd_clone_state(st);
+            inner.local_names = copy_arr(st.local_names);
+            inner.local_types = copy_arr(st.local_types);
+            inner = nd_pattern_locals(inner, arm.kids[0]);
+            let mut body_out: NeedsOut = nd_block(t, arm.kids[1], inner);
+            t = body_out.t;
+            let mut arm_out: Node = nd_clone_node(arm);
+            arm_out.kids = [arm.kids[0], body_out.n];
+            push(kids, arm_out);
+            i = i + 1;
+        }
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = copy_arr(kids);
+        return NeedsListOut { t: t, ns: [out] };
+    }
+    if stmt.kind == 53 {
+        let mut names: [str] = [];
+        let mut types: [str] = [];
+        let mut kids: [Node] = [];
+        let mut i: int = 0;
+        while i + 1 < len(stmt.kids) {
+            push(names, stmt.kids[i].name);
+            push(types, stmt.kids[i].sval);
+            push(kids, stmt.kids[i]);
+            i = i + 1;
+        }
+        let inner: NeedsState = nd_capture_state(st, names, types);
+        let mut body_out: NeedsOut = nd_block(t, stmt.kids[len(stmt.kids) - 1], inner);
+        push(kids, body_out.n);
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = copy_arr(kids);
+        return NeedsListOut { t: body_out.t, ns: [out] };
+    }
+    if stmt.kind == 49 {
+        let mut kids: [Node] = [stmt.kids[0]];
+        let mut then_out: NeedsOut = nd_block(t, stmt.kids[1], st);
+        t = then_out.t;
+        push(kids, then_out.n);
+        if len(stmt.kids) > 2 {
+            let mut els: NeedsOut = nd_block(t, stmt.kids[2], st);
+            t = els.t;
+            push(kids, els.n);
+        }
+        let mut out: Node = nd_clone_node(stmt);
+        out.kids = copy_arr(kids);
+        return NeedsListOut { t: t, ns: [out] };
+    }
+    let mut ex: NeedsOut = nd_expr(t, stmt, st);
+    return NeedsListOut { t: ex.t, ns: [ex.n] };
+}
+
+fn nd_call(mut t0: NeedsTable, mut call: Node, st: NeedsState) -> NeedsOut {
+    let mut t: NeedsTable = t0;
+    let op_kind: str = nd_op_kind(call.name);
+    if op_kind != "" {
+        if st.capture || st.ctx == "spawn" || st.ctx == "defer" {
+            nd_escape(op_kind, st.ctx, call.line, call.col);
+        }
+        let ki: int = nd_kind_index(op_kind);
+        if st.providers[ki] == "" {
+            fail_at(call.line, call.col, call.name + "() needs service '" + op_kind + "': declare needs { " + op_kind + " } on '" + t.current_fn + "' or wrap the call in provide { " + op_kind + ": ... } { ... }");
+        }
+        if len(call.kids) != nd_op_arity(call.name) {
+            fail_at(call.line, call.col, call.name + "() takes exactly " + qasida_itoa(nd_op_arity(call.name)) + " argument(s)");
+        }
+        let provider: str = st.providers[ki];
+        let box: str = st.boxes[ki];
+        if box == "__svc_" + op_kind && !nd_in(op_kind, t.used_default) {
+            push(t.used_default, op_kind);
+        }
+        let iface: str = nd_op_iface(call.name, provider);
+        t = nd_require(t, iface, call.line, call.col);
+        t = nd_require(t, provider, call.line, call.col);
+        t.syn_counter = t.syn_counter + 1;
+        let mut box_var: Node = new_node(34, call.line, 100000 + t.syn_counter);
+        box_var.name = box;
+        let mut svc: Node = nd_clone_node(box_var);
+        if !nd_op_mut(call.name) {
+            t.syn_counter = t.syn_counter + 1;
+            let mut zero: Node = new_node(25, call.line, 100000 + t.syn_counter);
+            zero.ival = 0;
+            zero.sval = "0";
+            t.syn_counter = t.syn_counter + 1;
+            let mut idx: Node = new_node(36, call.line, 100000 + t.syn_counter);
+            idx.kids = [box_var, zero];
+            svc = idx;
+        }
+        let mut kids: [Node] = [svc];
+        let mut i: int = 0;
+        while i < len(call.kids) {
+            let mut ex: NeedsOut = nd_expr(t, call.kids[i], nd_with_ctx(st, nd_arg_ctx(st)));
+            t = ex.t;
+            push(kids, ex.n);
+            i = i + 1;
+        }
+        let mut out: Node = nd_clone_node(call);
+        out.name = iface;
+        out.kids = copy_arr(kids);
+        return NeedsOut { t: t, n: out };
+    }
+    let callee_idx: int = nd_index_of(call.name, t.fn_names);
+    let mut needs_csv: str = "";
+    if callee_idx >= 0 {
+        needs_csv = t.fn_needs[callee_idx];
+    }
+    if needs_csv != "" {
+        let kinds: [str] = split(needs_csv, ",");
+        if st.capture || st.ctx == "spawn" || st.ctx == "defer" {
+            nd_escape(kinds[0], st.ctx, call.line, call.col);
+        }
+        let mut providers: [str] = [];
+        let mut boxes: [Node] = [];
+        let mut i: int = 0;
+        while i < len(kinds) {
+            let ki: int = nd_kind_index(kinds[i]);
+            if st.providers[ki] == "" {
+                fail_at(call.line, call.col, "call to '" + call.name + "' needs service '" + kinds[i] + "': declare needs { " + kinds[i] + " } on '" + t.current_fn + "' or wrap the call in provide { " + kinds[i] + ": ... } { ... }");
+            }
+            push(providers, st.providers[ki]);
+            if st.boxes[ki] == "__svc_" + kinds[i] && !nd_in(kinds[i], t.used_default) {
+                push(t.used_default, kinds[i]);
+            }
+            t.syn_counter = t.syn_counter + 1;
+            let mut box_var: Node = new_node(34, call.line, 100000 + t.syn_counter);
+            box_var.name = st.boxes[ki];
+            push(boxes, box_var);
+            i = i + 1;
+        }
+        let assign_csv: str = nd_join_csv(providers);
+        t = nd_enqueue(t, call.name, assign_csv);
+        let mut kids: [Node] = [];
+        let mut j: int = 0;
+        while j < len(call.kids) {
+            let mut ex: NeedsOut = nd_expr(t, call.kids[j], nd_with_ctx(st, nd_arg_ctx(st)));
+            t = ex.t;
+            push(kids, ex.n);
+            j = j + 1;
+        }
+        let mut k: int = 0;
+        while k < len(boxes) {
+            push(kids, boxes[k]);
+            k = k + 1;
+        }
+        let mut out: Node = nd_clone_node(call);
+        out.name = nd_clone_name(call.name, needs_csv, assign_csv);
+        out.kids = copy_arr(kids);
+        return NeedsOut { t: t, n: out };
+    }
+    let mut kids: [Node] = [];
+    let mut i: int = 0;
+    while i < len(call.kids) {
+        let mut ex: NeedsOut = nd_expr(t, call.kids[i], nd_with_ctx(st, nd_arg_ctx(st)));
+        t = ex.t;
+        push(kids, ex.n);
+        i = i + 1;
+    }
+    let mut out: Node = nd_clone_node(call);
+    out.kids = copy_arr(kids);
+    return NeedsOut { t: t, n: out };
+}
+
+fn nd_expr(mut t0: NeedsTable, mut expr: Node, st: NeedsState) -> NeedsOut {
+    let mut t: NeedsTable = t0;
+    if expr.kind == 34 {
+        if nd_in(expr.name, st.provided_vars) {
+            fail_at(expr.line, expr.col, "provider '" + expr.name + "' is provided in this scope; read it after the provide block");
+        }
+        let ki: int = nd_kind_index(expr.name);
+        if ki >= 0 && st.providers[ki] != "" && !nd_in(expr.name, st.local_names) {
+            nd_escape(expr.name, st.ctx, expr.line, expr.col);
+        }
+        let ci: int = nd_index_of(expr.name, st.capture_names);
+        if ci >= 0 && !nd_in(expr.name, st.local_names) {
+            nd_escape(st.capture_kinds[ci], "capture", expr.line, expr.col);
+        }
+        return NeedsOut { t: t, n: expr };
+    }
+    if expr.kind == 35 {
+        return nd_call(t, expr, st);
+    }
+    if expr.kind == 47 {
+        let mut names: [str] = copy_arr(st.local_names);
+        let mut types: [str] = copy_arr(st.local_types);
+        let mut kids: [Node] = [];
+        let mut i: int = 0;
+        while i + 1 < len(expr.kids) {
+            push(names, expr.kids[i].name);
+            push(types, expr.kids[i].sval);
+            push(kids, expr.kids[i]);
+            i = i + 1;
+        }
+        let inner: NeedsState = nd_capture_state(st, names, types);
+        let mut body_out: NeedsOut = nd_block(t, expr.kids[len(expr.kids) - 1], inner);
+        push(kids, body_out.n);
+        let mut out: Node = nd_clone_node(expr);
+        out.kids = copy_arr(kids);
+        return NeedsOut { t: body_out.t, n: out };
+    }
+    let mut kid_state: NeedsState = nd_clone_state(st);
+    if expr.kind == 31 || expr.kind == 29 || expr.kind == 30 {
+        kid_state = nd_with_ctx(st, "store");
+    }
+    let mut kids: [Node] = [];
+    let mut i: int = 0;
+    while i < len(expr.kids) {
+        let mut ex: NeedsOut = nd_expr(t, expr.kids[i], kid_state);
+        t = ex.t;
+        push(kids, ex.n);
+        i = i + 1;
+    }
+    let mut out: Node = nd_clone_node(expr);
+    out.kids = copy_arr(kids);
+    return NeedsOut { t: t, n: out };
+}
+
+fn nd_root_state(t: NeedsTable, fn_node: Node) -> NeedsState {
+    let mut st: NeedsState = nd_state_new();
+    if fn_node.name == "main" {
+        let mut i: int = 0;
+        while i < 3 {
+            st.providers[i] = nd_real_provider(nd_kind_at(i));
+            st.boxes[i] = "__svc_" + nd_kind_at(i);
+            i = i + 1;
+        }
+    }
+    let mut j: int = 0;
+    while j < len(fn_node.kids) {
+        if fn_node.kids[j].kind == 43 {
+            push(st.local_names, fn_node.kids[j].name);
+            push(st.local_types, fn_node.kids[j].sval);
+        }
+        j = j + 1;
+    }
+    return st;
+}
+
+fn nd_transform_root(mut t0: NeedsTable, mut fn_node: Node) -> NeedsOut {
+    let mut t: NeedsTable = t0;
+    t.current_fn = fn_node.name;
+    let empty_default: [str] = [];
+    t.used_default = empty_default;
+    let st: NeedsState = nd_root_state(t, fn_node);
+    let mut body: Node = fn_node.kids[len(fn_node.kids) - 1];
+    let mut body_out: NeedsOut = nd_block(t, body, st);
+    t = body_out.t;
+    let mut stmts: [Node] = copy_arr(body_out.n.kids);
+    if fn_node.name == "main" && len(t.used_default) > 0 {
+        let mut prelude: [Node] = [];
+        let mut i: int = 0;
+        while i < 3 {
+            let kind: str = nd_kind_at(i);
+            if nd_in(kind, t.used_default) {
+                let provider: str = nd_real_provider(kind);
+                t = nd_require(t, provider, fn_node.line, fn_node.col);
+                t = nd_require(t, nd_real_ctor(kind), fn_node.line, fn_node.col);
+                t.syn_counter = t.syn_counter + 1;
+                let mut ctor: Node = new_node(35, fn_node.line, 100000 + t.syn_counter);
+                ctor.name = nd_real_ctor(kind);
+                t.syn_counter = t.syn_counter + 1;
+                let mut arr: Node = new_node(29, fn_node.line, 100000 + t.syn_counter);
+                arr.kids = [ctor];
+                t.syn_counter = t.syn_counter + 1;
+                push(prelude, mk_let("__svc_" + kind, true, "[" + provider + "]", arr, fn_node.line, 100000 + t.syn_counter));
+            }
+            i = i + 1;
+        }
+        let mut j: int = 0;
+        while j < len(stmts) {
+            push(prelude, stmts[j]);
+            j = j + 1;
+        }
+        stmts = prelude;
+    }
+    let mut kids: [Node] = [];
+    let mut i: int = 0;
+    while i + 1 < len(fn_node.kids) {
+        push(kids, fn_node.kids[i]);
+        i = i + 1;
+    }
+    let mut new_body: Node = nd_clone_node(body);
+    new_body.kids = copy_arr(stmts);
+    push(kids, new_body);
+    let mut out: Node = nd_clone_node(fn_node);
+    out.kids = copy_arr(kids);
+    return NeedsOut { t: t, n: out };
+}
+
+fn nd_make_clone(mut t0: NeedsTable, mut prog: Node, name: str, assign_csv: str, emit: bool) -> NeedsOut {
+    let mut t: NeedsTable = t0;
+    let idx: int = nd_index_of(name, t.fn_names);
+    let mut fn_node: Node = prog.kids[t.fn_prog_idx[idx]];
+    let needs_csv: str = t.fn_needs[idx];
+    let kinds: [str] = split(needs_csv, ",");
+    let providers: [str] = split(assign_csv, ",");
+    t.current_fn = name;
+    let mut st: NeedsState = nd_state_new();
+    let mut kids: [Node] = [];
+    let mut i: int = 0;
+    while i + 1 < len(fn_node.kids) {
+        if fn_node.kids[i].kind == 43 {
+            push(kids, fn_node.kids[i]);
+            push(st.local_names, fn_node.kids[i].name);
+            push(st.local_types, fn_node.kids[i].sval);
+        }
+        i = i + 1;
+    }
+    let mut j: int = 0;
+    while j < len(kinds) {
+        let ki: int = nd_kind_index(kinds[j]);
+        st.providers[ki] = providers[j];
+        st.boxes[ki] = "__svc_" + kinds[j];
+        t.syn_counter = t.syn_counter + 1;
+        let mut param: Node = new_node(43, fn_node.line, 100000 + t.syn_counter);
+        param.name = "__svc_" + kinds[j];
+        param.sval = "mut [" + providers[j] + "]";
+        push(kids, param);
+        if emit {
+            t = nd_require(t, providers[j], fn_node.line, fn_node.col);
+        }
+        j = j + 1;
+    }
+    let mut k: int = 0;
+    while k + 1 < len(fn_node.kids) {
+        if fn_node.kids[k].kind != 43 && fn_node.kids[k].kind != 63 {
+            push(kids, fn_node.kids[k]);
+        }
+        k = k + 1;
+    }
+    let mut body_out: NeedsOut = nd_block(t, fn_node.kids[len(fn_node.kids) - 1], st);
+    t = body_out.t;
+    push(kids, body_out.n);
+    let mut out: Node = nd_clone_node(fn_node);
+    out.name = nd_clone_name(name, needs_csv, assign_csv);
+    out.kids = copy_arr(kids);
+    return NeedsOut { t: t, n: out };
+}
+
+fn resolve_needs_prog(mut prog: Node) -> Node {
+    let mut t: NeedsTable = NeedsTable { fn_names: [], fn_needs: [], fn_rets: [], fn_prog_idx: [], queue_names: [], queue_assign: [], queued_keys: [], required_names: [], required_lines: [], required_cols: [], box_counter: 0, syn_counter: 0, current_fn: "", used_default: [] };
+    let mut has_needs: bool = false;
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let mut n: Node = prog.kids[i];
+        if n.kind == 2 {
+            let base: str = split_tparams(n.name)[0];
+            if nd_index_of(base, t.fn_names) < 0 {
+                push(t.fn_names, base);
+                push(t.fn_needs, nd_fn_needs_csv(n));
+                push(t.fn_rets, n.sval);
+                push(t.fn_prog_idx, i);
+            }
+            if nd_fn_needs_csv(n) != "" {
+                has_needs = true;
+            }
+        }
+        i = i + 1;
+    }
+    if !has_needs && !nd_has_provide(prog) {
+        return prog;
+    }
+    let ops: [str] = ["fs_read", "fs_exists", "fs_write", "clock_now", "clock_advance", "stdio_print"];
+    let mut oi: int = 0;
+    while oi < len(ops) {
+        let idx: int = nd_index_of(ops[oi], t.fn_names);
+        if idx >= 0 {
+            let def: Node = prog.kids[t.fn_prog_idx[idx]];
+            fail_at(def.line, def.col, "service operation '" + ops[oi] + "' is reserved by needs/provide v1");
+        }
+        oi = oi + 1;
+    }
+    let mut vi: int = 0;
+    while vi < len(prog.kids) {
+        let mut n: Node = prog.kids[vi];
+        if n.kind == 2 && nd_fn_needs_csv(n) != "" {
+            let mut count: int = 0;
+            let mut ci: int = 0;
+            while ci < len(prog.kids) {
+                if prog.kids[ci].kind == 2 && split_tparams(prog.kids[ci].name)[0] == split_tparams(n.name)[0] {
+                    count = count + 1;
+                }
+                ci = ci + 1;
+            }
+            if count > 1 {
+                fail_at(n.line, n.col, "needs clauses are not supported on overloaded function '" + n.name + "' in v1");
+            }
+            if split_tparams(n.name)[1] != "" {
+                fail_at(n.line, n.col, "needs clauses are not supported on generic function '" + n.name + "' in v1");
+            }
+            let mut pi: int = 0;
+            while pi < len(n.kids) {
+                if n.kids[pi].kind == 43 && n.kids[pi].bval {
+                    fail_at(n.line, n.col, "needs clauses are not supported on variadic function '" + n.name + "' in v1");
+                }
+                pi = pi + 1;
+            }
+        }
+        vi = vi + 1;
+    }
+    let mut kids: [Node] = [];
+    let mut insert_at: int = -1;
+    let mut ri: int = 0;
+    while ri < len(prog.kids) {
+        let mut n: Node = prog.kids[ri];
+        if n.kind == 2 && nd_fn_needs_csv(n) != "" {
+            ri = ri + 1;
+            continue;
+        }
+        if n.kind == 2 && !n.bval && len(n.kids) > 0 {
+            let mut rooted: NeedsOut = nd_transform_root(t, n);
+            t = rooted.t;
+            push(kids, rooted.n);
+            insert_at = len(kids);
+        } else if n.kind == 6 {
+            let mut methods: [Node] = [];
+            let mut mi: int = 0;
+            while mi < len(n.kids) {
+                if len(n.kids[mi].kids) > 0 {
+                    let mut rooted: NeedsOut = nd_transform_root(t, n.kids[mi]);
+                    t = rooted.t;
+                    push(methods, rooted.n);
+                } else {
+                    push(methods, n.kids[mi]);
+                }
+                mi = mi + 1;
+            }
+            let mut impl_out: Node = nd_clone_node(n);
+            impl_out.kids = copy_arr(methods);
+            push(kids, impl_out);
+        } else {
+            push(kids, n);
+        }
+        ri = ri + 1;
+    }
+    let mut called: [str] = copy_arr(t.queue_names);
+    let mut ui: int = 0;
+    while ui < len(t.fn_names) {
+        if t.fn_needs[ui] != "" && !nd_in(t.fn_names[ui], called) {
+            let kinds: [str] = split(t.fn_needs[ui], ",");
+            let mut providers: [str] = [];
+            let mut ki: int = 0;
+            while ki < len(kinds) {
+                push(providers, nd_real_provider(kinds[ki]));
+                ki = ki + 1;
+            }
+            let uname: str = t.fn_names[ui];
+            let uassign: str = nd_join_csv(providers);
+            let mut validated: NeedsOut = nd_make_clone(t, prog, uname, uassign, false);
+            t = validated.t;
+        }
+        ui = ui + 1;
+    }
+    let mut clones: [Node] = [];
+    while len(t.queue_names) > 0 {
+        let name: str = t.queue_names[0];
+        let assign_csv: str = t.queue_assign[0];
+        let mut rest_names: [str] = [];
+        let mut rest_assign: [str] = [];
+        let mut qi: int = 1;
+        while qi < len(t.queue_names) {
+            push(rest_names, t.queue_names[qi]);
+            push(rest_assign, t.queue_assign[qi]);
+            qi = qi + 1;
+        }
+        t.queue_names = rest_names;
+        t.queue_assign = rest_assign;
+        let mut cloned: NeedsOut = nd_make_clone(t, prog, name, assign_csv, true);
+        t = cloned.t;
+        push(clones, cloned.n);
+    }
+    let mut have: [str] = [];
+    let mut hi: int = 0;
+    while hi < len(kids) {
+        if kids[hi].kind == 2 || kids[hi].kind == 3 {
+            push(have, split_tparams(kids[hi].name)[0]);
+        }
+        hi = hi + 1;
+    }
+    let mut cli: int = 0;
+    while cli < len(clones) {
+        push(have, clones[cli].name);
+        cli = cli + 1;
+    }
+    let mut rqi: int = 0;
+    while rqi < len(t.required_names) {
+        if !nd_in(t.required_names[rqi], have) {
+            fail_at(t.required_lines[rqi], t.required_cols[rqi], "needs/provide requires import \"provide.fg\" (missing '" + t.required_names[rqi] + "')");
+        }
+        rqi = rqi + 1;
+    }
+    let mut out_kids: [Node] = [];
+    let mut oi2: int = 0;
+    while oi2 < len(kids) {
+        if oi2 == insert_at {
+            let mut cj: int = 0;
+            while cj < len(clones) {
+                push(out_kids, clones[cj]);
+                cj = cj + 1;
+            }
+        }
+        push(out_kids, kids[oi2]);
+        oi2 = oi2 + 1;
+    }
+    if insert_at < 0 || insert_at >= len(kids) {
+        let mut cj: int = 0;
+        while cj < len(clones) {
+            push(out_kids, clones[cj]);
+            cj = cj + 1;
+        }
+    }
+    let mut out: Node = nd_clone_node(prog);
+    out.kids = copy_arr(out_kids);
+    return out;
+}
+
 // ---------- program entry ----------
 // Returns true if the program checks clean; fails otherwise.
 
@@ -22429,7 +23499,10 @@ fn ct_set_target(mut c0: HChecker, target: str, mode: str, debug: bool) -> HChec
 }
 
 fn check_program(mut prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, dump_capabilities: bool, target: str, mode: str, debug: bool) -> bool {
-    let mut p: Node = expand_aliases_prog(prog);
+    // needs/provide v1: desugar before alias expansion and
+    // the generator desugar, mirroring checker.py entry.
+    // Idempotent: a resolved program has no kind 63/64.
+    let mut p: Node = expand_aliases_prog(resolve_needs_prog(prog));
     let mut c: HChecker = new_checker();
     c.freestanding = freestanding;
     // Top-500 #70: the build target this check resolves

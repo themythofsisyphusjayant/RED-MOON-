@@ -6,8 +6,13 @@
 // the real ones, passed explicitly. MemFs (in-memory files),
 // PvClock (fixed/advanceable), PvStdio (captured output),
 // PvEnv (test variables), PvHttp (loopback routes).
-// Limits: explicit passing, no provide-block syntax yet;
-// string contents only; no directories in MemFs.
+// needs/provide v1 (below): `fn f() needs { fs, clock }`
+// plus `provide { fs: memfs } { ... }` swaps the provider
+// at compile time; the explicit fakes above remain for
+// direct use. Limits: string contents only; no
+// directories in MemFs; env has no real provider yet
+// (there is no environment builtin), so `needs { env }`
+// is not a service kind in v1.
 // Writers copy the arrays they extend (copy_arr), so a
 // plain parameter is never mutated through the fake:
 // the old value stays usable after a write.
@@ -168,4 +173,107 @@ fn pvhttp_call(h: PvHttp, route: str) -> str {
         i = i + 1;
     }
     return "404";
+}
+
+// ---- needs/provide v1: real providers + mut writers ----
+// A `needs { fs }` function is monomorphised per provider:
+// the hidden parameter is `mut [Provider]` (a one-element
+// box), so a mut writer assigning box[0] makes writes
+// visible after the provide block. Dispatch is static:
+// each clone calls exactly one provider's interface
+// functions below; there are no vtables. Real providers
+// call the real builtins, so capability inference sees
+// file/clock/console through them; the fakes touch
+// nothing, so a `capabilities none` test function that
+// provides MemFs/PvClock/PvStdio is a compile-time proof
+// that no real IO is reachable.
+
+struct RealFs {
+    tag: int;
+}
+
+fn real_fs() -> RealFs {
+    return RealFs { tag: 0 };
+}
+
+fn realfs_read(fs: RealFs, name: str) -> str {
+    return read_file(name);
+}
+
+fn realfs_exists(fs: RealFs, name: str) -> bool {
+    return file_exists(name);
+}
+
+fn realfs_write_mut(mut fs: [RealFs], name: str, data: str) -> bool {
+    return write_file(name, data);
+}
+
+fn memfs_write_mut(mut fs: [MemFs], name: str, data: str) -> bool {
+    // Copy-on-write into the box: arrays are copied so a
+    // value taken before the provide block is not mutated
+    // through the fake; box[0] itself is replaced, which
+    // the caller observes after the block.
+    let mut names: [str] = copy_arr(fs[0].names);
+    let mut contents: [str] = copy_arr(fs[0].contents);
+    let idx: int = memfs_index(fs[0], name);
+    if idx >= 0 {
+        contents[idx] = data;
+    } else {
+        push(names, name);
+        push(contents, data);
+    }
+    fs[0] = MemFs { names: names, contents: contents };
+    return true;
+}
+
+struct RealClock {
+    tag: int;
+}
+
+fn real_clock() -> RealClock {
+    return RealClock { tag: 0 };
+}
+
+fn realclock_now(c: RealClock) -> int {
+    return clock_micros();
+}
+
+fn realclock_advance_mut(mut c: [RealClock], delta_us: int) -> int {
+    // Real time cannot be advanced; advancing is a no-op
+    // that returns the current time.
+    return clock_micros();
+}
+
+fn pvclock_advance_mut(mut c: [PvClock], delta_us: int) -> int {
+    c[0] = PvClock { now_us: c[0].now_us + delta_us };
+    return c[0].now_us;
+}
+
+struct RealStdio {
+    tag: int;
+}
+
+fn real_stdio() -> RealStdio {
+    return RealStdio { tag: 0 };
+}
+
+fn realstdio_print_mut(mut io: [RealStdio], line: str) -> bool {
+    println(line);
+    return true;
+}
+
+fn pvstdio_print_mut(mut io: [PvStdio], line: str) -> bool {
+    let mut lines: [str] = copy_arr(io[0].lines);
+    push(lines, line);
+    io[0] = PvStdio { lines: lines };
+    return true;
+}
+
+fn pvenv_set_mut(mut env: [PvEnv], key: str, val: str) -> bool {
+    let mut keys: [str] = copy_arr(env[0].keys);
+    let mut vals: [str] = copy_arr(env[0].vals);
+    push(keys, key);
+    push(vals, val);
+    env[0] = PvEnv { keys: keys, vals: vals };
+    return true;
 }

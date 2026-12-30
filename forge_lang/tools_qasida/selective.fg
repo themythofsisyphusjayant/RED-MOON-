@@ -772,6 +772,7 @@ fn core_files() -> [str] {
         "forge_lang/infer.py",
         "forge_lang/launcher.py",
         "forge_lang/lexer.py",
+        "forge_lang/needs.py",
         "forge_lang/parser.py",
         "forge_lang/runtime/ai_kernels.c",
         "forge_lang/runtime/freestanding.h",
