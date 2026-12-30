@@ -25,7 +25,7 @@ fn drv_find(t: DrvTable, name: str) -> int {
     return 0 - 1;
 }
 
-fn drv_register(t: DrvTable, name: str, probe: fn(int) -> int, remove: fn(int) -> int) -> (bool, DrvTable) {
+fn drv_register(mut t: DrvTable, name: str, probe: fn(int) -> int, remove: fn(int) -> int) -> (bool, DrvTable) {
     if name == "" || drv_find(t, name) >= 0 {
         return (false, t);
     }
@@ -34,7 +34,7 @@ fn drv_register(t: DrvTable, name: str, probe: fn(int) -> int, remove: fn(int) -
     return (true, m);
 }
 
-fn drv_probe(t: DrvTable, name: str, dev_id: int) -> (int, DrvTable) {
+fn drv_probe(mut t: DrvTable, name: str, dev_id: int) -> (int, DrvTable) {
     let i: int = drv_find(t, name);
     if i < 0 {
         return (0 - 1, t);
@@ -64,7 +64,7 @@ fn drv_probe(t: DrvTable, name: str, dev_id: int) -> (int, DrvTable) {
     return (rc, m);
 }
 
-fn drv_remove(t: DrvTable, name: str, dev_id: int) -> (int, DrvTable) {
+fn drv_remove(mut t: DrvTable, name: str, dev_id: int) -> (int, DrvTable) {
     let i: int = drv_find(t, name);
     if i < 0 {
         return (0 - 1, t);
