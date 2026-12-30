@@ -1,0 +1,151 @@
+// Roadmap #72 (parallel): parallel-map/reduce/filter v1
+// (tests/test_pmap_v1.fg). Pure Qasida in
+// forge_lang/stdlib/pmap.fg: chunked map/reduce/filter over
+// function values, same chunking shape as parallel.fg.
+// Honest note (same as parallel.fg): Qasida has no true
+// threads yet, so chunks run one after another in order;
+// results are identical to the single-pass versions.
+// v1 limits: [int] only, init must be the identity for the
+// reduce function, chunks run sequentially.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261203/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_pmap_v1.py (139 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_pmap_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_pmap_v1() -> bool {
+    return mt_run(
+        "pmap", "examples/pmap_demo.fg",
+        "2\n"
+        + "4\n"
+        + "6\n"
+        + "8\n"
+        + "10\n"
+        + "12\n"
+        + "14\n"
+        + "16\n"
+        + "36\n"
+        + "2\n"
+        + "4\n"
+        + "6\n"
+        + "8\n"
+        + "4\n"
+        + "4\n"
+        + "2\n",
+        [
+        "map with more chunks than elements",
+        "reduce with multiply",
+        "filter keeps order across chunks",
+        "chunk sizes",
+        "map over empty input"
+    ],
+        [
+        "import \"pmap.fg\";\n"
+            + "fn dbl(x: int) -> int {\n"
+            + "    return x * 2;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let m = pmap_map([5], dbl, 4);\n"
+            + "  println(m[0]);\n"
+            + "}\n",
+        "import \"pmap.fg\";\n"
+            + "fn mul(a: int, b: int) -> int {\n"
+            + "    return a * b;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  println(pmap_reduce([1, 2, 3, 4], mul, 1, 2));\n"
+            + "}\n",
+        "import \"pmap.fg\";\n"
+            + "fn is_even(x: int) -> bool {\n"
+            + "    return x % 2 == 0;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let f = pmap_filter([3, 1, 4, 1, 5, 9, 2, 6], is_even, 3);\n"
+            + "  println(f[0]);\n"
+            + "  println(f[1]);\n"
+            + "  println(f[2]);\n"
+            + "}\n",
+        "import \"pmap.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = pmap_chunks(7, 3);\n"
+            + "  println(a[0]);\n"
+            + "  println(a[1]);\n"
+            + "  println(a[2]);\n"
+            + "  let b = pmap_chunks(0, 2);\n"
+            + "  println(b[0]);\n"
+            + "  println(b[1]);\n"
+            + "}\n",
+        "import \"pmap.fg\";\n"
+            + "fn dbl(x: int) -> int {\n"
+            + "    return x * 2;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let xs: [int] = [];\n"
+            + "  println(len(pmap_map(xs, dbl, 2)));\n"
+            + "}\n"
+    ],
+        [
+        "10\n",
+        "24\n",
+        "4\n"
+            + "2\n"
+            + "6\n",
+        "3\n"
+            + "3\n"
+            + "1\n"
+            + "0\n"
+            + "0\n",
+        "0\n"
+    ],
+        [
+        "map with 0 chunks fails",
+        "reduce with 0 chunks fails",
+        "chunks with 0 chunks fails"
+    ],
+        [
+        "import \"pmap.fg\";\n"
+            + "fn dbl(x: int) -> int {\n"
+            + "    return x * 2;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let m = pmap_map([1], dbl, 0);\n"
+            + "  println(len(m));\n"
+            + "}\n",
+        "import \"pmap.fg\";\n"
+            + "fn add(a: int, b: int) -> int {\n"
+            + "    return a + b;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  println(pmap_reduce([1], add, 0, 0));\n"
+            + "}\n",
+        "import \"pmap.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = pmap_chunks(4, 0);\n"
+            + "  println(len(a));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/pmap.fg",
+        "examples/pmap_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_pmap_v1() { return 0; }
+    return 1;
+}

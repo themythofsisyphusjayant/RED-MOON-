@@ -1,0 +1,151 @@
+// Top-500 #89: sleep with deadlines v1 (tests/test_sleep_v1.fg).
+// Pure Qasida in forge_lang/stdlib/sleep.fg: sleep_until /
+// timeout primitives over explicit microsecond timestamps
+// (deadline arithmetic in the timeout.fg style), plus the
+// two clock-reading helpers. All expected values were
+// hand-computed before the first Qasida run; the demo output
+// was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261201/replica_sleep_chan_signal.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_sleep_v1.py (194 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_sleep_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_sleep_v1() -> bool {
+    return mt_run(
+        "sleep", "examples/sleep_demo.fg",
+        "6000\n"
+        + "false\n"
+        + "5000\n"
+        + "false\n"
+        + "3000\n"
+        + "true\n"
+        + "0\n"
+        + "0\n"
+        + "false\n"
+        + "5000\n"
+        + "false\n"
+        + "6000\n"
+        + "true\n"
+        + "6000\n"
+        + "waiting\n"
+        + "expired\n"
+        + "11000\n"
+        + "5000\n"
+        + "true\n",
+        [
+        "reached is exact at the boundary",
+        "remaining clamps at 0",
+        "for_ms and deadline_add compose",
+        "poll steps toward the deadline then reports done",
+        "status words",
+        "elapsed is now minus start",
+        "now_deadline is at least a second out"
+    ],
+        [
+        "import \"sleep.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sleep_reached(5000, 4999));\n"
+            + "  println(sleep_reached(5000, 5000));\n"
+            + "  println(sleep_reached(5000, 5001));\n"
+            + "}\n",
+        "import \"sleep.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sleep_remaining(5000, 6000));\n"
+            + "  println(sleep_remaining(5000, 4000));\n"
+            + "  println(sleep_remaining(0, 0));\n"
+            + "}\n",
+        "import \"sleep.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sleep_for_ms(10, 2000));\n"
+            + "  println(sleep_deadline_add(12000, 5));\n"
+            + "  println(sleep_for_ms(0, 7));\n"
+            + "}\n",
+        "import \"sleep.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = sleep_poll(10000, 0, 3000);\n"
+            + "  println(a.0);\n"
+            + "  println(a.1);\n"
+            + "  let b = sleep_poll(10000, 9000, 3000);\n"
+            + "  println(b.0);\n"
+            + "  println(b.1);\n"
+            + "  let c = sleep_poll(10000, 10000, 3000);\n"
+            + "  println(c.0);\n"
+            + "  println(c.1);\n"
+            + "  let d = sleep_poll(10000, 11000, 3000);\n"
+            + "  println(d.0);\n"
+            + "  println(d.1);\n"
+            + "}\n",
+        "import \"sleep.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sleep_status(5000, 4999));\n"
+            + "  println(sleep_status(5000, 5000));\n"
+            + "}\n",
+        "import \"sleep.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sleep_elapsed_since(100, 250));\n"
+            + "  println(sleep_elapsed_since(250, 250));\n"
+            + "}\n",
+        "import \"sleep.fg\";\n"
+            + "fn main() {\n"
+            + "  let d: int = sleep_now_deadline(1000000);\n"
+            + "  let n: int = clock_micros();\n"
+            + "  println(d > n);\n"
+            + "}\n"
+    ],
+        [
+        "false\n"
+            + "true\n"
+            + "true\n",
+        "0\n"
+            + "1000\n"
+            + "0\n",
+        "12000\n"
+            + "17000\n"
+            + "7\n",
+        "false\n"
+            + "3000\n"
+            + "false\n"
+            + "10000\n"
+            + "true\n"
+            + "10000\n"
+            + "true\n"
+            + "10000\n",
+        "waiting\n"
+            + "expired\n",
+        "150\n"
+            + "0\n",
+        "true\n"
+    ],
+        [
+        "for_ms with negative ms fails",
+        "poll with a zero step fails"
+    ],
+        [
+        "import \"sleep.fg\";\n"
+            + "fn main() {\n"
+            + "  println(sleep_for_ms(0 - 1, 0));\n"
+            + "}\n",
+        "import \"sleep.fg\";\n"
+            + "fn main() {\n"
+            + "  let p = sleep_poll(1000, 0, 0);\n"
+            + "  println(p.0);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/sleep.fg",
+        "examples/sleep_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_sleep_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,167 @@
+// Top-500 #185: file locking v1 (tests/test_flock_v1.fg).
+// Pure Qasida in forge_lang/stdlib/flock.fg: a flock-style
+// advisory lock table over (fd, kind, owner) triples —
+// shared locks coexist, an exclusive lock needs the fd
+// completely free. All expected values were hand-computed
+// before the first Qasida run; the demo output was
+// cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261202/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_flock_v1.py (215 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_flock_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_flock_v1() -> bool {
+    return mt_run(
+        "flock", "examples/flock_demo.fg",
+        "true\n"
+        + "true\n"
+        + "false\n"
+        + "true\n"
+        + "false\n"
+        + "3\n"
+        + "1\n"
+        + "shared\n"
+        + "2\n"
+        + "exclusive\n"
+        + "0\n"
+        + "true\n"
+        + "false\n"
+        + "false\n"
+        + "2\n",
+        [
+        "shared locks coexist, exclusive needs a free fd",
+        "re-locking the same triple is a no-op success",
+        "upgrade fails while a shared lock is held",
+        "unlock removes only the owner's lock",
+        "unlock of nothing returns false",
+        "kind names"
+    ],
+        [
+        "import \"flock.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Flock = flock_new();\n"
+            + "  let a = flock_lock(t, 5, 1, 1);\n"
+            + "  println(a.0);\n"
+            + "  t = a.1;\n"
+            + "  let b = flock_lock(t, 5, 1, 2);\n"
+            + "  println(b.0);\n"
+            + "  t = b.1;\n"
+            + "  let c = flock_lock(t, 5, 2, 3);\n"
+            + "  println(c.0);\n"
+            + "  let d = flock_lock(t, 6, 2, 3);\n"
+            + "  println(d.0);\n"
+            + "  t = d.1;\n"
+            + "  let e = flock_lock(t, 6, 1, 4);\n"
+            + "  println(e.0);\n"
+            + "}\n",
+        "import \"flock.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Flock = flock_new();\n"
+            + "  let a = flock_lock(t, 5, 1, 1);\n"
+            + "  println(a.0);\n"
+            + "  t = a.1;\n"
+            + "  let b = flock_lock(t, 5, 1, 1);\n"
+            + "  println(b.0);\n"
+            + "  println(flock_count(t));\n"
+            + "}\n",
+        "import \"flock.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Flock = flock_new();\n"
+            + "  let a = flock_lock(t, 5, 1, 1);\n"
+            + "  t = a.1;\n"
+            + "  let b = flock_lock(t, 5, 2, 1);\n"
+            + "  println(b.0);\n"
+            + "  let u = flock_unlock(t, 5, 1);\n"
+            + "  println(u.0);\n"
+            + "  t = u.1;\n"
+            + "  let c = flock_lock(t, 5, 2, 1);\n"
+            + "  println(c.0);\n"
+            + "}\n",
+        "import \"flock.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Flock = flock_new();\n"
+            + "  let a = flock_lock(t, 5, 1, 1);\n"
+            + "  t = a.1;\n"
+            + "  let b = flock_lock(t, 5, 1, 2);\n"
+            + "  t = b.1;\n"
+            + "  let u = flock_unlock(t, 5, 1);\n"
+            + "  println(u.0);\n"
+            + "  t = u.1;\n"
+            + "  println(flock_holds(t, 5, 1));\n"
+            + "  println(flock_holds(t, 5, 2));\n"
+            + "  println(flock_count(t));\n"
+            + "}\n",
+        "import \"flock.fg\";\n"
+            + "fn main() {\n"
+            + "  let t: Flock = flock_new();\n"
+            + "  let u = flock_unlock(t, 9, 1);\n"
+            + "  println(u.0);\n"
+            + "  println(flock_count(t));\n"
+            + "}\n",
+        "import \"flock.fg\";\n"
+            + "fn main() {\n"
+            + "  println(flock_kind_name(0));\n"
+            + "  println(flock_kind_name(1));\n"
+            + "  println(flock_kind_name(2));\n"
+            + "  println(flock_kind_name(3));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "true\n"
+            + "false\n"
+            + "true\n"
+            + "false\n",
+        "true\n"
+            + "true\n"
+            + "1\n",
+        "false\n"
+            + "true\n"
+            + "true\n",
+        "true\n"
+            + "0\n"
+            + "1\n"
+            + "1\n",
+        "false\n"
+            + "0\n",
+        "none\n"
+            + "shared\n"
+            + "exclusive\n"
+            + "none\n"
+    ],
+        [
+        "lock with kind 3 fails",
+        "lock with a negative fd fails"
+    ],
+        [
+        "import \"flock.fg\";\n"
+            + "fn main() {\n"
+            + "  let t: Flock = flock_new();\n"
+            + "  let a = flock_lock(t, 5, 3, 1);\n"
+            + "  println(a.0);\n"
+            + "}\n",
+        "import \"flock.fg\";\n"
+            + "fn main() {\n"
+            + "  let t: Flock = flock_new();\n"
+            + "  let a = flock_lock(t, 0 - 1, 1, 1);\n"
+            + "  println(a.0);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/flock.fg",
+        "examples/flock_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_flock_v1() { return 0; }
+    return 1;
+}

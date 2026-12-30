@@ -8,6 +8,41 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The remaining systems exact-template stdlib
+  test files are now Qasida-only (batch 5): 16
+  more stdlib tests (socket, irq, chan, inotify,
+  signal, flock, nbio, driver, pm, panic, sleep,
+  watchdog, syscall, netif, pmap, tls) move from
+  `tests/test_<name>_v1.py` (3,257 Python lines,
+  deleted, no launcher) to
+  `tests/test_<name>_v1.fg` data files (2,867
+  lines) run by the unchanged template entry
+  point of the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`).
+  These complete the systems template set left
+  by batch 4. Their timing/signal semantics are
+  pure-model semantics preserved verbatim: the
+  cases are deterministic state models (explicit
+  microsecond timestamps and deadline arithmetic
+  for sleep, a pending-FIFO dispatch model with
+  an uncatchable KILL for signal, formatted
+  register dumps for panic, tick/kick state for
+  watchdog), with no live OS signals, wall-clock
+  sleeps, sockets, or syscalls in the originals
+  or the conversions; every demo, OK/FAIL case,
+  and expected output is carried over unchanged
+  and still runs under both compilers. 372
+  checks, all PASS through the selective runner
+  in 4 partitions (`ulimit -s 65536`). 240
+  `tests/test_*.py` files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`. The fmt
+  checks also normalized
+  `forge_lang/stdlib/socket.fg` in place (one
+  blank line after the import, as the Python
+  original's in-place fmt would have); that
+  fmt-normalized file is included so the
+  converted tests leave a clean tree.
+
 - The variant-main stdlib test files and a safe
   subset of the systems exact-template files are
   now Qasida-only (batch 4): 20 more stdlib tests

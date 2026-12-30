@@ -1,0 +1,202 @@
+// Top-500 #97: driver probe/remove lifecycle v1 (tests/test_driver_v1.fg).
+// Pure Qasida in forge_lang/stdlib/driver.fg: driver
+// registration with probe/remove callbacks, probe and
+// remove results as values, and per-driver state. All
+// expected values were hand-computed before the first Qasida
+// run; the demo output was cross-checked against the
+// independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261201/replica_sys_drv_pm_wd.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_driver_v1.py (213 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_driver_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_driver_v1() -> bool {
+    return mt_run(
+        "driver", "examples/driver_demo.fg",
+        "true\n"
+        + "true\n"
+        + "false\n"
+        + "2\n"
+        + "0\n"
+        + "5\n"
+        + "-1\n"
+        + "-1\n"
+        + "1\n"
+        + "0\n"
+        + "2\n"
+        + "0\n"
+        + "-2\n",
+        [
+        "remove of a failed probe returns -2",
+        "remove with a failing remove keeps the driver probed",
+        "duplicate and empty names rejected",
+        "probe of an unknown driver returns -1",
+        "re-probe after remove works"
+    ],
+        [
+        "import \"driver.fg\";\n"
+            + "fn uart_probe(id: int) -> int {\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "fn uart_remove(id: int) -> int {\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "fn bad_probe(id: int) -> int {\n"
+            + "  return 5;\n"
+            + "}\n"
+            + "fn bad_remove(id: int) -> int {\n"
+            + "  return 3;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let mut t: DrvTable = drv_new();\n"
+            + "  let r = drv_register(t, \"blk\", bad_probe, uart_remove);\n"
+            + "  t = r.1;\n"
+            + "  let p = drv_probe(t, \"blk\", 1);\n"
+            + "  println(p.0);\n"
+            + "  t = p.1;\n"
+            + "  println(drv_state(t, \"blk\"));\n"
+            + "  let rm = drv_remove(t, \"blk\", 1);\n"
+            + "  println(rm.0);\n"
+            + "  println(drv_probed_count(t));\n"
+            + "}\n",
+        "import \"driver.fg\";\n"
+            + "fn uart_probe(id: int) -> int {\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "fn uart_remove(id: int) -> int {\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "fn bad_probe(id: int) -> int {\n"
+            + "  return 5;\n"
+            + "}\n"
+            + "fn bad_remove(id: int) -> int {\n"
+            + "  return 3;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let mut t: DrvTable = drv_new();\n"
+            + "  let r = drv_register(t, \"uart\", uart_probe, bad_remove);\n"
+            + "  t = r.1;\n"
+            + "  let p = drv_probe(t, \"uart\", 0);\n"
+            + "  println(p.0);\n"
+            + "  t = p.1;\n"
+            + "  let rm = drv_remove(t, \"uart\", 0);\n"
+            + "  println(rm.0);\n"
+            + "  println(drv_state(t, \"uart\"));\n"
+            + "  println(drv_probed_count(t));\n"
+            + "}\n",
+        "import \"driver.fg\";\n"
+            + "fn uart_probe(id: int) -> int {\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "fn uart_remove(id: int) -> int {\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "fn bad_probe(id: int) -> int {\n"
+            + "  return 5;\n"
+            + "}\n"
+            + "fn bad_remove(id: int) -> int {\n"
+            + "  return 3;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let mut t: DrvTable = drv_new();\n"
+            + "  let a = drv_register(t, \"uart\", uart_probe, uart_remove);\n"
+            + "  println(a.0);\n"
+            + "  t = a.1;\n"
+            + "  let b = drv_register(t, \"uart\", uart_probe, uart_remove);\n"
+            + "  println(b.0);\n"
+            + "  let c = drv_register(t, \"\", uart_probe, uart_remove);\n"
+            + "  println(c.0);\n"
+            + "  println(drv_count(t));\n"
+            + "}\n",
+        "import \"driver.fg\";\n"
+            + "fn uart_probe(id: int) -> int {\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "fn uart_remove(id: int) -> int {\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "fn bad_probe(id: int) -> int {\n"
+            + "  return 5;\n"
+            + "}\n"
+            + "fn bad_remove(id: int) -> int {\n"
+            + "  return 3;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let t: DrvTable = drv_new();\n"
+            + "  let p = drv_probe(t, \"ghost\", 0);\n"
+            + "  println(p.0);\n"
+            + "  println(drv_state(t, \"ghost\"));\n"
+            + "  println(drv_probed_count(t));\n"
+            + "}\n",
+        "import \"driver.fg\";\n"
+            + "fn uart_probe(id: int) -> int {\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "fn uart_remove(id: int) -> int {\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "fn bad_probe(id: int) -> int {\n"
+            + "  return 5;\n"
+            + "}\n"
+            + "fn bad_remove(id: int) -> int {\n"
+            + "  return 3;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let mut t: DrvTable = drv_new();\n"
+            + "  let r = drv_register(t, \"uart\", uart_probe, uart_remove);\n"
+            + "  t = r.1;\n"
+            + "  let p1 = drv_probe(t, \"uart\", 0);\n"
+            + "  t = p1.1;\n"
+            + "  let rm = drv_remove(t, \"uart\", 0);\n"
+            + "  println(rm.0);\n"
+            + "  t = rm.1;\n"
+            + "  println(drv_state(t, \"uart\"));\n"
+            + "  let p2 = drv_probe(t, \"uart\", 0);\n"
+            + "  println(p2.0);\n"
+            + "  t = p2.1;\n"
+            + "  println(drv_state(t, \"uart\"));\n"
+            + "  println(drv_probed_count(t));\n"
+            + "}\n"
+    ],
+        [
+        "5\n"
+            + "-1\n"
+            + "-2\n"
+            + "0\n",
+        "0\n"
+            + "3\n"
+            + "1\n"
+            + "1\n",
+        "true\n"
+            + "false\n"
+            + "false\n"
+            + "1\n",
+        "-1\n"
+            + "-9\n"
+            + "0\n",
+        "0\n"
+            + "2\n"
+            + "0\n"
+            + "1\n"
+            + "1\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/driver.fg",
+        "examples/driver_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_driver_v1() { return 0; }
+    return 1;
+}

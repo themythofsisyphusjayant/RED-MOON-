@@ -1,0 +1,173 @@
+// Top-500 #98: power management hooks v1 (tests/test_pm_v1.fg).
+// Pure Qasida in forge_lang/stdlib/pm.fg: per-device power
+// states with a legal-transition table, bulk suspend/resume,
+// and a transition counter. All expected values were
+// hand-computed before the first Qasida run; the demo output
+// was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261201/replica_sys_drv_pm_wd.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_pm_v1.py (213 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_pm_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_pm_v1() -> bool {
+    return mt_run(
+        "pm", "examples/pm_demo.fg",
+        "true\n"
+        + "true\n"
+        + "true\n"
+        + "true\n"
+        + "true\n"
+        + "true\n"
+        + "3\n"
+        + "3\n"
+        + "0\n"
+        + "3\n"
+        + "3\n"
+        + "true\n"
+        + "true\n"
+        + "true\n"
+        + "false\n"
+        + "true\n"
+        + "false\n"
+        + "1\n"
+        + "3\n"
+        + "0\n"
+        + "-1\n"
+        + "suspend\n"
+        + "unknown\n"
+        + "13\n",
+        [
+        "pm_can spells the transition table",
+        "set with a bad state fails and changes nothing",
+        "add rejects duplicates and empty names",
+        "suspend_all skips sleeping devices, resume_all too",
+        "transitions count only successful moves"
+    ],
+        [
+        "import \"pm.fg\";\n"
+            + "fn main() {\n"
+            + "  println(pm_can(0, 1));\n"
+            + "  println(pm_can(1, 0));\n"
+            + "  println(pm_can(1, 2));\n"
+            + "  println(pm_can(1, 3));\n"
+            + "  println(pm_can(2, 1));\n"
+            + "  println(pm_can(3, 1));\n"
+            + "  println(pm_can(0, 2));\n"
+            + "  println(pm_can(2, 0));\n"
+            + "  println(pm_can(1, 1));\n"
+            + "  println(pm_can(0, 0));\n"
+            + "  println(pm_can(3, 2));\n"
+            + "  println(pm_can(2, 3));\n"
+            + "}\n",
+        "import \"pm.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: PmTable = pm_new();\n"
+            + "  let a = pm_add(t, \"cpu\");\n"
+            + "  t = a.1;\n"
+            + "  let s1 = pm_set(t, \"cpu\", 4);\n"
+            + "  println(s1.0);\n"
+            + "  let s2 = pm_set(t, \"cpu\", 0 - 1);\n"
+            + "  println(s2.0);\n"
+            + "  println(pm_state(t, \"cpu\"));\n"
+            + "  println(pm_transitions(t));\n"
+            + "}\n",
+        "import \"pm.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: PmTable = pm_new();\n"
+            + "  let a = pm_add(t, \"a\");\n"
+            + "  println(a.0);\n"
+            + "  t = a.1;\n"
+            + "  let b = pm_add(t, \"a\");\n"
+            + "  println(b.0);\n"
+            + "  let c = pm_add(t, \"\");\n"
+            + "  println(c.0);\n"
+            + "}\n",
+        "import \"pm.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: PmTable = pm_new();\n"
+            + "  let a1 = pm_add(t, \"a\");\n"
+            + "  t = a1.1;\n"
+            + "  let a2 = pm_add(t, \"b\");\n"
+            + "  t = a2.1;\n"
+            + "  let s1 = pm_set(t, \"a\", 1);\n"
+            + "  t = s1.1;\n"
+            + "  let s2 = pm_set(t, \"b\", 1);\n"
+            + "  t = s2.1;\n"
+            + "  let s3 = pm_set(t, \"b\", 3);\n"
+            + "  t = s3.1;\n"
+            + "  let sp = pm_suspend_all(t);\n"
+            + "  println(sp.0);\n"
+            + "  t = sp.1;\n"
+            + "  println(pm_state(t, \"a\"));\n"
+            + "  println(pm_state(t, \"b\"));\n"
+            + "  let rs = pm_resume_all(t);\n"
+            + "  println(rs.0);\n"
+            + "  t = rs.1;\n"
+            + "  println(pm_on_count(t));\n"
+            + "}\n",
+        "import \"pm.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: PmTable = pm_new();\n"
+            + "  let a = pm_add(t, \"x\");\n"
+            + "  t = a.1;\n"
+            + "  let s1 = pm_set(t, \"x\", 1);\n"
+            + "  println(s1.0);\n"
+            + "  t = s1.1;\n"
+            + "  let s2 = pm_set(t, \"x\", 1);\n"
+            + "  println(s2.0);\n"
+            + "  let s3 = pm_set(t, \"x\", 2);\n"
+            + "  println(s3.0);\n"
+            + "  t = s3.1;\n"
+            + "  println(pm_transitions(t));\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "false\n"
+            + "false\n",
+        "false\n"
+            + "false\n"
+            + "0\n"
+            + "0\n",
+        "true\n"
+            + "false\n"
+            + "false\n",
+        "1\n"
+            + "2\n"
+            + "3\n"
+            + "1\n"
+            + "1\n",
+        "true\n"
+            + "false\n"
+            + "true\n"
+            + "2\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/pm.fg",
+        "examples/pm_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_pm_v1() { return 0; }
+    return 1;
+}

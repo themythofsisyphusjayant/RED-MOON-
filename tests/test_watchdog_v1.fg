@@ -1,0 +1,137 @@
+// Top-500 #99: watchdog timers v1 (tests/test_watchdog_v1.fg).
+// Pure Qasida in forge_lang/stdlib/watchdog.fg: arm / pet /
+// expiry / remaining over explicit microsecond timestamps,
+// with check-and-re-arm counting one expiry per period. All
+// expected values were hand-computed before the first Qasida
+// run; the demo output was cross-checked against the
+// independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261201/replica_sys_drv_pm_wd.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_watchdog_v1.py (193 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_watchdog_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_watchdog_v1() -> bool {
+    return mt_run(
+        "watchdog", "examples/watchdog_demo.fg",
+        "false\n"
+        + "true\n"
+        + "false\n"
+        + "300\n"
+        + "true\n"
+        + "true\n"
+        + "1\n"
+        + "false\n"
+        + "500\n"
+        + "false\n"
+        + "false\n"
+        + "-1\n",
+        [
+        "expiry is exact at the boundary",
+        "pet extends the deadline",
+        "check counts one expiry per period",
+        "pet on a disarmed watchdog is a no-op",
+        "disarm stops expiry"
+    ],
+        [
+        "import \"watchdog.fg\";\n"
+            + "fn main() {\n"
+            + "  let w: Watchdog = wd_arm(wd_new(1000), 0);\n"
+            + "  println(wd_expired(w, 999));\n"
+            + "  println(wd_expired(w, 1000));\n"
+            + "  println(wd_remaining(w, 999));\n"
+            + "  println(wd_remaining(w, 1000));\n"
+            + "}\n",
+        "import \"watchdog.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut w: Watchdog = wd_arm(wd_new(1000), 0);\n"
+            + "  w = wd_pet(w, 900);\n"
+            + "  println(wd_expired(w, 1500));\n"
+            + "  println(wd_expired(w, 1900));\n"
+            + "  println(wd_remaining(w, 1500));\n"
+            + "}\n",
+        "import \"watchdog.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut w: Watchdog = wd_arm(wd_new(1000), 0);\n"
+            + "  let c1 = wd_check(w, 1500);\n"
+            + "  println(c1.0);\n"
+            + "  w = c1.1;\n"
+            + "  println(wd_expiries(w));\n"
+            + "  let c2 = wd_check(w, 1600);\n"
+            + "  println(c2.0);\n"
+            + "  w = c2.1;\n"
+            + "  let c3 = wd_check(w, 2500);\n"
+            + "  println(c3.0);\n"
+            + "  w = c3.1;\n"
+            + "  println(wd_expiries(w));\n"
+            + "}\n",
+        "import \"watchdog.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut w: Watchdog = wd_new(1000);\n"
+            + "  w = wd_pet(w, 500);\n"
+            + "  println(wd_armed(w));\n"
+            + "  println(wd_remaining(w, 500));\n"
+            + "  println(wd_expired(w, 99999));\n"
+            + "}\n",
+        "import \"watchdog.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut w: Watchdog = wd_arm(wd_new(1000), 0);\n"
+            + "  w = wd_disarm(w);\n"
+            + "  println(wd_armed(w));\n"
+            + "  println(wd_expired(w, 5000));\n"
+            + "  println(wd_remaining(w, 5000));\n"
+            + "}\n"
+    ],
+        [
+        "false\n"
+            + "true\n"
+            + "1\n"
+            + "0\n",
+        "false\n"
+            + "true\n"
+            + "400\n",
+        "true\n"
+            + "1\n"
+            + "false\n"
+            + "true\n"
+            + "2\n",
+        "false\n"
+            + "-1\n"
+            + "false\n",
+        "false\n"
+            + "false\n"
+            + "-1\n"
+    ],
+        [
+        "wd_new with timeout 0 fails",
+        "wd_new with a negative timeout fails"
+    ],
+        [
+        "import \"watchdog.fg\";\n"
+            + "fn main() {\n"
+            + "  let w: Watchdog = wd_new(0);\n"
+            + "  println(wd_armed(w));\n"
+            + "}\n",
+        "import \"watchdog.fg\";\n"
+            + "fn main() {\n"
+            + "  let w: Watchdog = wd_new(0 - 5);\n"
+            + "  println(wd_armed(w));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/watchdog.fg",
+        "examples/watchdog_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_watchdog_v1() { return 0; }
+    return 1;
+}

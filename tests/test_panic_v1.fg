@@ -1,0 +1,223 @@
+// Top-500 #100: panic handler with register dump v1 (tests/test_panic_v1.fg).
+// Pure Qasida in forge_lang/stdlib/panic.fg: a RegDump over
+// the 32 RISC-V integer registers, the faulting pc and the
+// trap cause (mcause numbering), with cause names, a fault
+// split (ecalls are not faults), and a formatted dump. All
+// expected values were hand-computed before the first Qasida
+// run; the demo output was cross-checked against the
+// independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261202/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_panic_v1.py (202 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_panic_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_panic_v1() -> bool {
+    return mt_run(
+        "panic", "examples/panic_demo.fg",
+        "illegal instruction\n"
+        + "true\n"
+        + "environment call from S-mode\n"
+        + "false\n"
+        + "unknown cause\n"
+        + "0\n"
+        + "-1\n"
+        + "100\n"
+        + "200\n"
+        + "42\n"
+        + "7\n"
+        + "4\n"
+        + "PANIC cause=2 (illegal instruction) pc=4096\n"
+        + "x0=0\n"
+        + "x1=100\n"
+        + "x2=200\n"
+        + "x3=0\n"
+        + "x4=0\n"
+        + "x5=42\n"
+        + "x6=0\n"
+        + "x7=0\n"
+        + "x8=0\n"
+        + "x9=0\n"
+        + "x10=7\n"
+        + "x11=0\n"
+        + "x12=0\n"
+        + "x13=0\n"
+        + "x14=0\n"
+        + "x15=0\n"
+        + "x16=0\n"
+        + "x17=0\n"
+        + "x18=0\n"
+        + "x19=0\n"
+        + "x20=0\n"
+        + "x21=0\n"
+        + "x22=0\n"
+        + "x23=0\n"
+        + "x24=0\n"
+        + "x25=0\n"
+        + "x26=0\n"
+        + "x27=0\n"
+        + "x28=0\n"
+        + "x29=0\n"
+        + "x30=0\n"
+        + "x31=0\n",
+        [
+        "cause names cover the table",
+        "is_fault splits ecalls from faults",
+        "set_reg copies, the original dump is unchanged",
+        "register reads out of range return -1",
+        "nonzero counts the set registers",
+        "int-to-string covers zero, positive and negative",
+        "format prints the header and all 32 registers"
+    ],
+        [
+        "import \"panic.fg\";\n"
+            + "fn main() {\n"
+            + "  println(panic_cause_name(0));\n"
+            + "  println(panic_cause_name(1));\n"
+            + "  println(panic_cause_name(4));\n"
+            + "  println(panic_cause_name(7));\n"
+            + "  println(panic_cause_name(12));\n"
+            + "  println(panic_cause_name(15));\n"
+            + "  println(panic_cause_name(10));\n"
+            + "}\n",
+        "import \"panic.fg\";\n"
+            + "fn main() {\n"
+            + "  println(panic_is_fault(8));\n"
+            + "  println(panic_is_fault(9));\n"
+            + "  println(panic_is_fault(11));\n"
+            + "  println(panic_is_fault(2));\n"
+            + "  println(panic_is_fault(13));\n"
+            + "  println(panic_is_fault(16));\n"
+            + "}\n",
+        "import \"panic.fg\";\n"
+            + "fn main() {\n"
+            + "  let d: RegDump = panic_new(2, 100);\n"
+            + "  let e: RegDump = panic_set_reg(d, 3, 9);\n"
+            + "  println(panic_reg(d, 3));\n"
+            + "  println(panic_reg(e, 3));\n"
+            + "  println(d.pc);\n"
+            + "  println(e.pc);\n"
+            + "  println(panic_reg(e, 0));\n"
+            + "}\n",
+        "import \"panic.fg\";\n"
+            + "fn main() {\n"
+            + "  let d: RegDump = panic_new(2, 100);\n"
+            + "  println(panic_reg(d, 0 - 1));\n"
+            + "  println(panic_reg(d, 32));\n"
+            + "  println(panic_reg(d, 31));\n"
+            + "}\n",
+        "import \"panic.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut d: RegDump = panic_new(2, 100);\n"
+            + "  d = panic_set_reg(d, 0, 1);\n"
+            + "  d = panic_set_reg(d, 5, 2);\n"
+            + "  d = panic_set_reg(d, 31, 3);\n"
+            + "  println(panic_nonzero(d));\n"
+            + "}\n",
+        "import \"panic.fg\";\n"
+            + "fn main() {\n"
+            + "  println(panic_int_str(0));\n"
+            + "  println(panic_int_str(42));\n"
+            + "  println(panic_int_str(0 - 7));\n"
+            + "  println(panic_int_str(1000000));\n"
+            + "}\n",
+        "import \"panic.fg\";\n"
+            + "fn main() {\n"
+            + "  println(panic_format(panic_new(3, 512)));\n"
+            + "}\n"
+    ],
+        [
+        "instruction address misaligned\n"
+            + "instruction access fault\n"
+            + "load address misaligned\n"
+            + "store access fault\n"
+            + "instruction page fault\n"
+            + "store page fault\n"
+            + "unknown cause\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+            + "true\n"
+            + "true\n"
+            + "false\n",
+        "0\n"
+            + "9\n"
+            + "100\n"
+            + "100\n"
+            + "0\n",
+        "-1\n"
+            + "-1\n"
+            + "0\n",
+        "3\n",
+        "0\n"
+            + "42\n"
+            + "-7\n"
+            + "1000000\n",
+        "PANIC cause=3 (breakpoint) pc=512\n"
+            + "x0=0\n"
+            + "x1=0\n"
+            + "x2=0\n"
+            + "x3=0\n"
+            + "x4=0\n"
+            + "x5=0\n"
+            + "x6=0\n"
+            + "x7=0\n"
+            + "x8=0\n"
+            + "x9=0\n"
+            + "x10=0\n"
+            + "x11=0\n"
+            + "x12=0\n"
+            + "x13=0\n"
+            + "x14=0\n"
+            + "x15=0\n"
+            + "x16=0\n"
+            + "x17=0\n"
+            + "x18=0\n"
+            + "x19=0\n"
+            + "x20=0\n"
+            + "x21=0\n"
+            + "x22=0\n"
+            + "x23=0\n"
+            + "x24=0\n"
+            + "x25=0\n"
+            + "x26=0\n"
+            + "x27=0\n"
+            + "x28=0\n"
+            + "x29=0\n"
+            + "x30=0\n"
+            + "x31=0\n"
+    ],
+        [
+        "panic_new with cause 16 fails",
+        "panic_set_reg with index 32 fails"
+    ],
+        [
+        "import \"panic.fg\";\n"
+            + "fn main() {\n"
+            + "  let d: RegDump = panic_new(16, 0);\n"
+            + "  println(d.pc);\n"
+            + "}\n",
+        "import \"panic.fg\";\n"
+            + "fn main() {\n"
+            + "  let d: RegDump = panic_new(2, 0);\n"
+            + "  let e: RegDump = panic_set_reg(d, 32, 1);\n"
+            + "  println(panic_reg(e, 0));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/panic.fg",
+        "examples/panic_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_panic_v1() { return 0; }
+    return 1;
+}

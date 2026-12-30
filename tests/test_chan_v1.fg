@@ -1,0 +1,199 @@
+// Top-500 #91: typed IPC channels v1 (tests/test_chan_v1.fg).
+// Pure Qasida in forge_lang/stdlib/chan.fg over ringbuf.fg:
+// kind-tagged bounded FIFO channels (int / event / byte)
+// (chan_model_* / ChanModel: the value model, distinct from
+// the builtin blocking chan_new/chan_send/chan_recv),
+// sends and receives as values, drain and peek. All expected
+// values were hand-computed before the first Qasida run; the
+// demo output was cross-checked against the independent
+// Python replica in
+// ~/workspace/blackmoon-iso/daily-20261201/replica_sleep_chan_signal.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_chan_v1.py (238 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_chan_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_chan_v1() -> bool {
+    return mt_run(
+        "chan", "examples/chan_demo.fg",
+        "true\n"
+        + "true\n"
+        + "3\n"
+        + "true\n"
+        + "false\n"
+        + "true\n"
+        + "10\n"
+        + "20\n"
+        + "30\n"
+        + "2\n"
+        + "true\n"
+        + "int\n"
+        + "jobs\n"
+        + "false\n"
+        + "true\n"
+        + "65\n"
+        + "false\n",
+        [
+        "FIFO order is preserved",
+        "send to a full channel fails as a value",
+        "recv from an empty channel fails as a value",
+        "byte channel rejects out-of-range payloads",
+        "drain stops at the end of the queue",
+        "event kind accepts any int, kind names",
+        "peek sees the head without removing it"
+    ],
+        [
+        "import \"chan.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut c: ChanModel = chan_model_new(0, 3, \"q\");\n"
+            + "  let a = chan_model_send(c, 1);\n"
+            + "  c = a.1;\n"
+            + "  let b = chan_model_send(c, 2);\n"
+            + "  c = b.1;\n"
+            + "  let d = chan_model_send(c, 3);\n"
+            + "  c = d.1;\n"
+            + "  let r1 = chan_model_recv(c);\n"
+            + "  println(r1.1);\n"
+            + "  c = r1.2;\n"
+            + "  let r2 = chan_model_recv(c);\n"
+            + "  println(r2.1);\n"
+            + "  c = r2.2;\n"
+            + "  let r3 = chan_model_recv(c);\n"
+            + "  println(r3.1);\n"
+            + "}\n",
+        "import \"chan.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut c: ChanModel = chan_model_new(0, 1, \"q\");\n"
+            + "  let a = chan_model_send(c, 5);\n"
+            + "  println(a.0);\n"
+            + "  c = a.1;\n"
+            + "  let b = chan_model_send(c, 6);\n"
+            + "  println(b.0);\n"
+            + "  let r = chan_model_recv(c);\n"
+            + "  println(r.1);\n"
+            + "  c = r.2;\n"
+            + "  let d = chan_model_send(c, 7);\n"
+            + "  println(d.0);\n"
+            + "}\n",
+        "import \"chan.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: ChanModel = chan_model_new(0, 2, \"q\");\n"
+            + "  let r = chan_model_recv(c);\n"
+            + "  println(r.0);\n"
+            + "  println(r.1);\n"
+            + "  let p = chan_model_peek(c);\n"
+            + "  println(p.0);\n"
+            + "  println(p.1);\n"
+            + "  println(chan_model_empty(c));\n"
+            + "}\n",
+        "import \"chan.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut c: ChanModel = chan_model_new(2, 2, \"b\");\n"
+            + "  let a = chan_model_send(c, 0 - 1);\n"
+            + "  println(a.0);\n"
+            + "  let b = chan_model_send(c, 256);\n"
+            + "  println(b.0);\n"
+            + "  let d = chan_model_send(c, 0);\n"
+            + "  println(d.0);\n"
+            + "  c = d.1;\n"
+            + "  let e = chan_model_send(c, 255);\n"
+            + "  println(e.0);\n"
+            + "}\n",
+        "import \"chan.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut c: ChanModel = chan_model_new(0, 5, \"q\");\n"
+            + "  let a = chan_model_send(c, 1);\n"
+            + "  c = a.1;\n"
+            + "  let b = chan_model_send(c, 2);\n"
+            + "  c = b.1;\n"
+            + "  let dr = chan_model_drain(c, 5);\n"
+            + "  println(dr.0[0]);\n"
+            + "  println(dr.0[1]);\n"
+            + "  println(len(dr.0));\n"
+            + "  println(chan_model_empty(dr.1));\n"
+            + "}\n",
+        "import \"chan.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut c: ChanModel = chan_model_new(1, 2, \"ev\");\n"
+            + "  let a = chan_model_send(c, 0 - 5);\n"
+            + "  println(a.0);\n"
+            + "  println(chan_model_kind_name(chan_model_kind(c)));\n"
+            + "  println(chan_model_kind_name(9));\n"
+            + "  println(chan_model_kind_name(2));\n"
+            + "}\n",
+        "import \"chan.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut c: ChanModel = chan_model_new(0, 2, \"q\");\n"
+            + "  let a = chan_model_send(c, 42);\n"
+            + "  c = a.1;\n"
+            + "  let p = chan_model_peek(c);\n"
+            + "  println(p.0);\n"
+            + "  println(p.1);\n"
+            + "  println(chan_model_len(c));\n"
+            + "  let r = chan_model_recv(c);\n"
+            + "  println(r.1);\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "2\n"
+            + "3\n",
+        "true\n"
+            + "false\n"
+            + "5\n"
+            + "true\n",
+        "false\n"
+            + "0\n"
+            + "false\n"
+            + "-1\n"
+            + "true\n",
+        "false\n"
+            + "false\n"
+            + "true\n"
+            + "true\n",
+        "1\n"
+            + "2\n"
+            + "2\n"
+            + "true\n",
+        "true\n"
+            + "event\n"
+            + "unknown\n"
+            + "byte\n",
+        "true\n"
+            + "42\n"
+            + "1\n"
+            + "42\n"
+    ],
+        [
+        "chan_model_new with kind 3 fails",
+        "chan_model_new with cap 0 fails"
+    ],
+        [
+        "import \"chan.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: ChanModel = chan_model_new(3, 2, \"x\");\n"
+            + "  println(chan_model_kind(c));\n"
+            + "}\n",
+        "import \"chan.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: ChanModel = chan_model_new(0, 0, \"x\");\n"
+            + "  println(chan_model_len(c));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/chan.fg",
+        "examples/chan_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_chan_v1() { return 0; }
+    return 1;
+}

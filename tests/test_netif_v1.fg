@@ -1,0 +1,107 @@
+// Top-500 #217: network interface listing v1 (tests/test_netif_v1.fg).
+// Pure Qasida in forge_lang/stdlib/netif.fg: parse /proc/net/dev
+// text via read_file — interface names plus rx/tx bytes/packets,
+// sorted by file order, lookup by name, totals. v1 limits: Linux
+// /proc only, no ioctl, no IPv6 addresses. Known runtime limit:
+// read_file returns empty for /proc files (they report size 0),
+// so netif_load() parses to zero interfaces until the runtime
+// reads proc files; netif_load_path() reads snapshot files.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261203/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_netif_v1.py (167 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_netif_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_netif_v1() -> bool {
+    return mt_run(
+        "netif", "examples/netif_demo.fg",
+        "2\n"
+        + "lo\n"
+        + "eth0\n"
+        + "123456\n"
+        + "654321\n"
+        + "5000\n"
+        + "1123456\n"
+        + "2654321\n"
+        + "1000000\n"
+        + "false\n"
+        + "0\n"
+        + "0\n"
+        + "0\n",
+        [
+        "parses one interface",
+        "header-only text parses to zero",
+        "short lines are skipped",
+        "totals add across interfaces",
+        "find returns not-ok for a missing name"
+    ],
+        [
+        "import \"netif.fg\";\n"
+            + "fn main() {\n"
+            + "  let ifs = netif_parse(\"Inter-|   Receive\\n face |bytes\\n    wlan0: 10 20 0 0 0 0 0 0 30 40 0 0 0 0 0 0\\n\");\n"
+            + "  println(len(ifs));\n"
+            + "  println(ifs[0].name);\n"
+            + "  println(ifs[0].rx_bytes);\n"
+            + "  println(ifs[0].tx_bytes);\n"
+            + "  println(ifs[0].rx_packets);\n"
+            + "  println(ifs[0].tx_packets);\n"
+            + "}\n",
+        "import \"netif.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(netif_parse(\"Inter-|   Receive\\n face |bytes\\n\")));\n"
+            + "}\n",
+        "import \"netif.fg\";\n"
+            + "fn main() {\n"
+            + "  let ifs = netif_parse(\"x\\ny\\n  bad: 1 2 3\\n    lo: 123456 789 0 0 0 0 0 0 654321 987 0 0 0 0 0 0\\n\");\n"
+            + "  println(len(ifs));\n"
+            + "  println(ifs[0].name);\n"
+            + "}\n",
+        "import \"netif.fg\";\n"
+            + "fn main() {\n"
+            + "  let ifs = netif_parse(\"Inter-|   Receive                                                |  Transmit\\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\\n    lo: 123456 789 0 0 0 0 0 0 654321 987 0 0 0 0 0 0\\n  eth0: 1000000 5000 0 0 0 0 0 0 2000000 4000 0 0 0 0 0 0\\n\");\n"
+            + "  println(netif_total_rx(ifs));\n"
+            + "  println(netif_total_tx(ifs));\n"
+            + "}\n",
+        "import \"netif.fg\";\n"
+            + "fn main() {\n"
+            + "  let ifs = netif_parse(\"Inter-|   Receive                                                |  Transmit\\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\\n    lo: 123456 789 0 0 0 0 0 0 654321 987 0 0 0 0 0 0\\n  eth0: 1000000 5000 0 0 0 0 0 0 2000000 4000 0 0 0 0 0 0\\n\");\n"
+            + "  println(netif_find(ifs, \"wlan0\").ok);\n"
+            + "  println(netif_find(ifs, \"eth0\").name);\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "wlan0\n"
+            + "10\n"
+            + "30\n"
+            + "20\n"
+            + "40\n",
+        "0\n",
+        "1\n"
+            + "lo\n",
+        "1123456\n"
+            + "2654321\n",
+        "false\n"
+            + "eth0\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/netif.fg",
+        "examples/netif_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_netif_v1() { return 0; }
+    return 1;
+}

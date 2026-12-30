@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-4)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-5)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -270,6 +270,69 @@ originals' in-place fmt would have); those two
 fmt-normalized files are included in this
 batch so the converted tests leave a clean
 tree.
+
+## Batch 5
+
+The remaining systems exact-template files are
+now Qasida-only: 16 more stdlib test files
+(3,257 Python lines) are deleted and replaced
+by `tests/test_<name>_v1.fg` files (2,867 lines
+of data), run by the unchanged template entry
+point `mt_run` of the shared harness. No Python
+launcher remains for these tests, and no
+harness or selective-runner change was needed.
+This completes the systems template set whose
+safe subset batch 4 converted.
+
+Converted: socket, irq, chan, inotify, signal,
+flock, nbio, driver, pm, panic, sleep,
+watchdog, syscall, netif, pmap, tls (all
+`_v1`). Every file was verified exact-template
+(its `ENV`/`run`/`check`/`main` tail identical
+to the batch-4 systems files modulo the module
+name) before conversion, so the template entry
+point preserves its checks as written: demo and
+cases under both compilers with exact stdout,
+FAIL cases non-zero exit, fmt plus fmt --check
+on the stdlib module and demo, ASan
+emit/build/run of the demo.
+
+Timing and signal semantics are preserved
+verbatim because they are pure-model semantics,
+not live OS behaviour: sleep cases use explicit
+microsecond timestamps and deadline arithmetic
+(no wall-clock sleeping), signal cases use a
+per-signal handler table with a pending FIFO,
+in-order dispatch, and an uncatchable KILL
+model (no OS signals are raised), panic cases
+format a register dump over the RISC-V trap
+cause numbering, watchdog cases advance
+tick/kick state deterministically, and socket,
+chan, inotify, flock, nbio, driver, pm,
+syscall, netif, pmap, and tls cases are
+likewise deterministic state/protocol models
+over loopback or table state. No case in the
+originals touched a live socket, file lock,
+syscall, or clock, and none does after
+conversion; every demo, OK/FAIL case name,
+program, and expected output is carried over
+unchanged. 240 `tests/test_*.py` files remain.
+
+372 checks across the batch, with the same
+limits as batch 1 below. Verified: all 16
+converted tests PASS through the selective
+runner (4 partitions of 4, separate caches,
+`ulimit -s 65536` for the hosted compiler's
+recursion; `ASAN_OPTIONS=use_sigaltstack=0` in
+the verification sandbox, whose munmap
+restriction otherwise kills every ASan binary
+at thread exit, including under the Python
+originals). The fmt checks also normalized
+`forge_lang/stdlib/socket.fg` in place (one
+blank line after the import, as the Python
+original's in-place fmt would have); that
+fmt-normalized file is included so the
+converted tests leave a clean tree.
 
 ## Limits
 
