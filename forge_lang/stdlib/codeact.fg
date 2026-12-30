@@ -19,7 +19,7 @@ fn ca_new() -> CodeAct {
     return CodeAct { diags: [], actions: [], files: [], lines: [], done: [], last_ok: false };
 }
 
-fn ca_add(c: CodeAct, diag: str, action: str, file: str, line: int) -> CodeAct {
+fn ca_add(mut c: CodeAct, diag: str, action: str, file: str, line: int) -> CodeAct {
     let mut n: CodeAct = c;
     push(n.diags, diag);
     push(n.actions, action);
@@ -41,7 +41,7 @@ fn ca_actions(c: CodeAct, diag: str) -> [str] {
     return out;
 }
 
-fn ca_apply(c: CodeAct, diag: str, action: str) -> CodeAct {
+fn ca_apply(mut c: CodeAct, diag: str, action: str) -> CodeAct {
     let mut n: CodeAct = c;
     let mut i: int = 0;
     while i < len(n.diags) {
