@@ -63,7 +63,7 @@ fn lf_len(l: Lock) -> int {
     return len(l.names);
 }
 
-fn lf_add(l: Lock, name: str, version: str, checksum: str) -> Lock {
+fn lf_add(mut l: Lock, name: str, version: str, checksum: str) -> Lock {
     let mut ll: Lock = l;
     push(ll.names, name);
     push(ll.versions, version);
