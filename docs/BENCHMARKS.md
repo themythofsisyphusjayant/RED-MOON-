@@ -245,3 +245,17 @@ Same machine (Intel Xeon @ 2.00 GHz, 4 vCPU, `clang 18.1.3`, `glibc 2.39`), Bloo
 
 *\*`fib` caveat: Qasida safe mode triggers a GCC recursion optimization on `forge_add`; `29,550 µs` (fast) is the quirk-free comparison. †JSON caveat: `qjson.c` / `qjson_sum.fg` are streaming schema aggregators; Blood's `@derive(std.Json)` decodes into a typed `Vec<Row>`. `def_store` times are in-process (`+~22 ms` Python CLI startup still beats Blood on 1-line edits).*
 
+### Round 2 live wins vs installed Blood `v0.0.27` (30 Dec 2026)
+
+| Workload | Qasida (Round 2) | Blood `v0.0.27` | Margin |
+|---|---:|---:|---|
+| **Typed JSON decode** 6.42 MB (`Row[]` + 24B SSO) | **20.5 ms** (`qjson --decode`, min `19.8`) | 20.7 ms (`std.json --opt 3`) | **Qasida 1.01×** (stream: **13.7 ms**) |
+| **Typed JSON decode** 32.96 MB (`Row[]` + 24B SSO) | **92.1 ms** (`qjson --decode`, **357.8 MB/s**) | 132.9 ms (`std.json --opt 3`) | **Qasida 1.44×** (stream: **59.5 ms / 2.23×**) |
+| **Literal log search** 47.2 MB (6,500 hits) | **7.89 ms** 4T (`5.85 GB/s`) / **15.70 ms** 1T | 367.65 ms (`read_text+lines`) | **Qasida 46.6× (4T) / 23.4× (1T)** (`rg -F -c`: 18.66 ms) |
+| **15K lines** cold / 1-line edit / warm (`def_store` + single-lex) | 3,396.4 ms / **74.2 ms** / **32.8 ms** | **2,686.5 ms** / 132.7 ms / 133.3 ms | **Qasida 1.79× edit / 4.06× warm** |
+| **60K lines** cold / 1-line edit / warm (`def_store` + single-lex) | 14,345.0 ms / **282.8 ms** / **127.3 ms** | **4,489.5 ms** / 403.6 ms / 454.2 ms | **Qasida 1.43× edit / 3.57× warm** |
+| **Compiler binary size** | **32 MB** (`qasida-hosted`) | 51.9 MB (`+ 6.8 MB` `blood-dev`) | **Qasida 1.6× smaller** |
+
+*Fair note on log search:* Blood's `read_text+lines` loads the whole file into a UTF-8 `str`; `anomalyco/blood`'s separate `bgrep` binary is not bundled inside the `v0.0.27` toolchain archive.
+
+

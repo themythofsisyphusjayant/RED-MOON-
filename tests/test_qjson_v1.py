@@ -47,6 +47,12 @@ def main() -> None:
         r = subprocess.run([binp, big, "score", "active"], capture_output=True, text=True, check=True)
         assert r.stdout.strip() == str(want), (r.stdout, want)
 
+        # Typed QasJsonRow (--decode with 24B SSO QasFStr) matches exact sum
+        rd = subprocess.run([binp, "--decode", big], capture_output=True, text=True, check=True)
+        assert rd.stdout.strip() == str(want), (rd.stdout, want)
+        rde = subprocess.run([binp, "--decode", edge], capture_output=True, text=True, check=True)
+        assert rde.stdout.strip() == "42", rde.stdout
+
         # Missing file returns non-zero
         rm = subprocess.run([binp, os.path.join(td, "missing.json")], capture_output=True, text=True, check=False)
         assert rm.returncode != 0

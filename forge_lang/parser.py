@@ -2654,13 +2654,15 @@ def parse(source):
     # of the new forms.
     import sys
 
-    from .expand import expand_source
+    from .expand import expand_source_or_tokens
     old_limit = sys.getrecursionlimit()
     target_limit = max(old_limit, 4096)
     if target_limit > old_limit:
         sys.setrecursionlimit(target_limit)
     try:
-        return Parser(tokenize(expand_source(source))).parse_program()
+        raw_toks, expanded_src = expand_source_or_tokens(source)
+        toks = raw_toks if raw_toks is not None else tokenize(expanded_src)
+        return Parser(toks).parse_program()
     except RecursionError as exc:
         raise ForgeError("expression nesting too deep (maximum parse depth exceeded)", 1, 1) from exc
     finally:

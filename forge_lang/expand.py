@@ -3520,13 +3520,12 @@ def expand_tokens(state, toks):
     return rewritten + state.appended
 
 
-def tokens_from_source(source):
-    from .lexer import tokenize
+def _convert_lexer_tokens(raw_toks):
     kind_map = {"INT": K_INT, "FLOAT": K_FLOAT, "STR": K_STR,
                 "IDENT": K_IDENT, "KEYWORD": K_KEYWORD,
                 "OP": K_OP}
     out = []
-    for t in tokenize(source):
+    for t in raw_toks:
         if t.kind == "EOF":
             continue
         if t.kind == "INT":
@@ -3539,13 +3538,26 @@ def tokens_from_source(source):
     return out
 
 
-def expand_source(source):
-    """Source -> expanded source (identity when the file
-    uses none of the batch-M forms)."""
-    toks = tokens_from_source(source)
+def tokens_from_source(source):
+    from .lexer import tokenize
+    return _convert_lexer_tokens(tokenize(source))
+
+
+def expand_source_or_tokens(source):
+    """Expand batch-M forms, returning (raw_tokens, None) on identity to avoid double lexing."""
+    from .lexer import tokenize
+    raw = tokenize(source)
+    toks = _convert_lexer_tokens(raw)
     state = State()
     state.lex_code = tokens_from_source
     expanded = expand_tokens(state, toks)
     if expanded is None:
-        return source
-    return emit_tokens(expanded)
+        return raw, None
+    return None, emit_tokens(expanded)
+
+
+def expand_source(source):
+    """Source -> expanded source (identity when the file
+    uses none of the batch-M forms)."""
+    raw, expanded = expand_source_or_tokens(source)
+    return source if raw is not None else expanded

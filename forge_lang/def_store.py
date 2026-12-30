@@ -37,56 +37,75 @@ def _store_dir():
     )
 
 
-def _hash_node(h, obj):
-    """Feed canonical AST structure (ignoring line/col) straight into blake2b."""
+def _emit_hash_parts(parts, obj, refs=None):
+    """Append canonical AST tokens (ignoring line/col) into `parts`."""
     if obj is None:
-        h.update(b"N;")
+        parts.append("N;")
     elif isinstance(obj, bool):
-        h.update(b"T;" if obj else b"F;")
+        parts.append("T;" if obj else "F;")
     elif isinstance(obj, int):
-        h.update(f"I{obj};".encode())
+        parts.append(f"I{obj};")
     elif isinstance(obj, float):
-        h.update(f"D{obj!r};".encode())
+        parts.append(f"D{obj!r};")
     elif isinstance(obj, str):
-        b = obj.encode("utf-8", errors="surrogatepass")
-        h.update(f"S{len(b)}:".encode())
-        h.update(b)
+        parts.append(f"S{len(obj)}:{obj}")
     elif isinstance(obj, (list, tuple)):
-        h.update(f"L{len(obj)}[".encode())
+        parts.append(f"L{len(obj)}[")
         for x in obj:
-            _hash_node(h, x)
-        h.update(b"]")
+            _emit_hash_parts(parts, x, refs)
+        parts.append("]")
     elif isinstance(obj, dict):
-        h.update(f"M{len(obj)}{{".encode())
+        parts.append(f"M{len(obj)}{{")
         for k in sorted(obj):
-            _hash_node(h, str(k))
-            _hash_node(h, obj[k])
-        h.update(b"}")
+            ks = str(k)
+            parts.append(f"S{len(ks)}:{ks}")
+            _emit_hash_parts(parts, obj[k], refs)
+        parts.append("}")
     elif hasattr(obj, "__dict__"):
         d = obj.__dict__
-        h.update(f"O{type(obj).__name__}(".encode())
+        if refs is not None:
+            if isinstance(obj, A.Call):
+                refs.add(obj.name)
+            elif isinstance(obj, A.MethodCall):
+                refs.add(obj.method)
+            elif isinstance(obj, (A.StructLit, A.Var)):
+                refs.add(obj.name)
+        parts.append(f"O{type(obj).__name__}(")
         for k in sorted(d):
             if k in _POS_FIELDS:
                 continue
-            h.update(k.encode("ascii", errors="ignore"))
-            h.update(b"=")
-            _hash_node(h, d[k])
-        h.update(b")")
+            parts.append(f"{k}=")
+            _emit_hash_parts(parts, d[k], refs)
+        parts.append(")")
     else:
-        h.update(repr(obj).encode("utf-8", errors="ignore"))
+        parts.append(repr(obj))
+
+
+def _blake_parts(parts):
+    h = hashlib.blake2b(digest_size=16)
+    h.update("".join(parts).encode("utf-8", errors="surrogatepass"))
+    return h.hexdigest()
 
 
 def _blake(obj):
-    h = hashlib.blake2b(digest_size=16)
-    _hash_node(h, obj)
-    return h.hexdigest()
+    parts = []
+    _emit_hash_parts(parts, obj)
+    return _blake_parts(parts)
 
 
 def _fn_sig_hash(fn):
-    h = hashlib.blake2b(digest_size=16)
+    parts = []
     for k in _SIG_FIELDS:
-        _hash_node(h, getattr(fn, k, None))
-    return h.hexdigest()
+        _emit_hash_parts(parts, getattr(fn, k, None))
+    return _blake_parts(parts)
+
+
+def _fn_body_hash_and_refs(fn):
+    parts = []
+    refs = set()
+    _emit_hash_parts(parts, getattr(fn, "body", None), refs)
+    refs.discard("")
+    return _blake_parts(parts), refs
 
 
 def _fn_body_hash(fn):
@@ -95,37 +114,16 @@ def _fn_body_hash(fn):
 
 def _direct_refs(fn):
     """Collect identifiers referenced by a function body (calls, types, vars)."""
-    refs = set()
-    stack = [getattr(fn, "body", None)]
-    while stack:
-        node = stack.pop()
-        if node is None:
-            continue
-        if isinstance(node, (list, tuple)):
-            stack.extend(node)
-            continue
-        d = getattr(node, "__dict__", None)
-        if d is None:
-            continue
-        if isinstance(node, A.Call):
-            refs.add(node.name)
-        elif isinstance(node, A.MethodCall):
-            refs.add(node.method)
-        elif isinstance(node, (A.StructLit, A.Var)):
-            refs.add(node.name)
-        for k, v in d.items():
-            if k not in _POS_FIELDS:
-                stack.append(v)
-    refs.discard("")
+    _, refs = _fn_body_hash_and_refs(fn)
     return refs
 
 
 def _globals_hash(program):
     """Hash non-function declarations (structs, enums, traits, impls, consts)."""
-    h = hashlib.blake2b(digest_size=16)
+    parts = []
     for attr in ("structs", "enums", "traits", "impls", "type_aliases", "consts", "globals"):
-        _hash_node(h, getattr(program, attr, None))
-    return h.hexdigest()
+        _emit_hash_parts(parts, getattr(program, attr, None))
+    return _blake_parts(parts)
 
 
 def _has_declared_effects(program):
@@ -164,10 +162,11 @@ def _save_store(path, data):
         pass
 
 
-def _compute_fn_key(fn, sig_hashes, glob_hash, meta_key):
-    refs = _direct_refs(fn)
+def _compute_fn_key(fn, sig_hashes, glob_hash, meta_key, body_hash=None, refs=None):
+    if body_hash is None or refs is None:
+        body_hash, refs = _fn_body_hash_and_refs(fn)
     dep_sigs = {r: sig_hashes[r] for r in sorted(refs) if r in sig_hashes}
-    return _blake([meta_key, glob_hash, sig_hashes[fn.name], _fn_body_hash(fn), dep_sigs])
+    return _blake([meta_key, glob_hash, sig_hashes[fn.name], body_hash, dep_sigs])
 
 
 def _run_def_check(checker, funcs, prev_fns, meta_key, glob_hash):
@@ -177,7 +176,8 @@ def _run_def_check(checker, funcs, prev_fns, meta_key, glob_hash):
     rechecked = 0
     cached = 0
     for fn in funcs:
-        fkey = _compute_fn_key(fn, sig_hashes, glob_hash, meta_key)
+        bhash, refs = _fn_body_hash_and_refs(fn)
+        fkey = _compute_fn_key(fn, sig_hashes, glob_hash, meta_key, bhash, refs)
         prev = prev_fns.get(fn.name)
         if isinstance(prev, dict) and prev.get("hash") == fkey:
             cached += 1
