@@ -61,14 +61,19 @@ def cast_hint(got, want):
     return ""
 
 
-def elem_type(arr_type):
+def elem_type(arr_type, is_struct=None):
     from .sizedarrays import is_sized_array, sized_elem
     if is_readonly(arr_type):
-        et = elem_type(readonly_inner(arr_type))
-        # Deep for arrays: an element array retrieved from a
-        # readonly view is itself a readonly view, so
-        # xs[0][0] = v cannot write through a non-mut param.
-        if et is not None and et.startswith("[") and et.endswith("]"):
+        et = elem_type(readonly_inner(arr_type), is_struct)
+        # Deep: an element array or struct retrieved from a
+        # readonly view is itself a readonly view, so neither
+        # xs[0][0] = v nor bs[0].xs[0] = v can write through
+        # a non-mut param. is_struct separates struct element
+        # types from enum/scalar ones (readonly Color is not
+        # a type); without it only arrays deepen.
+        if et is not None and (et.startswith("[") and et.endswith("]")
+                               or (is_struct is not None
+                                   and is_struct(et))):
             return "readonly " + et
         return et
     if is_sized_array(arr_type):
