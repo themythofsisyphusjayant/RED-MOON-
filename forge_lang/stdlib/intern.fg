@@ -25,7 +25,7 @@ fn in_id(t: Intern, s: str) -> int {
     return -1;
 }
 
-fn in_intern(t: Intern, s: str) -> Intern {
+fn in_intern(mut t: Intern, s: str) -> Intern {
     let mut m: Intern = t;
     if in_id(m, s) < 0 {
         push(m.strs, s);
