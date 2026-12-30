@@ -14,7 +14,7 @@
 import "iter.fg";
 import "hof.fg";
 
-fn fe_each(it: Iter, body: fn(int) -> int) -> int {
+fn fe_each(mut it: Iter, body: fn(int) -> int) -> int {
     let mut count: int = 0;
     let mut cur: Iter = it;
     while it_has_next(cur) {
