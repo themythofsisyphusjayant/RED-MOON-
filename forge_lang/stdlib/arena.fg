@@ -8,7 +8,7 @@ fn arena_new() -> Arena {
     return a;
 }
 
-fn arena_alloc(a: Arena) -> (int, Arena) {
+fn arena_alloc(mut a: Arena) -> (int, Arena) {
     let mut m = a;
     if m.next < len(m.mem) {
         let slot: int = m.next;
@@ -23,15 +23,15 @@ fn arena_alloc(a: Arena) -> (int, Arena) {
     return (slot, m);
 }
 
-fn arena_free(a: Arena, addr: int) -> Arena {
+fn arena_free(mut a: Arena, addr: int) -> Arena {
     return a;
 }
 
-fn arena_mark(a: Arena) -> (int, Arena) {
+fn arena_mark(mut a: Arena) -> (int, Arena) {
     return (a.next, a);
 }
 
-fn arena_restore(a: Arena, mark: int) -> Arena {
+fn arena_restore(mut a: Arena, mark: int) -> Arena {
     let mut m = a;
     if mark <= m.next {
         m.next = mark;
@@ -39,7 +39,7 @@ fn arena_restore(a: Arena, mark: int) -> Arena {
     return m;
 }
 
-fn arena_reset(a: Arena) -> Arena {
+fn arena_reset(mut a: Arena) -> Arena {
     let mut m = a;
     m.next = 0;
     return m;
