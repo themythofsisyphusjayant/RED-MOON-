@@ -15,7 +15,7 @@ fn ih_new() -> Inlay {
     return Inlay { names: [], hints: [] };
 }
 
-fn ih_add(h: Inlay, name: str, hint: str) -> Inlay {
+fn ih_add(mut h: Inlay, name: str, hint: str) -> Inlay {
     let mut m: Inlay = h;
     push(m.names, name);
     push(m.hints, hint);
