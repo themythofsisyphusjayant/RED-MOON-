@@ -86,7 +86,7 @@ fn pb_find(r: PubReg, registry: str, pkg: str, version: str) -> int {
     return -1;
 }
 
-fn pb_publish(r: PubReg, registry: str, pkg: str, version: str) -> PubReg {
+fn pb_publish(mut r: PubReg, registry: str, pkg: str, version: str) -> PubReg {
     let mut n: PubReg = r;
     let at: int = pb_find(n, registry, pkg, version);
     if at >= 0 && n.recs[at].status == "published" {
@@ -125,7 +125,7 @@ fn pb_published_count(r: PubReg) -> int {
     return c;
 }
 
-fn pb_retract(r: PubReg, registry: str, pkg: str, version: str) -> PubReg {
+fn pb_retract(mut r: PubReg, registry: str, pkg: str, version: str) -> PubReg {
     let mut n: PubReg = r;
     let at: int = pb_find(n, registry, pkg, version);
     if at < 0 {
