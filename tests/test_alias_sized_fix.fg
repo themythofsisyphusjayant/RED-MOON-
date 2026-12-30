@@ -1,0 +1,64 @@
+// Regression test: aliases inside sized-array spellings.
+//
+// Batch-12 gap: expand_aliases had no sized-array branch, so
+// the plain "[...]" branch tried to expand "N; 3" as one name
+// and "[N; 3]" reached later passes unexpanded ("unknown
+// field type '[N; 3]'"). The fix adds a sized branch that
+// expands only the element part. Covers struct fields,
+// function signatures, and let annotations. (Nested sized
+// literals like [[1, 2], [3, 4]] against [[int; 2]; 2] are a
+// separate, still-open unification gap — not covered here.)
+//
+// Converted from tests/test_alias_sized_fix.py (73 Python lines, deleted):
+// the same demo/program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// small-template entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_alias_sized_fix.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_alias_sized_fix() -> bool {
+    return mt_run_small(
+        "alias_sized_fix", "",
+        "type N = int;\n"
+        + "struct S {\n"
+        + "  vals: [N; 3];\n"
+        + "}\n"
+        + "fn sum3(v: [N; 3]) -> int {\n"
+        + "  return v[0] + v[1] + v[2];\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  let s = S { vals: [1, 2, 3] };\n"
+        + "  println(s.vals[1]);\n"
+        + "  println(sum3(s.vals));\n"
+        + "  let a: [N; 2] = [4, 5];\n"
+        + "  println(a[0] + a[1]);\n"
+        + "}\n",
+        "2\n"
+        + "6\n"
+        + "9\n",
+        "sized alias runs", "sized alias results",
+        "", "s.fg", 2,
+        [],
+        [],
+        [],
+        [],
+        [],
+        "", "f.fg", 0,
+        [],
+        [],
+        [],
+        [],
+        [],
+        true);
+}
+
+fn main() -> int {
+    if test_alias_sized_fix() { return 0; }
+    return 1;
+}

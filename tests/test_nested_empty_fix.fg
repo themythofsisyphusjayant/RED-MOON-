@@ -1,0 +1,108 @@
+// Regression test: nested empty array literals.
+//
+// Fix-track gap: `let x: [[int]] = [[]];` failed with
+// "declared [[int]] but initialised with [[?]]" — the flat
+// `[]` carve-out did not recurse. The fix has two halves:
+// (1) the checker accepts value types that match the expected
+// type up to `[?]` holes (dynamic-array/tuple positions only,
+// never sized — `[[int; 2]]` still rejects); array-literal
+// elements unify the same way, so `[[], [1]]` works;
+// (2) infer fills literal types from context (let/assign/
+// return/struct-field/call-arg) so codegen never sees a
+// `[?]` hole. Bare holes still error, genuine mismatches
+// still error.
+//
+// Converted from tests/test_nested_empty_fix.py (113 Python lines, deleted):
+// the same demo/program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// small-template entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_nested_empty_fix.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_nested_empty_fix() -> bool {
+    return mt_run_small(
+        "nested_empty_fix", "",
+        "fn takes(v: [[int]]) -> int {\n"
+        + "  return len(v);\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  let x: [[int]] = [[]];\n"
+        + "  println(len(x));\n"
+        + "  println(len(x[0]));\n"
+        + "  let y: [[int]] = [[], [1]];\n"
+        + "  println(len(y));\n"
+        + "  println(len(y[1]));\n"
+        + "  let z: [[int]] = [[1], []];\n"
+        + "  println(len(z[0]));\n"
+        + "  println(takes([[]]));\n"
+        + "  let mut w: [[int]] = [[9]];\n"
+        + "  w = [[]];\n"
+        + "  println(len(w));\n"
+        + "  let t: (int, [int]) = (1, []);\n"
+        + "  println(t.0);\n"
+        + "  println(len(t.1));\n"
+        + "}\n",
+        "1\n"
+        + "0\n"
+        + "2\n"
+        + "1\n"
+        + "1\n"
+        + "1\n"
+        + "1\n"
+        + "1\n"
+        + "0\n",
+        "nested empty runs", "nested empty results",
+        "", "n.fg", 2,
+        [
+        "sized still rejects",
+        "mismatch still rejects",
+        "bare hole still rejects"
+    ],
+        [
+        "fn main() {\n"
+            + "  let x: [[int; 2]] = [[]];\n"
+            + "  println(len(x));\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let x = [[1], [\"a\"]];\n"
+            + "  println(len(x));\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let x = [[]];\n"
+            + "  println(len(x));\n"
+            + "}\n"
+    ],
+        [
+        "",
+        "",
+        ""
+    ],
+        [
+        1,
+        1,
+        1
+    ],
+        [
+        "neg.fg",
+        "neg.fg",
+        "neg.fg"
+    ],
+        "", "f.fg", 0,
+        [],
+        [],
+        [],
+        [],
+        [],
+        true);
+}
+
+fn main() -> int {
+    if test_nested_empty_fix() { return 0; }
+    return 1;
+}

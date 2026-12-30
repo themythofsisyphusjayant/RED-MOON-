@@ -8,6 +8,53 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The small demo/program template test
+  files are now Qasida-only (batch 10): 10
+  more tests (allocator, arena, and avec,
+  whose demo runs with exact stdout before
+  fmt on the stdlib module; mmap and
+  mmap_grow32_fix, whose program is formatted
+  with a temp path before its reject cases
+  and backend gates; alias_sized_fix,
+  struct_nested_fix, and nested_empty_fix,
+  the nested-array/alias regression programs;
+  traits, built with build-reject cases; and
+  opaques, on the batch 9 PROG/CASES entry
+  point) move from `tests/test_<name>.py`
+  (1,158 Python lines, deleted, no launcher)
+  to `tests/test_<name>.fg` data files (1,310
+  lines) run by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +151 lines). These are the remaining safe
+  small-template families outside the
+  compiler-core, safety, performance, and
+  effects-semantics test files, the files
+  needing the external big32 model, and the
+  checked_casts/sizedarrays/sizedunif_fix
+  trio whose big32 gate still fails in the
+  Python originals, and cow, whose demo
+  currently fails identically in the Python
+  original (readonly refcount). The new `mt_run_small`
+  entry point preserves each file as written:
+  results are checked only when the demo or
+  program head succeeded, arena keeps its
+  exact-stdout cases, avec and mmap keep
+  their "<name> fails" checks with the bare
+  name in the failure list, mmap_grow32_fix
+  keeps its exact-name fail cases and
+  emit-big32/emit-wasm gates, nested_empty
+  keeps its fragment-free reject cases,
+  traits keeps its title line, build-reject
+  cases, and sequential (unnested) fmt
+  checks. Check names, order, detail text,
+  failure-list names, and the final
+  `FAILED: [...]` / `ALL PASS` lines match
+  the originals. 70 checks, all PASS through
+  the selective runner in 4 partitions
+  (`ulimit -s 65536`). 158 `tests/test_*.py`
+  files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - First-run tool caching: `qasida pkg`, `qasida lint`, and
   `qasida guide` no longer compile their Qasida programs on
   first use on Linux x86_64. The three tools ship as prebuilt

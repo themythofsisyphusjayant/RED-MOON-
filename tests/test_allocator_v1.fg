@@ -1,0 +1,56 @@
+// Top-500 #22: allocator-as-value v1
+// (tests/test_allocator_v1.fg) — to be moved into tests/ once the
+// defer suite run lands, together with forge_lang/stdlib/allocator.fg and
+// examples/allocator_demo.fg. Pure Qasida module: bump,
+// freelist, and arena allocators passed explicitly as values.
+//
+// Converted from tests/test_allocator_v1.py (57 Python lines, deleted):
+// the same demo/program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// small-template entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_allocator_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_allocator_v1() -> bool {
+    return mt_run_small(
+        "allocator_v1", "",
+        "",
+        "0\n"
+        + "1\n"
+        + "2\n"
+        + "3\n"
+        + "-1\n"
+        + "0\n"
+        + "1\n"
+        + "0\n"
+        + "1\n"
+        + "0\n"
+        + "1\n"
+        + "0\n"
+        + "0\n",
+        "allocator demo runs", "allocator results",
+        "examples/allocator_demo.fg", "c.fg", 1,
+        [],
+        [],
+        [],
+        [],
+        [],
+        "forge_lang/stdlib/allocator.fg", "f.fg", 1,
+        [],
+        [],
+        [],
+        [],
+        [],
+        false);
+}
+
+fn main() -> int {
+    if test_allocator_v1() { return 0; }
+    return 1;
+}

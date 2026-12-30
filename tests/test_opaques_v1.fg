@@ -1,0 +1,246 @@
+// Top-500 #8: opaque types v1 (tests/test_opaques_v1.fg).
+//
+// `opaque Trait` hides a concrete implementation behind its trait
+// interface: the caller calls trait methods and passes the value
+// around, but cannot see, name, or construct the concrete type, and
+// cannot match on it. At runtime the value is a tagged struct over
+// the implementing structs, in impl-block order; method calls,
+// copies, and frees dispatch on the tag. v1 limits: opaque types in
+// returns, parameters, and let annotations only (no struct fields,
+// no arrays of opaque values); big32 and WASM reject opaque
+// programs.
+//
+// Converted from tests/test_opaques_v1.py (202 Python lines, deleted):
+// the same program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// PROG/CASES entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_opaques_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_opaques_v1() -> bool {
+    return mt_run_prog_cases(
+        "opaques_v1",
+        "\n"
+        + "trait Shape { fn area() -> int; fn name() -> str; }\n"
+        + "struct Rect { w: int; h: int; }\n"
+        + "struct Square { s: int; }\n"
+        + "struct Named { label: str; side: int; }\n"
+        + "impl Shape for Rect {\n"
+        + "  fn area(r: Rect) -> int { return r.w * r.h; }\n"
+        + "  fn name(r: Rect) -> str { return \"rect\"; }\n"
+        + "}\n"
+        + "impl Rect {\n"
+        + "  fn perim(r: Rect) -> int { return 2 * (r.w + r.h); }\n"
+        + "}\n"
+        + "impl Shape for Square {\n"
+        + "  fn area(s: Square) -> int { return s.s * s.s; }\n"
+        + "  fn name(s: Square) -> str { return \"square\"; }\n"
+        + "}\n"
+        + "impl Shape for Named {\n"
+        + "  fn area(n: Named) -> int { return n.side * n.side; }\n"
+        + "  fn name(n: Named) -> str { return n.label; }\n"
+        + "}\n"
+        + "fn make_rect() -> opaque Shape {\n"
+        + "  return Rect { w: 3, h: 4 };\n"
+        + "}\n"
+        + "fn make_square() -> opaque Shape {\n"
+        + "  return Square { s: 5 };\n"
+        + "}\n"
+        + "fn make_named() -> opaque Shape {\n"
+        + "  return Named { label: \"nm\", side: 3 };\n"
+        + "}\n"
+        + "fn use_shape(s: opaque Shape) -> int {\n"
+        + "  return s.area();\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  let a: opaque Shape = make_rect();\n"
+        + "  let b: opaque Shape = make_square();\n"
+        + "  println(use_shape(a));\n"
+        + "  println(use_shape(b));\n"
+        + "  println(a.name());\n"
+        + "  println(b.name());\n"
+        + "  let c: opaque Shape = a;\n"
+        + "  println(c.area());\n"
+        + "  println(a.area());\n"
+        + "  let d: opaque Shape = Rect { w: 2, h: 6 };\n"
+        + "  println(d.area());\n"
+        + "  let e: opaque Shape = make_named();\n"
+        + "  println(e.area());\n"
+        + "  println(e.name());\n"
+        + "}\n",
+        "12\n"
+        + "25\n"
+        + "rect\n"
+        + "square\n"
+        + "12\n"
+        + "12\n"
+        + "12\n"
+        + "9\n"
+        + "nm\n",
+        "opaque program builds", "opaque results",
+        "", "o.fg",
+        0, false,
+        [
+        "non-implementing struct as opaque",
+        "method not in trait on opaque",
+        "opaque struct field",
+        "opaque trait with no implementations",
+        "match on opaque",
+        "print opaque",
+        "opaque revealed as concrete"
+    ],
+        [
+        "trait Shape { fn area() -> int; fn name() -> str; }\n"
+            + "struct Rect { w: int; h: int; }\n"
+            + "impl Shape for Rect {\n"
+            + "  fn area(r: Rect) -> int { return r.w * r.h; }\n"
+            + "  fn name(r: Rect) -> str { return \"rect\"; }\n"
+            + "}\n"
+            + "struct Other { x: int; }\n"
+            + "fn bad() -> opaque Shape {\n"
+            + "  return Other { x: 1 };\n"
+            + "}\n"
+            + "fn main() { println(1); }\n",
+        "trait Shape { fn area() -> int; fn name() -> str; }\n"
+            + "struct Rect { w: int; h: int; }\n"
+            + "impl Shape for Rect {\n"
+            + "  fn area(r: Rect) -> int { return r.w * r.h; }\n"
+            + "  fn name(r: Rect) -> str { return \"rect\"; }\n"
+            + "}\n"
+            + "fn make() -> opaque Shape {\n"
+            + "  return Rect { w: 3, h: 4 };\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let a: opaque Shape = make();\n"
+            + "  println(a.perim());\n"
+            + "}\n",
+        "trait Shape { fn area() -> int; fn name() -> str; }\n"
+            + "struct Rect { w: int; h: int; }\n"
+            + "impl Shape for Rect {\n"
+            + "  fn area(r: Rect) -> int { return r.w * r.h; }\n"
+            + "  fn name(r: Rect) -> str { return \"rect\"; }\n"
+            + "}\n"
+            + "struct Holder { s: opaque Shape; }\n"
+            + "fn main() { println(1); }\n",
+        "trait Empty { fn f() -> int; }\n"
+            + "fn use(x: opaque Empty) -> int { return 1; }\n"
+            + "fn main() { println(1); }\n",
+        "trait Shape { fn area() -> int; fn name() -> str; }\n"
+            + "struct Rect { w: int; h: int; }\n"
+            + "impl Shape for Rect {\n"
+            + "  fn area(r: Rect) -> int { return r.w * r.h; }\n"
+            + "  fn name(r: Rect) -> str { return \"rect\"; }\n"
+            + "}\n"
+            + "fn make() -> opaque Shape {\n"
+            + "  return Rect { w: 3, h: 4 };\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let a: opaque Shape = make();\n"
+            + "  match a {\n"
+            + "    _ => { println(1); }\n"
+            + "  }\n"
+            + "}\n",
+        "trait Shape { fn area() -> int; fn name() -> str; }\n"
+            + "struct Rect { w: int; h: int; }\n"
+            + "impl Shape for Rect {\n"
+            + "  fn area(r: Rect) -> int { return r.w * r.h; }\n"
+            + "  fn name(r: Rect) -> str { return \"rect\"; }\n"
+            + "}\n"
+            + "fn make() -> opaque Shape {\n"
+            + "  return Rect { w: 3, h: 4 };\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let a: opaque Shape = make();\n"
+            + "  println(a);\n"
+            + "}\n",
+        "trait Shape { fn area() -> int; fn name() -> str; }\n"
+            + "struct Rect { w: int; h: int; }\n"
+            + "impl Shape for Rect {\n"
+            + "  fn area(r: Rect) -> int { return r.w * r.h; }\n"
+            + "  fn name(r: Rect) -> str { return \"rect\"; }\n"
+            + "}\n"
+            + "fn make() -> opaque Shape {\n"
+            + "  return Rect { w: 3, h: 4 };\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let a: opaque Shape = make();\n"
+            + "  let r: Rect = a;\n"
+            + "  println(r.w);\n"
+            + "}\n"
+    ],
+        [
+        "function returns opaque Shape",
+        "has no method",
+        "opaque struct fields are not supported",
+        "opaque Empty",
+        "needs an enum, union, int, bool, str, or struct value",
+        "cannot print a value of type opaque Shape",
+        "declared Rect but initialised with opaque Shape"
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg"
+    ],
+        "", "f.fg", 1,
+        [
+        "big32 rejects opaques",
+        "wasm rejects opaques"
+    ],
+        [
+        "big32 rejects opaques",
+        "wasm rejects opaques"
+    ],
+        [
+        "trait Shape { fn area() -> int; fn name() -> str; }\n"
+            + "struct Rect { w: int; h: int; }\n"
+            + "impl Shape for Rect {\n"
+            + "  fn area(r: Rect) -> int { return r.w * r.h; }\n"
+            + "  fn name(r: Rect) -> str { return \"rect\"; }\n"
+            + "}\n"
+            + "fn make() -> opaque Shape {\n"
+            + "  return Rect { w: 3, h: 4 };\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let u: opaque Shape = make();\n"
+            + "}\n",
+        ""
+    ],
+        [
+        "big32: opaque types are not supported",
+        "wasm: opaque types are not supported"
+    ],
+        [
+        0,
+        1
+    ],
+        [
+        "bk.fg",
+        ""
+    ],
+        false, false);
+}
+
+fn main() -> int {
+    if test_opaques_v1() { return 0; }
+    return 1;
+}

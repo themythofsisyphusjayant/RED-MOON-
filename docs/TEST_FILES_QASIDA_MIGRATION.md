@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-9)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-10)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -742,6 +742,107 @@ without `QASIDA_TEST_ROOT`; a
 whitespace-only stderr yields an empty
 last-line detail where the originals'
 `splitlines()[-1]` would have raised.
+
+## Batch 10
+
+The small demo/program template test files
+are now Qasida-only: 10 more test files
+(1,158 Python lines) are deleted and
+replaced by `tests/test_<name>.fg` files
+(1,310 lines of data), run by the shared
+harness. No Python launcher remains for
+these tests, and no selective-runner change
+was needed (the harness is already a core
+file, so extending it invalidates cached
+selective passes as intended). 158
+`tests/test_*.py` files remain.
+
+Converted: allocator, arena, and avec
+(the demo template: a demo run with exact
+stdout, checked only when the run
+succeeded, then fmt plus fmt --check in
+place on the stdlib module); mmap and
+mmap_grow32_fix (a program formatted with a
+temp file path, run with exact stdout,
+reject cases, and fmt in place on the demo;
+mmap_grow32_fix also keeps its
+emit-big32/emit-wasm reject gates);
+alias_sized_fix, struct_nested_fix, and
+nested_empty_fix (nested-array and alias
+regression programs run with exact stdout,
+nested_empty_fix with fragment-free reject
+cases); traits (a program built and run,
+build-reject cases, fmt checks, and
+big32/wasm gates); and opaques (the batch 9
+PROG/CASES template, unchanged entry point).
+These are the remaining safe small-template
+families outside the compiler-core, safety,
+performance, and effects-semantics test
+files, which are left for their own slices
+(defer, infer, never, unions, readonly,
+mut_params, move, drop, rc, weak, lifetime,
+and similar), outside the files needing the
+external big32 model (comptime_if,
+range_syntax, aliases, and similar), and
+outside checked_casts, sizedarrays, and
+sizedunif_fix, whose big32 gate check still
+fails identically in the Python originals,
+and cow, whose demo currently fails
+identically in the Python original
+(refcount() on a readonly array), so it
+converts once that demo passes again.
+
+The harness gains `mt_run_small` (+151 lines
+with its placeholder helper), preserving
+each file's checks as written rather than
+strengthening them to a common template.
+Results are checked only when the demo or
+program head succeeded, as in the
+originals' if/elif. arena keeps its
+exact-stdout cases under their exact names;
+avec and mmap keep their "<name> fails"
+checks with the bare case name in the
+failure list, where mmap_grow32_fix's fail
+cases keep their exact names in both;
+nested_empty_fix keeps its fragment-free
+reject cases; traits keeps its title line,
+its build-reject cases (full check name in
+the failure list), and its sequential fmt
+checks, which run even when the previous
+fmt step failed, where the other files nest
+fmt --check inside the fmt success. A
+"{path}" placeholder in the mmap programs
+is replaced with a scratch .bin path, as
+the originals formatted their temp path
+into the source. Check names, order, detail
+text, failure-list names, and the final
+`FAILED: [...]` / `ALL PASS` lines match
+the originals.
+
+70 checks across the batch. Verified: all
+10 converted tests PASS through the
+selective runner (4 partitions, separate
+caches, `ulimit -s 65536` for the hosted
+compiler's recursion). The Python
+originals of allocator, nested_empty_fix,
+and traits were also run alongside the
+conversions and PASS.
+
+Batch 10 limits, beyond the shared limits
+below: the mmap programs write their .bin
+file in the harness scratch directory under
+`tests/` where the originals used their
+temp directory; the alias_sized,
+struct_nested, and nested_empty originals'
+30-second child timeout becomes the
+harness's 60-second timeout; in-place fmt
+paths carry the harness repo root, which
+is the absolute root under the selective
+runner, as in the originals, but `.` when
+run by hand from the repo root without
+`QASIDA_TEST_ROOT`; arena's struct-field
+case detail and traits' fmt paths are as
+written except the fmt temp file name.
 
 ## Limits
 

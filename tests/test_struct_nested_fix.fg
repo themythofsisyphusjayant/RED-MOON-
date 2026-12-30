@@ -1,0 +1,86 @@
+// Regression test: nested arrays as struct fields.
+//
+// Fix-track gap: a struct field of type `[[int]]` (or
+// `[Point]`) failed in C with "unknown type name
+// 'ForgeArray_ForgeIntArray'". Collection was fine —
+// collect_nested_array_types already walks struct fields —
+// but ORDER was wrong: struct bodies hold array fields BY
+// VALUE, so their typedefs must precede the body, and the
+// old order emitted them after the bodies (the comment
+// claiming "arrays hold pointers, so they never force an
+// order" is wrong for array-typed fields). The fix emits
+// per-struct array typedefs, then nested array typedefs
+// innermost-first, right after all forward declarations
+// and before composite bodies; only the typedef lines
+// moved, the per-struct helpers still follow the bodies.
+// Residual, documented: enum payload structs with
+// nested-array payloads still need their typedef before
+// the enum section, which precedes this block.
+//
+// Converted from tests/test_struct_nested_fix.py (91 Python lines, deleted):
+// the same demo/program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// small-template entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_struct_nested_fix.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_struct_nested_fix() -> bool {
+    return mt_run_small(
+        "struct_nested_fix", "",
+        "struct Point {\n"
+        + "  x: int;\n"
+        + "  y: int;\n"
+        + "}\n"
+        + "struct S {\n"
+        + "  vals: [[int]];\n"
+        + "  pts: [Point];\n"
+        + "  flat: [int];\n"
+        + "}\n"
+        + "struct T {\n"
+        + "  s: S;\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  let p = Point { x: 3, y: 4 };\n"
+        + "  let s = S { vals: [[1, 2], [3]], pts: [p], flat: [7] };\n"
+        + "  println(len(s.vals));\n"
+        + "  println(len(s.vals[0]));\n"
+        + "  println(s.vals[1][0]);\n"
+        + "  println(len(s.pts));\n"
+        + "  println(s.pts[0].x);\n"
+        + "  println(s.flat[0]);\n"
+        + "  let t = T { s: s };\n"
+        + "  println(len(t.s.vals));\n"
+        + "}\n",
+        "2\n"
+        + "2\n"
+        + "3\n"
+        + "1\n"
+        + "3\n"
+        + "7\n"
+        + "2\n",
+        "struct nested runs", "struct nested results",
+        "", "s.fg", 2,
+        [],
+        [],
+        [],
+        [],
+        [],
+        "", "f.fg", 0,
+        [],
+        [],
+        [],
+        [],
+        [],
+        true);
+}
+
+fn main() -> int {
+    if test_struct_nested_fix() { return 0; }
+    return 1;
+}

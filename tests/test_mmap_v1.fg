@@ -1,0 +1,90 @@
+// Top-500 #31: memory-mapped files v1
+// (tests/test_mmap_v1.fg). A runtime mmap table:
+// mmap_open maps a file, mmap_get reads bytes through
+// the mapping, mmap_set writes through into the file
+// itself, mmap_close munmaps. Native-only in v1;
+// big32 and WASM reject mmap programs.
+//
+// Converted from tests/test_mmap_v1.py (105 Python lines, deleted):
+// the same demo/program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// small-template entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_mmap_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_mmap_v1() -> bool {
+    return mt_run_small(
+        "mmap_v1", "",
+        "fn main() {\n"
+        + "  let path = \"{path}\";\n"
+        + "  let ok = write_bytes(path, [72, 101, 108, 108, 111]);\n"
+        + "  let m = mmap_open(path);\n"
+        + "  println(mmap_get(m, 0));\n"
+        + "  println(mmap_get(m, 4));\n"
+        + "  mmap_set(m, 0, 74);\n"
+        + "  mmap_close(m);\n"
+        + "  let back = read_bytes(path);\n"
+        + "  println(back[0]);\n"
+        + "}\n",
+        "72\n"
+        + "111\n"
+        + "74\n",
+        "mmap demo runs", "mmap results",
+        "", "d.fg", 2,
+        [
+        "mmap_open missing file",
+        "mmap_get out of bounds",
+        "mmap_close twice"
+    ],
+        [
+        "fn main() {\n"
+            + "  let m = mmap_open(\"/tmp/qasida_mmap_nope.bin\");\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let path = \"{path}\";\n"
+            + "  let ok = write_bytes(path, [1, 2]);\n"
+            + "  let m = mmap_open(path);\n"
+            + "  println(mmap_get(m, 5));\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let path = \"{path}\";\n"
+            + "  let ok = write_bytes(path, [1, 2]);\n"
+            + "  let m = mmap_open(path);\n"
+            + "  mmap_close(m);\n"
+            + "  mmap_close(m);\n"
+            + "}\n"
+    ],
+        [
+        "mmap: cannot open file",
+        "mmap index out of bounds",
+        "mmap: already closed"
+    ],
+        [
+        3,
+        3,
+        3
+    ],
+        [
+        "c.fg",
+        "c.fg",
+        "c.fg"
+    ],
+        "examples/mmap_demo.fg", "f.fg", 1,
+        [],
+        [],
+        [],
+        [],
+        [],
+        false);
+}
+
+fn main() -> int {
+    if test_mmap_v1() { return 0; }
+    return 1;
+}
