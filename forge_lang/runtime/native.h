@@ -679,7 +679,7 @@ static char *forge_copy_str(const char *s) {
     size_t n = strlen(s);
     char *p = forge_str_new_cap((long long)n, (long long)n);
     memcpy(p, s, n + 1);
-    forge_str_allocs++;
+    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
     return p;
 }
 
@@ -697,7 +697,7 @@ static void forge_free_str(char *p) {
             memset(p, 0, (size_t)ah->len + 1);
             memset((char *)ah - sizeof(void *), 0,
                    sizeof(void *) + sizeof(ForgeStrHdr));
-            forge_str_frees++;
+            __atomic_add_fetch(&forge_str_frees, 1, __ATOMIC_RELAXED);
             if (__atomic_sub_fetch(&ar->live, 1, __ATOMIC_ACQ_REL) == 0) {
                 memset(ar, 0, (size_t)ar->total);
                 free(ar);
@@ -724,7 +724,7 @@ static void forge_free_str(char *p) {
         } else {
             free(h);
         }
-        forge_str_frees++;
+        __atomic_add_fetch(&forge_str_frees, 1, __ATOMIC_RELAXED);
     }
 }
 
@@ -733,7 +733,7 @@ static char *forge_str_at(const char *s, long long i) {
     if (i < 0 || i >= n) forge_fail("string index out of bounds", FORGE_FAIL_BOUNDS);
     char *p = forge_str_new_cap(1, 1);
     p[0] = s[i];
-    forge_str_allocs++;
+    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
     return p;
 }
 
@@ -742,7 +742,7 @@ static char *forge_str_at_loc(const char *s, long long i, const char *file, int 
     if (i < 0 || i >= n) forge_fail_oob_loc("string", i, n, file, line);
     char *p = forge_str_new_cap(1, 1);
     p[0] = s[i];
-    forge_str_allocs++;
+    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
     return p;
 }
 
@@ -753,14 +753,14 @@ static char *forge_str_at_loc_hdr(const char *s, long long i, const char *file, 
     if (i < 0 || i >= n) forge_fail_oob_loc("string", i, n, file, line);
     char *p = forge_str_new_cap(1, 1);
     p[0] = s[i];
-    forge_str_allocs++;
+    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
     return p;
 }
 
 static char *forge_str_at_fast(const char *s, long long i) {
     char *p = forge_str_new_cap(1, 1);
     p[0] = s[i];
-    forge_str_allocs++;
+    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
     return p;
 }
 
@@ -1699,7 +1699,7 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
        counted exactly one string allocation per split (the
        final piece's forge_copy_str); frees still count per
        piece, as before. */
-    forge_str_allocs++;
+    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
     return out;
 }
 
@@ -2098,6 +2098,425 @@ static bool forge_det_gate_end(void) {
     pthread_cond_broadcast(&forge_det_cv);
     pthread_mutex_unlock(&forge_det_mu);
     return was;
+}
+
+/* Typed workers + typed/string channels. spawn_task runs a
+   typed function on a thread; its return value (any payload
+   type the checker admits: scalar, str, struct, array) is
+   copied bytewise into a heap result slot, and join_task
+   blocks on the slot, copies the value out, and consumes
+   the slot. Ownership of heap fields inside the value moves
+   with the bytes: the worker's fresh return value is owned
+   by the slot until join hands it to the joiner. A worker
+   that fail()s unwinds through pthread_exit; the generated
+   wrapper's cleanup handler marks the slot panicked so
+   join_task traps instead of hanging. Task threads register
+   in forge_threads, so an enclosing scope (or main) joins
+   them like spawn threads. tchan is the same bytewise-slot
+   idea as a bounded blocking queue with a fixed element
+   size; schan is the str specialisation over an int handle
+   (send copies, recv transfers ownership). Stale, freed, or
+   wrong-kind handles trap; freeing a channel while another
+   thread may still use it is a program error. */
+#define FORGE_TASK_CAP 256
+#define FORGE_SCHAN_CAP 256
+#define FORGE_TCHAN_CAP 256
+#define FORGE_TASK_TAG 0xB00000LL
+#define FORGE_SCHAN_TAG 0xD00000LL
+#define FORGE_TCHAN_TAG 0xE00000LL
+typedef struct { long long handle; long long arg; } ForgeTaskArg;
+typedef struct {
+    int live;
+    int state; /* 0 running, 1 done, 2 panicked */
+    void *result;
+    size_t size;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+} ForgeTaskSlot;
+static ForgeTaskSlot forge_tasks[FORGE_TASK_CAP];
+static pthread_mutex_t forge_thread_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static ForgeTaskSlot *forge_task_slot(long long h) {
+    long long idx = h - FORGE_TASK_TAG;
+    if (idx < 0 || idx >= FORGE_TASK_CAP || !forge_tasks[idx].live)
+        forge_fail("worker handle is not live (already joined or "
+                   "wrong kind)", FORGE_FAIL_OTHER);
+    return &forge_tasks[idx];
+}
+static long long forge_task_new(size_t size) {
+    pthread_mutex_lock(&forge_registry_mu);
+    for (long long i = 0; i < FORGE_TASK_CAP; i++) {
+        if (!forge_tasks[i].live) {
+            ForgeTaskSlot *s = &forge_tasks[i];
+            s->result = malloc(size ? size : 1);
+            if (!s->result) {
+                pthread_mutex_unlock(&forge_registry_mu);
+                forge_fail("out of memory", FORGE_FAIL_OOM);
+            }
+            s->size = size; s->state = 0; s->live = 1;
+            pthread_mutex_init(&s->mu, NULL);
+            pthread_cond_init(&s->cv, NULL);
+            pthread_mutex_unlock(&forge_registry_mu);
+            return FORGE_TASK_TAG + i;
+        }
+    }
+    pthread_mutex_unlock(&forge_registry_mu);
+    forge_fail("too many live workers (max 256)", FORGE_FAIL_OOM);
+}
+static long long forge_task_start(long long h,
+                                  void *(*fn)(void *),
+                                  long long arg) {
+    ForgeTaskArg *a = (ForgeTaskArg *)malloc(sizeof(ForgeTaskArg));
+    if (!a) forge_fail("out of memory", FORGE_FAIL_OOM);
+    a->handle = h; a->arg = arg;
+    pthread_t t;
+    if (pthread_create(&t, NULL, fn, a) != 0)
+        forge_fail("could not start worker thread", FORGE_FAIL_OTHER);
+    pthread_mutex_lock(&forge_thread_mu);
+    if (forge_thread_count < 1024)
+        forge_threads[forge_thread_count++] = t;
+    else
+        pthread_detach(t);
+    pthread_mutex_unlock(&forge_thread_mu);
+    return h;
+}
+static void forge_task_complete(long long h, const void *value,
+                                size_t size) {
+    ForgeTaskSlot *s = forge_task_slot(h);
+    pthread_mutex_lock(&s->mu);
+    memcpy(s->result, value, size);
+    s->state = 1;
+    pthread_cond_broadcast(&s->cv);
+    pthread_mutex_unlock(&s->mu);
+}
+static void forge_task_panicked(void *hp) {
+    long long h = (long long)(intptr_t)hp;
+    long long idx = h - FORGE_TASK_TAG;
+    if (idx < 0 || idx >= FORGE_TASK_CAP || !forge_tasks[idx].live)
+        return;
+    ForgeTaskSlot *s = &forge_tasks[idx];
+    pthread_mutex_lock(&s->mu);
+    if (s->state == 0) s->state = 2;
+    pthread_cond_broadcast(&s->cv);
+    pthread_mutex_unlock(&s->mu);
+}
+static bool forge_task_done(long long h) {
+    ForgeTaskSlot *s = forge_task_slot(h);
+    pthread_mutex_lock(&s->mu);
+    bool done = s->state != 0;
+    pthread_mutex_unlock(&s->mu);
+    return done;
+}
+static void forge_task_join(long long h, void *out, size_t size) {
+    ForgeTaskSlot *s = forge_task_slot(h);
+    pthread_mutex_lock(&s->mu);
+    while (s->state == 0)
+        pthread_cond_wait(&s->cv, &s->mu);
+    int state = s->state;
+    if (state == 1) memcpy(out, s->result, size);
+    pthread_mutex_unlock(&s->mu);
+    pthread_mutex_lock(&forge_registry_mu);
+    s->live = 0;
+    free(s->result); s->result = NULL;
+    pthread_mutex_destroy(&s->mu);
+    pthread_cond_destroy(&s->cv);
+    pthread_mutex_unlock(&forge_registry_mu);
+    if (state == 2)
+        forge_fail("join_task: worker panicked (fail() in worker)",
+                   FORGE_FAIL_OTHER);
+}
+
+typedef struct {
+    char **buf;
+    long long cap, head, len;
+    int closed, live;
+    pthread_mutex_t mu;
+    pthread_cond_t not_full, not_empty;
+} ForgeSChan;
+static ForgeSChan forge_schans[FORGE_SCHAN_CAP];
+static ForgeSChan *forge_schan(long long h) {
+    long long idx = h - FORGE_SCHAN_TAG;
+    if (idx < 0 || idx >= FORGE_SCHAN_CAP || !forge_schans[idx].live)
+        forge_fail("string channel handle is not live (freed or "
+                   "wrong kind)", FORGE_FAIL_OTHER);
+    return &forge_schans[idx];
+}
+static long long forge_schan_new(long long cap) {
+    if (cap < 1)
+        forge_fail("schan_new capacity must be at least 1",
+                   FORGE_FAIL_OTHER);
+    pthread_mutex_lock(&forge_registry_mu);
+    for (long long i = 0; i < FORGE_SCHAN_CAP; i++) {
+        if (!forge_schans[i].live) {
+            ForgeSChan *c = &forge_schans[i];
+            c->buf = (char **)malloc((size_t)cap * sizeof(char *));
+            if (!c->buf) {
+                pthread_mutex_unlock(&forge_registry_mu);
+                forge_fail("out of memory", FORGE_FAIL_OOM);
+            }
+            c->cap = cap; c->head = 0; c->len = 0;
+            c->closed = 0; c->live = 1;
+            pthread_mutex_init(&c->mu, NULL);
+            pthread_cond_init(&c->not_full, NULL);
+            pthread_cond_init(&c->not_empty, NULL);
+            pthread_mutex_unlock(&forge_registry_mu);
+            return FORGE_SCHAN_TAG + i;
+        }
+    }
+    pthread_mutex_unlock(&forge_registry_mu);
+    forge_fail("too many live string channels (max 256)",
+               FORGE_FAIL_OOM);
+}
+static bool forge_schan_send(long long h, const char *v) {
+    ForgeSChan *c = forge_schan(h);
+    char *copy = forge_copy_str(v);
+    pthread_mutex_lock(&c->mu);
+    while (c->len == c->cap && !c->closed)
+        pthread_cond_wait(&c->not_full, &c->mu);
+    if (c->closed) {
+        pthread_mutex_unlock(&c->mu);
+        forge_free_str(copy);
+        return false;
+    }
+    c->buf[(c->head + c->len) % c->cap] = copy;
+    c->len++;
+    pthread_cond_signal(&c->not_empty);
+    pthread_mutex_unlock(&c->mu);
+    return true;
+}
+static bool forge_schan_try_send(long long h, const char *v) {
+    ForgeSChan *c = forge_schan(h);
+    pthread_mutex_lock(&c->mu);
+    if (c->closed || c->len == c->cap) {
+        pthread_mutex_unlock(&c->mu);
+        return false;
+    }
+    c->buf[(c->head + c->len) % c->cap] = forge_copy_str(v);
+    c->len++;
+    pthread_cond_signal(&c->not_empty);
+    pthread_mutex_unlock(&c->mu);
+    return true;
+}
+static char *forge_schan_recv(long long h) {
+    ForgeSChan *c = forge_schan(h);
+    pthread_mutex_lock(&c->mu);
+    while (c->len == 0 && !c->closed)
+        pthread_cond_wait(&c->not_empty, &c->mu);
+    if (c->len == 0) {
+        pthread_mutex_unlock(&c->mu);
+        forge_fail("schan_recv on a closed, drained channel",
+                   FORGE_FAIL_OTHER);
+    }
+    char *v = c->buf[c->head];
+    c->head = (c->head + 1) % c->cap;
+    c->len--;
+    pthread_cond_signal(&c->not_full);
+    pthread_mutex_unlock(&c->mu);
+    return v;
+}
+static ForgeStrArray forge_schan_try_recv(long long h) {
+    ForgeSChan *c = forge_schan(h);
+    ForgeStrArray a;
+    a.len = 0; a.cap = 1; a.ref = forge_arr_ref_new();
+    a.data = (char **)malloc(sizeof(char *));
+    if (!a.data) forge_fail("out of memory", FORGE_FAIL_OOM);
+    pthread_mutex_lock(&c->mu);
+    if (c->len > 0) {
+        a.data[0] = c->buf[c->head];
+        c->head = (c->head + 1) % c->cap;
+        c->len--;
+        a.len = 1;
+        pthread_cond_signal(&c->not_full);
+    }
+    pthread_mutex_unlock(&c->mu);
+    return a;
+}
+static bool forge_schan_close(long long h) {
+    ForgeSChan *c = forge_schan(h);
+    pthread_mutex_lock(&c->mu);
+    bool first = !c->closed;
+    c->closed = 1;
+    pthread_cond_broadcast(&c->not_full);
+    pthread_cond_broadcast(&c->not_empty);
+    pthread_mutex_unlock(&c->mu);
+    return first;
+}
+static long long forge_schan_len(long long h) {
+    ForgeSChan *c = forge_schan(h);
+    pthread_mutex_lock(&c->mu);
+    long long n = c->len;
+    pthread_mutex_unlock(&c->mu);
+    return n;
+}
+static bool forge_schan_free(long long h) {
+    long long idx = h - FORGE_SCHAN_TAG;
+    pthread_mutex_lock(&forge_registry_mu);
+    bool ok = idx >= 0 && idx < FORGE_SCHAN_CAP
+              && forge_schans[idx].live;
+    if (ok) {
+        ForgeSChan *c = &forge_schans[idx];
+        c->live = 0;
+        for (long long i = 0; i < c->len; i++)
+            forge_free_str(c->buf[(c->head + i) % c->cap]);
+        free(c->buf); c->buf = NULL;
+        pthread_mutex_destroy(&c->mu);
+        pthread_cond_destroy(&c->not_full);
+        pthread_cond_destroy(&c->not_empty);
+    }
+    pthread_mutex_unlock(&forge_registry_mu);
+    return ok;
+}
+
+typedef struct {
+    unsigned char *buf;
+    size_t elem;
+    long long cap, head, len;
+    int closed, live;
+    pthread_mutex_t mu;
+    pthread_cond_t not_full, not_empty;
+} ForgeTChan;
+static ForgeTChan forge_tchans[FORGE_TCHAN_CAP];
+static ForgeTChan *forge_tchan(long long h) {
+    long long idx = h - FORGE_TCHAN_TAG;
+    if (idx < 0 || idx >= FORGE_TCHAN_CAP || !forge_tchans[idx].live)
+        forge_fail("typed channel handle is not live (freed or "
+                   "wrong kind)", FORGE_FAIL_OTHER);
+    return &forge_tchans[idx];
+}
+static long long forge_tchan_new(long long cap, size_t elem) {
+    if (cap < 1)
+        forge_fail("tchan_new capacity must be at least 1",
+                   FORGE_FAIL_OTHER);
+    pthread_mutex_lock(&forge_registry_mu);
+    for (long long i = 0; i < FORGE_TCHAN_CAP; i++) {
+        if (!forge_tchans[i].live) {
+            ForgeTChan *c = &forge_tchans[i];
+            c->buf = (unsigned char *)malloc((size_t)cap * elem);
+            if (!c->buf) {
+                pthread_mutex_unlock(&forge_registry_mu);
+                forge_fail("out of memory", FORGE_FAIL_OOM);
+            }
+            c->elem = elem;
+            c->cap = cap; c->head = 0; c->len = 0;
+            c->closed = 0; c->live = 1;
+            pthread_mutex_init(&c->mu, NULL);
+            pthread_cond_init(&c->not_full, NULL);
+            pthread_cond_init(&c->not_empty, NULL);
+            pthread_mutex_unlock(&forge_registry_mu);
+            return FORGE_TCHAN_TAG + i;
+        }
+    }
+    pthread_mutex_unlock(&forge_registry_mu);
+    forge_fail("too many live typed channels (max 256)",
+               FORGE_FAIL_OOM);
+}
+static bool forge_tchan_send(long long h, const void *v, size_t elem) {
+    ForgeTChan *c = forge_tchan(h);
+    if (elem != c->elem)
+        forge_fail("typed channel element size mismatch",
+                   FORGE_FAIL_OTHER);
+    pthread_mutex_lock(&c->mu);
+    while (c->len == c->cap && !c->closed)
+        pthread_cond_wait(&c->not_full, &c->mu);
+    if (c->closed) { pthread_mutex_unlock(&c->mu); return false; }
+    memcpy(c->buf + (size_t)((c->head + c->len) % c->cap) * elem,
+           v, elem);
+    c->len++;
+    pthread_cond_signal(&c->not_empty);
+    pthread_mutex_unlock(&c->mu);
+    return true;
+}
+static bool forge_tchan_try_send(long long h, const void *v,
+                                 size_t elem) {
+    ForgeTChan *c = forge_tchan(h);
+    if (elem != c->elem)
+        forge_fail("typed channel element size mismatch",
+                   FORGE_FAIL_OTHER);
+    pthread_mutex_lock(&c->mu);
+    if (c->closed || c->len == c->cap) {
+        pthread_mutex_unlock(&c->mu);
+        return false;
+    }
+    memcpy(c->buf + (size_t)((c->head + c->len) % c->cap) * elem,
+           v, elem);
+    c->len++;
+    pthread_cond_signal(&c->not_empty);
+    pthread_mutex_unlock(&c->mu);
+    return true;
+}
+static void forge_tchan_recv(long long h, void *out, size_t elem) {
+    ForgeTChan *c = forge_tchan(h);
+    if (elem != c->elem)
+        forge_fail("typed channel element size mismatch",
+                   FORGE_FAIL_OTHER);
+    pthread_mutex_lock(&c->mu);
+    while (c->len == 0 && !c->closed)
+        pthread_cond_wait(&c->not_empty, &c->mu);
+    if (c->len == 0) {
+        pthread_mutex_unlock(&c->mu);
+        forge_fail("tchan_recv on a closed, drained channel",
+                   FORGE_FAIL_OTHER);
+    }
+    memcpy(out, c->buf + (size_t)c->head * elem, elem);
+    c->head = (c->head + 1) % c->cap;
+    c->len--;
+    pthread_cond_signal(&c->not_full);
+    pthread_mutex_unlock(&c->mu);
+}
+static bool forge_tchan_try_recv(long long h, void *out, size_t elem) {
+    ForgeTChan *c = forge_tchan(h);
+    if (elem != c->elem)
+        forge_fail("typed channel element size mismatch",
+                   FORGE_FAIL_OTHER);
+    pthread_mutex_lock(&c->mu);
+    if (c->len == 0) {
+        pthread_mutex_unlock(&c->mu);
+        return false;
+    }
+    memcpy(out, c->buf + (size_t)c->head * elem, elem);
+    c->head = (c->head + 1) % c->cap;
+    c->len--;
+    pthread_cond_signal(&c->not_full);
+    pthread_mutex_unlock(&c->mu);
+    return true;
+}
+static bool forge_tchan_close(long long h) {
+    ForgeTChan *c = forge_tchan(h);
+    pthread_mutex_lock(&c->mu);
+    bool first = !c->closed;
+    c->closed = 1;
+    pthread_cond_broadcast(&c->not_full);
+    pthread_cond_broadcast(&c->not_empty);
+    pthread_mutex_unlock(&c->mu);
+    return first;
+}
+static long long forge_tchan_len(long long h) {
+    ForgeTChan *c = forge_tchan(h);
+    pthread_mutex_lock(&c->mu);
+    long long n = c->len;
+    pthread_mutex_unlock(&c->mu);
+    return n;
+}
+static bool forge_tchan_live(long long h) {
+    long long idx = h - FORGE_TCHAN_TAG;
+    return idx >= 0 && idx < FORGE_TCHAN_CAP
+           && forge_tchans[idx].live;
+}
+static bool forge_tchan_free(long long h) {
+    long long idx = h - FORGE_TCHAN_TAG;
+    pthread_mutex_lock(&forge_registry_mu);
+    bool ok = idx >= 0 && idx < FORGE_TCHAN_CAP
+              && forge_tchans[idx].live;
+    if (ok) {
+        ForgeTChan *c = &forge_tchans[idx];
+        c->live = 0;
+        free(c->buf); c->buf = NULL;
+        pthread_mutex_destroy(&c->mu);
+        pthread_cond_destroy(&c->not_full);
+        pthread_cond_destroy(&c->not_empty);
+    }
+    pthread_mutex_unlock(&forge_registry_mu);
+    return ok;
 }
 
 /* HTTPS proxy (CONNECT) support, native backend only.

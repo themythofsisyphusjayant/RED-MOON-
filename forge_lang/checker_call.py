@@ -14,7 +14,7 @@ from .errors import ForgeError
 from .fntypes import fn_parts, is_fn_type
 from .generics import contains_type_param, substitute_type, unify
 from .opaques import is_opaque_type
-from .readonly import strip_mut
+from .readonly import is_readonly, strip_mut
 from .sizedarrays import is_sized_array, sized_len
 
 
@@ -76,7 +76,8 @@ class CheckerCallMixin:
                 "clock_micros", "panicked_tasks", "last_errno", "try_read_file", "try_read_bytes", "args", "parallel_dot", "parallel_matmul",
                 "mkdir", "readdir", "try_readdir", "rename", "symlink", "readlink", "try_readlink", "chmod", "chown", "stat_mode", "stat_uid", "stat_gid", "is_dir", "str_compare",
                 "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs", "run_command",
-                "atomic_new", "atomic_load", "atomic_store", "atomic_fetch_add", "atomic_cas", "atomic_free", "chan_new", "chan_send", "chan_try_send", "chan_recv", "chan_try_recv", "chan_close", "chan_len", "chan_free", "det_gate_begin", "det_yield", "det_gate_end"):
+                "atomic_new", "atomic_load", "atomic_store", "atomic_fetch_add", "atomic_cas", "atomic_free", "chan_new", "chan_send", "chan_try_send", "chan_recv", "chan_try_recv", "chan_close", "chan_len", "chan_free", "det_gate_begin", "det_yield", "det_gate_end",
+                "spawn_task", "join_task", "task_done", "schan_new", "schan_send", "schan_try_send", "schan_recv", "schan_try_recv", "schan_close", "schan_len", "schan_free", "tchan_new", "tchan_send", "tchan_try_send", "tchan_recv", "tchan_try_recv", "tchan_close", "tchan_len", "tchan_free"):
             raise ForgeError(f"'{call.name}' needs the hosted runtime "
                              f"(not in freestanding v1)",
                              call.line, call.col)
@@ -352,6 +353,190 @@ class CheckerCallMixin:
                 f"{call.name}() takes {arity} int argument(s)",
                 call.line, call.col)
         return ret
+
+# Typed workers / typed channels / string channels.
+    # spawn_task(f, arg) -> Worker<R>, join_task(w) -> R,
+    # tchan_new(cap, proto) -> TChan<T> and friends; the
+    # Worker/TChan structs come from stdlib/workers.fg, so the
+    # program must import it (the try_call/Result precedent).
+    # The payload type is stamped on call.concrete_type for
+    # codegen (element size, wrapper return type).
+    def _payload_ok(self, t):
+        if is_readonly(t):
+            return False
+        if t in ("int", "float", "bool", "str"):
+            return True
+        if t.startswith("[") and t.endswith("]") \
+                and not is_sized_array(t):
+            return self._payload_ok(t[1:-1])
+        return self.struct_fields_for(t) is not None
+
+    def _register_handle_struct(self, call, base, payload):
+        t = f"{base}<{payload}>"
+        fields = self.struct_fields_for(t)
+        if fields is None or fields.get("handle") != "int" \
+                or len(fields) != 1:
+            raise ForgeError(
+                f"{call.name}() needs {base}<T> with an int handle "
+                f"field (import \"workers.fg\")",
+                call.line, call.col)
+        self.struct_instantiations[t] = fields
+        return t
+
+    def _handle_payload(self, call, t, base):
+        prefix = base + "<"
+        if not (t.startswith(prefix) and t.endswith(">")):
+            raise ForgeError(
+                f"{call.name}() takes a {base}<T> value, got {t}",
+                call.line, call.col)
+        payload = t[len(prefix):-1]
+        if not self._payload_ok(payload):
+            raise ForgeError(
+                f"{call.name}() payload type {payload} is not "
+                f"supported in v1 (int, float, bool, str, struct "
+                f"or array of those)",
+                call.line, call.col)
+        self._register_handle_struct(call, base, payload)
+        return payload
+
+    def _check_call_spawn_task(self, call):
+        if len(call.args) not in (1, 2):
+            raise ForgeError(
+                "spawn_task() takes a bare function name and 0 or 1 "
+                "int argument", call.line, call.col)
+        callee = call.args[0]
+        if not isinstance(callee, A.Var) \
+                or any(callee.name in scope for scope in self.scopes) \
+                or callee.name not in self.funcs:
+            raise ForgeError(
+                "spawn_task() takes a bare function name (not a "
+                "closure, fn-typed variable, or method)",
+                call.line, call.col)
+        if callee.name in self.overload_groups:
+            raise ForgeError(
+                f"spawn_task() callee '{callee.name}' is overloaded; "
+                f"spawn_task of an overloaded function is not "
+                f"supported in v1", call.line, call.col)
+        fn = self.funcs[callee.name]
+        if getattr(fn, "is_extern", False) \
+                or getattr(fn, "type_params", None):
+            raise ForgeError(
+                f"spawn_task() callee '{callee.name}' must be a "
+                f"plain Qasida function (not extern or generic) "
+                f"in v1", call.line, call.col)
+        if len(fn.params) != len(call.args) - 1:
+            raise ForgeError(
+                f"spawn_task() callee '{callee.name}' takes "
+                f"{len(fn.params)} argument(s), got "
+                f"{len(call.args) - 1}", call.line, call.col)
+        if fn.params and strip_mut(fn.params[0][1]) != "int":
+            raise ForgeError(
+                f"spawn_task() callee '{callee.name}' parameter "
+                f"must be int, got {fn.params[0][1]}",
+                call.line, call.col)
+        if len(call.args) == 2 \
+                and self.check_expr(call.args[1]) != "int":
+            raise ForgeError(
+                "spawn_task() argument must be int",
+                call.line, call.col)
+        if not self._payload_ok(fn.ret):
+            raise ForgeError(
+                f"spawn_task() callee '{callee.name}' returns "
+                f"{fn.ret}; a typed worker must return int, float, "
+                f"bool, str, a struct, or an array of those",
+                call.line, call.col)
+        # Stamp the bare fn name as a fn value so codegen and
+        # reachability see the callee, like try_call.
+        self.check_expr(callee)
+        call.concrete_type = self._register_handle_struct(
+            call, "Worker", fn.ret)
+        return call.concrete_type
+
+    def _check_call_join_task(self, call):
+        if len(call.args) != 1:
+            raise ForgeError(
+                f"{call.name}() takes exactly one Worker<T> "
+                f"argument", call.line, call.col)
+        t = self.check_expr(call.args[0])
+        payload = self._handle_payload(call, t, "Worker")
+        call.concrete_type = payload \
+            if call.name == "join_task" else "bool"
+        return call.concrete_type
+
+    _SCHAN_SIG: ClassVar[dict[str, tuple[list[str], str]]] = {
+        "schan_new": (["int"], "int"),
+        "schan_send": (["int", "str"], "bool"),
+        "schan_try_send": (["int", "str"], "bool"),
+        "schan_recv": (["int"], "str"),
+        "schan_try_recv": (["int"], "[str]"),
+        "schan_close": (["int"], "bool"),
+        "schan_len": (["int"], "int"),
+        "schan_free": (["int"], "bool"),
+    }
+
+    def _check_call_schan(self, call):
+        params, ret = self._SCHAN_SIG[call.name]
+        if len(call.args) != len(params) or any(
+                self.check_expr(a) != p
+                for a, p in zip(call.args, params, strict=True)):
+            raise ForgeError(
+                f"{call.name}() takes ({', '.join(params)})",
+                call.line, call.col)
+        return ret
+
+    def _check_call_tchan_new(self, call):
+        if len(call.args) != 2 \
+                or self.check_expr(call.args[0]) != "int":
+            raise ForgeError(
+                "tchan_new() takes (cap: int, proto: T); proto is "
+                "a type witness and is never queued",
+                call.line, call.col)
+        payload = self.check_expr(call.args[1])
+        if not self._payload_ok(payload):
+            raise ForgeError(
+                f"tchan_new() payload type {payload} is not "
+                f"supported in v1 (int, float, bool, str, struct "
+                f"or array of those)", call.line, call.col)
+        call.concrete_type = self._register_handle_struct(
+            call, "TChan", payload)
+        return call.concrete_type
+
+    def _check_call_tchan_send(self, call):
+        if len(call.args) != 2:
+            raise ForgeError(
+                f"{call.name}() takes (channel: TChan<T>, value: T)",
+                call.line, call.col)
+        payload = self._handle_payload(
+            call, self.check_expr(call.args[0]), "TChan")
+        vt = self.check_expr(call.args[1])
+        if vt != payload:
+            raise ForgeError(
+                f"{call.name}() value must be {payload}, got {vt}",
+                call.line, call.col)
+        call.concrete_type = "bool"
+        return "bool"
+
+    def _check_call_tchan_recv(self, call):
+        if len(call.args) != 1:
+            raise ForgeError(
+                f"{call.name}() takes exactly one TChan<T> argument",
+                call.line, call.col)
+        payload = self._handle_payload(
+            call, self.check_expr(call.args[0]), "TChan")
+        call.concrete_type = payload \
+            if call.name == "tchan_recv" else f"[{payload}]"
+        return call.concrete_type
+
+    def _check_call_tchan_misc(self, call):
+        if len(call.args) != 1:
+            raise ForgeError(
+                f"{call.name}() takes exactly one TChan<T> argument",
+                call.line, call.col)
+        self._handle_payload(
+            call, self.check_expr(call.args[0]), "TChan")
+        call.concrete_type = "int" \
+            if call.name == "tchan_len" else "bool"
+        return call.concrete_type
 
     def _check_call_parallel_dot(self, call):
         if len(call.args) != 2 or self.check_expr(call.args[0]) != "[float]" or self.check_expr(call.args[1]) != "[float]":
@@ -1263,6 +1448,25 @@ _CALL_BUILTIN_HANDLERS = {
     "det_gate_begin": CheckerCallMixin._check_call_concurrency,
     "det_yield": CheckerCallMixin._check_call_concurrency,
     "det_gate_end": CheckerCallMixin._check_call_concurrency,
+    "schan_free": CheckerCallMixin._check_call_schan,
+    "schan_len": CheckerCallMixin._check_call_schan,
+    "schan_close": CheckerCallMixin._check_call_schan,
+    "schan_try_recv": CheckerCallMixin._check_call_schan,
+    "schan_recv": CheckerCallMixin._check_call_schan,
+    "schan_try_send": CheckerCallMixin._check_call_schan,
+    "schan_send": CheckerCallMixin._check_call_schan,
+    "schan_new": CheckerCallMixin._check_call_schan,
+    "tchan_free": CheckerCallMixin._check_call_tchan_misc,
+    "tchan_len": CheckerCallMixin._check_call_tchan_misc,
+    "tchan_close": CheckerCallMixin._check_call_tchan_misc,
+    "tchan_try_recv": CheckerCallMixin._check_call_tchan_recv,
+    "tchan_recv": CheckerCallMixin._check_call_tchan_recv,
+    "tchan_try_send": CheckerCallMixin._check_call_tchan_send,
+    "tchan_send": CheckerCallMixin._check_call_tchan_send,
+    "tchan_new": CheckerCallMixin._check_call_tchan_new,
+    "task_done": CheckerCallMixin._check_call_join_task,
+    "join_task": CheckerCallMixin._check_call_join_task,
+    "spawn_task": CheckerCallMixin._check_call_spawn_task,
     "parallel_matmul": CheckerCallMixin._check_call_parallel_matmul,
     "sqrt": CheckerCallMixin._check_call_sqrt,
     "exp": CheckerCallMixin._check_call_sqrt,

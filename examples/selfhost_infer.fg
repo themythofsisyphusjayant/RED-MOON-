@@ -2946,7 +2946,7 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
             h = infer_walk_expr(h, e.kids[i]);
             i = i + 1;
         }
-        if e.name == "len" || e.name == "char_at" || e.name == "clock_micros" || e.name == "panicked_tasks" || e.name == "last_errno" || e.name == "abs" || e.name == "parse_int" || e.name == "run_command" || e.name == "run_command_argv" || e.name == "alloc_count" || e.name == "free_count" || e.name == "arr_alloc_count" || e.name == "arr_free_count" || e.name == "refcount" || e.name == "weak_new" || e.name == "mmap_open" || e.name == "mmap_get" || e.name == "mmap_grow" || e.name == "mmap_get32" || e.name == "peek32" || e.name == "csr_read" || e.name == "ecall" || e.name == "ecall3" || e.name == "sbi_call" || e.name == "sbi_last_value" || e.name == "wrapping_add" || e.name == "wrapping_sub" || e.name == "wrapping_mul" || e.name == "wrapping_neg" || e.name == "stat_mode" || e.name == "stat_uid" || e.name == "stat_gid" || e.name == "str_compare" || e.name == "atomic_new" || e.name == "atomic_load" || e.name == "atomic_store" || e.name == "atomic_fetch_add" || e.name == "chan_new" || e.name == "chan_recv" || e.name == "chan_len" || e.name == "det_yield" {
+        if e.name == "len" || e.name == "char_at" || e.name == "clock_micros" || e.name == "panicked_tasks" || e.name == "last_errno" || e.name == "abs" || e.name == "parse_int" || e.name == "run_command" || e.name == "run_command_argv" || e.name == "alloc_count" || e.name == "free_count" || e.name == "arr_alloc_count" || e.name == "arr_free_count" || e.name == "refcount" || e.name == "weak_new" || e.name == "mmap_open" || e.name == "mmap_get" || e.name == "mmap_grow" || e.name == "mmap_get32" || e.name == "peek32" || e.name == "csr_read" || e.name == "ecall" || e.name == "ecall3" || e.name == "sbi_call" || e.name == "sbi_last_value" || e.name == "wrapping_add" || e.name == "wrapping_sub" || e.name == "wrapping_mul" || e.name == "wrapping_neg" || e.name == "stat_mode" || e.name == "stat_uid" || e.name == "stat_gid" || e.name == "str_compare" || e.name == "atomic_new" || e.name == "atomic_load" || e.name == "atomic_store" || e.name == "atomic_fetch_add" || e.name == "chan_new" || e.name == "chan_recv" || e.name == "chan_len" || e.name == "det_yield" || e.name == "schan_new" || e.name == "schan_len" || e.name == "tchan_len" {
             return infer_set(h, e, "int");
         }
         if e.name == "weak_upgrade" {
@@ -2983,16 +2983,16 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
         if e.name == "fill" {
             return infer_set(h, e, "[" + infer_type_of(h, e.kids[1]) + "]");
         }
-        if e.name == "args" || e.name == "split" || e.name == "readdir" {
+        if e.name == "args" || e.name == "split" || e.name == "readdir" || e.name == "schan_try_recv" {
             return infer_set(h, e, "[str]");
         }
         if e.name == "sqrt" || e.name == "exp" || e.name == "log" || e.name == "sin" || e.name == "cos" || e.name == "tan" || e.name == "pow" || e.name == "parse_float" {
             return infer_set(h, e, "float");
         }
-        if e.name == "read_file" || e.name == "read_line" || e.name == "join" || e.name == "substr" || e.name == "trim" || e.name == "readlink" {
+        if e.name == "read_file" || e.name == "read_line" || e.name == "join" || e.name == "substr" || e.name == "trim" || e.name == "readlink" || e.name == "schan_recv" {
             return infer_set(h, e, "str");
         }
-        if e.name == "write_file" || e.name == "atomic_cas" || e.name == "atomic_free" || e.name == "chan_send" || e.name == "chan_try_send" || e.name == "chan_close" || e.name == "chan_free" || e.name == "det_gate_begin" || e.name == "det_gate_end" {
+        if e.name == "write_file" || e.name == "atomic_cas" || e.name == "atomic_free" || e.name == "chan_send" || e.name == "chan_try_send" || e.name == "chan_close" || e.name == "chan_free" || e.name == "det_gate_begin" || e.name == "det_gate_end" || e.name == "task_done" || e.name == "schan_send" || e.name == "schan_try_send" || e.name == "schan_close" || e.name == "schan_free" || e.name == "tchan_send" || e.name == "tchan_try_send" || e.name == "tchan_close" || e.name == "tchan_free" {
             return infer_set(h, e, "bool");
         }
         if e.name == "chan_try_recv" {
@@ -3025,6 +3025,34 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
         if e.name == "try_readlink" {
             // Filesystem slice: same as try_read_file above.
             return infer_set(h, e, "Result<str, int>");
+        }
+        if e.name == "spawn_task" {
+            // Typed worker: Worker<R> where R is the callee's
+            // return type (the try_call shape below).
+            let found: [str] = infer_fn_lookup(h, e.kids[0].name);
+            if found[0] == "1" {
+                return infer_set(h, e, "Worker<" + found[1] + ">");
+            }
+            return infer_set(h, e, "Worker<int>");
+        }
+        if e.name == "join_task" || e.name == "tchan_recv" {
+            let at: str = infer_type_of(h, e.kids[0]);
+            let args: [str] = generic_args(at);
+            if len(args) == 1 {
+                return infer_set(h, e, args[0]);
+            }
+            return infer_set(h, e, "int");
+        }
+        if e.name == "tchan_try_recv" {
+            let at: str = infer_type_of(h, e.kids[0]);
+            let args: [str] = generic_args(at);
+            if len(args) == 1 {
+                return infer_set(h, e, "[" + args[0] + "]");
+            }
+            return infer_set(h, e, "[int]");
+        }
+        if e.name == "tchan_new" {
+            return infer_set(h, e, "TChan<" + infer_type_of(h, e.kids[1]) + ">");
         }
         if e.name == "try_call" {
             // Top-500 #48: Result<R, str> where R is the callee's

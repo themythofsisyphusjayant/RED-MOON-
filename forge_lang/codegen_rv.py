@@ -2432,7 +2432,7 @@ class RVGen:
                     "readlink", "try_readlink", "chmod", "chown",
                     "stat_mode", "stat_uid", "stat_gid", "is_dir",
                     "str_compare",
-                    "atomic_new", "atomic_load", "atomic_store", "atomic_fetch_add", "atomic_cas", "atomic_free", "chan_new", "chan_send", "chan_try_send", "chan_recv", "chan_try_recv", "chan_close", "chan_len", "chan_free", "det_gate_begin", "det_yield", "det_gate_end"):
+                    "atomic_new", "atomic_load", "atomic_store", "atomic_fetch_add", "atomic_cas", "atomic_free", "chan_new", "chan_send", "chan_try_send", "chan_recv", "chan_try_recv", "chan_close", "chan_len", "chan_free", "det_gate_begin", "det_yield", "det_gate_end", "spawn_task", "join_task", "task_done", "schan_new", "schan_send", "schan_try_send", "schan_recv", "schan_try_recv", "schan_close", "schan_len", "schan_free", "tchan_new", "tchan_send", "tchan_try_send", "tchan_recv", "tchan_try_recv", "tchan_close", "tchan_len", "tchan_free"):
             raise ForgeError(f"builtin {name}() is not supported on big32 (v1)")
         if name == "peek32":
             r = self.gen_expr(expr.args[0])

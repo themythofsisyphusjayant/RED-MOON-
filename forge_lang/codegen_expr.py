@@ -962,6 +962,139 @@ class CodegenExprMixin:
         args = ", ".join(self.gen_expr(a) for a in expr.args)
         return f"forge_{expr.name}({args})"
 
+    def _payload_free_code(self, var_code, t):
+        """Free statements for an owned payload value (typed
+        worker/channel v1 types: scalar, str, struct, array)."""
+        if t == "str":
+            return f"forge_free_str({var_code});"
+        if self.is_array_type(t):
+            return self.array_free_code(var_code, t)
+        if self.is_struct_type(t):
+            return self.struct_free_code(var_code, t)
+        return ""
+
+    def _gen_call_typed_concurrency(self, expr):
+        # Typed workers/channels: the payload type is the
+        # checker's concrete_type stamp; values cross threads
+        # bytewise through runtime slots (ownership of heap
+        # fields moves with the bytes). One assign-counter
+        # temp per call, mirrored in the hosted codegen.
+        name = expr.name
+        if name.startswith("schan_"):
+            if name in ("schan_send", "schan_try_send") \
+                    and self.is_fresh_str(expr.args[1]):
+                self.assign_counter += 1
+                n = self.assign_counter
+                h = self.gen_expr(expr.args[0])
+                v = self.gen_expr(expr.args[1])
+                return (f"({{ long long __forge_h{n} = {h}; "
+                        f"char *__forge_s{n} = {v}; "
+                        f"bool __forge_ok{n} = forge_{name}"
+                        f"(__forge_h{n}, __forge_s{n}); "
+                        f"forge_free_str(__forge_s{n}); "
+                        f"__forge_ok{n}; }})")
+            args = ", ".join(self.gen_expr(a) for a in expr.args)
+            return f"forge_{name}({args})"
+        # concrete_type is the call's return type (the infer
+        # contract); the payload is its Worker/TChan/array
+        # element, or the channel argument's element for the
+        # bool/int-returning operations.
+        if name in ("spawn_task", "tchan_new"):
+            ret_t = getattr(expr, "concrete_type", None) or ""
+            t = ret_t[ret_t.index("<") + 1:-1] \
+                if "<" in ret_t else None
+        elif name in ("join_task", "tchan_recv"):
+            t = getattr(expr, "concrete_type", None)
+        elif name == "tchan_try_recv":
+            ret_t = getattr(expr, "concrete_type", None) or ""
+            t = ret_t[1:-1] if ret_t.startswith("[") else None
+        else:
+            arg_t = self.expr_type(expr.args[0])
+            t = arg_t[arg_t.index("<") + 1:-1] \
+                if "<" in arg_t else None
+        if not t:
+            raise ForgeError(f"{name}() was not checked "
+                             f"(missing payload type)",
+                             expr.line, expr.col)
+        ct = self._c_type(t)
+        self.assign_counter += 1
+        n = self.assign_counter
+        if name == "spawn_task":
+            callee = expr.args[0].name
+            arg = self.gen_expr(expr.args[1]) \
+                if len(expr.args) == 2 else "0"
+            wct = self._c_type(f"Worker<{t}>")
+            return (f"(({wct}){{forge_task_start("
+                    f"forge_task_new(sizeof({ct})), "
+                    f"forge_task_thread_{callee}, {arg})}})")
+        if name == "join_task":
+            h = self.gen_expr(expr.args[0])
+            return (f"({{ long long __forge_h{n} = ({h}).handle; "
+                    f"{ct} __forge_r{n}; "
+                    f"forge_task_join(__forge_h{n}, &__forge_r{n}, "
+                    f"sizeof({ct})); __forge_r{n}; }})")
+        if name == "task_done":
+            h = self.gen_expr(expr.args[0])
+            return (f"({{ long long __forge_h{n} = ({h}).handle; "
+                    f"forge_task_done(__forge_h{n}); }})")
+        if name == "tchan_new":
+            cap = self.gen_expr(expr.args[0])
+            proto = self._enum_payload_own(
+                self.gen_expr(expr.args[1]), expr.args[1], t)
+            free = self._payload_free_code(f"__forge_p{n}", t)
+            cct = self._c_type(f"TChan<{t}>")
+            return (f"({{ long long __forge_cap{n} = {cap}; "
+                    f"{ct} __forge_p{n} = {proto}; {free} "
+                    f"({cct}){{forge_tchan_new(__forge_cap{n}, "
+                    f"sizeof({ct}))}}; }})")
+        if name in ("tchan_send", "tchan_try_send"):
+            h = self.gen_expr(expr.args[0])
+            v = self._enum_payload_own(
+                self.gen_expr(expr.args[1]), expr.args[1], t)
+            free = self._payload_free_code(f"__forge_v{n}", t)
+            return (f"({{ long long __forge_h{n} = ({h}).handle; "
+                    f"{ct} __forge_v{n} = {v}; "
+                    f"bool __forge_ok{n} = forge_{name}"
+                    f"(__forge_h{n}, &__forge_v{n}, sizeof({ct})); "
+                    f"if (!__forge_ok{n}) {{ {free} }} "
+                    f"__forge_ok{n}; }})")
+        if name == "tchan_recv":
+            h = self.gen_expr(expr.args[0])
+            return (f"({{ long long __forge_h{n} = ({h}).handle; "
+                    f"{ct} __forge_r{n}; "
+                    f"forge_tchan_recv(__forge_h{n}, &__forge_r{n}, "
+                    f"sizeof({ct})); __forge_r{n}; }})")
+        if name == "tchan_try_recv":
+            h = self.gen_expr(expr.args[0])
+            act = self._c_type(f"[{t}]")
+            return (f"({{ long long __forge_h{n} = ({h}).handle; "
+                    f"{act} __forge_a{n} = {{NULL, 0, 0, "
+                    f"forge_arr_ref_new()}}; {ct} __forge_v{n}; "
+                    f"if (forge_tchan_try_recv(__forge_h{n}, "
+                    f"&__forge_v{n}, sizeof({ct}))) {{ "
+                    f"__forge_a{n}.data = ({ct} *)malloc"
+                    f"(sizeof({ct})); __forge_a{n}.data[0] = "
+                    f"__forge_v{n}; __forge_a{n}.len = 1; "
+                    f"__forge_a{n}.cap = 1; }} __forge_a{n}; }})")
+        if name in ("tchan_close", "tchan_len"):
+            h = self.gen_expr(expr.args[0])
+            return (f"({{ long long __forge_h{n} = ({h}).handle; "
+                    f"forge_{name}(__forge_h{n}); }})")
+        if name == "tchan_free":
+            h = self.gen_expr(expr.args[0])
+            free = self._payload_free_code(f"__forge_v{n}", t)
+            return (f"({{ long long __forge_h{n} = ({h}).handle; "
+                    f"bool __forge_ok{n} = "
+                    f"forge_tchan_live(__forge_h{n}); "
+                    f"if (__forge_ok{n}) {{ {ct} __forge_v{n}; "
+                    f"while (forge_tchan_try_recv(__forge_h{n}, "
+                    f"&__forge_v{n}, sizeof({ct}))) {{ {free} }} "
+                    f"__forge_ok{n} = "
+                    f"forge_tchan_free(__forge_h{n}); }} "
+                    f"__forge_ok{n}; }})")
+        raise ForgeError(f"unknown typed concurrency builtin {name}",
+                         expr.line, expr.col)
+
     def _gen_call_panicked_tasks(self, expr):
         # Top-500 #44: total tasks that have panicked so far
         # (atomic read; the counter only grows).
@@ -1583,11 +1716,15 @@ class CodegenExprMixin:
 
 
     def _gen_call_alloc_count(self, expr):
-        return "forge_str_allocs" if expr.name == "alloc_count" else "forge_str_frees"
+        return ("__atomic_load_n(&forge_str_allocs, __ATOMIC_RELAXED)"
+                if expr.name == "alloc_count"
+                else "__atomic_load_n(&forge_str_frees, __ATOMIC_RELAXED)")
 
 
     def _gen_call_arr_alloc_count(self, expr):
-        return "forge_arr_allocs" if expr.name == "arr_alloc_count" else "forge_arr_frees"
+        return ("__atomic_load_n(&forge_arr_allocs, __ATOMIC_RELAXED)"
+                if expr.name == "arr_alloc_count"
+                else "__atomic_load_n(&forge_arr_frees, __ATOMIC_RELAXED)")
 
 
     def _gen_call_refcount(self, expr):
@@ -1769,6 +1906,25 @@ _CALL_BUILTIN_HANDLERS = {
     "det_gate_begin": CodegenExprMixin._gen_call_concurrency,
     "det_yield": CodegenExprMixin._gen_call_concurrency,
     "det_gate_end": CodegenExprMixin._gen_call_concurrency,
+    "tchan_free": CodegenExprMixin._gen_call_typed_concurrency,
+    "tchan_len": CodegenExprMixin._gen_call_typed_concurrency,
+    "tchan_close": CodegenExprMixin._gen_call_typed_concurrency,
+    "tchan_try_recv": CodegenExprMixin._gen_call_typed_concurrency,
+    "tchan_recv": CodegenExprMixin._gen_call_typed_concurrency,
+    "tchan_try_send": CodegenExprMixin._gen_call_typed_concurrency,
+    "tchan_send": CodegenExprMixin._gen_call_typed_concurrency,
+    "tchan_new": CodegenExprMixin._gen_call_typed_concurrency,
+    "schan_free": CodegenExprMixin._gen_call_typed_concurrency,
+    "schan_len": CodegenExprMixin._gen_call_typed_concurrency,
+    "schan_close": CodegenExprMixin._gen_call_typed_concurrency,
+    "schan_try_recv": CodegenExprMixin._gen_call_typed_concurrency,
+    "schan_recv": CodegenExprMixin._gen_call_typed_concurrency,
+    "schan_try_send": CodegenExprMixin._gen_call_typed_concurrency,
+    "schan_send": CodegenExprMixin._gen_call_typed_concurrency,
+    "schan_new": CodegenExprMixin._gen_call_typed_concurrency,
+    "task_done": CodegenExprMixin._gen_call_typed_concurrency,
+    "join_task": CodegenExprMixin._gen_call_typed_concurrency,
+    "spawn_task": CodegenExprMixin._gen_call_typed_concurrency,
     "last_errno": CodegenExprMixin._gen_call_last_errno,
     "sqrt": CodegenExprMixin._gen_call_sqrt,
     "exp": CodegenExprMixin._gen_call_sqrt,

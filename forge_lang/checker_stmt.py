@@ -146,7 +146,7 @@ class CheckerStmtMixin:
         # Fill a generic-enum placeholder from the annotation.
         filled = self.fill_placeholder(t, stmt.ann)
         if filled != t:
-            if isinstance(stmt.expr, A.Call):
+            if isinstance(stmt.expr, (A.Call, A.StructLit)):
                 stmt.expr.concrete_type = filled
             t = filled
         elif isinstance(stmt.expr, A.Var) and stmt.expr.name in self.enum_variants:
@@ -804,7 +804,7 @@ class CheckerStmtMixin:
                 t = self.current_ret
             filled = self.fill_placeholder(t, self.current_ret)
             if filled != t:
-                if isinstance(stmt.expr, A.Call):
+                if isinstance(stmt.expr, (A.Call, A.StructLit)):
                     stmt.expr.concrete_type = filled
                 t = filled
             elif isinstance(stmt.expr, A.Var) and stmt.expr.name in self.enum_variants:

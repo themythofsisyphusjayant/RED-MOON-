@@ -1,0 +1,44 @@
+// Typed workers and typed channels: spawn_task returns a
+// Worker<T> handle, join_task returns the worker's typed
+// value; tchan carries struct values between threads and
+// schan carries strings.
+import "workers.fg";
+
+struct Point {
+    x: int;
+    label: str;
+}
+
+fn compute(n: int) -> int {
+    return n * 2;
+}
+
+fn greet(n: int) -> str {
+    return "hello-worker";
+}
+
+fn make_point(n: int) -> Point {
+    return Point { x: n + 1, label: "pt" };
+}
+
+fn main() -> int {
+    let w1 = spawn_task(compute, 21);
+    let w2 = spawn_task(greet, 0);
+    let w3 = spawn_task(make_point, 41);
+    println(join_task(w1));
+    println(join_task(w2));
+    let p = join_task(w3);
+    println(p.x, p.label);
+    let tc = tchan_new(2, Point { x: 0, label: "" });
+    let sent = tchan_send(tc, Point { x: 7, label: "seven" });
+    println(sent);
+    let q = tchan_recv(tc);
+    println(q.x, q.label);
+    println(tchan_free(tc));
+    let ch = schan_new(2);
+    let s1 = schan_send(ch, "one");
+    let s2 = schan_send(ch, "two");
+    println(schan_recv(ch), schan_recv(ch));
+    println(schan_free(ch));
+    return 0;
+}

@@ -135,6 +135,20 @@ _BUILTIN_RET = {
     "det_gate_begin": "bool",
     "det_yield": "int",
     "det_gate_end": "bool",
+    "tchan_free": "bool",
+    "tchan_len": "int",
+    "tchan_close": "bool",
+    "tchan_try_send": "bool",
+    "tchan_send": "bool",
+    "schan_free": "bool",
+    "schan_len": "int",
+    "schan_close": "bool",
+    "schan_try_recv": "[str]",
+    "schan_recv": "str",
+    "schan_try_send": "bool",
+    "schan_send": "bool",
+    "schan_new": "int",
+    "task_done": "bool",
 }
 
 

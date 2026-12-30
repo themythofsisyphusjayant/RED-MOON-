@@ -1402,7 +1402,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 # site must not inc it (see the move branch in
                 # gen_expr, which also forgets the source).
                 return True
-            if expr.name in ("try_alloc", "try_read_file", "try_read_bytes", "try_readdir", "try_readlink", "try_call"):
+            if expr.name in ("try_alloc", "try_read_file", "try_read_bytes", "try_readdir", "try_readlink", "try_call", "spawn_task", "join_task", "tchan_new", "tchan_recv"):
                 # A try_alloc / try_read_file / try_read_bytes /
                 # try_readdir / try_readlink / try_call Result is a
                 # new owned value (the statement expression builds it
@@ -1456,7 +1456,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         if isinstance(expr, A.ArrayLit):
             return True
         if isinstance(expr, A.Call):
-            if expr.name in ("range", "split", "parallel_matmul", "args", "move", "read_bytes", "readdir", "fill", "chan_try_recv"):
+            if expr.name in ("range", "split", "parallel_matmul", "args", "move", "read_bytes", "readdir", "fill", "chan_try_recv", "join_task", "tchan_recv", "tchan_try_recv", "schan_try_recv"):
                 return True
             return bool(self.func_ret.get(expr.name) and self.is_array_type(self.func_ret[expr.name]))
         if isinstance(expr, A.Index):
@@ -1472,7 +1472,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         """Fresh-str verdict for Call/MethodCall/IndirectCall."""
         from .fntypes import fn_parts
         if isinstance(expr, A.Call):
-            if expr.name in ("read_file", "read_line", "getenv", "join", "substr", "trim", "http_get", "http_read_request", "move", "readlink"):
+            if expr.name in ("read_file", "read_line", "getenv", "join", "substr", "trim", "http_get", "http_read_request", "move", "readlink", "join_task", "tchan_recv", "schan_recv"):
                 return True
             if self.func_ret.get(expr.name) == "str" and not self.func_is_extern.get(expr.name):
                 return True
@@ -2139,6 +2139,73 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 self.emit(f"    (void)arg; forge_in_task = 1; {call.name}({site if site is not None else ''}); return NULL;")
                 self.emit("}")
         if seen_wrappers:
+            self.lines.append("")
+        self._emit_task_wrappers()
+
+    def _emit_task_wrappers(self):
+        # Typed workers: one thread wrapper per spawn_task
+        # callee, in first-use order over the concrete
+        # functions. The wrapper runs the callee, copies its
+        # typed return value into the result slot, and marks
+        # the slot panicked (via the cleanup handler) if the
+        # callee fail()s, so join_task traps instead of
+        # hanging.
+        tasks = []
+
+        def walk(node):
+            if isinstance(node, A.Call) and node.name == "spawn_task" \
+                    and node.args and isinstance(node.args[0], A.Var):
+                tasks.append(node)
+            if isinstance(node, (list, tuple)):
+                for item in node:
+                    walk(item)
+                return
+            fields = getattr(node, "__dict__", None)
+            if fields:
+                for value in fields.values():
+                    if isinstance(value, (list, tuple)) or \
+                            hasattr(value, "__dict__"):
+                        walk(value)
+
+        for fn in self.program.funcs:
+            if getattr(fn, "type_params", None) or \
+                    getattr(fn, "is_extern", False):
+                continue
+            if fn.body is not None:
+                walk(fn.body)
+        seen = set()
+        for call in tasks:
+            callee = call.args[0].name
+            if callee in seen:
+                continue
+            seen.add(callee)
+            ret = self.func_ret.get(callee, "int")
+            ct = self._c_type(ret)
+            site = self._generic_site_arg(callee, "spawn")
+            if len(call.args) == 2:
+                call_code = f"{callee}(__forge_v" + \
+                    (f", {site})" if site is not None else ")")
+            else:
+                call_code = f"{callee}({site if site is not None else ''})"
+            self.emit(f"static void *forge_task_thread_{callee}"
+                      f"(void *arg) {{")
+            self.emit("    ForgeTaskArg *__forge_ta = "
+                      "(ForgeTaskArg *)arg;")
+            self.emit("    long long __forge_h = __forge_ta->handle;")
+            if len(call.args) == 2:
+                self.emit("    long long __forge_v = __forge_ta->arg;")
+            self.emit("    memset(__forge_ta, 0, "
+                      "sizeof(ForgeTaskArg)); free(__forge_ta);")
+            self.emit("    forge_in_task = 1;")
+            self.emit("    pthread_cleanup_push(forge_task_panicked, "
+                      "(void *)(intptr_t)__forge_h);")
+            self.emit(f"    {ct} __forge_r = {call_code};")
+            self.emit("    forge_task_complete(__forge_h, "
+                      "&__forge_r, sizeof(__forge_r));")
+            self.emit("    pthread_cleanup_pop(0);")
+            self.emit("    return NULL;")
+            self.emit("}")
+        if seen:
             self.lines.append("")
 
     def c_sig_extern(self, fn):

@@ -1,0 +1,58 @@
+// Qasida — typed workers and typed channels.
+// Import with: import "workers.fg";
+//
+// spawn_task(f, arg) runs the bare function f (0 or 1 int
+// parameter, a typed non-void return) on a real thread and
+// returns a Worker<T> handle immediately; join_task(w) blocks
+// until the worker finishes and returns its T value — int,
+// str, struct, array, float or bool. task_done(w) polls
+// without blocking. join_task consumes the worker: joining
+// twice traps, and joining a worker that fail()ed traps
+// instead of hanging. A worker spawned inside a scope is
+// also joined by the scope, so no worker outlives its scope.
+//
+// tchan_new(cap, proto) creates a bounded blocking channel
+// carrying T values, where proto is a type witness only (it
+// is evaluated, discarded, and never queued). tchan_send /
+// tchan_try_send hand an owned copy to the channel;
+// tchan_recv / tchan_try_recv take ownership of the value.
+// tchan_close wakes blocked senders (they return false) while
+// receivers drain what is queued; tchan_free releases the
+// channel and frees any values still queued, so free only
+// after the producers have joined.
+//
+// schan_new(cap) is the string channel over a plain int
+// handle (no import needed): schan_send copies the string,
+// schan_recv transfers ownership of the queued copy.
+//
+// v1 limits: worker argument is one int (pass an atomic or
+// channel handle for richer input); payload types are int,
+// float, bool, str, structs and arrays of those (no void,
+// enum, union, tuple, fn or opaque payloads); freeing a
+// channel while another thread may use it is a program error.
+
+struct Worker<T> {
+    handle: int;
+}
+
+struct TChan<T> {
+    handle: int;
+}
+
+fn worker_handle<T>(w: Worker<T>) -> int {
+    return w.handle;
+}
+
+fn tchan_handle<T>(c: TChan<T>) -> int {
+    return c.handle;
+}
+
+// Rebuild a typed handle from its plain int form (the spawn
+// argument channel): proto is a type witness, never queued.
+fn worker_from_handle<T>(handle: int, proto: T) -> Worker<T> {
+    return Worker { handle: handle };
+}
+
+fn tchan_from_handle<T>(handle: int, proto: T) -> TChan<T> {
+    return TChan { handle: handle };
+}

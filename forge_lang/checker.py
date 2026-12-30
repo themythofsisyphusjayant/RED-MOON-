@@ -5359,13 +5359,18 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 if not unify(ftype, provided[fname], bindings, params):
                     raise ForgeError(f"field '{fname}' of '{expr.name}' must match {ftype}, "
                                      f"got {provided[fname]}", expr.line, expr.col)
-            missing_p = [p for p in params if p not in bindings]
-            if missing_p:
-                raise ForgeError(f"could not infer type parameter(s) {', '.join(missing_p)} "
-                                 f"for struct '{expr.name}'", expr.line, expr.col)
+            # A phantom parameter (no field mentions it, e.g.
+            # Worker<T>/TChan<T> handle structs) cannot be
+            # inferred from the fields: leave a "?" placeholder
+            # the expected type fills (annotated let / return),
+            # matching the self-hosted checker. Unfilled, it is
+            # rejected wherever a concrete payload is required.
+            for p in params:
+                bindings.setdefault(p, "?")
             concrete = expr.name + "<" + ", ".join(bindings[p] for p in params) + ">"
             fields = {f: substitute_type(ft, bindings) for f, ft in template_fields.items()}
-            self.struct_instantiations[concrete] = fields
+            if "?" not in bindings.values():
+                self.struct_instantiations[concrete] = fields
             expr.concrete_type = concrete
             # Re-check field types against the concrete fields
             # (unify already ensured the type-param fields match;

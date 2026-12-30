@@ -164,6 +164,10 @@ struct HCodegen {
     // 4c: argument counts parallel to spawn_names (a spawned
     // call with args gets a malloc'd long long argument).
     spawn_argc: [int];
+    // Typed worker callees (spawn_task), deduped, program
+    // order; task_argc counts spawn_task arguments (1 or 2).
+    task_names: [str];
+    task_argc: [int];
     // 4c: move() bookkeeping (move v2): dotted field paths moved
     // away, and the drop method's own receiver name (no hook).
     moved_fields: [str];
@@ -665,7 +669,7 @@ fn cg_map_put_first(mut m0: CGStrMap, key: str, val: int) -> CGStrMap {
 }
 
 fn cg_new(mut inf: HInfer) -> HCodegen {
-    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], contract_reqs: [], contract_ensures: [], contract_in_ensures: false, old_keys: [], inv_names: [], inv_clauses: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
+    let mut g: HCodegen = HCodegen { lines: [], lines_len: 0, indent: 0, current_fn: "", current_ret: "void", func_names: [], func_rets: [], func_params: [], func_defaults: [], func_variadic: [], func_extern: [], contract_reqs: [], contract_ensures: [], contract_in_ensures: false, old_keys: [], inv_names: [], inv_clauses: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], newtype_names: [], newtype_targets: [], enum_names: [], enum_variants: [], enum_payloads: [], enum_tparams: [], enum_concrete: [], trait_names: [], trait_sigs: [], impl_structs: [], impl_traits: [], tuple_types: [], union_types: [], fn_types: [], nested_arrays: [], weak_found: false, spawn_names: [], spawn_argc: [], task_names: [], task_argc: [], moved_fields: [], drop_receiver: "", branch_depth: 0, loop_depth: 0, defer_conds: [], move_cond: -1, map_keys: inf.map_keys, map_vals: inf.map_vals, map_seq: inf.map_seq, map_cap: inf.map_cap, map_len: inf.map_len, cap_keys: inf.cap_keys, cap_vals: inf.cap_vals, fn_uses: inf.fn_uses, lam_keys: [], lam_fn_names: [], lam_fn_idx: [], lam_nodes: [], capmap_names: [], capmap_types: [], capmap_marks: [], shadow_names: [], shadow_marks: [], ret_declared: [], lam_fn: "", owned_names: [], owned_types: [], owned_marks: [], fact_names: [], fact_los: [], fact_his: [], check_keys: [], let_names: [], let_starts: [], blk_let_names: [], blk_let_marks: [], owned_frame_starts: [0], defer_calls: [], defer_frame_starts: [0], loop_frames: [], loop_labels: [], loop_end_labels: [], loop_cont_labels: [], loop_label_counter: 0, defer_loop_stack: [], scope_vars: [], scope_depths: [], scope_counter: 0, local_names: [], local_types: [], assign_counter: 0, arr_counter: 0, loop_counter: 0, try_counter: 0, subst_names: [], subst_types: [], inst_tmpl: [], inst_mangled: [], inst_bnames: [], inst_btypes: [], inst_busy: [], spawn_counter: 0, debug: false, current_file: "", fn_files: [], freestanding: false, no_bounds_checks: false, no_overflow_checks: false, current_fn_idx: -2, maps: [] };
     // Speed step 4: pre-sized buckets (funcs ~419 in the
     // codegen wrap; structs gain concrete mangled names during
     // generation, so the struct map starts at 2048). The array
@@ -2371,7 +2375,7 @@ fn cg_is_fresh_str(g: HCodegen, mut e: Node) -> bool {
         return cg_expr_type(g, e) == "str";
     }
     if e.kind == 35 {
-        if e.name == "read_file" || e.name == "read_line" || e.name == "join" || e.name == "substr" || e.name == "trim" || e.name == "http_get" || e.name == "http_read_request" || e.name == "move" || e.name == "readlink" {
+        if e.name == "read_file" || e.name == "read_line" || e.name == "join" || e.name == "substr" || e.name == "trim" || e.name == "http_get" || e.name == "http_read_request" || e.name == "move" || e.name == "readlink" || e.name == "join_task" || e.name == "tchan_recv" || e.name == "schan_recv" {
             return true;
         }
         let found: [str] = cg_fn_lookup(g, e.name);
@@ -2451,7 +2455,7 @@ fn cg_is_fresh_array(g: HCodegen, mut e: Node) -> bool {
         return true;
     }
     if e.kind == 35 {
-        if e.name == "range" || e.name == "split" || e.name == "parallel_matmul" || e.name == "args" || e.name == "move" || e.name == "read_bytes" || e.name == "readdir" || e.name == "fill" || e.name == "chan_try_recv" {
+        if e.name == "range" || e.name == "split" || e.name == "parallel_matmul" || e.name == "args" || e.name == "move" || e.name == "read_bytes" || e.name == "readdir" || e.name == "fill" || e.name == "chan_try_recv" || e.name == "join_task" || e.name == "tchan_recv" || e.name == "tchan_try_recv" || e.name == "schan_try_recv" {
             return true;
         }
         let found: [str] = cg_fn_lookup(g, e.name);
@@ -2507,7 +2511,7 @@ fn cg_is_fresh_struct(g: HCodegen, mut e: Node) -> bool {
             // never fresh storage (Python func_ret has no "old").
             return false;
         }
-        if e.name == "move" || e.name == "try_alloc" || e.name == "try_read_file" || e.name == "try_read_bytes" || e.name == "try_readdir" || e.name == "try_readlink" || e.name == "try_call" {
+        if e.name == "move" || e.name == "try_alloc" || e.name == "try_read_file" || e.name == "try_read_bytes" || e.name == "try_readdir" || e.name == "try_readlink" || e.name == "try_call" || e.name == "spawn_task" || e.name == "join_task" || e.name == "tchan_new" || e.name == "tchan_recv" {
             // Top-500 #46: same fresh-Result rule as try_alloc
             // (Python codegen.py is_fresh_struct) — the
             // statement expression builds the Result fresh, so
@@ -4890,6 +4894,21 @@ fn cg_collect_walk(mut g0: HCodegen, mut node: Node) -> HCodegen {
         }
         if node.name == "weak_new" || node.name == "weak_upgrade" {
             g.weak_found = true;
+        }
+        if node.name == "spawn_task" && len(node.kids) > 0 {
+            // Typed worker: register Worker<R> and the wrapper.
+            let callee: str = node.kids[0].name;
+            let found: [str] = cg_fn_lookup(g, callee);
+            if found[0] == "1" {
+                g = cg_collect_type(g, "Worker<" + found[1] + ">");
+            }
+            if !cg_str_in(callee, g.task_names) {
+                push(g.task_names, callee);
+                push(g.task_argc, len(node.kids));
+            }
+        }
+        if node.name == "tchan_new" && len(node.kids) == 2 {
+            g = cg_collect_type(g, "TChan<" + cg_expr_type(g, node.kids[1]) + ">");
         }
     }
     if node.kind == 39 {
@@ -7800,6 +7819,144 @@ fn ovl_pick_spawn_codegen(g: HCodegen, call: Node) -> OvlPick {
     return OvlPick { ok: true, cand: cands[found] };
 }
 
+// Free statements for an owned payload value (typed
+// worker/channel v1 types), mirroring Python
+// _payload_free_code.
+fn cg_payload_free_code(mut g0: HCodegen, var_code: str, t: str) -> CGExpr {
+    let mut g: HCodegen = g0;
+    if t == "str" {
+        return CGExpr { g: g, code: "forge_free_str(" + var_code + ");" };
+    }
+    if cg_is_array_type(g, t) {
+        return cg_array_free_code(g, var_code, t);
+    }
+    if cg_is_struct_type(g, t) {
+        return cg_struct_free_code(g, var_code, t, "");
+    }
+    return CGExpr { g: g, code: "" };
+}
+
+// Typed workers/channels lowering, mirroring Python
+// _gen_call_typed_concurrency byte for byte (including the
+// one assign-counter temp per call).
+fn cg_gen_typed_concurrency(mut g0: HCodegen, mut e: Node) -> CGExpr {
+    let mut g: HCodegen = g0;
+    let name: str = e.name;
+    if starts_with(name, "schan_") {
+        if (name == "schan_send" || name == "schan_try_send") && cg_is_fresh_str(g, e.kids[1]) {
+            g.assign_counter = g.assign_counter + 1;
+            let n: int = g.assign_counter;
+            let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+            g = aout.g;
+            let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+            g = bout.g;
+            let ns: str = qasida_itoa(n);
+            return CGExpr { g: g, code: "({ long long __forge_h" + ns + " = " + aout.code + "; char *__forge_s" + ns + " = " + bout.code + "; bool __forge_ok" + ns + " = forge_" + name + "(__forge_h" + ns + ", __forge_s" + ns + "); forge_free_str(__forge_s" + ns + "); __forge_ok" + ns + "; })" };
+        }
+        let mut args: str = "";
+        let mut i: int = 0;
+        while i < len(e.kids) {
+            let aout: CGExpr = cg_gen_expr(g, e.kids[i]);
+            g = aout.g;
+            if i > 0 {
+                args = args + ", ";
+            }
+            args = args + aout.code;
+            i = i + 1;
+        }
+        return CGExpr { g: g, code: "forge_" + name + "(" + args + ")" };
+    }
+    let mut t: str = "";
+    if name == "spawn_task" || name == "tchan_new" {
+        let args: [str] = generic_args(cg_expr_type(g, e));
+        if len(args) == 1 {
+            t = args[0];
+        }
+    } else if name == "join_task" || name == "tchan_recv" {
+        t = cg_expr_type(g, e);
+    } else if name == "tchan_try_recv" {
+        let rt: str = cg_expr_type(g, e);
+        if starts_with(rt, "[") {
+            t = substr(rt, 1, len(rt) - 2);
+        }
+    } else {
+        let args: [str] = generic_args(cg_expr_type(g, e.kids[0]));
+        if len(args) == 1 {
+            t = args[0];
+        }
+    }
+    let ct: str = cg_c_type(g, t);
+    g.assign_counter = g.assign_counter + 1;
+    let n: int = g.assign_counter;
+    let ns: str = qasida_itoa(n);
+    if name == "spawn_task" {
+        let callee: str = e.kids[0].name;
+        let mut arg: str = "0";
+        if len(e.kids) == 2 {
+            let aout: CGExpr = cg_gen_expr(g, e.kids[1]);
+            g = aout.g;
+            arg = aout.code;
+        }
+        let wct: str = cg_c_type(g, "Worker<" + t + ">");
+        return CGExpr { g: g, code: "((" + wct + "){forge_task_start(forge_task_new(sizeof(" + ct + ")), forge_task_thread_" + callee + ", " + arg + ")})" };
+    }
+    if name == "join_task" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "({ long long __forge_h" + ns + " = (" + aout.code + ").handle; " + ct + " __forge_r" + ns + "; forge_task_join(__forge_h" + ns + ", &__forge_r" + ns + ", sizeof(" + ct + ")); __forge_r" + ns + "; })" };
+    }
+    if name == "task_done" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "({ long long __forge_h" + ns + " = (" + aout.code + ").handle; forge_task_done(__forge_h" + ns + "); })" };
+    }
+    if name == "tchan_new" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        let own: CGExpr = cg_convert_owned(g, bout.code, t, t, e.kids[1], false);
+        g = own.g;
+        let fc: CGExpr = cg_payload_free_code(g, "__forge_p" + ns, t);
+        g = fc.g;
+        let cct: str = cg_c_type(g, "TChan<" + t + ">");
+        return CGExpr { g: g, code: "({ long long __forge_cap" + ns + " = " + aout.code + "; " + ct + " __forge_p" + ns + " = " + own.code + "; " + fc.code + " (" + cct + "){forge_tchan_new(__forge_cap" + ns + ", sizeof(" + ct + "))}; })" };
+    }
+    if name == "tchan_send" || name == "tchan_try_send" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        let own: CGExpr = cg_convert_owned(g, bout.code, t, t, e.kids[1], false);
+        g = own.g;
+        let fc: CGExpr = cg_payload_free_code(g, "__forge_v" + ns, t);
+        g = fc.g;
+        return CGExpr { g: g, code: "({ long long __forge_h" + ns + " = (" + aout.code + ").handle; " + ct + " __forge_v" + ns + " = " + own.code + "; bool __forge_ok" + ns + " = forge_" + name + "(__forge_h" + ns + ", &__forge_v" + ns + ", sizeof(" + ct + ")); if (!__forge_ok" + ns + ") { " + fc.code + " } __forge_ok" + ns + "; })" };
+    }
+    if name == "tchan_recv" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "({ long long __forge_h" + ns + " = (" + aout.code + ").handle; " + ct + " __forge_r" + ns + "; forge_tchan_recv(__forge_h" + ns + ", &__forge_r" + ns + ", sizeof(" + ct + ")); __forge_r" + ns + "; })" };
+    }
+    if name == "tchan_try_recv" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let act: str = cg_c_type(g, "[" + t + "]");
+        return CGExpr { g: g, code: "({ long long __forge_h" + ns + " = (" + aout.code + ").handle; " + act + " __forge_a" + ns + " = {NULL, 0, 0, forge_arr_ref_new()}; " + ct + " __forge_v" + ns + "; if (forge_tchan_try_recv(__forge_h" + ns + ", &__forge_v" + ns + ", sizeof(" + ct + "))) { __forge_a" + ns + ".data = (" + ct + " *)malloc(sizeof(" + ct + ")); __forge_a" + ns + ".data[0] = __forge_v" + ns + "; __forge_a" + ns + ".len = 1; __forge_a" + ns + ".cap = 1; } __forge_a" + ns + "; })" };
+    }
+    if name == "tchan_close" || name == "tchan_len" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "({ long long __forge_h" + ns + " = (" + aout.code + ").handle; forge_" + name + "(__forge_h" + ns + "); })" };
+    }
+    // tchan_free: drain and free queued payloads first.
+    let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+    g = aout.g;
+    let fc: CGExpr = cg_payload_free_code(g, "__forge_v" + ns, t);
+    g = fc.g;
+    return CGExpr { g: g, code: "({ long long __forge_h" + ns + " = (" + aout.code + ").handle; bool __forge_ok" + ns + " = forge_tchan_live(__forge_h" + ns + "); if (__forge_ok" + ns + ") { " + ct + " __forge_v" + ns + "; while (forge_tchan_try_recv(__forge_h" + ns + ", &__forge_v" + ns + ", sizeof(" + ct + "))) { " + fc.code + " } __forge_ok" + ns + " = forge_tchan_free(__forge_h" + ns + "); } __forge_ok" + ns + "; })" };
+}
+
 fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
     let mut g: HCodegen = g0;
     // A call may mutate shared state, so it ends any
@@ -7982,6 +8139,9 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
     }
     if e.name == "det_gate_end" {
         return CGExpr { g: g, code: "forge_det_gate_end()" };
+    }
+    if e.name == "spawn_task" || e.name == "join_task" || e.name == "task_done" || starts_with(e.name, "schan_") || starts_with(e.name, "tchan_") {
+        return cg_gen_typed_concurrency(g, e);
     }
     if e.name == "sqrt" || e.name == "exp" || e.name == "log" || e.name == "sin" || e.name == "cos" || e.name == "tan" {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
@@ -8443,16 +8603,16 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         return CGExpr { g: g, code: "forge_http_close(" + aout.code + ")" };
     }
     if e.name == "alloc_count" {
-        return CGExpr { g: g, code: "forge_str_allocs" };
+        return CGExpr { g: g, code: "__atomic_load_n(&forge_str_allocs, __ATOMIC_RELAXED)" };
     }
     if e.name == "free_count" {
-        return CGExpr { g: g, code: "forge_str_frees" };
+        return CGExpr { g: g, code: "__atomic_load_n(&forge_str_frees, __ATOMIC_RELAXED)" };
     }
     if e.name == "arr_alloc_count" {
-        return CGExpr { g: g, code: "forge_arr_allocs" };
+        return CGExpr { g: g, code: "__atomic_load_n(&forge_arr_allocs, __ATOMIC_RELAXED)" };
     }
     if e.name == "arr_free_count" {
-        return CGExpr { g: g, code: "forge_arr_frees" };
+        return CGExpr { g: g, code: "__atomic_load_n(&forge_arr_frees, __ATOMIC_RELAXED)" };
     }
     if e.name == "refcount" {
         // Read the array's holder count WITHOUT gaining a
@@ -12625,6 +12785,43 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
         wi = wi + 1;
     }
     if len(g.spawn_names) > 0 {
+        g = cg_emit_raw(g, "");
+    }
+    // Typed worker wrappers (spawn_task callees), mirroring
+    // Python _emit_task_wrappers.
+    let mut ti: int = 0;
+    while ti < len(g.task_names) {
+        let nm: str = g.task_names[ti];
+        let found: [str] = cg_fn_lookup(g, nm);
+        let ct: str = cg_c_type(g, found[1]);
+        let site: str = cg_contract_generic_site_arg(g, nm, "spawn");
+        let mut call_code: str = nm + "(";
+        if g.task_argc[ti] == 2 {
+            call_code = call_code + "__forge_v";
+            if site != "" {
+                call_code = call_code + ", " + site;
+            }
+        } else {
+            call_code = call_code + site;
+        }
+        call_code = call_code + ")";
+        g = cg_emit(g, "static void *forge_task_thread_" + nm + "(void *arg) {");
+        g = cg_emit(g, "    ForgeTaskArg *__forge_ta = (ForgeTaskArg *)arg;");
+        g = cg_emit(g, "    long long __forge_h = __forge_ta->handle;");
+        if g.task_argc[ti] == 2 {
+            g = cg_emit(g, "    long long __forge_v = __forge_ta->arg;");
+        }
+        g = cg_emit(g, "    memset(__forge_ta, 0, sizeof(ForgeTaskArg)); free(__forge_ta);");
+        g = cg_emit(g, "    forge_in_task = 1;");
+        g = cg_emit(g, "    pthread_cleanup_push(forge_task_panicked, (void *)(intptr_t)__forge_h);");
+        g = cg_emit(g, "    " + ct + " __forge_r = " + call_code + ";");
+        g = cg_emit(g, "    forge_task_complete(__forge_h, &__forge_r, sizeof(__forge_r));");
+        g = cg_emit(g, "    pthread_cleanup_pop(0);");
+        g = cg_emit(g, "    return NULL;");
+        g = cg_emit(g, "}");
+        ti = ti + 1;
+    }
+    if len(g.task_names) > 0 {
         g = cg_emit_raw(g, "");
     }
     // Closure support (Top-500 #101): env structs, env-free

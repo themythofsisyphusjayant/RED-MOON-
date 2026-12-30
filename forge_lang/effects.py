@@ -132,6 +132,25 @@ BUILTIN_LEVEL = {
     "det_gate_begin": 2,
     "det_yield": 2,
     "det_gate_end": 2,
+    "spawn_task": 2,
+    "join_task": 2,
+    "task_done": 2,
+    "schan_new": 2,
+    "schan_send": 2,
+    "schan_try_send": 2,
+    "schan_recv": 2,
+    "schan_try_recv": 2,
+    "schan_close": 2,
+    "schan_len": 2,
+    "schan_free": 2,
+    "tchan_new": 2,
+    "tchan_send": 2,
+    "tchan_try_send": 2,
+    "tchan_recv": 2,
+    "tchan_try_recv": 2,
+    "tchan_close": 2,
+    "tchan_len": 2,
+    "tchan_free": 2,
 }
 
 # Capability effects: the six IO domains, canonical order
@@ -178,6 +197,7 @@ BUILTIN_CAPABILITY = {
     "run_command": "process", "run_command_argv": "process", "args": "process",
     "getenv": "process",
     "parallel_dot": "process", "parallel_matmul": "process",
+    "spawn_task": "process",
 }
 ALL_CAPABILITIES = frozenset(CAPABILITIES)
 
@@ -237,6 +257,20 @@ BUILTIN_RET = {
     "det_gate_begin": "bool",
     "det_yield": "int",
     "det_gate_end": "bool",
+    "tchan_free": "bool",
+    "tchan_len": "int",
+    "tchan_close": "bool",
+    "tchan_try_send": "bool",
+    "tchan_send": "bool",
+    "schan_free": "bool",
+    "schan_len": "int",
+    "schan_close": "bool",
+    "schan_try_recv": "[str]",
+    "schan_recv": "str",
+    "schan_try_send": "bool",
+    "schan_send": "bool",
+    "schan_new": "int",
+    "task_done": "bool",
     "try_read_file": "Result<str, str>",
     "try_read_bytes": "Result<[int], str>",
     "try_readdir": "Result<[str], str>",
@@ -1200,6 +1234,20 @@ class EffectAnalysis:
             for a in expr.args:
                 self._walk_expr(a, facts)
             return self.enum_variants[name]
+        if name == "spawn_task":
+            for a in expr.args[1:]:
+                self._walk_expr(a, facts)
+            self._join(2, "call to 'spawn_task'", expr)
+            self._cap_leaf({"process"}, "spawn_task", expr)
+            callee = expr.args[0].name if expr.args and \
+                isinstance(expr.args[0], A.Var) else ""
+            if callee in self.spec_funcs:
+                key = self.alias.get(callee, callee)
+                self._callees.add(key)
+                self._cap_call(key)
+                self._join(self.summaries.get(key, 2),
+                           f"call to '{key}'", expr)
+            return "?"
         if name == "try_call":
             for a in expr.args[1:]:
                 self._walk_expr(a, facts)

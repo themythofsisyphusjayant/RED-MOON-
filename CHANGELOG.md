@@ -8,6 +8,26 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Typed workers and typed/string channels: `import
+  "workers.fg";` adds `spawn_task(f, arg) -> Worker<T>`
+  (bare fn, 0/1 int parameter, typed non-void return),
+  `join_task(w) -> T` (int/float/bool/str/struct/array;
+  double join and joining a panicked worker trap instead of
+  hanging), `task_done(w)` polling, and scope-join of
+  unjoined workers. `tchan_new(cap, proto) -> TChan<T>` is a
+  bounded blocking channel carrying T values (send/try_send,
+  recv/try_recv, close/drain, len, free frees queued
+  payloads); `schan_*` is the string channel over an int
+  handle. Phantom handle structs (`Worker<T>`/`TChan<T>`)
+  construct through a placeholder type parameter the
+  expected type fills. String alloc/free counters are now
+  atomic, so concurrent string frees are TSan-clean.
+  Hosted mirror updated (`examples/selfhost_check.fg`,
+  `selfhost_codegen.fg`, `selfhost_infer.fg`, regenerated
+  header); hosted binary rebuild at the wave gate.
+  Regression: `tests/test_typed_workers_v1.py`,
+  `examples/workers_demo.fg`.
+
 - Verification speed: `qasida test <file.fg>` no longer pays
   two tool compiles on first use or a harness recompile on
   every rerun. `user_tests` and `selective` now ship prebuilt
