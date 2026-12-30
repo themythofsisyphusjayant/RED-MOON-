@@ -1014,9 +1014,7 @@ class CheckerCallMixin:
         # Recursive instantiation in progress: return substituted ret.
         return substitute_type(fn.ret, bindings)
 
-    def _check_generic_call(self, call, fn, args, variadic, elem, pack_elems):
-        # Generic call: infer bindings from argument types, then
-        # check the concrete copy and rewrite this call to it.
+    def _check_call_exclusivity(self, call, fn, args, elem, pack_elems):
         excl_params = [(f"parameter '{pn}'", pt) for pn, pt in fn.params]
         excl_args = list(args)
         if pack_elems:
@@ -1025,6 +1023,11 @@ class CheckerCallMixin:
         self._check_mut_exclusivity(
             excl_params, excl_args, call.line, call.col,
             what=f"call to '{call.name}'")
+
+    def _check_generic_call(self, call, fn, args, variadic, elem, pack_elems):
+        # Generic call: infer bindings from argument types, then
+        # check the concrete copy and rewrite this call to it.
+        self._check_call_exclusivity(call, fn, args, elem, pack_elems)
         soft = bool(self.current_type_params)
         type_params = fn.type_params
         bindings = {}
@@ -1089,14 +1092,7 @@ class CheckerCallMixin:
         return self._finish_generic_call(call, fn, bindings)
 
     def _check_concrete_call_args(self, call, fn, args, variadic, elem, pack_elems):
-        excl_params = [(f"parameter '{pn}'", pt) for pn, pt in fn.params]
-        excl_args = list(args)
-        if pack_elems:
-            excl_params += [("a variadic argument", elem)] * len(pack_elems)
-            excl_args += list(pack_elems)
-        self._check_mut_exclusivity(
-            excl_params, excl_args, call.line, call.col,
-            what=f"call to '{call.name}'")
+        self._check_call_exclusivity(call, fn, args, elem, pack_elems)
         for i, (arg, (pn, pt)) in enumerate(zip(args, fn.params, strict=False)):
             if variadic >= 0 and i == variadic:
                 # The pack slot is checked element-wise below.
