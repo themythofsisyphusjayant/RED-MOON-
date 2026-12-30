@@ -135,7 +135,18 @@ jobs:
           python -m py_compile forge.py
           python forge.py --python check examples/hello2.fg
           python forge.py --python doc forge_lang/stdlib/slice.fg --format json
-          python tests/lsp_smoke.py
+      # lsp_smoke.py is a launcher: it builds its Qasida program
+      # natively (hosted compiler on Linux x86_64, Python-compiler
+      # bootstrap elsewhere -- forge_lang/bootstrap_launcher.py).
+      # Windows has no supported native-build path here (no cc,
+      # .exe output), so it keeps the Python-fallback checks above
+      # only; macOS exercises the Python-bootstrap build, Linux
+      # the hosted build. LSP smoke also runs in the test job.
+      - name: LSP smoke test
+        if: runner.os != 'Windows'
+        env:
+          QASIDA_STRICT_PROOFS: "1"
+        run: python tests/lsp_smoke.py
 
   tools:
     # Established-tools reporting (22 Dec 2026 library day, from the

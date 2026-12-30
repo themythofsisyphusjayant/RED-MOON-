@@ -17,8 +17,8 @@ iverilog/vvp paths, or the literal names when
 absent so the shell reports them); it holds no
 test logic."""
 
-import os
 import argparse
+import os
 import shutil
 import subprocess
 import sys

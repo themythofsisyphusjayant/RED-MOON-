@@ -2,14 +2,19 @@
 
 The named Python exception, kept as small as possible: no tool
 logic, only locate/build/cache a ``tools_qasida/<name>.fg``
-program (hosted compiler when present, else the Python compiler
-as bootstrap) for a thin per-tool launcher to forward to.
+program (hosted compiler when present and runnable, else the
+Python compiler as bootstrap) for a thin per-tool launcher to
+forward to. The bundled hosted binary is Linux x86_64 only
+(same rule as forge_lang/launcher.py): on any other platform,
+or when it cannot be executed at all, the Python compiler
+builds the tool instead.
 Future Qasida tools (e.g. selective tests) reuse this instead
 of duplicating build/cache logic in Python.
 """
 
 import hashlib
 import os
+import platform
 import subprocess
 import sys
 
@@ -21,9 +26,14 @@ CLI = [sys.executable, "-c",  # argv prefix running the Python CLI
 
 
 def _hosted_bin():
+    if os.environ.get("QASIDA_COMPILER") == "python":
+        return None
     env = os.environ.get("QASIDA_HOSTED_BIN")
     if env:
         return env
+    if (sys.platform != "linux"
+            or platform.machine() not in ("x86_64", "AMD64")):
+        return None
     for cand in (os.path.join(HERE, "bin", "qasida-hosted"),
                  os.path.join(os.path.dirname(HERE), "bin",
                               "qasida-hosted")):
@@ -63,11 +73,23 @@ def cached_binary(name):
         return target
     tmp = f"{target}.tmp{os.getpid()}"
     hosted = _hosted_bin()
-    cmd = ([hosted, "build", fg, "-o", tmp] if hosted
-           else [*CLI, "build", fg, "-o", tmp])
     raise_stack()
-    proc = subprocess.run(cmd, capture_output=True, text=True,
-                          check=False)
+    proc = None
+    if hosted:
+        try:
+            proc = subprocess.run(
+                [hosted, "build", fg, "-o", tmp],
+                capture_output=True, text=True, check=False)
+        except OSError:
+            # Present but not executable here (wrong OS/arch):
+            # fall through to the Python bootstrap build. A
+            # hosted build that runs and fails (rc != 0) is a
+            # real failure and is reported below, not retried.
+            proc = None
+    if proc is None:
+        proc = subprocess.run(
+            [*CLI, "build", fg, "-o", tmp],
+            capture_output=True, text=True, check=False)
     if proc.returncode != 0 or not os.path.isfile(tmp):
         sys.stderr.write(proc.stdout)
         sys.stderr.write(proc.stderr)

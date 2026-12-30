@@ -78,9 +78,10 @@ def main():
              ("wit_bad", "emit-wasm")),
             ("run_big32_tests", 80,
              ("EXPECTED", "tb_forge"))):
-        launcher = open(os.path.join(
-            REPO, "tests", name + ".py"),
-            encoding="utf-8").read()
+        with open(os.path.join(
+                REPO, "tests", name + ".py"),
+                encoding="utf-8") as f:
+            launcher = f.read()
         check(f"{name} launcher is thin",
               len(launcher.splitlines()) <= limit,
               f"{len(launcher.splitlines())} lines")
@@ -89,9 +90,10 @@ def main():
         check(f"{name} launcher holds no test logic",
               all(n not in launcher
                   for n in needles))
-        fg = open(os.path.join(
-            REPO, "forge_lang", "tools_qasida",
-            name + ".fg"), encoding="utf-8").read()
+        with open(os.path.join(
+                REPO, "forge_lang", "tools_qasida",
+                name + ".fg"), encoding="utf-8") as f:
+            fg = f.read()
         check(f"{name} Qasida program has PASS report",
               "PASS:" in fg)
     binaries = [cached_binary(n) for n in (

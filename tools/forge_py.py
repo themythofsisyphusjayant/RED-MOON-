@@ -48,7 +48,10 @@ def _load_generated():
         os.replace(tmp, generated)
     with open(generated, encoding="utf-8") as f:
         code = compile(f.read(), generated, "exec")
-    exec(code, globals())
+    # Loading the generated binding module is this
+    # launcher's whole job; the code is our own
+    # generator's output in the cache, not input.
+    exec(code, globals())  # noqa: S102
 
 
 if __name__ != "__main__":

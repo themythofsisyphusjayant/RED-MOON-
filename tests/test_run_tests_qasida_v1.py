@@ -49,9 +49,10 @@ def write(path, text):
 
 
 def main():
-    launcher = open(os.path.join(
-        REPO, "tests", "run_tests.py"),
-        encoding="utf-8").read()
+    with open(os.path.join(
+            REPO, "tests", "run_tests.py"),
+            encoding="utf-8") as f:
+        launcher = f.read()
     check("launcher is thin",
           len(launcher.splitlines()) <= 60,
           f"{len(launcher.splitlines())} lines")
@@ -61,9 +62,10 @@ def main():
           "expect(" not in launcher
           and "failures" not in launcher
           and "hello2" not in launcher)
-    fg = open(os.path.join(
-        REPO, "forge_lang", "tools_qasida",
-        "run_tests.fg"), encoding="utf-8").read()
+    with open(os.path.join(
+            REPO, "forge_lang", "tools_qasida",
+            "run_tests.fg"), encoding="utf-8") as f:
+        fg = f.read()
     check("Qasida runner has PASS report",
           "PASS: all Forge v2 tests passed" in fg)
     check("Qasida runner has FAIL report",
@@ -135,10 +137,10 @@ def main():
               in lines and "SKIP:" not in out)
         check("last failure exact",
               lines[-1:] == [
-                  " - tests/bad_break_fn.fg: expected "
+                  (" - tests/bad_break_fn.fg: expected "
                   "error 'break outside a loop', "
                   "got rc=3 out='stub out\\n' "
-                  "err='stub err\\n'"],
+                  "err='stub err\\n'")],
               repr(lines[-1:]))
         check("no PASS line on failure",
               "PASS: all Forge v2 tests" not in out)

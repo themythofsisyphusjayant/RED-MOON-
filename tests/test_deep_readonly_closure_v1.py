@@ -87,28 +87,28 @@ CASES = [
      "ys[0] = 99; return ys[0]; }\n" + MAIN_T,
      "initialised with readonly [int]"),
     ("tuple array extraction return laundering",
-     "fn f(t: (int, [int])) -> [int] { return t.1; }\n"
+     ("fn f(t: (int, [int])) -> [int] { return t.1; }\n"
      "fn main() -> int { let mut xs: [int] = [1]; "
      "let mut ys: [int] = f((0, xs)); ys[0] = 99; "
-     "println(xs[0]); return 0; }\n",
+     "println(xs[0]); return 0; }\n"),
      "return type is readonly [int]"),
     ("tuple element passed to mut parameter",
      "fn poke(mut xs: [int]) -> int { xs[0] = 99; return xs[0]; }\n"
      "fn f(t: (int, [int])) -> int { return poke(t.1); }\n" + MAIN_T,
      "must be mut [int], got readonly [int]"),
     ("nested tuple extraction",
-     "fn f(t: (int, (int, [int]))) -> int { let mut ys: [int] = t.1.1; "
+     ("fn f(t: (int, (int, [int]))) -> int { let mut ys: [int] = t.1.1; "
      "ys[0] = 99; return ys[0]; }\n"
      "fn main() -> int { let mut xs: [int] = [1]; "
-     "println(f((0, (0, xs)))); println(xs[0]); return 0; }\n",
+     "println(f((0, (0, xs)))); println(xs[0]); return 0; }\n"),
      "initialised with readonly [int]"),
     ("struct tuple field extraction",
-     "struct S { t: (int, [int]); }\n"
+     ("struct S { t: (int, [int]); }\n"
      "fn f(s: S) -> int { let mut ys: [int] = s.t.1; ys[0] = 99; "
      "return ys[0]; }\n"
      "fn main() -> int { let mut xs: [int] = [1]; "
      "let mut s: S = S { t: (0, xs) }; println(f(s)); "
-     "println(xs[0]); return 0; }\n",
+     "println(xs[0]); return 0; }\n"),
      "initialised with readonly [int]"),
     ("enum payload write through plain param",
      ENUM + "fn f(e: E) -> int { match e { V(xs) => { xs[0] = 99; } "
@@ -129,18 +129,18 @@ CASES = [
      "println(xs[0]); return 0; }\n",
      "return type is readonly [int]"),
     ("nested enum payload write",
-     "enum Inner { V([int]), N }\nenum Outer { W(Inner), M }\n"
+     ("enum Inner { V([int]), N }\nenum Outer { W(Inner), M }\n"
      "fn f(e: Outer) -> int { match e { W(i) => { match i { "
      "V(xs) => { xs[0] = 99; } N => { } } } M => { } } return 0; }\n"
      "fn main() -> int { let mut xs: [int] = [1]; f(W(V(xs))); "
-     "println(xs[0]); return 0; }\n",
+     "println(xs[0]); return 0; }\n"),
      "cannot assign through a readonly view readonly [int]"),
     ("generic enum payload write",
-     "enum Opt<T> { Some(T), None }\n"
+     ("enum Opt<T> { Some(T), None }\n"
      "fn f(e: Opt<[int]>) -> int { match e { Some(xs) => { xs[0] = 99; } "
      "None => { } } return 0; }\n"
      "fn main() -> int { let mut xs: [int] = [1]; f(Some(xs)); "
-     "println(xs[0]); return 0; }\n",
+     "println(xs[0]); return 0; }\n"),
      "cannot assign through a readonly view readonly [int]"),
     ("array of enums element match write",
      ENUM + "fn f(es: [E]) -> int { match es[0] { V(xs) => { xs[0] = 99; } "
@@ -149,10 +149,10 @@ CASES = [
      "println(xs[0]); return 0; }\n",
      "cannot assign through a readonly view readonly [int]"),
     ("for over array of tuples extraction",
-     "fn f(ts: [(int, [int])]) -> int { for t in ts { "
+     ("fn f(ts: [(int, [int])]) -> int { for t in ts { "
      "let mut ys: [int] = t.1; ys[0] = 99; } return 0; }\n"
      "fn main() -> int { let mut xs: [int] = [1]; f([(0, xs)]); "
-     "println(xs[0]); return 0; }\n",
+     "println(xs[0]); return 0; }\n"),
      "initialised with readonly [int]"),
     ("for over array of enums match write",
      ENUM + "fn f(es: [E]) -> int { for e in es { match e { "
@@ -189,8 +189,8 @@ CASES = [
      "N => { } } return 0; }\n" + MAIN_E,
      "cannot assign through a readonly view readonly [int]"),
     ("readonly scalar type rejected",
-     "fn f(x: readonly int) -> int { return x; }\n"
-     "fn main() -> int { return f(1); }\n",
+     ("fn f(x: readonly int) -> int { return x; }\n"
+     "fn main() -> int { return f(1); }\n"),
      "readonly only applies to array, struct, tuple and enum types"),
 ]
 
@@ -203,10 +203,10 @@ CASES = [
 # only until hosted generic-body checking lands.
 PY_ONLY_CASES = [
     ("concrete tuple parameter of generic function",
-     "fn f<T>(t: (int, [int]), y: T) -> int { let mut ys: [int] = t.1; "
+     ("fn f<T>(t: (int, [int]), y: T) -> int { let mut ys: [int] = t.1; "
      "ys[0] = 99; return ys[0]; }\n"
      "fn main() -> int { let mut xs: [int] = [1]; "
-     "println(f((0, xs), 1)); println(xs[0]); return 0; }\n",
+     "println(f((0, xs), 1)); println(xs[0]); return 0; }\n"),
      "initialised with readonly [int]"),
 ]
 

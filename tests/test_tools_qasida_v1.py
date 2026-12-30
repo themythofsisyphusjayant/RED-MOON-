@@ -756,8 +756,8 @@ def main():
              "go_noop()->void", "go_name(s:str)->str",
              "go_half(x:float)->float"],
             ["gen", "safewrap", idir + "/safe",
-             "bounded_copy=raw_copy(dst:str,src:str,"
-             "cap:int)->int",
+             ("bounded_copy=raw_copy(dst:str,src:str,"
+             "cap:int)->int"),
              "checked_int=raw_twice(x:int)->int",
              "checked_int=plain(s:str)->float"],
             ["gen", "win32", idir + "/win32"],
@@ -837,14 +837,14 @@ def main():
                                "unsupported type "
                                "'str'\n"),
               f"rc={r.returncode} err={r.stderr!r}")
-        for ver, body in (("v1", "int alpha(int x) "
+        for ver, body in (("v1", ("int alpha(int x) "
                            "{ return x; }\n"
                            "int beta(int x) "
-                           "{ return x + 1; }\n"),
-                          ("v2", "int alpha(int x) "
+                           "{ return x + 1; }\n")),
+                          ("v2", ("int alpha(int x) "
                            "{ return x; }\n"
                            "int gamma2(int x) "
-                           "{ return x + 2; }\n")):
+                           "{ return x + 2; }\n"))):
             src = os.path.join(idir, ver + ".c")
             with open(src, "w", encoding="utf-8") as f:
                 f.write(body)
@@ -1001,18 +1001,18 @@ def main():
         # several round counts (bit-exact float
         # transport), and the invalid-rounds error.
         for rounds, want, want_rc in (
-                ("0", "workers=2 rounds=0 loss 179.5000 "
+                ("0", ("workers=2 rounds=0 loss 179.5000 "
                  "-> 179.500000 params w=0.0000 "
-                 "b=0.0000\nFAILED\n", 1),
-                ("1", "workers=2 rounds=1 loss 179.5000 "
+                 "b=0.0000\nFAILED\n"), 1),
+                ("1", ("workers=2 rounds=1 loss 179.5000 "
                  "-> 121.052500 params w=5.6000 "
-                 "b=1.1500\nFAILED\n", 1),
-                ("10", "workers=2 rounds=10 loss 179.5000 "
+                 "b=1.1500\nFAILED\n"), 1),
+                ("10", ("workers=2 rounds=10 loss 179.5000 "
                  "-> 3.512039 params w=2.6279 "
-                 "b=0.6333\nFAILED\n", 1),
-                (None, "workers=2 rounds=200 loss "
+                 "b=0.6333\nFAILED\n"), 1),
+                (None, ("workers=2 rounds=200 loss "
                  "179.5000 -> 0.000000 params w=3.0002 "
-                 "b=0.9989\nALL PASS\n", 0)):
+                 "b=0.9989\nALL PASS\n"), 0)):
             args = [] if rounds is None else [
                 "--rounds", rounds]
             r = run_tool("dist_train_demo", args)
@@ -1063,6 +1063,7 @@ def main():
                 cwd=REPO, capture_output=True, text=True,
                 check=True)
         import ctypes as _ctypes
+
         from tools.forge_py import ForgeLib
         flib = ForgeLib(lib1)
         flib2 = ForgeLib(lib2)
