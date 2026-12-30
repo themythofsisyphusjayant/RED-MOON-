@@ -327,15 +327,20 @@ class _Env:
         # base + offset (base a var name). From sized annotations,
         # array literals, copies, and counted push-fill loops.
         # Invalidated by push(name, ...) and by any rewrite of
-        # name that does not re-establish a fact. A callee cannot
-        # change a caller's length (push through a mut parameter
-        # reallocates only the callee's handle copy), so calls do
-        # not invalidate.
+        # name that does not re-establish a fact. A mut
+        # parameter is a true inout, so any call can also
+        # change the length of an array passed to it:
+        # call-argument roots lose their facts
+        # (_invalidate_push_facts).
         self.len_fact = {}
         # B2 (§4): relational upper bounds — name -> set of VAR
         # names x such that `name < x` is proven (from loop-counter
         # bounds and R2 mod results). Needed by R3-P2.
         self.rel = {}
+        # Mut (inout) parameter names: no R2/R3/R5 coverage
+        # on them (mirrors the hosted mirror, whose env type
+        # for a mut param is not an array type).
+        self.mut_names = set()
 
     def copy(self):
         e = _Env()
@@ -344,6 +349,7 @@ class _Env:
         e.sized = dict(self.sized)
         e.len_fact = dict(self.len_fact)
         e.rel = {k: set(v) for k, v in self.rel.items()}
+        e.mut_names = set(self.mut_names)
         return e
 
     def type_of(self, name):
@@ -1344,20 +1350,82 @@ def _set_len_from_expr(env, name, expr, ann=""):
             env.sized[name] = env.sized[expr.name]
 
 
+def _place_root(node):
+    while isinstance(node, (A.FieldAccess, A.Index,
+                            A.TupleIndex)):
+        node = node.base
+    return node.name if isinstance(node, A.Var) else None
+
+
+# Builtins that cannot change a caller's length. Any other
+# call may take a mut (inout) argument and push/rebind
+# through it, so length facts for argument roots die.
+_PURE_CALLS = frozenset({
+    "len", "refcount", "abs", "min", "max", "str", "int",
+    "float", "bool", "print", "println", "eprint",
+    "eprintln", "type_of", "weak_new", "weak_alive",
+    "weak_get", "is_null", "sqrt", "floor", "ceil",
+    "round", "pow", "log", "exp", "sin", "cos", "tan",
+})
+
+
+def _call_arg_roots(node, own_only=False):
+    roots = set()
+    if own_only:
+        # Only this statement's own expressions: nested
+        # blocks/loops are analyzed as their own
+        # statements, and defer/spawn/lambda bodies do
+        # not run here.
+        stack = [node]
+        nodes = []
+        while stack:
+            n = stack.pop()
+            if n is not node and isinstance(
+                    n, (A.Block, A.Defer, A.Spawn, A.Lambda)):
+                continue
+            nodes.append(n)
+            stack.extend(_children(n))
+    else:
+        nodes = _walk(node)
+    for n in nodes:
+        if isinstance(n, A.Call):
+            if n.name == "push":
+                if n.args:
+                    r = _place_root(n.args[0])
+                    if r:
+                        roots.add(r)
+            elif n.name not in _PURE_CALLS:
+                for a in n.args:
+                    r = _place_root(a)
+                    if r:
+                        roots.add(r)
+        elif isinstance(n, A.MethodCall):
+            if n.method == "push":
+                r = _place_root(n.base)
+                if r:
+                    roots.add(r)
+            elif n.method not in _PURE_CALLS:
+                for a in [n.base] + list(n.args):
+                    r = _place_root(a)
+                    if r:
+                        roots.add(r)
+        elif isinstance(n, A.IndirectCall):
+            for a in n.args:
+                r = _place_root(a)
+                if r:
+                    roots.add(r)
+    return roots
+
+
 def _invalidate_push_facts(node, env):
     """push(x, ...) / x.push(...) changes len(x): drop its
-    length facts. (Element writes and callee pushes do not.)"""
-    for n in _walk(node):
-        target = None
-        if isinstance(n, A.Call) and n.name == "push" and n.args \
-                and _is_var(n.args[0]):
-            target = n.args[0].name
-        elif isinstance(n, A.MethodCall) and n.method == "push" \
-                and _is_var(n.base):
-            target = n.base.name
-        if target is not None:
-            env.len_fact.pop(target, None)
-            env.sized.pop(target, None)
+    length facts. A mut (inout) parameter is a true
+    write-back place, so any other call can also change
+    the length of an array passed to it: drop length
+    facts for every call-argument root."""
+    for target in _call_arg_roots(node):
+        env.len_fact.pop(target, None)
+        env.sized.pop(target, None)
 
 
 def _fill_loop_fact(stmt, stmts, pos, env):
@@ -2009,6 +2077,8 @@ def _try_r2(ix, env, loops, covered, guards, plain, idx_guards,
     if id(ix) in covered or not isinstance(ix.base, A.Var):
         return False
     arr = ix.base.name
+    if arr in env.mut_names:
+        return False
     idx = ix.index
     if not (isinstance(idx, A.BinOp) and idx.op == "%"
             and isinstance(idx.left, A.Var)):
@@ -2072,6 +2142,8 @@ def _try_r3(ix, env, loops, covered, guards, plain, idx_guards,
     if id(ix) in covered or not isinstance(ix.base, A.Var):
         return False
     arr = ix.base.name
+    if arr in env.mut_names:
+        return False
     idx = ix.index
     if not (isinstance(idx, A.BinOp) and idx.op == "+"):
         return False
@@ -2156,6 +2228,8 @@ def _try_r5(ix, env, loops, covered, guards, plain, idx_guards,
     if id(ix) in covered or not isinstance(ix.base, A.Var):
         return False
     arr = ix.base.name
+    if arr in env.mut_names:
+        return False
     lo, hi = _interval(ix.index, env)
     if lo is None or hi is None or lo < 0:
         return False
@@ -2356,6 +2430,15 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
     if loop_runs is None:
         loop_runs = {}
     for pos, stmt in enumerate(stmts):
+        # A mut-argument call inside this statement can
+        # change an argument root's length before a later
+        # index use in the same statement (C argument
+        # order is unspecified): facts die before scanning.
+        # Let/Assign re-establish facts from their RHS
+        # afterwards; loops re-derive theirs.
+        for _root in _call_arg_roots(stmt, own_only=True):
+            env.len_fact.pop(_root, None)
+            env.sized.pop(_root, None)
         if isinstance(stmt, A.While):
             def _try_h1_pair(s=stmt, st=stmts, p=pos, e=env):
                 return _try_h1(s, st, p, e) or _try_h1d(s, st, p, e)
@@ -2491,6 +2574,7 @@ def _apply_let(stmt, env):
     ann = stmt.ann or ""
     t = ann if ann else _derive_type(stmt.expr, env)
     env.types[name] = t
+    env.mut_names.discard(name)
     iv = _interval(stmt.expr, env)
     mf = _mod_fact(stmt.expr, env)
     env.set_interval(name, iv)
@@ -2906,8 +2990,13 @@ def analyze_program(program):
         snap = _snapshot(covered, guards, plain, idx_guards)
         try:
             env = _Env()
+            mut_names = {pn for pn, _pt in
+                         (getattr(fn, "mut_params", None) or [])}
+            env.mut_names = set(mut_names)
             for pname, ptype in (getattr(fn, "params", None) or []):
                 env.types[pname] = ptype
+                if pname in mut_names:
+                    continue
                 n = _sized_len(ptype)
                 if n is not None:
                     env.sized[pname] = n
