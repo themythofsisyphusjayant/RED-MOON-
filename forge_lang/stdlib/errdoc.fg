@@ -31,7 +31,7 @@ fn errdoc_new() -> ErrDoc {
     return ErrDoc { names: names, errors: errors };
 }
 
-fn doc_register(reg: ErrDoc, name: str, errors: [str]) -> ErrDoc {
+fn doc_register(mut reg: ErrDoc, name: str, errors: [str]) -> ErrDoc {
     let mut out = reg;
     push(out.names, name);
     push(out.errors, copy_arr(errors));
@@ -42,7 +42,7 @@ fn doc_count(reg: ErrDoc) -> int {
     return len(reg.names);
 }
 
-fn doc_errors_for(reg: ErrDoc, name: str) -> [str] {
+fn doc_errors_for(mut reg: ErrDoc, name: str) -> [str] {
     let mut i = 0;
     while i < len(reg.names) {
         if reg.names[i] == name {
@@ -54,7 +54,7 @@ fn doc_errors_for(reg: ErrDoc, name: str) -> [str] {
     return empty;
 }
 
-fn doc_has_error(reg: ErrDoc, name: str, err: str) -> bool {
+fn doc_has_error(mut reg: ErrDoc, name: str, err: str) -> bool {
     let errs = doc_errors_for(reg, name);
     let mut i = 0;
     while i < len(errs) {
@@ -79,7 +79,7 @@ fn doc_join(errs: [str]) -> str {
     return out;
 }
 
-fn doc_render(reg: ErrDoc, name: str) -> str {
+fn doc_render(mut reg: ErrDoc, name: str) -> str {
     let errs = doc_errors_for(reg, name);
     if len(errs) == 0 {
         return "fn " + name + " has no documented errors";
