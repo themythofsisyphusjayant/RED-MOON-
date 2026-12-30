@@ -17,7 +17,7 @@ fn set_has(s: IntSet, v: int) -> int {
     return 0;
 }
 
-fn set_add(s: IntSet, v: int) -> IntSet {
+fn set_add(mut s: IntSet, v: int) -> IntSet {
     if set_has(s, v) == 1 {
         return s;
     }
