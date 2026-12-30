@@ -151,7 +151,7 @@ fn y2_unquote(v: str) -> str {
     return t;
 }
 
-fn y2_push(doc: YamlDoc, path: str, value: str) -> YamlDoc {
+fn y2_push(mut doc: YamlDoc, path: str, value: str) -> YamlDoc {
     let mut paths: [str] = doc.paths;
     let mut vals: [str] = doc.vals;
     push(paths, path);
@@ -163,7 +163,7 @@ fn y2_push(doc: YamlDoc, path: str, value: str) -> YamlDoc {
 // Iterative (explicit work stack) so no recursion is needed:
 // a list pushes its items, a map pushes its "key: value"
 // pairs, and a plain scalar is stored (unquoted).
-fn y2_expand(doc: YamlDoc, prefix: str, value: str) -> YamlDoc {
+fn y2_expand(mut doc: YamlDoc, prefix: str, value: str) -> YamlDoc {
     let mut out: YamlDoc = doc;
     let mut wpre: [str] = [prefix];
     let mut wval: [str] = [trim(value)];
