@@ -1014,6 +1014,11 @@ class CodegenExprMixin:
                                   [self.gen_expr(expr.args[0])])
 
 
+    def _gen_call_getenv(self, expr):
+        return self._builtin_call(expr, ["forge_getenv(", ")"],
+                                  [self.gen_expr(expr.args[0])])
+
+
     def _gen_call_read_line(self, expr):
         return "forge_read_line()"
 
@@ -1779,6 +1784,7 @@ _CALL_BUILTIN_HANDLERS = {
     "wrapping_neg": CodegenExprMixin._gen_call_wrapping_neg,
     "file_exists": CodegenExprMixin._gen_call_file_exists,
     "read_file": CodegenExprMixin._gen_call_read_file,
+    "getenv": CodegenExprMixin._gen_call_getenv,
     "read_line": CodegenExprMixin._gen_call_read_line,
     "peek32": CodegenExprMixin._gen_call_peek32,
     "poke32": CodegenExprMixin._gen_call_poke32,

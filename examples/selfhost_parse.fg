@@ -69,7 +69,7 @@
 // clause. `fails` is a contextual keyword (`fails {` in
 // clause position only), so it stays a usable variable name.
 // 63 Needs (needs/provide v1): sval = comma-joined service
-// kinds in written order (fs/clock/stdio, canonical
+// kinds in written order (fs/clock/stdio/env, canonical
 // lowercase), kids = []; sits after any capabilities
 // clause, before any fails clause. `needs` is contextual
 // (`needs {` in clause position only).
@@ -2241,6 +2241,7 @@ fn service_kind_of(name: str) -> str {
     if name == "fs" || name == "Fs" || name == "FS" { return "fs"; }
     if name == "clock" || name == "Clock" { return "clock"; }
     if name == "stdio" || name == "Stdio" { return "stdio"; }
+    if name == "env" || name == "Env" { return "env"; }
     return "";
 }
 
@@ -2271,7 +2272,7 @@ fn parse_needs_set(mut p0: HParser) -> POut {
         p = tok.p;
         let kind: str = service_kind_of(tok.text);
         if kind == "" {
-            fail_at(tok.line, tok.col, "unknown service '" + tok.text + "' in needs clause (expected fs, clock, or stdio)");
+            fail_at(tok.line, tok.col, "unknown service '" + tok.text + "' in needs clause (expected fs, clock, stdio, or env)");
         }
         let mut dup: bool = false;
         let mut di: int = 0;
@@ -2335,7 +2336,7 @@ fn parse_provide_stmt(mut p0: HParser) -> POut {
         p = tok.p;
         let kind: str = service_kind_of(tok.text);
         if kind == "" {
-            fail_at(tok.line, tok.col, "unknown service '" + tok.text + "' in provide block (expected fs, clock, or stdio)");
+            fail_at(tok.line, tok.col, "unknown service '" + tok.text + "' in provide block (expected fs, clock, stdio, or env)");
         }
         let mut dup: bool = false;
         let mut di: int = 0;

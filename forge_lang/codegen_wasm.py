@@ -1101,6 +1101,7 @@ _WASM_UNSUPPORTED_BUILTINS = {
     **dict.fromkeys(("print", "println", "push", "fail", "assert"),
                     "wasm: {name}() is statement-only"),
     "run_command": "wasm: run_command() needs a shell, which WASM does not expose",
+    "getenv": "wasm: getenv() needs a process environment, which WASM does not expose",
     "atomic_new": "wasm: atomic_new() needs the hosted thread runtime, which WASM does not expose",
     "atomic_load": "wasm: atomic_load() needs the hosted thread runtime, which WASM does not expose",
     "atomic_store": "wasm: atomic_store() needs the hosted thread runtime, which WASM does not expose",

@@ -26,10 +26,10 @@ PASS = 0
 FAIL = 0
 
 # sha256 of the guide text with "(<n> modules" normalised to
-# "({n} modules" (needs/provide Services section and the
-# Result front doors included, still exactly 70 lines).
-GUIDE_SHA256 = ("51ec22e5deb94d1de938ed546607703535300fb437c8"
-                "bd9aac9ecc19d58d7c7f")
+# "({n} modules" (needs/provide Services section with env
+# and the Result front doors included, still exactly 70 lines).
+GUIDE_SHA256 = ("86ee42f15b3c945bde31459815b196fcad05f5d0218c"
+                "375818992c8d7f3595d6")
 
 
 def check(name, cond, detail=""):
@@ -57,7 +57,7 @@ def main():
                    "capabilities", "signatures", "srcgen",
                    "never validate", "[bool]", "0..n", "range(n)",
                    "materializes", "needs { fs",
-                   "provide { fs: memfs }"):
+                   "provide { fs: memfs }", "env_get over getenv()"):
         check(f"guide names {needle!r}", needle in text)
     stdlib = os.path.join(REPO, "forge_lang", "stdlib")
     n = sum(1 for f in os.listdir(stdlib) if f.endswith(".fg"))

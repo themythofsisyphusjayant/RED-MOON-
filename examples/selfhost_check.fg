@@ -1079,7 +1079,7 @@ fn heap_error(n: Node, t: str) -> str {
 // Freestanding blocklist (Python checker.py:2251): builtins
 // that need the hosted runtime.
 fn is_fs_blocked_builtin(name: str) -> bool {
-    return name == "read_file" || name == "write_file" || name == "read_bytes" || name == "write_bytes" || name == "file_exists" || name == "read_line" || name == "try_alloc" || name == "try_call" || name == "mmap_open" || name == "mmap_get" || name == "mmap_grow" || name == "mmap_get32" || name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "try_read_file" || name == "try_read_bytes" || name == "args" || name == "parallel_dot" || name == "parallel_matmul" || name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "abs" || name == "run_command" || name == "mkdir" || name == "readdir" || name == "try_readdir" || name == "rename" || name == "symlink" || name == "readlink" || name == "try_readlink" || name == "chmod" || name == "chown" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "is_dir" || name == "str_compare" || name == "atomic_new" || name == "atomic_load" || name == "atomic_store" || name == "atomic_fetch_add" || name == "atomic_cas" || name == "atomic_free" || name == "chan_new" || name == "chan_send" || name == "chan_try_send" || name == "chan_recv" || name == "chan_try_recv" || name == "chan_close" || name == "chan_len" || name == "chan_free" || name == "det_gate_begin" || name == "det_yield" || name == "det_gate_end";
+    return name == "read_file" || name == "write_file" || name == "read_bytes" || name == "write_bytes" || name == "file_exists" || name == "read_line" || name == "getenv" || name == "try_alloc" || name == "try_call" || name == "mmap_open" || name == "mmap_get" || name == "mmap_grow" || name == "mmap_get32" || name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "try_read_file" || name == "try_read_bytes" || name == "args" || name == "parallel_dot" || name == "parallel_matmul" || name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "abs" || name == "run_command" || name == "mkdir" || name == "readdir" || name == "try_readdir" || name == "rename" || name == "symlink" || name == "readlink" || name == "try_readlink" || name == "chmod" || name == "chown" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "is_dir" || name == "str_compare" || name == "atomic_new" || name == "atomic_load" || name == "atomic_store" || name == "atomic_fetch_add" || name == "atomic_cas" || name == "atomic_free" || name == "chan_new" || name == "chan_send" || name == "chan_try_send" || name == "chan_recv" || name == "chan_try_recv" || name == "chan_close" || name == "chan_len" || name == "chan_free" || name == "det_gate_begin" || name == "det_yield" || name == "det_gate_end";
 }
 
 fn elem_type(t: str) -> str {
@@ -1588,7 +1588,7 @@ fn suggest(name: str, candidates: [str]) -> str {
 // All builtin function names (Python checker.py BUILTINS), as
 // suggestion candidates for undefined functions.
 fn builtin_names() -> [str] {
-    return ["print", "println", "push", "reserve", "pin", "fail", "assert", "poke32", "mmap_set", "mmap_close", "mmap_set32", "csr_write", "csr_set", "csr_clear", "fail_compile", "eprintln", "asm", "fence", "len", "range", "fill", "char_at", "clock_micros", "panicked_tasks", "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg", "read_file", "read_line", "write_file", "read_bytes", "write_bytes", "file_exists", "args", "parse_int", "parse_float", "run_command", "run_command_argv", "try_alloc", "split", "join", "substr", "trim", "starts_with", "ends_with", "http_get", "http_listen", "http_accept", "http_read_request", "http_respond", "http_respond_status", "http_close", "alloc_count", "free_count", "parallel_dot", "parallel_matmul", "arr_alloc_count", "arr_free_count", "refcount", "weak_new", "weak_upgrade", "move", "mmap_open", "mmap_get", "mmap_grow", "mmap_get32", "peek32", "csr_read", "ecall", "ecall3", "sbi_call", "sbi_last_value", "atomic_new", "atomic_load", "atomic_store", "atomic_fetch_add", "atomic_cas", "atomic_free", "chan_new", "chan_send", "chan_try_send", "chan_recv", "chan_try_recv", "chan_close", "chan_len", "chan_free", "det_gate_begin", "det_yield", "det_gate_end"];
+    return ["print", "println", "push", "reserve", "pin", "fail", "assert", "poke32", "mmap_set", "mmap_close", "mmap_set32", "csr_write", "csr_set", "csr_clear", "fail_compile", "eprintln", "asm", "fence", "len", "range", "fill", "char_at", "clock_micros", "panicked_tasks", "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg", "read_file", "read_line", "getenv", "write_file", "read_bytes", "write_bytes", "file_exists", "args", "parse_int", "parse_float", "run_command", "run_command_argv", "try_alloc", "split", "join", "substr", "trim", "starts_with", "ends_with", "http_get", "http_listen", "http_accept", "http_read_request", "http_respond", "http_respond_status", "http_close", "alloc_count", "free_count", "parallel_dot", "parallel_matmul", "arr_alloc_count", "arr_free_count", "refcount", "weak_new", "weak_upgrade", "move", "mmap_open", "mmap_get", "mmap_grow", "mmap_get32", "peek32", "csr_read", "ecall", "ecall3", "sbi_call", "sbi_last_value", "atomic_new", "atomic_load", "atomic_store", "atomic_fetch_add", "atomic_cas", "atomic_free", "chan_new", "chan_send", "chan_try_send", "chan_recv", "chan_try_recv", "chan_close", "chan_len", "chan_free", "det_gate_begin", "det_yield", "det_gate_end"];
 }
 
 // Statement-only builtins (Python checker.py STMT_BUILTINS):
@@ -1599,7 +1599,7 @@ fn is_stmt_builtin(name: str) -> bool {
 }
 
 fn is_expr_builtin(name: str) -> bool {
-    return name == "len" || name == "range" || name == "fill" || name == "char_at" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "try_read_file" || name == "try_read_bytes" || name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "abs" || name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg" || name == "read_file" || name == "read_line" || name == "write_file" || name == "read_bytes" || name == "write_bytes" || name == "file_exists" || name == "args" || name == "parse_int" || name == "parse_float" || name == "run_command" || name == "run_command_argv" || name == "try_alloc" || name == "try_call" || name == "split" || name == "join" || name == "substr" || name == "trim" || name == "starts_with" || name == "ends_with" || name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "alloc_count" || name == "free_count" || name == "parallel_dot" || name == "parallel_matmul" || name == "arr_alloc_count" || name == "arr_free_count" || name == "refcount" || name == "weak_new" || name == "weak_upgrade" || name == "move" || name == "mmap_open" || name == "mmap_get" || name == "mmap_grow" || name == "mmap_get32" || name == "peek32" || name == "csr_read" || name == "ecall" || name == "ecall3" || name == "sbi_call" || name == "sbi_last_value" || name == "mkdir" || name == "readdir" || name == "try_readdir" || name == "rename" || name == "symlink" || name == "readlink" || name == "try_readlink" || name == "chmod" || name == "chown" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "is_dir" || name == "str_compare" || name == "atomic_new" || name == "atomic_load" || name == "atomic_store" || name == "atomic_fetch_add" || name == "atomic_cas" || name == "atomic_free" || name == "chan_new" || name == "chan_send" || name == "chan_try_send" || name == "chan_recv" || name == "chan_try_recv" || name == "chan_close" || name == "chan_len" || name == "chan_free" || name == "det_gate_begin" || name == "det_yield" || name == "det_gate_end";
+    return name == "len" || name == "range" || name == "fill" || name == "char_at" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "try_read_file" || name == "try_read_bytes" || name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "abs" || name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg" || name == "read_file" || name == "read_line" || name == "getenv" || name == "write_file" || name == "read_bytes" || name == "write_bytes" || name == "file_exists" || name == "args" || name == "parse_int" || name == "parse_float" || name == "run_command" || name == "run_command_argv" || name == "try_alloc" || name == "try_call" || name == "split" || name == "join" || name == "substr" || name == "trim" || name == "starts_with" || name == "ends_with" || name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "alloc_count" || name == "free_count" || name == "parallel_dot" || name == "parallel_matmul" || name == "arr_alloc_count" || name == "arr_free_count" || name == "refcount" || name == "weak_new" || name == "weak_upgrade" || name == "move" || name == "mmap_open" || name == "mmap_get" || name == "mmap_grow" || name == "mmap_get32" || name == "peek32" || name == "csr_read" || name == "ecall" || name == "ecall3" || name == "sbi_call" || name == "sbi_last_value" || name == "mkdir" || name == "readdir" || name == "try_readdir" || name == "rename" || name == "symlink" || name == "readlink" || name == "try_readlink" || name == "chmod" || name == "chown" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "is_dir" || name == "str_compare" || name == "atomic_new" || name == "atomic_load" || name == "atomic_store" || name == "atomic_fetch_add" || name == "atomic_cas" || name == "atomic_free" || name == "chan_new" || name == "chan_send" || name == "chan_try_send" || name == "chan_recv" || name == "chan_try_recv" || name == "chan_close" || name == "chan_len" || name == "chan_free" || name == "det_gate_begin" || name == "det_yield" || name == "det_gate_end";
 }
 
 // Length N of a "[T; N]" spelling.
@@ -8024,6 +8024,10 @@ fn check_builtin_call(mut c0: HChecker, mut n: Node) -> COut {
         c = expect_builtin_msg(c, n, ["str"], "read_file() takes exactly one str argument");
         return COut { c: c, typ: "str" };
     }
+    if n.name == "getenv" {
+        c = expect_builtin_msg(c, n, ["str"], "getenv() takes exactly one str argument");
+        return COut { c: c, typ: "str" };
+    }
     if n.name == "read_line" {
         c = expect_builtin_msg(c, n, [], "read_line() takes no arguments");
         return COut { c: c, typ: "str" };
@@ -12920,43 +12924,50 @@ fn nd_kind_index(kind: str) -> int {
     if kind == "fs" { return 0; }
     if kind == "clock" { return 1; }
     if kind == "stdio" { return 2; }
+    if kind == "env" { return 3; }
     return -1;
 }
 
 fn nd_kind_at(i: int) -> str {
     if i == 0 { return "fs"; }
     if i == 1 { return "clock"; }
-    return "stdio";
+    if i == 2 { return "stdio"; }
+    return "env";
 }
 
 fn nd_real_provider(kind: str) -> str {
     if kind == "fs" { return "RealFs"; }
     if kind == "clock" { return "RealClock"; }
-    return "RealStdio";
+    if kind == "stdio" { return "RealStdio"; }
+    return "RealEnv";
 }
 
 fn nd_real_ctor(kind: str) -> str {
     if kind == "fs" { return "real_fs"; }
     if kind == "clock" { return "real_clock"; }
-    return "real_stdio";
+    if kind == "stdio" { return "real_stdio"; }
+    return "real_env";
 }
 
 fn nd_provider_ok(kind: str, provider: str) -> bool {
     if kind == "fs" { return provider == "RealFs" || provider == "MemFs"; }
     if kind == "clock" { return provider == "RealClock" || provider == "PvClock"; }
-    return provider == "RealStdio" || provider == "PvStdio";
+    if kind == "stdio" { return provider == "RealStdio" || provider == "PvStdio"; }
+    return provider == "RealEnv" || provider == "PvEnv";
 }
 
 fn nd_provider_want(kind: str) -> str {
     if kind == "fs" { return "RealFs or MemFs"; }
     if kind == "clock" { return "RealClock or PvClock"; }
-    return "RealStdio or PvStdio";
+    if kind == "stdio" { return "RealStdio or PvStdio"; }
+    return "RealEnv or PvEnv";
 }
 
 fn nd_op_kind(name: str) -> str {
     if name == "fs_read" || name == "fs_exists" || name == "fs_write" { return "fs"; }
     if name == "clock_now" || name == "clock_advance" { return "clock"; }
     if name == "stdio_print" { return "stdio"; }
+    if name == "env_get" { return "env"; }
     return "";
 }
 
@@ -12981,6 +12992,8 @@ fn nd_op_iface(name: str, provider: str) -> str {
     if name == "clock_now" { return "pvclock_now"; }
     if name == "clock_advance" && provider == "RealClock" { return "realclock_advance_mut"; }
     if name == "clock_advance" { return "pvclock_advance_mut"; }
+    if name == "env_get" && provider == "RealEnv" { return "realenv_get"; }
+    if name == "env_get" { return "pvenv_get"; }
     if provider == "RealStdio" { return "realstdio_print_mut"; }
     return "pvstdio_print_mut";
 }
@@ -13046,7 +13059,7 @@ fn nd_enqueue(mut t0: NeedsTable, name: str, assign_csv: str) -> NeedsTable {
 }
 
 fn nd_state_new() -> NeedsState {
-    return NeedsState { providers: ["", "", ""], boxes: ["", "", ""], local_names: [], local_types: [], mutable_names: [], provided_vars: [], provided_kinds: [], loop_depth: 0, provide_loops: [], ctx: "use", capture: false, capture_names: [], capture_kinds: [] };
+    return NeedsState { providers: ["", "", "", ""], boxes: ["", "", "", ""], local_names: [], local_types: [], mutable_names: [], provided_vars: [], provided_kinds: [], loop_depth: 0, provide_loops: [], ctx: "use", capture: false, capture_names: [], capture_kinds: [] };
 }
 
 
@@ -13139,6 +13152,21 @@ fn nd_has_provide(n: Node) -> bool {
     return false;
 }
 
+// A stray service op call (kind 35, not shadowed by a user
+// fn of the same name, e.g. dotenv.fg's env_get) also
+// enters the resolver, mirroring needs.py: it is rejected
+// naming the service, or resolved against main's real
+// default when called from main.
+fn nd_has_op_call(n: Node, fn_names: [str]) -> bool {
+    if n.kind == 35 && nd_op_kind(n.name) != "" && nd_index_of(n.name, fn_names) < 0 { return true; }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if nd_has_op_call(n.kids[i], fn_names) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
 fn nd_fn_needs_csv(fn_node: Node) -> str {
     let mut i: int = 0;
     while i < len(fn_node.kids) {
@@ -13159,7 +13187,7 @@ fn nd_capture_state(st: NeedsState, local_names: [str], local_types: [str]) -> N
     out.capture_names = copy_arr(st.capture_names);
     out.capture_kinds = copy_arr(st.capture_kinds);
     let mut i: int = 0;
-    while i < 3 {
+    while i < 4 {
         if st.providers[i] != "" {
             push(out.capture_names, nd_kind_at(i));
             push(out.capture_kinds, nd_kind_at(i));
@@ -13669,7 +13697,7 @@ fn nd_root_state(t: NeedsTable, fn_node: Node) -> NeedsState {
     let mut st: NeedsState = nd_state_new();
     if fn_node.name == "main" {
         let mut i: int = 0;
-        while i < 3 {
+        while i < 4 {
             st.providers[i] = nd_real_provider(nd_kind_at(i));
             st.boxes[i] = "__svc_" + nd_kind_at(i);
             i = i + 1;
@@ -13699,7 +13727,7 @@ fn nd_transform_root(mut t0: NeedsTable, mut fn_node: Node) -> NeedsOut {
     if fn_node.name == "main" && len(t.used_default) > 0 {
         let mut prelude: [Node] = [];
         let mut i: int = 0;
-        while i < 3 {
+        while i < 4 {
             let kind: str = nd_kind_at(i);
             if nd_in(kind, t.used_default) {
                 let provider: str = nd_real_provider(kind);
@@ -13807,10 +13835,10 @@ fn resolve_needs_prog(mut prog: Node) -> Node {
         }
         i = i + 1;
     }
-    if !has_needs && !nd_has_provide(prog) {
+    if !has_needs && !nd_has_provide(prog) && !nd_has_op_call(prog, t.fn_names) {
         return prog;
     }
-    let ops: [str] = ["fs_read", "fs_exists", "fs_write", "clock_now", "clock_advance", "stdio_print"];
+    let ops: [str] = ["fs_read", "fs_exists", "fs_write", "clock_now", "clock_advance", "stdio_print", "env_get"];
     let mut oi: int = 0;
     while oi < len(ops) {
         let idx: int = nd_index_of(ops[oi], t.fn_names);
@@ -15013,7 +15041,7 @@ fn g_builtin_ret(name: str) -> str {
     if name == "parse_float" || name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" {
         return "float";
     }
-    if name == "read_line" || name == "read_file" || name == "substr" || name == "trim" || name == "join" {
+    if name == "read_line" || name == "read_file" || name == "getenv" || name == "substr" || name == "trim" || name == "join" {
         return "str";
     }
     if name == "split" {
@@ -18207,7 +18235,7 @@ fn effect_builtin_level(name: str) -> int {
     if name == "len" || name == "range" || name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg" || name == "split" || name == "join" || name == "trim" || name == "starts_with" || name == "ends_with" || name == "str_compare" || name == "push" || name == "pin" || name == "fence" || name == "move" || name == "refcount" {
         return 0;
     }
-    if name == "print" || name == "println" || name == "eprintln" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "args" || name == "read_line" || name == "write_file" || name == "write_bytes" || name == "file_exists" || name == "is_dir" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "mkdir" || name == "rename" || name == "symlink" || name == "chmod" || name == "chown" || name == "try_read_file" || name == "try_read_bytes" || name == "try_readdir" || name == "try_readlink" || name == "try_alloc" || name == "alloc_count" || name == "free_count" || name == "arr_alloc_count" || name == "arr_free_count" || name == "weak_new" || name == "weak_upgrade" {
+    if name == "print" || name == "println" || name == "eprintln" || name == "clock_micros" || name == "panicked_tasks" || name == "last_errno" || name == "args" || name == "getenv" || name == "read_line" || name == "write_file" || name == "write_bytes" || name == "file_exists" || name == "is_dir" || name == "stat_mode" || name == "stat_uid" || name == "stat_gid" || name == "mkdir" || name == "rename" || name == "symlink" || name == "chmod" || name == "chown" || name == "try_read_file" || name == "try_read_bytes" || name == "try_readdir" || name == "try_readlink" || name == "try_alloc" || name == "alloc_count" || name == "free_count" || name == "arr_alloc_count" || name == "arr_free_count" || name == "weak_new" || name == "weak_upgrade" {
         return 1;
     }
     if name == "fail" || name == "fail_compile" || name == "assert" || name == "read_file" || name == "read_bytes" || name == "readdir" || name == "readlink" || name == "parse_int" || name == "parse_float" || name == "substr" || name == "abs" || name == "run_command" || name == "run_command_argv" || name == "try_call" || name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" || name == "mmap_open" || name == "mmap_get" || name == "mmap_set" || name == "mmap_close" || name == "mmap_grow" || name == "mmap_get32" || name == "mmap_set32" || name == "peek32" || name == "poke32" || name == "csr_read" || name == "csr_write" || name == "csr_set" || name == "csr_clear" || name == "ecall" || name == "ecall3" || name == "sbi_call" || name == "sbi_last_value" || name == "asm" || name == "parallel_dot" || name == "parallel_matmul" || name == "reserve" || name == "fill" || name == "char_at" || name == "atomic_new" || name == "atomic_load" || name == "atomic_store" || name == "atomic_fetch_add" || name == "atomic_cas" || name == "atomic_free" || name == "chan_new" || name == "chan_send" || name == "chan_try_send" || name == "chan_recv" || name == "chan_try_recv" || name == "chan_close" || name == "chan_len" || name == "chan_free" || name == "det_gate_begin" || name == "det_yield" || name == "det_gate_end" {
@@ -18219,7 +18247,8 @@ fn effect_builtin_level(name: str) -> int {
 // Capability effects: builtin -> domain, mirroring
 // BUILTIN_CAPABILITY in effects.py. "" = no capability
 // (pure, panic-only, or ambient runtime counters). There
-// is no env/random builtin, so no env/random capability.
+// is no random builtin, so no random capability; getenv
+// rides under process with args.
 fn effect_builtin_capability(name: str) -> str {
     if name == "clock_micros" {
         return "clock";
@@ -18236,7 +18265,7 @@ fn effect_builtin_capability(name: str) -> str {
     if name == "http_get" || name == "http_listen" || name == "http_accept" || name == "http_read_request" || name == "http_respond" || name == "http_respond_status" || name == "http_close" {
         return "net";
     }
-    if name == "run_command" || name == "run_command_argv" || name == "args" || name == "parallel_dot" || name == "parallel_matmul" {
+    if name == "run_command" || name == "run_command_argv" || name == "args" || name == "getenv" || name == "parallel_dot" || name == "parallel_matmul" {
         return "process";
     }
     return "";
@@ -18369,7 +18398,7 @@ fn effect_builtin_ret(name: str) -> str {
     if name == "sqrt" || name == "exp" || name == "log" || name == "sin" || name == "cos" || name == "tan" || name == "pow" || name == "parse_float" || name == "parallel_dot" {
         return "float";
     }
-    if name == "read_file" || name == "read_line" || name == "join" || name == "substr" || name == "trim" || name == "http_get" || name == "http_read_request" {
+    if name == "read_file" || name == "read_line" || name == "getenv" || name == "join" || name == "substr" || name == "trim" || name == "http_get" || name == "http_read_request" {
         return "str";
     }
     if name == "write_file" || name == "write_bytes" || name == "file_exists" || name == "starts_with" || name == "ends_with" || name == "mkdir" || name == "rename" || name == "symlink" || name == "chmod" || name == "chown" || name == "is_dir" || name == "atomic_cas" || name == "atomic_free" || name == "chan_send" || name == "chan_try_send" || name == "chan_close" || name == "chan_free" || name == "det_gate_begin" || name == "det_gate_end" {

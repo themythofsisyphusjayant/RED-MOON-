@@ -69,7 +69,7 @@ class CheckerCallMixin:
                              call.line, call.col)
         if self.freestanding and call.name in (
                 "read_file", "write_file", "read_bytes", "write_bytes",
-                "file_exists", "read_line", "try_alloc", "try_call",
+                "file_exists", "read_line", "getenv", "try_alloc", "try_call",
                 "mmap_open", "mmap_get", "mmap_grow", "mmap_get32",
                 "http_get", "http_listen", "http_accept", "http_read_request",
                 "http_respond", "http_respond_status", "http_close",
@@ -418,6 +418,13 @@ class CheckerCallMixin:
     def _check_call_read_file(self, call):
         if len(call.args) != 1 or self.check_expr(call.args[0]) != "str":
             raise ForgeError("read_file() takes exactly one str argument",
+                             call.line, call.col)
+        return "str"
+
+
+    def _check_call_getenv(self, call):
+        if len(call.args) != 1 or self.check_expr(call.args[0]) != "str":
+            raise ForgeError("getenv() takes exactly one str argument",
                              call.line, call.col)
         return "str"
 
@@ -1271,6 +1278,7 @@ _CALL_BUILTIN_HANDLERS = {
     "wrapping_neg": CheckerCallMixin._check_call_wrapping_neg,
     "file_exists": CheckerCallMixin._check_call_file_exists,
     "read_file": CheckerCallMixin._check_call_read_file,
+    "getenv": CheckerCallMixin._check_call_getenv,
     "read_line": CheckerCallMixin._check_call_read_line,
     "peek32": CheckerCallMixin._check_call_peek32,
     "csr_read": CheckerCallMixin._check_call_csr_read,

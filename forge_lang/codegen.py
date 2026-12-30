@@ -1472,7 +1472,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         """Fresh-str verdict for Call/MethodCall/IndirectCall."""
         from .fntypes import fn_parts
         if isinstance(expr, A.Call):
-            if expr.name in ("read_file", "read_line", "join", "substr", "trim", "http_get", "http_read_request", "move", "readlink"):
+            if expr.name in ("read_file", "read_line", "getenv", "join", "substr", "trim", "http_get", "http_read_request", "move", "readlink"):
                 return True
             if self.func_ret.get(expr.name) == "str" and not self.func_is_extern.get(expr.name):
                 return True

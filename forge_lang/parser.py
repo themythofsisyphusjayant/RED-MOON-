@@ -647,10 +647,11 @@ class Parser:
                 tok.line, tok.col)
 
     # needs/provide v1: service kinds, canonical order.
-    SERVICE_NAMES = ("fs", "clock", "stdio")
+    SERVICE_NAMES = ("fs", "clock", "stdio", "env")
     SERVICE_ALIASES: ClassVar = {"fs": "fs", "Fs": "fs", "FS": "fs",
                                  "clock": "clock", "Clock": "clock",
-                                 "stdio": "stdio", "Stdio": "stdio"}
+                                 "stdio": "stdio", "Stdio": "stdio",
+                                 "env": "env", "Env": "env"}
 
     def _at_needs_clause(self):
         # `needs` is contextual only in clause position
@@ -684,7 +685,7 @@ class Parser:
             if kind is None:
                 raise ForgeError(
                     f"unknown service '{tok.value}' in needs "
-                    f"clause (expected fs, clock, or stdio)",
+                    f"clause (expected fs, clock, stdio, or env)",
                     tok.line, tok.col)
             if kind in names:
                 raise ForgeError(
@@ -736,7 +737,7 @@ class Parser:
                 raise ForgeError(
                     f"unknown service '{tok.value}' in "
                     f"provide block (expected fs, clock, "
-                    f"or stdio)", tok.line, tok.col)
+                    f"stdio, or env)", tok.line, tok.col)
             if any(k == kind for k, _e in bindings):
                 raise ForgeError(
                     f"duplicate service '{kind}' in provide "
@@ -798,7 +799,7 @@ class Parser:
         `requires <expr>` / `ensures <expr>` /
         `effect <level>` / `capabilities <set>` /
         `fails { Variant, ... }` /
-        `needs { fs, clock, stdio }` /
+        `needs { fs, clock, stdio, env }` /
         `assurance <level>` clauses
         between the return type and the body, in that pinned
         order, each at most once. Returns (requires, ensures,

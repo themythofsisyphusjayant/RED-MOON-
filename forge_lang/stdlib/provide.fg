@@ -10,9 +10,8 @@
 // plus `provide { fs: memfs } { ... }` swaps the provider
 // at compile time; the explicit fakes above remain for
 // direct use. Limits: string contents only; no
-// directories in MemFs; env has no real provider yet
-// (there is no environment builtin), so `needs { env }`
-// is not a service kind in v1.
+// directories in MemFs; env is read-only (env_get over
+// the getenv() builtin, "" when unset, matching PvEnv).
 // Writers copy the arrays they extend (copy_arr), so a
 // plain parameter is never mutated through the fake:
 // the old value stays usable after a write.
@@ -267,6 +266,18 @@ fn pvstdio_print_mut(mut io: [PvStdio], line: str) -> bool {
     push(lines, line);
     io[0] = PvStdio { lines: lines };
     return true;
+}
+
+struct RealEnv {
+    tag: int;
+}
+
+fn real_env() -> RealEnv {
+    return RealEnv { tag: 0 };
+}
+
+fn realenv_get(env: RealEnv, key: str) -> str {
+    return getenv(key);
 }
 
 fn pvenv_set_mut(mut env: [PvEnv], key: str, val: str) -> bool {

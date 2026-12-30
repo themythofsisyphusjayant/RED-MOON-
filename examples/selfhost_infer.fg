@@ -3048,7 +3048,7 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
         if e.name == "starts_with" || e.name == "ends_with" || e.name == "file_exists" || e.name == "mkdir" || e.name == "rename" || e.name == "symlink" || e.name == "chmod" || e.name == "chown" || e.name == "is_dir" {
             return infer_set(h, e, "bool");
         }
-        if e.name == "http_get" || e.name == "http_read_request" {
+        if e.name == "http_get" || e.name == "http_read_request" || e.name == "getenv" {
             return infer_set(h, e, "str");
         }
         if e.name == "http_listen" || e.name == "http_accept" || e.name == "http_respond" || e.name == "http_respond_status" || e.name == "http_close" {

@@ -612,7 +612,7 @@ _BUILTIN_RET_TYPES = {
         "parallel_dot",
     ), "float"),
     **dict.fromkeys((
-        "read_file", "read_line", "join", "substr", "trim", "readlink",
+        "read_file", "read_line", "getenv", "join", "substr", "trim", "readlink",
         "http_get", "http_read_request",
     ), "str"),
     **dict.fromkeys((

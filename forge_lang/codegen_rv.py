@@ -2425,7 +2425,7 @@ class RVGen:
             raise ForgeError(f"{name}() cannot be used as an expression on big32")
         if name in ("sqrt", "exp", "log", "sin", "cos", "tan", "pow", "clock_micros", "panicked_tasks", "last_errno", "try_read_file", "try_read_bytes", "read_file",
                     "read_line",
-                    "write_file", "args", "parse_int", "split", "join",
+                    "write_file", "args", "getenv", "parse_int", "split", "join",
                     "substr", "trim", "starts_with", "ends_with", "http_get",
                     "run_command", "run_command_argv",
                     "mkdir", "readdir", "try_readdir", "rename", "symlink",

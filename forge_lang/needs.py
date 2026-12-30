@@ -15,8 +15,9 @@ provider for a lexical scope:
 (RealFs / RealClock / RealStdio from stdlib/provide.fg),
 so existing programs are unchanged. Service operations
 (fs_read / fs_write / fs_exists / clock_now /
-clock_advance / stdio_print) are only callable where the
-service is in scope (a `needs` clause or a provide block).
+clock_advance / stdio_print / env_get) are only callable
+where the service is in scope (a `needs` clause or a
+provide block).
 
 Desugar (early, at checker entry, mirrored in
 examples/selfhost_check.fg): each needs function is
@@ -39,8 +40,9 @@ it in a lambda/nested fn, spawning or deferring with it,
 or passing it to an ordinary function is a checker error:
 "service 'fs' cannot escape its provide scope (<where>)".
 
-v1 limits: service kinds are fs, clock, stdio (env has no
-real provider yet -- there is no environment builtin);
+v1 limits: service kinds are fs, clock, stdio, env
+(env is read-only: env_get, backed by the getenv()
+builtin; "" means unset, matching PvEnv);
 needs is not supported on generic or variadic functions;
 a provide binding must be a `let mut` local (so writes
 can be written back) or a constructor call / struct
@@ -53,16 +55,17 @@ import copy
 from . import ast_nodes as A
 from .errors import ForgeError
 
-KINDS = ("fs", "clock", "stdio")
+KINDS = ("fs", "clock", "stdio", "env")
 PROVIDERS = {
     "fs": ("RealFs", "MemFs"),
     "clock": ("RealClock", "PvClock"),
     "stdio": ("RealStdio", "PvStdio"),
+    "env": ("RealEnv", "PvEnv"),
 }
 REAL_PROVIDER = {"fs": "RealFs", "clock": "RealClock",
-                 "stdio": "RealStdio"}
+                 "stdio": "RealStdio", "env": "RealEnv"}
 REAL_CTOR = {"fs": "real_fs", "clock": "real_clock",
-             "stdio": "real_stdio"}
+             "stdio": "real_stdio", "env": "real_env"}
 # op -> (kind, arity, {provider: (interface fn, mode)})
 # mode "value" passes box[0]; mode "mut" passes the box.
 OPS = {
@@ -80,6 +83,8 @@ OPS = {
     "stdio_print": ("stdio", 1,
                     {"RealStdio": ("realstdio_print_mut", "mut"),
                      "PvStdio": ("pvstdio_print_mut", "mut")}),
+    "env_get": ("env", 1, {"RealEnv": ("realenv_get", "value"),
+                           "PvEnv": ("pvenv_get", "value")}),
 }
 
 
@@ -172,10 +177,14 @@ class _Resolver:
         has_provide = any(
             self._tree_has_provide(fn.body)
             for fn in self.program.funcs if fn.body is not None)
-        if not self.needs_fns and not has_provide:
-            # Still reject stray service ops? No: without
-            # needs/provide they are ordinary unknown calls
-            # and the checker names them as before.
+        if not self.needs_fns and not has_provide \
+                and not self._tree_has_op_call():
+            # No service surface at all: untouched. A stray
+            # service op call (not shadowed by a user fn of
+            # the same name, e.g. dotenv.fg's env_get) does
+            # enter the resolver, so it is rejected naming
+            # the service -- or resolved against main's real
+            # default when called from main.
             return
         for name in OPS:
             if name in self.funcs:
@@ -235,6 +244,33 @@ class _Resolver:
             return any(self._tree_has_provide(x) for x in node)
         if hasattr(node, "__dict__"):
             return any(self._tree_has_provide(v)
+                       for v in vars(node).values())
+        return False
+
+    _ROOTS = object()
+
+    def _tree_has_op_call(self, node=_ROOTS, seen=None):
+        if node is self._ROOTS:
+            roots = [fn.body for fn in self.program.funcs
+                     if fn.body is not None]
+            roots += [m.body for impl in (self.program.impls or [])
+                      for m in impl.methods if m.body is not None]
+            return any(self._tree_has_op_call(r) for r in roots)
+        if isinstance(node, (str, int, float, bool)):
+            return False
+        if seen is None:
+            seen = set()
+        if id(node) in seen:
+            return False
+        seen.add(id(node))
+        if isinstance(node, A.Call) and node.name in OPS \
+                and node.name not in self.funcs:
+            return True
+        if isinstance(node, (list, tuple)):
+            return any(self._tree_has_op_call(x, seen)
+                       for x in node)
+        if type(node).__module__ == A.__name__:
+            return any(self._tree_has_op_call(v, seen)
                        for v in vars(node).values())
         return False
 

@@ -8,6 +8,31 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `needs { env }` joins fs/clock/stdio as a service kind,
+  backed by a new `getenv(name) -> str` builtin (the
+  process environment value, `""` when unset; effect
+  never_panics, capability process like `args`;
+  freestanding/big32/WASM reject it by name). `env_get`
+  is the service op: PvEnv under `provide { env: e }`,
+  RealEnv by default in main, propagation-or-provide and
+  non-escaping errors naming `env` exactly as for fs.
+  Env is read-only in v1. A stray service-op call now
+  enters the resolver even with no needs/provide in the
+  file (unless shadowed by a user function of the same
+  name, e.g. dotenv.fg's `env_get`), so it is rejected
+  naming the service instead of as an undefined function,
+  and resolves against main's real default from main.
+  Docgen and LSP surface the declared surface: rendered
+  signatures (docgen, graph, LSP hover/completion/
+  symbols) carry `capabilities` / `needs { ... }` /
+  `fails { ... }` in clause order, docgen Markdown and
+  JSON carry needs and fails (Markdown previously dropped
+  fails), LSP hover lists needs, and the new
+  `textDocument/signatureHelp` returns the clause-bearing
+  label with parameters and the active parameter. The
+  guide's Promises/Services lines name env/env_get
+  (still exactly 70 lines). Covered by
+  `tests/test_env_service_docgen_v1.py`.
 - Error-handling front doors: common failures are now
   catchable `Result` values with named errors instead of
   program aborts. `try_parse_int` / `try_parse_float`

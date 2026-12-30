@@ -8029,6 +8029,11 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         g = aout.g;
         return cg_builtin_call(g, e, ["forge_read_file(", ")"], [aout.code], -1);
     }
+    if e.name == "getenv" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return cg_builtin_call(g, e, ["forge_getenv(", ")"], [aout.code], -1);
+    }
     if e.name == "read_line" {
         return CGExpr { g: g, code: "forge_read_line()" };
     }

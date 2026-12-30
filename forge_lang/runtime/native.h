@@ -1016,6 +1016,20 @@ static char *forge_read_file(const char *path) {
     return buf;
 }
 
+static char *forge_getenv(const char *name) {
+    /* getenv() builtin: the process environment value, or ""
+       when unset (matching PvEnv's pvenv_get, so needs { env }
+       code behaves the same against RealEnv and the fake).
+       Returns a fresh header-carrying string; the environ
+       entry itself is never handed out. */
+    const char *v = getenv(name);
+    if (!v) v = "";
+    long long n = (long long)strlen(v);
+    char *out = forge_str_new_cap(n, n);
+    memcpy(out, v, (size_t)n + 1);
+    return out;
+}
+
 static char *forge_read_line(void) {
     /* Chunked dynamic buffer (audit item B): the old static 8 KiB
        fgets buffer silently split or truncated any line longer than

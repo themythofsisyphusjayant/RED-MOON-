@@ -92,7 +92,7 @@ BUILTIN_LEVEL = {
     # never_panics: IO / observable state, failure as a value
     "print": 1, "println": 1, "eprintln": 1,
     "clock_micros": 1, "panicked_tasks": 1, "last_errno": 1,
-    "args": 1, "read_line": 1, "write_file": 1,
+    "args": 1, "getenv": 1, "read_line": 1, "write_file": 1,
     "write_bytes": 1, "file_exists": 1, "is_dir": 1,
     "stat_mode": 1, "stat_uid": 1, "stat_gid": 1,
     "mkdir": 1, "rename": 1, "symlink": 1, "chmod": 1,
@@ -137,8 +137,9 @@ BUILTIN_LEVEL = {
 # Capability effects: the six IO domains, canonical order
 # (dump, errors and fmt all use it), mirrored in the hosted
 # checker (effect_builtin_capability). Derived from the real
-# builtin surface: there is no env or random builtin, so
-# there is no env/random capability (http_get's internal
+# builtin surface: there is no random builtin, so there is
+# no random capability; getenv rides under process with
+# args (both read process state; http_get's internal
 # proxy-environment lookup rides under net). Builtins absent
 # from BUILTIN_CAPABILITY exercise no capability: pure
 # computation, panic-only helpers (fail/assert/parse_*/
@@ -175,6 +176,7 @@ BUILTIN_CAPABILITY = {
     "http_respond": "net", "http_respond_status": "net",
     "http_close": "net",
     "run_command": "process", "run_command_argv": "process", "args": "process",
+    "getenv": "process",
     "parallel_dot": "process", "parallel_matmul": "process",
 }
 ALL_CAPABILITIES = frozenset(CAPABILITIES)
@@ -196,7 +198,7 @@ BUILTIN_RET = {
     "pow": "float", "abs": "int", "wrapping_add": "int",
     "wrapping_sub": "int", "wrapping_mul": "int",
     "wrapping_neg": "int", "read_file": "str",
-    "read_line": "str", "write_file": "bool",
+    "read_line": "str", "getenv": "str", "write_file": "bool",
     "read_bytes": "[int]", "write_bytes": "bool",
     "file_exists": "bool", "args": "[str]",
     "parse_int": "int", "parse_float": "float",

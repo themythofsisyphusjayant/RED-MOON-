@@ -102,6 +102,7 @@ _BUILTIN_RET = {
     "parse_float": "float",
     "read_line": "str",
     "read_file": "str",
+    "getenv": "str",
     "substr": "str",
     "trim": "str",
     "join": "str",

@@ -8,8 +8,11 @@ Speaks LSP over stdio with Content-Length framing. Supported:
     the real Qasida checker (with import resolution when uri is file://)
   textDocument/completion -> keywords, builtins, file + imported symbols,
     local bindings, and struct fields/methods after '.'
-  textDocument/hover -> signatures, doc comments, contracts, invariants,
-    effect/capabilities/assurance declarations, and local types
+  textDocument/hover -> signatures (with capabilities/needs/fails
+    clauses), doc comments, contracts, invariants,
+    effect/capabilities/needs/fails/assurance declarations, local types
+  textDocument/signatureHelp -> callee signature (same clauses) with
+    parameters and the active parameter at the call site
   textDocument/definition -> functions, structs, enums, traits, impl
     methods, aliases, newtypes, and imported files/symbols
   textDocument/documentSymbol -> outline view with nested children
@@ -183,6 +186,7 @@ def _fn_meta_lines(fn):
     caps = getattr(fn, "capabilities", None)
     assur = getattr(fn, "assurance", None) or getattr(fn, "file_assurance", None)
     fails = getattr(fn, "fails", None)
+    needs = getattr(fn, "needs", None)
     if req is not None:
         meta.append(f"- **requires:** `{fmt_expr(req)}`")
     if ens is not None:
@@ -193,6 +197,8 @@ def _fn_meta_lines(fn):
         meta.append(f"- **capabilities:** `{'none' if not caps else ', '.join(caps)}`")
     elif caps is not None:
         meta.append(f"- **capabilities:** `{caps}`")
+    if needs:
+        meta.append("- **needs:** `{ " + ", ".join(needs) + " }`")
     if fails is not None:
         meta.append("- **fails:** `{" + ", ".join(fails) + "}`")
     if assur is not None:
@@ -475,6 +481,76 @@ def hover_for(text, line, character, uri=None):
     return None
 
 
+def _call_site_at(text, line, character):
+    """(callee name, active parameter index) for the innermost call
+    whose argument list contains (line, character), else None.
+    Scans backwards from the cursor tracking bracket depth and
+    skipping string literals; commas at the call's own depth count
+    parameters. Comments and char literals are not special-cased
+    (Qasida has no char literal; a // comment above the cursor with
+    unbalanced brackets can mislead it -- hover still works)."""
+    lines = text.splitlines()
+    if line >= len(lines):
+        return None
+    upto = "\n".join(lines[:line] + [lines[line][:character]])
+    depth = 0
+    commas = 0
+    i = len(upto) - 1
+    while i >= 0:
+        ch = upto[i]
+        if ch == '"':
+            i -= 1
+            while i >= 0 and upto[i] != '"':
+                if upto[i] == "\\":
+                    i -= 1
+                i -= 1
+        elif ch in ")]}":
+            depth += 1
+        elif ch in "([{":
+            if depth == 0:
+                if ch != "(":
+                    return None
+                j = i - 1
+                while j >= 0 and upto[j] in " \t\n":
+                    j -= 1
+                k = j
+                while k >= 0 and (upto[k].isalnum() or upto[k] == "_"):
+                    k -= 1
+                name = upto[k + 1:j + 1]
+                return (name, commas) if name else None
+            depth -= 1
+        elif ch == "," and depth == 0:
+            commas += 1
+        i -= 1
+    return None
+
+
+def signature_help_for(text, line, character, uri=None):
+    """Return an LSP SignatureHelp dict for the call at the cursor,
+    or None. The label is format_fn_signature, so capabilities /
+    needs / fails clauses surface exactly as in hover."""
+    site = _call_site_at(text, line, character)
+    if site is None:
+        return None
+    name, active = site
+    prog = _parse_safe(text)
+    if prog is None:
+        return None
+    for _path, _src, p in [(None, text, prog)] + _load_imports(prog, uri):
+        for fn in list(p.funcs) + _all_methods(p):
+            if fn.name == name:
+                params = [{"label": f"{n}: {t}"} for n, t in fn.params]
+                return {
+                    "signatures": [{
+                        "label": format_fn_signature(fn),
+                        "parameters": params,
+                    }],
+                    "activeSignature": 0,
+                    "activeParameter": min(active, max(0, len(params) - 1)),
+                }
+    return None
+
+
 def _iter_top_defs(prog):
     for fn in prog.funcs:
         yield fn.name, fn.line, fn.col
@@ -743,6 +819,7 @@ _CAPABILITIES = {
     "textDocumentSync": 1,
     "completionProvider": {"triggerCharacters": ["."]},
     "hoverProvider": True,
+    "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
     "definitionProvider": True,
     "documentSymbolProvider": True,
     "workspaceSymbolProvider": True,
@@ -768,6 +845,7 @@ def _handle_request(method, params, docs):
             "items": completions_for(docs.get(uri, ""), pos.get("line"), pos.get("character"), uri),
         },
         "textDocument/hover": lambda: hover_for(docs.get(uri, ""), line, char, uri),
+        "textDocument/signatureHelp": lambda: signature_help_for(docs.get(uri, ""), line, char, uri),
         "textDocument/definition": lambda: definition_for(docs.get(uri, ""), line, char, uri),
         "textDocument/documentSymbol": lambda: document_symbols_for(docs.get(uri, "")),
         "workspace/symbol": lambda: workspace_symbols_for(docs, params.get("query", "")),

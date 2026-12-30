@@ -3,9 +3,10 @@
 Parses a file and emits Markdown or structured JSON for every struct
 (with fields and invariant), enum (with variants/payloads), trait, impl
 methods, alias, newtype, and function (with leading // comments, default
-and variadic params, requires/ensures contracts, effect, capabilities, fails,
-and assurance declarations). Does not require fn main(), so it works on
-stdlib modules directly.
+and variadic params, requires/ensures contracts, effect, capabilities,
+needs, fails, and assurance declarations; capabilities/needs/fails also
+ride in the rendered signature, in clause order). Does not require
+fn main(), so it works on stdlib modules directly.
 """
 import json
 
@@ -29,8 +30,18 @@ def leading_comments(source, line):
     return "\n".join(reversed(out))
 
 
+def _caps_str(caps):
+    if isinstance(caps, list):
+        return "none" if not caps else ", ".join(caps)
+    return caps
+
+
 def format_fn_signature(fn):
-    """Render a function signature string with generics, defaults, variadic, and return type."""
+    """Render a function signature string with generics, defaults,
+    variadic, return type, and the capabilities / needs / fails
+    clauses (canonical clause order) when declared, so docgen, LSP
+    hover/completion/signature help, and graph all surface the same
+    service and error surface the checker enforces."""
     tparams = getattr(fn, "type_params", None) or []
     gen = f"<{', '.join(tparams)}>" if tparams else ""
     params = fmt_params(
@@ -40,18 +51,24 @@ def format_fn_signature(fn):
     )
     ret = f" -> {fn.ret}" if fn.ret != "void" else ""
     prefix = "extern " if getattr(fn, "is_extern", False) else ""
-    return f"{prefix}fn {fn.name}{gen}({params}){ret}"
+    clauses = ""
+    caps = _caps_str(getattr(fn, "capabilities", None))
+    if caps is not None:
+        clauses += f" capabilities {caps}"
+    needs = getattr(fn, "needs", None)
+    if needs:
+        clauses += " needs { " + ", ".join(needs) + " }"
+    fails = getattr(fn, "fails", None)
+    if fails is not None:
+        clauses += " fails { " + ", ".join(fails) + " }" if fails else " fails {}"
+    return f"{prefix}fn {fn.name}{gen}({params}){ret}{clauses}"
 
 
 def _fn_metadata(fn, source):
     """Build structured documentation metadata for a FuncDef."""
     req = getattr(fn, "requires", None)
     ens = getattr(fn, "ensures", None)
-    caps = getattr(fn, "capabilities", None)
-    if isinstance(caps, list):
-        caps_str = "none" if not caps else ", ".join(caps)
-    else:
-        caps_str = caps
+    caps_str = _caps_str(getattr(fn, "capabilities", None))
     return {
         "kind": "extern_fn" if getattr(fn, "is_extern", False) else "fn",
         "name": fn.name,
@@ -63,6 +80,7 @@ def _fn_metadata(fn, source):
         "ensures": fmt_expr(ens) if ens is not None else None,
         "effect": getattr(fn, "effect", None) or getattr(fn, "file_effect", None),
         "capabilities": caps_str,
+        "needs": getattr(fn, "needs", None),
         "fails": getattr(fn, "fails", None),
         "assurance": getattr(fn, "assurance", None) or getattr(fn, "file_assurance", None),
     }
@@ -189,6 +207,11 @@ def _render_fn_md(fn, heading="##"):
         clauses.append(f"- `effect`: `{fn['effect']}`")
     if fn["capabilities"] is not None:
         clauses.append(f"- `capabilities`: `{fn['capabilities']}`")
+    if fn.get("needs"):
+        clauses.append("- `needs`: `{ " + ", ".join(fn["needs"]) + " }`")
+    if fn["fails"] is not None:
+        clauses.append("- `fails`: `{ " + ", ".join(fn["fails"]) + " }`"
+                       if fn["fails"] else "- `fails`: `{}`")
     if fn["assurance"] is not None:
         clauses.append(f"- `assurance`: `{fn['assurance']}`")
     if clauses:
