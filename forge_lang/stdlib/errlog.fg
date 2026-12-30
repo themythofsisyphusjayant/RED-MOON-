@@ -26,7 +26,7 @@ fn errlog_new() -> ErrLog {
     return ErrLog { m: me_new() };
 }
 
-fn errlog_add(log: ErrLog, msg: str) -> ErrLog {
+fn errlog_add(mut log: ErrLog, msg: str) -> ErrLog {
     return ErrLog { m: me_add(log.m, "ERR: " + msg) };
 }
 
@@ -50,7 +50,7 @@ fn errlog_last(log: ErrLog) -> str {
     return log.m.errs[n - 1];
 }
 
-fn errlog_lines(log: ErrLog) -> [str] {
+fn errlog_lines(mut log: ErrLog) -> [str] {
     return log.m.errs;
 }
 
@@ -112,42 +112,42 @@ fn errlog_result_str_errcode_dummy() -> Result<str, ErrCode> {
     return Result { ok: false, value: "", error: Unknown };
 }
 
-fn log_on_err_int(log: ErrLog, r: Result<int, str>) -> ErrLog {
+fn log_on_err_int(mut log: ErrLog, r: Result<int, str>) -> ErrLog {
     if r.ok {
         return log;
     }
     return errlog_add(log, r.error);
 }
 
-fn log_on_err_str(log: ErrLog, r: Result<str, str>) -> ErrLog {
+fn log_on_err_str(mut log: ErrLog, r: Result<str, str>) -> ErrLog {
     if r.ok {
         return log;
     }
     return errlog_add(log, r.error);
 }
 
-fn log_on_err_msg_int(log: ErrLog, r: Result<int, str>, msg: str) -> ErrLog {
+fn log_on_err_msg_int(mut log: ErrLog, r: Result<int, str>, msg: str) -> ErrLog {
     if r.ok {
         return log;
     }
     return errlog_add(log, msg + ": " + r.error);
 }
 
-fn log_on_err_msg_str(log: ErrLog, r: Result<str, str>, msg: str) -> ErrLog {
+fn log_on_err_msg_str(mut log: ErrLog, r: Result<str, str>, msg: str) -> ErrLog {
     if r.ok {
         return log;
     }
     return errlog_add(log, msg + ": " + r.error);
 }
 
-fn log_on_err_code_int(log: ErrLog, r: Result<int, ErrCode>) -> ErrLog {
+fn log_on_err_code_int(mut log: ErrLog, r: Result<int, ErrCode>) -> ErrLog {
     if r.ok {
         return log;
     }
     return errlog_add(log, err_name(r.error));
 }
 
-fn log_on_err_code_str(log: ErrLog, r: Result<str, ErrCode>) -> ErrLog {
+fn log_on_err_code_str(mut log: ErrLog, r: Result<str, ErrCode>) -> ErrLog {
     if r.ok {
         return log;
     }
