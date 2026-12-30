@@ -22,7 +22,7 @@ fn canvas_new(w: int, h: int) -> Canvas {
     return Canvas { w: w, h: h, px: px };
 }
 
-fn canvas_set(c: Canvas, x: int, y: int, v: int) -> Canvas {
+fn canvas_set(mut c: Canvas, x: int, y: int, v: int) -> Canvas {
     if x < 0 {
         return c;
     }
@@ -59,7 +59,7 @@ fn canvas_get(c: Canvas, x: int, y: int) -> int {
     return c.px[y * c.w + x];
 }
 
-fn canvas_rect(c: Canvas, x: int, y: int, rw: int, rh: int, v: int) -> Canvas {
+fn canvas_rect(mut c: Canvas, x: int, y: int, rw: int, rh: int, v: int) -> Canvas {
     let mut out: Canvas = c;
     let mut yy: int = y;
     while yy < y + rh {
@@ -73,7 +73,7 @@ fn canvas_rect(c: Canvas, x: int, y: int, rw: int, rh: int, v: int) -> Canvas {
     return out;
 }
 
-fn canvas_circle(c: Canvas, cx: int, cy: int, r: int, v: int) -> Canvas {
+fn canvas_circle(mut c: Canvas, cx: int, cy: int, r: int, v: int) -> Canvas {
     let mut out: Canvas = c;
     let mut yy: int = cy - r;
     while yy <= cy + r {
@@ -93,7 +93,7 @@ fn canvas_circle(c: Canvas, cx: int, cy: int, r: int, v: int) -> Canvas {
 
 // Bresenham line; the two step tests are independent ifs,
 // exactly as in the classic algorithm.
-fn canvas_line(c: Canvas, x0: int, y0: int, x1: int, y1: int, v: int) -> Canvas {
+fn canvas_line(mut c: Canvas, x0: int, y0: int, x1: int, y1: int, v: int) -> Canvas {
     let mut out: Canvas = c;
     let mut dx: int = x1 - x0;
     if dx < 0 {
