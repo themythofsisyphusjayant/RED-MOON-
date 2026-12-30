@@ -90,6 +90,8 @@ class CodegenExprMixin:
         cap = self._capture_code(expr.name)
         if cap is not None:
             return cap
+        if self._is_mut_var(expr.name):
+            return f"(*__forge_mut_{expr.name})"
         return expr.name
 
 
@@ -745,7 +747,6 @@ class CodegenExprMixin:
                          expr.line, expr.col)
 
     def _gen_opaque_method_call(self, expr, struct_t):
-        from .traits import mangle
         trait = opaque_trait(struct_t)
         impls = impls_for_trait(self.program, trait)
         sigs = {}
@@ -755,8 +756,26 @@ class CodegenExprMixin:
                         for (m, params, ret, _l, _c, _b, _h)
                         in td.methods}
         params, ret = sigs[expr.method]
+        from .readonly import is_mut_param, mut_inner
+        mut_idx = {i: mut_inner(pt)
+                   for i, (_pn, pt) in enumerate(params)
+                   if is_mut_param(pt)}
+        return self._wrap_mut_temps(
+            expr, params, mut_idx,
+            lambda call_expr: self._gen_opaque_dispatch(
+                call_expr, struct_t, params, ret, impls, mut_idx),
+            ret)
+
+    def _gen_opaque_dispatch(self, expr, struct_t, params, ret,
+                             impls, mut_idx):
+        from .traits import mangle
         arg_codes = []
-        for a, (_pn, pt) in zip(expr.args, params, strict=True):
+        for i, (a, (_pn, pt)) in enumerate(
+                zip(expr.args, params, strict=True)):
+            if i in mut_idx:
+                arg_codes.append(
+                    self._mut_arg_code(a, mut_idx[i]))
+                continue
             code = self.gen_expr(a)
             if pt == "str" and not self.is_fresh_str(a):
                 code = f"forge_copy_str({code})"
@@ -891,12 +910,18 @@ class CodegenExprMixin:
             args = ", ".join(arg_codes)
             callee = self._capture_code(expr.name) or expr.name
             return f"{callee}.fn({callee}.env{', ' if args else ''}{args})"
-        arg_codes = self._call_arg_codes(
-            self._default_filled_call(expr, params), params)
-        site = self._contract_site_arg(expr)
-        if site is not None:
-            arg_codes = arg_codes + [site]
-        return f"{expr.name}({', '.join(arg_codes)})"
+        filled = self._default_filled_call(expr, params)
+        mut_idx = self.func_mut_idx.get(expr.name) or {}
+        def make_code(call_expr):
+            arg_codes = self._call_arg_codes(
+                call_expr, params, mut_idx)
+            site = self._contract_site_arg(expr)
+            if site is not None:
+                arg_codes = arg_codes + [site]
+            return f"{expr.name}({', '.join(arg_codes)})"
+        return self._wrap_mut_temps(
+            filled, params, mut_idx, make_code,
+            self.func_ret.get(expr.name, "void"))
 
 
     def _gen_call_len(self, expr):
