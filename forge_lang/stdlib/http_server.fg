@@ -22,7 +22,11 @@ fn http_get_path(request: str) -> str {
 }
 
 // Serve exactly n requests with a fixed body, then close. Returns
-// total bytes sent. Useful for tests and tiny services.
+// total bytes sent, or -1 if closing the listener reports a
+// failure (the current runtime close always succeeds, so -1 is
+// reserved for a runtime that learns to report it; checking the
+// result also keeps the generated C free of unused-variable
+// warnings). Useful for tests and tiny services.
 fn http_serve_n(port: int, body: str, n: int) -> int {
     let fd: int = http_listen(port);
     let mut total: int = 0;
@@ -33,6 +37,7 @@ fn http_serve_n(port: int, body: str, n: int) -> int {
         total = total + http_respond(client, body);
         i = i + 1;
     }
-    let _closed: int = http_close(fd);
+    let closed: int = http_close(fd);
+    if closed != 0 { return -1; }
     return total;
 }
