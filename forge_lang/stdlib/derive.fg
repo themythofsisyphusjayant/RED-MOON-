@@ -30,7 +30,7 @@ fn dv_has(d: Derive, typ: str, trait_name: str) -> bool {
     return false;
 }
 
-fn dv_add(d: Derive, typ: str, trait_name: str) -> Derive {
+fn dv_add(mut d: Derive, typ: str, trait_name: str) -> Derive {
     let mut n: Derive = d;
     if dv_has(n, typ, trait_name) {
         return n;
