@@ -15,14 +15,14 @@ fn tg_new() -> TaskGroup {
     return TaskGroup { names: [], dones: [] };
 }
 
-fn tg_add(g: TaskGroup, name: str) -> TaskGroup {
+fn tg_add(mut g: TaskGroup, name: str) -> TaskGroup {
     let mut n: TaskGroup = g;
     push(n.names, name);
     push(n.dones, false);
     return n;
 }
 
-fn tg_done(g: TaskGroup, name: str) -> TaskGroup {
+fn tg_done(mut g: TaskGroup, name: str) -> TaskGroup {
     let mut n: TaskGroup = g;
     let mut i: int = 0;
     while i < len(n.names) {
