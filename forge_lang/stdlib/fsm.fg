@@ -18,7 +18,7 @@ struct Fsm {
     trans: [Trans];
 }
 
-fn fsm_new(state: int, trans: [Trans]) -> Fsm {
+fn fsm_new(state: int, mut trans: [Trans]) -> Fsm {
     return Fsm { state: state, trans: copy_arr(trans) };
 }
 
@@ -39,7 +39,7 @@ fn fsm_can(f: Fsm, event: int) -> bool {
     return false;
 }
 
-fn fsm_step(f: Fsm, event: int) -> Fsm {
+fn fsm_step(mut f: Fsm, event: int) -> Fsm {
     let mut i: int = 0;
     while i < len(f.trans) {
         if f.trans[i].from == f.state {
