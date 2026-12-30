@@ -5,7 +5,7 @@ struct AVec {
     slots: [int];
 }
 
-fn avec_new(alloc: Allocator) -> AVec {
+fn avec_new(mut alloc: Allocator) -> AVec {
     let v: AVec = AVec { alloc: alloc, slots: [] };
     return v;
 }
@@ -14,7 +14,7 @@ fn avec_len(v: AVec) -> int {
     return len(v.slots);
 }
 
-fn avec_push(v: AVec, x: int) -> (bool, AVec) {
+fn avec_push(mut v: AVec, x: int) -> (bool, AVec) {
     let mut m = v;
     let r = allocator_alloc(m.alloc);
     let addr: int = r.0;
@@ -37,7 +37,7 @@ fn avec_get(v: AVec, i: int) -> int {
     return v.alloc.mem[v.slots[i]];
 }
 
-fn avec_set(v: AVec, i: int, x: int) -> AVec {
+fn avec_set(mut v: AVec, i: int, x: int) -> AVec {
     if i < 0 || i >= len(v.slots) {
         fail("avec index out of bounds");
     }
@@ -49,7 +49,7 @@ fn avec_set(v: AVec, i: int, x: int) -> AVec {
     return m;
 }
 
-fn avec_pop(v: AVec) -> (int, bool, AVec) {
+fn avec_pop(mut v: AVec) -> (int, bool, AVec) {
     if len(v.slots) == 0 {
         return (0, false, v);
     }
