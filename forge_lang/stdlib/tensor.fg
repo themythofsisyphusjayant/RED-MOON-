@@ -75,7 +75,7 @@ fn tensor_get2(t: Tensor, r: int, c: int) -> float {
     return t.data[r * t.shape[1] + c];
 }
 
-fn tensor_set(t: Tensor, idx: [int], v: float) -> Tensor {
+fn tensor_set(mut t: Tensor, idx: [int], v: float) -> Tensor {
     let mut out: Tensor = t;
     out.data[tensor_flat_index(t.shape, idx)] = v;
     return out;
@@ -91,7 +91,7 @@ fn tensor_add(a: Tensor, b: Tensor) -> Tensor {
         push(out, a.data[i] + b.data[i]);
         i = i + 1;
     }
-    return Tensor { data: out, shape: a.shape };
+    return Tensor { data: out, shape: copy_arr(a.shape) };
 }
 
 fn tensor_sub(a: Tensor, b: Tensor) -> Tensor {
@@ -104,7 +104,7 @@ fn tensor_sub(a: Tensor, b: Tensor) -> Tensor {
         push(out, a.data[i] - b.data[i]);
         i = i + 1;
     }
-    return Tensor { data: out, shape: a.shape };
+    return Tensor { data: out, shape: copy_arr(a.shape) };
 }
 
 fn tensor_mul(a: Tensor, b: Tensor) -> Tensor {
@@ -117,7 +117,7 @@ fn tensor_mul(a: Tensor, b: Tensor) -> Tensor {
         push(out, a.data[i] * b.data[i]);
         i = i + 1;
     }
-    return Tensor { data: out, shape: a.shape };
+    return Tensor { data: out, shape: copy_arr(a.shape) };
 }
 
 fn tensor_scale(a: Tensor, s: float) -> Tensor {
@@ -125,7 +125,7 @@ fn tensor_scale(a: Tensor, s: float) -> Tensor {
     for v in a.data {
         push(out, v * s);
     }
-    return Tensor { data: out, shape: a.shape };
+    return Tensor { data: out, shape: copy_arr(a.shape) };
 }
 
 fn tensor_matmul(a: Tensor, b: Tensor) -> Tensor {
@@ -180,11 +180,11 @@ fn tensor_reshape(t: Tensor, shape: [int]) -> Tensor {
     if tensor_numel(shape) != len(t.data) {
         fail("tensor_reshape: new shape must have the same number of elements");
     }
-    return Tensor { data: t.data, shape: copy_arr(shape) };
+    return Tensor { data: copy_arr(t.data), shape: copy_arr(shape) };
 }
 
 fn tensor_flatten(t: Tensor) -> Tensor {
-    return Tensor { data: t.data, shape: [len(t.data)] };
+    return Tensor { data: copy_arr(t.data), shape: [len(t.data)] };
 }
 
 fn tensor_sum(t: Tensor) -> float {
@@ -211,7 +211,7 @@ fn tensor_relu(t: Tensor) -> Tensor {
             push(out, 0.0);
         }
     }
-    return Tensor { data: out, shape: t.shape };
+    return Tensor { data: out, shape: copy_arr(t.shape) };
 }
 
 fn tensor_gelu(t: Tensor) -> Tensor {
@@ -222,7 +222,7 @@ fn tensor_gelu(t: Tensor) -> Tensor {
     for v in t.data {
         push(out, v * (1.0 / (1.0 + exp(-1.702 * v))));
     }
-    return Tensor { data: out, shape: t.shape };
+    return Tensor { data: out, shape: copy_arr(t.shape) };
 }
 
 fn tensor_softmax1(x: [float]) -> [float] {
@@ -270,7 +270,7 @@ fn tensor_softmax_rows(t: Tensor) -> Tensor {
         }
         r = r + 1;
     }
-    return Tensor { data: out, shape: t.shape };
+    return Tensor { data: out, shape: copy_arr(t.shape) };
 }
 
 fn tensor_add_bias_rows(t: Tensor, bias: [float]) -> Tensor {
@@ -292,7 +292,7 @@ fn tensor_add_bias_rows(t: Tensor, bias: [float]) -> Tensor {
         }
         r = r + 1;
     }
-    return Tensor { data: out, shape: t.shape };
+    return Tensor { data: out, shape: copy_arr(t.shape) };
 }
 
 fn tensor_row(t: Tensor, r: int) -> [float] {
