@@ -16,7 +16,7 @@ fn th_new() -> Threat {
     return Threat { feats: [], threats: [], mits: [], risks: [] };
 }
 
-fn th_add(t: Threat, feat: str, threat: str, mit: str, risk: str) -> Threat {
+fn th_add(mut t: Threat, feat: str, threat: str, mit: str, risk: str) -> Threat {
     let mut m: Threat = t;
     push(m.feats, feat);
     push(m.threats, threat);
