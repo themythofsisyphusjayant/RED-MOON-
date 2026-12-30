@@ -129,7 +129,7 @@ fn is_ident(c: str) -> bool {
     return is_alpha(c) || is_digit(c) || c == "_";
 }
 
-fn char_at(s: str, i: int) -> str {
+fn char_at_or_empty(s: str, i: int) -> str {
     if i < 0 || i >= len(s) { return ""; }
     return s[i];
 }
@@ -660,11 +660,11 @@ fn param_type(param: str) -> str {
             // Default value: type ends here (but not "==",
             // "->", ">=" inside a fn type at depth 0 is rare
             // enough to leave to the compiler).
-            if char_at(p, i + 1) != "="
-                && char_at(p, i - 1) != "-"
-                && char_at(p, i - 1) != ">"
-                && char_at(p, i - 1) != "<"
-                && char_at(p, i - 1) != "!" {
+            if char_at_or_empty(p, i + 1) != "="
+                && char_at_or_empty(p, i - 1) != "-"
+                && char_at_or_empty(p, i - 1) != ">"
+                && char_at_or_empty(p, i - 1) != "<"
+                && char_at_or_empty(p, i - 1) != "!" {
                 let ty: str = trim_ws(
                     substr(p, colon + 1, i - colon - 1));
                 if starts_with(p, "mut ") {

@@ -105,7 +105,7 @@ fn is_ident(c: str) -> bool {
     return is_alpha(c) || is_digit(c) || c == "_";
 }
 
-fn char_at(s: str, i: int) -> str {
+fn char_at_or_empty(s: str, i: int) -> str {
     if i < 0 || i >= len(s) { return ""; }
     return s[i];
 }
@@ -448,7 +448,7 @@ struct Json {
 }
 
 fn j_peek(j: Json) -> str {
-    return char_at(j.s, j.pos);
+    return char_at_or_empty(j.s, j.pos);
 }
 
 fn j_ws(mut j0: Json) -> Json {
@@ -1456,7 +1456,7 @@ fn scan_dotted(text: str, bytes: [int], start: int) -> Dotted {
         i = i + 1;
     }
     i = skip_ws(bytes, i);
-    if !b_alpha(b_at(bytes, i)) && char_at(text, i) != "_" {
+    if !b_alpha(b_at(bytes, i)) && char_at_or_empty(text, i) != "_" {
         out.next = i;
         return out;
     }
@@ -2255,11 +2255,11 @@ fn parse_pattern(pat: str) -> Pat {
         } else if c == "[" {
             let mut j: int = i + 1;
             let mut neg: bool = false;
-            if char_at(pat, j) == "!" {
+            if char_at_or_empty(pat, j) == "!" {
                 neg = true;
                 j = j + 1;
             }
-            if char_at(pat, j) == "]" { j = j + 1; }
+            if char_at_or_empty(pat, j) == "]" { j = j + 1; }
             while j < len(pat) && pat[j] != "]" {
                 j = j + 1;
             }

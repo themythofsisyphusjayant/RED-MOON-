@@ -85,7 +85,7 @@ fn is_alpha(c: str) -> bool {
     return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
 }
 
-fn char_at(s: str, i: int) -> str {
+fn char_at_or_empty(s: str, i: int) -> str {
     if i < 0 || i >= len(s) { return ""; }
     return substr(s, i, 1);
 }
@@ -421,7 +421,7 @@ struct Json {
 }
 
 fn j_peek(j: Json) -> str {
-    return char_at(j.s, j.pos);
+    return char_at_or_empty(j.s, j.pos);
 }
 
 fn j_ws(mut j0: Json) -> Json {
@@ -777,20 +777,20 @@ fn parse_kv(line: str) -> [str] {
         }
     }
     let key: str = substr(line, 0, i);
-    while i < len(line) && (char_at(line, i) == " "
-            || char_at(line, i) == "\t") {
+    while i < len(line) && (char_at_or_empty(line, i) == " "
+            || char_at_or_empty(line, i) == "\t") {
         i = i + 1;
     }
-    if char_at(line, i) != "=" { return empty; }
+    if char_at_or_empty(line, i) != "=" { return empty; }
     i = i + 1;
-    while i < len(line) && (char_at(line, i) == " "
-            || char_at(line, i) == "\t") {
+    while i < len(line) && (char_at_or_empty(line, i) == " "
+            || char_at_or_empty(line, i) == "\t") {
         i = i + 1;
     }
-    if char_at(line, i) != "\"" { return empty; }
+    if char_at_or_empty(line, i) != "\"" { return empty; }
     i = i + 1;
     let vstart: int = i;
-    while i < len(line) && char_at(line, i) != "\"" {
+    while i < len(line) && char_at_or_empty(line, i) != "\"" {
         i = i + 1;
     }
     if i >= len(line) { return empty; }
@@ -1964,8 +1964,8 @@ fn parse_port(text: str) -> int {
     if t == "" { return 0 - 1; }
     let mut i: int = 0;
     let mut neg: bool = false;
-    if char_at(t, 0) == "-" || char_at(t, 0) == "+" {
-        neg = char_at(t, 0) == "-";
+    if char_at_or_empty(t, 0) == "-" || char_at_or_empty(t, 0) == "+" {
+        neg = char_at_or_empty(t, 0) == "-";
         i = 1;
     }
     if i >= len(t) { return 0 - 1; }
@@ -2007,7 +2007,7 @@ fn cmd_serve(ctx: Ctx, rest: [str]) -> int {
                 }
                 i = i + 1;
             }
-            if !(digits && char_at(t, 0) == "-") {
+            if !(digits && char_at_or_empty(t, 0) == "-") {
                 eprintln("qasida pkg: --port needs an "
                     + "integer value");
                 return 1;

@@ -69,7 +69,7 @@ fn is_alpha(c: str) -> bool {
     return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
 }
 
-fn char_at(s: str, i: int) -> str {
+fn char_at_or_empty(s: str, i: int) -> str {
     if i < 0 || i >= len(s) { return ""; }
     return substr(s, i, 1);
 }
@@ -382,7 +382,7 @@ fn ct_equal(a: str, b: str) -> bool {
     if len(b) > n { n = len(b); }
     let mut i: int = 0;
     while i < n {
-        if char_at(a, i) != char_at(b, i) { diff = 1; }
+        if char_at_or_empty(a, i) != char_at_or_empty(b, i) { diff = 1; }
         i = i + 1;
     }
     return diff == 0;
@@ -586,7 +586,7 @@ struct Json {
 }
 
 fn j_peek(j: Json) -> str {
-    return char_at(j.s, j.pos);
+    return char_at_or_empty(j.s, j.pos);
 }
 
 fn j_ws(mut j0: Json) -> Json {
@@ -626,7 +626,7 @@ fn j_scan_string(mut j0: Json) -> Json {
                     j.err = true;
                     return j;
                 }
-                let e: str = char_at(j.s, at + 1);
+                let e: str = char_at_or_empty(j.s, at + 1);
                 if e == "u" {
                     if at + 5 >= len(j.s) {
                         j.err = true;
@@ -634,7 +634,7 @@ fn j_scan_string(mut j0: Json) -> Json {
                     }
                     let mut k: int = 0;
                     while k < 4 {
-                        let h: str = char_at(j.s, at + 2 + k);
+                        let h: str = char_at_or_empty(j.s, at + 2 + k);
                         let hex: bool = is_digit(h)
                             || (h >= "a" && h <= "f")
                             || (h >= "A" && h <= "F");
@@ -1014,8 +1014,8 @@ fn parse_clen(raw: str) -> Clen {
     if t == "" { return out; }
     let mut i: int = 0;
     let mut neg: bool = false;
-    if char_at(t, 0) == "-" || char_at(t, 0) == "+" {
-        neg = char_at(t, 0) == "-";
+    if char_at_or_empty(t, 0) == "-" || char_at_or_empty(t, 0) == "+" {
+        neg = char_at_or_empty(t, 0) == "-";
         i = 1;
     }
     if i >= len(t) { return out; }
@@ -1031,7 +1031,7 @@ fn parse_clen(raw: str) -> Clen {
             }
             prev_digit = true;
         } else if c == "_" && prev_digit
-                && is_digit(char_at(t, i + 1)) {
+                && is_digit(char_at_or_empty(t, i + 1)) {
             prev_digit = false;
         } else {
             return out;
@@ -1227,7 +1227,7 @@ fn handle_publish(req: Req) -> Resp {
     let version: str = top.text[version_at];
     let files_off: int = top.off[files_at];
     if !safe_name(name) || !safe_name(version)
-            || char_at(body, files_off) != "{" {
+            || char_at_or_empty(body, files_off) != "{" {
         return err_resp(400, "bad publish body");
     }
     // Files object must be non-empty (cheap check; the full
@@ -1235,7 +1235,7 @@ fn handle_publish(req: Req) -> Resp {
     // losing concurrent publish never pays for it).
     let mut probe: int = files_off + 1;
     while probe < len(body) {
-        let pc: str = char_at(body, probe);
+        let pc: str = char_at_or_empty(body, probe);
         if pc == " " || pc == "\t" || pc == "\n"
                 || pc == "\r" {
             probe = probe + 1;
@@ -1243,7 +1243,7 @@ fn handle_publish(req: Req) -> Resp {
             break;
         }
     }
-    if char_at(body, probe) == "}" {
+    if char_at_or_empty(body, probe) == "}" {
         return err_resp(400, "bad publish body");
     }
     let pkg_root_c: Contained = contained(req.root, [name]);
