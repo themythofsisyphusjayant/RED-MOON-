@@ -2276,6 +2276,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         self._reject_contracts_on_backend()
         self._reject_opaques_on_backend()
         self._reject_readonly_on_backend()
+        self._reject_sized_on_backend()
         for fn in original_funcs:
             self.check_func(fn)
         # Append every generic instantiation found during checking, so
@@ -2419,6 +2420,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             self._reject_contracts_on_backend()
             self._reject_opaques_on_backend()
             self._reject_readonly_on_backend()
+            self._reject_sized_on_backend()
         except ForgeError as e:
             errors.append(e)
         for fn in original_funcs:
@@ -3492,6 +3494,22 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             raise ForgeError(
                 f"{self.target.target}: readonly views are not "
                 f"supported in v1 (found {readonly[0]})")
+
+    def _reject_sized_on_backend(self):
+        """big32 and WASM do not support sized arrays in v1;
+        reject them before freestanding body checks can mask
+        the named error (the heap gate would otherwise report
+        the array literal first, since a sized literal is
+        heap-backed on native). Same message as the codegen
+        gates, which stay as the backstop."""
+        if self.target.target not in ("big32", "wasm"):
+            return
+        from .sizedarrays import find_sized
+        sized = find_sized(self.program)
+        if sized:
+            raise ForgeError(
+                f"{self.target.target}: sized arrays are not "
+                f"supported in v1 (found {sized[0]})")
 
     def _reject_contracts_on_backend(self):
         """big32/WASM/CUDA have no contract runtime in v1: a

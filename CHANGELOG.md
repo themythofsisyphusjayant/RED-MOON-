@@ -8,6 +8,25 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The big32 gate checks in `checked_casts`,
+  `sizedarrays`, and `sizedunif_fix` pass again.
+  Sized arrays: the checker now rejects them on
+  big32/WASM before body checking (Python
+  `_reject_sized_on_backend`, mirrored as
+  `sized_reject_backend` in the hosted checker),
+  following the opaque/readonly precedent, so
+  `--target big32 --freestanding` reports the
+  named `big32: sized arrays are not supported
+  in v1` error instead of the freestanding heap
+  gate masking it with the array-literal error.
+  Native freestanding still reports the heap
+  error, and the codegen gates stay as backstop.
+  Checked casts: the test expectation was stale
+  — big32 has accepted float-to-int casts since
+  soft-float v2 (0.7.1, `forge_f2i`) — so it now
+  pins acceptance (build succeeds, helper
+  emitted) instead of rejection.
+
 - The small demo/program template test
   files are now Qasida-only (batch 10): 10
   more tests (allocator, arena, and avec,

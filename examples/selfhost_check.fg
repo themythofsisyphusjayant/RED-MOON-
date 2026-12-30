@@ -23369,6 +23369,43 @@ fn contract_reachable_walk(node: Node, mut prog: Node, seen0: [str], work0: [str
     return work;
 }
 
+// big32/WASM do not support sized arrays in v1: reject them
+// before freestanding body checks can mask the named error
+// (the heap gate would otherwise report the array literal
+// first, since a sized literal is heap-backed on native).
+// Python checker.py:_reject_sized_on_backend over
+// sizedarrays.find_sized: type spellings in signatures,
+// struct/enum fields, trait/impl methods, let annotations
+// and cast targets. Node kinds carrying a type in sval:
+// FuncDef 2 (return), Let 10 (annotation), Cast 39 (target),
+// Param 43, Field 44, Lambda 47 (return). The hosted driver
+// defers non-native targets to Python; this guards direct
+// check_program callers and keeps the verdict identical.
+fn sized_collect(mut n: Node, found0: [str]) -> [str] {
+    let mut found: [str] = copy_arr(found0);
+    if (n.kind == 2 || n.kind == 10 || n.kind == 39 || n.kind == 43 || n.kind == 44 || n.kind == 47) && contains_sized(n.sval) {
+        push(found, n.sval);
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        found = sized_collect(n.kids[i], found);
+        i = i + 1;
+    }
+    return found;
+}
+
+fn sized_reject_backend(c: HChecker, mut prog: Node) -> int {
+    if c.target != "big32" && c.target != "wasm" {
+        return 0;
+    }
+    let empty: [str] = [];
+    let found: [str] = es_sort_str(sized_collect(prog, empty));
+    if len(found) > 0 {
+        fail_at(0, 0, c.target + ": sized arrays are not supported in v1 (found " + found[0] + ")");
+    }
+    return 0;
+}
+
 // big32/WASM have no contract runtime in v1: a contracted
 // function reachable from main is a named rejection, never a
 // silently dropped clause. An unused contracted stdlib
@@ -23672,6 +23709,7 @@ fn check_program(mut prog: Node, freestanding: bool, fn_files: [str], dump_error
     c = collect_defs(c, p);
     contract_check_structs(c, p);
     contract_reject_backend(c, p);
+    sized_reject_backend(c, p);
     let mut i: int = 0;
     while i < len(p.kids) {
         let n: Node = p.kids[i];

@@ -3,9 +3,12 @@
 Float-to-int casts truncate toward zero and, in safe mode,
 fail when the float is outside the target range, or NaN or
 infinite. Fast mode keeps the plain truncating C cast.
-WASM already traps on out-of-range float-to-int conversion,
-and big32 rejects float casts outright, so neither backend
-changes in this batch.
+WASM already traps on out-of-range float-to-int conversion.
+big32 originally rejected float casts outright; since the
+soft-float v2 backend (0.7.1) it accepts them via forge_f2i,
+which truncates toward zero and fails with the same
+"float to int cast out of range" message outside i32 range,
+so this test now pins acceptance, not rejection.
 """
 
 import os
@@ -116,11 +119,17 @@ def main():
         rb = run([sys.executable, os.path.join(ROOT, "forge.py"), "build",
                   "--target", "big32", "--freestanding", "-o",
                   os.path.join(td, "b"), bsrc], ROOT)
-        ok = rb.returncode != 0 and "int<->float casts are not supported" in (
-            rb.stderr + rb.stdout)
-        if not check("big32 still rejects float casts", ok,
+        # Soft-float v2 (0.7.1): big32 accepts float casts via
+        # the forge_f2i helper instead of rejecting them.
+        asm_path = os.path.join(td, "b.s")
+        asm = ""
+        if os.path.exists(asm_path):
+            with open(asm_path) as f:
+                asm = f.read()
+        ok = rb.returncode == 0 and "forge_f2i" in asm
+        if not check("big32 accepts float casts (soft-float)", ok,
                      rb.stderr.strip()[-120:]):
-            failures.append("big32 still rejects float casts")
+            failures.append("big32 accepts float casts (soft-float)")
         wsrc = os.path.join(td, "w.fg")
         with open(wsrc, "w") as f:
             f.write("fn main() {\n  println(42.9 as int);\n}\n")
