@@ -220,7 +220,7 @@ fn yml_get_bool(doc: YamlDoc, path: str) -> bool {
     return yml_get(doc, path) == "true";
 }
 
-fn yml_set(doc: YamlDoc, path: str, value: str) -> YamlDoc {
+fn yml_set(mut doc: YamlDoc, path: str, value: str) -> YamlDoc {
     let mut paths: [str] = doc.paths;
     let mut vals: [str] = doc.vals;
     let mut i: int = 0;
