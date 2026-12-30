@@ -41,7 +41,7 @@ fn cv_covered_branch(c: Cov, branch: int) -> bool {
     return false;
 }
 
-fn cv_hit_line(c: Cov, line: int) -> Cov {
+fn cv_hit_line(mut c: Cov, line: int) -> Cov {
     let mut m: Cov = c;
     if !cv_covered_line(m, line) {
         push(m.hit_lines, line);
@@ -49,7 +49,7 @@ fn cv_hit_line(c: Cov, line: int) -> Cov {
     return m;
 }
 
-fn cv_hit_branch(c: Cov, branch: int) -> Cov {
+fn cv_hit_branch(mut c: Cov, branch: int) -> Cov {
     let mut m: Cov = c;
     if !cv_covered_branch(m, branch) {
         push(m.hit_branches, branch);
