@@ -22,7 +22,7 @@ fn mg_new() -> MigList {
     return MigList { versions: [], names: [], sqls: [] };
 }
 
-fn mg_add(m: MigList, version: int, name: str, sql: str) -> MigList {
+fn mg_add(mut m: MigList, version: int, name: str, sql: str) -> MigList {
     let mut mm: MigList = m;
     push(mm.versions, version);
     push(mm.names, name);
