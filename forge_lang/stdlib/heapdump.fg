@@ -23,7 +23,7 @@ fn hd_new() -> HeapSnap {
     return HeapSnap { addrs: [], sizes: [], types: [], edge_from: [], edge_to: [], roots: [] };
 }
 
-fn hd_add(h: HeapSnap, addr: int, size: int, ty: str) -> HeapSnap {
+fn hd_add(mut h: HeapSnap, addr: int, size: int, ty: str) -> HeapSnap {
     let mut n: HeapSnap = h;
     push(n.addrs, addr);
     push(n.sizes, size);
@@ -31,14 +31,14 @@ fn hd_add(h: HeapSnap, addr: int, size: int, ty: str) -> HeapSnap {
     return n;
 }
 
-fn hd_edge(h: HeapSnap, from: int, to: int) -> HeapSnap {
+fn hd_edge(mut h: HeapSnap, from: int, to: int) -> HeapSnap {
     let mut n: HeapSnap = h;
     push(n.edge_from, from);
     push(n.edge_to, to);
     return n;
 }
 
-fn hd_root(h: HeapSnap, addr: int) -> HeapSnap {
+fn hd_root(mut h: HeapSnap, addr: int) -> HeapSnap {
     let mut n: HeapSnap = h;
     push(n.roots, addr);
     return n;
