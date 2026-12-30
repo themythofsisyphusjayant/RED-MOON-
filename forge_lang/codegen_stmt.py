@@ -196,6 +196,36 @@ class CodegenStmtMixin:
         return False
 
     def _gen_assign(self, stmt, ret_type):
+        if self._is_mut_var(stmt.name):
+            # Rebinding a mut parameter writes through to
+            # the caller's place: temp-first, own the new
+            # value, free the caller's old value, store
+            # through the pointer. No owned registration:
+            # the caller still owns the place.
+            expr = self.gen_expr(stmt.expr)
+            self._facts_update_from_rhs(stmt.name, stmt.expr,
+                                        False)
+            et = self.expr_type(stmt.expr)
+            target = f"(*__forge_mut_{stmt.name})"
+            n = self.assign_counter
+            self.assign_counter += 1
+            self.emit(f"{self._c_type(et)} __forge_assign{n} "
+                      f"= {expr};")
+            if self.is_array_type(et):
+                if not self.is_fresh_array(stmt.expr):
+                    self.emit(f"forge_arr_inc("
+                              f"__forge_assign{n}.ref);")
+                self.emit(self.array_free_code(target, et))
+            elif self.is_struct_type(et):
+                if not self.is_fresh_struct(stmt.expr):
+                    self.emit_struct_own(
+                        f"__forge_assign{n}", et)
+                self.emit_struct_free(target, et)
+            self.emit(f"{target} = __forge_assign{n};")
+            self.moved_fields = {
+                p for p in self.moved_fields
+                if not p.startswith(stmt.name + ".")}
+            return
         if self._try_self_append(stmt):
             return
         expr = self.gen_expr(stmt.expr)
