@@ -1,6 +1,6 @@
 # tools/ scripts: Qasida migration (migrated)
 
-Eleven `tools/*.py` scripts are now thin launchers (the
+Twelve `tools/*.py` scripts are now thin launchers (the
 named Python exception) forwarding argv — plus, where
 needed, the values Qasida cannot read itself (repo root, `$RUFF`, `$PATH`,
 `$HOME`, the Python interpreter, a scratch file,
@@ -29,7 +29,8 @@ in CI (`tools/complexity_ratchet.py` in the tools job,
 | `bootstrap_check.py` | 231 | 61 | `bootstrap_check.fg` |
 | `bench_compile.py` | 208 | 73 | `bench_compile.fg` |
 | `simulate_cu.py` | 172 | 54 | `simulate_cu.fg` |
-| total | 1654 | 522 | net 1132 fewer Python lines |
+| `fuzz.py` | 665 | 60 | `fuzz.fg` |
+| total | 2319 | 582 | net 1737 fewer Python lines |
 
 What moved: glyph data/validation/emission (gen_font);
 dot/matmul/embedding/layernorm/causal-attention/fp16
@@ -51,7 +52,10 @@ the split-TU parallel hosted rebuild
 median/min statistics, machine-info assembly, and
 table/JSON reporting (bench_compile); kernel-launch
 rewriting to a serial loop, gcc invocation, and run
-reporting (simulate_cu). gen_specs/check_stdlib
+reporting (simulate_cu); valid-by-construction
+seeded program generation, safe/fast/hosted outcome
+classification, and summary/corpus reporting
+(fuzz). gen_specs/check_stdlib
 delegate the checking itself to the compiler — one reference-
 compiler invocation per module, through a scratch
 wrapper importing the module plus a dummy main, which
@@ -84,6 +88,14 @@ the full bootstrap corpus comparison stays CI's own
 step, and its output (including the stale-hosted
 FAIL shape: first differing line and character
 counts) is byte-identical to the Python original's.
+fuzz is pinned in the same test (exact `--help`
+text, seeded smoke summary, seed-sequence
+determinism across runs, a `--compare-hosted`
+smoke, and the timeout-0 CRASH shape with corpus
+copy); the suite's own fuzz smoke in
+`tests/run_tests.py` (5 seeds) keeps passing
+unchanged, and a 200-seed `--compare-hosted` run
+(seed 0-199) passes with no failures.
 Full-tree gen_specs parity is byte-exact:
 `--stdout` reproduces the committed `specs/stdlib.md`
 (191 functions in 38 modules, 4 invariant structs),
@@ -166,11 +178,34 @@ keep passing unchanged: `tests/test_pkg_remote_v1.py`
   balances the bins), and an invalid
   `$QASIDA_REBUILD_JOBS` falls back to 4 instead of
   crashing.
+- fuzz's PRNG is a seeded 32-bit xorshift, not
+  Python's Mersenne Twister: the same seed always
+  generates the same program in the Qasida
+  implementation, and the generator structure,
+  option lists and weights, literal pools, and
+  coverage shapes are the original's, but the
+  seed-to-program sequence differs from the Python
+  original's (exact historical seed programs are
+  not reproduced). Per-run timeouts use the
+  external `timeout` command (a run exiting 124
+  itself is reported as a timeout, still a CRASH;
+  `--timeout 0` expires immediately, as
+  `subprocess.run(timeout=0)` did; a negative
+  timeout means no limit instead of raising).
+  Signal death surfaces through the shell as
+  128+signal instead of a negative returncode and
+  still classifies CRASH (a run exiting 128+ by
+  itself now also classifies CRASH, not
+  RUNTIME-FAIL). Unwritable keep/corpus paths
+  print a one-line message and exit 1 instead of
+  raising; argparse error text is approximated
+  (exit 2 kept, `--help` byte-identical at the
+  default 80-column width).
 - Not migrated in this batch: `constfold_dump.py`,
   `monomorph_dump.py` (they drive compiler internals
-  / parser / checker directly), `fuzz.py` and
-  `interop.py`/`forge_py.py` (seeded Python-random
-  parity and ctypes library surfaces),
+  / parser / checker directly),
+  `interop.py`/`forge_py.py` (ctypes library
+  surfaces),
   `import_torch_weights.py` (the `.pt` branch needs
   torch), `prepare_tinystories.py` (network fetch),
   `dist_train_demo.py`.

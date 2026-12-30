@@ -1,0 +1,1692 @@
+// tools/fuzz.py, in Qasida: random-program fuzzer
+// for Qasida.
+//
+// Generates small programs that are VALID BY
+// CONSTRUCTION (typed expressions, tracked array
+// lengths, bounded loops, no recursion, no division
+// by zero, no integer overflow in the generated
+// ranges), then runs each one through `forge.py
+// check` and `forge.py run` in safe and fast mode
+// and classifies the outcome:
+//
+//   OK           exit 0 in both modes, identical
+//                output
+//   CHECK-ERROR  the checker rejected a program the
+//                generator believed valid
+//                (interesting: either a generator
+//                bug or a real compiler bug --
+//                investigate before saving it as
+//                a reproducer)
+//   CRASH        forge.py traceback, C compiler
+//                failure, signal death (e.g.
+//                segfault), timeout
+//   RUNTIME-FAIL any other nonzero exit from `run`
+//                (e.g. a safe-mode abort the
+//                generator failed to rule out)
+//   MISMATCH     safe-mode and fast-mode outputs
+//                differ (real bug class: checked
+//                vs unchecked arithmetic, or
+//                fast-mode codegen)
+//   HOSTED-MISMATCH (with --compare-hosted only) the
+//                hosted compiler's run output
+//                differs from the Python
+//                compiler's for the same program
+//                (the Python compiler is the
+//                reference oracle; a mismatch is
+//                a hosted-vs-Python divergence)
+//
+// Usage:
+//   python3 tools/fuzz.py [--seeds N] [--start S]
+//                         [--timeout T]
+//                         [--save-corpus DIR]
+//                         [--keep-programs DIR]
+//                         [--compare-hosted]
+//
+// Defaults: 50 seeds from 0, 20 s timeout per run.
+// Failing programs are written to a temp dir (paths
+// printed in the summary) unless --save-corpus is
+// given, in which case they are also copied there.
+// The suite hook runs with a small seed count and no
+// corpus dir, so it stays hermetic.
+//
+// Seeded parity note: the generator structure, the
+// option lists and their weights, the literal pools,
+// the type/shape coverage, and every validity
+// invariant are the Python original's, but the PRNG
+// is not Python's Mersenne Twister (there is no
+// random module to call): it is a seeded 32-bit
+// xorshift, so the same seed always generates the
+// same program in this implementation, while the
+// seed-to-program sequence differs from the Python
+// original's. Coverage shapes are preserved; exact
+// historical seed programs are not.
+//
+// The Python side (tools/fuzz.py) is only a launcher
+// (the named Python exception): it builds and caches
+// this program via the shared bootstrap launcher and
+// forwards the values Qasida cannot read itself
+// (repo root, cwd, the Python interpreter, a scratch
+// file) plus argv. Generation, classification, and
+// reporting live here.
+//
+// Internal argv (from the launcher):
+//   fuzz --root DIR --cwd DIR --python EXE
+//        --tmp FILE -- [user argv...]
+
+// ---------- small helpers ----------
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn contains(s: str, sub: str) -> bool {
+    if len(sub) == 0 { return true; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// "cc" in err.lower() (the Python original's
+// C-compiler-failure sniff).
+fn contains_cc(s: str) -> bool {
+    let mut i: int = 0;
+    while i + 1 < len(s) {
+        let a: str = substr(s, i, 1);
+        let b: str = substr(s, i + 1, 1);
+        if (a == "c" || a == "C")
+            && (b == "c" || b == "C") {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn head_str(s: str, n: int) -> str {
+    if len(s) <= n { return s; }
+    return substr(s, 0, n);
+}
+
+fn tail_str(s: str, n: int) -> str {
+    if len(s) <= n { return s; }
+    return substr(s, len(s) - n, n);
+}
+
+fn trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b {
+        let c: str = substr(s, a, 1);
+        if c != " " && c != "\t" && c != "\r"
+            && c != "\n" {
+            break;
+        }
+        a = a + 1;
+    }
+    while b > a {
+        let c: str = substr(s, b - 1, 1);
+        if c != " " && c != "\t" && c != "\r"
+            && c != "\n" {
+            break;
+        }
+        b = b - 1;
+    }
+    return substr(s, a, b - a);
+}
+
+// Python repr() of a str (single-quoted form).
+fn py_repr_str(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "\\'"; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn parse_int_strict(s: str) -> int {
+    // Returns the value, or -999999999 when invalid.
+    if len(s) == 0 { return 0 - 999999999; }
+    let mut i: int = 0;
+    if substr(s, 0, 1) == "-" || substr(s, 0, 1) == "+" {
+        i = 1;
+        if len(s) == 1 { return 0 - 999999999; }
+    }
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if str_compare(c, "0") < 0
+            || str_compare(c, "9") > 0 {
+            return 0 - 999999999;
+        }
+        i = i + 1;
+    }
+    return parse_int(s);
+}
+
+fn join_strs(xs: [str], sep: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i > 0 { out = out + sep; }
+        out = out + xs[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn blank_strs(n: int) -> [str] {
+    let mut xs: [str] = [];
+    while len(xs) < n { push(xs, ""); }
+    return xs;
+}
+
+fn blank_ints(n: int, v: int) -> [int] {
+    let mut xs: [int] = [];
+    while len(xs) < n { push(xs, v); }
+    return xs;
+}
+
+// ---------- generator state ----------
+//
+// One Gen value threaded through every generator
+// function as `mut g`. All mutation is index
+// assignment into preallocated arrays (a push
+// through a parameter would not be visible to the
+// caller), with the live counts in `st`:
+//   st[0] rng state    st[1] name counter
+//   st[2] cond_depth   st[3] env count
+//   st[4] helper count st[5] index-var count
+//   st[6] iterating count
+// env_* are parallel arrays in declaration order
+// (the Python original's dict insertion order);
+// env_alen is -1 for non-arrays. h_* hold the
+// helpers defined so far. idx_* are the (loop var,
+// bound) pairs in scope, for safe indexing of
+// arrays with len >= bound. iter_* are the arrays
+// being iterated by a `for v in arr` loop; the
+// Python original never actually registers one
+// (the list stays empty), and that quirk is
+// preserved so coverage shapes match.
+
+struct Gen {
+    st: [int];
+    env_name: [str];
+    env_type: [str];
+    env_mut: [int];
+    env_alen: [int];
+    h_name: [str];
+    h_ret: [str];
+    h_np: [int];
+    h_p1n: [str];
+    h_p1t: [str];
+    h_p2n: [str];
+    h_p2t: [str];
+    idx_name: [str];
+    idx_bound: [int];
+    iter_name: [str];
+}
+
+fn gen_new(seed: int) -> Gen {
+    // Seed mixing (LCG step) then xorshift32; see
+    // the seeded parity note at the top.
+    let mut s: int = (seed & 4294967295) * 1664525
+        + 1013904223;
+    s = s & 4294967295;
+    if s == 0 { s = 2463534242; }
+    let mut g: Gen = Gen {
+        st: [s, 0, 0, 0, 0, 0, 0],
+        env_name: blank_strs(64),
+        env_type: blank_strs(64),
+        env_mut: blank_ints(64, 0),
+        env_alen: blank_ints(64, 0 - 1),
+        h_name: blank_strs(8),
+        h_ret: blank_strs(8),
+        h_np: blank_ints(8, 0),
+        h_p1n: blank_strs(8),
+        h_p1t: blank_strs(8),
+        h_p2n: blank_strs(8),
+        h_p2t: blank_strs(8),
+        idx_name: blank_strs(16),
+        idx_bound: blank_ints(16, 0),
+        iter_name: blank_strs(16)
+    };
+    let mut i: int = 0;
+    while i < 4 {
+        let warm: int = rng_next(g);
+        if warm < 0 { return g; }
+        i = i + 1;
+    }
+    return g;
+}
+
+fn rng_next(mut g: Gen) -> int {
+    let mut x: int = g.st[0];
+    x = (x ^ (x << 13)) & 4294967295;
+    x = x ^ (x >> 17);
+    x = (x ^ (x << 5)) & 4294967295;
+    if x == 0 { x = 2463534242; }
+    g.st[0] = x;
+    return x;
+}
+
+// Uniform in [0, n); n >= 1 at every call site.
+fn below(mut g: Gen, n: int) -> int {
+    return rng_next(g) % n;
+}
+
+// random() < permille / 1000.
+fn chance(mut g: Gen, permille: int) -> bool {
+    return below(g, 1000) < permille;
+}
+
+// randint(a, b), inclusive both ends.
+fn randint(mut g: Gen, a: int, b: int) -> int {
+    return a + below(g, b - a + 1);
+}
+
+fn pick_str(mut g: Gen, xs: [str]) -> str {
+    return xs[below(g, len(xs))];
+}
+
+fn pick_int(mut g: Gen, xs: [int]) -> int {
+    return xs[below(g, len(xs))];
+}
+
+fn fresh(mut g: Gen, prefix: str) -> str {
+    g.st[1] = g.st[1] + 1;
+    return prefix + itoa(g.st[1]);
+}
+
+fn str_pool() -> [str] {
+    return ["alpha", "beta", "lily", "hi", "a b c",
+            "  pad  ", "x", "go", "sun", "rain"];
+}
+
+fn float_lits() -> [str] {
+    return ["-2.5", "-1.25", "0.0", "0.5", "1.0",
+            "1.5", "2.25", "3.0", "4.5", "7.5",
+            "10.0"];
+}
+
+fn pick_str_lit(mut g: Gen) -> str {
+    let pool: [str] = str_pool();
+    return pick_str(g, pool);
+}
+
+fn pick_int_lit(mut g: Gen) -> str {
+    // INT_LITS = -20..20.
+    return itoa(randint(g, 0 - 20, 20));
+}
+
+fn pick_float_lit(mut g: Gen) -> str {
+    let pool: [str] = float_lits();
+    return pick_str(g, pool);
+}
+
+fn names_of_type(g: Gen, typ: str) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < g.st[3] {
+        if g.env_type[i] == typ {
+            push(out, g.env_name[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn alen_names(g: Gen) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < g.st[3] {
+        if g.env_alen[i] >= 0 {
+            push(out, g.env_name[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn env_index(g: Gen, name: str) -> int {
+    let mut i: int = 0;
+    while i < g.st[3] {
+        if g.env_name[i] == name { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn alen_of(g: Gen, name: str) -> int {
+    let i: int = env_index(g, name);
+    if i < 0 { return 0; }
+    return g.env_alen[i];
+}
+
+fn type_of(g: Gen, name: str) -> str {
+    let i: int = env_index(g, name);
+    if i < 0 { return ""; }
+    return g.env_type[i];
+}
+
+fn helpers_of_ret(g: Gen, ret: str) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < g.st[4] {
+        if g.h_ret[i] == ret { push(out, i); }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn is_iterating(g: Gen, name: str) -> bool {
+    let mut i: int = 0;
+    while i < g.st[6] {
+        if g.iter_name[i] == name { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// ---------- typed expression generators ----------
+
+fn helper_call(mut g: Gen, hi: int) -> str {
+    let mut args: [str] = [];
+    let p1t: str = g.h_p1t[hi];
+    let a1: str = expr_of_type(g, p1t, 3, false);
+    push(args, a1);
+    if g.h_np[hi] > 1 {
+        let p2t: str = g.h_p2t[hi];
+        let a2: str = expr_of_type(g, p2t, 3, false);
+        push(args, a2);
+    }
+    return g.h_name[hi] + "("
+        + join_strs(args, ", ") + ")";
+}
+
+fn expr_of_type(mut g: Gen, typ: str, depth: int,
+                in_loop: bool) -> str {
+    if typ == "int" {
+        return int_expr(g, depth, in_loop);
+    }
+    if typ == "float" {
+        return float_expr(g, depth, in_loop);
+    }
+    if typ == "bool" {
+        return bool_expr(g, depth, in_loop);
+    }
+    return str_expr(g, depth, in_loop);
+}
+
+fn int_expr(mut g: Gen, depth: int,
+            in_loop: bool) -> str {
+    let ints: [str] = names_of_type(g, "int");
+    let mut opts: [str] = ["lit"];
+    if len(ints) > 0 {
+        push(opts, "var");
+        push(opts, "var");
+    }
+    if depth < 3 {
+        push(opts, "add");
+        push(opts, "sub");
+        push(opts, "mul");
+        push(opts, "div");
+        push(opts, "mod");
+        push(opts, "abs");
+    }
+    let alens: [str] = alen_names(g);
+    if len(alens) > 0 { push(opts, "len"); }
+    let helpers: [int] = helpers_of_ret(g, "int");
+    if len(helpers) > 0 { push(opts, "call"); }
+    let kind: str = pick_str(g, opts);
+    if kind == "lit" { return pick_int_lit(g); }
+    if kind == "var" { return pick_str(g, ints); }
+    if kind == "len" {
+        let arr: str = pick_str(g, alens);
+        return "len(" + arr + ")";
+    }
+    if kind == "call" {
+        let hi: int = pick_int(g, helpers);
+        return helper_call(g, hi);
+    }
+    if kind == "abs" {
+        let inner: str = int_expr(g, depth + 1,
+                                  in_loop);
+        return "abs(" + inner + ")";
+    }
+    if kind == "add" || kind == "sub" {
+        let mut op: str = "+";
+        if kind == "sub" { op = "-"; }
+        let left: str = int_expr(g, depth + 1,
+                                 in_loop);
+        let right: str = int_expr(g, depth + 1,
+                                  in_loop);
+        return "(" + left + " " + op + " " + right
+            + ")";
+    }
+    if kind == "mul" {
+        // At least one side a small literal: keeps
+        // every value far from i64 overflow
+        // (literals <= 20, depth <= 3, and no
+        // multiplication at all inside loop bodies,
+        // see assign_stmt).
+        let smalls: [int] = [0 - 5, 0 - 3, 0 - 2,
+                             0 - 1, 2, 3, 5];
+        if chance(g, 500) {
+            let left: str = int_expr(g, depth + 1,
+                                     in_loop);
+            let small: int = pick_int(g, smalls);
+            return "(" + left + " * " + itoa(small)
+                + ")";
+        }
+        let small2: int = pick_int(g, smalls);
+        let right: str = int_expr(g, depth + 1,
+                                  in_loop);
+        return "(" + itoa(small2) + " * " + right
+            + ")";
+    }
+    if kind == "div" {
+        let left: str = int_expr(g, depth + 1,
+                                 in_loop);
+        let divisors: [int] = [1, 2, 3, 4, 5, 7, 9];
+        let d: int = pick_int(g, divisors);
+        return "(" + left + " / " + itoa(d) + ")";
+    }
+    // mod: divisor is a nonzero literal, so no
+    // div-by-zero.
+    let left2: str = int_expr(g, depth + 1, in_loop);
+    let mods: [int] = [2, 3, 5, 7];
+    let m: int = pick_int(g, mods);
+    return "(" + left2 + " % " + itoa(m) + ")";
+}
+
+fn float_expr(mut g: Gen, depth: int,
+              in_loop: bool) -> str {
+    let floats: [str] = names_of_type(g, "float");
+    let mut opts: [str] = ["lit"];
+    if len(floats) > 0 {
+        push(opts, "var");
+        push(opts, "var");
+    }
+    if depth < 3 {
+        push(opts, "add");
+        push(opts, "sub");
+        push(opts, "mul");
+        push(opts, "div");
+        push(opts, "sqrt");
+        push(opts, "exp");
+        push(opts, "log");
+        push(opts, "pow");
+    }
+    let helpers: [int] = helpers_of_ret(g, "float");
+    if len(helpers) > 0 { push(opts, "call"); }
+    let kind: str = pick_str(g, opts);
+    if kind == "lit" { return pick_float_lit(g); }
+    if kind == "var" { return pick_str(g, floats); }
+    if kind == "call" {
+        let hi: int = pick_int(g, helpers);
+        return helper_call(g, hi);
+    }
+    if kind == "add" || kind == "sub"
+        || kind == "mul" {
+        let mut op: str = "+";
+        if kind == "sub" { op = "-"; }
+        if kind == "mul" { op = "*"; }
+        let left: str = float_expr(g, depth + 1,
+                                   in_loop);
+        let right: str = float_expr(g, depth + 1,
+                                    in_loop);
+        return "(" + left + " " + op + " " + right
+            + ")";
+    }
+    if kind == "div" {
+        // Nonzero literal divisor: no div-by-zero,
+        // and no inf/nan from a computed zero
+        // denominator.
+        let left: str = float_expr(g, depth + 1,
+                                   in_loop);
+        let divisors: [str] = ["0.5", "2.0", "4.0"];
+        let d: str = pick_str(g, divisors);
+        return "(" + left + " / " + d + ")";
+    }
+    if kind == "sqrt" {
+        // sqrt(x*x) is always defined; sqrt of a
+        // literal is restricted to nonneg literals.
+        if chance(g, 500) {
+            let v: str = float_expr(g, depth + 1,
+                                    in_loop);
+            return "sqrt((" + v + ") * (" + v + "))";
+        }
+        let lits: [str] = ["0.0", "0.5", "1.0",
+                           "2.25", "4.0"];
+        let lit: str = pick_str(g, lits);
+        return "sqrt(" + lit + ")";
+    }
+    if kind == "exp" {
+        // exp of a small literal only: exp of a
+        // computed value could reach inf, which is
+        // still deterministic but noisy to diff.
+        let lits: [str] = ["-1.0", "0.0", "0.5",
+                           "1.0", "2.0"];
+        let lit: str = pick_str(g, lits);
+        return "exp(" + lit + ")";
+    }
+    if kind == "log" {
+        // log(1 + x*x) >= log(1): always defined.
+        let v: str = float_expr(g, depth + 1,
+                                in_loop);
+        return "log((1.0 + (" + v + ") * (" + v
+            + ")))";
+    }
+    // pow(x, 2.0): defined for every float x.
+    let base: str = float_expr(g, depth + 1,
+                               in_loop);
+    return "pow(" + base + ", 2.0)";
+}
+
+fn bool_expr(mut g: Gen, depth: int,
+             in_loop: bool) -> str {
+    let bools: [str] = names_of_type(g, "bool");
+    let mut opts: [str] = ["lit", "cmp"];
+    if len(bools) > 0 { push(opts, "var"); }
+    if depth < 3 {
+        push(opts, "and");
+        push(opts, "or");
+        push(opts, "not");
+    }
+    if g.st[3] > 0 { push(opts, "strpred"); }
+    let helpers: [int] = helpers_of_ret(g, "bool");
+    if len(helpers) > 0 { push(opts, "call"); }
+    let kind: str = pick_str(g, opts);
+    if kind == "lit" {
+        let lits: [str] = ["true", "false"];
+        return pick_str(g, lits);
+    }
+    if kind == "var" { return pick_str(g, bools); }
+    if kind == "call" {
+        let hi: int = pick_int(g, helpers);
+        return helper_call(g, hi);
+    }
+    if kind == "and" || kind == "or" {
+        let mut op: str = "&&";
+        if kind == "or" { op = "||"; }
+        let left: str = bool_expr(g, depth + 1,
+                                  in_loop);
+        let right: str = bool_expr(g, depth + 1,
+                                   in_loop);
+        return "(" + left + " " + op + " " + right
+            + ")";
+    }
+    if kind == "not" {
+        let inner: str = bool_expr(g, depth + 1,
+                                   in_loop);
+        return "(!" + inner + ")";
+    }
+    if kind == "strpred" {
+        let strs: [str] = names_of_type(g, "str");
+        if len(strs) == 0 {
+            return bool_expr(g, depth, in_loop);
+        }
+        let fns: [str] = ["starts_with",
+                          "ends_with"];
+        let fn_name: str = pick_str(g, fns);
+        let var_name: str = pick_str(g, strs);
+        let lit: str = pick_str_lit(g);
+        return fn_name + "(" + var_name + ", \""
+            + lit + "\")";
+    }
+    // cmp: compare two exprs of the same numeric
+    // type, or two strings for equality.
+    if chance(g, 400) && g.st[3] > 0 {
+        let strs: [str] = names_of_type(g, "str");
+        if len(strs) > 0 {
+            let ops: [str] = ["==", "!="];
+            let op: str = pick_str(g, ops);
+            let left: str = str_expr(g, depth + 1,
+                                     in_loop);
+            let right: str = str_expr(g, depth + 1,
+                                      in_loop);
+            return "(" + left + " " + op + " "
+                + right + ")";
+        }
+    }
+    let cmp_ops: [str] = ["==", "!=", "<", ">",
+                          "<=", ">="];
+    if chance(g, 500) {
+        let op: str = pick_str(g, cmp_ops);
+        let left: str = int_expr(g, depth + 1,
+                                 in_loop);
+        let right: str = int_expr(g, depth + 1,
+                                  in_loop);
+        return "(" + left + " " + op + " " + right
+            + ")";
+    }
+    let op2: str = pick_str(g, cmp_ops);
+    let left2: str = float_expr(g, depth + 1,
+                                in_loop);
+    let right2: str = float_expr(g, depth + 1,
+                                 in_loop);
+    return "(" + left2 + " " + op2 + " " + right2
+        + ")";
+}
+
+fn str_expr(mut g: Gen, depth: int,
+            in_loop: bool) -> str {
+    let strs: [str] = names_of_type(g, "str");
+    let mut opts: [str] = ["lit"];
+    if len(strs) > 0 {
+        push(opts, "var");
+        push(opts, "var");
+    }
+    if depth < 3 {
+        push(opts, "concat");
+        push(opts, "substr");
+        push(opts, "trim");
+    }
+    let alens: [str] = alen_names(g);
+    let strarrs: [str] = names_of_type(g, "[str]");
+    if len(alens) > 0 && len(strarrs) > 0 {
+        push(opts, "index");
+    }
+    let helpers: [int] = helpers_of_ret(g, "str");
+    if len(helpers) > 0 { push(opts, "call"); }
+    let kind: str = pick_str(g, opts);
+    if kind == "lit" {
+        let lit: str = pick_str_lit(g);
+        return "\"" + lit + "\"";
+    }
+    if kind == "var" { return pick_str(g, strs); }
+    if kind == "call" {
+        let hi: int = pick_int(g, helpers);
+        return helper_call(g, hi);
+    }
+    if kind == "concat" {
+        let left: str = str_expr(g, depth + 1,
+                                 in_loop);
+        let right: str = str_expr(g, depth + 1,
+                                  in_loop);
+        return "(" + left + " + " + right + ")";
+    }
+    if kind == "substr" {
+        // substr(s, 0, k): start 0 is always in
+        // range and over-long lengths are clamped
+        // by the runtime, so this is safe for any
+        // string.
+        let inner: str = str_expr(g, depth + 1,
+                                  in_loop);
+        let lens: [int] = [1, 2, 3];
+        let k: int = pick_int(g, lens);
+        return "substr(" + inner + ", 0, "
+            + itoa(k) + ")";
+    }
+    if kind == "trim" {
+        let inner: str = str_expr(g, depth + 1,
+                                  in_loop);
+        return "trim(" + inner + ")";
+    }
+    // index: literal index, always < tracked
+    // length.
+    let arr: str = pick_str(g, strarrs);
+    let idx: int = below(g, alen_of(g, arr));
+    return arr + "[" + itoa(idx) + "]";
+}
+
+fn scalar_of_array(atyp: str) -> str {
+    if atyp == "[int]" { return "int"; }
+    if atyp == "[float]" { return "float"; }
+    return "str";
+}
+
+// ---------- statements ----------
+
+fn register_env(mut g: Gen, name: str, typ: str,
+                is_mut: bool, alen: int) {
+    let i: int = g.st[3];
+    g.env_name[i] = name;
+    g.env_type[i] = typ;
+    if is_mut { g.env_mut[i] = 1; }
+    else { g.env_mut[i] = 0; }
+    g.env_alen[i] = alen;
+    g.st[3] = i + 1;
+}
+
+// A let/let mut declaration; registers the name.
+// typ "" means pick a type.
+fn decl(mut g: Gen, indent: str, typ_in: str) -> str {
+    let name: str = fresh(g, "v");
+    let mut typ: str = typ_in;
+    if typ == "" {
+        let types: [str] = ["int", "float", "bool",
+                            "str", "[int]",
+                            "[float]", "[str]"];
+        typ = pick_str(g, types);
+    }
+    let is_mut: bool = chance(g, 700);
+    let mut kw: str = "let";
+    if is_mut { kw = "let mut"; }
+    let mut init: str = "";
+    let mut alen: int = 0 - 1;
+    if starts_with(typ, "[") {
+        let n: int = randint(g, 1, 4);
+        let et: str = scalar_of_array(typ);
+        let mut vals: [str] = [];
+        let mut i: int = 0;
+        while i < n {
+            if et == "str" {
+                let lit: str = pick_str_lit(g);
+                push(vals, "\"" + lit + "\"");
+            } else if et == "int" {
+                let lit2: str = pick_int_lit(g);
+                push(vals, lit2);
+            } else {
+                let lit3: str = pick_float_lit(g);
+                push(vals, lit3);
+            }
+            i = i + 1;
+        }
+        init = "[" + join_strs(vals, ", ") + "]";
+        alen = n;
+    } else {
+        init = expr_of_type(g, typ, 0, false);
+    }
+    register_env(g, name, typ, is_mut, alen);
+    return indent + kw + " " + name + ": " + typ
+        + " = " + init + ";";
+}
+
+// Assignment to an existing mutable var, or a push.
+fn assign_stmt(mut g: Gen, indent: str,
+               in_loop: bool) -> str {
+    let mut muts: [str] = [];
+    let mut mutarrs: [str] = [];
+    let mut i: int = 0;
+    while i < g.st[3] {
+        if g.env_mut[i] == 1 {
+            push(muts, g.env_name[i]);
+            // Only unconditional, non-iterated
+            // arrays may be pushed: a push inside
+            // an if arm might not run (breaking
+            // length tracking), and a push to the
+            // array being iterated could loop
+            // forever.
+            if starts_with(g.env_type[i], "[")
+                && g.st[2] == 0
+                && !is_iterating(g,
+                                 g.env_name[i]) {
+                push(mutarrs, g.env_name[i]);
+            }
+        }
+        i = i + 1;
+    }
+    if len(mutarrs) > 0 && chance(g, 250) {
+        let arr: str = pick_str(g, mutarrs);
+        let et: str = scalar_of_array(
+            type_of(g, arr));
+        let value: str = expr_of_type(g, et, 2,
+                                      in_loop);
+        let stmt: str = indent + "push(" + arr
+            + ", " + value + ");";
+        let ai: int = env_index(g, arr);
+        g.env_alen[ai] = g.env_alen[ai] + 1;
+        return stmt;
+    }
+    if len(muts) == 0 {
+        return println_stmt(g, indent, in_loop);
+    }
+    let name: str = pick_str(g, muts);
+    let typ: str = type_of(g, name);
+    if starts_with(typ, "[") {
+        // In-bounds index assignment only.
+        let mut idx: str = "";
+        if g.st[5] > 0 {
+            let nidx: int = g.st[5];
+            let pick: int = below(g, nidx);
+            let iv: str = g.idx_name[pick];
+            let bound: int = g.idx_bound[pick];
+            if alen_of(g, name) >= bound {
+                idx = iv;
+            } else {
+                idx = itoa(below(g,
+                                 alen_of(g, name)));
+            }
+        } else {
+            idx = itoa(below(g, alen_of(g, name)));
+        }
+        let et: str = scalar_of_array(typ);
+        let value: str = expr_of_type(g, et, 2,
+                                      in_loop);
+        return indent + name + "[" + idx + "] = "
+            + value + ";";
+    }
+    // In loop bodies, never multiply and never let
+    // the assigned var feed its own growth
+    // unchecked: `v = v + small` only, or
+    // `v = <expr not using v>`.
+    if in_loop && typ == "int" {
+        let mut others: [str] = [];
+        let mut j: int = 0;
+        while j < g.st[3] {
+            if g.env_type[j] == "int"
+                && g.env_name[j] != name {
+                push(others, g.env_name[j]);
+            }
+            j = j + 1;
+        }
+        let smalls: [str] = ["1", "2", "3", "-1",
+                             "5"];
+        let small: str = pick_str(g, smalls);
+        if len(others) > 0 && chance(g, 500) {
+            let other: str = pick_str(g, others);
+            return indent + name + " = " + name
+                + " + " + other + ";";
+        }
+        return indent + name + " = " + name + " + "
+            + small + ";";
+    }
+    if in_loop && typ == "float" {
+        let smalls: [str] = ["0.5", "1.0", "-0.5",
+                             "2.0"];
+        let small: str = pick_str(g, smalls);
+        return indent + name + " = " + name + " + "
+            + small + ";";
+    }
+    if in_loop && typ == "str" {
+        let lit: str = pick_str_lit(g);
+        return indent + name + " = " + name
+            + " + \"" + lit + "\";";
+    }
+    if in_loop && typ == "bool" {
+        let value: str = bool_expr(g, 2, in_loop);
+        return indent + name + " = " + value + ";";
+    }
+    let value2: str = expr_of_type(g, typ, 2,
+                                   in_loop);
+    return indent + name + " = " + value2 + ";";
+}
+
+fn println_stmt(mut g: Gen, indent: str,
+                in_loop: bool) -> str {
+    let mut parts: [str] = [];
+    let count: int = randint(g, 1, 3);
+    let mut i: int = 0;
+    while i < count {
+        let types: [str] = ["int", "float", "bool",
+                            "str"];
+        let typ: str = pick_str(g, types);
+        if typ == "str" && chance(g, 300) {
+            let lit: str = pick_str_lit(g);
+            push(parts, "\"" + lit + "\"");
+        } else {
+            let part: str = expr_of_type(g, typ, 2,
+                                         in_loop);
+            push(parts, part);
+        }
+        i = i + 1;
+    }
+    return indent + "println("
+        + join_strs(parts, ", ") + ");";
+}
+
+// Statements for inside a loop/if: no declarations
+// (keeps scoping trivially safe), no unbounded ops.
+fn loop_body(mut g: Gen, indent: str,
+             depth: int) -> [str] {
+    let mut lines: [str] = [];
+    let count: int = randint(g, 1, 3);
+    let mut i: int = 0;
+    while i < count {
+        let kind: int = below(g, 1000);
+        if kind < 550 {
+            let line: str = assign_stmt(g, indent,
+                                        true);
+            push(lines, line);
+        } else if kind < 800 {
+            let line2: str = println_stmt(g, indent,
+                                          true);
+            push(lines, line2);
+        } else if depth < 2 {
+            let line3: str = nested_loop(g, indent,
+                                         depth + 1);
+            push(lines, line3);
+        } else {
+            let line4: str = assign_stmt(g, indent,
+                                         true);
+            push(lines, line4);
+        }
+        i = i + 1;
+    }
+    return lines;
+}
+
+fn nested_loop(mut g: Gen, indent: str,
+               depth: int) -> str {
+    let alens: [str] = alen_names(g);
+    if chance(g, 250) && len(alens) > 0 {
+        // for-each over an existing array. The body
+        // only reads the element (plus prints and
+        // accumulation into existing mut vars); the
+        // array itself is never pushed inside.
+        let arr: str = pick_str(g, alens);
+        let et: str = scalar_of_array(
+            type_of(g, arr));
+        let ev: str = fresh(g, "e");
+        let mut lines: [str] = [indent + "for " + ev
+                                + " in " + arr
+                                + " {"];
+        let mut accs: [str] = [];
+        let mut i: int = 0;
+        while i < g.st[3] {
+            if g.env_mut[i] == 1
+                && g.env_type[i] == et {
+                push(accs, g.env_name[i]);
+            }
+            i = i + 1;
+        }
+        let count: int = randint(g, 1, 2);
+        let mut j: int = 0;
+        while j < count {
+            if len(accs) > 0 && chance(g, 500) {
+                let acc: str = pick_str(g, accs);
+                push(lines, indent + "    " + acc
+                     + " = " + acc + " + " + ev
+                     + ";");
+            } else {
+                push(lines, indent
+                     + "    println(" + ev + ");");
+            }
+            j = j + 1;
+        }
+        push(lines, indent + "}");
+        return join_strs(lines, "\n");
+    }
+    if chance(g, 500) {
+        // Bounded for loop over a literal trip
+        // count.
+        let n: int = randint(g, 1, 4);
+        let iv: str = fresh(g, "i");
+        let slot: int = g.st[5];
+        g.idx_name[slot] = iv;
+        g.idx_bound[slot] = n;
+        g.st[5] = slot + 1;
+        let mut lines: [str] = [indent + "for " + iv
+                                + " in range("
+                                + itoa(n) + ") {"];
+        let inner: [str] = loop_body(
+            g, indent + "    ", depth);
+        let mut i: int = 0;
+        while i < len(inner) {
+            push(lines, inner[i]);
+            i = i + 1;
+        }
+        g.st[5] = slot;
+        push(lines, indent + "}");
+        return join_strs(lines, "\n");
+    }
+    // While loop with an explicit counter.
+    let n: int = randint(g, 1, 4);
+    let kv: str = fresh(g, "k");
+    // Deliberately NOT in env: loop bodies must not
+    // touch the counter (a body assignment like
+    // `kv = kv + -1` followed by the +1 increment
+    // would loop forever). Bodies only see the
+    // surrounding function's variables.
+    let mut lines: [str] = [indent + "let mut " + kv
+                            + ": int = 0;",
+                            indent + "while " + kv
+                            + " < " + itoa(n)
+                            + " {"];
+    let inner: [str] = loop_body(g, indent + "    ",
+                                 depth);
+    let mut i: int = 0;
+    while i < len(inner) {
+        push(lines, inner[i]);
+        i = i + 1;
+    }
+    push(lines, indent + "    " + kv + " = " + kv
+         + " + 1;");
+    push(lines, indent + "}");
+    return join_strs(lines, "\n");
+}
+
+fn if_stmt(mut g: Gen, indent: str) -> str {
+    let cond: str = bool_expr(g, 2, false);
+    let mut lines: [str] = [indent + "if " + cond
+                            + " {"];
+    // Depth of if-arm nesting: pushes inside an if
+    // arm may not execute, so the generator must
+    // not count them (tracked length is a LOWER
+    // bound on the real length; a conditional push
+    // would break that invariant and produce
+    // out-of-bounds index assignments later).
+    g.st[2] = g.st[2] + 1;
+    let inner: [str] = loop_body(g, indent + "    ",
+                                 1);
+    let mut i: int = 0;
+    while i < len(inner) {
+        push(lines, inner[i]);
+        i = i + 1;
+    }
+    if chance(g, 500) {
+        push(lines, indent + "} else {");
+        let inner2: [str] = loop_body(
+            g, indent + "    ", 1);
+        let mut j: int = 0;
+        while j < len(inner2) {
+            push(lines, inner2[j]);
+            j = j + 1;
+        }
+    }
+    g.st[2] = g.st[2] - 1;
+    push(lines, indent + "}");
+    return join_strs(lines, "\n");
+}
+
+// Top-level function body: declarations plus
+// assignments, prints, branches and loops.
+fn body(mut g: Gen, n_stmts: int) -> [str] {
+    let mut lines: [str] = [];
+    let mut i: int = 0;
+    while i < n_stmts {
+        let kind: int = below(g, 1000);
+        if kind < 350 || g.st[3] == 0 {
+            let line: str = decl(g, "    ", "");
+            push(lines, line);
+        } else if kind < 550 {
+            let line2: str = assign_stmt(g, "    ",
+                                         false);
+            push(lines, line2);
+        } else if kind < 700 {
+            let line3: str = println_stmt(g, "    ",
+                                          false);
+            push(lines, line3);
+        } else if kind < 850 {
+            let line4: str = if_stmt(g, "    ");
+            push(lines, line4);
+        } else {
+            let line5: str = nested_loop(g, "    ",
+                                         0);
+            push(lines, line5);
+        }
+        i = i + 1;
+    }
+    return lines;
+}
+
+fn helper_fn(mut g: Gen) -> str {
+    let name: str = fresh(g, "h");
+    let nparams: int = randint(g, 1, 2);
+    let scalar_types: [str] = ["int", "float",
+                               "bool", "str"];
+    let p1n: str = fresh(g, "p");
+    let p1t: str = pick_str(g, scalar_types);
+    let mut p2n: str = "";
+    let mut p2t: str = "";
+    if nparams > 1 {
+        p2n = fresh(g, "p");
+        p2t = pick_str(g, scalar_types);
+    }
+    let ret: str = pick_str(g, scalar_types);
+    g.st[3] = 0;
+    register_env(g, p1n, p1t, false, 0 - 1);
+    if nparams > 1 {
+        register_env(g, p2n, p2t, false, 0 - 1);
+    }
+    let mut sig: str = "fn " + name + "(" + p1n
+        + ": " + p1t;
+    if nparams > 1 {
+        sig = sig + ", " + p2n + ": " + p2t;
+    }
+    sig = sig + ") -> " + ret + " {";
+    let mut lines: [str] = [sig];
+    let count: int = randint(g, 1, 3);
+    let inner: [str] = body(g, count);
+    let mut i: int = 0;
+    while i < len(inner) {
+        push(lines, inner[i]);
+        i = i + 1;
+    }
+    let ret_expr: str = expr_of_type(g, ret, 2,
+                                     false);
+    push(lines, "    return " + ret_expr + ";");
+    push(lines, "}");
+    let slot: int = g.st[4];
+    g.h_name[slot] = name;
+    g.h_ret[slot] = ret;
+    g.h_np[slot] = nparams;
+    g.h_p1n[slot] = p1n;
+    g.h_p1t[slot] = p1t;
+    g.h_p2n[slot] = p2n;
+    g.h_p2t[slot] = p2t;
+    g.st[4] = slot + 1;
+    return join_strs(lines, "\n");
+}
+
+fn program(mut g: Gen) -> str {
+    let mut parts: [str] = [];
+    let nhelpers: int = randint(g, 0, 2);
+    let mut i: int = 0;
+    while i < nhelpers {
+        let helper: str = helper_fn(g);
+        push(parts, helper);
+        i = i + 1;
+    }
+    g.st[3] = 0;
+    g.st[5] = 0;
+    push(parts, "fn main() -> int {");
+    let count: int = randint(g, 4, 8);
+    let inner: [str] = body(g, count);
+    let mut j: int = 0;
+    while j < len(inner) {
+        push(parts, inner[j]);
+        j = j + 1;
+    }
+    push(parts, "    println(\"fuzz done\");");
+    push(parts, "    return 0;");
+    push(parts, "}");
+    return join_strs(parts, "\n") + "\n";
+}
+
+// ---------- runner ----------
+
+struct RunRes {
+    rc: int;
+    out: str;
+    err: str;
+    timed_out: bool;
+}
+
+struct Outcome {
+    kind: str;
+    detail: str;
+    out_s: str;
+    out_f: str;
+}
+
+// One forge.py invocation in the repo root, output
+// captured through the scratch file. The timeout
+// uses the external timeout command (a run exiting
+// 124 itself is reported as a timeout, still a
+// CRASH); signal death surfaces through the shell
+// as 128+signal instead of Python's negative
+// returncode, and classify treats both as CRASH.
+fn run_forge(root: str, python: str, tmp: str,
+             timeout: int, forge_args: str) -> RunRes {
+    if timeout == 0 {
+        // subprocess.run(timeout=0) in the Python
+        // original expires immediately.
+        return RunRes { rc: 124, out: "",
+            err: "timed out after 0s",
+            timed_out: true };
+    }
+    let mut cmd: str = "cd " + shell_quote(root)
+        + " && ";
+    if timeout > 0 {
+        cmd = cmd + "timeout -k 5 " + itoa(timeout)
+            + " ";
+    }
+    cmd = cmd + shell_quote(python) + " "
+        + shell_quote(root + "/forge.py")
+        + forge_args
+        + " > " + shell_quote(tmp + ".out")
+        + " 2> " + shell_quote(tmp + ".err");
+    let rc: int = run_command(cmd);
+    let mut out: str = "";
+    let mut err: str = "";
+    if file_exists(tmp + ".out") {
+        out = read_file(tmp + ".out");
+    }
+    if file_exists(tmp + ".err") {
+        err = read_file(tmp + ".err");
+    }
+    let timed_out: bool = timeout > 0 && rc == 124;
+    if timed_out {
+        err = "timed out after " + itoa(timeout)
+            + "s";
+        out = "";
+    }
+    return RunRes { rc: rc, out: out, err: err,
+                    timed_out: timed_out };
+}
+
+fn crashed(r: RunRes) -> bool {
+    return r.timed_out || contains(r.err, "Traceback")
+        || r.rc >= 128 || contains_cc(r.err);
+}
+
+fn classify(root: str, python: str, tmp: str,
+            seed: int, src: str, timeout: int,
+            workdir: str,
+            compare_hosted: bool) -> Outcome {
+    let path: str = workdir + "/fuzz_" + itoa(seed)
+        + ".fg";
+    let wrote: bool = write_file(path, src);
+    if !wrote {
+        return Outcome { kind: "CRASH",
+            detail: "cannot write " + path,
+            out_s: "", out_f: "" };
+    }
+    let check: RunRes = run_forge(
+        root, python, tmp, timeout,
+        " check " + shell_quote(path));
+    if check.rc != 0 {
+        if check.timed_out
+            || contains(check.err, "Traceback") {
+            return Outcome { kind: "CRASH",
+                detail: "check phase: "
+                    + tail_str(check.err, 2000),
+                out_s: "", out_f: "" };
+        }
+        return Outcome { kind: "CHECK-ERROR",
+            detail: tail_str(trim_ws(check.err),
+                             2000),
+            out_s: "", out_f: "" };
+    }
+    let safe: RunRes = run_forge(
+        root, python, tmp, timeout,
+        " run " + shell_quote(path)
+            + " --mode safe");
+    if safe.timed_out {
+        return Outcome { kind: "CRASH",
+            detail: "safe run timed out",
+            out_s: "", out_f: "" };
+    }
+    if safe.rc != 0 {
+        if crashed(safe) {
+            return Outcome { kind: "CRASH",
+                detail: "safe run: "
+                    + tail_str(safe.err, 2000),
+                out_s: "", out_f: "" };
+        }
+        return Outcome { kind: "RUNTIME-FAIL",
+            detail: "safe run: "
+                + tail_str(trim_ws(safe.err), 2000),
+            out_s: "", out_f: "" };
+    }
+    let fast: RunRes = run_forge(
+        root, python, tmp, timeout,
+        " run " + shell_quote(path)
+            + " --mode fast");
+    if fast.timed_out {
+        return Outcome { kind: "CRASH",
+            detail: "fast run timed out",
+            out_s: safe.out, out_f: "" };
+    }
+    if fast.rc != 0 {
+        if crashed(fast) {
+            return Outcome { kind: "CRASH",
+                detail: "fast run: "
+                    + tail_str(fast.err, 2000),
+                out_s: safe.out, out_f: "" };
+        }
+        return Outcome { kind: "RUNTIME-FAIL",
+            detail: "fast run: "
+                + tail_str(trim_ws(fast.err), 2000),
+            out_s: safe.out, out_f: "" };
+    }
+    if safe.out != fast.out {
+        return Outcome { kind: "MISMATCH",
+            detail: "safe/fast outputs differ",
+            out_s: safe.out, out_f: fast.out };
+    }
+    if compare_hosted {
+        // Differential oracle: the Python compiler
+        // is the reference; the hosted compiler
+        // must produce the same run output.
+        let hosted: RunRes = run_forge(
+            root, python, tmp, timeout,
+            " run " + shell_quote(path)
+                + " --mode safe");
+        let py: RunRes = run_forge(
+            root, python, tmp, timeout,
+            " --python run " + shell_quote(path)
+                + " --mode safe");
+        if hosted.timed_out || py.timed_out {
+            return Outcome { kind: "CRASH",
+                detail: "hosted/python comparison "
+                    + "timed out",
+                out_s: safe.out, out_f: "" };
+        }
+        if hosted.rc != 0 || py.rc != 0 {
+            return Outcome { kind: "CRASH",
+                detail: "hosted/python comparison: "
+                    + "hosted rc=" + itoa(hosted.rc)
+                    + " python rc=" + itoa(py.rc)
+                    + ": "
+                    + tail_str(hosted.err + py.err,
+                               1000),
+                out_s: safe.out, out_f: "" };
+        }
+        if hosted.out != py.out {
+            return Outcome {
+                kind: "HOSTED-MISMATCH",
+                detail: "hosted/python outputs "
+                    + "differ",
+                out_s: hosted.out, out_f: py.out };
+        }
+    }
+    return Outcome { kind: "OK", detail: "",
+                     out_s: safe.out,
+                     out_f: fast.out };
+}
+
+fn help_text() -> str {
+    return "usage: fuzz.py [-h] [--seeds SEEDS] [--start START] [--timeout TIMEOUT]\n"
+        + "               [--save-corpus SAVE_CORPUS] [--keep-programs KEEP_PROGRAMS]\n"
+        + "               [--compare-hosted]\n"
+        + "\n"
+        + "Qasida fuzzer\n"
+        + "\n"
+        + "options:\n"
+        + "  -h, --help            show this help message and exit\n"
+        + "  --seeds SEEDS\n"
+        + "  --start START\n"
+        + "  --timeout TIMEOUT\n"
+        + "  --save-corpus SAVE_CORPUS\n"
+        + "                        also copy failing programs here\n"
+        + "  --keep-programs KEEP_PROGRAMS\n"
+        + "                        keep every generated program here\n"
+        + "  --compare-hosted      also compare hosted vs Python run output (differential\n"
+        + "                        oracle; Python is the reference)\n";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut cwd: str = "";
+    let mut python: str = "";
+    let mut tmp: str = "";
+    let mut user: [str] = [];
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            push(user, a);
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python"
+            && i + 1 < len(argv) {
+            python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user, a);
+        }
+        i = i + 1;
+    }
+    if cwd == "" { cwd = "."; }
+    let mut seeds: int = 50;
+    let mut start: int = 0;
+    let mut timeout: int = 20;
+    let mut save_corpus: str = "";
+    let mut keep_programs: str = "";
+    let mut compare_hosted: bool = false;
+    i = 0;
+    while i < len(user) {
+        let a: str = user[i];
+        let mut flag: str = a;
+        let mut value: str = "";
+        let mut has_value: bool = false;
+        if starts_with(a, "--seeds=") {
+            flag = "--seeds";
+            value = substr(a, 8, len(a) - 8);
+            has_value = true;
+        } else if starts_with(a, "--start=") {
+            flag = "--start";
+            value = substr(a, 8, len(a) - 8);
+            has_value = true;
+        } else if starts_with(a, "--timeout=") {
+            flag = "--timeout";
+            value = substr(a, 10, len(a) - 10);
+            has_value = true;
+        } else if starts_with(a, "--save-corpus=") {
+            flag = "--save-corpus";
+            value = substr(a, 14, len(a) - 14);
+            has_value = true;
+        } else if starts_with(a, "--keep-programs=") {
+            flag = "--keep-programs";
+            value = substr(a, 16, len(a) - 16);
+            has_value = true;
+        }
+        if flag == "-h" || flag == "--help" {
+            print(help_text());
+            return 0;
+        } else if flag == "--compare-hosted"
+            && !has_value {
+            compare_hosted = true;
+        } else if flag == "--seeds"
+            || flag == "--start"
+            || flag == "--timeout"
+            || flag == "--save-corpus"
+            || flag == "--keep-programs" {
+            if !has_value {
+                if i + 1 >= len(user) {
+                    eprintln("fuzz.py: error: argument "
+                        + flag + ": expected one "
+                        + "argument");
+                    return 2;
+                }
+                value = user[i + 1];
+                i = i + 1;
+            }
+            if flag == "--save-corpus" {
+                save_corpus = value;
+            } else if flag == "--keep-programs" {
+                keep_programs = value;
+            } else {
+                let parsed: int = parse_int_strict(
+                    value);
+                if parsed == 0 - 999999999 {
+                    eprintln("fuzz.py: error: argument "
+                        + flag + ": invalid int "
+                        + "value: '" + value + "'");
+                    return 2;
+                }
+                if flag == "--seeds" {
+                    seeds = parsed;
+                } else if flag == "--start" {
+                    start = parsed;
+                } else {
+                    timeout = parsed;
+                }
+            }
+        } else {
+            eprintln("fuzz.py: error: unrecognized "
+                + "arguments: " + a);
+            return 2;
+        }
+        i = i + 1;
+    }
+    let workdir: str = tmp + ".fuzzwork";
+    let made: int = run_command("mkdir -p "
+        + shell_quote(workdir));
+    if made != 0 {
+        eprintln("fuzz: cannot create " + workdir);
+        return 1;
+    }
+    if keep_programs != "" {
+        let kmade: int = run_command("mkdir -p "
+            + shell_quote(keep_programs));
+        if kmade != 0 {
+            eprintln("fuzz: cannot create "
+                + keep_programs);
+            return 1;
+        }
+    }
+    let mut n_ok: int = 0;
+    let mut n_check: int = 0;
+    let mut n_crash: int = 0;
+    let mut n_runtime: int = 0;
+    let mut n_mismatch: int = 0;
+    let mut n_hosted: int = 0;
+    let mut f_seed: [int] = [];
+    let mut f_kind: [str] = [];
+    let mut f_path: [str] = [];
+    let mut f_detail: [str] = [];
+    let mut f_outs: [str] = [];
+    let mut f_outf: [str] = [];
+    let mut seed: int = start;
+    while seed < start + seeds {
+        let mut g: Gen = gen_new(seed);
+        let src: str = program(g);
+        if keep_programs != "" {
+            let kept: str = keep_programs + "/fuzz_"
+                + itoa(seed) + ".fg";
+            let kwrote: bool = write_file(kept, src);
+            if !kwrote {
+                eprintln("fuzz: cannot write "
+                    + kept);
+                return 1;
+            }
+        }
+        let outcome: Outcome = classify(
+            root, python, tmp, seed, src, timeout,
+            workdir, compare_hosted);
+        if outcome.kind == "OK" {
+            n_ok = n_ok + 1;
+        } else {
+            if outcome.kind == "CHECK-ERROR" {
+                n_check = n_check + 1;
+            } else if outcome.kind == "CRASH" {
+                n_crash = n_crash + 1;
+            } else if outcome.kind == "RUNTIME-FAIL" {
+                n_runtime = n_runtime + 1;
+            } else if outcome.kind == "MISMATCH" {
+                n_mismatch = n_mismatch + 1;
+            } else if outcome.kind
+                == "HOSTED-MISMATCH" {
+                n_hosted = n_hosted + 1;
+            }
+            let mut path: str = workdir + "/fuzz_"
+                + itoa(seed) + ".fg";
+            if save_corpus != "" {
+                let cmade: int = run_command(
+                    "mkdir -p "
+                    + shell_quote(save_corpus));
+                if cmade != 0 {
+                    eprintln("fuzz: cannot create "
+                        + save_corpus);
+                    return 1;
+                }
+                let dest: str = save_corpus
+                    + "/fuzz_" + itoa(seed) + ".fg";
+                let cwrote: bool = write_file(dest,
+                                              src);
+                if !cwrote {
+                    eprintln("fuzz: cannot write "
+                        + dest);
+                    return 1;
+                }
+                path = dest;
+            }
+            push(f_seed, seed);
+            push(f_kind, outcome.kind);
+            push(f_path, path);
+            push(f_detail, outcome.detail);
+            push(f_outs, outcome.out_s);
+            push(f_outf, outcome.out_f);
+        }
+        seed = seed + 1;
+    }
+    println("seeds: " + itoa(seeds) + " (start "
+        + itoa(start) + ")");
+    if n_ok > 0 {
+        println("  OK: " + itoa(n_ok));
+    }
+    if n_check > 0 {
+        println("  CHECK-ERROR: " + itoa(n_check));
+    }
+    if n_crash > 0 {
+        println("  CRASH: " + itoa(n_crash));
+    }
+    if n_runtime > 0 {
+        println("  RUNTIME-FAIL: " + itoa(n_runtime));
+    }
+    if n_mismatch > 0 {
+        println("  MISMATCH: " + itoa(n_mismatch));
+    }
+    if n_hosted > 0 {
+        println("  HOSTED-MISMATCH: "
+            + itoa(n_hosted));
+    }
+    let mut result: int = 0;
+    if len(f_seed) > 0 {
+        println("failures: " + itoa(len(f_seed))
+            + " (showing first 10)");
+        let mut shown: int = len(f_seed);
+        if shown > 10 { shown = 10; }
+        let mut fi: int = 0;
+        while fi < shown {
+            println("  seed " + itoa(f_seed[fi])
+                + " " + f_kind[fi] + ": "
+                + f_path[fi]);
+            println("    "
+                + head_str(f_detail[fi], 500));
+            if f_kind[fi] == "MISMATCH" {
+                println("    safe: "
+                    + py_repr_str(
+                        head_str(f_outs[fi], 300)));
+                println("    fast: "
+                    + py_repr_str(
+                        head_str(f_outf[fi], 300)));
+            }
+            if f_kind[fi] == "HOSTED-MISMATCH" {
+                println("    hosted: "
+                    + py_repr_str(
+                        head_str(f_outs[fi], 300)));
+                println("    python: "
+                    + py_repr_str(
+                        head_str(f_outf[fi], 300)));
+            }
+            fi = fi + 1;
+        }
+        result = 1;
+    } else {
+        println("no failures");
+    }
+    let removed: int = run_command("rm -rf "
+        + shell_quote(workdir));
+    if removed != 0 { let unused: int = 0; }
+    return result;
+}

@@ -8,6 +8,35 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `tools/fuzz.py` is now implemented in Qasida
+  (`forge_lang/tools_qasida/fuzz.fg`):
+  valid-by-construction seeded program generation,
+  safe/fast/hosted outcome classification, and
+  summary/corpus reporting move out of Python
+  (665 to 60 launcher lines, net 605 fewer).
+  Seeded parity: the generator structure, option
+  lists and weights, literal pools, and coverage
+  shapes are the original's, but the PRNG is a
+  seeded 32-bit xorshift rather than Python's
+  Mersenne Twister, so the same seed always
+  generates the same program in the Qasida
+  implementation while the seed-to-program
+  sequence differs from the Python original's.
+  Parity: exact `--help` text, seeded smoke
+  summary, seed-sequence determinism,
+  `--compare-hosted` smoke, and the timeout-0
+  CRASH shape pinned in
+  `tests/test_tools_qasida_v1.py` plus
+  `tests/tools_parity.fg` Qasida-side; a 200-seed
+  `--compare-hosted` run passes with no failures.
+  Limits: per-run timeouts use the external
+  `timeout` command (exit 124 itself reports as a
+  timeout, still CRASH; negative timeout means no
+  limit), signal death surfaces as 128+signal
+  (still CRASH), unwritable keep/corpus paths are
+  one-line stderr + exit 1, and argparse errors
+  are approximated (exit 2 kept).
+
 - `tools/bootstrap_check.py`, `tools/bench_compile.py`,
   and `tools/simulate_cu.py` are now implemented in
   Qasida (`forge_lang/tools_qasida/bootstrap_check.fg`,

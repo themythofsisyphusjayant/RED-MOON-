@@ -2,8 +2,8 @@
 
 gen_font, simulate_cuda, rebase_soc2, read_coredump,
 make_static_registry, gen_specs, check_stdlib,
-bootstrap_check, bench_compile, simulate_cu, and
-complexity_ratchet are
+bootstrap_check, bench_compile, simulate_cu, fuzz,
+and complexity_ratchet are
 implemented in Qasida (forge_lang/tools_qasida/*.fg);
 the tools/*.py files are thin launchers (the named
 Python exception). This is the minimal harness
@@ -35,7 +35,7 @@ TOOLS = ["gen_font", "simulate_cuda", "rebase_soc2",
          "read_coredump", "make_static_registry",
          "gen_specs", "check_stdlib",
          "bootstrap_check", "bench_compile",
-         "simulate_cu", "complexity_ratchet"]
+         "simulate_cu", "fuzz", "complexity_ratchet"]
 
 # sha256 of the pre-migration `python3 tools/gen_font.py`
 # stdout (1463 lines, 17805 bytes).
@@ -91,6 +91,7 @@ def main():
         "bootstrap_check": "examples/hello2.fg",
         "bench_compile": "total timed runs",
         "simulate_cu": "_forge_g",
+        "fuzz": "fuzz done",
     }
     for name in TOOLS:
         with open(os.path.join(REPO, "tools", name + ".py"),
@@ -591,6 +592,118 @@ def main():
               and bench_doc.get("failures") == [],
               f"rc={r.returncode} out={r.stdout!r} "
               f"doc={bench_doc!r}")
+
+        # fuzz: exact help text (argparse output
+        # pinned), seeded generation + classification
+        # smoke, determinism of the seed sequence,
+        # compare-hosted differential, and the
+        # timeout failure shape. The PRNG is a seeded
+        # xorshift, not Python's Mersenne Twister, so
+        # the seed-to-program sequence differs from
+        # the Python original's while the generator
+        # structure, option weights, literal pools,
+        # and coverage shapes are preserved; exact
+        # historical seed programs are not pinned.
+        r = run_tool("fuzz", ["--help"])
+        check("fuzz help exact",
+              r.returncode == 0 and r.stdout == (
+                  "usage: fuzz.py [-h] [--seeds SEEDS] "
+                  "[--start START] "
+                  "[--timeout TIMEOUT]\n"
+                  "               [--save-corpus "
+                  "SAVE_CORPUS] [--keep-programs "
+                  "KEEP_PROGRAMS]\n"
+                  "               [--compare-hosted]\n"
+                  "\nQasida fuzzer\n\noptions:\n"
+                  "  -h, --help            show this "
+                  "help message and exit\n"
+                  "  --seeds SEEDS\n"
+                  "  --start START\n"
+                  "  --timeout TIMEOUT\n"
+                  "  --save-corpus SAVE_CORPUS\n"
+                  "                        also copy "
+                  "failing programs here\n"
+                  "  --keep-programs KEEP_PROGRAMS\n"
+                  "                        keep every "
+                  "generated program here\n"
+                  "  --compare-hosted      also "
+                  "compare hosted vs Python run "
+                  "output (differential\n"
+                  "                        oracle; "
+                  "Python is the reference)\n"),
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_tool("fuzz", ["--bogus"])
+        check("fuzz usage exit 2",
+              r.returncode == 2
+              and "unrecognized arguments: --bogus"
+                  in r.stderr,
+              f"rc={r.returncode} err={r.stderr!r}")
+        keep1 = os.path.join(td, "fuzz_keep1")
+        r = run_tool("fuzz", ["--seeds", "2",
+                              "--start", "0",
+                              "--keep-programs", keep1])
+        kept = []
+        for seed in (0, 1):
+            path = os.path.join(keep1,
+                                f"fuzz_{seed}.fg")
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    kept.append(f.read())
+        check("fuzz smoke exact summary",
+              r.returncode == 0
+              and r.stdout == ("seeds: 2 (start 0)\n"
+                               "  OK: 2\n"
+                               "no failures\n")
+              and len(kept) == 2
+              and all("fn main() -> int {" in prog
+                      and 'println("fuzz done");'
+                      in prog for prog in kept)
+              and kept[0] != kept[1],
+              f"rc={r.returncode} out={r.stdout!r} "
+              f"err={r.stderr[:200]!r}")
+        keep2 = os.path.join(td, "fuzz_keep2")
+        r = run_tool("fuzz", ["--seeds", "2",
+                              "--start", "0",
+                              "--keep-programs", keep2])
+        kept2 = []
+        for seed in (0, 1):
+            path = os.path.join(keep2,
+                                f"fuzz_{seed}.fg")
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    kept2.append(f.read())
+        check("fuzz seed sequence deterministic",
+              r.returncode == 0 and kept2 == kept,
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_tool("fuzz", ["--seeds", "1",
+                              "--start", "0",
+                              "--compare-hosted"])
+        check("fuzz compare-hosted smoke",
+              r.returncode == 0
+              and r.stdout == ("seeds: 1 (start 0)\n"
+                               "  OK: 1\n"
+                               "no failures\n"),
+              f"rc={r.returncode} out={r.stdout!r} "
+              f"err={r.stderr[:200]!r}")
+        corpus = os.path.join(td, "fuzz_corpus")
+        r = run_tool("fuzz", ["--seeds", "1",
+                              "--start", "0",
+                              "--timeout", "0",
+                              "--save-corpus", corpus])
+        check("fuzz timeout crash shape + corpus",
+              r.returncode == 1
+              and r.stdout.startswith(
+                  "seeds: 1 (start 0)\n  CRASH: 1\n"
+                  "failures: 1 (showing first 10)\n"
+                  "  seed 0 CRASH: "
+                  + os.path.join(corpus,
+                                 "fuzz_0.fg") + "\n"
+                  "    check phase: timed out "
+                  "after 0s\n")
+              and os.path.isfile(os.path.join(
+                  corpus, "fuzz_0.fg")),
+              f"rc={r.returncode} out={r.stdout!r} "
+              f"err={r.stderr[:200]!r}")
 
         # Qasida-side parity program.
         bin_dir = os.path.join(td, "bin")

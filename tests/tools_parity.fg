@@ -215,8 +215,9 @@ fn main() -> int {
     }
 
 
-    // bootstrap_check / bench_compile / simulate_cu,
-    // driven through their internal launcher argv.
+    // bootstrap_check / bench_compile / simulate_cu /
+    // fuzz, driven through their internal launcher
+    // argv.
     if len(argv) >= 4 {
         let root2: str = argv[2];
         let python2: str = argv[3];
@@ -277,6 +278,52 @@ fn main() -> int {
         fails = fails + check(
             "simulate_cu exact output",
             sim_cu == "11 12 13 14\n");
+        let fuzz_internal: str = bin + "/fuzz --root "
+            + root2 + " --cwd " + tmp + " --python "
+            + python2 + " --tmp " + tmp
+            + "/parity_fuzz -- ";
+        rc = capture(fuzz_internal + "--help",
+                     tmp + "/fuzz_help.txt");
+        let fuzz_help: str = read_file(
+            tmp + "/fuzz_help.txt");
+        fails = fails + check(
+            "fuzz help exit 0", rc == 0);
+        fails = fails + check(
+            "fuzz help text",
+            starts_with(fuzz_help,
+                "usage: fuzz.py [-h] [--seeds SEEDS] "));
+        rc = capture(fuzz_internal
+            + "--seeds 1 --start 0 --keep-programs "
+            + tmp + "/fuzz_keep",
+            tmp + "/fuzz_run.txt");
+        let fuzz_run: str = read_file(
+            tmp + "/fuzz_run.txt");
+        fails = fails + check(
+            "fuzz smoke exit 0", rc == 0);
+        fails = fails + check(
+            "fuzz smoke summary",
+            fuzz_run == "seeds: 1 (start 0)\n"
+                + "  OK: 1\nno failures\n");
+        let fuzz_prog: str = read_file(
+            tmp + "/fuzz_keep/fuzz_0.fg");
+        fails = fails + check(
+            "fuzz kept program shape",
+            contains(fuzz_prog, "fn main() -> int {")
+                && contains(fuzz_prog,
+                            "println(\"fuzz done\");"));
+        rc = capture(fuzz_internal
+            + "--seeds 1 --start 0 --timeout 0",
+            tmp + "/fuzz_timeout.txt");
+        let fuzz_timeout: str = read_file(
+            tmp + "/fuzz_timeout.txt");
+        fails = fails + check(
+            "fuzz timeout exit 1", rc == 1);
+        fails = fails + check(
+            "fuzz timeout crash shape",
+            contains(fuzz_timeout, "  CRASH: 1\n")
+                && contains(fuzz_timeout,
+                    "check phase: timed out "
+                    + "after 0s"));
     }
 
     if fails == 0 {
