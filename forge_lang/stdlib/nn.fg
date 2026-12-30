@@ -236,7 +236,7 @@ fn optim_new(params: [float]) -> OptimState {
     return OptimState { params: copy_arr(params), m: m, v: v, step: 0 };
 }
 
-fn adam_step(state: OptimState, grads: [float], lr: float, beta1: float, beta2: float, eps: float) -> OptimState {
+fn adam_step(mut state: OptimState, grads: [float], lr: float, beta1: float, beta2: float, eps: float) -> OptimState {
     let mut out: OptimState = state;
     out.step = state.step + 1;
     let t: float = out.step as float;
@@ -257,7 +257,7 @@ fn adam_step(state: OptimState, grads: [float], lr: float, beta1: float, beta2: 
     return out;
 }
 
-fn adamw_step(state: OptimState, grads: [float], lr: float, wd: float, beta1: float, beta2: float, eps: float) -> OptimState {
+fn adamw_step(mut state: OptimState, grads: [float], lr: float, wd: float, beta1: float, beta2: float, eps: float) -> OptimState {
     let decayed: OptimState = adam_step(state, grads, lr, beta1, beta2, eps);
     let mut out: OptimState = decayed;
     let mut i: int = 0;
