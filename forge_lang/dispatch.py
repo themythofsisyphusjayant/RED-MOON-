@@ -45,7 +45,10 @@ DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg
                      "guide", "signatures", "modelcheck", "replay",
                      # Diagnostics slice (30 Dec 2026): explain is
                      # Python-only tooling, hosted deferred.
-                     "explain", "lint")
+                     "explain", "lint",
+                     # Daemon slice (30 Dec 2026): the JSON-lines
+                     # check server is Python-only, hosted deferred.
+                     "daemon")
 ALL_COMMANDS = CORE_COMMANDS + DEFERRED_COMMANDS
 
 
