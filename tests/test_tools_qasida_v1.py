@@ -3,7 +3,7 @@
 gen_font, simulate_cuda, rebase_soc2, read_coredump,
 make_static_registry, gen_specs, check_stdlib,
 bootstrap_check, bench_compile, simulate_cu, fuzz,
-and complexity_ratchet are
+interop, and complexity_ratchet are
 implemented in Qasida (forge_lang/tools_qasida/*.fg);
 the tools/*.py files are thin launchers (the named
 Python exception). This is the minimal harness
@@ -35,7 +35,8 @@ TOOLS = ["gen_font", "simulate_cuda", "rebase_soc2",
          "read_coredump", "make_static_registry",
          "gen_specs", "check_stdlib",
          "bootstrap_check", "bench_compile",
-         "simulate_cu", "fuzz", "complexity_ratchet"]
+         "simulate_cu", "fuzz", "interop",
+         "complexity_ratchet"]
 
 # sha256 of the pre-migration `python3 tools/gen_font.py`
 # stdout (1463 lines, 17805 bytes).
@@ -92,6 +93,7 @@ def main():
         "bench_compile": "total timed runs",
         "simulate_cu": "_forge_g",
         "fuzz": "fuzz done",
+        "interop": "cb_trampoline",
     }
     for name in TOOLS:
         with open(os.path.join(REPO, "tools", name + ".py"),
@@ -704,6 +706,173 @@ def main():
                   corpus, "fuzz_0.fg")),
               f"rc={r.returncode} out={r.stdout!r} "
               f"err={r.stderr[:200]!r}")
+
+
+        # interop: exact usage doc, shim generation
+        # bytes (sha256 captured from the Python
+        # original for these signatures), manglers,
+        # and the ABI manifest/checker.
+        r = run_tool("interop", [])
+        check("interop usage exact bytes",
+              r.returncode == 2
+              and hashlib.sha256(
+                  r.stdout.encode()).hexdigest()
+              == ("4c402bfad47e0aa9d7ea52ab1dac64b2a4"
+                  "beacbf77cd73a8221d54a7e249a539"),
+              f"rc={r.returncode} out={r.stdout[:120]!r}")
+        idir = os.path.join(td, "interop")
+        os.makedirs(idir)
+        gen_cases = [
+            ["gen", "cpp", idir + "/cpp", "demo", "Calc",
+             "add=calc_add(a:int,b:int)->int",
+             "scale=calc_scale(x:float)->float",
+             "reset=calc_reset()->void",
+             "label=calc_label(s:str,flag:bool)->str"],
+            ["gen", "python", idir + "/py"],
+            ["gen", "dlopen", idir + "/dl"],
+            ["gen", "callbacks", idir + "/cb",
+             "my_cb=1", "zero_cb=0", "pair_cb=2"],
+            ["gen", "floatbits", idir + "/fb"],
+            ["gen", "napi", idir + "/node", "qasida_demo",
+             "add=napi_add_impl(a:int,b:int)->int",
+             "half=napi_half_impl(x:float)->float",
+             "zero=napi_zero_impl()->int"],
+            ["gen", "jni", idir + "/jni", "dev.qasida",
+             "Native",
+             "add=jni_add_impl(a:int,b:int)->int",
+             "greet=jni_greet_impl(name:str)->int",
+             "noop=jni_noop_impl()->void",
+             "ratio=jni_ratio_impl(x:float)->float"],
+            ["gen", "jni-stub", idir + "/jni"],
+            ["gen", "go", idir + "/go",
+             "go_add(a:int,b:int)->int",
+             "go_noop()->void", "go_name(s:str)->str",
+             "go_half(x:float)->float"],
+            ["gen", "safewrap", idir + "/safe",
+             "bounded_copy=raw_copy(dst:str,src:str,"
+             "cap:int)->int",
+             "checked_int=raw_twice(x:int)->int",
+             "checked_int=plain(s:str)->float"],
+            ["gen", "win32", idir + "/win32"],
+            ["gen", "objc", idir + "/objc", "QasidaDemo",
+             "answer=objc_answer()->int",
+             "doubleIt=objc_double(x:int)->int",
+             "greet=objc_greet(name:str)->str"],
+        ]
+        gen_ok = True
+        gen_detail = ""
+        for args in gen_cases:
+            r = run_tool("interop", args)
+            if r.returncode != 0:
+                gen_ok = False
+                gen_detail = f"{args} {r.stderr[:200]!r}"
+        check("interop gen all kinds exit 0", gen_ok,
+              gen_detail)
+        shim_sha = {
+            "cpp/shim.h": ("9825cc64fd89242011b51ed066513f2a"
+                "39a0f1fe68ffc418f8efb684df3bec11"),
+            "cpp/shim.cpp": ("7338fd8fdf92270504e35f863a93c4be"
+                "2112ea9a762a681e319733dbc0432048"),
+            "py/pybridge.c": ("a754c5b2aa643b45a1f0a7e554ebc8b5"
+                "e47a9c6ae360b2a6d7d2f36e044e37db"),
+            "dl/dlbridge.c": ("6d36997787f3f744e2d4da78be879c58"
+                "d1c2ae5d42747357fb88bbe98b37e2b4"),
+            "cb/callbacks.c": ("a5b0964e3bb1c625b8c13f016224fb9f"
+                "19bbadc57e81f24703cfe3f3f9675813"),
+            "fb/floatbits.c": ("f23c9c3cf6dcd4a75ab0935f5922d843"
+                "33fefcb0c88f8ceb5a7be60c25aa0f47"),
+            "node/addon.c": ("8c7a17a690c48858038f58d15db027d5"
+                "29b570caa0d25ca2cf793cbcf35dbdf7"),
+            "jni/jni.h": ("cdc30149025ebf0ecb089fae40e8d71e"
+                "b57221cba73d85ab7b58943de48003d3"),
+            "jni/jni_shim.c": ("620844823d67f6d01828cd2cc4475d4c"
+                "885b13d66be31ea92eac9ded65986410"),
+            "jni/dev/qasida/Native.java": ("c5907592633cada48b8b64c48305b2c6"
+                "29808e6404b41e563f13b0b92dfbdd6d"),
+            "go/gowrap.go": ("1817396cd1445aeb64909461cd84ce14"
+                "8f1d64c55ba40926d440d85cb361560c"),
+            "go/gowrap.fg": ("bd4e977e9af97adca22b1de6831561b1"
+                "1a30b86499c1e5117faab90161843d82"),
+            "go/BUILD.txt": ("6c9177be26197a55ff4649d1032a38d7"
+                "fd99cb258adc85273100dff4f10666a8"),
+            "safe/safewrap.fg": ("e102258646b6e2247e30dfcb332cec4b"
+                "fcdf46d177db9ffb88dd71418a7bad50"),
+            "win32/win32.fg": ("5ef5b034e80bfce40dbaecc80e3028b6"
+                "d291ce84b1f1392e8cf77355ce811227"),
+            "win32/win32_shim.c": ("9f9a7b78348e7c0a033f1ac43d47e61d"
+                "5c743e961a73ce5a7563225bd9cf37ec"),
+            "objc/objc_shim.m": ("c2486f46a797b12a6ff015d4d240336a"
+                "6d3d2446ebfb0eac5334462af35ec32d"),
+            "objc/objc.fg": ("8a9f0c6c5fc2ce7dadcbf582e4af1021"
+                "25570ded8a605a8eca00c8c7e0bc7947"),
+        }
+        bad_shims = []
+        for rel, want in shim_sha.items():
+            with open(os.path.join(idir, rel), "rb") as f:
+                got = hashlib.sha256(f.read()).hexdigest()
+            if got != want:
+                bad_shims.append(rel)
+        check("interop shim bytes exact", not bad_shims,
+              repr(bad_shims))
+        r = run_tool("interop", ["mangle", "demo",
+                                 "Calc", "add",
+                                 "int", "int"])
+        check("interop mangle exact",
+              r.returncode == 0
+              and r.stdout == "_ZN4demo4Calc3addEii\n",
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_tool("interop",
+                     ["gen", "napi", idir + "/bad", "mod",
+                      "f=impl(s:str)->int"])
+        check("interop napi unsupported type",
+              r.returncode == 1
+              and r.stderr == ("interop: napi: "
+                               "unsupported type "
+                               "'str'\n"),
+              f"rc={r.returncode} err={r.stderr!r}")
+        for ver, body in (("v1", "int alpha(int x) "
+                           "{ return x; }\n"
+                           "int beta(int x) "
+                           "{ return x + 1; }\n"),
+                          ("v2", "int alpha(int x) "
+                           "{ return x; }\n"
+                           "int gamma2(int x) "
+                           "{ return x + 2; }\n")):
+            src = os.path.join(idir, ver + ".c")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(body)
+            subprocess.run(
+                ["gcc", "-shared", "-fPIC", src, "-o",
+                 os.path.join(idir,
+                              f"libdemo_{ver}.so")],
+                check=True, capture_output=True)
+        r = run_tool("interop",
+                     ["abi-manifest",
+                      os.path.join(idir, "libdemo_v1.so"),
+                      "demo", "1.0"])
+        manifest_text = (
+            '{\n  "name": "demo",\n'
+            '  "version": "1.0",\n'
+            '  "symbols": [\n    "alpha",\n'
+            '    "beta"\n  ]\n}\n')
+        check("interop abi-manifest exact",
+              r.returncode == 0
+              and r.stdout == manifest_text,
+              f"rc={r.returncode} out={r.stdout!r}")
+        mpath = os.path.join(idir, "manifest.json")
+        with open(mpath, "w", encoding="utf-8") as f:
+            f.write(manifest_text)
+        r = run_tool("interop",
+                     ["abi-check", mpath,
+                      os.path.join(idir, "libdemo_v2.so")])
+        check("interop abi-check break exact",
+              r.returncode == 1
+              and r.stdout == (
+                  '{\n  "removed": [\n    "beta"\n'
+                  '  ],\n  "added": [\n'
+                  '    "gamma2"\n  ],\n'
+                  '  "version": "1.0"\n}\n'),
+              f"rc={r.returncode} out={r.stdout!r}")
 
         # Qasida-side parity program.
         bin_dir = os.path.join(td, "bin")

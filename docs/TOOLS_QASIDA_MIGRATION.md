@@ -1,6 +1,6 @@
 # tools/ scripts: Qasida migration (migrated)
 
-Twelve `tools/*.py` scripts are now thin launchers (the
+Thirteen `tools/*.py` scripts are now thin launchers (the
 named Python exception) forwarding argv — plus, where
 needed, the values Qasida cannot read itself (repo root, `$RUFF`, `$PATH`,
 `$HOME`, the Python interpreter, a scratch file,
@@ -30,7 +30,8 @@ in CI (`tools/complexity_ratchet.py` in the tools job,
 | `bench_compile.py` | 208 | 73 | `bench_compile.fg` |
 | `simulate_cu.py` | 172 | 54 | `simulate_cu.fg` |
 | `fuzz.py` | 665 | 60 | `fuzz.fg` |
-| total | 2319 | 582 | net 1737 fewer Python lines |
+| `interop.py` | 733 | 57 | `interop.fg` |
+| total | 3052 | 639 | net 2413 fewer Python lines |
 
 What moved: glyph data/validation/emission (gen_font);
 dot/matmul/embedding/layernorm/causal-attention/fp16
@@ -55,7 +56,12 @@ rewriting to a serial loop, gcc invocation, and run
 reporting (simulate_cu); valid-by-construction
 seeded program generation, safe/fast/hosted outcome
 classification, and summary/corpus reporting
-(fuzz). gen_specs/check_stdlib
+(fuzz); every interop shim generator (C++, embedded
+CPython, N-API, JNI + Java class + stub header, Go
+c-shared, safe wrappers, Win32, Objective-C,
+bit-exact floats, callback registry, dlopen), the
+Itanium/JNI manglers, and the stable-ABI manifest
++ symbol checker (interop). gen_specs/check_stdlib
 delegate the checking itself to the compiler — one reference-
 compiler invocation per module, through a scratch
 wrapper importing the module plus a dummy main, which
@@ -96,6 +102,24 @@ copy); the suite's own fuzz smoke in
 `tests/run_tests.py` (5 seeds) keeps passing
 unchanged, and a 200-seed `--compare-hosted` run
 (seed 0-199) passes with no failures.
+interop parity is byte-exact shim generation: the
+usage doc, `abi-manifest`/`abi-check` JSON and exit
+codes, the manglers, and every generated file
+(C++/CPython/dlopen/callback/floatbits/N-API/JNI/
+Go/safe-wrapper/Win32/ObjC, including empty-method
+generators) match the Python original byte for
+byte, pinned by sha256 in
+`tests/test_tools_qasida_v1.py` plus
+`tests/tools_parity.fg` Qasida-side;
+`tests/test_interop_v1.py` builds and runs every
+generated shim through the `gen` subcommands,
+unchanged in what it proves. The generators were
+importable Python functions; they are now
+`python3 tools/interop.py gen <kind> <outdir>
+[args...]` subcommands taking signatures as
+`label=name(param:type,...)->ret` and printing the
+list the Python function returned, one item per
+line (see `docs/INTEROP.md`).
 Full-tree gen_specs parity is byte-exact:
 `--stdout` reproduces the committed `specs/stdlib.md`
 (191 functions in 38 modules, 4 invariant structs),
@@ -201,11 +225,24 @@ keep passing unchanged: `tests/test_pkg_remote_v1.py`
   raising; argparse error text is approximated
   (exit 2 kept, `--help` byte-identical at the
   default 80-column width).
+- interop error paths that were Python tracebacks
+  (unsupported signature types, unreadable manifest,
+  `nm` failure, unwritable output) now print a
+  one-line message to stderr and exit 1, keeping
+  the original `ValueError` message text where one
+  existed (`napi:`/`jni:`/`safewrap:`/`mangle:`);
+  malformed `gen` invocations print a usage line
+  and exit 2. The importable Python generator API
+  (`import interop; gen_cpp_shim(...)`) is gone:
+  the `gen` subcommands above are the surface.
+  Manifest JSON string escaping/parsing matches
+  Python for ASCII names; non-ASCII `\uXXXX`
+  escapes in a manifest decode to the replacement
+  character.
 - Not migrated in this batch: `constfold_dump.py`,
   `monomorph_dump.py` (they drive compiler internals
   / parser / checker directly),
-  `interop.py`/`forge_py.py` (ctypes library
-  surfaces),
+  `forge_py.py` (ctypes library surface),
   `import_torch_weights.py` (the `.pt` branch needs
   torch), `prepare_tinystories.py` (network fetch),
   `dist_train_demo.py`.

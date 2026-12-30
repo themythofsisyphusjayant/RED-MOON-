@@ -2,8 +2,31 @@
 
 Qasida compiles to C and exposes `extern fn`, so every bridge
 here is a generated C-ABI shim plus Qasida bindings, produced
-by `tools/interop.py` from small signatures. Proof:
+by `tools/interop.py` from small signatures. The tool is
+implemented in Qasida (`forge_lang/tools_qasida/interop.fg`;
+`tools/interop.py` is a thin launcher) and generated shim
+bytes are identical to the Python original's. Proof:
 `tests/test_interop_v1.py` (49/49, both compilers, ASan clean).
+
+Generators are `gen` subcommands. A signature is
+`name(param:type,...)->ret`; a labelled signature is
+`label=name(param:type,...)->ret`. Each generator prints the
+list the old Python function returned, one item per line:
+
+```
+python3 tools/interop.py gen cpp <outdir> <namespace> <class> [method=sig ...]
+python3 tools/interop.py gen python|dlopen|floatbits|win32|jni-stub <outdir>
+python3 tools/interop.py gen callbacks <outdir> [name=arity ...]
+python3 tools/interop.py gen napi <outdir> <module> [jsname=sig ...]
+python3 tools/interop.py gen jni <outdir> <package> <class> [method=sig ...]
+python3 tools/interop.py gen go <outdir> [sig ...]
+python3 tools/interop.py gen safewrap <outdir> [kind=sig ...]
+python3 tools/interop.py gen objc <outdir> <class> [selector=sig ...]
+python3 tools/interop.py mangle <namespace> <class> <method> [ctype ...]
+python3 tools/interop.py jni-symbol <package> <class> <method>
+python3 tools/interop.py abi-manifest <lib.so> <name> <version>
+python3 tools/interop.py abi-check <manifest.json> <lib.so>
+```
 
 Boundary facts: `extern fn f(x: int) -> int` is C
 `int f(int)` (32-bit, zero-extended on return — negative

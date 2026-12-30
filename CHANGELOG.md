@@ -8,6 +8,30 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `tools/interop.py` is now implemented in Qasida
+  (`forge_lang/tools_qasida/interop.fg`): every
+  interop shim generator (C++, embedded CPython,
+  Node N-API, JNI + Java class + stub header, Go
+  c-shared, safe wrappers, Win32, Objective-C,
+  bit-exact floats, callback registry, dlopen),
+  the Itanium/JNI manglers, and the stable-ABI
+  manifest/checker move out of Python (733 to 57
+  launcher lines, net 676 fewer). Parity: generated
+  shim bytes, the usage doc, ABI JSON/exit codes,
+  and mangler output are byte-identical to the
+  Python original, pinned by sha256 in
+  `tests/test_tools_qasida_v1.py` plus
+  `tests/tools_parity.fg` Qasida-side;
+  `tests/test_interop_v1.py` builds and runs every
+  generated shim through the new `gen` subcommands.
+  Limits: the importable Python generator API is
+  replaced by `gen <kind> <outdir> [args...]`
+  subcommands taking
+  `label=name(param:type,...)->ret` signatures;
+  traceback error paths become one-line stderr +
+  exit 1 (original `ValueError` text kept),
+  malformed `gen` invocations exit 2.
+
 - `tools/fuzz.py` is now implemented in Qasida
   (`forge_lang/tools_qasida/fuzz.fg`):
   valid-by-construction seeded program generation,

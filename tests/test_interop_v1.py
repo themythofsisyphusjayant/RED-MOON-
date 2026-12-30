@@ -24,10 +24,23 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-import interop
-from interop import Sig
+
+def interop_cli(*args):
+    """Drive tools/interop.py (Qasida implementation).
+
+    The generators were importable Python functions
+    before the Qasida migration; they are `gen`
+    subcommands now, printing the list the Python
+    function returned, one item per line.
+    """
+    r = subprocess.run(
+        [sys.executable, os.path.join(ROOT, "tools",
+                                      "interop.py"), *args],
+        capture_output=True, text=True, timeout=180,
+        check=False)
+    assert r.returncode == 0, (args, r.stdout, r.stderr)
+    return r.stdout.splitlines()
 
 FAILURES = []
 CHECKS = [0]
@@ -98,15 +111,14 @@ def main():
 
     # ---- #283 C++ interop
     print("#283 C++ interop")
-    check("mangle", interop.itanium_mangle(
-        "demo", "Calc", "add", ["int", "int"])
-        == "_ZN4demo4Calc3addEii")
+    check("mangle", interop_cli(
+        "mangle", "demo", "Calc", "add", "int", "int")
+        == ["_ZN4demo4Calc3addEii"])
     d = os.path.join(tmp, "cpp")
     os.makedirs(d)
-    interop.gen_cpp_shim(d, "demo", "Calc", [
-        ("add", Sig("calc_add", [("a", "int"), ("b", "int")], "int")),
-        ("scale", Sig("calc_scale", [("x", "float")], "float")),
-    ])
+    interop_cli("gen", "cpp", d, "demo", "Calc",
+                "add=calc_add(a:int,b:int)->int",
+                "scale=calc_scale(x:float)->float")
     with open(os.path.join(d, "calc.cpp"), "w", encoding="utf-8") as fh:
         fh.write('#include "shim.h"\n'
                  "namespace demo {\n"
@@ -130,7 +142,7 @@ def main():
     print("#284 Python interop")
     d = os.path.join(tmp, "py")
     os.makedirs(d)
-    interop.gen_python_shim(d)
+    interop_cli("gen", "python", d)
     build_lib(d, [os.path.join(d, "pybridge.c")], "pybridge",
               extra=["-I/usr/include/python3.12"])
     expect_both(d,
@@ -185,11 +197,9 @@ def main():
     print("#286 Node N-API")
     d = os.path.join(tmp, "node")
     os.makedirs(d)
-    interop.gen_napi_addon(d, "qasida_demo", [
-        ("add", Sig("napi_add_impl", [("a", "int"), ("b", "int")],
-                    "int")),
-        ("half", Sig("napi_half_impl", [("x", "float")], "float")),
-    ])
+    interop_cli("gen", "napi", d, "qasida_demo",
+                "add=napi_add_impl(a:int,b:int)->int",
+                "half=napi_half_impl(x:float)->float")
     with open(os.path.join(d, "impl.c"), "w", encoding="utf-8") as fh:
         fh.write("int napi_add_impl(int a, int b) { return a + b; }\n"
                  "double napi_half_impl(double x) { return x / 2.0; }\n")
@@ -210,15 +220,13 @@ def main():
     print("#287 JNI")
     d = os.path.join(tmp, "jni")
     os.makedirs(d)
-    syms = interop.gen_jni(d, "dev.qasida", "Native", [
-        ("add", Sig("jni_add_impl", [("a", "int"), ("b", "int")],
-                    "int")),
-        ("greet", Sig("jni_greet_impl", [("name", "str")], "int")),
-    ])
+    syms = interop_cli(
+        "gen", "jni", d, "dev.qasida", "Native",
+        "add=jni_add_impl(a:int,b:int)->int",
+        "greet=jni_greet_impl(name:str)->int")
     check("jni symbol", syms[0] == "Java_dev_qasida_Native_add",
           repr(syms))
-    with open(os.path.join(d, "jni.h"), "w", encoding="utf-8") as fh:
-        fh.write(interop.JNI_STUB_H)
+    interop_cli("gen", "jni-stub", d)
     r = sh(["gcc", "-c", "-Wall", "-Werror", "-I" + d,
             os.path.join(d, "jni_shim.c"),
             "-o", os.path.join(d, "jni_shim.o")], d)
@@ -232,8 +240,8 @@ def main():
     print("#288 Go foreign calls")
     d = os.path.join(tmp, "go")
     os.makedirs(d)
-    interop.gen_go_wrapper(d, [
-        Sig("go_add", [("a", "int"), ("b", "int")], "int")])
+    interop_cli("gen", "go", d,
+                "go_add(a:int,b:int)->int")
     with open(os.path.join(d, "gowrap.go"), encoding="utf-8") as fh:
         go_src = fh.read()
     check("go source has export", "//export go_add" in go_src)
@@ -252,11 +260,11 @@ def main():
     print("#289 safe wrappers")
     d = os.path.join(tmp, "safe")
     os.makedirs(d)
-    interop.gen_safe_wrappers(d, [
-        (Sig("raw_copy", [("dst", "str"), ("src", "str"),
-                          ("cap", "int")], "int"), "bounded_copy"),
-        (Sig("raw_twice", [("x", "int")], "int"), "checked_int"),
-    ])
+    interop_cli(
+        "gen", "safewrap", d,
+        "bounded_copy=raw_copy(dst:str,src:str,"
+        "cap:int)->int",
+        "checked_int=raw_twice(x:int)->int")
     with open(os.path.join(d, "unsafe.c"), "w",
               encoding="utf-8") as fh:
         fh.write("#include <string.h>\n"
@@ -283,7 +291,7 @@ def main():
     print("#290 Win32 bindings")
     d = os.path.join(tmp, "win32")
     os.makedirs(d)
-    interop.gen_win32_bindings(d)
+    interop_cli("gen", "win32", d)
     r = sh(["gcc", "-c", "-Wall", "-Werror",
             os.path.join(d, "win32_shim.c"),
             "-o", os.path.join(d, "win32_shim.o")], d)
@@ -298,11 +306,9 @@ def main():
     print("#291 Objective-C")
     d = os.path.join(tmp, "objc")
     os.makedirs(d)
-    interop.gen_objc_shim(d, "QasidaDemo", [
-        ("answer", Sig("objc_answer", [], "int")),
-        ("doubleIt", Sig("objc_double",
-                         [("x", "int")], "int")),
-    ])
+    interop_cli("gen", "objc", d, "QasidaDemo",
+                "answer=objc_answer()->int",
+                "doubleIt=objc_double(x:int)->int")
     with open(os.path.join(d, "objc_shim.m"), encoding="utf-8") as fh:
         m_src = fh.read()
     check("objc message send generated",
@@ -333,21 +339,28 @@ def main():
         r = sh(["gcc", "-shared", "-fPIC", os.path.join(d, v + ".c"),
                 "-o", os.path.join(d, f"libdemo_{v}.so")], d)
         assert r.returncode == 0, r.stderr
-    manifest = interop.abi_manifest(
-        os.path.join(d, "libdemo_v1.so"), "demo", "1.0")
+    manifest = json.loads("\n".join(interop_cli(
+        "abi-manifest",
+        os.path.join(d, "libdemo_v1.so"), "demo", "1.0")))
     check("abi manifest symbols",
           manifest["symbols"] == ["alpha", "beta"], repr(manifest))
-    ok, report = interop.abi_check(
-        manifest, os.path.join(d, "libdemo_v1.so"))
-    check("abi check same lib ok", ok and not report["removed"])
-    ok, report = interop.abi_check(
-        manifest, os.path.join(d, "libdemo_v2.so"))
-    check("abi check detects removal",
-          not ok and report["removed"] == ["beta"]
-          and report["added"] == ["gamma"], repr(report))
     mpath = os.path.join(d, "manifest.json")
     with open(mpath, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh)
+
+    def abi_check(lib):
+        r = sh([sys.executable,
+                os.path.join(ROOT, "tools", "interop.py"),
+                "abi-check", mpath,
+                os.path.join(d, lib)], d)
+        return r.returncode == 0, json.loads(r.stdout)
+
+    ok, report = abi_check("libdemo_v1.so")
+    check("abi check same lib ok", ok and not report["removed"])
+    ok, report = abi_check("libdemo_v2.so")
+    check("abi check detects removal",
+          not ok and report["removed"] == ["beta"]
+          and report["added"] == ["gamma"], repr(report))
     r = sh([sys.executable, os.path.join(ROOT, "tools", "interop.py"),
             "abi-check", mpath,
             os.path.join(d, "libdemo_v2.so")], d)
@@ -357,7 +370,7 @@ def main():
     print("#293 bit-exact floats")
     d = os.path.join(tmp, "floatbits")
     os.makedirs(d)
-    interop.gen_floatbits_shim(d)
+    interop_cli("gen", "floatbits", d)
     build_lib(d, [os.path.join(d, "floatbits.c")], "floatbits")
     patterns = {
         "one": 1.0, "neg_zero": -0.0, "pi": 3.141592653589793,
@@ -398,7 +411,7 @@ def main():
     print("#295 callback lifetimes")
     d = os.path.join(tmp, "cb")
     os.makedirs(d)
-    interop.gen_callback_registry(d, [("my_cb", 1)])
+    interop_cli("gen", "callbacks", d, "my_cb=1")
     build_lib(d, [os.path.join(d, "callbacks.c")], "callbacks")
     expect_both(d,
                 "extern fn cbq_register(id: int) -> int;\n"
@@ -421,7 +434,7 @@ def main():
     print("#296 dlopen")
     d = os.path.join(tmp, "dl")
     os.makedirs(d)
-    interop.gen_dlopen_shim(d)
+    interop_cli("gen", "dlopen", d)
     build_lib(d, [os.path.join(d, "dlbridge.c")], "dlbridge")
     expect_both(d,
                 "extern fn dl_open(path: str) -> int;\n"
@@ -445,8 +458,8 @@ def main():
     print("ASan FFI demos")
     d = os.path.join(tmp, "asan")
     os.makedirs(d)
-    interop.gen_dlopen_shim(d)
-    interop.gen_floatbits_shim(d)
+    interop_cli("gen", "dlopen", d)
+    interop_cli("gen", "floatbits", d)
     with open(os.path.join(d, "main.c"), "w", encoding="utf-8") as fh:
         fh.write("#include <stdio.h>\n"
                  "int dl_open(const char*); int dl_sym(int,"

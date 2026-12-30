@@ -7,7 +7,8 @@
 // where bin-dir holds the built gen_font, simulate_cuda,
 // rebase_soc2, read_coredump, make_static_registry,
 // gen_specs, check_stdlib, bootstrap_check,
-// bench_compile, and simulate_cu programs
+// bench_compile, simulate_cu, fuzz, and interop
+// programs
 // (complexity_ratchet is pinned Python-side with a fake
 // ruff, since it needs a repo root). Optional extra
 // args: <repo-root> <python> for the tools that need
@@ -324,6 +325,65 @@ fn main() -> int {
                 && contains(fuzz_timeout,
                     "check phase: timed out "
                     + "after 0s"));
+
+        // interop, through its internal launcher argv:
+        // usage doc, shim generation, and the mangler.
+        let interop_internal: str = bin
+            + "/interop --tmp " + tmp
+            + "/parity_interop -- ";
+        rc = capture(interop_internal,
+                     tmp + "/interop_usage.txt");
+        let interop_usage: str = read_file(
+            tmp + "/interop_usage.txt");
+        fails = fails + check(
+            "interop usage exit 2", rc == 2);
+        fails = fails + check(
+            "interop usage text",
+            starts_with(interop_usage,
+                "Qasida interop toolkit "
+                + "(Top-500 #283-#293, #295, #296)."));
+        rc = capture(interop_internal + "gen cpp "
+            + tmp + "/interop_cpp demo Calc "
+            + "'add=calc_add(a:int,b:int)->int' "
+            + "'scale=calc_scale(x:float)->float'",
+            tmp + "/interop_cpp.txt");
+        let interop_cpp_out: str = read_file(
+            tmp + "/interop_cpp.txt");
+        fails = fails + check(
+            "interop gen cpp exit 0", rc == 0);
+        fails = fails + check(
+            "interop gen cpp decls",
+            interop_cpp_out
+                == "int calc_add(int a, int b);\n"
+                + "double calc_scale(double x);\n");
+        let shim_h: str = read_file(
+            tmp + "/interop_cpp/shim.h");
+        fails = fails + check(
+            "interop shim.h shape",
+            contains(shim_h, "namespace demo {")
+            && contains(shim_h,
+                "int add(int a, int b);"));
+        rc = capture(interop_internal
+            + "gen python " + tmp + "/interop_py",
+            tmp + "/interop_py.txt");
+        let pybridge: str = read_file(
+            tmp + "/interop_py/pybridge.c");
+        fails = fails + check(
+            "interop gen python exit 0", rc == 0);
+        fails = fails + check(
+            "interop pybridge shape",
+            contains(pybridge, "int py_start(void)")
+            && contains(pybridge,
+                "const char* py_last_error(void)"));
+        rc = capture(interop_internal
+            + "mangle demo Calc add int int",
+            tmp + "/interop_mangle.txt");
+        let mangled: str = read_file(
+            tmp + "/interop_mangle.txt");
+        fails = fails + check(
+            "interop mangle exact",
+            rc == 0
+            && mangled == "_ZN4demo4Calc3addEii\n");
     }
 
     if fails == 0 {
