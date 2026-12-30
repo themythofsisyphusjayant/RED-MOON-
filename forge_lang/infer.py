@@ -37,8 +37,7 @@ class Infer:
         """True if t names a struct (plain or a generic
         instantiation, Top-500 #69). A readonly struct view
         has the struct's layout."""
-        if t.startswith("readonly "):
-            t = t[len("readonly "):]
+        t = t.removeprefix("readonly ")
         if t in ("int", "float", "bool", "str", "void"):
             return False
         mangled = self._mangle(t) if self._parse_generic(t) else t
@@ -177,7 +176,7 @@ class Infer:
                 # fields' (substituted) types.
                 fields = {}
                 if self._is_struct(et):
-                    bare = et[len("readonly "):] if et.startswith("readonly ") else et
+                    bare = et.removeprefix("readonly ")
                     mangled = self._mangle(bare) if self._parse_generic(bare) else bare
                     fields = self.structs.get(mangled, self.structs.get(bare, {}))
                 for pat, body in stmt.arms:
@@ -232,8 +231,7 @@ class Infer:
             self.walk_block(stmt.body)
         elif isinstance(stmt, A.For):
             at = self.walk_expr(stmt.expr)
-            if at.startswith("readonly "):
-                at = at[len("readonly "):]
+            at = at.removeprefix("readonly ")
             from .sizedarrays import array_elem
             et = array_elem(at) if at.startswith("[") else "int"
             self.scopes.append({stmt.name: et})
@@ -348,8 +346,7 @@ class Infer:
 
     def _walk_field_access(self, expr):
         bt = self.walk_expr(expr.base)
-        if bt.startswith("readonly "):
-            bt = bt[len("readonly "):]
+        bt = bt.removeprefix("readonly ")
         mangled = self._mangle(bt) if self._parse_generic(bt) else bt
         ft = self.structs.get(mangled, self.structs.get(bt, {})).get(expr.field, "int")
         return self.set(expr, ft)
