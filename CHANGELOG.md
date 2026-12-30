@@ -8,6 +8,29 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `tools/bootstrap_check.py`, `tools/bench_compile.py`,
+  and `tools/simulate_cu.py` are now implemented in
+  Qasida (`forge_lang/tools_qasida/bootstrap_check.fg`,
+  `bench_compile.fg`, `simulate_cu.fg`): corpus emit
+  comparison and the split-TU parallel hosted rebuild,
+  compile-time cell scheduling/timing/statistics and
+  table/JSON reporting, and kernel-launch rewriting
+  plus gcc invocation move out of Python (611 to 188
+  launcher lines, net 423 fewer). Parity: exact
+  `--help` text, simulate_cu exact run output and
+  error shapes, bench_compile missing-program text
+  and one-cell machine/table/JSON shape, and the full
+  bootstrap corpus output byte-identical to the
+  Python original's, pinned in
+  `tests/test_tools_qasida_v1.py` plus
+  `tests/tools_parity.fg` Qasida-side. Limits:
+  traceback error paths become one-line stderr + exit
+  1 (ValueError message text kept), argparse errors
+  approximated (exit 2 kept), subprocess timeouts not
+  enforced, bench timings are integer microseconds so
+  JSON seconds are exact decimals, and an invalid
+  `$QASIDA_REBUILD_JOBS` falls back to 4.
+
 - `tools/gen_specs.py` and `tools/check_stdlib.py` are
   now implemented in Qasida
   (`forge_lang/tools_qasida/gen_specs.fg`,

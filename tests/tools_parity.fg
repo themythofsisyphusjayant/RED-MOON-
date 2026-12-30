@@ -6,11 +6,12 @@
 // bytes and runs this file). Args: <bin-dir> <tmp-dir>
 // where bin-dir holds the built gen_font, simulate_cuda,
 // rebase_soc2, read_coredump, make_static_registry,
-// gen_specs, and check_stdlib programs
+// gen_specs, check_stdlib, bootstrap_check,
+// bench_compile, and simulate_cu programs
 // (complexity_ratchet is pinned Python-side with a fake
 // ruff, since it needs a repo root). Optional extra
-// args: <repo-root> <python> for the two tools that
-// delegate checking to the reference compiler.
+// args: <repo-root> <python> for the tools that need
+// the repo root / reference compiler.
 
 fn contains(s: str, sub: str) -> bool {
     let mut i: int = 0;
@@ -213,6 +214,70 @@ fn main() -> int {
                 + "  FAIL broken.fg: "));
     }
 
+
+    // bootstrap_check / bench_compile / simulate_cu,
+    // driven through their internal launcher argv.
+    if len(argv) >= 4 {
+        let root2: str = argv[2];
+        let python2: str = argv[3];
+        rc = capture(bin + "/bootstrap_check --root "
+            + root2 + " --cwd " + tmp + " --python "
+            + python2 + " --tmp " + tmp
+            + "/parity_boot -- --help",
+            tmp + "/bootstrap_help.txt");
+        let boot_help: str = read_file(
+            tmp + "/bootstrap_help.txt");
+        fails = fails + check(
+            "bootstrap_check help exit 0", rc == 0);
+        fails = fails + check(
+            "bootstrap_check help text",
+            starts_with(boot_help,
+                "usage: bootstrap_check.py [-h] "
+                + "[--rebuild] [--keep-c KEEP_C]\n"));
+        rc = capture(bin + "/bench_compile --root "
+            + root2 + " --cwd " + tmp + " --python "
+            + python2 + " --tmp " + tmp
+            + "/parity_bench --platform x "
+            + "--pyversion y --nproc 1 --loadavg '' "
+            + "--ccpath '' --home " + tmp
+            + " -- --programs nope.fg",
+            tmp + "/bench_missing.txt");
+        let bench_missing: str = read_file(
+            tmp + "/bench_missing.txt");
+        fails = fails + check(
+            "bench_compile missing exit 1", rc == 1);
+        fails = fails + check(
+            "bench_compile missing text",
+            bench_missing
+                == "missing program: nope.fg\n");
+        let cu: str = tmp + "/parity_fixture.cu";
+        wrote = write_file(cu,
+            "#include <cuda_runtime.h>\n"
+            + "#include <stdio.h>\n"
+            + "__global__ void add_kernel(float* x, "
+            + "float v) { int i = threadIdx.x + "
+            + "blockIdx.x * blockDim.x; "
+            + "x[i] = x[i] + v; }\n"
+            + "int main() { float x[4] = "
+            + "{1.0f, 2.0f, 3.0f, 4.0f}; "
+            + "float* d = x; "
+            + "add_kernel<<<2, 2>>>(d, 10.0f); "
+            + "printf(\"%g %g %g %g\\n\", x[0], "
+            + "x[1], x[2], x[3]); return 0; }\n");
+        fails = fails + check(
+            "simulate_cu fixture written", wrote);
+        rc = capture(bin + "/simulate_cu --root "
+            + root2 + " --tmp " + tmp
+            + "/parity_sim -- " + cu,
+            tmp + "/simulate_cu.txt");
+        let sim_cu: str = read_file(
+            tmp + "/simulate_cu.txt");
+        fails = fails + check(
+            "simulate_cu exit 0", rc == 0);
+        fails = fails + check(
+            "simulate_cu exact output",
+            sim_cu == "11 12 13 14\n");
+    }
 
     if fails == 0 {
         println("tools_parity: all passed");

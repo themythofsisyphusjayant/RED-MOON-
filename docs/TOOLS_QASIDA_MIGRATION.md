@@ -1,9 +1,10 @@
 # tools/ scripts: Qasida migration (migrated)
 
-Eight `tools/*.py` scripts are now thin launchers (the
+Eleven `tools/*.py` scripts are now thin launchers (the
 named Python exception) forwarding argv — plus, where
 needed, the values Qasida cannot read itself (repo root, `$RUFF`, `$PATH`,
-`$HOME`, the Python interpreter, a scratch file) — to
+`$HOME`, the Python interpreter, a scratch file,
+cpu count, load average, platform) — to
 Qasida programs in `forge_lang/tools_qasida/`,
 built and cached via `forge_lang/bootstrap_launcher.py`
 exactly as guide/lint/pkg/selective/user-tests do. The
@@ -12,7 +13,8 @@ entry points and outputs are unchanged:
 in CI (`tools/complexity_ratchet.py` in the tools job,
 `tools/simulate_cuda.py` from `tests/run_tests.py`,
 `tools/gen_specs.py --check` and
-`tools/check_stdlib.py` in the specs/stdlib step).
+`tools/check_stdlib.py` in the specs/stdlib step,
+`tools/bootstrap_check.py` in the bootstrap step).
 
 | tool | Python before | launcher now | Qasida program |
 | --- | ---: | ---: | --- |
@@ -24,7 +26,10 @@ in CI (`tools/complexity_ratchet.py` in the tools job,
 | `read_coredump.py` | 69 | 34 | `read_coredump.fg` |
 | `gen_specs.py` | 391 | 54 | `gen_specs.fg` |
 | `check_stdlib.py` | 34 | 53 | `check_stdlib.fg` |
-| total | 1043 | 334 | net 709 fewer Python lines |
+| `bootstrap_check.py` | 231 | 61 | `bootstrap_check.fg` |
+| `bench_compile.py` | 208 | 73 | `bench_compile.fg` |
+| `simulate_cu.py` | 172 | 54 | `simulate_cu.fg` |
+| total | 1654 | 522 | net 1132 fewer Python lines |
 
 What moved: glyph data/validation/emission (gen_font);
 dot/matmul/embedding/layernorm/causal-attention/fp16
@@ -40,8 +45,14 @@ walking, copying, sha256, and the exact
 (make_static_registry); declaration scanning,
 specs rendering, and drift checking (gen_specs);
 stdlib listing, standalone checking, counting, and
-reporting (check_stdlib). The last two delegate the
-checking itself to the compiler — one reference-
+reporting (check_stdlib); corpus emit comparison and
+the split-TU parallel hosted rebuild
+(bootstrap_check); cell scheduling, timing,
+median/min statistics, machine-info assembly, and
+table/JSON reporting (bench_compile); kernel-launch
+rewriting to a serial loop, gcc invocation, and run
+reporting (simulate_cu). gen_specs/check_stdlib
+delegate the checking itself to the compiler — one reference-
 compiler invocation per module, through a scratch
 wrapper importing the module plus a dummy main, which
 preserves the old standalone `require_main=False`
@@ -63,6 +74,16 @@ complexity_ratchet against a fake ruff (violation text,
 2), and gen_specs/check_stdlib on a synthetic stdlib
 (counts, clause rendering, inferred/unknown levels,
 drift messages, check counts and failure shape).
+bootstrap_check, bench_compile, and simulate_cu are
+pinned in the same test (exact `--help` text for
+bootstrap_check, simulate_cu exact run output and
+missing-include rejection, bench_compile
+missing-program text and one-cell machine/table/JSON
+shape — timings and load vary, so shape not bytes);
+the full bootstrap corpus comparison stays CI's own
+step, and its output (including the stale-hosted
+FAIL shape: first differing line and character
+counts) is byte-identical to the Python original's.
 Full-tree gen_specs parity is byte-exact:
 `--stdout` reproduces the committed `specs/stdlib.md`
 (191 functions in 38 modules, 4 invariant structs),
@@ -124,12 +145,32 @@ keep passing unchanged: `tests/test_pkg_remote_v1.py`
   Python originals; failure messages are the first
   diagnostics message, not the old `ForgeError` text.
   Success output and counts are byte-identical.
-- Not migrated in this batch: `bootstrap_check.py`,
-  `constfold_dump.py`, `monomorph_dump.py` (they drive
-  compiler internals / parser / checker directly),
-  `fuzz.py` and `interop.py`/`forge_py.py` (seeded
-  Python-random parity and ctypes library surfaces),
+- bootstrap_check/bench_compile/simulate_cu error
+  paths that were Python tracebacks (unreadable
+  `.cu`, invalid launch) now print a one-line message
+  to stderr and exit 1, keeping the `ValueError`
+  message text; argparse error text is approximated
+  (exit 2 kept, `--help` byte-identical at the
+  default 80-column width). Subprocess timeouts from
+  the originals (600 s emit, 900 s bench run, 1800 s
+  rebuild cc) are not enforced. bench_compile timings
+  are integer microseconds (`clock_micros`), so JSON
+  sample/median/min seconds are exact decimals rather
+  than Python's float repr of `perf_counter` deltas;
+  platform/python-version/cpu-count/load-average/cc
+  path are forwarded by the launcher (no getenv or
+  platform builtin), `mem_total_kb` and the `cc
+  --version` line are read/run in Qasida.
+  bootstrap_check TU packing sizes are byte counts
+  (the original counted characters; packing only
+  balances the bins), and an invalid
+  `$QASIDA_REBUILD_JOBS` falls back to 4 instead of
+  crashing.
+- Not migrated in this batch: `constfold_dump.py`,
+  `monomorph_dump.py` (they drive compiler internals
+  / parser / checker directly), `fuzz.py` and
+  `interop.py`/`forge_py.py` (seeded Python-random
+  parity and ctypes library surfaces),
   `import_torch_weights.py` (the `.pt` branch needs
   torch), `prepare_tinystories.py` (network fetch),
-  `bench_compile.py`, `simulate_cu.py`,
   `dist_train_demo.py`.

@@ -1,0 +1,871 @@
+// tools/bench_compile.py, in Qasida: compile-time
+// benchmark for the Qasida compilers.
+//
+// Measures wall-clock time to compile real programs
+// with both compilers (hosted = default dispatch,
+// Python = --python), in three modes:
+//
+//   check  type-check only          (forge.py check)
+//   emit   check + emit C to stdout (forge.py emit)
+//   build  emit + cc -O2 to binary  (forge.py build)
+//
+// each cold-cache and warm-cache. "Cold" clears
+// /tmp/qasida_cache (the hosted compiler's emitted-C
+// cache) before the timed run; "warm" runs the same
+// command once untimed first, so the cache is
+// populated exactly as a repeat edit-compile cycle
+// would find it. (The Python compiler has no cache;
+// cold/warm is measured anyway so the two compilers
+// stay directly comparable.)
+//
+// Runs are interleaved: each repetition round walks
+// every (program, compiler, mode, cache) cell in a
+// rotated order, so slow machine drift is spread
+// across cells instead of landing on whichever cell
+// ran last. Report is median + min per cell.
+//
+// The Python side (tools/bench_compile.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap launcher
+// and forwards the values Qasida cannot read itself
+// (repo root, cwd, the Python interpreter, a scratch
+// file, platform/python-version/cpu-count/load-average/
+// cc path/home) plus argv. Cell scheduling, timing
+// (clock_micros), statistics, machine-info assembly,
+// and reporting live here. Timings are integer
+// microseconds, so sample/median/min seconds render
+// as exact decimals in the JSON report.
+//
+// Usage:
+//     python3 tools/bench_compile.py [--reps N]
+//         [--json OUT] [--programs a.fg,b.fg]
+//         [--modes check,emit,build]
+//
+// Run from the repository root: hosted stdlib imports
+// resolve relative to the working directory. Numbers
+// from a shared or loaded machine are noisy; the doc
+// that publishes a baseline (docs/COMPILE_TIME.md)
+// records the machine and load caveats alongside the
+// table. This script never edits sources; build
+// outputs go to a temporary directory.
+//
+// Internal argv (from the launcher):
+//   bench_compile --root DIR --cwd DIR --python PY
+//       --tmp FILE --platform S --pyversion S
+//       --nproc N --loadavg S --ccpath S --home DIR
+//       -- [user argv...]
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn find_sub_from(s: str, sub: str, start: int) -> int {
+    if len(sub) == 0 { return start; }
+    let mut i: int = start;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn json_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "\"" { out = out + "\\\""; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+// Python repr() of a str (single-quoted form).
+fn py_repr_str(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "\\'"; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn hex2(b: int) -> str {
+    let digits: str = "0123456789abcdef";
+    return substr(digits, b / 16, 1)
+        + substr(digits, b % 16, 1);
+}
+
+// Python repr() of the last 500 bytes of a file, as a
+// bytes literal (the original kept stderr[-500:]).
+fn tail_bytes_repr(path: str) -> str {
+    let mut out: str = "b'";
+    if file_exists(path) {
+        let bytes: [int] = read_bytes(path);
+        let mut i: int = 0;
+        if len(bytes) > 500 { i = len(bytes) - 500; }
+        while i < len(bytes) {
+            let b: int = bytes[i];
+            if b == 39 { out = out + "\\'"; }
+            else if b == 92 { out = out + "\\\\"; }
+            else if b == 10 { out = out + "\\n"; }
+            else if b == 13 { out = out + "\\r"; }
+            else if b == 9 { out = out + "\\t"; }
+            else if b >= 32 && b < 127 {
+                out = out + substr(
+                    " !\"#$%&'()*+,-./0123456789:;<=>?@"
+                    + "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                    + "[\\]^_`abcdefghijklmnopqrstuvwxyz"
+                    + "{|}~", b - 32, 1);
+            } else {
+                out = out + "\\x" + hex2(b);
+            }
+            i = i + 1;
+        }
+    }
+    return out + "'";
+}
+
+// Seconds from half-microseconds, exact decimal
+// (samples are integer microseconds; an even-count
+// median can land on a half microsecond).
+fn secs_str(half_micros: int) -> str {
+    let whole: int = half_micros / 2000000;
+    let frac7: int = (half_micros % 2000000) * 5;
+    if frac7 == 0 { return itoa(whole) + ".0"; }
+    let mut frac: str = itoa(frac7);
+    while len(frac) < 7 { frac = "0" + frac; }
+    while ends_with(frac, "0") {
+        frac = substr(frac, 0, len(frac) - 1);
+    }
+    return itoa(whole) + "." + frac;
+}
+
+// Milliseconds from half-microseconds, Python
+// format(x, ".0f") rounding (half to even).
+fn ms_str(half_micros: int) -> str {
+    let mut q: int = half_micros / 2000;
+    let r: int = half_micros % 2000;
+    if r > 1000 || (r == 1000 && q % 2 == 1) {
+        q = q + 1;
+    }
+    return itoa(q);
+}
+
+fn parse_int_strict(s: str) -> int {
+    // Returns the value, or -999999999 when invalid.
+    if len(s) == 0 { return 0 - 999999999; }
+    let mut i: int = 0;
+    if substr(s, 0, 1) == "-" || substr(s, 0, 1) == "+" {
+        i = 1;
+        if len(s) == 1 { return 0 - 999999999; }
+    }
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if str_compare(c, "0") < 0
+            || str_compare(c, "9") > 0 {
+            return 0 - 999999999;
+        }
+        i = i + 1;
+    }
+    return parse_int(s);
+}
+
+fn normalize_path(p: str) -> str {
+    let parts: [str] = split(p, "/");
+    let mut kept: [str] = [];
+    let mut i: int = 0;
+    while i < len(parts) {
+        let part: str = parts[i];
+        if part == "" || part == "." {
+            let unused: int = 0;
+        } else if part == ".." {
+            if len(kept) > 0 {
+                let mut shrunk: [str] = [];
+                let mut j: int = 0;
+                while j < len(kept) - 1 {
+                    push(shrunk, kept[j]);
+                    j = j + 1;
+                }
+                kept = shrunk;
+            }
+        } else {
+            push(kept, part);
+        }
+        i = i + 1;
+    }
+    let mut out: str = "";
+    if starts_with(p, "/") { out = "/"; }
+    i = 0;
+    while i < len(kept) {
+        if i > 0 { out = out + "/"; }
+        out = out + kept[i];
+        i = i + 1;
+    }
+    if out == "" { return "."; }
+    return out;
+}
+
+fn help_text() -> str {
+    return "usage: bench_compile.py [-h] [--reps REPS] [--json JSON] [--programs PROGRAMS]\n"
+        + "                        [--modes MODES] [--compilers COMPILERS]\n"
+        + "                        [--extra-hosted LABEL=PATH]\n"
+        + "\n"
+        + "Compile-time benchmark for the Qasida compilers.\n"
+        + "\n"
+        + "options:\n"
+        + "  -h, --help            show this help message and exit\n"
+        + "  --reps REPS\n"
+        + "  --json JSON           write raw results here\n"
+        + "  --programs PROGRAMS   comma-separated repo-relative .fg paths\n"
+        + "  --modes MODES\n"
+        + "  --compilers COMPILERS\n"
+        + "  --extra-hosted LABEL=PATH\n"
+        + "                        extra hosted binary variant, e.g. for interleaved\n"
+        + "                        before/after measurement; LABEL then names a\n"
+        + "                        --compilers entry\n";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut cwd: str = "";
+    let mut python: str = "";
+    let mut tmp: str = "";
+    let mut platform: str = "";
+    let mut pyversion: str = "";
+    let mut nproc: int = 0;
+    let mut loadavg: str = "";
+    let mut ccpath: str = "";
+    let mut home: str = "";
+    let mut user: [str] = [];
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            push(user, a);
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python" && i + 1 < len(argv) {
+            python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else if a == "--platform"
+            && i + 1 < len(argv) {
+            platform = argv[i + 1];
+            i = i + 1;
+        } else if a == "--pyversion"
+            && i + 1 < len(argv) {
+            pyversion = argv[i + 1];
+            i = i + 1;
+        } else if a == "--nproc" && i + 1 < len(argv) {
+            nproc = parse_int(argv[i + 1]);
+            i = i + 1;
+        } else if a == "--loadavg"
+            && i + 1 < len(argv) {
+            loadavg = argv[i + 1];
+            i = i + 1;
+        } else if a == "--ccpath" && i + 1 < len(argv) {
+            ccpath = argv[i + 1];
+            i = i + 1;
+        } else if a == "--home" && i + 1 < len(argv) {
+            home = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user, a);
+        }
+        i = i + 1;
+    }
+    let mut reps: int = 5;
+    let mut json_out: str = "";
+    let mut programs_arg: str = "";
+    let mut have_programs: bool = false;
+    let mut modes_arg: str = "check,emit,build";
+    let mut compilers_arg: str = "hosted,python";
+    let mut extra_labels: [str] = [];
+    let mut extra_paths: [str] = [];
+    i = 0;
+    while i < len(user) {
+        let a: str = user[i];
+        let mut name: str = a;
+        let mut value: str = "";
+        let mut have_value: bool = false;
+        let eq: int = find_sub_from(a, "=", 0);
+        if starts_with(a, "--") && eq > 0 {
+            name = substr(a, 0, eq);
+            value = substr(a, eq + 1, len(a) - eq - 1);
+            have_value = true;
+        }
+        if name == "-h" || name == "--help" {
+            print(help_text());
+            return 0;
+        } else if name == "--reps" || name == "--json"
+            || name == "--programs"
+            || name == "--modes"
+            || name == "--compilers"
+            || name == "--extra-hosted" {
+            if !have_value {
+                if i + 1 >= len(user) {
+                    eprintln("bench_compile.py: error: "
+                        + "argument " + name
+                        + ": expected one argument");
+                    return 2;
+                }
+                value = user[i + 1];
+                i = i + 1;
+            }
+            if name == "--reps" {
+                reps = parse_int_strict(value);
+                if reps == 0 - 999999999 {
+                    eprintln("bench_compile.py: error: "
+                        + "argument --reps: invalid int "
+                        + "value: " + py_repr_str(value));
+                    return 2;
+                }
+            } else if name == "--json" {
+                json_out = value;
+            } else if name == "--programs" {
+                programs_arg = value;
+                have_programs = true;
+            } else if name == "--modes" {
+                modes_arg = value;
+            } else if name == "--compilers" {
+                compilers_arg = value;
+            } else {
+                let peq: int = find_sub_from(value,
+                                             "=", 0);
+                let mut label: str = value;
+                let mut path: str = "";
+                if peq >= 0 {
+                    label = substr(value, 0, peq);
+                    path = substr(value, peq + 1,
+                                  len(value) - peq - 1);
+                }
+                // abspath(expanduser(path))
+                if path == "~" {
+                    path = home;
+                } else if starts_with(path, "~/") {
+                    path = join_path(home,
+                        substr(path, 2, len(path) - 2));
+                }
+                if !starts_with(path, "/") {
+                    path = join_path(cwd, path);
+                }
+                path = normalize_path(path);
+                // dict assignment: later wins
+                let mut found: int = 0 - 1;
+                let mut li: int = 0;
+                while li < len(extra_labels) {
+                    if extra_labels[li] == label {
+                        found = li;
+                    }
+                    li = li + 1;
+                }
+                if found >= 0 {
+                    extra_paths[found] = path;
+                } else {
+                    push(extra_labels, label);
+                    push(extra_paths, path);
+                }
+            }
+        } else {
+            eprintln("bench_compile.py: error: "
+                + "unrecognized arguments: " + a);
+            return 2;
+        }
+        i = i + 1;
+    }
+    let mut programs: [str] = [
+        "tools/bench_vs/fib.fg",
+        "tools/bench_vs/matmul.fg",
+        "examples/contracts_demo.fg",
+        "examples/effects_demo.fg",
+        "examples/hello2.fg",
+    ];
+    if have_programs {
+        programs = split(programs_arg, ",");
+    }
+    let modes: [str] = split(modes_arg, ",");
+    let compilers: [str] = split(compilers_arg, ",");
+    i = 0;
+    while i < len(programs) {
+        let p: str = join_path(root, programs[i]);
+        if !file_exists(p) || is_dir(p) {
+            eprintln("missing program: " + programs[i]);
+            return 1;
+        }
+        i = i + 1;
+    }
+    // Cells in (program, compiler, mode, cache) order.
+    let caches: [str] = ["cold", "warm"];
+    let mut cell_prog: [str] = [];
+    let mut cell_comp: [str] = [];
+    let mut cell_mode: [str] = [];
+    let mut cell_cache: [str] = [];
+    let mut pi: int = 0;
+    while pi < len(programs) {
+        let mut ci2: int = 0;
+        while ci2 < len(compilers) {
+            let mut mi: int = 0;
+            while mi < len(modes) {
+                let mut ki: int = 0;
+                while ki < 2 {
+                    push(cell_prog, programs[pi]);
+                    push(cell_comp, compilers[ci2]);
+                    push(cell_mode, modes[mi]);
+                    push(cell_cache, caches[ki]);
+                    ki = ki + 1;
+                }
+                mi = mi + 1;
+            }
+            ci2 = ci2 + 1;
+        }
+        pi = pi + 1;
+    }
+    let ncells: int = len(cell_prog);
+    let mut stride: int = reps;
+    if stride < 1 { stride = 1; }
+    let mut samples: [int] = [];
+    let mut counts: [int] = [];
+    i = 0;
+    while i < ncells * stride {
+        push(samples, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while i < ncells {
+        push(counts, 0);
+        i = i + 1;
+    }
+    let mut fail_cell: [int] = [];
+    let mut fail_phase: [str] = [];
+    let mut fail_rc: [int] = [];
+    let mut fail_err: [str] = [];
+
+    // machine_info(): platform/python/nproc/loadavg/cc
+    // are forwarded by the launcher; mem_total_kb is
+    // read here and cc --version is run here.
+    let mut mem_kb: int = 0 - 1;
+    // /proc files report size 0, so read_file sees
+    // them empty; cat through the shell instead.
+    let cat_rc: int = run_command(
+        "cat /proc/meminfo > "
+        + shell_quote(tmp + ".out") + " 2> "
+        + shell_quote(tmp + ".err"));
+    if cat_rc == 0 && file_exists(tmp + ".out") {
+        let mlines: [str] = split(
+            read_file(tmp + ".out"), "\n");
+        let mut li2: int = 0;
+        while li2 < len(mlines) {
+            if starts_with(mlines[li2], "MemTotal:") {
+                let fields: [str] = split(mlines[li2],
+                                          " ");
+                let mut fi: int = 0;
+                while fi < len(fields) {
+                    if len(fields[fi]) > 0
+                        && parse_int_strict(fields[fi])
+                            != 0 - 999999999 {
+                        mem_kb = parse_int(fields[fi]);
+                        break;
+                    }
+                    fi = fi + 1;
+                }
+                break;
+            }
+            li2 = li2 + 1;
+        }
+    }
+    let mut cc_info: str = "";
+    let mut have_cc: bool = false;
+    if ccpath != "" {
+        have_cc = true;
+        let crc: int = run_command(shell_quote(ccpath)
+            + " --version > " + shell_quote(tmp + ".out")
+            + " 2> " + shell_quote(tmp + ".err"));
+        if crc != 0 { let unused: int = 0; }
+        let mut cout: str = "";
+        if file_exists(tmp + ".out") {
+            let raw: str = read_file(tmp + ".out");
+            let nl: int = find_sub_from(raw, "\n", 0);
+            if nl >= 0 {
+                cc_info = substr(raw, 0, nl);
+            } else {
+                cc_info = raw;
+            }
+            cout = raw;
+        }
+        if cout == "" { cc_info = ccpath; }
+    }
+    // machine dict as (key, json-value) pairs, in the
+    // original insertion order.
+    let mut mkeys: [str] = [];
+    let mut mvals: [str] = [];
+    push(mkeys, "platform");
+    push(mvals, "\"" + json_escape(platform) + "\"");
+    push(mkeys, "python");
+    push(mvals, "\"" + json_escape(pyversion) + "\"");
+    push(mkeys, "nproc");
+    if nproc > 0 {
+        push(mvals, itoa(nproc));
+    } else {
+        push(mvals, "null");
+    }
+    if mem_kb >= 0 {
+        push(mkeys, "mem_total_kb");
+        push(mvals, itoa(mem_kb));
+    }
+    if loadavg != "" {
+        let la: [str] = split(loadavg, ",");
+        push(mkeys, "loadavg");
+        let mut lv: str = "[";
+        let mut li3: int = 0;
+        while li3 < len(la) {
+            if li3 > 0 { lv = lv + ", "; }
+            lv = lv + la[li3];
+            li3 = li3 + 1;
+        }
+        push(mvals, lv + "]");
+    }
+    if have_cc {
+        push(mkeys, "cc");
+        push(mvals, "\"" + json_escape(cc_info) + "\"");
+    }
+    let mut machine_line: str = "{";
+    i = 0;
+    while i < len(mkeys) {
+        if i > 0 { machine_line = machine_line + ", "; }
+        machine_line = machine_line + "\"" + mkeys[i]
+            + "\": " + mvals[i];
+        i = i + 1;
+    }
+    machine_line = machine_line + "}";
+    println("machine: " + machine_line);
+    println("cells: " + itoa(ncells) + "  reps: "
+        + itoa(reps) + "  total timed runs: "
+        + itoa(ncells * reps));
+
+    let td: str = tmp + ".bench";
+    let made: int = run_command("mkdir -p "
+        + shell_quote(td));
+    if made != 0 { let unused: int = 0; }
+    let out_path: str = td + "/bench_out";
+    let mut rep: int = 0;
+    while rep < reps {
+        // Rotate cell order each round so drift is
+        // shared.
+        let mut k: int = 0;
+        if ncells > 0 { k = (rep * 7) % ncells; }
+        let mut oi: int = 0;
+        while oi < ncells {
+            let cell: int = (k + oi) % ncells;
+            let program: str = cell_prog[cell];
+            let compiler: str = cell_comp[cell];
+            let mode: str = cell_mode[cell];
+            let cache: str = cell_cache[cell];
+            let mut cmd: str = "";
+            if compiler != "python" {
+                let mut ei: int = 0;
+                while ei < len(extra_labels) {
+                    if extra_labels[ei] == compiler {
+                        cmd = "QASIDA_HOSTED_BIN="
+                            + shell_quote(
+                                extra_paths[ei])
+                            + " ";
+                    }
+                    ei = ei + 1;
+                }
+            }
+            cmd = cmd + "cd " + shell_quote(root)
+                + " && " + shell_quote(python) + " "
+                + shell_quote(join_path(root,
+                                        "forge.py"));
+            if compiler == "python" {
+                cmd = cmd + " --python";
+            }
+            cmd = cmd + " " + shell_quote(mode)
+                + " " + shell_quote(program);
+            if mode == "build" {
+                cmd = cmd + " -o "
+                    + shell_quote(out_path);
+            }
+            let full: str = cmd + " > "
+                + shell_quote(tmp + ".out") + " 2> "
+                + shell_quote(tmp + ".err");
+            let mut skip: bool = false;
+            if cache == "cold" {
+                let rm: int = run_command(
+                    "rm -rf /tmp/qasida_cache");
+                if rm != 0 { let unused: int = 0; }
+            } else {
+                // Prime exactly as a repeat compile
+                // would.
+                let prc: int = run_command(full);
+                if prc != 0 {
+                    push(fail_cell, cell);
+                    push(fail_phase, "prime");
+                    push(fail_rc, prc);
+                    push(fail_err,
+                         tail_bytes_repr(tmp + ".err"));
+                    skip = true;
+                }
+            }
+            if !skip {
+                let start: int = clock_micros();
+                let rc: int = run_command(full);
+                let elapsed: int = clock_micros()
+                    - start;
+                if rc != 0 {
+                    push(fail_cell, cell);
+                    push(fail_phase, "timed");
+                    push(fail_rc, rc);
+                    let erepr: str = tail_bytes_repr(
+                        tmp + ".err");
+                    push(fail_err, erepr);
+                    eprintln("FAIL ("
+                        + py_repr_str(program) + ", "
+                        + py_repr_str(compiler) + ", "
+                        + py_repr_str(mode) + ", "
+                        + py_repr_str(cache)
+                        + ") rc=" + itoa(rc) + ": "
+                        + erepr);
+                } else {
+                    samples[cell * stride
+                        + counts[cell]] = elapsed;
+                    counts[cell] = counts[cell] + 1;
+                }
+            }
+            oi = oi + 1;
+        }
+        println("rep " + itoa(rep + 1) + "/"
+            + itoa(reps) + " done");
+        rep = rep + 1;
+    }
+    let rmtd: int = run_command("rm -rf "
+        + shell_quote(td));
+    if rmtd != 0 { let unused: int = 0; }
+
+    // Rows: median + min per cell with samples.
+    let mut row_cell: [int] = [];
+    let mut row_median: [int] = [];
+    let mut row_min: [int] = [];
+    let mut cell2: int = 0;
+    while cell2 < ncells {
+        if counts[cell2] > 0 {
+            let mut vals: [int] = [];
+            let mut vi: int = 0;
+            while vi < counts[cell2] {
+                push(vals, samples[cell2 * stride
+                                   + vi]);
+                vi = vi + 1;
+            }
+            // insertion sort ascending
+            let mut si: int = 1;
+            while si < len(vals) {
+                let key: int = vals[si];
+                let mut sj: int = si - 1;
+                while sj >= 0 && vals[sj] > key {
+                    vals[sj + 1] = vals[sj];
+                    sj = sj - 1;
+                }
+                vals[sj + 1] = key;
+                si = si + 1;
+            }
+            let n: int = len(vals);
+            let mut median_half: int = 0;
+            if n % 2 == 1 {
+                median_half = vals[n / 2] * 2;
+            } else {
+                median_half = vals[n / 2 - 1]
+                    + vals[n / 2];
+            }
+            push(row_cell, cell2);
+            push(row_median, median_half);
+            push(row_min, vals[0] * 2);
+        }
+        cell2 = cell2 + 1;
+    }
+    println("");
+    println("| program | compiler | mode | cache | "
+        + "median | min | n |");
+    println("|---|---|---|---|---|---|---|");
+    let mut ri: int = 0;
+    while ri < len(row_cell) {
+        let cell: int = row_cell[ri];
+        println("| " + cell_prog[cell] + " | "
+            + cell_comp[cell] + " | " + cell_mode[cell]
+            + " | " + cell_cache[cell] + " | "
+            + ms_str(row_median[ri]) + " ms | "
+            + ms_str(row_min[ri]) + " ms | "
+            + itoa(counts[cell]) + " |");
+        ri = ri + 1;
+    }
+    if json_out != "" {
+        // json.dump({...}, indent=1) layout.
+        let mut doc: str = "{\n \"machine\": {\n";
+        i = 0;
+        while i < len(mkeys) {
+            doc = doc + "  \"" + mkeys[i] + "\": ";
+            if mkeys[i] == "loadavg" {
+                let la: [str] = split(loadavg, ",");
+                doc = doc + "[\n";
+                let mut li4: int = 0;
+                while li4 < len(la) {
+                    doc = doc + "   " + la[li4];
+                    if li4 + 1 < len(la) {
+                        doc = doc + ",";
+                    }
+                    doc = doc + "\n";
+                    li4 = li4 + 1;
+                }
+                doc = doc + "  ]";
+            } else {
+                doc = doc + mvals[i];
+            }
+            if i + 1 < len(mkeys) { doc = doc + ","; }
+            doc = doc + "\n";
+            i = i + 1;
+        }
+        doc = doc + " },\n \"reps\": " + itoa(reps)
+            + ",\n \"rows\": ";
+        if len(row_cell) == 0 {
+            doc = doc + "[]";
+        } else {
+            doc = doc + "[\n";
+            ri = 0;
+            while ri < len(row_cell) {
+                let cell: int = row_cell[ri];
+                doc = doc + "  {\n"
+                    + "   \"program\": \""
+                    + json_escape(cell_prog[cell])
+                    + "\",\n"
+                    + "   \"compiler\": \""
+                    + json_escape(cell_comp[cell])
+                    + "\",\n"
+                    + "   \"mode\": \""
+                    + json_escape(cell_mode[cell])
+                    + "\",\n"
+                    + "   \"cache\": \""
+                    + json_escape(cell_cache[cell])
+                    + "\",\n"
+                    + "   \"n\": "
+                    + itoa(counts[cell]) + ",\n"
+                    + "   \"median_s\": "
+                    + secs_str(row_median[ri]) + ",\n"
+                    + "   \"min_s\": "
+                    + secs_str(row_min[ri]) + ",\n"
+                    + "   \"samples_s\": [\n";
+                let mut vi2: int = 0;
+                while vi2 < counts[cell] {
+                    doc = doc + "    "
+                        + secs_str(samples[cell * stride
+                                           + vi2] * 2);
+                    if vi2 + 1 < counts[cell] {
+                        doc = doc + ",";
+                    }
+                    doc = doc + "\n";
+                    vi2 = vi2 + 1;
+                }
+                doc = doc + "   ]\n  }";
+                if ri + 1 < len(row_cell) {
+                    doc = doc + ",";
+                }
+                doc = doc + "\n";
+                ri = ri + 1;
+            }
+            doc = doc + " ]";
+        }
+        doc = doc + ",\n \"failures\": ";
+        if len(fail_cell) == 0 {
+            doc = doc + "[]\n}";
+        } else {
+            doc = doc + "[\n";
+            let mut fi2: int = 0;
+            while fi2 < len(fail_cell) {
+                let cell: int = fail_cell[fi2];
+                let tup: str = "(("
+                    + py_repr_str(cell_prog[cell])
+                    + ", " + py_repr_str(cell_comp[cell])
+                    + ", " + py_repr_str(cell_mode[cell])
+                    + ", "
+                    + py_repr_str(cell_cache[cell])
+                    + "), " + py_repr_str(fail_phase[fi2])
+                    + ", " + itoa(fail_rc[fi2]) + ", "
+                    + fail_err[fi2] + ")";
+                doc = doc + "  \""
+                    + json_escape(tup) + "\"";
+                if fi2 + 1 < len(fail_cell) {
+                    doc = doc + ",";
+                }
+                doc = doc + "\n";
+                fi2 = fi2 + 1;
+            }
+            doc = doc + " ]\n}";
+        }
+        let mut json_path: str = json_out;
+        if !starts_with(json_path, "/") && cwd != "" {
+            json_path = join_path(cwd, json_path);
+        }
+        if !write_file(json_path, doc) {
+            eprintln("bench_compile: cannot write "
+                + json_out);
+            return 1;
+        }
+        println("\nraw results: " + json_out);
+    }
+    if len(fail_cell) > 0 {
+        eprintln(itoa(len(fail_cell))
+            + " failed runs");
+        return 1;
+    }
+    return 0;
+}

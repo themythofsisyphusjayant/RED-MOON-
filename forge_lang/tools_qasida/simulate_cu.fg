@@ -1,0 +1,458 @@
+// tools/simulate_cu.py, in Qasida: run an emitted .cu
+// on the CPU via the stub runtime (tools/forge_cuda_stub.h).
+//
+// The local VM has no GPU and no nvcc, so an emitted .cu
+// cannot be compiled directly. This program:
+//   1. Reads the .cu.
+//   2. Rewrites each kernel launch
+//          name<<<blocks, threads>>>(args);
+//      into a serial loop over every thread in the grid
+//      (v1 kernels are 1-D: only .x is used; the rewrite
+//      handles <<<expr, expr>>> with balanced
+//      parentheses, and a launch whose grid/block
+//      expressions contain <<< or a string is rejected
+//      by the same checks as the Python original).
+//   3. Prepends the stub header and a TU-local definition
+//      of the thread/block globals, replacing the
+//      `#include <cuda_runtime.h>` line.
+//   4. Compiles with gcc -ffp-contract=off (matches nvcc
+//      -fmad=false: no fused multiply-add, so the
+//      simulated result is bit-exact vs the CPU
+//      reference).
+//   5. Runs the binary (unless --no-run) and prints its
+//      output.
+//
+// What a passing run proves: the emitted kernel logic
+// computes the right values, in the right order, with
+// the right copies. What it does NOT prove: that nvcc
+// accepts the .cu, or that a real T4 executes it.
+//
+// The Python side (tools/simulate_cu.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap launcher
+// and forwards the values Qasida cannot read itself
+// (repo root, a scratch file) plus argv. Launch
+// rewriting, gcc invocation, and reporting live here.
+//
+// Usage: python3 tools/simulate_cu.py <file.cu>
+//            [-o <binary>] [--no-run] [--keep-c]
+//            [--define NAME=VALUE ...]
+//
+// Internal argv (from the launcher):
+//   simulate_cu --root DIR --tmp FILE -- [user argv...]
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn find_sub_from(s: str, sub: str, start: int) -> int {
+    if len(sub) == 0 { return start; }
+    let mut i: int = start;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn is_alnum(c: str) -> bool {
+    return str_compare(c, "a") >= 0
+        && str_compare(c, "z") <= 0
+        || str_compare(c, "A") >= 0
+        && str_compare(c, "Z") <= 0
+        || str_compare(c, "0") >= 0
+        && str_compare(c, "9") <= 0;
+}
+
+fn is_alpha(c: str) -> bool {
+    return str_compare(c, "a") >= 0
+        && str_compare(c, "z") <= 0
+        || str_compare(c, "A") >= 0
+        && str_compare(c, "Z") <= 0;
+}
+
+fn trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b {
+        let c: str = substr(s, a, 1);
+        if c != " " && c != "\t" && c != "\r"
+            && c != "\n" {
+            break;
+        }
+        a = a + 1;
+    }
+    while b > a {
+        let c: str = substr(s, b - 1, 1);
+        if c != " " && c != "\t" && c != "\r"
+            && c != "\n" {
+            break;
+        }
+        b = b - 1;
+    }
+    return substr(s, a, b - a);
+}
+
+struct Rewrite {
+    ok: bool;
+    text: str;
+    err: str;
+}
+
+// Index of the close char matching the open char at
+// start; -1 when unbalanced (the Python original raised
+// ValueError("unbalanced ( in .cu text")).
+fn find_matching(text: str, start: int) -> int {
+    let mut depth: int = 0;
+    let mut i: int = start;
+    while i < len(text) {
+        let c: str = substr(text, i, 1);
+        if c == "(" {
+            depth = depth + 1;
+        } else if c == ")" {
+            depth = depth - 1;
+            if depth == 0 { return i; }
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+// Rewrite every <<<grid, block>>>(args) launch into a
+// serial loop, byte-identical to the Python original.
+fn rewrite_launches(src: str) -> Rewrite {
+    let mut out: str = "";
+    let mut i: int = 0;
+    let n: int = len(src);
+    while true {
+        let j: int = find_sub_from(src, "<<<", i);
+        if j < 0 {
+            out = out + substr(src, i, n - i);
+            break;
+        }
+        // The launch is <name><<<grid, block>>>(args);
+        // find the name end (the identifier immediately
+        // before <<<).
+        let mut k: int = j;
+        while k > 0 {
+            let c: str = substr(src, k - 1, 1);
+            if !is_alnum(c) && c != "_" { break; }
+            k = k - 1;
+        }
+        let name: str = substr(src, k, j - k);
+        if len(name) == 0
+            || !is_alpha(substr(name, 0, 1))
+            && substr(name, 0, 1) != "_" {
+            return Rewrite { ok: false, text: "",
+                err: "launch at offset " + itoa(j)
+                    + " has no kernel name" };
+        }
+        let end_cfg: int = find_sub_from(src, ">>>",
+                                         j + 3);
+        if end_cfg < 0 {
+            return Rewrite { ok: false, text: "",
+                err: "launch of " + name + " has no >>>" };
+        }
+        let cfg: str = substr(src, j + 3,
+                              end_cfg - (j + 3));
+        // cfg.count(",") must be exactly 1.
+        let mut commas: int = 0;
+        let mut comma_at: int = 0 - 1;
+        let mut ci: int = 0;
+        while ci < len(cfg) {
+            if substr(cfg, ci, 1) == "," {
+                commas = commas + 1;
+                comma_at = ci;
+            }
+            ci = ci + 1;
+        }
+        if commas != 1 {
+            return Rewrite { ok: false, text: "",
+                err: "launch of " + name
+                    + " needs exactly 'grid, block'"
+                    + " (1-D only in v1)" };
+        }
+        let grid: str = trim_ws(substr(cfg, 0,
+                                       comma_at));
+        let block: str = trim_ws(substr(cfg,
+            comma_at + 1, len(cfg) - comma_at - 1));
+        if len(grid) == 0 || len(block) == 0 {
+            return Rewrite { ok: false, text: "",
+                err: "launch of " + name
+                    + " has an empty grid/block" };
+        }
+        // The argument list follows the >>>.
+        let mut p: int = end_cfg + 3;
+        while p < n {
+            let c: str = substr(src, p, 1);
+            if c != " " && c != "\t" && c != "\r"
+                && c != "\n" {
+                break;
+            }
+            p = p + 1;
+        }
+        if p >= n || substr(src, p, 1) != "(" {
+            return Rewrite { ok: false, text: "",
+                err: "launch of " + name
+                    + " is not followed by (args)" };
+        }
+        let close: int = find_matching(src, p);
+        if close < 0 {
+            return Rewrite { ok: false, text: "",
+                err: "unbalanced ( in .cu text" };
+        }
+        let cargs: str = substr(src, p + 1,
+                                close - p - 1);
+        // The statement ends at the next ';'.
+        let semi: int = find_sub_from(src, ";", close);
+        if semi < 0 {
+            return Rewrite { ok: false, text: "",
+                err: "launch of " + name
+                    + " has no terminating ;" };
+        }
+        out = out + substr(src, i, k - i);
+        out = out
+            + "{ forge_dim3 _forge_g = {" + grid
+            + ", 1, 1};\n"
+            + "  forge_dim3 _forge_b = {" + block
+            + ", 1, 1};\n"
+            + "  for (unsigned _forge_bx = 0; "
+            + "_forge_bx < (unsigned)(" + grid
+            + "); ++_forge_bx)\n"
+            + "    for (unsigned _forge_tx = 0; "
+            + "_forge_tx < (unsigned)(" + block
+            + "); ++_forge_tx) {\n"
+            + "      blockIdx.x = _forge_bx; "
+            + "threadIdx.x = _forge_tx;\n"
+            + "      blockDim = _forge_b; "
+            + "gridDim = _forge_g;\n"
+            + "      " + name + "(" + cargs
+            + "); } }";
+        i = semi + 1;
+    }
+    return Rewrite { ok: true, text: out, err: "" };
+}
+
+fn help_text() -> str {
+    return "usage: simulate_cu.py [-h] [-o OUTPUT] [--no-run] [--keep-c] [--define DEFINE]\n"
+        + "                      cu\n"
+        + "\n"
+        + "simulate_cu.py — run an emitted .cu on the CPU via the stub runtime. Usage:\n"
+        + "python3 tools/simulate_cu.py <file.cu> [-o <binary>] [--run] [--define\n"
+        + "NAME=VALUE ...] [--no-run] [--keep-c] The local VM has no GPU and no nvcc, so\n"
+        + "an emitted .cu cannot be compiled directly. This tool: 1. Reads the .cu. 2.\n"
+        + "Rewrites each kernel launch name<<<blocks, threads>>>(args); into a serial\n"
+        + "loop over every thread in the grid: { forge_dim3 _g = {blocks, 1, 1};\n"
+        + "forge_dim3 _b = {threads, 1, 1}; for (unsigned _bx = 0; _bx < blocks; ++_bx)\n"
+        + "for (unsigned _tx = 0; _tx < threads; ++_tx) { blockIdx.x = _bx; threadIdx.x =\n"
+        + "_tx; blockDim = _b; gridDim = _g; name(args); } } (v1 kernels are 1-D: only .x\n"
+        + "is used. The rewrite handles <<<expr, expr>>> with balanced parentheses; a\n"
+        + "launch whose grid/block expressions contain <<< or a string is rejected.) 3.\n"
+        + "Prepends the stub header (tools/forge_cuda_stub.h, which defines\n"
+        + "threadIdx/blockIdx/blockDim/gridDim + the cuda* API as plain host calls) and a\n"
+        + "TU-local definition of those globals, replacing the `#include\n"
+        + "<cuda_runtime.h>` line. 4. Compiles with gcc -ffp-contract=off (matches nvcc\n"
+        + "-fmad=false: no fused multiply-add, so the simulated result is bit-exact vs\n"
+        + "the CPU reference — a fused op would change rounding and hide real bugs). 5.\n"
+        + "Runs the binary (unless --no-run) and prints its output. What a passing run\n"
+        + "proves: the emitted kernel logic computes the right values, in the right\n"
+        + "order, with the right copies. What it does NOT prove: that nvcc accepts the\n"
+        + ".cu, or that a real T4 executes it — that is the pending hardware gate on\n"
+        + "Kaggle (see ~/workspace/goals/qasida-on-gpu/PHASE1_LAUNCH.md).\n"
+        + "\n"
+        + "positional arguments:\n"
+        + "  cu                    .cu file emitted by qasida emit-cuda\n"
+        + "\n"
+        + "options:\n"
+        + "  -h, --help            show this help message and exit\n"
+        + "  -o OUTPUT, --output OUTPUT\n"
+        + "                        binary path (default: temp)\n"
+        + "  --no-run              compile only, do not run\n"
+        + "  --keep-c              print the rewritten C path\n"
+        + "  --define DEFINE       extra -D passed to gcc (repeatable)\n";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut tmp: str = "";
+    let mut user: [str] = [];
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            push(user, a);
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user, a);
+        }
+        i = i + 1;
+    }
+    let mut cu_path: str = "";
+    let mut out_path: str = "";
+    let mut run_it: bool = true;
+    let mut keep_c: bool = false;
+    let mut defines: [str] = [];
+    i = 0;
+    while i < len(user) {
+        let a: str = user[i];
+        if a == "-h" || a == "--help" {
+            print(help_text());
+            return 0;
+        } else if a == "-o" || a == "--output" {
+            if i + 1 >= len(user) {
+                eprintln("simulate_cu.py: error: "
+                    + "argument -o/--output: expected "
+                    + "one argument");
+                return 2;
+            }
+            out_path = user[i + 1];
+            i = i + 1;
+        } else if starts_with(a, "--output=") {
+            out_path = substr(a, 9, len(a) - 9);
+        } else if a == "--no-run" {
+            run_it = false;
+        } else if a == "--keep-c" {
+            keep_c = true;
+        } else if a == "--define" {
+            if i + 1 >= len(user) {
+                eprintln("simulate_cu.py: error: "
+                    + "argument --define: expected one "
+                    + "argument");
+                return 2;
+            }
+            push(defines, user[i + 1]);
+            i = i + 1;
+        } else if starts_with(a, "--define=") {
+            push(defines, substr(a, 9, len(a) - 9));
+        } else if starts_with(a, "-") && a != "-" {
+            eprintln("simulate_cu.py: error: "
+                + "unrecognized arguments: " + a);
+            return 2;
+        } else if cu_path == "" {
+            cu_path = a;
+        } else {
+            eprintln("simulate_cu.py: error: "
+                + "unrecognized arguments: " + a);
+            return 2;
+        }
+        i = i + 1;
+    }
+    if cu_path == "" {
+        eprintln("simulate_cu.py: error: the "
+            + "following arguments are required: cu");
+        return 2;
+    }
+    if !file_exists(cu_path) || is_dir(cu_path) {
+        eprintln("simulate_cu: cannot read " + cu_path);
+        return 1;
+    }
+    let src0: str = read_file(cu_path);
+    let inc: str = "#include <cuda_runtime.h>";
+    let at: int = find_sub_from(src0, inc, 0);
+    if at < 0 {
+        eprintln("ValueError: " + cu_path
+            + " does not include <cuda_runtime.h>");
+        return 1;
+    }
+    let globals: str =
+        "forge_dim3 threadIdx = {0, 0, 0};\n"
+        + "forge_dim3 blockIdx = {0, 0, 0};\n"
+        + "forge_dim3 blockDim = {0, 0, 0};\n"
+        + "forge_dim3 gridDim = {0, 0, 0};\n";
+    let src1: str = substr(src0, 0, at)
+        + "#include \"forge_cuda_stub.h\"\n" + globals
+        + substr(src0, at + len(inc),
+                 len(src0) - at - len(inc));
+    let rw: Rewrite = rewrite_launches(src1);
+    if !rw.ok {
+        eprintln("ValueError: " + rw.err);
+        return 1;
+    }
+    let work: str = tmp + ".simcu";
+    let made: int = run_command("mkdir -p "
+        + shell_quote(work));
+    if made != 0 {
+        eprintln("simulate_cu: cannot create " + work);
+        return 1;
+    }
+    let c_path: str = work + "/sim.c";
+    if !write_file(c_path, rw.text) {
+        eprintln("simulate_cu: cannot write " + c_path);
+        return 1;
+    }
+    let mut binary: str = out_path;
+    if binary == "" { binary = work + "/sim"; }
+    let tool_dir: str = root + "/tools";
+    let mut cmd: str = "gcc -O2 -ffp-contract=off "
+        + "-std=c11 -I " + shell_quote(tool_dir)
+        + " " + shell_quote(c_path)
+        + " -o " + shell_quote(binary) + " -lm";
+    let mut di: int = 0;
+    while di < len(defines) {
+        cmd = cmd + " -D " + shell_quote(defines[di]);
+        di = di + 1;
+    }
+    let rc: int = run_command(cmd + " > "
+        + shell_quote(tmp + ".out") + " 2> "
+        + shell_quote(tmp + ".err"));
+    if rc != 0 {
+        let shown: int = run_command("cat "
+            + shell_quote(tmp + ".out") + "; cat "
+            + shell_quote(tmp + ".err") + " >&2");
+        if shown != 0 { let unused: int = 0; }
+        eprintln("gcc failed to compile the simulated "
+            + ".cu (exit " + itoa(rc) + ")");
+        return 1;
+    }
+    if keep_c {
+        println("simulated C kept at " + c_path);
+    }
+    if run_it {
+        // A bare name would be a PATH lookup; the
+        // original exec'd the path as given.
+        let mut exec_path: str = binary;
+        if find_sub_from(binary, "/", 0) < 0 {
+            exec_path = "./" + binary;
+        }
+        let rrc: int = run_command(shell_quote(exec_path)
+            + " > " + shell_quote(tmp + ".out")
+            + " 2> " + shell_quote(tmp + ".err"));
+        let shown2: int = run_command("cat "
+            + shell_quote(tmp + ".out") + "; cat "
+            + shell_quote(tmp + ".err") + " >&2");
+        if shown2 != 0 { let unused: int = 0; }
+        return rrc;
+    }
+    return 0;
+}

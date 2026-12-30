@@ -1,7 +1,8 @@
 """Own test: tools/ Qasida migration parity.
 
 gen_font, simulate_cuda, rebase_soc2, read_coredump,
-make_static_registry, gen_specs, check_stdlib, and
+make_static_registry, gen_specs, check_stdlib,
+bootstrap_check, bench_compile, simulate_cu, and
 complexity_ratchet are
 implemented in Qasida (forge_lang/tools_qasida/*.fg);
 the tools/*.py files are thin launchers (the named
@@ -33,7 +34,8 @@ FAIL = 0
 TOOLS = ["gen_font", "simulate_cuda", "rebase_soc2",
          "read_coredump", "make_static_registry",
          "gen_specs", "check_stdlib",
-         "complexity_ratchet"]
+         "bootstrap_check", "bench_compile",
+         "simulate_cu", "complexity_ratchet"]
 
 # sha256 of the pre-migration `python3 tools/gen_font.py`
 # stdout (1463 lines, 17805 bytes).
@@ -86,6 +88,9 @@ def main():
         "complexity_ratchet": "is too complex",
         "gen_specs": "specs drift",
         "check_stdlib": "stdlib check:",
+        "bootstrap_check": "examples/hello2.fg",
+        "bench_compile": "total timed runs",
+        "simulate_cu": "_forge_g",
     }
     for name in TOOLS:
         with open(os.path.join(REPO, "tools", name + ".py"),
@@ -478,6 +483,114 @@ def main():
               r.returncode == 0
               and r.stdout == "stdlib check: 2/2 passed\n",
               f"rc={r.returncode} out={r.stdout!r}")
+
+        # bootstrap_check / bench_compile /
+        # simulate_cu: exact help text (argparse
+        # output pinned), simulate_cu exact run and
+        # error shapes, bench_compile machine/table/
+        # JSON shape on a one-cell run (timings and
+        # load vary, so shape not bytes), and exact
+        # missing-program failure. The full bootstrap
+        # corpus comparison is CI's own step
+        # (tools/bootstrap_check.py); here its help
+        # and usage-error shapes are pinned.
+        r = run_tool("bootstrap_check", ["--help"])
+        check("bootstrap_check help exact",
+              r.returncode == 0 and r.stdout == (
+                  "usage: bootstrap_check.py [-h] "
+                  "[--rebuild] [--keep-c KEEP_C]\n\n"
+                  "Bootstrap parity check\n\noptions:\n"
+                  "  -h, --help       show this help "
+                  "message and exit\n"
+                  "  --rebuild        rebuild the "
+                  "hosted binary first (release step)\n"
+                  "  --keep-c KEEP_C  keep emitted C "
+                  "files in DIR for inspection\n"),
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_tool("bootstrap_check", ["--bogus"])
+        check("bootstrap_check usage exit 2",
+              r.returncode == 2
+              and "unrecognized arguments: --bogus"
+                  in r.stderr,
+              f"rc={r.returncode} err={r.stderr!r}")
+        cu = os.path.join(td, "fixture.cu")
+        with open(cu, "w", encoding="utf-8") as f:
+            f.write(
+                "#include <cuda_runtime.h>\n"
+                "#include <stdio.h>\n"
+                "__global__ void add_kernel(float* x, "
+                "float v) { int i = threadIdx.x + "
+                "blockIdx.x * blockDim.x; "
+                "x[i] = x[i] + v; }\n"
+                "int main() { float x[4] = "
+                "{1.0f, 2.0f, 3.0f, 4.0f}; "
+                "float* d = x; "
+                "add_kernel<<<2, 2>>>(d, 10.0f); "
+                "printf(\"%g %g %g %g\\n\", x[0], "
+                "x[1], x[2], x[3]); return 0; }\n")
+        r = run_tool("simulate_cu", [cu])
+        check("simulate_cu exact output",
+              r.returncode == 0
+              and r.stdout == "11 12 13 14\n"
+              and r.stderr == "",
+              f"rc={r.returncode} out={r.stdout!r} "
+              f"err={r.stderr[:200]!r}")
+        bad_cu = os.path.join(td, "bad.cu")
+        with open(bad_cu, "w", encoding="utf-8") as f:
+            f.write("#include <stdio.h>\n"
+                    "int main() { return 0; }\n")
+        r = run_tool("simulate_cu", [bad_cu])
+        check("simulate_cu missing include rejected",
+              r.returncode == 1 and r.stderr == (
+                  f"ValueError: {bad_cu} does not "
+                  "include <cuda_runtime.h>\n"),
+              f"rc={r.returncode} err={r.stderr!r}")
+        r = run_tool("simulate_cu", [])
+        check("simulate_cu usage exit 2",
+              r.returncode == 2
+              and "arguments are required: cu"
+                  in r.stderr,
+              f"rc={r.returncode} err={r.stderr!r}")
+        r = run_tool("bench_compile",
+                     ["--programs", "nope.fg"])
+        check("bench_compile missing program exact",
+              r.returncode == 1
+              and r.stderr == "missing program: "
+                  "nope.fg\n",
+              f"rc={r.returncode} err={r.stderr!r}")
+        bench_json = os.path.join(td, "bench.json")
+        r = run_tool("bench_compile",
+                     ["--reps", "1", "--programs",
+                      "examples/hello2.fg", "--modes",
+                      "check", "--compilers", "hosted",
+                      "--json", bench_json])
+        bench_doc = {}
+        if os.path.isfile(bench_json):
+            with open(bench_json, encoding="utf-8") as f:
+                bench_doc = json.load(f)
+        check("bench_compile one-cell shape",
+              r.returncode == 0
+              and r.stdout.startswith("machine: {")
+              and "\ncells: 2  reps: 1  total timed "
+                  "runs: 2\n" in r.stdout
+              and "| examples/hello2.fg | hosted | "
+                  "check | cold |" in r.stdout
+              and "| examples/hello2.fg | hosted | "
+                  "check | warm |" in r.stdout
+              and list(bench_doc.get("machine", {}))
+                  == ["platform", "python", "nproc",
+                      "mem_total_kb", "loadavg", "cc"]
+              and bench_doc.get("reps") == 1
+              and [row["cache"]
+                   for row in bench_doc.get("rows", [])]
+                  == ["cold", "warm"]
+              and all(row["n"] == 1
+                      and row["median_s"]
+                          == row["samples_s"][0]
+                      for row in bench_doc["rows"])
+              and bench_doc.get("failures") == [],
+              f"rc={r.returncode} out={r.stdout!r} "
+              f"doc={bench_doc!r}")
 
         # Qasida-side parity program.
         bin_dir = os.path.join(td, "bin")

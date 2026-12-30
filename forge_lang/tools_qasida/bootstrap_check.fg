@@ -1,0 +1,729 @@
+// tools/bootstrap_check.py, in Qasida: bootstrap
+// parity check (audit item E): the Python compiler and
+// the hosted compiler must emit byte-identical C for
+// the same programs. The hosted binary embeds the C
+// runtime header (and its own codegen) at build time,
+// so ANY change to forge_lang/runtime/*.h or to the
+// emitter changes Python output immediately but hosted
+// output only after the binary is rebuilt — this check
+// is the tripwire that forces the rebuild.
+//
+// Default mode (CI): emit the 7-program corpus with the
+// Python compiler (`forge.py --python emit`) and with
+// the SHIPPED hosted binary (`forge.py emit`),
+// byte-compare each. No rebuild; a mismatch means "the
+// hosted binary is stale — rebuild it" (see --rebuild).
+//
+//   --rebuild: rebuild the hosted binary first
+//     (`forge.py --python emit
+//     examples/selfhost_cli.fg`, then cc -O1 over split
+//     translation units — -O2 OOM-kills on a 6 GB
+//     machine, per the 2.4.0 release notes), install it
+//     at bin/qasida-hosted and
+//     forge_lang/bin/qasida-hosted (byte-identical
+//     copies), then run the emit comparison. This is a
+//     release-time step, not a CI step: it takes ~20
+//     minutes and needs a quiet tree.
+//
+// The 7-program corpus is explicit here (it was never
+// recorded anywhere else): hello2 (arrays/loops/
+// floats), weak_demo (weak refs), scope_demo
+// (spawn/scope), fib_demo (recursion), strings_demo
+// (strings), generic_enums_demo (generic enums),
+// zipenum_demo (enums).
+//
+// The Python side (tools/bootstrap_check.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap launcher
+// and forwards the values Qasida cannot read itself
+// (repo root, cwd, the Python interpreter, a scratch
+// file, cpu count, $QASIDA_REBUILD_JOBS, the system
+// temp dir) plus argv. Corpus, emit comparison,
+// split-TU rebuild, and reporting live here.
+//
+// Usage:
+//   python3 tools/bootstrap_check.py [--rebuild]
+//       [--keep-c DIR]
+// Exit 0 when all 7 programs are byte-identical, 1
+// otherwise.
+//
+// Internal argv (from the launcher):
+//   bootstrap_check --root DIR --cwd DIR --python PY
+//       --tmp FILE --nproc N --jobs-env V
+//       --tempdir DIR -- [user argv...]
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn find_sub_from(s: str, sub: str, start: int) -> int {
+    if len(sub) == 0 { return start; }
+    let mut i: int = start;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn contains(s: str, sub: str) -> bool {
+    return find_sub_from(s, sub, 0) >= 0;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+// Unicode codepoint count of a file (Python len(str)
+// on the utf-8-decoded text; Qasida len() is bytes).
+fn char_count_file(path: str) -> int {
+    let bytes: [int] = read_bytes(path);
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i < len(bytes) {
+        let b: int = bytes[i];
+        if b < 128 || b >= 192 { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+// Last `count` codepoints of a file (Python
+// text[-count:] on the decoded text).
+fn tail_chars_file(path: str, count: int) -> str {
+    if !file_exists(path) { return ""; }
+    let bytes: [int] = read_bytes(path);
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(bytes) {
+        let b: int = bytes[i];
+        if b < 128 || b >= 192 { total = total + 1; }
+        i = i + 1;
+    }
+    if total <= count { return read_file(path); }
+    let skip: int = total - count;
+    let mut seen: int = 0;
+    i = 0;
+    while i < len(bytes) {
+        let b: int = bytes[i];
+        if b < 128 || b >= 192 {
+            if seen == skip { break; }
+            seen = seen + 1;
+        }
+        i = i + 1;
+    }
+    let text: str = read_file(path);
+    return substr(text, i, len(text) - i);
+}
+
+fn rstrip_ws(s: str) -> str {
+    let mut b: int = len(s);
+    while b > 0 {
+        let c: str = substr(s, b - 1, 1);
+        if c != " " && c != "\t" && c != "\r"
+            && c != "\n" {
+            break;
+        }
+        b = b - 1;
+    }
+    return substr(s, 0, b);
+}
+
+// Lines with their "\n" kept (Python splitlines
+// (keepends=True) for "\n"-only text).
+fn lines_keepends(s: str) -> [str] {
+    let mut out: [str] = [];
+    let mut start: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        if substr(s, i, 1) == "\n" {
+            push(out, substr(s, start, i - start + 1));
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    if start < len(s) {
+        push(out, substr(s, start, len(s) - start));
+    }
+    return out;
+}
+
+// Effective splitlines() length of split(s, "\n").
+fn splitlines_len(parts: [str], whole: str) -> int {
+    if len(whole) == 0 { return 0; }
+    let mut n: int = len(parts);
+    if ends_with(whole, "\n") { n = n - 1; }
+    return n;
+}
+
+fn emit(root: str, python: str, program: str,
+        use_python: bool, out_path: str,
+        err_path: str) -> int {
+    // `emit` prints the C to stdout (no -o flag).
+    let mut cmd: str = "cd " + shell_quote(root)
+        + " && " + shell_quote(python) + " "
+        + shell_quote(join_path(root, "forge.py"));
+    if use_python { cmd = cmd + " --python"; }
+    cmd = cmd + " emit " + shell_quote(program)
+        + " > " + shell_quote(out_path)
+        + " 2> " + shell_quote(err_path);
+    return run_command(cmd);
+}
+
+struct CcResult {
+    rc: int;
+    err_path: str;
+}
+
+// Split monolithic emitted C into balanced TUs and
+// compile with -O1. TU count is decoupled from worker
+// count: at least 8 smaller TUs, so a low worker cap
+// (memory) still gets small translation units instead
+// of 2 huge ones that OOM cc -O1 on a 6 GB machine
+// (28 Dec 2026 rebuild). TU packing sizes are byte
+// counts here (the Python original counted characters;
+// packing only balances the bins).
+fn parallel_build_hosted(c_path: str, out_bin: str,
+                         jobs: int, tmp: str)
+    -> CcResult {
+    let text: str = read_file(c_path);
+    let lines: [str] = lines_keepends(text);
+    let mut scan_from: int = 6000;
+    if len(lines) < scan_from {
+        scan_from = len(lines);
+    }
+    let mut split_idx: int = 0 - 1;
+    let mut i: int = scan_from;
+    while i < len(lines) {
+        let ln: str = lines[i];
+        if len(ln) > 0 {
+            let c0: str = substr(ln, 0, 1);
+            if c0 != " " && c0 != "\t" && c0 != "}"
+                && c0 != "#" && c0 != "/" && c0 != "*"
+                && !starts_with(ln, "static ")
+                && ends_with(ln, "{\n")
+                && contains(ln, "(") {
+                split_idx = i;
+                break;
+            }
+        }
+        i = i + 1;
+    }
+    if split_idx < 0 {
+        let ep: str = tmp + ".err";
+        let wrote: bool = write_file(ep,
+            "no split point found in emitted C\n");
+        if !wrote { let unused: int = 0; }
+        return CcResult { rc: 1, err_path: ep };
+    }
+    let td: str = tmp + ".tu";
+    let made: int = run_command("rm -rf "
+        + shell_quote(td) + " && mkdir -p "
+        + shell_quote(td));
+    if made != 0 {
+        return CcResult { rc: made,
+                          err_path: tmp + ".err" };
+    }
+    let mut hdr: str = "";
+    i = 0;
+    while i < split_idx {
+        let ln: str = lines[i];
+        let mut transformed: bool = false;
+        if starts_with(ln, "static ")
+            && !starts_with(ln, "static inline")
+            && contains(ln, ";")
+            && (contains(ln, "=")
+                || contains(ln, "[")) {
+            let eq: int = find_sub_from(ln, "=", 0);
+            let mut before_eq: str = ln;
+            if eq >= 0 {
+                before_eq = substr(ln, 0, eq);
+            }
+            if !contains(before_eq, "(") {
+                let mut decl: str = "";
+                if eq >= 0 {
+                    decl = rstrip_ws(before_eq);
+                } else {
+                    decl = rstrip_ws(ln);
+                    while ends_with(decl, ";") {
+                        decl = substr(decl, 0,
+                                      len(decl) - 1);
+                    }
+                }
+                // decl.replace("static ", "extern ", 1)
+                let at: int = find_sub_from(decl,
+                                            "static ",
+                                            0);
+                if at >= 0 {
+                    decl = substr(decl, 0, at)
+                        + "extern "
+                        + substr(decl, at + 7,
+                                 len(decl) - at - 7);
+                }
+                decl = decl + ";\n";
+                // defn = ln.replace("static ", "", 1)
+                let dat: int = find_sub_from(ln,
+                                             "static ",
+                                             0);
+                let mut defn: str = ln;
+                if dat >= 0 {
+                    defn = substr(ln, 0, dat)
+                        + substr(ln, dat + 7,
+                                 len(ln) - dat - 7);
+                }
+                hdr = hdr + "#ifdef FORGE_DEFINE_GLOBALS\n"
+                    + defn + "#else\n" + decl + "#endif\n";
+                transformed = true;
+            }
+        }
+        if !transformed { hdr = hdr + ln; }
+        i = i + 1;
+    }
+    let hw: bool = write_file(td + "/common.h", hdr);
+    if !hw { let unused: int = 0; }
+    let mut chunks: [str] = [];
+    let mut cur: str = "";
+    i = split_idx;
+    while i < len(lines) {
+        let ln: str = lines[i];
+        if len(cur) > 0 && len(ln) > 0 {
+            let c0: str = substr(ln, 0, 1);
+            if c0 != " " && c0 != "\t" && c0 != "}"
+                && c0 != "#" && c0 != "/" && c0 != "*"
+                && !starts_with(ln, "static ")
+                && ends_with(ln, "{\n")
+                && contains(ln, "(") {
+                push(chunks, cur);
+                cur = "";
+            }
+        }
+        cur = cur + ln;
+        i = i + 1;
+    }
+    if len(cur) > 0 { push(chunks, cur); }
+    let mut n_tu: int = jobs * 2;
+    if n_tu < 8 { n_tu = 8; }
+    // Rank chunks by size descending (stable).
+    let mut ranked: [int] = [];
+    i = 0;
+    while i < len(chunks) {
+        push(ranked, i);
+        i = i + 1;
+    }
+    i = 1;
+    while i < len(ranked) {
+        let key: int = ranked[i];
+        let mut j: int = i - 1;
+        while j >= 0
+            && len(chunks[ranked[j]]) < len(chunks[key]) {
+            ranked[j + 1] = ranked[j];
+            j = j - 1;
+        }
+        ranked[j + 1] = key;
+        i = i + 1;
+    }
+    let mut bins: [str] = [];
+    let mut sizes: [int] = [];
+    i = 0;
+    while i < n_tu {
+        push(bins, "");
+        push(sizes, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(ranked) {
+        let chunk: str = chunks[ranked[i]];
+        let mut k: int = 0;
+        let mut best: int = 0;
+        while k < n_tu {
+            if sizes[k] < sizes[best] { best = k; }
+            k = k + 1;
+        }
+        bins[best] = bins[best] + chunk;
+        sizes[best] = sizes[best] + len(chunk);
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_tu {
+        let tp: str = td + "/tu_" + itoa(i) + ".c";
+        let tw: bool = write_file(tp,
+            "#include \"common.h\"\n" + bins[i]);
+        if !tw { let unused: int = 0; }
+        i = i + 1;
+    }
+    // Compile in parallel batches of `jobs` workers,
+    // each recording its exit code and stderr.
+    let mut base: int = 0;
+    while base < n_tu {
+        let mut cmd: str = "";
+        let mut k: int = base;
+        while k < n_tu && k < base + jobs {
+            let tp: str = td + "/tu_" + itoa(k) + ".c";
+            let op: str = td + "/tu_" + itoa(k) + ".o";
+            let mut cc: str = "cc -O1 -std=gnu11 "
+                + "-pthread -I" + shell_quote(td);
+            if k == 0 {
+                cc = cc + " -DFORGE_DEFINE_GLOBALS";
+            }
+            cc = cc + " -c " + shell_quote(tp)
+                + " -o " + shell_quote(op);
+            cmd = cmd + "(" + cc + " > "
+                + shell_quote(td + "/tu_" + itoa(k)
+                              + ".out")
+                + " 2> "
+                + shell_quote(td + "/tu_" + itoa(k)
+                              + ".err")
+                + "; echo $? > "
+                + shell_quote(td + "/tu_" + itoa(k)
+                              + ".rc")
+                + ") & ";
+            k = k + 1;
+        }
+        cmd = cmd + "wait";
+        let wrc: int = run_command(cmd);
+        if wrc != 0 { let unused: int = 0; }
+        base = base + jobs;
+    }
+    i = 0;
+    while i < n_tu {
+        let rc_path: str = td + "/tu_" + itoa(i)
+            + ".rc";
+        let mut rc: int = 1;
+        if file_exists(rc_path) {
+            rc = parse_int(rstrip_ws(
+                read_file(rc_path)));
+        }
+        if rc != 0 {
+            // Keep the failing stderr, drop the TU dir
+            // (the original's TemporaryDirectory).
+            let keep: int = run_command("cp "
+                + shell_quote(td + "/tu_" + itoa(i)
+                              + ".err")
+                + " " + shell_quote(tmp + ".err")
+                + "; rm -rf " + shell_quote(td));
+            if keep != 0 { let unused: int = 0; }
+            return CcResult { rc: rc,
+                              err_path: tmp + ".err" };
+        }
+        i = i + 1;
+    }
+    let mut link: str = "cc -O1 -std=gnu11 -pthread -o "
+        + shell_quote(out_bin);
+    i = 0;
+    while i < n_tu {
+        link = link + " "
+            + shell_quote(td + "/tu_" + itoa(i) + ".o");
+        i = i + 1;
+    }
+    link = link + " -lm -lssl -lcrypto";
+    let lsh: int = run_command(link + " > "
+        + shell_quote(tmp + ".out") + " 2> "
+        + shell_quote(tmp + ".err")
+        + "; echo $? > " + shell_quote(tmp + ".rc")
+        + "; rm -rf " + shell_quote(td));
+    if lsh != 0 { let unused: int = 0; }
+    let mut lrc: int = 1;
+    if file_exists(tmp + ".rc") {
+        lrc = parse_int(rstrip_ws(
+            read_file(tmp + ".rc")));
+    }
+    if lrc != 0 {
+        return CcResult { rc: lrc,
+                          err_path: tmp + ".err" };
+    }
+    return CcResult { rc: 0, err_path: tmp + ".err" };
+}
+
+fn rebuild(root: str, python: str, tmp: str,
+           nproc: int, jobs_env: str,
+           tempdir: str) -> bool {
+    println("rebuilding hosted binary from "
+        + "examples/selfhost_cli.fg ...");
+    let c_path: str = join_path(tempdir,
+                                "qasida-hosted.c");
+    let rc: int = emit(root, python,
+                       "examples/selfhost_cli.fg",
+                       true, c_path, tmp + ".err");
+    if rc != 0 {
+        print("FAIL: emit selfhost_cli.fg:\n"
+            + tail_chars_file(tmp + ".err", 2000)
+            + "\n");
+        return false;
+    }
+    // Parallel split-TU -O1 build. QASIDA_REBUILD_JOBS
+    // caps parallel cc: 4x -O1 OOM-kills on a 6 GB
+    // machine (28 Dec 2026 rebuild). Always the
+    // split-TU build, even at jobs=1: the monolithic
+    // single-TU cc -O1 needs ~3 GB and OOMs beside
+    // other work.
+    let mut jobs: int = parse_int(jobs_env);
+    if jobs == 0 && jobs_env != "0" { jobs = 4; }
+    if jobs > 4 { jobs = 4; }
+    if jobs > nproc && nproc > 0 { jobs = nproc; }
+    if jobs < 1 { jobs = 1; }
+    let hosted_bin: str = join_path(
+        join_path(root, "bin"), "qasida-hosted");
+    let wheel_bin: str = join_path(join_path(
+        join_path(root, "forge_lang"), "bin"),
+        "qasida-hosted");
+    let cc: CcResult = parallel_build_hosted(
+        c_path, hosted_bin, jobs, tmp);
+    if cc.rc != 0 {
+        print("FAIL: cc -O1 hosted binary:\n"
+            + tail_chars_file(cc.err_path, 2000)
+            + "\n");
+        return false;
+    }
+    let cp: int = run_command("cp "
+        + shell_quote(hosted_bin) + " "
+        + shell_quote(wheel_bin)
+        + " && rm -rf /tmp/qasida_cache");
+    if cp != 0 {
+        print("FAIL: cc -O1 hosted binary:\n"
+            + tail_chars_file(tmp + ".err", 2000)
+            + "\n");
+        return false;
+    }
+    println("hosted binary rebuilt and installed at "
+        + "bin/ and forge_lang/bin/ (cleared "
+        + "/tmp/qasida_cache)");
+    return true;
+}
+
+fn help_text() -> str {
+    return "usage: bootstrap_check.py [-h] [--rebuild] [--keep-c KEEP_C]\n"
+        + "\n"
+        + "Bootstrap parity check\n"
+        + "\n"
+        + "options:\n"
+        + "  -h, --help       show this help message and exit\n"
+        + "  --rebuild        rebuild the hosted binary first (release step)\n"
+        + "  --keep-c KEEP_C  keep emitted C files in DIR for inspection\n";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut cwd: str = "";
+    let mut python: str = "";
+    let mut tmp: str = "";
+    let mut nproc: int = 1;
+    let mut jobs_env: str = "4";
+    let mut tempdir: str = "/tmp";
+    let mut user: [str] = [];
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            push(user, a);
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python" && i + 1 < len(argv) {
+            python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else if a == "--nproc" && i + 1 < len(argv) {
+            nproc = parse_int(argv[i + 1]);
+            i = i + 1;
+        } else if a == "--jobs-env"
+            && i + 1 < len(argv) {
+            jobs_env = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tempdir"
+            && i + 1 < len(argv) {
+            tempdir = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user, a);
+        }
+        i = i + 1;
+    }
+    let mut do_rebuild: bool = false;
+    let mut keep_c: str = "";
+    i = 0;
+    while i < len(user) {
+        let a: str = user[i];
+        if a == "-h" || a == "--help" {
+            print(help_text());
+            return 0;
+        } else if a == "--rebuild" {
+            do_rebuild = true;
+        } else if a == "--keep-c" {
+            if i + 1 >= len(user) {
+                eprintln("bootstrap_check.py: error: "
+                    + "argument --keep-c: expected one "
+                    + "argument");
+                return 2;
+            }
+            keep_c = user[i + 1];
+            i = i + 1;
+        } else if starts_with(a, "--keep-c=") {
+            keep_c = substr(a, 9, len(a) - 9);
+        } else {
+            eprintln("bootstrap_check.py: error: "
+                + "unrecognized arguments: " + a);
+            return 2;
+        }
+        i = i + 1;
+    }
+    if do_rebuild
+        && !rebuild(root, python, tmp, nproc,
+                    jobs_env, tempdir) {
+        return 1;
+    }
+    let hosted_bin: str = join_path(
+        join_path(root, "bin"), "qasida-hosted");
+    if !file_exists(hosted_bin) || is_dir(hosted_bin) {
+        println("FAIL: hosted binary missing at "
+            + hosted_bin);
+        return 1;
+    }
+    let mut td: str = tmp + ".work";
+    if keep_c != "" {
+        td = keep_c;
+        if !starts_with(td, "/") && cwd != "" {
+            td = join_path(cwd, td);
+        }
+    }
+    let made: int = run_command("mkdir -p "
+        + shell_quote(td));
+    if made != 0 {
+        eprintln("bootstrap_check: cannot create "
+            + td);
+        return 1;
+    }
+    let corpus: [str] = [
+        "examples/hello2.fg",
+        "examples/weak_demo.fg",
+        "examples/scope_demo.fg",
+        "examples/fib_demo.fg",
+        "examples/strings_demo.fg",
+        "examples/generic_enums_demo.fg",
+        "examples/zipenum_demo.fg",
+    ];
+    let mut failures: [str] = [];
+    let mut ci: int = 0;
+    while ci < len(corpus) {
+        let prog: str = corpus[ci];
+        // basename without the .fg suffix
+        let mut base: str = prog;
+        let slash: int = find_sub_from(prog, "/", 0);
+        if slash >= 0 {
+            base = substr(prog, slash + 1,
+                          len(prog) - slash - 1);
+        }
+        if ends_with(base, ".fg") {
+            base = substr(base, 0, len(base) - 3);
+        }
+        let py_c: str = join_path(td, base + ".py.c");
+        let ho_c: str = join_path(td, base + ".ho.c");
+        let rp: int = emit(root, python, prog, true,
+                           py_c, tmp + ".err");
+        if rp != 0 {
+            push(failures, prog
+                + ": python emit failed: "
+                + tail_chars_file(tmp + ".err", 500));
+            println("  FAIL " + prog
+                + ": python emit failed");
+            ci = ci + 1;
+            continue;
+        }
+        let rh: int = emit(root, python, prog, false,
+                           ho_c, tmp + ".err");
+        if rh != 0 {
+            push(failures, prog
+                + ": hosted emit failed: "
+                + tail_chars_file(tmp + ".err", 500));
+            println("  FAIL " + prog
+                + ": hosted emit failed");
+            ci = ci + 1;
+            continue;
+        }
+        let py: str = read_file(py_c);
+        let ho: str = read_file(ho_c);
+        if py == ho {
+            println("  PASS " + prog + " ("
+                + itoa(char_count_file(py_c))
+                + " bytes, identical)");
+        } else {
+            // Report the first differing line.
+            let pl: [str] = split(py, "\n");
+            let hl: [str] = split(ho, "\n");
+            let pn: int = splitlines_len(pl, py);
+            let hn: int = splitlines_len(hl, ho);
+            let mut first: int = pn;
+            if hn < first { first = hn; }
+            let mut li: int = 0;
+            while li < pn && li < hn {
+                if pl[li] != hl[li] {
+                    first = li;
+                    break;
+                }
+                li = li + 1;
+            }
+            push(failures, prog
+                + ": emit differs at line "
+                + itoa(first + 1));
+            println("  FAIL " + prog
+                + ": emit differs at line "
+                + itoa(first + 1) + " (python "
+                + itoa(char_count_file(py_c))
+                + " bytes, hosted "
+                + itoa(char_count_file(ho_c))
+                + " bytes)");
+        }
+        ci = ci + 1;
+    }
+    if len(failures) > 0 {
+        println("FAIL: bootstrap parity "
+            + itoa(len(corpus) - len(failures)) + "/"
+            + itoa(len(corpus)) + " identical");
+        let mut fi: int = 0;
+        while fi < len(failures) {
+            println("  - " + failures[fi]);
+            fi = fi + 1;
+        }
+        println("If the only difference is the runtime "
+            + "header, the hosted binary is stale: "
+            + "re-run with --rebuild.");
+        return 1;
+    }
+    println("PASS: bootstrap emit "
+        + itoa(len(corpus)) + "/" + itoa(len(corpus))
+        + " byte-identical");
+    return 0;
+}
