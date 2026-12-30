@@ -40,7 +40,7 @@ fn amap_hash(key: str, nbuckets: int) -> int {
     return h % nbuckets;
 }
 
-fn amap_new(alloc: Allocator, nbuckets: int) -> AMap {
+fn amap_new(mut alloc: Allocator, nbuckets: int) -> AMap {
     let mut heads: [int] = [];
     let mut i: int = 0;
     while i < nbuckets {
@@ -81,7 +81,7 @@ fn amap_allocator_next(m: AMap) -> int {
     return m.alloc.next;
 }
 
-fn amap_put(m: AMap, key: str, val: int) -> (bool, AMap) {
+fn amap_put(mut m: AMap, key: str, val: int) -> (bool, AMap) {
     let mut mm: AMap = m;
     let found: int = amap_find(mm, key);
     if found != 0 - 1 {
@@ -107,7 +107,7 @@ fn amap_put(m: AMap, key: str, val: int) -> (bool, AMap) {
     return (true, mm);
 }
 
-fn amap_remove(m: AMap, key: str) -> (bool, AMap) {
+fn amap_remove(mut m: AMap, key: str) -> (bool, AMap) {
     let mut mm: AMap = m;
     let b: int = amap_hash(key, mm.nbuckets);
     let mut idx: int = mm.heads[b];
@@ -119,7 +119,8 @@ fn amap_remove(m: AMap, key: str) -> (bool, AMap) {
             } else {
                 mm.nexts[prev] = mm.nexts[idx];
             }
-            mm.alloc = allocator_free(mm.alloc, mm.addrs[idx]);
+            let addr: int = mm.addrs[idx];
+            mm.alloc = allocator_free(mm.alloc, addr);
             mm.addrs[idx] = 0 - 1;
             mm.count = mm.count - 1;
             return (true, mm);
