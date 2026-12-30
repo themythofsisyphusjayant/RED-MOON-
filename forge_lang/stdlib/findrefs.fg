@@ -15,7 +15,7 @@ fn fr_new() -> FindRefs {
     return FindRefs { names: [], locs: [] };
 }
 
-fn fr_add(r: FindRefs, name: str, loc: str) -> FindRefs {
+fn fr_add(mut r: FindRefs, name: str, loc: str) -> FindRefs {
     let mut m: FindRefs = r;
     push(m.names, name);
     push(m.locs, loc);
