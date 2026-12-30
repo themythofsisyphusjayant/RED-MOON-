@@ -27,7 +27,7 @@ fn cl_new() -> ClLayout {
     return ClLayout { fields: [], offsets: [], size: 0, max_align: 1 };
 }
 
-fn cl_add(l: ClLayout, name: str, size: int, align: int) -> ClLayout {
+fn cl_add(mut l: ClLayout, name: str, size: int, align: int) -> ClLayout {
     let mut m: ClLayout = l;
     let off: int = cl_align_up(m.size, align);
     push(m.fields, ClField { name: name, size: size, align: align });
