@@ -59,9 +59,13 @@ teju 5 3.14159 true
 
 `let` is immutable; `let mut` is mutable. A plain array
 parameter is readonly inside the callee — declare
-`mut xs: [int]` to write through it, or `copy_arr(xs)`
-(stdlib `copy.fg`) for a mutable local copy before
-assigning to it. There is no null and no implicit conversion:
+`mut xs: [int]` for a true inout parameter: `push`, field
+writes, and rebinding inside the callee are caller-visible.
+A non-place argument's write-back is discarded, closures
+capture by value, and there is no `mut self` or `mut` on
+extern functions, lambdas, or function values. Or use
+`copy_arr(xs)` (stdlib `copy.fg`) for a mutable local copy
+before assigning to it. There is no null and no implicit conversion:
 convert explicitly with `x as float` or `x as int`.
 
 ## 3. Control flow
