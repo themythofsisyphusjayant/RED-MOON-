@@ -332,6 +332,17 @@ class Formatter:
             return
         self.emit(indent, f"{target} = {fmt_expr(stmt.expr)};")
 
+    def _fmt_match(self, stmt, indent):
+        self.emit(indent, f"match {fmt_expr(stmt.expr)} {{")
+        for pat, body in stmt.arms:
+            pat_text = A.pattern_text(pat)
+            if pat.kind == "variant" and pat.binding:
+                pat_text = f"{pat_text}({pat.binding})"
+            self.emit(indent + 1, f"{pat_text} => {{")
+            self.fmt_block(body, indent + 2)
+            self.emit(indent + 1, "}")
+        self.emit(indent, "}")
+
     def fmt_stmt(self, stmt, indent):
         if isinstance(stmt, A.Block):
             self.emit(indent, "{")
@@ -355,15 +366,7 @@ class Formatter:
             self._fmt_assign(stmt, indent)
             return
         if isinstance(stmt, A.Match):
-            self.emit(indent, f"match {fmt_expr(stmt.expr)} {{")
-            for pat, body in stmt.arms:
-                pat_text = A.pattern_text(pat)
-                if pat.kind == "variant" and pat.binding:
-                    pat_text = f"{pat_text}({pat.binding})"
-                self.emit(indent + 1, f"{pat_text} => {{")
-                self.fmt_block(body, indent + 2)
-                self.emit(indent + 1, "}")
-            self.emit(indent, "}")
+            self._fmt_match(stmt, indent)
             return
         if isinstance(stmt, A.Spawn):
             self.emit(indent, f"spawn {fmt_expr(stmt.call)};")

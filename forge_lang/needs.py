@@ -326,17 +326,7 @@ class _Resolver:
                                    st.derive(ctx="store"))
             return [stmt]
         if isinstance(stmt, A.Assign):
-            if stmt.name in st.env and stmt.name not in st.locals:
-                self._escape(stmt.name, "store",
-                             stmt.line, stmt.col)
-            if stmt.name in st.provided_vars:
-                raise ForgeError(
-                    f"provider '{stmt.name}' is provided in "
-                    f"this scope; assign it after the provide "
-                    f"block", stmt.line, stmt.col)
-            stmt.expr = self._expr(stmt.expr,
-                                   st.derive(ctx="store"))
-            return [stmt]
+            return self._stmt_assign(stmt, st)
         if isinstance(stmt, (A.IndexAssign, A.FieldAssign)):
             target = stmt.base if isinstance(stmt, A.IndexAssign) \
                 else stmt.target
@@ -350,11 +340,7 @@ class _Resolver:
                                        st.derive(ctx="return"))
             return [stmt]
         if isinstance(stmt, A.If):
-            stmt.cond = self._expr(stmt.cond, st)
-            stmt.then = self._block(stmt.then, st)
-            if stmt.els is not None:
-                stmt.els = self._block(stmt.els, st)
-            return [stmt]
+            return self._stmt_if(stmt, st)
         if isinstance(stmt, A.While):
             stmt.cond = self._expr(stmt.cond, st)
             stmt.body = self._block(
@@ -370,15 +356,7 @@ class _Resolver:
                           loop_depth=st.loop_depth + 1))
             return [stmt]
         if isinstance(stmt, (A.Break, A.Continue)):
-            if st.provide_loops and \
-                    st.loop_depth == st.provide_loops[-1]:
-                word = "break" if isinstance(stmt, A.Break) \
-                    else "continue"
-                raise ForgeError(
-                    f"{word} cannot cross a provide block in "
-                    f"v1 (writes would not be written back)",
-                    stmt.line, stmt.col)
-            return [stmt]
+            return self._stmt_loop_control(stmt, st)
         if isinstance(stmt, A.Spawn):
             self._expr(stmt.call, st.derive(ctx="spawn"))
             return [stmt]
@@ -392,15 +370,7 @@ class _Resolver:
             stmt.expr = self._expr(stmt.expr, st)
             return [stmt]
         if isinstance(stmt, A.Match):
-            stmt.expr = self._expr(stmt.expr, st)
-            arms = []
-            for pat, body in stmt.arms:
-                locals_ = dict(st.locals)
-                self._pattern_locals(pat, locals_)
-                arms.append((pat, self._block(
-                    body, st.derive(locals_=locals_))))
-            stmt.arms = arms
-            return [stmt]
+            return self._stmt_match(stmt, st)
         if isinstance(stmt, A.NestedFn):
             locals_ = {n: t for n, t in stmt.params}
             inner = st.derive(env={}, locals_=locals_,
@@ -417,6 +387,48 @@ class _Resolver:
             return [stmt]
         # Yield and anything else: walk expressions generically.
         self._generic(stmt, st)
+        return [stmt]
+
+    def _stmt_assign(self, stmt, st):
+        if stmt.name in st.env and stmt.name not in st.locals:
+            self._escape(stmt.name, "store",
+                         stmt.line, stmt.col)
+        if stmt.name in st.provided_vars:
+            raise ForgeError(
+                f"provider '{stmt.name}' is provided in "
+                f"this scope; assign it after the provide "
+                f"block", stmt.line, stmt.col)
+        stmt.expr = self._expr(stmt.expr,
+                               st.derive(ctx="store"))
+        return [stmt]
+
+    def _stmt_loop_control(self, stmt, st):
+        if st.provide_loops and \
+                st.loop_depth == st.provide_loops[-1]:
+            word = "break" if isinstance(stmt, A.Break) \
+                else "continue"
+            raise ForgeError(
+                f"{word} cannot cross a provide block in "
+                f"v1 (writes would not be written back)",
+                stmt.line, stmt.col)
+        return [stmt]
+
+    def _stmt_match(self, stmt, st):
+        stmt.expr = self._expr(stmt.expr, st)
+        arms = []
+        for pat, body in stmt.arms:
+            locals_ = dict(st.locals)
+            self._pattern_locals(pat, locals_)
+            arms.append((pat, self._block(
+                body, st.derive(locals_=locals_))))
+        stmt.arms = arms
+        return [stmt]
+
+    def _stmt_if(self, stmt, st):
+        stmt.cond = self._expr(stmt.cond, st)
+        stmt.then = self._block(stmt.then, st)
+        if stmt.els is not None:
+            stmt.els = self._block(stmt.els, st)
         return [stmt]
 
     def _capture_map(self, st):

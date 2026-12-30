@@ -1920,37 +1920,43 @@ class Parser:
         return A.ExprStmt(expr, tok.line, tok.col)
 
 
+
+    def _parse_stmt_label(self, cur):
+        """Claim a loop label prefix (`outer: for ...`) if present;
+        returns (label, cur) with cur refreshed past the label."""
+        if not (cur.kind == "IDENT" and self.peek(1).kind == "OP"
+                and self.peek(1).value == ":"):
+            return None, cur
+        name_tok = self.next()
+        self.next()  # ':'
+        # GPU backend (Phase 1): a label may also prefix
+        # `parallel for` (`outer: parallel for ...`).
+        is_parallel_for = (self.peek().kind == "IDENT"
+                           and self.peek().value == "parallel"
+                           and self.peek(1).kind == "KEYWORD"
+                           and self.peek(1).value == "for")
+        if not (self.at_kw("while") or self.at_kw("for") or is_parallel_for):
+            # NOTE: the message keeps the pre-GPU wording
+            # ('while' or 'for') even though 'parallel for' is
+            # also a valid target — the hosted parser (frozen in
+            # v1) emits exactly this string, and the #62 own
+            # test pins it identically for both compilers. A
+            # 'parallel for' IS a for loop, so the wording stays
+            # accurate.
+            raise ForgeError(
+                f"label '{name_tok.value}' must prefix a 'while' or "
+                f"'for' loop (labels attach to loops only in v1)",
+                name_tok.line, name_tok.col)
+        cur = self.toks[self.pos] if self.pos < self._last else self.toks[self._last]
+        return name_tok.value, cur
+
     def parse_stmt(self):
         # Top-500 #62: a label prefix on a loop (`outer: for ...`,
         # `outer: while ...`). `ident:` at statement position is
         # otherwise a parse error, so the prefix is free: claim it
         # only when a loop keyword follows, else name the misuse.
-        label = None
         cur = self.toks[self.pos] if self.pos < self._last else self.toks[self._last]
-        if (cur.kind == "IDENT" and self.peek(1).kind == "OP"
-                and self.peek(1).value == ":"):
-            name_tok = self.next()
-            self.next()  # ':'
-            # GPU backend (Phase 1): a label may also prefix
-            # `parallel for` (`outer: parallel for ...`).
-            is_parallel_for = (self.peek().kind == "IDENT"
-                               and self.peek().value == "parallel"
-                               and self.peek(1).kind == "KEYWORD"
-                               and self.peek(1).value == "for")
-            if not (self.at_kw("while") or self.at_kw("for") or is_parallel_for):
-                # NOTE: the message keeps the pre-GPU wording
-                # ('while' or 'for') even though 'parallel for' is
-                # also a valid target — the hosted parser (frozen in
-                # v1) emits exactly this string, and the #62 own
-                # test pins it identically for both compilers. A
-                # 'parallel for' IS a for loop, so the wording stays
-                # accurate.
-                raise ForgeError(
-                    f"label '{name_tok.value}' must prefix a 'while' or "
-                    f"'for' loop (labels attach to loops only in v1)",
-                    name_tok.line, name_tok.col)
-            label = name_tok.value
-            cur = self.toks[self.pos] if self.pos < self._last else self.toks[self._last]
+        label, cur = self._parse_stmt_label(cur)
         if ((cur.kind == "KEYWORD" and cur.value in _CONTRACT_KWS)
                 or self._at_fails_clause()
                 or self._at_needs_clause()):

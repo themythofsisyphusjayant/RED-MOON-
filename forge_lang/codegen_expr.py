@@ -397,18 +397,7 @@ class CodegenExprMixin:
         idx_pure = (not self._subtree_has_call(expr.base)
                     and not self._subtree_has_call(expr.index))
         if self.expr_type(expr.base) == "str":
-            base = self.gen_expr(expr.base)
-            idx = self.gen_expr(expr.index)
-            if self._bounds_on_for(expr):
-                key = ("str", base, idx)
-                if idx_pure and key in self._check_cache:
-                    return f"forge_str_at_fast({base}, {idx})"
-                if idx_pure:
-                    self._check_cache[key] = True
-                if self._str_has_header(expr.base):
-                    return f"forge_str_at_loc_hdr({base}, {idx}{self.trap_loc_args(expr)})"
-                return f"forge_str_at_loc({base}, {idx}{self.trap_loc_args(expr)})"
-            return f"forge_str_at_fast({base}, {idx})"
+            return self._gen_index_str(expr, idx_pure)
         et = self.expr_type(expr)
         base = self.gen_expr(expr.base)
         idx = self.gen_expr(expr.index)
@@ -462,6 +451,20 @@ class CodegenExprMixin:
                 raise ForgeError(f"unsupported index element type {et}", expr.line, expr.col)
             return f"{GET_FN[et]}_loc({base}, {idx}{self.trap_loc_args(expr)})"
         return f"({base}).data[{idx}]"
+
+    def _gen_index_str(self, expr, idx_pure):
+        base = self.gen_expr(expr.base)
+        idx = self.gen_expr(expr.index)
+        if self._bounds_on_for(expr):
+            key = ("str", base, idx)
+            if idx_pure and key in self._check_cache:
+                return f"forge_str_at_fast({base}, {idx})"
+            if idx_pure:
+                self._check_cache[key] = True
+            if self._str_has_header(expr.base):
+                return f"forge_str_at_loc_hdr({base}, {idx}{self.trap_loc_args(expr)})"
+            return f"forge_str_at_loc({base}, {idx}{self.trap_loc_args(expr)})"
+        return f"forge_str_at_fast({base}, {idx})"
 
     def _gen_index_checked_bounds(self, expr, base, idx, idx_pure):
         if self._bounds_on_for(expr):

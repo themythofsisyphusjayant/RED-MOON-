@@ -111,6 +111,20 @@ def tuple_c_name(t):
     return "ForgeTuple_" + "_".join(_elem_c_name(e) for e in tuple_elems(t))
 
 
+def _walk_tuple_expr(A, add, e):
+    if e is None:
+        return
+    if isinstance(e, A.Cast):
+        add(getattr(e, "target", None))
+    for v in vars(e).values():
+        if isinstance(v, list):
+            for item in v:
+                if hasattr(item, "__dict__"):
+                    _walk_tuple_expr(A, add, item)
+        elif hasattr(v, "__dict__"):
+            _walk_tuple_expr(A, add, v)
+
+
 def find_tuples(program, extra_types=None):
     """Every tuple type spelling used in a program, sorted by
     increasing length so nested tuples' inner types come first
@@ -148,20 +162,7 @@ def find_tuples(program, extra_types=None):
                     walk_block(b)
             for _pat, arm_body in getattr(s, "arms", []) or []:
                 walk_block(arm_body)
-            walk_expr(getattr(s, "expr", None))
-
-    def walk_expr(e):
-        if e is None:
-            return
-        if isinstance(e, A.Cast):
-            add(getattr(e, "target", None))
-        for v in vars(e).values():
-            if isinstance(v, list):
-                for item in v:
-                    if hasattr(item, "__dict__"):
-                        walk_expr(item)
-            elif hasattr(v, "__dict__"):
-                walk_expr(v)
+            _walk_tuple_expr(A, add, getattr(s, "expr", None))
 
     for fn in getattr(program, "funcs", []) or []:
         for _n, pt in getattr(fn, "params", []) or []:
