@@ -8,6 +8,20 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Loop-proof performance: counted `<=` / `>=` loops, stride
+  steps (`j = j + p` with `p` proven positive), affine counter
+  indices (`a[i + 1]`, `a[i - 1]`), and non-negative entry
+  expressions (`j = p * p`) now prove array accesses in bounds
+  at compile time, alongside the existing `<` / `>` counted
+  loops. Sized arrays, array literals, and counted push-fill
+  loops give exact length facts, so a sieve marking loop over
+  a table filled to `n + 1` needs no guard at all. Covered
+  scalar accesses in a proven loop go through a hoisted
+  `restrict` data pointer with the length hoisted beside it,
+  under the same unshared-buffer discipline as the ivdep
+  pragma. Out-of-bounds companions still trap with exit 1.
+  Regression: `tests/test_loopproof_perf2_v1.py`.
+
 - The second-generation stdlib template-like test
   files are now Qasida-only (batch 6): 19 more
   stdlib tests (cliparse, csv3, datasets2,

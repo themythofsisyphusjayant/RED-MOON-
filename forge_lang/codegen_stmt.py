@@ -603,7 +603,10 @@ class CodegenStmtMixin:
                               f"forge_fail_oob_loc(\"array\", {itmp}, {base_code}.len{self.trap_loc_args(stmt.base)});")
                 self.emit(f"forge_free_str(({base_code}).data[{itmp}]);")
                 idx = itmp
-            if self._bounds_on_for(stmt.base) and id(stmt.base) not in self._fix1_covered:
+            _ptr = self._hoist_index.get(id(stmt.base))
+            if _ptr is not None:
+                self.emit(f"{_ptr}[{idx}] = {val};")
+            elif self._bounds_on_for(stmt.base) and id(stmt.base) not in self._fix1_covered:
                 self.emit(f"{SET_FN[et]}_loc(&{base_code}, {idx}, {val}{self.trap_loc_args(stmt.base)});")
             else:
                 self.emit(f"({base_code}).data[{idx}] = {val};")
@@ -976,6 +979,7 @@ class CodegenStmtMixin:
         if self._bounds_on:
             for _g in self._fix1_guards.get(id(stmt), []):
                 self.emit(self.guard_text(_g))
+        _hoist_open = self._open_hoist_block(stmt)
         # Fix 2 ivdep: the non-aliasing proof (loopproof.py
         # analyze_ivdep) licenses this pragma. It asserts no
         # loop-carried dependences, so gcc may vectorize the
@@ -1018,10 +1022,12 @@ class CodegenStmtMixin:
         self.emit("}")
         if end_label is not None:
             self.emit(f"{end_label}: ;")
+        self._close_hoist_block(_hoist_open)
         self._facts = {}
 
 
     def _gen_for(self, stmt, ret_type):
+        _hoist_open = self._open_hoist_block(stmt)
         self._facts = {}
         arr_type = self.expr_type(stmt.expr)
         if arr_type == "range":
@@ -1071,6 +1077,7 @@ class CodegenStmtMixin:
             self.emit("}")
             if end_label is not None:
                 self.emit(f"{end_label}: ;")
+            self._close_hoist_block(_hoist_open)
             self._facts = {}
             return
         et = elem_of(arr_type)
@@ -1139,6 +1146,7 @@ class CodegenStmtMixin:
         # labeled break out of this loop lands here, on the free.
         if end_label is not None:
             self.emit(f"{end_label}: ;")
+        self._close_hoist_block(_hoist_open)
         self._facts = {}
         return
 

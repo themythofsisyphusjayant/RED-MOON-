@@ -298,6 +298,11 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         # ride with their Index node (see loopproof.py).
         self._fix1_plain = set()
         self._fix1_idx_guards = {}
+        # PERF2 hoisted restrict data/len pointers (loopproof.py
+        # analyze_hoists), populated by generate().
+        self._hoists = {}
+        self._hoist_index = {}
+        self._hoist_len = {}
         # Structured concurrency: open scopes as (start-variable,
         # loop depth at entry). A scope joins every task spawned
         # while it is open (watermark into forge_threads); the
@@ -1758,6 +1763,9 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         self._fix1_guards = {}
         self._fix1_plain = set()
         self._fix1_idx_guards = {}
+        self._hoists = {}
+        self._hoist_index = {}
+        self._hoist_len = {}
         try:
             from .loopproof import analyze_program
             cov, guards, plain, idx_guards = analyze_program(self.program)
@@ -1765,6 +1773,12 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self._fix1_guards = guards
             self._fix1_plain = plain
             self._fix1_idx_guards = idx_guards
+            from .loopproof import analyze_hoists
+            hoists, index_ptr, len_name = analyze_hoists(
+                self.program, cov)
+            self._hoists = hoists
+            self._hoist_index = index_ptr
+            self._hoist_len = len_name
         except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
             from .loopproof import handle_proof_error
             handle_proof_error("generate:analyze_program", exc)
@@ -1772,6 +1786,9 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self._fix1_guards = {}
             self._fix1_plain = set()
             self._fix1_idx_guards = {}
+            self._hoists = {}
+            self._hoist_index = {}
+            self._hoist_len = {}
 
     def _run_ivdep_analysis(self):
         self._ivdep_loops = set()
@@ -2168,6 +2185,26 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         base = os.path.basename(self.current_file) if self.current_file else ""
         esc = base.replace("\\", "\\\\").replace('"', '\\"')
         return guard.replace("__FORGE_TRAP_FILE__", esc)
+
+    def _open_hoist_block(self, stmt):
+        """PERF2: open a block declaring hoisted restrict
+        data/len pointers for `stmt` (a loop). Returns True when
+        a block was opened (caller must _close_hoist_block)."""
+        hoists = self._hoists.get(id(stmt))
+        if not hoists:
+            return False
+        self.emit("{")
+        self.indent += 1
+        for arr, elem, ptr, lname in hoists:
+            self.emit(f"{self._c_type(elem)} *restrict {ptr} = "
+                      f"{arr}.data;")
+            self.emit(f"long long {lname} = {arr}.len; (void){lname};")
+        return True
+
+    def _close_hoist_block(self, opened):
+        if opened:
+            self.indent -= 1
+            self.emit("}")
 
     def expr_type(self, expr):
         return self._types.get(id(expr), "int")

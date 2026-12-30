@@ -322,6 +322,16 @@ class _Env:
         self.types = {}    # name -> type spelling ("" = unknown)
         self.iv = {}       # name -> (lo, hi); None end = unbounded
         self.sized = {}    # name -> N for sized arrays
+        # PERF2: exact length facts — name -> (base, offset) with
+        # len(name) == offset (base None) or len(name) ==
+        # base + offset (base a var name). From sized annotations,
+        # array literals, copies, and counted push-fill loops.
+        # Invalidated by push(name, ...) and by any rewrite of
+        # name that does not re-establish a fact. A callee cannot
+        # change a caller's length (push through a mut parameter
+        # reallocates only the callee's handle copy), so calls do
+        # not invalidate.
+        self.len_fact = {}
         # B2 (§4): relational upper bounds — name -> set of VAR
         # names x such that `name < x` is proven (from loop-counter
         # bounds and R2 mod results). Needed by R3-P2.
@@ -332,6 +342,7 @@ class _Env:
         e.types = dict(self.types)
         e.iv = dict(self.iv)
         e.sized = dict(self.sized)
+        e.len_fact = dict(self.len_fact)
         e.rel = {k: set(v) for k, v in self.rel.items()}
         return e
 
@@ -589,6 +600,23 @@ def _counter_discipline(body, name, step):
             and _is_var(e.left, name) and _is_intlit(e.right, 1))
 
 
+def _counter_entry_lit(stmts, pos, ctr, env):
+    """Entry lower bound for an ascending counted loop: the
+    literal entry, or 0 / the interval lo for a proven-nonneg
+    entry expression. None when unproven or stale."""
+    k, w = _nearest_entry(stmts, pos, ctr)
+    if w is None or not isinstance(w, (A.Let, A.Assign)):
+        return None
+    if _entry_stale(stmts, k, pos, ctr):
+        return None
+    if _is_intlit(w.expr):
+        return w.expr.value if w.expr.value >= 0 else None
+    if _expr_nonneg(w.expr, env):
+        elo, _ehi = _interval(w.expr, env)
+        return elo if elo is not None else 0
+    return None
+
+
 def _loop_counter_facts(stmt, stmts, pos, env):
     """B2: the loop-counter interval (+ relational bound, if any)
     that holds at every use inside the body of a counted loop:
@@ -606,26 +634,23 @@ def _loop_counter_facts(stmt, stmts, pos, env):
                 and isinstance(cond.left, A.Var)):
             return None
         ctr = cond.left.name
-        if cond.op == "<":
-            _k, w = _nearest_entry(stmts, pos, ctr)
-            if w is None or not isinstance(w, (A.Let, A.Assign)):
+        if cond.op in ("<", "<="):
+            entry_lit = _counter_entry_lit(stmts, pos, ctr, env)
+            if entry_lit is None:
                 return None
-            if _entry_stale(stmts, _k, pos, ctr):
+            if _step_discipline(body, ctr, "+", env) is None:
                 return None
-            if not _is_intlit(w.expr) or w.expr.value < 0:
-                return None
-            if not _counter_discipline(body, ctr, "+"):
-                return None
-            entry_lit = w.expr.value
             b = cond.right
+            adj = 1 if cond.op == "<" else 0
             if _is_intlit(b):
-                return (ctr, (entry_lit, b.value - 1), None)
+                return (ctr, (entry_lit, b.value - adj), None)
             if isinstance(b, A.Var):
                 if _write_sites(body, b.name):
                     return None
                 _lo, hi = env.interval_of(b.name)
-                return (ctr, (entry_lit, None if hi is None else hi - 1),
-                        b.name)
+                return (ctr, (entry_lit,
+                              None if hi is None else hi - adj),
+                        b.name if cond.op == "<" else None)
             if isinstance(b, A.BinOp):
                 # Fix 2 (a1): a BinOp bound (e.g. `n * n`) — the
                 # counter interval is [entry_lit, bhi - 1] when the
@@ -639,17 +664,18 @@ def _loop_counter_facts(stmt, stmts, pos, env):
                     return None
                 if any(_write_sites(body, v) for v in _vars_in(b)):
                     return None
-                return (ctr, (entry_lit, bhi - 1), None)
+                return (ctr, (entry_lit, bhi - adj), None)
             return None
-        if cond.op == ">":
+        if cond.op in (">", ">="):
             lexpr = cond.right
+            floor = -1 if cond.op == ">" else 0
             if _is_intlit(lexpr):
-                if lexpr.value < 0:
+                if lexpr.value < floor:
                     return None
                 l_lo = lexpr.value
             elif isinstance(lexpr, A.Var):
                 lo, _hi = env.interval_of(lexpr.name)
-                if lo is None or lo < 0:
+                if lo is None or lo < floor:
                     return None
                 if _write_sites(body, lexpr.name):
                     return None
@@ -664,11 +690,14 @@ def _loop_counter_facts(stmt, stmts, pos, env):
             _elo, ehi = _interval(w.expr, env)
             if ehi is None:
                 return None
-            if ehi <= l_lo:
+            if cond.op == ">" and ehi <= l_lo:
                 return None  # never runs; no body fact
-            if not _counter_discipline(body, ctr, "-"):
+            if cond.op == ">=" and ehi < l_lo:
                 return None
-            return (ctr, (l_lo + 1, ehi), None)
+            if _step_discipline(body, ctr, "-", env) is None:
+                return None
+            lo_ctr = l_lo + 1 if cond.op == ">" else l_lo
+            return (ctr, (lo_ctr, ehi), None)
         return None
     if isinstance(stmt, A.For):
         ctr = stmt.name
@@ -833,9 +862,42 @@ def _body_env(stmt, stmts, pos, env):
     facts = _loop_counter_facts(stmt, stmts, pos, env)
     if facts is not None:
         ctr, iv, relb = facts
-        benv.set_interval(ctr, iv)
-        if relb is not None:
+        if iv[0] is not None and iv[1] is not None and iv[0] > iv[1]:
+            facts = None  # never runs: no body fact
+        else:
+            benv.set_interval(ctr, iv)
+        if facts is not None and relb is not None:
             benv.add_rel(ctr, relb)
+    # PERF2 monotonic facts: a var written exactly once in the
+    # body as v = v + lit (> 0) with a literal entry before the
+    # loop is >= entry throughout the body (first iteration
+    # entry, only increasing after); v = v - lit with a known
+    # entry hi is <= that hi throughout. This is what proves a
+    # sieve stride `j = j + p` has p >= 2 inside the outer loop,
+    # whose condition (p * p <= n) is not a counted shape.
+    if not _has_spawn_or_defer(stmt.body):
+        for name in {n.name for n in _walk(stmt.body)
+                     if isinstance(n, A.Assign)}:
+            sites = _write_sites(stmt.body, name)
+            if len(sites) != 1 or not isinstance(sites[0], A.Assign):
+                continue
+            e = sites[0].expr
+            if not (isinstance(e, A.BinOp) and e.op in ("+", "-")
+                    and _is_var(e.left, name) and _is_intlit(e.right)
+                    and e.right.value > 0):
+                continue
+            _k, w = _nearest_entry(stmts, pos, name)
+            if w is None or not isinstance(w, (A.Let, A.Assign)) \
+                    or _entry_stale(stmts, _k, pos, name):
+                continue
+            elo, ehi = _interval(w.expr, env)
+            cur_lo, cur_hi = benv.interval_of(name)
+            if e.op == "+" and elo is not None:
+                nlo = elo if cur_lo is None else max(cur_lo, elo)
+                benv.set_interval(name, (nlo, cur_hi))
+            elif e.op == "-" and ehi is not None:
+                nhi = ehi if cur_hi is None else min(cur_hi, ehi)
+                benv.set_interval(name, (cur_lo, nhi))
     # B3 (O1-S2): ring-reset facts — idx in [0, w_hi-1] when w_hi
     # is known, INTERSECTED with any interval idx already has in
     # the body env (a counter fact and a ring fact cannot co-occur
@@ -881,6 +943,9 @@ def _guard_for_bound(kind, arr, bound, entry_lit, env, line=0):
     `entry_lit` is the entry literal L (H1) or start literal s (H2
     RangeLit), used for the loop-entry condition."""
     sized_n = env.sized.get(arr)
+    fact = _len_fact(env, arr)
+    if fact is not None and fact[0] is None:
+        sized_n = fact[1]
     if bound[0] == "len":
         return None
     if bound[0] == "lit":
@@ -892,6 +957,10 @@ def _guard_for_bound(kind, arr, bound, entry_lit, env, line=0):
         return f"if ({v} > ({arr}).len) {_oob_fail(arr, v - 1, line)};"
     # var bound
     bname = bound[1]
+    if fact is not None and fact[0] == bname:
+        # len(arr) == bname + offset; bound bname <= len iff
+        # offset >= 0.
+        return None if fact[1] >= 0 else "FAIL"
     if sized_n is not None:
         _lo, hi = env.interval_of(bname)
         if hi is not None and hi <= sized_n:
@@ -903,6 +972,468 @@ def _guard_for_bound(kind, arr, bound, entry_lit, env, line=0):
         return (f"if ({entry_lit} < {bname} && {bname} > ({arr}).len) "
                 f"{_oob_fail(arr, f'({bname} - 1)', line)};")
     return f"if ({bname} > ({arr}).len) {_oob_fail(arr, f'({bname} - 1)', line)};"
+
+
+# ------------------------------------------------------------------
+# PERF2: counted <= / >= loops, stride steps, affine counter
+# indices a[ctr + c] / a[ctr - c], nonneg entry expressions
+# (j = p * p), sized-array / array-literal / push-fill length
+# facts, and hoisted restrict data/len pointers (analyze_hoists
+# at the end of this file). Same prove-then-elide contract as
+# H1/H2: a hoisted guard traps before the loop exactly when a
+# covered access would be out of bounds on some iteration, and
+# no proof is recorded when the loop provably never runs or the
+# access is statically out of bounds (the per-access check then
+# traps at the real iteration, preserving earlier side effects).
+# ------------------------------------------------------------------
+
+def _expr_nonneg(node, env):
+    """True when `node` provably evaluates to >= 0 (or traps on
+    checked overflow first, in safe mode)."""
+    lo, _hi = _interval(node, env)
+    if lo is not None and lo >= 0:
+        return True
+    if _is_len_call(node):
+        return True
+    if isinstance(node, A.BinOp) and node.op == "*":
+        # x * x (syntactically equal vars) is a square.
+        if _is_var(node.left) and _is_var(node.right, node.left.name):
+            return True
+        return (_expr_nonneg(node.left, env)
+                and _expr_nonneg(node.right, env))
+    if isinstance(node, A.BinOp) and node.op == "+":
+        return (_expr_nonneg(node.left, env)
+                and _expr_nonneg(node.right, env))
+    if isinstance(node, A.BinOp) and node.op == "%":
+        return _expr_nonneg(node.left, env) and _expr_nonneg(node.right, env) \
+            and _interval(node.right, env)[0] not in (None, 0)
+    return False
+
+
+def _step_discipline(body, ctr, op, env):
+    """PERF2 stride discipline: exactly one write to `ctr` in the
+    body, the last direct child, `ctr = ctr <op> step` with step
+    a literal >= 1 or a var proven >= 1 and invariant in the
+    body. Returns the step node, or None."""
+    if not body.stmts:
+        return None
+    sites = _write_sites(body, ctr)
+    if len(sites) != 1 or sites[0] is not body.stmts[-1]:
+        return None
+    last = body.stmts[-1]
+    if not isinstance(last, A.Assign) or last.name != ctr:
+        return None
+    e = last.expr
+    if not (isinstance(e, A.BinOp) and e.op == op
+            and _is_var(e.left, ctr)):
+        return None
+    step = e.right
+    if _is_intlit(step):
+        return step if step.value >= 1 else None
+    if isinstance(step, A.Var):
+        if _write_sites(body, step.name):
+            return None
+        lo, _hi = env.interval_of(step.name)
+        if lo is not None and lo >= 1:
+            return step
+    return None
+
+
+def _index_offset(node, ctr):
+    """c when `node` is ctr, ctr + c, c + ctr, or ctr - c with
+    literal c; else None. c may be negative (ctr - c form)."""
+    if _is_var(node, ctr):
+        return 0
+    if isinstance(node, A.BinOp) and node.op == "+":
+        if _is_var(node.left, ctr) and _is_intlit(node.right):
+            return node.right.value
+        if _is_intlit(node.left) and _is_var(node.right, ctr):
+            return node.left.value
+    if isinstance(node, A.BinOp) and node.op == "-" \
+            and _is_var(node.left, ctr) and _is_intlit(node.right):
+        return -node.right.value
+    return None
+
+
+def _candidate_arrays_offset(body, ctr):
+    """Distinct Var bases of Index nodes whose index is affine
+    in ctr with a literal offset (see _index_offset)."""
+    out = []
+
+    def rec(node):
+        if isinstance(node, A.FieldAccess) and isinstance(node.base, A.Index):
+            rec(node.base.index)
+            rec(node.base.base)
+            return
+        if isinstance(node, A.Index) and isinstance(node.base, A.Var) \
+                and _index_offset(node.index, ctr) is not None \
+                and node.base.name not in out:
+            out.append(node.base.name)
+        for c in _children(node):
+            rec(c)
+
+    rec(body)
+    return out
+
+
+def _bound_form(node):
+    """Classify a loop bound expression:
+    ("lit", v) / ("var", name, delta) for var, var + c, var - c /
+    ("len", arr, delta) for len(arr), len(arr) + c, len(arr) - c.
+    Else None."""
+    if _is_intlit(node):
+        return ("lit", node.value)
+    if isinstance(node, A.Var):
+        return ("var", node.name, 0)
+    if _is_len_call(node):
+        arg = node.args[0] if isinstance(node, A.Call) else node.base
+        if _is_var(arg):
+            return ("len", arg.name, 0)
+        return None
+    if isinstance(node, A.BinOp) and node.op in ("+", "-") \
+            and _is_intlit(node.right):
+        delta = node.right.value if node.op == "+" else -node.right.value
+        inner = _bound_form(node.left)
+        if inner is not None and inner[0] in ("var", "len"):
+            return (inner[0], inner[1], inner[2] + delta)
+    return None
+
+
+def _len_fact(env, arr):
+    """(base, offset) exact-length fact for `arr`, or None. A
+    sized length is the base-None special case."""
+    fact = env.len_fact.get(arr)
+    if fact is not None:
+        return fact
+    n = env.sized.get(arr)
+    if n is not None:
+        return (None, n)
+    return None
+
+
+def _perf2_entry(stmt, stmts, pos, env, ctr, ascending, strict,
+                 bound):
+    """Entry validation for _try_perf2: (entry, elo, ehi,
+    entry_code, entry_stable, min_ctr) or None. The guard
+    re-evaluates the entry expression, so entry_stable requires
+    its vars unwritten between the entry write and the loop and
+    in the body."""
+    body = stmt.body
+    k, w = _nearest_entry(stmts, pos, ctr)
+    if w is None or not isinstance(w, (A.Let, A.Assign)):
+        return None
+    if _entry_stale(stmts, k, pos, ctr):
+        return None
+    entry = w.expr
+    elo, ehi = _interval(entry, env)
+    entry_code = _c_expr(entry)
+    entry_stable = entry_code is not None \
+        and ctr not in _vars_in(entry)
+    if entry_stable:
+        for v in _vars_in(entry):
+            if _write_sites(body, v) or any(
+                    _write_sites(s, v) for s in stmts[k + 1:pos]):
+                entry_stable = False
+                break
+    if ascending:
+        if not _expr_nonneg(entry, env):
+            return None
+        min_ctr = elo if elo is not None else 0
+    else:
+        # Lower bound L must keep every counter value >= 0 (for
+        # `>` the smallest value is L + 1, so L >= -1 suffices),
+        # and the entry value caps the largest index.
+        if bound[0] == "lit":
+            l_lo = bound[1]
+        elif bound[0] == "var":
+            lo, _hi = env.interval_of(bound[1])
+            l_lo = None if lo is None else lo + bound[2]
+        else:
+            l_lo = bound[2]  # len(arr) >= 0
+        floor = -1 if strict else 0
+        if l_lo is None or l_lo < floor:
+            return None
+        min_ctr = l_lo + 1 if strict else l_lo
+        if ehi is None and not entry_stable:
+            return None
+    return (entry, elo, ehi, entry_code, entry_stable, min_ctr)
+
+
+def _try_perf2(stmt, stmts, pos, env):
+    """PERF2 counted-loop proof. Ascending: `while ctr < B` /
+    `while ctr <= B`, entry proven >= 0, stride step >= 1 last;
+    covers a[ctr + c] when entry + c >= 0. Descending:
+    `while ctr > L` / `while ctr >= L` with L proven >= 0
+    (L >= -1 for `>`), stride decrement last; covers a[ctr + c]
+    when the smallest counter value plus c is >= 0. B / L may be
+    a literal, a var (+/- literal), or len(arr) (+/- literal).
+    One guard per (array, offset) pair, simplified away when a
+    sized / literal / push-fill length fact proves it."""
+    body = stmt.body
+    cond = stmt.cond
+    if not (isinstance(cond, A.BinOp)
+            and cond.op in ("<", "<=", ">", ">=")
+            and isinstance(cond.left, A.Var)):
+        return []
+    ctr = cond.left.name
+    ascending = cond.op in ("<", "<=")
+    strict = cond.op in ("<", ">")
+    bound = _bound_form(cond.right)
+    if bound is None:
+        return []
+    if bound[0] == "var" and _write_sites(body, bound[1]):
+        return []
+    if _step_discipline(body, ctr,
+                        "+" if ascending else "-", env) is None:
+        return []
+    got = _perf2_entry(stmt, stmts, pos, env, ctr, ascending,
+                       strict, bound)
+    if got is None:
+        return []
+    entry, elo, ehi, entry_code, entry_stable, min_ctr = got
+    triples = []
+    for arr in _candidate_arrays_offset(body, ctr):
+        if not _is_array_type(env.type_of(arr)):
+            continue
+        if not _array_ok(body, arr):
+            continue
+        offsets = {}
+        for use in _collect_uses(
+                body, arr,
+                lambda ix: _index_offset(ix, ctr) is not None):
+            offsets.setdefault(_index_offset(use.index, ctr),
+                               []).append(id(use))
+        fact = _len_fact(env, arr)
+        for c, ids in sorted(offsets.items()):
+            if min_ctr + c < 0:
+                continue
+            guard = _perf2_guard(stmt, arr, c, ascending, strict,
+                                 bound, entry, entry_code,
+                                 entry_stable, elo, ehi, fact, env)
+            if guard == "SKIP":
+                continue
+            triples.append((ids, guard))
+    return triples
+
+
+def _perf2_guard_asc_lit(stmt, arr, delta, strict, bound, entry,
+                         entry_code, entry_stable, fact):
+    bval = bound[1]
+    if _is_intlit(entry):
+        runs = entry.value < bval if strict else entry.value <= bval
+        if not runs:
+            return "SKIP"
+    if fact is not None and fact[0] is None:
+        if bval + delta < fact[1]:
+            return None
+        return "SKIP"  # statically OOB: per-access trap
+    if not entry_stable and not _is_intlit(entry):
+        return "SKIP"
+    runs_code = f"({entry_code}) < {bval}" if strict \
+        else f"({entry_code}) <= {bval}"
+    if _is_intlit(entry):
+        runs_code = "1"
+    return (f"if ({runs_code} && {bval} >= ({arr}).len - ({delta})) "
+            f"{_oob_fail(arr, f'({arr}).len', stmt.line)};")
+
+
+def _perf2_guard_asc_var(stmt, arr, delta, strict, bound, entry,
+                         entry_code, entry_stable, fact, env):
+    name, bdelta = bound[1], bound[2]
+    if fact is not None and fact[0] == name:
+        # len(arr) == name + fact_offset.
+        if bdelta + delta < fact[1]:
+            return None
+        return "SKIP"
+    blo, bhi = env.interval_of(name)
+    if fact is not None and fact[0] is None and bhi is not None:
+        if bhi + bdelta + delta < fact[1]:
+            return None
+        if blo is not None and blo + bdelta + delta >= fact[1] \
+                and _is_intlit(entry):
+            return "SKIP"
+    if not entry_stable:
+        return "SKIP"
+    bcode = name if bdelta == 0 else f"({name} + ({bdelta}))"
+    runs_code = f"({entry_code}) < {bcode}" if strict \
+        else f"({entry_code}) <= {bcode}"
+    # max index >= len  <=>  B >= len - delta (no overflow:
+    # len - delta is bounded by the literal delta).
+    return (f"if ({runs_code} && {bcode} >= ({arr}).len - ({delta})) "
+            f"{_oob_fail(arr, f'({arr}).len', stmt.line)};")
+
+
+def _perf2_guard_desc(stmt, arr, c, strict, bound, entry,
+                      entry_code, entry_stable, elo, ehi, fact):
+    # Largest index is entry + c.
+    if fact is not None and fact[0] is None and ehi is not None:
+        if ehi + c < fact[1]:
+            return None
+        if elo is not None and elo + c >= fact[1]:
+            return "SKIP"
+    if bound[0] == "len" and bound[1] != arr:
+        return "SKIP"
+    eform = _bound_form(entry)
+    if eform is not None and eform[0] == "len" and eform[1] == arr:
+        if eform[2] + c < 0:
+            return None
+        return "SKIP"
+    if not entry_stable:
+        return "SKIP"
+    if bound[0] == "lit":
+        lcode = str(bound[1])
+    elif bound[0] == "var":
+        lcode = bound[1] if bound[2] == 0 \
+            else f"({bound[1]} + ({bound[2]}))"
+    else:
+        lcode = f"({bound[1]}).len" if bound[2] == 0 \
+            else f"(({bound[1]}).len + ({bound[2]}))"
+    runs_code = f"({entry_code}) > {lcode}" if strict \
+        else f"({entry_code}) >= {lcode}"
+    return (f"if ({runs_code} && ({entry_code}) >= ({arr}).len - ({c})) "
+            f"{_oob_fail(arr, f'({arr}).len', stmt.line)};")
+
+
+def _perf2_guard(stmt, arr, c, ascending, strict, bound, entry,
+                 entry_code, entry_stable, elo, ehi, fact, env):
+    """Guard C text for one (array, offset), None when a length
+    fact proves the access, or "SKIP" for no proof (never runs,
+    statically out of bounds, or an entry expression the guard
+    cannot safely re-evaluate)."""
+    if not ascending:
+        return _perf2_guard_desc(stmt, arr, c, strict, bound, entry,
+                                 entry_code, entry_stable, elo, ehi,
+                                 fact)
+    # Largest index is B - 1 + c (`<`) or B + c (`<=`); delta is
+    # chosen so max index == B + delta.
+    delta = c - 1 if strict else c
+    if bound[0] == "lit":
+        return _perf2_guard_asc_lit(stmt, arr, delta, strict, bound,
+                                    entry, entry_code, entry_stable,
+                                    fact)
+    if bound[0] == "len":
+        if bound[1] != arr:
+            return "SKIP"
+        # B == len(arr) + bound_delta; safe iff the largest index
+        # stays below len(arr).
+        return None if bound[2] + delta < 0 else "SKIP"
+    return _perf2_guard_asc_var(stmt, arr, delta, strict, bound,
+                                entry, entry_code, entry_stable,
+                                fact, env)
+
+
+def _set_len_from_expr(env, name, expr, ann=""):
+    """Record sized / exact-length facts for `name` bound to
+    `expr` (annotation `ann` when present); clear stale facts
+    when the expression proves nothing."""
+    env.sized.pop(name, None)
+    env.len_fact.pop(name, None)
+    n = _sized_len(ann)
+    if n is not None:
+        env.sized[name] = n
+        env.len_fact[name] = (None, n)
+        return
+    if isinstance(expr, A.ArrayLit):
+        env.len_fact[name] = (None, len(expr.elems))
+        return
+    if isinstance(expr, A.Var):
+        fact = _len_fact(env, expr.name)
+        if fact is not None:
+            env.len_fact[name] = fact
+        if expr.name in env.sized:
+            env.sized[name] = env.sized[expr.name]
+
+
+def _invalidate_push_facts(node, env):
+    """push(x, ...) / x.push(...) changes len(x): drop its
+    length facts. (Element writes and callee pushes do not.)"""
+    for n in _walk(node):
+        target = None
+        if isinstance(n, A.Call) and n.name == "push" and n.args \
+                and _is_var(n.args[0]):
+            target = n.args[0].name
+        elif isinstance(n, A.MethodCall) and n.method == "push" \
+                and _is_var(n.base):
+            target = n.base.name
+        if target is not None:
+            env.len_fact.pop(target, None)
+            env.sized.pop(target, None)
+
+
+def _fill_loop_fact(stmt, stmts, pos, env):
+    """PERF2 push-fill length fact: `while ctr < B` / `<= B`
+    (entry literal L, step 1 last) whose body only pushes to
+    one array `a` (exactly one push per iteration, no other
+    writes/calls/exits) gives len(a) == initial + trips after
+    the loop. Returns [(arr, fact), ...] or None. `env` is the
+    pre-loop environment."""
+    if not isinstance(stmt, A.While):
+        return None
+    cond = stmt.cond
+    if not (isinstance(cond, A.BinOp) and cond.op in ("<", "<=")
+            and isinstance(cond.left, A.Var)):
+        return None
+    ctr = cond.left.name
+    if not _counter_discipline(stmt.body, ctr, "+"):
+        return None
+    k, w = _nearest_entry(stmts, pos, ctr)
+    if w is None or not isinstance(w, (A.Let, A.Assign)) \
+            or _entry_stale(stmts, k, pos, ctr) \
+            or not _is_intlit(w.expr) or w.expr.value < 0:
+        return None
+    entry_lit = w.expr.value
+    pushes = []
+    for s in stmt.body.stmts[:-1]:
+        if isinstance(s, A.ExprStmt) and isinstance(s.expr, A.Call) \
+                and s.expr.name == "push" and len(s.expr.args) == 2 \
+                and _is_var(s.expr.args[0]):
+            pushes.append(s.expr.args[0].name)
+        elif isinstance(s, A.ExprStmt) \
+                and isinstance(s.expr, A.MethodCall) \
+                and s.expr.method == "push" and _is_var(s.expr.base):
+            pushes.append(s.expr.base.name)
+        else:
+            return None
+    if not pushes or len(set(pushes)) != len(pushes):
+        return None
+    if ctr in pushes or _subtree_has_kind(
+            stmt.body, (A.Break, A.Continue, A.Return, A.Spawn,
+                        A.Defer)):
+        return None
+    # Pushed values must not read any array being filled
+    # (its length changes) — reading ctr is fine.
+    for s in stmt.body.stmts[:-1]:
+        arg = s.expr.args[1] if isinstance(s.expr, A.Call) \
+            else (s.expr.args[0] if s.expr.args else None)
+        if arg is not None and set(pushes) & set(_vars_in(arg)):
+            return None
+    initials = {}
+    for arr in pushes:
+        fact0 = _len_fact(env, arr)
+        if fact0 is None or fact0[0] is not None:
+            return None
+        initials[arr] = fact0[1]
+    bound = _bound_form(cond.right)
+    if bound is None or bound[0] == "len":
+        return None
+    strict = cond.op == "<"
+    if bound[0] == "lit":
+        trips = bound[1] - entry_lit if strict \
+            else bound[1] - entry_lit + 1
+        return [(arr, (None, initials[arr] + max(trips, 0)))
+                for arr in pushes]
+    name, bdelta = bound[1], bound[2]
+    if _write_sites(stmt.body, name):
+        return None
+    blo, _bhi = env.interval_of(name)
+    # trips == name + bdelta - entry_lit (+1 when <=), which is
+    # only the true count when the loop cannot start past the
+    # bound (otherwise trips clamp at 0).
+    need = entry_lit - bdelta if strict else entry_lit - bdelta - 1
+    if blo is None or blo < need:
+        return None
+    return [(arr, (name, initials[arr] + bdelta - entry_lit
+                    + (0 if strict else 1))) for arr in pushes]
 
 
 def _try_h1(stmt, stmts, pos, env):
@@ -1793,6 +2324,18 @@ def _scan_r_uses(node, env, loops, covered, guards, plain, idx_guards,
 # block analysis (sequential env threading)
 # ------------------------------------------------------------------
 
+def _record_triples(triples, stmt, covered, guards):
+    """Record proof triples for `stmt`, dropping uses an earlier
+    proof already covered (and their duplicate guard)."""
+    for ids, g in triples:
+        new_ids = [i for i in ids if i not in covered]
+        if not new_ids:
+            continue
+        covered.update(new_ids)
+        if g is not None:
+            guards.setdefault(id(stmt), []).append(g)
+
+
 def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
                    loops=None, loop_runs=None):
     """Analyze stmts in order, threading `env` (mutated in place
@@ -1816,16 +2359,20 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
         if isinstance(stmt, A.While):
             def _try_h1_pair(s=stmt, st=stmts, p=pos, e=env):
                 return _try_h1(s, st, p, e) or _try_h1d(s, st, p, e)
-            triples = _proof_call("h1/h1d", [], _try_h1_pair)
-            for ids, g in triples:
-                covered.update(ids)
-                if g is not None:
-                    guards.setdefault(id(stmt), []).append(g)
+            _record_triples(
+                _proof_call("h1/h1d", [], _try_h1_pair),
+                stmt, covered, guards)
+            # PERF2 counted <= / >= / stride / affine-offset proof
+            # (independent shape; may cover uses H1/H1-D cannot).
+            _record_triples(
+                _proof_call("perf2", [], _try_perf2,
+                            stmt, stmts, pos, env),
+                stmt, covered, guards)
             # B2 R1 (independent shape — a loop can be H1 and R1).
-            for ids, g in _proof_call("r1-while", [], _try_r1, stmt, stmts, pos, env):
-                covered.update(ids)
-                if g is not None:
-                    guards.setdefault(id(stmt), []).append(g)
+            _record_triples(
+                _proof_call("r1-while", [], _try_r1,
+                            stmt, stmts, pos, env),
+                stmt, covered, guards)
             # Fix 2 (b): record whether this loop provably runs
             # >= 1 iteration at first entry (env at the loop
             # statement). Fix 2 (a2): scan the cond's bound
@@ -1835,21 +2382,25 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
             _scan_guarded("scan-o1-cond", lambda stmt=stmt, env=env: _scan_o1_cond(stmt, env, plain),
                         covered, guards, plain, idx_guards)
             # Recurse into the body on the loop-body env.
+            fill_facts = _proof_call("fill-fact", None,
+                                     _fill_loop_fact,
+                                     stmt, stmts, pos, env)
             benv = _body_env(stmt, stmts, pos, env)
             _analyze_block(stmt.body.stmts, benv, covered, guards,
                            plain, idx_guards, loops + [stmt], loop_runs)
             # Post-loop counter fact (R4) + stale intervals.
             _apply_loop_exit(stmt, stmts, pos, env)
+            _invalidate_push_facts(stmt, env)
+            for _arr, _fact in fill_facts or []:
+                env.len_fact[_arr] = _fact
         elif isinstance(stmt, A.For):
-            triples = _proof_call("h2", [], _try_h2, stmt, env)
-            for ids, g in triples:
-                covered.update(ids)
-                if g is not None:
-                    guards.setdefault(id(stmt), []).append(g)
-            for ids, g in _proof_call("r1-for", [], _try_r1, stmt, stmts, pos, env):
-                covered.update(ids)
-                if g is not None:
-                    guards.setdefault(id(stmt), []).append(g)
+            _record_triples(
+                _proof_call("h2", [], _try_h2, stmt, env),
+                stmt, covered, guards)
+            _record_triples(
+                _proof_call("r1-for", [], _try_r1,
+                            stmt, stmts, pos, env),
+                stmt, covered, guards)
             # Fix 2 (b): entry verdict for the For loop.
             loop_runs[id(stmt)] = _proof_call(
                 "loop-runs-for", False, _loop_runs_entry, stmt, env)
@@ -1857,6 +2408,7 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
             _analyze_block(stmt.body.stmts, benv, covered, guards,
                            plain, idx_guards, loops + [stmt], loop_runs)
             _drop_written_intervals(stmt.body, env)
+            _invalidate_push_facts(stmt, env)
             env.drop_interval(stmt.name)
             env.drop_rel(stmt.name)
         elif isinstance(stmt, A.If):
@@ -1887,6 +2439,7 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
                                guards, plain, idx_guards, loops,
                                loop_runs)
             _drop_written_intervals(stmt, env)
+            _invalidate_push_facts(stmt, env)
             if reset is not None:
                 env.set_interval(reset[0], reset[1])
         elif isinstance(stmt, A.Let):
@@ -1912,9 +2465,8 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
                 env.add_rel(stmt.name, mf[0])
                 if mf[1] is not None:
                     env.set_interval(stmt.name, mf[1])
-            env.sized.pop(stmt.name, None)
-            if isinstance(stmt.expr, A.Var) and stmt.expr.name in env.sized:
-                env.sized[stmt.name] = env.sized[stmt.expr.name]
+            _invalidate_push_facts(stmt, env)
+            _set_len_from_expr(env, stmt.name, stmt.expr)
         else:
             # Any other statement: scan its own expressions, recurse
             # into nested blocks on copies, then drop intervals of
@@ -1930,6 +2482,7 @@ def _analyze_block(stmts, env, covered, guards, plain, idx_guards,
                                    guards, plain, idx_guards, loops,
                                    loop_runs)
             _drop_written_intervals(stmt, env)
+            _invalidate_push_facts(stmt, env)
     return env
 
 
@@ -1946,13 +2499,8 @@ def _apply_let(stmt, env):
         env.add_rel(name, mf[0])
         if mf[1] is not None:
             env.set_interval(name, mf[1])
-    n = _sized_len(ann)
-    if n is not None:
-        env.sized[name] = n
-    elif isinstance(stmt.expr, A.Var) and stmt.expr.name in env.sized:
-        env.sized[name] = env.sized[stmt.expr.name]
-    else:
-        env.sized.pop(name, None)
+    _invalidate_push_facts(stmt, env)
+    _set_len_from_expr(env, name, stmt.expr, ann)
 
 
 def _drop_written_intervals(node, env):
@@ -1960,6 +2508,8 @@ def _drop_written_intervals(node, env):
         if isinstance(n, (A.Assign, A.Let, A.For)):
             env.drop_interval(n.name)
             env.drop_rel(n.name)
+            env.len_fact.pop(n.name, None)
+            env.sized.pop(n.name, None)
 
 
 def _apply_loop_exit(stmt, stmts, pos, env):
@@ -2302,6 +2852,7 @@ def _o3_scan_block(stmts, env, plain, types, arr_mags, var_mags):
             _o3_scan_block(stmt.body.stmts, benv, plain, types,
                            arr_mags, var_mags)
             _drop_written_intervals(stmt.body, env)
+            _invalidate_push_facts(stmt, env)
             env.drop_interval(stmt.name)
             env.drop_rel(stmt.name)
         elif isinstance(stmt, A.If):
@@ -2360,6 +2911,7 @@ def analyze_program(program):
                 n = _sized_len(ptype)
                 if n is not None:
                     env.sized[pname] = n
+                    env.len_fact[pname] = (None, n)
             # Fix 2 (b): one shared loop_runs dict per function.
             loop_runs = {}
             _analyze_block(body.stmts, env, covered, guards, plain,
@@ -2412,11 +2964,48 @@ def _ivdep_ultimate_var_base(node):
     return node.name if isinstance(node, A.Var) else None
 
 
-def _ivdep_fresh_names(fn):
-    """(fresh_names, let_nodes): names whose buffer is provably
-    unshared in this function (DESIGN.md §1a), plus per-name Let
-    nodes (for the IV-G11 shadowing check)."""
-    params = {pname for pname, _ in (getattr(fn, "params", None) or [])}
+def _taint_vars(node, tainted):
+    for v in _walk(node):
+        if isinstance(v, A.Var):
+            tainted.add(v.name)
+
+
+def _fresh_taint_node(node, tainted):
+    """Taint names whose buffer may escape through `node`."""
+    if isinstance(node, A.Call):
+        if node.name == "push" and node.args \
+                and _is_var(node.args[0]):
+            # push(a, ...): args[0] is the pushed-to array
+            # (exempt); every Var in the remaining args is a
+            # value passed to the call — taint it (a nested
+            # call's own rule taints its args too).
+            for a in node.args[1:]:
+                _taint_vars(a, tainted)
+        elif node.name == "len" and len(node.args) == 1 \
+                and _is_var(node.args[0]):
+            pass  # pure; no taint
+        else:
+            for a in node.args:
+                _taint_vars(a, tainted)
+    elif isinstance(node, A.MethodCall):
+        if node.method in ("push", "len") and _is_var(node.base):
+            for a in node.args:
+                _taint_vars(a, tainted)
+        else:
+            _taint_vars(node.base, tainted)
+            for a in node.args:
+                _taint_vars(a, tainted)
+    elif isinstance(node, A.FieldAssign):
+        base = _ivdep_ultimate_var_base(node.target)
+        if base is not None:
+            tainted.add(base)
+    elif isinstance(node, (A.Spawn, A.Defer)):
+        _taint_vars(node, tainted)
+
+
+def _fresh_scan(fn):
+    """(let_count, let_nodes, for_count, writes, tainted) for
+    the freshness disciplines (ivdep IV-G7 / PERF2 hoist)."""
     let_count = {}
     let_nodes = {}
     for_count = {}
@@ -2431,47 +3020,18 @@ def _ivdep_fresh_names(fn):
             writes.setdefault(node.name, []).append(node.expr)
         elif isinstance(node, A.For):
             for_count[node.name] = for_count.get(node.name, 0) + 1
-        elif isinstance(node, A.Call):
-            if node.name == "push" and node.args \
-                    and _is_var(node.args[0]):
-                # push(a, ...): args[0] is the pushed-to array
-                # (exempt); every Var in the remaining args is a
-                # value passed to the call — taint it (a nested
-                # call's own rule taints its args too).
-                for a in node.args[1:]:
-                    for v in _walk(a):
-                        if isinstance(v, A.Var):
-                            tainted.add(v.name)
-            elif node.name == "len" and len(node.args) == 1 \
-                    and _is_var(node.args[0]):
-                pass  # pure; no taint
-            else:
-                for a in node.args:
-                    for v in _walk(a):
-                        if isinstance(v, A.Var):
-                            tainted.add(v.name)
-        elif isinstance(node, A.MethodCall):
-            if node.method in ("push", "len") and _is_var(node.base):
-                for a in node.args:
-                    for v in _walk(a):
-                        if isinstance(v, A.Var):
-                            tainted.add(v.name)
-            else:
-                for v in _walk(node.base):
-                    if isinstance(v, A.Var):
-                        tainted.add(v.name)
-                for a in node.args:
-                    for v in _walk(a):
-                        if isinstance(v, A.Var):
-                            tainted.add(v.name)
-        elif isinstance(node, A.FieldAssign):
-            base = _ivdep_ultimate_var_base(node.target)
-            if base is not None:
-                tainted.add(base)
-        elif isinstance(node, (A.Spawn, A.Defer)):
-            for v in _walk(node):
-                if isinstance(v, A.Var):
-                    tainted.add(v.name)
+        else:
+            _fresh_taint_node(node, tainted)
+    return let_count, let_nodes, for_count, writes, tainted
+
+
+def _ivdep_fresh_names(fn):
+    """(fresh_names, let_nodes): names whose buffer is provably
+    unshared in this function (DESIGN.md §1a), plus per-name Let
+    nodes (for the IV-G11 shadowing check)."""
+    params = {pname for pname, _ in (getattr(fn, "params", None) or [])}
+    let_count, let_nodes, for_count, writes, tainted = \
+        _fresh_scan(fn)
     fresh = set()
     for name, nlet in let_count.items():
         if name in params:
@@ -2687,3 +3247,169 @@ def analyze_ivdep(program):
             handle_proof_error(f"analyze_ivdep:{getattr(fn, 'name', '?')}", exc)
             continue
     return out
+
+
+# ------------------------------------------------------------------
+# PERF2 hoisted data/len restrict pointers.
+#
+# analyze_hoists(program, covered) returns
+#   (hoists, index_ptr, len_name)
+# hoists:    id(loop) -> [(arr, elem_type, ptr_name, len_name)]
+# index_ptr: id(Index) -> ptr_name for covered scalar accesses
+# len_name:  id(len Call) -> hoisted length variable name
+#
+# Codegen wraps the loop in a block declaring
+#   <elem> *restrict __lp_data_N = arr.data;
+#   long long __lp_len_N = arr.len;
+# and emits covered accesses / len() uses through them.
+#
+# `restrict` is a promise that accesses through the pointer do
+# not alias other accesses in the block, so the gates are the
+# ivdep freshness discipline, widened to any array-literal
+# binding: the array's buffer is provably unshared in this
+# function (single let, every write an array literal, never
+# passed to a call / field-assigned / spawned), every Index in
+# the loop body has a bare fresh-array base (distinct fresh
+# buffers cannot alias; a copy b = a is not fresh, so an access
+# through b blocks the hoist), every access to the hoisted
+# array is proof-covered, and the body contains no calls
+# (len excepted), field accesses, spawns, or defers. Scalar
+# element types only (int / float / bool): str, array, struct,
+# and closure elements carry ownership work on store that the
+# direct pointer store would skip. Any doubt means no hoist.
+# ------------------------------------------------------------------
+
+_HOIST_BANNED = (A.Spawn, A.Defer, A.FieldAccess, A.FieldAssign,
+                 A.TupleIndex, A.Cast, A.Lambda)
+
+
+def _hoist_fresh_names(fn):
+    """Names whose buffer is provably unshared: like
+    _ivdep_fresh_names, but any array-literal write counts as
+    fresh (not only the empty literal), since a literal always
+    allocates a new buffer."""
+    params = {pname for pname, _ in (getattr(fn, "params", None) or [])}
+    let_count, _lets, for_count, writes, tainted = _fresh_scan(fn)
+    fresh = set()
+    for name, nlet in let_count.items():
+        if name in params or nlet != 1 or name in tainted:
+            continue
+        if for_count.get(name, 0) != 0:
+            continue
+        if all(isinstance(rhs, A.ArrayLit)
+               for rhs in writes.get(name, [])):
+            fresh.add(name)
+    return fresh
+
+
+def _hoist_elem_types(fn):
+    """Best-effort scalar element type per array name, from let
+    annotations and array literals."""
+    env = _Env()
+    for pname, ptype in (getattr(fn, "params", None) or []):
+        env.types[pname] = ptype
+    out = {}
+    for node in _walk(fn.body):
+        if isinstance(node, A.Let):
+            t = node.ann or _derive_type(node.expr, env)
+            if t:
+                env.types[node.name] = t
+            m = re.match(r"^\s*(?:readonly\s+)?\[\s*"
+                         r"(int|float|bool)\s*(?:;\s*\d+\s*)?\]\s*$",
+                         t or "")
+            if m:
+                out[node.name] = m.group(1)
+    return out
+
+
+def _hoist_one_loop(loop, fresh, elems, covered, claimed, counter,
+                    hoists, index_ptr, len_name):
+    """Record restrict hoists for one loop (see analyze_hoists)."""
+    lbody = loop.body
+    if _subtree_has_kind(lbody, _HOIST_BANNED):
+        return
+    # No calls in the body except len(bare var).
+    for n in _walk(lbody):
+        if isinstance(n, A.MethodCall):
+            return
+        if isinstance(n, A.Call) and not (
+                n.name == "len" and len(n.args) == 1
+                and _is_var(n.args[0])):
+            return
+    # Every Index in the body: bare fresh base.
+    by_arr = {}
+    for n in _walk(lbody):
+        if isinstance(n, A.Index):
+            if not _is_var(n.base) or n.base.name not in fresh:
+                return
+            by_arr.setdefault(n.base.name, []).append(n)
+    if not by_arr:
+        return
+    # Index accesses in the condition / iterable would alias the
+    # restrict pointer: block those arrays.
+    head = loop.cond if isinstance(loop, A.While) else loop.expr
+    head_arrs = {n.base.name for n in _walk(head)
+                 if isinstance(n, A.Index) and _is_var(n.base)}
+    for arr, uses in sorted(by_arr.items()):
+        if arr in head_arrs or arr not in elems:
+            continue
+        if _write_sites(lbody, arr):
+            continue
+        if not all(id(u) in covered for u in uses):
+            continue
+        if all(id(u) in claimed for u in uses):
+            continue
+        n = counter[0]
+        counter[0] += 1
+        ptr = f"__lp_data_{n}"
+        lname = f"__lp_len_{n}"
+        hoists.setdefault(id(loop), []).append(
+            (arr, elems[arr], ptr, lname))
+        for u in uses:
+            index_ptr[id(u)] = ptr
+            claimed.add(id(u))
+        for node in _walk(loop):
+            if isinstance(node, A.Call) and node.name == "len" \
+                    and len(node.args) == 1 \
+                    and _is_var(node.args[0], arr):
+                len_name[id(node)] = lname
+
+
+def analyze_hoists(program, covered):
+    """Returns (hoists, index_ptr, len_name); see section header.
+    Total: a failure in one function yields no hoists for it."""
+    hoists = {}
+    index_ptr = {}
+    len_name = {}
+    counter = [0]
+    funcs = list(getattr(program, "funcs", None) or [])
+    for impl in (getattr(program, "impls", None) or []):
+        funcs.extend(getattr(impl, "methods", None) or [])
+    for fn in funcs:
+        if getattr(fn, "is_extern", False):
+            continue
+        body = getattr(fn, "body", None)
+        if body is None:
+            continue
+        snap = ({k: list(v) for k, v in hoists.items()},
+                dict(index_ptr), dict(len_name))
+        try:
+            fresh = _hoist_fresh_names(fn)
+            elems = _hoist_elem_types(fn)
+            claimed = set()
+            for loop in _walk(body):
+                if isinstance(loop, (A.While, A.For)):
+                    _hoist_one_loop(loop, fresh, elems, covered,
+                                    claimed, counter, hoists,
+                                    index_ptr, len_name)
+        except Exception as exc:  # noqa: BLE001 - totality delegated to handle_proof_error
+            hoists.clear()
+            hoists.update(snap[0])
+            index_ptr.clear()
+            index_ptr.update(snap[1])
+            len_name.clear()
+            len_name.update(snap[2])
+            handle_proof_error(
+                f"analyze_hoists:{getattr(fn, 'name', '?')}", exc)
+            continue
+    return hoists, index_ptr, len_name

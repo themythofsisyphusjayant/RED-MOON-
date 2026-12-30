@@ -1,6 +1,9 @@
 // Fix 1 Phase B1 — bounds-check hoisting proofs (H1, H2, H1-D),
 // hosted mirror of forge_lang/loopproof.py over the hosted Node
-// tree (kind tags from selfhost_parse.fg).
+// tree (kind tags from selfhost_parse.fg). PERF2 adds counted
+// <= / >= loops, stride steps, affine counter indices, exact-
+// length facts, and hoisted restrict data/len pointers (see the
+// PERF2 sections below).
 //
 // Pure analysis: fix1_analyze_program(prog) returns a Fix1Res
 // (covered Index (line, col) pairs + per-loop guard strings).
@@ -40,6 +43,17 @@ struct Fix1Env {
     hik: [bool];
     sized_names: [str];
     sized_ns: [int];
+    // PERF2: exact length facts — len(name) == offset (base ""
+    // in len_bases) or len(name) == base + offset. From sized
+    // annotations, array literals, copies, and counted push-fill
+    // loops. Invalidated by push(name, ...) and by any rewrite
+    // of name that does not re-establish a fact. A callee cannot
+    // change a caller's length (push through a mut parameter
+    // reallocates only the callee's handle copy), so calls do
+    // not invalidate.
+    len_names: [str];
+    len_bases: [str];
+    len_offsets: [int];
     // B2 (§4): relational upper bounds — one entry per (var, bound)
     // pair: `var < bound` is proven (loop-counter bounds, R2 mod
     // results). Needed by R3-P2.
@@ -73,9 +87,20 @@ struct Fix1Pair {
     res: Fix1Res;
 }
 
+// String-list accumulator for subtree walks: threaded by return
+// value so each recursion node does not copy the list built so
+// far (the copy-per-node pattern is quadratic on the giant
+// selfhost functions).
+struct Fix1StrList {
+    xs: [str];
+}
+
 struct Fix1Uses {
     lines: [int];
     cols: [int];
+    // PERF2: affine offset c of each use (mode 2 collect; 0 for
+    // the H1/H1-D modes).
+    offs: [int];
     // B2: direct-child position of each use within the body
     // (for R1's before-increment / after-reset grouping).
     pos: [int];
@@ -91,7 +116,7 @@ struct Fix1Reset {
 }
 
 fn fix1_env_new() -> Fix1Env {
-    return Fix1Env { names: [], types: [], los: [], his: [], lok: [], hik: [], sized_names: [], sized_ns: [], rel_names: [], rel_bounds: [] };
+    return Fix1Env { names: [], types: [], los: [], his: [], lok: [], hik: [], sized_names: [], sized_ns: [], len_names: [], len_bases: [], len_offsets: [], rel_names: [], rel_bounds: [] };
 }
 
 // B3: TRUE copy of an env. `let mut env = env0` copies only the
@@ -118,6 +143,13 @@ fn fix1_env_deep_copy(env0: Fix1Env) -> Fix1Env {
     while i < len(env0.sized_names) {
         push(env.sized_names, env0.sized_names[i]);
         push(env.sized_ns, env0.sized_ns[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(env0.len_names) {
+        push(env.len_names, env0.len_names[i]);
+        push(env.len_bases, env0.len_bases[i]);
+        push(env.len_offsets, env0.len_offsets[i]);
         i = i + 1;
     }
     i = 0;
@@ -362,6 +394,9 @@ fn fix1_env_set_sized(mut env0: Fix1Env, name: str, n: int) -> Fix1Env {
 
 fn fix1_env_drop_sized(mut env0: Fix1Env, name: str) -> Fix1Env {
     let mut env: Fix1Env = env0;
+    if fix1_env_sized(env, name) < 0 {
+        return env;
+    }
     let mut out_names: [str] = [];
     let mut out_ns: [int] = [];
     let mut i: int = 0;
@@ -374,6 +409,94 @@ fn fix1_env_drop_sized(mut env0: Fix1Env, name: str) -> Fix1Env {
     }
     env.sized_names = out_names;
     env.sized_ns = out_ns;
+    return env;
+}
+
+// PERF2 exact-length facts (see Fix1Env.len_names). The fact
+// for `name` as [has, offset, base_is_none]; the base var name
+// rides in fix1_len_base ("" when base-is-none or absent).
+fn fix1_env_len_fact(env: Fix1Env, name: str) -> [int] {
+    let mut i: int = 0;
+    while i < len(env.len_names) {
+        if env.len_names[i] == name {
+            let mut base_none: int = 0;
+            if env.len_bases[i] == "" {
+                base_none = 1;
+            }
+            return [1, env.len_offsets[i], base_none];
+        }
+        i = i + 1;
+    }
+    return [0, 0, 0];
+}
+
+fn fix1_env_len_base(env: Fix1Env, name: str) -> str {
+    let mut i: int = 0;
+    while i < len(env.len_names) {
+        if env.len_names[i] == name {
+            return env.len_bases[i];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// (base, offset) exact-length fact for `arr`, or none. A sized
+// length is the base-none special case. Mirrors Python
+// _len_fact.
+fn fix1_len_fact(env: Fix1Env, arr: str) -> [int] {
+    let fact: [int] = fix1_env_len_fact(env, arr);
+    if fact[0] == 1 {
+        return fact;
+    }
+    let n: int = fix1_env_sized(env, arr);
+    if n >= 0 {
+        return [1, n, 1];
+    }
+    return [0, 0, 0];
+}
+
+fn fix1_len_base(env: Fix1Env, arr: str) -> str {
+    return fix1_env_len_base(env, arr);
+}
+
+fn fix1_env_set_len(mut env0: Fix1Env, name: str, base: str, offset: int) -> Fix1Env {
+    let mut env: Fix1Env = env0;
+    let mut i: int = 0;
+    while i < len(env.len_names) {
+        if env.len_names[i] == name {
+            env.len_bases[i] = base;
+            env.len_offsets[i] = offset;
+            return env;
+        }
+        i = i + 1;
+    }
+    push(env.len_names, name);
+    push(env.len_bases, base);
+    push(env.len_offsets, offset);
+    return env;
+}
+
+fn fix1_env_drop_len(mut env0: Fix1Env, name: str) -> Fix1Env {
+    let mut env: Fix1Env = env0;
+    if fix1_env_len_fact(env, name)[0] == 0 {
+        return env;
+    }
+    let mut out_names: [str] = [];
+    let mut out_bases: [str] = [];
+    let mut out_offsets: [int] = [];
+    let mut i: int = 0;
+    while i < len(env.len_names) {
+        if env.len_names[i] != name {
+            push(out_names, env.len_names[i]);
+            push(out_bases, env.len_bases[i]);
+            push(out_offsets, env.len_offsets[i]);
+        }
+        i = i + 1;
+    }
+    env.len_names = out_names;
+    env.len_bases = out_bases;
+    env.len_offsets = out_offsets;
     return env;
 }
 
@@ -401,6 +524,17 @@ fn fix1_env_rel_add(mut env0: Fix1Env, name: str, bound: str) -> Fix1Env {
 
 fn fix1_env_drop_rel(mut env0: Fix1Env, name: str) -> Fix1Env {
     let mut env: Fix1Env = env0;
+    let mut present: bool = false;
+    let mut pi: int = 0;
+    while pi < len(env.rel_names) {
+        if env.rel_names[pi] == name {
+            present = true;
+        }
+        pi = pi + 1;
+    }
+    if !present {
+        return env;
+    }
     let mut out_names: [str] = [];
     let mut out_bounds: [str] = [];
     let mut i: int = 0;
@@ -941,50 +1075,42 @@ fn fix1_write_site(n: Node, name: str) -> [int] {
 }
 
 // Distinct names bound by Assign/Let/For anywhere in the subtree.
-fn fix1_written_names(n: Node) -> [str] {
-    let mut out: [str] = [];
+fn fix1_written_rec(n: Node, mut acc0: Fix1StrList) -> Fix1StrList {
+    let mut acc: Fix1StrList = acc0;
     if (n.kind == 11 || n.kind == 10 || n.kind == 16) && n.name != "" {
-        push(out, n.name);
+        if !fix1_ivdep_in_list(acc.xs, n.name) {
+            push(acc.xs, n.name);
+        }
     }
     let mut i: int = 0;
     while i < len(n.kids) {
-        let sub: [str] = fix1_written_names(n.kids[i]);
-        let mut j: int = 0;
-        while j < len(sub) {
-            let mut seen: bool = false;
-            let mut k: int = 0;
-            while k < len(out) {
-                if out[k] == sub[j] {
-                    seen = true;
-                }
-                k = k + 1;
-            }
-            if !seen {
-                push(out, sub[j]);
-            }
-            j = j + 1;
-        }
+        acc = fix1_written_rec(n.kids[i], acc);
         i = i + 1;
     }
-    return out;
+    return acc;
+}
+
+fn fix1_written_names(n: Node) -> [str] {
+    let acc: Fix1StrList = Fix1StrList { xs: [] };
+    return fix1_written_rec(n, acc).xs;
+}
+
+fn fix1_vars_rec(n: Node, mut acc0: Fix1StrList) -> Fix1StrList {
+    let mut acc: Fix1StrList = acc0;
+    if n.kind == 34 {
+        push(acc.xs, n.name);
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        acc = fix1_vars_rec(n.kids[i], acc);
+        i = i + 1;
+    }
+    return acc;
 }
 
 fn fix1_vars_in(n: Node) -> [str] {
-    let mut out: [str] = [];
-    if n.kind == 34 {
-        push(out, n.name);
-    }
-    let mut i: int = 0;
-    while i < len(n.kids) {
-        let sub: [str] = fix1_vars_in(n.kids[i]);
-        let mut j: int = 0;
-        while j < len(sub) {
-            push(out, sub[j]);
-            j = j + 1;
-        }
-        i = i + 1;
-    }
-    return out;
+    let acc: Fix1StrList = Fix1StrList { xs: [] };
+    return fix1_vars_rec(n, acc).xs;
 }
 
 // Fix 2 (a1)/(a2): true when no var appearing in `bound` is
@@ -1002,7 +1128,8 @@ fn fix1_bound_vars_invariant(bound: Node, body: Node) -> bool {
 }
 
 // Does `node`'s index form match the covered shape? mode 0:
-// exactly Var(ctr). mode 1: Var(ctr) or (ctr - 1).
+// exactly Var(ctr). mode 1: Var(ctr) or (ctr - 1). mode 2
+// (PERF2): affine in ctr with a literal offset.
 fn fix1_index_matches(ix: Node, ctr: str, mode: int) -> bool {
     if fix1_is_var(ix, ctr) {
         return true;
@@ -1011,6 +1138,9 @@ fn fix1_index_matches(ix: Node, ctr: str, mode: int) -> bool {
         if fix1_is_var(ix.kids[0], ctr) && ix.kids[1].kind == 25 && ix.kids[1].ival == 1 {
             return true;
         }
+    }
+    if mode == 2 {
+        return fix1_index_offset(ix, ctr)[0] == 1;
     }
     return false;
 }
@@ -1031,6 +1161,7 @@ fn fix1_collect_rec(mut n: Node, arr: str, ctr: str, mode: int, pos: int, mut us
             push(out.lines, n.line);
             push(out.cols, n.col);
             push(out.pos, pos);
+            push(out.offs, fix1_index_offset(n.kids[1], ctr)[1]);
         }
     }
     let mut i: int = 0;
@@ -1049,14 +1180,14 @@ fn fix1_collect_rec(mut n: Node, arr: str, ctr: str, mode: int, pos: int, mut us
 }
 
 fn fix1_collect_uses(mut body: Node, arr: str, ctr: str, mode: int) -> Fix1Uses {
-    let uses: Fix1Uses = Fix1Uses { lines: [], cols: [], pos: [] };
+    let uses: Fix1Uses = Fix1Uses { lines: [], cols: [], pos: [], offs: [] };
     return fix1_collect_rec(body, arr, ctr, mode, -1, uses);
 }
 
 // Distinct Var bases of Index nodes in `body` whose index matches
 // the shape (mode as in fix1_collect_uses).
-fn fix1_candidate_rec(mut n: Node, ctr: str, mode: int, out: [str]) -> [str] {
-    let mut acc: [str] = copy_arr(out);
+fn fix1_candidate_rec(mut n: Node, ctr: str, mode: int, mut acc0: Fix1StrList) -> Fix1StrList {
+    let mut acc: Fix1StrList = acc0;
     if n.kind == 32 && len(n.kids) >= 1 && n.kids[0].kind == 36 {
         let idxnode: Node = n.kids[0];
         acc = fix1_candidate_rec(idxnode.kids[1], ctr, mode, acc);
@@ -1065,17 +1196,8 @@ fn fix1_candidate_rec(mut n: Node, ctr: str, mode: int, out: [str]) -> [str] {
     }
     if n.kind == 36 && len(n.kids) == 2 {
         if n.kids[0].kind == 34 && fix1_index_matches(n.kids[1], ctr, mode) {
-            let nm: str = n.kids[0].name;
-            let mut seen: bool = false;
-            let mut i: int = 0;
-            while i < len(acc) {
-                if acc[i] == nm {
-                    seen = true;
-                }
-                i = i + 1;
-            }
-            if !seen {
-                push(acc, nm);
+            if !fix1_ivdep_in_list(acc.xs, n.kids[0].name) {
+                push(acc.xs, n.kids[0].name);
             }
         }
     }
@@ -1088,8 +1210,8 @@ fn fix1_candidate_rec(mut n: Node, ctr: str, mode: int, out: [str]) -> [str] {
 }
 
 fn fix1_candidate_arrays(mut body: Node, ctr: str, mode: int) -> [str] {
-    let out: [str] = [];
-    return fix1_candidate_rec(body, ctr, mode, out);
+    let acc: Fix1StrList = Fix1StrList { xs: [] };
+    return fix1_candidate_rec(body, ctr, mode, acc).xs;
 }
 
 // ---------- result accumulation ----------
@@ -1368,23 +1490,44 @@ fn fix1_counter_ok(mut body: Node, name: str, step: str) -> bool {
     return e.kids[1].kind == 25 && e.kids[1].ival == 1;
 }
 
-fn fix1_array_ok(mut body: Node, arr: str) -> bool {
-    if fix1_write_count(body, arr) > 0 {
+// Shared H1-P6/P7/H2-P2/P4/H1D-P1/P6 guards for one array: no
+// reassign/shadow/move of `arr`, no push, no spawn/defer. One
+// walk (the five separate subtree scans were a hot spot on the
+// giant selfhost functions).
+fn fix1_array_ok_rec(mut n: Node, arr: str) -> bool {
+    if (n.kind == 11 || n.kind == 10 || n.kind == 16) && n.name == arr {
         return false;
     }
-    if fix1_has_move_of(body, arr) {
+    if n.kind == 21 || n.kind == 23 {
         return false;
     }
-    if fix1_has_field_assign_to(body, arr) {
+    if n.kind == 35 && n.name == "push" {
         return false;
     }
-    if fix1_has_push(body) {
+    if n.kind == 33 && n.name == "push" {
         return false;
     }
-    if fix1_has_spawn_defer(body) {
+    if n.kind == 35 && n.name == "move" && len(n.kids) >= 1 && fix1_is_var(n.kids[0], arr) {
         return false;
+    }
+    if n.kind == 13 && len(n.kids) >= 1 {
+        let tgt: Node = n.kids[0];
+        if tgt.kind == 32 && len(tgt.kids) >= 1 && fix1_is_var(tgt.kids[0], arr) {
+            return false;
+        }
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if !fix1_array_ok_rec(n.kids[i], arr) {
+            return false;
+        }
+        i = i + 1;
     }
     return true;
+}
+
+fn fix1_array_ok(mut body: Node, arr: str) -> bool {
+    return fix1_array_ok_rec(body, arr);
 }
 
 // Guard text for a bound, mirroring Python _guard_for_bound.
@@ -1403,7 +1546,11 @@ fn fix1_guard_bound(arr: str, bound_kind: int, bound_val: int, bound_name: str, 
     if bound_kind == 0 {
         return "";
     }
-    let sized: int = fix1_env_sized(env, arr);
+    let mut sized: int = fix1_env_sized(env, arr);
+    let fact: [int] = fix1_len_fact(env, arr);
+    if fact[0] == 1 && fact[2] == 1 {
+        sized = fact[1];
+    }
     if bound_kind == 1 {
         if sized >= 0 {
             if bound_val <= sized {
@@ -1415,6 +1562,14 @@ fn fix1_guard_bound(arr: str, bound_kind: int, bound_val: int, bound_name: str, 
             return "NEVER";
         }
         return "if (" + qasida_itoa(bound_val) + " > (" + arr + ").len) " + fix1_oob_fail(arr, qasida_itoa(bound_val - 1), line) + ";";
+    }
+    if fact[0] == 1 && fact[2] == 0 && fix1_len_base(env, arr) == bound_name {
+        // len(arr) == bound_name + offset; bound bound_name <=
+        // len iff offset >= 0.
+        if fact[1] >= 0 {
+            return "";
+        }
+        return "FAIL";
     }
     if sized >= 0 {
         let iv: [int] = fix1_env_interval(env, bound_name);
@@ -1460,6 +1615,866 @@ fn fix1_entry_stale(stmts: [Node], k: int, pos: int, name: str) -> bool {
         s = s + 1;
     }
     return false;
+}
+
+// ---------- PERF2: counted <= / >=, stride, affine, len facts ----------
+//
+// Hosted mirror of the PERF2 section of forge_lang/loopproof.py:
+// counted `while ctr <= B` / `while ctr >= L` loops, stride steps
+// `ctr = ctr + p` (p proven >= 1, invariant), affine counter
+// indices a[ctr + c] / a[ctr - c], nonneg entry expressions
+// (j = p * p), exact-length facts (sized / array-literal / copy /
+// counted push-fill), and hoisted restrict data/len pointers
+// (fix1_hoist_program at the end of this file). Same
+// prove-then-elide contract as H1/H2: a hoisted guard traps
+// before the loop exactly when a covered access would be out of
+// bounds on some iteration, and no proof is recorded when the
+// loop provably never runs or the access is statically out of
+// bounds (the per-access check then traps at the real iteration,
+// preserving earlier side effects). Guard text is byte-identical
+// to the Python mirror's. Values outside the 2^40 analysis cap
+// skip the proof (hosted arithmetic must never trap the compiler
+// itself; Python's big ints need no such gate, so this is the
+// one conservative divergence).
+
+struct Fix1Bound {
+    // 0 = none, 1 = literal (delta = value), 2 = var + delta,
+    // 3 = len(name) + delta.
+    kind: int;
+    name: str;
+    delta: int;
+}
+
+struct Fix1LenFacts {
+    names: [str];
+    bases: [str];
+    offsets: [int];
+}
+
+fn fix1_expr_nonneg(e: Node, env: Fix1Env) -> bool {
+    let iv: [int] = fix1_interval(e, env);
+    if iv[0] == 1 && iv[1] >= 0 {
+        return true;
+    }
+    if fix1_is_len_call(e) {
+        return true;
+    }
+    if e.kind == 40 && e.name == "*" {
+        if e.kids[0].kind == 34 && fix1_is_var(e.kids[1], e.kids[0].name) {
+            return true;
+        }
+        return fix1_expr_nonneg(e.kids[0], env) && fix1_expr_nonneg(e.kids[1], env);
+    }
+    if e.kind == 40 && e.name == "+" {
+        return fix1_expr_nonneg(e.kids[0], env) && fix1_expr_nonneg(e.kids[1], env);
+    }
+    if e.kind == 40 && e.name == "%" {
+        let riv: [int] = fix1_interval(e.kids[1], env);
+        return fix1_expr_nonneg(e.kids[0], env) && fix1_expr_nonneg(e.kids[1], env) && riv[0] == 1 && riv[1] != 0;
+    }
+    return false;
+}
+
+// Stride discipline: exactly one write to `ctr` in the body, the
+// last direct child, `ctr = ctr <op> step` with step a literal
+// >= 1 or a var proven >= 1 and invariant in the body.
+fn fix1_step_ok(mut body: Node, ctr: str, op: str, env: Fix1Env) -> bool {
+    if len(body.kids) == 0 {
+        return false;
+    }
+    if fix1_write_count(body, ctr) != 1 {
+        return false;
+    }
+    let last: Node = body.kids[len(body.kids) - 1];
+    if last.kind != 11 || last.name != ctr {
+        return false;
+    }
+    let site: [int] = fix1_write_site(body, ctr);
+    if site[0] != last.line || site[1] != last.col {
+        return false;
+    }
+    let e: Node = last.kids[0];
+    if e.kind != 40 || e.name != op || !fix1_is_var(e.kids[0], ctr) {
+        return false;
+    }
+    let step: Node = e.kids[1];
+    if step.kind == 25 {
+        return step.ival >= 1;
+    }
+    if step.kind == 34 {
+        if fix1_write_count(body, step.name) > 0 {
+            return false;
+        }
+        let iv: [int] = fix1_env_interval(env, step.name);
+        return iv[0] == 1 && iv[1] >= 1;
+    }
+    return false;
+}
+
+// [has, c] when `ix` is ctr, ctr + c, c + ctr, or ctr - c with
+// literal c; c may be negative (ctr - c form).
+fn fix1_index_offset(ix: Node, ctr: str) -> [int] {
+    if fix1_is_var(ix, ctr) {
+        return [1, 0];
+    }
+    if ix.kind == 40 && ix.name == "+" {
+        if fix1_is_var(ix.kids[0], ctr) && ix.kids[1].kind == 25 {
+            return [1, ix.kids[1].ival];
+        }
+        if ix.kids[0].kind == 25 && fix1_is_var(ix.kids[1], ctr) {
+            return [1, ix.kids[0].ival];
+        }
+    }
+    if ix.kind == 40 && ix.name == "-" && fix1_is_var(ix.kids[0], ctr) && ix.kids[1].kind == 25 {
+        if ix.kids[1].ival == fix1_int_min() {
+            return [0, 0];
+        }
+        return [1, 0 - ix.kids[1].ival];
+    }
+    return [0, 0];
+}
+
+fn fix1_bound_form(node: Node) -> Fix1Bound {
+    let mut out: Fix1Bound = Fix1Bound { kind: 0, name: "", delta: 0 };
+    if node.kind == 25 {
+        out.kind = 1;
+        out.delta = node.ival;
+        return out;
+    }
+    if node.kind == 34 {
+        out.kind = 2;
+        out.name = node.name;
+        return out;
+    }
+    if fix1_is_len_call(node) {
+        if node.kids[0].kind == 34 {
+            out.kind = 3;
+            out.name = node.kids[0].name;
+        }
+        return out;
+    }
+    if node.kind == 40 && (node.name == "+" || node.name == "-") && node.kids[1].kind == 25 {
+        let mut inner: Fix1Bound = fix1_bound_form(node.kids[0]);
+        if inner.kind == 2 || inner.kind == 3 {
+            let mut delta: int = node.kids[1].ival;
+            if node.name == "-" {
+                if delta == fix1_int_min() {
+                    return out;
+                }
+                delta = 0 - delta;
+            }
+            if !fix1_in_cap(inner.delta) || !fix1_in_cap(delta) {
+                return out;
+            }
+            inner.delta = inner.delta + delta;
+            return inner;
+        }
+    }
+    return out;
+}
+
+// Record sized / exact-length facts for `name` bound to `expr`
+// (annotation `ann` when present); clear stale facts when the
+// expression proves nothing. Mirrors Python _set_len_from_expr.
+fn fix1_set_len_from_expr(mut env0: Fix1Env, name: str, expr: Node, ann: str) -> Fix1Env {
+    let mut env: Fix1Env = fix1_env_drop_sized(env0, name);
+    env = fix1_env_drop_len(env, name);
+    let n: int = fix1_sized_len(ann);
+    if n >= 0 {
+        env = fix1_env_set_sized(env, name, n);
+        env = fix1_env_set_len(env, name, "", n);
+        return env;
+    }
+    if expr.kind == 29 {
+        env = fix1_env_set_len(env, name, "", len(expr.kids));
+        return env;
+    }
+    if expr.kind == 34 {
+        let fact: [int] = fix1_len_fact(env, expr.name);
+        if fact[0] == 1 {
+            env = fix1_env_set_len(env, name, fix1_len_base(env, expr.name), fact[1]);
+        }
+        if fix1_env_sized(env, expr.name) >= 0 {
+            env = fix1_env_set_sized(env, name, fix1_env_sized(env, expr.name));
+        }
+    }
+    return env;
+}
+
+// push(x, ...) / x.push(...) changes len(x): drop its length
+// facts. (Element writes and callee pushes do not.) Mirrors
+// Python _invalidate_push_facts.
+fn fix1_push_targets_rec(n: Node, mut acc0: Fix1StrList) -> Fix1StrList {
+    let mut acc: Fix1StrList = acc0;
+    if n.kind == 35 && n.name == "push" && len(n.kids) > 0 && n.kids[0].kind == 34 {
+        push(acc.xs, n.kids[0].name);
+    }
+    if n.kind == 33 && n.name == "push" && len(n.kids) > 0 && n.kids[0].kind == 34 {
+        push(acc.xs, n.kids[0].name);
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        acc = fix1_push_targets_rec(n.kids[i], acc);
+        i = i + 1;
+    }
+    return acc;
+}
+
+fn fix1_invalidate_push(node: Node, mut env0: Fix1Env) -> Fix1Env {
+    let mut env: Fix1Env = env0;
+    if len(env.len_names) == 0 && len(env.sized_names) == 0 {
+        return env;
+    }
+    let acc: Fix1StrList = Fix1StrList { xs: [] };
+    let targets: [str] = fix1_push_targets_rec(node, acc).xs;
+    let mut i: int = 0;
+    while i < len(targets) {
+        env = fix1_env_drop_len(env, targets[i]);
+        env = fix1_env_drop_sized(env, targets[i]);
+        i = i + 1;
+    }
+    return env;
+}
+
+fn fix1_has_kind(n: Node, k1: int, k2: int, k3: int, k4: int, k5: int) -> bool {
+    if n.kind == k1 || n.kind == k2 || n.kind == k3 || n.kind == k4 || n.kind == k5 {
+        return true;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if fix1_has_kind(n.kids[i], k1, k2, k3, k4, k5) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Push-fill length fact: `while ctr < B` / `<= B` (entry literal
+// L, step 1 last) whose body only pushes to distinct arrays
+// (exactly one push per array per iteration, no other
+// writes/calls/exits) gives len(a) == initial + trips after the
+// loop. Empty names = no fact. `env` is the pre-loop env.
+// Mirrors Python _fill_loop_fact.
+fn fix1_fill_facts(mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env) -> Fix1LenFacts {
+    let mut out: Fix1LenFacts = Fix1LenFacts { names: [], bases: [], offsets: [] };
+    if stmt.kind != 15 {
+        return out;
+    }
+    let cond: Node = stmt.kids[0];
+    if cond.kind != 40 || (cond.name != "<" && cond.name != "<=") || cond.kids[0].kind != 34 {
+        return out;
+    }
+    let ctr: str = cond.kids[0].name;
+    let body: Node = stmt.kids[1];
+    // Cheap shape gate first: every direct child but the last
+    // must be a push expression (checked in full below); most
+    // loops fail here without a subtree walk.
+    if len(body.kids) < 2 {
+        return out;
+    }
+    let mut gi: int = 0;
+    while gi < len(body.kids) - 1 {
+        let gs: Node = body.kids[gi];
+        if gs.kind != 24 || len(gs.kids) != 1 || (gs.kids[0].kind != 35 && gs.kids[0].kind != 33) || gs.kids[0].name != "push" {
+            return out;
+        }
+        gi = gi + 1;
+    }
+    if !fix1_counter_ok(body, ctr, "+") {
+        return out;
+    }
+    let k: int = fix1_nearest_entry(stmts, pos, ctr);
+    if k < 0 {
+        return out;
+    }
+    let w: Node = stmts[k];
+    if (w.kind != 10 && w.kind != 11) || fix1_entry_stale(stmts, k, pos, ctr) {
+        return out;
+    }
+    if w.kids[0].kind != 25 || w.kids[0].ival < 0 || !fix1_in_cap(w.kids[0].ival) {
+        return out;
+    }
+    let entry_lit: int = w.kids[0].ival;
+    let mut pushes: [str] = [];
+    let mut i: int = 0;
+    while i < len(body.kids) - 1 {
+        let s: Node = body.kids[i];
+        let mut ok: bool = false;
+        if s.kind == 24 && len(s.kids) == 1 {
+            let e: Node = s.kids[0];
+            if e.kind == 35 && e.name == "push" && len(e.kids) == 2 && e.kids[0].kind == 34 {
+                push(pushes, e.kids[0].name);
+                ok = true;
+            }
+            if e.kind == 33 && e.name == "push" && len(e.kids) >= 1 && e.kids[0].kind == 34 {
+                push(pushes, e.kids[0].name);
+                ok = true;
+            }
+        }
+        if !ok {
+            return out;
+        }
+        i = i + 1;
+    }
+    if len(pushes) == 0 {
+        return out;
+    }
+    i = 0;
+    while i < len(pushes) {
+        if pushes[i] == ctr {
+            return out;
+        }
+        let mut j: int = i + 1;
+        while j < len(pushes) {
+            if pushes[j] == pushes[i] {
+                return out;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    // Break 18, Continue 19, Return 17, Spawn 21, Defer 23.
+    if fix1_has_kind(body, 18, 19, 17, 21, 23) {
+        return out;
+    }
+    // Pushed values must not read any array being filled (its
+    // length changes) — reading ctr is fine.
+    i = 0;
+    while i < len(body.kids) - 1 {
+        let e: Node = body.kids[i].kids[0];
+        if len(e.kids) >= 2 {
+            let vars: [str] = fix1_vars_in(e.kids[1]);
+            let mut vi: int = 0;
+            while vi < len(vars) {
+                if fix1_ivdep_in_list(pushes, vars[vi]) {
+                    return out;
+                }
+                vi = vi + 1;
+            }
+        }
+        i = i + 1;
+    }
+    let mut initials: [int] = [];
+    i = 0;
+    while i < len(pushes) {
+        let fact0: [int] = fix1_len_fact(env, pushes[i]);
+        if fact0[0] == 0 || fact0[2] == 0 || !fix1_in_cap(fact0[1]) {
+            return out;
+        }
+        push(initials, fact0[1]);
+        i = i + 1;
+    }
+    let bound: Fix1Bound = fix1_bound_form(cond.kids[1]);
+    if bound.kind == 0 || bound.kind == 3 || !fix1_in_cap(bound.delta) {
+        return out;
+    }
+    let strict: bool = cond.name == "<";
+    if bound.kind == 1 {
+        let mut trips: int = bound.delta - entry_lit;
+        if !strict {
+            trips = trips + 1;
+        }
+        if trips < 0 {
+            trips = 0;
+        }
+        i = 0;
+        while i < len(pushes) {
+            push(out.names, pushes[i]);
+            push(out.bases, "");
+            push(out.offsets, initials[i] + trips);
+            i = i + 1;
+        }
+        return out;
+    }
+    if fix1_write_count(body, bound.name) > 0 {
+        return out;
+    }
+    let biv: [int] = fix1_env_interval(env, bound.name);
+    // trips == name + delta - entry_lit (+1 when <=), which is
+    // only the true count when the loop cannot start past the
+    // bound (otherwise trips clamp at 0).
+    let mut need: int = entry_lit - bound.delta;
+    if !strict {
+        need = need - 1;
+    }
+    if biv[0] == 0 || biv[1] < need {
+        return out;
+    }
+    i = 0;
+    while i < len(pushes) {
+        let mut off: int = initials[i] + bound.delta - entry_lit;
+        if !strict {
+            off = off + 1;
+        }
+        push(out.names, pushes[i]);
+        push(out.bases, bound.name);
+        push(out.offsets, off);
+        i = i + 1;
+    }
+    return out;
+}
+
+// Entry lower bound for an ascending counted loop: [1, lo] with
+// lo the literal entry, or 0 / the interval lo for a
+// proven-nonneg entry expression. [0, 0] when unproven or stale.
+fn fix1_counter_entry_lo(mut stmts: [Node], pos: int, ctr: str, env: Fix1Env) -> [int] {
+    let k: int = fix1_nearest_entry(stmts, pos, ctr);
+    if k < 0 {
+        return [0, 0];
+    }
+    let w: Node = stmts[k];
+    if w.kind != 10 && w.kind != 11 {
+        return [0, 0];
+    }
+    if fix1_entry_stale(stmts, k, pos, ctr) {
+        return [0, 0];
+    }
+    if w.kids[0].kind == 25 {
+        if w.kids[0].ival >= 0 {
+            return [1, w.kids[0].ival];
+        }
+        return [0, 0];
+    }
+    if fix1_expr_nonneg(w.kids[0], env) {
+        let eiv: [int] = fix1_interval(w.kids[0], env);
+        if eiv[0] == 1 {
+            return [1, eiv[1]];
+        }
+        return [1, 0];
+    }
+    return [0, 0];
+}
+
+// Guard text for one (array, offset) of a PERF2 proof: "" when a
+// length fact proves the access, "SKIP" for no proof (never
+// runs, statically out of bounds, or an entry expression the
+// guard cannot safely re-evaluate), else the guard line.
+// Mirrors Python _perf2_guard and its three helpers.
+fn fix1_perf2_guard(mut stmt: Node, arr: str, c: int, ascending: bool, strict: bool, bound: Fix1Bound, entry: Node, entry_code: str, entry_stable: bool, eiv: [int], env: Fix1Env) -> str {
+    let fact: [int] = fix1_len_fact(env, arr);
+    let fact_base: str = fix1_len_base(env, arr);
+    if !ascending {
+        // Largest index is entry + c.
+        if fact[0] == 1 && fact[2] == 1 && eiv[2] == 1 {
+            if eiv[3] + c < fact[1] {
+                return "";
+            }
+            if eiv[0] == 1 && eiv[1] + c >= fact[1] {
+                return "SKIP";
+            }
+        }
+        if bound.kind == 3 && bound.name != arr {
+            return "SKIP";
+        }
+        let eform: Fix1Bound = fix1_bound_form(entry);
+        if eform.kind == 3 && eform.name == arr {
+            if eform.delta + c < 0 {
+                return "";
+            }
+            return "SKIP";
+        }
+        if !entry_stable {
+            return "SKIP";
+        }
+        let mut lcode: str = "";
+        if bound.kind == 1 {
+            lcode = qasida_itoa(bound.delta);
+        } else if bound.kind == 2 {
+            if bound.delta == 0 {
+                lcode = bound.name;
+            } else {
+                lcode = "(" + bound.name + " + (" + qasida_itoa(bound.delta) + "))";
+            }
+        } else {
+            if bound.delta == 0 {
+                lcode = "(" + bound.name + ").len";
+            } else {
+                lcode = "((" + bound.name + ").len + (" + qasida_itoa(bound.delta) + "))";
+            }
+        }
+        let mut runs_code: str = "(" + entry_code + ") >= " + lcode;
+        if strict {
+            runs_code = "(" + entry_code + ") > " + lcode;
+        }
+        return "if (" + runs_code + " && (" + entry_code + ") >= (" + arr + ").len - (" + qasida_itoa(c) + ")) " + fix1_oob_fail(arr, "(" + arr + ").len", stmt.line) + ";";
+    }
+    // Largest index is B - 1 + c (`<`) or B + c (`<=`); delta is
+    // chosen so max index == B + delta.
+    let mut delta: int = c;
+    if strict {
+        delta = c - 1;
+    }
+    if bound.kind == 1 {
+        let bval: int = bound.delta;
+        if entry.kind == 25 {
+            let mut runs: bool = entry.ival <= bval;
+            if strict {
+                runs = entry.ival < bval;
+            }
+            if !runs {
+                return "SKIP";
+            }
+        }
+        if fact[0] == 1 && fact[2] == 1 {
+            if bval + delta < fact[1] {
+                return "";
+            }
+            return "SKIP";
+        }
+        if !entry_stable && entry.kind != 25 {
+            return "SKIP";
+        }
+        let mut runs_code: str = "(" + entry_code + ") <= " + qasida_itoa(bval);
+        if strict {
+            runs_code = "(" + entry_code + ") < " + qasida_itoa(bval);
+        }
+        if entry.kind == 25 {
+            runs_code = "1";
+        }
+        return "if (" + runs_code + " && " + qasida_itoa(bval) + " >= (" + arr + ").len - (" + qasida_itoa(delta) + ")) " + fix1_oob_fail(arr, "(" + arr + ").len", stmt.line) + ";";
+    }
+    if bound.kind == 3 {
+        if bound.name != arr {
+            return "SKIP";
+        }
+        // B == len(arr) + bound delta; safe iff the largest
+        // index stays below len(arr).
+        if bound.delta + delta < 0 {
+            return "";
+        }
+        return "SKIP";
+    }
+    // Var bound.
+    if fact[0] == 1 && fact[2] == 0 && fact_base == bound.name {
+        // len(arr) == bound.name + fact offset.
+        if bound.delta + delta < fact[1] {
+            return "";
+        }
+        return "SKIP";
+    }
+    let biv: [int] = fix1_env_interval(env, bound.name);
+    if fact[0] == 1 && fact[2] == 1 && biv[2] == 1 {
+        if biv[3] + bound.delta + delta < fact[1] {
+            return "";
+        }
+        if biv[0] == 1 && biv[1] + bound.delta + delta >= fact[1] && entry.kind == 25 {
+            return "SKIP";
+        }
+    }
+    if !entry_stable {
+        return "SKIP";
+    }
+    let mut bcode: str = bound.name;
+    if bound.delta != 0 {
+        bcode = "(" + bound.name + " + (" + qasida_itoa(bound.delta) + "))";
+    }
+    let mut runs_code2: str = "(" + entry_code + ") <= " + bcode;
+    if strict {
+        runs_code2 = "(" + entry_code + ") < " + bcode;
+    }
+    // max index >= len  <=>  B >= len - delta (no overflow:
+    // len - delta is bounded by the literal delta).
+    return "if (" + runs_code2 + " && " + bcode + " >= (" + arr + ").len - (" + qasida_itoa(delta) + ")) " + fix1_oob_fail(arr, "(" + arr + ").len", stmt.line) + ";";
+}
+
+// PERF2 counted-loop proof. Ascending: `while ctr < B` /
+// `while ctr <= B`, entry proven >= 0, stride step >= 1 last;
+// covers a[ctr + c] when the smallest counter value plus c is
+// >= 0. Descending: `while ctr > L` / `while ctr >= L` with L
+// proven >= 0 (L >= -1 for `>`), stride decrement last. B / L
+// may be a literal, a var (+/- literal), or len(arr) (+/-
+// literal). One guard per (array, offset) pair, simplified away
+// when a length fact proves it; uses an earlier proof already
+// covered are dropped with their duplicate guard (Python
+// _record_triples). Mirrors Python _try_perf2 / _perf2_entry.
+fn fix1_try_perf2(mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, mut res0: Fix1Res) -> Fix1Res {
+    let mut res: Fix1Res = res0;
+    let body: Node = stmt.kids[1];
+    let cond: Node = stmt.kids[0];
+    if cond.kind != 40 || cond.kids[0].kind != 34 {
+        return res;
+    }
+    if cond.name != "<" && cond.name != "<=" && cond.name != ">" && cond.name != ">=" {
+        return res;
+    }
+    let ctr: str = cond.kids[0].name;
+    let ascending: bool = cond.name == "<" || cond.name == "<=";
+    let strict: bool = cond.name == "<" || cond.name == ">";
+    let bound: Fix1Bound = fix1_bound_form(cond.kids[1]);
+    if bound.kind == 0 || !fix1_in_cap(bound.delta) {
+        return res;
+    }
+    if bound.kind == 2 && fix1_write_count(body, bound.name) > 0 {
+        return res;
+    }
+    let mut step_op: str = "-";
+    if ascending {
+        step_op = "+";
+    }
+    if !fix1_step_ok(body, ctr, step_op, env) {
+        return res;
+    }
+    let k: int = fix1_nearest_entry(stmts, pos, ctr);
+    if k < 0 {
+        return res;
+    }
+    let w: Node = stmts[k];
+    if w.kind != 10 && w.kind != 11 {
+        return res;
+    }
+    if fix1_entry_stale(stmts, k, pos, ctr) {
+        return res;
+    }
+    let entry: Node = w.kids[0];
+    let eiv: [int] = fix1_interval(entry, env);
+    let entry_code: str = fix1_c_expr(entry);
+    let mut entry_stable: bool = entry_code != "";
+    let evs: [str] = fix1_vars_in(entry);
+    if entry_stable && fix1_ivdep_in_list(evs, ctr) {
+        entry_stable = false;
+    }
+    if entry_stable {
+        let mut vi: int = 0;
+        while vi < len(evs) {
+            if fix1_write_count(body, evs[vi]) > 0 {
+                entry_stable = false;
+            }
+            let mut s: int = k + 1;
+            while s < pos {
+                if fix1_write_count(stmts[s], evs[vi]) > 0 {
+                    entry_stable = false;
+                }
+                s = s + 1;
+            }
+            vi = vi + 1;
+        }
+    }
+    let mut min_ctr: int = 0;
+    if ascending {
+        if !fix1_expr_nonneg(entry, env) {
+            return res;
+        }
+        if eiv[0] == 1 {
+            min_ctr = eiv[1];
+        }
+    } else {
+        // Lower bound L must keep every counter value >= 0 (for
+        // `>` the smallest value is L + 1, so L >= -1 suffices),
+        // and the entry value caps the largest index.
+        let mut l_lo: int = 0;
+        let mut l_ok: bool = true;
+        if bound.kind == 1 {
+            l_lo = bound.delta;
+        } else if bound.kind == 2 {
+            let biv: [int] = fix1_env_interval(env, bound.name);
+            if biv[0] == 0 {
+                l_ok = false;
+            } else {
+                l_lo = biv[1] + bound.delta;
+            }
+        } else {
+            l_lo = bound.delta;
+        }
+        let mut floor: int = 0;
+        if strict {
+            floor = -1;
+        }
+        if !l_ok || l_lo < floor || !fix1_in_cap(l_lo) {
+            return res;
+        }
+        min_ctr = l_lo;
+        if strict {
+            min_ctr = l_lo + 1;
+        }
+        if eiv[2] == 0 && !entry_stable {
+            return res;
+        }
+    }
+    if entry.kind == 25 && !fix1_in_cap(entry.ival) {
+        return res;
+    }
+    let cands: [str] = fix1_candidate_arrays(body, ctr, 2);
+    let mut ci: int = 0;
+    while ci < len(cands) {
+        let arr: str = cands[ci];
+        ci = ci + 1;
+        if !fix1_is_array_type(fix1_env_type(env, arr)) {
+            continue;
+        }
+        if !fix1_array_ok(body, arr) {
+            continue;
+        }
+        let uses: Fix1Uses = fix1_collect_uses(body, arr, ctr, 2);
+        // Distinct offsets, ascending (Python sorted(offsets)).
+        let mut offsets: [int] = [];
+        let mut ui: int = 0;
+        while ui < len(uses.lines) {
+            if fix1_in_cap(uses.offs[ui]) && !fix1_int_in_list(offsets, uses.offs[ui]) {
+                push(offsets, uses.offs[ui]);
+            }
+            ui = ui + 1;
+        }
+        offsets = fix1_sort_ints(offsets);
+        let mut oi: int = 0;
+        while oi < len(offsets) {
+            let c: int = offsets[oi];
+            oi = oi + 1;
+            if min_ctr + c < 0 {
+                continue;
+            }
+            let guard: str = fix1_perf2_guard(stmt, arr, c, ascending, strict, bound, entry, entry_code, entry_stable, eiv, env);
+            if guard == "SKIP" {
+                continue;
+            }
+            // Record only uses not already covered; drop the
+            // guard when every use was covered earlier.
+            let mut new_uses: Fix1Uses = Fix1Uses { lines: [], cols: [], pos: [], offs: [] };
+            ui = 0;
+            while ui < len(uses.lines) {
+                if uses.offs[ui] == c && !fix1_res_covers(res, uses.lines[ui], uses.cols[ui]) {
+                    push(new_uses.lines, uses.lines[ui]);
+                    push(new_uses.cols, uses.cols[ui]);
+                    push(new_uses.pos, uses.pos[ui]);
+                    push(new_uses.offs, c);
+                }
+                ui = ui + 1;
+            }
+            if len(new_uses.lines) == 0 {
+                continue;
+            }
+            res = fix1_res_add_uses(res, new_uses);
+            if guard != "" {
+                res = fix1_res_add_guard(res, stmt.line, stmt.col, guard);
+            }
+        }
+    }
+    return res;
+}
+
+fn fix1_int_in_list(xs: [int], v: int) -> bool {
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] == v {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn fix1_sort_ints(xs0: [int]) -> [int] {
+    let mut xs: [int] = copy_arr(xs0);
+    let mut i: int = 1;
+    while i < len(xs) {
+        let v: int = xs[i];
+        let mut j: int = i - 1;
+        while j >= 0 && xs[j] > v {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = v;
+        i = i + 1;
+    }
+    return xs;
+}
+
+// PERF2 monotonic body facts: a var written exactly once in the
+// body as v = v + lit (> 0) with a known entry lo before the
+// loop is >= entry lo throughout the body (first iteration
+// entry, only increasing after); v = v - lit with a known entry
+// hi is <= that hi throughout. This is what proves a sieve
+// stride `j = j + p` has p >= 2 inside the outer loop, whose
+// condition (p * p <= n) is not a counted shape. Read on the
+// outer env, applied to the body env after the counter facts
+// (Python _body_env order: counter, monotonic, ring, acc).
+// Candidates are collected in one walk (Assign nodes of the
+// v = v +/- lit shape); only they pay the write-count check.
+fn fix1_mono_candidates(mut n: Node, mut acc0: Fix1StrList) -> Fix1StrList {
+    let mut acc: Fix1StrList = acc0;
+    if n.kind == 11 && len(n.kids) == 1 {
+        let e: Node = n.kids[0];
+        if e.kind == 40 && (e.name == "+" || e.name == "-") && fix1_is_var(e.kids[0], n.name) && e.kids[1].kind == 25 && e.kids[1].ival > 0 {
+            if !fix1_ivdep_in_list(acc.xs, n.name) {
+                push(acc.xs, n.name);
+            }
+        }
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        acc = fix1_mono_candidates(n.kids[i], acc);
+        i = i + 1;
+    }
+    return acc;
+}
+
+fn fix1_mono_body_facts(mut stmt: Node, mut stmts: [Node], pos: int, env_outer: Fix1Env, mut env_body0: Fix1Env) -> Fix1Env {
+    let mut env: Fix1Env = env_body0;
+    let body: Node = stmt.kids[1];
+    if fix1_has_spawn_defer(body) {
+        return env;
+    }
+    let acc: Fix1StrList = Fix1StrList { xs: [] };
+    let names: [str] = fix1_mono_candidates(body, acc).xs;
+    let mut i: int = 0;
+    while i < len(names) {
+        let name: str = names[i];
+        i = i + 1;
+        if fix1_write_count(body, name) != 1 {
+            continue;
+        }
+        let site: [int] = fix1_write_site(body, name);
+        let wnode: Node = fix1_find_write(body, name, site[0], site[1]);
+        if wnode.kind != 11 {
+            continue;
+        }
+        let e: Node = wnode.kids[0];
+        if e.kind != 40 || (e.name != "+" && e.name != "-") || !fix1_is_var(e.kids[0], name) || e.kids[1].kind != 25 || e.kids[1].ival <= 0 {
+            continue;
+        }
+        let k: int = fix1_nearest_entry(stmts, pos, name);
+        if k < 0 {
+            continue;
+        }
+        let w: Node = stmts[k];
+        if (w.kind != 10 && w.kind != 11) || fix1_entry_stale(stmts, k, pos, name) {
+            continue;
+        }
+        let eiv: [int] = fix1_interval(w.kids[0], env_outer);
+        let cur: [int] = fix1_env_interval(env, name);
+        if e.name == "+" && eiv[0] == 1 {
+            let mut nlo: int = eiv[1];
+            if cur[0] == 1 && cur[1] > nlo {
+                nlo = cur[1];
+            }
+            env = fix1_env_set_interval(env, name, [1, nlo, cur[2], cur[3]]);
+        }
+        if e.name == "-" && eiv[2] == 1 {
+            let mut nhi: int = eiv[3];
+            if cur[2] == 1 && cur[3] < nhi {
+                nhi = cur[3];
+            }
+            env = fix1_env_set_interval(env, name, [cur[0], cur[1], 1, nhi]);
+        }
+    }
+    return env;
+}
+
+// The Assign/Let/For node in `n`'s subtree binding `name` at
+// (line, col); a kind-0 node when there is none.
+fn fix1_find_write(mut n: Node, name: str, line: int, col: int) -> Node {
+    if (n.kind == 11 || n.kind == 10 || n.kind == 16) && n.name == name && n.line == line && n.col == col {
+        return n;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        let found: Node = fix1_find_write(n.kids[i], name, line, col);
+        if found.kind != 0 {
+            return found;
+        }
+        i = i + 1;
+    }
+    return Node { kind: 0, name: "", label: "", ival: 0, fval: 0.0, sval: "", bval: false, kids: [], line: 0, col: 0, has_nul: false };
 }
 
 // ---------- H1: counted while ----------
@@ -1871,6 +2886,36 @@ fn fix1_trip_bound(mut stmt: Node, env_body: Fix1Env) -> [int] {
         return [0, 0];
     }
     let ctr: str = cond.kids[0].name;
+    // Bound-kind gates mirror Python _trip_bound exactly (the
+    // bound var is invariant in the body, so its interval in the
+    // body env is the outer env's): a trip bound exists only
+    // when the Python mirror also computes one.
+    if cond.name == "<" {
+        let b: Node = cond.kids[1];
+        if b.kind == 34 {
+            let biv: [int] = fix1_env_interval(env_body, b.name);
+            if biv[2] == 0 || biv[3] < 1 {
+                return [0, 0];
+            }
+        } else if b.kind == 40 {
+            let biv: [int] = fix1_interval(b, env_body);
+            if biv[2] == 0 {
+                return [0, 0];
+            }
+        } else if b.kind != 25 {
+            return [0, 0];
+        }
+    } else {
+        let lexpr: Node = cond.kids[1];
+        if lexpr.kind == 34 {
+            let liv: [int] = fix1_env_interval(env_body, lexpr.name);
+            if liv[0] == 0 || liv[2] == 0 || liv[1] < 0 || liv[3] < 0 {
+                return [0, 0];
+            }
+        } else if lexpr.kind != 25 {
+            return [0, 0];
+        }
+    }
     let iv: [int] = fix1_env_interval(env_body, ctr);
     if iv[0] == 0 || iv[2] == 0 {
         return [0, 0];
@@ -2009,109 +3054,122 @@ fn fix1_body_env(mut stmt: Node, mut stmts: [Node], pos: int, env0: Fix1Env) -> 
     }
     if stmt.kind == 15 {
         let cond: Node = stmt.kids[0];
-        // H1: while ctr < B -> ctr in [L, B_hi-1], rel {B} for a
-        // var bound; [L, B-1] with no rel for a literal bound
-        // (Python _loop_counter_facts: no clamp, no B >= 1 check).
-        if cond.kind == 40 && cond.name == "<" && cond.kids[0].kind == 34 && (cond.kids[1].kind == 34 || cond.kids[1].kind == 25) {
+        // Counted ascending: while ctr < B -> ctr in [L, B_hi-1]
+        // with rel {B} for a var bound; PERF2 while ctr <= B ->
+        // [L, B_hi] with no rel. L is the literal entry or the
+        // lower bound of a proven-nonneg entry expression
+        // (j = p * p); the step may be a stride (j = j + p).
+        // Mirrors Python _loop_counter_facts, keeping the hosted
+        // install clamps for the `<` shapes the trip-bound /
+        // accumulator facts read back off this env (never-running
+        // `<` loops keep a clamped fact; `<=` facts install only
+        // when lo <= hi, as Python drops the empty interval).
+        if cond.kind == 40 && (cond.name == "<" || cond.name == "<=") && cond.kids[0].kind == 34 {
             let ctr: str = cond.kids[0].name;
-            let k: int = fix1_nearest_entry(stmts, pos, ctr);
-            let mut ok: bool = false;
-            let mut lo: int = 0;
-            if k >= 0 {
-                let w: Node = stmts[k];
-                if (w.kind == 10 || w.kind == 11) && w.kids[0].kind == 25 && w.kids[0].ival >= 0 && !fix1_entry_stale(stmts, k, pos, ctr) {
-                    lo = w.kids[0].ival;
-                    ok = true;
-                }
+            let entry_lo: [int] = fix1_counter_entry_lo(stmts, pos, ctr, env0);
+            let mut adj: int = 0;
+            if cond.name == "<" {
+                adj = 1;
             }
-            if cond.kids[1].kind == 25 {
-                if ok && fix1_counter_ok(body, ctr, "+") {
-                    let hi: int = cond.kids[1].ival - 1;
-                    env = fix1_env_set_interval(env, ctr, [1, lo, 1, hi]);
-                }
-            } else {
-                let bname: str = cond.kids[1].name;
-                let mut hi: int = 0;
-                let biv: [int] = fix1_env_interval(env, bname);
-                if ok && biv[2] == 1 && fix1_counter_ok(body, ctr, "+") && fix1_write_count(body, bname) == 0 && biv[3] >= 1 {
-                    hi = biv[3] - 1;
-                    if hi < lo {
-                        hi = lo;
+            if entry_lo[0] == 1 && fix1_step_ok(body, ctr, "+", env0) {
+                let lo: int = entry_lo[1];
+                let bound: Node = cond.kids[1];
+                if bound.kind == 25 {
+                    let hi: int = bound.ival - adj;
+                    if cond.name == "<" || lo <= hi {
+                        env = fix1_env_set_interval(env, ctr, [1, lo, 1, hi]);
                     }
-                    env = fix1_env_set_interval(env, ctr, [1, lo, 1, hi]);
-                    env = fix1_env_rel_add(env, ctr, bname);
-                }
-            }
-        }
-        // Fix 2 (a1): a BinOp bound (e.g. `n * n`) — the counter
-        // interval is [lo, hi-1] when the bound's upper end is
-        // known and no var in the bound is written in the body.
-        // No rel fact for a BinOp bound. Mirrors Python
-        // _loop_counter_facts. The hi clamp matches the Var
-        // branch above (never-runs loops only; the body never
-        // executes then).
-        if cond.kind == 40 && cond.name == "<" && cond.kids[0].kind == 34 && cond.kids[1].kind == 40 {
-            let ctr: str = cond.kids[0].name;
-            let k: int = fix1_nearest_entry(stmts, pos, ctr);
-            let mut ok: bool = false;
-            let mut lo: int = 0;
-            if k >= 0 {
-                let w: Node = stmts[k];
-                if (w.kind == 10 || w.kind == 11) && w.kids[0].kind == 25 && w.kids[0].ival >= 0 && !fix1_entry_stale(stmts, k, pos, ctr) {
-                    lo = w.kids[0].ival;
-                    ok = true;
-                }
-            }
-            let biv: [int] = fix1_interval(cond.kids[1], env);
-            if ok && biv[2] == 1 && fix1_counter_ok(body, ctr, "+") && fix1_bound_vars_invariant(cond.kids[1], body) {
-                let mut hi: int = biv[3] - 1;
-                if hi < lo {
-                    hi = lo;
-                }
-                env = fix1_env_set_interval(env, ctr, [1, lo, 1, hi]);
-            }
-        }
-        // H1-D: while ctr > L -> ctr in [L_lo+1, hi_E].
-        if cond.kind == 40 && cond.name == ">" && cond.kids[0].kind == 34 && cond.kids[1].kind == 34 {
-            let ctr: str = cond.kids[0].name;
-            let lname: str = cond.kids[1].name;
-            let k: int = fix1_nearest_entry(stmts, pos, ctr);
-            let mut ok: bool = false;
-            let mut lo: int = 0;
-            let mut hi: int = 0;
-            if k >= 0 {
-                let w: Node = stmts[k];
-                if (w.kind == 10 || w.kind == 11) && !fix1_entry_stale(stmts, k, pos, ctr) {
-                    let eiv: [int] = fix1_interval(w.kids[0], env);
-                    if eiv[0] == 1 && eiv[2] == 1 && eiv[1] >= 0 {
-                        lo = eiv[1];
-                        hi = eiv[3];
-                        ok = true;
+                } else if bound.kind == 34 {
+                    if fix1_write_count(body, bound.name) == 0 {
+                        let biv: [int] = fix1_env_interval(env0, bound.name);
+                        if biv[2] == 1 {
+                            let mut hi: int = biv[3] - adj;
+                            if cond.name == "<" {
+                                if biv[3] >= 1 {
+                                    if hi < lo {
+                                        hi = lo;
+                                    }
+                                    env = fix1_env_set_interval(env, ctr, [1, lo, 1, hi]);
+                                    env = fix1_env_rel_add(env, ctr, bound.name);
+                                }
+                            } else if lo <= hi {
+                                env = fix1_env_set_interval(env, ctr, [1, lo, 1, hi]);
+                            }
+                        } else {
+                            env = fix1_env_set_interval(env, ctr, [1, lo, 0, 0]);
+                            if cond.name == "<" {
+                                env = fix1_env_rel_add(env, ctr, bound.name);
+                            }
+                        }
+                    }
+                } else if bound.kind == 40 {
+                    // Fix 2 (a1): a BinOp bound (e.g. `n * n`) —
+                    // the counter interval is [lo, bhi-adj] when
+                    // the bound's upper end is known and no var
+                    // in the bound is written in the body. No
+                    // relational fact for a BinOp bound.
+                    let biv: [int] = fix1_interval(bound, env0);
+                    if biv[2] == 1 && fix1_bound_vars_invariant(bound, body) {
+                        let mut hi: int = biv[3] - adj;
+                        if cond.name == "<" {
+                            if hi < lo {
+                                hi = lo;
+                            }
+                            env = fix1_env_set_interval(env, ctr, [1, lo, 1, hi]);
+                        } else if lo <= hi {
+                            env = fix1_env_set_interval(env, ctr, [1, lo, 1, hi]);
+                        }
                     }
                 }
             }
-            let liv: [int] = fix1_env_interval(env, lname);
-            if ok && liv[0] == 1 && liv[1] >= 0 && liv[3] >= 0 && fix1_counter_ok(body, ctr, "-") && fix1_write_count(body, lname) == 0 {
-                lo = liv[1] + 1;
-                if lo > hi {
-                    lo = hi;
-                }
-                env = fix1_env_set_interval(env, ctr, [1, lo, 1, hi]);
-            }
         }
-        // H1-D with a literal L: [L+1, hi_E], no rel; no fact
-        // when the entry hi <= L (loop never runs — Python
-        // _loop_counter_facts returns None there).
-        if cond.kind == 40 && cond.name == ">" && cond.kids[0].kind == 34 && cond.kids[1].kind == 25 && cond.kids[1].ival >= 0 {
+        // Counted descending: while ctr > L -> ctr in [L_lo+1,
+        // hi_E]; PERF2 while ctr >= L -> [L_lo, hi_E] (L >= -1
+        // suffices for `>`). Stride decrements allowed. Mirrors
+        // Python _loop_counter_facts.
+        if cond.kind == 40 && (cond.name == ">" || cond.name == ">=") && cond.kids[0].kind == 34 {
             let ctr: str = cond.kids[0].name;
-            let l_lo: int = cond.kids[1].ival;
-            let k: int = fix1_nearest_entry(stmts, pos, ctr);
-            if k >= 0 {
-                let w: Node = stmts[k];
-                if (w.kind == 10 || w.kind == 11) && !fix1_entry_stale(stmts, k, pos, ctr) {
-                    let eiv: [int] = fix1_interval(w.kids[0], env);
-                    if eiv[2] == 1 && eiv[3] > l_lo && fix1_counter_ok(body, ctr, "-") {
-                        env = fix1_env_set_interval(env, ctr, [1, l_lo + 1, 1, eiv[3]]);
+            let lexpr: Node = cond.kids[1];
+            let mut floor: int = 0;
+            if cond.name == ">" {
+                floor = -1;
+            }
+            let mut l_lo: int = 0;
+            let mut l_ok: bool = false;
+            if lexpr.kind == 25 {
+                if lexpr.ival >= floor {
+                    l_lo = lexpr.ival;
+                    l_ok = true;
+                }
+            } else if lexpr.kind == 34 {
+                let liv: [int] = fix1_env_interval(env0, lexpr.name);
+                if liv[0] == 1 && liv[1] >= floor && fix1_write_count(body, lexpr.name) == 0 {
+                    l_lo = liv[1];
+                    l_ok = true;
+                }
+            }
+            if l_ok {
+                let k: int = fix1_nearest_entry(stmts, pos, ctr);
+                if k >= 0 {
+                    let w: Node = stmts[k];
+                    if (w.kind == 10 || w.kind == 11) && !fix1_entry_stale(stmts, k, pos, ctr) {
+                        let eiv: [int] = fix1_interval(w.kids[0], env0);
+                        let mut runs: bool = false;
+                        if eiv[2] == 1 {
+                            if cond.name == ">" && eiv[3] > l_lo {
+                                runs = true;
+                            }
+                            if cond.name == ">=" && eiv[3] >= l_lo {
+                                runs = true;
+                            }
+                        }
+                        if runs && fix1_step_ok(body, ctr, "-", env0) {
+                            let mut lo_ctr: int = l_lo;
+                            if cond.name == ">" {
+                                lo_ctr = l_lo + 1;
+                            }
+                            env = fix1_env_set_interval(env, ctr, [1, lo_ctr, 1, eiv[3]]);
+                        }
                     }
                 }
             }
@@ -2139,6 +3197,9 @@ fn fix1_body_env(mut stmt: Node, mut stmts: [Node], pos: int, env0: Fix1Env) -> 
             }
         }
     }
+    // PERF2 monotonic facts, read on the outer env (env0) and
+    // applied after the counter facts (Python _body_env order).
+    env = fix1_mono_body_facts(stmt, stmts, pos, env0, env);
     // B3 (O1-S2): ring-reset facts, read on the outer env (env0)
     // and applied to the body env after the counter facts.
     env = fix1_ring_body_facts(stmt, stmts, pos, env0, env);
@@ -2927,14 +3988,8 @@ fn fix1_apply_let(mut stmt: Node, mut env0: Fix1Env) -> Fix1Env {
             env = fix1_env_set_interval(env, name, [1, miv[1], 1, miv[2]]);
         }
     }
-    let n: int = fix1_sized_len(ann);
-    if n >= 0 {
-        env = fix1_env_set_sized(env, name, n);
-    } else if init.kind == 34 && fix1_env_sized(env, init.name) >= 0 {
-        env = fix1_env_set_sized(env, name, fix1_env_sized(env, init.name));
-    } else {
-        env = fix1_env_drop_sized(env, name);
-    }
+    env = fix1_invalidate_push(stmt, env);
+    env = fix1_set_len_from_expr(env, name, init, ann);
     return env;
 }
 
@@ -2945,6 +4000,8 @@ fn fix1_drop_written(node: Node, mut env0: Fix1Env) -> Fix1Env {
     while i < len(names) {
         env = fix1_env_drop_interval(env, names[i]);
         env = fix1_env_drop_rel(env, names[i]);
+        env = fix1_env_drop_len(env, names[i]);
+        env = fix1_env_drop_sized(env, names[i]);
         i = i + 1;
     }
     return env;
@@ -3151,6 +4208,10 @@ fn fix1_analyze_block(mut stmts: [Node], mut env0: Fix1Env, mut res0: Fix1Res, m
             if len(res.cov_lines) == before {
                 res = fix1_try_h1d(stmt, stmts, pos, env, res);
             }
+            // PERF2 counted <= / >= / stride / affine-offset
+            // proof (independent shape; may cover uses H1/H1-D
+            // cannot).
+            res = fix1_try_perf2(stmt, stmts, pos, env, res);
             // B2 R1 (independent shape — a loop can be H1 and R1).
             res = fix1_try_r1(stmt, stmts, pos, env, res);
             // Fix 2 (b): record whether this loop provably runs
@@ -3159,12 +4220,19 @@ fn fix1_analyze_block(mut stmts: [Node], mut env0: Fix1Env, mut res0: Fix1Res, m
             // BinOp(s) with the pre-loop env.
             res = fix1_record_run(stmt, env, res);
             res = fix1_scan_o1_cond(stmt, env, res);
+            let fill_facts: Fix1LenFacts = fix1_fill_facts(stmt, stmts, pos, env);
             let benv: Fix1Env = fix1_body_env(stmt, stmts, pos, env);
             let mut loops2: [Node] = copy_arr(loops);
             push(loops2, stmt);
             let pair: Fix1Pair = fix1_analyze_block(stmt.kids[1].kids, benv, res, loops2);
             res = pair.res;
             env = fix1_loop_exit(stmt, stmts, pos, env);
+            env = fix1_invalidate_push(stmt, env);
+            let mut fi: int = 0;
+            while fi < len(fill_facts.names) {
+                env = fix1_env_set_len(env, fill_facts.names[fi], fill_facts.bases[fi], fill_facts.offsets[fi]);
+                fi = fi + 1;
+            }
         } else if stmt.kind == 16 {
             res = fix1_try_h2(stmt, env, res);
             res = fix1_try_r1(stmt, stmts, pos, env, res);
@@ -3176,6 +4244,7 @@ fn fix1_analyze_block(mut stmts: [Node], mut env0: Fix1Env, mut res0: Fix1Res, m
             let pair: Fix1Pair = fix1_analyze_block(stmt.kids[1].kids, benv, res, loops2);
             res = pair.res;
             env = fix1_drop_written(stmt.kids[1], env);
+            env = fix1_invalidate_push(stmt, env);
             env = fix1_env_drop_interval(env, stmt.name);
             env = fix1_env_drop_rel(env, stmt.name);
         } else if stmt.kind == 14 {
@@ -3198,6 +4267,7 @@ fn fix1_analyze_block(mut stmts: [Node], mut env0: Fix1Env, mut res0: Fix1Res, m
                 res = pair2.res;
             }
             env = fix1_drop_written(stmt, env);
+            env = fix1_invalidate_push(stmt, env);
             if rf.has == 1 {
                 env = fix1_env_set_interval(env, rf.name, [1, rf.lo, 1, rf.hi]);
             }
@@ -3220,10 +4290,8 @@ fn fix1_analyze_block(mut stmts: [Node], mut env0: Fix1Env, mut res0: Fix1Res, m
                     env = fix1_env_set_interval(env, stmt.name, [1, miv[1], 1, miv[2]]);
                 }
             }
-            env = fix1_env_drop_sized(env, stmt.name);
-            if rhs.kind == 34 && fix1_env_sized(env, rhs.name) >= 0 {
-                env = fix1_env_set_sized(env, stmt.name, fix1_env_sized(env, rhs.name));
-            }
+            env = fix1_invalidate_push(stmt, env);
+            env = fix1_set_len_from_expr(env, stmt.name, rhs, "");
         } else {
             res = fix1_scan_r_uses(stmt, env, loops, res);
             res = fix1_scan_o1_uses(stmt, env, res);
@@ -3233,6 +4301,7 @@ fn fix1_analyze_block(mut stmts: [Node], mut env0: Fix1Env, mut res0: Fix1Res, m
                 i = i + 1;
             }
             env = fix1_drop_written(stmt, env);
+            env = fix1_invalidate_push(stmt, env);
         }
         pos = pos + 1;
     }
@@ -3258,6 +4327,7 @@ fn fix1_analyze_node(mut n: Node, mut res0: Fix1Res) -> Fix1Res {
                 let sn: int = fix1_sized_len(p.sval);
                 if sn >= 0 {
                     env = fix1_env_set_sized(env, p.name, sn);
+                    env = fix1_env_set_len(env, p.name, "", sn);
                 }
             }
             i = i + 1;
@@ -3864,6 +4934,7 @@ fn fix1_o3_scan_block(mut stmts: [Node], mut env0: Fix1Env, d: Fix1O3Decls, arr_
             let benv2: Fix1Env = fix1_body_env(stmt, stmts, pos, env);
             res = fix1_o3_scan_block(stmt.kids[1].kids, benv2, d, arr_mags, var_mags, res);
             env = fix1_drop_written(stmt.kids[1], env);
+            env = fix1_invalidate_push(stmt, env);
             env = fix1_env_drop_interval(env, stmt.name);
             env = fix1_env_drop_rel(env, stmt.name);
         } else if stmt.kind == 14 {
@@ -3941,7 +5012,11 @@ fn fix1_tag_functions(mut n: Node) -> int {
 // Production entry point (called by cg_fix1_run); the pooled
 // fix1_tag_program above is lp_test-only.
 fn fix1_tag_program_fns(mut prog: Node) -> int {
-    return fix1_tag_functions(prog);
+    let mut n: int = fix1_tag_functions(prog);
+    // PERF2: hoisted restrict pointers, after every function is
+    // tagged (covered Index nodes carry has_nul by then).
+    n = n + fix1_hoist_program(prog);
+    return n;
 }
 
 // ---------- Fix 2 ivdep ----------
@@ -4116,32 +5191,24 @@ fn fix1_ivdep_for_count(n: Node, name: str) -> int {
 }
 
 // Distinct Let-bound names in n's subtree, in first-seen order.
-fn fix1_ivdep_let_names(n: Node) -> [str] {
-    let mut out: [str] = [];
+fn fix1_ivdep_let_rec(n: Node, mut acc0: Fix1StrList) -> Fix1StrList {
+    let mut acc: Fix1StrList = acc0;
     if n.kind == 10 && n.name != "" {
-        push(out, n.name);
+        if !fix1_ivdep_in_list(acc.xs, n.name) {
+            push(acc.xs, n.name);
+        }
     }
     let mut i: int = 0;
     while i < len(n.kids) {
-        let sub: [str] = fix1_ivdep_let_names(n.kids[i]);
-        let mut j: int = 0;
-        while j < len(sub) {
-            let mut seen: bool = false;
-            let mut k: int = 0;
-            while k < len(out) {
-                if out[k] == sub[j] {
-                    seen = true;
-                }
-                k = k + 1;
-            }
-            if !seen {
-                push(out, sub[j]);
-            }
-            j = j + 1;
-        }
+        acc = fix1_ivdep_let_rec(n.kids[i], acc);
         i = i + 1;
     }
-    return out;
+    return acc;
+}
+
+fn fix1_ivdep_let_names(n: Node) -> [str] {
+    let acc: Fix1StrList = Fix1StrList { xs: [] };
+    return fix1_ivdep_let_rec(n, acc).xs;
 }
 
 // Parameter names of a FuncDef node (kind 43 kids), in order.
@@ -4617,4 +5684,649 @@ fn fix1_ivdep_program(mut n: Node) -> [int] {
         i = i + 1;
     }
     return out;
+}
+
+// ---------- PERF2 hoisted restrict data/len pointers ----------
+//
+// Hosted mirror of analyze_hoists in forge_lang/loopproof.py.
+// Codegen wraps the loop in a block declaring
+//   <elem> *restrict __lp_data_N = arr.data;
+//   long long __lp_len_N = arr.len; (void)__lp_len_N;
+// and emits covered accesses / len() uses through them.
+//
+// `restrict` is a promise that accesses through the pointer do
+// not alias other accesses in the block, so the gates are the
+// ivdep freshness discipline, widened to any array-literal
+// binding: the array's buffer is provably unshared in this
+// function (single let, every write an array literal, never
+// passed to a call / field-assigned / spawned), every Index in
+// the loop body has a bare fresh-array base (distinct fresh
+// buffers cannot alias; a copy b = a is not fresh, so an access
+// through b blocks the hoist), every access to the hoisted
+// array is proof-covered, and the body contains no calls (len
+// excepted), field accesses, spawns, or defers. Scalar element
+// types only (int / float / bool): str, array, struct, and
+// closure elements carry ownership work on store that the
+// direct pointer store would skip. Any doubt means no hoist.
+//
+// Tagging (no HCodegen / Fix1Res growth, B1 lesson): this pass
+// runs after fix1_tag_node, so a covered Index already carries
+// has_nul. A hoisted Index carries its pointer name in `label`
+// (free on Index nodes; the parser sets label only on loops,
+// break/continue, and a few sugar nodes), a hoisted len() Call
+// carries its length name in `label`, and the loop node carries
+// one "@lp_hoist <ptr> <len> <arr> <elem>" marker line per
+// hoist appended to its sval guard lines (codegen splits the
+// markers back out). The __lp_data_N counter is program-wide,
+// threaded as a one-element array cell in Python's function
+// order (top-level FuncDefs, then ImplDef methods).
+
+struct Fix1Hoist {
+    fresh: [str];
+    elem_names: [str];
+    elem_types: [str];
+    // Flat [line, col, ...] of Index uses already claimed by an
+    // enclosing loop's hoist in this function.
+    claimed: [int];
+}
+
+// One loop's hoist result: the loop node (sval markers appended;
+// struct field writes do not propagate through a mut parameter,
+// so the node rides back in the return value) plus the state.
+struct Fix1HoistOut {
+    node: Node;
+    st: Fix1Hoist;
+}
+
+// Fresh-name stats for one function, collected in a single
+// walk (the per-name subtree scans of the ivdep discipline are
+// quadratic on the giant selfhost functions; the hoist pass
+// cannot pay them again). Parallel arrays per name: let count,
+// for count, bad-write flag (a Let/Assign whose RHS is not an
+// array literal), tainted flag (passed to a non-whitelisted
+// call, field-assigned, or mentioned under spawn/defer — the
+// fix1_ivdep_tainted discipline, evaluated for all names at
+// once).
+struct Fix1FreshStats {
+    names: [str];
+    let_counts: [int];
+    for_counts: [int];
+    bad_write: [bool];
+    tainted: [bool];
+}
+
+fn fix1_fresh_idx(mut st0: Fix1FreshStats, name: str) -> Fix1FreshStats {
+    let mut st: Fix1FreshStats = st0;
+    let mut i: int = 0;
+    while i < len(st.names) {
+        if st.names[i] == name {
+            return st;
+        }
+        i = i + 1;
+    }
+    push(st.names, name);
+    push(st.let_counts, 0);
+    push(st.for_counts, 0);
+    push(st.bad_write, false);
+    push(st.tainted, false);
+    return st;
+}
+
+fn fix1_fresh_pos(st: Fix1FreshStats, name: str) -> int {
+    let mut i: int = 0;
+    while i < len(st.names) {
+        if st.names[i] == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn fix1_fresh_taint_vars(n: Node, mut st0: Fix1FreshStats) -> Fix1FreshStats {
+    let mut st: Fix1FreshStats = st0;
+    if n.kind == 34 {
+        st = fix1_fresh_idx(st, n.name);
+        st.tainted[fix1_fresh_pos(st, n.name)] = true;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        st = fix1_fresh_taint_vars(n.kids[i], st);
+        i = i + 1;
+    }
+    return st;
+}
+
+fn fix1_fresh_walk(mut n: Node, mut st0: Fix1FreshStats) -> Fix1FreshStats {
+    let mut st: Fix1FreshStats = st0;
+    if n.kind == 10 || n.kind == 11 {
+        st = fix1_fresh_idx(st, n.name);
+        let idx: int = fix1_fresh_pos(st, n.name);
+        if n.kind == 10 {
+            st.let_counts[idx] = st.let_counts[idx] + 1;
+        }
+        if len(n.kids) == 0 || n.kids[0].kind != 29 {
+            st.bad_write[idx] = true;
+        }
+    }
+    if n.kind == 16 {
+        st = fix1_fresh_idx(st, n.name);
+        let idx: int = fix1_fresh_pos(st, n.name);
+        st.for_counts[idx] = st.for_counts[idx] + 1;
+    }
+    if n.kind == 35 {
+        if n.name == "push" && len(n.kids) > 0 && n.kids[0].kind == 34 {
+            let mut i: int = 1;
+            while i < len(n.kids) {
+                st = fix1_fresh_taint_vars(n.kids[i], st);
+                i = i + 1;
+            }
+        } else if n.name == "len" && len(n.kids) == 1 && n.kids[0].kind == 34 {
+            // pure; no taint
+        } else {
+            let mut i: int = 0;
+            while i < len(n.kids) {
+                st = fix1_fresh_taint_vars(n.kids[i], st);
+                i = i + 1;
+            }
+        }
+    }
+    if n.kind == 33 {
+        if (n.name == "push" || n.name == "len") && len(n.kids) > 0 && n.kids[0].kind == 34 {
+            let mut i: int = 1;
+            while i < len(n.kids) {
+                st = fix1_fresh_taint_vars(n.kids[i], st);
+                i = i + 1;
+            }
+        } else {
+            let mut i: int = 0;
+            while i < len(n.kids) {
+                st = fix1_fresh_taint_vars(n.kids[i], st);
+                i = i + 1;
+            }
+        }
+    }
+    if n.kind == 13 && len(n.kids) > 0 {
+        let base: str = fix1_ivdep_ultimate_base(n.kids[0]);
+        if base != "" {
+            st = fix1_fresh_idx(st, base);
+            st.tainted[fix1_fresh_pos(st, base)] = true;
+        }
+    }
+    if n.kind == 21 || n.kind == 23 {
+        st = fix1_fresh_taint_vars(n, st);
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        st = fix1_fresh_walk(n.kids[i], st);
+        i = i + 1;
+    }
+    return st;
+}
+
+fn fix1_hoist_fresh_names(mut fn_node: Node) -> [str] {
+    let params: [str] = fix1_ivdep_param_names(fn_node);
+    let mut st: Fix1FreshStats = Fix1FreshStats { names: [], let_counts: [], for_counts: [], bad_write: [], tainted: [] };
+    st = fix1_fresh_walk(fn_node, st);
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(st.names) {
+        if st.let_counts[i] == 1 && st.for_counts[i] == 0 && !st.bad_write[i] && !st.tainted[i] && !fix1_ivdep_in_list(params, st.names[i]) {
+            push(out, st.names[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// Scalar element type of a type spelling "[int]" / "[float; 4]"
+// / "readonly [bool]", "" when not a scalar-element array.
+// Mirrors the Python regex ^\s*(readonly\s+)?\[\s*(int|float|
+// bool)\s*(;\s*\d+\s*)?\]\s*$.
+fn fix1_hoist_elem_of(t: str) -> str {
+    let mut i: int = 0;
+    while i < len(t) && substr(t, i, 1) == " " {
+        i = i + 1;
+    }
+    if substr(t, i, 8) == "readonly" {
+        i = i + 8;
+        if i >= len(t) || substr(t, i, 1) != " " {
+            return "";
+        }
+        while i < len(t) && substr(t, i, 1) == " " {
+            i = i + 1;
+        }
+    }
+    if substr(t, i, 1) != "[" {
+        return "";
+    }
+    i = i + 1;
+    while i < len(t) && substr(t, i, 1) == " " {
+        i = i + 1;
+    }
+    let mut elem: str = "";
+    if substr(t, i, 3) == "int" {
+        elem = "int";
+        i = i + 3;
+    } else if substr(t, i, 5) == "float" {
+        elem = "float";
+        i = i + 5;
+    } else if substr(t, i, 4) == "bool" {
+        elem = "bool";
+        i = i + 4;
+    } else {
+        return "";
+    }
+    while i < len(t) && substr(t, i, 1) == " " {
+        i = i + 1;
+    }
+    if substr(t, i, 1) == ";" {
+        i = i + 1;
+        while i < len(t) && substr(t, i, 1) == " " {
+            i = i + 1;
+        }
+        let mut digits: int = 0;
+        while i < len(t) && fix1_is_digit(substr(t, i, 1)) {
+            digits = digits + 1;
+            i = i + 1;
+        }
+        if digits == 0 {
+            return "";
+        }
+        while i < len(t) && substr(t, i, 1) == " " {
+            i = i + 1;
+        }
+    }
+    if substr(t, i, 1) != "]" {
+        return "";
+    }
+    i = i + 1;
+    while i < len(t) && substr(t, i, 1) == " " {
+        i = i + 1;
+    }
+    if i != len(t) {
+        return "";
+    }
+    return elem;
+}
+
+// Best-effort scalar element type per array name, from let
+// annotations and array literals (walk order, like Python).
+fn fix1_hoist_elem_walk(mut n: Node, mut env0: Fix1Env, mut st0: Fix1Hoist) -> Fix1Hoist {
+    let mut env: Fix1Env = env0;
+    let mut st: Fix1Hoist = st0;
+    if n.kind == 10 {
+        let mut t: str = n.sval;
+        if t == "" {
+            t = fix1_derive_type(n.kids[0], env);
+        }
+        if t != "" {
+            env = fix1_env_set_type(env, n.name, t);
+        }
+        let elem: str = fix1_hoist_elem_of(t);
+        if elem != "" {
+            let mut found: bool = false;
+            let mut i: int = 0;
+            while i < len(st.elem_names) {
+                if st.elem_names[i] == n.name {
+                    st.elem_types[i] = elem;
+                    found = true;
+                }
+                i = i + 1;
+            }
+            if !found {
+                push(st.elem_names, n.name);
+                push(st.elem_types, elem);
+            }
+        }
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        st = fix1_hoist_elem_walk(n.kids[i], env, st);
+        i = i + 1;
+    }
+    return st;
+}
+
+fn fix1_hoist_elem_type(st: Fix1Hoist, name: str) -> str {
+    let mut i: int = 0;
+    while i < len(st.elem_names) {
+        if st.elem_names[i] == name {
+            return st.elem_types[i];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// ASCII rank of a one-char string (identifier order for the
+// sorted-array walk; Python sorted() on names).
+fn fix1_char_rank(c: str) -> int {
+    let alpha: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
+    let mut i: int = 0;
+    while i < len(alpha) {
+        if substr(alpha, i, 1) == c {
+            if i < 10 {
+                return 48 + i;
+            }
+            if i < 36 {
+                return 65 + i - 10;
+            }
+            if i == 36 {
+                return 95;
+            }
+            return 97 + i - 37;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn fix1_str_cmp(a: str, b: str) -> int {
+    let mut i: int = 0;
+    while i < len(a) && i < len(b) {
+        let ra: int = fix1_char_rank(substr(a, i, 1));
+        let rb: int = fix1_char_rank(substr(b, i, 1));
+        if ra != rb {
+            return ra - rb;
+        }
+        i = i + 1;
+    }
+    if len(a) < len(b) {
+        return -1;
+    }
+    if len(a) > len(b) {
+        return 1;
+    }
+    return 0;
+}
+
+fn fix1_sort_strs(xs0: [str]) -> [str] {
+    let mut xs: [str] = copy_arr(xs0);
+    let mut i: int = 1;
+    while i < len(xs) {
+        let v: str = xs[i];
+        let mut j: int = i - 1;
+        while j >= 0 && fix1_str_cmp(xs[j], v) > 0 {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = v;
+        i = i + 1;
+    }
+    return xs;
+}
+
+// One walk over the loop body for the hoist gates: banned node
+// kinds (Spawn 21, Defer 23, FieldAccess 32, FieldAssign 13,
+// TupleIndex 37, Cast 39, Lambda 47), calls other than
+// len(bare var), and Index bases that are not bare fresh vars
+// set `bad`; distinct fresh bases and every Index use
+// (name, line, col, covered) are collected along the way.
+struct Fix1HoistScan {
+    bad: bool;
+    bases: [str];
+    use_names: [str];
+    use_lines: [int];
+    use_cols: [int];
+    use_covered: [bool];
+}
+
+fn fix1_hoist_scan_rec(n: Node, fresh: [str], mut sc0: Fix1HoistScan) -> Fix1HoistScan {
+    let mut sc: Fix1HoistScan = sc0;
+    if sc.bad {
+        return sc;
+    }
+    if n.kind == 21 || n.kind == 23 || n.kind == 32 || n.kind == 13 || n.kind == 37 || n.kind == 39 || n.kind == 47 {
+        sc.bad = true;
+        return sc;
+    }
+    if n.kind == 33 {
+        sc.bad = true;
+        return sc;
+    }
+    if n.kind == 35 {
+        if n.name != "len" || len(n.kids) != 1 || n.kids[0].kind != 34 {
+            sc.bad = true;
+            return sc;
+        }
+    }
+    if n.kind == 36 {
+        if len(n.kids) == 0 || n.kids[0].kind != 34 || !fix1_ivdep_in_list(fresh, n.kids[0].name) {
+            sc.bad = true;
+            return sc;
+        }
+        if !fix1_ivdep_in_list(sc.bases, n.kids[0].name) {
+            push(sc.bases, n.kids[0].name);
+        }
+        push(sc.use_names, n.kids[0].name);
+        push(sc.use_lines, n.line);
+        push(sc.use_cols, n.col);
+        push(sc.use_covered, n.has_nul);
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        sc = fix1_hoist_scan_rec(n.kids[i], fresh, sc);
+        i = i + 1;
+    }
+    return sc;
+}
+
+fn fix1_pos_in(pairs: [int], line: int, col: int) -> bool {
+    let mut i: int = 0;
+    while i + 1 < len(pairs) {
+        if pairs[i] == line && pairs[i + 1] == col {
+            return true;
+        }
+        i = i + 2;
+    }
+    return false;
+}
+
+// Stamp label = ptr on the Index uses of `arr` at `uses`
+// positions and label = lname on len(arr) calls, in `n`'s
+// subtree (writes through the shared kids arrays).
+fn fix1_hoist_stamp(mut n: Node, arr: str, ptr: str, lname: str, uses: [int]) -> int {
+    let mut tagged: int = 0;
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        let mut c: Node = n.kids[i];
+        if c.kind == 36 && len(c.kids) > 0 && fix1_is_var(c.kids[0], arr) && fix1_pos_in(uses, c.line, c.col) {
+            c.label = ptr;
+            tagged = tagged + 1;
+        }
+        if c.kind == 35 && c.name == "len" && len(c.kids) == 1 && fix1_is_var(c.kids[0], arr) {
+            c.label = lname;
+            tagged = tagged + 1;
+        }
+        tagged = tagged + fix1_hoist_stamp(c, arr, ptr, lname, uses);
+        n.kids[i] = c;
+        i = i + 1;
+    }
+    return tagged;
+}
+
+// Record restrict hoists for one loop node (mutated in place:
+// marker lines appended to its sval). Returns the updated state.
+fn fix1_hoist_one_loop(mut loop_node0: Node, mut st0: Fix1Hoist, mut counter: [int]) -> Fix1HoistOut {
+    let mut loop_node: Node = loop_node0;
+    let mut st: Fix1Hoist = st0;
+    let body: Node = loop_node.kids[1];
+    let mut sc: Fix1HoistScan = Fix1HoistScan { bad: false, bases: [], use_names: [], use_lines: [], use_cols: [], use_covered: [] };
+    sc = fix1_hoist_scan_rec(body, st.fresh, sc);
+    if sc.bad || len(sc.bases) == 0 {
+        return Fix1HoistOut { node: loop_node, st: st };
+    }
+    // Index accesses in the condition / iterable would alias the
+    // restrict pointer: block those arrays.
+    let head: Node = loop_node.kids[0];
+    let hacc: Fix1StrList = Fix1StrList { xs: [] };
+    let head_bases: [str] = fix1_hoist_head_rec(head, hacc).xs;
+    let written: [str] = fix1_written_names(body);
+    let arrs: [str] = fix1_sort_strs(sc.bases);
+    let mut ai: int = 0;
+    while ai < len(arrs) {
+        let arr: str = arrs[ai];
+        ai = ai + 1;
+        if fix1_ivdep_in_list(head_bases, arr) {
+            continue;
+        }
+        let elem: str = fix1_hoist_elem_type(st, arr);
+        if elem == "" {
+            continue;
+        }
+        if fix1_ivdep_in_list(written, arr) {
+            continue;
+        }
+        let mut all_covered: bool = true;
+        let mut all_claimed: bool = true;
+        let mut ui: int = 0;
+        while ui < len(sc.use_names) {
+            if sc.use_names[ui] == arr {
+                if !sc.use_covered[ui] {
+                    all_covered = false;
+                }
+                if !fix1_pos_in(st.claimed, sc.use_lines[ui], sc.use_cols[ui]) {
+                    all_claimed = false;
+                }
+            }
+            ui = ui + 1;
+        }
+        if !all_covered || all_claimed {
+            continue;
+        }
+        let n: int = counter[0];
+        counter[0] = n + 1;
+        let ptr: str = "__lp_data_" + qasida_itoa(n);
+        let lname: str = "__lp_len_" + qasida_itoa(n);
+        let marker: str = "@lp_hoist " + ptr + " " + lname + " " + arr + " " + elem;
+        if loop_node.sval == "" {
+            loop_node.sval = marker;
+        } else {
+            loop_node.sval = loop_node.sval + "\n" + marker;
+        }
+        let mut pairs: [int] = [];
+        ui = 0;
+        while ui < len(sc.use_names) {
+            if sc.use_names[ui] == arr {
+                push(pairs, sc.use_lines[ui]);
+                push(pairs, sc.use_cols[ui]);
+                push(st.claimed, sc.use_lines[ui]);
+                push(st.claimed, sc.use_cols[ui]);
+            }
+            ui = ui + 1;
+        }
+        fix1_hoist_stamp(loop_node, arr, ptr, lname, pairs);
+    }
+    return Fix1HoistOut { node: loop_node, st: st };
+}
+
+// Distinct bare-Var Index bases in the loop head (condition /
+// iterable), fresh or not.
+fn fix1_hoist_head_rec(n: Node, mut acc0: Fix1StrList) -> Fix1StrList {
+    let mut acc: Fix1StrList = acc0;
+    if n.kind == 36 && len(n.kids) > 0 && n.kids[0].kind == 34 {
+        if !fix1_ivdep_in_list(acc.xs, n.kids[0].name) {
+            push(acc.xs, n.kids[0].name);
+        }
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        acc = fix1_hoist_head_rec(n.kids[i], acc);
+        i = i + 1;
+    }
+    return acc;
+}
+
+// Pre-order loop walk of one function: outer loops claim before
+// inner loops (Python _walk order).
+fn fix1_hoist_walk(mut n: Node, mut st0: Fix1Hoist, mut counter: [int]) -> Fix1Hoist {
+    let mut st: Fix1Hoist = st0;
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        let mut c: Node = n.kids[i];
+        if c.kind == 15 || c.kind == 16 {
+            let out: Fix1HoistOut = fix1_hoist_one_loop(c, st, counter);
+            c = out.node;
+            st = out.st;
+        }
+        st = fix1_hoist_walk(c, st, counter);
+        n.kids[i] = c;
+        i = i + 1;
+    }
+    return st;
+}
+
+fn fix1_hoist_function(mut fn_node: Node, mut counter: [int]) -> int {
+    if len(fn_node.kids) == 0 {
+        return 0;
+    }
+    let body: Node = fn_node.kids[len(fn_node.kids) - 1];
+    if body.kind != 9 {
+        return 0;
+    }
+    let mut st: Fix1Hoist = Fix1Hoist { fresh: fix1_hoist_fresh_names(fn_node), elem_names: [], elem_types: [], claimed: [] };
+    let mut env: Fix1Env = fix1_env_new();
+    let mut i: int = 0;
+    while i < len(fn_node.kids) - 1 {
+        let p: Node = fn_node.kids[i];
+        if p.kind == 43 {
+            env = fix1_env_set_type(env, p.name, p.sval);
+        }
+        i = i + 1;
+    }
+    st = fix1_hoist_elem_walk(body, env, st);
+    let before: int = counter[0];
+    st = fix1_hoist_walk(fn_node, st, counter);
+    return counter[0] - before;
+}
+
+// Collect FuncDefs in Python's analyze_hoists order: phase 0 =
+// top-level functions (not under an ImplDef), phase 1 = ImplDef
+// methods. Node copies share their kids arrays with the tree,
+// so stamping through them lands in the program codegen reads.
+fn fix1_hoist_collect(mut n: Node, phase: int, mut out0: [Node]) -> [Node] {
+    let mut out: [Node] = copy_arr(out0);
+    if phase == 0 {
+        if n.kind == 2 {
+            push(out, n);
+            return out;
+        }
+        if n.kind == 6 {
+            return out;
+        }
+    }
+    if phase == 1 && n.kind == 6 {
+        let mut i: int = 0;
+        while i < len(n.kids) {
+            if n.kids[i].kind == 2 {
+                push(out, n.kids[i]);
+            }
+            i = i + 1;
+        }
+        return out;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        out = fix1_hoist_collect(n.kids[i], phase, out);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn fix1_hoist_program(mut prog: Node) -> int {
+    let mut counter: [int] = [0];
+    let mut total: int = 0;
+    let mut phase: int = 0;
+    while phase < 2 {
+        let empty: [Node] = [];
+        let fns: [Node] = fix1_hoist_collect(prog, phase, empty);
+        let mut i: int = 0;
+        while i < len(fns) {
+            total = total + fix1_hoist_function(fns[i], counter);
+            i = i + 1;
+        }
+        phase = phase + 1;
+    }
+    return total;
 }

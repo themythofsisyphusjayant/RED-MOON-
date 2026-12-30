@@ -67,7 +67,7 @@ def main():
             "}\n"
         )
         c = _emit(pos_src, td)
-        assert "total = ((total + ((xs).data[i] * 3LL)) + ((xs).data[i] % 7LL));" in c, c[-800:]
+        assert "total = ((total + (__lp_data_0[i] * 3LL)) + (__lp_data_0[i] % 7LL));" in c, c[-800:]
 
         # 2. Negative: accumulator CAN overflow int64 -> forge_add MUST stay.
         ovf_src = (
@@ -179,7 +179,7 @@ def main():
             cwd=ROOT, capture_output=True, text=True, check=False,
         )
         assert rh.returncode == 0, rh.stderr
-        assert "total = ((total + ((xs).data[i] * 3LL)) + ((xs).data[i] % 7LL));" in rh.stdout, (
+        assert "total = ((total + (__lp_data_0[i] * 3LL)) + (__lp_data_0[i] % 7LL));" in rh.stdout, (
             rh.stdout[-800:]
         )
 

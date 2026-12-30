@@ -5728,6 +5728,62 @@ fn cg_fix1_idx_wrap(e: Node, fast: str, no_bounds_checks: bool, file_base: str) 
     return fast;
 }
 
+// PERF2 hoisted restrict data/len pointers (loopproof.py
+// analyze_hoists / codegen.py _open_hoist_block): the tagger
+// appends one "@lp_hoist <ptr> <len> <arr> <elem>" marker line
+// per hoist to the loop node's sval guard lines. Open emits the
+// wrapping block and declarations (ungated on bounds mode, like
+// Python); close emits the matching brace. Both recompute from
+// sval so the giant statement frame carries no new local.
+fn cg_lp_hoist_open(mut g0: HCodegen, sval: str) -> HCodegen {
+    let mut g: HCodegen = g0;
+    if sval == "" {
+        return g;
+    }
+    let lines: [str] = split(sval, "\n");
+    let mut opened: bool = false;
+    let mut i: int = 0;
+    while i < len(lines) {
+        if starts_with(lines[i], "@lp_hoist ") {
+            if !opened {
+                g = cg_emit(g, "{");
+                g.indent = g.indent + 1;
+                opened = true;
+            }
+            let parts: [str] = split(lines[i], " ");
+            let mut ctype: str = "bool";
+            if parts[4] == "int" {
+                ctype = "long long";
+            }
+            if parts[4] == "float" {
+                ctype = "double";
+            }
+            g = cg_emit(g, ctype + " *restrict " + parts[1] + " = " + parts[3] + ".data;");
+            g = cg_emit(g, "long long " + parts[2] + " = " + parts[3] + ".len; (void)" + parts[2] + ";");
+        }
+        i = i + 1;
+    }
+    return g;
+}
+
+fn cg_lp_hoist_close(mut g0: HCodegen, sval: str) -> HCodegen {
+    let mut g: HCodegen = g0;
+    if sval == "" {
+        return g;
+    }
+    let lines: [str] = split(sval, "\n");
+    let mut i: int = 0;
+    while i < len(lines) {
+        if starts_with(lines[i], "@lp_hoist ") {
+            g.indent = g.indent - 1;
+            g = cg_emit(g, "}");
+            return g;
+        }
+        i = i + 1;
+    }
+    return g;
+}
+
 // _index_fresh_wrap (codegen.py:5119): index into a fresh base —
 // bind the base once, read the element, own it, free the base,
 // yield the owned result. The base code is evaluated exactly
@@ -6127,6 +6183,13 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
         // index read in one statement takes the fast/direct form
         // (codegen.py:3766-3808); the first one takes the checked
         // form and records the key.
+        // PERF2: proof-covered scalar access through the hoisted
+        // restrict data pointer (tagger-set label).
+        if starts_with(e.label, "__lp_data_") {
+            let iout: CGExpr = cg_gen_expr(g, e.kids[1]);
+            g = iout.g;
+            return CGExpr { g: g, code: e.label + "[" + iout.code + "]" };
+        }
         if cg_is_fresh_base(g, e.kids[0]) {
             // Fresh base: the base would leak — wrap it (§3a),
             // before the str branch, the Fix-1 fast paths and
@@ -7756,6 +7819,10 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         return CGExpr { g: g, code: "" };
     }
     if e.name == "len" {
+        // PERF2: hoisted length variable (tagger-set label).
+        if starts_with(e.label, "__lp_len_") {
+            return CGExpr { g: g, code: e.label };
+        }
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = aout.g;
         if cg_expr_type(g, e.kids[0]) == "str" {
@@ -10201,9 +10268,11 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             } else {
                 fail("index assign of element type " + et + " not supported in 4b");
             }
-            // Fix 1 B0: --no-bounds-checks stores direct (fast path).
-            // Fix 1 B1: a loop-proof-covered write stores direct too.
-            if g.no_bounds_checks || target.has_nul {  // Fix 1 B1: target is a loop-proof-covered Index (tagger-set has_nul), inlined — no helper call, no frame cost.
+            // PERF2: proof-covered scalar store through the
+            // hoisted restrict data pointer (tagger-set label).
+            if starts_with(target.label, "__lp_data_") {
+                g = cg_emit(g, target.label + "[" + idxs + "] = " + val + ";");
+            } else if g.no_bounds_checks || target.has_nul {  // Fix 1 B1: target is a loop-proof-covered Index (tagger-set has_nul), inlined — no helper call, no frame cost.
                 g = cg_emit(g, "(" + base_code + ").data[" + idxs + "] = " + val + ";");
             } else {
                 g = cg_emit(g, set_fn + "_loc(&" + base_code + ", " + idxs + ", " + val + cg_trap_loc_args(g, target.line) + ");");
@@ -10416,10 +10485,15 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             let gs: [str] = split(st.sval, "\n");
             let mut gi: int = 0;
             while gi < len(gs) {
-                g = cg_emit(g, cg_guard_text(g, gs[gi]));
+                if !starts_with(gs[gi], "@lp_hoist ") {
+                    g = cg_emit(g, cg_guard_text(g, gs[gi]));
+                }
                 gi = gi + 1;
             }
         }
+        // PERF2: hoisted restrict block (after the guards, before
+        // the ivdep pragma — Python _gen_while order).
+        g = cg_lp_hoist_open(g, st.sval);
         g = cg_facts_clear(g);
         let cout: CGExpr = cg_gen_expr(g, st.kids[0]);
         g = cout.g;
@@ -10475,6 +10549,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
         if end_label != "" {
             g = cg_emit(g, end_label + ": ;");
         }
+        g = cg_lp_hoist_close(g, st.sval);
         g = cg_facts_clear(g);
         return g;
     }
@@ -10493,11 +10568,16 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
         // frame pays for one copy, not two: cg_gen_expr is pure
         // (it never emits), so this is the same output order as
         // emitting after each branch's iout.
+        // PERF2: hoisted restrict block wraps the guards too
+        // (Python _gen_for opens it first).
+        g = cg_lp_hoist_open(g, st.sval);
         if !g.no_bounds_checks && st.sval != "" {
             let gs: [str] = split(st.sval, "\n");
             let mut gi: int = 0;
             while gi < len(gs) {
-                g = cg_emit(g, cg_guard_text(g, gs[gi]));
+                if !starts_with(gs[gi], "@lp_hoist ") {
+                    g = cg_emit(g, cg_guard_text(g, gs[gi]));
+                }
                 gi = gi + 1;
             }
         }
@@ -10560,6 +10640,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             if end_label != "" {
                 g = cg_emit(g, end_label + ": ;");
             }
+            g = cg_lp_hoist_close(g, st.sval);
             g = cg_facts_clear(g);
             return g;
         }
@@ -10643,6 +10724,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
         if end_label != "" {
             g = cg_emit(g, end_label + ": ;");
         }
+        g = cg_lp_hoist_close(g, st.sval);
         g = cg_facts_clear(g);
         return g;
     }

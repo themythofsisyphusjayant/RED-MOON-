@@ -72,7 +72,7 @@ fn guide_text(stdlib: str) -> str {
     out = out + "            let mut seen: [bool] = []; push(seen, true); seen[i] = false;\n";
     out = out + "            `for i in 0..n` is lazy; range(n) materializes [int] 0..n-1 -- pre-size with it:\n";
     out = out + "            let mut xs: [int] = range(n); then xs[i] = v in place, not n push() calls.\n";
-    out = out + "\n";
+    out = out + "            Counted loops (i <= n, stride j=j+p, entry j=p*p) over push-filled/sized arrays are bounds-proven: no per-access check, data pointer hoisted as C restrict.\n";
     out = out + "Types:      int float bool str [T] structs enums generics fn f<T>(...)\n";
     out = out + "            struct Point { x: int; y: int; }  Point { x: 3, y: 4 }\n";
     out = out + "            impl Point { fn norm2(p: Point) -> int { ... } }\n";

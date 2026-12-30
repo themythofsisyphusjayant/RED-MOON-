@@ -389,6 +389,11 @@ class CodegenExprMixin:
 
 
     def _gen_index(self, expr):
+        # PERF2: proof-covered scalar access through the hoisted
+        # restrict data pointer.
+        _ptr = self._hoist_index.get(id(expr))
+        if _ptr is not None:
+            return f"{_ptr}[{self.gen_expr(expr.index)}]"
         if self._is_fresh_base(expr.base):
             # Fresh base: the base would leak — wrap it (§3a),
             # before the str branch, the Fix-1 fast paths and
@@ -895,6 +900,9 @@ class CodegenExprMixin:
 
 
     def _gen_call_len(self, expr):
+        _lname = self._hoist_len.get(id(expr))
+        if _lname is not None:
+            return _lname
         arg = expr.args[0]
         code = self.gen_expr(arg)
         if self.expr_type(arg) == "str":
