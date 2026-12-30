@@ -43,7 +43,7 @@ fn cache_len(c: Cache) -> int {
     return len(c.keys);
 }
 
-fn cache_put(c: Cache, key: str, val: int) -> Cache {
+fn cache_put(mut c: Cache, key: str, val: int) -> Cache {
     let i: int = cache_index(c, key);
     if i >= 0 {
         let mut vals: [int] = c.vals;
