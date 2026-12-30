@@ -37,28 +37,23 @@ Core:       fn main() -> int { ... return 0; }  Semicolons required.
             push(xs, v) is copy-on-write; xs[i] = v is shared.
             Value builtins are expressions: let ok: bool = write_file(p, t);
             assert(cond, "message") -- message required. fail("msg") exits 1.
-            Safe mode (default) checks arithmetic/bounds/contracts and
-            aborts readably; --mode fast trusts promises, never validate
-            in fast mode first.
+            Safe mode (default) checks arithmetic/bounds/contracts;
+            --mode fast trusts promises, never validate in fast first.
 
 Perf:       Flag arrays are [bool], not [int]: one byte per flag
-            instead of eight, so a 5M sieve's table is 5 MB, not
-            40 MB, and stays cache-resident. let mut seen: [bool] = [];
-            push(seen, true); seen[i] = false; if seen[i] { ... }
-            `for i in 0..n` is lazy (no array is built); range(n)
-            materializes a real [int] of 0..n-1 -- use it only when
-            you need the array itself, e.g. to pre-size a table:
-            let mut xs: [int] = range(n); then xs[i] = v in place
-            instead of n push() calls.
+            instead of eight (5M sieve = 5 MB, cache-resident).
+            let mut seen: [bool] = []; push(seen, true); seen[i] = false;
+            `for i in 0..n` is lazy; range(n) materializes [int] 0..n-1
+            -- use it to pre-size: let mut xs: [int] = range(n);
+            then xs[i] = v in place instead of n push() calls.
 
 Types:      int float bool str [T] structs enums generics fn f<T>(...)
             struct Point { x: int; y: int; }  Point { x: 3, y: 4 }
             impl Point { fn norm2(p: Point) -> int { ... } }
             enum Shape { Circle(int), Dot } + match (cover every variant).
             Absence/errors: Option<T> / Result<T, E>, `expr?` propagates.
-            Overloading, extension methods, operator methods (add/cmp),
-            trait default methods, struct embedding (embed User;) exist;
-            exact-match resolution, ambiguity is an error, no ranking.
+            Overloading, extension/operator methods, trait defaults,
+            struct embedding exist; exact-match, ambiguity is an error.
 
 Promises:   requires = caller's promise, ensures = callee's promise about
             `result`; effect total|never_panics|unconfined; capabilities
@@ -66,10 +61,16 @@ Promises:   requires = caller's promise, ensures = callee's promise about
             on Result<T, E> (declared set must cover the inferred error
             set); assurance checked|contracted|proved. Clause order pinned:
             requires, ensures, effect, capabilities, fails, assurance.
-            Declaring stronger than inferred is a checker error naming the
+            Declaring stronger than inferred is an error naming the
             witness. Dump: check --dump-contracts/-effects/-capabilities/
-            -assurance. Authority: check --capability-diff OLD NEW flags
-            growth; check --untrusted flags untrusted data reaching a sink.
+            -assurance; --capability-diff OLD NEW; --untrusted.
+Concurrency: scope { spawn worker(arg); } joins tasks at `}` (worker:
+            void, 0/1 int arg). Shared state = int handles: atomic_new/
+            load/store/fetch_add/cas/free; bounded chan_new/send/recv
+            (blocking), try_send/try_recv ([v] or []), close/len/free;
+            free after join. Replay: det_gate_begin(seed, parties) +
+            det_yield(id)-bracketed chunks + det_gate_end().
+
 Stdlib:     import "result.fg";  ({n} modules in forge_lang/stdlib/)
             Before writing a helper, check `qasida signatures <module>`
             or specs/stdlib.md. Derive: import "srcgen.fg";
@@ -79,9 +80,8 @@ Stdlib:     import "result.fg";  ({n} modules in forge_lang/stdlib/)
             Result<T, str>, named errors; json_get deprecated.
 Limits:     contracts/effects/assurance are top-level-only in v1;
             big32/WASM/CUDA reject some features by name; hosted stdlib
-            imports resolve relative to the current directory (run from
-            the repo root or use --python). When a feature is missing,
-            say so and name the limit instead of inventing syntax.
+            imports resolve relative to cwd (repo root or --python).
+            Missing feature: say so, name the limit, invent no syntax.
 """
 
 
