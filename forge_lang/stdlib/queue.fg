@@ -6,7 +6,7 @@ fn queue_new() -> Queue {
     return Queue { items: [] };
 }
 
-fn queue_enqueue(q: Queue, v: int) -> Queue {
+fn queue_enqueue(mut q: Queue, v: int) -> Queue {
     let mut items: [int] = q.items;
     push(items, v);
     return Queue { items: items };
