@@ -7,7 +7,7 @@ fn graph_new() -> Graph {
     return Graph { froms: [], tos: [] };
 }
 
-fn graph_add_edge(g: Graph, a: int, b: int) -> Graph {
+fn graph_add_edge(mut g: Graph, a: int, b: int) -> Graph {
     let mut froms: [int] = g.froms;
     let mut tos: [int] = g.tos;
     push(froms, a);
