@@ -21,7 +21,7 @@ fn rd_new() -> RaceLog {
     return RaceLog { vars: [], threads: [], writes: [], locks: [] };
 }
 
-fn rd_access(l: RaceLog, var: str, thread: str, is_write: bool, lock: str) -> RaceLog {
+fn rd_access(mut l: RaceLog, var: str, thread: str, is_write: bool, lock: str) -> RaceLog {
     let mut n: RaceLog = l;
     push(n.vars, var);
     push(n.threads, thread);
