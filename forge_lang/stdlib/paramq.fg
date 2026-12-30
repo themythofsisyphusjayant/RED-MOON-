@@ -20,14 +20,14 @@ fn pq_new(sql: str) -> PQuery {
     return PQuery { sql: sql, params: [], kinds: [] };
 }
 
-fn pq_int(q: PQuery, v: int) -> PQuery {
+fn pq_int(mut q: PQuery, v: int) -> PQuery {
     let mut r = q;
     push(r.params, svg_int_str(v));
     push(r.kinds, 0);
     return r;
 }
 
-fn pq_str(q: PQuery, v: str) -> PQuery {
+fn pq_str(mut q: PQuery, v: str) -> PQuery {
     let mut r = q;
     push(r.params, v);
     push(r.kinds, 1);
