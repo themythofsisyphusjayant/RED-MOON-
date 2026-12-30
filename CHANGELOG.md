@@ -8,6 +8,26 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- User-program tests: `qasida test <file.fg>` discovers
+  `test_*` functions (`-> bool`, `-> int` with 0 passing, or
+  void with asserts; each runs in its own process so an abort
+  does not stop the rest) and `prop_*` properties
+  (`fn prop_x(x: int) -> bool`, or two int arguments) in a user
+  program and runs them, integrating the existing pieces:
+  propcheck_run.fg seeded trials (`--seed/--trials/--lo/--hi`,
+  defaults 17/200/0/1000) with automatic shrinking of a failing
+  property to a minimal case, a replay token on failure
+  (`qasida test <file.fg> --replay <token>` reproduces it;
+  `qasida replay <token>` regenerates the case list), the
+  selective pass cache (an unchanged all-pass file is not
+  recompiled or rerun; `--no-cache` bypasses, any edit or
+  parameter change invalidates), `--list`, and `--json` output.
+  The program's `main` is not run. V1 limits: int properties
+  only, shrinking assumes a threshold-like property (the shrunk
+  case always still fails), pair properties shrink by decrement
+  and get no replay token, and only all-pass runs are cached.
+  Regression: `tests/test_user_test_cmd_v1.py`.
+
 - Diagnostics: every error code now carries a concrete hint
   (per-code default table in `forge_lang/errors.py`; an explicit
   site hint or a fix phrase in the message wins), and immutable
