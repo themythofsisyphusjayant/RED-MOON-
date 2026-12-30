@@ -2396,7 +2396,7 @@ fn cg_is_fresh_array(g: HCodegen, mut e: Node) -> bool {
         return true;
     }
     if e.kind == 35 {
-        if e.name == "range" || e.name == "split" || e.name == "parallel_matmul" || e.name == "args" || e.name == "move" || e.name == "read_bytes" || e.name == "readdir" {
+        if e.name == "range" || e.name == "split" || e.name == "parallel_matmul" || e.name == "args" || e.name == "move" || e.name == "read_bytes" || e.name == "readdir" || e.name == "chan_try_recv" {
             return true;
         }
         let found: [str] = cg_fn_lookup(g, e.name);
@@ -7726,6 +7726,105 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
     if e.name == "last_errno" {
         // Top-500 #46: errno of the most recent failed write.
         return CGExpr { g: g, code: "__atomic_load_n(&forge_last_errno, __ATOMIC_SEQ_CST)" };
+    }
+    // Shared atomic cells / bounded channels / deterministic gate:
+    // runtime names are forge_<builtin>, arguments are plain ints.
+    if e.name == "atomic_new" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "forge_atomic_new(" + aout.code + ")" };
+    }
+    if e.name == "atomic_load" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "forge_atomic_load(" + aout.code + ")" };
+    }
+    if e.name == "atomic_store" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        return CGExpr { g: g, code: "forge_atomic_store(" + aout.code + ", " + bout.code + ")" };
+    }
+    if e.name == "atomic_fetch_add" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        return CGExpr { g: g, code: "forge_atomic_fetch_add(" + aout.code + ", " + bout.code + ")" };
+    }
+    if e.name == "atomic_cas" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        let cout: CGExpr = cg_gen_expr(g, e.kids[2]);
+        g = cout.g;
+        return CGExpr { g: g, code: "forge_atomic_cas(" + aout.code + ", " + bout.code + ", " + cout.code + ")" };
+    }
+    if e.name == "atomic_free" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "forge_atomic_free(" + aout.code + ")" };
+    }
+    if e.name == "chan_new" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "forge_chan_new(" + aout.code + ")" };
+    }
+    if e.name == "chan_send" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        return CGExpr { g: g, code: "forge_chan_send(" + aout.code + ", " + bout.code + ")" };
+    }
+    if e.name == "chan_try_send" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        return CGExpr { g: g, code: "forge_chan_try_send(" + aout.code + ", " + bout.code + ")" };
+    }
+    if e.name == "chan_recv" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "forge_chan_recv(" + aout.code + ")" };
+    }
+    if e.name == "chan_try_recv" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "forge_chan_try_recv(" + aout.code + ")" };
+    }
+    if e.name == "chan_close" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "forge_chan_close(" + aout.code + ")" };
+    }
+    if e.name == "chan_len" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "forge_chan_len(" + aout.code + ")" };
+    }
+    if e.name == "chan_free" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "forge_chan_free(" + aout.code + ")" };
+    }
+    if e.name == "det_gate_begin" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+        g = bout.g;
+        return CGExpr { g: g, code: "forge_det_gate_begin(" + aout.code + ", " + bout.code + ")" };
+    }
+    if e.name == "det_yield" {
+        let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+        g = aout.g;
+        return CGExpr { g: g, code: "forge_det_yield(" + aout.code + ")" };
+    }
+    if e.name == "det_gate_end" {
+        return CGExpr { g: g, code: "forge_det_gate_end()" };
     }
     if e.name == "sqrt" || e.name == "exp" || e.name == "log" || e.name == "sin" || e.name == "cos" || e.name == "tan" {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
