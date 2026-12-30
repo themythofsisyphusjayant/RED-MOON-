@@ -25,14 +25,14 @@ fn tp_new(workers: int) -> Pool {
     return Pool { workers: workers, qnames: [], qdurs: [], done: 0, makespan: 0, busy: b };
 }
 
-fn tp_submit(p: Pool, name: str, dur: int) -> Pool {
+fn tp_submit(mut p: Pool, name: str, dur: int) -> Pool {
     let mut n: Pool = p;
     push(n.qnames, name);
     push(n.qdurs, dur);
     return n;
 }
 
-fn tp_run(p: Pool) -> Pool {
+fn tp_run(mut p: Pool) -> Pool {
     let mut n: Pool = p;
     let mut i: int = 0;
     while i < len(n.qnames) {
