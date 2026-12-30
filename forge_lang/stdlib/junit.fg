@@ -36,7 +36,7 @@ fn ju_new(name: str) -> JuSuite {
     return JuSuite { name: name, cases: [] };
 }
 
-fn ju_add(s: JuSuite, name: str, status: int, time_ms: int, msg: str) -> JuSuite {
+fn ju_add(mut s: JuSuite, name: str, status: int, time_ms: int, msg: str) -> JuSuite {
     let mut cases: [JuCase] = s.cases;
     push(cases, JuCase { name: name, status: status, time_ms: time_ms, msg: msg });
     return JuSuite { name: s.name, cases: cases };
