@@ -8,6 +8,22 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- First-run tool caching: `qasida pkg`, `qasida lint`, and
+  `qasida guide` no longer compile their Qasida programs on
+  first use on Linux x86_64. The three tools ship as prebuilt
+  binaries (`forge_lang/bin/tools/`, portable `cc -O2`, no
+  `-march=native`) and the bootstrap launcher installs one
+  into the shared cache only when its manifest entry verifies
+  against the current tool source, the current compiler, and
+  the shipped file's own hash; any mismatch, other platform,
+  or `QASIDA_NO_SHIPPED_TOOLS=1` falls back to compiling from
+  source as before. The tool cache key now covers the
+  compiler identity as well as the tool source, so upgrading
+  the compiler rebuilds cached tools instead of reusing
+  binaries built by the older compiler. Covered by
+  `tests/test_tool_cache_v1.py`; rebuild recipe and measured
+  first/second-run timings in `docs/COMPILE_TIME.md`.
+
 - `@derive(Json, Eq, Debug, Cli)` attribute on structs:
   compile-time expansion in both compilers (Python
   `forge_lang/expand.py`, hosted mirror

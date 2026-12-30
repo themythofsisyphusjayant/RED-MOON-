@@ -33,9 +33,11 @@ include = ["forge_lang*"]
 
 [tool.setuptools.package-data]
 # 2.1.0: the wheel ships the prebuilt hosted compiler (Linux x86_64).
+# bin/tools/* ships prebuilt pkg/lint/guide (Linux x86_64, hash-verified
+# against source + compiler at install time; see docs/COMPILE_TIME.md).
 # forge_lang/bin/qasida-hosted is a byte-identical copy of the repo's
 # bin/qasida-hosted — same blob, verified by md5 at release time.
-forge_lang = ["stdlib/*.fg", "tools_qasida/*.fg", "bin/qasida-hosted", "runtime/*.h"]
+forge_lang = ["stdlib/*.fg", "tools_qasida/*.fg", "bin/qasida-hosted", "bin/tools/*", "runtime/*.h"]
 # runtime/*.h: the C runtime headers extracted from codegen.py (audit fix
 # 05a7f4fb) — codegen loads them at import time, so the wheel must ship them.
 

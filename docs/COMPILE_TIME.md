@@ -160,3 +160,70 @@ Python startup + check/emit. T3 (<250 ms warm build) is met on
 this measurement for the Python driver; the hosted driver's
 build path does not have the cache yet (named limit), and
 T4/T5/T6 remain open.
+
+## First-run tool cache (30 Dec 2026)
+
+`qasida pkg`, `qasida lint`, and `qasida guide` are Qasida
+programs (`forge_lang/tools_qasida/*.fg`) that the bootstrap
+launcher (`forge_lang/bootstrap_launcher.py`) used to compile
+on first use. That compile is the sum of the hosted
+compiler's emit and `cc -O2` on the generated C (about
+600-700 KB for pkg/lint), so a first run in a fresh cache
+took tens of seconds while every later run was under a
+second. Measured on the shared VM under load (load average
+roughly 0.5-6 across rounds; treat absolutes as indicative,
+the shape is the durable part), fresh `QASIDA_CACHE_DIR` per
+round, first run then second run of the same command:
+
+| command | first, before | second, before | first, after | second, after |
+|---|---|---|---|---|
+| `pkg init demo` | 95.3 s, 45.3 s | 0.92 s, 0.72 s | 0.28-0.56 s | 0.18-0.38 s |
+| `lint sample.fg` | 142.1 s, 92.4 s | 0.98 s, 0.71 s | 0.24-0.56 s | 0.31-0.42 s |
+| `guide` | 5.3 s, 3.6 s | 0.81 s, 0.82 s | 0.51-0.68 s | 0.28-0.46 s |
+
+After numbers are three fresh-cache rounds; outputs
+(stdout, stderr, exit code, and the `pkg init` scaffold
+tree) are identical between the shipped binaries and
+compile-built ones, and identical between first and second
+runs.
+
+How it works:
+
+- The tool cache (`~/.cache/qasida`, override
+  `QASIDA_CACHE_DIR`) is shared across invocations and
+  working directories. Its key is a content hash of the
+  tool source plus the compiler identity (the hosted
+  binary's own hash, or a hash of the Python compiler's
+  front end, code generators, and runtime headers), so
+  editing a tool or upgrading the compiler misses the
+  cache and rebuilds instead of reusing a stale binary.
+- On Linux x86_64, pkg/lint/guide also ship prebuilt under
+  `forge_lang/bin/tools/` with a `manifest.json`. On a
+  cache miss the launcher installs the shipped binary only
+  when the manifest verifies against the current tool
+  source, the current compiler, and the shipped file's own
+  hash. Any mismatch, any other platform, or
+  `QASIDA_NO_SHIPPED_TOOLS=1` falls back to compiling from
+  source exactly as before, so a stale shipment can never
+  run; it can only cost the old first-run compile.
+- The shipped binaries are portable builds (no
+  `-march=native`), built with the compiler the launcher
+  itself selects (`forge_lang/bin/qasida-hosted`):
+
+  ```
+  forge_lang/bin/qasida-hosted emit forge_lang/tools_qasida/<name>.fg > <name>.c
+  cc -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -std=gnu11 \
+     -pthread -o forge_lang/bin/tools/<name> <name>.c \
+     -lm -lssl -lcrypto
+  ```
+
+  then refresh `manifest.json` with the new source,
+  compiler, and binary SHA-256 values.
+  `tests/test_tool_cache_v1.py` fails when the manifest no
+  longer matches the tree, which is the reminder to rebuild
+  after changing a tool source or the hosted compiler.
+
+Limits: only pkg/lint/guide ship prebuilt; other Qasida
+tools (for example the selective test runner) still compile
+on first use and then hit the same content-keyed cache.
+Non-Linux-x86_64 platforms compile on first use as before.

@@ -1,6 +1,7 @@
 include README.md CHANGELOG.md LICENSE
 include bin/qasida-hosted
 include forge_lang/bin/qasida-hosted
+include forge_lang/bin/tools/pkg forge_lang/bin/tools/lint forge_lang/bin/tools/guide forge_lang/bin/tools/manifest.json
 recursive-include forge_lang/runtime *.h
 recursive-include examples *.fg *.md
 recursive-include docs *.md

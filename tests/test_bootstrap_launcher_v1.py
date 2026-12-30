@@ -8,7 +8,6 @@ unchanged by test_lint_qasida_v1.py / test_daemon_qasida_v1.py.
 Run: python3 tests/test_bootstrap_launcher_v1.py
 """
 
-import hashlib
 import os
 import sys
 import tempfile
@@ -45,11 +44,9 @@ def main():
         bl.raise_stack()
         check("raise_stack does not raise", True)
         for name, fn in (("lint", lint_bin), ("daemon", daemon_bin)):
-            fg = os.path.join(REPO, "forge_lang", "tools_qasida",
-                              f"{name}.fg")
-            with open(fg, "rb") as f:
-                digest = hashlib.sha256(f.read()).hexdigest()[:16]
-            seeded = os.path.join(cache, f"{name}-{digest}")
+            # Cache key: tool source + compiler identity
+            # (forge_lang/bootstrap_launcher.cache_target).
+            seeded = bl.cache_target(name)
             with open(seeded, "w") as f:
                 f.write("#!/bin/sh\nexit 0\n")
             os.chmod(seeded, 0o755)
