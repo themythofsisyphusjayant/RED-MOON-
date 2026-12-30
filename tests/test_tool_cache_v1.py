@@ -3,7 +3,8 @@
 Pins the ergonomics contract of forge_lang/bootstrap_launcher:
 the cache key covers the tool source and the compiler identity
 (editing either misses and rebuilds), a fresh cache installs
-the shipped prebuilt pkg/lint/guide binaries only when the
+the shipped prebuilt pkg/lint/guide/user_tests/selective
+binaries only when the
 manifest verifies against the current source, compiler, and
 binary hashes (any mismatch falls back to compiling), and a
 second invocation from another working directory reuses the
@@ -71,7 +72,8 @@ def main():
         manifest = json.load(f)
     check("manifest platform", manifest["platform"]
           == "linux-x86_64")
-    for name in ("pkg", "lint", "guide"):
+    for name in ("pkg", "lint", "guide", "user_tests",
+                 "selective"):
         entry = manifest["tools"][name]
         src = os.path.join(REPO, "forge_lang", "tools_qasida",
                            f"{name}.fg")

@@ -33,7 +33,8 @@ include = ["forge_lang*"]
 
 [tool.setuptools.package-data]
 # 2.1.0: the wheel ships the prebuilt hosted compiler (Linux x86_64).
-# bin/tools/* ships prebuilt pkg/lint/guide (Linux x86_64, hash-verified
+# bin/tools/* ships prebuilt pkg/lint/guide/user_tests/selective
+# (Linux x86_64, hash-verified
 # against source + compiler at install time; see docs/COMPILE_TIME.md).
 # forge_lang/bin/qasida-hosted is a byte-identical copy of the repo's
 # bin/qasida-hosted — same blob, verified by md5 at release time.

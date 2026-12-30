@@ -14,8 +14,9 @@ of duplicating build/cache logic in Python.
 First-run cost: compiling a tool from source takes tens of
 seconds (the hosted compiler's emit plus ``cc -O2`` on the
 generated C), so the cache is content-keyed and shared across
-invocations and working directories, and the three everyday
-tools (``pkg``, ``lint``, ``guide``) also ship as prebuilt
+invocations and working directories, and the everyday tools
+(``pkg``, ``lint``, ``guide``, plus ``user_tests`` and
+``selective`` behind ``qasida test``) also ship as prebuilt
 Linux x86_64 binaries under ``bin/tools/``. A shipped binary
 is installed into the cache only when its manifest entry
 matches the current tool source, the current compiler, and

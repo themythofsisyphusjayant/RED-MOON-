@@ -8,6 +8,25 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Verification speed: `qasida test <file.fg>` no longer pays
+  two tool compiles on first use or a harness recompile on
+  every rerun. `user_tests` and `selective` now ship prebuilt
+  under `forge_lang/bin/tools/` with the same hash-verified
+  manifest as pkg/lint/guide (any mismatch falls back to
+  compiling from source). The compiled test harness is
+  cached keyed by the selective content fingerprint (source,
+  transitive imports, run parameters, propcheck, the
+  user-tests tool, core compiler), so an unchanged rerun, a
+  shrink rerun, and a replay (minimal passed through
+  `QASIDA_TEST_REPLAY_MINIMAL`, set explicitly per run)
+  reuse one binary; `--no-cache` bypasses both caches and
+  the selective pass cache is still read/written only for
+  normal cached runs. Test cases run in bounded parallel
+  batches of four, each in its own process with its own
+  timeout, results in discovery order. Shrink boundary,
+  replay token, JSON, and `--list` output are unchanged.
+  Regression: `tests/test_user_tests_speed_v1.py`.
+
 - Perf/hardware slice: inline push fast path, split arena,
   parse_int loop, small-string cache. `push` on scalar and
   struct arrays now inlines the spare-capacity/unshared append

@@ -197,7 +197,9 @@ How it works:
   front end, code generators, and runtime headers), so
   editing a tool or upgrading the compiler misses the
   cache and rebuilds instead of reusing a stale binary.
-- On Linux x86_64, pkg/lint/guide also ship prebuilt under
+- On Linux x86_64, pkg/lint/guide and the two tools behind
+  `qasida test <file.fg>` (`user_tests`, `selective`) also
+  ship prebuilt under
   `forge_lang/bin/tools/` with a `manifest.json`. On a
   cache miss the launcher installs the shipped binary only
   when the manifest verifies against the current tool
@@ -223,7 +225,16 @@ How it works:
   longer matches the tree, which is the reminder to rebuild
   after changing a tool source or the hosted compiler.
 
-Limits: only pkg/lint/guide ship prebuilt; other Qasida
-tools (for example the selective test runner) still compile
-on first use and then hit the same content-keyed cache.
-Non-Linux-x86_64 platforms compile on first use as before.
+Limits: only pkg/lint/guide/user_tests/selective ship
+prebuilt; other Qasida tools still compile on first use and
+then hit the same content-keyed cache. Non-Linux-x86_64
+platforms compile on first use as before. Separately,
+`qasida test <file.fg>` caches its compiled harness binary
+keyed by the same content fingerprint as the selective pass
+cache (source, transitive imports, run parameters,
+propcheck, the user-tests tool, core compiler), so an
+unchanged rerun, a shrink rerun, and a replay reuse one
+binary instead of recompiling the harness; `--no-cache`
+bypasses both caches, and test cases run in bounded
+parallel batches of four with results in discovery order.
+Regression: `tests/test_user_tests_speed_v1.py`.

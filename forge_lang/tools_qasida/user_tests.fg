@@ -11,8 +11,14 @@
 // signature validation, harness generation (user main renamed
 // out of the way, local imports absolutised, propcheck_run
 // imported when needed), compiling the harness in safe mode
-// through the compiler CLI, running each test in its own
-// process with a timeout, interpreting QTEST result lines,
+// through the compiler CLI (the compiled harness is cached
+// beside the launcher tmp prefix, keyed by the same content
+// fingerprint as the pass cache, so an unchanged rerun, a
+// shrink rerun, and a replay all reuse one binary instead of
+// recompiling; --no-cache bypasses both caches), running
+// each test in its own process with a timeout (bounded
+// batches of four in parallel, results kept in discovery
+// order), interpreting QTEST result lines,
 // property shrink reporting, replay tokens (make and parse),
 // the content fingerprint, the selective pass-cache decision,
 // and text/JSON reporting.
@@ -27,7 +33,10 @@
 // A failing one-argument property is shrunk by
 // propcheck_run.fg's binary shrink and reported with a replay
 // token; --replay re-checks every one-argument property at
-// the token's minimal case. Only all-pass runs are cached,
+// the token's minimal case (passed to the harness through
+// the QASIDA_TEST_REPLAY_MINIMAL environment variable, set
+// explicitly on every run, so one harness binary serves
+// normal and replay runs). Only all-pass runs are cached,
 // keyed by a fingerprint of the file, its transitive imports,
 // the run parameters, propcheck_run, this tool, and the core
 // compiler fingerprint, so any change reruns. The cache file
@@ -964,8 +973,7 @@ fn rename_main(source: str) -> str {
 }
 
 fn harness_source(ctx: Ctx, source: str, tests: Tests,
-                  opts: Opts, replay_minimal: int,
-                  has_replay: bool) -> str {
+                  opts: Opts) -> str {
     let user_dir: str = path_dir(ctx.path_abs);
     let bytes: [int] = str_bytes(source);
     let imports: Imports = scan_imports(source, bytes);
@@ -995,27 +1003,35 @@ fn harness_source(ctx: Ctx, source: str, tests: Tests,
     }
     out = out + body + "\nfn main() -> int {\n"
         + "    let a: [str] = args();\n"
-        + "    if len(a) < 1 { return 2; }\n";
+        + "    if len(a) < 1 { return 2; }\n"
+        + "    let __q_replay_env: str = getenv(\""
+        + "QASIDA_TEST_REPLAY_MINIMAL\");\n"
+        + "    let __q_has_replay: bool = "
+        + "__q_replay_env != \"\";\n"
+        + "    let mut __q_replay_minimal: int = 0;\n"
+        + "    if __q_has_replay { __q_replay_minimal = "
+        + "parse_int(__q_replay_env); }\n";
     ti = 0;
     while ti < len(tests.name) {
         let name: str = tests.name[ti];
-        out = out + "    if a[0] == \"" + name + "\" {\n";
-        if has_replay {
-            if tests.kind[ti] == "prop"
-                && tests.arity[ti] == 1 {
-                out = out + "        if " + name + "("
-                    + itoa(replay_minimal) + ") {\n"
-                    + "            println(\"QTEST\", \""
-                    + name + "\", 1);\n"
-                    + "        } else {\n"
-                    + "            println(\"QTEST\", \""
-                    + name + "\", 0);\n"
-                    + "        }\n";
-            } else {
-                out = out + "        println(\"QTEST\", \""
-                    + name + "\", 2);\n";
-            }
-        } else if tests.kind[ti] == "test"
+        out = out + "    if a[0] == \"" + name + "\" {\n"
+            + "        if __q_has_replay {\n";
+        if tests.kind[ti] == "prop"
+            && tests.arity[ti] == 1 {
+            out = out + "            if " + name
+                + "(__q_replay_minimal) {\n"
+                + "                println(\"QTEST\", \""
+                + name + "\", 1);\n"
+                + "            } else {\n"
+                + "                println(\"QTEST\", \""
+                + name + "\", 0);\n"
+                + "            }\n";
+        } else {
+            out = out + "            println(\"QTEST\", \""
+                + name + "\", 2);\n";
+        }
+        out = out + "        } else {\n";
+        if tests.kind[ti] == "test"
             && tests.ret[ti] == "bool" {
             out = out + "        if " + name + "() {\n"
                 + "            println(\"QTEST\", \"" + name
@@ -1060,7 +1076,7 @@ fn harness_source(ctx: Ctx, source: str, tests: Tests,
                 + "\", r[0], r[1], r[2], r[3], r[4], "
                 + "r[5]);\n";
         }
-        out = out + "        return 0;\n    }\n";
+        out = out + "        }\n        return 0;\n    }\n";
         ti = ti + 1;
     }
     return out + "    return 2;\n}\n";
@@ -1654,21 +1670,81 @@ fn cleanup(ctx: Ctx) {
         + " " + shell_quote(ctx.tmp + ".savecache.err")
         + " " + shell_quote(ctx.tmp + ".compile.out")
         + " " + shell_quote(ctx.tmp + ".compile.err")
-        + " " + shell_quote(ctx.tmp + ".run.out")
-        + " " + shell_quote(ctx.tmp + ".run.err"));
+        + " " + shell_quote(ctx.tmp + ".harness.tmp")
+        + " " + shell_quote(ctx.tmp) + ".run*");
 }
 
-fn run_one(ctx: Ctx, exe: str, name: str,
-           timeout: str) -> ShellOut {
-    let mut cmd: str = "";
+struct BatchOut {
+    code: [int];
+    out: [str];
+    err: [str];
+}
+
+// One test command: replay minimal ("" for a normal run) is
+// set explicitly so an inherited environment cannot leak a
+// replay into a normal run or the other way round.
+fn run_cmd(exe: str, name: str, timeout: str,
+           replay_env: str) -> str {
+    let mut cmd: str = "QASIDA_TEST_REPLAY_MINIMAL="
+        + shell_quote(replay_env) + " ";
     if timeout != "" && timeout != "0"
         && timeout != "0.0" {
-        cmd = "timeout -k 5 " + timeout + " ";
+        cmd = cmd + "timeout -k 5 " + timeout + " ";
     } else {
-        cmd = "timeout -k 5 60 ";
+        cmd = cmd + "timeout -k 5 60 ";
     }
-    cmd = cmd + shell_quote(exe) + " " + shell_quote(name);
-    return shell_capture(ctx, cmd, "run");
+    return cmd + shell_quote(exe) + " "
+        + shell_quote(name);
+}
+
+// Run tests[start..start+count) in parallel (the caller
+// bounds count), each in its own process with its own
+// out/err/code files; results come back in test order.
+fn run_batch(ctx: Ctx, exe: str, tests: Tests,
+             start: int, count: int, timeout: str,
+             replay_env: str) -> BatchOut {
+    let mut cmd: str = "";
+    let mut i: int = 0;
+    while i < count {
+        let ti: int = start + i;
+        let tag: str = ctx.tmp + ".run" + itoa(ti);
+        cmd = cmd + "("
+            + run_cmd(exe, tests.name[ti], timeout,
+                      replay_env)
+            + " > " + shell_quote(tag + ".out")
+            + " 2> " + shell_quote(tag + ".err")
+            + "; echo $? > " + shell_quote(tag + ".code")
+            + ") & ";
+        i = i + 1;
+    }
+    let _rc: int = run_command(cmd + "wait");
+    let mut batch: BatchOut = BatchOut {
+        code: [], out: [], err: []
+    };
+    i = 0;
+    while i < count {
+        let ti2: int = start + i;
+        let tag2: str = ctx.tmp + ".run" + itoa(ti2);
+        let mut code: int = 1;
+        if file_ok(tag2 + ".code") {
+            let parsed: [int] = parse_int_strict(
+                trim_ws(read_file(tag2 + ".code")));
+            if parsed[0] == 1 { code = parsed[1]; }
+        }
+        let mut out: str = "";
+        let mut err: str = "";
+        if file_ok(tag2 + ".out") {
+            out = read_file(tag2 + ".out");
+        }
+        if file_ok(tag2 + ".err") {
+            err = read_file(tag2 + ".err");
+        }
+        push(batch.code, code);
+        push(batch.out, out);
+        push(batch.err, err);
+        i = i + 1;
+    }
+    return batch;
 }
 
 fn parse_qtest(out: str, name: str) -> [int] {
@@ -1786,19 +1862,27 @@ fn run_user_tests(ctx: Ctx, mut opts0: Opts) -> int {
         opts.trials = token.count;
         opts.lo = token.lo;
         opts.hi = token.hi;
-        opts.use_cache = false;
     }
+    // The selective pass cache is read/written only for a
+    // normal cached run (never for replay, exactly as
+    // before); the compiled-harness cache is also used for
+    // replay, whose fingerprint carries the token's
+    // seed/trials/range, so a replay of the run that just
+    // failed reuses that run's binary. --no-cache without
+    // --replay bypasses both.
+    let pass_cache: bool = opts.use_cache && !has_replay;
+    let harness_cache: bool = opts.use_cache || has_replay;
     let cache_root: str = path_dir(ctx.path_abs);
     let cache_key: str = "user-test:"
         + path_base(ctx.path);
     let mut cache_path: str = opts.cache_path;
     let mut fp: str = "";
-    if opts.use_cache {
-        if cache_path == "" {
+    if harness_cache {
+        if pass_cache && cache_path == "" {
             cache_path = default_cache_path(ctx);
         }
         fp = fingerprint(ctx, source, opts);
-        if cache_path != ""
+        if pass_cache && cache_path != ""
             && cache_lookup(ctx, cache_path, cache_root,
                             cache_key) == fp
             && fp != "" {
@@ -1824,73 +1908,123 @@ fn run_user_tests(ctx: Ctx, mut opts0: Opts) -> int {
         }
     }
     let harness: str = harness_source(
-        ctx, source, tests, opts, replay_minimal,
-        has_replay);
+        ctx, source, tests, opts);
     let started: int = clock_micros();
     let dir: str = ctx.tmp + ".dir";
     let _mk: bool = mkdir_p(dir);
     let src_path: str = dir + "/qasida_user_tests.fg";
-    let exe: str = dir + "/prog";
-    if !write_file(src_path, harness) {
-        cleanup(ctx);
-        return qerr(0, 0, "could not write harness "
-                    + src_path);
+    // Compiled-harness cache: beside the tmp prefix (the
+    // launcher puts it in the shared cache dir), keyed by
+    // the full fingerprint (source, transitive imports,
+    // run parameters, propcheck, this tool, core compiler),
+    // so any change that could change the binary misses.
+    let mut cached_exe: str = "";
+    if harness_cache && fp != "" {
+        cached_exe = path_dir(ctx.tmp)
+            + "/user-test-harness-" + fp;
     }
-    let compile_cmd: str = python_env(ctx)
-        + " -c " + shell_quote(
-            "import sys; from forge_lang.cli import "
-            + "main; raise SystemExit(main(sys.argv[1:]))")
-        + " build " + shell_quote(src_path)
-        + " --mode safe -o " + shell_quote(exe);
-    let compiled: ShellOut = shell_capture(
-        ctx, compile_cmd, "compile");
-    if compiled.code != 0 || !file_ok(exe) {
-        let mut detail: str = trim_ws(compiled.err);
-        if detail == "" {
-            detail = trim_ws(compiled.out);
+    let mut exe: str = dir + "/prog";
+    let mut harness_hit: bool = false;
+    if cached_exe != "" && file_ok(cached_exe)
+        && run_command("test -x "
+                       + shell_quote(cached_exe)) == 0 {
+        exe = cached_exe;
+        harness_hit = true;
+    }
+    if !harness_hit {
+        if !write_file(src_path, harness) {
+            cleanup(ctx);
+            return qerr(0, 0, "could not write harness "
+                        + src_path);
         }
-        if starts_with(detail, "qasida: error: ") {
-            detail = substr(detail, 15,
-                            len(detail) - 15);
+        let compile_cmd: str = python_env(ctx)
+            + " -c " + shell_quote(
+                "import sys; from forge_lang.cli import "
+                + "main; "
+                + "raise SystemExit(main(sys.argv[1:]))")
+            + " build " + shell_quote(src_path)
+            + " --mode safe -o " + shell_quote(exe);
+        let compiled: ShellOut = shell_capture(
+            ctx, compile_cmd, "compile");
+        if compiled.code != 0 || !file_ok(exe) {
+            let mut detail: str = trim_ws(compiled.err);
+            if detail == "" {
+                detail = trim_ws(compiled.out);
+            }
+            if starts_with(detail, "qasida: error: ") {
+                detail = substr(detail, 15,
+                                len(detail) - 15);
+            }
+            if detail == "" {
+                detail = "harness compile failed (exit "
+                    + itoa(compiled.code) + ")";
+            }
+            cleanup(ctx);
+            return qerr(0, 0, detail);
         }
-        if detail == "" {
-            detail = "harness compile failed (exit "
-                + itoa(compiled.code) + ")";
+        if cached_exe != "" {
+            // Best-effort store: copy via this run's unique
+            // tmp name, then rename over any racing store
+            // of the same key (identical fingerprint).
+            let _store: int = run_command(
+                "cp " + shell_quote(exe) + " "
+                + shell_quote(ctx.tmp + ".harness.tmp")
+                + " && chmod +x "
+                + shell_quote(ctx.tmp + ".harness.tmp")
+                + " && mv "
+                + shell_quote(ctx.tmp + ".harness.tmp")
+                + " " + shell_quote(cached_exe));
         }
-        cleanup(ctx);
-        return qerr(0, 0, detail);
+    }
+    let mut replay_env: str = "";
+    if has_replay {
+        replay_env = itoa(replay_minimal);
     }
     let mut results2: Results = new_results();
     let mut ti: int = 0;
     while ti < len(tests.name) {
-        let run: ShellOut = run_one(
-            ctx, exe, tests.name[ti], opts.timeout);
-        let nums: [int] = parse_qtest(
-            run.out, tests.name[ti]);
-        let mut detail2: str = "";
-        if len(nums) == 0 {
-            if run.code == 124 {
-                let mut t: str = opts.timeout;
-                if t == "" || t == "0" || t == "0.0" {
-                    t = "60";
+        // Bounded parallelism: at most four test processes
+        // at once, interpreted in discovery order.
+        let mut count: int = len(tests.name) - ti;
+        if count > 4 { count = 4; }
+        let batch: BatchOut = run_batch(
+            ctx, exe, tests, ti, count, opts.timeout,
+            replay_env);
+        let mut bi: int = 0;
+        while bi < count {
+            let at: int = ti + bi;
+            let nums: [int] = parse_qtest(
+                batch.out[bi], tests.name[at]);
+            let mut detail2: str = "";
+            if len(nums) == 0 {
+                if batch.code[bi] == 124 {
+                    let mut t: str = opts.timeout;
+                    if t == "" || t == "0"
+                        || t == "0.0" {
+                        t = "60";
+                    }
+                    detail2 = "timed out after " + t + "s";
+                } else {
+                    detail2 = trim_ws(batch.err[bi]);
+                    if detail2 == "" {
+                        detail2 = trim_ws(batch.out[bi]);
+                    }
+                    if detail2 == "" {
+                        detail2 = "exit "
+                            + itoa(batch.code[bi]);
+                    }
+                    detail2 = last_line(detail2);
+                    if detail2 == "" {
+                        detail2 = "crashed";
+                    }
                 }
-                detail2 = "timed out after " + t + "s";
-            } else {
-                detail2 = trim_ws(run.err);
-                if detail2 == "" {
-                    detail2 = trim_ws(run.out);
-                }
-                if detail2 == "" {
-                    detail2 = "exit " + itoa(run.code);
-                }
-                detail2 = last_line(detail2);
-                if detail2 == "" { detail2 = "crashed"; }
             }
+            results2 = interpret(
+                results2, tests, at, nums, detail2, opts,
+                replay_minimal, has_replay);
+            bi = bi + 1;
         }
-        results2 = interpret(
-            results2, tests, ti, nums, detail2, opts,
-            replay_minimal, has_replay);
-        ti = ti + 1;
+        ti = ti + count;
     }
     let mut ok: bool = true;
     let mut ri: int = 0;
@@ -1898,7 +2032,7 @@ fn run_user_tests(ctx: Ctx, mut opts0: Opts) -> int {
         if !results2.passed[ri] { ok = false; }
         ri = ri + 1;
     }
-    if opts.use_cache && fp != "" && cache_path != "" {
+    if pass_cache && fp != "" && cache_path != "" {
         let mut value: str = "";
         if ok { value = fp; }
         let err: str = cache_save(
