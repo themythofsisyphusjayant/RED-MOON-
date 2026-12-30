@@ -46,23 +46,59 @@ fn sg_build_sig(struct_name: str) -> str {
 // generates JSON/CLI/HTTP code from a type; Qasida's derive.fg
 // was only a (type, trait) registry with no expansion. These
 // generators emit real, compilable Qasida from "name:type"
-// fields: sg_derive_json_text -> Name_to_json, sg_derive_eq_text
-// -> Name_eq, sg_derive_debug_text -> Name_debug,
-// sg_derive_cli_text -> Name_cli_help + Name_from_cli (parses
-// --field value pairs). sg_derive_all_text bundles the shared
-// sgdv_* helpers plus all four; emit it once per file (helpers
-// would collide if emitted twice). Individual texts assume the
-// helpers from sg_derive_helper_text are present. v1 limits:
-// field types int/float/str/bool only (sg_derive_supported
-// checks); float prints 6 fractional digits, trailing zeros
-// trimmed; CLI parsing is --field value pairs only, unknown
-// pairs are skipped, missing fields take 0 / 0.0 / "" / false.
+// fields: sg_derive_json_text -> Name_to_json,
+// sg_derive_from_json_text -> Name_default + Name_from_json
+// (typed decode returning Result<Name, str>: missing, unknown,
+// duplicate or wrong-typed fields are rejected with an error
+// naming the struct and field; nested struct fields decode via
+// the nested type's own Name_from_json, [int]/[float]/[str]/
+// [bool] fields element by element), sg_derive_eq_text ->
+// Name_eq, sg_derive_debug_text -> Name_debug,
+// sg_derive_cli_text -> Name_cli_help + Name_try_from_cli
+// (Result, unknown/missing-value/wrong-typed flags rejected by
+// name; unique first-letter short flags, e.g. -x for --x) +
+// Name_from_cli (same, but fail()s with that error).
+// sg_derive_all_text bundles the shared sgdv_* helpers plus
+// all five for one struct; for several structs (e.g. a nested
+// field) emit sg_derive_helper_text once, then
+// sg_derive_struct_text per struct (helpers would collide if
+// emitted twice). Individual texts assume the helpers from
+// sg_derive_helper_text are present (the CLI text also assumes
+// Name_default from the from_json text). A nested struct field
+// requires that struct's own derive_all emitted too. There is
+// no @derive attribute syntax yet: expansion is by emitting
+// sg_derive_all_text output into the source file. v1 limits:
+// field types int/float/str/bool, arrays of those, or a named
+// struct (sg_derive_supported checks; arrays of structs and
+// nested arrays are not supported); float prints 6 fractional
+// digits, trailing zeros trimmed; JSON string escapes are
+// \" \\ \/ \n \t \r only (no \u, matching json2.fg);
+// CLI flags cover primitive fields only (array/struct fields
+// take their default), repeated flags keep the last value.
+fn sg_type_is_prim(t: str) -> bool {
+    return t == "int" || t == "float" || t == "str" || t == "bool";
+}
 
-fn sg_derive_supported(fields: [str]) -> bool {
-    let mut i: int = 0;
-    while i < len(fields) {
-        let t: str = sg_field_type(fields[i]);
-        if t != "int" && t != "float" && t != "str" && t != "bool" {
+fn sg_type_elem(t: str) -> str {
+    if len(t) >= 3 && t[0] == "[" && substr(t, len(t) - 1, 1) == "]" {
+        return substr(t, 1, len(t) - 2);
+    }
+    return "";
+}
+
+fn sg_type_is_struct(t: str) -> bool {
+    if len(t) == 0 {
+        return false;
+    }
+    let c: str = t[0];
+    if str_compare(c, "A") < 0 || str_compare(c, "Z") > 0 {
+        return false;
+    }
+    let mut i: int = 1;
+    while i < len(t) {
+        let d: str = t[i];
+        let ok: bool = (str_compare(d, "A") >= 0 && str_compare(d, "Z") <= 0) || (str_compare(d, "a") >= 0 && str_compare(d, "z") <= 0) || (str_compare(d, "0") >= 0 && str_compare(d, "9") <= 0) || d == "_";
+        if !ok {
             return false;
         }
         i = i + 1;
@@ -70,8 +106,57 @@ fn sg_derive_supported(fields: [str]) -> bool {
     return true;
 }
 
+fn sg_derive_supported(fields: [str]) -> bool {
+    let mut i: int = 0;
+    while i < len(fields) {
+        let t: str = sg_field_type(fields[i]);
+        if !sg_type_is_prim(t) && !sg_type_is_prim(sg_type_elem(t)) && !sg_type_is_struct(t) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn sg_default_expr(t: str) -> str {
+    if t == "int" {
+        return "0";
+    }
+    if t == "float" {
+        return "0.0";
+    }
+    if t == "str" {
+        return "\"\"";
+    }
+    if t == "bool" {
+        return "false";
+    }
+    if sg_type_elem(t) != "" {
+        return "sgdv_empty_" + sg_type_elem(t) + "()";
+    }
+    return t + "_default()";
+}
+
+fn sg_short_flag(fields: [str], idx: int) -> str {
+    let name: str = sg_field_name(fields[idx]);
+    if len(name) == 0 {
+        return "";
+    }
+    let mut i: int = 0;
+    while i < len(fields) {
+        if i != idx && sg_type_is_prim(sg_field_type(fields[i])) {
+            let other: str = sg_field_name(fields[i]);
+            if len(other) > 0 && other[0] == name[0] {
+                return "";
+            }
+        }
+        i = i + 1;
+    }
+    return "-" + name[0];
+}
+
 fn sg_derive_helper_text() -> str {
-    let mut out: str = "";
+    let mut out: str = "import \"result.fg\";\n";
     out = out + "fn sgdv_itoa(n: int) -> str {\n";
     out = out + "    if n == 0 {\n        return \"0\";\n    }\n";
     out = out + "    let mut v: int = n;\n    let mut neg: bool = false;\n";
@@ -97,10 +182,472 @@ fn sg_derive_helper_text() -> str {
     out = out + "        } else if c == \"\\\\\" {\n            out = out + \"\\\\\\\\\";\n";
     out = out + "        } else if c == \"\\n\" {\n            out = out + \"\\\\n\";\n";
     out = out + "        } else {\n            out = out + c;\n        }\n        i = i + 1;\n    }\n    return out;\n}\n";
+    out = out + "fn sgdv_empty_int() -> [int] {\n";
+    out = out + "    let mut xs: [int] = [];\n";
+    out = out + "    return xs;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_empty_float() -> [float] {\n";
+    out = out + "    let mut xs: [float] = [];\n";
+    out = out + "    return xs;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_empty_str() -> [str] {\n";
+    out = out + "    let mut xs: [str] = [];\n";
+    out = out + "    return xs;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_empty_bool() -> [bool] {\n";
+    out = out + "    let mut xs: [bool] = [];\n";
+    out = out + "    return xs;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_json_arr_int(xs: [int]) -> str {\n";
+    out = out + "    let mut out: str = \"[\";\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    while i < len(xs) {\n";
+    out = out + "        if i > 0 {\n";
+    out = out + "            out = out + \", \";\n";
+    out = out + "        }\n";
+    out = out + "        out = out + sgdv_itoa(xs[i]);\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return out + \"]\";\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_json_arr_float(xs: [float]) -> str {\n";
+    out = out + "    let mut out: str = \"[\";\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    while i < len(xs) {\n";
+    out = out + "        if i > 0 {\n";
+    out = out + "            out = out + \", \";\n";
+    out = out + "        }\n";
+    out = out + "        out = out + sgdv_ftoa(xs[i]);\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return out + \"]\";\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_json_arr_str(xs: [str]) -> str {\n";
+    out = out + "    let mut out: str = \"[\";\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    while i < len(xs) {\n";
+    out = out + "        if i > 0 {\n";
+    out = out + "            out = out + \", \";\n";
+    out = out + "        }\n";
+    out = out + "        out = out + \"\\\"\" + sgdv_escape(xs[i]) + \"\\\"\";\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return out + \"]\";\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_json_arr_bool(xs: [bool]) -> str {\n";
+    out = out + "    let mut out: str = \"[\";\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    while i < len(xs) {\n";
+    out = out + "        if i > 0 {\n";
+    out = out + "            out = out + \", \";\n";
+    out = out + "        }\n";
+    out = out + "        out = out + sgdv_bool(xs[i]);\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return out + \"]\";\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_eq_arr_int(a: [int], b: [int]) -> bool {\n";
+    out = out + "    if len(a) != len(b) {\n";
+    out = out + "        return false;\n";
+    out = out + "    }\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    while i < len(a) {\n";
+    out = out + "        if a[i] != b[i] {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return true;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_eq_arr_float(a: [float], b: [float]) -> bool {\n";
+    out = out + "    if len(a) != len(b) {\n";
+    out = out + "        return false;\n";
+    out = out + "    }\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    while i < len(a) {\n";
+    out = out + "        if a[i] != b[i] {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return true;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_eq_arr_str(a: [str], b: [str]) -> bool {\n";
+    out = out + "    if len(a) != len(b) {\n";
+    out = out + "        return false;\n";
+    out = out + "    }\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    while i < len(a) {\n";
+    out = out + "        if a[i] != b[i] {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return true;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_eq_arr_bool(a: [bool], b: [bool]) -> bool {\n";
+    out = out + "    if len(a) != len(b) {\n";
+    out = out + "        return false;\n";
+    out = out + "    }\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    while i < len(a) {\n";
+    out = out + "        if a[i] != b[i] {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return true;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_ws(c: str) -> bool {\n";
+    out = out + "    return c == \" \" || c == \"\\n\" || c == \"\\t\" || c == \"\\r\";\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_trim(s: str) -> str {\n";
+    out = out + "    let mut a: int = 0;\n";
+    out = out + "    while a < len(s) && sgdv_j_ws(s[a]) {\n";
+    out = out + "        a = a + 1;\n";
+    out = out + "    }\n";
+    out = out + "    let mut b: int = len(s);\n";
+    out = out + "    while b > a && sgdv_j_ws(s[b - 1]) {\n";
+    out = out + "        b = b - 1;\n";
+    out = out + "    }\n";
+    out = out + "    return substr(s, a, b - a);\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_skip(s: str, pos: int) -> int {\n";
+    out = out + "    let mut i: int = pos;\n";
+    out = out + "    while i < len(s) && sgdv_j_ws(s[i]) {\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return i;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_str_end(s: str, pos: int) -> int {\n";
+    out = out + "    let mut i: int = pos + 1;\n";
+    out = out + "    while i < len(s) {\n";
+    out = out + "        let c: str = s[i];\n";
+    out = out + "        if c == \"\\\\\" {\n";
+    out = out + "            i = i + 2;\n";
+    out = out + "        } else if c == \"\\\"\" {\n";
+    out = out + "            return i + 1;\n";
+    out = out + "        } else {\n";
+    out = out + "            i = i + 1;\n";
+    out = out + "        }\n";
+    out = out + "    }\n";
+    out = out + "    return -1;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_value_end(s: str, pos: int) -> int {\n";
+    out = out + "    let mut i: int = sgdv_j_skip(s, pos);\n";
+    out = out + "    if i >= len(s) {\n";
+    out = out + "        return -1;\n";
+    out = out + "    }\n";
+    out = out + "    let c: str = s[i];\n";
+    out = out + "    if c == \"\\\"\" {\n";
+    out = out + "        return sgdv_j_str_end(s, i);\n";
+    out = out + "    }\n";
+    out = out + "    if c == \"{\" || c == \"[\" {\n";
+    out = out + "        let mut stack: str = \"\";\n";
+    out = out + "        while i < len(s) {\n";
+    out = out + "            let d: str = s[i];\n";
+    out = out + "            if d == \"\\\"\" {\n";
+    out = out + "                let e: int = sgdv_j_str_end(s, i);\n";
+    out = out + "                if e < 0 {\n";
+    out = out + "                    return -1;\n";
+    out = out + "                }\n";
+    out = out + "                i = e;\n";
+    out = out + "            } else if d == \"{\" {\n";
+    out = out + "                stack = stack + \"}\";\n";
+    out = out + "                i = i + 1;\n";
+    out = out + "            } else if d == \"[\" {\n";
+    out = out + "                stack = stack + \"]\";\n";
+    out = out + "                i = i + 1;\n";
+    out = out + "            } else if d == \"}\" || d == \"]\" {\n";
+    out = out + "                if len(stack) == 0 || substr(stack, len(stack) - 1, 1) != d {\n";
+    out = out + "                    return -1;\n";
+    out = out + "                }\n";
+    out = out + "                stack = substr(stack, 0, len(stack) - 1);\n";
+    out = out + "                i = i + 1;\n";
+    out = out + "                if len(stack) == 0 {\n";
+    out = out + "                    return i;\n";
+    out = out + "                }\n";
+    out = out + "            } else {\n";
+    out = out + "                i = i + 1;\n";
+    out = out + "            }\n";
+    out = out + "        }\n";
+    out = out + "        return -1;\n";
+    out = out + "    }\n";
+    out = out + "    while i < len(s) && s[i] != \",\" && s[i] != \"}\" && s[i] != \"]\" {\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return i;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_unquote(raw: str) -> str {\n";
+    out = out + "    let mut out: str = \"\";\n";
+    out = out + "    let mut i: int = 1;\n";
+    out = out + "    while i + 1 < len(raw) {\n";
+    out = out + "        let c: str = raw[i];\n";
+    out = out + "        if c == \"\\\\\" {\n";
+    out = out + "            let e: str = raw[i + 1];\n";
+    out = out + "            if e == \"n\" {\n";
+    out = out + "                out = out + \"\\n\";\n";
+    out = out + "            } else if e == \"t\" {\n";
+    out = out + "                out = out + \"\\t\";\n";
+    out = out + "            } else if e == \"r\" {\n";
+    out = out + "                out = out + \"\\r\";\n";
+    out = out + "            } else {\n";
+    out = out + "                out = out + e;\n";
+    out = out + "            }\n";
+    out = out + "            i = i + 2;\n";
+    out = out + "        } else {\n";
+    out = out + "            out = out + c;\n";
+    out = out + "            i = i + 1;\n";
+    out = out + "        }\n";
+    out = out + "    }\n";
+    out = out + "    return out;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_is_str(raw: str) -> bool {\n";
+    out = out + "    let t: str = sgdv_j_trim(raw);\n";
+    out = out + "    if len(t) < 2 || t[0] != \"\\\"\" || sgdv_j_str_end(t, 0) != len(t) {\n";
+    out = out + "        return false;\n";
+    out = out + "    }\n";
+    out = out + "    let mut i: int = 1;\n";
+    out = out + "    while i + 1 < len(t) {\n";
+    out = out + "        if t[i] == \"\\\\\" {\n";
+    out = out + "            let e: str = t[i + 1];\n";
+    out = out + "            if e != \"\\\"\" && e != \"\\\\\" && e != \"/\" && e != \"n\" && e != \"t\" && e != \"r\" {\n";
+    out = out + "                return false;\n";
+    out = out + "            }\n";
+    out = out + "            i = i + 2;\n";
+    out = out + "        } else {\n";
+    out = out + "            i = i + 1;\n";
+    out = out + "        }\n";
+    out = out + "    }\n";
+    out = out + "    return true;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_digit(c: str) -> bool {\n";
+    out = out + "    return str_compare(c, \"0\") >= 0 && str_compare(c, \"9\") <= 0;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_is_int(raw: str) -> bool {\n";
+    out = out + "    let t: str = sgdv_j_trim(raw);\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    if len(t) > 0 && t[0] == \"-\" {\n";
+    out = out + "        i = 1;\n";
+    out = out + "    }\n";
+    out = out + "    if i >= len(t) {\n";
+    out = out + "        return false;\n";
+    out = out + "    }\n";
+    out = out + "    while i < len(t) {\n";
+    out = out + "        if !sgdv_j_digit(t[i]) {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "    }\n";
+    out = out + "    return true;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_is_num(raw: str) -> bool {\n";
+    out = out + "    let t: str = sgdv_j_trim(raw);\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    if len(t) > 0 && t[0] == \"-\" {\n";
+    out = out + "        i = 1;\n";
+    out = out + "    }\n";
+    out = out + "    let mut digits: int = 0;\n";
+    out = out + "    while i < len(t) && sgdv_j_digit(t[i]) {\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "        digits = digits + 1;\n";
+    out = out + "    }\n";
+    out = out + "    if digits == 0 {\n";
+    out = out + "        return false;\n";
+    out = out + "    }\n";
+    out = out + "    if i < len(t) && t[i] == \".\" {\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "        let mut frac: int = 0;\n";
+    out = out + "        while i < len(t) && sgdv_j_digit(t[i]) {\n";
+    out = out + "            i = i + 1;\n";
+    out = out + "            frac = frac + 1;\n";
+    out = out + "        }\n";
+    out = out + "        if frac == 0 {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "    }\n";
+    out = out + "    if i < len(t) && (t[i] == \"e\" || t[i] == \"E\") {\n";
+    out = out + "        i = i + 1;\n";
+    out = out + "        if i < len(t) && (t[i] == \"+\" || t[i] == \"-\") {\n";
+    out = out + "            i = i + 1;\n";
+    out = out + "        }\n";
+    out = out + "        let mut exp: int = 0;\n";
+    out = out + "        while i < len(t) && sgdv_j_digit(t[i]) {\n";
+    out = out + "            i = i + 1;\n";
+    out = out + "            exp = exp + 1;\n";
+    out = out + "        }\n";
+    out = out + "        if exp == 0 {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "    }\n";
+    out = out + "    return i == len(t);\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_is_bool(raw: str) -> bool {\n";
+    out = out + "    let t: str = sgdv_j_trim(raw);\n";
+    out = out + "    return t == \"true\" || t == \"false\";\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_is_array(raw: str) -> bool {\n";
+    out = out + "    let t: str = sgdv_j_trim(raw);\n";
+    out = out + "    if len(t) < 2 || t[0] != \"[\" || substr(t, len(t) - 1, 1) != \"]\" {\n";
+    out = out + "        return false;\n";
+    out = out + "    }\n";
+    out = out + "    let mut i: int = sgdv_j_skip(t, 1);\n";
+    out = out + "    if i < len(t) && t[i] == \"]\" {\n";
+    out = out + "        return i == len(t) - 1;\n";
+    out = out + "    }\n";
+    out = out + "    while true {\n";
+    out = out + "        let ve: int = sgdv_j_value_end(t, i);\n";
+    out = out + "        if ve < 0 || sgdv_j_trim(substr(t, i, ve - i)) == \"\" {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "        i = sgdv_j_skip(t, ve);\n";
+    out = out + "        if i < len(t) && t[i] == \",\" {\n";
+    out = out + "            i = sgdv_j_skip(t, i + 1);\n";
+    out = out + "            if i < len(t) && t[i] == \"]\" {\n";
+    out = out + "                return false;\n";
+    out = out + "            }\n";
+    out = out + "        } else if i < len(t) && t[i] == \"]\" {\n";
+    out = out + "            return i == len(t) - 1;\n";
+    out = out + "        } else {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "    }\n";
+    out = out + "    return false;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_split_arr(raw: str) -> [str] {\n";
+    out = out + "    let t: str = sgdv_j_trim(raw);\n";
+    out = out + "    let mut out: [str] = [];\n";
+    out = out + "    let mut i: int = sgdv_j_skip(t, 1);\n";
+    out = out + "    if i < len(t) && t[i] == \"]\" {\n";
+    out = out + "        return out;\n";
+    out = out + "    }\n";
+    out = out + "    while i < len(t) {\n";
+    out = out + "        let ve: int = sgdv_j_value_end(t, i);\n";
+    out = out + "        if ve < 0 {\n";
+    out = out + "            return out;\n";
+    out = out + "        }\n";
+    out = out + "        push(out, sgdv_j_trim(substr(t, i, ve - i)));\n";
+    out = out + "        i = sgdv_j_skip(t, ve);\n";
+    out = out + "        if i < len(t) && t[i] == \",\" {\n";
+    out = out + "            i = i + 1;\n";
+    out = out + "        } else {\n";
+    out = out + "            return out;\n";
+    out = out + "        }\n";
+    out = out + "    }\n";
+    out = out + "    return out;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_object_ok(text: str) -> bool {\n";
+    out = out + "    let t: str = sgdv_j_trim(text);\n";
+    out = out + "    if len(t) < 2 || t[0] != \"{\" {\n";
+    out = out + "        return false;\n";
+    out = out + "    }\n";
+    out = out + "    let mut i: int = sgdv_j_skip(t, 1);\n";
+    out = out + "    if i < len(t) && t[i] == \"}\" {\n";
+    out = out + "        return i == len(t) - 1;\n";
+    out = out + "    }\n";
+    out = out + "    while true {\n";
+    out = out + "        i = sgdv_j_skip(t, i);\n";
+    out = out + "        if i >= len(t) || t[i] != \"\\\"\" {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "        let ke: int = sgdv_j_str_end(t, i);\n";
+    out = out + "        if ke < 0 || !sgdv_j_is_str(substr(t, i, ke - i)) {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "        i = sgdv_j_skip(t, ke);\n";
+    out = out + "        if i >= len(t) || t[i] != \":\" {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "        let ve: int = sgdv_j_value_end(t, i + 1);\n";
+    out = out + "        if ve < 0 || sgdv_j_trim(substr(t, i + 1, ve - i - 1)) == \"\" {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "        i = sgdv_j_skip(t, ve);\n";
+    out = out + "        if i < len(t) && t[i] == \",\" {\n";
+    out = out + "            i = i + 1;\n";
+    out = out + "        } else if i < len(t) && t[i] == \"}\" {\n";
+    out = out + "            return i == len(t) - 1;\n";
+    out = out + "        } else {\n";
+    out = out + "            return false;\n";
+    out = out + "        }\n";
+    out = out + "    }\n";
+    out = out + "    return false;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_keys(text: str) -> [str] {\n";
+    out = out + "    let t: str = sgdv_j_trim(text);\n";
+    out = out + "    let mut out: [str] = [];\n";
+    out = out + "    let mut i: int = sgdv_j_skip(t, 1);\n";
+    out = out + "    if i < len(t) && t[i] == \"}\" {\n";
+    out = out + "        return out;\n";
+    out = out + "    }\n";
+    out = out + "    while i < len(t) {\n";
+    out = out + "        i = sgdv_j_skip(t, i);\n";
+    out = out + "        if i >= len(t) || t[i] != \"\\\"\" {\n";
+    out = out + "            return out;\n";
+    out = out + "        }\n";
+    out = out + "        let ke: int = sgdv_j_str_end(t, i);\n";
+    out = out + "        if ke < 0 {\n";
+    out = out + "            return out;\n";
+    out = out + "        }\n";
+    out = out + "        push(out, sgdv_j_unquote(substr(t, i, ke - i)));\n";
+    out = out + "        i = sgdv_j_skip(t, ke);\n";
+    out = out + "        if i >= len(t) || t[i] != \":\" {\n";
+    out = out + "            return out;\n";
+    out = out + "        }\n";
+    out = out + "        let ve: int = sgdv_j_value_end(t, i + 1);\n";
+    out = out + "        if ve < 0 {\n";
+    out = out + "            return out;\n";
+    out = out + "        }\n";
+    out = out + "        i = sgdv_j_skip(t, ve);\n";
+    out = out + "        if i < len(t) && t[i] == \",\" {\n";
+    out = out + "            i = i + 1;\n";
+    out = out + "        } else {\n";
+    out = out + "            return out;\n";
+    out = out + "        }\n";
+    out = out + "    }\n";
+    out = out + "    return out;\n";
+    out = out + "}\n";
+    out = out + "fn sgdv_j_field(text: str, key: str) -> str {\n";
+    out = out + "    let t: str = sgdv_j_trim(text);\n";
+    out = out + "    let mut i: int = sgdv_j_skip(t, 1);\n";
+    out = out + "    if i < len(t) && t[i] == \"}\" {\n";
+    out = out + "        return \"\";\n";
+    out = out + "    }\n";
+    out = out + "    while i < len(t) {\n";
+    out = out + "        i = sgdv_j_skip(t, i);\n";
+    out = out + "        if i >= len(t) || t[i] != \"\\\"\" {\n";
+    out = out + "            return \"\";\n";
+    out = out + "        }\n";
+    out = out + "        let ke: int = sgdv_j_str_end(t, i);\n";
+    out = out + "        if ke < 0 {\n";
+    out = out + "            return \"\";\n";
+    out = out + "        }\n";
+    out = out + "        let k: str = sgdv_j_unquote(substr(t, i, ke - i));\n";
+    out = out + "        i = sgdv_j_skip(t, ke);\n";
+    out = out + "        if i >= len(t) || t[i] != \":\" {\n";
+    out = out + "            return \"\";\n";
+    out = out + "        }\n";
+    out = out + "        let vs: int = sgdv_j_skip(t, i + 1);\n";
+    out = out + "        let ve: int = sgdv_j_value_end(t, vs);\n";
+    out = out + "        if ve < 0 {\n";
+    out = out + "            return \"\";\n";
+    out = out + "        }\n";
+    out = out + "        if k == key {\n";
+    out = out + "            return sgdv_j_trim(substr(t, vs, ve - vs));\n";
+    out = out + "        }\n";
+    out = out + "        i = sgdv_j_skip(t, ve);\n";
+    out = out + "        if i < len(t) && t[i] == \",\" {\n";
+    out = out + "            i = i + 1;\n";
+    out = out + "        } else {\n";
+    out = out + "            return \"\";\n";
+    out = out + "        }\n";
+    out = out + "    }\n";
+    out = out + "    return \"\";\n";
+    out = out + "}\n";
     return out;
 }
 
-fn sg_derive_value_expr(field: str, quoted: bool) -> str {
+fn sg_derive_value_expr_mode(field: str, mode: str) -> str {
     let name: str = sg_field_name(field);
     let t: str = sg_field_type(field);
     if t == "int" {
@@ -112,10 +659,26 @@ fn sg_derive_value_expr(field: str, quoted: bool) -> str {
     if t == "bool" {
         return "sgdv_bool(v." + name + ")";
     }
-    if quoted {
+    if t == "str" {
         return "\"\\\"\" + sgdv_escape(v." + name + ") + \"\\\"\"";
     }
-    return "sgdv_escape(v." + name + ")";
+    if sg_type_elem(t) != "" {
+        return "sgdv_json_arr_" + sg_type_elem(t) + "(v." + name + ")";
+    }
+    if mode == "debug" {
+        return t + "_debug(v." + name + ")";
+    }
+    return t + "_to_json(v." + name + ")";
+}
+
+fn sg_derive_value_expr(field: str, quoted: bool) -> str {
+    if quoted {
+        return sg_derive_value_expr_mode(field, "json");
+    }
+    if sg_field_type(field) == "str" {
+        return "sgdv_escape(v." + sg_field_name(field) + ")";
+    }
+    return sg_derive_value_expr_mode(field, "json");
 }
 
 fn sg_derive_json_text(struct_name: str, fields: [str]) -> str {
@@ -126,7 +689,7 @@ fn sg_derive_json_text(struct_name: str, fields: [str]) -> str {
         if i > 0 {
             sep = ", ";
         }
-        out = out + " + \"" + sep + "\\\"" + sg_field_name(fields[i]) + "\\\": \" + " + sg_derive_value_expr(fields[i], true);
+        out = out + " + \"" + sep + "\\\"" + sg_field_name(fields[i]) + "\\\": \" + " + sg_derive_value_expr_mode(fields[i], "json");
         i = i + 1;
     }
     out = out + " + \"}\";\n}\n";
@@ -141,7 +704,7 @@ fn sg_derive_debug_text(struct_name: str, fields: [str]) -> str {
         if i > 0 {
             sep = ", ";
         }
-        out = out + " + \"" + sep + sg_field_name(fields[i]) + ": \" + " + sg_derive_value_expr(fields[i], true);
+        out = out + " + \"" + sep + sg_field_name(fields[i]) + ": \" + " + sg_derive_value_expr_mode(fields[i], "debug");
         i = i + 1;
     }
     out = out + " + \" }\";\n}\n";
@@ -159,69 +722,128 @@ fn sg_derive_eq_text(struct_name: str, fields: [str]) -> str {
             out = out + " && ";
         }
         let name: str = sg_field_name(fields[i]);
-        out = out + "a." + name + " == b." + name;
+        let t: str = sg_field_type(fields[i]);
+        if sg_type_elem(t) != "" {
+            out = out + "sgdv_eq_arr_" + sg_type_elem(t) + "(a." + name + ", b." + name + ")";
+        } else if sg_type_is_struct(t) {
+            out = out + t + "_eq(a." + name + ", b." + name + ")";
+        } else {
+            out = out + "a." + name + " == b." + name;
+        }
         i = i + 1;
     }
     out = out + ";\n}\n";
     return out;
 }
 
-fn sg_derive_cli_text(struct_name: str, fields: [str]) -> str {
-    let mut out: str = "fn " + struct_name + "_cli_help() -> str {\n    return \"";
+fn sg_err_return(struct_name: str, indent: str, msg_expr: str) -> str {
+    return indent + "return Result { ok: false, value: " + struct_name + "_default(), error: " + msg_expr + " };\n";
+}
+
+fn sg_check_fn(t: str) -> str {
+    if t == "int" {
+        return "sgdv_j_is_int";
+    }
+    if t == "float" {
+        return "sgdv_j_is_num";
+    }
+    if t == "str" {
+        return "sgdv_j_is_str";
+    }
+    return "sgdv_j_is_bool";
+}
+
+fn sg_conv_expr(t: str, raw: str) -> str {
+    if t == "int" {
+        return "parse_int(" + raw + ")";
+    }
+    if t == "float" {
+        return "parse_float(" + raw + ")";
+    }
+    if t == "str" {
+        return "sgdv_j_unquote(" + raw + ")";
+    }
+    return "(" + raw + " == \"true\")";
+}
+
+fn sg_derive_from_json_text(struct_name: str, fields: [str]) -> str {
+    let mut out: str = "fn " + struct_name + "_default() -> " + struct_name + " {\n    return " + struct_name + " { ";
     let mut i: int = 0;
     while i < len(fields) {
         if i > 0 {
-            out = out + "\\n";
+            out = out + ", ";
         }
-        out = out + "--" + sg_field_name(fields[i]) + " <" + sg_field_type(fields[i]) + ">";
+        out = out + sg_field_name(fields[i]) + ": " + sg_default_expr(sg_field_type(fields[i]));
         i = i + 1;
     }
-    out = out + "\";\n}\n";
-    out = out + "fn " + struct_name + "_from_cli(argv: [str]) -> " + struct_name + " {\n";
-    i = 0;
-    while i < len(fields) {
-        let t: str = sg_field_type(fields[i]);
-        let mut dflt: str = "\"\"";
-        if t == "int" {
-            dflt = "0";
+    out = out + " };\n}\n";
+    out = out + "fn " + struct_name + "_from_json(text: str) -> Result<" + struct_name + ", str> {\n";
+    out = out + "    if !sgdv_j_object_ok(text) {\n";
+    out = out + sg_err_return(struct_name, "        ", "\"" + struct_name + "_from_json: expected JSON object\"");
+    out = out + "    }\n";
+    out = out + "    let sgdv_keys: [str] = sgdv_j_keys(text);\n";
+    out = out + "    let mut sgdv_ki: int = 0;\n";
+    out = out + "    while sgdv_ki < len(sgdv_keys) {\n";
+    out = out + "        let sgdv_k: str = sgdv_keys[sgdv_ki];\n";
+    let mut known: str = "true";
+    if len(fields) > 0 {
+        known = "";
+        i = 0;
+        while i < len(fields) {
+            if i > 0 {
+                known = known + " && ";
+            }
+            known = known + "sgdv_k != \"" + sg_field_name(fields[i]) + "\"";
+            i = i + 1;
         }
-        if t == "float" {
-            dflt = "0.0";
-        }
-        if t == "bool" {
-            dflt = "false";
-        }
-        out = out + "    let mut sgdv_f_" + sg_field_name(fields[i]) + ": " + t + " = " + dflt + ";\n";
-        i = i + 1;
     }
-    out = out + "    let mut sgdv_i: int = 0;\n";
-    out = out + "    while sgdv_i + 1 < len(argv) {\n";
+    out = out + "        if " + known + " {\n";
+    out = out + sg_err_return(struct_name, "            ", "\"" + struct_name + "_from_json: unknown field '\" + sgdv_k + \"'\"");
+    out = out + "        }\n";
+    out = out + "        let mut sgdv_kj: int = 0;\n";
+    out = out + "        while sgdv_kj < sgdv_ki {\n";
+    out = out + "            if sgdv_keys[sgdv_kj] == sgdv_k {\n";
+    out = out + sg_err_return(struct_name, "                ", "\"" + struct_name + "_from_json: duplicate field '\" + sgdv_k + \"'\"");
+    out = out + "            }\n            sgdv_kj = sgdv_kj + 1;\n        }\n";
+    out = out + "        sgdv_ki = sgdv_ki + 1;\n    }\n";
     i = 0;
     while i < len(fields) {
         let name: str = sg_field_name(fields[i]);
-        let t2: str = sg_field_type(fields[i]);
-        let mut conv: str = "argv[sgdv_i + 1]";
-        if t2 == "int" {
-            conv = "parse_int(argv[sgdv_i + 1])";
+        let t: str = sg_field_type(fields[i]);
+        let raw: str = "sgdv_raw_" + name;
+        out = out + "    let " + raw + ": str = sgdv_j_field(text, \"" + name + "\");\n";
+        out = out + "    if " + raw + " == \"\" {\n";
+        out = out + sg_err_return(struct_name, "        ", "\"" + struct_name + "_from_json: missing field '" + name + "'\"");
+        out = out + "    }\n";
+        if sg_type_is_prim(t) {
+            out = out + "    if !" + sg_check_fn(t) + "(" + raw + ") {\n";
+            out = out + sg_err_return(struct_name, "        ", "\"" + struct_name + "_from_json: field '" + name + "' expected " + t + "\"");
+            out = out + "    }\n";
+            out = out + "    let sgdv_f_" + name + ": " + t + " = " + sg_conv_expr(t, raw) + ";\n";
+        } else if sg_type_elem(t) != "" {
+            let elem: str = sg_type_elem(t);
+            out = out + "    if !sgdv_j_is_array(" + raw + ") {\n";
+            out = out + sg_err_return(struct_name, "        ", "\"" + struct_name + "_from_json: field '" + name + "' expected " + t + "\"");
+            out = out + "    }\n";
+            out = out + "    let mut sgdv_f_" + name + ": " + t + " = [];\n";
+            out = out + "    let sgdv_elems_" + name + ": [str] = sgdv_j_split_arr(" + raw + ");\n";
+            out = out + "    let mut sgdv_ei_" + name + ": int = 0;\n";
+            out = out + "    while sgdv_ei_" + name + " < len(sgdv_elems_" + name + ") {\n";
+            out = out + "        if !" + sg_check_fn(elem) + "(sgdv_elems_" + name + "[sgdv_ei_" + name + "]) {\n";
+            out = out + sg_err_return(struct_name, "            ", "\"" + struct_name + "_from_json: field '" + name + "' expected " + t + "\"");
+            out = out + "        }\n";
+            out = out + "        push(sgdv_f_" + name + ", " + sg_conv_expr(elem, "sgdv_elems_" + name + "[sgdv_ei_" + name + "]") + ");\n";
+            out = out + "        sgdv_ei_" + name + " = sgdv_ei_" + name + " + 1;\n    }\n";
+        } else {
+            out = out + "    let sgdv_r_" + name + ": Result<" + t + ", str> = " + t + "_from_json(" + raw + ");\n";
+            out = out + "    if !sgdv_r_" + name + ".ok {\n";
+            out = out + sg_err_return(struct_name, "        ", "\"" + struct_name + "_from_json: field '" + name + "': \" + sgdv_r_" + name + ".error");
+            out = out + "    }\n";
+            out = out + "    let sgdv_f_" + name + ": " + t + " = sgdv_r_" + name + ".value;\n";
         }
-        if t2 == "float" {
-            conv = "parse_float(argv[sgdv_i + 1])";
-        }
-        if t2 == "bool" {
-            conv = "argv[sgdv_i + 1] == \"true\"";
-        }
-        let mut kw: str = "if";
-        if i > 0 {
-            kw = "else if";
-        }
-        out = out + "        " + kw + " argv[sgdv_i] == \"--" + name + "\" {\n            sgdv_f_" + name + " = " + conv + ";\n        }";
         i = i + 1;
     }
-    if len(fields) > 0 {
-        out = out + "\n";
-    }
-    out = out + "        sgdv_i = sgdv_i + 2;\n    }\n";
-    out = out + "    return " + struct_name + " { ";
+    out = out + "    return Result { ok: true, value: " + struct_name + " { ";
     i = 0;
     while i < len(fields) {
         if i > 0 {
@@ -230,10 +852,100 @@ fn sg_derive_cli_text(struct_name: str, fields: [str]) -> str {
         out = out + sg_field_name(fields[i]) + ": sgdv_f_" + sg_field_name(fields[i]);
         i = i + 1;
     }
-    out = out + " };\n}\n";
+    out = out + " }, error: \"\" };\n}\n";
     return out;
 }
 
+fn sg_derive_cli_text(struct_name: str, fields: [str]) -> str {
+    let mut out: str = "fn " + struct_name + "_cli_help() -> str {\n    return \"";
+    let mut shown: int = 0;
+    let mut i: int = 0;
+    while i < len(fields) {
+        if sg_type_is_prim(sg_field_type(fields[i])) {
+            if shown > 0 {
+                out = out + "\\n";
+            }
+            shown = shown + 1;
+            out = out + "--" + sg_field_name(fields[i]) + " <" + sg_field_type(fields[i]) + ">";
+            let sflag: str = sg_short_flag(fields, i);
+            if sflag != "" {
+                out = out + " (" + sflag + ")";
+            }
+        }
+        i = i + 1;
+    }
+    out = out + "\";\n}\n";
+    out = out + "fn " + struct_name + "_try_from_cli(argv: [str]) -> Result<" + struct_name + ", str> {\n";
+    i = 0;
+    while i < len(fields) {
+        out = out + "    let mut sgdv_f_" + sg_field_name(fields[i]) + ": " + sg_field_type(fields[i]) + " = " + sg_default_expr(sg_field_type(fields[i])) + ";\n";
+        i = i + 1;
+    }
+    out = out + "    let mut sgdv_i: int = 0;\n";
+    out = out + "    while sgdv_i < len(argv) {\n";
+    let mut first: bool = true;
+    i = 0;
+    while i < len(fields) {
+        if sg_type_is_prim(sg_field_type(fields[i])) {
+            let name: str = sg_field_name(fields[i]);
+            let t: str = sg_field_type(fields[i]);
+            let mut kw: str = "if";
+            if !first {
+                kw = "else if";
+            }
+            first = false;
+            let mut cond: str = "argv[sgdv_i] == \"--" + name + "\"";
+            let sflag: str = sg_short_flag(fields, i);
+            if sflag != "" {
+                cond = cond + " || argv[sgdv_i] == \"" + sflag + "\"";
+            }
+            out = out + "        " + kw + " " + cond + " {\n";
+            out = out + "            if sgdv_i + 1 >= len(argv) {\n";
+            out = out + sg_err_return(struct_name, "                ", "\"" + struct_name + "_from_cli: missing value for '\" + argv[sgdv_i] + \"'\"");
+            out = out + "            }\n";
+            if t != "str" {
+                out = out + "            if !" + sg_check_fn(t) + "(argv[sgdv_i + 1]) {\n";
+                out = out + sg_err_return(struct_name, "                ", "\"" + struct_name + "_from_cli: field '" + name + "' expected " + t + "\"");
+                out = out + "            }\n";
+            }
+            let mut conv: str = sg_conv_expr(t, "argv[sgdv_i + 1]");
+            if t == "str" {
+                conv = "argv[sgdv_i + 1]";
+            }
+            out = out + "            sgdv_f_" + name + " = " + conv + ";\n";
+            out = out + "        }";
+        }
+        i = i + 1;
+    }
+    if first {
+        out = out + "        if true {\n";
+    } else {
+        out = out + " else {\n";
+    }
+    out = out + sg_err_return(struct_name, "            ", "\"" + struct_name + "_from_cli: unknown flag '\" + argv[sgdv_i] + \"'\"");
+    out = out + "        }\n";
+    out = out + "        sgdv_i = sgdv_i + 2;\n    }\n";
+    out = out + "    return Result { ok: true, value: " + struct_name + " { ";
+    i = 0;
+    while i < len(fields) {
+        if i > 0 {
+            out = out + ", ";
+        }
+        out = out + sg_field_name(fields[i]) + ": sgdv_f_" + sg_field_name(fields[i]);
+        i = i + 1;
+    }
+    out = out + " }, error: \"\" };\n}\n";
+    out = out + "fn " + struct_name + "_from_cli(argv: [str]) -> " + struct_name + " {\n";
+    out = out + "    let sgdv_r: Result<" + struct_name + ", str> = " + struct_name + "_try_from_cli(argv);\n";
+    out = out + "    if !sgdv_r.ok {\n        fail(sgdv_r.error);\n    }\n";
+    out = out + "    return sgdv_r.value;\n}\n";
+    return out;
+}
+
+fn sg_derive_struct_text(struct_name: str, fields: [str]) -> str {
+    return sg_derive_json_text(struct_name, fields) + sg_derive_from_json_text(struct_name, fields) + sg_derive_eq_text(struct_name, fields) + sg_derive_debug_text(struct_name, fields) + sg_derive_cli_text(struct_name, fields);
+}
+
 fn sg_derive_all_text(struct_name: str, fields: [str]) -> str {
-    return sg_derive_helper_text() + sg_derive_json_text(struct_name, fields) + sg_derive_eq_text(struct_name, fields) + sg_derive_debug_text(struct_name, fields) + sg_derive_cli_text(struct_name, fields);
+    return sg_derive_helper_text() + sg_derive_struct_text(struct_name, fields);
 }
