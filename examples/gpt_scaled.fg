@@ -34,7 +34,7 @@ fn window_loss(params: [float], ids: [int], start: int) -> float {
     }
     let tape: Ag = build_tape(params);
     let logits: NodeVec = g2_logits(tape, x, 16, 16, 2, 32, 29, 2);
-    let loss: Ag = g2_loss(logits.ag, logits.ids, y, 16, 29);
+    let loss: Ag = g2_loss(logits.ag, copy_arr(logits.ids), y, 16, 29);
     return loss.tape.vals[loss.last];
 }
 
@@ -115,8 +115,9 @@ fn main() -> int {
             }
             let tape: Ag = build_tape(st.params);
             let logits: NodeVec = g2_logits(tape, x, 16, 16, 2, 32, 29, 2);
-            let loss: Ag = g2_loss(logits.ag, logits.ids, y, 16, 29);
-            let back: Ag = ag_backward(loss, loss.last);
+            let loss: Ag = g2_loss(logits.ag, copy_arr(logits.ids), y, 16, 29);
+            let loss_last: int = loss.last;
+            let back: Ag = ag_backward(loss, loss_last);
             total = total + back.tape.vals[loss.last];
             let mut grads: [float] = [];
             i = 0;
