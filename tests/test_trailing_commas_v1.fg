@@ -1,0 +1,219 @@
+// Top-500 #490: trailing commas (tests/test_trailing_commas_v1.fg).
+//
+// `[1, 2, 3,]`, `foo(1, 2,)`, `Point { x: 1, y: 2, }`, `(1, "a",)`,
+// `fn add(a: int, b: int,)`, tuple/fn/generic types with a trailing
+// comma, method calls and indirect calls — all parse and run in BOTH
+// compilers. Enum/struct declarations and match arms already accepted
+// an optional trailing separator (loop-until-`}` shape); they are
+// covered here as regressions.
+//
+// Edges (both compilers reject, same message class):
+// - `[1, 2,, 3]` and `foo(1,, 2)` — a double comma still errors
+//   ("expected an expression").
+// - `foo(,)` — a leading comma still errors.
+// - `(1,)` — a 1-tuple literal is rejected with the clear message
+//   "tuple literals need at least two elements" (tuples need >= 2
+//   elements, per forge_lang/tuples.py; without the guard the program
+//   fell through to a confusing checker message).
+//
+// fmt normalises trailing commas away: the demo is canonical (no
+// trailing commas, fmt --check green) and a trailing-comma file
+// formats to exactly the canonical file.
+//
+// Converted from tests/test_trailing_commas_v1.py (283 Python lines, deleted):
+// the same OK and error cases, run by the
+// both-compilers cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python) with an ambient QASIDA_COMPILER
+// scrubbed, plus the fmt-strips-trailing-
+// comma check and fmt --check on the demo,
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_trailing_commas_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_trailing_commas_v1() -> bool {
+    return mt_run_cases_both(
+        "trailing_commas_v1",
+        [
+        "1 array literal trailing comma",
+        "2 call args trailing comma",
+        "3 struct literal trailing comma",
+        "4 tuple literal trailing comma",
+        "5 fn params trailing comma",
+        "6 fn type + lambda params trailing comma",
+        "7 generic type args trailing comma",
+        "8 method call trailing comma",
+        "9 nested trailing commas",
+        "10 enum + struct decl trailing commas (regression)"
+    ],
+        [
+        "fn main() -> int {\n"
+            + "  let xs: [int] = [1, 2, 3,];\n"
+            + "  println(xs[2]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn add(a: int, b: int) -> int {\n"
+            + "  return a + b;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  println(add(1, 2,));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "struct Point {\n"
+            + "  x: int,\n"
+            + "  y: int,\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 1, y: 2, };\n"
+            + "  println(p.x + p.y);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let t: (int, str,) = (1, \"a\",);\n"
+            + "  println(t.0);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn add(a: int, b: int,) -> int {\n"
+            + "  return a + b;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  println(add(3, 4,));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let f: fn(int, int,) -> int = fn(a: int, b: int,) -> int {\n"
+            + "    return a * b;\n"
+            + "  };\n"
+            + "  println(f(3, 4,));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let xs: [int] = [5,];\n"
+            + "  println(xs[0]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "struct Point {\n"
+            + "  x: int,\n"
+            + "  y: int,\n"
+            + "}\n"
+            + "impl Point {\n"
+            + "  fn add(self: Point, n: int) -> int {\n"
+            + "    return self.x + self.y + n;\n"
+            + "  }\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 3, y: 4, };\n"
+            + "  println(p.add(5,));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn add(a: int, b: int) -> int {\n"
+            + "  return a + b;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let xs: [int] = [add(1, 2,), add(3, 4,),];\n"
+            + "  println(xs[0] + xs[1]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "enum Color { Red, Green, Blue, }\n"
+            + "struct Point {\n"
+            + "  x: int,\n"
+            + "  y: int,\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let c: Color = Green;\n"
+            + "  match c {\n"
+            + "    Red => {\n"
+            + "      println(1);\n"
+            + "    }\n"
+            + "    Green => {\n"
+            + "      println(2);\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(3);\n"
+            + "    }\n"
+            + "  }\n"
+            + "  let p: Point = Point { x: 1, y: 2, };\n"
+            + "  println(p.x);\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "3\n",
+        "3\n",
+        "3\n",
+        "1\n",
+        "7\n",
+        "12\n",
+        "5\n",
+        "12\n",
+        "10\n",
+        "2\n"
+            + "1\n"
+    ],
+        [
+        "E1 double comma in array literal",
+        "E2 double comma in call args",
+        "E3 leading comma in call args",
+        "E4 one-element tuple literal"
+    ],
+        [
+        "fn main() -> int {\n"
+            + "  let xs: [int] = [1, 2,, 3];\n"
+            + "  println(xs[0]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn add(a: int, b: int) -> int {\n"
+            + "  return a + b;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  println(add(1,, 2));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn foo(a: int) -> int {\n"
+            + "  return a;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  println(foo(,));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let t = (1,);\n"
+            + "  println(t.0);\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "expected an expression",
+        "expected an expression",
+        "expected an expression",
+        "tuple literals need at least two elements"
+    ],
+        [],
+        [],
+        [],
+        "examples/trailing_commas_demo.fg", "", "",
+        "fn add(a: int, b: int) -> int {\n"
+        + "    return a + b;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    println(add(1, 2,));\n"
+        + "    return 0;\n"
+        + "}\n",
+        "fn add(a: int, b: int) -> int {\n"
+        + "    return a + b;\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    println(add(1, 2));\n"
+        + "    return 0;\n"
+        + "}\n", 1);
+}
+
+fn main() -> int {
+    if test_trailing_commas_v1() { return 0; }
+    return 1;
+}

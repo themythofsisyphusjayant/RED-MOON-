@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-8)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-9)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -637,6 +637,111 @@ absolute root under the selective runner,
 as in the originals, but `.` when run by
 hand from the repo root without
 `QASIDA_TEST_ROOT`.
+
+## Batch 9
+
+The language-feature case-template test
+files are now Qasida-only: 10 more test
+files (1,984 Python lines) are deleted and
+replaced by `tests/test_<name>.fg` files
+(1,838 lines of data), run by the shared
+harness. No Python launcher remains for
+these tests, and no selective-runner change
+was needed (the harness is already a core
+file, so extending it invalidates cached
+selective passes as intended). 166
+`tests/test_*.py` files remain.
+
+Converted: shadowing, trailing_commas,
+underscore_unused, and wildcard_match (the
+OK/ERR both-compilers family: OK cases and
+error cases under both compilers, hosted
+then `--python`, with an ambient
+`QASIDA_COMPILER` scrubbed so hosted runs
+are hosted), and fixedints, ranges, slice, trig,
+tuples, and void (the PROG/CASES
+fmt-template family: a program built and
+run, or a demo run, with exact stdout;
+reject/accept/runtime cases; fmt plus fmt
+--check; and big32/wasm/freestanding gate
+checks where the original had them; these
+files did not scrub `QASIDA_COMPILER`).
+These are the largest remaining safe
+families outside the compiler-core, safety,
+performance, and effects-semantics test
+files, which are left for their own slices
+(defer, infer, never, unions, readonly,
+mut_params, and the remaining
+`DEMO_EXPECTED`/`OK_CASES` files named in
+batch 8), and outside the files needing
+the external big32 model (comptime_if,
+range_syntax, aliases, and similar).
+checked_casts, sizedarrays, and
+sizedunif_fix share the PROG/CASES
+template but are also left for their own
+slice: their big32 gate check currently
+fails identically in the Python originals
+at this head (a pre-existing failure, not
+a conversion difference), so they convert
+once that gate passes again.
+
+The harness gains `mt_run_cases_both` and
+`mt_run_prog_cases` (+337 lines with their
+helpers), preserving each file's checks as
+written rather than strengthening them to
+a common template. shadowing keeps its
+Python-only error case and fmt --check on
+the demo; trailing_commas its
+fmt-strips-trailing-comma check (formatted
+text compared exactly) and demo fmt check;
+underscore_unused its no-unused/warning
+stderr requirement and demo fmt check;
+wildcard_match its big32 build and wasm
+emit reject checks under the Python
+compiler, with no TOTAL line. fixedints its
+accepted cases (detail is the one-element
+list repr of the last stderr line, as
+written) and its runtime overflow cases
+requiring an overflow, division-by-zero,
+or shift-count message; ranges builds and
+runs the formatted program even when fmt
+--check fails, where the other fmt-template
+files nest that check inside the idempotent
+success; slice and trig check demo results
+only when the demo run succeeded (the
+originals' if/elif) and fmt the real
+stdlib/demo file in place; trig runs its
+freestanding and emit-big32/emit-wasm gates
+before fmt, as written. Check names, order,
+detail text, failure-list names (several
+files append the bare case name, not the
+check name), and the final `TOTAL: n/n
+checks passed` with its `FAILURES:` list,
+`FAILURES (n): [...]`, `FAILED: [...]`, and
+`ALL PASS` lines match the originals.
+
+184 checks across the batch. Verified: all
+10 converted tests PASS through the
+selective runner (4 partitions, separate
+caches, `ulimit -s 65536` for the hosted
+compiler's recursion). The Python
+originals of shadowing, trig, and void
+were also run alongside the conversions
+and PASS.
+
+Batch 9 limits, beyond the shared limits
+below: built programs run with
+the harness scratch directory under
+`tests/` as cwd where the originals used
+their temp directory; demo and in-place
+fmt paths carry the harness repo root,
+which is the absolute root under the
+selective runner, as in the originals, but
+`.` when run by hand from the repo root
+without `QASIDA_TEST_ROOT`; a
+whitespace-only stderr yields an empty
+last-line detail where the originals'
+`splitlines()[-1]` would have raised.
 
 ## Limits
 

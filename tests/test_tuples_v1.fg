@@ -1,0 +1,181 @@
+// Top-500 #19: tuple types v1 (tests/test_tuples_v1.fg).
+//
+// `(T1, T2, ...)` is a fixed-arity heterogeneous type; values
+// are written `(v1, v2, ...)` and read as `t.0`, `t.1`, ... .
+// Tuples are owned values (str elements copied, array
+// elements refcounted, nested elements made independent).
+//
+// Converted from tests/test_tuples_v1.py (169 Python lines, deleted):
+// the same program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// PROG/CASES entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_tuples_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_tuples_v1() -> bool {
+    return mt_run_prog_cases(
+        "tuples_v1",
+        "\n"
+        + "struct Point { x: int; y: int; }\n"
+        + "struct Wrap { pair: (int, str); }\n"
+        + "fn sum_pair(p: (int, int)) -> int {\n"
+        + "  return p.0 + p.1;\n"
+        + "}\n"
+        + "fn first_of(p: (int, str)) -> int {\n"
+        + "  return p.0;\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  let t: (int, str) = (42, \"hi\");\n"
+        + "  println(t.0);\n"
+        + "  println(t.1);\n"
+        + "  println(sum_pair((3, 4)));\n"
+        + "  println(first_of(t));\n"
+        + "  let u = t;\n"
+        + "  println(u.0);\n"
+        + "  println(u.1);\n"
+        + "  let mut v: (int, int) = (1, 2);\n"
+        + "  v = (10, 20);\n"
+        + "  println(v.0 + v.1);\n"
+        + "  v = (v.0 + 1, v.1 + 1);\n"
+        + "  println(v.0);\n"
+        + "  println(v.1);\n"
+        + "  let nested: ((int, int), str) = ((5, 6), \"yo\");\n"
+        + "  println(nested.0.0 + nested.0.1);\n"
+        + "  println(nested.1);\n"
+        + "  let arr: ([int], int) = ([7, 8], 2);\n"
+        + "  println(arr.0[1]);\n"
+        + "  println(arr.1);\n"
+        + "  let pt: (Point, int) = (Point { x: 3, y: 4 }, 9);\n"
+        + "  println(pt.0.x + pt.0.y);\n"
+        + "  println(pt.1);\n"
+        + "  let w: Wrap = Wrap { pair: (11, \"w\") };\n"
+        + "  println(w.pair.0);\n"
+        + "  println(w.pair.1);\n"
+        + "  let s: str = \"keep\";\n"
+        + "  let st: (str, int) = (s, 1);\n"
+        + "  println(st.0);\n"
+        + "  println(s);\n"
+        + "}\n",
+        "42\n"
+        + "hi\n"
+        + "7\n"
+        + "42\n"
+        + "42\n"
+        + "hi\n"
+        + "30\n"
+        + "11\n"
+        + "21\n"
+        + "11\n"
+        + "yo\n"
+        + "8\n"
+        + "2\n"
+        + "7\n"
+        + "9\n"
+        + "11\n"
+        + "w\n"
+        + "keep\n"
+        + "keep\n",
+        "tuple program builds", "tuple results",
+        "", "t.fg",
+        0, false,
+        [
+        "tuple index out of range",
+        "tuple index on a non-tuple",
+        "tuple element type mismatch",
+        "tuple arity mismatch",
+        "tuple element assignment",
+        "single-element tuple type"
+    ],
+        [
+        "fn main() {\n"
+            + "  let t: (int, int) = (1, 2);\n"
+            + "  println(t.2);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let x: int = 5;\n"
+            + "  println(x.0);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let t: (int, str) = (1, 2);\n"
+            + "  println(t.0);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let t: (int, int) = (1, 2, 3);\n"
+            + "  println(t.0);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let mut t: (int, int) = (1, 2);\n"
+            + "  t.0 = 9;\n"
+            + "  println(t.0);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let t: (int) = (1);\n"
+            + "  println(t.0);\n"
+            + "}\n"
+    ],
+        [
+        "tuple index .2 out of range",
+        "tuple index .0 needs a tuple value",
+        "declared (int, str) but initialised with (int, int)",
+        "declared (int, int) but initialised with (int, int, int)",
+        "assignment target must be a variable, an index, or a field",
+        "tuple types need at least two elements"
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg"
+    ],
+        "", "f.fg", 1,
+        [
+        "big32 rejects tuples",
+        "wasm rejects tuples"
+    ],
+        [
+        "big32 rejects tuples",
+        "wasm rejects tuples"
+    ],
+        [
+        "fn main() {\n"
+            + "  let t: (int, int) = (1, 2);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let t: (int, int) = (1, 2);\n"
+            + "}\n"
+    ],
+        [
+        "big32: tuples are not supported",
+        "wasm: tuples are not supported"
+    ],
+        [
+        0,
+        1
+    ],
+        [
+        "bk.fg",
+        "bk.fg"
+    ],
+        false, false);
+}
+
+fn main() -> int {
+    if test_tuples_v1() { return 0; }
+    return 1;
+}

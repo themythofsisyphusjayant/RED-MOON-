@@ -1,0 +1,171 @@
+// Trig builtins sin/cos/tan (quant/trig/DESIGN.md).
+//
+// Lowering is direct libm (sin/cos/tan from math.h, native link
+// already -lm), following the sqrt/exp/log shape exactly: one float
+// argument, float result, one-message checker error otherwise.
+// Gating follows the same precedent per backend: freestanding
+// rejects at check time, big32 rejects at codegen, WASM rejects
+// with the generic unsupported-call error (no code change there).
+//
+// Converted from tests/test_trig_v1.py (167 Python lines, deleted):
+// the same program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// PROG/CASES entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_trig_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_trig_v1() -> bool {
+    return mt_run_prog_cases(
+        "trig_v1",
+        "",
+        "sin(0) = 0\n"
+        + "sin(pi/6) = 0.5\n"
+        + "sin(pi/4) = 0.707107\n"
+        + "sin(pi/2) = 1\n"
+        + "sin(-pi/2) = -1\n"
+        + "cos(0) = 1\n"
+        + "cos(pi/3) = 0.5\n"
+        + "cos(pi/4) = 0.707107\n"
+        + "cos(pi) = -1\n"
+        + "tan(0) = 0\n"
+        + "tan(pi/4) = 1\n"
+        + "tan(-pi/4) = -1\n"
+        + "sin^2+cos^2 = 1\n",
+        "trig demo runs", "trig demo results",
+        "examples/trig_demo.fg", "c.fg",
+        1, false,
+        [
+        "sin known values",
+        "cos known values",
+        "tan known values",
+        "pythagorean identity",
+        "libm-exact near-zero values",
+        "sin int arg",
+        "cos two args",
+        "tan str arg",
+        "sin no args"
+    ],
+        [
+        "fn main() {\n"
+            + "  let pi: float = 3.141592653589793;\n"
+            + "  println(sin(0.0));\n"
+            + "  println(sin(pi / 6.0));\n"
+            + "  println(sin(pi / 2.0));\n"
+            + "  println(sin(0.0 - pi / 2.0));\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let pi: float = 3.141592653589793;\n"
+            + "  println(cos(0.0));\n"
+            + "  println(cos(pi / 3.0));\n"
+            + "  println(cos(pi));\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let pi: float = 3.141592653589793;\n"
+            + "  println(tan(0.0));\n"
+            + "  println(tan(pi / 4.0));\n"
+            + "  println(tan(0.0 - pi / 4.0));\n"
+            + "  println(tan(pi / 3.0));\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let pi: float = 3.141592653589793;\n"
+            + "  let a: float = pi / 5.0;\n"
+            + "  println(sin(a) * sin(a) + cos(a) * cos(a));\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let pi: float = 3.141592653589793;\n"
+            + "  println(sin(pi));\n"
+            + "  println(cos(pi / 2.0));\n"
+            + "}\n",
+        "fn main() { let x: float = sin(1); }\n",
+        "fn main() { let x: float = cos(1.0, 2.0); }\n",
+        "fn main() { let x: float = tan(\"x\"); }\n",
+        "fn main() { let x: float = sin(); }\n"
+    ],
+        [
+        "0\n"
+            + "0.5\n"
+            + "1\n"
+            + "-1\n",
+        "1\n"
+            + "0.5\n"
+            + "-1\n",
+        "0\n"
+            + "1\n"
+            + "-1\n"
+            + "1.73205\n",
+        "1\n",
+        "1.22465e-16\n"
+            + "6.12323e-17\n",
+        "sin() takes exactly one float argument",
+        "cos() takes exactly one float argument",
+        "tan() takes exactly one float argument",
+        "sin() takes exactly one float argument"
+    ],
+        [
+        4,
+        4,
+        4,
+        4,
+        4,
+        0,
+        0,
+        0,
+        0
+    ],
+        [
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg"
+    ],
+        "examples/trig_demo.fg", "f.fg", 3,
+        [
+        "freestanding rejects sin",
+        "emit-big32 rejects sin",
+        "emit-wasm rejects sin"
+    ],
+        [
+        "freestanding rejects sin",
+        "emit-big32",
+        "emit-wasm"
+    ],
+        [
+        "fn main() { let x: float = sin(1.0); }\n",
+        "fn f() -> float { return sin(1.0); }\n"
+            + "fn main() -> int { let x: float = f(); return 0; }\n",
+        "fn f() -> float { return sin(1.0); }\n"
+            + "fn main() -> int { let x: float = f(); return 0; }\n"
+    ],
+        [
+        "needs the hosted runtime",
+        "builtin sin() is not supported on big32 (v1)",
+        "wasm: call to 'sin' is not supported in v1"
+    ],
+        [
+        5,
+        6,
+        7
+    ],
+        [
+        "c.fg",
+        "c.fg",
+        "c.fg"
+    ],
+        false, true);
+}
+
+fn main() -> int {
+    if test_trig_v1() { return 0; }
+    return 1;
+}

@@ -8,6 +8,50 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The language-feature case-template test
+  files are now Qasida-only (batch 9): 10
+  more tests (shadowing, trailing_commas,
+  underscore_unused, and wildcard_match,
+  whose OK/ERR cases run under both
+  compilers, and fixedints, ranges, slice, trig,
+  tuples, and void, whose program,
+  cases, fmt checks, and backend gates share
+  the PROG/CASES template) move from
+  `tests/test_<name>.py` (1,984 Python lines,
+  deleted, no launcher) to
+  `tests/test_<name>.fg` data files (1,838
+  lines) run by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +337 lines). These are the largest
+  remaining safe families outside the
+  compiler-core, safety, performance, and
+  effects-semantics test files and the files
+  needing the external big32 model. The new
+  `mt_run_cases_both` and
+  `mt_run_prog_cases` entry points preserve
+  each file as written: the both-compilers
+  files scrub an ambient `QASIDA_COMPILER`
+  and the PROG/CASES files do not, as in the
+  originals; underscore_unused also requires
+  no unused/warning text on stderr;
+  trailing_commas keeps its
+  fmt-strips-trailing-comma check;
+  wildcard_match keeps its big32/wasm reject
+  checks; fixedints
+  keeps its accepted cases and runtime
+  overflow cases; ranges builds the
+  formatted program even when fmt
+  --check fails; trig runs its backend
+  gates before fmt. Check names,
+  order, detail text, failure-list names,
+  and the final `TOTAL` / `FAILURES` /
+  `FAILED: [...]` / `ALL PASS` lines match
+  the originals. 184 checks, all PASS
+  through the selective runner in 4
+  partitions (`ulimit -s 65536`). 166
+  `tests/test_*.py` files remain. Limits are
+  in `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - `needs { env }` joins fs/clock/stdio as a service kind,
   backed by a new `getenv(name) -> str` builtin (the
   process environment value, `""` when unset; effect

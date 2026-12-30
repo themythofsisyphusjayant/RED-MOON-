@@ -1720,3 +1720,340 @@ fn mt_run_demo_cases(tag: str, demo_rel: str, demo_expected: str, ok_names: [str
     }
     return mt_finish_demo(ctx);
 }
+
+// Language-feature case-template entry points
+// (batch 9): the OK/ERR both-compilers files
+// (shadowing, trailing_commas, underscore_unused,
+// wildcard_match) and the PROG/CASES fmt-template
+// files (fixedints, ranges, slice, trig,
+// tuples, void). Checks are preserved as written,
+// not strengthened to a common template: check
+// names, order, detail text, failure-list names,
+// and the final TOTAL / FAILURES / FAILED /
+// ALL PASS lines match the Python originals.
+// The both-compilers files scrub an ambient
+// QASIDA_COMPILER so "hosted" runs are hosted,
+// as their run() did; the PROG/CASES files did
+// not scrub and neither does their entry point.
+// A per-child timeout, where an original had
+// one, is the shell timeout command (a child
+// exiting 124 by itself would be reported as
+// a timeout, and a timeout is a failed check
+// here where Python raised).
+
+fn mt_lower(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let idx: int = mt_char_index("ABCDEFGHIJKLMNOPQRSTUVWXYZ", c);
+        if idx >= 0 {
+            out = out + substr("abcdefghijklmnopqrstuvwxyz", idx, 1);
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn mt_forge_scrub(ctx: MtCtx, prefix: str, args: [str]) -> MtRes {
+    let mut cmd: str = "env -u QASIDA_COMPILER " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(ctx.root + "/forge.py") + prefix;
+    let mut i: int = 0;
+    while i < len(args) {
+        cmd = cmd + " " + mt_shell_quote(args[i]);
+        i = i + 1;
+    }
+    return mt_capture(ctx, cmd);
+}
+
+fn mt_forge_timed(ctx: MtCtx, args: [str], use_timeout: bool) -> MtRes {
+    let mut cmd: str = "";
+    if use_timeout {
+        cmd = "timeout 60 ";
+    }
+    cmd = cmd + mt_shell_quote(ctx.python) + " " + mt_shell_quote(ctx.root + "/forge.py");
+    let mut i: int = 0;
+    while i < len(args) {
+        cmd = cmd + " " + mt_shell_quote(args[i]);
+        i = i + 1;
+    }
+    return mt_capture(ctx, cmd);
+}
+
+fn mt_capture_cwd(ctx: MtCtx, cmd: str, cwd: str) -> MtRes {
+    let out_file: str = ctx.scratch + "/out.txt";
+    let err_file: str = ctx.scratch + "/err.txt";
+    let full: str = "cd " + mt_shell_quote(cwd) + " && ( " + cmd + " ) > out.txt 2> err.txt";
+    let rc: int = run_command(full);
+    let mut out: str = "";
+    let mut err: str = "";
+    if file_exists(out_file) {
+        out = read_file(out_file);
+    }
+    if file_exists(err_file) {
+        err = read_file(err_file);
+    }
+    return MtRes { rc: rc, out: out, err: err };
+}
+
+fn mt_run_cases_both(tag: str, ok_names: [str], ok_progs: [str], ok_wants: [str], err_names: [str], err_progs: [str], err_frags: [str], py_names: [str], py_progs: [str], py_frags: [str], demo_rel: str, extra_prog: str, extra_frag: str, fmt_prog: str, fmt_want: str, mode: int) -> bool {
+    let mut ctx: MtCtx = mt_ctx(tag);
+    let prefixes: [str] = ["", " --python"];
+    let labels: [str] = ["hosted", "python"];
+    let case_path: str = ctx.scratch + "/c.fg";
+    let mut total: int = 0;
+    let mut ci: int = 0;
+    while ci < len(ok_names) {
+        let _w: bool = write_file(case_path, ok_progs[ci]);
+        let mut mi: int = 0;
+        while mi < 2 {
+            total = total + 1;
+            let r: MtRes = mt_forge_scrub(ctx, prefixes[mi], ["run", case_path]);
+            let mut ok: bool = r.rc == 0 && r.out == ok_wants[ci];
+            if mode == 2 {
+                let lower_err: str = mt_lower(r.err);
+                ok = ok && !mt_contains(lower_err, "unused") && !mt_contains(lower_err, "warning");
+            }
+            let detail: str = "rc=" + mt_itoa(r.rc) + " out=" + mt_py_repr(r.out) + " err=" + mt_py_repr(mt_trunc(r.err, 200));
+            ctx = mt_check(ctx, ok_names[ci] + " (" + labels[mi] + ")", ok, detail);
+            mi = mi + 1;
+        }
+        ci = ci + 1;
+    }
+    ci = 0;
+    while ci < len(err_names) {
+        let _w2: bool = write_file(case_path, err_progs[ci]);
+        let mut mi2: int = 0;
+        while mi2 < 2 {
+            total = total + 1;
+            let r2: MtRes = mt_forge_scrub(ctx, prefixes[mi2], ["run", case_path]);
+            let ok2: bool = r2.rc != 0 && mt_contains(r2.err, err_frags[ci]);
+            let detail2: str = "rc=" + mt_itoa(r2.rc) + " err=" + mt_py_repr(mt_trunc(r2.err, 200));
+            ctx = mt_check(ctx, err_names[ci] + " (" + labels[mi2] + ")", ok2, detail2);
+            mi2 = mi2 + 1;
+        }
+        ci = ci + 1;
+    }
+    ci = 0;
+    while ci < len(py_names) {
+        let _w3: bool = write_file(case_path, py_progs[ci]);
+        total = total + 1;
+        let r3: MtRes = mt_forge_scrub(ctx, " --python", ["run", case_path]);
+        let ok3: bool = r3.rc != 0 && mt_contains(r3.err, py_frags[ci]);
+        let detail3: str = "rc=" + mt_itoa(r3.rc) + " err=" + mt_py_repr(mt_trunc(r3.err, 200));
+        ctx = mt_check(ctx, py_names[ci] + " (python)", ok3, detail3);
+        ci = ci + 1;
+    }
+    if mode == 1 {
+        let fmt_path: str = ctx.scratch + "/fmt_in.fg";
+        let _w4: bool = write_file(fmt_path, fmt_prog);
+        let rf: MtRes = mt_forge_scrub(ctx, "", ["fmt", fmt_path]);
+        total = total + 1;
+        let mut got: str = "";
+        if file_exists(fmt_path) {
+            got = read_file(fmt_path);
+        }
+        let detail4: str = "rc=" + mt_itoa(rf.rc) + " got=" + mt_py_repr(got);
+        ctx = mt_check(ctx, "fmt strips trailing comma", rf.rc == 0 && got == fmt_want, detail4);
+    }
+    if mode == 3 {
+        let b_path: str = ctx.scratch + "/b.fg";
+        let _w5: bool = write_file(b_path, extra_prog);
+        let rb: MtRes = mt_forge_scrub(ctx, " --python", ["build", b_path, "--target", "big32", "-o", ctx.scratch + "/b"]);
+        let detail5: str = "rc=" + mt_itoa(rb.rc) + " err=" + mt_py_repr(mt_trunc(rb.err, 200));
+        ctx = mt_check(ctx, "big32 rejects match", rb.rc != 0 && mt_contains(rb.err, extra_frag), detail5);
+        let w_path: str = ctx.scratch + "/w.fg";
+        let _w6: bool = write_file(w_path, extra_prog);
+        let rw: MtRes = mt_forge_scrub(ctx, " --python", ["emit-wasm", w_path, "-o", ctx.scratch + "/w.wasm"]);
+        let detail6: str = "rc=" + mt_itoa(rw.rc) + " err=" + mt_py_repr(mt_trunc(rw.err, 200));
+        ctx = mt_check(ctx, "wasm rejects match", rw.rc != 0, detail6);
+    }
+    if demo_rel != "" {
+        total = total + 1;
+        let rd: MtRes = mt_forge_scrub(ctx, "", ["fmt", "--check", ctx.root + "/" + demo_rel]);
+        let detail7: str = "rc=" + mt_itoa(rd.rc) + " out=" + mt_py_repr(mt_trunc(rd.out, 200)) + " err=" + mt_py_repr(mt_trunc(rd.err, 200));
+        ctx = mt_check(ctx, "fmt demo idempotent", rd.rc == 0, detail7);
+    }
+    let _clean: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+    if mode == 3 {
+        if len(ctx.failures) > 0 {
+            println("FAILURES (" + mt_itoa(len(ctx.failures)) + "): " + mt_failures_repr(ctx.failures));
+            return false;
+        }
+        println("ALL PASS");
+        return true;
+    }
+    println("TOTAL: " + mt_itoa(total - len(ctx.failures)) + "/" + mt_itoa(total) + " checks passed");
+    if len(ctx.failures) > 0 {
+        println("FAILURES:");
+        let mut fi: int = 0;
+        while fi < len(ctx.failures) {
+            println("  - " + ctx.failures[fi]);
+            fi = fi + 1;
+        }
+        return false;
+    }
+    println("ALL PASS");
+    return true;
+}
+
+fn mt_prog_fmt(mut ctx0: MtCtx, prog: str, expected: str, fmt_rel: str, fmt_file: str, fmt_mode: int, use_timeout: bool) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let mut fmt_path: str = ctx.scratch + "/" + fmt_file;
+    if fmt_mode == 3 {
+        fmt_path = ctx.root + "/" + fmt_rel;
+    } else {
+        let _wf: bool = write_file(fmt_path, prog);
+    }
+    let rfmt: MtRes = mt_forge_timed(ctx, ["fmt", fmt_path], use_timeout);
+    ctx = mt_check(ctx, "fmt runs", rfmt.rc == 0, mt_trim(rfmt.err));
+    if rfmt.rc == 0 {
+        let rfmt2: MtRes = mt_forge_timed(ctx, ["fmt", "--check", fmt_path], use_timeout);
+        ctx = mt_check(ctx, "fmt idempotent", rfmt2.rc == 0, mt_trim(rfmt2.err));
+        if fmt_mode == 1 && rfmt2.rc == 0 {
+            let fexe2: str = ctx.scratch + "/fmt_exe";
+            let rb2: MtRes = mt_forge_timed(ctx, ["build", "-o", fexe2, fmt_path], use_timeout);
+            if rb2.rc == 0 {
+                let r6: MtRes = mt_capture_cwd(ctx, mt_shell_quote("./fmt_exe"), ctx.scratch);
+                ctx = mt_check(ctx, "formatted program still runs", r6.out == expected, mt_py_repr(r6.out));
+            } else {
+                ctx = mt_check(ctx, "formatted program still runs", false, mt_trim(rb2.err));
+            }
+        }
+        if fmt_mode == 2 {
+            let fexe3: str = ctx.scratch + "/fmt_exe";
+            let rb3: MtRes = mt_forge_timed(ctx, ["build", "-o", fexe3, fmt_path], use_timeout);
+            if rb3.rc == 0 {
+                let r7: MtRes = mt_capture_cwd(ctx, mt_shell_quote("./fmt_exe"), ctx.scratch);
+                ctx = mt_check(ctx, "formatted program still runs", r7.out == expected, mt_py_repr(r7.out));
+            } else {
+                ctx = mt_check(ctx, "formatted program still runs", false, mt_trim(rb3.err));
+            }
+        }
+    }
+    return ctx;
+}
+
+fn mt_prog_backends(mut ctx0: MtCtx, src_path: str, backend_names: [str], backend_fail_names: [str], backend_progs: [str], backend_frags: [str], backend_kinds: [int], backend_files: [str], use_timeout: bool) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let mut bi: int = 0;
+    while bi < len(backend_names) {
+        let mut bprog_path: str = src_path;
+        if backend_progs[bi] != "" {
+            bprog_path = ctx.scratch + "/" + backend_files[bi];
+            let _wb: bool = write_file(bprog_path, backend_progs[bi]);
+        }
+        let bkind: int = backend_kinds[bi];
+        let mut br: MtRes = MtRes { rc: 0, out: "", err: "" };
+        if bkind == 0 || bkind == 4 {
+            br = mt_forge_timed(ctx, ["build", "--target", "big32", "--freestanding", "-o", ctx.scratch + "/b", bprog_path], use_timeout);
+        } else if bkind == 1 || bkind == 2 {
+            br = mt_forge_timed(ctx, ["emit-wasm", "-o", ctx.scratch + "/w.wasm", bprog_path], use_timeout);
+        } else if bkind == 3 {
+            br = mt_forge_timed(ctx, ["emit-wasm", bprog_path], use_timeout);
+        } else if bkind == 5 {
+            br = mt_forge_timed(ctx, ["check", bprog_path, "--freestanding"], use_timeout);
+        } else if bkind == 6 {
+            br = mt_forge_timed(ctx, ["emit-big32", bprog_path], use_timeout);
+        } else {
+            br = mt_forge_timed(ctx, ["emit-wasm", bprog_path], use_timeout);
+        }
+        let mut bok: bool = br.rc != 0 && mt_contains(br.err + br.out, backend_frags[bi]);
+        if bkind == 2 {
+            bok = br.rc == 0;
+        }
+        let mut bdetail: str = mt_tail(mt_trim(br.err), 120);
+        if bkind == 3 || bkind == 4 || bkind == 5 || bkind == 6 || bkind == 7 {
+            bdetail = mt_last_line(br.err);
+        }
+        ctx = mt_check_as(ctx, backend_names[bi], backend_fail_names[bi], bok, bdetail);
+        bi = bi + 1;
+    }
+    return ctx;
+}
+
+fn mt_run_prog_cases(tag: str, prog: str, expected: str, head_name: str, results_name: str, demo_rel: str, src_file: str, head_mode: int, fast_mode: bool, case_names: [str], case_progs: [str], case_frags: [str], case_kinds: [int], case_files: [str], fmt_rel: str, fmt_file: str, fmt_mode: int, backend_names: [str], backend_fail_names: [str], backend_progs: [str], backend_frags: [str], backend_kinds: [int], backend_files: [str], use_timeout: bool, backend_first: bool) -> bool {
+    let mut ctx: MtCtx = mt_ctx(tag);
+    let src_path: str = ctx.scratch + "/" + src_file;
+    if prog != "" {
+        let _w: bool = write_file(src_path, prog);
+    }
+    if head_mode == 0 {
+        let exe: str = ctx.scratch + "/prog_exe";
+        let r: MtRes = mt_forge_timed(ctx, ["build", "-o", exe, src_path], use_timeout);
+        ctx = mt_check(ctx, head_name, r.rc == 0, mt_last_line(r.err));
+        if r.rc == 0 {
+            let r2: MtRes = mt_capture_cwd(ctx, mt_shell_quote("./prog_exe"), ctx.scratch);
+            ctx = mt_check(ctx, results_name, r2.out == expected, mt_py_repr(r2.out));
+        }
+        if fast_mode {
+            let fexe: str = ctx.scratch + "/prog_fast";
+            let rf: MtRes = mt_forge_timed(ctx, ["build", "--mode", "fast", "-o", fexe, src_path], use_timeout);
+            ctx = mt_check(ctx, "fast-mode builds", rf.rc == 0, mt_last_line(rf.err));
+            if rf.rc == 0 {
+                let r3: MtRes = mt_capture_cwd(ctx, mt_shell_quote("./prog_fast"), ctx.scratch);
+                ctx = mt_check(ctx, "fast-mode results", r3.out == expected, mt_py_repr(r3.out));
+            }
+        }
+    } else if head_mode == 1 {
+        let r4: MtRes = mt_forge_timed(ctx, ["run", ctx.root + "/" + demo_rel], use_timeout);
+        ctx = mt_check(ctx, head_name, r4.rc == 0, mt_last_line(r4.err));
+        if r4.rc == 0 {
+            ctx = mt_check(ctx, results_name, r4.out == expected, mt_py_repr(r4.out));
+        }
+    } else {
+        let r5: MtRes = mt_forge_timed(ctx, ["run", src_path], use_timeout);
+        let detail5: str = mt_py_repr(r5.out) + " " + mt_tail(mt_trim(r5.err), 200);
+        ctx = mt_check(ctx, head_name, r5.rc == 0 && r5.out == expected, detail5);
+    }
+    let mut ci: int = 0;
+    while ci < len(case_names) {
+        let case_path: str = ctx.scratch + "/" + case_files[ci];
+        let _wc: bool = write_file(case_path, case_progs[ci]);
+        let kind: int = case_kinds[ci];
+        if kind == 2 {
+            let fe: str = ctx.scratch + "/case_exe";
+            let rb: MtRes = mt_forge_timed(ctx, ["build", "-o", fe, case_path], use_timeout);
+            if rb.rc != 0 {
+                ctx = mt_check_as(ctx, case_names[ci] + " fails", case_names[ci], false, mt_trim(rb.err));
+            } else {
+                let rr: MtRes = mt_capture_cwd(ctx, mt_shell_quote("./case_exe"), ctx.scratch);
+                let ok: bool = rr.rc != 0 && mt_contains(rr.err + rr.out, case_frags[ci]);
+                ctx = mt_check_as(ctx, case_names[ci] + " fails", case_names[ci], ok, mt_last_line(rr.err));
+            }
+        } else {
+            let rr2: MtRes = mt_forge_timed(ctx, ["run", case_path], use_timeout);
+            if kind == 0 {
+                let ok0: bool = rr2.rc != 0 && mt_contains(rr2.err + rr2.out, case_frags[ci]);
+                ctx = mt_check_as(ctx, case_names[ci] + " rejected", case_names[ci], ok0, mt_last_line(rr2.err));
+            } else if kind == 1 {
+                let mut detail1: str = "";
+                if mt_trim(rr2.err) != "" {
+                    detail1 = "[" + mt_py_repr(mt_last_line(rr2.err)) + "]";
+                }
+                ctx = mt_check_as(ctx, case_names[ci] + " accepted", case_names[ci], rr2.rc == 0, detail1);
+            } else if kind == 3 {
+                let ok3: bool = rr2.rc != 0 && mt_contains(rr2.err + rr2.out, case_frags[ci]);
+                ctx = mt_check_as(ctx, case_names[ci] + " fails", case_names[ci], ok3, mt_last_line(rr2.err));
+            } else if kind == 4 {
+                let ok4: bool = rr2.rc == 0 && rr2.out == case_frags[ci];
+                let detail4: str = mt_py_repr(rr2.out) + mt_last_line(rr2.err);
+                ctx = mt_check_as(ctx, case_names[ci] + " runs", case_names[ci], ok4, detail4);
+            } else {
+                let both: str = rr2.err + rr2.out;
+                let ok5: bool = rr2.rc != 0 && (mt_contains(both, "overflow") || mt_contains(both, "division by zero") || mt_contains(both, "shift count"));
+                ctx = mt_check_as(ctx, case_names[ci] + " fails at runtime", case_names[ci], ok5, mt_last_line(rr2.err));
+            }
+        }
+        ci = ci + 1;
+    }
+    if backend_first {
+        ctx = mt_prog_backends(ctx, src_path, backend_names, backend_fail_names, backend_progs, backend_frags, backend_kinds, backend_files, use_timeout);
+        ctx = mt_prog_fmt(ctx, prog, expected, fmt_rel, fmt_file, fmt_mode, use_timeout);
+    } else {
+        ctx = mt_prog_fmt(ctx, prog, expected, fmt_rel, fmt_file, fmt_mode, use_timeout);
+        ctx = mt_prog_backends(ctx, src_path, backend_names, backend_fail_names, backend_progs, backend_frags, backend_kinds, backend_files, use_timeout);
+    }
+    return mt_finish_demo(ctx);
+}

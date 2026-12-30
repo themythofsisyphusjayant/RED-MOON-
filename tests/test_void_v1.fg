@@ -1,0 +1,150 @@
+// Top-500 #20: void/unit consistency v1
+// (tests/test_void_v1.fg). void is no value: it is allowed only
+// as a function or method return type, and every attempt to
+// treat it as a value fails in the checker with a clear message
+// instead of broken C downstream.
+//
+// Converted from tests/test_void_v1.py (124 Python lines, deleted):
+// the same program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// PROG/CASES entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_void_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_void_v1() -> bool {
+    return mt_run_prog_cases(
+        "void_v1",
+        "\n"
+        + "fn greet() {\n"
+        + "  println(1);\n"
+        + "}\n"
+        + "fn greet2() -> int {\n"
+        + "  println(2);\n"
+        + "  return 3;\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  greet();\n"
+        + "  println(greet2());\n"
+        + "}\n",
+        "1\n"
+        + "2\n"
+        + "3\n",
+        "void program builds", "void results",
+        "", "v.fg",
+        0, false,
+        [
+        "void let",
+        "void method let",
+        "void struct field",
+        "void array param",
+        "void tuple element",
+        "void array element",
+        "void enum payload",
+        "void alias",
+        "void cast",
+        "void return with value"
+    ],
+        [
+        "fn f() { println(1); }\n"
+            + "fn main() {\n"
+            + "  let x = f();\n"
+            + "}\n",
+        "struct S { v: int; }\n"
+            + "impl S {\n"
+            + "  fn m(s: S) { println(s.v); }\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let s: S = S { v: 1 };\n"
+            + "  let x = s.m();\n"
+            + "}\n",
+        "struct S { v: void; }\n"
+            + "fn main() {\n"
+            + "  println(1);\n"
+            + "}\n",
+        "fn g(a: [void]) -> int { return 0; }\n"
+            + "fn main() {\n"
+            + "  println(1);\n"
+            + "}\n",
+        "fn f() { println(1); }\n"
+            + "fn main() {\n"
+            + "  let t = (f(), 5);\n"
+            + "}\n",
+        "fn f() { println(1); }\n"
+            + "fn main() {\n"
+            + "  let a = [f()];\n"
+            + "}\n",
+        "enum E { V(void) }\n"
+            + "fn main() {\n"
+            + "  println(1);\n"
+            + "}\n",
+        "type X = void;\n"
+            + "fn main() {\n"
+            + "  println(1);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let x = 5 as void;\n"
+            + "}\n",
+        "fn f() { println(1); }\n"
+            + "fn h() {\n"
+            + "  return f();\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  h();\n"
+            + "}\n"
+    ],
+        [
+        "returns void",
+        "returns void",
+        "unknown field type 'void'",
+        "not a value type",
+        "contains void",
+        "contains void",
+        "unknown payload type 'void'",
+        "targets unknown type 'void'",
+        "unknown cast target 'void'",
+        "void function cannot return a value"
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg"
+    ],
+        "", "f.fg", 0,
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        false, false);
+}
+
+fn main() -> int {
+    if test_void_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,123 @@
+// Top-500 #496: underscore for unused bindings (tests/test_underscore_unused_v1.fg).
+//
+// `let _unused: int = 5;` — the `_` prefix marks a binding as
+// deliberately unused. Probes on 25 Nov 2026 showed this is already
+// satisfied, and the catalog entry was stale at [GAP]:
+//
+// - `_`-prefixed bindings compile and run in BOTH compilers, read
+//   or unread, in nested scopes, as fn parameters, and as multiple
+//   unused bindings in one function.
+// - There is NO unused-variable warning to silence in either
+//   compiler: zero occurrences of "warning" in forge_lang/checker.py
+//   and examples/selfhost_check.fg, and a plain unused non-underscore
+//   `let unused: int = 5;` also compiles and runs clean with no
+//   warning text on stderr. So the observable requirement of #496 —
+//   `_` bindings never produce a complaint — holds, vacuously for
+//   the silencing half and directly for the acceptance half.
+//
+// Both compilers (Python + hosted) for every case. fmt idempotent
+// on the demo.
+//
+// Converted from tests/test_underscore_unused_v1.py (153 Python lines, deleted):
+// the same OK cases (also requiring no
+// unused/warning text on stderr), run by
+// the both-compilers cases entry point of
+// the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python) with an ambient QASIDA_COMPILER
+// scrubbed, plus fmt --check on the demo, as
+// in the original. Run with
+// `qasida test --timeout 3600 tests/test_underscore_unused_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_underscore_unused_v1() -> bool {
+    return mt_run_cases_both(
+        "underscore_unused_v1",
+        [
+        "1 unused _-prefixed let",
+        "2 _-prefixed let read back",
+        "3 several unused _-prefixed lets",
+        "4 _-prefixed let in a nested scope",
+        "5 _-prefixed fn parameter unused",
+        "6 plain unused let also warns nothing",
+        "7 _-prefixed let in a loop body"
+    ],
+        [
+        "fn main() -> int {\n"
+            + "  let _unused: int = 5;\n"
+            + "  println(1);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let _x: int = 3;\n"
+            + "  println(_x);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let _a: int = 1;\n"
+            + "  let _b: str = \"hi\";\n"
+            + "  let _c: bool = true;\n"
+            + "  println(7);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let x: int = 1;\n"
+            + "  {\n"
+            + "    let _tmp: int = x + 1;\n"
+            + "    println(x);\n"
+            + "  }\n"
+            + "  println(x);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn f(_p: int, q: int) -> int {\n"
+            + "  return q;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  println(f(1, 2));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let unused: int = 5;\n"
+            + "  println(1);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  let mut i: int = 0;\n"
+            + "  while i < 3 {\n"
+            + "    let _step: int = i * 10;\n"
+            + "    total = total + i;\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "1\n",
+        "3\n",
+        "7\n",
+        "1\n"
+            + "1\n",
+        "2\n",
+        "1\n",
+        "3\n"
+    ],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        "examples/underscore_demo.fg", "", "",
+        "",
+        "", 2);
+}
+
+fn main() -> int {
+    if test_underscore_unused_v1() { return 0; }
+    return 1;
+}

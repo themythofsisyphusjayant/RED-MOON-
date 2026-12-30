@@ -1,0 +1,285 @@
+// Top-500 #76: wildcard match arm (tests/test_wildcard_match_v1.fg).
+//
+// `match c { Red => { ... } _ => { println("other"); } }` — the
+// wildcard arm is the default. Probes on 24 Nov 2026 said this was
+// already implemented (catalog entry stale at [GAP]); the suite
+// already exercises it (`examples/enums_match.fg` uses `_ =>`).
+// This test proves it: enum wildcard hit + miss, union wildcard
+// (hit + miss), the three error rules (wildcard must be last,
+// wildcard cannot bind a value, non-exhaustive without a wildcard
+// still errors — for enums, unions, and the #50 narrowed-error-set
+// path), and the wildcard over an inferred error set.
+//
+// Two pre-existing message divergences, NOT #76 gaps (both
+// compilers reject the program; only the spelling differs):
+// - Hosted UNION-path exhaustiveness message is bare ("match is
+//   not exhaustive", selfhost_check.fg:5137) while Python appends
+//   "; missing: <members>" (checker.py:2311). The test asserts the
+//   common fragment. (The hosted ENUM-path phase-2 message DOES
+//   carry the missing list, and the narrowed-error-set case agrees
+//   exactly in both compilers.)
+// - WASM has no match/enum support at all: the enum value fails
+//   first as "undefined variable 'Green'". The test asserts only
+//   rejection, not the message.
+//
+// Both compilers (Python + hosted) for the native cases. big32/wasm
+// cases run under the Python compiler only: the hosted driver defers
+// emit-big32/emit-wasm and routes them to the same backends
+// (byte-identical emit). big32 rejects match/enums entirely and
+// WASM has no match support — pre-existing backend limits, not
+// #76 gaps.
+//
+// Converted from tests/test_wildcard_match_v1.py (348 Python lines, deleted):
+// the same OK and error cases, run by the
+// both-compilers cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python) with an ambient QASIDA_COMPILER
+// scrubbed, plus the big32 and wasm reject
+// checks under the Python compiler, as in
+// the original. Run with
+// `qasida test --timeout 3600 tests/test_wildcard_match_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_wildcard_match_v1() -> bool {
+    return mt_run_cases_both(
+        "wildcard_match_v1",
+        [
+        "1 enum wildcard hit",
+        "2 enum wildcard miss",
+        "3 enum wildcard miss with two named arms",
+        "4 union wildcard miss (int arm hits)",
+        "5 union wildcard hit (str value)",
+        "6 wildcard over an inferred error set"
+    ],
+        [
+        "enum Color { Red, Green, Blue }\n"
+            + "fn main() -> int {\n"
+            + "  let c: Color = Red;\n"
+            + "  match c {\n"
+            + "    Red => {\n"
+            + "      println(\"red\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "enum Color { Red, Green, Blue }\n"
+            + "fn main() -> int {\n"
+            + "  let c: Color = Green;\n"
+            + "  match c {\n"
+            + "    Red => {\n"
+            + "      println(\"red\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "enum Color { Red, Green, Blue }\n"
+            + "fn main() -> int {\n"
+            + "  let c: Color = Blue;\n"
+            + "  match c {\n"
+            + "    Red => {\n"
+            + "      println(\"red\");\n"
+            + "    }\n"
+            + "    Green => {\n"
+            + "      println(\"green\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let u: int | str = 5;\n"
+            + "  match u {\n"
+            + "    int(v) => {\n"
+            + "      println(v);\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let u: int | str = \"hi\";\n"
+            + "  match u {\n"
+            + "    int(v) => {\n"
+            + "      println(v);\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "fn read_maybe(x: int) -> Result<int, ErrCode> {\n"
+            + "  if x == 0 {\n"
+            + "    return Result { ok: false, value: 0, error: NotFound };\n"
+            + "  }\n"
+            + "  if x < 0 {\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "  }\n"
+            + "  return Result { ok: true, value: x, error: Success };\n"
+            + "}\n"
+            + "fn caller(x: int) -> Result<int, ErrCode> {\n"
+            + "  let v: int = read_maybe(x)?;\n"
+            + "  return Result { ok: true, value: v * 2, error: Success };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let r: Result<int, ErrCode> = caller(0);\n"
+            + "  if !r.ok {\n"
+            + "    match r.error {\n"
+            + "      NotFound => {\n"
+            + "        println(\"not found\");\n"
+            + "      }\n"
+            + "      _ => {\n"
+            + "        println(\"other err\");\n"
+            + "      }\n"
+            + "    }\n"
+            + "  }\n"
+            + "  let r2: Result<int, ErrCode> = caller(-1);\n"
+            + "  if !r2.ok {\n"
+            + "    match r2.error {\n"
+            + "      NotFound => {\n"
+            + "        println(\"not found\");\n"
+            + "      }\n"
+            + "      _ => {\n"
+            + "        println(\"other err\");\n"
+            + "      }\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "red\n",
+        "other\n",
+        "other\n",
+        "5\n",
+        "other\n",
+        "not found\n"
+            + "other err\n"
+    ],
+        [
+        "E1 wildcard must be last",
+        "E2 wildcard cannot bind a value",
+        "E3 non-exhaustive enum without a wildcard still errors",
+        "E4 non-exhaustive union without a wildcard still errors",
+        "E5 narrowed error set without a wildcard still errors"
+    ],
+        [
+        "enum Color { Red, Green, Blue }\n"
+            + "fn main() -> int {\n"
+            + "  let c: Color = Green;\n"
+            + "  match c {\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "    Red => {\n"
+            + "      println(\"red\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "enum Color { Red, Green, Blue }\n"
+            + "fn main() -> int {\n"
+            + "  let c: Color = Green;\n"
+            + "  match c {\n"
+            + "    Red => {\n"
+            + "      println(\"red\");\n"
+            + "    }\n"
+            + "    _(v) => {\n"
+            + "      println(v);\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "enum Color { Red, Green, Blue }\n"
+            + "fn main() -> int {\n"
+            + "  let c: Color = Green;\n"
+            + "  match c {\n"
+            + "    Red => {\n"
+            + "      println(\"red\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let u: int | str = 5;\n"
+            + "  match u {\n"
+            + "    int(v) => {\n"
+            + "      println(v);\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "fn read_maybe(x: int) -> Result<int, ErrCode> {\n"
+            + "  if x == 0 {\n"
+            + "    return Result { ok: false, value: 0, error: NotFound };\n"
+            + "  }\n"
+            + "  if x < 0 {\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "  }\n"
+            + "  return Result { ok: true, value: x, error: Success };\n"
+            + "}\n"
+            + "fn caller(x: int) -> Result<int, ErrCode> {\n"
+            + "  let v: int = read_maybe(x)?;\n"
+            + "  return Result { ok: true, value: v * 2, error: Success };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let r: Result<int, ErrCode> = caller(0);\n"
+            + "  if !r.ok {\n"
+            + "    match r.error {\n"
+            + "      NotFound => {\n"
+            + "        println(\"not found\");\n"
+            + "      }\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "match wildcard '_' must be the last arm",
+        "wildcard arm cannot bind a value",
+        "match is not exhaustive; missing: Green",
+        "match is not exhaustive",
+        "match is not exhaustive; missing: TimedOut"
+    ],
+        [],
+        [],
+        [],
+        "", "enum Color { Red, Green, Blue }\n"
+        + "fn main() -> int {\n"
+        + "  let c: Color = Green;\n"
+        + "  match c {\n"
+        + "    Red => {\n"
+        + "      println(\"red\");\n"
+        + "    }\n"
+        + "    _ => {\n"
+        + "      println(\"other\");\n"
+        + "    }\n"
+        + "  }\n"
+        + "  return 0;\n"
+        + "}\n", "enums are not supported on big32",
+        "",
+        "", 3);
+}
+
+fn main() -> int {
+    if test_wildcard_match_v1() { return 0; }
+    return 1;
+}

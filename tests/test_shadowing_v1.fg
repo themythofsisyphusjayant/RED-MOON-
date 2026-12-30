@@ -1,0 +1,240 @@
+// Top-500 #494: shadowing (tests/test_shadowing_v1.fg).
+//
+// `let x: int = 1; let x: int = x + 1;` — same-scope shadowing:
+// the RHS still reads the OLD binding and the new binding takes
+// over from here. Same type only in v1 (the C variable keeps its
+// declared type); a different type is rejected with a named error.
+// The old value is dropped at the rebind point (the Assign path:
+// temp-first, free the old value, take the new one), so owned
+// values (str, arrays, structs) neither leak nor double-free.
+//
+// Shapes covered in BOTH compilers:
+// - int / str / array / struct rebinds, chained rebinds, rebind
+//   inside a loop body and inside a nested block (fresh shadow
+//   there — the outer value survives), rebind of a `let mut`,
+//   rebind to immutable after `let mut`, annotation equal to the
+//   old type, empty-array-literal rebind (takes the old type).
+// - Errors (same message in both compilers): type change,
+//   shadowing a pinned variable.
+// - A `let` with a loop variable's name inside a `for` body keeps
+//   the OLD duplicate error in the Python compiler (the C
+//   initializer would read the new variable, not the loop var).
+//
+// Known limits / divergences (NOT asserted here, documented):
+// - A nested-block shadow whose RHS reads the shadowed name
+//   (`{ let x = x + 1; }`) miscompiles in BOTH compilers today
+//   (C scoping: the initializer reads the new variable itself —
+//   prints garbage instead of the incremented value). Pre-existing,
+//   needs its own slice (temp-first evaluation for shadowing lets).
+// - The hosted checker ACCEPTS a loop-var shadow (its loop var is
+//   declared before the body's scope mark) while Python rejects
+//   it — the same C trap, pre-existing divergence.
+// - Type-changing shadowing (`let x: int` then `let x: str`) is
+//   rejected in v1; declare it in a nested block instead.
+//
+// Converted from tests/test_shadowing_v1.py (304 Python lines, deleted):
+// the same OK cases, error cases, and
+// Python-only error case, run by the
+// both-compilers cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python) with an ambient QASIDA_COMPILER
+// scrubbed, plus fmt --check on the demo, as
+// in the original. Run with
+// `qasida test --timeout 3600 tests/test_shadowing_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_shadowing_v1() -> bool {
+    return mt_run_cases_both(
+        "shadowing_v1",
+        [
+        "1 int rebind reads old value",
+        "2 chained int rebinds",
+        "3 str rebind",
+        "4 array rebind",
+        "5 struct rebind",
+        "6 rebind inside a loop body",
+        "7 nested-block shadow leaves the outer value alone",
+        "8 rebind of a let mut, then to immutable",
+        "9 rebind with matching annotation",
+        "10 annotated empty-array-literal rebind",
+        "11 rebind inside an if branch",
+        "12 rebind of a moved-then-revived str"
+    ],
+        [
+        "fn main() -> int {\n"
+            + "  let x: int = 1;\n"
+            + "  let x: int = x + 1;\n"
+            + "  println(x);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let x: int = 1;\n"
+            + "  let x: int = x + 1;\n"
+            + "  let x = x * 10;\n"
+            + "  println(x);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let s: str = \"a\";\n"
+            + "  let s: str = s + \"b\";\n"
+            + "  println(s);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let xs: [int] = [1, 2];\n"
+            + "  let xs: [int] = [3, 4, 5];\n"
+            + "  println(xs[2]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "struct Point {\n"
+            + "  x: int,\n"
+            + "  y: int,\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 1, y: 2 };\n"
+            + "  let p: Point = Point { x: 5, y: 6 };\n"
+            + "  println(p.x + p.y);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  let mut i: int = 0;\n"
+            + "  while i < 3 {\n"
+            + "    let v: int = i;\n"
+            + "    let v: int = v + 100;\n"
+            + "    total = total + v;\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let x: int = 1;\n"
+            + "  {\n"
+            + "    let x: int = 2;\n"
+            + "    println(x);\n"
+            + "  }\n"
+            + "  println(x);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let mut x: int = 1;\n"
+            + "  let x: int = x + 1;\n"
+            + "  println(x);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let x: int = 1;\n"
+            + "  let x: int = x + 1;\n"
+            + "  println(x);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let xs: [int] = [1, 2];\n"
+            + "  let xs: [int] = [];\n"
+            + "  println(len(xs));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let x: int = 1;\n"
+            + "  if true {\n"
+            + "    let y: int = 10;\n"
+            + "    let y: int = y + 5;\n"
+            + "    println(y);\n"
+            + "  }\n"
+            + "  println(x);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn f(s: str) -> str {\n"
+            + "  return s;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let s: str = \"a\";\n"
+            + "  let s: str = f(s);\n"
+            + "  println(s);\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "2\n",
+        "20\n",
+        "ab\n",
+        "5\n",
+        "11\n",
+        "303\n",
+        "2\n"
+            + "1\n",
+        "2\n",
+        "2\n",
+        "0\n",
+        "15\n"
+            + "1\n",
+        "a\n"
+    ],
+        [
+        "E1 type-changing shadow",
+        "E2 type-changing shadow, annotated the other way",
+        "E3 shadowing a pinned variable",
+        "E4 empty-literal rebind without an annotation"
+    ],
+        [
+        "fn main() -> int {\n"
+            + "  let x: int = 1;\n"
+            + "  let x: str = \"a\";\n"
+            + "  println(x);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let x: str = \"a\";\n"
+            + "  let x: int = 1;\n"
+            + "  println(x);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let mut s: str = \"a\";\n"
+            + "  pin(s);\n"
+            + "  let s: str = \"b\";\n"
+            + "  println(s);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let xs: [int] = [1, 2];\n"
+            + "  let xs = [];\n"
+            + "  println(len(xs));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "cannot shadow 'x' with a different type in v1 (was int, now str)",
+        "cannot shadow 'x' with a different type in v1 (was str, now int)",
+        "cannot shadow pinned variable 's'",
+        "cannot infer the element type of an empty array literal; add an annotation"
+    ],
+        [
+        "E4 loop-var shadow keeps the duplicate error (python only)"
+    ],
+        [
+        "fn main() -> int {\n"
+            + "  for i in 0..3 {\n"
+            + "    let i: int = i + 10;\n"
+            + "    println(i);\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "variable 'i' is already defined in this scope"
+    ],
+        "examples/shadowing_demo.fg", "", "",
+        "",
+        "", 0);
+}
+
+fn main() -> int {
+    if test_shadowing_v1() { return 0; }
+    return 1;
+}

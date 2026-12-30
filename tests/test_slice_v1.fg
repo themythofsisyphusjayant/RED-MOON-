@@ -1,0 +1,76 @@
+// Top-500 #29: stack-allocated slices v1
+// (tests/test_slice_v1.fg). A Slice is a stack-
+// allocated header over an existing array's buffer:
+// no copy, writes through to the original, bounds
+// are the slice's own, and slicing a slice composes.
+// Pure Qasida — no compiler change.
+//
+// Converted from tests/test_slice_v1.py (79 Python lines, deleted):
+// the same program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// PROG/CASES entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_slice_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_slice_v1() -> bool {
+    return mt_run_prog_cases(
+        "slice_v1",
+        "",
+        "20\n"
+        + "30\n"
+        + "2\n"
+        + "99\n"
+        + "99\n"
+        + "30\n",
+        "slice demo runs", "slice results",
+        "examples/slice_demo.fg", "c.fg",
+        1, false,
+        [
+        "slice_of out of bounds",
+        "slice_get out of bounds"
+    ],
+        [
+        "import \"slice.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = [1, 2];\n"
+            + "  let s = slice_of(a, 1, 2);\n"
+            + "}\n",
+        "import \"slice.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = [1, 2];\n"
+            + "  let s = slice_of(a, 0, 2);\n"
+            + "  println(slice_get(s, 2));\n"
+            + "}\n"
+    ],
+        [
+        "caller broke requires of slice_of",
+        "caller broke requires of slice_get"
+    ],
+        [
+        3,
+        3
+    ],
+        [
+        "c.fg",
+        "c.fg"
+    ],
+        "forge_lang/stdlib/slice.fg", "f.fg", 3,
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        false, false);
+}
+
+fn main() -> int {
+    if test_slice_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,247 @@
+// Top-500 #9: fixed-width integers v1 (tests/test_fixedints_v1.fg).
+//
+// i8, i16, i32, u8, u16, u32, u64 as distinct scalars; i64 is a
+// spelling for int. Literals adapt to an expected fixed type when
+// they fit (range-checked at compile time); arithmetic is checked
+// (widened, range-checked, narrowed); casts between int types are
+// free when widening and range-checked when narrowing. v1 limits:
+// no arrays of fixed widths; big32 and WASM reject fixed programs.
+//
+// Converted from tests/test_fixedints_v1.py (200 Python lines, deleted):
+// the same program, cases, expected
+// outputs, stderr fragments, fmt checks,
+// and backend gate checks, run by the
+// PROG/CASES entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_fixedints_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_fixedints_v1() -> bool {
+    return mt_run_prog_cases(
+        "fixedints_v1",
+        "\n"
+        + "struct Point { x: i32; y: i32; }\n"
+        + "fn add_pt(p: Point, dx: i32) -> i32 {\n"
+        + "  return p.x + dx;\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  let a: i8 = 100;\n"
+        + "  let b: i8 = 27;\n"
+        + "  println(a + b);\n"
+        + "  let c: i16 = 1000;\n"
+        + "  println(c * 30);\n"
+        + "  let d: i32 = 10000;\n"
+        + "  println(d * d);\n"
+        + "  let e: u8 = 200;\n"
+        + "  println(e + 55);\n"
+        + "  let f: u16 = 60000;\n"
+        + "  println(f + 5535);\n"
+        + "  let g: u32 = 4000000000;\n"
+        + "  println(g + 294967295);\n"
+        + "  let h: u64 = 18000000000000000000;\n"
+        + "  println(h + 446744073709551615);\n"
+        + "  let p: Point = Point { x: 40, y: 2 };\n"
+        + "  println(add_pt(p, 2));\n"
+        + "  let n: i8 = -5;\n"
+        + "  println(n);\n"
+        + "  let sh: i32 = 3;\n"
+        + "  println(sh << 4);\n"
+        + "  println(sh >> 1);\n"
+        + "  let w: i32 = 1000;\n"
+        + "  println(w as i16);\n"
+        + "  println(w as u32);\n"
+        + "  let big: i64 = 42;\n"
+        + "  println(big);\n"
+        + "}\n",
+        "127\n"
+        + "30000\n"
+        + "100000000\n"
+        + "255\n"
+        + "65535\n"
+        + "4294967295\n"
+        + "18446744073709551615\n"
+        + "42\n"
+        + "-5\n"
+        + "48\n"
+        + "1\n"
+        + "1000\n"
+        + "1000\n"
+        + "42\n",
+        "fixed program builds", "fixed results",
+        "", "f.fg",
+        0, false,
+        [
+        "out-of-range literal",
+        "negative out-of-range literal",
+        "general int expression does not adapt",
+        "mixed-width arithmetic",
+        "mixed-width comparison",
+        "identity cast still rejected",
+        "array of fixed width",
+        "i64 is int, not a separate type",
+        "i8 overflow",
+        "u8 underflow",
+        "narrowing cast overflow",
+        "negative to unsigned cast",
+        "division by zero",
+        "shift out of range",
+        "negate i8 min"
+    ],
+        [
+        "fn main() {\n"
+            + "  let x: i8 = 128;\n"
+            + "  println(x);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let x: u8 = -1;\n"
+            + "  println(x);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let y: int = 5;\n"
+            + "  let x: i32 = y + 1;\n"
+            + "  println(x);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: i32 = 5;\n"
+            + "  let b: i16 = 6;\n"
+            + "  println(a + b);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: i32 = 5;\n"
+            + "  let b: i16 = 6;\n"
+            + "  println(a < b);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: i32 = 5;\n"
+            + "  println(a as i32);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let xs: [i32] = [];\n"
+            + "  println(1);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: i64 = 5;\n"
+            + "  let b: int = a;\n"
+            + "  println(b);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: i8 = 120;\n"
+            + "  let b: i8 = 10;\n"
+            + "  println(a + b);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: u8 = 5;\n"
+            + "  let b: u8 = 10;\n"
+            + "  println(a - b);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: i32 = 100000;\n"
+            + "  println(a as i8);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: i32 = -1;\n"
+            + "  println(a as u32);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: i32 = 10;\n"
+            + "  let b: i32 = 0;\n"
+            + "  println(a / b);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: i32 = 1;\n"
+            + "  println(a << 32);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let a: i8 = -128;\n"
+            + "  println(-a);\n"
+            + "}\n"
+    ],
+        [
+        "does not fit",
+        "does not fit",
+        "declared i32 but initialised with int",
+        "needs matching",
+        "needs matching",
+        "cannot cast i32 to i32",
+        "arrays of i32 are not supported in v1",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+    ],
+        [
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "c.fg",
+        "r.fg",
+        "r.fg",
+        "r.fg",
+        "r.fg",
+        "r.fg",
+        "r.fg",
+        "r.fg"
+    ],
+        "", "m.fg", 1,
+        [
+        "big32 rejects fixed",
+        "wasm rejects fixed"
+    ],
+        [
+        "big32 rejects fixed",
+        "wasm rejects fixed"
+    ],
+        [
+        "fn main() {\n"
+            + "  let x: i32 = 5;\n"
+            + "}\n",
+        ""
+    ],
+        [
+        "big32: fixed-width integer types are not supported",
+        "wasm: fixed-width integer types are not supported"
+    ],
+        [
+        0,
+        1
+    ],
+        [
+        "bk.fg",
+        ""
+    ],
+        false, false);
+}
+
+fn main() -> int {
+    if test_fixedints_v1() { return 0; }
+    return 1;
+}
