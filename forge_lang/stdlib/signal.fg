@@ -41,7 +41,7 @@ fn sig_find(t: SigTable, sig: int) -> int {
     return 0 - 1;
 }
 
-fn sig_register(t: SigTable, sig: int, cb: fn(int) -> int) -> (bool, SigTable) {
+fn sig_register(mut t: SigTable, sig: int, cb: fn(int) -> int) -> (bool, SigTable) {
     if sig < 1 || sig > 31 || sig == 9 {
         return (false, t);
     }
@@ -65,7 +65,7 @@ fn sig_register(t: SigTable, sig: int, cb: fn(int) -> int) -> (bool, SigTable) {
     return (true, m);
 }
 
-fn sig_raise(t: SigTable, sig: int) -> (bool, SigTable) {
+fn sig_raise(mut t: SigTable, sig: int) -> (bool, SigTable) {
     if sig < 1 || sig > 31 {
         return (false, t);
     }
@@ -89,7 +89,7 @@ fn sig_killed(t: SigTable) -> bool {
     return t.killed;
 }
 
-fn sig_dispatch(t: SigTable) -> (int, SigTable) {
+fn sig_dispatch(mut t: SigTable) -> (int, SigTable) {
     if len(t.pending) == 0 {
         return (0 - 1, t);
     }
