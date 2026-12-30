@@ -15,7 +15,7 @@ fn an_new() -> Annot {
     return Annot { decls: [], keys: [], vals: [] };
 }
 
-fn an_add(a: Annot, decl: str, key: str, val: str) -> Annot {
+fn an_add(mut a: Annot, decl: str, key: str, val: str) -> Annot {
     let mut m: Annot = a;
     push(m.decls, decl);
     push(m.keys, key);
