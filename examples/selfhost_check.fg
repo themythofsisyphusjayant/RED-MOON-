@@ -12278,8 +12278,127 @@ fn es_infer(mut c0: HChecker, mut prog: Node, dump: bool) -> HChecker {
         }
         vi = vi + 1;
     }
+    c = es_check_fails(c, prog, keys);
     if dump {
         c = es_dump(c, prog);
+    }
+    return c;
+}
+
+// Typed fails: a declared `fails { ... }` set (kind-62 kid)
+// must be a superset of the inferred error set. Mirrors
+// checker.py _check_fails_clauses, messages included: the
+// error names the first undeclared variant (enum order) and
+// a witness caller chain to its origin. Generic templates
+// are not in keys, so their fails clause is unchecked here
+// (Python checks each concrete instantiation).
+fn es_fails_witness(c: HChecker, start: str, variant: str) -> str {
+    let mut chain: str = start;
+    let mut seen: [str] = [start];
+    let mut cur: str = start;
+    let mut done: bool = false;
+    while !done {
+        let mut callees: [str] = [];
+        let mut ei: int = 0;
+        while ei < len(c.es_edges) {
+            let parts: [str] = split(c.es_edges[ei], "~");
+            if len(parts) == 2 && parts[0] == cur {
+                push(callees, parts[1]);
+            }
+            ei = ei + 1;
+        }
+        callees = es_sort_str(callees);
+        let mut nxt: str = "";
+        let mut ci: int = 0;
+        while ci < len(callees) && nxt == "" {
+            let mut already: bool = false;
+            let mut si: int = 0;
+            while si < len(seen) {
+                if seen[si] == callees[ci] {
+                    already = true;
+                }
+                si = si + 1;
+            }
+            if !already {
+                let summary: str = es_summary_members(c, callees[ci], "S");
+                if summary == "TOP" || es_has(summary, variant) {
+                    nxt = callees[ci];
+                }
+            }
+            ci = ci + 1;
+        }
+        if nxt == "" {
+            done = true;
+        } else {
+            chain = chain + " -> " + nxt;
+            push(seen, nxt);
+            cur = nxt;
+        }
+    }
+    return chain;
+}
+
+fn es_check_fails(mut c0: HChecker, mut prog: Node, keys: [str]) -> HChecker {
+    let mut c: HChecker = c0;
+    let mut ki: int = 0;
+    while ki < len(keys) {
+        let name: str = keys[ki];
+        let fn_node: Node = es_find_fn(prog, name);
+        if fn_node.kind != -1 {
+            let mut declared_sval: str = "";
+            let mut have_fails: bool = false;
+            let mut i: int = 0;
+            while i < len(fn_node.kids) {
+                if fn_node.kids[i].kind == 62 {
+                    have_fails = true;
+                    declared_sval = fn_node.kids[i].sval;
+                }
+                i = i + 1;
+            }
+            if have_fails {
+                let ret: str = fn_node.sval;
+                let err_t: str = es_result_err(ret);
+                if err_t == "" {
+                    fail_at(fn_node.line, fn_node.col, "fails clause on '" + name + "' needs a Result<T, E> return type (got '" + ret + "')");
+                }
+                let base: str = es_enum_base(c, err_t);
+                if base == "" {
+                    fail_at(fn_node.line, fn_node.col, "fails clause on '" + name + "' needs Result<T, E> with E an enum (got '" + ret + "')");
+                }
+                let variants: [str] = enum_variant_names(c, base);
+                let mut declared: [str] = [];
+                if declared_sval != "" {
+                    declared = split(declared_sval, ",");
+                }
+                let mut di: int = 0;
+                while di < len(declared) {
+                    if !es_has(es_join(variants), declared[di]) {
+                        fail_at(fn_node.line, fn_node.col, "fails clause on '" + name + "' names '" + declared[di] + "', which is not a variant of " + base);
+                    }
+                    di = di + 1;
+                }
+                let mut set: str = "TOP";
+                let mut ri: int = 0;
+                while ri < len(c.es_names) {
+                    if c.es_names[ri] == name && c.es_kinds[ri] == "S" {
+                        set = c.es_sets[ri];
+                    }
+                    ri = ri + 1;
+                }
+                let mut missing: str = "";
+                let mut vi: int = 0;
+                while vi < len(variants) && missing == "" {
+                    if (set == "TOP" || es_has(set, variants[vi])) && !es_has(es_join(declared), variants[vi]) {
+                        missing = variants[vi];
+                    }
+                    vi = vi + 1;
+                }
+                if missing != "" {
+                    fail_at(fn_node.line, fn_node.col, "fails clause on '" + name + "' does not declare '" + missing + "' (inferred error set " + es_format_set(c, base, set) + " is not covered by fails {" + es_join_comma(declared) + "}; witness: " + es_fails_witness(c, name, missing) + ")");
+                }
+            }
+        }
+        ki = ki + 1;
     }
     return c;
 }

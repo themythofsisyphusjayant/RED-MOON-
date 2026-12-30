@@ -3,7 +3,7 @@
 Parses a file and emits Markdown or structured JSON for every struct
 (with fields and invariant), enum (with variants/payloads), trait, impl
 methods, alias, newtype, and function (with leading // comments, default
-and variadic params, requires/ensures contracts, effect, capabilities,
+and variadic params, requires/ensures contracts, effect, capabilities, fails,
 and assurance declarations). Does not require fn main(), so it works on
 stdlib modules directly.
 """
@@ -63,6 +63,7 @@ def _fn_metadata(fn, source):
         "ensures": fmt_expr(ens) if ens is not None else None,
         "effect": getattr(fn, "effect", None) or getattr(fn, "file_effect", None),
         "capabilities": caps_str,
+        "fails": getattr(fn, "fails", None),
         "assurance": getattr(fn, "assurance", None) or getattr(fn, "file_assurance", None),
     }
 

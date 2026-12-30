@@ -492,7 +492,7 @@ def main():
         r = run_forge("build", "tests/opt_probe_dedupe.fg", "-o", _o, "--keep-c", _c)
         _src = pathlib.Path(_c).read_text(encoding="utf-8") if r.returncode == 0 else ""
         _body = _src[_src.index("int main("):] if "int main(" in _src else ""
-        if _body.count("forge_int_get(") != 1 or "(xs).data[i]" not in _body:
+        if _body.count("forge_int_get_loc(") != 1 or "(xs).data[i]" not in _body:
             failures.append("opt_probe_dedupe: expected 1 checked get + direct repeat, "
                             f"got {_body.count('forge_int_get(')} gets, "
                             f"direct={('(xs).data[i]' in _body)}")

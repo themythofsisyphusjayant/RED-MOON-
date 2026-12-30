@@ -179,6 +179,31 @@ class Formatter:
         self.emit(0, "}")
         self.emit(0)
 
+    def _fmt_clauses(self, fn):
+        # One clause per line, indented, fixed order
+        # (requires, ensures, effect, capabilities, fails,
+        # assurance), between signature and body.
+        if fn.requires is not None:
+            self.emit(1, f"requires {fmt_expr(fn.requires)}")
+        if fn.ensures is not None:
+            self.emit(1, f"ensures {fmt_expr(fn.ensures)}")
+        if getattr(fn, "effect", None) is not None:
+            self.emit(1, f"effect {fn.effect}")
+        if getattr(fn, "capabilities", None) is not None:
+            caps = fn.capabilities
+            if caps == "partial":
+                shown = "partial"
+            elif caps:
+                shown = ", ".join(caps)
+            else:
+                shown = "none"
+            self.emit(1, f"capabilities {shown}")
+        if getattr(fn, "fails", None) is not None:
+            self.emit(1, "fails { " + ", ".join(fn.fails) + " }"
+                      if fn.fails else "fails {}")
+        if getattr(fn, "assurance", None) is not None:
+            self.emit(1, f"assurance {fn.assurance}")
+
     def fmt_program(self, prog):
         if getattr(prog, "effect_default", None) is not None \
                 or getattr(prog, "capabilities_default", None) \
@@ -259,34 +284,17 @@ class Formatter:
             tp = f"<{', '.join(fn.type_params)}>" if getattr(fn, "type_params", None) else ""
             if getattr(fn, "is_extern", False):
                 self.emit(0, f"extern fn {fn.name}({params}){ret};")
-            elif getattr(fn, "requires", None) is not None \
-                    or getattr(fn, "ensures", None) is not None \
-                    or getattr(fn, "effect", None) is not None \
-                    or getattr(fn, "capabilities", None) is not None \
-                    or getattr(fn, "assurance", None) is not None:
-                # Contracts v1 + effect/capability/assurance
-                # levels: one clause per line, indented,
-                # fixed order (requires, ensures, effect,
-                # capabilities, assurance), between the
+            elif any(getattr(fn, a, None) is not None for a in
+                     ("requires", "ensures", "effect",
+                      "capabilities", "fails", "assurance")):
+                # Contracts v1 + effect/capability/fails/
+                # assurance levels: one clause per line,
+                # indented, fixed order (requires, ensures,
+                # effect, capabilities, fails, assurance),
+                # between the
                 # signature and the body.
                 self.emit(0, f"fn {fn.name}{tp}({params}){ret}")
-                if fn.requires is not None:
-                    self.emit(1, f"requires {fmt_expr(fn.requires)}")
-                if fn.ensures is not None:
-                    self.emit(1, f"ensures {fmt_expr(fn.ensures)}")
-                if getattr(fn, "effect", None) is not None:
-                    self.emit(1, f"effect {fn.effect}")
-                if getattr(fn, "capabilities", None) is not None:
-                    caps = fn.capabilities
-                    if caps == "partial":
-                        shown = "partial"
-                    elif caps:
-                        shown = ", ".join(caps)
-                    else:
-                        shown = "none"
-                    self.emit(1, f"capabilities {shown}")
-                if getattr(fn, "assurance", None) is not None:
-                    self.emit(1, f"assurance {fn.assurance}")
+                self._fmt_clauses(fn)
                 self.emit(0, "{")
                 self.fmt_block(fn.body, 1)
                 self.emit(0, "}")

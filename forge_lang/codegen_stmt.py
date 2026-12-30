@@ -505,7 +505,7 @@ class CodegenStmtMixin:
         if self._bounds_on:
             _ig = self._fix1_idx_guards.get(id(stmt.base))
             if _ig is not None:
-                self.emit(_ig)
+                self.emit(self.guard_text(_ig))
         base, base_code, base_is_temp = self._index_assign_base(stmt)
         et = self.expr_type(stmt.base)
         idx = self.gen_expr(stmt.base.index)
@@ -525,10 +525,11 @@ class CodegenStmtMixin:
                 val = tmp
             # Fix 1 B1: a loop-proof-covered write uses the fast
             # form, like --no-bounds-checks does.
-            suffix = "" if (self._bounds_on_for(stmt.base)
+            suffix = "_loc" if (self._bounds_on_for(stmt.base)
                             and id(stmt.base) not in self._fix1_covered) \
                 else "_fast"
-            self.emit(f"forge_{self.struct_type_name(et)}_set{suffix}(&{base_code}, {idx}, {val});")
+            loc = self.trap_loc_args(stmt.base) if suffix == "_loc" else ""
+            self.emit(f"forge_{self.struct_type_name(et)}_set{suffix}(&{base_code}, {idx}, {val}{loc});")
         elif self.is_array_type(et):
             # Array element assignment: gain a reference for the
             # slot (unless fresh), free the old element, store.
@@ -552,7 +553,7 @@ class CodegenStmtMixin:
             # inline bounds check (direct store below).
             if self._bounds_on_for(stmt.base) and id(stmt.base) not in self._fix1_covered:
                 self.emit(f"if ({itmp} < 0 || {itmp} >= {base_code}.len) "
-                          f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);")
+                          f"forge_fail_oob_loc(\"array\", {itmp}, {base_code}.len{self.trap_loc_args(stmt.base)});")
             self.emit(self.array_free_code(f"{base_code}.data[{itmp}]", et))
             self.emit(f"{base_code}.data[{itmp}] = {val};")
         elif is_fn_type(et):
@@ -571,7 +572,7 @@ class CodegenStmtMixin:
             self.emit(f"long long {itmp} = {idx};")
             if self._bounds_on_for(stmt.base) and id(stmt.base) not in self._fix1_covered:
                 self.emit(f"if ({itmp} < 0 || {itmp} >= {base_code}.len) "
-                          f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);")
+                          f"forge_fail_oob_loc(\"array\", {itmp}, {base_code}.len{self.trap_loc_args(stmt.base)});")
             self.emit(f"forge_closure_release(({base_code}).data[{itmp}].env);")
             self.emit(f"({base_code}).data[{itmp}] = {val};")
         else:
@@ -599,11 +600,11 @@ class CodegenStmtMixin:
                 self.emit(f"long long {itmp} = {idx};")
                 if self._bounds_on_for(stmt.base) and id(stmt.base) not in self._fix1_covered:
                     self.emit(f"if ({itmp} < 0 || {itmp} >= {base_code}.len) "
-                              f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);")
+                              f"forge_fail_oob_loc(\"array\", {itmp}, {base_code}.len{self.trap_loc_args(stmt.base)});")
                 self.emit(f"forge_free_str(({base_code}).data[{itmp}]);")
                 idx = itmp
             if self._bounds_on_for(stmt.base) and id(stmt.base) not in self._fix1_covered:
-                self.emit(f"{SET_FN[et]}(&{base_code}, {idx}, {val});")
+                self.emit(f"{SET_FN[et]}_loc(&{base_code}, {idx}, {val}{self.trap_loc_args(stmt.base)});")
             else:
                 self.emit(f"({base_code}).data[{idx}] = {val};")
         # Invariants v1: index assignment through a field
@@ -974,7 +975,7 @@ class CodegenStmtMixin:
         # toggle) the program must not trap at all.
         if self._bounds_on:
             for _g in self._fix1_guards.get(id(stmt), []):
-                self.emit(_g)
+                self.emit(self.guard_text(_g))
         # Fix 2 ivdep: the non-aliasing proof (loopproof.py
         # analyze_ivdep) licenses this pragma. It asserts no
         # loop-carried dependences, so gcc may vectorize the
@@ -1034,7 +1035,7 @@ class CodegenStmtMixin:
             # Fix 1 B1: hoisted pre-loop guard (see While above).
             if self._bounds_on:
                 for _g in self._fix1_guards.get(id(stmt), []):
-                    self.emit(_g)
+                    self.emit(self.guard_text(_g))
             end_label, cont_label = self._loop_goto_labels(stmt)
             self.emit("{")
             self.indent += 1
@@ -1082,7 +1083,7 @@ class CodegenStmtMixin:
         # R-guards can attach to a for-array loop too).
         if self._bounds_on:
             for _g in self._fix1_guards.get(id(stmt), []):
-                self.emit(_g)
+                self.emit(self.guard_text(_g))
         end_label, cont_label = self._loop_goto_labels(stmt)
         self.emit("{")
         self.indent += 1

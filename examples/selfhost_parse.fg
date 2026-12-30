@@ -63,6 +63,11 @@
 // non-extern FuncDefs as a kind-60 kid with sval =
 // "default:<set>" (only when the fn has no own
 // capabilities clause), like the kind-57 effect stamp.
+// 62 Fails (typed fails): sval = comma-joined variant names
+// in written order ("" for `fails {}`), kids = []; sits
+// after any capabilities clause, before any assurance
+// clause. `fails` is a contextual keyword (`fails {` in
+// clause position only), so it stays a usable variable name.
 import "selfhost_lex.fg";
 import "copy.fg";
 
@@ -188,6 +193,11 @@ fn node_kind_name(k: int) -> str {
     if k == 55 { return "Requires"; }
     if k == 56 { return "Ensures"; }
     if k == 57 { return "Effect"; }
+    if k == 58 { return "Invariant"; }
+    if k == 59 { return "Assurance"; }
+    if k == 60 { return "Capabilities"; }
+    if k == 61 { return "Spread"; }
+    if k == 62 { return "Fails"; }
     return "?";
 }
 
@@ -2134,9 +2144,88 @@ fn capabilities_directive_ahead(p: HParser) -> bool {
     return peek_kind_at(p, i) == 5 && peek_at(p, i) == ";";
 }
 
+// Typed fails: `fails` is a contextual keyword only in
+// clause position (`fails { ... }`), mirroring parser.py
+// _at_fails_clause.
+fn at_fails_clause(p: HParser) -> bool {
+    return peek_kind(p) == 3 && peek(p) == "fails" && peek_kind_at(p, 1) == 5 && peek_at(p, 1) == "{";
+}
+
+// Typed fails: parse `{ Variant, ... }` after the `fails`
+// clause keyword. The returned dummy node's sval is the
+// comma-joined variant names in written order ("" for
+// `fails {}`). Mirrors parser.py parse_fails_set, messages
+// included.
+fn parse_fails_set(mut p0: HParser) -> POut {
+    let mut p: HParser = p0;
+    if !at_op(p, "{") {
+        fail_at(peek_line(p), peek_col(p), "fails clause needs a variant set in braces (fails { Variant, ... })");
+    }
+    let open: TOut = expect_op(p, "{");
+    p = open.p;
+    let mut names: [str] = [];
+    if at_op(p, "}") {
+        let close0: TOut = expect_op(p, "}");
+        p = close0.p;
+        let mut empty: Node = new_node(62, open.line, open.col);
+        empty.sval = "";
+        return POut { p: p, n: empty };
+    }
+    let mut done: bool = false;
+    while !done {
+        if peek_kind(p) != 3 {
+            fail_at(peek_line(p), peek_col(p), "fails clause needs a variant name (fails { Variant, ... })");
+        }
+        let tok: TOut = expect_ident(p);
+        p = tok.p;
+        let mut dup: bool = false;
+        let mut di: int = 0;
+        while di < len(names) {
+            if names[di] == tok.text {
+                dup = true;
+            }
+            di = di + 1;
+        }
+        if dup {
+            fail_at(tok.line, tok.col, "duplicate variant '" + tok.text + "' in fails clause in v1");
+        }
+        push(names, tok.text);
+        if at_op(p, ",") {
+            let comma: TOut = expect_op(p, ",");
+            p = comma.p;
+            if at_op(p, "}") {
+                let close1: TOut = expect_op(p, "}");
+                p = close1.p;
+                done = true;
+            }
+        } else {
+            if at_op(p, "}") {
+                let close2: TOut = expect_op(p, "}");
+                p = close2.p;
+                done = true;
+            } else {
+                fail_at(peek_line(p), peek_col(p), "fails clause needs ',' or '}' after variant '" + tok.text + "'");
+            }
+        }
+    }
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(names) {
+        if i > 0 {
+            out = out + ",";
+        }
+        out = out + names[i];
+        i = i + 1;
+    }
+    let mut dummy: Node = new_node(62, open.line, open.col);
+    dummy.sval = out;
+    return POut { p: p, n: dummy };
+}
+
 // Parse `requires <expr>` / `ensures <expr>` /
 // `effect <level>` / `capabilities <set>` /
-// `assurance <level>` clauses between a
+// `fails { Variant, ... }` / `assurance <level>` clauses
+// between a
 // function's return type and its body, in
 // that pinned order. context is "" for a
 // top-level function (clauses allowed), "placement" where a clause
@@ -2153,10 +2242,11 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
     let mut have_ensures: bool = false;
     let mut have_effect: bool = false;
     let mut have_capabilities: bool = false;
+    let mut have_fails: bool = false;
     let mut have_assurance: bool = false;
     let mut ensures_line: int = 0;
     let mut ensures_col: int = 0;
-    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_kw(p, "assurance") {
+    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_kw(p, "assurance") {
         let kw_text: str = peek(p);
         let kw_line: int = peek_line(p);
         let kw_col: int = peek_col(p);
@@ -2170,6 +2260,9 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             if kw_text == "capabilities" {
                 fail_at(kw_line, kw_col, "capabilities clauses belong between a function's return type and its body");
             }
+            if kw_text == "fails" {
+                fail_at(kw_line, kw_col, "fails clauses belong between a function's return type and its body");
+            }
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses belong between a function's return type and its body");
             }
@@ -2182,6 +2275,9 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             if kw_text == "capabilities" {
                 fail_at(kw_line, kw_col, "capabilities clauses are not supported in " + context + " in v1");
             }
+            if kw_text == "fails" {
+                fail_at(kw_line, kw_col, "fails clauses are not supported in " + context + " in v1");
+            }
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses are not supported in " + context + " in v1");
             }
@@ -2189,7 +2285,12 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
                 fail_at(kw_line, kw_col, "contracts are not supported in " + context + " in v1");
             }
         }
-        let kw: TOut = expect_kw(p, kw_text);
+        let mut kw: TOut = TOut { p: p, text: kw_text, line: kw_line, col: kw_col };
+        if kw_text == "fails" {
+            kw = expect_ident(p);
+        } else {
+            kw = expect_kw(p, kw_text);
+        }
         p = kw.p;
         if kw_text == "requires" && have_requires {
             fail_at(kw_line, kw_col, "duplicate requires clause in v1 (join conditions with &&)");
@@ -2206,8 +2307,14 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
         if kw_text == "assurance" && have_assurance {
             fail_at(kw_line, kw_col, "duplicate assurance clause in v1");
         }
+        if kw_text == "fails" && have_fails {
+            fail_at(kw_line, kw_col, "duplicate fails clause in v1");
+        }
         if kw_text != "assurance" && have_assurance {
             fail_at(kw_line, kw_col, kw_text + " must come before assurance");
+        }
+        if (kw_text == "requires" || kw_text == "ensures" || kw_text == "effect" || kw_text == "capabilities") && have_fails {
+            fail_at(kw_line, kw_col, kw_text + " must come before fails");
         }
         if kw_text == "requires" && have_ensures {
             fail_at(kw_line, kw_col, "requires must come before ensures");
@@ -2243,6 +2350,15 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             let mut cclause: Node = new_node(60, kw_line, kw_col);
             cclause.sval = caps.n.sval;
             push(clauses, cclause);
+            continue;
+        }
+        if kw_text == "fails" {
+            let fset: POut = parse_fails_set(p);
+            p = fset.p;
+            have_fails = true;
+            let mut fclause: Node = new_node(62, kw_line, kw_col);
+            fclause.sval = fset.n.sval;
+            push(clauses, fclause);
             continue;
         }
         if kw_text == "assurance" {
@@ -2683,7 +2799,7 @@ fn parse_stmt(mut p0: HParser) -> POut {
         label = nm.text;
     }
     // Contracts v1: clauses are not statements.
-    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_kw(p, "assurance") {
+    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_kw(p, "assurance") {
         let clauses: POut = parse_contract_clauses(p, "placement");
         p = clauses.p;
     }
@@ -3956,7 +4072,7 @@ fn parse_program(mut p0: HParser) -> POut {
         }
         // Contracts v1: clause keywords only belong between a
         // function's return type and its body.
-        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_kw(p, "assurance") {
+        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_kw(p, "assurance") {
             let clauses: POut = parse_contract_clauses(p, "placement");
             p = clauses.p;
         }

@@ -83,7 +83,7 @@ declared / file-default / opt-out / inferred).
   Inside functions taking the struct, the prover may use
   the invariant as a fact.
 
-190 contracted/declared function(s) in 38 module(s); 4 invariant struct(s).
+191 contracted/declared function(s) in 38 module(s); 4 invariant struct(s).
 
 ## `forge_lang/stdlib/atomicfile.fg`
 
@@ -1067,6 +1067,19 @@ fn read_bytes_err(path: str) -> Result<[int], ErrCode>
 
 ```qasida
 fn read_file_err(path: str) -> Result<str, ErrCode>
+```
+
+- Declared effect: `never_panics` (file default)
+- Inferred effect: `never_panics`
+- Declared assurance: none
+- Declared capabilities: none
+- Inferred capabilities: `file`
+
+### `read_file_io`
+
+```qasida
+fn read_file_io(path: str) -> Result<str, IoError>
+    fails { NotFound, PermissionDenied, IsADirectory, NotADirectory, Unknown }
 ```
 
 - Declared effect: `never_panics` (file default)

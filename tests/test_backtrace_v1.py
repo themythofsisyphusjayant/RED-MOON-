@@ -126,8 +126,8 @@ def main():
              "  return 0;\n"
              "}\n"),
              [("get", 2), ("main", 6)],
-             "qasida: runtime error: array index out of bounds\n",
-             "qasida: runtime error: array index out of bounds\n"),
+             "qasida: runtime error: array index out of bounds (index 5, len 2) at c.fg:2\n",
+             "qasida: runtime error: array index out of bounds (index 5, len 2) at c.fg:2\n"),
             ("div-by-zero in a helper",
              ("fn divide(a: int, b: int) -> int {\n"
              "  return a / b;\n"
@@ -137,8 +137,8 @@ def main():
              "  return 0;\n"
              "}\n"),
              [("divide", 2), ("main", 5)],
-             "qasida: runtime error: division by zero\n",
-             "qasida: runtime error: division by zero\n"),
+             "qasida: runtime error: division by zero at c.fg:2\n",
+             "qasida: runtime error: division by zero at c.fg:2\n"),
             ("assert failure",
              ("fn check(n: int) {\n"
              "  assert(n > 0, \"n must be positive\");\n"

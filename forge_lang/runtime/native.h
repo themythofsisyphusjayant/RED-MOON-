@@ -318,6 +318,14 @@ static void forge_blame_str(const char *label, const char *s) {
 #define FORGE_UNLIKELY(x) (x)
 #endif
 FORGE_NORETURN_COLD static void forge_fail(const char *msg, int code);
+/* Trap locations: codegen passes the trap site's source
+   file (basename, so both compilers spell it identically)
+   and line to the _loc variants for div-zero / overflow /
+   bounds / parse traps. forge_fail_oob_loc also carries the
+   offending index and length. Safe-mode traps still exit 1;
+   fast mode emits none of these calls. */
+FORGE_NORETURN_COLD static void forge_fail_loc(const char *msg, int code, const char *file, int line);
+FORGE_NORETURN_COLD static void forge_fail_oob_loc(const char *kind, long long index, long long len, const char *file, int line);
 /* Socket portability: Winsock sockets are 64-bit SOCKET handles, not
    ints; INVALID_SOCKET is not -1; close() is closesocket(); and
    WSAStartup must run before any socket call. POSIX builds keep the
@@ -522,6 +530,46 @@ FORGE_NORETURN_COLD static void forge_fail(const char *msg, int code) {
     exit(1);
 }
 
+FORGE_NORETURN_COLD static void forge_fail_loc(const char *msg, int code, const char *file, int line) {
+#ifdef FORGE_CONTRACTS
+    if (forge_contract_ctx) {
+        msg = forge_contract_ctx;
+        code = FORGE_FAIL_CONTRACT;
+    }
+#endif
+    (void)code;
+    if (file && *file) {
+        fprintf(stderr, "qasida: runtime error: %s at %s:%d\n", msg, file, line);
+    } else if (line > 0) {
+        fprintf(stderr, "qasida: runtime error: %s at line %d\n", msg, line);
+    } else {
+        fprintf(stderr, "qasida: runtime error: %s\n", msg);
+    }
+#if FORGE_DEBUG
+    forge_bt_print();
+#endif
+    exit(1);
+}
+
+FORGE_NORETURN_COLD static void forge_fail_oob_loc(const char *kind, long long index, long long len, const char *file, int line) {
+#ifdef FORGE_CONTRACTS
+    if (forge_contract_ctx) {
+        forge_fail_loc(forge_contract_ctx, FORGE_FAIL_CONTRACT, file, line);
+    }
+#endif
+    if (file && *file) {
+        fprintf(stderr, "qasida: runtime error: %s index out of bounds (index %lld, len %lld) at %s:%d\n", kind, index, len, file, line);
+    } else if (line > 0) {
+        fprintf(stderr, "qasida: runtime error: %s index out of bounds (index %lld, len %lld) at line %d\n", kind, index, len, line);
+    } else {
+        fprintf(stderr, "qasida: runtime error: %s index out of bounds (index %lld, len %lld)\n", kind, index, len);
+    }
+#if FORGE_DEBUG
+    forge_bt_print();
+#endif
+    exit(1);
+}
+
 static long long forge_str_allocs = 0;
 static long long forge_str_frees = 0;
 
@@ -545,6 +593,17 @@ static void forge_free_str(char *p) {
 static char *forge_str_at(const char *s, long long i) {
     long long n = (long long)strlen(s);
     if (i < 0 || i >= n) forge_fail("string index out of bounds", FORGE_FAIL_BOUNDS);
+    char *p = (char *)malloc(2);
+    if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
+    p[0] = s[i];
+    p[1] = '\0';
+    forge_str_allocs++;
+    return p;
+}
+
+static char *forge_str_at_loc(const char *s, long long i, const char *file, int line) {
+    long long n = (long long)strlen(s);
+    if (i < 0 || i >= n) forge_fail_oob_loc("string", i, n, file, line);
     char *p = (char *)malloc(2);
     if (!p) forge_fail("out of memory", FORGE_FAIL_OOM);
     p[0] = s[i];
@@ -614,6 +673,35 @@ static long long forge_div(long long a, long long b) {
 }
 static long long forge_mod(long long a, long long b) {
     if (FORGE_UNLIKELY(b == 0)) forge_fail("division by zero", FORGE_FAIL_DIVZERO);
+    if (FORGE_UNLIKELY(a == (-9223372036854775807LL - 1) && b == -1)) return 0;
+    return a % b;
+}
+static long long forge_add_loc(long long a, long long b, const char *file, int line) {
+    long long r;
+    if (FORGE_UNLIKELY(__builtin_add_overflow(a, b, &r))) forge_fail_loc("integer overflow", FORGE_FAIL_OVERFLOW, file, line);
+    return r;
+}
+static long long forge_sub_loc(long long a, long long b, const char *file, int line) {
+    long long r;
+    if (FORGE_UNLIKELY(__builtin_sub_overflow(a, b, &r))) forge_fail_loc("integer overflow", FORGE_FAIL_OVERFLOW, file, line);
+    return r;
+}
+static long long forge_mul_loc(long long a, long long b, const char *file, int line) {
+    long long r;
+    if (FORGE_UNLIKELY(__builtin_mul_overflow(a, b, &r))) forge_fail_loc("integer overflow", FORGE_FAIL_OVERFLOW, file, line);
+    return r;
+}
+static long long forge_neg_loc(long long a, const char *file, int line) {
+    if (FORGE_UNLIKELY(a == (-9223372036854775807LL - 1))) forge_fail_loc("integer overflow", FORGE_FAIL_OVERFLOW, file, line);
+    return -a;
+}
+static long long forge_div_loc(long long a, long long b, const char *file, int line) {
+    if (FORGE_UNLIKELY(b == 0)) forge_fail_loc("division by zero", FORGE_FAIL_DIVZERO, file, line);
+    if (FORGE_UNLIKELY(a == (-9223372036854775807LL - 1) && b == -1)) forge_fail_loc("integer overflow", FORGE_FAIL_OVERFLOW, file, line);
+    return a / b;
+}
+static long long forge_mod_loc(long long a, long long b, const char *file, int line) {
+    if (FORGE_UNLIKELY(b == 0)) forge_fail_loc("division by zero", FORGE_FAIL_DIVZERO, file, line);
     if (FORGE_UNLIKELY(a == (-9223372036854775807LL - 1) && b == -1)) return 0;
     return a % b;
 }
@@ -733,8 +821,16 @@ static CT FN##_get(ST a, long long i) { \
     if (FORGE_UNLIKELY(i < 0 || i >= a.len)) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS); \
     return a.data[i]; \
 } \
+static CT FN##_get_loc(ST a, long long i, const char *file, int line) { \
+    if (FORGE_UNLIKELY(i < 0 || i >= a.len)) forge_fail_oob_loc("array", i, a.len, file, line); \
+    return a.data[i]; \
+} \
 static void FN##_set(ST *a, long long i, CT v) { \
     if (FORGE_UNLIKELY(i < 0 || i >= a->len)) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS); \
+    a->data[i] = v; \
+} \
+static void FN##_set_loc(ST *a, long long i, CT v, const char *file, int line) { \
+    if (FORGE_UNLIKELY(i < 0 || i >= a->len)) forge_fail_oob_loc("array", i, a->len, file, line); \
     a->data[i] = v; \
 }
 
@@ -1146,6 +1242,18 @@ static long long forge_parse_int(const char *s) {
     char *end = NULL;
     long long v = strtoll(s, &end, 10);
     if (end == s || *end != '\0') forge_fail("parse_int: not an integer", FORGE_FAIL_OTHER);
+    return v;
+}
+static double forge_parse_float_loc(const char *s, const char *file, int line) {
+    char *end = NULL;
+    double v = strtod(s, &end);
+    if (end == s || *end != '\0') forge_fail_loc("parse_float: not a number", FORGE_FAIL_OTHER, file, line);
+    return v;
+}
+static long long forge_parse_int_loc(const char *s, const char *file, int line) {
+    char *end = NULL;
+    long long v = strtoll(s, &end, 10);
+    if (end == s || *end != '\0') forge_fail_loc("parse_int: not an integer", FORGE_FAIL_OTHER, file, line);
     return v;
 }
 

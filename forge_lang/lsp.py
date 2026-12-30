@@ -35,7 +35,7 @@ from .lexer import tokenize
 from .parser import Parser
 from .pretty import fmt_expr, format_source
 
-KEYWORDS = LEXER_KEYWORDS | {"scope"}
+KEYWORDS = LEXER_KEYWORDS | {"scope", "fails"}
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _STDLIB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stdlib")
 
@@ -182,6 +182,7 @@ def _fn_meta_lines(fn):
     eff = getattr(fn, "effect", None) or getattr(fn, "file_effect", None)
     caps = getattr(fn, "capabilities", None)
     assur = getattr(fn, "assurance", None) or getattr(fn, "file_assurance", None)
+    fails = getattr(fn, "fails", None)
     if req is not None:
         meta.append(f"- **requires:** `{fmt_expr(req)}`")
     if ens is not None:
@@ -192,6 +193,8 @@ def _fn_meta_lines(fn):
         meta.append(f"- **capabilities:** `{'none' if not caps else ', '.join(caps)}`")
     elif caps is not None:
         meta.append(f"- **capabilities:** `{caps}`")
+    if fails is not None:
+        meta.append("- **fails:** `{" + ", ".join(fails) + "}`")
     if assur is not None:
         meta.append(f"- **assurance:** `{assur}`")
     return meta

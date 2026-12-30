@@ -44,13 +44,13 @@ _CONTRACT_KWS = frozenset((
 
 
 def _check_contract_context(context, kw):
-    """Validate placement/context for contract, effect, capability, and assurance clauses."""
+    """Validate placement/context for contract, effect, capability, fails, and assurance clauses."""
     if context == "placement":
-        noun = kw.value if kw.value in ("effect", "capabilities", "assurance") else "requires/ensures"
+        noun = kw.value if kw.value in ("effect", "capabilities", "fails", "assurance") else "requires/ensures"
         raise ForgeError(
             f"{noun} clauses belong between a function's return type and its body",
             kw.line, kw.col)
-    if kw.value in ("effect", "capabilities", "assurance"):
+    if kw.value in ("effect", "capabilities", "fails", "assurance"):
         raise ForgeError(
             f"{kw.value} clauses are not supported in {context} in v1",
             kw.line, kw.col)
@@ -591,15 +591,104 @@ class Parser:
         return self.peek(i).kind == "OP" \
             and self.peek(i).value == ";"
 
+    def _at_fails_clause(self):
+        # Typed fails: `fails` is a contextual keyword only in
+        # clause position (`fails { ... }` between the return
+        # type and the body), so `let mut fails = 0;` keeps
+        # working everywhere else.
+        return (self._at_ident("fails")
+                and self.peek(1).kind == "OP"
+                and self.peek(1).value == "{")
+
+    def parse_fails_set(self):
+        """Typed fails: parse `{ Variant, ... }` after the
+        `fails` clause keyword. Returns variant names in
+        written order ([] for `fails {}`)."""
+        tok = self.peek()
+        if not (tok.kind == "OP" and tok.value == "{"):
+            raise ForgeError(
+                "fails clause needs a variant set in braces "
+                "(fails { Variant, ... })",
+                tok.line, tok.col)
+        self.next()
+        names = []
+        if self.at_op("}"):
+            self.next()
+            return names
+        while True:
+            tok = self.peek()
+            if tok.kind != "IDENT":
+                raise ForgeError(
+                    "fails clause needs a variant name "
+                    "(fails { Variant, ... })",
+                    tok.line, tok.col)
+            self.next()
+            if tok.value in names:
+                raise ForgeError(
+                    f"duplicate variant '{tok.value}' in "
+                    f"fails clause in v1",
+                    tok.line, tok.col)
+            names.append(tok.value)
+            if self.at_op(","):
+                self.next()
+                if self.at_op("}"):
+                    self.next()
+                    return names
+                continue
+            if self.at_op("}"):
+                self.next()
+                return names
+            tok = self.peek()
+            raise ForgeError(
+                f"fails clause needs ',' or '}}' after "
+                f"variant '{names[-1]}'",
+                tok.line, tok.col)
+
+    def _check_clause_order(self, kw, seen):
+        """Duplicate + pinned-order checks for one contract
+        clause keyword against the clauses already seen
+        (dict name -> value or None). Error precedence is
+        unchanged: duplicates first, then order."""
+        dup = {
+            "requires": "duplicate requires clause in v1 "
+                        "(join conditions with &&)",
+            "ensures": "duplicate ensures clause in v1 "
+                       "(join conditions with &&)",
+            "effect": "duplicate effect clause in v1",
+            "capabilities": "duplicate capabilities clause in v1",
+            "assurance": "duplicate assurance clause in v1",
+            "fails": "duplicate fails clause in v1",
+        }
+        if kw.value in dup and seen.get(kw.value) is not None:
+            raise ForgeError(dup[kw.value], kw.line, kw.col)
+        # (clauses that must precede, later clause) pairs in
+        # the original precedence order.
+        order = [
+            (("requires", "ensures", "effect", "capabilities",
+              "fails"), "assurance"),
+            (("requires", "ensures", "effect", "capabilities"),
+             "fails"),
+            (("requires",), "ensures"),
+            (("requires",), "effect"),
+            (("ensures",), "effect"),
+            (("requires", "ensures", "effect"), "capabilities"),
+        ]
+        for before, later in order:
+            if kw.value in before and seen.get(later) is not None:
+                raise ForgeError(
+                    f"{kw.value} must come before {later}",
+                    kw.line, kw.col)
+
     def parse_contract_clauses(self, context=None):
         """Contracts v1 + effect levels + capability
-        effects + assurance levels:
+        effects + typed fails + assurance levels:
         `requires <expr>` / `ensures <expr>` /
         `effect <level>` / `capabilities <set>` /
+        `fails { Variant, ... }` /
         `assurance <level>` clauses
         between the return type and the body, in that pinned
         order, each at most once. Returns (requires, ensures,
-        ensures_token, effect, capabilities, assurance).
+        ensures_token, effect, capabilities, assurance, fails).
         Only top-level
         functions may
         carry clauses in v1; every other context (methods,
@@ -615,9 +704,11 @@ class Parser:
         effect = None
         capabilities = None
         assurance = None
+        fails = None
         while (self.at_kw("requires") or self.at_kw("ensures")
                or self.at_kw("invariant") or self.at_kw("effect")
                or self.at_kw("capabilities")
+               or self._at_fails_clause()
                or self.at_kw("assurance")):
             kw = self.peek()
             if kw.value == "invariant":
@@ -628,50 +719,10 @@ class Parser:
             if context is not None:
                 _check_contract_context(context, kw)
             self.next()
-            if kw.value == "requires" and requires is not None:
-                raise ForgeError(
-                    "duplicate requires clause in v1 "
-                    "(join conditions with &&)",
-                    kw.line, kw.col)
-            if kw.value == "ensures" and ensures is not None:
-                raise ForgeError(
-                    "duplicate ensures clause in v1 "
-                    "(join conditions with &&)",
-                    kw.line, kw.col)
-            if kw.value == "effect" and effect is not None:
-                raise ForgeError(
-                    "duplicate effect clause in v1",
-                    kw.line, kw.col)
-            if kw.value == "capabilities" \
-                    and capabilities is not None:
-                raise ForgeError(
-                    "duplicate capabilities clause in v1",
-                    kw.line, kw.col)
-            if kw.value == "assurance" and assurance is not None:
-                raise ForgeError(
-                    "duplicate assurance clause in v1",
-                    kw.line, kw.col)
-            if kw.value != "assurance" and assurance is not None:
-                raise ForgeError(
-                    f"{kw.value} must come before assurance",
-                    kw.line, kw.col)
-            if kw.value == "requires" and ensures is not None:
-                raise ForgeError(
-                    "requires must come before ensures",
-                    kw.line, kw.col)
-            if kw.value == "requires" and effect is not None:
-                raise ForgeError(
-                    "requires must come before effect",
-                    kw.line, kw.col)
-            if kw.value == "ensures" and effect is not None:
-                raise ForgeError(
-                    "ensures must come before effect",
-                    kw.line, kw.col)
-            if kw.value in ("requires", "ensures", "effect") \
-                    and capabilities is not None:
-                raise ForgeError(
-                    f"{kw.value} must come before capabilities",
-                    kw.line, kw.col)
+            self._check_clause_order(kw, {
+                "requires": requires, "ensures": ensures,
+                "effect": effect, "capabilities": capabilities,
+                "assurance": assurance, "fails": fails})
             if kw.value == "effect":
                 tok = self.peek()
                 if tok.kind != "IDENT":
@@ -693,6 +744,9 @@ class Parser:
                 continue
             if kw.value == "capabilities":
                 capabilities = self.parse_capability_list()
+                continue
+            if kw.value == "fails":
+                fails = self.parse_fails_set()
                 continue
             if kw.value == "assurance":
                 tok = self.peek()
@@ -724,7 +778,7 @@ class Parser:
                 ensures = expr
                 ensures_tok = kw
         return (requires, ensures, ensures_tok, effect,
-                capabilities, assurance)
+                capabilities, assurance, fails)
 
     def parse_program(self):
         imports = []
@@ -894,6 +948,7 @@ class Parser:
                     or self.at_kw("invariant")
                     or self.at_kw("effect")
                     or self.at_kw("capabilities")
+                    or self._at_fails_clause()
                     or self.at_kw("assurance")):
                 # Contracts v1: clause keywords only belong
                 # between a function's return type and its body.
@@ -1617,7 +1672,7 @@ class Parser:
             self.next()
             ret = self.parse_type()
         (requires, ensures, ensures_tok, effect,
-         capabilities, assurance) = \
+         capabilities, assurance, fails) = \
             self.parse_contract_clauses(
             context=None if allow_defaults else "methods")
         if ensures is not None and ret == "void":
@@ -1662,7 +1717,7 @@ class Parser:
                          variadic=variadic,
                          requires=requires, ensures=ensures, effect=effect,
                          capabilities=capabilities,
-                         assurance=assurance)
+                         assurance=assurance, fails=fails)
 
     def parse_block(self):
         self.expect_op("{")
@@ -1772,7 +1827,8 @@ class Parser:
                     name_tok.line, name_tok.col)
             label = name_tok.value
             cur = self.toks[self.pos] if self.pos < self._last else self.toks[self._last]
-        if cur.kind == "KEYWORD" and cur.value in _CONTRACT_KWS:
+        if ((cur.kind == "KEYWORD" and cur.value in _CONTRACT_KWS)
+                or self._at_fails_clause()):
             # Contracts v1: clauses are not statements.
             self.parse_contract_clauses(context="placement")
         # Top-500 #70: `comptime if <pred> { } else { }`. `comptime`

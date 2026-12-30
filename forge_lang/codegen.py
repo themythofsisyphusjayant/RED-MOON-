@@ -638,9 +638,10 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         self.assign_counter += 1
         return f"__forge_fx{self.assign_counter}"
 
-    def fixed_checked_binop(self, op, left_code, right_code, t):
+    def fixed_checked_binop(self, op, left_code, right_code, t, node=None):
         """Safe-mode checked BinOp on a fixed-width integer type."""
         ct = FIXED_C_TYPES[t]
+        loc = self.trap_loc_args(node) if node is not None else ', "", 0'
         signed = t in ("i8", "i16", "i32")
         if op in ("+", "-", "*"):
             if t == "u64":
@@ -651,34 +652,34 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 return (f"({{unsigned long long {tmp}; "
                         f"if ({builtin}((unsigned long long)({left_code}), "
                         f"(unsigned long long)({right_code}), &{tmp})) "
-                        f"forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); {tmp};}})")
+                        f"forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW{loc}); {tmp};}})")
             w = "long long" if signed else "unsigned long long"
             tmp = self._fx_temp()
             lo, hi = fixed_range(t)
             return (f"({{{w} {tmp} = ({w})({left_code}) {op} ({w})({right_code}); "
                     f"if ({tmp} < {lo} || {tmp} > {hi}) "
-                    f"forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); ({ct})({tmp});}})")
+                    f"forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW{loc}); ({ct})({tmp});}})")
         if op == "/":
             if signed:
                 dt = self._fx_temp()
                 nt = self._fx_temp()
                 lo, _hi = fixed_range(t)
                 return (f"({{long long {dt} = (long long)({right_code}); "
-                        f"if ({dt} == 0) forge_fail(\"division by zero\", FORGE_FAIL_DIVZERO); "
+                        f"if ({dt} == 0) forge_fail_loc(\"division by zero\", FORGE_FAIL_DIVZERO{loc}); "
                         f"long long {nt} = (long long)({left_code}); "
                         f"if ({nt} == {lo} && {dt} == -1) "
-                        f"forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); "
+                        f"forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW{loc}); "
                         f"({ct})({nt} / {dt});}})")
             dt = self._fx_temp()
             return (f"({{unsigned long long {dt} = "
                     f"(unsigned long long)({right_code}); "
-                    f"if ({dt} == 0) forge_fail(\"division by zero\", FORGE_FAIL_DIVZERO); "
+                    f"if ({dt} == 0) forge_fail_loc(\"division by zero\", FORGE_FAIL_DIVZERO{loc}); "
                     f"({ct})((unsigned long long)({left_code}) / {dt});}})")
         if op == "%":
             w = "long long" if signed else "unsigned long long"
             dt = self._fx_temp()
             return (f"({{{w} {dt} = ({w})({right_code}); "
-                    f"if ({dt} == 0) forge_fail(\"division by zero\", FORGE_FAIL_DIVZERO); "
+                    f"if ({dt} == 0) forge_fail_loc(\"division by zero\", FORGE_FAIL_DIVZERO{loc}); "
                     f"({left_code} % {right_code});}})")
         if op in ("<<", ">>"):
             width = FIXED_WIDTHS[t]
@@ -689,11 +690,11 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                        "u64": "uint64_t"}[t]
                 return (f"({{long long {at} = (long long)({right_code}); "
                         f"if ({at} < 0 || {at} >= {width}) "
-                        f"forge_fail(\"shift count out of range\", FORGE_FAIL_OTHER); "
+                        f"forge_fail_loc(\"shift count out of range\", FORGE_FAIL_OTHER{loc}); "
                         f"({ct})(({uct})({left_code}) << {at});}})")
             return (f"({{long long {at} = (long long)({right_code}); "
                     f"if ({at} < 0 || {at} >= {width}) "
-                    f"forge_fail(\"shift count out of range\", FORGE_FAIL_OTHER); "
+                    f"forge_fail_loc(\"shift count out of range\", FORGE_FAIL_OTHER{loc}); "
                     f"(({left_code}) >> {at});}})")
         raise ForgeError(f"no checked form for '{op}' on {t}")
 
@@ -1965,23 +1966,43 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
 
     def _emit_struct_get_set(self, name, arr_t):
         for suffix, check in (("", True), ("_fast", False)):
-            self.emit(f"static {name} forge_{name}_get{suffix}({arr_t} a, long long i) {{")
-            if check:
-                self.emit('    if (i < 0 || i >= a.len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS);')
-            self.emit(f"    {name} v = a.data[i];")
-            own_code = self.struct_own_code("v", name)
-            if own_code:
-                self.emit(f"    {own_code}")
-            self.emit("    return v;")
-            self.emit("}")
-            self.emit(f"static void forge_{name}_set{suffix}({arr_t} *a, long long i, {name} v) {{")
-            if check:
-                self.emit('    if (i < 0 || i >= a->len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS);')
-            old_free = self.struct_free_code("a->data[i]", name)
-            if old_free:
-                self.emit(f"    {old_free}")
-            self.emit("    a->data[i] = v;")
-            self.emit("}")
+            self._emit_struct_get_set_one(name, arr_t, suffix, check)
+        # Trap locations: _loc variants carry file:line and
+        # report index/len, like the scalar array helpers.
+        self.emit(f"static {name} forge_{name}_get_loc({arr_t} a, long long i, const char *file, int line) {{")
+        self.emit('    if (i < 0 || i >= a.len) forge_fail_oob_loc("array", i, a.len, file, line);')
+        self.emit(f"    {name} v = a.data[i];")
+        own_code = self.struct_own_code("v", name)
+        if own_code:
+            self.emit(f"    {own_code}")
+        self.emit("    return v;")
+        self.emit("}")
+        self.emit(f"static void forge_{name}_set_loc({arr_t} *a, long long i, {name} v, const char *file, int line) {{")
+        self.emit('    if (i < 0 || i >= a->len) forge_fail_oob_loc("array", i, a->len, file, line);')
+        old_free = self.struct_free_code("a->data[i]", name)
+        if old_free:
+            self.emit(f"    {old_free}")
+        self.emit("    a->data[i] = v;")
+        self.emit("}")
+
+    def _emit_struct_get_set_one(self, name, arr_t, suffix, check):
+        self.emit(f"static {name} forge_{name}_get{suffix}({arr_t} a, long long i) {{")
+        if check:
+            self.emit('    if (i < 0 || i >= a.len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS);')
+        self.emit(f"    {name} v = a.data[i];")
+        own_code = self.struct_own_code("v", name)
+        if own_code:
+            self.emit(f"    {own_code}")
+        self.emit("    return v;")
+        self.emit("}")
+        self.emit(f"static void forge_{name}_set{suffix}({arr_t} *a, long long i, {name} v) {{")
+        if check:
+            self.emit('    if (i < 0 || i >= a->len) forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS);')
+        old_free = self.struct_free_code("a->data[i]", name)
+        if old_free:
+            self.emit(f"    {old_free}")
+        self.emit("    a->data[i] = v;")
+        self.emit("}")
 
     def _emit_struct_push(self, name, arr_t):
         self.emit(f"static void forge_{name}_push({arr_t} *a, {name} v) {{")
@@ -2117,6 +2138,23 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             mapping = {"\n": "\\n", "\t": "\\t", "\r": "\\r", "\\": "\\\\", '"': '\\"', "\0": "\\0"}
             out.append(mapping.get(ch, ch))
         return '"' + "".join(out) + '"'
+
+    def trap_loc_args(self, node):
+        """Trap locations: `, "file", line` arguments for the
+        runtime _loc trap variants. The file is the basename
+        of the defining file so the Python and hosted
+        compilers emit byte-identical C (their path spellings
+        differ); "" when the source has no file."""
+        base = os.path.basename(self.current_file) if self.current_file else ""
+        return f", {self.c_str_literal(base)}, {getattr(node, 'line', 0) or 0}"
+
+    def guard_text(self, guard):
+        """Trap locations: fill the loopproof guard's file
+        placeholder with this function's defining-file
+        basename (see loopproof.TRAP_FILE_PLACEHOLDER)."""
+        base = os.path.basename(self.current_file) if self.current_file else ""
+        esc = base.replace("\\", "\\\\").replace('"', '\\"')
+        return guard.replace("__FORGE_TRAP_FILE__", esc)
 
     def expr_type(self, expr):
         return self._types.get(id(expr), "int")
@@ -2938,7 +2976,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 decls.append(
                     f"long long {tn} = (long long)strlen({ts}); "
                     f"if ({ti} < 0 || {ti} >= {tn}) "
-                    f"forge_fail(\"string index out of bounds\", FORGE_FAIL_BOUNDS); ")
+                    f"forge_fail_oob_loc(\"string\", {ti}, {tn}{self.trap_loc_args(node)}); ")
             cmps.append(f"{ts}[{ti}]")
         return "({ " + "".join(decls) + f"({cmps[0]} {op} {cmps[1]}); }})"
 
@@ -3418,7 +3456,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             # Str index yields a fresh 1-char string (forge_str_at
             # allocates): no own step; the receiving site frees it
             # (is_fresh_str(Index on str) is True).
-            read = (f"forge_str_at(__forge_base{n}, __forge_idx{n})"
+            read = (f"forge_str_at_loc(__forge_base{n}, __forge_idx{n}{self.trap_loc_args(expr)})"
                     if self._bounds_on_for(expr)
                     else f"forge_str_at_fast(__forge_base{n}, __forge_idx{n})")
             return (f"({{ char * __forge_base{n} = {base}; "
@@ -3430,7 +3468,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         if self.is_struct_type(et):
             # forge_<S>_get bounds-checks (safe) and deep-copies:
             # the element is already owned, no own step.
-            read = (f"forge_{self.struct_type_name(et)}_get(__forge_base{n}, __forge_idx{n})"
+            read = (f"forge_{self.struct_type_name(et)}_get_loc(__forge_base{n}, __forge_idx{n}{self.trap_loc_args(expr)})"
                     if self._bounds_on_for(expr)
                     else f"forge_{self.struct_type_name(et)}_get_fast(__forge_base{n}, __forge_idx{n})")
             return (f"({{ {arr_t} __forge_base{n} = {base}; "
@@ -3441,7 +3479,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         # the array/fn branches) + own step for owned element types.
         if self._bounds_on_for(expr):
             check = (f"if (__forge_idx{n} < 0 || __forge_idx{n} >= __forge_base{n}.len) "
-                     f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); ")
+                     f"forge_fail_oob_loc(\"array\", __forge_idx{n}, __forge_base{n}.len{self.trap_loc_args(expr)}); ")
         else:
             check = ""
         elem_c = self._c_type(et)
@@ -3465,7 +3503,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             if own:
                 own = own + " "
         elif self._bounds_on_for(expr):
-            read = f"{GET_FN[et]}(__forge_base{n}, __forge_idx{n})"
+            read = f"{GET_FN[et]}_loc(__forge_base{n}, __forge_idx{n}{self.trap_loc_args(expr)})"
             own = ""
         else:
             read = f"__forge_base{n}.data[__forge_idx{n}]"

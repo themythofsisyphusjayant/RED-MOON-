@@ -89,7 +89,7 @@ def main():
             "}\n"
         )
         c_ovf = _emit(ovf_src, td)
-        assert "forge_add(total" in c_ovf, c_ovf[-600:]
+        assert "forge_add_loc(total" in c_ovf, c_ovf[-600:]
 
         # 3. Negative: IndexAssign mutates xs -> element bound invalidated, trap fires.
         idx_mut_src = (
@@ -112,7 +112,7 @@ def main():
             "}\n"
         )
         c_mut = _emit(idx_mut_src, td)
-        assert "forge_mul(" in c_mut and "forge_add(total" in c_mut, c_mut[-700:]
+        assert "forge_mul_loc(" in c_mut and "forge_add_loc(total" in c_mut, c_mut[-700:]
         r_mut = _run(idx_mut_src, td)
         assert r_mut.returncode != 0 and "overflow" in r_mut.stderr.lower(), (
             r_mut.returncode, r_mut.stdout, r_mut.stderr,
@@ -140,7 +140,7 @@ def main():
             "}\n"
         )
         c_alias = _emit(alias_src, td)
-        assert "forge_add(total" in c_alias, c_alias[-600:]
+        assert "forge_add_loc(total" in c_alias, c_alias[-600:]
 
         # 5. Negative: unproven dividend inside % must keep its own check!
         pct_src = (
@@ -164,7 +164,7 @@ def main():
         c_pct = _emit(pct_src, td)
         body_pct = _main_c(c_pct)
         seg = body_pct[body_pct.rindex("total = "):body_pct.rindex("total = ") + 200]
-        assert "forge_mul(" in seg, seg
+        assert "forge_mul_loc(" in seg, seg
         r_pct = _run(pct_src, td)
         assert r_pct.returncode != 0 and "overflow" in r_pct.stderr.lower(), (
             r_pct.returncode, r_pct.stdout, r_pct.stderr,

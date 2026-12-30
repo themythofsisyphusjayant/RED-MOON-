@@ -8,6 +8,10 @@
 // v1 limits, stated: the mapping covers the common POSIX codes and
 // maps anything else to Unknown; http_get / mmap failures have no
 // fallible try_ variant yet, so their errno is not observable here.
+// IoError is the typed-fails surface over the same enum (variant
+// names are global, so a second enum cannot reuse NotFound & co):
+// read_file_io declares exactly the variants it can produce, so a
+// caller can declare `fails { NotFound }` after handling the rest.
 
 effect never_panics;
 
@@ -30,6 +34,8 @@ enum ErrCode {
     TimedOut,
     Unknown
 }
+
+type IoError = ErrCode;
 
 fn err_from_code(code: int) -> ErrCode {
     if code == 0 {
@@ -247,4 +253,26 @@ fn write_bytes_err(path: str, data: [int]) -> Result<bool, ErrCode> {
         return Result { ok: true, value: true, error: Success };
     }
     return Result { ok: false, value: false, error: err_from_code(last_errno()) };
+}
+
+fn read_file_io(path: str) -> Result<str, IoError>
+    fails { NotFound, PermissionDenied, IsADirectory, NotADirectory, Unknown }
+{
+    let r = try_read_file(path);
+    if r.ok {
+        return Result { ok: true, value: r.value, error: Success };
+    }
+    if r.error == 2 {
+        return Result { ok: false, value: "", error: NotFound };
+    }
+    if r.error == 13 {
+        return Result { ok: false, value: "", error: PermissionDenied };
+    }
+    if r.error == 21 {
+        return Result { ok: false, value: "", error: IsADirectory };
+    }
+    if r.error == 20 {
+        return Result { ok: false, value: "", error: NotADirectory };
+    }
+    return Result { ok: false, value: "", error: Unknown };
 }

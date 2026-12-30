@@ -56,7 +56,17 @@ import sys
 
 from . import ast_nodes as A
 
-FAIL_MSG = 'forge_fail("array index out of bounds", FORGE_FAIL_BOUNDS)'
+# Trap locations: a hoisted guard traps with the index it
+# proves out of range, the array length, and the loop/use
+# line. The file is a placeholder codegen replaces with the
+# defining file's basename (the analysis does not know it;
+# both compilers spell the basename identically).
+TRAP_FILE_PLACEHOLDER = "__FORGE_TRAP_FILE__"
+
+
+def _oob_fail(arr, index_code, line):
+    return (f'forge_fail_oob_loc("array", {index_code}, ({arr}).len, '
+            f'"{TRAP_FILE_PLACEHOLDER}", {line or 0})')
 
 # Interval magnitudes are capped so the Python analysis and the
 # hosted Qasida mirror agree exactly (Qasida ints are 64-bit).
@@ -864,7 +874,7 @@ def _array_ok(body, arr):
     return not _has_spawn_or_defer(body)
 
 
-def _guard_for_bound(kind, arr, bound, entry_lit, env):
+def _guard_for_bound(kind, arr, bound, entry_lit, env, line=0):
     """H1b/H2 guard text, or None when no guard is needed, or the
     sentinel "FAIL" when the bound provably exceeds a sized len.
     `bound` is ("len",) / ("lit", v) / ("var", name).
@@ -879,7 +889,7 @@ def _guard_for_bound(kind, arr, bound, entry_lit, env):
             return None if v <= sized_n else "FAIL"
         if entry_lit is not None and entry_lit >= v:
             return "NEVER"  # loop never runs; no proof at all
-        return f"if ({v} > ({arr}).len) {FAIL_MSG};"
+        return f"if ({v} > ({arr}).len) {_oob_fail(arr, v - 1, line)};"
     # var bound
     bname = bound[1]
     if sized_n is not None:
@@ -891,8 +901,8 @@ def _guard_for_bound(kind, arr, bound, entry_lit, env):
             return "FAIL"
     if entry_lit is not None:
         return (f"if ({entry_lit} < {bname} && {bname} > ({arr}).len) "
-                f"{FAIL_MSG};")
-    return f"if ({bname} > ({arr}).len) {FAIL_MSG};"
+                f"{_oob_fail(arr, f'({bname} - 1)', line)};")
+    return f"if ({bname} > ({arr}).len) {_oob_fail(arr, f'({bname} - 1)', line)};"
 
 
 def _try_h1(stmt, stmts, pos, env):
@@ -948,7 +958,7 @@ def _try_h1(stmt, stmts, pos, env):
             continue
         if not _array_ok(body, arr):
             continue
-        g = _guard_for_bound(bound_kind, arr, bound, entry_lit, env)
+        g = _guard_for_bound(bound_kind, arr, bound, entry_lit, env, stmt.line)
         if g in ("FAIL", "NEVER"):
             continue
         uses = _collect_uses(body, arr, lambda ix: _is_var(ix, ctr))
@@ -1052,15 +1062,16 @@ def _try_h1d(stmt, stmts, pos, env):
             cmp = ">="  # entry k >= len(a) traps the a[k] use
         else:
             cmp = ">"   # only a[k-1]: entry k > len(a) traps it
+        idx_code = e_val if uses_k else f"({e_val} - 1)"
         if singleton:
             guard = (f"if ({e_val} > ({l_code}) && {e_val} {cmp} ({arr}).len) "
-                     f"{FAIL_MSG};")
+                     f"{_oob_fail(arr, idx_code, stmt.line)};")
             # Static entry check for a literal L.
             if _is_intlit(lexpr) and elo <= lexpr.value:
                 continue
         else:
             guard = (f"if (({e_val}) > ({l_code}) && ({e_val}) {cmp} ({arr}).len) "
-                     f"{FAIL_MSG};")
+                     f"{_oob_fail(arr, idx_code, stmt.line)};")
         triples.append(([id(u) for u in uses], guard))
     return triples
 
@@ -1142,7 +1153,7 @@ def _try_h2(stmt, env):
                 continue
             g = None
         elif guard_kind == "range":
-            g = _guard_for_bound("range", arr, bound, None, env)
+            g = _guard_for_bound("range", arr, bound, None, env, stmt.line)
             if g in ("FAIL", "NEVER"):
                 continue
             # range(n) guard needs no entry condition: n > len(a)
@@ -1150,7 +1161,7 @@ def _try_h2(stmt, env):
             if bound[0] == "lit" and bound[1] <= 0:
                 continue
         else:  # rangelit with lit/var end
-            g = _guard_for_bound("rangelit", arr, bound, start_lit, env)
+            g = _guard_for_bound("rangelit", arr, bound, start_lit, env, stmt.line)
             if g in ("FAIL", "NEVER"):
                 continue
         uses = _collect_uses(body, arr, lambda ix: _is_var(ix, ctr))
@@ -1302,7 +1313,7 @@ def _try_r1(stmt, stmts, pos, env):
                         s, arr, lambda ix, _idx=idx: _is_var(ix, _idx))
                     ids.extend(id(u) for u in uses)
             if ids:
-                guard = f"if ({wcode} > ({arr}).len) {FAIL_MSG};"
+                guard = f"if ({wcode} > ({arr}).len) {_oob_fail(arr, f'({wcode} - 1)', stmt.line)};"
                 triples.append((ids, guard))
     return triples
 
@@ -1497,7 +1508,7 @@ def _try_r2(ix, env, loops, covered, guards, plain, idx_guards,
     free_vars = [nnode.name] if isinstance(nnode, A.Var) else []
     target = _guard_move_target(loops, arr, free_vars, loop_runs)
     guards.setdefault(id(target), []).append(
-        f"if ({ncode} > ({arr}).len) {FAIL_MSG};")
+        f"if ({ncode} > ({arr}).len) {_oob_fail(arr, f'({ncode} - 1)', ix.line)};")
     plain.add(id(idx))
     return True
 
@@ -1591,9 +1602,10 @@ def _try_r3(ix, env, loops, covered, guards, plain, idx_guards,
             and klo is not None and klo >= 0
             and nhi is not None and ihi < nhi and khi < nhi):
         guard = (f"if ({ihi} * {ncode} + {khi} >= ({arr}).len) "
-                 f"{FAIL_MSG};")
+                 f"{_oob_fail(arr, f'({ihi} * {ncode} + {khi})', ix.line)};")
     else:
-        guard = f"if ({ncode} * {ncode} > ({arr}).len) {FAIL_MSG};"
+        guard = (f"if ({ncode} * {ncode} > ({arr}).len) "
+                 f"{_oob_fail(arr, f'({ncode} * {ncode} - 1)', ix.line)};")
     covered.add(id(ix))
     free_vars = [nnode.name] if isinstance(nnode, A.Var) else []
     target = _guard_move_target(loops, arr, free_vars, loop_runs)
@@ -1618,7 +1630,7 @@ def _try_r5(ix, env, loops, covered, guards, plain, idx_guards,
         return False
     if not _is_array_type(env.type_of(arr)):
         return False
-    guard = f"if ({hi} >= ({arr}).len) {FAIL_MSG};"
+    guard = f"if ({hi} >= ({arr}).len) {_oob_fail(arr, hi, ix.line)};"
     if loops:
         body = loops[-1].body
         if not _array_ok(body, arr):

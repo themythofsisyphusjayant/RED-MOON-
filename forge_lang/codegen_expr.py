@@ -335,7 +335,7 @@ class CodegenExprMixin:
                     self._check_cache[fa_key] = True
                 return (f"({{ {arr_t} {tmp_a} = {arr}; long long {tmp_i} = {idx}; "
                         f"if ({tmp_i} < 0 || {tmp_i} >= {tmp_a}.len) "
-                        f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); "
+                        f"forge_fail_oob_loc(\"array\", {tmp_i}, {tmp_a}.len{self.trap_loc_args(expr.base)}); "
                         f"{tmp_a}.data[{tmp_i}].{expr.field}; }})")
             return f"({arr}).data[{idx}].{expr.field}"
         base = self.gen_expr(expr.base)
@@ -405,7 +405,7 @@ class CodegenExprMixin:
                     return f"forge_str_at_fast({base}, {idx})"
                 if idx_pure:
                     self._check_cache[key] = True
-                return f"forge_str_at({base}, {idx})"
+                return f"forge_str_at_loc({base}, {idx}{self.trap_loc_args(expr)})"
             return f"forge_str_at_fast({base}, {idx})"
         et = self.expr_type(expr)
         base = self.gen_expr(expr.base)
@@ -422,7 +422,7 @@ class CodegenExprMixin:
             # with it (statement expression — see loopproof.py).
             ig = self._fix1_idx_guards.get(id(expr))
             if ig is not None:
-                return f"({{ {ig} {fast}; }})"
+                return f"({{ {self.guard_text(ig)} {fast}; }})"
             return fast
         if self.is_struct_type(et):
             if self._bounds_on_for(expr):
@@ -431,7 +431,7 @@ class CodegenExprMixin:
                     return f"forge_{self.struct_type_name(et)}_get_fast({base}, {idx})"
                 if idx_pure:
                     self._check_cache[key] = True
-                return f"forge_{self.struct_type_name(et)}_get({base}, {idx})"
+                return f"forge_{self.struct_type_name(et)}_get_loc({base}, {idx}{self.trap_loc_args(expr)})"
             return f"forge_{self.struct_type_name(et)}_get_fast({base}, {idx})"
         from .fntypes import is_fn_type
         if self.is_array_type(et) or is_fn_type(et):
@@ -458,7 +458,7 @@ class CodegenExprMixin:
                 # of a KeyError. Found by the own test's q2/q5
                 # reject cases (23 Nov 2026).
                 raise ForgeError(f"unsupported index element type {et}", expr.line, expr.col)
-            return f"{GET_FN[et]}({base}, {idx})"
+            return f"{GET_FN[et]}_loc({base}, {idx}{self.trap_loc_args(expr)})"
         return f"({base}).data[{idx}]"
 
     def _gen_index_checked_bounds(self, expr, base, idx, idx_pure):
@@ -474,7 +474,7 @@ class CodegenExprMixin:
                 self._check_cache[key] = True
             return (f"({{ {arr_t} {tmp_a} = {base}; long long {tmp_i} = {idx}; "
                     f"if ({tmp_i} < 0 || {tmp_i} >= {tmp_a}.len) "
-                    f"forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); "
+                    f"forge_fail_oob_loc(\"array\", {tmp_i}, {tmp_a}.len{self.trap_loc_args(expr)}); "
                     f"{tmp_a}.data[{tmp_i}]; }})")
         return f"({base}).data[{idx}]"
 
@@ -549,7 +549,7 @@ class CodegenExprMixin:
             iv = self._int_interval(expr.expr)
             if iv is not None and iv[0] > self.INT_MIN:
                 return f"(-{code})"
-            return f"forge_neg({code})"
+            return f"forge_neg_loc({code}{self.trap_loc_args(expr)})"
         if expr.op == "-" and is_fixed_int(self.expr_type(expr.expr)) and self.mode == "safe":
             t = self.expr_type(expr.expr)
             code = self.gen_expr(expr.expr)
@@ -559,11 +559,11 @@ class CodegenExprMixin:
                 lo, hi = fixed_range(t)
                 return (f"({{long long {tmp} = -(long long)({code}); "
                         f"if ({tmp} < {lo} || {tmp} > {hi}) "
-                        f"forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); ({ct})({tmp});}})")
+                        f"forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW{self.trap_loc_args(expr)}); ({ct})({tmp});}})")
             tmp = self._fx_temp()
             return (f"({{unsigned long long {tmp} = "
                     f"(unsigned long long)({code}); "
-                    f"if ({tmp} != 0) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); "
+                    f"if ({tmp} != 0) forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW{self.trap_loc_args(expr)}); "
                     f"({ct})(0);}})")
         return f"({expr.op}{self.gen_expr(expr.expr)})"
 
@@ -637,8 +637,9 @@ class CodegenExprMixin:
                 return f"({left} {expr.op} {right})"
             if expr.op in ("+", "-", "*") and self.no_overflow_checks:
                 return f"({left} {expr.op} {right})"
-            checked = {"+": "forge_add", "-": "forge_sub", "*": "forge_mul",
-                       "/": "forge_div", "%": "forge_mod"}
+            checked = {"+": "forge_add_loc", "-": "forge_sub_loc",
+                       "*": "forge_mul_loc", "/": "forge_div_loc",
+                       "%": "forge_mod_loc"}
             if expr.op in checked:
                 if getattr(expr, "_contract_proved", False):
                     return f"({left} {expr.op} {right})"
@@ -651,7 +652,7 @@ class CodegenExprMixin:
                     return f"({left} {expr.op} {right})"
                 if pure:
                     self._check_cache[key] = True
-                return f"{checked[expr.op]}({left}, {right})"
+                return f"{checked[expr.op]}({left}, {right}{self.trap_loc_args(expr)})"
         if expr.op == "<<":
             return f"((int64_t)((uint64_t)({left}) << ((uint64_t)({right}) & 63)))"
         if expr.op == ">>":
@@ -660,7 +661,7 @@ class CodegenExprMixin:
 
     def _gen_bin_op_fixed(self, expr, left, right, ft):
         if self.mode == "safe" and expr.op in ("+", "-", "*", "/", "%", "<<", ">>"):
-            return self.fixed_checked_binop(expr.op, left, right, ft)
+            return self.fixed_checked_binop(expr.op, left, right, ft, expr)
         if expr.op in ("<<", ">>"):
             width = FIXED_WIDTHS[ft]
             mask = width - 1
@@ -716,7 +717,7 @@ class CodegenExprMixin:
                 return (f"({{ ForgeRange {recv} = {recv_code}; long long __forge_l{n} = 0; "
                         f"if ({recv}.end > {recv}.start) {{ "
                         f"unsigned long long __forge_d{n} = (unsigned long long){recv}.end - (unsigned long long){recv}.start; "
-                        f"if (__forge_d{n} > 9223372036854775807ULL) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); "
+                        f"if (__forge_d{n} > 9223372036854775807ULL) forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW{self.trap_loc_args(expr)}); "
                         f"__forge_l{n} = (long long)__forge_d{n}; }} __forge_l{n}; }})")
             return (f"({{ ForgeRange {recv} = {recv_code}; "
                     f"({recv}.end > {recv}.start ? (long long)((unsigned long long){recv}.end - (unsigned long long){recv}.start) : 0); }})")
@@ -726,7 +727,7 @@ class CodegenExprMixin:
                         f"if ({recv}.end > {recv}.start) {{ "
                         f"__int128 __forge_n{n} = (__int128)((unsigned long long){recv}.end - (unsigned long long){recv}.start); "
                         f"__forge_s{n} = __forge_n{n} * ((__int128){recv}.start + (__int128){recv}.end - 1) / 2; "
-                        f"if (__forge_s{n} > 9223372036854775807 || __forge_s{n} < (-9223372036854775807 - 1)) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); }} "
+                        f"if (__forge_s{n} > 9223372036854775807 || __forge_s{n} < (-9223372036854775807 - 1)) forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW{self.trap_loc_args(expr)}); }} "
                         f"(long long)__forge_s{n}; }})")
             return (f"({{ ForgeRange {recv} = {recv_code}; "
                     f"({recv}.end > {recv}.start ? (long long)(((__int128)((unsigned long long){recv}.end - (unsigned long long){recv}.start)) * ((__int128){recv}.start + (__int128){recv}.end - 1) / 2) : 0); }})")
@@ -1433,12 +1434,14 @@ class CodegenExprMixin:
 
 
     def _gen_call_parse_float(self, expr):
-        return self._builtin_call(expr, ["forge_parse_float(", ")"],
+        return self._builtin_call(
+            expr, ["forge_parse_float_loc(", f"{self.trap_loc_args(expr)})"],
                                   [self.gen_expr(expr.args[0])])
 
 
     def _gen_call_parse_int(self, expr):
-        return self._builtin_call(expr, ["forge_parse_int(", ")"],
+        return self._builtin_call(
+            expr, ["forge_parse_int_loc(", f"{self.trap_loc_args(expr)})"],
                                   [self.gen_expr(expr.args[0])])
 
 

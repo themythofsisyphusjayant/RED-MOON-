@@ -2939,6 +2939,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             walkable.append(fn)
         self.error_sets = {}
         self.value_sets = {}
+        self._es_callees_by_fn = {}
         callers = {}  # callee name -> set of caller names
         worklist = deque([fn.name for fn in walkable])
         in_worklist = set(worklist)
@@ -2953,6 +2954,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 break
             fn = self._es_fn_table[name]
             err, val, callees = self._es_walk_fn(fn, verdicts=False)
+            self._es_callees_by_fn.setdefault(name, set()).update(callees)
             for callee in callees:
                 callers.setdefault(callee, set()).add(name)
             grew = False
@@ -2989,8 +2991,88 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         for fn in walkable:
             if fn.name in pending_fns:
                 self._es_walk_fn(fn, verdicts=True)
+        self._check_fails_clauses(walkable)
         if self.dump_error_sets:
             self._es_dump()
+
+    def _fails_witness_chain(self, start, variant):
+        """Caller chain from `start` down to a function whose
+        own body can produce `variant` (no callee summary
+        contains it), following callee summaries that contain
+        the variant. Callees are visited in name order so the
+        Python and hosted checkers print the same chain."""
+        def contains(name):
+            entry = self.error_sets.get(name)
+            if entry is None:
+                # A callee with no error summary (extern /
+                # generic / unknown) widens to TOP.
+                fn = self._es_fn_table.get(name)
+                return fn is None or fn.is_extern or fn.body is None \
+                    or bool(getattr(fn, "type_params", None))
+            return entry[1] is None or variant in entry[1]
+        chain = [start]
+        seen = {start}
+        cur = start
+        while True:
+            nxt = None
+            for callee in sorted(self._es_callees_by_fn.get(cur, ())):
+                if callee not in seen and contains(callee):
+                    nxt = callee
+                    break
+            if nxt is None:
+                return chain
+            chain.append(nxt)
+            seen.add(nxt)
+            cur = nxt
+
+    def _check_fails_clauses(self, walkable):
+        """Typed fails: a declared `fails { ... }` set must be
+        a superset of the inferred error set. Runs after the
+        fixpoint, so a new leaf failure flags every transitive
+        caller that declared a set not covering it; the error
+        names the first undeclared variant (enum order) and a
+        witness caller chain to its origin. Erased at runtime.
+        Generic templates are not walkable, so their fails
+        clause is checked on each concrete instantiation."""
+        for fn in walkable:
+            declared = getattr(fn, "fails", None)
+            if declared is None:
+                continue
+            rp = self._es_result_parts(fn.ret)
+            if rp is None:
+                raise ForgeError(
+                    f"fails clause on '{fn.name}' needs a "
+                    f"Result<T, E> return type (got '{fn.ret}')",
+                    fn.line, fn.col)
+            _t, err_t = rp
+            base = self._es_enum_base(err_t)
+            if base is None:
+                raise ForgeError(
+                    f"fails clause on '{fn.name}' needs "
+                    f"Result<T, E> with E an enum (got '{fn.ret}')",
+                    fn.line, fn.col)
+            variants = self.enums.get(base, [])
+            for v in declared:
+                if v not in variants:
+                    raise ForgeError(
+                        f"fails clause on '{fn.name}' names '{v}', "
+                        f"which is not a variant of {base}",
+                        fn.line, fn.col)
+            entry = self.error_sets.get(fn.name)
+            members = entry[1] if entry is not None else None
+            inferred = set(variants) if members is None else set(members)
+            missing = [v for v in variants
+                       if v in inferred and v not in declared]
+            if missing:
+                chain = self._fails_witness_chain(fn.name, missing[0])
+                raise ForgeError(
+                    f"fails clause on '{fn.name}' does not declare "
+                    f"'{missing[0]}' (inferred error set "
+                    f"{self._es_format_set(base, members)} is not "
+                    f"covered by fails "
+                    f"{{{', '.join(declared)}}}; witness: "
+                    f"{' -> '.join(chain)})",
+                    fn.line, fn.col)
 
     def _es_format_set(self, enum, members):
         if members is None:

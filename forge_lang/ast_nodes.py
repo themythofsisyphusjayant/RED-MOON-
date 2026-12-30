@@ -140,6 +140,13 @@ class FuncDef:
     # file_effect.
     capabilities: object = None
     file_capabilities: object = None
+    # Typed fails: the declared error-variant set of a
+    # `fails { Variant, ... }` clause (a list of variant
+    # names in written order, [] for `fails {}`) or None.
+    # Last field so positional construction keeps working.
+    # Checked against the inferred error set (checker
+    # _check_fails_clauses); erased at runtime.
+    fails: object = None
 
 
 @dataclass

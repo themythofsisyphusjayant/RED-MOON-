@@ -1391,7 +1391,15 @@ fn fix1_array_ok(mut body: Node, arr: str) -> bool {
 // bound_kind: 0 = len(a) (no guard), 1 = literal, 2 = var.
 // Returns "" (no guard), "FAIL", or "NEVER" (loop never runs —
 // record no proof at all), or the guard line.
-fn fix1_guard_bound(arr: str, bound_kind: int, bound_val: int, bound_name: str, entry_lit: int, entry_has: bool, env: Fix1Env) -> str {
+// Trap locations: a hoisted guard traps with the index it
+// proves out of range, the array length, and the loop/use
+// line; codegen fills the file placeholder with the
+// defining file's basename (loopproof.py _oob_fail).
+fn fix1_oob_fail(arr: str, index_code: str, line: int) -> str {
+    return "forge_fail_oob_loc(\"array\", " + index_code + ", (" + arr + ").len, \"__FORGE_TRAP_FILE__\", " + qasida_itoa(line) + ")";
+}
+
+fn fix1_guard_bound(arr: str, bound_kind: int, bound_val: int, bound_name: str, entry_lit: int, entry_has: bool, env: Fix1Env, line: int) -> str {
     if bound_kind == 0 {
         return "";
     }
@@ -1406,7 +1414,7 @@ fn fix1_guard_bound(arr: str, bound_kind: int, bound_val: int, bound_name: str, 
         if entry_has && entry_lit >= bound_val {
             return "NEVER";
         }
-        return "if (" + qasida_itoa(bound_val) + " > (" + arr + ").len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);";
+        return "if (" + qasida_itoa(bound_val) + " > (" + arr + ").len) " + fix1_oob_fail(arr, qasida_itoa(bound_val - 1), line) + ";";
     }
     if sized >= 0 {
         let iv: [int] = fix1_env_interval(env, bound_name);
@@ -1418,9 +1426,9 @@ fn fix1_guard_bound(arr: str, bound_kind: int, bound_val: int, bound_name: str, 
         }
     }
     if entry_has {
-        return "if (" + qasida_itoa(entry_lit) + " < " + bound_name + " && " + bound_name + " > (" + arr + ").len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);";
+        return "if (" + qasida_itoa(entry_lit) + " < " + bound_name + " && " + bound_name + " > (" + arr + ").len) " + fix1_oob_fail(arr, "(" + bound_name + " - 1)", line) + ";";
     }
-    return "if (" + bound_name + " > (" + arr + ").len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);";
+    return "if (" + bound_name + " > (" + arr + ").len) " + fix1_oob_fail(arr, "(" + bound_name + " - 1)", line) + ";";
 }
 
 // Nearest preceding write of `name` before stmts[pos] in the same
@@ -1513,7 +1521,7 @@ fn fix1_try_h1(mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, mut re
                     ok = false;
                 }
             } else {
-                guard = fix1_guard_bound(arr, bound_kind, bound_val, bound_name, entry_lit, true, env);
+                guard = fix1_guard_bound(arr, bound_kind, bound_val, bound_name, entry_lit, true, env, stmt.line);
                 if guard == "FAIL" || guard == "NEVER" {
                     ok = false;
                 }
@@ -1626,11 +1634,15 @@ fn fix1_try_h1d(mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, mut r
                 if len(uses_k.lines) > 0 {
                     cmp = ">=";
                 }
+                let mut idx_code: str = "(" + e_val + " - 1)";
+                if len(uses_k.lines) > 0 {
+                    idx_code = e_val;
+                }
                 let mut guard: str = "";
                 if singleton {
-                    guard = "if (" + e_val + " > (" + l_code + ") && " + e_val + " " + cmp + " (" + arr + ").len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);";
+                    guard = "if (" + e_val + " > (" + l_code + ") && " + e_val + " " + cmp + " (" + arr + ").len) " + fix1_oob_fail(arr, idx_code, stmt.line) + ";";
                 } else {
-                    guard = "if ((" + e_val + ") > (" + l_code + ") && (" + e_val + ") " + cmp + " (" + arr + ").len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);";
+                    guard = "if ((" + e_val + ") > (" + l_code + ") && (" + e_val + ") " + cmp + " (" + arr + ").len) " + fix1_oob_fail(arr, idx_code, stmt.line) + ";";
                 }
                 let mut skip: bool = false;
                 if singleton && lexpr.kind == 25 && eiv[1] <= lexpr.ival {
@@ -1721,7 +1733,7 @@ fn fix1_try_h2(mut stmt: Node, env: Fix1Env, mut res0: Fix1Res) -> Fix1Res {
                     ok = false;
                 }
             } else if guard_kind == 0 {
-                guard = fix1_guard_bound(arr, bound_kind, bound_val, bound_name, 0, false, env);
+                guard = fix1_guard_bound(arr, bound_kind, bound_val, bound_name, 0, false, env, stmt.line);
                 if guard == "FAIL" || guard == "NEVER" {
                     ok = false;
                 }
@@ -1729,7 +1741,7 @@ fn fix1_try_h2(mut stmt: Node, env: Fix1Env, mut res0: Fix1Res) -> Fix1Res {
                     ok = false;
                 }
             } else {
-                guard = fix1_guard_bound(arr, bound_kind, bound_val, bound_name, start_lit, true, env);
+                guard = fix1_guard_bound(arr, bound_kind, bound_val, bound_name, start_lit, true, env, stmt.line);
                 if guard == "FAIL" || guard == "NEVER" {
                     ok = false;
                 }
@@ -2317,7 +2329,7 @@ fn fix1_try_r1_var(mut stmt: Node, mut stmts: [Node], pos: int, env: Fix1Env, mu
             ui = ui + 1;
         }
         if len(cover_lines) > 0 {
-            let guard: str = "if (" + wcode + " > (" + arr + ").len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);";
+            let guard: str = "if (" + wcode + " > (" + arr + ").len) " + fix1_oob_fail(arr, "(" + wcode + " - 1)", stmt.line) + ";";
             res = fix1_res_add_guard(res, stmt.line, stmt.col, guard);
             let mut ci: int = 0;
             while ci < len(cover_lines) {
@@ -2594,7 +2606,7 @@ fn fix1_try_r2(mut ix: Node, env: Fix1Env, mut loops: [Node], mut res0: Fix1Res)
         return res;
     }
     let ncode: str = fix1_c_expr(idx.kids[1]);
-    let guard: str = "if (" + ncode + " > (" + arr + ").len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);";
+    let guard: str = "if (" + ncode + " > (" + arr + ").len) " + fix1_oob_fail(arr, "(" + ncode + " - 1)", ix.line) + ";";
     // Fix 2 (b): record the guard on the move target (outermost
     // provably-running, invariant ancestor), not unconditionally
     // on the innermost loop.
@@ -2701,9 +2713,9 @@ fn fix1_try_r3(mut ix: Node, env: Fix1Env, mut loops: [Node], mut res0: Fix1Res)
             nhi_known = true;
         }
     }
-    let mut guard: str = "if (" + ncode + " * " + ncode + " > (" + arr + ").len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);";
+    let mut guard: str = "if (" + ncode + " * " + ncode + " > (" + arr + ").len) " + fix1_oob_fail(arr, "(" + ncode + " * " + ncode + " - 1)", ix.line) + ";";
     if nhi_known && iiv[0] == 1 && iiv[1] >= 0 && iiv[2] == 1 && kiv[0] == 1 && kiv[1] >= 0 && kiv[2] == 1 && iiv[3] < nhi2 && kiv[3] < nhi2 {
-        guard = "if (" + qasida_itoa(iiv[3]) + " * " + ncode + " + " + qasida_itoa(kiv[3]) + " >= (" + arr + ").len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);";
+        guard = "if (" + qasida_itoa(iiv[3]) + " * " + ncode + " + " + qasida_itoa(kiv[3]) + " >= (" + arr + ").len) " + fix1_oob_fail(arr, "(" + qasida_itoa(iiv[3]) + " * " + ncode + " + " + qasida_itoa(kiv[3]) + ")", ix.line) + ";";
     }
     // Fix 2 (b): record the guard on the move target.
     let mut free_vars: [str] = [];
@@ -2731,7 +2743,7 @@ fn fix1_try_r5(ix: Node, env: Fix1Env, mut loops: [Node], mut res0: Fix1Res) -> 
     if !fix1_is_array_type(fix1_env_type(env, arr)) {
         return res;
     }
-    let guard: str = "if (" + qasida_itoa(iv[3]) + " >= (" + arr + ").len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);";
+    let guard: str = "if (" + qasida_itoa(iv[3]) + " >= (" + arr + ").len) " + fix1_oob_fail(arr, qasida_itoa(iv[3]), ix.line) + ";";
     if len(loops) > 0 {
         let loopn: Node = loops[len(loops) - 1];
         let body: Node = loopn.kids[1];

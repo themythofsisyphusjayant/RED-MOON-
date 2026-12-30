@@ -303,6 +303,46 @@ static int64_t forge_mod(int64_t a, int64_t b) {
     if (a == (-9223372036854775807LL - 1) && b == -1) return 0;
     return a % b;
 }
+/* Trap locations: the freestanding crash dump has no
+   file:line channel, so the _loc variants keep the message
+   and code and drop the location (native prints it). */
+static void forge_fail_loc(const char *msg, int code, const char *file, int line) {
+    (void)file; (void)line;
+    forge_fail(msg, code);
+}
+static void forge_fail_oob_loc(const char *kind, long long index, long long len, const char *file, int line) {
+    (void)index; (void)len; (void)file; (void)line;
+    forge_fail(kind[0] == 's' ? "string index out of bounds" : "array index out of bounds", FORGE_FAIL_BOUNDS);
+}
+static int64_t forge_add_loc(int64_t a, int64_t b, const char *file, int line) {
+    int64_t r;
+    if (__builtin_add_overflow(a, b, &r)) forge_fail_loc("integer overflow", FORGE_FAIL_OVERFLOW, file, line);
+    return r;
+}
+static int64_t forge_sub_loc(int64_t a, int64_t b, const char *file, int line) {
+    int64_t r;
+    if (__builtin_sub_overflow(a, b, &r)) forge_fail_loc("integer overflow", FORGE_FAIL_OVERFLOW, file, line);
+    return r;
+}
+static int64_t forge_mul_loc(int64_t a, int64_t b, const char *file, int line) {
+    int64_t r;
+    if (__builtin_mul_overflow(a, b, &r)) forge_fail_loc("integer overflow", FORGE_FAIL_OVERFLOW, file, line);
+    return r;
+}
+static int64_t forge_neg_loc(int64_t a, const char *file, int line) {
+    if (a == (-9223372036854775807LL - 1)) forge_fail_loc("integer overflow", FORGE_FAIL_OVERFLOW, file, line);
+    return -a;
+}
+static int64_t forge_div_loc(int64_t a, int64_t b, const char *file, int line) {
+    if (b == 0) forge_fail_loc("division by zero", FORGE_FAIL_DIVZERO, file, line);
+    if (a == (-9223372036854775807LL - 1) && b == -1) forge_fail_loc("integer overflow", FORGE_FAIL_OVERFLOW, file, line);
+    return a / b;
+}
+static int64_t forge_mod_loc(int64_t a, int64_t b, const char *file, int line) {
+    if (b == 0) forge_fail_loc("division by zero", FORGE_FAIL_DIVZERO, file, line);
+    if (a == (-9223372036854775807LL - 1) && b == -1) return 0;
+    return a % b;
+}
 static int64_t forge_peek32(int64_t addr) {
     return (int64_t)(*(volatile uint32_t *)(uintptr_t)addr);
 }

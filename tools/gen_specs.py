@@ -164,6 +164,7 @@ def collect(stdlib_dir=STDLIB_DIR):
                     is not None
                     or getattr(fn, "capabilities", None)
                     is not None
+                    or getattr(fn, "fails", None) is not None
                     or getattr(fn, "file_capabilities", None)
                     is not None):
                 entries.append((name, fn))
@@ -256,6 +257,10 @@ def render(entries, stdlib_dir=STDLIB_DIR, struct_entries=None):
             else:
                 shown = "none"
             lines.append(f"    capabilities {shown}")
+        if getattr(fn, "fails", None) is not None:
+            shown = ", ".join(fn.fails)
+            lines.append(f"    fails {{ {shown} }}" if shown
+                         else "    fails {}")
         if getattr(fn, "assurance", None) is not None:
             lines.append(f"    assurance {fn.assurance}")
         lines.append("```\n")

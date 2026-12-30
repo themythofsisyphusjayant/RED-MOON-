@@ -1886,6 +1886,50 @@ fn cg_contract_basename(path: str) -> str {
     return path;
 }
 
+// Trap locations: `, "file", line` arguments for the runtime
+// _loc trap variants (codegen.py trap_loc_args). The file is
+// the defining file's basename so both compilers emit
+// byte-identical C.
+fn cg_trap_loc_args(g: HCodegen, line: int) -> str {
+    return ", " + cg_c_str_literal(cg_contract_basename(g.current_file), false) + ", " + qasida_itoa(line);
+}
+
+// Trap locations: fill a loopproof guard's file placeholder
+// with the defining file's basename, C-escaped
+// (codegen.py guard_text).
+fn cg_guard_text_base(text: str, base: str) -> str {
+    let mut esc: str = "";
+    let mut i: int = 0;
+    while i < len(base) {
+        let ch: str = substr(base, i, 1);
+        if ch == "\\" {
+            esc = esc + "\\\\";
+        } else if ch == "\"" {
+            esc = esc + "\\\"";
+        } else {
+            esc = esc + ch;
+        }
+        i = i + 1;
+    }
+    let needle: str = "__FORGE_TRAP_FILE__";
+    let mut out: str = "";
+    let mut j: int = 0;
+    while j < len(text) {
+        if j + len(needle) <= len(text) && substr(text, j, len(needle)) == needle {
+            out = out + esc;
+            j = j + len(needle);
+        } else {
+            out = out + substr(text, j, 1);
+            j = j + 1;
+        }
+    }
+    return out;
+}
+
+fn cg_guard_text(g: HCodegen, text: str) -> str {
+    return cg_guard_text_base(text, cg_contract_basename(g.current_file));
+}
+
 // Hidden blame-site argument for a direct call to a requires
 // function, or "" when the callee has no requires. NULL when
 // the prover discharged this call site (has_nul tag).
@@ -5666,9 +5710,9 @@ fn cg_enum_has_payload(g: HCodegen, ename: str) -> bool {
 // A helper (not inline): the helper takes no HCodegen, so its
 // frame is 80 B, while inlining the wrap at the three sites cost
 // cg_gen_expr +5,424 B of frame (measured -fstack-usage, B2v2).
-fn cg_fix1_idx_wrap(e: Node, fast: str, no_bounds_checks: bool) -> str {
+fn cg_fix1_idx_wrap(e: Node, fast: str, no_bounds_checks: bool, file_base: str) -> str {
     if e.has_nul && e.sval != "" && !no_bounds_checks {
-        return "({ " + e.sval + " " + fast + "; })";
+        return "({ " + cg_guard_text_base(e.sval, file_base) + " " + fast + "; })";
     }
     return fast;
 }
@@ -5700,7 +5744,7 @@ fn cg_index_fresh_wrap(mut g0: HCodegen, mut e: Node) -> CGExpr {
         if g.no_bounds_checks || e.has_nul {
             read = "forge_str_at_fast(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
         } else {
-            read = "forge_str_at(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
+            read = "forge_str_at_loc(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + cg_trap_loc_args(g, e.line) + ")";
         }
         return CGExpr { g: g, code: "({ char * __forge_base" + qasida_itoa(n) + " = " + bout.code + "; long long __forge_idx" + qasida_itoa(n) + " = " + iout.code + "; char * __forge_elem" + qasida_itoa(n) + " = " + read + "; forge_free_str(__forge_base" + qasida_itoa(n) + "); __forge_elem" + qasida_itoa(n) + "; })" };
     }
@@ -5716,7 +5760,7 @@ fn cg_index_fresh_wrap(mut g0: HCodegen, mut e: Node) -> CGExpr {
         if g.no_bounds_checks || e.has_nul {
             read = "forge_" + sname + "_get_fast(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
         } else {
-            read = "forge_" + sname + "_get(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
+            read = "forge_" + sname + "_get_loc(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + cg_trap_loc_args(g, e.line) + ")";
         }
         return CGExpr { g: g, code: "({ " + arr_t + " __forge_base" + qasida_itoa(n) + " = " + bout.code + "; long long __forge_idx" + qasida_itoa(n) + " = " + iout.code + "; " + cg_c_type(g, et) + " __forge_elem" + qasida_itoa(n) + " = " + read + "; " + free_base + " __forge_elem" + qasida_itoa(n) + "; })" };
     }
@@ -5724,7 +5768,7 @@ fn cg_index_fresh_wrap(mut g0: HCodegen, mut e: Node) -> CGExpr {
     // array/fn branches) + own step for owned element types.
     let mut check: str = "";
     if !g.no_bounds_checks && !e.has_nul {
-        check = "if (__forge_idx" + qasida_itoa(n) + " < 0 || __forge_idx" + qasida_itoa(n) + " >= __forge_base" + qasida_itoa(n) + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); ";
+        check = "if (__forge_idx" + qasida_itoa(n) + " < 0 || __forge_idx" + qasida_itoa(n) + " >= __forge_base" + qasida_itoa(n) + ".len) forge_fail_oob_loc(\"array\", __forge_idx" + qasida_itoa(n) + ", __forge_base" + qasida_itoa(n) + ".len" + cg_trap_loc_args(g, e.line) + "); ";
     }
     let elem_c: str = cg_c_type(g, et);
     let mut read: str = "";
@@ -5751,11 +5795,11 @@ fn cg_index_fresh_wrap(mut g0: HCodegen, mut e: Node) -> CGExpr {
         // Scalar element (int/float/bool — arrays of fixed ints
         // are checker-rejected, so GET_FN always has an entry).
         if et == "int" {
-            read = "forge_int_get(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
+            read = "forge_int_get_loc(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + cg_trap_loc_args(g, e.line) + ")";
         } else if et == "float" {
-            read = "forge_float_get(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
+            read = "forge_float_get_loc(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + cg_trap_loc_args(g, e.line) + ")";
         } else {
-            read = "forge_bool_get(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + ")";
+            read = "forge_bool_get_loc(__forge_base" + qasida_itoa(n) + ", __forge_idx" + qasida_itoa(n) + cg_trap_loc_args(g, e.line) + ")";
         }
     } else {
         read = "__forge_base" + qasida_itoa(n) + ".data[__forge_idx" + qasida_itoa(n) + "]";
@@ -5974,7 +6018,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             if e.has_nul || (iv[0] == 1 && iv[1] > cg_int_min()) {
                 return CGExpr { g: g, code: "(-" + inner.code + ")" };
             }
-            return CGExpr { g: g, code: "forge_neg(" + inner.code + ")" };
+            return CGExpr { g: g, code: "forge_neg_loc(" + inner.code + cg_trap_loc_args(g, e.line) + ")" };
         }
         if e.name == "-" && cg_is_fixed_int(cg_expr_type(g, e.kids[0])) {
             // Unary minus on a fixed-width int (codegen.py:3913,
@@ -5989,9 +6033,9 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             let tn: str = tmp.code;
             if starts_with(t, "i") {
                 let tr: [str] = cg_fixed_range_str(t);
-                return CGExpr { g: g, code: "({long long " + tn + " = -(long long)(" + inner.code + "); if (" + tn + " < " + tr[0] + " || " + tn + " > " + tr[1] + ") forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); (" + cg_c_type(g, t) + ")(" + tn + ");})" };
+                return CGExpr { g: g, code: "({long long " + tn + " = -(long long)(" + inner.code + "); if (" + tn + " < " + tr[0] + " || " + tn + " > " + tr[1] + ") forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW" + cg_trap_loc_args(g, e.line) + "); (" + cg_c_type(g, t) + ")(" + tn + ");})" };
             }
-            return CGExpr { g: g, code: "({unsigned long long " + tn + " = (unsigned long long)(" + inner.code + "); if (" + tn + " != 0) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); (" + cg_c_type(g, t) + ")(0);})" };
+            return CGExpr { g: g, code: "({unsigned long long " + tn + " = (unsigned long long)(" + inner.code + "); if (" + tn + " != 0) forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW" + cg_trap_loc_args(g, e.line) + "); (" + cg_c_type(g, t) + ")(0);})" };
         }
         let inner: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = inner.g;
@@ -6059,7 +6103,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
                 let ta: str = "__forge_fa" + qasida_itoa(n);
                 let ti: str = "__forge_fi" + qasida_itoa(n);
                 let at: str = cg_c_type(g, arr_t);
-                let code: str = "({ " + at + " " + ta + " = " + aout.code + "; long long " + ti + " = " + iout.code + "; if (" + ti + " < 0 || " + ti + " >= " + ta + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); " + ta + ".data[" + ti + "]" + suffix111 + "; })";
+                let code: str = "({ " + at + " " + ta + " = " + aout.code + "; long long " + ti + " = " + iout.code + "; if (" + ti + " < 0 || " + ti + " >= " + ta + ".len) forge_fail_oob_loc(\"array\", " + ti + ", " + ta + ".len" + cg_trap_loc_args(g, idxnode.line) + "); " + ta + ".data[" + ti + "]" + suffix111 + "; })";
                 return CGExpr { g: g, code: code };
             }
         }
@@ -6107,7 +6151,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             if g.no_bounds_checks || e.has_nul {
                 return CGExpr { g: g, code: "forge_str_at_fast(" + bout.code + ", " + iout.code + ")" };
             }
-            return CGExpr { g: g, code: "forge_str_at(" + bout.code + ", " + iout.code + ")" };
+            return CGExpr { g: g, code: "forge_str_at_loc(" + bout.code + ", " + iout.code + cg_trap_loc_args(g, e.line) + ")" };
         }
         if cg_is_struct_type(g, et) {
             // Struct array element read: forge_<Struct>_get, or
@@ -6129,9 +6173,9 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             // Fix 1 B1: a loop-proof-covered read takes it too.
             // Fix 1 B2: a straight-line R5 guard wraps it.
             if g.no_bounds_checks || e.has_nul {
-                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "forge_" + sname + "_get_fast(" + bout.code + ", " + iout.code + ")", g.no_bounds_checks) };
+                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "forge_" + sname + "_get_fast(" + bout.code + ", " + iout.code + ")", g.no_bounds_checks, cg_contract_basename(g.current_file)) };
             }
-            return CGExpr { g: g, code: "forge_" + sname + "_get(" + bout.code + ", " + iout.code + ")" };
+            return CGExpr { g: g, code: "forge_" + sname + "_get_loc(" + bout.code + ", " + iout.code + cg_trap_loc_args(g, e.line) + ")" };
         }
         if cg_is_array_type(g, et) {
             let idx_pure: bool = !cg_subtree_has_call(g, e.kids[0]) && !cg_subtree_has_call(g, e.kids[1]);
@@ -6149,7 +6193,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             // Python on programs with covered nested-array reads).
             // Fix 1 B2: a straight-line R5 guard wraps it.
             if g.no_bounds_checks || e.has_nul {
-                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks) };
+                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks, cg_contract_basename(g.current_file)) };
             }
             let arr_t: str = cg_c_type(g, base_t);
             let n: int = g.arr_counter;
@@ -6159,7 +6203,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             if idx_pure {
                 g = cg_cache_add(g, key);
             }
-            let code: str = "({ " + arr_t + " " + ta + " = " + bout.code + "; long long " + ti + " = " + iout.code + "; if (" + ti + " < 0 || " + ti + " >= " + ta + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); " + ta + ".data[" + ti + "]; })";
+            let code: str = "({ " + arr_t + " " + ta + " = " + bout.code + "; long long " + ti + " = " + iout.code + "; if (" + ti + " < 0 || " + ti + " >= " + ta + ".len) forge_fail_oob_loc(\"array\", " + ti + ", " + ta + ".len" + cg_trap_loc_args(g, e.line) + "); " + ta + ".data[" + ti + "]; })";
             return CGExpr { g: g, code: code };
         }
         if is_fn_type(et) {
@@ -6173,7 +6217,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
                 return CGExpr { g: g, code: "(" + bout.code + ").data[" + iout.code + "]" };
             }
             if g.no_bounds_checks || e.has_nul {
-                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks) };
+                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks, cg_contract_basename(g.current_file)) };
             }
             let arr_t: str = cg_c_type(g, base_t);
             let n: int = g.arr_counter;
@@ -6183,7 +6227,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             if idx_pure {
                 g = cg_cache_add(g, key);
             }
-            let code: str = "({ " + arr_t + " " + ta + " = " + bout.code + "; long long " + ti + " = " + iout.code + "; if (" + ti + " < 0 || " + ti + " >= " + ta + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS); " + ta + ".data[" + ti + "]; })";
+            let code: str = "({ " + arr_t + " " + ta + " = " + bout.code + "; long long " + ti + " = " + iout.code + "; if (" + ti + " < 0 || " + ti + " >= " + ta + ".len) forge_fail_oob_loc(\"array\", " + ti + ", " + ta + ".len" + cg_trap_loc_args(g, e.line) + "); " + ta + ".data[" + ti + "]; })";
             return CGExpr { g: g, code: code };
         }
         // Scalar element (codegen.py:3800): a pure repeat in this
@@ -6207,19 +6251,19 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
         // Fix 1 B1: a loop-proof-covered read does too.
         // Fix 1 B2: a straight-line R5 guard wraps it.
         if g.no_bounds_checks || e.has_nul {
-            return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks) };
+            return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks, cg_contract_basename(g.current_file)) };
         }
         if et == "int" {
-            return CGExpr { g: g, code: "forge_int_get(" + bout.code + ", " + iout.code + ")" };
+            return CGExpr { g: g, code: "forge_int_get_loc(" + bout.code + ", " + iout.code + cg_trap_loc_args(g, e.line) + ")" };
         }
         if et == "float" {
-            return CGExpr { g: g, code: "forge_float_get(" + bout.code + ", " + iout.code + ")" };
+            return CGExpr { g: g, code: "forge_float_get_loc(" + bout.code + ", " + iout.code + cg_trap_loc_args(g, e.line) + ")" };
         }
         if et == "bool" {
-            return CGExpr { g: g, code: "forge_bool_get(" + bout.code + ", " + iout.code + ")" };
+            return CGExpr { g: g, code: "forge_bool_get_loc(" + bout.code + ", " + iout.code + cg_trap_loc_args(g, e.line) + ")" };
         }
         if et == "str" {
-            return CGExpr { g: g, code: "forge_str_get(" + bout.code + ", " + iout.code + ")" };
+            return CGExpr { g: g, code: "forge_str_get_loc(" + bout.code + ", " + iout.code + cg_trap_loc_args(g, e.line) + ")" };
         }
         fail("unsupported index element type " + et);
         return CGExpr { g: g, code: "" };
@@ -6517,7 +6561,7 @@ fn cg_fixed_unsigned_c_type(t: str) -> str {
 
 // fixed_checked_binop (codegen.py:1287): safe-mode checked
 // BinOp on a fixed-width integer type.
-fn cg_fixed_checked_binop(mut g0: HCodegen, op: str, left_code: str, right_code: str, t: str) -> CGExpr {
+fn cg_fixed_checked_binop(mut g0: HCodegen, op: str, left_code: str, right_code: str, t: str, line: int) -> CGExpr {
     let mut g: HCodegen = g0;
     let ct: str = cg_c_type(g, t);
     let is_signed: bool = t == "i8" || t == "i16" || t == "i32";
@@ -6533,7 +6577,7 @@ fn cg_fixed_checked_binop(mut g0: HCodegen, op: str, left_code: str, right_code:
             let tmp: CGExpr = cg_fx_temp(g);
             g = tmp.g;
             let tn: str = tmp.code;
-            return CGExpr { g: g, code: "({unsigned long long " + tn + "; if (" + builtin + "((unsigned long long)(" + left_code + "), (unsigned long long)(" + right_code + "), &" + tn + ")) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); " + tn + ";})" };
+            return CGExpr { g: g, code: "({unsigned long long " + tn + "; if (" + builtin + "((unsigned long long)(" + left_code + "), (unsigned long long)(" + right_code + "), &" + tn + ")) forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW" + cg_trap_loc_args(g, line) + "); " + tn + ";})" };
         }
         let mut w: str = "unsigned long long";
         if is_signed {
@@ -6543,7 +6587,7 @@ fn cg_fixed_checked_binop(mut g0: HCodegen, op: str, left_code: str, right_code:
         g = tmp.g;
         let tn: str = tmp.code;
         let tr: [str] = cg_fixed_range_str(t);
-        return CGExpr { g: g, code: "({" + w + " " + tn + " = (" + w + ")(" + left_code + ") " + op + " (" + w + ")(" + right_code + "); if (" + tn + " < " + tr[0] + " || " + tn + " > " + tr[1] + ") forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); (" + ct + ")(" + tn + ");})" };
+        return CGExpr { g: g, code: "({" + w + " " + tn + " = (" + w + ")(" + left_code + ") " + op + " (" + w + ")(" + right_code + "); if (" + tn + " < " + tr[0] + " || " + tn + " > " + tr[1] + ") forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW" + cg_trap_loc_args(g, line) + "); (" + ct + ")(" + tn + ");})" };
     }
     if op == "/" {
         if is_signed {
@@ -6552,11 +6596,11 @@ fn cg_fixed_checked_binop(mut g0: HCodegen, op: str, left_code: str, right_code:
             let nt: CGExpr = cg_fx_temp(g);
             g = nt.g;
             let tr: [str] = cg_fixed_range_str(t);
-            return CGExpr { g: g, code: "({long long " + dt.code + " = (long long)(" + right_code + "); if (" + dt.code + " == 0) forge_fail(\"division by zero\", FORGE_FAIL_DIVZERO); long long " + nt.code + " = (long long)(" + left_code + "); if (" + nt.code + " == " + tr[0] + " && " + dt.code + " == -1) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); (" + ct + ")(" + nt.code + " / " + dt.code + ");})" };
+            return CGExpr { g: g, code: "({long long " + dt.code + " = (long long)(" + right_code + "); if (" + dt.code + " == 0) forge_fail_loc(\"division by zero\", FORGE_FAIL_DIVZERO" + cg_trap_loc_args(g, line) + "); long long " + nt.code + " = (long long)(" + left_code + "); if (" + nt.code + " == " + tr[0] + " && " + dt.code + " == -1) forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW" + cg_trap_loc_args(g, line) + "); (" + ct + ")(" + nt.code + " / " + dt.code + ");})" };
         }
         let dt: CGExpr = cg_fx_temp(g);
         g = dt.g;
-        return CGExpr { g: g, code: "({unsigned long long " + dt.code + " = (unsigned long long)(" + right_code + "); if (" + dt.code + " == 0) forge_fail(\"division by zero\", FORGE_FAIL_DIVZERO); (" + ct + ")((unsigned long long)(" + left_code + ") / " + dt.code + ");})" };
+        return CGExpr { g: g, code: "({unsigned long long " + dt.code + " = (unsigned long long)(" + right_code + "); if (" + dt.code + " == 0) forge_fail_loc(\"division by zero\", FORGE_FAIL_DIVZERO" + cg_trap_loc_args(g, line) + "); (" + ct + ")((unsigned long long)(" + left_code + ") / " + dt.code + ");})" };
     }
     if op == "%" {
         let mut w: str = "unsigned long long";
@@ -6565,7 +6609,7 @@ fn cg_fixed_checked_binop(mut g0: HCodegen, op: str, left_code: str, right_code:
         }
         let dt: CGExpr = cg_fx_temp(g);
         g = dt.g;
-        return CGExpr { g: g, code: "({" + w + " " + dt.code + " = (" + w + ")(" + right_code + "); if (" + dt.code + " == 0) forge_fail(\"division by zero\", FORGE_FAIL_DIVZERO); (" + left_code + " % " + right_code + ");})" };
+        return CGExpr { g: g, code: "({" + w + " " + dt.code + " = (" + w + ")(" + right_code + "); if (" + dt.code + " == 0) forge_fail_loc(\"division by zero\", FORGE_FAIL_DIVZERO" + cg_trap_loc_args(g, line) + "); (" + left_code + " % " + right_code + ");})" };
     }
     if op == "<<" || op == ">>" {
         let width: int = cg_fixed_width(t);
@@ -6574,9 +6618,9 @@ fn cg_fixed_checked_binop(mut g0: HCodegen, op: str, left_code: str, right_code:
         let an: str = at.code;
         if op == "<<" {
             let uct: str = cg_fixed_unsigned_c_type(t);
-            return CGExpr { g: g, code: "({long long " + an + " = (long long)(" + right_code + "); if (" + an + " < 0 || " + an + " >= " + qasida_itoa(width) + ") forge_fail(\"shift count out of range\", FORGE_FAIL_OTHER); (" + ct + ")((" + uct + ")(" + left_code + ") << " + an + ");})" };
+            return CGExpr { g: g, code: "({long long " + an + " = (long long)(" + right_code + "); if (" + an + " < 0 || " + an + " >= " + qasida_itoa(width) + ") forge_fail_loc(\"shift count out of range\", FORGE_FAIL_OTHER" + cg_trap_loc_args(g, line) + "); (" + ct + ")((" + uct + ")(" + left_code + ") << " + an + ");})" };
         }
-        return CGExpr { g: g, code: "({long long " + an + " = (long long)(" + right_code + "); if (" + an + " < 0 || " + an + " >= " + qasida_itoa(width) + ") forge_fail(\"shift count out of range\", FORGE_FAIL_OTHER); ((" + left_code + ") >> " + an + ");})" };
+        return CGExpr { g: g, code: "({long long " + an + " = (long long)(" + right_code + "); if (" + an + " < 0 || " + an + " >= " + qasida_itoa(width) + ") forge_fail_loc(\"shift count out of range\", FORGE_FAIL_OTHER" + cg_trap_loc_args(g, line) + "); ((" + left_code + ") >> " + an + ");})" };
     }
     fail("no checked form for '" + op + "' on " + t);
     return CGExpr { g: g, code: "" };
@@ -6642,7 +6686,7 @@ fn cg_str_index_cmp(mut g0: HCodegen, mut e: Node) -> CGExpr {
         // Fix 1 B0: --no-bounds-checks skips the inline check.
         // Contracts v1: a contract-proved index skips it too.
         if !g.no_bounds_checks && !node0.has_nul {
-            decls = decls + "long long " + tn + " = (long long)strlen(" + ts + "); if (" + ti + " < 0 || " + ti + " >= " + tn + ") forge_fail(\"string index out of bounds\", FORGE_FAIL_BOUNDS); ";
+            decls = decls + "long long " + tn + " = (long long)strlen(" + ts + "); if (" + ti + " < 0 || " + ti + " >= " + tn + ") forge_fail_oob_loc(\"string\", " + ti + ", " + tn + cg_trap_loc_args(g, node0.line) + "); ";
         }
         cmp0 = ts + "[" + ti + "]";
     }
@@ -6659,7 +6703,7 @@ fn cg_str_index_cmp(mut g0: HCodegen, mut e: Node) -> CGExpr {
         decls = decls + "const char *" + ts + " = " + bout.code + "; long long " + ti + " = " + iout.code + "; ";
         // Fix 1 B0: --no-bounds-checks skips the inline check.
         if !g.no_bounds_checks && !node1.has_nul {
-            decls = decls + "long long " + tn + " = (long long)strlen(" + ts + "); if (" + ti + " < 0 || " + ti + " >= " + tn + ") forge_fail(\"string index out of bounds\", FORGE_FAIL_BOUNDS); ";
+            decls = decls + "long long " + tn + " = (long long)strlen(" + ts + "); if (" + ti + " < 0 || " + ti + " >= " + tn + ") forge_fail_oob_loc(\"string\", " + ti + ", " + tn + cg_trap_loc_args(g, node1.line) + "); ";
         }
         cmp1 = ts + "[" + ti + "]";
     }
@@ -6850,10 +6894,10 @@ fn cg_gen_method_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
             return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; long long __forge_x" + qasida_itoa(n) + " = " + aout.code + "; (" + recv + ".start <= __forge_x" + qasida_itoa(n) + " && __forge_x" + qasida_itoa(n) + " < " + recv + ".end); })" };
         }
         if e.name == "len" {
-            return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; long long __forge_l" + qasida_itoa(n) + " = 0; if (" + recv + ".end > " + recv + ".start) { unsigned long long __forge_d" + qasida_itoa(n) + " = (unsigned long long)" + recv + ".end - (unsigned long long)" + recv + ".start; if (__forge_d" + qasida_itoa(n) + " > 9223372036854775807ULL) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); __forge_l" + qasida_itoa(n) + " = (long long)__forge_d" + qasida_itoa(n) + "; } __forge_l" + qasida_itoa(n) + "; })" };
+            return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; long long __forge_l" + qasida_itoa(n) + " = 0; if (" + recv + ".end > " + recv + ".start) { unsigned long long __forge_d" + qasida_itoa(n) + " = (unsigned long long)" + recv + ".end - (unsigned long long)" + recv + ".start; if (__forge_d" + qasida_itoa(n) + " > 9223372036854775807ULL) forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW" + cg_trap_loc_args(g, e.line) + "); __forge_l" + qasida_itoa(n) + " = (long long)__forge_d" + qasida_itoa(n) + "; } __forge_l" + qasida_itoa(n) + "; })" };
         }
         if e.name == "sum" {
-            return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; __int128 __forge_s" + qasida_itoa(n) + " = 0; if (" + recv + ".end > " + recv + ".start) { __int128 __forge_n" + qasida_itoa(n) + " = (__int128)((unsigned long long)" + recv + ".end - (unsigned long long)" + recv + ".start); __forge_s" + qasida_itoa(n) + " = __forge_n" + qasida_itoa(n) + " * ((__int128)" + recv + ".start + (__int128)" + recv + ".end - 1) / 2; if (__forge_s" + qasida_itoa(n) + " > 9223372036854775807 || __forge_s" + qasida_itoa(n) + " < (-9223372036854775807 - 1)) forge_fail(\"integer overflow\", FORGE_FAIL_OVERFLOW); } (long long)__forge_s" + qasida_itoa(n) + "; })" };
+            return CGExpr { g: g, code: "({ ForgeRange " + recv + " = " + rout.code + "; __int128 __forge_s" + qasida_itoa(n) + " = 0; if (" + recv + ".end > " + recv + ".start) { __int128 __forge_n" + qasida_itoa(n) + " = (__int128)((unsigned long long)" + recv + ".end - (unsigned long long)" + recv + ".start); __forge_s" + qasida_itoa(n) + " = __forge_n" + qasida_itoa(n) + " * ((__int128)" + recv + ".start + (__int128)" + recv + ".end - 1) / 2; if (__forge_s" + qasida_itoa(n) + " > 9223372036854775807 || __forge_s" + qasida_itoa(n) + " < (-9223372036854775807 - 1)) forge_fail_loc(\"integer overflow\", FORGE_FAIL_OVERFLOW" + cg_trap_loc_args(g, e.line) + "); } (long long)__forge_s" + qasida_itoa(n) + "; })" };
         }
         fail("range has no method '" + e.name + "'");
         return CGExpr { g: g, code: "" };
@@ -7033,18 +7077,18 @@ fn cg_binop_combine(mut g0: HCodegen, mut e: Node, left: str, right: str) -> CGE
                 g = cg_cache_add(g, key);
             }
             if e.name == "+" {
-                return CGExpr { g: g, code: "forge_add(" + left + ", " + right + ")" };
+                return CGExpr { g: g, code: "forge_add_loc(" + left + ", " + right + cg_trap_loc_args(g, e.line) + ")" };
             }
             if e.name == "-" {
-                return CGExpr { g: g, code: "forge_sub(" + left + ", " + right + ")" };
+                return CGExpr { g: g, code: "forge_sub_loc(" + left + ", " + right + cg_trap_loc_args(g, e.line) + ")" };
             }
             if e.name == "*" {
-                return CGExpr { g: g, code: "forge_mul(" + left + ", " + right + ")" };
+                return CGExpr { g: g, code: "forge_mul_loc(" + left + ", " + right + cg_trap_loc_args(g, e.line) + ")" };
             }
             if e.name == "/" {
-                return CGExpr { g: g, code: "forge_div(" + left + ", " + right + ")" };
+                return CGExpr { g: g, code: "forge_div_loc(" + left + ", " + right + cg_trap_loc_args(g, e.line) + ")" };
             }
-            return CGExpr { g: g, code: "forge_mod(" + left + ", " + right + ")" };
+            return CGExpr { g: g, code: "forge_mod_loc(" + left + ", " + right + cg_trap_loc_args(g, e.line) + ")" };
         }
         if e.name == "<<" {
             return CGExpr { g: g, code: "((int64_t)((uint64_t)(" + left + ") << ((uint64_t)(" + right + ") & 63)))" };
@@ -7061,7 +7105,7 @@ fn cg_binop_combine(mut g0: HCodegen, mut e: Node, left: str, right: str) -> CGE
     }
     if ft != "" {
         if e.name == "+" || e.name == "-" || e.name == "*" || e.name == "/" || e.name == "%" || e.name == "<<" || e.name == ">>" {
-            return cg_fixed_checked_binop(g, e.name, left, right, ft);
+            return cg_fixed_checked_binop(g, e.name, left, right, ft, e.line);
         }
     }
     return CGExpr { g: g, code: "(" + left + " " + e.name + " " + right + ")" };
@@ -8178,12 +8222,12 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
     if e.name == "parse_float" {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = aout.g;
-        return cg_builtin_call(g, e, ["forge_parse_float(", ")"], [aout.code], -1);
+        return cg_builtin_call(g, e, ["forge_parse_float_loc(", cg_trap_loc_args(g, e.line) + ")"], [aout.code], -1);
     }
     if e.name == "parse_int" {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = aout.g;
-        return cg_builtin_call(g, e, ["forge_parse_int(", ")"], [aout.code], -1);
+        return cg_builtin_call(g, e, ["forge_parse_int_loc(", cg_trap_loc_args(g, e.line) + ")"], [aout.code], -1);
     }
     if e.name == "run_command" {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
@@ -9944,7 +9988,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
         // text is never "" (sval != ""), so the empty-text branch
         // of cg_emit does not apply.
         if !g.no_bounds_checks && target.sval != "" {
-            let ig_text: str = cg_indent_str(g.indent) + target.sval;
+            let ig_text: str = cg_indent_str(g.indent) + cg_guard_text(g, target.sval);
             if g.lines_len >= len(g.lines) {
                 g.lines = cg_lines_grow(g.lines, g.lines_len);
             }
@@ -10012,11 +10056,15 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             }
             // Fix 1 B0: --no-bounds-checks uses the _set_fast form.
             // Fix 1 B1: a loop-proof-covered write uses it too.
-            let mut set_suffix: str = "";
+            let mut set_suffix: str = "_loc";
             if g.no_bounds_checks || target.has_nul {  // Fix 1 B1: target is a loop-proof-covered Index (tagger-set has_nul), inlined — no helper call, no frame cost.
                 set_suffix = "_fast";
             }
-            g = cg_emit(g, "forge_" + cg_struct_type_name(g, et) + "_set" + set_suffix + "(&" + base_code + ", " + idx.code + ", " + val + ");");
+            let mut set_loc: str = "";
+            if set_suffix == "_loc" {
+                set_loc = cg_trap_loc_args(g, target.line);
+            }
+            g = cg_emit(g, "forge_" + cg_struct_type_name(g, et) + "_set" + set_suffix + "(&" + base_code + ", " + idx.code + ", " + val + set_loc + ");");
         } else if cg_is_array_type(g, et) {
             // Array element assignment: bind base (if not a Var or
             // temp) and index to temps, bounds-check, free the old
@@ -10040,7 +10088,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             // Fix 1 B0: --no-bounds-checks skips the inline check.
             // Fix 1 B1: a loop-proof-covered write skips it too.
             if !g.no_bounds_checks && !target.has_nul {  // Fix 1 B1: covered tag (see above).
-                g = cg_emit(g, "if (" + itmp + " < 0 || " + itmp + " >= " + base_code + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);");
+                g = cg_emit(g, "if (" + itmp + " < 0 || " + itmp + " >= " + base_code + ".len) forge_fail_oob_loc(\"array\", " + itmp + ", " + base_code + ".len" + cg_trap_loc_args(g, target.line) + ");");
             }
             let fc: CGExpr = cg_array_free_code(g, base_code + ".data[" + itmp + "]", et);
             g = fc.g;
@@ -10062,7 +10110,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             g.assign_counter = g.assign_counter + 1;
             g = cg_emit(g, "long long " + itmp + " = " + idx.code + ";");
             if !g.no_bounds_checks && !target.has_nul {
-                g = cg_emit(g, "if (" + itmp + " < 0 || " + itmp + " >= " + base_code + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);");
+                g = cg_emit(g, "if (" + itmp + " < 0 || " + itmp + " >= " + base_code + ".len) forge_fail_oob_loc(\"array\", " + itmp + ", " + base_code + ".len" + cg_trap_loc_args(g, target.line) + ");");
             }
             g = cg_emit(g, "forge_closure_release((" + base_code + ").data[" + itmp + "].env);");
             g = cg_emit(g, "(" + base_code + ").data[" + itmp + "] = " + val + ";");
@@ -10090,7 +10138,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
                 g.assign_counter = g.assign_counter + 1;
                 g = cg_emit(g, "long long " + itmp + " = " + idx.code + ";");
                 if !g.no_bounds_checks && !target.has_nul {
-                    g = cg_emit(g, "if (" + itmp + " < 0 || " + itmp + " >= " + base_code + ".len) forge_fail(\"array index out of bounds\", FORGE_FAIL_BOUNDS);");
+                    g = cg_emit(g, "if (" + itmp + " < 0 || " + itmp + " >= " + base_code + ".len) forge_fail_oob_loc(\"array\", " + itmp + ", " + base_code + ".len" + cg_trap_loc_args(g, target.line) + ");");
                 }
                 g = cg_emit(g, "forge_free_str((" + base_code + ").data[" + itmp + "]);");
                 idxs = itmp;
@@ -10112,7 +10160,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             if g.no_bounds_checks || target.has_nul {  // Fix 1 B1: target is a loop-proof-covered Index (tagger-set has_nul), inlined — no helper call, no frame cost.
                 g = cg_emit(g, "(" + base_code + ").data[" + idxs + "] = " + val + ";");
             } else {
-                g = cg_emit(g, set_fn + "(&" + base_code + ", " + idxs + ", " + val + ");");
+                g = cg_emit(g, set_fn + "_loc(&" + base_code + ", " + idxs + ", " + val + cg_trap_loc_args(g, target.line) + ");");
             }
         }
         // Invariants v1: index assignment through a field
@@ -10322,7 +10370,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             let gs: [str] = split(st.sval, "\n");
             let mut gi: int = 0;
             while gi < len(gs) {
-                g = cg_emit(g, gs[gi]);
+                g = cg_emit(g, cg_guard_text(g, gs[gi]));
                 gi = gi + 1;
             }
         }
@@ -10403,7 +10451,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             let gs: [str] = split(st.sval, "\n");
             let mut gi: int = 0;
             while gi < len(gs) {
-                g = cg_emit(g, gs[gi]);
+                g = cg_emit(g, cg_guard_text(g, gs[gi]));
                 gi = gi + 1;
             }
         }
@@ -12248,6 +12296,27 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
                 g = cg_emit(g, "}");
                 si = si + 1;
             }
+            // Trap locations: _loc variants carry file:line
+            // and report index/len (codegen.py
+            // _emit_struct_get_set).
+            g = cg_emit(g, "static " + name + " forge_" + name + "_get_loc(" + arr_t + " a, long long i, const char *file, int line) {");
+            g = cg_emit(g, "    if (i < 0 || i >= a.len) forge_fail_oob_loc(\"array\", i, a.len, file, line);");
+            g = cg_emit(g, "    " + name + " v = a.data[i];");
+            let own_loc: str = cg_struct_own_code(g, "v", name);
+            if own_loc != "" {
+                g = cg_emit(g, "    " + own_loc);
+            }
+            g = cg_emit(g, "    return v;");
+            g = cg_emit(g, "}");
+            g = cg_emit(g, "static void forge_" + name + "_set_loc(" + arr_t + " *a, long long i, " + name + " v, const char *file, int line) {");
+            g = cg_emit(g, "    if (i < 0 || i >= a->len) forge_fail_oob_loc(\"array\", i, a->len, file, line);");
+            let ofc_loc: CGExpr = cg_struct_free_code(g, "a->data[i]", name, "");
+            g = ofc_loc.g;
+            if ofc_loc.code != "" {
+                g = cg_emit(g, "    " + ofc_loc.code);
+            }
+            g = cg_emit(g, "    a->data[i] = v;");
+            g = cg_emit(g, "}");
             g = cg_emit(g, "static void forge_" + name + "_push(" + arr_t + " *a, " + name + " v) {");
             g = cg_emit(g, "    if (a->ref && *a->ref > 1) {");
             g = cg_emit(g, "        /* Copy-on-write (fix track): this array is");

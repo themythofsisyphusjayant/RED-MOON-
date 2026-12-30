@@ -8,6 +8,25 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Typed `fails { Variant, ... }` clauses on functions returning
+  `Result<T, E>` (E an enum): the declared set must cover the
+  checker's inferred error set, so a new failure in a leaf flags
+  every transitive caller that declared a narrower set; the error
+  names the undeclared variant and the witness caller chain.
+  Clause order is pinned (requires, ensures, effect, capabilities,
+  fails, assurance); `fails` is contextual, not a keyword, and is
+  erased at runtime. Both compilers check it identically.
+  Stdlib: `IoError` (alias over `ErrCode`) and `read_file_io`,
+  which declares exactly the variants it maps from errno, so a
+  caller can declare `fails { NotFound }` after handling the rest;
+  `read_file` is unchanged. Regression:
+  `tests/test_fails_traps_v1.py`.
+- Trap locations: division by zero, integer overflow,
+  `parse_int`/`parse_float` failures, and out-of-bounds indexing
+  (array and string, read and write, including hoisted loopproof
+  guards) now print `at <file>:<line>`; bounds traps also print
+  `(index <i>, len <n>)`. Safe traps still exit 1. Both compilers
+  emit identical messages (basename only, for byte-identical C).
 - Shared bootstrap launcher: the duplicated build/cache logic
   in the `qasida lint` and `qasida daemon` Python launchers now
   lives once in `forge_lang/bootstrap_launcher.py` (the named
