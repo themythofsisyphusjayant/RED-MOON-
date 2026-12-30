@@ -38,14 +38,14 @@ fn tt_reshape(t: TTensor, shape: [int]) -> TTensor {
     if tensor_numel(shape) != tensor_numel(t.shape) {
         fail("tt_reshape: numel mismatch");
     }
-    return TTensor { data: t.data, shape: copy_arr(shape), dtype: t.dtype };
+    return TTensor { data: copy_arr(t.data), shape: copy_arr(shape), dtype: t.dtype };
 }
 
 fn tt_transpose2d(t: TTensor) -> TTensor {
     if len(t.shape) != 2 {
         fail("tt_transpose2d: need 2-D");
     }
-    let m: Tensor = Tensor { data: t.data, shape: t.shape };
+    let m: Tensor = Tensor { data: copy_arr(t.data), shape: copy_arr(t.shape) };
     let tr: Tensor = tensor_transpose2(m);
     return TTensor { data: tr.data, shape: tr.shape, dtype: t.dtype };
 }
@@ -64,8 +64,8 @@ fn tt_add(a: TTensor, b: TTensor) -> TTensor {
         }
         i = i + 1;
     }
-    let ta: Tensor = Tensor { data: a.data, shape: a.shape };
-    let tb: Tensor = Tensor { data: b.data, shape: b.shape };
+    let ta: Tensor = Tensor { data: copy_arr(a.data), shape: copy_arr(a.shape) };
+    let tb: Tensor = Tensor { data: copy_arr(b.data), shape: copy_arr(b.shape) };
     let s: Tensor = tensor_add(ta, tb);
     return TTensor { data: s.data, shape: s.shape, dtype: a.dtype };
 }
