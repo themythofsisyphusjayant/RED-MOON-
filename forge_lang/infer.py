@@ -604,6 +604,7 @@ _BUILTIN_RET_TYPES = {
         "wrapping_mul", "wrapping_neg", "stat_mode", "stat_uid", "stat_gid",
         "str_compare", "http_listen", "http_accept", "http_respond",
         "http_respond_status", "http_close",
+        "atomic_new", "atomic_load", "atomic_store", "atomic_fetch_add", "chan_new", "chan_recv", "chan_len", "det_yield",
     ), "int"),
     **dict.fromkeys((
         "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "parse_float",
@@ -616,12 +617,12 @@ _BUILTIN_RET_TYPES = {
     **dict.fromkeys((
         "write_file", "write_bytes", "starts_with", "ends_with",
         "file_exists", "mkdir", "rename", "symlink", "chmod", "chown",
-        "is_dir",
+        "is_dir", "atomic_cas", "atomic_free", "chan_send", "chan_try_send", "chan_close", "chan_free", "det_gate_begin", "det_gate_end",
     ), "bool"),
     "weak_upgrade": "(bool, [int])",
     "parallel_matmul": "[float]",
     "range": "[int]",
-    "read_bytes": "[int]",
+    "read_bytes": "[int]", "chan_try_recv": "[int]",
     "args": "[str]",
     "split": "[str]",
     "readdir": "[str]",
