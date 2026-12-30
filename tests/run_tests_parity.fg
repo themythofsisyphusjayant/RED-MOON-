@@ -1,0 +1,128 @@
+// Parity test for the Qasida test-suite runner core,
+// in Qasida.
+//
+// Run by tests/test_run_tests_qasida_v1.py (the
+// minimal harness exception: it pins the exact
+// pre-migration report shape and runs this file).
+// Args: <run_tests-binary> <tmp-dir> <python>
+//
+// The binary is driven against a synthetic root whose
+// forge.py stub always exits 3, so every check fails
+// deterministically: the FAIL count, the first and
+// last failure lines, the formatter failures, and
+// exit 1 are the pre-migration shapes.
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) < 3 {
+        eprintln("usage: run_tests_parity "
+            + "<binary> <tmp-dir> <python>");
+        return 2;
+    }
+    let binary: str = argv[0];
+    let tmp: str = argv[1];
+    let python: str = argv[2];
+    let root: str = tmp + "/parity-root";
+    let mut fails: int = 0;
+    let cleaned: int = run_command_argv("rm",
+        ["-rf", root]);
+    let made: int = run_command_argv("mkdir",
+        ["-p", root + "/examples/sub",
+         root + "/forge_lang/stdlib"]);
+    let w1: bool = write_file(root + "/forge.py",
+        "import sys\nprint('stub out')\n"
+        + "print('stub err',file=sys.stderr)\n"
+        + "raise SystemExit(3)\n");
+    let w2: bool = write_file(
+        root + "/forge_lang/__init__.py", "");
+    let w3: bool = write_file(
+        root + "/forge_lang/pretty.py",
+        "def format_source(s):\n"
+        + "    if 'BOOM' in s:"
+        + " raise ValueError('boom fmt')\n"
+        + "    if s.startswith('GROW'):"
+        + " return s+'x'\n"
+        + "    return s\n");
+    let w4: bool = write_file(root + "/examples/a.fg",
+        "GROW\n");
+    let w5: bool = write_file(
+        root + "/examples/sub/b.fg", "BOOM\n");
+    let w6: bool = write_file(
+        root + "/forge_lang/stdlib/c.fg",
+        "fn main() -> int { return 0; }\n");
+    fails = fails + check("synthetic root written",
+        w1 && w2 && w3 && w4 && w5 && w6);
+    let out_path: str = tmp + "/parity.out";
+    let cmd: str = shell_quote(binary)
+        + " --root " + shell_quote(root)
+        + " --cwd " + shell_quote(root)
+        + " --python " + shell_quote(python)
+        + " --tmp " + shell_quote(tmp + "/parity-tmp")
+        + " --node '' -- --help ignored"
+        + " > " + shell_quote(out_path) + " 2>&1";
+    let rc: int = run_command(cmd);
+    let out: str = read_file(out_path);
+    let lines: [str] = split(out, "\n");
+    fails = fails + check("exit 1 on failures", rc == 1);
+    fails = fails + check("FAIL count exact",
+        starts_with(out, "FAIL: 146 failure(s)\n"));
+    fails = fails + check("first failure exact",
+        contains(out, " - examples/hello2.fg (safe): "
+            + "expected 'sum = 7.5 len = 3\\n"));
+    fails = fails + check("argv ignored, suite ran",
+        contains(out, "examples/trig_demo.fg (fast)"));
+    fails = fails + check("fmt diff failure",
+        contains(out, " - fmt: examples/a.fg "
+            + "is not idempotent\n"));
+    fails = fails + check("fmt error failure",
+        contains(out, " - fmt: examples/sub/b.fg "
+            + "failed to format: boom fmt\n"));
+    fails = fails + check("opt C failure shape",
+        contains(out, " - opt_probe_dedupe: expected "
+            + "1 checked get + direct repeat, got 0 "
+            + "gets, direct=False\n"));
+    fails = fails + check("last failure exact",
+        contains(out, " - tests/bad_break_fn.fg: "
+            + "expected error 'break outside a loop', "
+            + "got rc=3 out='stub out\\n' "
+            + "err='stub err\\n'\n"));
+    fails = fails + check("no PASS line on failure",
+        !contains(out, "PASS: all Forge v2 tests"));
+    if fails > 0 {
+        println("run_tests_parity: "
+            + "failures present");
+        return 1;
+    }
+    println("run_tests_parity: all passed");
+    return 0;
+}

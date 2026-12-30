@@ -8,6 +8,26 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The test-suite runner core is now implemented in
+  Qasida: `tests/run_tests.py` (522 to 56 launcher
+  lines; `forge_lang/tools_qasida/run_tests.fg`)
+  runs every check in the same order with the same
+  selection (none: argv ignored, suite always runs
+  in full), failure messages, `SKIP:` lines,
+  PASS/FAIL report, and exit codes, so
+  `python3 tests/run_tests.py` and `qasida test`
+  with no patterns are unchanged. The individual
+  `tests/test_*.py` files are not converted. Parity:
+  `tests/test_run_tests_qasida_v1.py` pins the
+  pre-migration report shape on a synthetic failing
+  root (146 failures, exact first/last lines) plus
+  `tests/run_tests_parity.fg` Qasida-side; the PASS
+  path validates end to end on a synthetic root and
+  selective-mode planning passes. A real full-suite
+  run was load-blocked at migration time and is not
+  claimed (see the migration doc).
+  Audit, what moved, and limits are in
+  `docs/RUN_TESTS_QASIDA_MIGRATION.md`.
 - The remaining `tools/` scripts are now implemented
   in Qasida: `tools/forge_py.py` (246 to 70 launcher
   lines; `forge_lang/tools_qasida/forge_py.fg`

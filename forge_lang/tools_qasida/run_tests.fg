@@ -1,0 +1,1129 @@
+// tests/run_tests.py, in Qasida: the Forge v2 test
+// suite runner core.
+//
+// Every check the Python suite ran, in the same order,
+// with the same selection (there is no selection: the
+// original ignored argv and ran everything), the same
+// failure messages, the same SKIP lines, the same
+// PASS/FAIL report, and the same exit codes (0 = pass,
+// 1 = failures listed). The individual test files
+// (tests/test_*.py) are not converted by this slice;
+// this is the runner core only, and the checks below
+// still drive the reference compiler (forge.py), the
+// fuzz and simulate_cuda tools, the LSP smoke test,
+// node for the WASM demo, and the reference formatter
+// exactly as the Python runner did.
+//
+// The Python side (tests/run_tests.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap launcher
+// and forwards the values Qasida cannot read itself
+// (repo root, the invoking cwd, the Python interpreter,
+// a scratch file, and the node path or "" when node is
+// absent) plus argv, which is ignored exactly as
+// before. Selection, ordering, comparison, and
+// reporting live here.
+//
+// Usage: python3 tests/run_tests.py [ignored argv...]
+//        (also `qasida test` with no patterns, which
+//        runs this file from the repo root)
+// Exit 0 = PASS, 1 = FAIL with failures listed.
+//
+// Internal argv (from the launcher):
+//   run_tests --root DIR --cwd DIR --python PY
+//       --tmp FILE --node PATH -- [user argv...]
+//
+// Limits (see docs/RUN_TESTS_QASIDA_MIGRATION.md):
+// a child killed by a signal surfaces through the
+// shell as 128+signal in failure messages instead of
+// Python's negative returncode; the formatter is the
+// reference compiler's pretty module, driven in one
+// batch invocation (selection, sorting, and reporting
+// are here; reimplementing the formatter is a separate
+// slice); paths containing a tab or newline are not
+// supported by the formatter batch list.
+
+struct Ctx {
+    root: str;
+    cwd: str;
+    python: str;
+    tmp: str;
+    node: str;
+}
+
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+struct FmtRes {
+    failures: [str];
+    fatal: str;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn find_sub_from(s: str, sub: str, start: int) -> int {
+    if len(sub) == 0 { return start; }
+    let mut i: int = start;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn contains(s: str, sub: str) -> bool {
+    return find_sub_from(s, sub, 0) >= 0;
+}
+
+fn count_sub(s: str, sub: str) -> int {
+    let mut n: int = 0;
+    let mut i: int = find_sub_from(s, sub, 0);
+    while i >= 0 {
+        n = n + 1;
+        i = find_sub_from(s, sub, i + len(sub));
+    }
+    return n;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+// Python repr() of a str (single-quoted form), as the
+// original failure messages used {value!r}. Control
+// characters other than the named escapes pass through
+// raw where Python would use \xNN (documented limit).
+fn py_repr(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "\\'"; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn sort_strs(mut xs0: [str]) -> [str] {
+    let mut xs: [str] = xs0;
+    let mut i: int = 1;
+    while i < len(xs) {
+        let key: str = xs[i];
+        let mut j: int = i - 1;
+        while j >= 0 && str_compare(xs[j], key) > 0 {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = key;
+        i = i + 1;
+    }
+    return xs;
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn remove_file(path: str) -> int {
+    return run_command_argv("rm", ["-f", path]);
+}
+
+fn remove_tree(path: str) -> int {
+    return run_command_argv("rm", ["-rf", path]);
+}
+
+fn make_dir(path: str) -> int {
+    return run_command_argv("mkdir", ["-p", path]);
+}
+
+// One captured command in `dir`: stdout and stderr to
+// the scratch files, exit code from the shell. This
+// is the subprocess.run(capture_output=True, cwd=dir)
+// shape the Python runner used.
+fn capture_in(ctx: Ctx, dir: str, cmd: str) -> Res {
+    let full: str = "cd " + shell_quote(dir)
+        + " && ( " + cmd + " )"
+        + " > " + shell_quote(ctx.tmp + ".out")
+        + " 2> " + shell_quote(ctx.tmp + ".err");
+    let rc: int = run_command(full);
+    let mut out: str = "";
+    let mut err: str = "";
+    if file_exists(ctx.tmp + ".out") {
+        out = read_file(ctx.tmp + ".out");
+    }
+    if file_exists(ctx.tmp + ".err") {
+        err = read_file(ctx.tmp + ".err");
+    }
+    return Res { rc: rc, out: out, err: err };
+}
+
+fn argv_cmd(prog: str, argv: [str]) -> str {
+    let mut cmd: str = shell_quote(prog);
+    let mut i: int = 0;
+    while i < len(argv) {
+        cmd = cmd + " " + shell_quote(argv[i]);
+        i = i + 1;
+    }
+    return cmd;
+}
+
+// The Python runner's run_forge: forge.py in the repo
+// root.
+fn run_forge(ctx: Ctx, argv: [str]) -> Res {
+    let mut full: [str] = [ctx.root + "/forge.py"];
+    let mut i: int = 0;
+    while i < len(argv) {
+        push(full, argv[i]);
+        i = i + 1;
+    }
+    return capture_in(ctx, ctx.root,
+        argv_cmd(ctx.python, full));
+}
+
+// A Python script in the repo root (fuzz, simulate_cuda,
+// lsp_smoke in the original).
+fn run_py(ctx: Ctx, argv: [str]) -> Res {
+    return capture_in(ctx, ctx.root,
+        argv_cmd(ctx.python, argv));
+}
+
+fn run_raw_in(ctx: Ctx, dir: str, prog: str,
+              argv: [str]) -> Res {
+    return capture_in(ctx, dir, argv_cmd(prog, argv));
+}
+
+fn collect(mut failures: [str], msg: str) -> [str] {
+    if msg != "" { push(failures, msg); }
+    return failures;
+}
+
+fn collect_all(mut failures: [str],
+               msgs: [str]) -> [str] {
+    let mut i: int = 0;
+    while i < len(msgs) {
+        push(failures, msgs[i]);
+        i = i + 1;
+    }
+    return failures;
+}
+
+// The original expect(): exact stdout, safe mode
+// unless a mode is named. Returns "" or the failure.
+fn expect(ctx: Ctx, path: str, expected: str,
+          mode: str) -> str {
+    let mut argv: [str] = ["run", path];
+    if mode != "safe" {
+        push(argv, "--mode");
+        push(argv, mode);
+    }
+    let r: Res = run_forge(ctx, argv);
+    if r.rc != 0 || r.out != expected {
+        return path + " (" + mode + "): expected "
+            + py_repr(expected) + ", got rc="
+            + itoa(r.rc) + " out=" + py_repr(r.out)
+            + " err=" + py_repr(r.err);
+    }
+    return "";
+}
+
+// The original check_order(): structured-concurrency
+// ordering assertions.
+fn check_order(ctx: Ctx, name: str, path: str,
+               firsts: [str], seconds: [str],
+               absent: [str], mode: str) -> [str] {
+    let mut failures: [str] = [];
+    let mut argv: [str] = ["run", path];
+    if mode != "safe" {
+        push(argv, "--mode");
+        push(argv, mode);
+    }
+    let r: Res = run_forge(ctx, argv);
+    if r.rc != 0 {
+        push(failures, name + " (" + mode + "): exit "
+            + itoa(r.rc) + " err=" + py_repr(r.err));
+        return failures;
+    }
+    let mut i: int = 0;
+    while i < len(firsts) {
+        let a: int = find_sub_from(r.out, firsts[i], 0);
+        let b: int = find_sub_from(r.out, seconds[i], 0);
+        if a < 0 || b < 0 || a > b {
+            push(failures, name + " (" + mode
+                + "): expected " + py_repr(firsts[i])
+                + " before " + py_repr(seconds[i])
+                + " in " + py_repr(r.out));
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(absent) {
+        if contains(r.out, absent[i]) {
+            push(failures, name + " (" + mode
+                + "): unexpected " + py_repr(absent[i])
+                + " in " + py_repr(r.out));
+        }
+        i = i + 1;
+    }
+    return failures;
+}
+
+// The original needle loops: every needle must appear
+// in stdout of a zero-exit run; a nonzero exit fails
+// every needle, exactly as before.
+fn needle_checks(name: str, r: Res,
+                 needles: [str]) -> [str] {
+    let mut failures: [str] = [];
+    let mut i: int = 0;
+    while i < len(needles) {
+        if r.rc != 0 || !contains(r.out, needles[i]) {
+            push(failures, name + ": missing "
+                + py_repr(needles[i]) + " in "
+                + py_repr(r.out) + " err="
+                + py_repr(r.err));
+        }
+        i = i + 1;
+    }
+    return failures;
+}
+
+// The original abort/error/fix-hint tables: the run
+// (or check) must fail with the needle on stderr.
+fn reject_check(ctx: Ctx, verb: str, path: str,
+                needle: str, kind: str) -> str {
+    let r: Res = run_forge(ctx, [verb, path]);
+    if r.rc == 0 || !contains(r.err, needle) {
+        return path + ": expected " + kind + " "
+            + py_repr(needle) + ", got rc=" + itoa(r.rc)
+            + " out=" + py_repr(r.out)
+            + " err=" + py_repr(r.err);
+    }
+    return "";
+}
+
+fn benchmark_checks(ctx: Ctx,
+                    mut failures: [str]) -> [str] {
+    let modes: [str] = ["safe", "fast"];
+    let mut i: int = 0;
+    while i < len(modes) {
+        let r: Res = run_forge(ctx,
+            ["run", "examples/benchmark.fg",
+             "--mode", modes[i]]);
+        if r.rc != 0 || !contains(r.out, "micros =")
+            || !contains(r.out, "acc = 2997000") {
+            push(failures, "benchmark (" + modes[i]
+                + ") failed: " + py_repr(r.out) + " "
+                + py_repr(r.err));
+        }
+        i = i + 1;
+    }
+    return failures;
+}
+
+// big32 demos must at least compile to hex; the .hex
+// check only applies when an assembler is present,
+// and a missing .hex with no assembler notice is
+// still a failure, so the skip cannot hide a bug.
+fn big32_checks(ctx: Ctx,
+                mut failures: [str]) -> [str] {
+    let demos: [str] = ["big32_struct_demo",
+                        "big32_float_demo"];
+    let mut i: int = 0;
+    while i < len(demos) {
+        let demo: str = demos[i];
+        let td: str = ctx.tmp + ".big32-" + demo;
+        let removed: int = remove_tree(td);
+        let made: int = make_dir(td);
+        let out: str = td + "/" + demo;
+        let r: Res = run_forge(ctx,
+            ["build", "examples/" + demo + ".fg",
+             "--target", "big32", "-o", out]);
+        if r.rc != 0 || !file_exists(out + ".s") {
+            push(failures, demo
+                + " big32 build failed: "
+                + py_repr(r.out) + " " + py_repr(r.err));
+        } else if !file_exists(out + ".hex") {
+            if contains(r.out,
+                    "big32 assembler not found") {
+                println("SKIP: " + demo
+                    + " .hex (big32 assembler not "
+                    + "found; set BIG32_DIR)");
+            } else {
+                push(failures, demo
+                    + " big32 build failed: no .hex "
+                    + "and no assembler notice: "
+                    + py_repr(r.out) + " "
+                    + py_repr(r.err));
+            }
+        }
+        let cleaned: int = remove_tree(td);
+        i = i + 1;
+    }
+    return failures;
+}
+
+// WASM strings demo: build, run under node, compare
+// the stdout buffer with the native run. Skipped
+// only when node is absent.
+fn wasm_checks(ctx: Ctx,
+               mut failures: [str]) -> [str] {
+    if ctx.node == "" { return failures; }
+    let td: str = ctx.tmp + ".wasm";
+    let removed: int = remove_tree(td);
+    let made: int = make_dir(td);
+    let wasm_path: str = td + "/wasm_strings.wasm";
+    let r: Res = run_forge(ctx,
+        ["build", "examples/wasm_strings_demo.fg",
+         "--target", "wasm", "-o", wasm_path]);
+    if r.rc != 0 {
+        push(failures, "wasm_strings build failed: "
+            + py_repr(r.out) + " " + py_repr(r.err));
+    } else {
+        let reader: str = "import(\"node:fs\")"
+            + ".then(async ({ readFileSync }) => {"
+            + " const { instance } = await "
+            + "WebAssembly.instantiate("
+            + "readFileSync(process.argv[1]), {});"
+            + " instance.exports.main();"
+            + " const mem = new Uint8Array("
+            + "instance.exports.memory.buffer);"
+            + " const len = new DataView(mem.buffer)"
+            + ".getUint32(0, true);"
+            + " process.stdout.write(new "
+            + "TextDecoder().decode("
+            + "mem.subarray(8, 8 + len))); });";
+        let r2: Res = run_raw_in(ctx, ctx.root,
+            ctx.node, ["-e", reader, wasm_path]);
+        let r3: Res = run_forge(ctx,
+            ["run", "examples/wasm_strings_demo.fg"]);
+        if r2.rc != 0 || r2.out != r3.out {
+            push(failures, "wasm_strings output "
+                + "mismatch: wasm=" + py_repr(r2.out)
+                + " native=" + py_repr(r3.out)
+                + " err=" + py_repr(r2.err));
+        }
+    }
+    let cleaned: int = remove_tree(td);
+    return failures;
+}
+
+// Debugger: --debug must emit #line directives for
+// both the main file and the imported stdlib helper,
+// and the built binary must run. The binary runs in
+// the invoking cwd, as in the original (no cwd was
+// passed for it).
+fn dbg_checks(ctx: Ctx, mut failures: [str],
+              c_path: str, bin_path: str) -> [str] {
+    let r: Res = run_forge(ctx,
+        ["build", "examples/dbg_demo.fg", "--debug",
+         "--keep-c", c_path, "-o", bin_path]);
+    if r.rc != 0 {
+        push(failures, "dbg build failed: "
+            + py_repr(r.out) + " " + py_repr(r.err));
+    } else {
+        let mut c_text: str = "";
+        if file_exists(c_path) {
+            c_text = read_file(c_path);
+        }
+        let needles: [str] = ["#line", "dbg_demo.fg",
+                              "stdlib/dbg.fg"];
+        let mut i: int = 0;
+        while i < len(needles) {
+            if !contains(c_text, needles[i]) {
+                push(failures, "dbg_demo.c missing "
+                    + py_repr(needles[i]));
+            }
+            i = i + 1;
+        }
+        let empty: [str] = [];
+        let r2: Res = run_raw_in(ctx, ctx.cwd,
+            bin_path, empty);
+        if r2.rc != 0 || !contains(r2.out, "count = 5")
+            || !contains(r2.out, "name = ada") {
+            push(failures, "dbg binary failed: "
+                + py_repr(r2.out) + " "
+                + py_repr(r2.err));
+        }
+    }
+    remove_file(c_path);
+    remove_file(bin_path);
+    return failures;
+}
+
+// The check-elimination optimizations must actually
+// be present in the emitted C (function bodies only,
+// so runtime helpers in the header do not count).
+fn opt_c_checks(ctx: Ctx,
+                mut failures: [str]) -> [str] {
+    let td: str = ctx.tmp + ".opt";
+    let removed: int = remove_tree(td);
+    let made: int = make_dir(td);
+    let c_path: str = td + "/probe.c";
+    let o_path: str = td + "/probe";
+    let mut r: Res = run_forge(ctx,
+        ["build", "tests/opt_probe_dedupe.fg",
+         "-o", o_path, "--keep-c", c_path]);
+    let mut src: str = "";
+    if r.rc == 0 && file_exists(c_path) {
+        src = read_file(c_path);
+    }
+    let mut body: str = "";
+    let main_at: int = find_sub_from(src, "int main(", 0);
+    if main_at >= 0 {
+        body = substr(src, main_at, len(src) - main_at);
+    }
+    if count_sub(body, "forge_int_get_loc(") != 1
+        || !contains(body, "(xs).data[i]") {
+        let mut direct: str = "False";
+        if contains(body, "(xs).data[i]") {
+            direct = "True";
+        }
+        push(failures, "opt_probe_dedupe: expected 1 "
+            + "checked get + direct repeat, got "
+            + itoa(count_sub(body, "forge_int_get("))
+            + " gets, direct=" + direct);
+    }
+    r = run_forge(ctx,
+        ["build", "tests/opt_probe_guard.fg",
+         "-o", o_path, "--keep-c", c_path]);
+    src = "";
+    if r.rc == 0 && file_exists(c_path) {
+        src = read_file(c_path);
+    }
+    body = "";
+    let start: int = find_sub_from(src,
+        "long long h2(", 0);
+    if start >= 0 {
+        let end: int = find_sub_from(src, "\n}\n",
+            start);
+        if end >= 0 {
+            body = substr(src, start, end - start);
+        } else {
+            body = substr(src, start, len(src) - start);
+        }
+    }
+    if contains(body, "forge_sub") {
+        push(failures, "opt_probe_guard: guard-proven "
+            + "subtraction still uses forge_sub");
+    }
+    let cleaned: int = remove_tree(td);
+    return failures;
+}
+
+// Recursive .fg listing under base (relative prefix
+// kept for reporting), skipping dot-names as glob
+// does. Returns the accumulated list.
+fn walk_fg(base: str, prefix: str,
+           mut out: [str]) -> [str] {
+    let mut acc: [str] = out;
+    if !is_dir(base) { return acc; }
+    let names: [str] = readdir(base);
+    let mut i: int = 0;
+    while i < len(names) {
+        let name: str = names[i];
+        if !starts_with(name, ".") {
+            let path: str = join_path(base, name);
+            let rel: str = prefix + "/" + name;
+            if is_dir(path) {
+                acc = walk_fg(path, rel, acc);
+            } else if ends_with(name, ".fg") {
+                push(acc, rel);
+            }
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+// Formatter: every example/stdlib file must format
+// idempotently. Selection (examples/**/*.fg plus
+// forge_lang/stdlib/*.fg, relative to the invoking
+// cwd, sorted together), sorting, and reporting are
+// here; the formatting itself is the reference
+// compiler's pretty module, driven in one batch
+// invocation instead of one process per file (the
+// original imported it in-process). A driver failure
+// is fatal with exit 1 and no report, matching the
+// original's import-time traceback shape.
+fn fmt_checks(ctx: Ctx) -> FmtRes {
+    let mut paths: [str] = [];
+    paths = walk_fg(join_path(ctx.cwd, "examples"),
+        "examples", paths);
+    let stdlib_base: str = join_path(ctx.cwd,
+        "forge_lang/stdlib");
+    if is_dir(stdlib_base) {
+        let names: [str] = readdir(stdlib_base);
+        let mut i: int = 0;
+        while i < len(names) {
+            if !starts_with(names[i], ".")
+                && ends_with(names[i], ".fg")
+                && !is_dir(join_path(stdlib_base,
+                                     names[i])) {
+                push(paths, "forge_lang/stdlib/"
+                    + names[i]);
+            }
+            i = i + 1;
+        }
+    }
+    paths = sort_strs(paths);
+    let list_path: str = ctx.tmp + ".fmtlist";
+    let mut listing: str = "";
+    let mut i: int = 0;
+    while i < len(paths) {
+        listing = listing + paths[i] + "\n";
+        i = i + 1;
+    }
+    let mut failures: [str] = [];
+    if !write_file(list_path, listing) {
+        return FmtRes { failures: failures,
+            fatal: "run_tests: cannot write "
+                + list_path };
+    }
+    let driver: str = "import sys\n"
+        + "from forge_lang.pretty import format_source\n"
+        + "for line in open(sys.argv[1],"
+        + "encoding='utf-8'):\n"
+        + " p=line.rstrip('\\n')\n"
+        + " if p:\n"
+        + "  try:\n"
+        + "   s=open(p,encoding='utf-8').read()\n"
+        + "   a=format_source(s)\n"
+        + "   print(('OK\\t' if a==format_source(a)"
+        + " else 'DIFF\\t')+p)\n"
+        + "  except Exception as e:\n"
+        + "   print('ERR\\t'+p+'\\t'"
+        + "+str(e).replace('\\t',' ')"
+        + ".replace('\\n',' '))\n";
+    let cmd: str = "PYTHONPATH=" + shell_quote(ctx.root)
+        + " " + argv_cmd(ctx.python,
+            ["-c", driver, list_path]);
+    let r: Res = capture_in(ctx, ctx.cwd, cmd);
+    if r.rc != 0 {
+        return FmtRes { failures: failures,
+            fatal: r.err };
+    }
+    let lines: [str] = split(r.out, "\n");
+    i = 0;
+    while i < len(lines) {
+        let line: str = lines[i];
+        if starts_with(line, "DIFF\t") {
+            push(failures, "fmt: "
+                + substr(line, 5, len(line) - 5)
+                + " is not idempotent");
+        } else if starts_with(line, "ERR\t") {
+            let rest: str = substr(line, 4,
+                len(line) - 4);
+            let tab: int = find_sub_from(rest, "\t", 0);
+            if tab >= 0 {
+                push(failures, "fmt: "
+                    + substr(rest, 0, tab)
+                    + " failed to format: "
+                    + substr(rest, tab + 1,
+                             len(rest) - tab - 1));
+            } else {
+                push(failures, "fmt: " + rest
+                    + " failed to format: ");
+            }
+        }
+        i = i + 1;
+    }
+    return FmtRes { failures: failures, fatal: "" };
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut cwd: str = "";
+    let mut python: str = "";
+    let mut tmp: str = "";
+    let mut node: str = "";
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            // User argv is ignored, exactly as the
+            // Python runner ignored it: the suite
+            // always runs in full.
+            let unused: int = 0;
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python" && i + 1 < len(argv) {
+            python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else if a == "--node" && i + 1 < len(argv) {
+            node = argv[i + 1];
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    let ctx: Ctx = Ctx { root: root, cwd: cwd,
+        python: python, tmp: tmp, node: node };
+    let mut failures: [str] = [];
+    let mut r: Res = Res { rc: 0, out: "", err: "" };
+    failures = collect(failures,
+        expect(ctx, "examples/hello2.fg",
+            "sum = 7.5 len = 3\ni = 0 xs[i] = 1.5\ni = 1 xs[i] = 2.5\ni = 2 xs[i] = 3.5\nsqrt(2) = 1.41421 exp(1) = 2.71828\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/trig_demo.fg",
+            "sin(0) = 0\nsin(pi/6) = 0.5\nsin(pi/4) = 0.707107\nsin(pi/2) = 1\nsin(-pi/2) = -1\ncos(0) = 1\ncos(pi/3) = 0.5\ncos(pi/4) = 0.707107\ncos(pi) = -1\ntan(0) = 0\ntan(pi/4) = 1\ntan(-pi/4) = -1\nsin^2+cos^2 = 1\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/trig_demo.fg",
+            "sin(0) = 0\nsin(pi/6) = 0.5\nsin(pi/4) = 0.707107\nsin(pi/2) = 1\nsin(-pi/2) = -1\ncos(0) = 1\ncos(pi/3) = 0.5\ncos(pi/4) = 0.707107\ncos(pi) = -1\ntan(0) = 0\ntan(pi/4) = 1\ntan(-pi/4) = -1\nsin^2+cos^2 = 1\n", "fast"));
+    failures = collect(failures,
+        expect(ctx, "examples/matrix.fg",
+            "58 64 139 154 \ndot = 217\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/structs_point.fg",
+            "distance = 5\nq.x = 6 q.y = 4\ndistance = 7.2111\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/strings_demo.fg",
+            "parts = 3 b\njoined = a-b-c\nsub = world\ntrim = hi\nstarts = true\nends = true\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/enums_match.fg",
+            "green\nother\n", "safe"));
+    r = run_forge(ctx, ["run", "examples/spawn_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("spawn_demo", r,
+            ["main done, waiting for workers", "worker done 1", "worker done 2"]));
+    failures = collect_all(failures,
+        check_order(ctx, "scope_demo",
+            "examples/scope_demo.fg",
+            ["worker done 1", "worker done 2"],
+            ["after scope", "after scope"],
+            [], "safe"));
+    failures = collect_all(failures,
+        check_order(ctx, "scope_demo",
+            "examples/scope_demo.fg",
+            ["worker done 1", "worker done 2"],
+            ["after scope", "after scope"],
+            [], "fast"));
+    failures = collect_all(failures,
+        check_order(ctx, "scope_nested",
+            "tests/scope_nested.fg",
+            ["inner done", "inner joined", "outer done"],
+            ["inner joined", "outer joined", "outer joined"],
+            [], "safe"));
+    failures = collect_all(failures,
+        check_order(ctx, "scope_return",
+            "tests/scope_return.fg",
+            ["worker done", "v = 42"],
+            ["v = 42", "main after"],
+            [], "safe"));
+    failures = collect_all(failures,
+        check_order(ctx, "scope_break",
+            "tests/scope_break.fg",
+            ["worker done"],
+            ["after loop"],
+            ["in loop after scope"], "safe"));
+    failures = collect_all(failures,
+        check_order(ctx, "scope_transitive",
+            "tests/scope_transitive.fg",
+            ["worker done"],
+            ["after scope"],
+            [], "safe"));
+    failures = collect(failures,
+        expect(ctx, "tests/scope_ident.fg",
+            "scope = 5\nscope = 6\n", "safe"));
+    r = run_forge(ctx, ["run", "examples/ffi_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("ffi_demo", r,
+            ["puts returned 18", "system returned 0"]));
+    failures = collect(failures,
+        expect(ctx, "examples/map_json_demo.fg",
+            "apples = 7\nhas pears = false\ncity = Gorakhpur\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/generics_demo.fg",
+            "42 hi 1.5 7 seven\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/option_result_demo.fg",
+            "opt = 42\nnone = 99\ndiv = 5\nerror = division by zero\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/db_demo.fg",
+            "user = jayant\nlang = Forge\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/try_demo.fg",
+            "opt ok = 43\nopt none present = false\ncalc error = div by zero\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/generic_enums_demo.fg",
+            "some 42\nnone\nerr div by zero\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/table_demo.fg",
+            "rows = 3\ngorakhpur rows = 2\nfirst = jayant second = teju\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/sql_demo.fg",
+            "gorakhpur = 2 jayant teju\nolder = 2 jayant teju\nall = 3\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/gc_demo.fg",
+            "g = hello\nallocs = 103 frees = 101\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/gc_array_demo.fg",
+            "loop arr = 4 5\narr allocs = 101 arr frees = 100\nshared b = 4 5\nstruct arr = 4 5\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/kernel_demo.fg",
+            "parallel dot = 70\nmatmul = 19 22 43 50\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/gc_struct_demo.fg",
+            "person = b 2 3\nstr allocs = 101 str frees = 100\narr allocs = 101 arr frees = 100\nshared q = b 2 3\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/qasida_demo.fg",
+            "Qasida\nSafe. Simple. Natively fast.\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/dates_rand_demo.fg",
+            "epoch = 0\n2026-10-26 minus 2026-01-01 = 298\nleap 2024 = true\nleap 2025 = false\nfeb 2024 = 29\nrand seed = 1250496048\nrand float = 0.610197\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/tensor_demo.fg",
+            "matmul = 19 22 43 50\ntranspose = 1 3 2 4\nadd sum = 36\nreshape = 1 4\nget2 = 3\nsoftmax sum = 1\nargmax = 1\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/autograd_demo.fg",
+            "f = 21.9526\ndfdx = 10.0452\ndfdy = 3\nnumeric dfdx = 10.0452\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/nn_demo.fg",
+            "linear out len = 2\nlayernorm mean-ish = 0\nadam step = 1 p0 = 0.99\nlr cosine = 0.01\nlr step = 0.0025\nclip norm = 2.5\nckpt saved = true\nckpt = 0.5 -0.25 1.5\nquant scale = 0.00787402 max err = 0.00590551\ngreedy = 1\ntopk = 1\nint_to_str = -42\nfloat_to_fixed = -3.141\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/tokenizer_demo.fg",
+            "char vocab = helo wrd\nchar ids len = 23\nchar roundtrip = hello world hello world\nbpe merges = 5\nbpe ids len = 13\nbpe roundtrip = hello world hello world\nwindows = 19\ntrain + test = 19\nbatch = 3\nshuffled = 19\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/gpt_scaled_forward_demo.fg",
+            "params = 5200\nlogits = 464\nloss = 4.1355\ngraph nodes = 183940\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/tinystories_load_demo.fg",
+            "words = 24000 vocab = 500\nfirst word = the last word = <unk>\nfirst id = 22 id 100 = 196\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/gpt_forward_demo.fg",
+            "params = 776\nlogits = 96\nloss = 2.89085\ngraph nodes = 13886\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/imported_demo.fg",
+            "tok = 0.5 -0.25 1 0\nln1_g = 1 1\n", "safe"));
+    r = run_forge(ctx, ["run", "examples/inference_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("inference_demo", r,
+            ["full last =", "kv last =", "kv diff = 0", "cache len = 3", "quant step max diff ="]));
+    r = run_forge(ctx, ["run", "examples/tensor_autograd_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("tensor_autograd_demo", r,
+            ["part A nodes = 5", "part B nodes = 9", "max grad diff ="]));
+    r = run_forge(ctx, ["run", "examples/inference_gpt2_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("inference_gpt2_demo", r,
+            ["kv2 diff =", "kv2 cache len = 4"]));
+    r = run_forge(ctx, ["run", "examples/tgt_tinystories.fg"]);
+    failures = collect_all(failures,
+        needle_checks("tgt_tinystories", r,
+            ["params = 12608", "tensor forward nodes = 100", "test loss after ="]));
+    r = run_forge(ctx, ["run", "examples/tensor_ops2_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("tensor_ops2_demo", r,
+            ["sigmoid max grad diff =", "tanh max grad diff =", "maxpool winner grad sum =", "tensor ops2 ok"]));
+    r = run_forge(ctx, ["run", "examples/import_dedup_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("import_dedup_demo", r,
+            ["dedup ok loss = 0.693147", "adam first = 0.99"]));
+    r = run_forge(ctx, ["run", "examples/rnn_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("rnn_demo", r,
+            ["rnn acc after = 1", "rnn ok"]));
+    r = run_forge(ctx, ["run", "examples/cnn_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("cnn_demo", r,
+            ["cnn acc after = 1", "cnn ok"]));
+    r = run_forge(ctx, ["run", "examples/ml_classical_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("ml_classical_demo", r,
+            ["kmeans purity = 1", "knn acc = 1", "logreg acc = 1", "classical ok"]));
+    r = run_forge(ctx, ["run", "examples/iris_pipeline_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("iris_pipeline_demo", r,
+            ["iris rows = 150 cols = 4", "iris test acc = 0.933333", "iris ok"]));
+    r = run_forge(ctx, ["run", "examples/tensor_checkpoint_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("tensor_checkpoint_demo", r,
+            ["ckpt saved = true", "ckpt loss diff = 0", "ckpt ok"]));
+    r = run_forge(ctx, ["run", "examples/dev_demo.fg", "--", "--lr=0.05", "--epochs=40", "input.txt"]);
+    failures = collect_all(failures,
+        needle_checks("dev_demo", r,
+            ["dev ok"]));
+    if contains(r.out,
+            "this info is filtered out") {
+        push(failures,
+            "dev_demo: logger failed to filter info");
+    }
+    r = run_py(ctx, ["tools/fuzz.py", "--seeds", "5",
+                     "--start", "0"]);
+    if r.rc != 0 || !contains(r.out, "no failures") {
+        push(failures, "fuzz smoke failed: "
+            + py_repr(r.out) + " " + py_repr(r.err));
+    }
+    let c_path: str = ctx.root + "/dbg_demo_test.c";
+    let bin_path: str = ctx.root + "/dbg_demo_test";
+    remove_file(c_path);
+    remove_file(bin_path);
+    r = run_forge(ctx, ["run", "examples/image_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("image_demo", r,
+            ["bmp px0 = 255 0 0", "bmp==ppm ? true", "image ok"]));
+    r = run_forge(ctx, ["run", "examples/cnn_stacked_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("cnn_stacked_demo", r,
+            ["im2col max grad diff =", "stacked acc after = 1", "stacked cnn ok"]));
+    r = run_forge(ctx, ["run", "examples/rnn_curriculum_demo.fg"]);
+    failures = collect_all(failures,
+        needle_checks("rnn_curriculum_demo", r,
+            ["curriculum len8 = 1", "curriculum ok"]));
+    r = run_forge(ctx, ["run", "examples/selfhost_mini.fg"]);
+    failures = collect_all(failures,
+        needle_checks("selfhost_mini", r,
+            ["selfhost result = 29", "selfhost ok"]));
+    failures = big32_checks(ctx, failures);
+    failures = wasm_checks(ctx, failures);
+    failures = dbg_checks(ctx, failures, c_path,
+                          bin_path);
+    r = run_py(ctx, ["tools/simulate_cuda.py"]);
+    failures = collect_all(failures,
+        needle_checks("simulate_cuda", r,
+            ["cuda dot = 70.0", "cuda attention =", "cuda layernorm =", "cuda half matmul = 19.0 22.0 43.0 50.0", "cuda simulation ok"]));
+    failures = collect(failures,
+        expect(ctx, "examples/ml_train_xor.fg",
+            "epoch 0 loss = 0.558973\nepoch 10000 loss = 0.000267766\nxor 0 0 = 0 (raw 0.0115718 )\nxor 0 1 = 1 (raw 0.986735 )\nxor 1 0 = 1 (raw 0.989128 )\nxor 1 1 = 0 (raw 0.010358 )\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/ecosystem/word_stats.fg",
+            "words = 8\nlines = 4\nmean line length = 10.25\nmedian line length = 12\n", "safe"));
+    let fmt_res: FmtRes = fmt_checks(ctx);
+    if fmt_res.fatal != "" {
+        eprintln(fmt_res.fatal);
+        return 1;
+    }
+    failures = collect_all(failures, fmt_res.failures);
+    remove_file(ctx.root + "/forge_output.txt");
+    remove_file(ctx.root + "/forge_test_out.txt");
+    remove_file(ctx.root + "/nn_ckpt.txt");
+    r = run_forge(ctx, ["run",
+        "examples/file_and_args.fg", "--",
+        "forge_test_out.txt"]);
+    let out_path: str = ctx.root
+        + "/forge_test_out.txt";
+    if r.rc != 0 || !contains(r.out, "wrote ok")
+        || !contains(r.out, "args count = 1") {
+        push(failures, "file_and_args failed: "
+            + py_repr(r.out) + " " + py_repr(r.err));
+    } else if !file_exists(out_path)
+        || read_file(out_path) != "hello from Forge\n" {
+        push(failures, "file_and_args: output file "
+            + "missing or wrong content");
+    }
+    if file_exists(out_path) {
+        remove_file(out_path);
+    }
+    r = run_forge(ctx, ["check", "tests/bad_struct.fg"]);
+    if r.rc == 0 || !contains(r.err, "missing field") {
+        push(failures, "bad_struct: expected "
+            + "missing-field error, got rc=" + itoa(r.rc)
+            + " out=" + py_repr(r.out)
+            + " err=" + py_repr(r.err));
+    }
+    r = run_forge(ctx, ["run", "examples/ml_mlp_xor.fg"]);
+    failures = collect_all(failures,
+        needle_checks("ml_mlp_xor", r,
+            ["xor 0 0 = 0", "xor 0 1 = 1", "xor 1 0 = 1", "xor 1 1 = 0"]));
+    r = run_forge(ctx,
+        ["run", "examples/ml_linear_regression.fg"]);
+    if r.rc != 0
+        || !contains(r.out, "prediction for x=6:") {
+        push(failures, "regression failed: "
+            + py_repr(r.out) + " " + py_repr(r.err));
+    }
+    failures = benchmark_checks(ctx, failures);
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/safety_div_zero.fg", "division by zero",
+            "abort"));
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/safety_overflow.fg", "integer overflow",
+            "abort"));
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/safety_oob.fg", "index out of bounds",
+            "abort"));
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/safety_str_oob.fg", "index out of bounds",
+            "abort"));
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/safety_struct_arr_oob.fg", "index out of bounds",
+            "abort"));
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/safety_nested_oob.fg", "index out of bounds",
+            "abort"));
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/bad_type.fg", "declared str",
+            "error"));
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/bad_immutable.fg", "immutable",
+            "error"));
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/bad_str_index_assign.fg", "cannot assign to a string index",
+            "error"));
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/bad_ckeyword_fn.fg", "is a C keyword",
+            "error"));
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/bad_ckeyword_let.fg", "is a C keyword",
+            "error"));
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/diag_undef_var.fg", "Did you mean 'count'?",
+            "fix hint"));
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/diag_undef_fn.fg", "Did you mean 'println'?",
+            "fix hint"));
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/diag_cast.fg", "convert the value with 'value as float'",
+            "fix hint"));
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/diag_noreturn.fg", "add a return statement of type int",
+            "fix hint"));
+    r = run_py(ctx,
+        [ctx.root + "/tests/lsp_smoke.py"]);
+    if r.rc != 0 {
+        push(failures, "lsp_smoke: rc=" + itoa(r.rc)
+            + " out=" + py_repr(r.out)
+            + " err=" + py_repr(r.err));
+    }
+    failures = collect(failures,
+        expect(ctx, "examples/break_demo.fg",
+            "while total = 3\nfor sum = 6\nnested count = 6\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/break_gc_demo.fg",
+            "allocs = 4 frees = 4\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/str_index_demo.fg",
+            "first = h third = l last = o\nexclaim = h!\nfound l at 2\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/struct_array_demo.fg",
+            "count = 2\nsecond = 3 4 b\nsums = 4 6\nafter push = 3 c\nafter set = 10 z\ncopy = 3 4 b\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/struct_array_gc.fg",
+            "inside = 2 a b\narr allocs = 1 arr frees = 1\nstr allocs = 2 str frees = 2\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/nested_array_demo.fg",
+            "rows = 2 cols = 3\nm01 = 2 m12 = 6\ntotal = 21\nafter push rows = 3 m20 = 7\nafter set = 20\nshared row = 40\nafter row set = 10 20\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "examples/nested_array_gc.fg",
+            "inside = 2 2 3 5\narr allocs = 3 arr frees = 3\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "tests/opt_probe_dedupe.fg",
+            "a = 66\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "tests/opt_probe_dedupe.fg",
+            "a = 66\n", "fast"));
+    failures = collect(failures,
+        expect(ctx, "tests/opt_probe_guard.fg",
+            "9\n99\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "tests/opt_probe_guard.fg",
+            "9\n99\n", "fast"));
+    failures = collect(failures,
+        expect(ctx, "tests/opt_guard.fg",
+            "s = 9\nt = 1\nd = 5\ne = 0\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "tests/opt_guard.fg",
+            "s = 9\nt = 1\nd = 5\ne = 0\n", "fast"));
+    failures = collect(failures,
+        expect(ctx, "tests/opt_strcmp.fg",
+            "a = true\nb = false\nc = true\nd = false\ne = false\nf = false\n", "safe"));
+    failures = collect(failures,
+        expect(ctx, "tests/opt_strcmp.fg",
+            "a = true\nb = false\nc = true\nd = false\ne = false\nf = false\n", "fast"));
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/opt_guard_overflow.fg", "integer overflow",
+            "abort"));
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/opt_guard_reassign.fg", "integer overflow",
+            "abort"));
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/opt_guard_loop.fg", "integer overflow",
+            "abort"));
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/opt_str_oob.fg", "index out of bounds",
+            "abort"));
+    failures = collect(failures,
+        reject_check(ctx, "run",
+            "tests/opt_dedupe_oob.fg", "index out of bounds",
+            "abort"));
+    failures = opt_c_checks(ctx, failures);
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/bad_break.fg", "break outside a loop",
+            "error"));
+    failures = collect(failures,
+        reject_check(ctx, "check",
+            "tests/bad_break_fn.fg", "break outside a loop",
+            "error"));
+
+    if len(failures) > 0 {
+        println("FAIL: " + itoa(len(failures))
+            + " failure(s)");
+        let mut fi: int = 0;
+        while fi < len(failures) {
+            println(" - " + failures[fi]);
+            fi = fi + 1;
+        }
+        return 1;
+    }
+    println("PASS: all Forge v2 tests passed");
+    return 0;
+}
