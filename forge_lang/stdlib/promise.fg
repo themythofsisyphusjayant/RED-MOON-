@@ -9,7 +9,7 @@
 
 import "future.fg";
 
-fn pr_all(f: Future, ids: [str], new_id: str) -> Future {
+fn pr_all(mut f: Future, ids: [str], new_id: str) -> Future {
     let mut n: Future = f;
     let mut sum: int = 0;
     let mut all_ready: bool = true;
@@ -29,7 +29,7 @@ fn pr_all(f: Future, ids: [str], new_id: str) -> Future {
     return n;
 }
 
-fn pr_race(f: Future, ids: [str], new_id: str) -> Future {
+fn pr_race(mut f: Future, ids: [str], new_id: str) -> Future {
     let mut n: Future = f;
     n = fu_create(n, new_id);
     let mut i: int = 0;
