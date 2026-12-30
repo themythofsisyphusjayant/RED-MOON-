@@ -37,7 +37,7 @@ fn pl_push(v: PList, x: int) -> PList {
     return PList { items: items };
 }
 
-fn pl_pop(v: PList) -> (PList, int, bool) {
+fn pl_pop(mut v: PList) -> (PList, int, bool) {
     if len(v.items) == 0 {
         return (v, 0, false);
     }
