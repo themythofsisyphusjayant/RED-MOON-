@@ -45,7 +45,11 @@ DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg
                      "guide", "signatures", "modelcheck", "replay",
                      # Diagnostics slice (30 Dec 2026): explain is
                      # Python-only tooling, hosted deferred.
-                     "explain", "lint",
+                     "explain",
+                     # Lint is implemented in Qasida
+                     # (tools_qasida/lint.fg); dispatch routes to
+                     # the thin Python launcher that builds/runs it.
+                     "lint",
                      # Daemon slice (30 Dec 2026): the JSON-lines
                      # check server is Python-only, hosted deferred.
                      "daemon")

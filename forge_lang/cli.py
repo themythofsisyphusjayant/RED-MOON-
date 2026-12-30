@@ -543,57 +543,12 @@ def _json_error_payload(file_path, diagnostics):
 
 
 def _cmd_lint(args):
-    from forge_lang.diagnostics import format_diagnostic
-    from forge_lang.lint import apply_lint_fixes, lint_file
-
-    all_findings = []
-    fixed_count = 0
-    for path in args.files:
-        try:
-            source, findings = lint_file(path, allow=args.allow,
-                                         library=args.lib)
-        except OSError as e:
-            print(f"qasida lint: {e}", file=sys.stderr)
-            return 1
-        except ForgeError as e:
-            findings = [e]
-            source = ""
-            try:
-                with open(path, encoding="utf-8") as f:
-                    source = f.read()
-            except OSError:
-                pass
-        if args.fix and findings:
-            fixed, applied = apply_lint_fixes(source, findings)
-            if applied:
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(fixed)
-                fixed_count += len(applied)
-                if not args.json:
-                    for edit in applied:
-                        print(f"fix: {path}:{edit['line']}: "
-                              f"{edit['old']!r} -> {edit['new']!r} "
-                              f"({edit['kind']})")
-                source, findings = lint_file(path, allow=args.allow,
-                                             library=args.lib)
-        for finding in findings:
-            all_findings.append((path, source, finding))
-    if args.json:
-        print(json.dumps({
-            "ok": not all_findings,
-            "files": list(args.files),
-            "finding_count": len(all_findings),
-            "fixed_count": fixed_count,
-            "findings": [f.to_dict(path)
-                         for path, _src, f in all_findings],
-        }, indent=2))
-    else:
-        for path, source, finding in all_findings:
-            print(format_diagnostic(finding, source, path),
-                  file=sys.stderr)
-        if not all_findings:
-            print("ok: no lint findings")
-    return 1 if all_findings else 0
+    # The implementation is Qasida (tools_qasida/lint.fg);
+    # forge_lang.lint is only its launcher.
+    from forge_lang.lint import run_lint
+    return run_lint(args.files, json_output=args.json,
+                    fix=args.fix, allow=args.allow,
+                    library=args.lib)
 
 
 def _cmd_guide(args):

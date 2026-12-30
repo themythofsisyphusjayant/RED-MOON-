@@ -8,6 +8,26 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `qasida lint` is now implemented in Qasida
+  (`forge_lang/tools_qasida/lint.fg`, shipped as package data):
+  rules W001-W006, `[lint] allow` config, `--fix` safe edits,
+  human/JSON output, and exit codes all live in the Qasida
+  program, with exact finding parity (code, message, position,
+  hint, suggested edits) against the previous implementation on
+  the seeded/clean regression battery. `forge_lang/lint.py`
+  shrinks to a thin launcher that builds/caches the program
+  (hosted compiler when present, Python compiler as bootstrap)
+  and forwards argv; dispatch still routes `lint` to that
+  launcher. Limits: the Qasida implementation is a token scanner
+  mirroring the rule semantics, not a full parser, so a syntax
+  error beyond unbalanced delimiters or an unterminated
+  string/comment may lint instead of reporting the parse error,
+  and destructuring `let` patterns are not tracked as bindings.
+  First run builds the lint program and caches it under
+  `~/.cache/qasida` (override with `QASIDA_CACHE_DIR`).
+  Regression: `tests/test_lint_qasida_v1.py` +
+  `tests/lint_parity.fg`.
+
 - Real shared-state concurrency for spawned workers (previously
   `spawn`/`scope` joined real threads but workers could share
   nothing; the atomic/mutex/channel stdlib modules were

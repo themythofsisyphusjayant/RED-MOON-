@@ -2,7 +2,9 @@
 
 Seeded file flags W001/W003/W004/W005/W006, clean file passes,
 JSON shape, --fix safe edits only, [lint] allow config, W002
-suppressed for library files, dispatch routes lint to Python,
+suppressed for library files, dispatch routes lint to the
+Python launcher for the Qasida implementation
+(forge_lang/tools_qasida/lint.fg),
 and pkg init creates AGENTS.md / test skeleton / README stub,
 supports --lib, and refuses to overwrite existing files.
 
@@ -19,7 +21,6 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 from forge_lang.dispatch import DEFERRED_COMMANDS, _decide
-from forge_lang.lint import lint_source
 from forge_lang.pkg import cmd_init
 
 PASS = 0
@@ -72,24 +73,36 @@ def run_cli(*args, cwd=REPO):
         cwd=cwd, capture_output=True, text=True, check=False)
 
 
+def lint_json(source, *extra):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "prog.fg")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(source)
+        proc = run_cli("lint", "--json", *extra, path)
+        return json.loads(proc.stdout)["findings"]
+
+
 def main():
-    codes = {f.code for f in lint_source(SEEDED)}
+    seeded = lint_json(SEEDED)
+    codes = {f["code"] for f in seeded}
     check("seeded flags W001/W003/W004/W005/W006",
           {"W001", "W003", "W004", "W005", "W006"} <= codes,
           str(sorted(codes)))
     check("every finding carries a hint",
-          all(f.hint for f in lint_source(SEEDED)))
-    check("clean file passes", lint_source(CLEAN) == [],
-          str([(f.code, f.message) for f in lint_source(CLEAN)]))
+          all(f["hint"] for f in seeded))
+    check("clean file passes", lint_json(CLEAN) == [],
+          str(lint_json(CLEAN)))
     check("W002 suppressed for library file (no main)",
-          lint_source("fn helper(x: int) -> int { return x; }\n")
+          lint_json("fn helper(x: int) -> int { return x; }\n")
           == [])
     check("allow suppresses a rule",
-          "W005" not in {f.code for f in
-                         lint_source(SEEDED, allow=["W005"])})
-    check("dispatch routes lint to python",
+          "W005" not in {f["code"] for f in
+                         lint_json(SEEDED, "--allow", "W005")})
+    check("dispatch routes lint to the Qasida launcher",
           "lint" in DEFERRED_COMMANDS
-          and _decide(["lint", "x.fg"])[0] == "python")
+          and _decide(["lint", "x.fg"])[0] == "python"
+          and os.path.isfile(os.path.join(
+              REPO, "forge_lang", "tools_qasida", "lint.fg")))
 
     with tempfile.TemporaryDirectory() as tmp:
         seeded = os.path.join(tmp, "seeded.fg")

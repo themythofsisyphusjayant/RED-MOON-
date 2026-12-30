@@ -1,0 +1,1686 @@
+// qasida lint: ergonomics lints W001-W006, implemented in Qasida.
+//
+// This program is the implementation behind `qasida lint`. The
+// Python side (forge_lang/lint.py) is only a launcher: it builds
+// and caches this file and forwards argv. All lint rules, the
+// [lint] allow config, --fix edits, human/JSON output, and exit
+// codes live here.
+//
+// Rules:
+//   W001  unused variable
+//   W002  unused function (suppressed for library files: no
+//         `main`, or --lib)
+//   W003  unused import (no symbol from the imported file is used)
+//   W004  silently discarded Result/bool return value
+//   W005  shadowing an outer binding in a nested scope
+//   W006  `let mut` binding that is never written after declaration
+//
+// Names starting with `_` opt out of W001/W005/W006. Rules can be
+// allowed per project with `[lint] allow = "W005, W006"` in
+// forge.toml or per run with `--allow W005`. `--fix` applies only
+// the mechanically safe edits: the W001 `_`-rename and deleting a
+// W003 unused-import line.
+//
+// Method: a token scanner mirroring the AST walks the rules were
+// specified against (name-based reads/writes, brace scopes, a
+// fresh scope for lambdas/nested fns, the for-loop variable
+// sharing its body scope). It is not a full parser: a file with
+// a syntax error beyond unbalanced delimiters or an unterminated
+// string/comment may lint instead of reporting the parse error,
+// and destructuring `let` patterns are not tracked as bindings.
+//
+// Internal argv (from the launcher):
+//   lint --stdlib DIR --cwd DIR [--json] [--fix] [--lib]
+//        [--allow CODE]... -- FILE...
+
+struct Lint {
+    src: str;
+    file: str;
+    source_dir: str;
+    cwd: str;
+    stdlib: str;
+    allow_csv: str;
+    library: bool;
+    err_msg: str;
+    err_line: int;
+    err_col: int;
+    // Tokens: kind 0 ident/keyword, 1 string, 2 number, 3 op.
+    tok_kind: [int];
+    tok_text: [str];
+    tok_line: [int];
+    tok_col: [int];
+    // Functions (top-level) and impl methods.
+    fn_name: [str];
+    fn_line: [int];
+    fn_col: [int];
+    fn_start: [int];
+    fn_end: [int];
+    fn_params: [str];
+    fn_ret: [str];
+    fn_method: [bool];
+    fn_extern: [bool];
+    // Top-level imports.
+    imp_path: [str];
+    imp_line: [int];
+    // Findings (edit_line 0 means no suggested edit).
+    f_code: [str];
+    f_msg: [str];
+    f_line: [int];
+    f_col: [int];
+    f_hint: [str];
+    f_edit_line: [int];
+    f_edit_col: [int];
+    f_edit_old: [str];
+    f_edit_new: [str];
+    f_edit_kind: [str];
+    f_file: [str];
+    f_src: [str];
+}
+
+fn new_lint() -> Lint {
+    return Lint {
+        src: "", file: "", source_dir: "", cwd: "", stdlib: "",
+        allow_csv: "", library: false,
+        err_msg: "", err_line: 0, err_col: 0,
+        tok_kind: [], tok_text: [], tok_line: [], tok_col: [],
+        fn_name: [], fn_line: [], fn_col: [], fn_start: [],
+        fn_end: [], fn_params: [], fn_ret: [], fn_method: [],
+        fn_extern: [], imp_path: [], imp_line: [],
+        f_code: [], f_msg: [], f_line: [], f_col: [], f_hint: [],
+        f_edit_line: [], f_edit_col: [], f_edit_old: [],
+        f_edit_new: [], f_edit_kind: [], f_file: [], f_src: []
+    };
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn is_alpha(c: str) -> bool {
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_";
+}
+
+fn is_digit(c: str) -> bool {
+    return c >= "0" && c <= "9";
+}
+
+fn is_ident_char(c: str) -> bool {
+    return is_alpha(c) || is_digit(c);
+}
+
+fn has_str(xs: [str], s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] == s { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn contains_sub(s: str, sub: str) -> bool {
+    if len(sub) == 0 { return true; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn is_keyword(s: str) -> bool {
+    return s == "fn" || s == "let" || s == "mut" || s == "if"
+        || s == "else" || s == "while" || s == "for" || s == "in"
+        || s == "return" || s == "struct" || s == "enum"
+        || s == "trait" || s == "impl" || s == "type"
+        || s == "newtype" || s == "import" || s == "extern"
+        || s == "match" || s == "spawn" || s == "scope"
+        || s == "defer" || s == "break" || s == "continue"
+        || s == "true" || s == "false" || s == "as"
+        || s == "readonly" || s == "opaque" || s == "async"
+        || s == "await" || s == "yield" || s == "comptime"
+        || s == "parallel" || s == "effect" || s == "assurance"
+        || s == "capabilities" || s == "requires"
+        || s == "ensures" || s == "invariant" || s == "fails"
+        || s == "embed" || s == "unsafe" || s == "pin"
+        || s == "move" || s == "self";
+}
+
+// ------------------------------------------------------------------
+// Lexer
+// ------------------------------------------------------------------
+
+fn push_tok(mut l0: Lint, kind: int, text: str, line: int,
+            col: int) -> Lint {
+    let mut l: Lint = l0;
+    push(l.tok_kind, kind);
+    push(l.tok_text, text);
+    push(l.tok_line, line);
+    push(l.tok_col, col);
+    return l;
+}
+
+fn lex(mut l0: Lint) -> Lint {
+    let mut l: Lint = l0;
+    let src: str = l.src;
+    let n: int = len(src);
+    let mut i: int = 0;
+    let mut line: int = 1;
+    let mut col: int = 1;
+    while i < n {
+        let c: str = substr(src, i, 1);
+        let mut c2: str = "";
+        if i + 1 < n { c2 = substr(src, i + 1, 1); }
+        if c == "\n" {
+            line = line + 1;
+            col = 1;
+            i = i + 1;
+        } else if c == " " || c == "\t" || c == "\r" {
+            col = col + 1;
+            i = i + 1;
+        } else if c == "/" && c2 == "/" {
+            while i < n && substr(src, i, 1) != "\n" {
+                i = i + 1;
+                col = col + 1;
+            }
+        } else if c == "/" && c2 == "*" {
+            let start_line: int = line;
+            let start_col: int = col;
+            i = i + 2;
+            col = col + 2;
+            let mut closed: bool = false;
+            while i < n && !closed {
+                let d: str = substr(src, i, 1);
+                if d == "*" && i + 1 < n
+                        && substr(src, i + 1, 1) == "/" {
+                    i = i + 2;
+                    col = col + 2;
+                    closed = true;
+                } else if d == "\n" {
+                    line = line + 1;
+                    col = 1;
+                    i = i + 1;
+                } else {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            }
+            if !closed && l.err_msg == "" {
+                l.err_msg = "unterminated comment";
+                l.err_line = start_line;
+                l.err_col = start_col;
+            }
+        } else if c == "\"" {
+            let start_line: int = line;
+            let start_col: int = col;
+            i = i + 1;
+            col = col + 1;
+            let mut text: str = "";
+            let mut closed: bool = false;
+            while i < n && !closed {
+                let d: str = substr(src, i, 1);
+                if d == "\"" {
+                    i = i + 1;
+                    col = col + 1;
+                    closed = true;
+                } else if d == "\\" && i + 1 < n {
+                    let e: str = substr(src, i + 1, 1);
+                    if e == "n" { text = text + "\n"; }
+                    else if e == "t" { text = text + "\t"; }
+                    else if e == "r" { text = text + "\r"; }
+                    else { text = text + e; }
+                    i = i + 2;
+                    col = col + 2;
+                } else if d == "\n" {
+                    closed = true;
+                } else {
+                    text = text + d;
+                    i = i + 1;
+                    col = col + 1;
+                }
+            }
+            if !closed && l.err_msg == "" {
+                l.err_msg = "unterminated string";
+                l.err_line = start_line;
+                l.err_col = start_col;
+            }
+            l = push_tok(l, 1, text, start_line, start_col);
+        } else if is_alpha(c) {
+            let start_col: int = col;
+            let mut text: str = "";
+            while i < n && is_ident_char(substr(src, i, 1)) {
+                text = text + substr(src, i, 1);
+                i = i + 1;
+                col = col + 1;
+            }
+            l = push_tok(l, 0, text, line, start_col);
+        } else if is_digit(c) {
+            let start_col: int = col;
+            let mut text: str = "";
+            while i < n {
+                let d: str = substr(src, i, 1);
+                if is_ident_char(d) {
+                    text = text + d;
+                    i = i + 1;
+                    col = col + 1;
+                } else if d == "." && i + 1 < n
+                        && is_digit(substr(src, i + 1, 1)) {
+                    text = text + d;
+                    i = i + 1;
+                    col = col + 1;
+                } else {
+                    break;
+                }
+            }
+            l = push_tok(l, 2, text, line, start_col);
+        } else {
+            let start_col: int = col;
+            let mut text: str = c;
+            let mut adv: int = 1;
+            if i + 2 < n && substr(src, i, 3) == "..." {
+                text = "...";
+                adv = 3;
+            } else if i + 1 < n {
+                let two: str = substr(src, i, 2);
+                if two == "==" || two == "!=" || two == "<="
+                        || two == ">=" || two == "&&"
+                        || two == "||" || two == "->"
+                        || two == "=>" || two == "+="
+                        || two == "-=" || two == "*="
+                        || two == "/=" || two == "%="
+                        || two == ".." || two == "::"
+                        || two == "<<" || two == ">>"
+                        || two == ":=" {
+                    text = two;
+                    adv = 2;
+                }
+            }
+            l = push_tok(l, 3, text, line, start_col);
+            i = i + adv;
+            col = col + adv;
+        }
+    }
+    return l;
+}
+
+fn tok(l: Lint, i: int) -> str {
+    if i < 0 || i >= len(l.tok_text) { return ""; }
+    return l.tok_text[i];
+}
+
+fn tok_kind(l: Lint, i: int) -> int {
+    if i < 0 || i >= len(l.tok_kind) { return -1; }
+    return l.tok_kind[i];
+}
+
+fn match_delim(l: Lint, open_idx: int) -> int {
+    let open: str = tok(l, open_idx);
+    let mut close: str = "";
+    if open == "(" { close = ")"; }
+    else if open == "{" { close = "}"; }
+    else if open == "[" { close = "]"; }
+    else { return -1; }
+    let mut depth: int = 0;
+    let mut i: int = open_idx;
+    while i < len(l.tok_text) {
+        if tok(l, i) == open { depth = depth + 1; }
+        else if tok(l, i) == close {
+            depth = depth - 1;
+            if depth == 0 { return i; }
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+// ------------------------------------------------------------------
+// Function headers
+// ------------------------------------------------------------------
+
+// Index of the body "{" for a header starting the scan at `from`
+// (just past the parameter list), or -1 when a ";" comes first
+// (extern / trait signature). `fails { ... }` clause braces are
+// skipped.
+fn header_body(l: Lint, from: int) -> int {
+    let mut i: int = from;
+    while i < len(l.tok_text) {
+        let t: str = tok(l, i);
+        if t == ";" { return -1; }
+        if t == "fails" && tok(l, i + 1) == "{" {
+            let mut close: int = match_delim(l, i + 1);
+            if close < 0 { return -1; }
+            i = close + 1;
+        } else if t == "{" {
+            return i;
+        } else {
+            i = i + 1;
+        }
+    }
+    return -1;
+}
+
+// Parameter names ("~a~b~") from the paren range open..close.
+fn param_names(l: Lint, open_idx: int, close_idx: int) -> str {
+    let mut out: str = "~";
+    let mut depth: int = 0;
+    let mut seg_start: int = open_idx + 1;
+    let mut i: int = open_idx + 1;
+    while i <= close_idx {
+        let t: str = tok(l, i);
+        if t == "(" || t == "[" || t == "{" || t == "<" {
+            depth = depth + 1;
+        } else if t == ")" || t == "]" || t == "}" || t == ">" {
+            depth = depth - 1;
+        }
+        if i == close_idx || (t == "," && depth == 0) {
+            // First ident in the segment, skipping mut/readonly.
+            let mut j: int = seg_start;
+            while j < i {
+                let s: str = tok(l, j);
+                if tok_kind(l, j) == 0 && s != "mut"
+                        && s != "readonly" {
+                    out = out + s + "~";
+                    break;
+                }
+                j = j + 1;
+            }
+            seg_start = i + 1;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// Return-type spelling after the parameter list, or "".
+fn header_ret(l: Lint, from: int) -> str {
+    if tok(l, from) != "->" { return ""; }
+    let mut out: str = "";
+    let mut i: int = from + 1;
+    while i < len(l.tok_text) {
+        let t: str = tok(l, i);
+        if t == "{" || t == ";" || t == "requires"
+                || t == "ensures" || t == "effect"
+                || t == "capabilities" || t == "assurance"
+                || t == "fails" {
+            break;
+        }
+        out = out + t;
+        if t == "," { out = out + " "; }
+        i = i + 1;
+    }
+    return trim(out);
+}
+
+// Parse a fn header whose "fn" token is at fn_idx. Returns
+// "name~params~ret~body_open~body_close" (body_open -1 when the
+// header has no body), or "" when this is not a fn definition
+// (lambda / fn type). Name is "" for a lambda.
+fn parse_fn_header(l: Lint, fn_idx: int) -> str {
+    let mut i: int = fn_idx + 1;
+    let mut name: str = "";
+    if tok_kind(l, i) == 0 && !is_keyword(tok(l, i)) {
+        name = tok(l, i);
+        i = i + 1;
+    }
+    if tok(l, i) == "<" {
+        let mut depth: int = 0;
+        while i < len(l.tok_text) {
+            if tok(l, i) == "<" { depth = depth + 1; }
+            else if tok(l, i) == ">" {
+                depth = depth - 1;
+                if depth == 0 { i = i + 1; break; }
+            }
+            i = i + 1;
+        }
+    }
+    if tok(l, i) != "(" { return ""; }
+    let close_paren: int = match_delim(l, i);
+    if close_paren < 0 { return ""; }
+    let params: str = param_names(l, i, close_paren);
+    let mut ret: str = header_ret(l, close_paren + 1);
+    let body: int = header_body(l, close_paren + 1);
+    let mut body_close: int = -1;
+    if body >= 0 { body_close = match_delim(l, body); }
+    return name + "~" + params + "~" + ret + "~" + itoa(body)
+        + "~" + itoa(body_close);
+}
+
+// Split a "~"-joined header record; params itself contains "~",
+// so fields are: name, then params entries, then ret, body,
+// body_close as the last three.
+fn header_field(rec: str, which: int) -> str {
+    let parts: [str] = split(rec, "~");
+    if which == 0 { return parts[0]; }
+    if which == 2 { return parts[len(parts) - 3]; }
+    if which == 3 { return parts[len(parts) - 2]; }
+    if which == 4 { return parts[len(parts) - 1]; }
+    // which == 1: params, re-joined with "~" wrappers.
+    let mut out: str = "~";
+    let mut i: int = 1;
+    while i < len(parts) - 3 {
+        if parts[i] != "" { out = out + parts[i] + "~"; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn collect(mut l0: Lint) -> Lint {
+    let mut l: Lint = l0;
+    let mut depth: int = 0;
+    let mut impl_ends: [int] = [];
+    let mut i: int = 0;
+    while i < len(l.tok_text) {
+        let t: str = tok(l, i);
+        if t == "import" && depth == 0
+                && tok_kind(l, i + 1) == 1 {
+            push(l.imp_path, tok(l, i + 1));
+            push(l.imp_line, l.tok_line[i]);
+        }
+        if t == "impl" && depth == 0 {
+            let body: int = header_body(l, i + 1);
+            if body >= 0 {
+                push(impl_ends, match_delim(l, body));
+            }
+        }
+        let in_impl: bool = len(impl_ends) > 0
+            && i < impl_ends[len(impl_ends) - 1];
+        if t == "fn" && (depth == 0 || (depth == 1 && in_impl)) {
+            let rec: str = parse_fn_header(l, i);
+            if rec != "" && header_field(rec, 0) != "" {
+                push(l.fn_name, header_field(rec, 0));
+                push(l.fn_line, l.tok_line[i]);
+                push(l.fn_col, l.tok_col[i]);
+                push(l.fn_start, parse_int(header_field(rec, 3)));
+                push(l.fn_end, parse_int(header_field(rec, 4)));
+                push(l.fn_params, header_field(rec, 1));
+                push(l.fn_ret, header_field(rec, 2));
+                push(l.fn_method, depth == 1);
+                push(l.fn_extern, tok(l, i - 1) == "extern");
+            }
+        }
+        if t == "{" { depth = depth + 1; }
+        else if t == "}" { depth = depth - 1; }
+        i = i + 1;
+    }
+    return l;
+}
+
+// Names a source file defines at top level (for W003): functions,
+// structs, enums, traits, aliases, newtypes, impl methods.
+fn defined_names(src: str) -> [str] {
+    let mut l: Lint = new_lint();
+    l.src = src;
+    l = lex(l);
+    l = collect(l);
+    let mut names: [str] = [];
+    let mut i: int = 0;
+    while i < len(l.fn_name) {
+        if !has_str(names, l.fn_name[i]) {
+            push(names, l.fn_name[i]);
+        }
+        i = i + 1;
+    }
+    let mut depth: int = 0;
+    let mut j: int = 0;
+    while j < len(l.tok_text) {
+        let t: str = tok(l, j);
+        if depth == 0 && (t == "struct" || t == "enum"
+                || t == "trait" || t == "type"
+                || t == "newtype")
+                && tok_kind(l, j + 1) == 0 {
+            if !has_str(names, tok(l, j + 1)) {
+                push(names, tok(l, j + 1));
+            }
+        }
+        if t == "{" { depth = depth + 1; }
+        else if t == "}" { depth = depth - 1; }
+        j = j + 1;
+    }
+    return names;
+}
+
+// ------------------------------------------------------------------
+// Findings
+// ------------------------------------------------------------------
+
+fn allowed(l: Lint, code: str) -> bool {
+    return contains_sub("," + l.allow_csv + ",", "," + code + ",");
+}
+
+fn add_finding(mut l0: Lint, code: str, msg: str, line: int,
+               col: int, hint: str) -> Lint {
+    let mut l: Lint = l0;
+    if allowed(l, code) { return l; }
+    push(l.f_code, code);
+    push(l.f_msg, msg);
+    push(l.f_line, line);
+    push(l.f_col, col);
+    push(l.f_hint, hint);
+    push(l.f_edit_line, 0);
+    push(l.f_edit_col, 0);
+    push(l.f_edit_old, "");
+    push(l.f_edit_new, "");
+    push(l.f_edit_kind, "");
+    push(l.f_file, l.file);
+    push(l.f_src, l.src);
+    return l;
+}
+
+fn add_edit(mut l0: Lint, line: int, col: int, old: str,
+            new_text: str, kind: str) -> Lint {
+    let mut l: Lint = l0;
+    let idx: int = len(l.f_code) - 1;
+    if idx < 0 { return l; }
+    l.f_edit_line[idx] = line;
+    l.f_edit_col[idx] = col;
+    l.f_edit_old[idx] = old;
+    l.f_edit_new[idx] = new_text;
+    l.f_edit_kind[idx] = kind;
+    return l;
+}
+
+fn is_readonly_call(name: str) -> bool {
+    return name == "println" || name == "print" || name == "len"
+        || name == "str_compare" || name == "starts_with"
+        || name == "ends_with" || name == "substr"
+        || name == "trim" || name == "split" || name == "join"
+        || name == "abs" || name == "sqrt" || name == "exp"
+        || name == "log" || name == "sin" || name == "cos"
+        || name == "tan" || name == "pow" || name == "parse_int"
+        || name == "parse_float" || name == "file_exists"
+        || name == "is_dir" || name == "assert" || name == "range";
+}
+
+fn is_mutating_call(name: str) -> bool {
+    return name == "push" || name == "pop" || name == "sort"
+        || name == "reverse" || name == "insert"
+        || name == "remove" || name == "clear";
+}
+
+// Builtin return types that W004 cares about (bool / Result).
+fn builtin_ret(name: str) -> str {
+    if name == "write_file" || name == "write_bytes"
+            || name == "file_exists" || name == "starts_with"
+            || name == "ends_with" || name == "is_dir"
+            || name == "mkdir" || name == "rename"
+            || name == "symlink" || name == "chmod"
+            || name == "chown" || name == "atomic_cas"
+            || name == "atomic_free" || name == "chan_send"
+            || name == "chan_try_send" || name == "chan_close"
+            || name == "chan_free" || name == "det_gate_begin"
+            || name == "det_gate_end" {
+        return "bool";
+    }
+    if name == "try_read_file" { return "Result<str, str>"; }
+    if name == "try_read_bytes" { return "Result<[int], str>"; }
+    if name == "try_readdir" { return "Result<[str], str>"; }
+    if name == "try_readlink" { return "Result<str, str>"; }
+    return "";
+}
+
+// ------------------------------------------------------------------
+// W003 unused import
+// ------------------------------------------------------------------
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn line_text(src: str, line_no: int) -> str {
+    let lines: [str] = split(src, "\n");
+    if line_no < 1 || line_no > len(lines) { return ""; }
+    return lines[line_no - 1];
+}
+
+// Identifier tokens in the raw source outside import lines.
+// (Mirrors the reference rule, which scans identifier tokens in
+// the source so type spellings count as uses.)
+fn used_idents(l: Lint) -> [str] {
+    let mut used: [str] = [];
+    let lines: [str] = split(l.src, "\n");
+    let mut li: int = 0;
+    while li < len(lines) {
+        let text: str = lines[li];
+        let trimmed: str = trim(text);
+        let is_import: bool = starts_with(trimmed, "import \"")
+            && ends_with(trimmed, "\";");
+        if !is_import {
+            let mut i: int = 0;
+            while i < len(text) {
+                if is_alpha(substr(text, i, 1)) {
+                    let mut name: str = "";
+                    while i < len(text)
+                            && is_ident_char(substr(text, i, 1)) {
+                        name = name + substr(text, i, 1);
+                        i = i + 1;
+                    }
+                    if !has_str(used, name) { push(used, name); }
+                } else {
+                    i = i + 1;
+                }
+            }
+        }
+        li = li + 1;
+    }
+    return used;
+}
+
+fn lint_imports(mut l0: Lint) -> Lint {
+    let mut l: Lint = l0;
+    if len(l.imp_path) == 0 { return l; }
+    let used: [str] = used_idents(l);
+    let mut i: int = 0;
+    while i < len(l.imp_path) {
+        let imp: str = l.imp_path[i];
+        let mut path: str = "";
+        let bases: [str] = [l.source_dir, l.cwd, l.stdlib];
+        let mut b: int = 0;
+        while b < len(bases) && path == "" {
+            let cand: str = join_path(bases[b], imp);
+            if file_exists(cand) && !is_dir(cand) { path = cand; }
+            b = b + 1;
+        }
+        if path != "" {
+            let defined: [str] = defined_names(read_file(path));
+            let mut any_used: bool = false;
+            let mut d: int = 0;
+            while d < len(defined) {
+                if has_str(used, defined[d]) { any_used = true; }
+                d = d + 1;
+            }
+            if len(defined) > 0 && !any_used {
+                // First import line naming this path.
+                let mut line_no: int = l.imp_line[i];
+                let mut k: int = 0;
+                while k < len(l.imp_path) {
+                    if l.imp_path[k] == imp {
+                        line_no = l.imp_line[k];
+                        break;
+                    }
+                    k = k + 1;
+                }
+                let before: int = len(l.f_code);
+                l = add_finding(l, "W003",
+                    "unused import '" + imp + "': no symbol it "
+                    + "defines is used in this file",
+                    line_no, 1,
+                    "remove the import, or use one of its symbols");
+                if len(l.f_code) > before {
+                    let old_line: str = line_text(l.src, line_no);
+                    l = add_edit(l, line_no, 1, old_line, "",
+                        "unused-import");
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return l;
+}
+
+// ------------------------------------------------------------------
+// W001 unused variable + W002 unused function
+// ------------------------------------------------------------------
+
+// Call-open paren index for a callee ident at i, or -1. Handles
+// generic calls name<T, U>(...).
+fn call_open(l: Lint, i: int) -> int {
+    if tok(l, i + 1) == "(" { return i + 1; }
+    if tok(l, i + 1) == "<" {
+        let mut depth: int = 0;
+        let mut j: int = i + 1;
+        while j < len(l.tok_text) {
+            if tok(l, j) == "<" { depth = depth + 1; }
+            else if tok(l, j) == ">" {
+                depth = depth - 1;
+                if depth == 0 {
+                    if tok(l, j + 1) == "(" { return j + 1; }
+                    return -1;
+                }
+            } else if tok(l, j) == ";" || tok(l, j) == "{"
+                    || tok(l, j) == "}" {
+                return -1;
+            }
+            j = j + 1;
+        }
+    }
+    return -1;
+}
+
+fn called_names(l: Lint) -> [str] {
+    let mut called: [str] = [];
+    let mut i: int = 0;
+    while i < len(l.tok_text) {
+        if tok_kind(l, i) == 0 && !is_keyword(tok(l, i))
+                && tok(l, i - 1) != "." && tok(l, i - 1) != "fn"
+                && call_open(l, i) >= 0 {
+            if !has_str(called, tok(l, i)) {
+                push(called, tok(l, i));
+            }
+        }
+        i = i + 1;
+    }
+    return called;
+}
+
+fn is_read_occurrence(l: Lint, i: int) -> bool {
+    let prev: str = tok(l, i - 1);
+    let next: str = tok(l, i + 1);
+    if prev == "." || prev == "::" || prev == "fn" { return false; }
+    if next == ":" { return false; }
+    // Declaration name: let [mut] name
+    if prev == "let" { return false; }
+    if prev == "mut" && tok(l, i - 2) == "let" { return false; }
+    // Plain assignment target is a write, not a read. Compound
+    // assignment (+= etc.) reads the old value, so it counts.
+    if next == "=" { return false; }
+    // A callee name is a Call node, not a variable read.
+    if call_open(l, i) >= 0 { return false; }
+    return true;
+}
+
+fn lint_unused(mut l0: Lint) -> Lint {
+    let mut l: Lint = l0;
+    let called: [str] = called_names(l);
+    let mut has_main: bool = false;
+    let mut i: int = 0;
+    while i < len(l.fn_name) {
+        if !l.fn_method[i] && l.fn_name[i] == "main" {
+            has_main = true;
+        }
+        i = i + 1;
+    }
+    let mut f: int = 0;
+    while f < len(l.fn_name) {
+        if !l.fn_method[f] && l.fn_start[f] >= 0 {
+            // W001: let bindings never read in this function.
+            let mut i2: int = l.fn_start[f];
+            while i2 <= l.fn_end[f] && i2 < len(l.tok_text) {
+                if tok(l, i2) == "let" {
+                    let mut name_idx: int = i2 + 1;
+                    if tok(l, name_idx) == "mut" {
+                        name_idx = name_idx + 1;
+                    }
+                    if tok_kind(l, name_idx) == 0
+                            && !is_keyword(tok(l, name_idx)) {
+                        let name: str = tok(l, name_idx);
+                        if !starts_with(name, "_") {
+                            let mut reads: int = 0;
+                            let mut j: int = l.fn_start[f];
+                            while j <= l.fn_end[f]
+                                    && j < len(l.tok_text) {
+                                if tok_kind(l, j) == 0
+                                        && tok(l, j) == name
+                                        && j != name_idx
+                                        && is_read_occurrence(l, j) {
+                                    reads = reads + 1;
+                                }
+                                j = j + 1;
+                            }
+                            if reads == 0 {
+                                let before: int = len(l.f_code);
+                                let let_line: int = l.tok_line[i2];
+                                let let_col: int = l.tok_col[i2];
+                                l = add_finding(l, "W001",
+                                    "unused variable '" + name
+                                    + "'; prefix it with '_' (_"
+                                    + name + ") if it is intentional",
+                                    let_line, let_col,
+                                    "rename to '_" + name
+                                    + "' or use the value");
+                                if len(l.f_code) > before
+                                        && l.tok_line[name_idx]
+                                            == l.tok_line[i2] {
+                                    let name_col: int =
+                                        l.tok_col[name_idx];
+                                    l = add_edit(l, let_line,
+                                        name_col,
+                                        name, "_" + name,
+                                        "unused-variable");
+                                }
+                            }
+                        }
+                    }
+                }
+                i2 = i2 + 1;
+            }
+            // W002: top-level function never called.
+            let name2: str = l.fn_name[f];
+            if has_main && !l.library && name2 != "main"
+                    && !l.fn_extern[f]
+                    && !starts_with(name2, "_")
+                    && !contains_sub(name2, "__")
+                    && !has_str(called, name2) {
+                let fn_line: int = l.fn_line[f];
+                let fn_col: int = l.fn_col[f];
+                l = add_finding(l, "W002",
+                    "unused function '" + name2 + "' is never called",
+                    fn_line, fn_col,
+                    "call it, export it, or remove it");
+            }
+        }
+        f = f + 1;
+    }
+    return l;
+}
+
+// ------------------------------------------------------------------
+// W004 discarded Result/bool
+// ------------------------------------------------------------------
+
+fn user_ret(l: Lint, name: str) -> str {
+    let mut ret: str = "";
+    let mut i: int = 0;
+    while i < len(l.fn_name) {
+        if !l.fn_method[i] && l.fn_name[i] == name {
+            ret = l.fn_ret[i];
+        }
+        i = i + 1;
+    }
+    return ret;
+}
+
+fn lint_discarded(mut l0: Lint) -> Lint {
+    let mut l: Lint = l0;
+    let mut i: int = 0;
+    while i < len(l.tok_text) {
+        let prev: str = tok(l, i - 1);
+        let at_stmt: bool = i == 0 || prev == ";" || prev == "{"
+            || prev == "}";
+        if at_stmt && tok_kind(l, i) == 0
+                && !is_keyword(tok(l, i)) {
+            let open: int = call_open(l, i);
+            if open >= 0 {
+                let mut close: int = match_delim(l, open);
+                if close >= 0 && (tok(l, close + 1) == ";"
+                        || tok(l, close + 1) == "}") {
+                    let name: str = tok(l, i);
+                    let mut ret: str = user_ret(l, name);
+                    if ret == "" { ret = builtin_ret(name); }
+                    if ret == "bool"
+                            || starts_with(ret, "Result<") {
+                        let call_line: int = l.tok_line[i];
+                        let call_col: int = l.tok_col[i];
+                        l = add_finding(l, "W004",
+                            "return value of '" + name + "' ("
+                            + ret + ") is silently discarded",
+                            call_line, call_col,
+                            "check the " + ret + " result, or "
+                            + "bind it explicitly with 'let _ = "
+                            + name + "(...);' if ignoring it is "
+                            + "intentional");
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return l;
+}
+
+// ------------------------------------------------------------------
+// W005 shadowing + W006 mut-never-written
+// ------------------------------------------------------------------
+
+fn is_assign_op(t: str) -> bool {
+    return t == "=" || t == "+=" || t == "-=" || t == "*="
+        || t == "/=" || t == "%=";
+}
+
+// Names written anywhere in the token range start..end.
+fn written_names(l: Lint, start: int, end: int) -> [str] {
+    let mut written: [str] = [];
+    let mut i: int = start;
+    while i <= end && i < len(l.tok_text) {
+        if tok_kind(l, i) == 0 && !is_keyword(tok(l, i))
+                && tok(l, i - 1) != "." {
+            let name: str = tok(l, i);
+            let next: str = tok(l, i + 1);
+            // name = ... / name += ... (not a let declaration)
+            if is_assign_op(next) && tok(l, i - 1) != "let"
+                    && !(tok(l, i - 1) == "mut"
+                        && tok(l, i - 2) == "let") {
+                if !has_str(written, name) { push(written, name); }
+            }
+            // name.field = ... / name[idx] = ... / name.m(...)
+            if next == "." || next == "[" {
+                let mut j: int = i + 1;
+                let mut scanning: bool = true;
+                while scanning && j <= end {
+                    if tok(l, j) == "." && tok_kind(l, j + 1) == 0 {
+                        if tok(l, j + 2) == "(" {
+                            // Method call writes through its base.
+                            if !has_str(written, name) {
+                                push(written, name);
+                            }
+                            scanning = false;
+                        } else {
+                            j = j + 2;
+                        }
+                    } else if tok(l, j) == "[" {
+                        let mut close: int = match_delim(l, j);
+                        if close < 0 { scanning = false; }
+                        else { j = close + 1; }
+                    } else {
+                        scanning = false;
+                    }
+                }
+                if j <= end && is_assign_op(tok(l, j)) {
+                    if !has_str(written, name) {
+                        push(written, name);
+                    }
+                }
+            }
+            // Call arguments: mutating builtins write their first
+            // argument; a non-readonly call may write through a
+            // `mut` parameter, so bare-variable arguments count.
+            let open: int = call_open(l, i);
+            if open >= 0 && tok(l, i - 1) != "fn" {
+                let mut close: int = match_delim(l, open);
+                if close >= 0 {
+                    let mutating: bool = is_mutating_call(name);
+                    if mutating || !is_readonly_call(name) {
+                        let mut depth: int = 0;
+                        let mut seg_start: int = open + 1;
+                        let mut arg_idx: int = 0;
+                        let mut j: int = open + 1;
+                        while j <= close {
+                            let t: str = tok(l, j);
+                            if t == "(" || t == "[" || t == "{" {
+                                depth = depth + 1;
+                            } else if t == ")" || t == "]"
+                                    || t == "}" {
+                                depth = depth - 1;
+                            }
+                            if j == close
+                                    || (t == "," && depth == 0) {
+                                if j - seg_start == 1
+                                        && tok_kind(l, seg_start)
+                                            == 0
+                                        && !is_keyword(
+                                            tok(l, seg_start))
+                                        && (!mutating
+                                            || arg_idx == 0) {
+                                    let arg: str =
+                                        tok(l, seg_start);
+                                    if !has_str(written, arg) {
+                                        push(written, arg);
+                                    }
+                                }
+                                seg_start = j + 1;
+                                arg_idx = arg_idx + 1;
+                            }
+                            j = j + 1;
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return written;
+}
+
+fn frame_has(frame: str, name: str) -> bool {
+    return contains_sub(frame, "~" + name + "~");
+}
+
+fn declare(mut l0: Lint, frames: [str], name: str, line: int,
+           col: int, kind: str) -> Lint {
+    let mut l: Lint = l0;
+    if !starts_with(name, "_") {
+        let mut i: int = 0;
+        let mut shadows: bool = false;
+        while i + 1 < len(frames) {
+            if frame_has(frames[i], name) { shadows = true; }
+            i = i + 1;
+        }
+        if shadows {
+            l = add_finding(l, "W005",
+                kind + " '" + name + "' shadows an outer binding "
+                + "of the same name",
+                line, col,
+                "rename one of the bindings so both stay readable");
+        }
+    }
+    return l;
+}
+
+// Statement end: ";" at nesting depth 0 scanning from `from`.
+fn stmt_end(l: Lint, from: int, end: int) -> int {
+    let mut depth: int = 0;
+    let mut i: int = from;
+    while i <= end && i < len(l.tok_text) {
+        let t: str = tok(l, i);
+        if t == "(" || t == "[" || t == "{" { depth = depth + 1; }
+        else if t == ")" || t == "]" || t == "}" {
+            if depth == 0 { return i; }
+            depth = depth - 1;
+        } else if t == ";" && depth == 0 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return end;
+}
+
+// Scope walk over tokens start..end (exclusive of the closing
+// brace at `end`). `frames` is the scope stack; each frame is a
+// "~name~name~" string. The last frame is the current scope.
+fn walk_scope(mut l0: Lint, start: int, end: int,
+              mut frames0: [str], written: [str]) -> Lint {
+    let mut l: Lint = l0;
+    let mut frames: [str] = frames0;
+    let mut i: int = start;
+    while i < end && i < len(l.tok_text) {
+        let t: str = tok(l, i);
+        if t == "fn" && tok(l, i - 1) != ":" {
+            // Lambda or nested fn: fresh scope (its params only).
+            let rec: str = parse_fn_header(l, i);
+            if rec != "" && parse_int(header_field(rec, 3)) >= 0 {
+                let body: int = parse_int(header_field(rec, 3));
+                let mut body_close: int =
+                    parse_int(header_field(rec, 4));
+                let inner: [str] = [header_field(rec, 1), "~"];
+                l = walk_scope(l, body + 1, body_close, inner,
+                               written);
+                i = body_close + 1;
+            } else {
+                i = i + 1;
+            }
+        } else if t == "for" || (t == "parallel"
+                && tok(l, i + 1) == "for") {
+            let mut name_idx: int = i + 1;
+            if t == "parallel" { name_idx = i + 2; }
+            // Body brace: first "{" at paren/bracket depth 0.
+            let mut depth: int = 0;
+            let mut body: int = -1;
+            let mut j: int = name_idx;
+            while j < end && body < 0 {
+                let s: str = tok(l, j);
+                if s == "(" || s == "[" { depth = depth + 1; }
+                else if s == ")" || s == "]" {
+                    depth = depth - 1;
+                } else if s == "{" && depth == 0 {
+                    body = j;
+                } else if s == ";" && depth == 0 {
+                    break;
+                }
+                j = j + 1;
+            }
+            if body >= 0 && tok_kind(l, name_idx) == 0
+                    && !is_keyword(tok(l, name_idx)) {
+                // Iterable expression first (outer scope), then
+                // the loop variable, whose scope the body shares.
+                let mut in_idx: int = name_idx + 1;
+                if tok(l, in_idx) == "in" { in_idx = in_idx + 1; }
+                l = walk_scope(l, in_idx, body, frames, written);
+                let name: str = tok(l, name_idx);
+                let mut inner: [str] = frames;
+                push(inner, "~");
+                let for_line: int = l.tok_line[i];
+                let for_col: int = l.tok_col[i];
+                l = declare(l, inner, name, for_line, for_col,
+                            "loop variable");
+                inner[len(inner) - 1] =
+                    inner[len(inner) - 1] + name + "~";
+                let mut body_close: int = match_delim(l, body);
+                if body_close < 0 { body_close = end; }
+                l = walk_scope(l, body + 1, body_close, inner,
+                               written);
+                i = body_close + 1;
+            } else {
+                i = i + 1;
+            }
+        } else if t == "let" {
+            let semi: int = stmt_end(l, i, end);
+            let mut name_idx: int = i + 1;
+            let mut mutable: bool = false;
+            if tok(l, name_idx) == "mut" {
+                mutable = true;
+                name_idx = name_idx + 1;
+            }
+            if tok_kind(l, name_idx) == 0
+                    && !is_keyword(tok(l, name_idx)) {
+                let name: str = tok(l, name_idx);
+                // Initializer first: the binding is not in scope
+                // inside its own initializer.
+                let mut eq: int = name_idx + 1;
+                let mut depth: int = 0;
+                while eq < semi {
+                    let s: str = tok(l, eq);
+                    if s == "(" || s == "[" || s == "{"
+                            || s == "<" {
+                        depth = depth + 1;
+                    } else if s == ")" || s == "]" || s == "}"
+                            || s == ">" {
+                        depth = depth - 1;
+                    } else if s == "=" && depth == 0 {
+                        break;
+                    }
+                    eq = eq + 1;
+                }
+                if eq < semi {
+                    l = walk_scope(l, eq + 1, semi, frames,
+                                   written);
+                }
+                let let_line: int = l.tok_line[i];
+                let let_col: int = l.tok_col[i];
+                l = declare(l, frames, name, let_line, let_col,
+                            "binding");
+                if mutable && !starts_with(name, "_")
+                        && !has_str(written, name) {
+                    l = add_finding(l, "W006",
+                        "'" + name + "' is declared 'let mut' but "
+                        + "is never written after declaration",
+                        let_line, let_col,
+                        "drop 'mut' (let " + name
+                        + " = ...) or write to it");
+                }
+                frames[len(frames) - 1] =
+                    frames[len(frames) - 1] + name + "~";
+            } else {
+                // Destructuring pattern: walk the initializer,
+                // track no binding (documented limit).
+                l = walk_scope(l, i + 1, semi, frames, written);
+            }
+            i = semi + 1;
+        } else if t == "{" {
+            let mut close: int = match_delim(l, i);
+            if close < 0 || close > end { close = end; }
+            let mut inner: [str] = frames;
+            push(inner, "~");
+            l = walk_scope(l, i + 1, close, inner, written);
+            i = close + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    return l;
+}
+
+fn lint_scopes(mut l0: Lint) -> Lint {
+    let mut l: Lint = l0;
+    let mut f: int = 0;
+    while f < len(l.fn_name) {
+        if l.fn_start[f] >= 0 && l.fn_end[f] > l.fn_start[f] {
+            let body_start: int = l.fn_start[f];
+            let body_end: int = l.fn_end[f];
+            let written: [str] = written_names(
+                l, body_start, body_end);
+            let frames: [str] = [l.fn_params[f], "~"];
+            l = walk_scope(l, body_start + 1, body_end,
+                           frames, written);
+        }
+        f = f + 1;
+    }
+    return l;
+}
+
+// ------------------------------------------------------------------
+// Driver: config, fixes, output
+// ------------------------------------------------------------------
+
+fn lint_one(mut l0: Lint) -> Lint {
+    let mut l: Lint = l0;
+    l = lex(l);
+    if l.err_msg != "" {
+        // Lex-level syntax error: report as one error finding.
+        push(l.f_code, "E101");
+        push(l.f_msg, l.err_msg);
+        push(l.f_line, l.err_line);
+        push(l.f_col, l.err_col);
+        push(l.f_hint,
+             "fix the malformed character, string, comment, or "
+             + "number at the reported position");
+        push(l.f_edit_line, 0);
+        push(l.f_edit_col, 0);
+        push(l.f_edit_old, "");
+        push(l.f_edit_new, "");
+        push(l.f_edit_kind, "");
+        push(l.f_file, l.file);
+        push(l.f_src, l.src);
+        return l;
+    }
+    l = collect(l);
+    l = lint_imports(l);
+    l = lint_unused(l);
+    l = lint_discarded(l);
+    l = lint_scopes(l);
+    // Sort by (line, col, code).
+    let mut i: int = 0;
+    while i < len(l.f_code) {
+        let mut j: int = i + 1;
+        while j < len(l.f_code) {
+            let mut swap: bool = false;
+            if l.f_line[j] < l.f_line[i] { swap = true; }
+            else if l.f_line[j] == l.f_line[i]
+                    && l.f_col[j] < l.f_col[i] { swap = true; }
+            else if l.f_line[j] == l.f_line[i]
+                    && l.f_col[j] == l.f_col[i]
+                    && l.f_code[j] < l.f_code[i] { swap = true; }
+            if swap {
+                let tc: str = l.f_code[i];
+                l.f_code[i] = l.f_code[j];
+                l.f_code[j] = tc;
+                let tm: str = l.f_msg[i];
+                l.f_msg[i] = l.f_msg[j];
+                l.f_msg[j] = tm;
+                let tl: int = l.f_line[i];
+                l.f_line[i] = l.f_line[j];
+                l.f_line[j] = tl;
+                let tcol: int = l.f_col[i];
+                l.f_col[i] = l.f_col[j];
+                l.f_col[j] = tcol;
+                let th: str = l.f_hint[i];
+                l.f_hint[i] = l.f_hint[j];
+                l.f_hint[j] = th;
+                let tel: int = l.f_edit_line[i];
+                l.f_edit_line[i] = l.f_edit_line[j];
+                l.f_edit_line[j] = tel;
+                let tec: int = l.f_edit_col[i];
+                l.f_edit_col[i] = l.f_edit_col[j];
+                l.f_edit_col[j] = tec;
+                let teo: str = l.f_edit_old[i];
+                l.f_edit_old[i] = l.f_edit_old[j];
+                l.f_edit_old[j] = teo;
+                let ten: str = l.f_edit_new[i];
+                l.f_edit_new[i] = l.f_edit_new[j];
+                l.f_edit_new[j] = ten;
+                let tek: str = l.f_edit_kind[i];
+                l.f_edit_kind[i] = l.f_edit_kind[j];
+                l.f_edit_kind[j] = tek;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return l;
+}
+
+fn dirname_of(path: str) -> str {
+    let mut last: int = -1;
+    let mut i: int = 0;
+    while i < len(path) {
+        if substr(path, i, 1) == "/" { last = i; }
+        i = i + 1;
+    }
+    if last < 0 { return ""; }
+    if last == 0 { return "/"; }
+    return substr(path, 0, last);
+}
+
+// `[lint] allow = "W005, W006"` from the nearest forge.toml at
+// or above start_dir; returns a comma-joined code list.
+fn read_lint_allow(start_dir: str) -> str {
+    let mut dir: str = start_dir;
+    while true {
+        let mut path: str = join_path(dir, "forge.toml");
+        if file_exists(path) && !is_dir(path) {
+            let lines: [str] = split(read_file(path), "\n");
+            let mut section: str = "";
+            let mut i: int = 0;
+            while i < len(lines) {
+                let line: str = trim(lines[i]);
+                if starts_with(line, "[") && ends_with(line, "]") {
+                    section = trim(substr(line, 1, len(line) - 2));
+                } else if section == "lint"
+                        && starts_with(line, "allow") {
+                    // allow = "W005, W006"
+                    let mut q1: int = -1;
+                    let mut q2: int = -1;
+                    let mut j: int = 0;
+                    while j < len(line) {
+                        if substr(line, j, 1) == "\"" {
+                            if q1 < 0 { q1 = j; }
+                            else if q2 < 0 { q2 = j; }
+                        }
+                        j = j + 1;
+                    }
+                    if q1 >= 0 && q2 > q1 {
+                        let inner: str =
+                            substr(line, q1 + 1, q2 - q1 - 1);
+                        let parts: [str] = split(inner, ",");
+                        let mut out: str = "";
+                        let mut k: int = 0;
+                        while k < len(parts) {
+                            let code: str = trim(parts[k]);
+                            if code != "" {
+                                if out != "" { out = out + ","; }
+                                out = out + code;
+                            }
+                            k = k + 1;
+                        }
+                        return out;
+                    }
+                }
+                i = i + 1;
+            }
+            return "";
+        }
+        let parent: str = dirname_of(dir);
+        if parent == "" || parent == dir { return ""; }
+        dir = parent;
+    }
+    return "";
+}
+
+// Apply safe suggested edits; returns "count~new_source" is not
+// used because the source may contain "~": the count and source
+// are returned through the Lint fields err_line / src instead.
+// Applied edits are described in f_msg-free form via fix_log.
+struct FixOut {
+    src: str;
+    count: int;
+    log: str;
+}
+
+fn apply_fixes(l: Lint, path: str) -> FixOut {
+    let mut lines: [str] = split(l.src, "\n");
+    // Edit indices sorted by (line, col) descending.
+    let mut order: [int] = [];
+    let mut i: int = 0;
+    while i < len(l.f_code) {
+        if l.f_edit_line[i] > 0 { push(order, i); }
+        i = i + 1;
+    }
+    let mut a: int = 0;
+    while a < len(order) {
+        let mut b: int = a + 1;
+        while b < len(order) {
+            let x: int = order[a];
+            let y: int = order[b];
+            if l.f_edit_line[y] > l.f_edit_line[x]
+                    || (l.f_edit_line[y] == l.f_edit_line[x]
+                        && l.f_edit_col[y] > l.f_edit_col[x]) {
+                order[a] = y;
+                order[b] = x;
+            }
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    let mut applied: [int] = [];
+    let mut k: int = 0;
+    while k < len(order) {
+        let idx: int = order[k];
+        let mut line_no: int = l.f_edit_line[idx];
+        let col: int = l.f_edit_col[idx];
+        let old: str = l.f_edit_old[idx];
+        if line_no >= 1 && line_no <= len(lines) {
+            let text: str = lines[line_no - 1];
+            if col >= 1 && col - 1 + len(old) <= len(text)
+                    && substr(text, col - 1, len(old)) == old {
+                lines[line_no - 1] = substr(text, 0, col - 1)
+                    + l.f_edit_new[idx]
+                    + substr(text, col - 1 + len(old),
+                             len(text) - col + 1 - len(old));
+                push(applied, idx);
+            }
+        }
+        k = k + 1;
+    }
+    // Log in ascending order (reverse of application).
+    let mut log: str = "";
+    let mut m: int = len(applied) - 1;
+    while m >= 0 {
+        let idx: int = applied[m];
+        log = log + "fix: " + path + ":"
+            + itoa(l.f_edit_line[idx]) + ": '"
+            + l.f_edit_old[idx] + "' -> '"
+            + l.f_edit_new[idx] + "' (" + l.f_edit_kind[idx]
+            + ")\n";
+        m = m - 1;
+    }
+    return FixOut {
+        src: join(lines, "\n"), count: len(applied), log: log
+    };
+}
+
+fn json_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "\"" { out = out + "\\\""; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn severity_of(code: str) -> str {
+    if starts_with(code, "W") { return "warning"; }
+    return "error";
+}
+
+fn print_json(all: Lint, files: [str], fixed_count: int) {
+    let mut out: str = "{\n  \"ok\": ";
+    if len(all.f_code) == 0 { out = out + "true"; }
+    else { out = out + "false"; }
+    out = out + ",\n  \"files\": [";
+    let mut i: int = 0;
+    while i < len(files) {
+        if i > 0 { out = out + ", "; }
+        out = out + "\"" + json_escape(files[i]) + "\"";
+        i = i + 1;
+    }
+    out = out + "],\n  \"finding_count\": "
+        + itoa(len(all.f_code))
+        + ",\n  \"fixed_count\": " + itoa(fixed_count)
+        + ",\n  \"findings\": [";
+    let mut f: int = 0;
+    while f < len(all.f_code) {
+        if f > 0 { out = out + ","; }
+        out = out + "\n    {\"code\": \"" + all.f_code[f]
+            + "\", \"severity\": \"" + severity_of(all.f_code[f])
+            + "\", \"message\": \"" + json_escape(all.f_msg[f])
+            + "\", \"file\": \"" + json_escape(all.f_file[f])
+            + "\", \"line\": " + itoa(all.f_line[f])
+            + ", \"col\": " + itoa(all.f_col[f])
+            + ", \"end_line\": " + itoa(all.f_line[f])
+            + ", \"end_col\": " + itoa(all.f_col[f])
+            + ", \"hint\": \"" + json_escape(all.f_hint[f])
+            + "\", \"suggested_edits\": [";
+        if all.f_edit_line[f] > 0 {
+            out = out + "{\"line\": " + itoa(all.f_edit_line[f])
+                + ", \"col\": " + itoa(all.f_edit_col[f])
+                + ", \"old\": \""
+                + json_escape(all.f_edit_old[f])
+                + "\", \"new\": \""
+                + json_escape(all.f_edit_new[f])
+                + "\", \"kind\": \"" + all.f_edit_kind[f]
+                + "\"}";
+        }
+        out = out + "]}";
+        f = f + 1;
+    }
+    if len(all.f_code) > 0 { out = out + "\n  "; }
+    out = out + "]\n}";
+    println(out);
+}
+
+fn print_human(all: Lint) {
+    let mut f: int = 0;
+    while f < len(all.f_code) {
+        let mut out: str = severity_of(all.f_code[f]) + "["
+            + all.f_code[f] + "]: " + all.f_msg[f]
+            + "\n  --> " + all.f_file[f];
+        if all.f_line[f] > 0 {
+            out = out + ":" + itoa(all.f_line[f]) + ":"
+                + itoa(all.f_col[f]);
+        }
+        let text: str = line_text(all.f_src[f], all.f_line[f]);
+        if all.f_line[f] > 0 && text != "" {
+            let num: str = itoa(all.f_line[f]);
+            let mut pad: str = "";
+            while len(pad) + len(num) < 4 { pad = pad + " "; }
+            out = out + "\n" + pad + num + " | " + text;
+            let mut caret_pad: str = "";
+            let mut c: int = 1;
+            while c < all.f_col[f] {
+                caret_pad = caret_pad + " ";
+                c = c + 1;
+            }
+            out = out + "\n     | " + caret_pad + "^";
+        }
+        if all.f_hint[f] != "" {
+            out = out + "\n  hint: " + all.f_hint[f];
+        }
+        out = out + "\n  run `qasida explain " + all.f_code[f]
+            + "` for details";
+        eprintln(out);
+        f = f + 1;
+    }
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut stdlib: str = "";
+    let mut cwd: str = "";
+    let mut json: bool = false;
+    let mut fix: bool = false;
+    let mut library: bool = false;
+    let mut allow_csv: str = "";
+    let mut files: [str] = [];
+    let mut i: int = 0;
+    let mut seen_dashdash: bool = false;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_dashdash {
+            push(files, a);
+        } else if a == "--" {
+            seen_dashdash = true;
+        } else if a == "--stdlib" && i + 1 < len(argv) {
+            stdlib = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--json" {
+            json = true;
+        } else if a == "--fix" {
+            fix = true;
+        } else if a == "--lib" {
+            library = true;
+        } else if a == "--allow" && i + 1 < len(argv) {
+            if allow_csv != "" { allow_csv = allow_csv + ","; }
+            allow_csv = allow_csv + argv[i + 1];
+            i = i + 1;
+        } else {
+            push(files, a);
+        }
+        i = i + 1;
+    }
+
+    let mut all: Lint = new_lint();
+    let mut fixed_count: int = 0;
+    let mut fi: int = 0;
+    while fi < len(files) {
+        let mut path: str = files[fi];
+        if !file_exists(path) {
+            eprintln("qasida lint: [Errno 2] No such file or "
+                + "directory: '" + path + "'");
+            return 1;
+        }
+        if is_dir(path) {
+            eprintln("qasida lint: [Errno 21] Is a directory: '"
+                + path + "'");
+            return 1;
+        }
+        let mut source_dir: str = dirname_of(path);
+        if source_dir == "" { source_dir = cwd; }
+        else if !starts_with(source_dir, "/") {
+            source_dir = join_path(cwd, source_dir);
+        }
+        let config_allow: str = read_lint_allow(source_dir);
+        let mut allow_all: str = allow_csv;
+        if config_allow != "" {
+            if allow_all != "" { allow_all = allow_all + ","; }
+            allow_all = allow_all + config_allow;
+        }
+        let mut src: str = read_file(path);
+        let mut l: Lint = new_lint();
+        l.src = src;
+        l.file = path;
+        l.source_dir = source_dir;
+        l.cwd = cwd;
+        l.stdlib = stdlib;
+        l.allow_csv = allow_all;
+        l.library = library;
+        l = lint_one(l);
+        if fix && len(l.f_code) > 0 {
+            let fixed: FixOut = apply_fixes(l, path);
+            if fixed.count > 0 {
+                let ok: bool = write_file(path, fixed.src);
+                if ok {
+                    fixed_count = fixed_count + fixed.count;
+                    if !json {
+                        let log_lines: [str] =
+                            split(fixed.log, "\n");
+                        let mut li: int = 0;
+                        while li < len(log_lines) {
+                            if log_lines[li] != "" {
+                                println(log_lines[li]);
+                            }
+                            li = li + 1;
+                        }
+                    }
+                    src = fixed.src;
+                    let mut l2: Lint = new_lint();
+                    l2.src = src;
+                    l2.file = path;
+                    l2.source_dir = source_dir;
+                    l2.cwd = cwd;
+                    l2.stdlib = stdlib;
+                    l2.allow_csv = allow_all;
+                    l2.library = library;
+                    l = lint_one(l2);
+                }
+            }
+        }
+        let mut f: int = 0;
+        while f < len(l.f_code) {
+            push(all.f_code, l.f_code[f]);
+            push(all.f_msg, l.f_msg[f]);
+            push(all.f_line, l.f_line[f]);
+            push(all.f_col, l.f_col[f]);
+            push(all.f_hint, l.f_hint[f]);
+            push(all.f_edit_line, l.f_edit_line[f]);
+            push(all.f_edit_col, l.f_edit_col[f]);
+            push(all.f_edit_old, l.f_edit_old[f]);
+            push(all.f_edit_new, l.f_edit_new[f]);
+            push(all.f_edit_kind, l.f_edit_kind[f]);
+            push(all.f_file, l.f_file[f]);
+            push(all.f_src, l.f_src[f]);
+            f = f + 1;
+        }
+        fi = fi + 1;
+    }
+
+    if json {
+        print_json(all, files, fixed_count);
+    } else {
+        print_human(all);
+        if len(all.f_code) == 0 {
+            println("ok: no lint findings");
+        }
+    }
+    if len(all.f_code) > 0 { return 1; }
+    return 0;
+}

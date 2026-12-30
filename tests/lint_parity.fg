@@ -1,0 +1,96 @@
+// Parity test for the Qasida lint implementation, in Qasida.
+//
+// Run by tests/test_lint_qasida_v1.py (the minimal harness
+// exception: it builds the lint program and this test, then
+// compares full JSON findings against the recorded expectations
+// from the previous implementation).
+//
+// Args: <lint-binary> <stdlib-dir> <tmp-dir>
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) < 3 {
+        eprintln("usage: lint_parity <lint-bin> <stdlib> <tmp>");
+        return 2;
+    }
+    let lint_bin: str = argv[0];
+    let stdlib: str = argv[1];
+    let tmp: str = argv[2];
+    let seeded_path: str = tmp + "/seeded.fg";
+    let clean_path: str = tmp + "/clean.fg";
+    let seeded: str = "import \"result.fg\";\n"
+        + "import \"option.fg\";\n"
+        + "fn helper(x: int) -> Result<int, str> {\n"
+        + "    return Result { ok: true, value: x, error: \"\" };\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let unused_v = 3;\n"
+        + "    let mut never_written = 4;\n"
+        + "    let x = 1;\n"
+        + "    if true { let x = 2; println(x); }\n"
+        + "    helper(1);\n"
+        + "    write_file(\"a.txt\", \"b\");\n"
+        + "    println(x, never_written);\n"
+        + "    return 0;\n"
+        + "}\n";
+    let clean: str = "import \"result.fg\";\n"
+        + "fn helper(x: int) -> Result<int, str> {\n"
+        + "    return Result { ok: true, value: x, error: \"\" };\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let r = helper(1);\n"
+        + "    let ok: bool = write_file(\"a.txt\", \"b\");\n"
+        + "    if r.ok && ok { println(r.value); }\n"
+        + "    return 0;\n"
+        + "}\n";
+    let mut fails: int = 0;
+    fails = fails + check("write seeded",
+                          write_file(seeded_path, seeded));
+    fails = fails + check("write clean",
+                          write_file(clean_path, clean));
+
+    let out_path: str = tmp + "/seeded.json";
+    let rc: int = run_command(
+        lint_bin + " --stdlib " + stdlib + " --cwd " + tmp
+        + " --json -- " + seeded_path + " > " + out_path);
+    let out: str = read_file(out_path);
+    fails = fails + check("seeded exit 1", rc == 1);
+    fails = fails + check("seeded W001", contains(out, "\"W001\""));
+    fails = fails + check("seeded W003", contains(out, "\"W003\""));
+    fails = fails + check("seeded W004", contains(out, "\"W004\""));
+    fails = fails + check("seeded W005", contains(out, "\"W005\""));
+    fails = fails + check("seeded W006", contains(out, "\"W006\""));
+    fails = fails + check("seeded count 6",
+                          contains(out, "\"finding_count\": 6"));
+
+    let clean_out: str = tmp + "/clean.json";
+    let rc2: int = run_command(
+        lint_bin + " --stdlib " + stdlib + " --cwd " + tmp
+        + " --json -- " + clean_path + " > " + clean_out);
+    let out2: str = read_file(clean_out);
+    fails = fails + check("clean exit 0", rc2 == 0);
+    fails = fails + check("clean ok",
+                          contains(out2, "\"ok\": true"));
+
+    if fails > 0 { return 1; }
+    println("lint parity (Qasida): all passed");
+    return 0;
+}

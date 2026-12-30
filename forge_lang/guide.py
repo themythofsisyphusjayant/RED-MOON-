@@ -18,7 +18,7 @@ Run/check:  qasida run prog.fg | qasida check prog.fg | qasida fmt prog.fg
             qasida check --error-format json prog.fg   (all errors, E-codes, hints, suggested_edits)
             qasida check --incremental|--apply-fixes prog.fg; qasida daemon (warm JSON-lines checks)
             qasida graph --json prog.fg                (contracts/effects/calls)
-            qasida signatures result.fg | qasida explain E201 | qasida lint prog.fg (JSON sigs; codes; lints)
+            qasida signatures result.fg | qasida explain E201 | qasida lint prog.fg [--json] [--fix] [--allow W005] [--lib] (W001-W006)
             qasida test --selective [--changed P ...]  (skip unchanged passes)
             qasida test prog.fg [--json] [--replay T]  (test_*/prop_*; shrink+cache)
             --python first = Python compiler; default = hosted (self-hosted).
