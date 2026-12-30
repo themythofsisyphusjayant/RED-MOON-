@@ -93,7 +93,7 @@ fn peek_kind(p: Parser) -> int {
     return p.kinds[p.pos];
 }
 
-fn advance(p0: Parser) -> Parser {
+fn advance(mut p0: Parser) -> Parser {
     let mut p: Parser = p0;
     p.pos = p.pos + 1;
     return p;
@@ -111,7 +111,7 @@ fn env_get(p: Parser, name: str) -> int {
     return 0;
 }
 
-fn env_put(p0: Parser, name: str, v: int) -> Parser {
+fn env_put(mut p0: Parser, name: str, v: int) -> Parser {
     let mut p: Parser = p0;
     let mut i: int = 0;
     while i < len(p.names) {
@@ -126,7 +126,7 @@ fn env_put(p0: Parser, name: str, v: int) -> Parser {
     return p;
 }
 
-fn parse_expr(p: Parser) -> ParseOut {
+fn parse_expr(mut p: Parser) -> ParseOut {
     let left: ParseOut = parse_term(p);
     let mut pp: Parser = left.p;
     let mut v: int = left.v;
@@ -144,7 +144,7 @@ fn parse_expr(p: Parser) -> ParseOut {
     return ParseOut { p: pp, v: v };
 }
 
-fn parse_term(p: Parser) -> ParseOut {
+fn parse_term(mut p: Parser) -> ParseOut {
     let left: ParseOut = parse_factor(p);
     let mut pp: Parser = left.p;
     let mut v: int = left.v;
@@ -162,7 +162,7 @@ fn parse_term(p: Parser) -> ParseOut {
     return ParseOut { p: pp, v: v };
 }
 
-fn parse_factor(p: Parser) -> ParseOut {
+fn parse_factor(mut p: Parser) -> ParseOut {
     if peek(p) == "-" {
         let pp: Parser = advance(p);
         let inner: ParseOut = parse_factor(pp);
@@ -190,7 +190,7 @@ fn parse_factor(p: Parser) -> ParseOut {
     return ParseOut { p: p, v: 0 };
 }
 
-fn parse_stmt(p: Parser) -> ParseOut {
+fn parse_stmt(mut p: Parser) -> ParseOut {
     if peek(p) == "let" {
         let mut pp: Parser = advance(p);
         let name: str = peek(pp);
@@ -200,7 +200,8 @@ fn parse_stmt(p: Parser) -> ParseOut {
         }
         pp = advance(pp);
         let val: ParseOut = parse_expr(pp);
-        let pp2: Parser = env_put(val.p, name, val.v);
+        let val_v: int = val.v;
+        let pp2: Parser = env_put(val.p, name, val_v);
         return ParseOut { p: pp2, v: val.v };
     }
     return parse_expr(p);
