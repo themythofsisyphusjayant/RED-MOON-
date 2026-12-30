@@ -39,6 +39,7 @@ jobs:
           QASIDA_STRICT_PROOFS: "1"
         run: |
           python3 tests/test_runtime_extract_v1.py
+          python3 tests/test_hosted_stack_v1.py
           python3 tests/test_pkg_remote_v1.py
           python3 tests/test_registry_v1.py
           python3 tests/test_specs_v1.py
