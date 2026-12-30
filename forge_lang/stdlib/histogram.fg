@@ -6,7 +6,7 @@ fn histogram_new() -> Histogram {
     return Histogram { counts: [0, 0, 0] };
 }
 
-fn histogram_add(h: Histogram, v: int) -> Histogram {
+fn histogram_add(mut h: Histogram, v: int) -> Histogram {
     let mut counts: [int] = h.counts;
     let mut b: int = v / 10;
     if b >= 0 && b < 3 {
