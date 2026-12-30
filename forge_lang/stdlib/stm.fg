@@ -39,7 +39,7 @@ fn st_find(s: StmStore, k: str) -> int {
     return -1;
 }
 
-fn st_put(s: StmStore, k: str, v: int) -> StmStore {
+fn st_put(mut s: StmStore, k: str, v: int) -> StmStore {
     let mut n: StmStore = s;
     let at: int = st_find(n, k);
     if at >= 0 {
@@ -73,7 +73,7 @@ fn tx_begin() -> StmTx {
     return StmTx { reads: [], read_vers: [], writes: [], write_vals: [], write_vers: [] };
 }
 
-fn tx_read(s: StmStore, tx: StmTx, k: str) -> StmTx {
+fn tx_read(s: StmStore, mut tx: StmTx, k: str) -> StmTx {
     let mut n: StmTx = tx;
     push(n.reads, k);
     push(n.read_vers, st_version(s, k));
@@ -91,7 +91,7 @@ fn tx_read_val(s: StmStore, tx: StmTx, k: str) -> int {
     return st_get(s, k);
 }
 
-fn tx_write(s: StmStore, tx: StmTx, k: str, v: int) -> StmTx {
+fn tx_write(s: StmStore, mut tx: StmTx, k: str, v: int) -> StmTx {
     let mut n: StmTx = tx;
     push(n.writes, k);
     push(n.write_vals, v);
@@ -117,7 +117,7 @@ fn tx_can_commit(s: StmStore, tx: StmTx) -> bool {
     return true;
 }
 
-fn tx_commit(s: StmStore, tx: StmTx) -> StmStore {
+fn tx_commit(mut s: StmStore, tx: StmTx) -> StmStore {
     let mut n: StmStore = s;
     let mut i: int = 0;
     while i < len(tx.writes) {
