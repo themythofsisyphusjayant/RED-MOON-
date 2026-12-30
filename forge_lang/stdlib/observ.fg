@@ -21,7 +21,7 @@ fn ob_new() -> Observ {
     return Observ { sub_ids: [], sub_topics: [], sub_last: [], sub_active: [], next_id: 0, last_id: -1, deliveries: 0 };
 }
 
-fn ob_subscribe(o: Observ, topic: str) -> Observ {
+fn ob_subscribe(mut o: Observ, topic: str) -> Observ {
     let mut n: Observ = o;
     push(n.sub_ids, n.next_id);
     push(n.sub_topics, topic);
@@ -32,7 +32,7 @@ fn ob_subscribe(o: Observ, topic: str) -> Observ {
     return n;
 }
 
-fn ob_unsubscribe(o: Observ, id: int) -> Observ {
+fn ob_unsubscribe(mut o: Observ, id: int) -> Observ {
     let mut n: Observ = o;
     let mut i: int = 0;
     while i < len(n.sub_ids) {
@@ -44,7 +44,7 @@ fn ob_unsubscribe(o: Observ, id: int) -> Observ {
     return n;
 }
 
-fn ob_emit(o: Observ, topic: str, val: int) -> Observ {
+fn ob_emit(mut o: Observ, topic: str, val: int) -> Observ {
     let mut n: Observ = o;
     let mut i: int = 0;
     while i < len(n.sub_ids) {
