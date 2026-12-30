@@ -795,9 +795,18 @@ class CodegenExprMixin:
         n = self.loop_counter
         recv = f"__forge_recv{n}"
         cname = opaque_c_name(struct_t)
-        parts = [f"({{{cname} {recv} = {self.gen_expr(expr.base)};"]
+        base_code = self.gen_expr(expr.base)
+        # Sequence the arguments left-to-right after the
+        # receiver bind (see _arg_seq_needed); the receiver
+        # itself already evaluates first, as a statement.
+        binds, arg_codes = self._sequence_args(
+            expr.args, [pt for _pn, pt in params], mut_idx,
+            arg_codes)
+        parts = [f"({{{cname} {recv} = {base_code};"]
         if ret != "void":
             parts.append(f"{self._c_type(ret)} __forge_mret{n};")
+        if binds:
+            parts.append(" ".join(binds))
         parts.append(f"switch ({recv}.tag) {{")
         for i, st in enumerate(impls):
             mangled = mangle(st, expr.method)
@@ -846,15 +855,43 @@ class CodegenExprMixin:
         params = ([("", pt) for pt in fn_parts(stamped)[0]]
                   if stamped is not None else [])
         arg_codes = self._call_arg_codes(expr, params)
-        args = ", ".join(arg_codes)
+        ret_type = self.expr_type(expr)
         if self._is_simple_lvalue(expr.callee):
             callee_code = self.gen_expr(expr.callee)
-            return f"{callee_code}.fn({callee_code}.env{', ' if args else ''}{args})"
+            binds, use = self._sequence_args(
+                expr.args, [pt for _pn, pt in params], None,
+                arg_codes)
+            args = ", ".join(use)
+            return self._wrap_sequenced_call(
+                binds,
+                f"{callee_code}.fn({callee_code}.env"
+                f"{', ' if args else ''}{args})",
+                ret_type)
         self.assign_counter += 1
         n = self.assign_counter
         ct = self._c_type(self.expr_type(expr.callee))
-        return (f"({{ {ct} __forge_fn{n} = {self.gen_expr(expr.callee)}; "
-                f"__forge_fn{n}.fn(__forge_fn{n}.env{', ' if args else ''}{args}); }})")
+        callee_code = self.gen_expr(expr.callee)
+        binds, use = self._sequence_args(
+            expr.args, [pt for _pn, pt in params], None,
+            arg_codes)
+        args = ", ".join(use)
+        call = (f"__forge_fn{n}.fn(__forge_fn{n}.env"
+                f"{', ' if args else ''}{args})")
+        if binds:
+            # The callee temp binds first (leftmost), then the
+            # sequenced arguments, then the call.
+            bind_code = " ".join(binds)
+            if ret_type == "void":
+                return (f"({{ {ct} __forge_fn{n} = {callee_code}; "
+                        f"{bind_code} {call}; }})")
+            self.assign_counter += 1
+            rn = self.assign_counter
+            return (f"({{ {ct} __forge_fn{n} = {callee_code}; "
+                    f"{bind_code} {self._c_type(ret_type)} "
+                    f"__forge_seqres{rn} = {call}; "
+                    f"__forge_seqres{rn}; }})")
+        return (f"({{ {ct} __forge_fn{n} = {callee_code}; "
+                f"{call}; }})")
 
 
     def _gen_call(self, expr):
@@ -907,18 +944,30 @@ class CodegenExprMixin:
             params = ([("", pt) for pt in fn_parts(stamped)[0]]
                       if stamped is not None else [])
             arg_codes = self._call_arg_codes(expr, params)
-            args = ", ".join(arg_codes)
             callee = self._capture_code(expr.name) or expr.name
-            return f"{callee}.fn({callee}.env{', ' if args else ''}{args})"
+            binds, use = self._sequence_args(
+                expr.args, [pt for _pn, pt in params], None,
+                arg_codes)
+            args = ", ".join(use)
+            return self._wrap_sequenced_call(
+                binds,
+                f"{callee}.fn({callee}.env"
+                f"{', ' if args else ''}{args})",
+                self.expr_type(expr))
         filled = self._default_filled_call(expr, params)
         mut_idx = self.func_mut_idx.get(expr.name) or {}
         def make_code(call_expr):
             arg_codes = self._call_arg_codes(
                 call_expr, params, mut_idx)
             site = self._contract_site_arg(expr)
+            binds, use = self._sequence_args(
+                call_expr.args, [pt for _pn, pt in params],
+                mut_idx, arg_codes)
             if site is not None:
-                arg_codes = arg_codes + [site]
-            return f"{expr.name}({', '.join(arg_codes)})"
+                use = use + [site]
+            return self._wrap_sequenced_call(
+                binds, f"{expr.name}({', '.join(use)})",
+                self.func_ret.get(expr.name, "void"))
         return self._wrap_mut_temps(
             filled, params, mut_idx, make_code,
             self.func_ret.get(expr.name, "void"))

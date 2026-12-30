@@ -930,7 +930,12 @@ def _body_env(stmt, stmts, pos, env):
 
 def _array_ok(body, arr):
     """Shared H1-P6/P7/H2-P2/P4/H1D-P1/P6 guards for one array:
-    no reassign/shadow/move of `arr`, no push, no spawn/defer."""
+    no reassign/shadow/move of `arr`, no push, no spawn/defer,
+    and `arr` is not passed to a non-pure call in the body: a
+    mut (inout) argument can shrink/rebind it after the hoisted
+    guard has run (println(shrink(a), a[i]) in a loop read out
+    of bounds). Same conservative call-argument-root rule as
+    _invalidate_push_facts."""
     if _write_sites(body, arr):
         return False
     if _has_move_of(body, arr):
@@ -938,6 +943,8 @@ def _array_ok(body, arr):
     if _has_field_assign_to(body, arr):
         return False
     if _has_push(body):
+        return False
+    if arr in _call_arg_roots(body):
         return False
     return not _has_spawn_or_defer(body)
 
@@ -2229,6 +2236,12 @@ def _try_r5(ix, env, loops, covered, guards, plain, idx_guards,
         return False
     arr = ix.base.name
     if arr in env.mut_names:
+        return False
+    # The guard is evaluated before the index expression, so a
+    # call inside the index could shrink the array after the
+    # guard has passed.
+    if _subtree_has_kind(ix.index,
+                         (A.Call, A.MethodCall, A.IndirectCall)):
         return False
     lo, hi = _interval(ix.index, env)
     if lo is None or hi is None or lo < 0:

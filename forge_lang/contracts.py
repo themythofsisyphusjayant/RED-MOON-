@@ -986,6 +986,45 @@ def _fact_has_len_or_field(expr):
     return False
 
 
+def _call_arg_roots(node):
+    """Place roots passed to a call anywhere in `node`: a mut
+    (inout) argument can rebind/shrink the root, so facts
+    mentioning it die after the subexpression evaluates.
+    Conservative, like loopproof._call_arg_roots: every
+    non-len/old call counts."""
+    roots = set()
+
+    def rec(n):
+        if isinstance(n, (list, tuple)):
+            for x in n:
+                rec(x)
+            return
+        if not hasattr(n, "__dict__"):
+            return
+        if isinstance(n, A.Call):
+            if n.name not in ("len", "old"):
+                for a in n.args:
+                    r = _root_var(a)
+                    if r:
+                        roots.add(r)
+        elif isinstance(n, A.MethodCall):
+            for a in [n.base] + list(n.args):
+                r = _root_var(a)
+                if r:
+                    roots.add(r)
+        elif isinstance(n, A.IndirectCall):
+            for a in n.args:
+                r = _root_var(a)
+                if r:
+                    roots.add(r)
+        for v in vars(n).values():
+            if type(v) not in _SCALAR_TYPES:
+                rec(v)
+
+    rec(node)
+    return roots
+
+
 def _drop_facts(facts, assigned, call_invalidates):
     out = []
     for expr, truth, subst in facts:
@@ -1520,10 +1559,26 @@ class ContractAnalysis:
             slot = self.counts[display_name(callee)]
             slot[0 if proved else 1] += 1
 
+    def _walk_expr_seq(self, exprs, facts, fn, counted):
+        """Walk subexpressions in evaluation (left-to-right)
+        order, threading facts: after each subexpression, a
+        call inside it invalidates len/field facts and facts
+        mentioning a call-argument root for the siblings that
+        evaluate later. Without this, println(shrink(a), a[i])
+        proved a[i] from the stale len(a) fact and read out of
+        bounds. Returns the facts after the sequence."""
+        for e in exprs:
+            self._walk_expr(e, facts, fn, counted)
+            facts = _drop_facts(facts, _call_arg_roots(e),
+                                _has_call(e))
+        return facts
+
     def _walk_generic(self, node, facts, fn, counted):
         if isinstance(node, (list, tuple)):
             for x in node:
                 self._walk_generic(x, facts, fn, counted)
+                facts = _drop_facts(facts, _call_arg_roots(x),
+                                    _has_call(x))
         elif hasattr(node, "__dict__"):
             if isinstance(node, (A.Call, A.MethodCall, A.IndirectCall,
                                  A.Index, A.BinOp, A.Lambda,
@@ -1534,6 +1589,8 @@ class ContractAnalysis:
                 if isinstance(v, (list, tuple)) \
                         or hasattr(v, "__dict__"):
                     self._walk_generic(v, facts, fn, counted)
+                    facts = _drop_facts(facts, _call_arg_roots(v),
+                                        _has_call(v))
 
     def _walk_expr(self, expr, facts, fn, counted):
         if expr is None:
@@ -1559,8 +1616,9 @@ class ContractAnalysis:
         if isinstance(expr, A.StructLit):
             # Invariants v1: construction site. Field values
             # substitute for the field names in the clause.
-            for _fname, fexpr in expr.fields:
-                self._walk_expr(fexpr, facts, fn, counted)
+            facts = self._walk_expr_seq(
+                [fexpr for _fname, fexpr in expr.fields],
+                facts, fn, counted)
             sd = self._inv_sd(expr.name)
             if sd is not None:
                 provided = dict(expr.fields)
@@ -1574,11 +1632,11 @@ class ContractAnalysis:
             return
         if isinstance(expr, A.Call):
             if expr.name == "try_call":
-                for arg in expr.args[1:]:
-                    self._walk_expr(arg, facts, fn, counted)
+                self._walk_expr_seq(expr.args[1:], facts, fn,
+                                    counted)
                 return
-            for arg in expr.args:
-                self._walk_expr(arg, facts, fn, counted)
+            facts = self._walk_expr_seq(expr.args, facts, fn,
+                                        counted)
             callee = self.funcs.get(expr.name)
             if callee is not None and \
                     getattr(callee, "requires", None) is not None:
@@ -1600,8 +1658,8 @@ class ContractAnalysis:
                         callee.requires, facts, subst, subst_bool)
             return
         if isinstance(expr, A.Index):
-            self._walk_expr(expr.base, facts, fn, counted)
-            self._walk_expr(expr.index, facts, fn, counted)
+            facts = self._walk_expr_seq(
+                [expr.base, expr.index], facts, fn, counted)
             prover = Prover(facts)
             idx = linear_form(expr.index)
             length = ("len(" + render_term(expr.base) + ")", 0)
@@ -1614,8 +1672,8 @@ class ContractAnalysis:
                 expr._contract_proved = True
             return
         if isinstance(expr, A.BinOp):
-            self._walk_expr(expr.left, facts, fn, counted)
-            self._walk_expr(expr.right, facts, fn, counted)
+            facts = self._walk_expr_seq(
+                [expr.left, expr.right], facts, fn, counted)
             if expr.op in ("/", "%"):
                 prover = Prover(facts)
                 divisor = linear_form(expr.right)
@@ -1639,14 +1697,16 @@ class ContractAnalysis:
                     if corner:
                         expr._contract_proved = True
             return
-        # Generic expression: recurse into child expressions.
+        # Generic expression: recurse into child expressions
+        # in field order, threading facts between siblings.
+        children = []
         for v in vars(expr).values():
             if isinstance(v, (list, tuple)):
-                for x in v:
-                    if hasattr(x, "__dict__"):
-                        self._walk_expr(x, facts, fn, counted)
+                children.extend(
+                    x for x in v if hasattr(x, "__dict__"))
             elif hasattr(v, "__dict__"):
-                self._walk_expr(v, facts, fn, counted)
+                children.append(v)
+        self._walk_expr_seq(children, facts, fn, counted)
 
 
 def result_in_body_error(fn):

@@ -448,6 +448,85 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 f"{call_code}; {free_code} "
                 f"__forge_mutres{n}; }})")
 
+    def _subtree_has_index(self, node):
+        """True if the AST subtree contains an Index (a possible
+        bounds trap whose order against a sibling argument's
+        side effects is observable)."""
+        if isinstance(node, A.Index):
+            return True
+        if isinstance(node, (list, tuple)):
+            return any(self._subtree_has_index(x) for x in node)
+        if isinstance(node, dict):
+            return any(self._subtree_has_index(v)
+                       for v in node.values())
+        if hasattr(node, "__dict__"):
+            return any(self._subtree_has_index(v)
+                       for v in vars(node).values())
+        return False
+
+    def _arg_seq_needed(self, args):
+        """True when call arguments must be sequenced into
+        temporaries left-to-right. C leaves argument evaluation
+        order unspecified (gcc evaluates right-to-left), so a
+        call like println(grow(a), len(a), a[2]) read the stale
+        length and trapped on a[2] before grow ran. Sequencing
+        is only needed with 2+ arguments when one of them can
+        have an observable effect (a call) or trap (an index);
+        pure argument lists keep the plain C call, byte for
+        byte. Mirrors cg_arg_seq_needed in selfhost_codegen.fg."""
+        return len(args) >= 2 and any(
+            self._expr_has_call(a) or self._subtree_has_index(a)
+            for a in args)
+
+    def _sequence_args(self, args, param_types, mut_idx,
+                       arg_codes):
+        """Bind each argument code to a temporary in source
+        order, returning (binds, use_codes). Ownership is
+        unchanged: arg_codes already carry the own/copy/inc
+        conversion for the callee, and the temporary simply
+        forwards that value, so nothing is freed here. A mut
+        argument binds its place address. Returns (None,
+        arg_codes) when sequencing is not needed or a type is
+        unknown. Mirrors cg_sequence_args."""
+        if not self._arg_seq_needed(args):
+            return None, arg_codes
+        if len(param_types) < len(arg_codes):
+            return None, arg_codes
+        ctypes = []
+        for i in range(len(arg_codes)):
+            if mut_idx and i in mut_idx:
+                ctype = f"{self._c_type(mut_idx[i])} *"
+            else:
+                ctype = self._c_type(param_types[i])
+            if not ctype or ctype == "void":
+                return None, arg_codes
+            ctypes.append(ctype)
+        binds = []
+        use = []
+        for ctype, code in zip(ctypes, arg_codes, strict=True):
+            self.assign_counter += 1
+            n = self.assign_counter
+            temp = f"__forge_seq{n}"
+            binds.append(f"{ctype} {temp} = {code};")
+            use.append(temp)
+        return binds, use
+
+    def _wrap_sequenced_call(self, binds, call_code, ret_type):
+        """Wrap a call whose arguments were sequenced by
+        _sequence_args in a statement expression: binds run
+        left-to-right, then the call. Mirrors
+        cg_wrap_sequenced_call."""
+        if not binds:
+            return call_code
+        bind_code = " ".join(binds)
+        if ret_type == "void":
+            return f"({{ {bind_code} {call_code}; }})"
+        self.assign_counter += 1
+        n = self.assign_counter
+        return (f"({{ {bind_code} "
+                f"{self._c_type(ret_type)} __forge_seqres{n} = "
+                f"{call_code}; __forge_seqres{n}; }})")
+
     @property
     def _bounds_on(self):
         """True when array/string bounds checks are emitted (safe
@@ -3505,13 +3584,49 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         # ("worker doneworker done 2\n 1", CI dad09b8 scope_demo).
         # A single printf call is locked by libc, so the line
         # lands whole; args still evaluate before the call.
+        # When an argument can have an effect or trap, every
+        # argument is first bound to a temporary in source
+        # order (see _arg_seq_needed): C printf argument order
+        # is unspecified, and println(grow(a), len(a), a[2])
+        # must grow before it reads the length or the element.
+        rows = []
+        for arg in call.args:
+            t = self.expr_type(arg)
+            code = self.gen_expr(arg)
+            bind = None
+            free = None
+            if t == "str" and self.is_fresh_str(arg):
+                # A fresh str temp (a call/concat result) is
+                # owned once by this statement: bind it, print
+                # it, free it — printing it inline would leak
+                # it (pre-existing; found by the closures
+                # program-side ASan check, Top-500 #101).
+                self.assign_counter += 1
+                n = self.assign_counter
+                bind = f"char *__forge_print{n} = {code};"
+                code = f"__forge_print{n}"
+                free = f"forge_free_str(__forge_print{n});"
+            elif t not in ("int", "float", "bool", "str") \
+                    and not is_fixed_int(t):
+                raise ForgeError(f"cannot print a value of type {t}", call.line, call.col)
+            rows.append([t, code, bind, free])
+        if self._arg_seq_needed(call.args):
+            for row in rows:
+                if row[2] is None:
+                    self.assign_counter += 1
+                    n = self.assign_counter
+                    temp = f"__forge_seq{n}"
+                    row[2] = f"{self._c_type(row[0])} {temp} = {row[1]};"
+                    row[1] = temp
         fmts = []
         codes = []
         binds = []
         frees = []
-        for arg in call.args:
-            t = self.expr_type(arg)
-            code = self.gen_expr(arg)
+        for t, code, bind, free in rows:
+            if bind is not None:
+                binds.append(bind)
+            if free is not None:
+                frees.append(free)
             if t == "int":
                 fmts.append("%lld")
                 codes.append(code)
@@ -3528,23 +3643,9 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             elif t == "bool":
                 fmts.append("%s")
                 codes.append(f'{code} ? "true" : "false"')
-            elif t == "str":
-                fmts.append("%s")
-                if self.is_fresh_str(arg):
-                    # A fresh str temp (a call/concat result) is
-                    # owned once by this statement: bind it, print
-                    # it, free it — printing it inline would leak
-                    # it (pre-existing; found by the closures
-                    # program-side ASan check, Top-500 #101).
-                    self.assign_counter += 1
-                    n = self.assign_counter
-                    binds.append(f"char *__forge_print{n} = {code};")
-                    codes.append(f"__forge_print{n}")
-                    frees.append(f"forge_free_str(__forge_print{n});")
-                else:
-                    codes.append(code)
             else:
-                raise ForgeError(f"cannot print a value of type {t}", call.line, call.col)
+                fmts.append("%s")
+                codes.append(code)
         fmt = " ".join(fmts) + ("\\n" if newline else "")
         args = "".join(f", {c}" for c in codes)
         stmt = f'printf("{fmt}"{args});'

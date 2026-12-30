@@ -341,6 +341,15 @@ struct CGMutWrap {
     changed: bool;
 }
 
+// Argument-sequencing state (Python _sequence_args): the
+// left-to-right temporary binds and the codes to pass.
+struct CGSeqWrap {
+    g: HCodegen;
+    binds: [str];
+    codes: [str];
+    changed: bool;
+}
+
 // Rank of one ASCII char (0..62 for [A-Za-z0-9_], 63 otherwise).
 // Frequency-ordered == chain: no allocation, unlike infer_find_str
 // over the 95-char alphabet (~48 substr allocs per char — slower
@@ -1690,6 +1699,105 @@ fn cg_mut_wrap_finish(mut g0: HCodegen, wrap: CGMutWrap, call_code: str, ret_typ
     g.assign_counter = g.assign_counter + 1;
     let n: int = g.assign_counter;
     return CGExpr { g: g, code: "({ " + bind_code + " " + cg_c_type(g, ret_type) + " __forge_mutres" + qasida_itoa(n) + " = " + call_code + "; " + free_code + " __forge_mutres" + qasida_itoa(n) + "; })" };
+}
+
+// True if the subtree contains a call (35 Call, 33 MethodCall,
+// 46 IndirectCall, 42 Try) or an index (36): an observable
+// effect or trap. Mirrors Python _expr_has_call +
+// _subtree_has_index.
+fn cg_subtree_has_seq_trigger(mut node: Node) -> bool {
+    if node.kind == 35 || node.kind == 33 || node.kind == 46 || node.kind == 42 || node.kind == 36 {
+        return true;
+    }
+    let mut i: int = 0;
+    while i < len(node.kids) {
+        if cg_subtree_has_seq_trigger(node.kids[i]) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// True when call arguments must be sequenced into temporaries
+// left-to-right. C leaves argument evaluation order
+// unspecified (gcc evaluates right-to-left), so a call like
+// println(grow(a), len(a), a[2]) read the stale length and
+// trapped on a[2] before grow ran. Sequencing is only needed
+// with 2+ arguments when one of them can have an observable
+// effect or trap; pure argument lists keep the plain C call,
+// byte for byte. Mirrors Python _arg_seq_needed.
+fn cg_arg_seq_needed(mut kids: [Node]) -> bool {
+    if len(kids) < 2 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(kids) {
+        if cg_subtree_has_seq_trigger(kids[i]) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Bind each argument code to a temporary in source order.
+// Ownership is unchanged: the codes already carry the
+// own/copy/inc conversion for the callee, and the temporary
+// simply forwards that value, so nothing is freed here. A
+// mut argument binds its place address. Unchanged when
+// sequencing is not needed or a type is unknown. Mirrors
+// Python _sequence_args.
+fn cg_sequence_args(mut g0: HCodegen, mut kids: [Node], param_types: [str], codes0: [str]) -> CGSeqWrap {
+    let mut g: HCodegen = g0;
+    let mut codes: [str] = copy_arr(codes0);
+    let mut binds: [str] = [];
+    if !cg_arg_seq_needed(kids) || len(param_types) < len(codes) {
+        return CGSeqWrap { g: g, binds: binds, codes: codes, changed: false };
+    }
+    let mut ctypes: [str] = [];
+    let mut i: int = 0;
+    while i < len(codes) {
+        let pt: str = param_types[i];
+        let mut ctype: str = "";
+        if cg_is_mut_type(pt) {
+            ctype = cg_c_type(g, cg_strip_mut(pt)) + " *";
+        } else {
+            ctype = cg_c_type(g, pt);
+        }
+        if ctype == "" || ctype == "void" {
+            return CGSeqWrap { g: g, binds: binds, codes: codes, changed: false };
+        }
+        push(ctypes, ctype);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(codes) {
+        g.assign_counter = g.assign_counter + 1;
+        let temp: str = "__forge_seq" + qasida_itoa(g.assign_counter);
+        push(binds, ctypes[i] + " " + temp + " = " + codes[i] + ";");
+        codes[i] = temp;
+        i = i + 1;
+    }
+    return CGSeqWrap { g: g, binds: binds, codes: codes, changed: true };
+}
+
+// Wrap a call whose arguments were sequenced by
+// cg_sequence_args in a statement expression: binds run
+// left-to-right, then the call. Mirrors Python
+// _wrap_sequenced_call.
+fn cg_wrap_sequenced_call(mut g0: HCodegen, seq: CGSeqWrap, call_code: str, ret_type: str) -> CGExpr {
+    let mut g: HCodegen = g0;
+    if !seq.changed {
+        return CGExpr { g: g, code: call_code };
+    }
+    let bind_code: str = join(seq.binds, " ");
+    if ret_type == "void" {
+        return CGExpr { g: g, code: "({ " + bind_code + " " + call_code + "; })" };
+    }
+    g.assign_counter = g.assign_counter + 1;
+    let n: int = g.assign_counter;
+    return CGExpr { g: g, code: "({ " + bind_code + " " + cg_c_type(g, ret_type) + " __forge_seqres" + qasida_itoa(n) + " = " + call_code + "; __forge_seqres" + qasida_itoa(n) + "; })" };
 }
 
 fn cg_readonly_inner(t: str) -> str {
@@ -6892,9 +7000,11 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
         let ct: str = cg_expr_type(g, e.kids[0]);
         let params: [str] = fn_type_params(ct);
         let mut arg_codes: [str] = [];
+        let mut akids: [Node] = [];
         let mut i: int = 1;
         while i < len(e.kids) {
             let a: Node = e.kids[i];
+            push(akids, a);
             let aout: CGExpr = cg_gen_expr(g, a);
             g = aout.g;
             let mut code: str = aout.code;
@@ -6906,22 +7016,44 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             push(arg_codes, code);
             i = i + 1;
         }
-        let args: str = join(arg_codes, ", ");
-        let mut suffix: str = "";
-        if args != "" {
-            suffix = ", " + args;
-        }
+        let ret_type: str = cg_expr_type(g, e);
         if cg_is_simple_lvalue(g, e.kids[0]) {
             let cout: CGExpr = cg_gen_expr(g, e.kids[0]);
             g = cout.g;
-            return CGExpr { g: g, code: cout.code + ".fn(" + cout.code + ".env" + suffix + ")" };
+            let seq: CGSeqWrap = cg_sequence_args(g, akids, params, arg_codes);
+            g = seq.g;
+            let args: str = join(seq.codes, ", ");
+            let mut suffix: str = "";
+            if args != "" {
+                suffix = ", " + args;
+            }
+            return cg_wrap_sequenced_call(g, seq, cout.code + ".fn(" + cout.code + ".env" + suffix + ")", ret_type);
         }
         g.assign_counter = g.assign_counter + 1;
         let n: int = g.assign_counter;
         let cct: str = cg_c_type(g, ct);
         let cout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = cout.g;
-        return CGExpr { g: g, code: "({ " + cct + " __forge_fn" + qasida_itoa(n) + " = " + cout.code + "; __forge_fn" + qasida_itoa(n) + ".fn(__forge_fn" + qasida_itoa(n) + ".env" + suffix + "); })" };
+        let seq: CGSeqWrap = cg_sequence_args(g, akids, params, arg_codes);
+        g = seq.g;
+        let args: str = join(seq.codes, ", ");
+        let mut suffix: str = "";
+        if args != "" {
+            suffix = ", " + args;
+        }
+        let call: str = "__forge_fn" + qasida_itoa(n) + ".fn(__forge_fn" + qasida_itoa(n) + ".env" + suffix + ")";
+        if seq.changed {
+            // The callee temp binds first (leftmost), then the
+            // sequenced arguments, then the call.
+            let bind_code: str = join(seq.binds, " ");
+            if ret_type == "void" {
+                return CGExpr { g: g, code: "({ " + cct + " __forge_fn" + qasida_itoa(n) + " = " + cout.code + "; " + bind_code + " " + call + "; })" };
+            }
+            g.assign_counter = g.assign_counter + 1;
+            let rn: int = g.assign_counter;
+            return CGExpr { g: g, code: "({ " + cct + " __forge_fn" + qasida_itoa(n) + " = " + cout.code + "; " + bind_code + " " + cg_c_type(g, ret_type) + " __forge_seqres" + qasida_itoa(rn) + " = " + call + "; __forge_seqres" + qasida_itoa(rn) + "; })" };
+        }
+        return CGExpr { g: g, code: "({ " + cct + " __forge_fn" + qasida_itoa(n) + " = " + cout.code + "; " + call + "; })" };
     }
     if e.kind == 35 {
         return cg_gen_call(g, e);
@@ -7353,11 +7485,20 @@ fn cg_gen_method_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         let cname: str = cg_opaque_c_name(struct_t);
         let bout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = bout.g;
+        // Sequence the arguments left-to-right after the
+        // receiver bind (see cg_arg_seq_needed); the receiver
+        // itself already evaluates first, as a statement.
+        let seq: CGSeqWrap = cg_sequence_args(g, okids, params, arg_codes);
+        g = seq.g;
+        arg_codes = copy_arr(seq.codes);
         let impls: [str] = cg_impls_for_trait(g, trait_name);
         let mut parts: [str] = [];
         push(parts, "({" + cname + " " + recv + " = " + bout.code + ";");
         if ret != "void" {
             push(parts, cg_c_type(g, ret) + " __forge_mret" + qasida_itoa(n) + ";");
+        }
+        if seq.changed {
+            push(parts, join(seq.binds, " "));
         }
         push(parts, "switch (" + recv + ".tag) {");
         let mut j: int = 0;
@@ -9268,6 +9409,22 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         push(arg_codes, code);
         i = i + 1;
     }
+    // Sequence the arguments left-to-right when one can have
+    // an effect or trap (see cg_arg_seq_needed).
+    let mut param_types: [str] = [];
+    let mut pti: int = 0;
+    while pti < len(params) {
+        let pkv: [str] = infer_split_param(params[pti]);
+        if len(pkv) >= 2 {
+            push(param_types, pkv[1]);
+        } else {
+            push(param_types, "");
+        }
+        pti = pti + 1;
+    }
+    let seq: CGSeqWrap = cg_sequence_args(g, call_kids, param_types, arg_codes);
+    g = seq.g;
+    arg_codes = copy_arr(seq.codes);
     if indirect {
         // The callee is always a bare variable here (computed
         // callees are IndirectCall), so the two field reads cannot
@@ -9283,7 +9440,7 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         if args != "" {
             suffix = ", " + args;
         }
-        return CGExpr { g: g, code: callee + ".fn(" + callee + ".env" + suffix + ")" };
+        return cg_wrap_sequenced_call(g, seq, callee + ".fn(" + callee + ".env" + suffix + ")", cg_expr_type(g, e));
     }
     // Contracts v1: hidden blame-site argument (NULL when proved).
     let site_arg: str = cg_contract_site_arg(g, re);
@@ -9294,7 +9451,9 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
     if ret_t == "" {
         ret_t = "void";
     }
-    return cg_mut_wrap_finish(g, wrap, call_name + "(" + join(arg_codes, ", ") + ")", ret_t);
+    let wrapped: CGExpr = cg_wrap_sequenced_call(g, seq, call_name + "(" + join(arg_codes, ", ") + ")", ret_t);
+    g = wrapped.g;
+    return cg_mut_wrap_finish(g, wrap, wrapped.code, ret_t);
 }
 
 // gen_print: one printf for the whole statement (atomic
@@ -9402,17 +9561,70 @@ fn cg_gen_print(mut g0: HCodegen, mut call: Node) -> HCodegen {
     if has_arr {
         return cg_gen_print_with_arrays(g, call, newline);
     }
-    let mut fmts: [str] = [];
-    let mut codes: [str] = [];
-    let mut binds: [str] = [];
-    let mut frees: [str] = [];
+    // When an argument can have an effect or trap, every
+    // argument is first bound to a temporary in source order
+    // (see cg_arg_seq_needed): C printf argument order is
+    // unspecified, and println(grow(a), len(a), a[2]) must
+    // grow before it reads the length or the element.
+    let mut row_types: [str] = [];
+    let mut row_codes: [str] = [];
+    let mut row_binds: [str] = [];
+    let mut row_frees: [str] = [];
     let mut idx: int = 0;
     while idx < len(call.kids) {
         let arg: Node = call.kids[idx];
         let t: str = cg_expr_type(g, arg);
         let aout: CGExpr = cg_gen_expr(g, arg);
         g = aout.g;
-        let code: str = aout.code;
+        let mut code: str = aout.code;
+        let mut bind: str = "";
+        let mut free: str = "";
+        if t == "str" && cg_is_fresh_str(g, arg) {
+            // A fresh str temp (a call/concat result) is
+            // owned once by this statement: bind it, print
+            // it, free it — printing it inline would leak
+            // it (pre-existing; found by the closures
+            // program-side ASan check, Top-500 #101).
+            g.assign_counter = g.assign_counter + 1;
+            let n: int = g.assign_counter;
+            bind = "char *__forge_print" + qasida_itoa(n) + " = " + code + ";";
+            code = "__forge_print" + qasida_itoa(n);
+            free = "forge_free_str(__forge_print" + qasida_itoa(n) + ");";
+        } else if t != "int" && t != "float" && t != "bool" && t != "str" && !cg_is_fixed_int(t) {
+            fail("cannot print a value of type " + t);
+        }
+        push(row_types, t);
+        push(row_codes, code);
+        push(row_binds, bind);
+        push(row_frees, free);
+        idx = idx + 1;
+    }
+    if cg_arg_seq_needed(call.kids) {
+        let mut si: int = 0;
+        while si < len(row_codes) {
+            if row_binds[si] == "" {
+                g.assign_counter = g.assign_counter + 1;
+                let temp: str = "__forge_seq" + qasida_itoa(g.assign_counter);
+                row_binds[si] = cg_c_type(g, row_types[si]) + " " + temp + " = " + row_codes[si] + ";";
+                row_codes[si] = temp;
+            }
+            si = si + 1;
+        }
+    }
+    let mut fmts: [str] = [];
+    let mut codes: [str] = [];
+    let mut binds: [str] = [];
+    let mut frees: [str] = [];
+    let mut ri: int = 0;
+    while ri < len(row_codes) {
+        let t: str = row_types[ri];
+        let code: str = row_codes[ri];
+        if row_binds[ri] != "" {
+            push(binds, row_binds[ri]);
+        }
+        if row_frees[ri] != "" {
+            push(frees, row_frees[ri]);
+        }
         if t == "int" {
             push(fmts, "%lld");
             push(codes, code);
@@ -9428,26 +9640,11 @@ fn cg_gen_print(mut g0: HCodegen, mut call: Node) -> HCodegen {
         } else if t == "bool" {
             push(fmts, "%s");
             push(codes, code + " ? \"true\" : \"false\"");
-        } else if t == "str" {
-            push(fmts, "%s");
-            if cg_is_fresh_str(g, arg) {
-                // A fresh str temp (a call/concat result) is
-                // owned once by this statement: bind it, print
-                // it, free it — printing it inline would leak
-                // it (pre-existing; found by the closures
-                // program-side ASan check, Top-500 #101).
-                g.assign_counter = g.assign_counter + 1;
-                let n: int = g.assign_counter;
-                push(binds, "char *__forge_print" + qasida_itoa(n) + " = " + code + ";");
-                push(codes, "__forge_print" + qasida_itoa(n));
-                push(frees, "forge_free_str(__forge_print" + qasida_itoa(n) + ");");
-            } else {
-                push(codes, code);
-            }
         } else {
-            fail("cannot print a value of type " + t);
+            push(fmts, "%s");
+            push(codes, code);
         }
-        idx = idx + 1;
+        ri = ri + 1;
     }
     let mut fmt: str = join(fmts, " ");
     if newline {

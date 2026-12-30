@@ -21887,6 +21887,51 @@ fn contract_has_call(n: Node) -> bool {
     return false;
 }
 
+// Place roots passed to a call anywhere in `n`: a mut
+// (inout) argument can rebind/shrink the root, so facts
+// mentioning it die after the subexpression evaluates.
+// Conservative, like loopproof call-argument roots: every
+// non-len/old call counts (Python _call_arg_roots).
+fn contract_call_arg_roots(mut n: Node, mut out0: [str]) -> [str] {
+    let mut out: [str] = copy_arr(out0);
+    if n.kind == 35 && n.name != "len" && n.name != "old" {
+        let mut ai: int = 0;
+        while ai < len(n.kids) {
+            let r: str = contract_root_var(n.kids[ai]);
+            if r != "" && !str_in_arr(r, out) {
+                push(out, r);
+            }
+            ai = ai + 1;
+        }
+    }
+    if n.kind == 33 {
+        let mut ai2: int = 0;
+        while ai2 < len(n.kids) {
+            let r2: str = contract_root_var(n.kids[ai2]);
+            if r2 != "" && !str_in_arr(r2, out) {
+                push(out, r2);
+            }
+            ai2 = ai2 + 1;
+        }
+    }
+    if n.kind == 46 {
+        let mut ai3: int = 1;
+        while ai3 < len(n.kids) {
+            let r3: str = contract_root_var(n.kids[ai3]);
+            if r3 != "" && !str_in_arr(r3, out) {
+                push(out, r3);
+            }
+            ai3 = ai3 + 1;
+        }
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        out = contract_call_arg_roots(n.kids[i], out);
+        i = i + 1;
+    }
+    return out;
+}
+
 fn contract_root_of_term(term: str) -> str {
     let mut root: str = term;
     if starts_with(root, "len(") {
@@ -22586,14 +22631,17 @@ fn contract_walk_block(mut state0: ContractState, mut blk: Node, mut facts0: [Co
     return ContractWalk { facts: copy_arr(facts), state: state };
 }
 
-fn contract_walk_generic(mut state0: ContractState, mut node: Node, mut facts: [ContractFact]) -> ContractState {
+fn contract_walk_generic(mut state0: ContractState, mut node: Node, mut facts0: [ContractFact]) -> ContractState {
     let mut state: ContractState = state0;
+    let mut facts: [ContractFact] = copy_arr(facts0);
     if node.kind == 35 || node.kind == 33 || node.kind == 46 || node.kind == 36 || node.kind == 40 || node.kind == 47 || node.kind == 31 {
         return contract_walk_expr(state, node, facts);
     }
     let mut i: int = 0;
     while i < len(node.kids) {
         state = contract_walk_generic(state, node.kids[i], facts);
+        let no_roots: [str] = [];
+        facts = contract_drop_facts(facts, contract_call_arg_roots(node.kids[i], no_roots), contract_has_call(node.kids[i]));
         i = i + 1;
     }
     return state;
@@ -22928,7 +22976,28 @@ fn contract_walk_stmt(mut state0: ContractState, mut stmt: Node, mut facts: [Con
     return ContractWalk { facts: contract_drop_facts(facts, contract_assigned_vars(stmt, []), contract_has_call(stmt)), state: state };
 }
 
-fn contract_walk_expr(mut state0: ContractState, mut e: Node, mut facts: [ContractFact]) -> ContractState {
+// Walk subexpressions in evaluation (left-to-right) order,
+// threading facts: after each subexpression, a call inside
+// it invalidates len/field facts and facts mentioning a
+// call-argument root for the siblings that evaluate later.
+// Without this, println(shrink(a), a[i]) proved a[i] from
+// the stale len(a) fact and read out of bounds (Python
+// _walk_expr_seq).
+fn contract_walk_kids_seq(mut state0: ContractState, mut kids: [Node], start: int, mut facts0: [ContractFact]) -> ContractWalk {
+    let mut state: ContractState = state0;
+    let mut facts: [ContractFact] = copy_arr(facts0);
+    let mut i: int = start;
+    while i < len(kids) {
+        state = contract_walk_expr(state, kids[i], facts);
+        let no_roots: [str] = [];
+        facts = contract_drop_facts(facts, contract_call_arg_roots(kids[i], no_roots), contract_has_call(kids[i]));
+        i = i + 1;
+    }
+    return ContractWalk { facts: facts, state: state };
+}
+
+fn contract_walk_expr(mut state0: ContractState, mut e: Node, mut facts0: [ContractFact]) -> ContractState {
+    let mut facts: [ContractFact] = copy_arr(facts0);
     let mut state: ContractState = state0;
     if e.kind == 47 {
         // Captures carry no facts in v1; calls inside still
@@ -22964,18 +23033,12 @@ fn contract_walk_expr(mut state0: ContractState, mut e: Node, mut facts: [Contra
     }
     if e.kind == 35 {
         if e.name == "try_call" {
-            let mut ai: int = 1;
-            while ai < len(e.kids) {
-                state = contract_walk_expr(state, e.kids[ai], facts);
-                ai = ai + 1;
-            }
-            return state;
+            let out: ContractWalk = contract_walk_kids_seq(state, e.kids, 1, facts);
+            return out.state;
         }
-        let mut ai2: int = 0;
-        while ai2 < len(e.kids) {
-            state = contract_walk_expr(state, e.kids[ai2], facts);
-            ai2 = ai2 + 1;
-        }
+        let out2: ContractWalk = contract_walk_kids_seq(state, e.kids, 0, facts);
+        state = out2.state;
+        facts = out2.facts;
         let callee: Node = contract_find_fn(state.prog, e.name);
         if callee.kind == 2 {
             let req_clause: Node = contract_clause(callee, 55);
@@ -23000,8 +23063,9 @@ fn contract_walk_expr(mut state0: ContractState, mut e: Node, mut facts: [Contra
         return state;
     }
     if e.kind == 36 {
-        state = contract_walk_expr(state, e.kids[0], facts);
-        state = contract_walk_expr(state, e.kids[1], facts);
+        let out3: ContractWalk = contract_walk_kids_seq(state, e.kids, 0, facts);
+        state = out3.state;
+        facts = out3.facts;
         let empty: ContractSubst = contract_empty_subst();
         let idx: ContractForm = contract_linear_form(e.kids[1], empty);
         if idx.ok {
@@ -23020,8 +23084,9 @@ fn contract_walk_expr(mut state0: ContractState, mut e: Node, mut facts: [Contra
         return state;
     }
     if e.kind == 40 {
-        state = contract_walk_expr(state, e.kids[0], facts);
-        state = contract_walk_expr(state, e.kids[1], facts);
+        let out4: ContractWalk = contract_walk_kids_seq(state, e.kids, 0, facts);
+        state = out4.state;
+        facts = out4.facts;
         if e.name == "/" || e.name == "%" {
             let empty2: ContractSubst = contract_empty_subst();
             let p2: ContractProver = contract_prover_from_facts(facts);
@@ -23062,11 +23127,15 @@ fn contract_walk_expr(mut state0: ContractState, mut e: Node, mut facts: [Contra
     if e.kind == 31 {
         // Invariants v1: construction site. Field values
         // substitute for the field names in the clause.
+        let mut vals: [Node] = [];
         let mut fi: int = 0;
         while fi < len(e.kids) {
-            state = contract_walk_expr(state, e.kids[fi].kids[0], facts);
+            push(vals, e.kids[fi].kids[0]);
             fi = fi + 1;
         }
+        let out5: ContractWalk = contract_walk_kids_seq(state, vals, 0, facts);
+        state = out5.state;
+        facts = out5.facts;
         let clause: Node = contract_inv_clause(state, e.name);
         if clause.kind == 58 {
             let enc: str = contract_st_fields(state, e.name);
@@ -23101,12 +23170,8 @@ fn contract_walk_expr(mut state0: ContractState, mut e: Node, mut facts: [Contra
         }
         return state;
     }
-    let mut i: int = 0;
-    while i < len(e.kids) {
-        state = contract_walk_expr(state, e.kids[i], facts);
-        i = i + 1;
-    }
-    return state;
+    let out6: ContractWalk = contract_walk_kids_seq(state, e.kids, 0, facts);
+    return out6.state;
 }
 
 // Tag proved nodes in one function body by (kind, line, col)
