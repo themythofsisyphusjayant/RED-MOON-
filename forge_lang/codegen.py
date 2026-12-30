@@ -2608,9 +2608,24 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                     or is_union_type(pt) or is_opaque_type(pt) or is_fn_type(pt) \
                     or self.is_enum_type(pt):
                 self.owned_stack[0][pn] = pt
+        # Big-stack main (30 Dec 2026): hosted entry runs on a
+        # 256 MB-stack thread via forge_run_main (runtime header);
+        # the default 8 MB main-thread stack segfaulted the hosted
+        # compiler on nested loops with an inner if. The thin C
+        # main is emitted first so tools that locate
+        # "int main(int __forge_argc, char **__forge_argv) {" in
+        # emitted C (sandbox shim, tests) keep working.
+        if fn.name == "main" and not self.freestanding:
+            self.emit("int forge_qasida_main(int __forge_argc, "
+                      "char **__forge_argv);")
+            self.emit("int main(int __forge_argc, char **__forge_argv) { "
+                      "return forge_run_main(forge_qasida_main, "
+                      "__forge_argc, __forge_argv); }")
+            self.lines.append("")
         sig = ("long long qasida_main(void)"
                if fn.name == "main" and self.freestanding
-               else "int main(int __forge_argc, char **__forge_argv)"
+               else "int forge_qasida_main(int __forge_argc, "
+                    "char **__forge_argv)"
                if fn.name == "main" else self.c_sig(fn))
         self.emit(sig + " {")
         self.indent += 1
