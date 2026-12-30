@@ -51,7 +51,7 @@ fn bs_write(s: BPStream, v: int) -> BPStream {
     return BPStream { buf: nb, cap: s.cap, dropped: dropped, high: high, policy: s.policy };
 }
 
-fn bs_read(s: BPStream) -> (BPStream, int, bool) {
+fn bs_read(mut s: BPStream) -> (BPStream, int, bool) {
     if len(s.buf) == 0 {
         return (s, 0, false);
     }
