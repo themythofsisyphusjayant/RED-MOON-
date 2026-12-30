@@ -131,7 +131,7 @@ fn g2_init_params(v: int, d: int, s: int, h: int, l: int, seed: int) -> [float] 
     return out;
 }
 
-fn g2_linear(s: Ag, inp: [int], woff: int, boff: int, in_dim: int, out_dim: int) -> NodeVec {
+fn g2_linear(mut s: Ag, inp: [int], woff: int, boff: int, in_dim: int, out_dim: int) -> NodeVec {
     let mut cur: Ag = s;
     let mut out: [int] = [];
     let mut j: int = 0;
@@ -151,7 +151,7 @@ fn g2_linear(s: Ag, inp: [int], woff: int, boff: int, in_dim: int, out_dim: int)
     return NodeVec { ag: cur, ids: out };
 }
 
-fn g2_add(s: Ag, a: [int], b: [int]) -> NodeVec {
+fn g2_add(mut s: Ag, a: [int], b: [int]) -> NodeVec {
     let mut cur: Ag = s;
     let mut out: [int] = [];
     let mut i: int = 0;
@@ -163,7 +163,7 @@ fn g2_add(s: Ag, a: [int], b: [int]) -> NodeVec {
     return NodeVec { ag: cur, ids: out };
 }
 
-fn g2_layernorm(s: Ag, inp: [int], goff: int, boff: int) -> NodeVec {
+fn g2_layernorm(mut s: Ag, inp: [int], goff: int, boff: int) -> NodeVec {
     let d: int = len(inp);
     let mut cur: Ag = s;
     cur = ag_input(cur.tape, d as float);
@@ -220,7 +220,7 @@ fn g2_layernorm(s: Ag, inp: [int], goff: int, boff: int) -> NodeVec {
     return NodeVec { ag: cur, ids: out };
 }
 
-fn g2_gelu(s: Ag, inp: [int]) -> NodeVec {
+fn g2_gelu(mut s: Ag, inp: [int]) -> NodeVec {
     let mut cur: Ag = s;
     cur = ag_input(cur.tape, 1.702);
     let c: int = cur.last;
@@ -236,7 +236,7 @@ fn g2_gelu(s: Ag, inp: [int]) -> NodeVec {
     return NodeVec { ag: cur, ids: out };
 }
 
-fn g2_attention(s: Ag, x: [int], seq: int, d: int, heads: int, wq: int, bq: int, wk: int, bk: int, wv: int, bv: int, wo: int, bo: int) -> NodeVec {
+fn g2_attention(mut s: Ag, x: [int], seq: int, d: int, heads: int, wq: int, bq: int, wk: int, bk: int, wv: int, bv: int, wo: int, bo: int) -> NodeVec {
     let hd: int = d / heads;
     let mut cur: Ag = s;
     let mut qs: [int] = [];
@@ -351,7 +351,7 @@ fn g2_attention(s: Ag, x: [int], seq: int, d: int, heads: int, wq: int, bq: int,
     return NodeVec { ag: cur, ids: out };
 }
 
-fn g2_block(s: Ag, x: [int], seq: int, d: int, heads: int, hidden: int, base: int) -> NodeVec {
+fn g2_block(mut s: Ag, x: [int], seq: int, d: int, heads: int, hidden: int, base: int) -> NodeVec {
     let ln1g: int = base;
     let ln1b: int = base + d;
     let wq: int = base + 2 * d;
@@ -416,7 +416,7 @@ fn g2_block(s: Ag, x: [int], seq: int, d: int, heads: int, hidden: int, base: in
     return NodeVec { ag: cur, ids: out };
 }
 
-fn g2_logits(s: Ag, x_tokens: [int], seq: int, d: int, heads: int, hidden: int, vocab: int, blocks: int) -> NodeVec {
+fn g2_logits(mut s: Ag, x_tokens: [int], seq: int, d: int, heads: int, hidden: int, vocab: int, blocks: int) -> NodeVec {
     let pos_off: int = vocab * d;
     let mut cur: Ag = s;
     let mut x: [int] = [];
@@ -475,7 +475,7 @@ fn g2_logits(s: Ag, x_tokens: [int], seq: int, d: int, heads: int, hidden: int, 
     return NodeVec { ag: cur, ids: logits };
 }
 
-fn g2_loss(s: Ag, logits: [int], targets: [int], seq: int, vocab: int) -> Ag {
+fn g2_loss(mut s: Ag, logits: [int], targets: [int], seq: int, vocab: int) -> Ag {
     let mut cur: Ag = s;
     cur = ag_input(cur.tape, seq as float);
     let const_seq: int = cur.last;
