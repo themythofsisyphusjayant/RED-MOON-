@@ -260,19 +260,32 @@ def main():
           bool(emits["hosted"])
           and emits["hosted"] == emits["python"])
 
-    print("static counterexamples (both compilers, exact)")
+    print("static counterexamples (both compilers, exact message)")
     for label, prog, expected, clause in STATIC_CASES:
         path = write_prog(td, prog)
+        # Plain check renders rich diagnostics (30 Dec 2026):
+        # the exact message text is pinned inside the friendly
+        # format (code headline, location, snippet, caret,
+        # hint, explain pointer), byte-identical across the
+        # default hosted dispatch and the Python path. The
+        # one-line form stays available via
+        # QASIDA_RICH_DIAGNOSTICS=0 (test_plain_check_rich_v1).
+        message = expected.removeprefix("qasida: error: 1:1: ").strip()
         errs = {}
         for mode, prefix in (("hosted", []),
                              ("python", ["--python"])):
             r = run(FORGE + prefix + ["check", path], ROOT)
             errs[mode] = r.stderr
             check(f"{label} ({mode})",
-                  r.returncode != 0 and r.stderr == expected,
+                  r.returncode != 0
+                  and message in r.stderr
+                  and r.stderr.startswith("error[E")
+                  and f"--> {path}:1:1" in r.stderr
+                  and "^" in r.stderr and "hint:" in r.stderr
+                  and "for details" in r.stderr,
                   f"rc={r.returncode} err={r.stderr[:240]!r}")
         check(f"{label} byte-identical",
-              errs["hosted"] == errs["python"] == expected)
+              errs["hosted"] == errs["python"])
         if clause is not None:
             values = shown_values(expected)
             check(f"{label}: shown values violate the clause",

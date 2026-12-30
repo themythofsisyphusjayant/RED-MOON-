@@ -813,9 +813,9 @@ def _cmd_check(args):
     # Plain text check (Python path): friendly Elm-style
     # diagnostics for every error site (snippet + caret + hint),
     # then the full compile_file pass so codegen-level errors
-    # and dump flags keep their exact behaviour. The hosted
-    # plain-check fast path is untouched (dispatch.py); rich
-    # diagnostics are Python-only, like --error-format json.
+    # and dump flags keep their exact behaviour. Default
+    # dispatch renders the same rich diagnostics after a hosted
+    # rejection (dispatch.py _run_hosted_plain_check).
     dump_flags = any(getattr(args, name, False) for name in
                      ("dump_error_sets", "dump_tail_calls",
                       "dump_contracts", "dump_effects",

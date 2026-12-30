@@ -27,7 +27,7 @@ from .errors import ForgeError
 
 # Bump when diagnostic semantics change so stale disk-cache
 # entries (keyed partly on this) are never served.
-DIAGNOSTICS_VERSION = "2"  # hints/all-sites (30 Dec 2026)
+DIAGNOSTICS_VERSION = "3"  # import-file recovery (30 Dec 2026)
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 _DID_YOU_MEAN_RE = re.compile(r"Did you mean '(" + _IDENT + r")'\?")
@@ -541,10 +541,15 @@ def collect_file_diagnostics(path, require_main=True, mode="safe",
                              all_sites=False):
     """collect_diagnostics for a file, honouring its imports.
 
-    Import-free files get full recovery; files with imports go
-    through load_program + check_multi (recovery blanking
-    cannot see across files), still gaining warnings, comptime
-    errors, and minimization.
+    Import-free files get full recovery. Files with imports go
+    through load_program + check_multi with the same
+    blank-and-retry recovery applied to the main file's lines
+    (load_program's _source override re-resolves the imports
+    against the scratch copy, so independent later errors in
+    one function surface instead of hiding behind the first;
+    errors inside imported files keep check_multi's
+    one-per-function collection). Warnings and comptime errors
+    come from the first program that loads.
     """
     with open(path, encoding="utf-8") as f:
         source = f.read()
@@ -556,18 +561,52 @@ def collect_file_diagnostics(path, require_main=True, mode="safe",
     from .checker import check_multi
     from .compiler import load_program
 
-    try:
-        program = load_program(path)
-    except ForgeError as e:
-        return source, {"errors": [e], "warnings": []}
-    _eff, _cap, errors = check_multi(
-        program, require_main=require_main, freestanding=freestanding,
-        target=target, mode=mode)
-    errors = list(errors) + comptime_errors(program)
-    errors = _all_sites(errors) if all_sites else minimize(errors)
-    return source, {"errors": errors,
-                    "warnings": minimize(suppress_explained_warnings(
-                        collect_warnings(program), errors))}
+    errors = []
+    program = None
+    scratch = source
+    recovery_declared = set()
+    for _ in range(8):
+        try:
+            loaded = load_program(path, _source=scratch)
+        except ForgeError as e:
+            if all((e.line, e.message) != (x.line, x.message)
+                   for x in errors):
+                errors.append(e)
+            if not _recoverable_line(scratch, e.line):
+                break
+            scratch = _blank_line(scratch, e.line)
+            continue
+        if program is None:
+            program = loaded
+            errors.extend(comptime_errors(program))
+        _eff, _cap, found = check_multi(
+            loaded, require_main=require_main,
+            freestanding=freestanding, target=target, mode=mode)
+        fresh = [e for e in found
+                 if all((e.line, e.message) != (x.line, x.message)
+                        for x in errors)]
+        if not fresh:
+            break
+        errors.extend(fresh)
+        blanked = False
+        for e in fresh:
+            if _recoverable_line(scratch, e.line):
+                decl = re.search(r"\blet\s+(?:mut\s+)?(" + _IDENT
+                                 + r")\b",
+                                 scratch.splitlines()[e.line - 1])
+                if decl:
+                    recovery_declared.add(decl.group(1))
+                scratch = _blank_line(scratch, e.line)
+                blanked = True
+        if not blanked:
+            break
+    errors = (_all_sites(errors, recovery_declared) if all_sites
+              else minimize(errors))
+    warnings = []
+    if program is not None:
+        warnings = minimize(suppress_explained_warnings(
+            collect_warnings(program), errors))
+    return source, {"errors": errors, "warnings": warnings}
 
 
 # ------------------------------------------------------------------

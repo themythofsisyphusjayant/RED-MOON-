@@ -25,7 +25,12 @@ import os
 import platform
 import sys
 
-from .dispatch import _decide, _hosted_argv, _log_dispatch
+from .dispatch import (
+    _decide,
+    _hosted_argv,
+    _log_dispatch,
+    _run_hosted_plain_check,
+)
 
 _BUNDLED_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "bin", "qasida-hosted")
@@ -84,8 +89,13 @@ def main(argv=None):
     # `python3 forge.py` compiled them fine. For `run` the
     # original limit is passed through so the spawned program
     # does not inherit the raise.
-    argv = _hosted_argv(argv)
-    os.execv(hosted, [hosted] + argv)
+    hosted_argv = _hosted_argv(argv)
+    # Plain check: hosted first, rich multi-error diagnostics
+    # only when the hosted checker rejects the file (dispatch.py).
+    rich_rc = _run_hosted_plain_check(hosted, argv, hosted_argv)
+    if rich_rc is not None:
+        return rich_rc
+    os.execv(hosted, [hosted] + hosted_argv)
     return 1  # execv only returns on failure
 
 

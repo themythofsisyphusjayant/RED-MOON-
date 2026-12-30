@@ -8,6 +8,25 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Plain `qasida check` now shows rich multi-error
+  diagnostics by default: every collected error with its
+  code, location, source snippet, caret, hint, and
+  `qasida explain` pointer, matching the Python path and
+  `--error-format json` coverage without needing the flag
+  (refactoring cascades report every stale site). The
+  hosted checker still runs first, so a clean file, dump
+  flags, argparse errors, and a missing file keep their
+  exact hosted output and speed; only a checker rejection
+  is re-rendered, with the hosted one-liner as fallback
+  when collection finds nothing. `QASIDA_RICH_DIAGNOSTICS=0`
+  restores the one-line hosted error. Files with imports
+  now get the same blank-and-retry error recovery in the
+  diagnostics collector (JSON included), so independent
+  errors in one function surface together. Covered by
+  `tests/test_plain_check_rich_v1.py`; the exact-stderr
+  assertions in `tests/test_counterexamples_v1.py` now pin
+  the rich format with the same exact message text.
+
 - The daily-ten library demo test files and the
   two non-exact-stdout stdlib tests are now
   Qasida-only (batch 7): 28 more tests (the 26

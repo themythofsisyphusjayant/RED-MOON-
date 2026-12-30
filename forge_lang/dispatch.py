@@ -34,6 +34,22 @@ tests/test_dispatch_parity_v1.py):
   A missing hosted binary warns on stderr and falls back to Python
   (never silently). Temp-.c-path differences in cc stderr are NORM
   (they differ between two Python runs too).
+
+Plain `check` diagnostics (30 Dec 2026): the hosted checker exits
+on its first error with a one-line message, while the Python
+diagnostics pipeline collects every error site and renders it
+richly (code, location, snippet, caret, hint, explain pointer).
+Plain check therefore runs hosted first -- a clean file, dump
+flags, argparse errors, and a missing file keep their exact
+hosted behaviour and speed -- and only when the hosted checker
+rejects the file does dispatch collect and render the rich
+diagnostics, falling back to the hosted one-liner verbatim when
+collection finds nothing (a hosted-only error). This is a Python
+dispatch-layer exception by necessity: the hosted binary cannot
+collect all errors without a checker rewrite (its fail sites exit
+the process), and routing plain check wholly to Python would
+lose the hosted success path. QASIDA_RICH_DIAGNOSTICS=0 restores
+the one-line hosted error for scripts that pin it.
 """
 import os
 
@@ -278,6 +294,93 @@ def _stdlib_dir():
         return override
     pkg = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stdlib")
     return pkg if os.path.isdir(pkg) else None
+
+
+def _plain_check_args(argv):
+    """Parse an eligible plain `check` argv, else None.
+
+    Eligible: exactly one file plus only --mode safe|fast,
+    --freestanding, and --target native. Anything else (dump
+    flags, --help, unknown flags, extra positionals, "--") stays
+    on the direct hosted exec path with its exact output.
+    Returns {"file", "mode", "freestanding", "target"}.
+    """
+    if not argv or argv[0] != "check":
+        return None
+    if os.environ.get("QASIDA_RICH_DIAGNOSTICS") == "0":
+        return None
+    parsed = {"file": None, "mode": "safe",
+              "freestanding": False, "target": "native"}
+    i = 1
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--freestanding":
+            parsed["freestanding"] = True
+            i += 1
+        elif tok == "--mode" or tok.startswith("--mode="):
+            val, i = _mode_value(argv, i)
+            if val not in ("safe", "fast"):
+                return None
+            parsed["mode"] = val
+        elif tok == "--target" or tok.startswith("--target="):
+            val, i = _target_value(argv, i)
+            if val != "native":
+                return None
+            parsed["target"] = val
+        elif tok.startswith("-") or parsed["file"] is not None:
+            return None
+        else:
+            parsed["file"] = tok
+            i += 1
+    if parsed["file"] is None:
+        return None
+    return parsed
+
+
+def _run_hosted_plain_check(hosted, argv, hosted_argv):
+    """Run plain `check` hosted-first with rich errors on failure.
+
+    Returns the exit code, or None when argv is not an eligible
+    plain check (the caller then execs the hosted binary as
+    before). Hosted stdout is replayed verbatim; hosted stderr
+    is replayed verbatim except for a checker rejection (exit 1,
+    "qasida: error: ..."), which is replaced by the rich
+    multi-error rendering when collection finds errors.
+    """
+    parsed = _plain_check_args(argv)
+    if parsed is None:
+        return None
+    import subprocess
+    import sys
+
+    proc = subprocess.run([hosted] + list(hosted_argv),
+                          capture_output=True, text=True, check=False)
+    if proc.stdout:
+        sys.stdout.write(proc.stdout)
+    rc = proc.returncode
+    if rc < 0:  # signal death: match the shell's 128+signal
+        rc = 128 - rc
+    if proc.returncode != 1 \
+            or not proc.stderr.startswith("qasida: error:"):
+        if proc.stderr:
+            sys.stderr.write(proc.stderr)
+        return rc
+    try:
+        from .diagnostics import collect_file_diagnostics, format_diagnostic
+        source, result = collect_file_diagnostics(
+            parsed["file"], mode=parsed["mode"],
+            target=parsed["target"],
+            freestanding=parsed["freestanding"], all_sites=True)
+        errors = result["errors"]
+    except Exception:  # noqa: BLE001 - fall back to hosted text
+        errors = []
+    if not errors:
+        sys.stderr.write(proc.stderr)
+        return 1
+    for error in errors:
+        print(format_diagnostic(error, source, parsed["file"]),
+              file=sys.stderr)
+    return 1
 
 
 def _hosted_argv(argv):

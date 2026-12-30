@@ -3,6 +3,9 @@
 import re
 
 _ERROR_CODE_RULES = (
+    # Before the arity rule: a default argument violating its
+    # requires clause is a contract error, not an arity error.
+    ("E501", ("default argument violates",)),
     ("E101", ("unexpected character", "unterminated string", "unterminated comment", "invalid number")),
     ("E102", ("expected ", "unexpected token", "unterminated ", "syntax error")),
     ("E201", ("undefined variable", "unknown variable", "not defined in this scope")),
@@ -57,7 +60,7 @@ DEFAULT_HINTS = {
     "E401": "clone the value before the move, or use the new owner instead",
     "E402": "declare the parameter 'mut' (fn f(mut xs: [int])) to write through it, or copy it into a mutable local first",
     "E501": "fix the caller to satisfy the contract, or correct the requires/ensures/invariant clause",
-    "E502": "declare the missing effect on the function, or remove the effectful call",
+    "E502": "declare the missing effect/assurance on the function, or remove the effectful call / relax the assurance level",
     "E503": "grant the capability explicitly at the call site, or drop the operation needing it",
     "E601": "add the missing match arms, or a wildcard '_' arm",
     "E701": "gate this construct per-target, or use a portable alternative available on this target",

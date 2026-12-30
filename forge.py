@@ -32,7 +32,12 @@ HOSTED_DEFAULT = os.path.join(REPO_ROOT, "bin", "qasida-hosted")
 # import before main() runs, and it pulls in just forge_lang/__init__
 # (__version__) + stdlib, never the compiler.
 sys.path.insert(0, REPO_ROOT)
-from forge_lang.dispatch import _decide, _hosted_argv, _log_dispatch
+from forge_lang.dispatch import (
+    _decide,
+    _hosted_argv,
+    _log_dispatch,
+    _run_hosted_plain_check,
+)
 
 
 def _hosted_bin():
@@ -64,8 +69,13 @@ def main():
     # installed launcher; see dispatch._raise_hosted_stack) and,
     # for `run`, pass the original limit through so the spawned
     # program does not inherit the raise.
-    argv = _hosted_argv(argv)
-    os.execv(hosted, [hosted] + argv)
+    hosted_argv = _hosted_argv(argv)
+    # Plain check: hosted first, rich multi-error diagnostics
+    # only when the hosted checker rejects the file (dispatch.py).
+    rich_rc = _run_hosted_plain_check(hosted, argv, hosted_argv)
+    if rich_rc is not None:
+        return rich_rc
+    os.execv(hosted, [hosted] + hosted_argv)
     return 1  # execv only returns on failure
 
 
