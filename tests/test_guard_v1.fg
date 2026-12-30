@@ -1,0 +1,231 @@
+// Top-500 #64: guard statements (tests/test_guard_v1.fg).
+//
+// Precondition helpers in forge_lang/stdlib/guard.fg that return
+// Result<int, str> so the CALLER can early-return with `?`:
+// guard_true / guard_false / guard_positive, plus guard_ok as a
+// pass-through checkpoint. A library CANNOT early-return from the
+// caller — the `?` at the call site does the early return; the
+// helper only produces the Err value. The `?` is used in the
+// `let _g: int = guard_true(...)?;` form: a bare
+// `guard_true(...)?;` statement is rejected by the Python compiler
+// ("an expression statement must be a function call"), while the
+// hosted compiler accepts it, so only the let-form is tested.
+//
+// v1 limits (named in the catalog): int results only; messages are
+// plain strings. Both compilers (Python + hosted). Runs use
+// cwd=ROOT (like test_errrender_v1.py): the hosted binary resolves
+// stdlib imports relative to the repo root (forge_lang/stdlib/),
+// so a temp cwd would break every import. Nothing is written to
+// the tree.
+//
+// Converted from tests/test_guard_v1.py (295 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_guard_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_guard_v1() -> bool {
+    return mt_run_demo_cases(
+        "guard", "examples/guard_demo.fg",
+        "10\n"
+        + "false\n"
+        + "x must be positive\n"
+        + "x must be positive\n"
+        + "false\n"
+        + "x must not be zero\n"
+        + "10\n"
+        + "7\n"
+        + "bad\n",
+        [
+        "guard_true passes a true condition",
+        "guard_true fails a false condition with the message",
+        "guard_false passes when false, fails when true",
+        "guard_positive returns Ok(n) or Err(msg)",
+        "guard_ok passes Ok and Err through unchanged",
+        "caller early-returns via ? on the success path",
+        "caller early-returns via ? on the failure path",
+        "first failing guard wins in a chain",
+        "guard_false in a caller chain",
+        "guard_positive value flows through ?"
+    ],
+        [
+        "import \"guard.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let g: Result<int, str> = guard_true(2 > 1, \"nope\");\n"
+            + "  println(g.ok);\n"
+            + "  println(g.value);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"guard.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let g: Result<int, str> = guard_true(1 > 2, \"must hold\");\n"
+            + "  println(g.ok);\n"
+            + "  println(g.error);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"guard.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let a: Result<int, str> = guard_false(false, \"was true\");\n"
+            + "  println(a.ok);\n"
+            + "  let b: Result<int, str> = guard_false(true, \"was true\");\n"
+            + "  println(b.ok);\n"
+            + "  println(b.error);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"guard.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let a: Result<int, str> = guard_positive(5, \"not positive\");\n"
+            + "  println(a.ok);\n"
+            + "  println(a.value);\n"
+            + "  let b: Result<int, str> = guard_positive(0, \"not positive\");\n"
+            + "  println(b.ok);\n"
+            + "  println(b.error);\n"
+            + "  let c: Result<int, str> = guard_positive(0 - 3, \"not positive\");\n"
+            + "  println(c.error);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"guard.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let ok: Result<int, str> = Result { ok: true, value: 7, error: \"\" };\n"
+            + "  let g: Result<int, str> = guard_ok(ok);\n"
+            + "  println(g.ok);\n"
+            + "  println(g.value);\n"
+            + "  let err: Result<int, str> = Result { ok: false, value: 0, error: \"bad\" };\n"
+            + "  let g2: Result<int, str> = guard_ok(err);\n"
+            + "  println(g2.ok);\n"
+            + "  println(g2.error);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"guard.fg\";\n"
+            + "fn checked(x: int) -> Result<int, str> {\n"
+            + "  let _g: int = guard_true(x > 0, \"x must be positive\")?;\n"
+            + "  return Result { ok: true, value: x * 2, error: \"\" };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let r: Result<int, str> = checked(5);\n"
+            + "  println(r.ok);\n"
+            + "  println(r.value);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"guard.fg\";\n"
+            + "fn checked(x: int) -> Result<int, str> {\n"
+            + "  let _g: int = guard_true(x > 0, \"x must be positive\")?;\n"
+            + "  return Result { ok: true, value: x * 2, error: \"\" };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let r: Result<int, str> = checked(0);\n"
+            + "  println(r.ok);\n"
+            + "  println(r.error);\n"
+            + "  let r2: Result<int, str> = checked(0 - 4);\n"
+            + "  println(r2.error);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"guard.fg\";\n"
+            + "fn checked(x: int) -> Result<int, str> {\n"
+            + "  let _g: int = guard_true(x > 0, \"first: positive\")?;\n"
+            + "  let _h: int = guard_true(x < 10, \"second: under ten\")?;\n"
+            + "  return Result { ok: true, value: x, error: \"\" };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let a: Result<int, str> = checked(0);\n"
+            + "  println(a.error);\n"
+            + "  let b: Result<int, str> = checked(50);\n"
+            + "  println(b.error);\n"
+            + "  let c: Result<int, str> = checked(5);\n"
+            + "  println(c.value);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"guard.fg\";\n"
+            + "fn checked(x: int) -> Result<int, str> {\n"
+            + "  let _g: int = guard_false(x == 0, \"x must not be zero\")?;\n"
+            + "  let _h: int = guard_positive(x, \"x must be positive\")?;\n"
+            + "  return Result { ok: true, value: x + 1, error: \"\" };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let a: Result<int, str> = checked(0);\n"
+            + "  println(a.error);\n"
+            + "  let b: Result<int, str> = checked(0 - 2);\n"
+            + "  println(b.error);\n"
+            + "  let c: Result<int, str> = checked(9);\n"
+            + "  println(c.value);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"guard.fg\";\n"
+            + "fn half(x: int) -> Result<int, str> {\n"
+            + "  let n: int = guard_positive(x, \"need positive\")?;\n"
+            + "  return Result { ok: true, value: n / 2, error: \"\" };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let a: Result<int, str> = half(10);\n"
+            + "  println(a.value);\n"
+            + "  let b: Result<int, str> = half(0);\n"
+            + "  println(b.ok);\n"
+            + "  println(b.error);\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "true\n"
+            + "0\n",
+        "false\n"
+            + "must hold\n",
+        "true\n"
+            + "false\n"
+            + "was true\n",
+        "true\n"
+            + "5\n"
+            + "false\n"
+            + "not positive\n"
+            + "not positive\n",
+        "true\n"
+            + "7\n"
+            + "false\n"
+            + "bad\n",
+        "true\n"
+            + "10\n",
+        "false\n"
+            + "x must be positive\n"
+            + "x must be positive\n",
+        "first: positive\n"
+            + "second: under ten\n"
+            + "5\n",
+        "x must not be zero\n"
+            + "x must be positive\n"
+            + "10\n",
+        "5\n"
+            + "false\n"
+            + "need positive\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/guard_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_guard_v1() { return 0; }
+    return 1;
+}

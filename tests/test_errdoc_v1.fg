@@ -1,0 +1,214 @@
+// Top-500 #56: documented errors in signatures (tests/test_errdoc_v1.fg).
+//
+// A caller-populated registry mapping a function name to the list of
+// errors its documentation says it may fail with: errdoc_new /
+// doc_register / doc_errors_for / doc_has_error / doc_count /
+// doc_render (forge_lang/stdlib/errdoc.fg). This is the catalog's
+// "Doc-level only, not enforced": the checker does NOT verify that a
+// function fails only with its documented errors, and nothing in this
+// module can make it do so — doc_register records a claim, the lookup
+// functions read it back, and a registry that disagrees with the code
+// is silently wrong.
+//
+// v1 limits (named in the file header): the registry is
+// caller-populated (there is no way to read a function's documentation
+// from the compiler); a name registered twice keeps its FIRST entry
+// (no update or remove API); lookup is a linear scan; the error names
+// are plain strings with no link to the ErrCode enum, so a typo in a
+// name is invisible to the checker. Both compilers (Python + hosted).
+//
+// No FATAL or REJECT cases apply: the module is pure stdlib with no
+// new builtins and no fatal paths. Runs use cwd=ROOT (like
+// test_errcode_v1.py): the hosted binary resolves stdlib imports
+// relative to the repo root (forge_lang/stdlib/), so a temp cwd would
+// break every import. Nothing is written to the tree.
+//
+// Converted from tests/test_errdoc_v1.py (273 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with no stack-limit raise, as
+// in the original. Run with
+// `qasida test --timeout 3600 tests/test_errdoc_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errdoc_v1() -> bool {
+    return mt_run_demo_cases(
+        "errdoc", "examples/errdoc_demo.fg",
+        "registered: 2\n"
+        + "first error: NotFound\n"
+        + "second error: PermissionDenied\n"
+        + "has NotFound: true\n"
+        + "has TimedOut: false\n"
+        + "unknown errors: 0\n"
+        + "fn read_config may fail with: NotFound, PermissionDenied\n"
+        + "fn fetch_url may fail with: TimedOut, ConnectionRefused\n"
+        + "fn missing_fn has no documented errors\n",
+        [
+        "empty registry: count 0, no errors, render says none",
+        "register one function and read its errors back",
+        "two functions stay independent",
+        "doc_has_error: true, false, and unknown function",
+        "doc_render formats the doc block, or says none",
+        "duplicate registration keeps the first entry",
+        "registering an empty error list renders as none",
+        "register returns a new registry; the original is unchanged",
+        "three errors join with commas in render order"
+    ],
+        [
+        "import \"errdoc.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let reg = errdoc_new();\n"
+            + "  println(\"count\", doc_count(reg));\n"
+            + "  let errs = doc_errors_for(reg, \"anything\");\n"
+            + "  println(\"len\", len(errs));\n"
+            + "  println(\"has\", doc_has_error(reg, \"anything\", \"NotFound\"));\n"
+            + "  println(doc_render(reg, \"anything\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errdoc.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let reg0 = errdoc_new();\n"
+            + "  let errs: [str] = [\"NotFound\", \"PermissionDenied\"];\n"
+            + "  let reg = doc_register(reg0, \"read_config\", errs);\n"
+            + "  println(\"count\", doc_count(reg));\n"
+            + "  let back = doc_errors_for(reg, \"read_config\");\n"
+            + "  println(\"len\", len(back));\n"
+            + "  println(back[0]);\n"
+            + "  println(back[1]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errdoc.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let reg0 = errdoc_new();\n"
+            + "  let a: [str] = [\"NotFound\"];\n"
+            + "  let reg1 = doc_register(reg0, \"read_config\", a);\n"
+            + "  let b: [str] = [\"TimedOut\", \"ConnectionRefused\"];\n"
+            + "  let reg = doc_register(reg1, \"fetch_url\", b);\n"
+            + "  println(\"count\", doc_count(reg));\n"
+            + "  let ca = doc_errors_for(reg, \"read_config\");\n"
+            + "  let cb = doc_errors_for(reg, \"fetch_url\");\n"
+            + "  println(len(ca));\n"
+            + "  println(ca[0]);\n"
+            + "  println(len(cb));\n"
+            + "  println(cb[0]);\n"
+            + "  println(cb[1]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errdoc.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let reg0 = errdoc_new();\n"
+            + "  let errs: [str] = [\"NotFound\", \"PermissionDenied\"];\n"
+            + "  let reg = doc_register(reg0, \"read_config\", errs);\n"
+            + "  println(doc_has_error(reg, \"read_config\", \"NotFound\"));\n"
+            + "  println(doc_has_error(reg, \"read_config\", \"PermissionDenied\"));\n"
+            + "  println(doc_has_error(reg, \"read_config\", \"TimedOut\"));\n"
+            + "  println(doc_has_error(reg, \"missing_fn\", \"NotFound\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errdoc.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let reg0 = errdoc_new();\n"
+            + "  let errs: [str] = [\"NotFound\", \"PermissionDenied\"];\n"
+            + "  let reg = doc_register(reg0, \"read_config\", errs);\n"
+            + "  println(doc_render(reg, \"read_config\"));\n"
+            + "  println(doc_render(reg, \"other_fn\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errdoc.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let reg0 = errdoc_new();\n"
+            + "  let first: [str] = [\"NotFound\"];\n"
+            + "  let reg1 = doc_register(reg0, \"read_config\", first);\n"
+            + "  let second: [str] = [\"TimedOut\"];\n"
+            + "  let reg = doc_register(reg1, \"read_config\", second);\n"
+            + "  println(\"count\", doc_count(reg));\n"
+            + "  println(doc_render(reg, \"read_config\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errdoc.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let reg0 = errdoc_new();\n"
+            + "  let none: [str] = [];\n"
+            + "  let reg = doc_register(reg0, \"pure_fn\", none);\n"
+            + "  println(\"count\", doc_count(reg));\n"
+            + "  println(doc_render(reg, \"pure_fn\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errdoc.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let reg0 = errdoc_new();\n"
+            + "  let errs: [str] = [\"NotFound\"];\n"
+            + "  let reg1 = doc_register(reg0, \"read_config\", errs);\n"
+            + "  println(\"before\", doc_count(reg0));\n"
+            + "  println(\"after\", doc_count(reg1));\n"
+            + "  println(doc_render(reg0, \"read_config\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errdoc.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let reg0 = errdoc_new();\n"
+            + "  let errs: [str] = [\"NotFound\", \"PermissionDenied\", \"IsADirectory\"];\n"
+            + "  let reg = doc_register(reg0, \"open_path\", errs);\n"
+            + "  println(doc_render(reg, \"open_path\"));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "count 0\n"
+            + "len 0\n"
+            + "has false\n"
+            + "fn anything has no documented errors\n",
+        "count 1\n"
+            + "len 2\n"
+            + "NotFound\n"
+            + "PermissionDenied\n",
+        "count 2\n"
+            + "1\n"
+            + "NotFound\n"
+            + "2\n"
+            + "TimedOut\n"
+            + "ConnectionRefused\n",
+        "true\n"
+            + "true\n"
+            + "false\n"
+            + "false\n",
+        "fn read_config may fail with: NotFound, PermissionDenied\n"
+            + "fn other_fn has no documented errors\n",
+        "count 2\n"
+            + "fn read_config may fail with: NotFound\n",
+        "count 1\n"
+            + "fn pure_fn has no documented errors\n",
+        "before 0\n"
+            + "after 1\n"
+            + "fn read_config has no documented errors\n",
+        "fn open_path may fail with: NotFound, PermissionDenied, IsADirectory\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/errdoc_demo.fg"
+    ], 2);
+}
+
+fn main() -> int {
+    if test_errdoc_v1() { return 0; }
+    return 1;
+}

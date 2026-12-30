@@ -1,0 +1,239 @@
+// Top-500 #127: dict literals as a library (tests/test_dict_v1.fg).
+//
+// String-keyed dictionary as parallel key/value arrays in
+// forge_lang/stdlib/dict.fg (same copy-on-write shape as
+// counter.fg): dict_set / dict_remove return a new Dict and leave
+// the input untouched; dict_get returns Option<int> so a missing
+// key is absent, not a sentinel. DictStr is the same shape with
+// str values (dictstr_*). No literal syntax in v1 — that is a
+// parser feature; construction is via dict_set calls. Linear
+// lookup, string keys only.
+//
+// v1 limits (named in the catalog): no literal syntax, string
+// keys only, int values in Dict (str values in DictStr), linear
+// lookup. Both compilers (Python + hosted). Runs use cwd=ROOT
+// (like test_errrender_v1.py): the hosted binary resolves stdlib
+// imports relative to the repo root (forge_lang/stdlib/), so a
+// temp cwd would break every import. Nothing is written to the
+// tree.
+//
+// Converted from tests/test_dict_v1.py (301 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_dict_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_dict_v1() -> bool {
+    return mt_run_demo_cases(
+        "dict", "examples/dict_demo.fg",
+        "3\n"
+        + "20\n"
+        + "-1\n"
+        + "true\n"
+        + "false\n"
+        + "99\n"
+        + "3\n"
+        + "2\n"
+        + "false\n"
+        + "beta\n"
+        + "gamma\n"
+        + "99\n"
+        + "30\n"
+        + "2\n"
+        + "jayant\n"
+        + "?\n"
+        + "2\n"
+        + "true\n"
+        + "bunny\n",
+        [
+        "set/get/has/len basics",
+        "overwrite keeps len, updates value",
+        "missing key is absent, fallback applies",
+        "remove present key, remove absent is a no-op",
+        "keys/values keep insertion order",
+        "empty dict: len 0, has false, get absent",
+        "set returns a new dict; input untouched",
+        "DictStr: str values, overwrite, missing",
+        "DictStr remove + keys keep order"
+    ],
+        [
+        "import \"dict.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut d: Dict = dict_new();\n"
+            + "  d = dict_set(d, \"a\", 1);\n"
+            + "  d = dict_set(d, \"b\", 2);\n"
+            + "  println(dict_len(d));\n"
+            + "  println(opt_value_or(dict_get(d, \"a\"), -1));\n"
+            + "  println(dict_has(d, \"b\"));\n"
+            + "  println(dict_has(d, \"c\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"dict.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut d: Dict = dict_new();\n"
+            + "  d = dict_set(d, \"k\", 5);\n"
+            + "  d = dict_set(d, \"k\", 6);\n"
+            + "  d = dict_set(d, \"k\", 7);\n"
+            + "  println(dict_len(d));\n"
+            + "  println(opt_value_or(dict_get(d, \"k\"), -1));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"dict.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let d: Dict = dict_new();\n"
+            + "  let o: Option<int> = dict_get(d, \"nope\");\n"
+            + "  println(o.present);\n"
+            + "  println(opt_value_or(o, 42));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"dict.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut d: Dict = dict_new();\n"
+            + "  d = dict_set(d, \"a\", 1);\n"
+            + "  d = dict_set(d, \"b\", 2);\n"
+            + "  d = dict_set(d, \"c\", 3);\n"
+            + "  d = dict_remove(d, \"b\");\n"
+            + "  println(dict_len(d));\n"
+            + "  println(dict_has(d, \"b\"));\n"
+            + "  d = dict_remove(d, \"zzz\");\n"
+            + "  println(dict_len(d));\n"
+            + "  println(opt_value_or(dict_get(d, \"a\"), -1));\n"
+            + "  println(opt_value_or(dict_get(d, \"c\"), -1));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"dict.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut d: Dict = dict_new();\n"
+            + "  d = dict_set(d, \"one\", 10);\n"
+            + "  d = dict_set(d, \"two\", 20);\n"
+            + "  d = dict_set(d, \"three\", 30);\n"
+            + "  let ks: [str] = dict_keys(d);\n"
+            + "  let vs: [int] = dict_values(d);\n"
+            + "  println(ks[0]);\n"
+            + "  println(ks[1]);\n"
+            + "  println(ks[2]);\n"
+            + "  println(vs[0]);\n"
+            + "  println(vs[1]);\n"
+            + "  println(vs[2]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"dict.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let d: Dict = dict_new();\n"
+            + "  println(dict_len(d));\n"
+            + "  println(dict_has(d, \"x\"));\n"
+            + "  println(opt_value_or(dict_get(d, \"x\"), -1));\n"
+            + "  println(len(dict_keys(d)));\n"
+            + "  println(len(dict_values(d)));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"dict.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let d: Dict = dict_new();\n"
+            + "  let d2: Dict = dict_set(d, \"a\", 1);\n"
+            + "  println(dict_len(d));\n"
+            + "  println(dict_len(d2));\n"
+            + "  let d3: Dict = dict_remove(d2, \"a\");\n"
+            + "  println(dict_len(d2));\n"
+            + "  println(dict_len(d3));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"dict.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut d: DictStr = dictstr_new();\n"
+            + "  d = dictstr_set(d, \"name\", \"jayant\");\n"
+            + "  d = dictstr_set(d, \"name\", \"bunny\");\n"
+            + "  println(dictstr_len(d));\n"
+            + "  println(opt_value_or(dictstr_get(d, \"name\"), \"?\"));\n"
+            + "  println(opt_value_or(dictstr_get(d, \"nope\"), \"?\"));\n"
+            + "  println(dictstr_has(d, \"name\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"dict.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut d: DictStr = dictstr_new();\n"
+            + "  d = dictstr_set(d, \"a\", \"x\");\n"
+            + "  d = dictstr_set(d, \"b\", \"y\");\n"
+            + "  d = dictstr_set(d, \"c\", \"z\");\n"
+            + "  d = dictstr_remove(d, \"b\");\n"
+            + "  let ks: [str] = dictstr_keys(d);\n"
+            + "  let vs: [str] = dictstr_values(d);\n"
+            + "  println(dictstr_len(d));\n"
+            + "  println(ks[0]);\n"
+            + "  println(ks[1]);\n"
+            + "  println(vs[0]);\n"
+            + "  println(vs[1]);\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "2\n"
+            + "1\n"
+            + "true\n"
+            + "false\n",
+        "1\n"
+            + "7\n",
+        "false\n"
+            + "42\n",
+        "2\n"
+            + "false\n"
+            + "2\n"
+            + "1\n"
+            + "3\n",
+        "one\n"
+            + "two\n"
+            + "three\n"
+            + "10\n"
+            + "20\n"
+            + "30\n",
+        "0\n"
+            + "false\n"
+            + "-1\n"
+            + "0\n"
+            + "0\n",
+        "0\n"
+            + "1\n"
+            + "1\n"
+            + "0\n",
+        "1\n"
+            + "bunny\n"
+            + "?\n"
+            + "true\n",
+        "2\n"
+            + "a\n"
+            + "c\n"
+            + "x\n"
+            + "z\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/dict_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_dict_v1() { return 0; }
+    return 1;
+}

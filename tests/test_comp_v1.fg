@@ -1,0 +1,192 @@
+// Top-500 #128: array comprehensions as helpers (tests/test_comp_v1.fg).
+//
+// Comprehension-style helpers over [int] in
+// forge_lang/stdlib/comp.fg, built on the higher-order map/filter
+// of hof.fg (item 102) and driven by function values (item 103):
+// comp_range_map builds [f(i) for i in 0..n), comp_filter_map
+// builds [f(x) for x in xs if pred(x)], comp_range_filter builds
+// [i for i in 0..n if pred(i)]. The function may be a named
+// function or a lambda. No comprehension syntax in v1 — that is
+// a parser feature; these helpers are the library spelling.
+//
+// v1 limits (named in the catalog): no comprehension syntax,
+// int arrays only. Both compilers (Python + hosted). Runs use
+// cwd=ROOT (like test_errrender_v1.py): the hosted binary
+// resolves stdlib imports relative to the repo root
+// (forge_lang/stdlib/), so a temp cwd would break every import.
+// Nothing is written to the tree.
+//
+// Converted from tests/test_comp_v1.py (254 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_comp_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_comp_v1() -> bool {
+    return mt_run_demo_cases(
+        "comp", "examples/comp_demo.fg",
+        "5\n"
+        + "0\n"
+        + "1\n"
+        + "16\n"
+        + "3\n"
+        + "4\n"
+        + "8\n"
+        + "12\n"
+        + "5\n"
+        + "0\n"
+        + "8\n",
+        [
+        "range_map squares 0..5",
+        "range_map n=0 is empty",
+        "filter_map: even inputs doubled",
+        "filter_map with no match is empty",
+        "range_filter evens to 10",
+        "range_filter n=0 is empty",
+        "lambda bound to a let works as the fn value",
+        "inline lambda passed directly",
+        "lambda predicate in filter_map"
+    ],
+        [
+        "import \"comp.fg\";\n"
+            + "fn sq(x: int) -> int { return x * x; }\n"
+            + "fn main() -> int {\n"
+            + "  let a: [int] = comp_range_map(5, sq);\n"
+            + "  println(len(a));\n"
+            + "  println(a[0]);\n"
+            + "  println(a[2]);\n"
+            + "  println(a[4]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"comp.fg\";\n"
+            + "fn id(x: int) -> int { return x; }\n"
+            + "fn main() -> int {\n"
+            + "  let a: [int] = comp_range_map(0, id);\n"
+            + "  println(len(a));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"comp.fg\";\n"
+            + "fn is_even(x: int) -> bool { return x % 2 == 0; }\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn main() -> int {\n"
+            + "  let xs: [int] = [1, 2, 3, 4, 5, 6];\n"
+            + "  let a: [int] = comp_filter_map(xs, is_even, dbl);\n"
+            + "  println(len(a));\n"
+            + "  println(a[0]);\n"
+            + "  println(a[1]);\n"
+            + "  println(a[2]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"comp.fg\";\n"
+            + "fn is_neg(x: int) -> bool { return x < 0; }\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn main() -> int {\n"
+            + "  let xs: [int] = [1, 2, 3];\n"
+            + "  let a: [int] = comp_filter_map(xs, is_neg, dbl);\n"
+            + "  println(len(a));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"comp.fg\";\n"
+            + "fn is_even(x: int) -> bool { return x % 2 == 0; }\n"
+            + "fn main() -> int {\n"
+            + "  let a: [int] = comp_range_filter(10, is_even);\n"
+            + "  println(len(a));\n"
+            + "  println(a[0]);\n"
+            + "  println(a[2]);\n"
+            + "  println(a[4]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"comp.fg\";\n"
+            + "fn is_even(x: int) -> bool { return x % 2 == 0; }\n"
+            + "fn main() -> int {\n"
+            + "  let a: [int] = comp_range_filter(0, is_even);\n"
+            + "  println(len(a));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"comp.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let f = fn(x: int) -> int { return x + 3; };\n"
+            + "  let a: [int] = comp_range_map(3, f);\n"
+            + "  println(len(a));\n"
+            + "  println(a[0]);\n"
+            + "  println(a[2]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"comp.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let a: [int] = comp_range_map(3, fn(x: int) -> int { return x * 10; });\n"
+            + "  println(len(a));\n"
+            + "  println(a[0]);\n"
+            + "  println(a[1]);\n"
+            + "  println(a[2]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"comp.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let xs: [int] = [5, 10, 15, 20];\n"
+            + "  let a: [int] = comp_filter_map(xs, fn(x: int) -> bool { return x > 12; }, fn(x: int) -> int { return x - 1; });\n"
+            + "  println(len(a));\n"
+            + "  println(a[0]);\n"
+            + "  println(a[1]);\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "5\n"
+            + "0\n"
+            + "4\n"
+            + "16\n",
+        "0\n",
+        "3\n"
+            + "4\n"
+            + "8\n"
+            + "12\n",
+        "0\n",
+        "5\n"
+            + "0\n"
+            + "4\n"
+            + "8\n",
+        "0\n",
+        "3\n"
+            + "3\n"
+            + "5\n",
+        "3\n"
+            + "0\n"
+            + "10\n"
+            + "20\n",
+        "2\n"
+            + "14\n"
+            + "19\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/comp_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_comp_v1() { return 0; }
+    return 1;
+}

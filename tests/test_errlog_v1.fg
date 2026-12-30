@@ -1,0 +1,313 @@
+// Top-500 #51: deferred error logging (tests/test_errlog_v1.fg).
+//
+// Go-style log-on-return, pure Qasida over result.fg / errcode.fg /
+// multierr.fg: an ErrLog wraps a MultiErr and records one
+// "ERR: <msg>" line per failed Result; the caller drains it later
+// (stdout via errlog_drain, stderr via errlog_drain_stderr, which
+// uses the eprintln builtin). The helpers return only the updated
+// log — the Result itself is never touched. log_on_err_int /
+// log_on_err_str cover Result<int/str, str>, log_on_err_msg_int /
+// log_on_err_msg_str add a context prefix, and log_on_err_code_int /
+// log_on_err_code_str format Result<int/str, ErrCode> with err_name.
+// The helpers are concrete, not generic: a generic log_on_err<T>
+// leaks under the hosted compiler (its generic-call assignment emits
+// an extra unbalanced forge_arr_inc on the returned struct's array
+// field), so the generic form is withheld until that hosted codegen
+// bug is fixed.
+//
+// v1 limits (named in the catalog): the log lives in memory only
+// (no file sink, no timestamps, no levels — log.fg covers
+// immediate leveled output); draining to stderr needs the hosted
+// runtime (eprintln is rejected on freestanding, big32 and WASM);
+// log_on_err_code logs an Unknown code as "ERR: Unknown", not its
+// errno. Both compilers (Python + hosted).
+//
+// No FATAL / REJECT / BACKEND / FREESTANDING sections: the module
+// adds no new builtins, so there is nothing to reject, and the
+// backend/freestanding rejections a program importing it meets are
+// the pre-existing errcode.fg / multierr.fg ones (ErrCode fields in
+// structs, heap-backed types), not this item's — those are covered
+// by tests/test_errcode_v1.py. The demo and the cases write no
+// files, so there is nothing to clean up. Runs use cwd=ROOT (like
+// test_panic_recover_v1.py): the hosted binary resolves stdlib
+// imports relative to the repo root (forge_lang/stdlib/), so a temp
+// cwd would break every import.
+//
+// Converted from tests/test_errlog_v1.py (386 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt files, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with no stack-limit raise, as
+// in the original. Run with
+// `qasida test --timeout 3600 tests/test_errlog_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errlog_v1() -> bool {
+    return mt_run_demo_cases(
+        "errlog", "examples/errlog_demo.fg",
+        "count after ok 0\n"
+        + "count after err 1\n"
+        + "first ERR: boom\n"
+        + "ERR: boom\n"
+        + "count after drain 0\n"
+        + "count after code err 1\n"
+        + "ERR: NotFound\n"
+        + "done\n",
+        [
+        "new log is empty",
+        "errlog_add prefixes ERR: and grows the log",
+        "log_on_err ignores Ok, logs Err, leaves the Result intact",
+        "log_on_err_msg adds a context prefix",
+        "log_on_err_code logs ErrCode names",
+        "log_on_err_code logs Unknown as Unknown, not its errno",
+        "log_on_err_str covers Result<str, str>",
+        "log_on_err_code_int covers Result<int, ErrCode>",
+        "log_on_err_msg_str covers Result<str, str> with a prefix",
+        "errlog_render joins lines with newlines",
+        "errlog_clear empties the log",
+        "errlog_drain prints to stdout and clears",
+        "errlog_drain_stderr prints to stderr and clears",
+        "errlog_lines returns the stored lines",
+        "drain on an empty log prints nothing"
+    ],
+        [
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let log: ErrLog = errlog_new();\n"
+            + "  println(errlog_count(log));\n"
+            + "  println(errlog_has(log));\n"
+            + "  println(\"first=[\" + errlog_first(log) + \"]\");\n"
+            + "  println(\"last=[\" + errlog_last(log) + \"]\");\n"
+            + "  println(\"render=[\" + errlog_render(log) + \"]\");\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  log = errlog_add(log, \"disk full\");\n"
+            + "  log = errlog_add(log, \"timeout\");\n"
+            + "  println(errlog_count(log));\n"
+            + "  println(errlog_first(log));\n"
+            + "  println(errlog_last(log));\n"
+            + "  println(len(errlog_lines(log)));\n"
+            + "  println(errlog_lines(log)[1]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  let good: Result<int, str> = Result { ok: true, value: 7, error: \"\" };\n"
+            + "  log = log_on_err_int(log, good);\n"
+            + "  println(\"after ok\", errlog_count(log));\n"
+            + "  let bad: Result<int, str> = Result { ok: false, value: 0, error: \"boom\" };\n"
+            + "  log = log_on_err_int(log, bad);\n"
+            + "  println(\"after err\", errlog_count(log));\n"
+            + "  println(\"value\", good.value);\n"
+            + "  println(\"error\", bad.error);\n"
+            + "  println(\"first\", errlog_first(log));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  let good: Result<int, str> = Result { ok: true, value: 1, error: \"\" };\n"
+            + "  log = log_on_err_msg_int(log, good, \"open config\");\n"
+            + "  println(\"after ok\", errlog_count(log));\n"
+            + "  let bad: Result<int, str> = Result { ok: false, value: 0, error: \"boom\" };\n"
+            + "  log = log_on_err_msg_int(log, bad, \"open config\");\n"
+            + "  println(\"after err\", errlog_count(log));\n"
+            + "  println(errlog_first(log));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  let ok_r: Result<str, ErrCode> = Result { ok: true, value: \"hi\", error: Success };\n"
+            + "  log = log_on_err_code_str(log, ok_r);\n"
+            + "  println(\"after ok\", errlog_count(log));\n"
+            + "  let missing = read_file_err(\"no_such_file_xyz.txt\");\n"
+            + "  log = log_on_err_code_str(log, missing);\n"
+            + "  println(\"after err\", errlog_count(log));\n"
+            + "  println(errlog_first(log));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  let r: Result<str, ErrCode> = Result { ok: false, value: \"\", error: Unknown };\n"
+            + "  log = log_on_err_code_str(log, r);\n"
+            + "  println(errlog_first(log));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  let good: Result<str, str> = Result { ok: true, value: \"ok\", error: \"\" };\n"
+            + "  log = log_on_err_str(log, good);\n"
+            + "  println(\"after ok\", errlog_count(log));\n"
+            + "  let bad: Result<str, str> = Result { ok: false, value: \"\", error: \"boom\" };\n"
+            + "  log = log_on_err_str(log, bad);\n"
+            + "  println(\"after err\", errlog_count(log));\n"
+            + "  println(errlog_first(log));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  let ok_r: Result<int, ErrCode> = Result { ok: true, value: 7, error: Success };\n"
+            + "  log = log_on_err_code_int(log, ok_r);\n"
+            + "  println(\"after ok\", errlog_count(log));\n"
+            + "  let bad: Result<int, ErrCode> = Result { ok: false, value: 0, error: NotFound };\n"
+            + "  log = log_on_err_code_int(log, bad);\n"
+            + "  println(\"after err\", errlog_count(log));\n"
+            + "  println(errlog_first(log));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  let bad: Result<str, str> = Result { ok: false, value: \"\", error: \"boom\" };\n"
+            + "  log = log_on_err_msg_str(log, bad, \"open config\");\n"
+            + "  println(errlog_count(log));\n"
+            + "  println(errlog_first(log));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  log = errlog_add(log, \"a\");\n"
+            + "  log = errlog_add(log, \"b\");\n"
+            + "  println(errlog_render(log));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  log = errlog_add(log, \"a\");\n"
+            + "  log = errlog_clear(log);\n"
+            + "  println(errlog_count(log));\n"
+            + "  println(errlog_has(log));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  log = errlog_add(log, \"first\");\n"
+            + "  log = errlog_add(log, \"second\");\n"
+            + "  log = errlog_drain(log);\n"
+            + "  println(\"after\", errlog_count(log));\n"
+            + "  log = errlog_drain(log);\n"
+            + "  println(\"done\");\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  log = errlog_add(log, \"boom\");\n"
+            + "  log = errlog_add(log, \"second\");\n"
+            + "  println(\"before\");\n"
+            + "  let cleared: ErrLog = errlog_drain_stderr(log);\n"
+            + "  println(\"after\", errlog_count(cleared));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut log: ErrLog = errlog_new();\n"
+            + "  log = errlog_add(log, \"x\");\n"
+            + "  log = errlog_add(log, \"y\");\n"
+            + "  let lines: [str] = errlog_lines(log);\n"
+            + "  println(len(lines));\n"
+            + "  println(lines[0]);\n"
+            + "  println(lines[1]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errlog.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let log: ErrLog = errlog_new();\n"
+            + "  let cleared: ErrLog = errlog_drain(log);\n"
+            + "  println(\"count\", errlog_count(cleared));\n"
+            + "  println(\"done\");\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "false\n"
+            + "first=[]\n"
+            + "last=[]\n"
+            + "render=[]\n",
+        "2\n"
+            + "ERR: disk full\n"
+            + "ERR: timeout\n"
+            + "2\n"
+            + "ERR: timeout\n",
+        "after ok 0\n"
+            + "after err 1\n"
+            + "value 7\n"
+            + "error boom\n"
+            + "first ERR: boom\n",
+        "after ok 0\n"
+            + "after err 1\n"
+            + "ERR: open config: boom\n",
+        "after ok 0\n"
+            + "after err 1\n"
+            + "ERR: NotFound\n",
+        "ERR: Unknown\n",
+        "after ok 0\n"
+            + "after err 1\n"
+            + "ERR: boom\n",
+        "after ok 0\n"
+            + "after err 1\n"
+            + "ERR: NotFound\n",
+        "1\n"
+            + "ERR: open config: boom\n",
+        "ERR: a\n"
+            + "ERR: b\n",
+        "0\n"
+            + "false\n",
+        "ERR: first\n"
+            + "ERR: second\n"
+            + "after 0\n"
+            + "done\n",
+        "before\n"
+            + "after 0\n",
+        "2\n"
+            + "ERR: x\n"
+            + "ERR: y\n",
+        "count 0\n"
+            + "done\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "ERR: boom",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/errlog_demo.fg"
+    ], 3);
+}
+
+fn main() -> int {
+    if test_errlog_v1() { return 0; }
+    return 1;
+}

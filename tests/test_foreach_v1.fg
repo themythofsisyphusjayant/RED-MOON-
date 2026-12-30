@@ -1,0 +1,192 @@
+// Top-500 #66: for-each over any iterable (tests/test_foreach_v1.fg).
+//
+// For-each helpers over iter.fg Iter values and string chars in
+// forge_lang/stdlib/foreach.fg: fe_each applies a body to each
+// element of an Iter in order and returns the count; fe_each_str
+// applies a body to each character of a string (as a 1-char str)
+// and returns the count; fe_map_iter maps f over an Iter and
+// returns the [int] results (via hof.fg map over the remaining
+// elements). These cover what `for` does not provide: Iter
+// values (which compose with it_skip / it_take) and string
+// characters.
+//
+// v1 limits (named in the catalog): no maps/sets/generators (no
+// such types exist yet in the language); int elements + str
+// chars only. Both compilers (Python + hosted). Runs use
+// cwd=ROOT (like test_errcode_v1.py): the hosted binary
+// resolves stdlib imports relative to the repo root
+// (forge_lang/stdlib/), so a temp cwd would break every
+// import. Nothing is written to the tree.
+//
+// Converted from tests/test_foreach_v1.py (252 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_foreach_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_foreach_v1() -> bool {
+    return mt_run_demo_cases(
+        "foreach", "examples/foreach_demo.fg",
+        "10\n"
+        + "20\n"
+        + "30\n"
+        + "3\n"
+        + "h\n"
+        + "i\n"
+        + "2\n"
+        + "3\n"
+        + "6\n"
+        + "9\n",
+        [
+        "fe_each applies in order and returns the count",
+        "fe_each on an empty iterator returns 0",
+        "fe_each respects a skipped iterator",
+        "fe_each_str applies to each char and returns the count",
+        "fe_each_str on an empty string returns 0",
+        "fe_map_iter maps in order",
+        "fe_map_iter on an empty iterator returns an empty array",
+        "fe_each composes with it_take"
+    ],
+        [
+        "import \"foreach.fg\";\n"
+            + "import \"iter.fg\";\n"
+            + "fn show_num(x: int) -> int {\n"
+            + "  println(x);\n"
+            + "  return x;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  println(fe_each(it_new([5, 6]), show_num));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"foreach.fg\";\n"
+            + "import \"iter.fg\";\n"
+            + "fn show_num(x: int) -> int {\n"
+            + "  println(x);\n"
+            + "  return x;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  println(fe_each(it_new([]), show_num));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"foreach.fg\";\n"
+            + "import \"iter.fg\";\n"
+            + "fn show_num(x: int) -> int {\n"
+            + "  println(x);\n"
+            + "  return x;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  let rest: Iter = it_skip(it_new([1, 2, 3, 4]), 2);\n"
+            + "  println(fe_each(rest, show_num));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"foreach.fg\";\n"
+            + "fn show_ch(c: str) -> int {\n"
+            + "  println(c);\n"
+            + "  return 1;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  println(fe_each_str(\"ab\", show_ch));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"foreach.fg\";\n"
+            + "fn show_ch(c: str) -> int {\n"
+            + "  println(c);\n"
+            + "  return 1;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  println(fe_each_str(\"\", show_ch));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"foreach.fg\";\n"
+            + "import \"iter.fg\";\n"
+            + "fn triple(x: int) -> int {\n"
+            + "  return x * 3;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  let mapped: [int] = fe_map_iter(it_new([1, 2, 3]), triple);\n"
+            + "  for x in mapped {\n"
+            + "    println(x);\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"foreach.fg\";\n"
+            + "import \"iter.fg\";\n"
+            + "fn triple(x: int) -> int {\n"
+            + "  return x * 3;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  let mapped: [int] = fe_map_iter(it_new([]), triple);\n"
+            + "  println(len(mapped));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"foreach.fg\";\n"
+            + "import \"iter.fg\";\n"
+            + "fn show_num(x: int) -> int {\n"
+            + "  println(x);\n"
+            + "  return x;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  let first2: Iter = it_new([9, 8, 7]);\n"
+            + "  println(fe_each(it_new(it_take(first2, 2)), show_num));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "5\n"
+            + "6\n"
+            + "2\n",
+        "0\n",
+        "3\n"
+            + "4\n"
+            + "2\n",
+        "a\n"
+            + "b\n"
+            + "2\n",
+        "0\n",
+        "3\n"
+            + "6\n"
+            + "9\n",
+        "0\n",
+        "9\n"
+            + "8\n"
+            + "2\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/foreach_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_foreach_v1() { return 0; }
+    return 1;
+}

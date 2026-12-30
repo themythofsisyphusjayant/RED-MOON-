@@ -1,0 +1,213 @@
+// Top-500 #58: error translation layers (tests/test_errtranslate_v1.fg).
+//
+// Driver errors (ErrCode, forge_lang/stdlib/errcode.fg) are mapped to
+// domain strings: a caller-built ErrMap table of (from, to) pairs with
+// translate(), a built-in default table translate_io() for the common
+// ErrCode values, and Result mappers for the concrete shape
+// Result<int, ErrCode> -> Result<int, str>
+// (forge_lang/stdlib/errtranslate.fg).
+//
+// v1 limits (named in the file header): translate_io() is one fixed
+// domain vocabulary (storage / network / auth / input / system) — no
+// per-module custom domain beyond a caller-built ErrMap table; a code
+// registered twice in a table keeps its FIRST mapping; an unmapped
+// code translates to "unknown domain error"; the Result mapper covers
+// only Result<int, ErrCode> (the generic Result<T, E> has no map
+// function); the table stores POSIX ints, not ErrCode values, because
+// [ErrCode] arrays cannot be struct fields or push targets in either
+// compiler (v1). Both compilers (Python + hosted).
+//
+// No FATAL or REJECT cases apply: the module is pure stdlib with no
+// new builtins and no fatal paths. Runs use cwd=ROOT (like
+// test_errcode_v1.py): the hosted binary resolves stdlib imports
+// relative to the repo root (forge_lang/stdlib/), so a temp cwd would
+// break every import. Nothing is written to the tree.
+//
+// Converted from tests/test_errtranslate_v1.py (268 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with no stack-limit raise, as
+// in the original. Run with
+// `qasida test --timeout 3600 tests/test_errtranslate_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errtranslate_v1() -> bool {
+    return mt_run_demo_cases(
+        "errtranslate", "examples/errtranslate_demo.fg",
+        "NotFound -> storage: not found\n"
+        + "TimedOut -> network: timed out\n"
+        + "PermissionDenied -> auth: permission denied\n"
+        + "Unknown -> unknown domain error\n"
+        + "custom: storage: gone\n"
+        + "custom unknown: unknown domain error\n"
+        + "mapped value: 7\n"
+        + "mapped error: storage: not found\n"
+        + "mapped custom: storage: gone\n",
+        [
+        "translate_io covers every ErrCode value",
+        "custom table maps, unmapped falls back, empty table falls back",
+        "duplicate table entry keeps the first mapping",
+        "map_result_int passes an Ok value through untouched",
+        "map_result_int turns an Err code into a domain string",
+        "map_result_int_with uses the caller table, falls back otherwise",
+        "translate_io composes with read_file_err (str-Result pattern)"
+    ],
+        [
+        "import \"errtranslate.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(translate_io(Success));\n"
+            + "  println(translate_io(NotFound));\n"
+            + "  println(translate_io(PermissionDenied));\n"
+            + "  println(translate_io(AlreadyExists));\n"
+            + "  println(translate_io(IsADirectory));\n"
+            + "  println(translate_io(NotADirectory));\n"
+            + "  println(translate_io(InvalidArgument));\n"
+            + "  println(translate_io(Interrupted));\n"
+            + "  println(translate_io(NoSpace));\n"
+            + "  println(translate_io(ReadOnlyFs));\n"
+            + "  println(translate_io(TooManyOpen));\n"
+            + "  println(translate_io(BrokenPipe));\n"
+            + "  println(translate_io(ConnectionRefused));\n"
+            + "  println(translate_io(TimedOut));\n"
+            + "  println(translate_io(Unknown));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtranslate.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let empty = errmap_new();\n"
+            + "  println(\"empty count\", errmap_count(empty));\n"
+            + "  println(translate(NotFound, empty));\n"
+            + "  let t0 = errmap_new();\n"
+            + "  let t1 = errmap_add(t0, NotFound, \"storage: gone\");\n"
+            + "  let t = errmap_add(t1, TimedOut, \"network: slow\");\n"
+            + "  println(\"count\", errmap_count(t));\n"
+            + "  println(translate(NotFound, t));\n"
+            + "  println(translate(TimedOut, t));\n"
+            + "  println(translate(PermissionDenied, t));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtranslate.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let t0 = errmap_new();\n"
+            + "  let t1 = errmap_add(t0, NotFound, \"first\");\n"
+            + "  let t = errmap_add(t1, NotFound, \"second\");\n"
+            + "  println(\"count\", errmap_count(t));\n"
+            + "  println(translate(NotFound, t));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtranslate.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let r: Result<int, ErrCode> = Result { ok: true, value: 42, error: Success };\n"
+            + "  let m = map_result_int(r);\n"
+            + "  println(\"ok\", m.ok);\n"
+            + "  println(\"value\", m.value);\n"
+            + "  println(\"err len\", len(m.error));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtranslate.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let r: Result<int, ErrCode> = Result { ok: false, value: 0, error: TimedOut };\n"
+            + "  let m = map_result_int(r);\n"
+            + "  println(\"ok\", m.ok);\n"
+            + "  println(\"value\", m.value);\n"
+            + "  println(\"error\", m.error);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtranslate.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let t0 = errmap_new();\n"
+            + "  let t = errmap_add(t0, NotFound, \"storage: gone\");\n"
+            + "  let a: Result<int, ErrCode> = Result { ok: false, value: 0, error: NotFound };\n"
+            + "  let ma = map_result_int_with(a, t);\n"
+            + "  println(ma.error);\n"
+            + "  let b: Result<int, ErrCode> = Result { ok: false, value: 0, error: TimedOut };\n"
+            + "  let mb = map_result_int_with(b, t);\n"
+            + "  println(mb.error);\n"
+            + "  let c: Result<int, ErrCode> = Result { ok: true, value: 9, error: Success };\n"
+            + "  let mc = map_result_int_with(c, t);\n"
+            + "  println(\"ok\", mc.ok);\n"
+            + "  println(\"value\", mc.value);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtranslate.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let r = read_file_err(\"no_such_file_xyz.txt\");\n"
+            + "  let m = map_result_int_str(r);\n"
+            + "  if m.ok {\n"
+            + "    println(\"unexpected ok\");\n"
+            + "  } else {\n"
+            + "    println(m.error);\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n"
+            + "\n"
+            + "fn map_result_int_str(r: Result<str, ErrCode>) -> Result<str, str> {\n"
+            + "  if r.ok {\n"
+            + "    return Result { ok: true, value: r.value, error: \"\" };\n"
+            + "  }\n"
+            + "  return Result { ok: false, value: \"\", error: translate_io(r.error) };\n"
+            + "}\n"
+    ],
+        [
+        "ok\n"
+            + "storage: not found\n"
+            + "auth: permission denied\n"
+            + "storage: already exists\n"
+            + "storage: is a directory\n"
+            + "storage: not a directory\n"
+            + "input: invalid argument\n"
+            + "system: interrupted\n"
+            + "storage: no space left\n"
+            + "storage: read-only file system\n"
+            + "system: too many open files\n"
+            + "network: broken pipe\n"
+            + "network: connection refused\n"
+            + "network: timed out\n"
+            + "unknown domain error\n",
+        "empty count 0\n"
+            + "unknown domain error\n"
+            + "count 2\n"
+            + "storage: gone\n"
+            + "network: slow\n"
+            + "unknown domain error\n",
+        "count 2\n"
+            + "first\n",
+        "ok true\n"
+            + "value 42\n"
+            + "err len 0\n",
+        "ok false\n"
+            + "value 0\n"
+            + "error network: timed out\n",
+        "storage: gone\n"
+            + "unknown domain error\n"
+            + "ok true\n"
+            + "value 9\n",
+        "storage: not found\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/errtranslate_demo.fg"
+    ], 2);
+}
+
+fn main() -> int {
+    if test_errtranslate_v1() { return 0; }
+    return 1;
+}

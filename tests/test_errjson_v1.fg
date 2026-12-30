@@ -1,0 +1,155 @@
+// Top-500 #341: structured error output as JSON (tests/test_errjson_v1.fg).
+//
+// Renders a compiler-style error as a JSON object string for editors:
+// error_to_json(code, message, file, line, col) and the multi-error
+// errors_to_json over parallel arrays, with ej_escape escaping quotes,
+// backslashes, newlines, tabs and carriage returns so the output is
+// real JSON. The escaper case is verified twice: exact stdout match
+// and a Python-side json.loads of the emitted line.
+//
+// v1 limits (named in the catalog): this is the RENDERING as a
+// library only — it does not hook the compiler's own diagnostics (the
+// checker emits plain text and no E-codes); control characters other
+// than \n, \t and \r pass through unescaped; errors_to_json
+// renders up to the shortest array when the parallel arrays disagree
+// in length. Both compilers (Python + hosted). Runs use cwd=ROOT
+// (like test_errcode_v1.py): the hosted binary resolves stdlib
+// imports relative to the repo root (forge_lang/stdlib/), so a temp
+// cwd would break every import.
+//
+// Converted from tests/test_errjson_v1.py (244 Python lines, deleted):
+// the same demo, OK cases, reject cases,
+// expected outputs, stderr needles, fmt
+// target, and assertions (including the
+// json.loads re-check of the escaper case),
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for hosted runs only, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_errjson_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errjson_v1() -> bool {
+    return mt_run_demo_cases(
+        "errjson", "examples/errjson_demo.fg",
+        "{\"code\":\"E0001\",\"message\":\"type mismatch: expected int, got str\",\"file\":\"main.fg\",\"line\":3,\"col\":5}\n"
+        + "{\"code\":\"E0002\",\"message\":\"undefined variable \\\"total\\\"\",\"file\":\"main.fg\",\"line\":7,\"col\":1}\n"
+        + "{\"code\":\"E0003\",\"message\":\"array index out of bounds\\ncheck the length first\",\"file\":\"lib.fg\",\"line\":12,\"col\":9}\n"
+        + "{\"errors\":[{\"code\":\"E0004\",\"message\":\"division by zero\",\"file\":\"main.fg\",\"line\":1,\"col\":1},{\"code\":\"E0005\",\"message\":\"cannot read file\",\"file\":\"data.txt\",\"line\":0,\"col\":0}]}\n"
+        + "{\"errors\":[]}\n",
+        [
+        "escaper escapes quote, backslash, newline, tab and CR",
+        "ej_escape alone renders the escapes",
+        "plain message needs no escaping",
+        "negative line and col render with a minus sign",
+        "errors_to_json with mismatched lengths renders the shortest",
+        "errors_to_json with empty arrays renders an empty list",
+        "code and file fields are escaped too"
+    ],
+        [
+        "import \"errjson.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let m: str = \"quote \\\" back \\\\ nl\\n tab\\t cr\\r end\";\n"
+            + "  println(error_to_json(\"E0001\", m, \"a\\\"b.fg\", -1, -2));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errjson.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(ej_escape(\"a\\\"b\\\\c\"));\n"
+            + "  println(ej_escape(\"x\\ty\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errjson.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(error_to_json(\"E0004\", \"division by zero\", \"main.fg\", 0, 0));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errjson.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(error_to_json(\"E0001\", \"m\", \"f.fg\", -12, -345));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errjson.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let codes: [str] = [\"E0001\", \"E0002\", \"E0003\"];\n"
+            + "  let msgs: [str] = [\"one\", \"two\"];\n"
+            + "  let files: [str] = [\"a.fg\", \"b.fg\", \"c.fg\", \"d.fg\"];\n"
+            + "  let lines: [int] = [1, 2, 3];\n"
+            + "  let cols: [int] = [1, 2, 3];\n"
+            + "  println(errors_to_json(codes, msgs, files, lines, cols));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errjson.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(errors_to_json([], [], [], [], []));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errjson.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(error_to_json(\"E\\\"1\", \"m\", \"dir\\\\f.fg\", 1, 1));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "{\"code\":\"E0001\",\"message\":\"quote \\\" back \\\\ nl\\n tab\\t cr\\r end\",\"file\":\"a\\\"b.fg\",\"line\":-1,\"col\":-2}\n",
+        "a\\\"b\\\\c\n"
+            + "x\\ty\n",
+        "{\"code\":\"E0004\",\"message\":\"division by zero\",\"file\":\"main.fg\",\"line\":0,\"col\":0}\n",
+        "{\"code\":\"E0001\",\"message\":\"m\",\"file\":\"f.fg\",\"line\":-12,\"col\":-345}\n",
+        "{\"errors\":[{\"code\":\"E0001\",\"message\":\"one\",\"file\":\"a.fg\",\"line\":1,\"col\":1},{\"code\":\"E0002\",\"message\":\"two\",\"file\":\"b.fg\",\"line\":2,\"col\":2}]}\n",
+        "{\"errors\":[]}\n",
+        "{\"code\":\"E\\\"1\",\"message\":\"m\",\"file\":\"dir\\\\f.fg\",\"line\":1,\"col\":1}\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        "error_to_json with too few arguments",
+        "errors_to_json with too few arguments",
+        "error_to_json with an int code"
+    ],
+        [
+        "import \"errjson.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(error_to_json(\"E0001\", \"m\", \"f.fg\", 1));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errjson.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let codes: [str] = [\"E0001\"];\n"
+            + "  let msgs: [str] = [\"m\"];\n"
+            + "  let files: [str] = [\"f.fg\"];\n"
+            + "  println(errors_to_json(codes, msgs, files));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errjson.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(error_to_json(42, \"m\", \"f.fg\", 1, 1));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "takes 5 argument(s), got 4",
+        "takes 5 argument(s), got 3",
+        "must be str, got int"
+    ],
+        [
+        "examples/errjson_demo.fg"
+    ], 5);
+}
+
+fn main() -> int {
+    if test_errjson_v1() { return 0; }
+    return 1;
+}

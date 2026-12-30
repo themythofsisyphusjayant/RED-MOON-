@@ -1,0 +1,198 @@
+// Top-500 #73: loop else (tests/test_loopelse_v1.fg).
+//
+// A Python-style loop-else as a pure library helper in
+// forge_lang/stdlib/loopelse.fg: le_run(body, on_else) where the
+// body returns 0 = continue, 1 = break, 2 = done-cleanly.
+// on_else runs ONLY on clean completion (code 2); on break it
+// is skipped. le_run returns 0 if the else-branch ran (clean
+// completion) and 1 if the loop broke out. The else-branch's
+// own result is observed via shared state or its own println —
+// it is NOT returned, because any sentinel could collide with
+// a legitimate else value. Body and on_else close over a
+// shared [int] buffer the caller owns — a body closure CANNOT
+// mutate an outer scalar counter (checker error: closures
+// capture by value; captured variables are read-only in v1),
+// so shared-buffer state threading is the v1 pattern.
+//
+// v1 limits (named in the catalog): no loop-else syntax —
+// helper over fn values only; state must live in a
+// caller-owned [int] buffer; the else-branch result flows
+// through shared state or side effects, not the return value;
+// body codes other than 0/1/2 are treated as continue (0).
+// Both compilers (Python + hosted). Runs use cwd=ROOT (like
+// test_errcode_v1.py): the hosted binary resolves stdlib
+// imports relative to the repo root (forge_lang/stdlib/), so a
+// temp cwd would break every import. Nothing is written to
+// the tree.
+//
+// Converted from tests/test_loopelse_v1.py (254 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_loopelse_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_loopelse_v1() -> bool {
+    return mt_run_demo_cases(
+        "loopelse", "examples/loopelse_demo.fg",
+        "1\n"
+        + "2\n"
+        + "1\n"
+        + "1\n"
+        + "2\n"
+        + "3\n"
+        + "99\n"
+        + "0\n",
+        [
+        "break path: status 1, else skipped",
+        "clean path: status 0, else runs",
+        "break on the first call: body runs once, else skipped",
+        "done-cleanly on the first call: else runs once",
+        "else-branch result observed via the shared buffer",
+        "unknown body code is treated as continue"
+    ],
+        [
+        "import \"loopelse.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let buf: [int] = [0];\n"
+            + "  let body = fn() -> int {\n"
+            + "    buf[0] = buf[0] + 1;\n"
+            + "    println(buf[0]);\n"
+            + "    if buf[0] >= 2 {\n"
+            + "      return 1;\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "  };\n"
+            + "  let els = fn() -> int {\n"
+            + "    println(99);\n"
+            + "    return 0;\n"
+            + "  };\n"
+            + "  println(le_run(body, els));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"loopelse.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let buf: [int] = [0];\n"
+            + "  let body = fn() -> int {\n"
+            + "    buf[0] = buf[0] + 1;\n"
+            + "    println(buf[0]);\n"
+            + "    if buf[0] >= 3 {\n"
+            + "      return 2;\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "  };\n"
+            + "  let els = fn() -> int {\n"
+            + "    println(99);\n"
+            + "    return 0;\n"
+            + "  };\n"
+            + "  println(le_run(body, els));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"loopelse.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let body = fn() -> int {\n"
+            + "    println(5);\n"
+            + "    return 1;\n"
+            + "  };\n"
+            + "  let els = fn() -> int {\n"
+            + "    println(99);\n"
+            + "    return 0;\n"
+            + "  };\n"
+            + "  println(le_run(body, els));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"loopelse.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let body = fn() -> int {\n"
+            + "    println(5);\n"
+            + "    return 2;\n"
+            + "  };\n"
+            + "  let els = fn() -> int {\n"
+            + "    println(99);\n"
+            + "    return 0;\n"
+            + "  };\n"
+            + "  println(le_run(body, els));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"loopelse.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let buf: [int] = [0];\n"
+            + "  let body = fn() -> int {\n"
+            + "    return 2;\n"
+            + "  };\n"
+            + "  let els = fn() -> int {\n"
+            + "    buf[0] = buf[0] + 7;\n"
+            + "    return 0;\n"
+            + "  };\n"
+            + "  println(le_run(body, els));\n"
+            + "  println(buf[0]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"loopelse.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let buf: [int] = [0];\n"
+            + "  let body = fn() -> int {\n"
+            + "    buf[0] = buf[0] + 1;\n"
+            + "    println(buf[0]);\n"
+            + "    if buf[0] >= 2 {\n"
+            + "      return 2;\n"
+            + "    }\n"
+            + "    return 42;\n"
+            + "  };\n"
+            + "  let els = fn() -> int {\n"
+            + "    println(99);\n"
+            + "    return 0;\n"
+            + "  };\n"
+            + "  println(le_run(body, els));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "2\n"
+            + "1\n",
+        "1\n"
+            + "2\n"
+            + "3\n"
+            + "99\n"
+            + "0\n",
+        "5\n"
+            + "1\n",
+        "5\n"
+            + "99\n"
+            + "0\n",
+        "0\n"
+            + "7\n",
+        "1\n"
+            + "2\n"
+            + "99\n"
+            + "0\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/loopelse_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_loopelse_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,199 @@
+// Top-500 #59: retryable vs fatal classification (tests/test_errclass_v1.fg).
+//
+// For the retry-backoff library that already exists.
+// forge_lang/stdlib/errclass.fg builds on errcode.fg and
+// retry-backoff.fg (retry_delay_ms / retry_delays / retry_total_ms):
+// classify(code: ErrCode) -> ErrClass maps each error code onto
+// Retryable or Fatal, err_is_retryable is the predicate form, and
+// retryable_delay(code, attempt, base_ms, cap_ms) -> int returns the
+// retry-backoff delay for retryable errors or -1 for fatal ones, so
+// a retry loop never sleeps before a call that cannot succeed.
+//
+// Mapping (documented in the library): Retryable — Interrupted,
+// TimedOut, TooManyOpen, ConnectionRefused, BrokenPipe (retryable
+// only by re-establishing the connection, never by resending on the
+// same pipe). Fatal — everything else: Success (not an error, so
+// nothing to retry), NotFound, PermissionDenied, AlreadyExists,
+// IsADirectory, NotADirectory, InvalidArgument, NoSpace, ReadOnlyFs,
+// and Unknown (an error we cannot name is not one to blindly retry).
+//
+// v1 limits (named in the catalog): classification is a static table,
+// not observed behaviour — it cannot learn that a code which is
+// usually transient is permanent for a particular service; there is
+// no jitter in the delays (retry-backoff.fg is deterministic by
+// design). Both compilers (Python + hosted). The demo writes no
+// files. Hosted runs raise the stack limit (ulimit -s 65536) the way
+// the task specifies.
+//
+// Converted from tests/test_errclass_v1.py (263 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for hosted runs only, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_errclass_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errclass_v1() -> bool {
+    return mt_run_demo_cases(
+        "errclass", "examples/errclass_demo.fg",
+        "TimedOut Retryable\n"
+        + "Interrupted Retryable\n"
+        + "ConnectionRefused Retryable\n"
+        + "NotFound Fatal\n"
+        + "PermissionDenied Fatal\n"
+        + "Unknown Fatal\n"
+        + "delay TimedOut 0 100\n"
+        + "delay TimedOut 2 400\n"
+        + "delay ConnectionRefused 3 800\n"
+        + "delay NotFound 0 -1\n",
+        [
+        "classify maps the transient codes to Retryable",
+        "classify maps the permanent codes to Fatal",
+        "Success and Unknown classify Fatal, never Retryable",
+        "err_class_name round-trips both variants",
+        "retryable_delay doubles with the attempt and caps, fatal is -1",
+        "err_is_retryable predicate matches classify",
+        "classify composes with err_from_code over raw errno values"
+    ],
+        [
+        "import \"errclass.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(err_class_name(classify(Interrupted)));\n"
+            + "  println(err_class_name(classify(TimedOut)));\n"
+            + "  println(err_class_name(classify(TooManyOpen)));\n"
+            + "  println(err_class_name(classify(ConnectionRefused)));\n"
+            + "  println(err_class_name(classify(BrokenPipe)));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errclass.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(err_class_name(classify(NotFound)));\n"
+            + "  println(err_class_name(classify(PermissionDenied)));\n"
+            + "  println(err_class_name(classify(InvalidArgument)));\n"
+            + "  println(err_class_name(classify(AlreadyExists)));\n"
+            + "  println(err_class_name(classify(IsADirectory)));\n"
+            + "  println(err_class_name(classify(NotADirectory)));\n"
+            + "  println(err_class_name(classify(NoSpace)));\n"
+            + "  println(err_class_name(classify(ReadOnlyFs)));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errclass.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(err_class_name(classify(Success)));\n"
+            + "  println(err_class_name(classify(Unknown)));\n"
+            + "  println(err_is_retryable(Success));\n"
+            + "  println(err_is_retryable(Unknown));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errclass.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let r: ErrClass = Retryable;\n"
+            + "  let f: ErrClass = Fatal;\n"
+            + "  println(err_class_name(r));\n"
+            + "  println(err_class_name(f));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errclass.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(retryable_delay(TimedOut, 0, 100, 1000));\n"
+            + "  println(retryable_delay(TimedOut, 1, 100, 1000));\n"
+            + "  println(retryable_delay(TimedOut, 2, 100, 1000));\n"
+            + "  println(retryable_delay(TimedOut, 3, 100, 1000));\n"
+            + "  println(retryable_delay(TimedOut, 5, 100, 1000));\n"
+            + "  println(retryable_delay(Interrupted, 2, 50, 500));\n"
+            + "  println(retryable_delay(NotFound, 0, 100, 1000));\n"
+            + "  println(retryable_delay(NotFound, 3, 100, 1000));\n"
+            + "  println(retryable_delay(Unknown, 1, 100, 1000));\n"
+            + "  println(retryable_delay(PermissionDenied, 0, 100, 1000));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errclass.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(err_is_retryable(TimedOut));\n"
+            + "  println(err_is_retryable(ConnectionRefused));\n"
+            + "  println(err_is_retryable(NotFound));\n"
+            + "  println(err_is_retryable(AlreadyExists));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errclass.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(err_class_name(classify(err_from_code(110))));\n"
+            + "  println(err_class_name(classify(err_from_code(111))));\n"
+            + "  println(err_class_name(classify(err_from_code(4))));\n"
+            + "  println(err_class_name(classify(err_from_code(2))));\n"
+            + "  println(err_class_name(classify(err_from_code(999))));\n"
+            + "  println(retryable_delay(err_from_code(110), 1, 100, 1000));\n"
+            + "  println(retryable_delay(err_from_code(2), 1, 100, 1000));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "Retryable\n"
+            + "Retryable\n"
+            + "Retryable\n"
+            + "Retryable\n"
+            + "Retryable\n",
+        "Fatal\n"
+            + "Fatal\n"
+            + "Fatal\n"
+            + "Fatal\n"
+            + "Fatal\n"
+            + "Fatal\n"
+            + "Fatal\n"
+            + "Fatal\n",
+        "Fatal\n"
+            + "Fatal\n"
+            + "false\n"
+            + "false\n",
+        "Retryable\n"
+            + "Fatal\n",
+        "100\n"
+            + "200\n"
+            + "400\n"
+            + "800\n"
+            + "1000\n"
+            + "200\n"
+            + "-1\n"
+            + "-1\n"
+            + "-1\n"
+            + "-1\n",
+        "true\n"
+            + "true\n"
+            + "false\n"
+            + "false\n",
+        "Retryable\n"
+            + "Retryable\n"
+            + "Retryable\n"
+            + "Fatal\n"
+            + "Fatal\n"
+            + "200\n"
+            + "-1\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/errclass_demo.fg"
+    ], 1);
+}
+
+fn main() -> int {
+    if test_errclass_v1() { return 0; }
+    return 1;
+}

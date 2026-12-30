@@ -1,0 +1,178 @@
+// Top-500 #344: long-form error explanations (tests/test_errexplain_v1.fg).
+//
+// explain_error(code) returns a multi-line write-up (what went wrong,
+// why, the fix, and the exact checker/runtime message it matches) for
+// a fixed table of 10 codes grounded in the real messages in
+// forge_lang/checker.py and forge_lang/codegen.py; unknown codes get a
+// short "no long-form explanation" string. has_explanation reports
+// table membership; known_codes lists the table.
+//
+// v1 limits (named in the catalog): the E-codes are a library-side
+// numbering — the compiler today emits no E-codes
+// (forge_lang/errors.py carries no code field) and its messages are
+// plain text; this table labels the real messages, it does not hook
+// the compiler. Fixed table of 10 codes; no per-error suggestions
+// beyond the write-up itself. Both compilers (Python + hosted). Runs
+// use cwd=ROOT (like test_errcode_v1.py): the hosted binary resolves
+// stdlib imports relative to the repo root (forge_lang/stdlib/), so a
+// temp cwd would break every import.
+//
+// Converted from tests/test_errexplain_v1.py (250 Python lines, deleted):
+// the same demo, OK cases, reject cases,
+// expected outputs, stderr needles, fmt
+// target, and assertions, run by the
+// demo/cases entry point of the shared
+// Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for hosted runs only, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_errexplain_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errexplain_v1() -> bool {
+    return mt_run_demo_cases(
+        "errexplain", "examples/errexplain_demo.fg",
+        "E0002: undefined name\n"
+        + "What went wrong: the checker could not find a variable, function, or struct with this name.\n"
+        + "Why: Qasida has no implicit declarations; every name must be declared before use, and names are case-sensitive.\n"
+        + "Fix: check the spelling, declare the name before using it, or add the missing import.\n"
+        + "Compiler says: undefined variable '<name>' / undefined function '<name>' / undefined struct '<name>'\n"
+        + "No long-form explanation for code E9999 yet.\n"
+        + "true\n"
+        + "false\n"
+        + "10\n",
+        [
+        "E0001 type mismatch write-up",
+        "E0007 integer overflow write-up",
+        "E0010 unknown type write-up",
+        "unknown code gets the short fallback string",
+        "has_explanation is true for all ten codes, false otherwise",
+        "known_codes lists the ten codes in order"
+    ],
+        [
+        "import \"errexplain.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(explain_error(\"E0001\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errexplain.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(explain_error(\"E0007\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errexplain.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(explain_error(\"E0010\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errexplain.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(explain_error(\"E1234\"));\n"
+            + "  println(explain_error(\"\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errexplain.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(has_explanation(\"E0001\"));\n"
+            + "  println(has_explanation(\"E0002\"));\n"
+            + "  println(has_explanation(\"E0003\"));\n"
+            + "  println(has_explanation(\"E0004\"));\n"
+            + "  println(has_explanation(\"E0005\"));\n"
+            + "  println(has_explanation(\"E0006\"));\n"
+            + "  println(has_explanation(\"E0007\"));\n"
+            + "  println(has_explanation(\"E0008\"));\n"
+            + "  println(has_explanation(\"E0009\"));\n"
+            + "  println(has_explanation(\"E0010\"));\n"
+            + "  println(has_explanation(\"E0011\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errexplain.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let codes: [str] = known_codes();\n"
+            + "  println(len(codes));\n"
+            + "  println(codes[0]);\n"
+            + "  println(codes[9]);\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "E0001: type mismatch\n"
+            + "What went wrong: a value of one type was used where another type was expected.\n"
+            + "Why: Qasida checks types before running; an int is not a str, and a Result<str, _> is not a plain str.\n"
+            + "Fix: convert the value to the expected type, or change the declared type to match the value.\n"
+            + "Compiler says: cannot assign <type> to <type> variable '<name>'\n",
+        "E0007: integer overflow\n"
+            + "What went wrong: an int add, subtract, multiply, negate, or divide overflowed 64 bits.\n"
+            + "Why: int arithmetic is checked; the result must fit in a signed 64-bit integer.\n"
+            + "Fix: check the operands before the operation, or split the work so no intermediate overflows.\n"
+            + "Runtime says: integer overflow\n",
+        "E0010: unknown type\n"
+            + "What went wrong: a declared type name does not exist.\n"
+            + "Why: struct, enum, newtype, and alias names must be declared before use, just like variables.\n"
+            + "Fix: check the spelling, declare the type first, or import the file that declares it.\n"
+            + "Compiler says: unknown type '<name>' / unknown field type '<name>'\n",
+        "No long-form explanation for code E1234 yet.\n"
+            + "No long-form explanation for code  yet.\n",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "false\n",
+        "10\n"
+            + "E0001\n"
+            + "E0010\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        "explain_error with no argument",
+        "explain_error with an int argument",
+        "has_explanation with two arguments"
+    ],
+        [
+        "import \"errexplain.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(explain_error());\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errexplain.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(explain_error(42));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errexplain.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(has_explanation(\"E0001\", \"E0002\"));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "takes 1 argument(s), got 0",
+        "must be str, got int",
+        "takes 1 argument(s), got 2"
+    ],
+        [
+        "examples/errexplain_demo.fg"
+    ], 4);
+}
+
+fn main() -> int {
+    if test_errexplain_v1() { return 0; }
+    return 1;
+}

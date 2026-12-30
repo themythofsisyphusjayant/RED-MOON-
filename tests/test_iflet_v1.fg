@@ -1,0 +1,223 @@
+// Top-500 #63: if-let / while-let (tests/test_iflet_v1.fg).
+//
+// Branch-on-value helpers over Result<int, str> and Option<int> in
+// forge_lang/stdlib/iflet.fg: iflet_ok dispatches on r.ok,
+// iflet_some dispatches on o.present, and wl_step is the while-let
+// loop (while has_next(cur) { body(cur); cur = next(cur); }),
+// returning the count of values consumed. Bodies collect results
+// through a shared array buffer (index assignment into a captured
+// array is visible to the caller; push is not, and assigning to a
+// captured scalar is a checker error).
+//
+// v1 limits (named in the catalog): concrete over Result<int, str>
+// and Option<int> only; the direct step form next: fn(int) ->
+// Option<int> is NOT buildable (both compilers fail to emit the fn
+// typedef for a generic-struct return), so the step is split into
+// has_next + next_value; body results are discarded. PYTHON-COMPILER
+// CAVEAT: the Python compiler only emits the C typedef for a
+// generic-struct instantiation when the MAIN program mentions that
+// type, so cases exercising only one side declare a dummy of the
+// other type (`let _o: Option<int> = ...` / `let _r: Result<int, str>
+// = ...`); without it the Python build fails with "unknown type
+// name Option_int" / "Result_int_str". The hosted compiler is
+// unaffected. Both compilers (Python + hosted). Runs use cwd=ROOT
+// (like test_errrender_v1.py):
+// the hosted binary resolves stdlib imports relative to the repo
+// root (forge_lang/stdlib/), so a temp cwd would break every
+// import. Nothing is written to the tree.
+//
+// Converted from tests/test_iflet_v1.py (287 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_iflet_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_iflet_v1() -> bool {
+    return mt_run_demo_cases(
+        "iflet", "examples/iflet_demo.fg",
+        "10\n"
+        + "4\n"
+        + "14\n"
+        + "-1\n"
+        + "4\n"
+        + "4\n"
+        + "40\n"
+        + "30\n"
+        + "20\n"
+        + "10\n",
+        [
+        "iflet_ok takes the ok arm",
+        "iflet_ok takes the err arm",
+        "iflet_some takes the some arm",
+        "iflet_some takes the none arm",
+        "iflet_ok with inline lambdas",
+        "iflet_some with inline lambdas",
+        "wl_step counts a countdown",
+        "wl_step with zero iterations returns 0",
+        "wl_step body collects through a shared buffer",
+        "wl_step counts up with a custom step"
+    ],
+        [
+        "import \"iflet.fg\";\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn elen(s: str) -> int { return len(s); }\n"
+            + "fn main() -> int {\n"
+            + "  let _o: Option<int> = Option { present: false, value: 0 };\n"
+            + "  let ok: Result<int, str> = Result { ok: true, value: 5, error: \"\" };\n"
+            + "  println(iflet_ok(ok, dbl, elen));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"iflet.fg\";\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn elen(s: str) -> int { return len(s); }\n"
+            + "fn main() -> int {\n"
+            + "  let _o: Option<int> = Option { present: false, value: 0 };\n"
+            + "  let err: Result<int, str> = Result { ok: false, value: 0, error: \"boom\" };\n"
+            + "  println(iflet_ok(err, dbl, elen));\n"
+            + "  let err2: Result<int, str> = Result { ok: false, value: 0, error: \"longer message\" };\n"
+            + "  println(iflet_ok(err2, dbl, elen));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"iflet.fg\";\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn none0() -> int { return 0 - 1; }\n"
+            + "fn main() -> int {\n"
+            + "  let _r: Result<int, str> = Result { ok: false, value: 0, error: \"\" };\n"
+            + "  let s: Option<int> = Option { present: true, value: 7 };\n"
+            + "  println(iflet_some(s, dbl, none0));\n"
+            + "  let z: Option<int> = Option { present: true, value: 0 };\n"
+            + "  println(iflet_some(z, dbl, none0));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"iflet.fg\";\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn none0() -> int { return 0 - 1; }\n"
+            + "fn main() -> int {\n"
+            + "  let _r: Result<int, str> = Result { ok: false, value: 0, error: \"\" };\n"
+            + "  let n: Option<int> = Option { present: false, value: 0 };\n"
+            + "  println(iflet_some(n, dbl, none0));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"iflet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let _o: Option<int> = Option { present: false, value: 0 };\n"
+            + "  let ok: Result<int, str> = Result { ok: true, value: 3, error: \"\" };\n"
+            + "  let a = fn(x: int) -> int { return x + 100; };\n"
+            + "  let b = fn(s: str) -> int { return 0 - len(s); };\n"
+            + "  println(iflet_ok(ok, a, b));\n"
+            + "  let err: Result<int, str> = Result { ok: false, value: 0, error: \"xx\" };\n"
+            + "  println(iflet_ok(err, a, b));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"iflet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let _r: Result<int, str> = Result { ok: false, value: 0, error: \"\" };\n"
+            + "  let s: Option<int> = Option { present: true, value: 9 };\n"
+            + "  println(iflet_some(s, fn(x: int) -> int { return x * x; }, fn() -> int { return 0 - 9; }));\n"
+            + "  let n: Option<int> = Option { present: false, value: 0 };\n"
+            + "  println(iflet_some(n, fn(x: int) -> int { return x * x; }, fn() -> int { return 0 - 9; }));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"iflet.fg\";\n"
+            + "fn dec(x: int) -> int { return x - 1; }\n"
+            + "fn gt0(x: int) -> bool { return x > 0; }\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn main() -> int {\n"
+            + "  let _o: Option<int> = Option { present: false, value: 0 };\n"
+            + "  let _r: Result<int, str> = Result { ok: false, value: 0, error: \"\" };\n"
+            + "  println(wl_step(4, gt0, dec, dbl));\n"
+            + "  println(wl_step(1, gt0, dec, dbl));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"iflet.fg\";\n"
+            + "fn dec(x: int) -> int { return x - 1; }\n"
+            + "fn gt0(x: int) -> bool { return x > 0; }\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn main() -> int {\n"
+            + "  let _o: Option<int> = Option { present: false, value: 0 };\n"
+            + "  let _r: Result<int, str> = Result { ok: false, value: 0, error: \"\" };\n"
+            + "  println(wl_step(0, gt0, dec, dbl));\n"
+            + "  println(wl_step(0 - 5, gt0, dec, dbl));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"iflet.fg\";\n"
+            + "fn dec(x: int) -> int { return x - 1; }\n"
+            + "fn gt0(x: int) -> bool { return x > 0; }\n"
+            + "fn main() -> int {\n"
+            + "  let _o: Option<int> = Option { present: false, value: 0 };\n"
+            + "  let _r: Result<int, str> = Result { ok: false, value: 0, error: \"\" };\n"
+            + "  let seen: [int] = [0, 0, 0, 0, 0];\n"
+            + "  let collect = fn(x: int) -> int { seen[x] = seen[x] + x * 10; return x; };\n"
+            + "  println(wl_step(4, gt0, dec, collect));\n"
+            + "  println(seen[4]);\n"
+            + "  println(seen[2]);\n"
+            + "  println(seen[0]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"iflet.fg\";\n"
+            + "fn add2(x: int) -> int { return x + 2; }\n"
+            + "fn lt10(x: int) -> bool { return x < 10; }\n"
+            + "fn ident(x: int) -> int { return x; }\n"
+            + "fn main() -> int {\n"
+            + "  let _o: Option<int> = Option { present: false, value: 0 };\n"
+            + "  let _r: Result<int, str> = Result { ok: false, value: 0, error: \"\" };\n"
+            + "  println(wl_step(0, lt10, add2, ident));\n"
+            + "  println(wl_step(8, lt10, add2, ident));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "10\n",
+        "4\n"
+            + "14\n",
+        "14\n"
+            + "0\n",
+        "-1\n",
+        "103\n"
+            + "-2\n",
+        "81\n"
+            + "-9\n",
+        "4\n"
+            + "1\n",
+        "0\n"
+            + "0\n",
+        "4\n"
+            + "40\n"
+            + "20\n"
+            + "0\n",
+        "5\n"
+            + "1\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/iflet_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_iflet_v1() { return 0; }
+    return 1;
+}

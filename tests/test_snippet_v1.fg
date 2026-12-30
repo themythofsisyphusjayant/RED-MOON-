@@ -1,0 +1,168 @@
+// Top-500 #345: source snippets with context lines (tests/test_snippet_v1.fg).
+//
+// Multi-line source-snippet rendering in forge_lang/stdlib/snippet.fg,
+// built on errrender.fg (#54): render_snippet_ctx renders the error
+// line as render_snippet does (gutter-aligned line number, caret
+// underline and label) plus up to `before` context lines above and
+// `after` below (same gutter width, no carets); render_error_ctx
+// composes the full block (code, message, file:line:col header plus
+// the context snippet). Line numbers are right-aligned to the width
+// of the largest line number shown. A span running past the end of
+// the error line is clamped to the line end and the caret line gains
+// a "(+N more lines)" note counting how many following lines the
+// span would have reached. Out-of-range line/col/span and context
+// counts are clamped, never fatal.
+//
+// v1 limits (named in the catalog): single-line caret underline only
+// (the span never underlines across lines — the "(+N more lines)"
+// note is the only multi-line signal); pure string functions over
+// caller-supplied source; no file reading; no colour/ANSI output.
+// Both compilers (Python + hosted). Runs use cwd=ROOT (like
+// test_errrender_v1.py): the hosted binary resolves stdlib imports
+// relative to the repo root (forge_lang/stdlib/), so a temp cwd would
+// break every import. Nothing is written to the tree.
+//
+// Converted from tests/test_snippet_v1.py (230 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_snippet_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_snippet_v1() -> bool {
+    return mt_run_demo_cases(
+        "snippet", "examples/snippet_demo.fg",
+        "E001: unexpected token\n"
+        + "  --> src/main.fg:2:9\n"
+        + "1 | let x = 1;\n"
+        + "2 | let y = foo(;\n"
+        + "  |         ^^^ expected ')'\n"
+        + "3 | let z = 3;\n"
+        + "3 | let z = 3;\n"
+        + "  |     ^\n"
+        + "2 | let y = foo(;\n"
+        + "  |         ^^^^^ tail (+2 more lines)\n",
+        [
+        "context lines above and below",
+        "two-digit line widens the gutter, numbers right-aligned",
+        "line, col, span and context counts all clamp",
+        "span past the line end clamps and notes more lines",
+        "span ending exactly at the line end gets no note",
+        "render_error_ctx composes the full block",
+        "empty source still renders the clamped first line",
+        "context clamps at the start of the file",
+        "context clamps at the end of the file"
+    ],
+        [
+        "import \"snippet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let src: str = \"let x = 1;\\nlet y = foo(;\\nlet z = 3;\\nlet w = 4;\";\n"
+            + "  println(render_snippet_ctx(src, 2, 9, 3, \"expected ')'\", 1, 1));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"snippet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let src: str = \"l1\\nl2\\nl3\\nl4\\nl5\\nl6\\nl7\\nl8\\nl9\\nl10\\nl11\";\n"
+            + "  println(render_snippet_ctx(src, 10, 1, 1, \"\", 1, 1));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"snippet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(render_snippet_ctx(\"abc\", 99, 99, 0, \"clamped\", -1, -5));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"snippet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let src: str = \"let x = 1;\\nlet y = foo(;\\nlet z = 3;\\nlet w = 4;\";\n"
+            + "  println(render_snippet_ctx(src, 2, 9, 99, \"tail\", 0, 0));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"snippet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(render_snippet_ctx(\"abcdef\", 1, 4, 3, \"tail\", 0, 0));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"snippet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let src: str = \"let a = 1;\\nfoo(bar);\";\n"
+            + "  println(render_error_ctx(\"E002\", \"name not found\", \"lib/util.fg\", src, 2, 5, 3, \"unknown name\", 1, 0));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"snippet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(render_snippet_ctx(\"\", 1, 1, 1, \"\", 1, 1));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"snippet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let src: str = \"let x = 1;\\nlet y = foo(;\\nlet z = 3;\";\n"
+            + "  println(render_snippet_ctx(src, 1, 2, 1, \"\", 5, 1));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"snippet.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let src: str = \"let x = 1;\\nlet y = foo(;\\nlet z = 3;\\nlet w = 4;\";\n"
+            + "  println(render_snippet_ctx(src, 4, 5, 1, \"\", 1, 5));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "1 | let x = 1;\n"
+            + "2 | let y = foo(;\n"
+            + "  |         ^^^ expected ')'\n"
+            + "3 | let z = 3;\n",
+        " 9 | l9\n"
+            + "10 | l10\n"
+            + "   | ^\n"
+            + "11 | l11\n",
+        "1 | abc\n"
+            + "  |    ^ clamped\n",
+        "2 | let y = foo(;\n"
+            + "  |         ^^^^^ tail (+2 more lines)\n",
+        "1 | abcdef\n"
+            + "  |    ^^^ tail\n",
+        "E002: name not found\n"
+            + "  --> lib/util.fg:2:5\n"
+            + "1 | let a = 1;\n"
+            + "2 | foo(bar);\n"
+            + "  |     ^^^ unknown name\n",
+        "1 | \n"
+            + "  | ^\n",
+        "1 | let x = 1;\n"
+            + "  |  ^\n"
+            + "2 | let y = foo(;\n",
+        "3 | let z = 3;\n"
+            + "4 | let w = 4;\n"
+            + "  |     ^\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/snippet_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_snippet_v1() { return 0; }
+    return 1;
+}

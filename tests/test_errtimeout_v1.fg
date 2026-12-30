@@ -1,0 +1,176 @@
+// Top-500 #52: timeout errors as values (tests/test_errtimeout_v1.fg).
+//
+// Deadline-exceeded is data, not a crash. forge_lang/stdlib/errtimeout.fg
+// builds on timeout.fg (to_deadline / to_remaining / to_expired over
+// explicit microsecond stamps) and errcode.fg (ErrCode.TimedOut):
+// check_deadline(deadline_us, now_us) -> Result<int, ErrCode> returns
+// Err(TimedOut) when expired and Ok(remaining_us) otherwise, err_timeout()
+// produces the timeout error value, err_new_deadline(ms) constructs a
+// deadline from the live clock, and err_check_now(deadline_us) checks
+// one against clock_micros().
+//
+// v1 limits (named in the catalog): a deadline that only reports expiry
+// — no async cancellation, no interrupting a running call; the caller
+// must poll check_deadline itself. Verification is deterministic fake
+// timestamps (pure functions over explicit stamps, like timeout.fg)
+// plus two live clock_micros() smoke cases that assert only the
+// branch taken, never an exact clock value. Both compilers (Python +
+// hosted). The demo writes no files. Hosted runs raise the stack
+// limit (ulimit -s 65536) the way the task specifies.
+//
+// Converted from tests/test_errtimeout_v1.py (240 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for hosted runs only, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_errtimeout_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errtimeout_v1() -> bool {
+    return mt_run_demo_cases(
+        "errtimeout", "examples/errtimeout_demo.fg",
+        "remaining 300000\n"
+        + "expired TimedOut\n"
+        + "expired TimedOut\n"
+        + "timeout TimedOut\n"
+        + "is timeout true\n"
+        + "is timeout false\n",
+        [
+        "check_deadline before the deadline returns Ok remaining",
+        "check_deadline exactly at the deadline is expired (boundary)",
+        "check_deadline after the deadline is Err TimedOut, code 110",
+        "deadline built from ms by to_deadline, remaining clamps the same way",
+        "err_timeout produces TimedOut; err_is_timeout recognises it",
+        "live clock smoke: 5000ms deadline is not yet expired",
+        "live clock smoke: 0ms deadline is already expired"
+    ],
+        [
+        "import \"errtimeout.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let d = to_deadline(1000000, 500);\n"
+            + "  let r = check_deadline(d, 1200000);\n"
+            + "  if r.ok {\n"
+            + "    println(\"remaining\", r.value);\n"
+            + "  } else {\n"
+            + "    println(\"expired\", err_name(r.error));\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtimeout.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let d = to_deadline(1000000, 500);\n"
+            + "  let r = check_deadline(d, 1500000);\n"
+            + "  if r.ok {\n"
+            + "    println(\"remaining\", r.value);\n"
+            + "  } else {\n"
+            + "    println(\"expired\", err_name(r.error));\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtimeout.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let d = to_deadline(1000000, 500);\n"
+            + "  let r = check_deadline(d, 2000000);\n"
+            + "  if r.ok {\n"
+            + "    println(\"unexpected ok\");\n"
+            + "  } else {\n"
+            + "    println(\"expired\", err_name(r.error));\n"
+            + "    println(\"code\", err_code(r.error));\n"
+            + "    println(\"message\", err_message(r.error));\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtimeout.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let d = to_deadline(500000, 250);\n"
+            + "  let r = check_deadline(d, 600000);\n"
+            + "  if r.ok {\n"
+            + "    println(\"remaining\", r.value);\n"
+            + "  } else {\n"
+            + "    println(\"expired\", err_name(r.error));\n"
+            + "  }\n"
+            + "  let zero = to_deadline(0, 0);\n"
+            + "  let z = check_deadline(zero, 0);\n"
+            + "  if z.ok {\n"
+            + "    println(\"unexpected ok\");\n"
+            + "  } else {\n"
+            + "    println(\"zero expired\", err_name(z.error));\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtimeout.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(err_name(err_timeout()));\n"
+            + "  println(err_code(err_timeout()));\n"
+            + "  println(err_is_timeout(err_timeout()));\n"
+            + "  println(err_is_timeout(NotFound));\n"
+            + "  println(err_is_timeout(Success));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtimeout.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let d = err_new_deadline(5000);\n"
+            + "  let r = err_check_now(d);\n"
+            + "  if r.ok {\n"
+            + "    println(\"live ok\");\n"
+            + "  } else {\n"
+            + "    println(\"live expired\");\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errtimeout.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let d = err_new_deadline(0);\n"
+            + "  let r = err_check_now(d);\n"
+            + "  if r.ok {\n"
+            + "    println(\"live ok\");\n"
+            + "  } else {\n"
+            + "    println(\"live expired\", err_name(r.error));\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "remaining 300000\n",
+        "expired TimedOut\n",
+        "expired TimedOut\n"
+            + "code 110\n"
+            + "message connection timed out\n",
+        "remaining 150000\n"
+            + "zero expired TimedOut\n",
+        "TimedOut\n"
+            + "110\n"
+            + "true\n"
+            + "false\n"
+            + "false\n",
+        "live ok\n",
+        "live expired TimedOut\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/errtimeout_demo.fg"
+    ], 1);
+}
+
+fn main() -> int {
+    if test_errtimeout_v1() { return 0; }
+    return 1;
+}

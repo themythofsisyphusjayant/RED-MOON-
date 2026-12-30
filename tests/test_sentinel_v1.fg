@@ -1,0 +1,222 @@
+// Top-500 #57: sentinel errors (tests/test_sentinel_v1.fg).
+//
+// Go-style named sentinels over errcode.fg's ErrCode enum: compare
+// against sent_timeout() / sent_not_found() instead of raw ints,
+// with is_timeout / is_not_found / is_sentinel predicates and
+// sentinel_name (short name, falling back to err_name for
+// non-sentinel codes). EOF has no ErrCode variant — it is not an
+// errno — so is_eof_read predicates on a Result<str, ErrCode>
+// instead: an ok read of an empty string is end of input
+// (read_line() returns "" at EOF).
+//
+// v1 limits (named in the catalog): an empty file also reads as
+// ok/empty, so is_eof_read cannot tell a zero-byte file from EOF;
+// only Timeout and NotFound have ErrCode sentinels so far. Both
+// compilers (Python + hosted).
+//
+// No FATAL / REJECT / BACKEND / FREESTANDING sections: the module
+// adds no new builtins, so there is nothing to reject, and the
+// backend/freestanding rejections a program importing it meets are
+// the pre-existing errcode.fg ones (ErrCode fields in structs,
+// enum returns on WASM), not this item's — those are covered by
+// tests/test_errcode_v1.py. The demo and the cases write no files,
+// so there is nothing to clean up. Runs use cwd=ROOT (like
+// test_panic_recover_v1.py): the hosted binary resolves stdlib
+// imports relative to the repo root (forge_lang/stdlib/), so a temp
+// cwd would break every import.
+//
+// Converted from tests/test_sentinel_v1.py (285 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt files, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with no stack-limit raise, as
+// in the original. Run with
+// `qasida test --timeout 3600 tests/test_sentinel_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_sentinel_v1() -> bool {
+    return mt_run_demo_cases(
+        "sentinel", "examples/sentinel_demo.fg",
+        "notfound? true\n"
+        + "timeout? true\n"
+        + "sentinel? true\n"
+        + "sentinel? false\n"
+        + "name Timeout\n"
+        + "name Unknown\n"
+        + "timeout is Timeout\n"
+        + "notfound is NotFound\n"
+        + "eof? true\n"
+        + "eof? false\n"
+        + "eof? false\n"
+        + "is not found true\n",
+        [
+        "sentinels are the named ErrCode values",
+        "is_timeout matches only TimedOut",
+        "is_not_found matches only NotFound",
+        "is_sentinel is true exactly for the named sentinels",
+        "sentinel_name falls back to err_name for non-sentinels",
+        "is_eof_read is true only for ok empty reads",
+        "a missing file is the NotFound sentinel",
+        "bare ErrCode variants compare equal to sentinels",
+        "err_from_code round-trips through sentinel_name",
+        "Success is not any sentinel"
+    ],
+        [
+        "import \"sentinel.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(sentinel_name(sent_timeout()));\n"
+            + "  println(err_code(sent_timeout()));\n"
+            + "  println(sentinel_name(sent_not_found()));\n"
+            + "  println(err_code(sent_not_found()));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"sentinel.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(is_timeout(err_from_code(110)));\n"
+            + "  println(is_timeout(err_from_code(2)));\n"
+            + "  println(is_timeout(err_from_code(999)));\n"
+            + "  println(is_timeout(err_from_code(0)));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"sentinel.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(is_not_found(err_from_code(2)));\n"
+            + "  println(is_not_found(err_from_code(110)));\n"
+            + "  println(is_not_found(err_from_code(13)));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"sentinel.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(is_sentinel(err_from_code(2)));\n"
+            + "  println(is_sentinel(err_from_code(110)));\n"
+            + "  println(is_sentinel(err_from_code(0)));\n"
+            + "  println(is_sentinel(err_from_code(13)));\n"
+            + "  println(is_sentinel(err_from_code(999)));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"sentinel.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(sentinel_name(err_from_code(110)));\n"
+            + "  println(sentinel_name(err_from_code(2)));\n"
+            + "  println(sentinel_name(err_from_code(13)));\n"
+            + "  println(sentinel_name(err_from_code(999)));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"sentinel.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let empty: Result<str, ErrCode> = Result { ok: true, value: \"\", error: Success };\n"
+            + "  println(is_eof_read(empty));\n"
+            + "  let some: Result<str, ErrCode> = Result { ok: true, value: \"x\", error: Success };\n"
+            + "  println(is_eof_read(some));\n"
+            + "  let bad: Result<str, ErrCode> = Result { ok: false, value: \"\", error: NotFound };\n"
+            + "  println(is_eof_read(bad));\n"
+            + "  let missing = read_file_err(\"no_such_file_xyz.txt\");\n"
+            + "  println(is_eof_read(missing));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"sentinel.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let r = read_file_err(\"no_such_file_xyz.txt\");\n"
+            + "  println(is_not_found(r.error));\n"
+            + "  println(is_sentinel(r.error));\n"
+            + "  println(is_timeout(r.error));\n"
+            + "  println(sentinel_name(r.error));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"sentinel.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let e: ErrCode = TimedOut;\n"
+            + "  println(is_timeout(e));\n"
+            + "  println(e == sent_timeout());\n"
+            + "  let f: ErrCode = NotFound;\n"
+            + "  println(is_not_found(f));\n"
+            + "  println(f == sent_not_found());\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"sentinel.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(sentinel_name(err_from_code(111)));\n"
+            + "  println(sentinel_name(err_from_code(32)));\n"
+            + "  println(sentinel_name(err_from_code(28)));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"sentinel.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let e: ErrCode = Success;\n"
+            + "  println(is_sentinel(e));\n"
+            + "  println(is_timeout(e));\n"
+            + "  println(is_not_found(e));\n"
+            + "  println(sentinel_name(e));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "Timeout\n"
+            + "110\n"
+            + "NotFound\n"
+            + "2\n",
+        "true\n"
+            + "false\n"
+            + "false\n"
+            + "false\n",
+        "true\n"
+            + "false\n"
+            + "false\n",
+        "true\n"
+            + "true\n"
+            + "false\n"
+            + "false\n"
+            + "false\n",
+        "Timeout\n"
+            + "NotFound\n"
+            + "PermissionDenied\n"
+            + "Unknown\n",
+        "true\n"
+            + "false\n"
+            + "false\n"
+            + "false\n",
+        "true\n"
+            + "true\n"
+            + "false\n"
+            + "NotFound\n",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n",
+        "ConnectionRefused\n"
+            + "BrokenPipe\n"
+            + "NoSpace\n",
+        "false\n"
+            + "false\n"
+            + "false\n"
+            + "Success\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/sentinel_demo.fg"
+    ], 3);
+}
+
+fn main() -> int {
+    if test_sentinel_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,157 @@
+// Top-500 #342: multi-error reporting (tests/test_multireport_v1.fg).
+//
+// Aggregate checker-style errors into one report in
+// forge_lang/stdlib/multireport.fg: MultiError holds parallel arrays
+// (codes, messages, files, lines, cols); mr_add is the only writer,
+// so the arrays stay in sync, and it returns a new value — the input
+// is unchanged. mr_render prints a "N errors:" header plus numbered
+// "[E001] message (file:line:col)" lines; mr_json renders the same
+// report as JSON via errors_to_json from errjson.fg (#341).
+//
+// v1 limits (named in the catalog): library-side ONLY — it does NOT
+// hook the checker (the checker still emits plain text, first error
+// only); parallel arrays must stay in sync (mr_add is the only
+// writer). Both compilers (Python + hosted). Runs use cwd=ROOT (like
+// test_errrender_v1.py): the hosted binary resolves stdlib imports
+// relative to the repo root (forge_lang/stdlib/), so a temp cwd would
+// break every import. Nothing is written to the tree.
+//
+// Converted from tests/test_multireport_v1.py (214 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_multireport_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_multireport_v1() -> bool {
+    return mt_run_demo_cases(
+        "multireport", "examples/multireport_demo.fg",
+        "2 errors:\n"
+        + "1. [E001] unexpected token (src/main.fg:1:9)\n"
+        + "2. [E002] name not found (lib/util.fg:2:5)\n"
+        + "{\"errors\":[{\"code\":\"E001\",\"message\":\"unexpected token\",\"file\":\"src/main.fg\",\"line\":1,\"col\":9},{\"code\":\"E002\",\"message\":\"name not found\",\"file\":\"lib/util.fg\",\"line\":2,\"col\":5}]}\n"
+        + "0 errors:\n",
+        [
+        "empty report renders zero and empty json",
+        "one error, count and render",
+        "three errors render numbered in insertion order",
+        "mr_add does not change its input",
+        "mr_json escapes quotes in the message",
+        "negative line and col render in text and json",
+        "mr_render and mr_json agree on the same report"
+    ],
+        [
+        "import \"multireport.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let m: MultiError = mr_new();\n"
+            + "  println(mr_count(m));\n"
+            + "  println(mr_render(m));\n"
+            + "  println(mr_json(m));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"multireport.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut m: MultiError = mr_new();\n"
+            + "  m = mr_add(m, \"E001\", \"unexpected token\", \"src/main.fg\", 1, 9);\n"
+            + "  println(mr_count(m));\n"
+            + "  println(mr_render(m));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"multireport.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut m: MultiError = mr_new();\n"
+            + "  m = mr_add(m, \"E002\", \"second\", \"b.fg\", 2, 2);\n"
+            + "  m = mr_add(m, \"E001\", \"first\", \"a.fg\", 1, 1);\n"
+            + "  m = mr_add(m, \"E003\", \"third\", \"c.fg\", 3, 3);\n"
+            + "  println(mr_render(m));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"multireport.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let m: MultiError = mr_new();\n"
+            + "  let m2: MultiError = mr_add(m, \"E001\", \"one\", \"a.fg\", 1, 1);\n"
+            + "  println(mr_count(m));\n"
+            + "  println(mr_count(m2));\n"
+            + "  println(mr_render(m2));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"multireport.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut m: MultiError = mr_new();\n"
+            + "  m = mr_add(m, \"E001\", \"undefined variable \\\"total\\\"\", \"main.fg\", 7, 1);\n"
+            + "  println(mr_json(m));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"multireport.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut m: MultiError = mr_new();\n"
+            + "  m = mr_add(m, \"E001\", \"m\", \"f.fg\", -1, -2);\n"
+            + "  println(mr_render(m));\n"
+            + "  println(mr_json(m));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"multireport.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut m: MultiError = mr_new();\n"
+            + "  m = mr_add(m, \"E001\", \"unexpected token\", \"src/main.fg\", 1, 9);\n"
+            + "  m = mr_add(m, \"E002\", \"name not found\", \"lib/util.fg\", 2, 5);\n"
+            + "  println(mr_render(m));\n"
+            + "  println(mr_json(m));\n"
+            + "  println(mr_count(m));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "0 errors:\n"
+            + "{\"errors\":[]}\n",
+        "1\n"
+            + "1 errors:\n"
+            + "1. [E001] unexpected token (src/main.fg:1:9)\n",
+        "3 errors:\n"
+            + "1. [E002] second (b.fg:2:2)\n"
+            + "2. [E001] first (a.fg:1:1)\n"
+            + "3. [E003] third (c.fg:3:3)\n",
+        "0\n"
+            + "1\n"
+            + "1 errors:\n"
+            + "1. [E001] one (a.fg:1:1)\n",
+        "{\"errors\":[{\"code\":\"E001\",\"message\":\"undefined variable \\\"total\\\"\",\"file\":\"main.fg\",\"line\":7,\"col\":1}]}\n",
+        "1 errors:\n"
+            + "1. [E001] m (f.fg:-1:-2)\n"
+            + "{\"errors\":[{\"code\":\"E001\",\"message\":\"m\",\"file\":\"f.fg\",\"line\":-1,\"col\":-2}]}\n",
+        "2 errors:\n"
+            + "1. [E001] unexpected token (src/main.fg:1:9)\n"
+            + "2. [E002] name not found (lib/util.fg:2:5)\n"
+            + "{\"errors\":[{\"code\":\"E001\",\"message\":\"unexpected token\",\"file\":\"src/main.fg\",\"line\":1,\"col\":9},{\"code\":\"E002\",\"message\":\"name not found\",\"file\":\"lib/util.fg\",\"line\":2,\"col\":5}]}\n"
+            + "2\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/multireport_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_multireport_v1() { return 0; }
+    return 1;
+}

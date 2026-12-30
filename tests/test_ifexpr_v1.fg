@@ -1,0 +1,213 @@
+// Top-500 #71: if-as-expression (tests/test_ifexpr_v1.fg).
+//
+// Eager ternary helpers (ite_int / ite_str / ite_bool) and lazy
+// variants (ite_lazy_int / ite_lazy_str / ite_lazy_bool) as pure
+// functions in forge_lang/stdlib/ifexpr.fg. The eager forms take
+// values, so both branches are evaluated before the call; the lazy
+// forms take zero-argument functions and call only the chosen one,
+// proved here with a shared array-buffer counter (index assignment
+// into a captured array is visible to the caller; push is not, and
+// assigning to a captured scalar is a checker error).
+//
+// v1 limits (named in the catalog): int / str / bool only, concrete
+// variants (no generic helper — generic helpers returning structs
+// with array fields leak under the hosted codegen, #51); no
+// short-circuit in the eager forms by design. Both compilers
+// (Python + hosted). Runs use cwd=ROOT (like test_errrender_v1.py):
+// the hosted binary resolves stdlib imports relative to the repo
+// root (forge_lang/stdlib/), so a temp cwd would break every
+// import. Nothing is written to the tree.
+//
+// Converted from tests/test_ifexpr_v1.py (277 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_ifexpr_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_ifexpr_v1() -> bool {
+    return mt_run_demo_cases(
+        "ifexpr", "examples/ifexpr_demo.fg",
+        "1\n"
+        + "2\n"
+        + "yes\n"
+        + "no\n"
+        + "true\n"
+        + "false\n"
+        + "10\n"
+        + "20\n"
+        + "no\n"
+        + "true\n"
+        + "20\n"
+        + "0\n"
+        + "1\n"
+        + "20\n"
+        + "1\n"
+        + "2\n",
+        [
+        "ite_int picks by condition",
+        "ite_str picks by condition",
+        "ite_bool picks by condition",
+        "ite_lazy_int calls only the chosen named fn",
+        "ite_lazy_str and ite_lazy_bool with named fns",
+        "lazy calls only the chosen branch (counter)",
+        "eager evaluates BOTH branches (counter)",
+        "lazy str with inline lambdas",
+        "nested ite chains like else-if",
+        "ite_int with negative and zero values"
+    ],
+        [
+        "import \"ifexpr.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(ite_int(true, 1, 2));\n"
+            + "  println(ite_int(false, 1, 2));\n"
+            + "  println(ite_int(3 > 2, 7, 8));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"ifexpr.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(ite_str(true, \"a\", \"b\"));\n"
+            + "  println(ite_str(false, \"a\", \"b\"));\n"
+            + "  println(ite_str(1 == 2, \"same\", \"diff\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"ifexpr.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(ite_bool(true, true, false));\n"
+            + "  println(ite_bool(false, true, false));\n"
+            + "  println(ite_bool(true, false, true));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"ifexpr.fg\";\n"
+            + "fn ten() -> int { return 10; }\n"
+            + "fn twenty() -> int { return 20; }\n"
+            + "fn main() -> int {\n"
+            + "  println(ite_lazy_int(true, ten, twenty));\n"
+            + "  println(ite_lazy_int(false, ten, twenty));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"ifexpr.fg\";\n"
+            + "fn yes() -> str { return \"yes\"; }\n"
+            + "fn no() -> str { return \"no\"; }\n"
+            + "fn tru() -> bool { return true; }\n"
+            + "fn fls() -> bool { return false; }\n"
+            + "fn main() -> int {\n"
+            + "  println(ite_lazy_str(true, yes, no));\n"
+            + "  println(ite_lazy_str(false, yes, no));\n"
+            + "  println(ite_lazy_bool(false, tru, fls));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"ifexpr.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let hits: [int] = [0, 0];\n"
+            + "  let t = fn() -> int { hits[0] = hits[0] + 1; return 10; };\n"
+            + "  let e = fn() -> int { hits[1] = hits[1] + 1; return 20; };\n"
+            + "  println(ite_lazy_int(false, t, e));\n"
+            + "  println(hits[0]);\n"
+            + "  println(hits[1]);\n"
+            + "  println(ite_lazy_int(true, t, e));\n"
+            + "  println(hits[0]);\n"
+            + "  println(hits[1]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"ifexpr.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let hits: [int] = [0, 0];\n"
+            + "  let t = fn() -> int { hits[0] = hits[0] + 1; return 10; };\n"
+            + "  let e = fn() -> int { hits[1] = hits[1] + 1; return 20; };\n"
+            + "  println(ite_int(false, t(), e()));\n"
+            + "  println(hits[0]);\n"
+            + "  println(hits[1]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"ifexpr.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let a = fn() -> str { return \"picked-a\"; };\n"
+            + "  let b = fn() -> str { return \"picked-b\"; };\n"
+            + "  println(ite_lazy_str(true, a, b));\n"
+            + "  println(ite_lazy_str(false, a, b));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"ifexpr.fg\";\n"
+            + "fn grade(n: int) -> str {\n"
+            + "  return ite_str(n >= 90, \"A\", ite_str(n >= 70, \"B\", \"C\"));\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  println(grade(95));\n"
+            + "  println(grade(80));\n"
+            + "  println(grade(10));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"ifexpr.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(ite_int(true, 0 - 5, 5));\n"
+            + "  println(ite_int(false, 0, 0 - 1));\n"
+            + "  println(ite_lazy_int(false, fn() -> int { return 3; }, fn() -> int { return 4; }));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "2\n"
+            + "7\n",
+        "a\n"
+            + "b\n"
+            + "diff\n",
+        "true\n"
+            + "false\n"
+            + "false\n",
+        "10\n"
+            + "20\n",
+        "yes\n"
+            + "no\n"
+            + "false\n",
+        "20\n"
+            + "0\n"
+            + "1\n"
+            + "10\n"
+            + "1\n"
+            + "1\n",
+        "20\n"
+            + "1\n"
+            + "1\n",
+        "picked-a\n"
+            + "picked-b\n",
+        "A\n"
+            + "B\n"
+            + "C\n",
+        "-5\n"
+            + "-1\n"
+            + "4\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/ifexpr_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_ifexpr_v1() { return 0; }
+    return 1;
+}

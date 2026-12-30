@@ -1,0 +1,219 @@
+// Top-500 #65: match guards (tests/test_matchguard_v1.fg).
+//
+// Predicate-dispatch over (value, predicate, action) tables in
+// forge_lang/stdlib/matchguard.fg: mg_match_int walks the
+// predicate table in order and returns the first matching
+// action's result; the fallback is returned when no predicate
+// matches (or when a matching predicate has no paired action).
+// Tables are [fn(int) -> bool] / [fn(int) -> str] arrays, so a
+// guard table is built with push and passed as a value.
+//
+// v1 limits (named in the catalog): no exhaustiveness checking
+// (the fallback is the catch-all, unchecked), no pattern
+// bindings (predicates see only the value), no enum/adt
+// dispatch, int values only. Both compilers (Python +
+// hosted). Runs use cwd=ROOT (like test_errcode_v1.py): the
+// hosted binary resolves stdlib imports relative to the repo
+// root (forge_lang/stdlib/), so a temp cwd would break every
+// import. Nothing is written to the tree.
+//
+// Converted from tests/test_matchguard_v1.py (277 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_matchguard_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_matchguard_v1() -> bool {
+    return mt_run_demo_cases(
+        "matchguard", "examples/matchguard_demo.fg",
+        "neg -5\n"
+        + "zero\n"
+        + "big 200\n"
+        + "other\n",
+        [
+        "first matching predicate wins when several match",
+        "fallback when no predicate matches",
+        "empty tables return the fallback",
+        "a matching predicate with no paired action is skipped",
+        "a lambda predicate works in the table",
+        "the action receives the value, not just the match",
+        "fall-through reaches the second predicate"
+    ],
+        [
+        "import \"matchguard.fg\";\n"
+            + "import \"fmtstr.fg\";\n"
+            + "fn is_pos(x: int) -> bool {\n"
+            + "  return x > 0;\n"
+            + "}\n"
+            + "\n"
+            + "fn is_big(x: int) -> bool {\n"
+            + "  return x > 100;\n"
+            + "}\n"
+            + "\n"
+            + "fn say_pos(x: int) -> str {\n"
+            + "  return \"pos \" + fs_int_str(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn say_big(x: int) -> str {\n"
+            + "  return \"big \" + fs_int_str(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  let mut preds: [fn(int) -> bool] = [];\n"
+            + "  push(preds, is_pos);\n"
+            + "  push(preds, is_big);\n"
+            + "  let mut actions: [fn(int) -> str] = [];\n"
+            + "  push(actions, say_pos);\n"
+            + "  push(actions, say_big);\n"
+            + "  println(mg_match_int(200, preds, actions, \"other\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"matchguard.fg\";\n"
+            + "fn is_neg(x: int) -> bool {\n"
+            + "  return x < 0;\n"
+            + "}\n"
+            + "\n"
+            + "fn say_neg(x: int) -> str {\n"
+            + "  return \"neg\";\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  let mut preds: [fn(int) -> bool] = [];\n"
+            + "  push(preds, is_neg);\n"
+            + "  let mut actions: [fn(int) -> str] = [];\n"
+            + "  push(actions, say_neg);\n"
+            + "  println(mg_match_int(7, preds, actions, \"other\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"matchguard.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let preds: [fn(int) -> bool] = [];\n"
+            + "  let actions: [fn(int) -> str] = [];\n"
+            + "  println(mg_match_int(42, preds, actions, \"none\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"matchguard.fg\";\n"
+            + "import \"fmtstr.fg\";\n"
+            + "fn is_big(x: int) -> bool {\n"
+            + "  return x > 100;\n"
+            + "}\n"
+            + "\n"
+            + "fn is_pos(x: int) -> bool {\n"
+            + "  return x > 0;\n"
+            + "}\n"
+            + "\n"
+            + "fn say_big(x: int) -> str {\n"
+            + "  return \"big \" + fs_int_str(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  let mut preds: [fn(int) -> bool] = [];\n"
+            + "  push(preds, is_big);\n"
+            + "  push(preds, is_pos);\n"
+            + "  let mut actions: [fn(int) -> str] = [];\n"
+            + "  push(actions, say_big);\n"
+            + "  println(mg_match_int(5, preds, actions, \"other\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"matchguard.fg\";\n"
+            + "fn say_42(x: int) -> str {\n"
+            + "  return \"forty-two\";\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  let mut preds: [fn(int) -> bool] = [];\n"
+            + "  let is_42 = fn(x: int) -> bool { return x == 42; };\n"
+            + "  push(preds, is_42);\n"
+            + "  let mut actions: [fn(int) -> str] = [];\n"
+            + "  push(actions, say_42);\n"
+            + "  println(mg_match_int(42, preds, actions, \"other\"));\n"
+            + "  println(mg_match_int(43, preds, actions, \"other\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"matchguard.fg\";\n"
+            + "import \"fmtstr.fg\";\n"
+            + "fn is_even(x: int) -> bool {\n"
+            + "  return x % 2 == 0;\n"
+            + "}\n"
+            + "\n"
+            + "fn say_doubled(x: int) -> str {\n"
+            + "  return \"doubled \" + fs_int_str(x * 2);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  let mut preds: [fn(int) -> bool] = [];\n"
+            + "  push(preds, is_even);\n"
+            + "  let mut actions: [fn(int) -> str] = [];\n"
+            + "  push(actions, say_doubled);\n"
+            + "  println(mg_match_int(10, preds, actions, \"odd\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"matchguard.fg\";\n"
+            + "import \"fmtstr.fg\";\n"
+            + "fn is_big(x: int) -> bool {\n"
+            + "  return x > 100;\n"
+            + "}\n"
+            + "\n"
+            + "fn is_neg(x: int) -> bool {\n"
+            + "  return x < 0;\n"
+            + "}\n"
+            + "\n"
+            + "fn say_big(x: int) -> str {\n"
+            + "  return \"big \" + fs_int_str(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn say_neg(x: int) -> str {\n"
+            + "  return \"neg \" + fs_int_str(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  let mut preds: [fn(int) -> bool] = [];\n"
+            + "  push(preds, is_big);\n"
+            + "  push(preds, is_neg);\n"
+            + "  let mut actions: [fn(int) -> str] = [];\n"
+            + "  push(actions, say_big);\n"
+            + "  push(actions, say_neg);\n"
+            + "  println(mg_match_int(-3, preds, actions, \"other\"));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "pos 200\n",
+        "other\n",
+        "none\n",
+        "other\n",
+        "forty-two\n"
+            + "other\n",
+        "doubled 20\n",
+        "neg -3\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/matchguard_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_matchguard_v1() { return 0; }
+    return 1;
+}

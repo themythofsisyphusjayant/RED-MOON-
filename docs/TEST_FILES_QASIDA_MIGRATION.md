@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-7)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-8)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -527,6 +527,116 @@ printing those would fail instead of pass;
 float values in failure details are the
 printed text, not Python's float repr.
 
+
+## Batch 8
+
+The demo/cases template test files are now
+Qasida-only: 21 more test files (5,617 Python
+lines) are deleted and replaced by
+`tests/test_<name>_v1.fg` files (4,284 lines
+of data), run by the shared harness. No
+Python launcher remains for these tests, and
+no selective-runner change was needed (the
+harness is already a core file, so extending
+it invalidates cached selective passes as
+intended). 175 `tests/test_*.py` files remain.
+
+Converted: comp, dict, guard, ifexpr, iflet,
+multireport, snippet, errmode, errrender,
+foreach, loopelse, matchguard, repeatwhile,
+errclass, errtimeout, errdoc, errtranslate,
+errlog, sentinel, errexplain, and errjson
+(all `_v1`). These are the largest remaining
+safe family outside the compiler-core,
+safety, performance, and effects-semantics
+test files, which are left for their own
+slices: every file shares the
+`DEMO_EXPECTED` / `OK_CASES` shape, where
+each OK case is (name, program, expected
+stdout, stderr needle or empty). The
+thirteen mode-0 files (comp through
+repeatwhile above) are byte-identical in
+their `run`/`check`/`main`/`_run_all` code
+modulo the demo filename; the other eight
+differ only in stack-limit handling, fmt
+naming, and the errexplain/errjson reject
+cases. Left for their own slices: the
+remaining `DEMO_EXPECTED`/`OK_CASES` files
+whose checks go beyond this template into
+compiler-core, safety, performance, or
+effects semantics (assurance, capabilities,
+effects, file_effects, errcode, errsets,
+eventloop, filesystem, generators,
+labeled_break, nestedfn, panic_recover,
+trycatch, value_patterns, walrus, and
+similar).
+
+The harness gains `mt_run_demo_cases`
+(+376 lines), preserving each file's checks
+as written rather than strengthening them to
+a common template. The demo runs under both
+compilers (hosted, then `--python`) with a
+separate "demo runs" check and a "demo
+results" check only when the run succeeded,
+exactly as the originals' if/elif; OK cases
+run under both compilers requiring exit 0,
+exact stdout, and the stderr needle when
+present; errexplain and errjson reject cases
+run under both compilers requiring a
+non-zero exit and their fragment in stderr
+or stdout; fmt plus fmt --check runs in
+place on the demo (errlog/sentinel:
+`FMT_FILES`). Stack-limit handling is per
+file: mode 0 raises it to 65536 KiB for
+every child (the originals' `setrlimit` in
+`main`, inherited by children), modes 1, 4,
+and 5 (errclass, errtimeout, errexplain,
+errjson) for hosted runs only, and modes 2
+and 3 (errdoc, errtranslate, errlog,
+sentinel) not at all. Fmt check and failure
+naming is likewise per file: basename in
+parentheses with the full demo path in the
+failure list (modes 0, 4, 5), no parentheses
+(mode 1), basename in parentheses in both
+(mode 2), or the relative path in
+parentheses in both (mode 3). errjson keeps
+its `json.loads` re-check of the escaper
+case between the OK and reject cases: the
+emitted line is parsed and the
+code/message/file/line/col fields compared
+exactly. Check names, order, detail text
+(last stderr line, repr of stdout), and the
+final `ALL PASS` (no count) /
+`FAILED: [<failure names>]` lines match the
+originals.
+
+496 checks across the batch. Verified: all
+21 converted tests PASS through the
+selective runner (7 partitions of 3,
+separate caches, `ulimit -s 65536` for the
+hosted compiler's recursion). The Python
+originals of comp, errlog, and errjson were
+also run alongside the conversions and PASS.
+
+Batch 8 limits, beyond the shared limits
+below: the stack raise is a shell
+`ulimit -s 65536` in the child subshell,
+suppressed on failure, so under a hard limit
+below 65536 KiB the child runs at the hard
+limit where errclass/errtimeout's preexec
+`setrlimit` would have failed the spawn;
+errjson's parse-failure detail cannot
+reproduce Python's `json` error text, and
+`\u` escapes above ASCII (or `\b`/`\f`) in
+that parse fail the check instead of
+decoding, where `json.loads` would decode
+them (the escaper under test never emits
+them); fmt failure names in modes 0, 4, and
+5 carry the harness repo root, which is the
+absolute root under the selective runner,
+as in the originals, but `.` when run by
+hand from the repo root without
+`QASIDA_TEST_ROOT`.
 
 ## Limits
 

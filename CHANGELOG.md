@@ -8,6 +8,45 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The demo/cases template test files are now
+  Qasida-only (batch 8): 21 more tests (comp,
+  dict, guard, ifexpr, iflet, multireport,
+  snippet, errmode, errrender, foreach,
+  loopelse, matchguard, repeatwhile, errclass,
+  errtimeout, errdoc, errtranslate, errlog,
+  sentinel, errexplain, and errjson, all
+  `_v1`) move from `tests/test_<name>_v1.py`
+  (5,617 Python lines, deleted, no launcher)
+  to `tests/test_<name>_v1.fg` data files
+  (4,284 lines) run by the shared Qasida
+  harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +376 lines). These are the largest remaining
+  safe family outside the compiler-core,
+  safety, performance, and effects-semantics
+  test files: every file shares the
+  `DEMO_EXPECTED` / `OK_CASES` shape (demo
+  under both compilers with separate runs and
+  results checks, OK cases under both
+  compilers with exact stdout and stderr
+  needles, in-place fmt of the demo). The new
+  `mt_run_demo_cases` entry point preserves
+  each file as written: stack limit raised to
+  65536 KiB for every child, for hosted runs
+  only, or not at all, per file; each file's
+  fmt check and failure naming; errexplain
+  and errjson reject cases under both
+  compilers; and errjson's `json.loads`
+  re-check of the escaper case (parsed fields
+  compared exactly). Check names, order, and
+  the `ALL PASS` / `FAILED: [...]` final lines
+  match the originals. 496 checks, all PASS
+  through the selective runner in 7 partitions
+  (`ulimit -s 65536`). 175 `tests/test_*.py`
+  files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
+
 - Plain `qasida check` now shows rich multi-error
   diagnostics by default: every collected error with its
   code, location, source snippet, caret, hint, and

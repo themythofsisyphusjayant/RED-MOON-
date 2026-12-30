@@ -1,0 +1,166 @@
+// Top-500 #54: structured error rendering (tests/test_errrender_v1.fg).
+//
+// miette-style snippets and labels as pure string functions in
+// forge_lang/stdlib/errrender.fg: render_snippet shows one source
+// line with its line number, a caret underline and a label;
+// render_error composes the full block (code, message,
+// file:line:col header plus snippet). The caller supplies the
+// source text — the renderer never reads files. Out-of-range
+// line/col/span are clamped, never fatal.
+//
+// v1 limits (named in the catalog): single-line spans only (no
+// multi-line underline), no colour/ANSI output, no file reading,
+// no severity or help-note lines yet. Both compilers (Python +
+// hosted). Runs use cwd=ROOT (like test_errcode_v1.py): the
+// hosted binary resolves stdlib imports relative to the repo
+// root (forge_lang/stdlib/), so a temp cwd would break every
+// import. Nothing is written to the tree.
+//
+// Converted from tests/test_errrender_v1.py (230 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_errrender_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errrender_v1() -> bool {
+    return mt_run_demo_cases(
+        "errrender", "examples/errrender_demo.fg",
+        "E001: unexpected token\n"
+        + "  --> src/main.fg:1:9\n"
+        + "1 | let x = foo(;\n"
+        + "  |         ^^^ expected ')'\n"
+        + "2 | let y = 2;\n"
+        + "  |     ^\n"
+        + "2 | let y = 2;\n"
+        + "  |           ^ clamped\n",
+        [
+        "snippet basic, 1-digit line",
+        "two-digit line widens the gutter",
+        "line 0, col 0 and span 0 all clamp to 1",
+        "col past end clamps, span trims to the line end",
+        "span trims at the line end",
+        "render_error composes the full block",
+        "render_error clamps an out-of-range line in the header too",
+        "er_int_str handles 0, positive and negative",
+        "er_line_text returns the clamped line",
+        "empty label omits the suffix"
+    ],
+        [
+        "import \"errrender.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(render_snippet(\"let x = foo(;\", 1, 9, 3, \"expected ')'\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errrender.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let src: str = \"l1\\nl2\\nl3\\nl4\\nl5\\nl6\\nl7\\nl8\\nl9\\nl10\\nl11\";\n"
+            + "  println(render_snippet(src, 10, 1, 1, \"\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errrender.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(render_snippet(\"abc\", 0, 0, 0, \"\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errrender.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(render_snippet(\"abc\", 1, 99, 5, \"end\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errrender.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(render_snippet(\"abcdef\", 1, 4, 99, \"tail\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errrender.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let src: str = \"let a = 1;\\nfoo(bar);\";\n"
+            + "  println(render_error(\"E002\", \"name not found\", \"lib/util.fg\", src, 2, 5, 3, \"unknown name\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errrender.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(render_error(\"E003\", \"oops\", \"f.fg\", \"only one\", 7, 2, 1, \"\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errrender.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(er_int_str(0));\n"
+            + "  println(er_int_str(42));\n"
+            + "  println(er_int_str(-7));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errrender.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(er_line_text(\"a\\nb\\nc\", 9));\n"
+            + "  println(er_line_text(\"a\\nb\\nc\", 1));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errrender.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(er_spaces(3) + \"x\");\n"
+            + "  println(render_snippet(\"xy\", 1, 2, 1, \"\"));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "1 | let x = foo(;\n"
+            + "  |         ^^^ expected ')'\n",
+        "10 | l10\n"
+            + "   | ^\n",
+        "1 | abc\n"
+            + "  | ^\n",
+        "1 | abc\n"
+            + "  |    ^ end\n",
+        "1 | abcdef\n"
+            + "  |    ^^^ tail\n",
+        "E002: name not found\n"
+            + "  --> lib/util.fg:2:5\n"
+            + "2 | foo(bar);\n"
+            + "  |     ^^^ unknown name\n",
+        "E003: oops\n"
+            + "  --> f.fg:1:2\n"
+            + "1 | only one\n"
+            + "  |  ^\n",
+        "0\n"
+            + "42\n"
+            + "-7\n",
+        "c\n"
+            + "a\n",
+        "   x\n"
+            + "1 | xy\n"
+            + "  |  ^\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/errrender_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_errrender_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,249 @@
+// Top-500 #55: fail-fast vs collect mode (tests/test_errmode_v1.fg).
+//
+// A per-call choice of error strategy in
+// forge_lang/stdlib/errmode.fg, built on multierr.fg (MultiErr
+// accumulation) and result.fg (Result). The mode is chosen per
+// call (collect_or_fail / em_collect) or per collector (em_new),
+// never global: FailFast stops at the first error, Collect
+// gathers them all. collect_or_fail(FailFast, errs) returns
+// Err(errs[0]); collect_or_fail(Collect, errs) returns Ok(errs).
+// An Err branch still carries the full collected list in its
+// value, so nothing is lost by failing fast; an empty error list
+// is Ok([]) under either mode. A FailFast collector ignores
+// every add after the first error.
+//
+// v1 limits (named in the catalog): string errors only (like
+// multierr); no per-error codes or severities yet; the mode
+// cannot change once a collector is created (make a new one
+// instead); the collector stores the mode as an int tag because
+// a struct field cannot be enum-typed in v1. Both compilers
+// (Python + hosted). Runs use cwd=ROOT (like
+// test_errcode_v1.py): the hosted binary resolves stdlib
+// imports relative to the repo root (forge_lang/stdlib/), so a
+// temp cwd would break every import. Nothing is written to the
+// tree.
+//
+// Converted from tests/test_errmode_v1.py (314 Python lines, deleted):
+// the same demo, OK cases, expected outputs,
+// stderr needles, fmt target, and assertions,
+// run by the demo/cases entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers (hosted, then
+// --python), with the stack limit raised to
+// 65536 KiB for every child, as in the
+// original. Run with
+// `qasida test --timeout 3600 tests/test_errmode_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errmode_v1() -> bool {
+    return mt_run_demo_cases(
+        "errmode", "examples/errmode_demo.fg",
+        "false\n"
+        + "bad age\n"
+        + "2\n"
+        + "true\n"
+        + "2\n"
+        + "bad age\n"
+        + "bad name\n"
+        + "2\n"
+        + "bad age; bad name\n"
+        + "1\n"
+        + "first\n"
+        + "false\n"
+        + "first\n"
+        + "Collect\n",
+        [
+        "collect_or_fail FailFast returns Err(first), value keeps all",
+        "collect_or_fail Collect returns Ok(all)",
+        "empty errors are Ok under either mode",
+        "em_collect reads errors out of a MultiErr",
+        "FailFast collector keeps only the first error",
+        "Collect collector keeps all, in order",
+        "empty collectors resolve to Ok([]) under either mode",
+        "em_mode round-trips and em_mode_name names both modes",
+        "mode is per collector, not global"
+    ],
+        [
+        "import \"errmode.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let errs: [str] = [\"a\", \"b\", \"c\"];\n"
+            + "  let r = collect_or_fail(FailFast, errs);\n"
+            + "  println(r.ok);\n"
+            + "  println(r.error);\n"
+            + "  println(len(r.value));\n"
+            + "  let v: [str] = r.value;\n"
+            + "  println(v[0]);\n"
+            + "  println(v[2]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errmode.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let errs: [str] = [\"a\", \"b\", \"c\"];\n"
+            + "  let r = collect_or_fail(Collect, errs);\n"
+            + "  println(r.ok);\n"
+            + "  println(r.error);\n"
+            + "  println(len(r.value));\n"
+            + "  let v: [str] = r.value;\n"
+            + "  println(v[1]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errmode.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let e: [str] = [];\n"
+            + "  let ff = collect_or_fail(FailFast, e);\n"
+            + "  println(ff.ok);\n"
+            + "  println(len(ff.value));\n"
+            + "  let cc = collect_or_fail(Collect, e);\n"
+            + "  println(cc.ok);\n"
+            + "  println(len(cc.value));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errmode.fg\";\n"
+            + "import \"multierr.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut m: MultiErr = me_new();\n"
+            + "  m = me_add(m, \"x\");\n"
+            + "  m = me_add(m, \"y\");\n"
+            + "  let r = em_collect(FailFast, m);\n"
+            + "  println(r.ok);\n"
+            + "  println(r.error);\n"
+            + "  let r2 = em_collect(Collect, m);\n"
+            + "  println(r2.ok);\n"
+            + "  println(len(r2.value));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errmode.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut f: ErrCollector = em_new(FailFast);\n"
+            + "  f = em_add(f, \"one\");\n"
+            + "  f = em_add(f, \"two\");\n"
+            + "  f = em_add(f, \"three\");\n"
+            + "  println(em_count(f));\n"
+            + "  println(em_first(f));\n"
+            + "  println(em_render(f));\n"
+            + "  let r = em_resolve(f);\n"
+            + "  println(r.ok);\n"
+            + "  println(r.error);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errmode.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut c: ErrCollector = em_new(Collect);\n"
+            + "  c = em_add(c, \"one\");\n"
+            + "  c = em_add(c, \"two\");\n"
+            + "  c = em_add(c, \"three\");\n"
+            + "  println(em_count(c));\n"
+            + "  println(em_render(c));\n"
+            + "  let r = em_resolve(c);\n"
+            + "  println(r.ok);\n"
+            + "  println(len(r.value));\n"
+            + "  let v: [str] = r.value;\n"
+            + "  println(v[2]);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errmode.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let f: ErrCollector = em_new(FailFast);\n"
+            + "  println(em_has(f));\n"
+            + "  println(em_first(f));\n"
+            + "  let rf = em_resolve(f);\n"
+            + "  println(rf.ok);\n"
+            + "  println(len(rf.value));\n"
+            + "  let c: ErrCollector = em_new(Collect);\n"
+            + "  let rc = em_resolve(c);\n"
+            + "  println(rc.ok);\n"
+            + "  println(len(rc.value));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errmode.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  println(em_mode_name(FailFast));\n"
+            + "  println(em_mode_name(Collect));\n"
+            + "  println(em_mode_name(em_mode(em_new(Collect))));\n"
+            + "  println(em_mode_name(em_mode(em_new(FailFast))));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"errmode.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut f: ErrCollector = em_new(FailFast);\n"
+            + "  let mut c: ErrCollector = em_new(Collect);\n"
+            + "  f = em_add(f, \"a\");\n"
+            + "  f = em_add(f, \"b\");\n"
+            + "  c = em_add(c, \"a\");\n"
+            + "  c = em_add(c, \"b\");\n"
+            + "  println(em_count(f));\n"
+            + "  println(em_count(c));\n"
+            + "  println(em_first(f));\n"
+            + "  println(em_render(c));\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "false\n"
+            + "a\n"
+            + "3\n"
+            + "a\n"
+            + "c\n",
+        "true\n"
+            + "\n"
+            + "3\n"
+            + "b\n",
+        "true\n"
+            + "0\n"
+            + "true\n"
+            + "0\n",
+        "false\n"
+            + "x\n"
+            + "true\n"
+            + "2\n",
+        "1\n"
+            + "one\n"
+            + "one\n"
+            + "false\n"
+            + "one\n",
+        "3\n"
+            + "one; two; three\n"
+            + "true\n"
+            + "3\n"
+            + "three\n",
+        "false\n"
+            + "\n"
+            + "true\n"
+            + "0\n"
+            + "true\n"
+            + "0\n",
+        "FailFast\n"
+            + "Collect\n"
+            + "Collect\n"
+            + "FailFast\n",
+        "1\n"
+            + "2\n"
+            + "a\n"
+            + "a; b\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [],
+        [],
+        [],
+        [
+        "examples/errmode_demo.fg"
+    ], 0);
+}
+
+fn main() -> int {
+    if test_errmode_v1() { return 0; }
+    return 1;
+}
