@@ -21,7 +21,7 @@ fn rh_new() -> ReplHist {
     return ReplHist { entries: [], blocks: [], next_block: 0 };
 }
 
-fn rh_push_line(h: ReplHist, line: str, cont: bool) -> ReplHist {
+fn rh_push_line(mut h: ReplHist, line: str, cont: bool) -> ReplHist {
     let mut m: ReplHist = h;
     push(m.entries, line);
     if cont {
