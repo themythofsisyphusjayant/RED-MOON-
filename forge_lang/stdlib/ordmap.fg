@@ -27,7 +27,7 @@ fn om_find(m: OrdMap, key: str) -> int {
     return 0 - 1;
 }
 
-fn om_put(m: OrdMap, key: str, val: int) -> OrdMap {
+fn om_put(mut m: OrdMap, key: str, val: int) -> OrdMap {
     let mut mm: OrdMap = m;
     let found: int = om_find(mm, key);
     if found != 0 - 1 {
