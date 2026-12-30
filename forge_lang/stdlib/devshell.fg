@@ -44,13 +44,13 @@ fn ds_new() -> DevShell {
     return DevShell { pkgs: [], env_names: [], env_vals: [] };
 }
 
-fn ds_pkg(s: DevShell, pkg: str) -> DevShell {
+fn ds_pkg(mut s: DevShell, pkg: str) -> DevShell {
     let mut n: DevShell = s;
     push(n.pkgs, pkg);
     return n;
 }
 
-fn ds_env(s: DevShell, name: str, val: str) -> DevShell {
+fn ds_env(mut s: DevShell, name: str, val: str) -> DevShell {
     let mut n: DevShell = s;
     push(n.env_names, name);
     push(n.env_vals, val);
