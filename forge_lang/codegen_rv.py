@@ -2431,7 +2431,8 @@ class RVGen:
                     "mkdir", "readdir", "try_readdir", "rename", "symlink",
                     "readlink", "try_readlink", "chmod", "chown",
                     "stat_mode", "stat_uid", "stat_gid", "is_dir",
-                    "str_compare"):
+                    "str_compare",
+                    "atomic_new", "atomic_load", "atomic_store", "atomic_fetch_add", "atomic_cas", "atomic_free", "chan_new", "chan_send", "chan_try_send", "chan_recv", "chan_try_recv", "chan_close", "chan_len", "chan_free", "det_gate_begin", "det_yield", "det_gate_end"):
             raise ForgeError(f"builtin {name}() is not supported on big32 (v1)")
         if name == "peek32":
             r = self.gen_expr(expr.args[0])
