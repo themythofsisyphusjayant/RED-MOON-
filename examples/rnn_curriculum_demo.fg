@@ -93,7 +93,7 @@ fn eval_len(params: [float], bits: [int], len_: int) -> float {
     return correct as float / 64.0;
 }
 
-fn train_stage(st0: OptimState, bits: [int], len_: int, epochs: int) -> OptimState {
+fn train_stage(mut st0: OptimState, bits: [int], len_: int, epochs: int) -> OptimState {
     let mut st: OptimState = st0;
     let mut epoch: int = 0;
     while epoch < epochs {
