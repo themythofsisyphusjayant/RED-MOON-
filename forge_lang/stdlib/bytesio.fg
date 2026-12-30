@@ -1,3 +1,4 @@
+import "copy.fg";
 struct Bio {
     data: [int];
     pos: int;
@@ -39,7 +40,7 @@ fn bio_write(b: Bio, xs: [int]) -> Bio {
     return Bio { data: out, pos: b.pos + len(xs) };
 }
 
-fn bio_getvalue(b: Bio) -> [int] {
+fn bio_getvalue(mut b: Bio) -> [int] {
     return b.data;
 }
 
@@ -47,7 +48,7 @@ fn bio_tell(b: Bio) -> int {
     return b.pos;
 }
 
-fn bio_seek(b: Bio, p: int) -> Bio {
+fn bio_seek(mut b: Bio, p: int) -> Bio {
     if p < 0 || p > len(b.data) {
         fail("bio_seek: position out of range");
     }
@@ -81,5 +82,5 @@ fn bio_read(b: Bio, n: int) -> BioRead {
         push(out, b.data[i]);
         i = i + 1;
     }
-    return BioRead { bytes: out, bio: Bio { data: b.data, pos: i } };
+    return BioRead { bytes: out, bio: Bio { data: copy_arr(b.data), pos: i } };
 }
