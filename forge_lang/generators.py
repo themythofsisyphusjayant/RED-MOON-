@@ -1781,7 +1781,7 @@ class _GenTransform:
                     fn.line, fn.col, None),
             A.Return(self._none_lit(fn.line, fn.col), fn.line, fn.col),
         ])
-        step = A.FuncDef(step_name, [("__g_param", fn.ret)],
+        step = A.FuncDef(step_name, [("__g_param", "mut " + fn.ret)],
                          f"Option<{elem}>",
                          step_body, fn.line, fn.col, False, None, fn.file)
         self.fn_table[step_name] = step
