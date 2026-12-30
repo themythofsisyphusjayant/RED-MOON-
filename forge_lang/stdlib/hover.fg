@@ -15,7 +15,7 @@ fn hv_new() -> Hover {
     return Hover { names: [], infos: [] };
 }
 
-fn hv_add(h: Hover, name: str, info: str) -> Hover {
+fn hv_add(mut h: Hover, name: str, info: str) -> Hover {
     let mut m: Hover = h;
     push(m.names, name);
     push(m.infos, info);
