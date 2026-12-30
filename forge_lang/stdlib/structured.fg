@@ -95,3 +95,59 @@ fn sc_det_all_done_ms(tasks: [DetTask]) -> int {
     }
     return mx;
 }
+
+// Deterministic interleaving harness: given a seed and each
+// task's step count, produce the exact task-id sequence a
+// seeded scheduler would run (one entry per step). Same seed
+// and step counts always produce the same sequence, so a
+// failing interleaving found once can be replayed forever.
+// Pairs with the det_gate_begin/det_yield runtime gate, which
+// enforces a seeded chunk order on real spawned workers.
+fn sc_det_schedule(seed: int, steps: [int]) -> [int] {
+    let mut remaining: [int] = [];
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(steps) {
+        push(remaining, steps[i]);
+        total = total + steps[i];
+        i = i + 1;
+    }
+    let mut out: [int] = [];
+    let mut state: int = seed;
+    let mut done: int = 0;
+    while done < total {
+        // LCG step; wrapping ops keep it defined, the modulus
+        // folds it back to a non-negative pick.
+        state = wrapping_add(wrapping_mul(state, 6364136223846793005), 1442695040888963407);
+        let mut pick: int = state % 2147483647;
+        if pick < 0 {
+            pick = 0 - pick;
+        }
+        let mut alive: int = 0;
+        let mut j: int = 0;
+        while j < len(remaining) {
+            if remaining[j] > 0 {
+                alive = alive + 1;
+            }
+            j = j + 1;
+        }
+        let mut want: int = pick % alive;
+        let mut k: int = 0;
+        while k < len(remaining) {
+            if remaining[k] > 0 {
+                if want == 0 {
+                    push(out, k);
+                    remaining[k] = remaining[k] - 1;
+                    done = done + 1;
+                    k = len(remaining);
+                } else {
+                    want = want - 1;
+                    k = k + 1;
+                }
+            } else {
+                k = k + 1;
+            }
+        }
+    }
+    return out;
+}
