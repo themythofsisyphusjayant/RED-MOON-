@@ -73,7 +73,7 @@ fn cnn_im2col(img: [float], h: int, w: int, kh: int, kw: int) -> [float] {
 // One conv layer on raw image data. w_id is a leaf
 // [kh*kw, F], b_id a leaf [F]. Returns the tape whose
 // last node is [oh*ow, F].
-fn cnn_conv2d(s: TAg, img: [float], h: int, w: int, kh: int, kw: int, w_id: int, b_id: int) -> TAg {
+fn cnn_conv2d(mut s: TAg, img: [float], h: int, w: int, kh: int, kw: int, w_id: int, b_id: int) -> TAg {
     let oh: int = h - kh + 1;
     let ow: int = w - kw + 1;
     let patches: [float] = cnn_im2col(img, h, w, kh, kw);
@@ -88,7 +88,7 @@ fn cnn_conv2d(s: TAg, img: [float], h: int, w: int, kh: int, kw: int, w_id: int,
 // Tape-native conv (0.7.0): x_id is any earlier
 // tape node with shape [h, w]; kh/kw are the kernel
 // size. Output [oh*ow, F], same layout as above.
-fn cnn_conv2d_tape(s: TAg, x_id: int, kh: int, kw: int, w_id: int, b_id: int) -> TAg {
+fn cnn_conv2d_tape(mut s: TAg, x_id: int, kh: int, kw: int, w_id: int, b_id: int) -> TAg {
     let mut t: TAg = t_im2col(s, x_id, kh, kw);
     let im: int = t.last;
     t = t_matmul(t, im, w_id);
