@@ -58,17 +58,17 @@ fn sb_new() -> Sb {
     return Sb { parts: [], total: 0 };
 }
 
-fn sb_push(b: Sb, s: str) -> Sb {
+fn sb_push(mut b: Sb, s: str) -> Sb {
     let mut parts: [str] = b.parts;
     push(parts, s);
     return Sb { parts: parts, total: b.total + len(s) };
 }
 
-fn sb_push_int(b: Sb, n: int) -> Sb {
+fn sb_push_int(mut b: Sb, n: int) -> Sb {
     return sb_push(b, sb_int_str(n));
 }
 
-fn sb_push_float(b: Sb, f: float) -> Sb {
+fn sb_push_float(mut b: Sb, f: float) -> Sb {
     return sb_push(b, sb_num_str(f));
 }
 
