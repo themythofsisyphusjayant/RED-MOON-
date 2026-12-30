@@ -45,6 +45,24 @@ def _fn_type_ret(t):
 from .generics import parse_generic, substitute_type
 from .tuples import is_tuple_type, tuple_elems
 
+_DC_FIELDS_CACHE: dict[type, tuple[str, ...]] = {}
+
+
+def _cache_dc_fields(cls):
+    df = getattr(cls, "__dataclass_fields__", None)
+    fnames = tuple(df) if df is not None else ()
+    _DC_FIELDS_CACHE[cls] = fnames
+    return fnames
+
+
+def _dc_field_names(obj):
+    cls = type(obj)
+    fnames = _DC_FIELDS_CACHE.get(cls)
+    if fnames is None:
+        return _cache_dc_fields(cls)
+    return fnames
+
+
 GEN_ELEM_TYPES = ("int", "str", "bool")
 GEN_SLOT_ARRAYS = {"int": "slots_i", "str": "slots_s", "bool": "slots_b"}
 GEN_STRUCT_FIELDS = {
@@ -372,22 +390,23 @@ class _GenTransform:
         return found[0], violation[0]
 
     def _scan_generic(self, node, in_lambda):
-        import dataclasses
-        if not dataclasses.is_dataclass(node):
+        fnames = _dc_field_names(node)
+        if not fnames:
             return
-        for f in dataclasses.fields(node):
-            v = getattr(node, f.name)
+        d = node.__dict__
+        for fname in fnames:
+            v = d[fname]
             if isinstance(v, A.Yield):
                 raise ForgeError(
                     "yield cannot appear inside a nested function or closure "
                     "in v1" if in_lambda else
                     "yield is only allowed in a function returning "
                     "Generator<T> in v1", node.line, node.col)
-            if isinstance(v, list):
+            if type(v) is list:
                 for item in v:
-                    if dataclasses.is_dataclass(item):
+                    if _dc_field_names(item):
                         self._scan_generic(item, in_lambda)
-            elif dataclasses.is_dataclass(v):
+            elif _dc_field_names(v):
                 self._scan_generic(v, in_lambda)
 
     def _scan_expr(self, e, in_lambda):
@@ -396,7 +415,8 @@ class _GenTransform:
         inside a lambda (its own error)."""
         if e is None:
             return
-        if isinstance(e, A.NamedExpr):
+        t = type(e)
+        if t is A.NamedExpr:
             # Recorded, not raised (see _scan_body): a walrus is
             # only an error inside a generator fn, and this scan
             # runs on every fn. A walrus inside a lambda is the
@@ -407,19 +427,20 @@ class _GenTransform:
                     v[0] = ("walrus", e)
             self._scan_expr(e.expr, in_lambda)
             return
-        if isinstance(e, A.Lambda):
+        if t is A.Lambda:
             self._scan_lambda_body(e, in_lambda)
             return
-        import dataclasses
-        if not dataclasses.is_dataclass(e):
+        fnames = _dc_field_names(e)
+        if not fnames:
             return
-        for f in dataclasses.fields(e):
-            v = getattr(e, f.name)
-            if isinstance(v, list):
+        d = e.__dict__
+        for fname in fnames:
+            v = d[fname]
+            if type(v) is list:
                 for item in v:
-                    if dataclasses.is_dataclass(item):
+                    if _dc_field_names(item):
                         self._scan_expr(item, in_lambda)
-            elif dataclasses.is_dataclass(v):
+            elif _dc_field_names(v):
                 self._scan_expr(v, in_lambda)
 
     def _scan_lambda_body(self, lam, in_lambda):
@@ -433,41 +454,44 @@ class _GenTransform:
 
     def _find_yield(self, stmts):
         for s in stmts:
-            if isinstance(s, A.Yield):
+            if type(s) is A.Yield:
                 return s
-            import dataclasses
-            if dataclasses.is_dataclass(s):
-                for f in dataclasses.fields(s):
-                    v = getattr(s, f.name)
-                    if isinstance(v, list):
+            fnames = _dc_field_names(s)
+            if fnames:
+                d = s.__dict__
+                for fname in fnames:
+                    v = d[fname]
+                    if type(v) is list:
                         for item in v:
-                            if dataclasses.is_dataclass(item):
+                            if _dc_field_names(item):
                                 r = self._find_yield_in(item)
                                 if r is not None:
                                     return r
-                    elif dataclasses.is_dataclass(v):
+                    elif _dc_field_names(v):
                         r = self._find_yield_in(v)
                         if r is not None:
                             return r
         return None
 
     def _find_yield_in(self, node):
-        if isinstance(node, A.Yield):
+        t = type(node)
+        if t is A.Yield:
             return node
-        if isinstance(node, A.Lambda):
+        if t is A.Lambda:
             return None  # a nested lambda is a new boundary
-        import dataclasses
-        if not dataclasses.is_dataclass(node):
+        fnames = _dc_field_names(node)
+        if not fnames:
             return None
-        for f in dataclasses.fields(node):
-            v = getattr(node, f.name)
-            if isinstance(v, list):
+        d = node.__dict__
+        for fname in fnames:
+            v = d[fname]
+            if type(v) is list:
                 for item in v:
-                    if dataclasses.is_dataclass(item):
+                    if _dc_field_names(item):
                         r = self._find_yield_in(item)
                         if r is not None:
                             return r
-            elif dataclasses.is_dataclass(v):
+            elif _dc_field_names(v):
                 r = self._find_yield_in(v)
                 if r is not None:
                     return r

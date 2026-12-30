@@ -173,19 +173,23 @@ def _discarded(program):
 # W005 shadowing + W006 mut-never-written (scope walk)
 # ------------------------------------------------------------------
 
-def _scope_findings(fn):
-    out = []
+def _root_var_name(base):
+    while isinstance(base, (A.Index, A.FieldAccess)):
+        base = base.base
+    return base.name if isinstance(base, A.Var) else None
+
+
+def _collect_written_vars(body):
     written = set()
-    for node in _walk(fn.body):
+    for node in _walk(body):
         if isinstance(node, A.Assign):
             written.add(node.name)
         elif isinstance(node, (A.IndexAssign, A.FieldAssign)):
             base = node.base if isinstance(node, A.IndexAssign) \
                 else node.target
-            while isinstance(base, (A.Index, A.FieldAccess)):
-                base = base.base
-            if isinstance(base, A.Var):
-                written.add(base.name)
+            root = _root_var_name(base)
+            if root is not None:
+                written.add(root)
         elif isinstance(node, A.Call):
             if node.name in _MUTATING_CALLS and node.args \
                     and isinstance(node.args[0], A.Var):
@@ -197,81 +201,90 @@ def _scope_findings(fn):
                     if isinstance(arg, A.Var):
                         written.add(arg.name)
         elif isinstance(node, A.MethodCall):
-            base = node.base
-            while isinstance(base, (A.Index, A.FieldAccess)):
-                base = base.base
-            if isinstance(base, A.Var):
-                written.add(base.name)
+            root = _root_var_name(node.base)
+            if root is not None:
+                written.add(root)
+    return written
 
-    def visit_block(block, scopes):
-        scopes.append(set())
-        for stmt in getattr(block, "stmts", []) or []:
-            visit(stmt, scopes)
-        scopes.pop()
 
-    def declare(name, line, col, scopes, kind):
-        if not name.startswith("_") and \
-                any(name in s for s in scopes[:-1]):
+def _declare_binding(name, line, col, scopes, kind, out):
+    if not name.startswith("_") and \
+            any(name in s for s in scopes[:-1]):
+        out.append(_warn(
+            "W005",
+            f"{kind} '{name}' shadows an outer binding of "
+            f"the same name",
+            line, col,
+            "rename one of the bindings so both stay readable"))
+    scopes[-1].add(name)
+
+
+def _visit_scope_block(block, scopes, written, out):
+    scopes.append(set())
+    for stmt in getattr(block, "stmts", []) or []:
+        _visit_scope_node(stmt, scopes, written, out)
+    scopes.pop()
+
+
+def _param_name(param):
+    raw = param[0] if isinstance(param, (list, tuple)) else str(param)
+    return raw.lstrip("mut ").strip()
+
+
+def _visit_scope_node(node, scopes, written, out):
+    if node is None or isinstance(node, (str, int, float, bool)):
+        return
+    if isinstance(node, A.Block):
+        _visit_scope_block(node, scopes, written, out)
+        return
+    if isinstance(node, A.Let):
+        _visit_scope_node(node.expr, scopes, written, out)
+        _declare_binding(node.name, node.line, node.col, scopes,
+                         "binding", out)
+        if node.mutable and not node.name.startswith("_") \
+                and node.name not in written:
             out.append(_warn(
-                "W005",
-                f"{kind} '{name}' shadows an outer binding of "
-                f"the same name",
-                line, col,
-                "rename one of the bindings so both stay readable"))
-        scopes[-1].add(name)
+                "W006",
+                f"'{node.name}' is declared 'let mut' but is "
+                f"never written after declaration",
+                node.line, node.col,
+                f"drop 'mut' (let {node.name} = ...) or write "
+                f"to it"))
+        return
+    if isinstance(node, (A.For,)):
+        _visit_scope_node(node.expr, scopes, written, out)
+        scopes.append(set())
+        _declare_binding(node.name, node.line, node.col, scopes,
+                         "loop variable", out)
+        # Loop body shares the loop variable's scope.
+        for stmt in getattr(node.body, "stmts", []) or []:
+            _visit_scope_node(stmt, scopes, written, out)
+        scopes.pop()
+        return
+    if isinstance(node, (A.Lambda, A.NestedFn)):
+        inner = [{_param_name(p) for p in node.params or []}]
+        if isinstance(node.body, A.Block):
+            _visit_scope_block(node.body, inner, written, out)
+        else:
+            _visit_scope_node(node.body, inner, written, out)
+        return
+    for value in vars(node).values() if hasattr(node, "__dict__") \
+            else ():
+        if isinstance(value, (list, tuple)):
+            for item in value:
+                _visit_scope_node(item, scopes, written, out)
+        else:
+            _visit_scope_node(value, scopes, written, out)
 
-    def visit(node, scopes):
-        if node is None or isinstance(node, (str, int, float, bool)):
-            return
-        if isinstance(node, A.Block):
-            visit_block(node, scopes)
-            return
-        if isinstance(node, A.Let):
-            visit(node.expr, scopes)
-            declare(node.name, node.line, node.col, scopes, "binding")
-            if node.mutable and not node.name.startswith("_") \
-                    and node.name not in written:
-                out.append(_warn(
-                    "W006",
-                    f"'{node.name}' is declared 'let mut' but is "
-                    f"never written after declaration",
-                    node.line, node.col,
-                    f"drop 'mut' (let {node.name} = ...) or write "
-                    f"to it"))
-            return
-        if isinstance(node, (A.For,)):
-            visit(node.expr, scopes)
-            scopes.append(set())
-            declare(node.name, node.line, node.col, scopes,
-                    "loop variable")
-            # Loop body shares the loop variable's scope.
-            for stmt in getattr(node.body, "stmts", []) or []:
-                visit(stmt, scopes)
-            scopes.pop()
-            return
-        if isinstance(node, (A.Lambda, A.NestedFn)):
-            inner = [set()]
-            for param in node.params or []:
-                pname = param[0] if isinstance(param, (list, tuple)) \
-                    else str(param)
-                inner[-1].add(pname.lstrip("mut ").strip())
-            visit_block(node.body, inner) \
-                if isinstance(node.body, A.Block) \
-                else visit(node.body, inner)
-            return
-        for value in vars(node).values() if hasattr(node, "__dict__") \
-                else ():
-            if isinstance(value, (list, tuple)):
-                for item in value:
-                    visit(item, scopes)
-            else:
-                visit(value, scopes)
 
+def _scope_findings(fn):
+    out = []
+    written = _collect_written_vars(fn.body)
     scopes = [{p[0].replace("mut ", "", 1).strip()
                if isinstance(p, (list, tuple)) else str(p)
                for p in fn.params or []}]
     if isinstance(fn.body, A.Block):
-        visit_block(fn.body, scopes)
+        _visit_scope_block(fn.body, scopes, written, out)
     return out
 
 

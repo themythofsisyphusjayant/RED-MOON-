@@ -37,11 +37,45 @@ def _store_dir():
     )
 
 
-def _emit_hash_parts(parts, obj, refs=None):
-    """Append canonical AST tokens (ignoring line/col) into `parts`."""
-    if obj is None:
-        parts.append("N;")
-    elif isinstance(obj, bool):
+_AST_FIELDS_CACHE: dict[type, tuple[str, tuple[str, ...] | None]] = {}
+_REF_CALL = A.Call
+_REF_METHOD = A.MethodCall
+_REF_STRUCT = A.StructLit
+_REF_VAR = A.Var
+
+
+def _emit_hash_obj(parts, obj, t, d, refs):
+    if refs is not None:
+        if t is _REF_CALL:
+            refs.add(obj.name)
+        elif t is _REF_METHOD:
+            refs.add(obj.method)
+        elif t is _REF_STRUCT or t is _REF_VAR:
+            refs.add(obj.name)
+    meta = _AST_FIELDS_CACHE.get(t)
+    if meta is None:
+        df = getattr(t, "__dataclass_fields__", None)
+        if df is not None:
+            meta = (f"O{t.__name__}(", tuple(k for k in df if k not in _POS_FIELDS))
+        else:
+            meta = (f"O{t.__name__}(", None)
+        _AST_FIELDS_CACHE[t] = meta
+    header, fnames = meta
+    parts.append(header)
+    if fnames is not None:
+        for k in fnames:
+            parts.append(f"{k}=")
+            _emit_hash_parts(parts, d[k], refs)
+    else:
+        for k in sorted(d):
+            if k not in _POS_FIELDS:
+                parts.append(f"{k}=")
+                _emit_hash_parts(parts, d[k], refs)
+    parts.append(")")
+
+
+def _emit_hash_fallback(parts, obj, refs):
+    if isinstance(obj, bool):
         parts.append("T;" if obj else "F;")
     elif isinstance(obj, int):
         parts.append(f"I{obj};")
@@ -61,24 +95,42 @@ def _emit_hash_parts(parts, obj, refs=None):
             parts.append(f"S{len(ks)}:{ks}")
             _emit_hash_parts(parts, obj[k], refs)
         parts.append("}")
-    elif hasattr(obj, "__dict__"):
-        d = obj.__dict__
-        if refs is not None:
-            if isinstance(obj, A.Call):
-                refs.add(obj.name)
-            elif isinstance(obj, A.MethodCall):
-                refs.add(obj.method)
-            elif isinstance(obj, (A.StructLit, A.Var)):
-                refs.add(obj.name)
-        parts.append(f"O{type(obj).__name__}(")
-        for k in sorted(d):
-            if k in _POS_FIELDS:
-                continue
-            parts.append(f"{k}=")
-            _emit_hash_parts(parts, d[k], refs)
-        parts.append(")")
     else:
         parts.append(repr(obj))
+
+
+def _emit_hash_parts(parts, obj, refs=None):
+    """Append canonical AST tokens (ignoring line/col) into `parts`."""
+    if obj is None:
+        parts.append("N;")
+        return
+    t = type(obj)
+    if t is str:
+        parts.append(f"S{len(obj)}:{obj}")
+    elif t is int:
+        parts.append(f"I{obj};")
+    elif t is bool:
+        parts.append("T;" if obj else "F;")
+    elif t is float:
+        parts.append(f"D{obj!r};")
+    elif t is list or t is tuple:
+        parts.append(f"L{len(obj)}[")
+        for x in obj:
+            _emit_hash_parts(parts, x, refs)
+        parts.append("]")
+    elif t is dict:
+        parts.append(f"M{len(obj)}{{")
+        for k in sorted(obj):
+            ks = str(k)
+            parts.append(f"S{len(ks)}:{ks}")
+            _emit_hash_parts(parts, obj[k], refs)
+        parts.append("}")
+    else:
+        d = getattr(obj, "__dict__", None)
+        if d is not None:
+            _emit_hash_obj(parts, obj, t, d, refs)
+        else:
+            _emit_hash_fallback(parts, obj, refs)
 
 
 def _blake_parts(parts):

@@ -25,6 +25,19 @@ PRED_NOUNS = {
 }
 PRED_NAMES = ("target", "arch", "os", "mode", "debug", "freestanding")
 
+_BIN_PREC = {
+    "||": 1,
+    "&&": 2,
+    "|": 3,
+    "^": 4,
+    "&": 5,
+    "==": 6, "!=": 6,
+    "<": 7, "<=": 7, ">": 7, ">=": 7,
+    "<<": 8, ">>": 8,
+    "+": 9, "-": 9,
+    "*": 10, "/": 10, "%": 10,
+}
+
 
 def _check_contract_context(context, kw):
     """Validate placement/context for contract, effect, capability, and assurance clauses."""
@@ -2204,6 +2217,29 @@ class Parser:
             return A.NamedExpr(left.name, rhs, op.line, op.col)
         return left
 
+    def _parse_bin(self, min_prec):
+        left = self.parse_unary()
+        toks = self.toks
+        last = self._last
+        prec_map = _BIN_PREC
+        bin_op = A.BinOp
+        while True:
+            pos = self.pos
+            tok = toks[pos] if pos < last else toks[last]
+            if tok.kind != "OP":
+                break
+            op = tok.value
+            prec = prec_map.get(op)
+            if prec is None or prec < min_prec:
+                break
+            # `|` followed by `>` is the pipe operator (#481), never bitwise-or.
+            if op == "|" and toks[pos + 1].kind == "OP" and toks[pos + 1].value == ">":
+                break
+            self.pos = pos + 1
+            right = self._parse_bin(prec + 1)
+            left = bin_op(op, left, right, tok.line, tok.col)
+        return left
+
     def _level(self, sub, ops):
         left = sub()
         while self.peek().kind == "OP" and self.peek().value in ops:
@@ -2213,41 +2249,34 @@ class Parser:
         return left
 
     def parse_or(self):
-        return self._level(self.parse_and, {"||"})
+        return self._parse_bin(1)
 
     def parse_and(self):
-        return self._level(self.parse_bitor, {"&&"})
+        return self._parse_bin(2)
 
     def parse_bitor(self):
-        # `|` followed by `>` is the pipe operator (#481),
-        # never a bitwise-or.
-        left = self.parse_bitxor()
-        while self.at_op("|") and not self._at_two_ops("|", ">"):
-            op = self.next()
-            right = self.parse_bitxor()
-            left = A.BinOp(op.value, left, right, op.line, op.col)
-        return left
+        return self._parse_bin(3)
 
     def parse_bitxor(self):
-        return self._level(self.parse_bitand, {"^"})
+        return self._parse_bin(4)
 
     def parse_bitand(self):
-        return self._level(self.parse_equality, {"&"})
+        return self._parse_bin(5)
 
     def parse_equality(self):
-        return self._level(self.parse_comparison, {"==", "!="})
+        return self._parse_bin(6)
 
     def parse_comparison(self):
-        return self._level(self.parse_shift, {"<", "<=", ">", ">="})
+        return self._parse_bin(7)
 
     def parse_shift(self):
-        return self._level(self.parse_additive, {"<<", ">>"})
+        return self._parse_bin(8)
 
     def parse_additive(self):
-        return self._level(self.parse_multiplicative, {"+", "-"})
+        return self._parse_bin(9)
 
     def parse_multiplicative(self):
-        return self._level(self.parse_unary, {"*", "/", "%"})
+        return self._parse_bin(10)
 
     def parse_unary(self):
         tok = self.peek()

@@ -258,4 +258,17 @@ Same machine (Intel Xeon @ 2.00 GHz, 4 vCPU, `clang 18.1.3`, `glibc 2.39`), Bloo
 
 *Fair note on log search:* Blood's `read_text+lines` loads the whole file into a UTF-8 `str`; `anomalyco/blood`'s separate `bgrep` binary is not bundled inside the `v0.0.27` toolchain archive.
 
+### Round 3 live wins vs installed Blood `v0.0.27` (30 Dec 2026)
 
+3-run median `def_store.check_file_def_incremental` after: compiled-regex `lexer.py` (`slots=True`, 0/1,665 mismatches, 1.40× faster), raw-token trigger scan in `expand.py` (skips duplicate token conversion on plain files), cached dataclass field lookup in `generators.py` & `def_store.py`, and Pratt precedence loop in `parser.py` (replaces 10-level recursive `_level()` + per-call sets):
+
+| Scale | Qasida (Round 2 → Round 3) | Blood `v0.0.27` | Margin |
+|---|---:|---:|---|
+| **15,003 lines (500 fns) cold** | 3,396.4 → **`1,259.8 ms`** (**2.70×**) | 2,686.5 ms | **Qasida 2.13× faster!** |
+| **15,003 lines 1-line edit** (`1/502`) | 74.2 → **`64.0 ms`** | 132.7 ms | **Qasida 2.07× faster** |
+| **15,003 lines warm** | 32.8 → **`24.9 ms`** | 133.3 ms | **Qasida 5.35× faster** |
+| **60,003 lines (2,000 fns) cold** | 14,345.0 → **`5,412.0 ms`** (**2.65×**) | **4,489.5 ms** | **Blood 1.21× faster** *(was 4.23×!)* |
+| **60,003 lines 1-line edit** (`1/2,002`) | 282.8 → **`257.5 ms`** | 403.6 ms | **Qasida 1.57× faster** |
+| **60,003 lines warm** | 127.3 → **`99.3 ms`** | 454.2 ms | **Qasida 4.57× faster** |
+
+*Note:* Blood `v0.0.27` baseline numbers are from the same-machine run above; `def_store` timings are in-process (`+~22 ms` Python CLI startup still keeps Qasida ahead on 15K cold, 1-line edits, and warm checks).

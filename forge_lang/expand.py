@@ -3543,10 +3543,36 @@ def tokens_from_source(source):
     return _convert_lexer_tokens(tokenize(source))
 
 
+def _has_raw_trigger(raw):
+    n = len(raw)
+    trig = _TRIGGER_SET
+    for i, t in enumerate(raw):
+        kind = t.kind
+        if kind == "IDENT":
+            val = t.value
+            if val in trig:
+                return True
+            if (i + 2 < n and raw[i + 1].kind == "OP"
+                    and raw[i + 1].value == "!"
+                    and raw[i + 2].kind == "OP"
+                    and raw[i + 2].value == "("):
+                return True
+        elif (kind == "KEYWORD" and t.value == "struct"
+              and i + 1 < n and raw[i + 1].kind == "OP"
+              and raw[i + 1].value == "{"):
+            return True
+    return False
+
+
+_TRIGGER_SET = frozenset(TRIGGER_IDENTS)
+
+
 def expand_source_or_tokens(source):
     """Expand batch-M forms, returning (raw_tokens, None) on identity to avoid double lexing."""
     from .lexer import tokenize
     raw = tokenize(source)
+    if not _has_raw_trigger(raw):
+        return raw, None
     toks = _convert_lexer_tokens(raw)
     state = State()
     state.lex_code = tokens_from_source
