@@ -37,7 +37,7 @@ fn errmap_new() -> ErrMap {
     return ErrMap { from: from, to: to };
 }
 
-fn errmap_add(table: ErrMap, from: ErrCode, to: str) -> ErrMap {
+fn errmap_add(mut table: ErrMap, from: ErrCode, to: str) -> ErrMap {
     let mut out = table;
     push(out.from, err_code(from));
     push(out.to, to);
