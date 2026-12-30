@@ -1,12 +1,12 @@
 import "ringbuf.fg";
 
-struct Chan {
+struct ChanModel {
     ring: Ring;
     kind: int;
     name: str;
 }
 
-fn chan_kind_name(kind: int) -> str {
+fn chan_model_kind_name(kind: int) -> str {
     if kind == 0 {
         return "int";
     }
@@ -19,37 +19,37 @@ fn chan_kind_name(kind: int) -> str {
     return "unknown";
 }
 
-fn chan_new(kind: int, cap: int, name: str) -> Chan {
+fn chan_model_new(kind: int, cap: int, name: str) -> ChanModel {
     if kind < 0 || kind > 2 {
-        fail("chan_new: kind out of range 0..2");
+        fail("chan_model_new: kind out of range 0..2");
     }
     if cap <= 0 {
-        fail("chan_new: capacity must be positive");
+        fail("chan_model_new: capacity must be positive");
     }
-    return Chan { ring: rb_new(cap), kind: kind, name: name };
+    return ChanModel { ring: rb_new(cap), kind: kind, name: name };
 }
 
-fn chan_kind(c: Chan) -> int {
+fn chan_model_kind(c: ChanModel) -> int {
     return c.kind;
 }
 
-fn chan_name(c: Chan) -> str {
+fn chan_model_name(c: ChanModel) -> str {
     return c.name;
 }
 
-fn chan_len(c: Chan) -> int {
+fn chan_model_len(c: ChanModel) -> int {
     return rb_len(c.ring);
 }
 
-fn chan_full(c: Chan) -> bool {
+fn chan_model_full(c: ChanModel) -> bool {
     return rb_full(c.ring);
 }
 
-fn chan_empty(c: Chan) -> bool {
+fn chan_model_empty(c: ChanModel) -> bool {
     return rb_empty(c.ring);
 }
 
-fn chan_send(mut c: Chan, v: int) -> (bool, Chan) {
+fn chan_model_send(mut c: ChanModel, v: int) -> (bool, ChanModel) {
     if c.kind == 2 && (v < 0 || v > 255) {
         return (false, c);
     }
@@ -57,28 +57,28 @@ fn chan_send(mut c: Chan, v: int) -> (bool, Chan) {
     if !p.0 {
         return (false, c);
     }
-    return (true, Chan { ring: p.1, kind: c.kind, name: c.name });
+    return (true, ChanModel { ring: p.1, kind: c.kind, name: c.name });
 }
 
-fn chan_recv(mut c: Chan) -> (bool, int, Chan) {
+fn chan_model_recv(mut c: ChanModel) -> (bool, int, ChanModel) {
     let p = rb_pop(c.ring);
     if !p.2 {
         return (false, 0, c);
     }
-    return (true, p.1, Chan { ring: p.0, kind: c.kind, name: c.name });
+    return (true, p.1, ChanModel { ring: p.0, kind: c.kind, name: c.name });
 }
 
-fn chan_peek(c: Chan) -> (bool, int) {
+fn chan_model_peek(c: ChanModel) -> (bool, int) {
     let p = rb_peek(c.ring);
     return (p.1, p.0);
 }
 
-fn chan_drain(mut c: Chan, n: int) -> ([int], Chan) {
+fn chan_model_drain(mut c: ChanModel, n: int) -> ([int], ChanModel) {
     let mut out: [int] = [];
-    let mut cur: Chan = c;
+    let mut cur: ChanModel = c;
     let mut i: int = 0;
     while i < n {
-        let r = chan_recv(cur);
+        let r = chan_model_recv(cur);
         if !r.0 {
             return (out, cur);
         }
