@@ -84,7 +84,7 @@ fn ss_has(s: StrSet, v: str) -> int {
     return 0;
 }
 
-fn ss_add(s: StrSet, v: str) -> StrSet {
+fn ss_add(mut s: StrSet, v: str) -> StrSet {
     if ss_has(s, v) == 1 {
         return s;
     }
