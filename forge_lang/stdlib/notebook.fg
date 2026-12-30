@@ -23,13 +23,13 @@ fn nb_new() -> Notebook {
     return Notebook { cells: [], runs: 0 };
 }
 
-fn nb_add(nb: Notebook, kind: str, source: str) -> Notebook {
+fn nb_add(mut nb: Notebook, kind: str, source: str) -> Notebook {
     let mut m: Notebook = nb;
     push(m.cells, NbCell { kind: kind, source: source, output: "", exec_no: 0 });
     return m;
 }
 
-fn nb_run(nb: Notebook, i: int, output: str) -> Notebook {
+fn nb_run(mut nb: Notebook, i: int, output: str) -> Notebook {
     let mut m: Notebook = nb;
     let mut cell: NbCell = m.cells[i];
     cell.output = output;
