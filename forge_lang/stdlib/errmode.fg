@@ -58,7 +58,7 @@ fn em_new(mode: ErrMode) -> ErrCollector {
     return ErrCollector { mode: em_mode_tag(mode), acc: me_new() };
 }
 
-fn em_add(c: ErrCollector, err: str) -> ErrCollector {
+fn em_add(mut c: ErrCollector, err: str) -> ErrCollector {
     if c.mode == 0 && me_has(c.acc) {
         return c;
     }
