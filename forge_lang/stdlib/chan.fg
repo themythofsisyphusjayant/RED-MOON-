@@ -49,7 +49,7 @@ fn chan_empty(c: Chan) -> bool {
     return rb_empty(c.ring);
 }
 
-fn chan_send(c: Chan, v: int) -> (bool, Chan) {
+fn chan_send(mut c: Chan, v: int) -> (bool, Chan) {
     if c.kind == 2 && (v < 0 || v > 255) {
         return (false, c);
     }
@@ -60,7 +60,7 @@ fn chan_send(c: Chan, v: int) -> (bool, Chan) {
     return (true, Chan { ring: p.1, kind: c.kind, name: c.name });
 }
 
-fn chan_recv(c: Chan) -> (bool, int, Chan) {
+fn chan_recv(mut c: Chan) -> (bool, int, Chan) {
     let p = rb_pop(c.ring);
     if !p.2 {
         return (false, 0, c);
@@ -73,7 +73,7 @@ fn chan_peek(c: Chan) -> (bool, int) {
     return (p.1, p.0);
 }
 
-fn chan_drain(c: Chan, n: int) -> ([int], Chan) {
+fn chan_drain(mut c: Chan, n: int) -> ([int], Chan) {
     let mut out: [int] = [];
     let mut cur: Chan = c;
     let mut i: int = 0;
