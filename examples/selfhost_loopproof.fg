@@ -47,10 +47,10 @@ struct Fix1Env {
     // in len_bases) or len(name) == base + offset. From sized
     // annotations, array literals, copies, and counted push-fill
     // loops. Invalidated by push(name, ...) and by any rewrite
-    // of name that does not re-establish a fact. A callee cannot
-    // change a caller's length (push through a mut parameter
-    // reallocates only the callee's handle copy), so calls do
-    // not invalidate.
+    // of name that does not re-establish a fact. A mut
+    // parameter is a true inout, so any call can also change
+    // the length of an array passed to it: call-argument
+    // roots lose their facts (fix1_invalidate_push).
     len_names: [str];
     len_bases: [str];
     len_offsets: [int];
@@ -1802,19 +1802,130 @@ fn fix1_set_len_from_expr(mut env0: Fix1Env, name: str, expr: Node, ann: str) ->
 }
 
 // push(x, ...) / x.push(...) changes len(x): drop its length
-// facts. (Element writes and callee pushes do not.) Mirrors
-// Python _invalidate_push_facts.
+// facts. A mut (inout) parameter is a true write-back place,
+// so any other call can also change the length of an array
+// passed to it: drop length facts for every call-argument
+// root. Mirrors Python _invalidate_push_facts /
+// _call_arg_roots. Kinds: 32 FieldAccess, 33 MethodCall,
+// 34 Var, 35 Call, 36 Index, 37 TupleIndex, 46 IndirectCall.
+fn fix1_place_root(n: Node) -> str {
+    if n.kind == 32 || n.kind == 36 || n.kind == 37 {
+        if len(n.kids) == 0 {
+            return "";
+        }
+        return fix1_place_root(n.kids[0]);
+    }
+    if n.kind == 34 {
+        return n.name;
+    }
+    return "";
+}
+
+// Builtins that cannot change a caller's length (Python
+// _PURE_CALLS). Any other call may take a mut argument.
+fn fix1_pure_call(name: str) -> bool {
+    return name == "len" || name == "refcount" || name == "abs" || name == "min" || name == "max" || name == "str" || name == "int" || name == "float" || name == "bool" || name == "print" || name == "println" || name == "eprint" || name == "eprintln" || name == "type_of" || name == "weak_new" || name == "weak_alive" || name == "weak_get" || name == "is_null" || name == "sqrt" || name == "floor" || name == "ceil" || name == "round" || name == "pow" || name == "log" || name == "exp" || name == "sin" || name == "cos" || name == "tan";
+}
+
 fn fix1_push_targets_rec(n: Node, mut acc0: Fix1StrList) -> Fix1StrList {
     let mut acc: Fix1StrList = acc0;
-    if n.kind == 35 && n.name == "push" && len(n.kids) > 0 && n.kids[0].kind == 34 {
-        push(acc.xs, n.kids[0].name);
+    if n.kind == 35 {
+        if n.name == "push" {
+            if len(n.kids) > 0 {
+                let r: str = fix1_place_root(n.kids[0]);
+                if r != "" {
+                    push(acc.xs, r);
+                }
+            }
+        } else if !fix1_pure_call(n.name) {
+            let mut ai: int = 0;
+            while ai < len(n.kids) {
+                let r: str = fix1_place_root(n.kids[ai]);
+                if r != "" {
+                    push(acc.xs, r);
+                }
+                ai = ai + 1;
+            }
+        }
     }
-    if n.kind == 33 && n.name == "push" && len(n.kids) > 0 && n.kids[0].kind == 34 {
-        push(acc.xs, n.kids[0].name);
+    if n.kind == 33 {
+        if n.name == "push" {
+            if len(n.kids) > 0 {
+                let r: str = fix1_place_root(n.kids[0]);
+                if r != "" {
+                    push(acc.xs, r);
+                }
+            }
+        } else if !fix1_pure_call(n.name) {
+            let mut ai: int = 0;
+            while ai < len(n.kids) {
+                let r: str = fix1_place_root(n.kids[ai]);
+                if r != "" {
+                    push(acc.xs, r);
+                }
+                ai = ai + 1;
+            }
+        }
+    }
+    if n.kind == 46 {
+        let mut ai: int = 1;
+        while ai < len(n.kids) {
+            let r: str = fix1_place_root(n.kids[ai]);
+            if r != "" {
+                push(acc.xs, r);
+            }
+            ai = ai + 1;
+        }
     }
     let mut i: int = 0;
     while i < len(n.kids) {
         acc = fix1_push_targets_rec(n.kids[i], acc);
+        i = i + 1;
+    }
+    return acc;
+}
+
+// Own-statement variant (Python _call_arg_roots own_only):
+// nested blocks/loops are analyzed as their own statements,
+// and defer/spawn/lambda bodies do not run here. Kinds:
+// 9 Block, 21 Spawn, 23 Defer, 47 Lambda.
+fn fix1_push_targets_own(n: Node, mut acc0: Fix1StrList, is_root: bool) -> Fix1StrList {
+    let mut acc: Fix1StrList = acc0;
+    if !is_root && (n.kind == 9 || n.kind == 21 || n.kind == 23 || n.kind == 47) {
+        return acc;
+    }
+    if n.kind == 35 || n.kind == 33 {
+        if n.name == "push" {
+            if len(n.kids) > 0 {
+                let r: str = fix1_place_root(n.kids[0]);
+                if r != "" {
+                    push(acc.xs, r);
+                }
+            }
+        } else if !fix1_pure_call(n.name) {
+            let mut ai: int = 0;
+            while ai < len(n.kids) {
+                let r: str = fix1_place_root(n.kids[ai]);
+                if r != "" {
+                    push(acc.xs, r);
+                }
+                ai = ai + 1;
+            }
+        }
+    }
+    if n.kind == 46 {
+        let mut ai: int = 1;
+        while ai < len(n.kids) {
+            let r: str = fix1_place_root(n.kids[ai]);
+            if r != "" {
+                push(acc.xs, r);
+            }
+            ai = ai + 1;
+        }
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        acc = fix1_push_targets_own(n.kids[i], acc, false);
         i = i + 1;
     }
     return acc;
@@ -1827,6 +1938,22 @@ fn fix1_invalidate_push(node: Node, mut env0: Fix1Env) -> Fix1Env {
     }
     let acc: Fix1StrList = Fix1StrList { xs: [] };
     let targets: [str] = fix1_push_targets_rec(node, acc).xs;
+    let mut i: int = 0;
+    while i < len(targets) {
+        env = fix1_env_drop_len(env, targets[i]);
+        env = fix1_env_drop_sized(env, targets[i]);
+        i = i + 1;
+    }
+    return env;
+}
+
+fn fix1_invalidate_push_own(node: Node, mut env0: Fix1Env) -> Fix1Env {
+    let mut env: Fix1Env = env0;
+    if len(env.len_names) == 0 && len(env.sized_names) == 0 {
+        return env;
+    }
+    let acc: Fix1StrList = Fix1StrList { xs: [] };
+    let targets: [str] = fix1_push_targets_own(node, acc, true).xs;
     let mut i: int = 0;
     while i < len(targets) {
         env = fix1_env_drop_len(env, targets[i]);
@@ -4202,6 +4329,13 @@ fn fix1_analyze_block(mut stmts: [Node], mut env0: Fix1Env, mut res0: Fix1Res, m
     let mut pos: int = 0;
     while pos < len(stmts) {
         let stmt: Node = stmts[pos];
+        // A mut-argument call inside this statement can
+        // change an argument root's length before a later
+        // index use in the same statement (C argument
+        // order is unspecified): facts die before scanning.
+        // Let/Assign re-establish facts from their RHS
+        // afterwards; loops re-derive theirs.
+        env = fix1_invalidate_push_own(stmt, env);
         if stmt.kind == 15 {
             let before: int = len(res.cov_lines);
             res = fix1_try_h1(stmt, stmts, pos, env, res);
@@ -4324,8 +4458,11 @@ fn fix1_analyze_node(mut n: Node, mut res0: Fix1Res) -> Fix1Res {
             let p: Node = n.kids[i];
             if p.kind == 43 {
                 env = fix1_env_set_type(env, p.name, p.sval);
+                // A mut parameter is an inout place the
+                // callee may push through / rebind: no sized
+                // length fact for it.
                 let sn: int = fix1_sized_len(p.sval);
-                if sn >= 0 {
+                if sn >= 0 && !starts_with(p.sval, "mut ") {
                     env = fix1_env_set_sized(env, p.name, sn);
                     env = fix1_env_set_len(env, p.name, "", sn);
                 }
