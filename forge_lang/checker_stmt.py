@@ -13,7 +13,7 @@ from .checker_common import (
 from .errors import ForgeError
 from .fntypes import is_fn_type
 from .generics import parse_generic
-from .readonly import is_readonly
+from .readonly import deep_readonly, is_readonly
 from .sizedarrays import is_sized_array, sized_len
 from .unions import is_union_type, union_members
 
@@ -235,6 +235,33 @@ class CheckerStmtMixin:
             raise ForgeError("field assignment target must start from a variable",
                              stmt.line, stmt.col)
         _vt, mutable = self.lookup(node.name, stmt.line, stmt.col)
+        # Deep readonly: assigning a field of (or through) a
+        # readonly struct view rejects with the readonly
+        # message, not the immutable-variable one -- the fix
+        # is a mut parameter, not 'let mut'. Walk the chain
+        # types without checking expressions (the target check
+        # below does that); a promoted field stops the walk
+        # and only the root verdict stands.
+        chain = []
+        walk = stmt.target
+        while isinstance(walk, A.FieldAccess):
+            chain.append(walk.field)
+            walk = walk.base
+        chain.reverse()
+        cur = _vt
+        for fname in chain[:-1]:
+            fields = self.struct_fields_for(cur)
+            if fields is None or fname not in fields:
+                cur = None
+                break
+            ft = fields[fname]
+            if is_readonly(cur):
+                ft = deep_readonly(ft, self._deepenable_struct)
+            cur = ft
+        if cur is not None and is_readonly(cur):
+            raise ForgeError(f"cannot assign through a readonly view {cur} "
+                             f"(declare the parameter mut to write through it)",
+                             stmt.line, stmt.col)
         if not mutable:
             raise ForgeError(f"cannot assign to a field of immutable variable "
                              f"'{node.name}' (declare it with 'let mut')",
@@ -294,7 +321,7 @@ class CheckerStmtMixin:
             # for the array and the C compile fails with
             # `'buf' undeclared` in the lambda.
             self._record_capture(base.name)
-            et = elem_type(vt)
+            et = elem_type(vt, self._deepenable_struct)
         elif isinstance(base, A.FieldAccess):
             # e.g. m.vals[i] = v — array contents, not a rebinding,
             # so mutability of the struct variable is not required.
@@ -305,7 +332,7 @@ class CheckerStmtMixin:
                 vt = self.check_expr(base)
             finally:
                 self._pinned_write_root = None
-            et = elem_type(vt)
+            et = elem_type(vt, self._deepenable_struct)
         elif isinstance(base, A.Index):
             # Chained index assignment (m[i][j] = v): the inner
             # index yields the array being assigned into.
@@ -314,7 +341,7 @@ class CheckerStmtMixin:
                 vt = self.check_expr(base)
             finally:
                 self._pinned_write_root = None
-            et = elem_type(vt)
+            et = elem_type(vt, self._deepenable_struct)
         else:
             raise ForgeError("index assignment target must be a variable or a field",
                              stmt.line, stmt.col)
@@ -427,7 +454,11 @@ class CheckerStmtMixin:
                 raise ForgeError(f"duplicate match arm '{A.pattern_text(pat)}'",
                                  pat.line, pat.col)
             seen.add(key)
-            scope = ({fp.value: (fields[fname], False)
+            scope = ({fp.value: (
+                          deep_readonly(fields[fname],
+                                        self._deepenable_struct)
+                          if is_readonly(et) else fields[fname],
+                          False)
                       for fname, fp in (pat.fields or [])
                       if fp.kind == "binding"}
                      if pat.kind == "struct" else None)
@@ -608,7 +639,7 @@ class CheckerStmtMixin:
         if at == "range":
             et = "int"
         else:
-            et = elem_type(at)
+            et = elem_type(at, self._deepenable_struct)
         if et is None:
             raise ForgeError(f"for loop needs an array or range, got {at}", stmt.line, stmt.col)
         # GPU backend (Phase 1): a `parallel for` body runs one
@@ -955,7 +986,7 @@ class CheckerStmtMixin:
             vt, _m = self.lookup(call.args[0].name, call.line, call.col)
         else:
             vt = self.check_expr(call.args[0])
-        et = elem_type(vt)
+        et = elem_type(vt, self._deepenable_struct)
         if et is None:
             raise ForgeError(f"push() needs an array, got {vt}", call.line, call.col)
         from .sizedarrays import is_sized_array
