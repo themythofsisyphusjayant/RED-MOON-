@@ -223,7 +223,7 @@ fn peek_kind_at(p: HParser, k: int) -> int {
     return p.kinds[idx];
 }
 
-fn advance(p0: HParser) -> HParser {
+fn advance(mut p0: HParser) -> HParser {
     let mut p: HParser = p0;
     if p.kinds[p.pos] != 6 {
         p.pos = p.pos + 1;
@@ -243,7 +243,7 @@ fn at_eof(p: HParser) -> bool {
     return p.kinds[p.pos] == 6;
 }
 
-fn expect_op(p0: HParser, v: str) -> TOut {
+fn expect_op(mut p0: HParser, v: str) -> TOut {
     if !at_op(p0, v) {
         fail_at(peek_line(p0), peek_col(p0), "expected '" + v + "', got '" + peek(p0) + "'");
     }
@@ -251,7 +251,7 @@ fn expect_op(p0: HParser, v: str) -> TOut {
     return t;
 }
 
-fn expect_kw(p0: HParser, v: str) -> TOut {
+fn expect_kw(mut p0: HParser, v: str) -> TOut {
     if !at_kw(p0, v) {
         fail_at(peek_line(p0), peek_col(p0), "expected '" + v + "', got '" + peek(p0) + "'");
     }
@@ -259,7 +259,7 @@ fn expect_kw(p0: HParser, v: str) -> TOut {
     return t;
 }
 
-fn expect_ident(p0: HParser) -> TOut {
+fn expect_ident(mut p0: HParser) -> TOut {
     if p0.kinds[p0.pos] != 3 {
         fail_at(peek_line(p0), peek_col(p0), "expected a name, got '" + peek(p0) + "'");
     }
@@ -312,21 +312,21 @@ fn mk_var(name: str, line: int, col: int) -> Node {
     return n;
 }
 
-fn mk_fa(base: Node, field: str, line: int, col: int) -> Node {
+fn mk_fa(mut base: Node, field: str, line: int, col: int) -> Node {
     let mut n: Node = new_node(32, line, col);
     n.name = field;
     n.kids = [base];
     return n;
 }
 
-fn mk_call(name: str, arg: Node, line: int, col: int) -> Node {
+fn mk_call(name: str, mut arg: Node, line: int, col: int) -> Node {
     let mut n: Node = new_node(35, line, col);
     n.name = name;
     n.kids = [arg];
     return n;
 }
 
-fn mk_let(name: str, mutable: bool, ann: str, expr: Node, line: int, col: int) -> Node {
+fn mk_let(name: str, mutable: bool, ann: str, mut expr: Node, line: int, col: int) -> Node {
     let mut n: Node = new_node(10, line, col);
     n.name = name;
     n.bval = mutable;
@@ -335,7 +335,7 @@ fn mk_let(name: str, mutable: bool, ann: str, expr: Node, line: int, col: int) -
     return n;
 }
 
-fn async_seq(stmts: [Node], line: int, col: int) -> Node {
+fn async_seq(mut stmts: [Node], line: int, col: int) -> Node {
     let mut n: Node = new_node(9, line, col);
     n.label = "__async_seq";
     n.kids = copy_arr(stmts);
@@ -347,7 +347,7 @@ fn async_seq(stmts: [Node], line: int, col: int) -> Node {
 // last is a suspension marker (discarded), the last is the
 // result; the outer fn yields its zero at each suspension.
 // target: 0 discard, 1 let, 2 assign, 3 return.
-fn await_seq(p0: HParser, call: Node, line: int, col: int, target: int, tname: str, mutable: bool, ann: str) -> POut {
+fn await_seq(mut p0: HParser, mut call: Node, line: int, col: int, target: int, tname: str, mutable: bool, ann: str) -> POut {
     let mut p: HParser = p0;
     if call.kind != 35 {
         fail_at(line, col, "await needs a direct async function call in v1 (await name(args))");
@@ -444,7 +444,7 @@ fn fresh_name(p: HParser, base: str) -> str {
     return name;
 }
 
-fn expect_stmt_semi(p0: HParser) -> HParser {
+fn expect_stmt_semi(mut p0: HParser) -> HParser {
     // Top-500 #489: a statement semicolon is optional
     // before `}` or at a line break. Same-line statements
     // still need it.
@@ -466,7 +466,7 @@ fn expect_stmt_semi(p0: HParser) -> HParser {
     return s.p;
 }
 
-fn apply_tail(body0: Node, ret: str, ret_omitted: bool) -> Node {
+fn apply_tail(mut body0: Node, ret: str, ret_omitted: bool) -> Node {
     // Top-500 #487: a tail expression (no semicolon,
     // directly before `}`) in a non-void function/lambda
     // body is the implicit return value.
@@ -488,7 +488,7 @@ fn apply_tail(body0: Node, ret: str, ret_omitted: bool) -> Node {
     return body;
 }
 
-fn repos_node(n0: Node, line: int, col: int, mut seq: [int]) -> Node {
+fn repos_node(mut n0: Node, line: int, col: int, mut seq: [int]) -> Node {
     // Give generated nodes (at the desugar operator's exact
     // position) unique negative columns: the infer pass keys
     // types by (fn, line, col), so generated nodes sharing
@@ -506,7 +506,7 @@ fn repos_node(n0: Node, line: int, col: int, mut seq: [int]) -> Node {
     return n;
 }
 
-fn iife_node(stmts: [Node], line: int, col: int) -> Node {
+fn iife_node(mut stmts: [Node], line: int, col: int) -> Node {
     // An immediately-invoked lambda with an omitted return
     // type (label "infer"): the desugar target for
     // #482/#483/#485/#488.
@@ -538,7 +538,7 @@ fn reject_walrus(n: Node, what: str) -> int {
     return 0;
 }
 
-fn check_block_expr_stmts(stmts: [Node], loop_depth: int) -> int {
+fn check_block_expr_stmts(mut stmts: [Node], loop_depth: int) -> int {
     // Top-500 #488: return / outer-loop break/continue
     // inside a block expression are named errors (the
     // desugar is a lambda; its return is the block value).
@@ -583,7 +583,7 @@ fn check_block_expr_stmts(stmts: [Node], loop_depth: int) -> int {
     return 0;
 }
 
-fn parse_type_params(p0: HParser) -> TOut {
+fn parse_type_params(mut p0: HParser) -> TOut {
     if !at_op(p0, "<") {
         return TOut { p: p0, text: "", line: 0, col: 0 };
     }
@@ -613,7 +613,7 @@ fn parse_type_params(p0: HParser) -> TOut {
     return TOut { p: g.p, text: names, line: 0, col: 0 };
 }
 
-fn parse_type(p0: HParser, allow_union: bool) -> TOut {
+fn parse_type(mut p0: HParser, allow_union: bool) -> TOut {
     let mut p: HParser = p0;
     let mut base: str = "";
     if at_op(p, "[") {
@@ -725,8 +725,8 @@ fn parse_type(p0: HParser, allow_union: bool) -> TOut {
         }
         let inner: TOut = parse_type(p, true);
         p = inner.p;
-        if len(inner.text) < 2 || substr(inner.text, 0, 1) != "[" || substr(inner.text, len(inner.text) - 1, 1) != "]" {
-            fail_at(peek_line(p), peek_col(p), "readonly only applies to array types");
+        if inner.text == "int" || inner.text == "float" || inner.text == "bool" || inner.text == "str" || inner.text == "range" || inner.text == "i8" || inner.text == "i16" || inner.text == "i32" || inner.text == "u8" || inner.text == "u16" || inner.text == "u32" || inner.text == "u64" || inner.text == "never" || inner.text == "void" {
+            fail_at(peek_line(p), peek_col(p), "readonly only applies to array and struct types");
         }
         base = "readonly " + inner.text;
     } else {
@@ -776,7 +776,7 @@ fn parse_type(p0: HParser, allow_union: bool) -> TOut {
     return TOut { p: p, text: parts, line: 0, col: 0 };
 }
 
-fn parse_expr(p0: HParser) -> POut {
+fn parse_expr(mut p0: HParser) -> POut {
     let left: POut = parse_or(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -901,7 +901,7 @@ fn parse_expr(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_or(p0: HParser) -> POut {
+fn parse_or(mut p0: HParser) -> POut {
     let mut left: POut = parse_and(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -918,7 +918,7 @@ fn parse_or(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_and(p0: HParser) -> POut {
+fn parse_and(mut p0: HParser) -> POut {
     let mut left: POut = parse_bitor(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -935,7 +935,7 @@ fn parse_and(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_bitor(p0: HParser) -> POut {
+fn parse_bitor(mut p0: HParser) -> POut {
     let mut left: POut = parse_bitxor(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -952,7 +952,7 @@ fn parse_bitor(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_bitxor(p0: HParser) -> POut {
+fn parse_bitxor(mut p0: HParser) -> POut {
     let mut left: POut = parse_bitand(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -969,7 +969,7 @@ fn parse_bitxor(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_bitand(p0: HParser) -> POut {
+fn parse_bitand(mut p0: HParser) -> POut {
     let mut left: POut = parse_equality(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -986,7 +986,7 @@ fn parse_bitand(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_equality(p0: HParser) -> POut {
+fn parse_equality(mut p0: HParser) -> POut {
     let mut left: POut = parse_comparison(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -1004,7 +1004,7 @@ fn parse_equality(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_comparison(p0: HParser) -> POut {
+fn parse_comparison(mut p0: HParser) -> POut {
     let mut left: POut = parse_shift(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -1022,7 +1022,7 @@ fn parse_comparison(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_shift(p0: HParser) -> POut {
+fn parse_shift(mut p0: HParser) -> POut {
     let mut left: POut = parse_additive(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -1040,7 +1040,7 @@ fn parse_shift(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_additive(p0: HParser) -> POut {
+fn parse_additive(mut p0: HParser) -> POut {
     let mut left: POut = parse_multiplicative(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -1058,7 +1058,7 @@ fn parse_additive(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_multiplicative(p0: HParser) -> POut {
+fn parse_multiplicative(mut p0: HParser) -> POut {
     let mut left: POut = parse_unary(p0);
     let mut p: HParser = left.p;
     let mut n: Node = left.n;
@@ -1076,7 +1076,7 @@ fn parse_multiplicative(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_unary(p0: HParser) -> POut {
+fn parse_unary(mut p0: HParser) -> POut {
     if at_op(p0, "-") || at_op(p0, "!") || at_op(p0, "~") {
         let opv: str = peek(p0);
         let op: TOut = expect_op(p0, opv);
@@ -1097,7 +1097,7 @@ fn parse_unary(p0: HParser) -> POut {
 // alone knows the declared params); the parser only records
 // the shape. A trailing comma is allowed, as for positional
 // args today. Returns the args plus the updated parser.
-fn parse_call_args(p0: HParser) -> POut {
+fn parse_call_args(mut p0: HParser) -> POut {
     let mut p: HParser = p0;
     let mut args: [Node] = [];
     if !at_op(p, ")") {
@@ -1147,7 +1147,7 @@ fn parse_call_args(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_postfix(p0: HParser) -> POut {
+fn parse_postfix(mut p0: HParser) -> POut {
     let mut expr: POut = parse_primary(p0);
     let mut p: HParser = expr.p;
     let mut n: Node = expr.n;
@@ -1453,7 +1453,7 @@ fn int_text_is_min_mag(text: str) -> bool {
     return digits == "9223372036854775808";
 }
 
-fn parse_primary(p0: HParser) -> POut {
+fn parse_primary(mut p0: HParser) -> POut {
     let mut p: HParser = p0;
     if peek_kind(p) == 0 {
         let t: str = peek(p);
@@ -1776,7 +1776,7 @@ fn parse_primary(p0: HParser) -> POut {
     return POut { p: p, n: dummy };
 }
 
-fn parse_block(p0: HParser) -> POut {
+fn parse_block(mut p0: HParser) -> POut {
     let o: TOut = expect_op(p0, "{");
     let mut p: HParser = o.p;
     let mut stmts: [Node] = [];
@@ -2034,7 +2034,7 @@ fn contract_check_pure_old(e: Node, allow_result: bool, kind: str, in_old: bool)
 // dummy node's sval is "none" / "partial" / the canonical
 // comma-joined list. Mirrors parser.py
 // parse_capability_list, messages included.
-fn parse_capability_list(p0: HParser, directive: bool) -> POut {
+fn parse_capability_list(mut p0: HParser, directive: bool) -> POut {
     let mut p: HParser = p0;
     let mut noun: str = "capabilities clause";
     if directive {
@@ -2146,7 +2146,7 @@ fn capabilities_directive_ahead(p: HParser) -> bool {
 // requires before ensures; join conditions with &&. `invariant`
 // belongs inside a struct declaration (invariants v1), not on a
 // function; loop invariants are a future version.
-fn parse_contract_clauses(p0: HParser, context: str) -> POut {
+fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
     let mut p: HParser = p0;
     let mut clauses: [Node] = [];
     let mut have_requires: bool = false;
@@ -2321,11 +2321,11 @@ fn ct_value_allowed(name: str, v: str) -> bool {
     return v == "safe" || v == "fast";
 }
 
-fn parse_comptime_pred(p0: HParser) -> POut {
+fn parse_comptime_pred(mut p0: HParser) -> POut {
     return parse_comptime_or(p0);
 }
 
-fn parse_comptime_or(p0: HParser) -> POut {
+fn parse_comptime_or(mut p0: HParser) -> POut {
     let mut p: HParser = p0;
     let left: POut = parse_comptime_and(p);
     p = left.p;
@@ -2343,7 +2343,7 @@ fn parse_comptime_or(p0: HParser) -> POut {
     return POut { p: p, n: l };
 }
 
-fn parse_comptime_and(p0: HParser) -> POut {
+fn parse_comptime_and(mut p0: HParser) -> POut {
     let mut p: HParser = p0;
     let left: POut = parse_comptime_not(p);
     p = left.p;
@@ -2361,7 +2361,7 @@ fn parse_comptime_and(p0: HParser) -> POut {
     return POut { p: p, n: l };
 }
 
-fn parse_comptime_not(p0: HParser) -> POut {
+fn parse_comptime_not(mut p0: HParser) -> POut {
     let mut p: HParser = p0;
     if at_op(p, "!") {
         let op: TOut = expect_op(p, "!");
@@ -2376,7 +2376,7 @@ fn parse_comptime_not(p0: HParser) -> POut {
     return parse_comptime_atom(p);
 }
 
-fn parse_comptime_atom(p0: HParser) -> POut {
+fn parse_comptime_atom(mut p0: HParser) -> POut {
     let mut p: HParser = p0;
     if at_op(p, "(") {
         let o: TOut = expect_op(p, "(");
@@ -2444,7 +2444,7 @@ fn parse_comptime_atom(p0: HParser) -> POut {
 // kids[0]. v1 shapes only: float, range, tuple/array and type
 // patterns, `|` alternation and guards fail here with a named
 // error, mirroring the Python parser.
-fn parse_pattern(p0: HParser) -> POut {
+fn parse_pattern(mut p0: HParser) -> POut {
     let mut p: HParser = p0;
     if peek_kind(p) == 0 {
         let t: str = peek(p);
@@ -2528,7 +2528,7 @@ fn parse_pattern(p0: HParser) -> POut {
 // "lit_bool" / "lit_str" / "binding" / "wildcard"), ival/bval/
 // sval as for the arm encoding (sval = raw magnitude text for
 // lit_int, string value for lit_str, binding name for binding).
-fn parse_struct_pattern(p0: HParser, name_tok: TOut) -> POut {
+fn parse_struct_pattern(mut p0: HParser, name_tok: TOut) -> POut {
     let mut p: HParser = p0;
     let o: TOut = expect_op(p, "{");
     p = o.p;
@@ -2582,7 +2582,7 @@ fn parse_struct_pattern(p0: HParser, name_tok: TOut) -> POut {
 // Parse one field pattern inside a struct pattern (Top-500 #69):
 // an int/bool/string literal, a binding identifier, or `_`.
 // Nested struct patterns are not in v1.
-fn parse_field_pattern(p0: HParser, field_name: str) -> POut {
+fn parse_field_pattern(mut p0: HParser, field_name: str) -> POut {
     let mut p: HParser = p0;
     if peek_kind(p) == 0 {
         let t: str = peek(p);
@@ -2665,7 +2665,7 @@ fn parse_field_pattern(p0: HParser, field_name: str) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_stmt(p0: HParser) -> POut {
+fn parse_stmt(mut p0: HParser) -> POut {
     let mut p: HParser = p0;
     // Top-500 #62: a label prefix on a loop (`outer: for ...`,
     // `outer: while ...`). `ident:` at statement position is
@@ -3320,7 +3320,7 @@ fn default_lit_node(k: str, raw: str, ln: int, cl: int) -> Node {
     return n;
 }
 
-fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str, allow_variadic: bool, receiver_type: str) -> TOut {
+fn parse_params(mut p0: HParser, allow_defaults: bool, context: str, fname: str, allow_variadic: bool, receiver_type: str) -> TOut {
     // Returns params encoded as "name:type~name:type" in text,
     // or "name:type=KIND:RAW" for a Top-500 #104 default
     // (KIND i/f/s/b, RAW the literal's token text).
@@ -3487,11 +3487,11 @@ fn parse_params(p0: HParser, allow_defaults: bool, context: str, fname: str, all
     return TOut { p: p, text: out, line: 0, col: 0 };
 }
 
-fn parse_func(p0: HParser, allow_defaults: bool) -> POut {
+fn parse_func(mut p0: HParser, allow_defaults: bool) -> POut {
     return parse_func_recv(p0, allow_defaults, "");
 }
 
-fn parse_func_recv(p0: HParser, allow_defaults: bool, receiver_type: str) -> POut {
+fn parse_func_recv(mut p0: HParser, allow_defaults: bool, receiver_type: str) -> POut {
     let kw: TOut = expect_kw(p0, "fn");
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
@@ -3619,7 +3619,7 @@ fn parse_func_recv(p0: HParser, allow_defaults: bool, receiver_type: str) -> POu
     return POut { p: p, n: n };
 }
 
-fn parse_struct(p0: HParser) -> POut {
+fn parse_struct(mut p0: HParser) -> POut {
     let kw: TOut = expect_kw(p0, "struct");
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
@@ -3731,7 +3731,7 @@ fn parse_struct(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_extern(p0: HParser) -> POut {
+fn parse_extern(mut p0: HParser) -> POut {
     let kw: TOut = expect_kw(p0, "extern");
     let mut p: HParser = kw.p;
     let f: TOut = expect_kw(p, "fn");
@@ -3779,7 +3779,7 @@ fn parse_extern(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_program(p0: HParser) -> POut {
+fn parse_program(mut p0: HParser) -> POut {
     let mut p: HParser = p0;
     // Group top-level items by category, matching the Python
     // Program AST (imports, funcs, structs, enums, traits,
@@ -4125,7 +4125,7 @@ fn dump_escape(s: str, has_nul: bool) -> str {
 
 // Render one match pattern (an Arm node, kind 45, or a struct-field
 // Pattern node, kind 48) for the AST dump (Top-500 #69).
-fn dump_pat_text(n: Node) -> str {
+fn dump_pat_text(mut n: Node) -> str {
     if n.kind == 48 {
         if n.label == "lit_int" {
             return i2s(n.ival);
@@ -4175,7 +4175,7 @@ fn dump_pat_text(n: Node) -> str {
     return n.name;
 }
 
-fn dump(n: Node) -> str {
+fn dump(mut n: Node) -> str {
     let k: int = n.kind;
     if k == 0 {
         let mut s: str = "(Program";
@@ -4539,7 +4539,7 @@ fn i2s(n: int) -> str {
     return out;
 }
 
-fn parse_enum(p0: HParser) -> POut {
+fn parse_enum(mut p0: HParser) -> POut {
     let kw: TOut = expect_kw(p0, "enum");
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
@@ -4601,7 +4601,7 @@ fn parse_enum(p0: HParser) -> POut {
 // write it too, and the receiver-less form stays. The
 // method node carries label "default" when it has a body
 // (an empty default body must not read as required).
-fn parse_trait(p0: HParser) -> POut {
+fn parse_trait(mut p0: HParser) -> POut {
     let kw: TOut = expect_kw(p0, "trait");
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
@@ -4683,7 +4683,7 @@ fn parse_trait(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_impl(p0: HParser) -> POut {
+fn parse_impl(mut p0: HParser) -> POut {
     // Top-500 #108: the inherent target is a TYPE, so
     // extension impls reuse the same syntax: impl str,
     // impl [T], impl Box<T>, impl Point in a file that
@@ -4732,7 +4732,7 @@ fn parse_impl(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_alias(p0: HParser) -> POut {
+fn parse_alias(mut p0: HParser) -> POut {
     let kw: TOut = expect_kw(p0, "type");
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
@@ -4749,7 +4749,7 @@ fn parse_alias(p0: HParser) -> POut {
     return POut { p: p, n: n };
 }
 
-fn parse_newtype(p0: HParser) -> POut {
+fn parse_newtype(mut p0: HParser) -> POut {
     let kw: TOut = expect_kw(p0, "newtype");
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
