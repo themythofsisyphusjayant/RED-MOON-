@@ -107,13 +107,13 @@ fn fr2_unread_count(f: Feed2) -> int {
     return n;
 }
 
-fn fr2_mark_read(f: Feed2, idx: int) -> Feed2 {
+fn fr2_mark_read(mut f: Feed2, idx: int) -> Feed2 {
     let mut read: [int] = f.read;
     read[idx] = 1;
     return Feed2 { titles: f.titles, links: f.links, summaries: f.summaries, updated: f.updated, read: read };
 }
 
-fn fr2_mark_all_read(f: Feed2) -> Feed2 {
+fn fr2_mark_all_read(mut f: Feed2) -> Feed2 {
     let mut read: [int] = [];
     let mut i: int = 0;
     while i < len(f.read) {
