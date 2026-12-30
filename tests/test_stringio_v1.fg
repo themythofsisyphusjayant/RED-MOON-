@@ -1,0 +1,120 @@
+// In-memory string buffer v1 (tests/test_stringio_v1.fg). Pure Qasida
+// in forge_lang/stdlib/stringio.fg: write inserts at the cursor and
+// advances it, seek/truncate move or cut the buffer, readline returns
+// the line including its newline (or the rest at EOF) with the new
+// buffer. v1 limits: no read(n) with a byte count (see bytesio.fg
+// for the byte analogue), no encoding handling.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261206/replica_libs06.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_stringio_v1.py (137 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_stringio_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_stringio_v1() -> bool {
+    return mt_run(
+        "stringio", "examples/stringio_demo.fg",
+        "hello world\n"
+        + "11\n"
+        + "hello Qasidaworld\n"
+        + "12\n"
+        + "abc\n"
+        + "3\n"
+        + "aa\n"
+        + "\n"
+        + "bb\n"
+        + "5\n",
+        [
+        "write at a seeked position inserts",
+        "truncate past the end is a no-op",
+        "readline at EOF is empty and does not move"
+    ],
+        [
+        "import \"stringio.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut s: Sio = sio_new();\n"
+            + "  s = sio_write(s, \"abc\");\n"
+            + "  s = sio_seek(s, 1);\n"
+            + "  s = sio_write(s, \"X\");\n"
+            + "  println(sio_getvalue(s));\n"
+            + "  println(sio_tell(s));\n"
+            + "  let l: SioLine = sio_readline(sio_seek(s, 0));\n"
+            + "  println(l.line);\n"
+            + "  println(sio_tell(l.sio));\n"
+            + "}\n",
+        "import \"stringio.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut s: Sio = sio_new();\n"
+            + "  s = sio_write(s, \"hi\");\n"
+            + "  s = sio_truncate(s, 10);\n"
+            + "  println(sio_getvalue(s));\n"
+            + "  println(sio_tell(s));\n"
+            + "  s = sio_seek(s, 2);\n"
+            + "  s = sio_write(s, \"!\");\n"
+            + "  println(sio_getvalue(s));\n"
+            + "  println(sio_tell(s));\n"
+            + "}\n",
+        "import \"stringio.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut s: Sio = sio_new();\n"
+            + "  s = sio_write(s, \"x\");\n"
+            + "  s = sio_seek(s, 1);\n"
+            + "  let l1: SioLine = sio_readline(s);\n"
+            + "  println(len(l1.line));\n"
+            + "  println(sio_tell(l1.sio));\n"
+            + "  let l2: SioLine = sio_readline(l1.sio);\n"
+            + "  println(len(l2.line));\n"
+            + "  println(sio_tell(l2.sio));\n"
+            + "}\n"
+    ],
+        [
+        "aXbc\n"
+            + "2\n"
+            + "aXbc\n"
+            + "4\n",
+        "hi\n"
+            + "2\n"
+            + "hi!\n"
+            + "3\n",
+        "0\n"
+            + "1\n"
+            + "0\n"
+            + "1\n"
+    ],
+        [
+        "seek past the end fails",
+        "negative truncate fails"
+    ],
+        [
+        "import \"stringio.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut s: Sio = sio_new();\n"
+            + "  s = sio_write(s, \"ab\");\n"
+            + "  s = sio_seek(s, 5);\n"
+            + "  println(sio_tell(s));\n"
+            + "}\n",
+        "import \"stringio.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut s: Sio = sio_new();\n"
+            + "  s = sio_truncate(s, 0 - 1);\n"
+            + "  println(sio_tell(s));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/stringio.fg",
+        "examples/stringio_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_stringio_v1() { return 0; }
+    return 1;
+}

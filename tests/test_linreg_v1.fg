@@ -1,0 +1,101 @@
+// Roadmap #92 (sklearn-lite): simple linear regression v1
+// (tests/test_linreg_v1.fg). Pure Qasida in
+// forge_lang/stdlib/linreg.fg: least-squares slope/intercept,
+// predict, R-squared. v1 limits: one feature only, no
+// regularisation, R-squared is undefined (0/0) on a constant y.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261203/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_linreg_v1.py (135 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_linreg_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_linreg_v1() -> bool {
+    return mt_run(
+        "linreg", "examples/linreg_demo.fg",
+        "2\n"
+        + "1\n"
+        + "1\n"
+        + "5\n"
+        + "13\n"
+        + "0.5\n"
+        + "0.666667\n"
+        + "0.75\n"
+        + "2.66667\n",
+        [
+        "exact fit",
+        "negative slope",
+        "noisy fit R-squared"
+    ],
+        [
+        "import \"linreg.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = linreg_fit([0.0, 1.0, 2.0], [1.0, 3.0, 5.0]);\n"
+            + "  println(m.slope);\n"
+            + "  println(m.intercept);\n"
+            + "  println(m.r2);\n"
+            + "  println(linreg_predict(m, 3.0));\n"
+            + "}\n",
+        "import \"linreg.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = linreg_fit([1.0, 2.0, 3.0], [3.0, 2.0, 1.0]);\n"
+            + "  println(m.slope);\n"
+            + "  println(m.intercept);\n"
+            + "  println(m.r2);\n"
+            + "  println(linreg_predict(m, 0.0));\n"
+            + "}\n",
+        "import \"linreg.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = linreg_fit([1.0, 2.0, 3.0], [1.0, 2.0, 2.0]);\n"
+            + "  println(m.slope);\n"
+            + "  println(m.intercept);\n"
+            + "  println(m.r2);\n"
+            + "}\n"
+    ],
+        [
+        "2\n"
+            + "1\n"
+            + "1\n"
+            + "7\n",
+        "-1\n"
+            + "4\n"
+            + "1\n"
+            + "4\n",
+        "0.5\n"
+            + "0.666667\n"
+            + "0.75\n"
+    ],
+        [
+        "fit with 1 point fails",
+        "fit with mismatched lengths fails"
+    ],
+        [
+        "import \"linreg.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = linreg_fit([1.0], [2.0]);\n"
+            + "  println(m.slope);\n"
+            + "}\n",
+        "import \"linreg.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = linreg_fit([1.0, 2.0], [1.0]);\n"
+            + "  println(m.slope);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/linreg.fg",
+        "examples/linreg_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_linreg_v1() { return 0; }
+    return 1;
+}

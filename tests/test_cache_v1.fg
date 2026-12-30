@@ -1,0 +1,113 @@
+// General memoization cache v1 (tests/test_cache_v1.fg). Pure Qasida
+// in forge_lang/stdlib/cache.fg: str keys, int values, fixed
+// capacity, FIFO eviction of the oldest-inserted entry when full,
+// explicit invalidate and clear. Split with lru.fg, which owns LRU
+// eviction (least-recently-used); cache.fg never re-implements it.
+// v1 limits: no LRU touch on get, no TTL.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261206/replica_libs06.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_cache_v1.py (137 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_cache_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_cache_v1() -> bool {
+    return mt_run(
+        "cache", "examples/cache_demo.fg",
+        "2\n"
+        + "true\n"
+        + "1\n"
+        + "2\n"
+        + "false\n"
+        + "true\n"
+        + "true\n"
+        + "3\n"
+        + "20\n"
+        + "2\n"
+        + "1\n"
+        + "false\n"
+        + "0\n",
+        [
+        "capacity 1 evicts on the second put",
+        "replacing a key keeps the length",
+        "invalidating a missing key is a no-op; missing get is not found"
+    ],
+        [
+        "import \"cache.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut c: Cache = cache_new(1);\n"
+            + "  c = cache_put(c, \"a\", 1);\n"
+            + "  c = cache_put(c, \"b\", 2);\n"
+            + "  println(cache_has(c, \"a\"));\n"
+            + "  let h: CacheHit = cache_get(c, \"b\");\n"
+            + "  println(h.value);\n"
+            + "  println(cache_len(c));\n"
+            + "}\n",
+        "import \"cache.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut c: Cache = cache_new(3);\n"
+            + "  c = cache_put(c, \"a\", 1);\n"
+            + "  c = cache_put(c, \"b\", 2);\n"
+            + "  c = cache_put(c, \"c\", 3);\n"
+            + "  c = cache_put(c, \"a\", 10);\n"
+            + "  println(cache_len(c));\n"
+            + "  let h: CacheHit = cache_get(c, \"a\");\n"
+            + "  println(h.value);\n"
+            + "  println(cache_has(c, \"c\"));\n"
+            + "}\n",
+        "import \"cache.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut c: Cache = cache_new(2);\n"
+            + "  c = cache_put(c, \"a\", 1);\n"
+            + "  c = cache_invalidate(c, \"z\");\n"
+            + "  println(cache_len(c));\n"
+            + "  let h: CacheHit = cache_get(c, \"z\");\n"
+            + "  println(h.found);\n"
+            + "  println(h.value);\n"
+            + "}\n"
+    ],
+        [
+        "false\n"
+            + "2\n"
+            + "1\n",
+        "3\n"
+            + "10\n"
+            + "true\n",
+        "1\n"
+            + "false\n"
+            + "0\n"
+    ],
+        [
+        "cap 0 fails",
+        "negative cap fails"
+    ],
+        [
+        "import \"cache.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Cache = cache_new(0);\n"
+            + "  println(cache_len(c));\n"
+            + "}\n",
+        "import \"cache.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Cache = cache_new(0 - 3);\n"
+            + "  println(cache_len(c));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/cache.fg",
+        "examples/cache_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_cache_v1() { return 0; }
+    return 1;
+}

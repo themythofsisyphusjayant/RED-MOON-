@@ -1,0 +1,101 @@
+// Roadmap #115 (ical-lite): iCalendar event text v1
+// (tests/test_ical_v1.fg). Pure Qasida in
+// forge_lang/stdlib/ical.fg: VEVENT serialise/parse, escape
+// and unescape for , ; \ and newline. v1 limits: LF line
+// endings only (strict CRLF is v2), DTSTART/DTEND are plain
+// strings (no datetime arithmetic), values with a colon are
+// not parsed, unknown keys are ignored.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261203/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_ical_v1.py (137 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_ical_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_ical_v1() -> bool {
+    return mt_run(
+        "ical", "examples/ical_demo.fg",
+        "BEGIN:VEVENT\n"
+        + "UID:evt-1\n"
+        + "DTSTART:20261203T090000Z\n"
+        + "DTEND:20261203T100000Z\n"
+        + "SUMMARY:Team sync\\, weekly\\; room A\n"
+        + "LOCATION:Room 4\\, Main\n"
+        + "END:VEVENT\n"
+        + "evt-1\n"
+        + "Team sync, weekly; room A\n"
+        + "20261203T090000Z\n"
+        + "20261203T100000Z\n"
+        + "Room 4, Main\n"
+        + "a\\,b\\;c\\\\d\n"
+        + "a,b;c\\d\n"
+        + "true\n",
+        [
+        "event text round-trips",
+        "escape covers all four specials",
+        "unescape restores the original",
+        "parse ignores unknown keys",
+        "empty event parses to empty fields"
+    ],
+        [
+        "import \"ical.fg\";\n"
+            + "fn main() {\n"
+            + "  let e: ICalEvent = ICalEvent { uid: \"evt-9\", summary: \"Demo\", start: \"20261203T090000Z\", end: \"20261203T100000Z\", location: \"Room 1\" };\n"
+            + "  let back = ical_parse_event(ical_event_text(e));\n"
+            + "  println(back.uid);\n"
+            + "  println(back.summary);\n"
+            + "  println(back.start);\n"
+            + "  println(back.end);\n"
+            + "  println(back.location);\n"
+            + "}\n",
+        "import \"ical.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ical_escape(\"a,b;c\\\\d\\ne\"));\n"
+            + "}\n",
+        "import \"ical.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ical_unescape(\"a\\\\,b\"));\n"
+            + "}\n",
+        "import \"ical.fg\";\n"
+            + "fn main() {\n"
+            + "  let back = ical_parse_event(\"BEGIN:VEVENT\\nUID:u1\\nX-FOO:bar\\nSUMMARY:s\\nEND:VEVENT\\n\");\n"
+            + "  println(back.uid);\n"
+            + "  println(back.summary);\n"
+            + "}\n",
+        "import \"ical.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ical_parse_event(\"\").uid);\n"
+            + "}\n"
+    ],
+        [
+        "evt-9\n"
+            + "Demo\n"
+            + "20261203T090000Z\n"
+            + "20261203T100000Z\n"
+            + "Room 1\n",
+        "a\\,b\\;c\\\\d\\ne\n",
+        "a,b\n",
+        "u1\n"
+            + "s\n",
+        "\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/ical.fg",
+        "examples/ical_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_ical_v1() { return 0; }
+    return 1;
+}

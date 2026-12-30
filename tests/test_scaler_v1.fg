@@ -1,0 +1,102 @@
+// Roadmap #92 (sklearn-lite): standard scaler v1 (tests/test_scaler_v1.fg).
+// Pure Qasida in forge_lang/stdlib/scaler.fg: per-column mean and population
+// std (divide by n); a zero-variance column gets scale 1 so transform stays
+// defined; transform and inverse_transform round-trip. v1 limits: no
+// robust (median/IQR) scaling, no sparse input.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261204/replica_libs04.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_scaler_v1.py (135 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_scaler_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_scaler_v1() -> bool {
+    return mt_run(
+        "scaler", "examples/scaler_demo.fg",
+        "2\n"
+        + "5\n"
+        + "0.816497\n"
+        + "1\n"
+        + "-1.22474\n"
+        + "0\n"
+        + "1.22474\n"
+        + "1\n"
+        + "3\n",
+        [
+        "classic eight-value column has mean 5, std 2",
+        "inverse transform round-trips",
+        "constant column gets scale 1"
+    ],
+        [
+        "import \"scaler.fg\";\n"
+            + "fn main() {\n"
+            + "  let data: [float] = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0];\n"
+            + "  let s = scaler_fit(data, 8, 1);\n"
+            + "  let t = scaler_transform(s, data, 8, 1);\n"
+            + "  println(s.mean[0]);\n"
+            + "  println(s.scale[0]);\n"
+            + "  println(t[0]);\n"
+            + "  println(t[7]);\n"
+            + "}\n",
+        "import \"scaler.fg\";\n"
+            + "fn main() {\n"
+            + "  let data: [float] = [10.0, 20.0];\n"
+            + "  let s = scaler_fit(data, 2, 1);\n"
+            + "  let t = scaler_transform(s, data, 2, 1);\n"
+            + "  let inv = scaler_inverse_transform(s, t, 2, 1);\n"
+            + "  println(inv[0]);\n"
+            + "  println(inv[1]);\n"
+            + "}\n",
+        "import \"scaler.fg\";\n"
+            + "fn main() {\n"
+            + "  let data: [float] = [7.0, 7.0, 7.0];\n"
+            + "  let s = scaler_fit(data, 3, 1);\n"
+            + "  let t = scaler_transform(s, data, 3, 1);\n"
+            + "  println(s.scale[0]);\n"
+            + "  println(t[0]);\n"
+            + "}\n"
+    ],
+        [
+        "5\n"
+            + "2\n"
+            + "-1.5\n"
+            + "2\n",
+        "10\n"
+            + "20\n",
+        "1\n"
+            + "0\n"
+    ],
+        [
+        "fit with a short data array fails",
+        "fit with 0 columns fails"
+    ],
+        [
+        "import \"scaler.fg\";\n"
+            + "fn main() {\n"
+            + "  let s = scaler_fit([1.0, 2.0], 3, 1);\n"
+            + "  println(s.mean[0]);\n"
+            + "}\n",
+        "import \"scaler.fg\";\n"
+            + "fn main() {\n"
+            + "  let s = scaler_fit([1.0, 2.0], 2, 0);\n"
+            + "  println(s.mean[0]);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/scaler.fg",
+        "examples/scaler_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_scaler_v1() { return 0; }
+    return 1;
+}

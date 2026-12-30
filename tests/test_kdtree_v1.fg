@@ -1,0 +1,93 @@
+// Substitute for parallelmap (pmap.fg already provides pmap_map /
+// pmap_reduce / pmap_filter and parallel.fg adds affine/reduce/filter,
+// so the parallel map/reduce/filter surface already exists): 2-D
+// k-d tree v1 (tests/test_kdtree_v1.fg). Pure Qasida in
+// forge_lang/stdlib/kdtree.fg: array-backed nodes, balanced build by
+// median split cycling the axis (insertion sort per level), nearest
+// neighbour by branch-and-bound with strict-less updates. v1 limits:
+// 2-D float points only, no deletion, no k-nearest.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261205/replica_libs05.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_kdtree_v1.py (138 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_kdtree_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_kdtree_v1() -> bool {
+    return mt_run(
+        "kdtree", "examples/kdtree_demo.fg",
+        "1\n"
+        + "1.41421\n"
+        + "0\n"
+        + "2.23607\n"
+        + "3\n"
+        + "1.41421\n",
+        [
+        "demo points, nearest to (4, 5) is point 1",
+        "one point is always nearest",
+        "corners: (9, 1) is nearest point 1, (1, 9) is point 2"
+    ],
+        [
+        "import \"kdtree.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = kdtree_build([1.0, 3.0, 5.0, 7.0, 2.0], [2.0, 4.0, 1.0, 8.0, 6.0]);\n"
+            + "  println(kdtree_size(t));\n"
+            + "  println(kdtree_nearest(t, 4.0, 5.0));\n"
+            + "  println(kdtree_nearest_dist(t, 4.0, 5.0));\n"
+            + "}\n",
+        "import \"kdtree.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = kdtree_build([9.0], [9.0]);\n"
+            + "  println(kdtree_nearest(t, 0.0, 0.0));\n"
+            + "  println(kdtree_nearest_dist(t, 0.0, 0.0));\n"
+            + "}\n",
+        "import \"kdtree.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = kdtree_build([0.0, 10.0, 0.0, 10.0], [0.0, 0.0, 10.0, 10.0]);\n"
+            + "  println(kdtree_nearest(t, 9.0, 1.0));\n"
+            + "  println(kdtree_nearest(t, 1.0, 9.0));\n"
+            + "}\n"
+    ],
+        [
+        "5\n"
+            + "1\n"
+            + "1.41421\n",
+        "0\n"
+            + "12.7279\n",
+        "1\n"
+            + "2\n"
+    ],
+        [
+        "empty build fails",
+        "mismatched lengths fail"
+    ],
+        [
+        "import \"kdtree.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = kdtree_build([], []);\n"
+            + "  println(kdtree_size(t));\n"
+            + "}\n",
+        "import \"kdtree.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = kdtree_build([1.0], [1.0, 2.0]);\n"
+            + "  println(kdtree_size(t));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/kdtree.fg",
+        "examples/kdtree_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_kdtree_v1() { return 0; }
+    return 1;
+}

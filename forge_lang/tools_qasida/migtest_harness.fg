@@ -1,0 +1,302 @@
+// Shared harness for tests/test_*.fg files converted
+// from the Python stdlib test template
+// (DEMO_EXPECTED / OK_CASES / FAIL_CASES / MODES).
+//
+// Each converted test file carries only its data --
+// the demo path and expected stdout, the OK cases
+// (name, program, expected stdout), the FAIL cases
+// (name, program), and the fmt files -- and calls
+// mt_run once from its test_* function, so
+// `qasida test --timeout 3600 tests/test_<name>_v1.fg` and the
+// selective runner execute it. The checks are the
+// Python originals, in the same order: the demo
+// under both compilers (hosted, then --python)
+// with exact stdout, hosted == python parity,
+// every OK case under both compilers with exact
+// stdout, every FAIL case under both compilers
+// requiring a non-zero exit, fmt plus fmt --check
+// on each fmt file, and the ASan build/run of the
+// demo (emit, cc -fsanitize=address, exact stdout,
+// no ERROR on stderr). PASS/FAIL lines, the
+// FAILURES list, the ALL PASS check count, and the
+// pass/fail result match the Python template.
+// mt_check returns the updated context because
+// structs/arrays are values in Qasida: a push into
+// a parameter copy would be lost.
+//
+// The selective runner forwards the repo root and
+// the Python interpreter as QASIDA_TEST_ROOT /
+// QASIDA_TEST_PYTHON (Qasida cannot read either
+// itself); without them the harness assumes it is
+// run from the repo root with python3 on PATH,
+// which is how `qasida test --timeout 3600 tests/test_*.fg` is
+// invoked by hand. Case programs are written to a
+// scratch directory under tests/ and removed
+// afterwards, mirroring the original's temp files
+// in the repo root (the hosted compiler resolves
+// stdlib imports relative to the root, so the
+// compiler always runs with the root as cwd).
+//
+// Limits: a child killed by a signal surfaces
+// through the shell as 128+signal in failure
+// details instead of Python's negative returncode;
+// mt_py_repr covers the named escapes only, where
+// Python repr would use \xNN for other control
+// characters. Neither affects any assertion: exit
+// codes are only compared against zero / non-zero
+// and stdout is compared exactly.
+
+struct MtRes {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+struct MtCtx {
+    root: str;
+    python: str;
+    scratch: str;
+    failures: [str];
+}
+
+fn mt_itoa(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 {
+        neg = true;
+        v = 0 - v;
+    }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg {
+        return "-" + out;
+    }
+    return out;
+}
+
+fn mt_contains(s: str, sub: str) -> bool {
+    if len(sub) == 0 {
+        return true;
+    }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn mt_shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" {
+            out = out + "'\\''";
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn mt_py_repr(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" {
+            out = out + "\\'";
+        } else if c == "\\" {
+            out = out + "\\\\";
+        } else if c == "\n" {
+            out = out + "\\n";
+        } else if c == "\r" {
+            out = out + "\\r";
+        } else if c == "\t" {
+            out = out + "\\t";
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn mt_trunc(s: str, n: int) -> str {
+    if len(s) <= n {
+        return s;
+    }
+    return substr(s, 0, n);
+}
+
+fn mt_trim(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b {
+        let c: str = substr(s, a, 1);
+        if c == " " || c == "\n" || c == "\r" || c == "\t" {
+            a = a + 1;
+        } else {
+            break;
+        }
+    }
+    while b > a {
+        let c2: str = substr(s, b - 1, 1);
+        if c2 == " " || c2 == "\n" || c2 == "\r" || c2 == "\t" {
+            b = b - 1;
+        } else {
+            break;
+        }
+    }
+    return substr(s, a, b - a);
+}
+
+fn mt_capture(ctx: MtCtx, cmd: str) -> MtRes {
+    let out_file: str = ctx.scratch + "/out.txt";
+    let err_file: str = ctx.scratch + "/err.txt";
+    let full: str = "cd " + mt_shell_quote(ctx.root) + " && ( " + cmd + " ) > " + mt_shell_quote(out_file) + " 2> " + mt_shell_quote(err_file);
+    let rc: int = run_command(full);
+    let mut out: str = "";
+    let mut err: str = "";
+    if file_exists(out_file) {
+        out = read_file(out_file);
+    }
+    if file_exists(err_file) {
+        err = read_file(err_file);
+    }
+    return MtRes { rc: rc, out: out, err: err };
+}
+
+fn mt_forge(ctx: MtCtx, prefix: str, args: [str]) -> MtRes {
+    let mut cmd: str = mt_shell_quote(ctx.python) + " " + mt_shell_quote(ctx.root + "/forge.py") + prefix;
+    let mut i: int = 0;
+    while i < len(args) {
+        cmd = cmd + " " + mt_shell_quote(args[i]);
+        i = i + 1;
+    }
+    return mt_capture(ctx, cmd);
+}
+
+fn mt_detail(r: MtRes) -> str {
+    return "(rc=" + mt_itoa(r.rc) + " out=" + mt_py_repr(r.out) + " err=" + mt_py_repr(mt_trunc(r.err, 200)) + ")";
+}
+
+fn mt_check(mut ctx0: MtCtx, name: str, ok: bool, detail: str) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    if ok {
+        println("  PASS " + name + " " + detail);
+    } else {
+        println("  FAIL " + name + " " + detail);
+        push(ctx.failures, name);
+    }
+    return ctx;
+}
+
+fn mt_env(tag: str) -> [str] {
+    let stamp: str = mt_itoa(clock_micros());
+    let file: str = ".migtest-env-" + tag + "-" + stamp + ".txt";
+    let cmd: str = "printf '%s\\n%s\\n' " + "\"${QASIDA_TEST_ROOT:-}\" " + "\"${QASIDA_TEST_PYTHON:-}\" > " + mt_shell_quote(file);
+    let rc: int = run_command(cmd);
+    let mut root: str = ".";
+    let mut python: str = "python3";
+    if rc == 0 && file_exists(file) {
+        let lines: [str] = split(read_file(file), "\n");
+        if len(lines) > 0 && lines[0] != "" {
+            root = lines[0];
+        }
+        if len(lines) > 1 && lines[1] != "" {
+            python = lines[1];
+        }
+    }
+    let _rm: int = run_command_argv("rm", ["-f", file]);
+    return [root, python];
+}
+
+fn mt_run(tag: str, demo_rel: str, demo_expected: str, ok_names: [str], ok_progs: [str], ok_expected: [str], fail_names: [str], fail_progs: [str], fmt_rels: [str]) -> bool {
+    let env: [str] = mt_env(tag);
+    let scratch: str = env[0] + "/tests/.migtest-" + tag + "-" + mt_itoa(clock_micros());
+    let _mk: int = run_command_argv("mkdir", ["-p", scratch]);
+    let mut ctx: MtCtx = MtCtx { root: env[0], python: env[1], scratch: scratch, failures: [] };
+    let modes: [str] = ["hosted", "python"];
+    let prefixes: [str] = ["", " --python"];
+    let mut demo_outs: [str] = ["", ""];
+    let mut mi: int = 0;
+    while mi < 2 {
+        let r: MtRes = mt_forge(ctx, prefixes[mi], ["run", demo_rel]);
+        demo_outs[mi] = r.out;
+        ctx = mt_check(ctx, tag + " demo (" + modes[mi] + ")", r.rc == 0 && r.out == demo_expected, mt_detail(r));
+        mi = mi + 1;
+    }
+    ctx = mt_check(ctx, tag + " demo parity hosted == python", demo_outs[0] == demo_outs[1], "");
+    let case_path: str = scratch + "/case.fg";
+    let mut ci: int = 0;
+    while ci < len(ok_names) {
+        let _w: bool = write_file(case_path, ok_progs[ci]);
+        mi = 0;
+        while mi < 2 {
+            let r2: MtRes = mt_forge(ctx, prefixes[mi], ["run", case_path]);
+            ctx = mt_check(ctx, ok_names[ci] + " (" + modes[mi] + ")", r2.rc == 0 && r2.out == ok_expected[ci], mt_detail(r2));
+            mi = mi + 1;
+        }
+        ci = ci + 1;
+    }
+    ci = 0;
+    while ci < len(fail_names) {
+        let _w2: bool = write_file(case_path, fail_progs[ci]);
+        mi = 0;
+        while mi < 2 {
+            let r3: MtRes = mt_forge(ctx, prefixes[mi], ["run", case_path]);
+            ctx = mt_check(ctx, fail_names[ci] + " (" + modes[mi] + ")", r3.rc != 0, mt_detail(r3));
+            mi = mi + 1;
+        }
+        ci = ci + 1;
+    }
+    let mut fi: int = 0;
+    while fi < len(fmt_rels) {
+        let rf: MtRes = mt_forge(ctx, "", ["fmt", fmt_rels[fi]]);
+        ctx = mt_check(ctx, "fmt runs (" + fmt_rels[fi] + ")", rf.rc == 0, mt_trim(rf.err));
+        if rf.rc == 0 {
+            let rf2: MtRes = mt_forge(ctx, "", ["fmt", "--check", fmt_rels[fi]]);
+            ctx = mt_check(ctx, "fmt idempotent (" + fmt_rels[fi] + ")", rf2.rc == 0, mt_trim(rf2.err));
+        }
+        fi = fi + 1;
+    }
+    let emit: MtRes = mt_forge(ctx, "", ["emit", demo_rel]);
+    let c_path: str = scratch + "/" + tag + ".c";
+    let bin_path: str = scratch + "/" + tag + "_asan";
+    let _wc: bool = write_file(c_path, emit.out);
+    let cc: MtRes = mt_capture(ctx, "cc -g -fsanitize=address -o " + mt_shell_quote(bin_path) + " " + mt_shell_quote(c_path) + " -lssl -lcrypto -lm");
+    if cc.rc != 0 {
+        ctx = mt_check(ctx, "ASan build", false, "(cc err=" + mt_py_repr(mt_trunc(cc.err, 300)) + ")");
+    } else {
+        let ra: MtRes = mt_capture(ctx, mt_shell_quote(bin_path));
+        ctx = mt_check(ctx, "ASan run clean", ra.rc == 0 && ra.out == demo_expected && !mt_contains(ra.err, "ERROR"), "(rc=" + mt_itoa(ra.rc) + " out=" + mt_py_repr(ra.out) + " err=" + mt_py_repr(mt_trunc(ra.err, 300)) + ")");
+    }
+    let _clean: int = run_command_argv("rm", ["-rf", scratch]);
+    if len(ctx.failures) > 0 {
+        let mut listing: str = "[";
+        let mut i: int = 0;
+        while i < len(ctx.failures) {
+            if i > 0 {
+                listing = listing + ", ";
+            }
+            listing = listing + mt_py_repr(ctx.failures[i]);
+            i = i + 1;
+        }
+        println("FAILURES: " + mt_itoa(len(ctx.failures)) + ": " + listing + "]");
+        return false;
+    }
+    let total: int = 2 + 1 + len(ok_names) * 2 + len(fail_names) * 2 + len(fmt_rels) * 2 + 1;
+    println("ALL PASS (" + mt_itoa(total) + " checks)");
+    return true;
+}

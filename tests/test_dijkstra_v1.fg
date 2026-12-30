@@ -1,0 +1,124 @@
+// Shortest paths over graph.fg v1 (tests/test_dijkstra_v1.fg). Pure
+// Qasida in forge_lang/stdlib/dijkstra.fg: O(V^2) Dijkstra (no heap in
+// v1); WEIGHT CONVENTION: weights is a [int] parallel to the graph's
+// edge list in insertion order (weights[i] is the weight of the i-th
+// graph_add_edge call), the same weight both directions; unreachable
+// nodes get dist -1 and an empty path; errors are fail() (negative
+// weight, weight/edge count mismatch, bad start/target).
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261205/replica_libs05.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_dijkstra_v1.py (137 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_dijkstra_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_dijkstra_v1() -> bool {
+    return mt_run(
+        "dijkstra", "examples/dijkstra_demo.fg",
+        "0\n"
+        + "3\n"
+        + "1\n"
+        + "4\n"
+        + "7\n"
+        + "0\n"
+        + "2\n"
+        + "1\n"
+        + "3\n"
+        + "4\n"
+        + "-1\n"
+        + "0\n",
+        [
+        "demo graph from 0: dist 0 3 1 4 7, path to 4 is 0 2 1 3 4",
+        "indirect beats the direct edge: 0-2-1 costs 2, not 10",
+        "unreachable node: dist -1, empty path"
+    ],
+        [
+        "import \"dijkstra.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut g: Graph = graph_new();\n"
+            + "  g = graph_add_edge(g, 0, 1);\n"
+            + "  g = graph_add_edge(g, 0, 2);\n"
+            + "  g = graph_add_edge(g, 2, 1);\n"
+            + "  g = graph_add_edge(g, 1, 3);\n"
+            + "  g = graph_add_edge(g, 2, 3);\n"
+            + "  g = graph_add_edge(g, 3, 4);\n"
+            + "  let d: Dijk = dijkstra(g, [4, 1, 2, 1, 5, 3], 0, 5);\n"
+            + "  println(d.dist[1]);\n"
+            + "  println(d.dist[4]);\n"
+            + "  let p: [int] = dijkstra_path(d, 4);\n"
+            + "  println(len(p));\n"
+            + "  println(p[1]);\n"
+            + "  println(p[4]);\n"
+            + "}\n",
+        "import \"dijkstra.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut g: Graph = graph_new();\n"
+            + "  g = graph_add_edge(g, 0, 1);\n"
+            + "  g = graph_add_edge(g, 0, 2);\n"
+            + "  g = graph_add_edge(g, 2, 1);\n"
+            + "  let d: Dijk = dijkstra(g, [10, 1, 1], 0, 3);\n"
+            + "  println(d.dist[1]);\n"
+            + "  let p: [int] = dijkstra_path(d, 1);\n"
+            + "  println(len(p));\n"
+            + "  println(p[1]);\n"
+            + "}\n",
+        "import \"dijkstra.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut g: Graph = graph_new();\n"
+            + "  g = graph_add_edge(g, 0, 1);\n"
+            + "  let d: Dijk = dijkstra(g, [5], 0, 3);\n"
+            + "  println(d.dist[2]);\n"
+            + "  let p: [int] = dijkstra_path(d, 2);\n"
+            + "  println(len(p));\n"
+            + "}\n"
+    ],
+        [
+        "3\n"
+            + "7\n"
+            + "5\n"
+            + "2\n"
+            + "4\n",
+        "2\n"
+            + "3\n"
+            + "2\n",
+        "-1\n"
+            + "0\n"
+    ],
+        [
+        "weights not matching the edge count fails",
+        "negative weight fails"
+    ],
+        [
+        "import \"dijkstra.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut g: Graph = graph_new();\n"
+            + "  g = graph_add_edge(g, 0, 1);\n"
+            + "  let d: Dijk = dijkstra(g, [5, 6], 0, 2);\n"
+            + "  println(d.dist[1]);\n"
+            + "}\n",
+        "import \"dijkstra.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut g: Graph = graph_new();\n"
+            + "  g = graph_add_edge(g, 0, 1);\n"
+            + "  let d: Dijk = dijkstra(g, [-1], 0, 2);\n"
+            + "  println(d.dist[1]);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/dijkstra.fg",
+        "examples/dijkstra_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_dijkstra_v1() { return 0; }
+    return 1;
+}

@@ -7,3 +7,5 @@ __pycache__/
 bench
 fib
 *.o
+tests/.migtest-*/
+.migtest-env-*.txt

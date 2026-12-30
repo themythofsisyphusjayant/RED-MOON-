@@ -1,0 +1,111 @@
+// Roadmap #92 (sklearn-lite): seeded train/test split v1 (tests/test_split_v1.fg).
+// Pure Qasida in forge_lang/stdlib/split.fg: Fisher-Yates over the index list
+// with the rand.fg LCG, train size is floor(n * ratio), first train_n shuffled
+// indices are the train set. v1 limits: no stratification, seed must be
+// non-negative.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261204/replica_libs04.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_split_v1.py (135 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_split_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_split_v1() -> bool {
+    return mt_run(
+        "split", "examples/split_demo.fg",
+        "3\n"
+        + "7\n"
+        + "0\n"
+        + "2\n"
+        + "6\n"
+        + "4\n"
+        + "1\n"
+        + "9\n"
+        + "5\n"
+        + "8\n",
+        [
+        "seed 1, ratio 0.5 on 6 samples",
+        "ratio 0.8, seed 7 on 10 samples",
+        "same seed gives the same split"
+    ],
+        [
+        "import \"split.fg\";\n"
+            + "fn main() {\n"
+            + "  let s = split_data(6, 0.5, 1);\n"
+            + "  println(s.train_idx[0]);\n"
+            + "  println(s.train_idx[1]);\n"
+            + "  println(s.train_idx[2]);\n"
+            + "  println(s.test_idx[0]);\n"
+            + "  println(s.test_idx[1]);\n"
+            + "  println(s.test_idx[2]);\n"
+            + "}\n",
+        "import \"split.fg\";\n"
+            + "fn main() {\n"
+            + "  let s = split_data(10, 0.8, 7);\n"
+            + "  println(s.train_idx[0]);\n"
+            + "  println(s.train_idx[7]);\n"
+            + "  println(s.test_idx[0]);\n"
+            + "  println(s.test_idx[1]);\n"
+            + "}\n",
+        "import \"split.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = split_data(10, 0.7, 42);\n"
+            + "  let b = split_data(10, 0.7, 42);\n"
+            + "  println(a.train_idx[0]);\n"
+            + "  println(b.train_idx[0]);\n"
+            + "}\n"
+    ],
+        [
+        "2\n"
+            + "1\n"
+            + "4\n"
+            + "3\n"
+            + "5\n"
+            + "0\n",
+        "5\n"
+            + "2\n"
+            + "7\n"
+            + "9\n",
+        "3\n"
+            + "3\n"
+    ],
+        [
+        "ratio 0.0 fails",
+        "ratio 1.0 fails",
+        "n=1 fails"
+    ],
+        [
+        "import \"split.fg\";\n"
+            + "fn main() {\n"
+            + "  let s = split_data(10, 0.0, 42);\n"
+            + "  println(len(s.train_idx));\n"
+            + "}\n",
+        "import \"split.fg\";\n"
+            + "fn main() {\n"
+            + "  let s = split_data(10, 1.0, 42);\n"
+            + "  println(len(s.train_idx));\n"
+            + "}\n",
+        "import \"split.fg\";\n"
+            + "fn main() {\n"
+            + "  let s = split_data(1, 0.5, 42);\n"
+            + "  println(len(s.train_idx));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/split.fg",
+        "examples/split_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_split_v1() { return 0; }
+    return 1;
+}

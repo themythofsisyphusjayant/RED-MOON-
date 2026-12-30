@@ -99,6 +99,15 @@ def main():
         write(root, "tests/test_glob_v1.py",
               "import glob\n"
               "print(len(glob.glob('forge_lang/stdlib/*.fg')))\n")
+        # Converted Qasida test: discovered and planned
+        # like a .py test (execution goes through
+        # `qasida test <file.fg>` on the real repo; the
+        # fixture has no real forge.py to execute it).
+        write(root, "tests/test_delta_v1.fg",
+              'import "forge_lang/tools_qasida/'
+              'migtest_harness.fg";\n'
+              'fn test_delta_v1() -> bool { return true; }\n'
+              '# case program: import "alpha.fg";\n')
         write(root, "tests/test_tool_v1.py",
               "import os\nimport sys\n"
               "sys.path.insert(0, os.getcwd())\n"
@@ -144,6 +153,8 @@ def main():
               got["tests/test_glob_v1.py"] == "run", str(got))
         check("changed alpha skips beta test",
               got["tests/test_beta_v1.py"] == "skip", str(got))
+        check("changed alpha selects converted fg test",
+              got["tests/test_delta_v1.fg"] == "run", str(got))
         check("changed alpha skips tool test",
               got["tests/test_tool_v1.py"] == "skip", str(got))
 
@@ -169,7 +180,19 @@ def main():
             plan = plan_tests(root, changed=changed)
             check(f"changed {label} selects all",
                   all(entry["action"] == "run" for entry in plan)
-                  and len(plan) == 6, str(actions(plan)))
+                  and len(plan) == 7, str(actions(plan)))
+
+        plan = plan_tests(
+            root, changed=["tests/test_delta_v1.fg"])
+        got = actions(plan)
+        check("changed fg test selects itself only",
+              got["tests/test_delta_v1.fg"] == "run"
+              and got["tests/test_alpha_v1.py"] == "skip",
+              str(got))
+        plan = plan_tests(root, patterns=["delta"], cache={})
+        check("pattern selects converted fg test",
+              [e["test"] for e in plan]
+              == ["tests/test_delta_v1.fg"], str(plan))
 
         # Pattern filter: substring and glob forms.
         plan = plan_tests(root, patterns=["beta"], cache={})

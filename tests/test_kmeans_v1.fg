@@ -1,0 +1,122 @@
+// Roadmap #92 (sklearn-lite): k-means clustering v1
+// (tests/test_kmeans_v1.fg). Pure Qasida in
+// forge_lang/stdlib/kmeans.fg: deterministic init (first k
+// points), assign/update iterations, inertia. v1 limits: 2-D
+// points only, fixed iteration count (no convergence stop),
+// empty clusters keep their previous centroid.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261203/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_kmeans_v1.py (136 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_kmeans_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_kmeans_v1() -> bool {
+    return mt_run(
+        "kmeans", "examples/kmeans_demo.fg",
+        "1.33333\n"
+        + "1.33333\n"
+        + "8.33333\n"
+        + "8.33333\n"
+        + "0\n"
+        + "0\n"
+        + "0\n"
+        + "1\n"
+        + "1\n"
+        + "1\n"
+        + "2.66667\n",
+        [
+        "one cluster is the mean",
+        "two clusters after one iteration"
+    ],
+        [
+        "import \"kmeans.fg\";\n"
+            + "fn main() {\n"
+            + "  let pts: [Pt] = [Pt { x: 0.0, y: 0.0 }, Pt { x: 2.0, y: 0.0 }, Pt { x: 0.0, y: 2.0 }];\n"
+            + "  let m = kmeans(pts, 1, 5);\n"
+            + "  println(m.centroids[0].x);\n"
+            + "  println(m.centroids[0].y);\n"
+            + "  println(m.labels[0]);\n"
+            + "  println(m.labels[1]);\n"
+            + "  println(m.labels[2]);\n"
+            + "  println(m.inertia);\n"
+            + "}\n",
+        "import \"kmeans.fg\";\n"
+            + "fn main() {\n"
+            + "  let pts: [Pt] = [Pt { x: 1.0, y: 1.0 }, Pt { x: 1.0, y: 2.0 }, Pt { x: 2.0, y: 1.0 }, Pt { x: 8.0, y: 8.0 }, Pt { x: 8.0, y: 9.0 }, Pt { x: 9.0, y: 8.0 }];\n"
+            + "  let m = kmeans(pts, 2, 1);\n"
+            + "  println(m.centroids[0].x);\n"
+            + "  println(m.centroids[0].y);\n"
+            + "  println(m.centroids[1].x);\n"
+            + "  println(m.centroids[1].y);\n"
+            + "  println(m.labels[0]);\n"
+            + "  println(m.labels[1]);\n"
+            + "  println(m.labels[2]);\n"
+            + "  println(m.labels[3]);\n"
+            + "  println(m.labels[4]);\n"
+            + "  println(m.labels[5]);\n"
+            + "  println(m.inertia);\n"
+            + "}\n"
+    ],
+        [
+        "0.666667\n"
+            + "0.666667\n"
+            + "0\n"
+            + "0\n"
+            + "0\n"
+            + "5.33333\n",
+        "1.5\n"
+            + "1\n"
+            + "6.5\n"
+            + "6.75\n"
+            + "0\n"
+            + "1\n"
+            + "0\n"
+            + "1\n"
+            + "1\n"
+            + "1\n"
+            + "72.25\n"
+    ],
+        [
+        "k of 0 fails",
+        "more clusters than points fails",
+        "0 iterations fails"
+    ],
+        [
+        "import \"kmeans.fg\";\n"
+            + "fn main() {\n"
+            + "  let pts: [Pt] = [Pt { x: 0.0, y: 0.0 }];\n"
+            + "  let m = kmeans(pts, 0, 1);\n"
+            + "  println(m.inertia);\n"
+            + "}\n",
+        "import \"kmeans.fg\";\n"
+            + "fn main() {\n"
+            + "  let pts: [Pt] = [Pt { x: 0.0, y: 0.0 }];\n"
+            + "  let m = kmeans(pts, 2, 1);\n"
+            + "  println(m.inertia);\n"
+            + "}\n",
+        "import \"kmeans.fg\";\n"
+            + "fn main() {\n"
+            + "  let pts: [Pt] = [Pt { x: 0.0, y: 0.0 }];\n"
+            + "  let m = kmeans(pts, 1, 0);\n"
+            + "  println(m.inertia);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/kmeans.fg",
+        "examples/kmeans_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_kmeans_v1() { return 0; }
+    return 1;
+}

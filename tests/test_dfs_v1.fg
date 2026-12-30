@@ -1,0 +1,121 @@
+// Depth-first traversal over graph.fg v1 (tests/test_dfs_v1.fg). Pure
+// Qasida in forge_lang/stdlib/dfs.fg: ITERATIVE with an explicit stack
+// (no recursion, so deep graphs cannot overflow the call stack);
+// visited is marked when a node is popped, neighbours are pushed in
+// reverse edge order so the visit order is deterministic; edges are
+// followed in both directions like bfs.fg. v1 limits: order only, no
+// discovery/finish times.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261205/replica_libs05.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_dfs_v1.py (137 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_dfs_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_dfs_v1() -> bool {
+    return mt_run(
+        "dfs", "examples/dfs_demo.fg",
+        "0\n"
+        + "1\n"
+        + "3\n"
+        + "2\n"
+        + "4\n"
+        + "4\n"
+        + "3\n"
+        + "1\n"
+        + "0\n"
+        + "2\n",
+        [
+        "demo graph from 0: 0 1 3 2 4",
+        "demo graph from 4: 4 3 1 0 2",
+        "one node alone"
+    ],
+        [
+        "import \"dfs.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut g: Graph = graph_new();\n"
+            + "  g = graph_add_edge(g, 0, 1);\n"
+            + "  g = graph_add_edge(g, 0, 2);\n"
+            + "  g = graph_add_edge(g, 1, 3);\n"
+            + "  g = graph_add_edge(g, 2, 3);\n"
+            + "  g = graph_add_edge(g, 3, 4);\n"
+            + "  let o: [int] = dfs_order(g, 0, 5);\n"
+            + "  println(o[0]);\n"
+            + "  println(o[1]);\n"
+            + "  println(o[2]);\n"
+            + "  println(o[3]);\n"
+            + "  println(o[4]);\n"
+            + "}\n",
+        "import \"dfs.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut g: Graph = graph_new();\n"
+            + "  g = graph_add_edge(g, 0, 1);\n"
+            + "  g = graph_add_edge(g, 0, 2);\n"
+            + "  g = graph_add_edge(g, 1, 3);\n"
+            + "  g = graph_add_edge(g, 2, 3);\n"
+            + "  g = graph_add_edge(g, 3, 4);\n"
+            + "  let o: [int] = dfs_order(g, 4, 5);\n"
+            + "  println(o[0]);\n"
+            + "  println(o[1]);\n"
+            + "  println(o[2]);\n"
+            + "  println(o[3]);\n"
+            + "  println(o[4]);\n"
+            + "}\n",
+        "import \"dfs.fg\";\n"
+            + "fn main() {\n"
+            + "  let g: Graph = graph_new();\n"
+            + "  let o: [int] = dfs_order(g, 0, 1);\n"
+            + "  println(len(o));\n"
+            + "  println(o[0]);\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "1\n"
+            + "3\n"
+            + "2\n"
+            + "4\n",
+        "4\n"
+            + "3\n"
+            + "1\n"
+            + "0\n"
+            + "2\n",
+        "1\n"
+            + "0\n"
+    ],
+        [
+        "start -1 fails",
+        "n=0 fails"
+    ],
+        [
+        "import \"dfs.fg\";\n"
+            + "fn main() {\n"
+            + "  let g: Graph = graph_new();\n"
+            + "  let o: [int] = dfs_order(g, -1, 1);\n"
+            + "  println(len(o));\n"
+            + "}\n",
+        "import \"dfs.fg\";\n"
+            + "fn main() {\n"
+            + "  let g: Graph = graph_new();\n"
+            + "  let o: [int] = dfs_order(g, 0, 0);\n"
+            + "  println(len(o));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/dfs.fg",
+        "examples/dfs_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_dfs_v1() { return 0; }
+    return 1;
+}

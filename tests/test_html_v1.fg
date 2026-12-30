@@ -1,0 +1,90 @@
+// HTML escaping/unescaping and tag building v1
+// (tests/test_html_v1.fg). Pure Qasida in forge_lang/stdlib/html.fg:
+// escape covers & < > " ', unescape reverses exactly those five
+// entities (unknown entities pass through untouched), tag builders
+// take flat key/value attr pairs. Split with htmlparse.fg, which
+// owns parsing; html.fg never parses. v1 limits: no void-element
+// list, attr values are escaped on build.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261206/replica_libs06.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_html_v1.py (138 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_html_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_html_v1() -> bool {
+    return mt_run(
+        "html", "examples/html_demo.fg",
+        "&lt;a href=&quot;x&quot;&gt;Tom &amp; &#x27;Jerry&#x27;&lt;/a&gt;\n"
+        + "<a href=\"x\">Tom & 'Jerry'</a>\n"
+        + "<p>Hello</p>\n"
+        + "<a href=\"https://example.com\" class=\"x\">link</a>\n"
+        + "<!-- note -->\n",
+        [
+        "escape of plain text is identity; unknown entities pass through",
+        "empty attrs and empty content",
+        "unescape of all five entities"
+    ],
+        [
+        "import \"html.fg\";\n"
+            + "fn main() {\n"
+            + "  println(html_escape(\"\"));\n"
+            + "  println(html_escape(\"abc\"));\n"
+            + "  println(html_unescape(\"no entities\"));\n"
+            + "  println(html_unescape(\"&foo;\"));\n"
+            + "  println(html_unescape(\"&amp\"));\n"
+            + "}\n",
+        "import \"html.fg\";\n"
+            + "fn main() {\n"
+            + "  println(html_tag_attrs(\"br\", [], \"\"));\n"
+            + "  println(html_tag(\"span\", \"\"));\n"
+            + "  println(html_comment(\"\"));\n"
+            + "}\n",
+        "import \"html.fg\";\n"
+            + "fn main() {\n"
+            + "  println(html_unescape(\"&lt;&gt;&amp;&quot;&#x27;\"));\n"
+            + "}\n"
+    ],
+        [
+        "\n"
+            + "abc\n"
+            + "no entities\n"
+            + "&foo;\n"
+            + "&amp\n",
+        "<br></br>\n"
+            + "<span></span>\n"
+            + "<!--  -->\n",
+        "<>&\"'\n"
+    ],
+        [
+        "odd attr list fails",
+        "three-element attr list fails"
+    ],
+        [
+        "import \"html.fg\";\n"
+            + "fn main() {\n"
+            + "  println(html_tag_attrs(\"a\", [\"href\"], \"x\"));\n"
+            + "}\n",
+        "import \"html.fg\";\n"
+            + "fn main() {\n"
+            + "  println(html_tag_attrs(\"a\", [\"a\", \"b\", \"c\"], \"x\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/html.fg",
+        "examples/html_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_html_v1() { return 0; }
+    return 1;
+}

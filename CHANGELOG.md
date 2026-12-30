@@ -8,6 +8,31 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The largest safe batch of individual test files
+  is now Qasida-only: 36 stdlib tests (urlparse,
+  kdtree, html, functools, colorsys, trie,
+  stringio, operator, ical, heapq, dijkstra, dfs,
+  dectree, cache, bisect, sha256, naivebayes,
+  matrix, kmeans, itertools, impute, eigen,
+  clitable, bytesio, btree, bfs, split, scaler,
+  roc, pca, logreg, linreg, confusion, choice,
+  shuffle, crossval) move from
+  `tests/test_<name>_v1.py` (4,904 Python lines,
+  deleted, no launcher) to
+  `tests/test_<name>_v1.fg` data files run by the
+  shared Qasida harness
+  `forge_lang/tools_qasida/migtest_harness.fg`,
+  with the same demo/OK/FAIL cases, expected
+  outputs, both-compiler runs, fmt checks, and
+  ASan demo check (668 checks). The selective
+  runner discovers and runs `tests/test_*.fg`
+  through `qasida test`, and its core list now
+  names the .fg test runners. Systems/network/
+  timing/safety-adjacent template tests are left
+  for their own slices. Limits and the
+  tools-in-core follow-up are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - The remaining test harness runners are now
   implemented in Qasida: `tests/lsp_smoke.py` (267
   to 51 launcher lines;

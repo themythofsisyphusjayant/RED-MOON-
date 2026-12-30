@@ -1,0 +1,114 @@
+// Fragment-aware URL parsing v1 (tests/test_urlparse_v1.fg). Pure
+// Qasida in forge_lang/stdlib/urlparse.fg: builds on url.fg (which
+// owns scheme/host/port/path/query parsing, build, encode and
+// decode without fragments) and adds the fragment, query pairs as
+// a flat [key, value, ...] list, and query-string encoding from
+// pairs. v1 limits: query values must not contain '=' (split takes
+// the first segment), no userinfo.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261206/replica_libs06.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_urlparse_v1.py (138 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_urlparse_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_urlparse_v1() -> bool {
+    return mt_run(
+        "urlparse", "examples/urlparse_demo.fg",
+        "https\n"
+        + "example.com\n"
+        + "8080\n"
+        + "/a/b\n"
+        + "x=1&y=hello%20world\n"
+        + "sec-2\n"
+        + "4\n"
+        + "hello%20world\n"
+        + "hello world\n"
+        + "q=a%20b&n=2\n"
+        + "https://example.com:8080/a/b?x=1&y=hello%20world#sec-2\n",
+        [
+        "no fragment, no port, round-trip build",
+        "no query or fragment at all",
+        "empty query string encodes empty; bare keys get empty values"
+    ],
+        [
+        "import \"urlparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let p: UrlParts = up_parse(\"http://x.test/p?q=1\");\n"
+            + "  println(p.scheme);\n"
+            + "  println(p.host);\n"
+            + "  println(p.port);\n"
+            + "  println(p.path);\n"
+            + "  println(p.query);\n"
+            + "  println(up_fragment(p));\n"
+            + "  println(up_build(p));\n"
+            + "}\n",
+        "import \"urlparse.fg\";\n"
+            + "fn main() {\n"
+            + "  let p: UrlParts = up_parse(\"https://h.test/a/b\");\n"
+            + "  println(p.scheme);\n"
+            + "  println(p.host);\n"
+            + "  println(p.port);\n"
+            + "  println(p.path);\n"
+            + "  println(len(up_query_pairs(p.query)));\n"
+            + "  println(up_build(p));\n"
+            + "}\n",
+        "import \"urlparse.fg\";\n"
+            + "fn main() {\n"
+            + "  println(len(up_encode_query([])));\n"
+            + "  println(len(up_query_pairs(\"k=\")));\n"
+            + "  println(up_query_get(up_query_pairs(\"k=\"), \"k\"));\n"
+            + "  println(len(up_query_pairs(\"flag\")));\n"
+            + "}\n"
+    ],
+        [
+        "http\n"
+            + "x.test\n"
+            + "0\n"
+            + "/p\n"
+            + "q=1\n"
+            + "\n"
+            + "http://x.test/p?q=1\n",
+        "https\n"
+            + "h.test\n"
+            + "0\n"
+            + "/a/b\n"
+            + "0\n"
+            + "https://h.test/a/b\n",
+        "0\n"
+            + "2\n"
+            + "\n"
+            + "2\n"
+    ],
+        [
+        "odd pair list fails to encode",
+        "three-element pair list fails to encode"
+    ],
+        [
+        "import \"urlparse.fg\";\n"
+            + "fn main() {\n"
+            + "  println(up_encode_query([\"only\"]));\n"
+            + "}\n",
+        "import \"urlparse.fg\";\n"
+            + "fn main() {\n"
+            + "  println(up_encode_query([\"a\", \"b\", \"c\"]));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/urlparse.fg",
+        "examples/urlparse_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_urlparse_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,113 @@
+// In-memory byte buffer v1 (tests/test_bytesio_v1.fg). Pure Qasida in
+// forge_lang/stdlib/bytesio.fg: bytes are [int] 0..255, write inserts
+// at the cursor, read(n) clamps at the end, seek/truncate mirror
+// stringio.fg. v1 limits: no readinto / no file backing (see
+// binio.fg for files).
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261206/replica_libs06.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_bytesio_v1.py (136 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_bytesio_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_bytesio_v1() -> bool {
+    return mt_run(
+        "bytesio", "examples/bytesio_demo.fg",
+        "3\n"
+        + "72\n"
+        + "105\n"
+        + "33\n"
+        + "3\n"
+        + "2\n"
+        + "72\n"
+        + "105\n"
+        + "2\n"
+        + "1\n"
+        + "33\n"
+        + "3\n"
+        + "1\n"
+        + "72\n",
+        [
+        "write at a seeked position inserts",
+        "read past the end clamps, then reads empty",
+        "truncate to zero empties the buffer"
+    ],
+        [
+        "import \"bytesio.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut b: Bio = bio_new();\n"
+            + "  b = bio_write(b, [1, 2, 3]);\n"
+            + "  b = bio_seek(b, 1);\n"
+            + "  b = bio_write(b, [9]);\n"
+            + "  println(len(bio_getvalue(b)));\n"
+            + "  println(bio_getvalue(b)[1]);\n"
+            + "  println(bio_tell(b));\n"
+            + "}\n",
+        "import \"bytesio.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut b: Bio = bio_new();\n"
+            + "  b = bio_write(b, [10, 20]);\n"
+            + "  b = bio_seek(b, 0);\n"
+            + "  let r1: BioRead = bio_read(b, 5);\n"
+            + "  println(len(r1.bytes));\n"
+            + "  println(bio_tell(r1.bio));\n"
+            + "  let r2: BioRead = bio_read(r1.bio, 1);\n"
+            + "  println(len(r2.bytes));\n"
+            + "  println(bio_tell(r2.bio));\n"
+            + "}\n",
+        "import \"bytesio.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut b: Bio = bio_new();\n"
+            + "  b = bio_write(b, [7, 8]);\n"
+            + "  b = bio_truncate(b, 0);\n"
+            + "  println(len(bio_getvalue(b)));\n"
+            + "  println(bio_tell(b));\n"
+            + "}\n"
+    ],
+        [
+        "4\n"
+            + "9\n"
+            + "2\n",
+        "2\n"
+            + "2\n"
+            + "0\n"
+            + "2\n",
+        "0\n"
+            + "0\n"
+    ],
+        [
+        "byte 256 fails",
+        "negative read fails"
+    ],
+        [
+        "import \"bytesio.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut b: Bio = bio_new();\n"
+            + "  b = bio_write(b, [256]);\n"
+            + "  println(len(bio_getvalue(b)));\n"
+            + "}\n",
+        "import \"bytesio.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut b: Bio = bio_new();\n"
+            + "  let r: BioRead = bio_read(b, 0 - 1);\n"
+            + "  println(len(r.bytes));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/bytesio.fg",
+        "examples/bytesio_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_bytesio_v1() { return 0; }
+    return 1;
+}

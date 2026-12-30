@@ -1,0 +1,109 @@
+// Binary search on sorted arrays v1 (tests/test_bisect_v1.fg). Pure
+// Qasida in forge_lang/stdlib/bisect.fg: bisect_left/right and
+// insort for [int] and [str]. Qasida has no < on strings, so the str
+// variants compare with a printable-ASCII rank table (bi_rank /
+// bi_cmp_str). v1 limits: ASCII strings only, caller keeps the
+// array sorted, insort inserts after equal elements.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261206/replica_libs06.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_bisect_v1.py (137 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_bisect_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_bisect_v1() -> bool {
+    return mt_run(
+        "bisect", "examples/bisect_demo.fg",
+        "2\n"
+        + "3\n"
+        + "3\n"
+        + "0\n"
+        + "5\n"
+        + "6\n"
+        + "6\n"
+        + "1\n"
+        + "2\n"
+        + "1\n"
+        + "4\n"
+        + "blueberry\n",
+        [
+        "empty array: both ends are 0, insort builds one element",
+        "duplicates: left is 0, right is past all of them",
+        "str: before, after, and between"
+    ],
+        [
+        "import \"bisect.fg\";\n"
+            + "fn main() {\n"
+            + "  let xs: [int] = [];\n"
+            + "  println(bi_left_int(xs, 5));\n"
+            + "  println(bi_right_int(xs, 5));\n"
+            + "  let ins: [int] = bi_insort_int(xs, 5);\n"
+            + "  println(len(ins));\n"
+            + "  println(ins[0]);\n"
+            + "}\n",
+        "import \"bisect.fg\";\n"
+            + "fn main() {\n"
+            + "  let xs: [int] = [2, 2, 2];\n"
+            + "  println(bi_left_int(xs, 2));\n"
+            + "  println(bi_right_int(xs, 2));\n"
+            + "  let ins: [int] = bi_insort_int(xs, 2);\n"
+            + "  println(len(ins));\n"
+            + "  println(ins[3]);\n"
+            + "}\n",
+        "import \"bisect.fg\";\n"
+            + "fn main() {\n"
+            + "  let ws: [str] = [\"b\", \"d\"];\n"
+            + "  println(bi_left_str(ws, \"a\"));\n"
+            + "  println(bi_right_str(ws, \"z\"));\n"
+            + "  println(bi_left_str(ws, \"c\"));\n"
+            + "  let ins: [str] = bi_insort_str(ws, \"c\");\n"
+            + "  println(ins[1]);\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "0\n"
+            + "1\n"
+            + "5\n",
+        "0\n"
+            + "3\n"
+            + "4\n"
+            + "2\n",
+        "0\n"
+            + "2\n"
+            + "1\n"
+            + "c\n"
+    ],
+        [
+        "int search over a str array is a type error",
+        "str insort into an int array is a type error"
+    ],
+        [
+        "import \"bisect.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bi_left_int([\"a\"], 1));\n"
+            + "}\n",
+        "import \"bisect.fg\";\n"
+            + "fn main() {\n"
+            + "  let ins: [str] = bi_insort_str([1], \"x\");\n"
+            + "  println(len(ins));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/bisect.fg",
+        "examples/bisect_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_bisect_v1() { return 0; }
+    return 1;
+}

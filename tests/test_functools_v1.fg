@@ -1,0 +1,135 @@
+// Function helpers v1 (tests/test_functools_v1.fg). Pure Qasida in
+// forge_lang/stdlib/functools.fg: identity / const (fixed int
+// argument: the fully generic const cannot infer its second type
+// parameter) / flip / partial over binary int fns / pipe. compose.fg
+// already owns compose/compose3, so functools does not re-implement
+// them; pipe is the reversed-order twin (g after f). v1 limits: no
+// partial over non-int fns, no currying.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261206/replica_libs06.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_functools_v1.py (138 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_functools_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_functools_v1() -> bool {
+    return mt_run(
+        "functools", "examples/functools_demo.fg",
+        "7\n"
+        + "hi\n"
+        + "42\n"
+        + "7\n"
+        + "15\n"
+        + "12\n"
+        + "11\n",
+        [
+        "partial add 100, flipped sub, double pipe",
+        "const str, identity str, str pipe shout then len",
+        "flipped concat, partial with a negative"
+    ],
+        [
+        "import \"functools.fg\";\n"
+            + "fn inc(x: int) -> int { return x + 1; }\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn add2(a: int, b: int) -> int { return a + b; }\n"
+            + "fn sub2(a: int, b: int) -> int { return a - b; }\n"
+            + "fn shout(s: str) -> str { return s + \"!\"; }\n"
+            + "fn slen(s: str) -> int { return len(s); }\n"
+            + "fn cat2(a: str, b: str) -> str { return a + b; }\n"
+            + "fn main() {\n"
+            + "  let add100 = ft_partial_int(add2, 100);\n"
+            + "  println(add100(23));\n"
+            + "  let f = ft_flip(sub2);\n"
+            + "  println(f(1, 10));\n"
+            + "  let dd = ft_pipe(dbl, dbl);\n"
+            + "  println(dd(3));\n"
+            + "  println(ft_identity(0));\n"
+            + "}\n",
+        "import \"functools.fg\";\n"
+            + "fn inc(x: int) -> int { return x + 1; }\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn add2(a: int, b: int) -> int { return a + b; }\n"
+            + "fn sub2(a: int, b: int) -> int { return a - b; }\n"
+            + "fn shout(s: str) -> str { return s + \"!\"; }\n"
+            + "fn slen(s: str) -> int { return len(s); }\n"
+            + "fn cat2(a: str, b: str) -> str { return a + b; }\n"
+            + "fn main() {\n"
+            + "  let c = ft_const(\"x\");\n"
+            + "  println(c(7));\n"
+            + "  println(ft_identity(\"abc\"));\n"
+            + "  let p = ft_pipe(shout, slen);\n"
+            + "  println(p(\"hey\"));\n"
+            + "}\n",
+        "import \"functools.fg\";\n"
+            + "fn inc(x: int) -> int { return x + 1; }\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn add2(a: int, b: int) -> int { return a + b; }\n"
+            + "fn sub2(a: int, b: int) -> int { return a - b; }\n"
+            + "fn shout(s: str) -> str { return s + \"!\"; }\n"
+            + "fn slen(s: str) -> int { return len(s); }\n"
+            + "fn cat2(a: str, b: str) -> str { return a + b; }\n"
+            + "fn main() {\n"
+            + "  let fc = ft_flip(cat2);\n"
+            + "  println(fc(\"ab\", \"cd\"));\n"
+            + "  let addneg = ft_partial_int(add2, 0 - 5);\n"
+            + "  println(addneg(5));\n"
+            + "}\n"
+    ],
+        [
+        "123\n"
+            + "9\n"
+            + "12\n"
+            + "0\n",
+        "x\n"
+            + "abc\n"
+            + "4\n",
+        "cdab\n"
+            + "0\n"
+    ],
+        [
+        "identity with two args is a type error",
+        "flip of a unary fn is a type error"
+    ],
+        [
+        "import \"functools.fg\";\n"
+            + "fn inc(x: int) -> int { return x + 1; }\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn add2(a: int, b: int) -> int { return a + b; }\n"
+            + "fn sub2(a: int, b: int) -> int { return a - b; }\n"
+            + "fn shout(s: str) -> str { return s + \"!\"; }\n"
+            + "fn slen(s: str) -> int { return len(s); }\n"
+            + "fn cat2(a: str, b: str) -> str { return a + b; }\n"
+            + "fn main() {\n"
+            + "  println(ft_identity(1, 2));\n"
+            + "}\n",
+        "import \"functools.fg\";\n"
+            + "fn inc(x: int) -> int { return x + 1; }\n"
+            + "fn dbl(x: int) -> int { return x * 2; }\n"
+            + "fn add2(a: int, b: int) -> int { return a + b; }\n"
+            + "fn sub2(a: int, b: int) -> int { return a - b; }\n"
+            + "fn shout(s: str) -> str { return s + \"!\"; }\n"
+            + "fn slen(s: str) -> int { return len(s); }\n"
+            + "fn cat2(a: str, b: str) -> str { return a + b; }\n"
+            + "fn main() {\n"
+            + "  let f = ft_flip(inc);\n"
+            + "  println(f(1, 2));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/functools.fg",
+        "examples/functools_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_functools_v1() { return 0; }
+    return 1;
+}

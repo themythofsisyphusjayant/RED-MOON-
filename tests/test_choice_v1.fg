@@ -1,0 +1,84 @@
+// Roadmap #5 remainder: seeded random choice v1 (tests/test_choice_v1.fg).
+// Pure Qasida in forge_lang/stdlib/choice.fg: one LCG draw from rand.fg
+// (rand_next) modulo the array length; choice_index exposes the raw
+// index. v1 limits: one draw per call (the caller threads the seed),
+// no choice without replacement.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261205/replica_libs05.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_choice_v1.py (135 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_choice_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_choice_v1() -> bool {
+    return mt_run(
+        "choice", "examples/choice_demo.fg",
+        "50\n"
+        + "10\n"
+        + "red\n"
+        + "1.5\n"
+        + "0\n",
+        [
+        "seed 7 picks index 4 of 5 ints, index 3 of 4 strs, index 1 of 2 floats",
+        "seed 0 picks the first int and index 5 of 10",
+        "same seed gives the same pick"
+    ],
+        [
+        "import \"choice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(choice_int([10, 20, 30, 40, 50], 7));\n"
+            + "  println(choice_str([\"a\", \"b\", \"c\", \"d\"], 7));\n"
+            + "  println(choice_float([1.5, 2.5], 7));\n"
+            + "}\n",
+        "import \"choice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(choice_int([9, 8, 7], 0));\n"
+            + "  println(choice_index(10, 0));\n"
+            + "}\n",
+        "import \"choice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(choice_int([1, 2, 3, 4], 99));\n"
+            + "  println(choice_int([1, 2, 3, 4], 99));\n"
+            + "}\n"
+    ],
+        [
+        "50\n"
+            + "d\n"
+            + "2.5\n",
+        "9\n"
+            + "5\n",
+        "3\n"
+            + "3\n"
+    ],
+        [
+        "empty array fails",
+        "negative seed fails"
+    ],
+        [
+        "import \"choice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(choice_int([], 1));\n"
+            + "}\n",
+        "import \"choice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(choice_int([1, 2], -1));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/choice.fg",
+        "examples/choice_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_choice_v1() { return 0; }
+    return 1;
+}

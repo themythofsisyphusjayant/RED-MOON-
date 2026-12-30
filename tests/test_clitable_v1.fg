@@ -1,0 +1,99 @@
+// Roadmap #116: aligned tables for terminals v1 (tests/test_clitable_v1.fg).
+// Pure Qasida in forge_lang/stdlib/clitable.fg: auto-sized column widths
+// (max cell/header length per column) plus a full-table render returning
+// the lines; the row/separator drawing delegates to cli-table.fg
+// (table_row / table_sep), which keeps caller-owned widths only.
+// v1 limits: no per-column alignment choice (left only), no wrapping.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261205/replica_libs05.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_clitable_v1.py (136 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_clitable_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_clitable_v1() -> bool {
+    return mt_run(
+        "clitable", "examples/clitable_demo.fg",
+        "+-----------+-----+\n"
+        + "| name      | age |\n"
+        + "+-----------+-----+\n"
+        + "| amy       | 31  |\n"
+        + "| bob       | 4   |\n"
+        + "| charlotte | 102 |\n"
+        + "+-----------+-----+\n",
+        [
+        "demo table widths are 9 and 3, 7 lines",
+        "one column, one row",
+        "a long header sets the width"
+    ],
+        [
+        "import \"clitable.fg\";\n"
+            + "fn main() {\n"
+            + "  let w: [int] = ct_widths([\"name\", \"age\"], [\"amy\", \"31\", \"bob\", \"4\", \"charlotte\", \"102\"], 3, 2);\n"
+            + "  println(w[0]);\n"
+            + "  println(w[1]);\n"
+            + "  let lines: [str] = ct_render([\"name\", \"age\"], [\"amy\", \"31\", \"bob\", \"4\", \"charlotte\", \"102\"], 3, 2);\n"
+            + "  println(len(lines));\n"
+            + "  println(lines[0]);\n"
+            + "  println(lines[1]);\n"
+            + "}\n",
+        "import \"clitable.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = ct_render([\"x\"], [\"hello\"], 1, 1);\n"
+            + "  println(lines[0]);\n"
+            + "  println(lines[1]);\n"
+            + "  println(lines[3]);\n"
+            + "}\n",
+        "import \"clitable.fg\";\n"
+            + "fn main() {\n"
+            + "  let w: [int] = ct_widths([\"longheader\", \"b\"], [\"x\", \"yy\"], 1, 2);\n"
+            + "  println(w[0]);\n"
+            + "  println(w[1]);\n"
+            + "}\n"
+    ],
+        [
+        "9\n"
+            + "3\n"
+            + "7\n"
+            + "+-----------+-----+\n"
+            + "| name      | age |\n",
+        "+-------+\n"
+            + "| x     |\n"
+            + "| hello |\n",
+        "10\n"
+            + "2\n"
+    ],
+        [
+        "headers not matching ncols fails",
+        "rows not nrows * ncols fails"
+    ],
+        [
+        "import \"clitable.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = ct_render([\"a\", \"b\"], [\"x\"], 1, 1);\n"
+            + "  println(len(lines));\n"
+            + "}\n",
+        "import \"clitable.fg\";\n"
+            + "fn main() {\n"
+            + "  let lines: [str] = ct_render([\"a\"], [\"x\", \"y\"], 1, 1);\n"
+            + "  println(len(lines));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/clitable.fg",
+        "examples/clitable_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_clitable_v1() { return 0; }
+    return 1;
+}

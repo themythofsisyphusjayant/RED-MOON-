@@ -1,0 +1,102 @@
+// Roadmap #92 (sklearn-lite): confusion matrix v1 (tests/test_confusion_v1.fg).
+// Pure Qasida in forge_lang/stdlib/confusion.fg: binary confusion matrix plus
+// precision, recall, F1 and accuracy. Precision, recall and F1 return 0.0 on
+// a zero denominator instead of failing. v1 limits: binary labels only, no
+// multi-class matrix.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261204/replica_libs04.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_confusion_v1.py (135 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_confusion_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_confusion_v1() -> bool {
+    return mt_run(
+        "confusion", "examples/confusion_demo.fg",
+        "2\n"
+        + "1\n"
+        + "2\n"
+        + "1\n"
+        + "0.666667\n"
+        + "0.666667\n"
+        + "0.666667\n"
+        + "0.666667\n",
+        [
+        "all correct is a perfect score",
+        "all wrong is a zero score",
+        "demo counts"
+    ],
+        [
+        "import \"confusion.fg\";\n"
+            + "fn main() {\n"
+            + "  let c = confusion_matrix([1, 0, 1], [1, 0, 1]);\n"
+            + "  println(confusion_precision(c));\n"
+            + "  println(confusion_recall(c));\n"
+            + "  println(confusion_f1(c));\n"
+            + "  println(confusion_accuracy(c));\n"
+            + "}\n",
+        "import \"confusion.fg\";\n"
+            + "fn main() {\n"
+            + "  let c = confusion_matrix([1, 0], [0, 1]);\n"
+            + "  println(confusion_precision(c));\n"
+            + "  println(confusion_recall(c));\n"
+            + "  println(confusion_f1(c));\n"
+            + "  println(confusion_accuracy(c));\n"
+            + "}\n",
+        "import \"confusion.fg\";\n"
+            + "fn main() {\n"
+            + "  let c = confusion_matrix([1, 0, 1, 1, 0, 0], [1, 0, 0, 1, 0, 1]);\n"
+            + "  println(c.tp);\n"
+            + "  println(c.fp);\n"
+            + "  println(c.tn);\n"
+            + "  println(c.fneg);\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "1\n"
+            + "1\n"
+            + "1\n",
+        "0\n"
+            + "0\n"
+            + "0\n"
+            + "0\n",
+        "2\n"
+            + "1\n"
+            + "2\n"
+            + "1\n"
+    ],
+        [
+        "length mismatch fails",
+        "label 2 fails"
+    ],
+        [
+        "import \"confusion.fg\";\n"
+            + "fn main() {\n"
+            + "  let c = confusion_matrix([1, 0], [1]);\n"
+            + "  println(c.tp);\n"
+            + "}\n",
+        "import \"confusion.fg\";\n"
+            + "fn main() {\n"
+            + "  let c = confusion_matrix([2, 0], [1, 0]);\n"
+            + "  println(c.tp);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/confusion.fg",
+        "examples/confusion_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_confusion_v1() { return 0; }
+    return 1;
+}

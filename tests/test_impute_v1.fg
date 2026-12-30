@@ -1,0 +1,108 @@
+// Roadmap #92 (sklearn-lite): mean/median imputation v1 (tests/test_impute_v1.fg).
+// Pure Qasida in forge_lang/stdlib/impute.fg: the caller passes the missing-
+// value sentinel (the demo uses -9999.0); a column that is entirely missing
+// is left as the sentinel; the median of an even count is the mean of the
+// two middle values. v1 limits: no k-nearest imputation, no per-column
+// sentinels.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261204/replica_libs04.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_impute_v1.py (136 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_impute_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_impute_v1() -> bool {
+    return mt_run(
+        "impute", "examples/impute_demo.fg",
+        "1\n"
+        + "6\n"
+        + "2\n"
+        + "4\n"
+        + "100\n"
+        + "6\n"
+        + "34.3333\n"
+        + "8\n"
+        + "1\n"
+        + "6\n"
+        + "2\n"
+        + "4\n"
+        + "100\n"
+        + "6\n"
+        + "2\n"
+        + "8\n",
+        [
+        "no missing values leaves the data unchanged",
+        "an all-missing column stays the sentinel",
+        "median of an even count is the mean of the middles"
+    ],
+        [
+        "import \"impute.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = impute_mean([1.0, 2.0, 3.0, 4.0], 2, 2, -9999.0);\n"
+            + "  println(a[0]);\n"
+            + "  println(a[1]);\n"
+            + "  println(a[2]);\n"
+            + "  println(a[3]);\n"
+            + "}\n",
+        "import \"impute.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = impute_mean([-9999.0, 1.0, -9999.0, 2.0], 2, 2, -9999.0);\n"
+            + "  println(a[0]);\n"
+            + "  println(a[1]);\n"
+            + "  println(a[2]);\n"
+            + "  println(a[3]);\n"
+            + "}\n",
+        "import \"impute.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = impute_mean([1.0, -9999.0, 3.0, 4.0, 5.0, 6.0], 3, 2, -9999.0);\n"
+            + "  let b = impute_median([1.0, -9999.0, 3.0, 4.0, 5.0, 6.0], 3, 2, -9999.0);\n"
+            + "  println(a[1]);\n"
+            + "  println(b[1]);\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "2\n"
+            + "3\n"
+            + "4\n",
+        "-9999\n"
+            + "1\n"
+            + "-9999\n"
+            + "2\n",
+        "5\n"
+            + "5\n"
+    ],
+        [
+        "data length mismatch fails",
+        "0 rows fails"
+    ],
+        [
+        "import \"impute.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = impute_mean([1.0, 2.0], 2, 2, -9999.0);\n"
+            + "  println(a[0]);\n"
+            + "}\n",
+        "import \"impute.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = impute_median([1.0, 2.0], 0, 2, -9999.0);\n"
+            + "  println(a[0]);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/impute.fg",
+        "examples/impute_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_impute_v1() { return 0; }
+    return 1;
+}

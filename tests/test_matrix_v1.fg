@@ -1,0 +1,108 @@
+// Roadmap #8: dense matrix linalg v1 (tests/test_matrix_v1.fg). Pure Qasida in
+// forge_lang/stdlib/matrix.fg, built on tensor.fg (flat row-major Tensor):
+// add, mul and transpose delegate to tensor.fg; det 2x2/3x3 and inverse 2x2
+// are implemented here. v1 limits: 2x2 inverse only, no LU/QR; the demo
+// imports the stdlib file by relative path because the legacy
+// examples/matrix.fg program shadows a bare import from examples/.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261204/replica_libs04.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_matrix_v1.py (136 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_matrix_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_matrix_v1() -> bool {
+    return mt_run(
+        "matrix", "examples/matrix_demo.fg",
+        "6\n"
+        + "12\n"
+        + "19\n"
+        + "50\n"
+        + "3\n"
+        + "-2\n"
+        + "1\n"
+        + "-2\n"
+        + "1\n"
+        + "1.5\n"
+        + "-0.5\n",
+        [
+        "identity times A is A",
+        "singular 3x3 has det 0",
+        "transpose twice is the identity"
+    ],
+        [
+        "import \"matrix.fg\";\n"
+            + "fn main() {\n"
+            + "  let i = matrix_new(2, 2, [1.0, 0.0, 0.0, 1.0]);\n"
+            + "  let a = matrix_new(2, 2, [2.0, 3.0, 4.0, 5.0]);\n"
+            + "  let m = matrix_mul(i, a);\n"
+            + "  println(m.data[0]);\n"
+            + "  println(m.data[1]);\n"
+            + "  println(m.data[2]);\n"
+            + "  println(m.data[3]);\n"
+            + "  println(matrix_det2(i));\n"
+            + "}\n",
+        "import \"matrix.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = matrix_new(3, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);\n"
+            + "  println(matrix_det3(a));\n"
+            + "}\n",
+        "import \"matrix.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = matrix_new(2, 2, [1.0, 2.0, 3.0, 4.0]);\n"
+            + "  let t = matrix_transpose(matrix_transpose(a));\n"
+            + "  println(t.data[1]);\n"
+            + "}\n"
+    ],
+        [
+        "2\n"
+            + "3\n"
+            + "4\n"
+            + "5\n"
+            + "1\n",
+        "0\n",
+        "2\n"
+    ],
+        [
+        "det2 on a 3x3 fails",
+        "inverse of a singular matrix fails",
+        "add with mismatched shapes fails"
+    ],
+        [
+        "import \"matrix.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = matrix_new(3, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);\n"
+            + "  println(matrix_det2(a));\n"
+            + "}\n",
+        "import \"matrix.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = matrix_new(2, 2, [1.0, 2.0, 2.0, 4.0]);\n"
+            + "  let inv = matrix_inv2(a);\n"
+            + "  println(inv.data[0]);\n"
+            + "}\n",
+        "import \"matrix.fg\";\n"
+            + "fn main() {\n"
+            + "  let a = matrix_new(2, 2, [1.0, 2.0, 3.0, 4.0]);\n"
+            + "  let b = matrix_new(3, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);\n"
+            + "  let c = matrix_add(a, b);\n"
+            + "  println(c.data[0]);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/matrix.fg",
+        "examples/matrix_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_matrix_v1() { return 0; }
+    return 1;
+}

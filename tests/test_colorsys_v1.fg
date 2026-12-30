@@ -1,0 +1,139 @@
+// RGB/HSV/HSL conversion v1 (tests/test_colorsys_v1.fg). Pure Qasida
+// in forge_lang/stdlib/colorsys.fg: rgb_to_hsv, hsv_to_rgb and
+// hsl_to_rgb; hue is in degrees 0..360, s/v/l in 0..1, rgb ints are
+// rounded half-up (x*255+0.5, truncated) and clamped to 0..255.
+// Split with color.fg, which owns hex conversion and rgb_to_hsl;
+// colorsys owns the HSV pair and the HSL inverse. v1 limits: no
+// out-of-range inputs (they fail), h=360 reads as 0.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261206/replica_libs06.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_colorsys_v1.py (138 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_colorsys_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_colorsys_v1() -> bool {
+    return mt_run(
+        "colorsys", "examples/colorsys_demo.fg",
+        "0\n"
+        + "1\n"
+        + "1\n"
+        + "120\n"
+        + "1\n"
+        + "1\n"
+        + "0\n"
+        + "0\n"
+        + "0.501961\n"
+        + "0\n"
+        + "255\n"
+        + "0\n"
+        + "128\n"
+        + "128\n"
+        + "128\n"
+        + "255\n"
+        + "0\n"
+        + "0\n"
+        + "0\n"
+        + "128\n"
+        + "0\n",
+        [
+        "blue and yellow hsv",
+        "hsv and hsl back to rgb",
+        "half-value red and light grey"
+    ],
+        [
+        "import \"colorsys.fg\";\n"
+            + "fn main() {\n"
+            + "  let b: Hsv = cs_rgb_to_hsv(0, 0, 255);\n"
+            + "  println(b.h);\n"
+            + "  println(b.s);\n"
+            + "  println(b.v);\n"
+            + "  let y: Hsv = cs_rgb_to_hsv(255, 255, 0);\n"
+            + "  println(y.h);\n"
+            + "  println(y.s);\n"
+            + "  println(y.v);\n"
+            + "}\n",
+        "import \"colorsys.fg\";\n"
+            + "fn main() {\n"
+            + "  let c1: Rgb = cs_hsv_to_rgb(240.0, 1.0, 1.0);\n"
+            + "  println(c1.r);\n"
+            + "  println(c1.g);\n"
+            + "  println(c1.b);\n"
+            + "  let c2: Rgb = cs_hsv_to_rgb(60.0, 1.0, 1.0);\n"
+            + "  println(c2.r);\n"
+            + "  println(c2.g);\n"
+            + "  println(c2.b);\n"
+            + "  let c3: Rgb = cs_hsl_to_rgb(240.0, 1.0, 0.5);\n"
+            + "  println(c3.r);\n"
+            + "  println(c3.g);\n"
+            + "  println(c3.b);\n"
+            + "}\n",
+        "import \"colorsys.fg\";\n"
+            + "fn main() {\n"
+            + "  let c1: Rgb = cs_hsv_to_rgb(0.0, 1.0, 0.5);\n"
+            + "  println(c1.r);\n"
+            + "  println(c1.g);\n"
+            + "  println(c1.b);\n"
+            + "  let c2: Rgb = cs_hsl_to_rgb(0.0, 0.0, 0.75);\n"
+            + "  println(c2.r);\n"
+            + "  println(c2.g);\n"
+            + "  println(c2.b);\n"
+            + "}\n"
+    ],
+        [
+        "240\n"
+            + "1\n"
+            + "1\n"
+            + "60\n"
+            + "1\n"
+            + "1\n",
+        "0\n"
+            + "0\n"
+            + "255\n"
+            + "255\n"
+            + "255\n"
+            + "0\n"
+            + "0\n"
+            + "0\n"
+            + "255\n",
+        "128\n"
+            + "0\n"
+            + "0\n"
+            + "191\n"
+            + "191\n"
+            + "191\n"
+    ],
+        [
+        "saturation above 1 fails",
+        "hue above 360 fails"
+    ],
+        [
+        "import \"colorsys.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Rgb = cs_hsv_to_rgb(0.0, 2.0, 1.0);\n"
+            + "  println(c.r);\n"
+            + "}\n",
+        "import \"colorsys.fg\";\n"
+            + "fn main() {\n"
+            + "  let c: Rgb = cs_hsl_to_rgb(400.0, 1.0, 0.5);\n"
+            + "  println(c.r);\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/colorsys.fg",
+        "examples/colorsys_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_colorsys_v1() { return 0; }
+    return 1;
+}

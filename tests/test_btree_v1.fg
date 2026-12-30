@@ -1,0 +1,132 @@
+// B-tree v1 (tests/test_btree_v1.fg). Pure Qasida in
+// forge_lang/stdlib/btree.fg: min degree t=2 (at most 3 keys and 4
+// children per node), array-backed nodes (flat keys / child slots),
+// insert with split-child, lookup, inorder key list, height and node
+// count; inserting a duplicate key is a no-op. v1 limits: int keys
+// only, no deletion, fixed order t=2.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261205/replica_libs05.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_btree_v1.py (136 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_btree_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_btree_v1() -> bool {
+    return mt_run(
+        "btree", "examples/btree_demo.fg",
+        "5\n"
+        + "6\n"
+        + "7\n"
+        + "10\n"
+        + "12\n"
+        + "17\n"
+        + "20\n"
+        + "30\n"
+        + "1\n"
+        + "0\n"
+        + "8\n"
+        + "2\n"
+        + "4\n",
+        [
+        "three keys stay in one root node",
+        "1..10 in order: 10 keys, height 3, 8 nodes",
+        "descending insert still sorts, lookup works",
+        "duplicate insert is a no-op"
+    ],
+        [
+        "import \"btree.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Bt = bt_new();\n"
+            + "  t = bt_insert(t, 3);\n"
+            + "  t = bt_insert(t, 1);\n"
+            + "  t = bt_insert(t, 2);\n"
+            + "  let k: [int] = bt_keys(t);\n"
+            + "  println(k[0]);\n"
+            + "  println(k[1]);\n"
+            + "  println(k[2]);\n"
+            + "  println(bt_height(t));\n"
+            + "  println(bt_nodes(t));\n"
+            + "}\n",
+        "import \"btree.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Bt = bt_new();\n"
+            + "  t = bt_insert(t, 1);\n"
+            + "  t = bt_insert(t, 2);\n"
+            + "  t = bt_insert(t, 3);\n"
+            + "  t = bt_insert(t, 4);\n"
+            + "  t = bt_insert(t, 5);\n"
+            + "  t = bt_insert(t, 6);\n"
+            + "  t = bt_insert(t, 7);\n"
+            + "  t = bt_insert(t, 8);\n"
+            + "  t = bt_insert(t, 9);\n"
+            + "  t = bt_insert(t, 10);\n"
+            + "  let k: [int] = bt_keys(t);\n"
+            + "  println(len(k));\n"
+            + "  println(k[0]);\n"
+            + "  println(k[9]);\n"
+            + "  println(bt_height(t));\n"
+            + "  println(bt_nodes(t));\n"
+            + "}\n",
+        "import \"btree.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Bt = bt_new();\n"
+            + "  t = bt_insert(t, 50);\n"
+            + "  t = bt_insert(t, 40);\n"
+            + "  t = bt_insert(t, 30);\n"
+            + "  t = bt_insert(t, 20);\n"
+            + "  t = bt_insert(t, 10);\n"
+            + "  let k: [int] = bt_keys(t);\n"
+            + "  println(k[0]);\n"
+            + "  println(k[4]);\n"
+            + "  if bt_has(t, 30) { println(1); } else { println(0); }\n"
+            + "  if bt_has(t, 25) { println(1); } else { println(0); }\n"
+            + "}\n",
+        "import \"btree.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Bt = bt_new();\n"
+            + "  t = bt_insert(t, 5);\n"
+            + "  t = bt_insert(t, 5);\n"
+            + "  t = bt_insert(t, 5);\n"
+            + "  let k: [int] = bt_keys(t);\n"
+            + "  println(len(k));\n"
+            + "  println(k[0]);\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "2\n"
+            + "3\n"
+            + "1\n"
+            + "1\n",
+        "10\n"
+            + "1\n"
+            + "10\n"
+            + "3\n"
+            + "8\n",
+        "10\n"
+            + "50\n"
+            + "1\n"
+            + "0\n",
+        "1\n"
+            + "5\n"
+    ],
+        [],
+        [],
+        [
+        "forge_lang/stdlib/btree.fg",
+        "examples/btree_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_btree_v1() { return 0; }
+    return 1;
+}

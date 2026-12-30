@@ -1,0 +1,112 @@
+// Prefix tree over lowercase a-z words v1 (tests/test_trie_v1.fg).
+// Pure Qasida in forge_lang/stdlib/trie.fg: array-backed nodes (26
+// child slots per node, -1 for absent), the word itself stored at its
+// terminal node; insert / lookup / prefix count / prefix words
+// (collected by DFS in a-z order, so results are alphabetical).
+// v1 limits: lowercase a-z only (insert fails on anything else);
+// no deletion.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261205/replica_libs05.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_trie_v1.py (137 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_trie_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_trie_v1() -> bool {
+    return mt_run(
+        "trie", "examples/trie_demo.fg",
+        "1\n"
+        + "0\n"
+        + "1\n"
+        + "2\n"
+        + "2\n"
+        + "car\n"
+        + "card\n"
+        + "cat\n"
+        + "dog\n"
+        + "door\n",
+        [
+        "app is a prefix of apple and apply",
+        "one word, missing prefix is empty",
+        "empty trie has nothing"
+    ],
+        [
+        "import \"trie.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Trie = trie_new();\n"
+            + "  t = trie_insert(t, \"apple\");\n"
+            + "  t = trie_insert(t, \"app\");\n"
+            + "  t = trie_insert(t, \"apply\");\n"
+            + "  if trie_has(t, \"app\") { println(1); } else { println(0); }\n"
+            + "  if trie_has(t, \"appl\") { println(1); } else { println(0); }\n"
+            + "  println(trie_count_prefix(t, \"app\"));\n"
+            + "  let w: [str] = trie_words_with_prefix(t, \"app\");\n"
+            + "  println(len(w));\n"
+            + "  println(w[0]);\n"
+            + "  println(w[2]);\n"
+            + "}\n",
+        "import \"trie.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Trie = trie_new();\n"
+            + "  t = trie_insert(t, \"zebra\");\n"
+            + "  if trie_has(t, \"zebra\") { println(1); } else { println(0); }\n"
+            + "  println(trie_count_prefix(t, \"ze\"));\n"
+            + "  let w: [str] = trie_words_with_prefix(t, \"x\");\n"
+            + "  println(len(w));\n"
+            + "}\n",
+        "import \"trie.fg\";\n"
+            + "fn main() {\n"
+            + "  let t: Trie = trie_new();\n"
+            + "  if trie_has(t, \"a\") { println(1); } else { println(0); }\n"
+            + "  println(trie_count_prefix(t, \"a\"));\n"
+            + "}\n"
+    ],
+        [
+        "1\n"
+            + "0\n"
+            + "3\n"
+            + "3\n"
+            + "app\n"
+            + "apply\n",
+        "1\n"
+            + "1\n"
+            + "0\n",
+        "0\n"
+            + "0\n"
+    ],
+        [
+        "empty word fails",
+        "uppercase fails"
+    ],
+        [
+        "import \"trie.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Trie = trie_new();\n"
+            + "  t = trie_insert(t, \"\");\n"
+            + "  println(trie_count_prefix(t, \"a\"));\n"
+            + "}\n",
+        "import \"trie.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut t: Trie = trie_new();\n"
+            + "  t = trie_insert(t, \"Abc\");\n"
+            + "  println(trie_count_prefix(t, \"a\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/trie.fg",
+        "examples/trie_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_trie_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,107 @@
+// Operators as named functions v1 (tests/test_operator_v1.fg). Pure
+// Qasida in forge_lang/stdlib/operator.fg: add/sub/mul/div/mod/neg,
+// eq/lt/gt, and/or/not, concat, getitem for [int] and [str]. Division
+// and modulo follow C int semantics (truncation toward zero); div/mod
+// by zero and out-of-range getitem fail. v1 limits: int/bool/str
+// only, no float ops.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261206/replica_libs06.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_operator_v1.py (137 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_operator_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_operator_v1() -> bool {
+    return mt_run(
+        "operator", "examples/operator_demo.fg",
+        "7\n"
+        + "6\n"
+        + "15\n"
+        + "3\n"
+        + "2\n"
+        + "-9\n"
+        + "true\n"
+        + "true\n"
+        + "false\n"
+        + "false\n"
+        + "true\n"
+        + "false\n"
+        + "foobar\n"
+        + "20\n"
+        + "a\n",
+        [
+        "negative division follows C truncation",
+        "comparisons and bool ops",
+        "empty concat, single-element getitem"
+    ],
+        [
+        "import \"operator.fg\";\n"
+            + "fn main() {\n"
+            + "  println(op_div(0 - 17, 5));\n"
+            + "  println(op_mod(0 - 17, 5));\n"
+            + "  println(op_neg(0 - 5));\n"
+            + "  println(op_mul(0 - 3, 0 - 4));\n"
+            + "}\n",
+        "import \"operator.fg\";\n"
+            + "fn main() {\n"
+            + "  println(op_eq(0, 0));\n"
+            + "  println(op_lt(5, 5));\n"
+            + "  println(op_gt(0 - 1, 0 - 2));\n"
+            + "  println(op_and(false, false));\n"
+            + "  println(op_or(false, true));\n"
+            + "  println(op_not(false));\n"
+            + "}\n",
+        "import \"operator.fg\";\n"
+            + "fn main() {\n"
+            + "  println(op_concat(\"\", \"x\"));\n"
+            + "  println(op_getitem_int([5], 0));\n"
+            + "  println(op_getitem_str([\"z\"], 0));\n"
+            + "}\n"
+    ],
+        [
+        "-3\n"
+            + "-2\n"
+            + "5\n"
+            + "12\n",
+        "true\n"
+            + "false\n"
+            + "true\n"
+            + "false\n"
+            + "true\n"
+            + "true\n",
+        "x\n"
+            + "5\n"
+            + "z\n"
+    ],
+        [
+        "div by zero fails",
+        "getitem past the end fails"
+    ],
+        [
+        "import \"operator.fg\";\n"
+            + "fn main() {\n"
+            + "  println(op_div(1, 0));\n"
+            + "}\n",
+        "import \"operator.fg\";\n"
+            + "fn main() {\n"
+            + "  println(op_getitem_int([1], 5));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/operator.fg",
+        "examples/operator_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_operator_v1() { return 0; }
+    return 1;
+}

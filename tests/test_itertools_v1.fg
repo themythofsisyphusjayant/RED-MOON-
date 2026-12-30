@@ -1,0 +1,128 @@
+// Iterator helpers over arrays v1 (tests/test_itertools_v1.fg). Pure
+// Qasida in forge_lang/stdlib/itertools.fg: take / drop / chain /
+// zip (interleaved flat, up to the shorter input) / enumerate (flat
+// [index, value, ...]) for [int], plus take / drop / chain for [str];
+// every helper returns a new array and never mutates its input. v1
+// limits: no lazy iterators (eager arrays), no float/str zip.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261205/replica_libs05.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_itertools_v1.py (136 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_itertools_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_itertools_v1() -> bool {
+    return mt_run(
+        "itertools", "examples/itertools_demo.fg",
+        "1\n"
+        + "2\n"
+        + "3\n"
+        + "3\n"
+        + "4\n"
+        + "5\n"
+        + "1\n"
+        + "2\n"
+        + "3\n"
+        + "4\n"
+        + "1\n"
+        + "10\n"
+        + "2\n"
+        + "20\n"
+        + "3\n"
+        + "30\n"
+        + "0\n"
+        + "7\n"
+        + "1\n"
+        + "8\n"
+        + "a\n"
+        + "b\n",
+        [
+        "take clamps past the end, drop past the end is empty",
+        "zip stops at the shorter input, enumerate of empty is empty",
+        "str take / drop / chain"
+    ],
+        [
+        "import \"itertools.fg\";\n"
+            + "fn main() {\n"
+            + "  let t: [int] = it_take_int([1, 2, 3], 5);\n"
+            + "  let d: [int] = it_drop_int([1, 2, 3], 5);\n"
+            + "  let c: [int] = it_chain_int([], [9]);\n"
+            + "  println(len(t));\n"
+            + "  println(t[2]);\n"
+            + "  println(len(d));\n"
+            + "  println(len(c));\n"
+            + "  println(c[0]);\n"
+            + "}\n",
+        "import \"itertools.fg\";\n"
+            + "fn main() {\n"
+            + "  let z: [int] = it_zip_int([1, 2], [10, 20, 30]);\n"
+            + "  let e: [int] = it_enumerate_int([]);\n"
+            + "  println(len(z));\n"
+            + "  println(z[0]);\n"
+            + "  println(z[1]);\n"
+            + "  println(z[2]);\n"
+            + "  println(z[3]);\n"
+            + "  println(len(e));\n"
+            + "}\n",
+        "import \"itertools.fg\";\n"
+            + "fn main() {\n"
+            + "  let t: [str] = it_take_str([\"x\", \"y\"], 1);\n"
+            + "  let d: [str] = it_drop_str([\"x\", \"y\"], 1);\n"
+            + "  let c: [str] = it_chain_str([\"a\"], [\"b\", \"c\"]);\n"
+            + "  println(t[0]);\n"
+            + "  println(d[0]);\n"
+            + "  println(len(c));\n"
+            + "  println(c[2]);\n"
+            + "}\n"
+    ],
+        [
+        "3\n"
+            + "3\n"
+            + "0\n"
+            + "1\n"
+            + "9\n",
+        "4\n"
+            + "1\n"
+            + "10\n"
+            + "2\n"
+            + "20\n"
+            + "0\n",
+        "x\n"
+            + "y\n"
+            + "3\n"
+            + "c\n"
+    ],
+        [
+        "negative take fails",
+        "negative drop fails"
+    ],
+        [
+        "import \"itertools.fg\";\n"
+            + "fn main() {\n"
+            + "  let t: [int] = it_take_int([1, 2, 3], -1);\n"
+            + "  println(len(t));\n"
+            + "}\n",
+        "import \"itertools.fg\";\n"
+            + "fn main() {\n"
+            + "  let t: [int] = it_drop_int([1, 2, 3], -1);\n"
+            + "  println(len(t));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/itertools.fg",
+        "examples/itertools_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_itertools_v1() { return 0; }
+    return 1;
+}

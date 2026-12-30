@@ -1,0 +1,111 @@
+// Roadmap #92 (sklearn-lite): naive Bayes classifier v1
+// (tests/test_naivebayes_v1.fg). Pure Qasida in
+// forge_lang/stdlib/naivebayes.fg: multinomial naive Bayes
+// with Laplace smoothing in log space, flat feature arrays.
+// v1 limits: integer word ids only, no text tokenising, no
+// per-class priors other than the training frequencies.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261203/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_naivebayes_v1.py (136 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_naivebayes_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_naivebayes_v1() -> bool {
+    return mt_run(
+        "naivebayes", "examples/naivebayes_demo.fg",
+        "1\n"
+        + "0\n"
+        + "0\n"
+        + "1\n"
+        + "-2.60269\n"
+        + "-5.0876\n"
+        + "-2.60269\n"
+        + "-5.0876\n",
+        [
+        "spam words predict spam",
+        "ham words predict ham",
+        "a single unseen word still classifies",
+        "log-probs match hand computation",
+        "three-class model"
+    ],
+        [
+        "import \"naivebayes.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = nb_train([0, 1, 0, 1, 1, 2, 3, 2, 3, 3], [2, 3, 2, 3], [1, 1, 0, 0], 4, 2);\n"
+            + "  println(nb_predict(m, [0, 1]));\n"
+            + "}\n",
+        "import \"naivebayes.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = nb_train([0, 1, 0, 1, 1, 2, 3, 2, 3, 3], [2, 3, 2, 3], [1, 1, 0, 0], 4, 2);\n"
+            + "  println(nb_predict(m, [2, 3]));\n"
+            + "}\n",
+        "import \"naivebayes.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = nb_train([0, 1, 0, 1, 1, 2, 3, 2, 3, 3], [2, 3, 2, 3], [1, 1, 0, 0], 4, 2);\n"
+            + "  println(nb_predict(m, [3]));\n"
+            + "}\n",
+        "import \"naivebayes.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = nb_train([0, 1, 0, 1, 1, 2, 3, 2, 3, 3], [2, 3, 2, 3], [1, 1, 0, 0], 4, 2);\n"
+            + "  println(nb_class_logprob(m, [0, 1], 1));\n"
+            + "  println(nb_class_logprob(m, [0, 1], 0));\n"
+            + "}\n",
+        "import \"naivebayes.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = nb_train([0, 1, 2], [1, 1, 1], [0, 1, 2], 3, 3);\n"
+            + "  println(nb_predict(m, [0]));\n"
+            + "  println(nb_predict(m, [1]));\n"
+            + "  println(nb_predict(m, [2]));\n"
+            + "}\n"
+    ],
+        [
+        "1\n",
+        "0\n",
+        "0\n",
+        "-2.60269\n"
+            + "-5.0876\n",
+        "0\n"
+            + "1\n"
+            + "2\n"
+    ],
+        [
+        "train with a label out of range fails",
+        "train with a word out of range fails",
+        "logprob with a class out of range fails"
+    ],
+        [
+        "import \"naivebayes.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = nb_train([0], [1], [2], 4, 2);\n"
+            + "  println(nb_predict(m, [0]));\n"
+            + "}\n",
+        "import \"naivebayes.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = nb_train([4], [1], [0], 4, 2);\n"
+            + "  println(nb_predict(m, [0]));\n"
+            + "}\n",
+        "import \"naivebayes.fg\";\n"
+            + "fn main() {\n"
+            + "  let m = nb_train([0, 1, 0, 1, 1, 2, 3, 2, 3, 3], [2, 3, 2, 3], [1, 1, 0, 0], 4, 2);\n"
+            + "  println(nb_class_logprob(m, [0], 5));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/naivebayes.fg",
+        "examples/naivebayes_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_naivebayes_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,130 @@
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batch 1)
+
+The largest safe batch of individual test files is
+now Qasida-only: 36 stdlib test files (4,904 Python
+lines) are deleted and replaced by
+`tests/test_<name>_v1.fg` files (3,964 lines of
+data plus a 302-line shared harness,
+`forge_lang/tools_qasida/migtest_harness.fg`).
+No Python launcher remains for these tests.
+
+Converted: urlparse, kdtree, html, functools,
+colorsys, trie, stringio, operator, ical, heapq,
+dijkstra, dfs, dectree, cache, bisect, sha256,
+naivebayes, matrix, kmeans, itertools, impute,
+eigen, clitable, bytesio, btree, bfs, split,
+scaler, roc, pca, logreg, linreg, confusion,
+choice, shuffle, crossval (all `_v1`).
+
+These are the largest files sharing the exact
+stdlib test template (`DEMO_EXPECTED` /
+`OK_CASES` / `FAIL_CASES` / `MODES` with an
+identical `main()`), excluding the systems,
+network, timing, and safety-adjacent template
+files (pagetable, socket, chan, inotify, mqtt,
+nbio, flock, pm, websocket, http2, dns, grpc,
+dma, panic, sleep, watchdog, syscall, netif,
+pmap, tls, stun), which are left for their own
+slices. 356 `tests/test_*.py` files remain.
+
+## How a converted test runs
+
+Each `.fg` file carries only its data -- demo
+path and expected stdout, OK cases (name,
+program, expected stdout), FAIL cases (name,
+program), fmt files -- copied verbatim from the
+Python original, and calls `mt_run` in the
+shared harness once from its `test_<name>_v1`
+function. Run it with
+`qasida test --timeout 3600 tests/test_bfs_v1.fg`,
+through the selective runner
+(`qasida test --selective bfs`), or directly as
+a program (`qasida run tests/test_bfs_v1.fg`,
+which prints the per-check PASS/FAIL lines).
+
+The harness performs the Python template's
+checks in the same order, 668 checks across the
+batch: the demo under both compilers (hosted,
+then `--python`) with exact stdout, hosted ==
+python parity, every OK case under both
+compilers with exact stdout, every FAIL case
+under both compilers requiring a non-zero exit,
+`fmt` plus `fmt --check` on the stdlib module
+and the demo, and the ASan build/run of the
+demo (`emit`, `cc -fsanitize=address`, exact
+stdout, no `ERROR` on stderr). PASS/FAIL lines,
+the FAILURES list, the ALL PASS check count,
+and the pass/fail result match the originals.
+
+## Selective runner changes
+
+`forge_lang/tools_qasida/selective.fg` now:
+
+- discovers `tests/test_*.fg` alongside
+  `tests/test_*.py`;
+- runs a `.fg` test through
+  `forge.py test <file> --no-cache
+  --timeout 86400` (the selective pass cache,
+  keyed on the full dependency fingerprint, is
+  the only cache; the large inner timeout
+  replaces `qasida test`'s 60-second per-test
+  default, which a both-compilers-plus-ASan
+  test can legitimately exceed on a loaded
+  machine -- the Python originals had no inner
+  timeout, and selective's own `--timeout`
+  still bounds the whole command);
+- forwards the repo root and Python interpreter
+  to every test as `QASIDA_TEST_ROOT` /
+  `QASIDA_TEST_PYTHON`, which the harness reads
+  through the shell (Qasida has no getenv);
+  without them the harness assumes the repo
+  root as cwd and `python3` on PATH;
+- treats `tests/test_*.fg` as a known changed
+  path and extracts the test-name-to-stdlib
+  stem for `.fg` tests exactly as for `.py`;
+- lists the `.fg` test runners in the core
+  file list (`tools_qasida/migtest_harness.fg`,
+  `run_tests.fg`, `user_tests.fg`, plus
+  `forge_lang/user_tests.py`), so changing any
+  of them invalidates cached passes and
+  selects everything in changed mode.
+
+Follow-up, deliberately not in this batch: the
+remaining `tools_qasida/*.fg` programs are not
+core files. Their own parity tests depend on
+them by path, so a change there selects those
+tests, and unmapped paths still force
+everything. Adding every tool to the core list
+would invalidate the whole pass cache on any
+tool edit for no selection gain.
+
+`tests/test_selective_tests_v1.py` gains
+fixture coverage for `.fg` discovery, pattern
+selection, changed-path selection, and
+dependency extraction (execution itself is
+covered on the real repo, since the fixture
+has no real `forge.py`).
+
+## Limits
+
+- A child killed by a signal surfaces through
+  the shell as 128+signal in failure details
+  instead of Python's negative returncode.
+  Assertions only compare exit codes against
+  zero / non-zero, so no check changes.
+- Failure-detail `repr` quoting covers the
+  named escapes only; Python would use `\xNN`
+  for other control characters. Detail text
+  only, never asserted.
+- Case programs run from a scratch directory
+  under `tests/` (`.migtest-<name>-<stamp>/`,
+  gitignored, removed afterwards), mirroring
+  the originals' temp files in the repo root.
+  A test killed by an outer timeout can leave
+  its scratch directory behind, as the Python
+  originals could leave temp files.
+- `qasida test` reports only the test
+  function's pass/fail; the per-check lines
+  are visible when the file is run directly
+  as a program, or in selective failure
+  output.

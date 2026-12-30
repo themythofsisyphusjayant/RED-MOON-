@@ -1,0 +1,130 @@
+// Roadmap #92 (sklearn-lite): decision-tree-lite v1
+// (tests/test_dectree_v1.fg). Pure Qasida in
+// forge_lang/stdlib/dectree.fg: greedy Gini splits over
+// feature midpoints, flat-array tree (feature/threshold/
+// left/right/value/is_leaf), max-depth stop, majority leaves.
+// v1 limits: axis-aligned thresholds only, no pruning, no
+// missing values, float features only.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261203/replica_libs.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_dectree_v1.py (137 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_dectree_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_dectree_v1() -> bool {
+    return mt_run(
+        "dectree", "examples/dectree_demo.fg",
+        "3\n"
+        + "0\n"
+        + "2.5\n"
+        + "0\n"
+        + "1\n"
+        + "1\n"
+        + "1\n"
+        + "0\n"
+        + "1\n"
+        + "1.5\n"
+        + "1\n"
+        + "1\n",
+        [
+        "depth-1 stump splits on the best feature",
+        "pure data becomes a single leaf",
+        "gini of a pure set is zero",
+        "majority breaks ties toward the lowest class",
+        "sort floats"
+    ],
+        [
+        "import \"dectree.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = dt_train([[1.0, 1.0], [2.0, 1.0], [1.0, 2.0], [2.0, 2.0]], [0, 0, 1, 1], 2, 1);\n"
+            + "  println(len(t.feature));\n"
+            + "  println(t.feature[0]);\n"
+            + "  println(t.threshold[0]);\n"
+            + "  println(dt_predict(t, [1.0, 1.0]));\n"
+            + "  println(dt_predict(t, [2.0, 2.5]));\n"
+            + "}\n",
+        "import \"dectree.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = dt_train([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0]], [1, 1, 1], 2, 3);\n"
+            + "  println(len(t.feature));\n"
+            + "  println(t.is_leaf[0]);\n"
+            + "  println(t.value[0]);\n"
+            + "  println(dt_predict(t, [9.0, 9.0]));\n"
+            + "}\n",
+        "import \"dectree.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dt_gini([0, 0, 1, 1], [0, 1], 2));\n"
+            + "  println(dt_gini([0, 0, 1, 1], [0, 1, 2, 3], 2));\n"
+            + "}\n",
+        "import \"dectree.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dt_majority([0, 1], [0, 1], 2));\n"
+            + "}\n",
+        "import \"dectree.fg\";\n"
+            + "fn main() {\n"
+            + "  let s = dt_sort_floats([3.0, 1.0, 2.0]);\n"
+            + "  println(s[0]);\n"
+            + "  println(s[1]);\n"
+            + "  println(s[2]);\n"
+            + "}\n"
+    ],
+        [
+        "3\n"
+            + "1\n"
+            + "1.5\n"
+            + "0\n"
+            + "1\n",
+        "1\n"
+            + "true\n"
+            + "1\n"
+            + "1\n",
+        "0\n"
+            + "0.5\n",
+        "0\n",
+        "1\n"
+            + "2\n"
+            + "3\n"
+    ],
+        [
+        "train with 0 samples fails",
+        "train with max_depth -1 fails",
+        "train with 1 class fails"
+    ],
+        [
+        "import \"dectree.fg\";\n"
+            + "fn main() {\n"
+            + "  let xs: [[float]] = [];\n"
+            + "  let ys: [int] = [];\n"
+            + "  let t = dt_train(xs, ys, 2, 2);\n"
+            + "  println(len(t.feature));\n"
+            + "}\n",
+        "import \"dectree.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = dt_train([[1.0, 1.0], [1.0, 2.0], [2.0, 1.0], [2.0, 2.0], [3.0, 1.0], [3.0, 2.0], [4.0, 1.0], [4.0, 2.0]], [0, 0, 0, 0, 1, 1, 1, 1], 2, 0 - 1);\n"
+            + "  println(len(t.feature));\n"
+            + "}\n",
+        "import \"dectree.fg\";\n"
+            + "fn main() {\n"
+            + "  let t = dt_train([[1.0, 1.0], [1.0, 2.0], [2.0, 1.0], [2.0, 2.0], [3.0, 1.0], [3.0, 2.0], [4.0, 1.0], [4.0, 2.0]], [0, 0, 0, 0, 1, 1, 1, 1], 1, 2);\n"
+            + "  println(len(t.feature));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/dectree.fg",
+        "examples/dectree_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_dectree_v1() { return 0; }
+    return 1;
+}

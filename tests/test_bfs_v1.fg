@@ -1,0 +1,122 @@
+// Breadth-first traversal over graph.fg v1 (tests/test_bfs_v1.fg). Pure
+// Qasida in forge_lang/stdlib/bfs.fg: visit order + distances via a
+// queue with a head index; edges are followed in both directions
+// (graph.fg stores directed edges, traversal is undirected); neighbours
+// in edge-insertion order; unreachable nodes get distance -1. v1
+// limits: no weighted edges (see dijkstra.fg), no path return.
+// All expected values were hand-computed before the first Qasida run; the demo
+// output was cross-checked against the independent Python replica in
+// ~/workspace/blackmoon-iso/daily-20261205/replica_libs05.py.
+// Every case runs under BOTH compilers (hosted + python).
+//
+// Converted from tests/test_bfs_v1.py (136 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_bfs_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_bfs_v1() -> bool {
+    return mt_run(
+        "bfs", "examples/bfs_demo.fg",
+        "0\n"
+        + "1\n"
+        + "2\n"
+        + "3\n"
+        + "4\n"
+        + "0\n"
+        + "1\n"
+        + "1\n"
+        + "2\n"
+        + "3\n"
+        + "4\n"
+        + "3\n"
+        + "1\n"
+        + "2\n"
+        + "0\n",
+        [
+        "demo graph from 0: order 0 1 2 3 4, dist[4] is 3",
+        "disconnected node is never visited, distance -1",
+        "one node alone"
+    ],
+        [
+        "import \"bfs.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut g: Graph = graph_new();\n"
+            + "  g = graph_add_edge(g, 0, 1);\n"
+            + "  g = graph_add_edge(g, 0, 2);\n"
+            + "  g = graph_add_edge(g, 1, 3);\n"
+            + "  g = graph_add_edge(g, 2, 3);\n"
+            + "  g = graph_add_edge(g, 3, 4);\n"
+            + "  let o: [int] = bfs_order(g, 0, 5);\n"
+            + "  let d: [int] = bfs_dist(g, 0, 5);\n"
+            + "  println(o[0]);\n"
+            + "  println(o[1]);\n"
+            + "  println(o[2]);\n"
+            + "  println(o[3]);\n"
+            + "  println(o[4]);\n"
+            + "  println(d[4]);\n"
+            + "}\n",
+        "import \"bfs.fg\";\n"
+            + "fn main() {\n"
+            + "  let mut g: Graph = graph_new();\n"
+            + "  g = graph_add_edge(g, 0, 1);\n"
+            + "  let o: [int] = bfs_order(g, 0, 3);\n"
+            + "  let d: [int] = bfs_dist(g, 0, 3);\n"
+            + "  println(len(o));\n"
+            + "  println(o[1]);\n"
+            + "  println(d[2]);\n"
+            + "}\n",
+        "import \"bfs.fg\";\n"
+            + "fn main() {\n"
+            + "  let g: Graph = graph_new();\n"
+            + "  let o: [int] = bfs_order(g, 0, 1);\n"
+            + "  let d: [int] = bfs_dist(g, 0, 1);\n"
+            + "  println(len(o));\n"
+            + "  println(d[0]);\n"
+            + "}\n"
+    ],
+        [
+        "0\n"
+            + "1\n"
+            + "2\n"
+            + "3\n"
+            + "4\n"
+            + "3\n",
+        "2\n"
+            + "1\n"
+            + "-1\n",
+        "1\n"
+            + "0\n"
+    ],
+        [
+        "start out of range fails",
+        "n=0 fails"
+    ],
+        [
+        "import \"bfs.fg\";\n"
+            + "fn main() {\n"
+            + "  let g: Graph = graph_new();\n"
+            + "  let o: [int] = bfs_order(g, 5, 5);\n"
+            + "  println(len(o));\n"
+            + "}\n",
+        "import \"bfs.fg\";\n"
+            + "fn main() {\n"
+            + "  let g: Graph = graph_new();\n"
+            + "  let o: [int] = bfs_order(g, 0, 0);\n"
+            + "  println(len(o));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/bfs.fg",
+        "examples/bfs_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_bfs_v1() { return 0; }
+    return 1;
+}

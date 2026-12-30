@@ -38,6 +38,21 @@
 // also lists this file and its launcher, so a selective-mode
 // change invalidates cached passes and selects everything).
 //
+// Discovery covers tests/test_*.py and tests/test_*.fg:
+// converted Qasida tests run through `qasida test <file.fg>`
+// (forge.py test, --no-cache so this runner's own pass
+// cache is the only cache), with the root and Python
+// interpreter forwarded as QASIDA_TEST_ROOT /
+// QASIDA_TEST_PYTHON for the shared test harness. The
+// core list therefore also names the .fg test runners
+// (user_tests.fg, run_tests.fg, migtest_harness.fg) and
+// the user-tests launcher: changing any of them can
+// change any converted test's result. Other
+// tools_qasida/*.fg programs are not core; their own
+// parity tests depend on them by path, so a change
+// there selects those tests (and unknown-path rules
+// still force everything when nothing maps).
+//
 // Internal argv (from the launcher):
 //   selective --root R --root-real RR --home H --cache-env E
 //             --python PY --tmp PREFIX --now N --cmd CMD ...
@@ -778,7 +793,11 @@ fn core_files() -> [str] {
         "forge_lang/runtime/freestanding.h",
         "forge_lang/runtime/native.h",
         "forge_lang/selective_tests.py",
+        "forge_lang/tools_qasida/migtest_harness.fg",
+        "forge_lang/tools_qasida/run_tests.fg",
         "forge_lang/tools_qasida/selective.fg",
+        "forge_lang/tools_qasida/user_tests.fg",
+        "forge_lang/user_tests.py",
         "tests/run_tests.py",
         "pyproject.toml"
     ];
@@ -809,7 +828,9 @@ fn discover_tests(ctx: Ctx) -> [str] {
     let mut i: int = 0;
     while i < len(names) {
         let name: str = names[i];
-        if starts_with(name, "test_") && ends_with(name, ".py")
+        if starts_with(name, "test_")
+            && (ends_with(name, ".py")
+                || ends_with(name, ".fg"))
             && exists_rel(ctx, "tests/" + name) {
             push(out, "tests/" + name);
         }
@@ -1735,9 +1756,11 @@ fn extract_dependencies(ctx: Ctx, test_rel: str) -> Info {
         i = i + 1;
     }
     // Test-name stem -> stdlib module:
-    // test_crc32_v1.py -> crc32.fg
+    // test_crc32_v1.py / test_crc32_v1.fg -> crc32.fg
     let base: str = path_base(test_rel);
-    if starts_with(base, "test_") && ends_with(base, ".py") {
+    if starts_with(base, "test_")
+        && (ends_with(base, ".py")
+            || ends_with(base, ".fg")) {
         let mut stem: str = substr(base, 5, len(base) - 8);
         let mut cut: int = 0 - 1;
         let mut k: int = 0;
@@ -2430,7 +2453,8 @@ fn changed_forces_all(ctx: Ctx, changed: [str],
             continue;
         }
         if starts_with(rel, "tests/test_")
-            && ends_with(rel, ".py") {
+            && (ends_with(rel, ".py")
+                || ends_with(rel, ".fg")) {
             i = i + 1;
             continue;
         }
@@ -2642,13 +2666,37 @@ fn run_plan(ctx: Ctx, plan: Plan, cache_path: str,
             continue;
         }
         let mut cmd: str = "cd " + shell_quote(ctx.root)
-            + " && ";
+            + " && QASIDA_TEST_ROOT="
+            + shell_quote(ctx.root)
+            + " QASIDA_TEST_PYTHON="
+            + shell_quote(ctx.python) + " ";
         if timeout != "" {
             cmd = cmd + "timeout -k 5 " + timeout + " ";
         }
-        cmd = cmd + shell_quote(ctx.python) + " "
-            + shell_quote(join_path(ctx.root, test_rel))
-            + " > " + shell_quote(out_file) + " 2>&1";
+        if ends_with(test_rel, ".fg") {
+            // Converted Qasida test: run it through
+            // qasida test (user_tests.fg). --no-cache:
+            // this runner's pass cache decides skips,
+            // keyed on the full dependency fingerprint.
+            // --timeout 86400: qasida test's per-test
+            // default is 60s, but a converted test
+            // drives both compilers plus ASan and can
+            // legitimately exceed that on a loaded
+            // machine (the Python originals had no
+            // inner timeout). This runner's own
+            // --timeout, when given, still bounds the
+            // whole command from outside.
+            cmd = cmd + shell_quote(ctx.python) + " "
+                + shell_quote(join_path(ctx.root,
+                                        "forge.py"))
+                + " test " + shell_quote(test_rel)
+                + " --no-cache --timeout 86400";
+        } else {
+            cmd = cmd + shell_quote(ctx.python) + " "
+                + shell_quote(join_path(ctx.root,
+                                        test_rel));
+        }
+        cmd = cmd + " > " + shell_quote(out_file) + " 2>&1";
         let rc: int = run_command(cmd);
         let mut status: str = "failed";
         if rc == 0 { status = "passed"; }
