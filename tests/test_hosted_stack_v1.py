@@ -25,7 +25,6 @@ Run: python3 tests/test_hosted_stack_v1.py
 """
 import os
 import subprocess
-import sys
 import tempfile
 import uuid
 

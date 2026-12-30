@@ -69,7 +69,54 @@ def main() -> None:
         ra = subprocess.run([exe], capture_output=True, text=True, check=True)
         assert ra.stdout == expected, ra.stdout
 
-        # 3. Unsupported construct fails cleanly with named error
+        # 3. Phase 2b: for-range, break/continue, div/mod, leak-free heap concat/print/len
+        p2b = os.path.join(td, "fstr_p2b.fg")
+        with open(p2b, "w", encoding="utf-8") as f:
+            f.write(r"""
+fn main() -> int {
+    let mut sum: int = 0;
+    for i in 0..10 {
+        if i % 2 == 0 {
+            continue;
+        }
+        if i == 9 {
+            break;
+        }
+        sum = sum + i;
+    }
+    let mut s: str = "x";
+    for j in 0..12 {
+        s = s + "abc";
+    }
+    println("sum=", sum, "div=", 17 / 5, "mod=", 17 % 5);
+    println("heap_len=", len(s));
+    println("tmp_len=", len(s + "!!"));
+    println("tmp_print=", "hi:" + s);
+    return 0;
+}
+""")
+        r2 = subprocess.run(
+            [sys.executable, FORGE, "emit", "--fat-strings", p2b],
+            capture_output=True, text=True, check=True,
+        )
+        c2 = os.path.join(td, "out2.c")
+        e2 = os.path.join(td, "out2")
+        with open(c2, "w", encoding="utf-8") as f:
+            f.write(r2.stdout)
+        subprocess.run(
+            ["cc", "-O2", "-std=c11", "-fsanitize=address,undefined", "-Wall", "-Wextra", "-Wpedantic", c2, "-o", e2],
+            check=True,
+        )
+        ra2 = subprocess.run([e2], capture_output=True, text=True, check=True)
+        want2 = (
+            "sum= 16 div= 3 mod= 2\n"
+            "heap_len= 37\n"
+            "tmp_len= 39\n"
+            "tmp_print= hi:xabcabcabcabcabcabcabcabcabcabcabcabc\n"
+        )
+        assert ra2.stdout == want2, f"got:\n{ra2.stdout!r}\nwant:\n{want2!r}"
+
+        # 4. Unsupported construct fails cleanly with named error
         bad = os.path.join(td, "bad.fg")
         with open(bad, "w", encoding="utf-8") as f:
             f.write("struct S { x: int; }\nfn main() -> int { return 0; }\n")
@@ -80,7 +127,7 @@ def main() -> None:
         assert rb.returncode != 0
         assert "--fat-strings v2" in rb.stderr, rb.stderr
 
-    print("fat_strings_cli_v1: PASS (len('ab\\0cd')==5, ASan+UBSan+-Wpedantic clean)")
+    print("fat_strings_cli_v1: PASS (Phase 2b leak-free + len('ab\\0cd')==5, ASan+UBSan+-Wpedantic clean)")
 
 
 if __name__ == "__main__":

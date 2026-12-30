@@ -46,6 +46,7 @@ from .generics import parse_generic, substitute_type
 from .tuples import is_tuple_type, tuple_elems
 
 _DC_FIELDS_CACHE: dict[type, tuple[str, ...]] = {}
+_LEAF_SCAN_TYPES = frozenset((A.Var, A.IntLit, A.FloatLit, A.StrLit, A.BoolLit))
 
 
 def _cache_dc_fields(cls):
@@ -426,6 +427,20 @@ class _GenTransform:
             elif _dc_field_names(v):
                 self._scan_generic(v, in_lambda)
 
+    def _scan_expr_generic(self, e, in_lambda):
+        fnames = _dc_field_names(e)
+        if not fnames:
+            return
+        d = e.__dict__
+        for fname in fnames:
+            v = d[fname]
+            if type(v) is list:
+                for item in v:
+                    if _dc_field_names(item):
+                        self._scan_expr(item, in_lambda)
+            elif _dc_field_names(v):
+                self._scan_expr(v, in_lambda)
+
     def _scan_expr(self, e, in_lambda):
         """Scan one expression: NamedExpr (walrus) in the body proper
         is an error; a Yield cannot occur in an expression except
@@ -433,6 +448,15 @@ class _GenTransform:
         if e is None:
             return
         t = type(e)
+        if t in _LEAF_SCAN_TYPES:
+            return
+        if t is A.BinOp:
+            self._scan_expr(e.left, in_lambda)
+            self._scan_expr(e.right, in_lambda)
+            return
+        if t is A.UnaryOp:
+            self._scan_expr(e.expr, in_lambda)
+            return
         if t is A.NamedExpr:
             # Recorded, not raised (see _scan_body): a walrus is
             # only an error inside a generator fn, and this scan
@@ -447,18 +471,7 @@ class _GenTransform:
         if t is A.Lambda:
             self._scan_lambda_body(e, in_lambda)
             return
-        fnames = _dc_field_names(e)
-        if not fnames:
-            return
-        d = e.__dict__
-        for fname in fnames:
-            v = d[fname]
-            if type(v) is list:
-                for item in v:
-                    if _dc_field_names(item):
-                        self._scan_expr(item, in_lambda)
-            elif _dc_field_names(v):
-                self._scan_expr(v, in_lambda)
+        self._scan_expr_generic(e, in_lambda)
 
     def _scan_lambda_body(self, lam, in_lambda):
         # A yield anywhere in the lambda body is the closure error;

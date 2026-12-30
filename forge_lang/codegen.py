@@ -2550,6 +2550,21 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         return [(0, cur)] + [(d, fa) for d, fa in
                              enumerate(chain, 1)]
 
+    def _func_sig_and_main_shim(self, fn):
+        if fn.name == "main" and not self.freestanding:
+            self.emit("int forge_qasida_main(int __forge_argc, "
+                      "char **__forge_argv);")
+            self.emit("int main(int __forge_argc, char **__forge_argv) { "
+                      "return forge_run_main(forge_qasida_main, "
+                      "__forge_argc, __forge_argv); }")
+            self.lines.append("")
+        if fn.name == "main":
+            return ("long long qasida_main(void)"
+                    if self.freestanding
+                    else "int forge_qasida_main(int __forge_argc, "
+                         "char **__forge_argv)")
+        return self.c_sig(fn)
+
     def gen_func(self, fn):
         self.current_fn = fn.name
         self._current_contract_fn = fn
@@ -2615,18 +2630,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         # main is emitted first so tools that locate
         # "int main(int __forge_argc, char **__forge_argv) {" in
         # emitted C (sandbox shim, tests) keep working.
-        if fn.name == "main" and not self.freestanding:
-            self.emit("int forge_qasida_main(int __forge_argc, "
-                      "char **__forge_argv);")
-            self.emit("int main(int __forge_argc, char **__forge_argv) { "
-                      "return forge_run_main(forge_qasida_main, "
-                      "__forge_argc, __forge_argv); }")
-            self.lines.append("")
-        sig = ("long long qasida_main(void)"
-               if fn.name == "main" and self.freestanding
-               else "int forge_qasida_main(int __forge_argc, "
-                    "char **__forge_argv)"
-               if fn.name == "main" else self.c_sig(fn))
+        sig = self._func_sig_and_main_shim(fn)
         self.emit(sig + " {")
         self.indent += 1
         # #47 backtraces: push this frame on entry (debug only).

@@ -79,10 +79,46 @@ static QAS_MAYBE_UNUSED long long qas_fstr_mul_i64(long long a, long long b) {
     }
     return r;
 }
+
+static QAS_MAYBE_UNUSED long long qas_fstr_div_i64(long long a, long long b) {
+    if (b == 0) {
+        fprintf(stderr, "qasida: runtime error: division by zero\\n");
+        exit(1);
+    }
+    if (a == INT64_MIN && b == -1) {
+        fprintf(stderr, "qasida: runtime error: integer overflow\\n");
+        exit(1);
+    }
+    return a / b;
+}
+
+static QAS_MAYBE_UNUSED long long qas_fstr_mod_i64(long long a, long long b) {
+    if (b == 0) {
+        fprintf(stderr, "qasida: runtime error: modulo by zero\\n");
+        exit(1);
+    }
+    if (a == INT64_MIN && b == -1) {
+        fprintf(stderr, "qasida: runtime error: integer overflow\\n");
+        exit(1);
+    }
+    return a % b;
+}
+
+static QAS_MAYBE_UNUSED long long qas_fstr_len_drop(QasFStr s) {
+    long long n = (long long)qas_fstr_len(s);
+    qas_fstr_free(&s);
+    return n;
+}
 """
 
 _CTYPES = {"int": "long long", "bool": "bool", "str": "QasFStr", "void": "void"}
-_ARITH_OPS = {"+": "qas_fstr_add_i64", "-": "qas_fstr_sub_i64", "*": "qas_fstr_mul_i64"}
+_ARITH_OPS = {
+    "+": "qas_fstr_add_i64",
+    "-": "qas_fstr_sub_i64",
+    "*": "qas_fstr_mul_i64",
+    "/": "qas_fstr_div_i64",
+    "%": "qas_fstr_mod_i64",
+}
 _CMP_OPS = {"==", "!=", "<", "<=", ">", ">="}
 _LOGIC_OPS = {"&&", "||"}
 
@@ -124,6 +160,8 @@ class _FatGen:
         self.indent = 0
         self.fn_rets = {fn.name: fn.ret for fn in program.funcs}
         self.locals = []
+        self.str_vars = set()
+        self.loop_depths = []
 
     def _emit(self, text):
         self.lines.append("    " * self.indent + text)
@@ -139,12 +177,16 @@ class _FatGen:
         for nm in reversed(frame):
             if nm != skip_var:
                 self._emit(f"qas_fstr_free(&{nm});")
+                self.str_vars.discard(nm)
 
-    def _emit_all_cleanup(self, skip_var=None):
-        for frame in reversed(self.locals):
+    def _emit_cleanup_to(self, depth, skip_var=None):
+        for frame in reversed(self.locals[depth:]):
             for nm in reversed(frame):
                 if nm != skip_var:
                     self._emit(f"qas_fstr_free(&{nm});")
+
+    def _emit_all_cleanup(self, skip_var=None):
+        self._emit_cleanup_to(0, skip_var=skip_var)
 
     def _gen_expr(self, expr):
         if isinstance(expr, A.IntLit):
@@ -191,7 +233,10 @@ class _FatGen:
 
     def _gen_call(self, expr):
         if expr.name == "len" and len(expr.args) == 1:
-            return f"((long long)qas_fstr_len({self._gen_expr(expr.args[0])}))"
+            arg = expr.args[0]
+            if isinstance(arg, A.Var):
+                return f"((long long)qas_fstr_len({self._gen_expr(arg)}))"
+            return f"qas_fstr_len_drop({self._gen_expr(arg)})"
         if expr.name == "substr" and len(expr.args) == 3:
             s = self._gen_expr(expr.args[0])
             lo = self._gen_expr(expr.args[1])
@@ -212,7 +257,10 @@ class _FatGen:
             at = self._etype(arg)
             ac = self._gen_expr(arg)
             if at == "str":
-                self._emit(f"{{ QasFStr _ps = {ac}; qas_fstr_print_one(_ps); }}")
+                if isinstance(arg, A.Var):
+                    self._emit(f"qas_fstr_print_one({ac});")
+                else:
+                    self._emit(f"{{ QasFStr _ps = {ac}; qas_fstr_print_one(_ps); qas_fstr_free(&_ps); }}")
             elif at == "int":
                 self._emit(f'printf("%lld", (long long)({ac}));')
             elif at == "bool":
@@ -228,9 +276,13 @@ class _FatGen:
             self._emit(f"{t} {stmt.name} = {self._gen_expr(stmt.expr)};")
             if t == "QasFStr":
                 self.locals[-1].append(stmt.name)
+                self.str_vars.add(stmt.name)
             return
         if isinstance(stmt, A.Assign):
-            self._emit(f"{stmt.name} = {self._gen_expr(stmt.expr)};")
+            if stmt.name in self.str_vars:
+                self._emit(f"{{ QasFStr _nv = {self._gen_expr(stmt.expr)}; qas_fstr_free(&{stmt.name}); {stmt.name} = _nv; }}")
+            else:
+                self._emit(f"{stmt.name} = {self._gen_expr(stmt.expr)};")
             return
         if isinstance(stmt, A.ExprStmt):
             if isinstance(stmt.expr, A.Call) and stmt.expr.name in ("print", "println"):
@@ -247,15 +299,43 @@ class _FatGen:
         if isinstance(stmt, A.While):
             self._emit(f"while ({self._gen_expr(stmt.cond)}) {{")
             self.indent += 1
+            self.loop_depths.append(len(self.locals))
             self._push_scope()
             for s in stmt.body.stmts:
                 self._gen_stmt(s)
             self._pop_scope()
+            self.loop_depths.pop()
             self.indent -= 1
             self._emit("}")
             return
+        if isinstance(stmt, A.For) and isinstance(stmt.expr, A.RangeLit):
+            self._gen_for_range(stmt)
+            return
+        if isinstance(stmt, A.Break):
+            self._emit_cleanup_to(self.loop_depths[-1])
+            self._emit("break;")
+            return
+        if isinstance(stmt, A.Continue):
+            self._emit_cleanup_to(self.loop_depths[-1])
+            self._emit("continue;")
+            return
         raise ForgeError(f"--fat-strings v2 does not support stmt {type(stmt).__name__}",
                          getattr(stmt, "line", 0), getattr(stmt, "col", 0))
+
+    def _gen_for_range(self, stmt):
+        rng = stmt.expr
+        lo = self._gen_expr(rng.start)
+        hi = self._gen_expr(rng.end)
+        self._emit(f"{{ long long _fhi = {hi}; for (long long {stmt.name} = {lo}; {stmt.name} < _fhi; {stmt.name}++) {{")
+        self.indent += 1
+        self.loop_depths.append(len(self.locals))
+        self._push_scope()
+        for s in stmt.body.stmts:
+            self._gen_stmt(s)
+        self._pop_scope()
+        self.loop_depths.pop()
+        self.indent -= 1
+        self._emit("} }")
 
     def _gen_return(self, stmt):
         if stmt.expr is None:

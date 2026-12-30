@@ -37,6 +37,10 @@ _BIN_PREC = {
     "+": 9, "-": 9,
     "*": 10, "/": 10, "%": 10,
 }
+_POSTFIX_OPS = frozenset(("(", "?", "[", "."))
+_CONTRACT_KWS = frozenset((
+    "requires", "ensures", "invariant", "effect", "capabilities", "assurance",
+))
 
 
 def _check_contract_context(context, kw):
@@ -1743,7 +1747,8 @@ class Parser:
         # otherwise a parse error, so the prefix is free: claim it
         # only when a loop keyword follows, else name the misuse.
         label = None
-        if (self.peek().kind == "IDENT" and self.peek(1).kind == "OP"
+        cur = self.toks[self.pos] if self.pos < self._last else self.toks[self._last]
+        if (cur.kind == "IDENT" and self.peek(1).kind == "OP"
                 and self.peek(1).value == ":"):
             name_tok = self.next()
             self.next()  # ':'
@@ -1766,11 +1771,8 @@ class Parser:
                     f"'for' loop (labels attach to loops only in v1)",
                     name_tok.line, name_tok.col)
             label = name_tok.value
-        if (self.at_kw("requires") or self.at_kw("ensures")
-                or self.at_kw("invariant")
-                or self.at_kw("effect")
-                or self.at_kw("capabilities")
-                or self.at_kw("assurance")):
+            cur = self.toks[self.pos] if self.pos < self._last else self.toks[self._last]
+        if cur.kind == "KEYWORD" and cur.value in _CONTRACT_KWS:
             # Contracts v1: clauses are not statements.
             self.parse_contract_clauses(context="placement")
         # Top-500 #70: `comptime if <pred> { } else { }`. `comptime`
@@ -1779,7 +1781,7 @@ class Parser:
         # position takes this branch, so `let comptime = 3;`,
         # `comptime = 5;`, and `comptime();` all still parse as
         # before (p12). `else comptime if` chains like `else if`.
-        if (self.peek().kind == "IDENT" and self.peek().value == "comptime"
+        if (cur.kind == "IDENT" and cur.value == "comptime"
                 and self.peek(1).kind == "KEYWORD" and self.peek(1).value == "if"):
             kw = self.next()
             self.next()  # 'if'
@@ -2323,9 +2325,20 @@ class Parser:
         self.expect_op(")")
         return args
 
+    @staticmethod
+    def _is_postfix_start(toks, pos, last):
+        cur = toks[pos] if pos < last else toks[last]
+        ck = cur.kind
+        if ck == "OP":
+            return cur.value in _POSTFIX_OPS
+        return ck == "KEYWORD" and cur.value == "as"
+
     def parse_postfix(self):
         expr = self.parse_primary()
-        while True:
+        toks = self.toks
+        last = self._last
+        is_pf = self._is_postfix_start
+        while is_pf(toks, self.pos, last):
             if self.at_op("(") and isinstance(expr, A.FieldAccess):
                 # value.method(args): a method call, not a field read.
                 # Field access followed by '(' is unambiguous here:
@@ -2496,64 +2509,76 @@ class Parser:
                     self._check_block_expr_stmts(
                         stmt.els.stmts, loop_depth)
 
-    def parse_primary(self):
-        tok = self.peek()
-        if tok.kind == "INT":
-            self.next()
-            return A.IntLit(tok.value, tok.line, tok.col)
-        if tok.kind == "FLOAT":
-            self.next()
-            return A.FloatLit(tok.value, tok.line, tok.col)
-        if tok.kind == "STR":
-            self.next()
-            return A.StrLit(tok.value, tok.line, tok.col)
-        if tok.kind == "KEYWORD" and tok.value in ("true", "false"):
-            self.next()
-            return A.BoolLit(tok.value == "true", tok.line, tok.col)
-        if self.at_kw("fn"):
-            # Lambda expression (Top-500 #101): fn(params) -> ret
-            # { body } — the fn-declaration shape minus the name.
-            # No lexer change: `fn` never starts any other
-            # expression form, so this branch is unambiguous.
-            kw = self.next()
-            params, _defaults, _variadic = self.parse_param_list(
-                allow_defaults=False, context="lambdas")
-            ret = "void"
-            ret_omitted = True
-            if self.at_op("->"):
-                self.next()
-                ret = self.parse_type()
-                ret_omitted = False
-            self.parse_contract_clauses(context="lambdas")
-            body = self._apply_tail(self.parse_block(), ret,
-                                    ret_omitted)
-            return A.Lambda(params, ret, body, kw.line, kw.col,
-                            ret_omitted=ret_omitted)
-        if tok.kind == "IDENT":
-            self.next()
-            if self.at_op("("):
-                self.next()
-                args = self.parse_call_args()
-                return A.Call(tok.value, args, tok.line, tok.col)
-            if self.looks_like_struct_lit():
-                # Struct literal: Name { field: value, ... }
-                self.next()
-                fields = []
-                if not self.at_op("}"):
-                    while True:
-                        fname = self.expect_ident()
-                        self.expect_op(":")
-                        fexpr = self.parse_expr()
-                        fields.append((fname.value, fexpr))
-                        if self.at_op(","):
-                            self.next()
-                            if self.at_op("}"):
-                                break
-                            continue
+    def _parse_struct_lit_body(self, tok):
+        self.next()
+        fields = []
+        if not self.at_op("}"):
+            while True:
+                fname = self.expect_ident()
+                self.expect_op(":")
+                fexpr = self.parse_expr()
+                fields.append((fname.value, fexpr))
+                if self.at_op(","):
+                    self.next()
+                    if self.at_op("}"):
                         break
-                self.expect_op("}")
-                return A.StructLit(tok.value, fields, tok.line, tok.col)
+                    continue
+                break
+        self.expect_op("}")
+        return A.StructLit(tok.value, fields, tok.line, tok.col)
+
+    def parse_primary(self):
+        toks = self.toks
+        pos = self.pos
+        last = self._last
+        tok = toks[pos] if pos < last else toks[last]
+        tk = tok.kind
+        if tk == "IDENT":
+            npos = pos + 1 if pos < last else last
+            self.pos = npos
+            nxt = toks[npos] if npos < last else toks[last]
+            if nxt.kind == "OP":
+                nv = nxt.value
+                if nv == "(":
+                    self.pos = npos + 1 if npos < last else last
+                    args = self.parse_call_args()
+                    return A.Call(tok.value, args, tok.line, tok.col)
+                if nv == "{" and self.looks_like_struct_lit():
+                    return self._parse_struct_lit_body(tok)
             return A.Var(tok.value, tok.line, tok.col)
+        if tk == "INT":
+            self.pos = pos + 1 if pos < last else last
+            return A.IntLit(tok.value, tok.line, tok.col)
+        if tk == "FLOAT":
+            self.pos = pos + 1 if pos < last else last
+            return A.FloatLit(tok.value, tok.line, tok.col)
+        if tk == "STR":
+            self.pos = pos + 1 if pos < last else last
+            return A.StrLit(tok.value, tok.line, tok.col)
+        if tk == "KEYWORD":
+            tv = tok.value
+            if tv == "true" or tv == "false":
+                self.pos = pos + 1 if pos < last else last
+                return A.BoolLit(tv == "true", tok.line, tok.col)
+            if tv == "fn":
+                # Lambda expression (Top-500 #101): fn(params) -> ret
+                # { body } — the fn-declaration shape minus the name.
+                # No lexer change: `fn` never starts any other
+                # expression form, so this branch is unambiguous.
+                kw = self.next()
+                params, _defaults, _variadic = self.parse_param_list(
+                    allow_defaults=False, context="lambdas")
+                ret = "void"
+                ret_omitted = True
+                if self.at_op("->"):
+                    self.next()
+                    ret = self.parse_type()
+                    ret_omitted = False
+                self.parse_contract_clauses(context="lambdas")
+                body = self._apply_tail(self.parse_block(), ret,
+                                        ret_omitted)
+                return A.Lambda(params, ret, body, kw.line, kw.col,
+                                ret_omitted=ret_omitted)
         if self.at_op("("):
             tok = self.next()
             first = self.parse_expr()

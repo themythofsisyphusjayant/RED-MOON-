@@ -281,3 +281,11 @@ Same machine (Intel Xeon @ 2.00 GHz, 4 vCPU, `clang 18.1.3`, `glibc 2.39`), Bloo
   - 60,003 lines: cold `5,421.0 ms` (`1.21×` behind Blood `4,489.5 ms`), 1-line edit **`244.6 ms`** (`1/2,002`, **1.65×** vs `403.6 ms`), warm **`97.3 ms`** (**4.67×** vs `454.2 ms`).
 - **`qasida daemon` warm median (`test_daemon_check_v1`):** **`0.58 ms`** (PASS).
 - *Ablation reverted:* `lexer.py` `finditer()` tested `0.96×` (`2,552.3` vs `2,442.2 ms`) across all 1,665 `.fg` files (962,555 tokens) due to iterator setup overhead on escape resumes; `NamedTuple` tested slower than `@dataclass(slots=True)` on CPython 3.12 (`684.3` vs `450.3 ms` alloc). Both were discarded.
+
+### Round 5 live wins (30 Dec 2026: `parser.py` / `generators.py` fast paths + `--fat-strings` Phase 2b)
+
+- **`parser.py`** (`_is_postfix_start` fast-exit, `IDENT`/`Var` fast path in `parse_primary`, collapsed `_CONTRACT_KWS` check in `parse_stmt`), **`generators.py`** (`_LEAF_SCAN_TYPES` + `BinOp`/`UnaryOp` fast paths in `_scan_expr`), **`codegen.py`** (extracted `_func_sig_and_main_shim` for complexity cap), fixed 2 upstream CI issues in `tests/test_hosted_stack_v1.py`, rebuilt local hosted binary (`7/7` byte-identical, `test_hosted_stack_v1` ALL PASS):
+  - **15,003 lines (500 fns) [5-run med]:** cold **`1,106.5 ms`** (min `1,074.3 ms`, **2.43× faster** than Blood `2,686.5 ms`, **3.90×** faster than Wave 3 `4,315.5 ms`!), edit **`68.9 ms`** (`1/502`, **1.93×** vs `132.7 ms`), warm **`26.9 ms`** (**4.96×** vs `133.3 ms`).
+  - **60,003 lines (2,000 fns) [5-run med]:** cold **`4,920.5 ms`** (min `4,740.1 ms`, **1.10×** behind Blood `4,489.5 ms`, **3.86×** faster than Wave 3 `18,985.6 ms`!), edit **`270.3 ms`** (`1/2,002`, **1.49×** vs `403.6 ms`), warm **`104.9 ms`** (**4.33×** vs `454.2 ms`).
+- **`--fat-strings` Phase 2b (`forge_lang/fat_strings.py`):** Added safe `/` & `%` (div/mod-by-zero & `INT64_MIN / -1` traps), `for i in a..b` (`RangeLit`), `break`/`continue` with scope cleanup, and leak-free `QasFStr` reassignment / `len(tmp)` / `println(tmp)` — **ASan + LeakSanitizer + UBSan + `-Wpedantic` clean** across 12 heap concats past 22-byte SSO.
+
