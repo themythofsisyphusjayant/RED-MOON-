@@ -14,7 +14,7 @@ fn me_new() -> MultiErr {
     return MultiErr { errs: [] };
 }
 
-fn me_add(m: MultiErr, err: str) -> MultiErr {
+fn me_add(mut m: MultiErr, err: str) -> MultiErr {
     let mut errs: [str] = m.errs;
     push(errs, err);
     return MultiErr { errs: errs };
