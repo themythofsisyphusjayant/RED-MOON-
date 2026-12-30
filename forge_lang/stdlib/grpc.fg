@@ -121,7 +121,7 @@ fn grpc_registry_new() -> GrpcRegistry {
     return GrpcRegistry { methods: [] };
 }
 
-fn grpc_register(r: GrpcRegistry, service: str, method: str) -> (bool, GrpcRegistry) {
+fn grpc_register(mut r: GrpcRegistry, service: str, method: str) -> (bool, GrpcRegistry) {
     let mut i: int = 0;
     while i < len(r.methods) {
         if r.methods[i].service == service && r.methods[i].method == method {
