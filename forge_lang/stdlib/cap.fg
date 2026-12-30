@@ -52,7 +52,7 @@ fn cap_is_revoked(t: CapTable, token: int) -> bool {
     return false;
 }
 
-fn cap_issue(t: CapTable, resource: str) -> CapTable {
+fn cap_issue(mut t: CapTable, resource: str) -> CapTable {
     let mut n: CapTable = t;
     push(n.issued, n.next);
     push(n.owners, resource);
@@ -61,7 +61,7 @@ fn cap_issue(t: CapTable, resource: str) -> CapTable {
     return n;
 }
 
-fn cap_grant(t: CapTable, token: int, right: str) -> CapTable {
+fn cap_grant(mut t: CapTable, token: int, right: str) -> CapTable {
     let mut n: CapTable = t;
     n.last_ok = false;
     if !cap_is_issued(n, token) {
@@ -109,7 +109,7 @@ fn cap_check(t: CapTable, token: int, right: str) -> bool {
     return false;
 }
 
-fn cap_revoke(t: CapTable, token: int) -> CapTable {
+fn cap_revoke(mut t: CapTable, token: int) -> CapTable {
     let mut n: CapTable = t;
     n.last_ok = false;
     if !cap_is_issued(n, token) {
