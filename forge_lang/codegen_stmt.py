@@ -460,14 +460,7 @@ class CodegenStmtMixin:
         self.emit(f"{target_code} = __forge_fa{n};")
 
 
-    def _gen_index_assign(self, stmt, ret_type):
-        # Fix 1 B2: a straight-line R5 write carries its guard
-        # as a statement line immediately before the store
-        # (loop R5 writes use the hoisted loop guard instead).
-        if self._bounds_on:
-            _ig = self._fix1_idx_guards.get(id(stmt.base))
-            if _ig is not None:
-                self.emit(_ig)
+    def _index_assign_base(self, stmt):
         base = stmt.base.base
         if isinstance(base, A.Index) and self.is_array_type(self.expr_type(base)):
             # Chained index assignment (m[i][j] = v): the inner
@@ -503,6 +496,17 @@ class CodegenStmtMixin:
                     base_is_temp = True
         else:
             raise ForgeError("index assignment target must be a variable or a field")
+        return base, base_code, base_is_temp
+
+    def _gen_index_assign(self, stmt, ret_type):
+        # Fix 1 B2: a straight-line R5 write carries its guard
+        # as a statement line immediately before the store
+        # (loop R5 writes use the hoisted loop guard instead).
+        if self._bounds_on:
+            _ig = self._fix1_idx_guards.get(id(stmt.base))
+            if _ig is not None:
+                self.emit(_ig)
+        base, base_code, base_is_temp = self._index_assign_base(stmt)
         et = self.expr_type(stmt.base)
         idx = self.gen_expr(stmt.base.index)
         val = self.gen_expr(stmt.expr)
