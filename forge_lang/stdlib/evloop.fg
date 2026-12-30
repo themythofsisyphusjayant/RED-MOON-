@@ -17,7 +17,7 @@ fn ev_new() -> EvLoop {
     return EvLoop { names: [], args: [], results: [], ran: 0 };
 }
 
-fn ev_post(l: EvLoop, name: str, arg: int) -> EvLoop {
+fn ev_post(mut l: EvLoop, name: str, arg: int) -> EvLoop {
     let mut n: EvLoop = l;
     push(n.names, name);
     push(n.args, arg);
@@ -40,7 +40,7 @@ fn ev_dispatch(name: str, arg: int) -> int {
     return -1;
 }
 
-fn ev_run(l: EvLoop) -> EvLoop {
+fn ev_run(mut l: EvLoop) -> EvLoop {
     let mut n: EvLoop = l;
     let mut i: int = 0;
     while i < len(n.names) {
@@ -71,7 +71,7 @@ fn ev_ran(l: EvLoop) -> int {
     return l.ran;
 }
 
-fn ev_results(l: EvLoop) -> [int] {
+fn ev_results(mut l: EvLoop) -> [int] {
     return l.results;
 }
 
