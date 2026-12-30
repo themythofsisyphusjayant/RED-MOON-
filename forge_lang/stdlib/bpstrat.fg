@@ -33,7 +33,7 @@ fn bp_front(q: BpQ) -> int {
     return q.items[0];
 }
 
-fn bp_push(q: BpQ, v: int, policy: int) -> BpRes {
+fn bp_push(mut q: BpQ, v: int, policy: int) -> BpRes {
     if len(q.items) < q.cap {
         let mut items: [int] = [];
         let mut i: int = 0;
@@ -62,7 +62,7 @@ fn bp_push(q: BpQ, v: int, policy: int) -> BpRes {
     return BpRes { q: BpQ { items: items, cap: q.cap }, ok: true };
 }
 
-fn bp_pop(q: BpQ) -> BpQ {
+fn bp_pop(mut q: BpQ) -> BpQ {
     if len(q.items) == 0 {
         return q;
     }
