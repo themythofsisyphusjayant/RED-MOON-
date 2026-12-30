@@ -87,11 +87,11 @@ fn dict_remove(d: Dict, k: str) -> Dict {
     return Dict { keys: keys, values: values };
 }
 
-fn dict_keys(d: Dict) -> [str] {
+fn dict_keys(mut d: Dict) -> [str] {
     return d.keys;
 }
 
-fn dict_values(d: Dict) -> [int] {
+fn dict_values(mut d: Dict) -> [int] {
     return d.values;
 }
 
@@ -168,11 +168,11 @@ fn dictstr_remove(d: DictStr, k: str) -> DictStr {
     return DictStr { keys: keys, values: values };
 }
 
-fn dictstr_keys(d: DictStr) -> [str] {
+fn dictstr_keys(mut d: DictStr) -> [str] {
     return d.keys;
 }
 
-fn dictstr_values(d: DictStr) -> [str] {
+fn dictstr_values(mut d: DictStr) -> [str] {
     return d.values;
 }
 
