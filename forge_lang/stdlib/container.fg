@@ -16,7 +16,7 @@ fn ct_new() -> Image {
     return Image { layers: [], sizes: [], digests: [] };
 }
 
-fn ct_add_layer(im: Image, name: str, size: int, digest: str) -> Image {
+fn ct_add_layer(mut im: Image, name: str, size: int, digest: str) -> Image {
     let mut n: Image = im;
     push(n.layers, name);
     push(n.sizes, size);
