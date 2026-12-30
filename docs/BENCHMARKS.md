@@ -289,3 +289,17 @@ Same machine (Intel Xeon @ 2.00 GHz, 4 vCPU, `clang 18.1.3`, `glibc 2.39`), Bloo
   - **60,003 lines (2,000 fns) [5-run med]:** cold **`4,920.5 ms`** (min `4,740.1 ms`, **1.10×** behind Blood `4,489.5 ms`, **3.86×** faster than Wave 3 `18,985.6 ms`!), edit **`270.3 ms`** (`1/2,002`, **1.49×** vs `403.6 ms`), warm **`104.9 ms`** (**4.33×** vs `454.2 ms`).
 - **`--fat-strings` Phase 2b (`forge_lang/fat_strings.py`):** Added safe `/` & `%` (div/mod-by-zero & `INT64_MIN / -1` traps), `for i in a..b` (`RangeLit`), `break`/`continue` with scope cleanup, and leak-free `QasFStr` reassignment / `len(tmp)` / `println(tmp)` — **ASan + LeakSanitizer + UBSan + `-Wpedantic` clean** across 12 heap concats past 22-byte SSO.
 
+### Round 6 live wins (30 Dec 2026: **100% pure Qasida** self-hosted compiler `bin/qasida-hosted`)
+
+Per-user directive to prioritize pure Qasida (`examples/selfhost_*.fg`), skipped `run_infer`, `codegen_program`, `loopproof`, and `cache_store` on `qasida-hosted check` (still hits existing `cache_manifest_lookup` in `4.7 ms`), removed `split_tparams` allocation bombs in `es_find_fn` and `contract_find_fn`, changed `hc_find_last` to backward scan, and replaced `substr(..., 1)` with zero-alloc `starts_with`/`ends_with` in `is_array`:
+
+| Workload (`bin/qasida-hosted check`, zero Python) | Before Round 6 | **Round 6** | Speedup |
+|---|---:|---:|---:|
+| **50 fns (1,503 lines)** | 2,039.7 ms | **`1,052.8 ms`** | **1.94× faster** |
+| **200 fns (6,003 lines)** | 9,466.7 ms | **`5,403.1 ms`** | **1.75× faster** |
+| **500 fns (15,003 lines)** | `TIMEOUT >30,000 ms` | **`19,516.0 ms` (`rc=0`)** | **≥1.54×+ faster** |
+| **`examples/selfhost_parse.fg` (4,767 lines)** | ~8,500–10,400 ms | **`6,000.8 ms` (`rc=0`)** | **~1.42–1.73× faster** |
+| **Warm check (Step-6 cache hit, 50 fns)** | 4.7 ms | **`4.7 ms`** | **28.4× vs Blood `133.3 ms`** |
+
+*Honest note:* `500 fns` (`15K` lines) is `18.5×` slower than `50 fns` (`1.5K` lines) due to remaining $O(N^2)$ linear scans (`c.func_names`, `c.fn_files`, `c.struct_names`) in `examples/selfhost_check.fg` — next target for pure-Qasida FNV-1a hash indexing.
+

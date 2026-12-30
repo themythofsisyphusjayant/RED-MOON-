@@ -1017,7 +1017,7 @@ fn load_merged(path: str, mut fp_box: [str], freestanding: bool, mode: str, no_b
 // anything the lookup computed (see the design doc,
 // speed/step6_design.md §9). The manifest is stored alongside
 // the entry so the next run can find it.
-fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, dump_capabilities: bool, target: str, stdlib_dir: str) -> str {
+fn compile_or_check(path: str, freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, dump_capabilities: bool, target: str, stdlib_dir: str, check_only: bool) -> str {
     // Top-500 #50: a dump run must not take the Step-6
     // cache hit — the cached C is returned without running
     // check, so the dump would never print. The C itself
@@ -1068,6 +1068,9 @@ fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool
     if !ok {
         fail_compile("check failed");
     }
+    if check_only {
+        return "";
+    }
     let inf: HInfer = run_infer(merged);
     let c: str = codegen_program(merged, inf, freestanding, no_bounds_checks, no_overflow_checks, debug, path, fn_files);
     let lfp: str = fp_box[0];
@@ -1079,6 +1082,10 @@ fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool
         }
     }
     return c;
+}
+
+fn compile_to_c(path: str, freestanding: bool, mode: str, no_bounds_checks: bool, no_overflow_checks: bool, debug: bool, dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, dump_capabilities: bool, target: str, stdlib_dir: str) -> str {
+    return compile_or_check(path, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, dump_error_sets, dump_tail_calls, dump_contracts, dump_effects, dump_assurance, dump_capabilities, target, stdlib_dir, false);
 }
 
 // ---------- small string helpers ----------
@@ -1693,11 +1700,12 @@ fn cmd_check_emit_build(argv: [str], cmd: str) -> int {
     if cmd == "check" && target != "native" {
         fail_compile("--target is not supported by the hosted driver yet");
     }
-    let c: str = compile_to_c(file, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, dump_error_sets, dump_tail_calls, dump_contracts, dump_effects, dump_assurance, dump_capabilities, target, stdlib_dir);
     if cmd == "check" {
+        let _ignored: str = compile_or_check(file, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, dump_error_sets, dump_tail_calls, dump_contracts, dump_effects, dump_assurance, dump_capabilities, target, stdlib_dir, true);
         println("ok: no errors");
         return 0;
     }
+    let c: str = compile_to_c(file, freestanding, mode, no_bounds_checks, no_overflow_checks, debug, dump_error_sets, dump_tail_calls, dump_contracts, dump_effects, dump_assurance, dump_capabilities, target, stdlib_dir);
     if cmd == "emit" {
         // println adds one trailing "\n": matches Python print().
         println(c);

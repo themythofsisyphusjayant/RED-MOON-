@@ -229,15 +229,14 @@ fn new_checker() -> HChecker {
 // Last index of a one-char string in s, or -1 (Top-500 #48:
 // helper for hc_func_file's suffix-strip fallback).
 fn hc_find_last(s: str, ch: str) -> int {
-    let mut out: int = -1;
-    let mut i: int = 0;
-    while i < len(s) {
+    let mut i: int = len(s) - 1;
+    while i >= 0 {
         if substr(s, i, 1) == ch {
-            out = i;
+            return i;
         }
-        i = i + 1;
+        i = i - 1;
     }
-    return out;
+    return -1;
 }
 
 // File a function was defined in, from the (name, file) pairs
@@ -307,7 +306,7 @@ fn is_str(t: str) -> bool {
 }
 
 fn is_array(t: str) -> bool {
-    return len(t) >= 2 && substr(t, 0, 1) == "[" && substr(t, len(t) - 1, 1) == "]";
+    return len(t) >= 2 && starts_with(t, "[") && ends_with(t, "]");
 }
 
 // True for int and every fixed-width integer type (Python
@@ -12120,21 +12119,29 @@ fn es_walk_fn(mut c0: HChecker, mut fn_node: Node, key: str, verdicts: bool) -> 
 // their bodies are never checked, so they have no summary.
 fn es_find_fn(mut prog: Node, key: str) -> Node {
     let mut i: int = 0;
-    while i < len(prog.kids) {
+    let nk: int = len(prog.kids);
+    while i < nk {
         let n: Node = prog.kids[i];
         if n.kind == 2 {
-            let sp: [str] = split_tparams(n.name);
-            if sp[0] == key && sp[1] == "" {
+            if n.name == key {
                 return n;
+            }
+            if starts_with(n.name, key + "~") {
+                let sp: [str] = split_tparams(n.name);
+                if sp[0] == key && sp[1] == "" {
+                    return n;
+                }
             }
         }
         if n.kind == 6 {
             let mut j: int = 0;
             while j < len(n.kids) {
                 let m: Node = n.kids[j];
-                let msp: [str] = split_tparams(m.name);
-                if op_real_mangled(prog, n.name, m) == key && msp[1] == "" {
-                    return m;
+                if op_real_mangled(prog, n.name, m) == key {
+                    let msp: [str] = split_tparams(m.name);
+                    if msp[1] == "" {
+                        return m;
+                    }
                 }
                 j = j + 1;
             }
@@ -20299,9 +20306,11 @@ fn contract_stmt_exits(stmt: Node) -> bool {
 // Top-level FuncDef by base name, or a kind-0 dummy.
 fn contract_find_fn(mut prog: Node, name: str) -> Node {
     let mut i: int = 0;
-    while i < len(prog.kids) {
+    let nk: int = len(prog.kids);
+    let pfx: str = name + "~";
+    while i < nk {
         let n: Node = prog.kids[i];
-        if n.kind == 2 && split_tparams(n.name)[0] == name {
+        if n.kind == 2 && (n.name == name || starts_with(n.name, pfx)) {
             return n;
         }
         i = i + 1;
