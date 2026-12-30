@@ -25,7 +25,7 @@ fn ag2_tape_floats(s: TAg) -> int {
     return len(s.tape.vals);
 }
 
-fn ag2_tape_free(s: TAg, keep: int) -> TAg {
+fn ag2_tape_free(mut s: TAg, keep: int) -> TAg {
     let t: TTape = s.tape;
     if keep < 0 || keep > len(t.voff) {
         fail("ag2_tape_free: keep out of range");
@@ -80,11 +80,12 @@ fn ag2_tape_free(s: TAg, keep: int) -> TAg {
     return TAg { tape: nt, last: keep - 1 };
 }
 
-fn ag2_sub(s: TAg, a: int, b: int) -> TAg {
+fn ag2_sub(mut s: TAg, a: int, b: int) -> TAg {
     let neg: TAg = t_scale(s, b, 0.0 - 1.0);
-    return t_add(neg, a, neg.last);
+    let last: int = neg.last;
+    return t_add(neg, a, last);
 }
 
-fn ag2_neg(s: TAg, a: int) -> TAg {
+fn ag2_neg(mut s: TAg, a: int) -> TAg {
     return t_scale(s, a, 0.0 - 1.0);
 }
