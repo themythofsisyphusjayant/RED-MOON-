@@ -7,15 +7,15 @@ fn rc_new(mut data: [int]) -> Rc {
     return r;
 }
 
-fn rc_clone(rc: Rc) -> Rc {
+fn rc_clone(mut rc: Rc) -> Rc {
     return rc;
 }
 
-fn rc_get(rc: Rc) -> [int] {
+fn rc_get(mut rc: Rc) -> [int] {
     return rc.data;
 }
 
-fn rc_set(rc: Rc, i: int, v: int) -> Rc {
+fn rc_set(mut rc: Rc, i: int, v: int) -> Rc {
     let mut m = rc;
     m.data[i] = v;
     return m;
