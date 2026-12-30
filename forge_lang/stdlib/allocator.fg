@@ -11,7 +11,7 @@ fn allocator_new(kind: int, cap: int) -> Allocator {
     return a;
 }
 
-fn allocator_alloc(a: Allocator) -> (int, Allocator) {
+fn allocator_alloc(mut a: Allocator) -> (int, Allocator) {
     let mut m = a;
     if m.kind == 1 {
         if m.free_head != -1 {
@@ -28,7 +28,7 @@ fn allocator_alloc(a: Allocator) -> (int, Allocator) {
     return (-1, m);
 }
 
-fn allocator_free(a: Allocator, addr: int) -> Allocator {
+fn allocator_free(mut a: Allocator, addr: int) -> Allocator {
     let mut m = a;
     if m.kind == 1 {
         m.mem[addr] = m.free_head;
@@ -37,7 +37,7 @@ fn allocator_free(a: Allocator, addr: int) -> Allocator {
     return m;
 }
 
-fn allocator_reset(a: Allocator) -> Allocator {
+fn allocator_reset(mut a: Allocator) -> Allocator {
     let mut m = a;
     m.next = 0;
     m.free_head = -1;
