@@ -1540,7 +1540,7 @@ fn lf_level_name(level: int) -> str
 ### `lr_add`
 
 ```qasida
-fn lr_add(r: LogRot, line: str) -> LrOut
+fn lr_add(mut r: LogRot, line: str) -> LrOut
 ```
 
 - Declared effect: `total` (file default)
@@ -1564,7 +1564,7 @@ fn lr_len(r: LogRot) -> int
 ### `lr_lines`
 
 ```qasida
-fn lr_lines(r: LogRot) -> [str]
+fn lr_lines(mut r: LogRot) -> [str]
 ```
 
 - Declared effect: `total` (file default)
@@ -2159,7 +2159,7 @@ fn slice_of(mut arr: [int], off: int, len: int) -> Slice
 ### `slice_set`
 
 ```qasida
-fn slice_set(s: Slice, i: int, v: int) -> Slice
+fn slice_set(mut s: Slice, i: int, v: int) -> Slice
     requires i >= 0 && i < s.len
     ensures result.len == old(s.len)
 ```
@@ -2173,7 +2173,7 @@ fn slice_set(s: Slice, i: int, v: int) -> Slice
 ### `slice_sub`
 
 ```qasida
-fn slice_sub(s: Slice, off: int, len: int) -> Slice
+fn slice_sub(mut s: Slice, off: int, len: int) -> Slice
     requires off >= 0 && len >= 0 && off + len <= s.len
     ensures result.len == len
 ```
