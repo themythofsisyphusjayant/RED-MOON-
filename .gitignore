@@ -3,6 +3,7 @@ __pycache__/
 *.c
 !forge_lang/runtime/ai_kernels.c
 !forge_lang/runtime/qsearch.c
+!forge_lang/runtime/qjson.c
 bench
 fib
 *.o

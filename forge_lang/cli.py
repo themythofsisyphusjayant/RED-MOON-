@@ -165,6 +165,8 @@ def main(argv=None):
                            help=argparse.SUPPRESS)
             p.add_argument("--no-overflow-checks", action="store_true",
                            help=argparse.SUPPRESS)
+            p.add_argument("--fat-strings", action="store_true",
+                           help="opt-in Phase 2 24-byte SSO NUL-safe string backend (fstr.h)")
     p = sub.add_parser("run")
     p.add_argument("file")
     p.add_argument("--mode", choices=["safe", "fast"], default="safe")
@@ -184,6 +186,8 @@ def main(argv=None):
                    help="add a C header search directory")
     p.add_argument("--blas", action="store_true",
                    help="accelerate parallel_matmul via system CBLAS (cblas_dgemm)")
+    p.add_argument("--fat-strings", action="store_true",
+                   help="opt-in Phase 2 24-byte SSO NUL-safe string backend (fstr.h)")
     p.add_argument("--sandbox", action="store_true",
                    help="enforce declared/inferred capabilities via Linux Landlock/seccomp-BPF")
     p.add_argument("--sandbox-caps", default=None,
@@ -490,9 +494,13 @@ def _cmd_run(args):
         _compile_c,
         compile_file,
     )
-    c_source, _ = compile_file(args.file, mode=args.mode,
-                               no_bounds_checks=args.no_bounds_checks,
-                               no_overflow_checks=args.no_overflow_checks)
+    if getattr(args, "fat_strings", False):
+        from forge_lang.fat_strings import compile_file_fat_strings
+        c_source = compile_file_fat_strings(args.file, mode=args.mode)
+    else:
+        c_source, _ = compile_file(args.file, mode=args.mode,
+                                   no_bounds_checks=args.no_bounds_checks,
+                                   no_overflow_checks=args.no_overflow_checks)
     if args.blas or os.environ.get("QASIDA_BLAS") == "1":
         c_source = _apply_blas_shim(c_source)
     if args.sandbox:
@@ -948,6 +956,10 @@ def _cmd_pkg(args):
 
 
 def _cmd_emit(args):
+    if getattr(args, "fat_strings", False):
+        from forge_lang.fat_strings import compile_file_fat_strings
+        print(compile_file_fat_strings(args.file, mode=args.mode))
+        return 0
     from forge_lang.compiler import compile_file
     c_source, _ = compile_file(args.file, mode=args.mode, freestanding=args.freestanding,
                                no_bounds_checks=args.no_bounds_checks,

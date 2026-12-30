@@ -79,10 +79,12 @@ def _flag_value(argv, i):
 
 
 def _is_ffi_or_blas_flag(cmd, tok):
+    if cmd == "emit" and tok == "--fat-strings":
+        return True
     if cmd not in ("build", "run"):
         return False
     return (
-        tok in ("--blas", "--sandbox", "--sandbox-caps", "-l", "--link", "-L", "--lib-dir", "-I", "--include-dir")
+        tok in ("--blas", "--fat-strings", "--sandbox", "--sandbox-caps", "-l", "--link", "-L", "--lib-dir", "-I", "--include-dir")
         or tok.startswith(("--link=", "--lib-dir=", "--include-dir=", "--sandbox-caps="))
         or (tok.startswith(("-l", "-L", "-I")) and len(tok) > 2)
     )

@@ -221,3 +221,27 @@ Exact integer checksums verified identical across all four runs (`[.[] | select(
 - Current **AVX2 `HEAD`** kernel on `4096×4096` (15-run median): `Q8_0` **`512.4 µs`** (min `433.4 µs`, **`34.8 GB/s`**), `Q4_0` **`571.1 µs`** (min `531.1 µs`, `16.5 GB/s`); `2048×2048`: `Q8_0` **`200.3 µs`** (min `151.5 µs`, `22.2 GB/s`), `Q4_0` **`207.5 µs`** (min `178.6 µs`).
 - **AVX-512BW (tested & reverted):** `4096×4096 Q8_0` dropped to `979.5 µs` (`1.91×` slower) and `Q4_0` to `1,130.7 µs` (`1.98×` slower) due to Xeon AVX-512 frequency downclocking + `inserti64x4` overhead.
 - **Hoisted `__m256` FMA accumulators (tested & reverted):** `1024×1024` improved `~7 µs`, but `2048×2048 Q8_0` regressed `200.3 → 292.9 µs` and `4096×4096 Q8_0` regressed `512.4 → 698.7 µs`.
+
+## Live head-to-head vs installed Blood `v0.0.27` (30 Dec 2026)
+
+Same machine (Intel Xeon @ 2.00 GHz, 4 vCPU, `clang 18.1.3`, `glibc 2.39`), Blood `0.0.27 (#b574eb11)` vs Qasida `3.0.1` (`fb71953` + Loop):
+
+| Workload | Qasida (Post-Loop) | Blood `v0.0.27` | Margin |
+|---|---:|---:|---|
+| `fib(35)` (`9227465`) | **7,587 µs**\* SAFE / **29,550 µs** FAST | 54,601 µs (`--opt 3`: 55,973 µs) | **Qasida 1.85× faster (FAST)** |
+| `array_sum` 1M (`3218943598110137`) | **1,918 µs** SAFE / **1,883 µs** portable | 2,718 µs (`--opt 3`: 2,754 µs) | **Qasida 1.42–1.44× faster** |
+| `matmul` 128×128 (`4194304`) | **1,084 µs** SAFE / **1,697 µs** portable | 2,734 µs (`native+LTO`: 2,735 µs) | **Qasida 2.52× / 1.61× faster** |
+| `--version` startup | **2.23 ms** (`qasida-hosted`) | 3.41 ms | **Qasida 1.53× faster** |
+| Cold build `hello` / `array_sum` | **406.6 ms / 300.5 ms** | 1,759.6 ms / 871.6 ms | **Qasida 4.33× / 2.90× faster** |
+| Binary size `hello` / `matmul` | **17.1 KB / 17.2 KB** | 154.3 KB / 218.3 KB | **Qasida 9.0–12.7× smaller** |
+| JSON agg 6.42 MB (`16662321`) | **14.1 ms** (`qjson.c`) / **22.1 ms** (`qjson_sum.fg` FAST) | 22.4 ms (`std.json --opt 3`) | **Qasida 1.59× / 1.01× faster**† |
+| JSON agg 32.96 MB (`83262321`) | **60.7 ms** (`qjson.c`) / **102.4 ms** (`qjson_sum.fg` FAST) | 103.9 ms (`std.json --opt 3`) | **Qasida 1.71× / 1.01× faster**† |
+| 15K lines 1-line edit / warm | **88.3 ms / 31.4 ms** (`def_store` regex) | 132.7 ms / 133.3 ms | **Qasida 1.50× / 4.25× faster** |
+| 60K lines 1-line edit / warm | **344.6 ms / 127.5 ms** (`def_store` regex) | 403.6 ms / 454.2 ms | **Qasida 1.17× / 3.56× faster** |
+| 15K / 60K lines cold check | 4,315.5 ms / 18,985.6 ms | **2,686.5 ms / 4,489.5 ms** | **Blood 1.61× / 4.23× faster** |
+| `len("ab\0cd")` | **5** (`--fat-strings`) / 2 (default `char*`) | **5** (default ABI) | **Tie** (`--fat-strings`); **Blood** default |
+| Deep parens (150 & 500) | **PASS (`rc=0`)** | `rc=1` max parser depth | **Qasida** |
+| Deep recursion stack overflow | **Clean trap (`rc=1`)** | `SIGSEGV` (`rc=139`) | **Qasida** |
+
+*\*`fib` caveat: Qasida safe mode triggers a GCC recursion optimization on `forge_add`; `29,550 µs` (fast) is the quirk-free comparison. †JSON caveat: `qjson.c` / `qjson_sum.fg` are streaming schema aggregators; Blood's `@derive(std.Json)` decodes into a typed `Vec<Row>`. `def_store` times are in-process (`+~22 ms` Python CLI startup still beats Blood on 1-line edits).*
+

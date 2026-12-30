@@ -12,6 +12,7 @@ callers; inserting blank lines or shifting lines invalidates zero functions.
 import hashlib
 import json
 import os
+import re
 import time
 
 from . import ast_nodes as A
@@ -19,6 +20,7 @@ from .checker import Checker, make_target
 from .compiler import load_program
 from .errors import ForgeError
 
+_SPLIT_TOK_RE = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|[{}]|;|/\*')
 _STORE_VERSION = 1
 _POS_FIELDS = frozenset({"line", "col", "end_line", "end_col"})
 _SIG_FIELDS = (
@@ -156,7 +158,7 @@ def _save_store(path, data):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = f"{path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, separators=(",", ":"))
+            f.write(json.dumps(data, separators=(",", ":")))
         os.replace(tmp, path)
     except OSError:
         pass
@@ -194,52 +196,33 @@ def _run_def_check(checker, funcs, prev_fns, meta_key, glob_hash):
 
 
 def _split_top_chunks(source):
-    """Split source into top-level balanced chunks [(kind, name, text)].
+    """Split source into top-level balanced chunks.
 
     Respects // line comments, /* */ block comments, and "..." strings.
-    Returns None if any brace is unmatched or nesting is malformed.
+    Returns None if any brace is unmatched or a block comment is unterminated.
     """
     chunks = []
-    n = len(source)
-    i = 0
     start = 0
     depth = 0
-    while i < n:
-        ch = source[i]
-        if ch == "/" and i + 1 < n and source[i + 1] == "/":
-            nl = source.find("\n", i + 2)
-            i = n if nl < 0 else nl + 1
-            continue
-        if ch == "/" and i + 1 < n and source[i + 1] == "*":
-            end = source.find("*/", i + 2)
-            if end < 0:
-                return None
-            i = end + 2
-            continue
-        if ch == '"':
-            i += 1
-            while i < n:
-                if source[i] == "\\":
-                    i += 2
-                    continue
-                if source[i] == '"':
-                    i += 1
-                    break
-                i += 1
-            continue
-        if ch == "{":
+    for m in _SPLIT_TOK_RE.finditer(source):
+        tok = m.group(0)
+        if tok == "{":
             depth += 1
-        elif ch == "}":
+        elif tok == "}":
             depth -= 1
             if depth < 0:
                 return None
             if depth == 0:
-                chunks.append(source[start:i + 1])
-                start = i + 1
-        elif ch == ";" and depth == 0:
-            chunks.append(source[start:i + 1])
-            start = i + 1
-        i += 1
+                end = m.end()
+                chunks.append(source[start:end])
+                start = end
+        elif tok == ";":
+            if depth == 0:
+                end = m.end()
+                chunks.append(source[start:end])
+                start = end
+        elif tok == "/*":
+            return None
     if depth != 0:
         return None
     tail = source[start:]
@@ -491,7 +474,8 @@ def check_file_def_incremental(path, mode="safe", target="native",
         fast = None
 
     if fast is not None:
-        _save_store(spath, fast["new_data"])
+        if fast["new_data"] is not prev_data:
+            _save_store(spath, fast["new_data"])
         return {
             "ok": fast["ok"],
             "errors": fast["errors"],

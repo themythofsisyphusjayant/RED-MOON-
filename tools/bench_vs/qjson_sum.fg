@@ -2,51 +2,6 @@
 // Computes: [.[] | select(.active) | .score] | add
 // Usage: qjson_sum <file.json> <file_bytes>
 
-fn skip_ws(mid: int, i0: int, n: int) -> int {
-    let mut i: int = i0;
-    while i < n {
-        let c: int = mmap_get(mid, i);
-        if c == 32 || c == 9 || c == 10 || c == 13 {
-            i = i + 1;
-        } else {
-            return i;
-        }
-    }
-    return i;
-}
-
-fn match_key_score(mid: int, i: int, n: int) -> bool {
-    if i + 7 >= n { return false; }
-    // "score"
-    return mmap_get(mid, i) == 115 && mmap_get(mid, i + 1) == 99
-        && mmap_get(mid, i + 2) == 111 && mmap_get(mid, i + 3) == 114
-        && mmap_get(mid, i + 4) == 101 && mmap_get(mid, i + 5) == 34;
-}
-
-fn match_key_active(mid: int, i: int, n: int) -> bool {
-    if i + 8 >= n { return false; }
-    // "active"
-    return mmap_get(mid, i) == 97 && mmap_get(mid, i + 1) == 99
-        && mmap_get(mid, i + 2) == 116 && mmap_get(mid, i + 3) == 105
-        && mmap_get(mid, i + 4) == 118 && mmap_get(mid, i + 5) == 101
-        && mmap_get(mid, i + 6) == 34;
-}
-
-fn skip_string(mid: int, i0: int, n: int) -> int {
-    let mut i: int = i0;
-    while i < n {
-        let c: int = mmap_get(mid, i);
-        if c == 92 {
-            i = i + 2;
-        } else if c == 34 {
-            return i + 1;
-        } else {
-            i = i + 1;
-        }
-    }
-    return i;
-}
-
 fn main() -> int {
     let argv: [str] = args();
     if len(argv) < 2 {
@@ -62,64 +17,104 @@ fn main() -> int {
     let mut cur_active: bool = false;
     while i < n {
         let c: int = mmap_get(mid, i);
-        if c == 123 {
-            // '{'
-            cur_score = 0;
-            cur_active = false;
-            i = i + 1;
-        } else if c == 125 {
-            // '}'
-            if cur_active {
-                total = total + cur_score;
-            }
-            i = i + 1;
-        } else if c == 34 {
-            // '"'
-            i = i + 1;
-            if match_key_score(mid, i, n) {
-                i = i + 6;
-                i = skip_ws(mid, i, n);
-                if i < n && mmap_get(mid, i) == 58 {
-                    i = skip_ws(mid, i + 1, n);
-                    let mut neg: bool = false;
-                    if i < n && mmap_get(mid, i) == 45 {
-                        neg = true;
-                        i = i + 1;
-                    }
-                    let mut v: int = 0;
+        if c == 34 {
+            i = wrapping_add(i, 1);
+            if i < n {
+                let c0: int = mmap_get(mid, i);
+                if c0 == 115 && i + 7 < n && mmap_get32(mid, i) == 1919902579 && mmap_get(mid, wrapping_add(i, 4)) == 101 && mmap_get(mid, wrapping_add(i, 5)) == 34 {
+                    i = wrapping_add(i, 6);
                     while i < n {
-                        let d: int = mmap_get(mid, i);
-                        if d >= 48 && d <= 57 {
-                            v = v * 10 + (d - 48);
-                            i = i + 1;
+                        let w: int = mmap_get(mid, i);
+                        if w == 32 || w == 9 || w == 10 || w == 13 {
+                            i = wrapping_add(i, 1);
                         } else {
                             break;
                         }
                     }
-                    if neg {
-                        cur_score = 0 - v;
-                    } else {
-                        cur_score = v;
+                    if i < n && mmap_get(mid, i) == 58 {
+                        i = wrapping_add(i, 1);
+                        while i < n {
+                            let w2: int = mmap_get(mid, i);
+                            if w2 == 32 || w2 == 9 || w2 == 10 || w2 == 13 {
+                                i = wrapping_add(i, 1);
+                            } else {
+                                break;
+                            }
+                        }
+                        let mut neg: bool = false;
+                        if i < n && mmap_get(mid, i) == 45 {
+                            neg = true;
+                            i = wrapping_add(i, 1);
+                        }
+                        let mut v: int = 0;
+                        while i < n {
+                            let d: int = mmap_get(mid, i) - 48;
+                            if d >= 0 && d <= 9 {
+                                v = wrapping_add(wrapping_mul(v, 10), d);
+                                i = wrapping_add(i, 1);
+                            } else {
+                                break;
+                            }
+                        }
+                        if neg {
+                            cur_score = 0 - v;
+                        } else {
+                            cur_score = v;
+                        }
+                    }
+                } else if c0 == 97 && i + 8 < n && mmap_get32(mid, i) == 1769235297 && mmap_get(mid, wrapping_add(i, 4)) == 118 && mmap_get(mid, wrapping_add(i, 5)) == 101 && mmap_get(mid, wrapping_add(i, 6)) == 34 {
+                    i = wrapping_add(i, 7);
+                    while i < n {
+                        let w3: int = mmap_get(mid, i);
+                        if w3 == 32 || w3 == 9 || w3 == 10 || w3 == 13 {
+                            i = wrapping_add(i, 1);
+                        } else {
+                            break;
+                        }
+                    }
+                    if i < n && mmap_get(mid, i) == 58 {
+                        i = wrapping_add(i, 1);
+                        while i < n {
+                            let w4: int = mmap_get(mid, i);
+                            if w4 == 32 || w4 == 9 || w4 == 10 || w4 == 13 {
+                                i = wrapping_add(i, 1);
+                            } else {
+                                break;
+                            }
+                        }
+                        if i + 3 < n && mmap_get(mid, i) == 116 {
+                            cur_active = true;
+                            i = wrapping_add(i, 4);
+                        } else if i + 4 < n && mmap_get(mid, i) == 102 {
+                            cur_active = false;
+                            i = wrapping_add(i, 5);
+                        }
+                    }
+                } else {
+                    while i < n {
+                        let sc: int = mmap_get(mid, i);
+                        if sc == 34 {
+                            i = wrapping_add(i, 1);
+                            break;
+                        } else if sc == 92 {
+                            i = wrapping_add(i, 2);
+                        } else {
+                            i = wrapping_add(i, 1);
+                        }
                     }
                 }
-            } else if match_key_active(mid, i, n) {
-                i = i + 7;
-                i = skip_ws(mid, i, n);
-                if i < n && mmap_get(mid, i) == 58 {
-                    i = skip_ws(mid, i + 1, n);
-                    if i + 3 < n && mmap_get(mid, i) == 116 {
-                        cur_active = true;
-                        i = i + 4;
-                    } else if i + 4 < n && mmap_get(mid, i) == 102 {
-                        cur_active = false;
-                        i = i + 5;
-                    }
-                }
-            } else {
-                i = skip_string(mid, i, n);
             }
+        } else if c == 125 {
+            if cur_active {
+                total = total + cur_score;
+            }
+            i = wrapping_add(i, 1);
+        } else if c == 123 {
+            cur_score = 0;
+            cur_active = false;
+            i = wrapping_add(i, 1);
         } else {
-            i = i + 1;
+            i = wrapping_add(i, 1);
         }
     }
     mmap_close(mid);
