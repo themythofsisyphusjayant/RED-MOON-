@@ -4,6 +4,8 @@ Precedence: || -> && -> == != -> < <= > >= -> + - -> * / % -> unary -> postfix -
 Postfix: indexing a[i], cast expr as float
 """
 
+from typing import ClassVar
+
 from . import ast_nodes as A
 from .errors import ForgeError
 from .lexer import tokenize
@@ -646,9 +648,9 @@ class Parser:
 
     # needs/provide v1: service kinds, canonical order.
     SERVICE_NAMES = ("fs", "clock", "stdio")
-    SERVICE_ALIASES = {"fs": "fs", "Fs": "fs", "FS": "fs",
-                       "clock": "clock", "Clock": "clock",
-                       "stdio": "stdio", "Stdio": "stdio"}
+    SERVICE_ALIASES: ClassVar = {"fs": "fs", "Fs": "fs", "FS": "fs",
+                                 "clock": "clock", "Clock": "clock",
+                                 "stdio": "stdio", "Stdio": "stdio"}
 
     def _at_needs_clause(self):
         # `needs` is contextual only in clause position

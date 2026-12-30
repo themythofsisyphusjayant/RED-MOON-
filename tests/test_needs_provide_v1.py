@@ -160,15 +160,15 @@ ESCAPES = [
     ("return",
      "fn f() -> int needs { fs } { return fs; }\n"),
     ("store",
-     "struct Box { x: int; }\n"
-     "fn f() -> int needs { fs } "
-     "{ let b: Box = Box { x: fs }; return b.x; }\n"),
+     ("struct Box { x: int; }\n"
+      "fn f() -> int needs { fs } "
+      "{ let b: Box = Box { x: fs }; return b.x; }\n")),
     ("capture",
-     "fn f() -> int needs { fs } "
-     "{ let g = fn() -> int { return fs; }; return g(); }\n"),
+     ("fn f() -> int needs { fs } "
+      "{ let g = fn() -> int { return fs; }; return g(); }\n")),
     ("spawn",
-     "fn w(x: int) -> int { return x; }\n"
-     "fn f() -> int needs { fs } { spawn w(fs); return 0; }\n"),
+     ("fn w(x: int) -> int { return x; }\n"
+      "fn f() -> int needs { fs } { spawn w(fs); return 0; }\n")),
 ]
 
 

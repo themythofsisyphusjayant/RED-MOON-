@@ -98,13 +98,13 @@ class _State:
         self.capture_map = capture_map or {}
 
     def derive(self, **kw):
-        base = dict(env=self.env, locals_=self.locals,
-                    mutable=self.mutable,
-                    provided_vars=self.provided_vars,
-                    loop_depth=self.loop_depth,
-                    provide_loops=self.provide_loops,
-                    ctx=self.ctx, capture=self.capture,
-                    capture_map=self.capture_map)
+        base = {"env": self.env, "locals_": self.locals,
+                "mutable": self.mutable,
+                "provided_vars": self.provided_vars,
+                "loop_depth": self.loop_depth,
+                "provide_loops": self.provide_loops,
+                "ctx": self.ctx, "capture": self.capture,
+                "capture_map": self.capture_map}
         base.update(kw)
         return _State(**base)
 
@@ -160,8 +160,7 @@ class _Resolver:
             if fn is not None:
                 ret = fn.ret
                 for pre in ("mut ", "readonly "):
-                    if ret.startswith(pre):
-                        ret = ret[len(pre):]
+                    ret = ret.removeprefix(pre)
                 return ret
             return None
         if isinstance(expr, A.Var):
