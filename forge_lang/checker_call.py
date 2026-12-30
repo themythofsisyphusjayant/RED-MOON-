@@ -73,7 +73,8 @@ class CheckerCallMixin:
                 "http_respond", "http_respond_status", "http_close",
                 "clock_micros", "panicked_tasks", "last_errno", "try_read_file", "try_read_bytes", "args", "parallel_dot", "parallel_matmul",
                 "mkdir", "readdir", "try_readdir", "rename", "symlink", "readlink", "try_readlink", "chmod", "chown", "stat_mode", "stat_uid", "stat_gid", "is_dir", "str_compare",
-                "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs", "run_command"):
+                "sqrt", "exp", "log", "sin", "cos", "tan", "pow", "abs", "run_command",
+                "atomic_new", "atomic_load", "atomic_store", "atomic_fetch_add", "atomic_cas", "atomic_free", "chan_new", "chan_send", "chan_try_send", "chan_recv", "chan_try_recv", "chan_close", "chan_len", "chan_free", "det_gate_begin", "det_yield", "det_gate_end"):
             raise ForgeError(f"'{call.name}' needs the hosted runtime "
                              f"(not in freestanding v1)",
                              call.line, call.col)
@@ -279,6 +280,39 @@ class CheckerCallMixin:
             raise ForgeError(f"{call.name}() takes no arguments", call.line, call.col)
         return "int"
 
+
+
+    # Shared atomic cells / bounded channels / deterministic gate:
+    # int handles, int arguments, scalar returns (chan_try_recv
+    # returns [int]: [value] or []). Arity/return per builtin.
+    _CONC_SIG = {
+        "atomic_new": (1, "int"),
+        "atomic_load": (1, "int"),
+        "atomic_store": (2, "int"),
+        "atomic_fetch_add": (2, "int"),
+        "atomic_cas": (3, "bool"),
+        "atomic_free": (1, "bool"),
+        "chan_new": (1, "int"),
+        "chan_send": (2, "bool"),
+        "chan_try_send": (2, "bool"),
+        "chan_recv": (1, "int"),
+        "chan_try_recv": (1, "[int]"),
+        "chan_close": (1, "bool"),
+        "chan_len": (1, "int"),
+        "chan_free": (1, "bool"),
+        "det_gate_begin": (2, "bool"),
+        "det_yield": (1, "int"),
+        "det_gate_end": (0, "bool"),
+    }
+
+    def _check_call_concurrency(self, call):
+        arity, ret = self._CONC_SIG[call.name]
+        if len(call.args) != arity or any(
+                self.check_expr(a) != "int" for a in call.args):
+            raise ForgeError(
+                f"{call.name}() takes {arity} int argument(s)",
+                call.line, call.col)
+        return ret
 
     def _check_call_parallel_dot(self, call):
         if len(call.args) != 2 or self.check_expr(call.args[0]) != "[float]" or self.check_expr(call.args[1]) != "[float]":
@@ -1164,6 +1198,23 @@ _CALL_BUILTIN_HANDLERS = {
     "arr_alloc_count": CheckerCallMixin._check_call_alloc_count,
     "arr_free_count": CheckerCallMixin._check_call_alloc_count,
     "parallel_dot": CheckerCallMixin._check_call_parallel_dot,
+    "atomic_new": CheckerCallMixin._check_call_concurrency,
+    "atomic_load": CheckerCallMixin._check_call_concurrency,
+    "atomic_store": CheckerCallMixin._check_call_concurrency,
+    "atomic_fetch_add": CheckerCallMixin._check_call_concurrency,
+    "atomic_cas": CheckerCallMixin._check_call_concurrency,
+    "atomic_free": CheckerCallMixin._check_call_concurrency,
+    "chan_new": CheckerCallMixin._check_call_concurrency,
+    "chan_send": CheckerCallMixin._check_call_concurrency,
+    "chan_try_send": CheckerCallMixin._check_call_concurrency,
+    "chan_recv": CheckerCallMixin._check_call_concurrency,
+    "chan_try_recv": CheckerCallMixin._check_call_concurrency,
+    "chan_close": CheckerCallMixin._check_call_concurrency,
+    "chan_len": CheckerCallMixin._check_call_concurrency,
+    "chan_free": CheckerCallMixin._check_call_concurrency,
+    "det_gate_begin": CheckerCallMixin._check_call_concurrency,
+    "det_yield": CheckerCallMixin._check_call_concurrency,
+    "det_gate_end": CheckerCallMixin._check_call_concurrency,
     "parallel_matmul": CheckerCallMixin._check_call_parallel_matmul,
     "sqrt": CheckerCallMixin._check_call_sqrt,
     "exp": CheckerCallMixin._check_call_sqrt,
