@@ -8,6 +8,30 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Derive Json round-trip: `sg_derive_from_json_text` in
+  `srcgen.fg` generates `Name_default` and a typed
+  `Name_from_json(text) -> Result<Name, str>` that rejects
+  missing, unknown, duplicate and wrong-typed fields with an
+  error naming the struct and field; nested struct fields
+  decode through the nested type's own `from_json` and
+  `[int]`/`[float]`/`[str]`/`[bool]` fields element by
+  element, so `Name_from_json(Name_to_json(v))` round-trips
+  (encode now covers nested/array fields too, as do the
+  generated Eq/Debug). Emit `sg_derive_helper_text` once plus
+  `sg_derive_struct_text` per struct for several structs;
+  `sg_derive_all_text` bundles both for one. CLI derive gains
+  unique-first-letter short flags (`-x` for `--x`, shown in
+  `Name_cli_help`) and `Name_try_from_cli`, which rejects
+  unknown flags, missing values and wrong-typed values by
+  name instead of silently skipping/defaulting them;
+  `Name_from_cli` now `fail()`s with that error. Limits: no
+  `@derive` attribute syntax yet (expansion is emitting the
+  generated text), arrays of structs and nested arrays are
+  unsupported, CLI flags cover primitive fields only, JSON
+  string escapes are the json2.fg set (no `\u`). Regression:
+  `tests/test_derive_from_json_v1.py`.
+
+
 - `qasida lint <file>... [--json] [--fix] [--allow CODE] [--lib]`:
   opt-in ergonomics lints reusing the diagnostics warning engine
   (W001 unused variable, W002 unused function -- suppressed for
