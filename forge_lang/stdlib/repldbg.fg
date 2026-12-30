@@ -32,7 +32,7 @@ fn rb_find(d: ReplDbg, name: str) -> int {
     return -1;
 }
 
-fn rb_set(d: ReplDbg, name: str, val: int) -> ReplDbg {
+fn rb_set(mut d: ReplDbg, name: str, val: int) -> ReplDbg {
     let mut n: ReplDbg = d;
     let at: int = rb_find(n, name);
     if at >= 0 {
@@ -56,7 +56,7 @@ fn rb_has(d: ReplDbg, name: str) -> bool {
     return rb_find(d, name) >= 0;
 }
 
-fn rb_watch(d: ReplDbg, name: str) -> ReplDbg {
+fn rb_watch(mut d: ReplDbg, name: str) -> ReplDbg {
     let mut n: ReplDbg = d;
     push(n.watched, name);
     return n;
