@@ -1556,12 +1556,16 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 receiver=call.base,
                 what=f"call to method '{call.method}'")
             return ret
+        return self._check_method_call_resolved(
+            call, self._method_receiver_type(rt))
+
+    def _method_receiver_type(self, rt):
+        # A readonly struct receiver resolves methods on the
+        # struct; the receiver binds readonly inside the
+        # method like any plain struct parameter.
         if is_readonly(rt) and self._is_struct_type(rt):
-            # A readonly struct receiver resolves methods on
-            # the struct; the receiver binds readonly inside
-            # the method like any plain struct parameter.
-            rt = readonly_inner(rt)
-        return self._check_method_call_resolved(call, rt)
+            return readonly_inner(rt)
+        return rt
 
     def _check_receiver_moved(self, call):
         """Deferred whole-value moved-field check for a bare
@@ -4875,6 +4879,30 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
 
         walk(fn.body)
 
+    def _check_overload_exclusivity(self, call, name, fn, bindings,
+                                    supplied, pack):
+        variadic = getattr(fn, "variadic", -1)
+        elem = None
+        if variadic >= 0:
+            elem = fn.params[variadic][1]
+            elem = elem[1:-1] if elem.startswith("[") \
+                and elem.endswith("]") else elem
+        slots = [(ai, fn.params[j][1]) for j, ai in supplied.items()]
+        slots += [(ai, elem) for ai in pack]
+        excl_params = [(f"parameter '{pn}'", substitute_type(pt, bindings)
+                        if bindings else pt)
+                       for pn, pt in fn.params]
+        excl_args = [None] * len(fn.params)
+        for j, ai in supplied.items():
+            excl_args[j] = call.args[ai]
+        if pack:
+            excl_params += [("a variadic argument", elem)] * len(pack)
+            excl_args += [call.args[ai] for ai in pack]
+        self._check_mut_exclusivity(
+            excl_params, excl_args, call.line, call.col,
+            what=f"call to '{name}'")
+        return slots
+
     def _check_overload_call(self, call):
         name = call.name
         group = self.overload_groups[name]
@@ -4928,26 +4956,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         # Chosen: apply the singleton loop's side effects
         # (empty-array resolution, placeholder stamp) once.
         supplied, pack = self._ovl_shape(fn, call)
-        variadic = getattr(fn, "variadic", -1)
-        elem = None
-        if variadic >= 0:
-            elem = fn.params[variadic][1]
-            elem = elem[1:-1] if elem.startswith("[") \
-                and elem.endswith("]") else elem
-        slots = [(ai, fn.params[j][1]) for j, ai in supplied.items()]
-        slots += [(ai, elem) for ai in pack]
-        excl_params = [(f"parameter '{pn}'", substitute_type(pt, bindings)
-                        if bindings else pt)
-                       for pn, pt in fn.params]
-        excl_args = [None] * len(fn.params)
-        for j, ai in supplied.items():
-            excl_args[j] = call.args[ai]
-        if pack:
-            excl_params += [("a variadic argument", elem)] * len(pack)
-            excl_args += [call.args[ai] for ai in pack]
-        self._check_mut_exclusivity(
-            excl_params, excl_args, call.line, call.col,
-            what=f"call to '{name}'")
+        slots = self._check_overload_exclusivity(
+            call, name, fn, bindings, supplied, pack)
         for ai, pt in slots:
             a = call.args[ai]
             expr = a.expr if isinstance(a, A.NamedArg) else a
