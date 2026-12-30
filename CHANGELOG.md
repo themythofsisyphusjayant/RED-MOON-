@@ -8,6 +8,29 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The remaining test harness runners are now
+  implemented in Qasida: `tests/lsp_smoke.py` (267
+  to 51 launcher lines;
+  `forge_lang/tools_qasida/lsp_smoke.fg` drives
+  `forge.py --python lsp` with the same framed
+  JSON-RPC conversation and assertions),
+  `tests/run_big32_tests.py` (138 to 69;
+  `run_big32_tests.fg`, same programs, generated
+  testbench byte-identical, model/Verilog UART
+  comparison), and `tests/run_wasm_tests.py` (85 to
+  56; `run_wasm_tests.fg`, same plain/WIT/WIT-bad
+  cases) -- net 314 fewer Python lines, same
+  failure messages, PASS/FAIL reports, and exit
+  codes. Parity: `tests/test_runners_qasida_v1.py`
+  plus `tests/runners_parity.fg` Qasida-side pin
+  the synthetic PASS/FAIL shapes; the real LSP and
+  WASM runs are stdout-identical to pre-migration,
+  and big32 passes all seven programs through the
+  real build/x86/model with stub iverilog/vvp
+  (iverilog is not installed on the migration
+  machine, so a real Verilog PASS is not claimed).
+  Limits are listed in
+  `docs/RUNNERS_QASIDA_MIGRATION.md`.
 - The test-suite runner core is now implemented in
   Qasida: `tests/run_tests.py` (522 to 56 launcher
   lines; `forge_lang/tools_qasida/run_tests.fg`)

@@ -1,0 +1,348 @@
+// tests/run_wasm_tests.py, in Qasida: the WASM
+// backend tests.
+//
+// Compile Forge -> .wasm, run with node, check
+// results: the same cases in the same order (plain,
+// WIT-first, WIT mismatches), the same failure
+// messages, the same PASS/FAIL report, and the same
+// exit codes (0 = pass, 1 = failures listed). The
+// .wasm outputs still land in /tmp under the same
+// names, emit-wasm still runs in the repo root, and
+// node still runs in the invoking cwd.
+//
+// The Python side (tests/run_wasm_tests.py) is only a
+// launcher (the named Python exception): it builds
+// and caches this program via the shared bootstrap
+// launcher and forwards the values Qasida cannot
+// read itself (repo root, the invoking cwd, the
+// Python interpreter, a scratch file, and the node
+// path, or the literal "node" when node is absent so
+// the shell reports it) plus argv, which the original
+// ignored and this program ignores too. Case
+// selection, comparison, and reporting live here.
+//
+// Usage: python3 tests/run_wasm_tests.py [ignored]
+// Exit 0 = PASS, 1 = FAIL with failures listed.
+//
+// Internal argv (from the launcher):
+//   run_wasm_tests --root DIR --cwd DIR --python PY
+//       --tmp FILE --node PATH -- [user argv...]
+//
+// Limits (see docs/RUNNERS_QASIDA_MIGRATION.md): a
+// missing node surfaces as a shell 127 failure line
+// per case instead of Python's FileNotFoundError
+// traceback aborting at the first case; a child
+// killed by a signal surfaces as 128+signal; repr
+// quoting covers named escapes only.
+
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn find_sub_from(s: str, sub: str, start: int) -> int {
+    if len(sub) == 0 { return start; }
+    let mut i: int = start;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn contains(s: str, sub: str) -> bool {
+    return find_sub_from(s, sub, 0) >= 0;
+}
+
+fn count_sub(s: str, sub: str) -> int {
+    let mut n: int = 0;
+    let mut i: int = find_sub_from(s, sub, 0);
+    while i >= 0 {
+        n = n + 1;
+        i = find_sub_from(s, sub, i + len(sub));
+    }
+    return n;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+// Python repr() of a str (single-quoted form), as the
+// original failure messages used {value!r}. Control
+// characters other than the named escapes pass through
+// raw where Python would use \xNN (documented limit).
+fn py_repr(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "\\'"; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn argv_cmd(prog: str, argv: [str]) -> str {
+    let mut cmd: str = shell_quote(prog);
+    let mut i: int = 0;
+    while i < len(argv) {
+        cmd = cmd + " " + shell_quote(argv[i]);
+        i = i + 1;
+    }
+    return cmd;
+}
+
+// One captured command in `dir`: stdout and stderr to
+// the scratch files, exit code from the shell. This
+// is the subprocess.run(capture_output=True, cwd=dir)
+// shape the Python runners used. `stdin_file` is ""
+// for no redirect (the child inherits our stdin,
+// itself empty under the launcher) or a path fed on
+// stdin.
+fn capture(tmp: str, dir: str, cmd: str,
+           stdin_file: str) -> Res {
+    let mut full: str = "cd " + shell_quote(dir)
+        + " && ( " + cmd + " )";
+    if stdin_file != "" {
+        full = full + " < " + shell_quote(stdin_file);
+    }
+    full = full
+        + " > " + shell_quote(tmp + ".out")
+        + " 2> " + shell_quote(tmp + ".err");
+    let rc: int = run_command(full);
+    let mut out: str = "";
+    let mut err: str = "";
+    if file_exists(tmp + ".out") {
+        out = read_file(tmp + ".out");
+    }
+    if file_exists(tmp + ".err") {
+        err = read_file(tmp + ".err");
+    }
+    return Res { rc: rc, out: out, err: err };
+}
+
+struct Ctx {
+    root: str;
+    cwd: str;
+    python: str;
+    tmp: str;
+    node: str;
+}
+
+fn emit_wasm(ctx: Ctx, argv: [str]) -> Res {
+    let mut full: [str] = [ctx.root + "/forge.py",
+        "emit-wasm"];
+    let mut i: int = 0;
+    while i < len(argv) {
+        push(full, argv[i]);
+        i = i + 1;
+    }
+    return capture(ctx.tmp, ctx.root,
+        argv_cmd(ctx.python, full), "");
+}
+
+fn run_node(ctx: Ctx, wasm_path: str) -> Res {
+    return capture(ctx.tmp, ctx.cwd,
+        argv_cmd(ctx.node,
+            [ctx.root + "/tools/run_wasm.mjs",
+             wasm_path]), "");
+}
+
+fn base_name(rel: str) -> str {
+    let mut i: int = len(rel) - 1;
+    while i >= 0 {
+        if substr(rel, i, 1) == "/" {
+            return substr(rel, i + 1,
+                len(rel) - i - 1);
+        }
+        i = i - 1;
+    }
+    return rel;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut ctx: Ctx = Ctx { root: "", cwd: "",
+        python: "", tmp: "", node: "node" };
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            let unused: int = 0;
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            ctx.root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            ctx.cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python"
+                && i + 1 < len(argv) {
+            ctx.python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            ctx.tmp = argv[i + 1];
+            i = i + 1;
+        } else if a == "--node" && i + 1 < len(argv) {
+            ctx.node = argv[i + 1];
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    let cases: [str] = [
+        "examples/wasm/sum.fg",
+        "examples/wasm/fib.fg",
+        "examples/wasm/float_demo.fg",
+        "examples/wasm/break_nested.fg",
+        "examples/wasm/str_index.fg",
+    ];
+    let case_want: [str] = ["55", "55", "12566",
+        "6", "2"];
+    // WIT-first: the program is checked against its
+    // declared world at build time; main's return
+    // value confirms the module still runs.
+    let wit_cases: [str] = [
+        "examples/wasm/wit_add.fg",
+        "examples/wasm/wit_list.fg",
+    ];
+    let wit_files: [str] = [
+        "examples/wasm/wit_add.wit",
+        "examples/wasm/wit_list.wit",
+    ];
+    let wit_want: [str] = ["42", "42"];
+    // WIT mismatches must fail the build with a
+    // specific message.
+    let wit_bad: [str] = [
+        "tests/wit_bad_missing.wit",
+        "tests/wit_bad_param.wit",
+        "tests/wit_bad_ret.wit",
+        "tests/wit_bad_undeclared.wit",
+        "tests/wit_bad_import.wit",
+        "tests/wit_bad_arity.wit",
+        "tests/wit_bad_iface.wit",
+        "tests/wit_bad_noworld.wit",
+    ];
+    let wit_needle: [str] = [
+        "world exports 'sub' but the program has no such function",
+        "parameter 2: WIT type f64 but the function takes s64",
+        "returns f64 but the function returns s64",
+        "function 'greet' is not declared in the world's exports",
+        "WIT imports are not supported",
+        "declares 1 parameter(s) but the function takes 2",
+        "only func exports/imports are supported",
+        "no world declaration found",
+    ];
+    let mut failures: [str] = [];
+    let mut ci: int = 0;
+    while ci < len(cases) {
+        let rel: str = cases[ci];
+        let expected: str = case_want[ci];
+        let out: str = "/tmp/" + substr(
+            base_name(rel), 0,
+            len(base_name(rel)) - 3) + ".wasm";
+        let mut proc: Res = emit_wasm(ctx,
+            [ctx.root + "/" + rel, "-o", out]);
+        if proc.rc != 0 {
+            push(failures, rel
+                + ": emit-wasm failed: " + proc.err);
+        } else {
+            proc = run_node(ctx, out);
+            let got: str = trim(proc.out);
+            if proc.rc != 0 || got != expected {
+                push(failures, rel + ": expected "
+                    + expected + ", got "
+                    + py_repr(got) + " err="
+                    + substr(proc.err, 0, 200));
+            }
+        }
+        ci = ci + 1;
+    }
+    ci = 0;
+    while ci < len(wit_cases) {
+        let rel: str = wit_cases[ci];
+        let wit: str = wit_files[ci];
+        let expected: str = wit_want[ci];
+        let out: str = "/tmp/" + substr(
+            base_name(rel), 0,
+            len(base_name(rel)) - 3) + ".wasm";
+        let mut proc: Res = emit_wasm(ctx,
+            [ctx.root + "/" + rel, "--wit",
+             ctx.root + "/" + wit, "-o", out]);
+        if proc.rc != 0 {
+            push(failures, rel + " (" + wit
+                + "): emit-wasm --wit failed: "
+                + proc.err);
+        } else {
+            proc = run_node(ctx, out);
+            let got: str = trim(proc.out);
+            if proc.rc != 0 || got != expected {
+                push(failures, rel + " (" + wit
+                    + "): expected " + expected
+                    + ", got " + py_repr(got)
+                    + " err="
+                    + substr(proc.err, 0, 200));
+            }
+        }
+        ci = ci + 1;
+    }
+    ci = 0;
+    while ci < len(wit_bad) {
+        let wit: str = wit_bad[ci];
+        let needle: str = wit_needle[ci];
+        let proc: Res = emit_wasm(ctx,
+            [ctx.root + "/examples/wasm/wit_add.fg",
+             "--wit", ctx.root + "/" + wit,
+             "-o", "/tmp/wit_bad.wasm"]);
+        if proc.rc == 0
+                || !contains(proc.err, needle) {
+            push(failures, wit
+                + ": expected failure with "
+                + py_repr(needle) + ", got rc="
+                + itoa(proc.rc) + " err="
+                + py_repr(substr(proc.err, 0, 200)));
+        }
+        ci = ci + 1;
+    }
+    if len(failures) > 0 {
+        println("FAIL:");
+        let mut fi: int = 0;
+        while fi < len(failures) {
+            println(" - " + failures[fi]);
+            fi = fi + 1;
+        }
+        return 1;
+    }
+    println("PASS: all WASM tests passed");
+    return 0;
+}

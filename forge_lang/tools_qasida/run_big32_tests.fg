@@ -1,0 +1,450 @@
+// tests/run_big32_tests.py, in Qasida:
+// Forge-on-big32 verification.
+//
+// Build each examples/big32/*.fg with
+// `qasida build --target big32`, run it in the big32
+// Python model AND in Icarus Verilog simulation, and
+// compare UART output with the x86 Forge run: the
+// same programs in the same (sorted) order, the same
+// expected UART text, the same generated testbench
+// (examples/big32/out/tb_forge.v, rewritten per
+// program), the same per-program PASS/FAIL lines,
+// failure messages, and exit codes (0 = pass,
+// 1 = missing big32 file or failures listed).
+// Requires a big32 checkout (default: ../big32) and
+// iverilog; the big32 checkout is only read (its
+// model and Verilog sources), never written.
+//
+// The Python side (tests/run_big32_tests.py) is only
+// a launcher (the named Python exception): it keeps
+// the argparse surface (--big32-dir, --help, and
+// argparse's error exit), builds and caches this
+// program via the shared bootstrap launcher, and
+// forwards the values Qasida cannot read itself
+// (repo root, the Python interpreter, a scratch
+// file, the resolved big32 dir, and the
+// iverilog/vvp paths, or the literal names when
+// absent so the shell reports them). Program
+// selection, comparison, and reporting live here.
+//
+// Usage: python3 tests/run_big32_tests.py
+//            [--big32-dir ../big32]
+// Exit 0 = PASS, 1 = FAIL with failures listed.
+//
+// Internal argv (from the launcher):
+//   run_big32_tests --root DIR --python PY
+//       --tmp FILE --big32-dir DIR
+//       --iverilog PATH --vvp PATH --
+//
+// Limits (see docs/RUNNERS_QASIDA_MIGRATION.md): a
+// missing iverilog/vvp surfaces as a shell 127
+// failure line per program and the run continues,
+// instead of Python's FileNotFoundError traceback
+// aborting at the first program; a child killed by
+// a signal surfaces as 128+signal; repr quoting
+// covers named escapes only.
+
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn find_sub_from(s: str, sub: str, start: int) -> int {
+    if len(sub) == 0 { return start; }
+    let mut i: int = start;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn contains(s: str, sub: str) -> bool {
+    return find_sub_from(s, sub, 0) >= 0;
+}
+
+fn count_sub(s: str, sub: str) -> int {
+    let mut n: int = 0;
+    let mut i: int = find_sub_from(s, sub, 0);
+    while i >= 0 {
+        n = n + 1;
+        i = find_sub_from(s, sub, i + len(sub));
+    }
+    return n;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+// Python repr() of a str (single-quoted form), as the
+// original failure messages used {value!r}. Control
+// characters other than the named escapes pass through
+// raw where Python would use \xNN (documented limit).
+fn py_repr(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "\\'"; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn argv_cmd(prog: str, argv: [str]) -> str {
+    let mut cmd: str = shell_quote(prog);
+    let mut i: int = 0;
+    while i < len(argv) {
+        cmd = cmd + " " + shell_quote(argv[i]);
+        i = i + 1;
+    }
+    return cmd;
+}
+
+// One captured command in `dir`: stdout and stderr to
+// the scratch files, exit code from the shell. This
+// is the subprocess.run(capture_output=True, cwd=dir)
+// shape the Python runners used. `stdin_file` is ""
+// for no redirect (the child inherits our stdin,
+// itself empty under the launcher) or a path fed on
+// stdin.
+fn capture(tmp: str, dir: str, cmd: str,
+           stdin_file: str) -> Res {
+    let mut full: str = "cd " + shell_quote(dir)
+        + " && ( " + cmd + " )";
+    if stdin_file != "" {
+        full = full + " < " + shell_quote(stdin_file);
+    }
+    full = full
+        + " > " + shell_quote(tmp + ".out")
+        + " 2> " + shell_quote(tmp + ".err");
+    let rc: int = run_command(full);
+    let mut out: str = "";
+    let mut err: str = "";
+    if file_exists(tmp + ".out") {
+        out = read_file(tmp + ".out");
+    }
+    if file_exists(tmp + ".err") {
+        err = read_file(tmp + ".err");
+    }
+    return Res { rc: rc, out: out, err: err };
+}
+
+struct Ctx {
+    root: str;
+    python: str;
+    tmp: str;
+    big32: str;
+    iverilog: str;
+    vvp: str;
+}
+
+fn run_in_root(ctx: Ctx, prog: str,
+               argv: [str]) -> Res {
+    return capture(ctx.tmp, ctx.root,
+        argv_cmd(prog, argv), "");
+}
+
+fn split_once(s: str, sep: str, want_tail: bool)
+        -> str {
+    let at: int = find_sub_from(s, sep, 0);
+    if at < 0 {
+        if want_tail { return ""; }
+        return s;
+    }
+    if want_tail {
+        return substr(s, at + len(sep),
+            len(s) - at - len(sep));
+    }
+    return substr(s, 0, at);
+}
+
+fn has_sep(s: str, sep: str) -> bool {
+    return find_sub_from(s, sep, 0) >= 0;
+}
+
+// "".join(l for l in text.splitlines(keepends=True)
+//     if not l.startswith("WARNING:"))
+fn drop_warning_lines(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let mut j: int = find_sub_from(s, "\n", i);
+        if j < 0 { j = len(s) - 1; }
+        let line: str = substr(s, i, j - i + 1);
+        if !starts_with(line, "WARNING:") {
+            out = out + line;
+        }
+        i = j + 1;
+    }
+    return out;
+}
+
+fn rstrip_newlines(s: str) -> str {
+    let mut n: int = len(s);
+    while n > 0 && substr(s, n - 1, 1) == "\n" {
+        n = n - 1;
+    }
+    return substr(s, 0, n);
+}
+
+fn bool_py(b: bool) -> str {
+    if b { return "True"; }
+    return "False";
+}
+
+fn tb_template(hex_path: str) -> str {
+    return "// Generated by tests/run_big32_tests.py"
+        + " -- do not edit.\n"
+        + "`timescale 1ns/1ps\n"
+        + "module tb_forge;\n"
+        + "    reg clk = 0;\n"
+        + "    reg rst_n = 0;\n"
+        + "    wire halted;\n"
+        + "    wire [7:0] uart_tx;\n"
+        + "    wire uart_tx_valid;\n"
+        + "    big32 dut (.clk(clk), .rst_n(rst_n),"
+        + " .halted(halted),\n"
+        + "               .uart_tx(uart_tx),"
+        + " .uart_tx_valid(uart_tx_valid));\n"
+        + "    always @(negedge clk) begin\n"
+        + "        if (uart_tx_valid)"
+        + " $write(\"%c\", uart_tx);\n"
+        + "    end\n"
+        + "    always #5 clk = ~clk;\n"
+        + "    integer cycles;\n"
+        + "    integer i;\n"
+        + "    initial begin\n"
+        + "        rst_n = 0;\n"
+        + "        for (i = 0; i < 65536; i = i + 1)"
+        + " dut.dmem[i] = 8'b0;\n"
+        + "        $readmemh(\"" + hex_path
+        + "\", dut.imem);\n"
+        + "        #23;\n"
+        + "        rst_n = 1;\n"
+        + "        cycles = 0;\n"
+        + "        while (!halted && cycles < 1000000)"
+        + " begin\n"
+        + "            @(posedge clk);\n"
+        + "            cycles = cycles + 1;\n"
+        + "        end\n"
+        + "        $display(\"\\n[verilog] halted=%0d"
+        + " cycles=%0d a0=%0d\", halted, cycles,"
+        + " dut.core.regs[10]);\n"
+        + "        $finish;\n"
+        + "    end\n"
+        + "endmodule\n";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut ctx: Ctx = Ctx { root: "", python: "",
+        tmp: "", big32: "", iverilog: "iverilog",
+        vvp: "vvp" };
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            let unused: int = 0;
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            ctx.root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python"
+                && i + 1 < len(argv) {
+            ctx.python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            ctx.tmp = argv[i + 1];
+            i = i + 1;
+        } else if a == "--big32-dir"
+                && i + 1 < len(argv) {
+            ctx.big32 = argv[i + 1];
+            i = i + 1;
+        } else if a == "--iverilog"
+                && i + 1 < len(argv) {
+            ctx.iverilog = argv[i + 1];
+            i = i + 1;
+        } else if a == "--vvp" && i + 1 < len(argv) {
+            ctx.vvp = argv[i + 1];
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    let examples: str = ctx.root + "/examples/big32";
+    let out_dir: str = examples + "/out";
+    // sorted(EXPECTED.items()) order.
+    let names: [str] = ["break", "fib", "forge_os",
+        "hello", "loop_call", "muldiv", "sum"];
+    let expected: [str] = [
+        "total = 10\n",
+        "fib = 55\n",
+        "forge OS on big32\nboot ok\n"
+            + "app_sum = 55\napp_mul = 42\ndone\n",
+        "hello from Forge on big32\n"
+            + "forge + big32\n",
+        "total = 14\nlen = 5 xs[2] = 4\n",
+        "mul = 83810205\ndiv = 14 rem = 2\n"
+            + "neg = -42\nflag = true false\n",
+        "sum = 55\n",
+    ];
+    let model: str = ctx.big32 + "/tools/model.py";
+    let core: str = ctx.big32 + "/src/big32_core.v";
+    let top: str = ctx.big32 + "/src/big32.v";
+    let needed: [str] = [model, core, top];
+    let mut ni: int = 0;
+    while ni < len(needed) {
+        if !file_exists(needed[ni]) {
+            println("missing big32 file: "
+                + needed[ni]
+                + " (pass --big32-dir)");
+            return 1;
+        }
+        ni = ni + 1;
+    }
+    let made: int = run_command_argv("mkdir",
+        ["-p", out_dir]);
+    let mut failures: [str] = [];
+    let mut ci: int = 0;
+    while ci < len(names) {
+        let name: str = names[ci];
+        let want: str = expected[ci];
+        let src: str = examples + "/" + name + ".fg";
+        let stem: str = out_dir + "/" + name;
+        let r: Res = run_in_root(ctx, ctx.python,
+            [ctx.root + "/forge.py", "build",
+             "--target", "big32", src, "-o", stem]);
+        if r.rc != 0 {
+            push(failures, name + ": build failed: "
+                + r.out + " " + r.err);
+            ci = ci + 1;
+            continue;
+        }
+        // x86 reference
+        let rx: Res = run_in_root(ctx, ctx.python,
+            [ctx.root + "/forge.py", "run", src]);
+        // Python model
+        let rm: Res = run_in_root(ctx, ctx.python,
+            [model, stem + ".hex"]);
+        let mut model_uart: str = "";
+        if has_sep(rm.out, "uart:\n") {
+            model_uart = split_once(rm.out,
+                "uart:\n", true);
+        }
+        // Verilog
+        let tb_path: str = out_dir + "/tb_forge.v";
+        let wrote: bool = write_file(tb_path,
+            tb_template(stem + ".hex"));
+        let vvp_path: str = out_dir + "/tb_forge.vvp";
+        let rc2: Res = run_in_root(ctx, ctx.iverilog,
+            ["-o", vvp_path, core, top, tb_path]);
+        if rc2.rc != 0 {
+            push(failures, name
+                + ": iverilog failed: "
+                + rc2.out + " " + rc2.err);
+            ci = ci + 1;
+            continue;
+        }
+        let rv: Res = run_in_root(ctx, ctx.vvp,
+            [vvp_path]);
+        let mut verilog_uart: str = "";
+        let mut verilog_tail: str = "";
+        if has_sep(rv.out, "[verilog]") {
+            verilog_uart = split_once(rv.out,
+                "[verilog]", false);
+            verilog_tail = split_once(rv.out,
+                "[verilog]", true);
+        }
+        // Icarus prints a harmless $readmemh warning
+        // for every program whose .hex is shorter
+        // than the 4096-word IMEM (all of them,
+        // including big32's own programs) -- drop it,
+        // and the blank line the $display adds,
+        // before comparing UART text.
+        verilog_uart = rstrip_newlines(
+            drop_warning_lines(verilog_uart)) + "\n";
+        // Verilog cycles are model steps + 1 for
+        // every program: this testbench counts the
+        // clock edge on which halted is sampled, the
+        // model counts executed instructions.
+        // Consistent, not a CPU disagreement; UART
+        // and a0 are the cross-check.
+        let mut model_line: str = "";
+        let mut have_model_line: bool = false;
+        let mlines: [str] = split(rm.out, "\n");
+        let mut mi: int = 0;
+        while mi < len(mlines) {
+            if starts_with(mlines[mi], "halted=")
+                    && !have_model_line {
+                model_line = mlines[mi];
+                have_model_line = true;
+            }
+            mi = mi + 1;
+        }
+        let ok: bool = rx.out == want
+            && model_uart == want
+            && verilog_uart == want && rm.rc == 0;
+        let mut status: str = "FAIL";
+        if ok { status = "PASS"; }
+        let mut model_shown: str = py_repr(rm.out);
+        if have_model_line {
+            model_shown = model_line;
+        }
+        println(status + ": " + name + " | x86 ok="
+            + bool_py(rx.out == want) + " | model: "
+            + model_shown + " | verilog: "
+            + trim(verilog_tail));
+        if !ok {
+            push(failures, name + ": x86="
+                + py_repr(rx.out) + " model="
+                + py_repr(model_uart) + " verilog="
+                + py_repr(verilog_uart)
+                + " expected=" + py_repr(want));
+        }
+        ci = ci + 1;
+    }
+    if len(failures) > 0 {
+        println("FAIL: " + itoa(len(failures))
+            + " failure(s)");
+        let mut fi: int = 0;
+        while fi < len(failures) {
+            println(" - " + failures[fi]);
+            fi = fi + 1;
+        }
+        return 1;
+    }
+    println("PASS: all Forge-on-big32 programs match"
+        + " in model and Verilog");
+    return 0;
+}

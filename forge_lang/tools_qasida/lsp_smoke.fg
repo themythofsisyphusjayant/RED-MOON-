@@ -1,0 +1,754 @@
+// tests/lsp_smoke.py, in Qasida: end-to-end LSP
+// smoke test.
+//
+// Drives `forge.py --python lsp` over stdio with
+// framed JSON-RPC and asserts real behaviour across
+// all capabilities: initialize capabilities,
+// diagnostics (good + broken + did-you-mean),
+// completion (keywords/builtins + struct dot-field
+// completion), hover (contracts/effect/doc
+// comments), definition (fn + local + struct),
+// documentSymbol (outline + children), formatting,
+// references (token-accurate, skipping
+// strings/comments), workspace symbols,
+// prepareRename, cross-file rename, semantic
+// tokens, and clean shutdown/exit. Same documents,
+// same requests in the same order, same assertions
+// in the same order, same PASS line, same exit
+// codes (0 = pass, 1 = first assertion failed).
+//
+// The Python side (tests/lsp_smoke.py) is only a
+// launcher (the named Python exception): it builds
+// and caches this program via the shared bootstrap
+// launcher and forwards the values Qasida cannot
+// read itself (repo root, the Python interpreter,
+// a scratch file) plus argv, which the original
+// ignored and this program ignores too.
+//
+// Usage: python3 tests/lsp_smoke.py [ignored argv]
+// Exit 0 = PASS, 1 = first assertion failed.
+//
+// Internal argv (from the launcher):
+//   lsp_smoke --root DIR --python PY --tmp FILE --
+//
+// How the conversation runs: the original sent one
+// request and waited for its reply before sending
+// the next. The request sequence is fixed (no reply
+// changes what is sent next), so this program
+// writes the whole framed stream to the scratch
+// file, feeds it to the server on stdin, and then
+// runs the same assertions, in the same order, over
+// the framed replies: replies are matched by id and
+// publishDiagnostics notifications are consumed in
+// arrival order, exactly the original wait_for
+// matching. Assertion checks read the JSON reply
+// bodies structurally (key presence/truthiness,
+// occurrence counts, balanced-array extraction for
+// children/changes/data) rather than through a JSON
+// parser; see docs/RUNNERS_QASIDA_MIGRATION.md.
+//
+// Limits: an assertion failure prints
+// "AssertionError: <the original message>" to
+// stderr and exits 1 instead of a Python traceback;
+// a missing reply prints the original wait_for
+// message the same way; there is no read timeout
+// (the original had none either, only its 10s
+// shutdown wait, which becomes: the server must
+// exit 0 after exit/EOF); the whole stream is sent
+// before any reply is read, so a server that only
+// answers interactively would not be exercised the
+// same way.
+
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn find_sub_from(s: str, sub: str, start: int) -> int {
+    if len(sub) == 0 { return start; }
+    let mut i: int = start;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn contains(s: str, sub: str) -> bool {
+    return find_sub_from(s, sub, 0) >= 0;
+}
+
+fn count_sub(s: str, sub: str) -> int {
+    let mut n: int = 0;
+    let mut i: int = find_sub_from(s, sub, 0);
+    while i >= 0 {
+        n = n + 1;
+        i = find_sub_from(s, sub, i + len(sub));
+    }
+    return n;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+// Python repr() of a str (single-quoted form), as the
+// original failure messages used {value!r}. Control
+// characters other than the named escapes pass through
+// raw where Python would use \xNN (documented limit).
+fn py_repr(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "\\'"; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn argv_cmd(prog: str, argv: [str]) -> str {
+    let mut cmd: str = shell_quote(prog);
+    let mut i: int = 0;
+    while i < len(argv) {
+        cmd = cmd + " " + shell_quote(argv[i]);
+        i = i + 1;
+    }
+    return cmd;
+}
+
+// One captured command in `dir`: stdout and stderr to
+// the scratch files, exit code from the shell. This
+// is the subprocess.run(capture_output=True, cwd=dir)
+// shape the Python runners used. `stdin_file` is ""
+// for no redirect (the child inherits our stdin,
+// itself empty under the launcher) or a path fed on
+// stdin.
+fn capture(tmp: str, dir: str, cmd: str,
+           stdin_file: str) -> Res {
+    let mut full: str = "cd " + shell_quote(dir)
+        + " && ( " + cmd + " )";
+    if stdin_file != "" {
+        full = full + " < " + shell_quote(stdin_file);
+    }
+    full = full
+        + " > " + shell_quote(tmp + ".out")
+        + " 2> " + shell_quote(tmp + ".err");
+    let rc: int = run_command(full);
+    let mut out: str = "";
+    let mut err: str = "";
+    if file_exists(tmp + ".out") {
+        out = read_file(tmp + ".out");
+    }
+    if file_exists(tmp + ".err") {
+        err = read_file(tmp + ".err");
+    }
+    return Res { rc: rc, out: out, err: err };
+}
+
+fn json_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "\"" { out = out + "\\\""; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn jstr(s: str) -> str {
+    return "\"" + json_escape(s) + "\"";
+}
+
+fn frame(body: str) -> str {
+    return "Content-Length: " + itoa(len(body))
+        + "\r\n\r\n" + body;
+}
+
+fn req(id: int, method: str, params: str) -> str {
+    return frame("{\"jsonrpc\": \"2.0\", \"id\": "
+        + itoa(id) + ", \"method\": " + jstr(method)
+        + ", \"params\": " + params + "}");
+}
+
+fn notif(method: str, params: str) -> str {
+    return frame("{\"jsonrpc\": \"2.0\", \"method\": "
+        + jstr(method) + ", \"params\": " + params
+        + "}");
+}
+
+fn did_open(uri: str, text: str) -> str {
+    return notif("textDocument/didOpen",
+        "{\"textDocument\": {\"uri\": " + jstr(uri)
+        + ", \"languageId\": \"qasida\""
+        + ", \"version\": 1, \"text\": "
+        + jstr(text) + "}}");
+}
+
+fn at_pos(uri: str, line: int, ch: int) -> str {
+    return "{\"textDocument\": {\"uri\": "
+        + jstr(uri) + "}, \"position\": {\"line\": "
+        + itoa(line) + ", \"character\": "
+        + itoa(ch) + "}}";
+}
+
+fn good_doc() -> str {
+    return "// A 2D point.\n"
+        + "struct Point {\n"
+        + "    x: int;\n"
+        + "    y: int;\n"
+        + "}\n"
+        + "\n"
+        + "// Compute sum of point coordinates.\n"
+        + "fn sum_point(p: Point) -> int\n"
+        + "    requires p.x >= 0\n"
+        + "    effect unconfined\n"
+        + "{\n"
+        + "    return p.x + p.y;\n"
+        + "}\n"
+        + "\n"
+        + "fn worker(n: int) {\n"
+        + "    println(\"worker done\", n);\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    scope {\n"
+        + "        spawn worker(1);\n"
+        + "    }\n"
+        + "    let p: Point = Point { x: 1, y: 2 };\n"
+        + "    let total: int = sum_point(p);\n"
+        + "    println(total);\n"
+        + "    let mut i: int = 0;\n"
+        + "    while i < 3 {\n"
+        + "        i = i + 1;\n"
+        + "        if i == 2 {\n"
+        + "            break;\n"
+        + "        }\n"
+        + "    }\n"
+        + "    return 0;\n"
+        + "}\n";
+}
+
+fn broken_doc() -> str {
+    return "fn main() -> int {\n"
+        + "    let count: int = 5;\n"
+        + "    println(coutn);\n"
+        + "    return 0;\n"
+        + "}\n";
+}
+
+fn dot_doc() -> str {
+    return "struct Vec {\n"
+        + "    x: float;\n"
+        + "    y: float;\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    let v: Vec = Vec { x: 1.0, y: 2.0 };\n"
+        + "    let z: float = v.\n"
+        + "    return 0;\n"
+        + "}\n";
+}
+
+// Split a framed reply stream into message bodies.
+// Headers are Content-Length lines ending in a blank
+// line (CRLF or LF); anything unparseable stops the
+// split, leaving later wait_for checks to fail with
+// the original message.
+fn split_frames(raw: str) -> [str] {
+    let mut bodies: [str] = [];
+    let mut i: int = 0;
+    while i < len(raw) {
+        let hdr: int = find_sub_from(raw,
+            "Content-Length: ", i);
+        if hdr < 0 { return bodies; }
+        let mut j: int = hdr + 16;
+        let mut n: int = 0;
+        let mut digits: int = 0;
+        while j < len(raw)
+                && substr(raw, j, 1) >= "0"
+                && substr(raw, j, 1) <= "9" {
+            n = n * 10 + parse_int(substr(raw, j, 1));
+            digits = digits + 1;
+            j = j + 1;
+        }
+        if digits == 0 { return bodies; }
+        let mut body_at: int = find_sub_from(raw,
+            "\r\n\r\n", j);
+        let mut sep: int = 4;
+        if body_at < 0 {
+            body_at = find_sub_from(raw, "\n\n", j);
+            sep = 2;
+        }
+        if body_at < 0 { return bodies; }
+        body_at = body_at + sep;
+        if body_at + n > len(raw) {
+            return bodies;
+        }
+        push(bodies, substr(raw, body_at, n));
+        i = body_at + n;
+    }
+    return bodies;
+}
+
+// The original wait_for(proc, id match): the first
+// reply carrying this id, or "" when none arrived.
+fn by_id(bodies: [str], id: int) -> str {
+    let needle: str = "\"id\": " + itoa(id) + ",";
+    let needle_end: str = "\"id\": " + itoa(id) + "}";
+    let mut i: int = 0;
+    while i < len(bodies) {
+        if contains(bodies[i], needle)
+                || contains(bodies[i], needle_end) {
+            return bodies[i];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn diagnostics(bodies: [str]) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(bodies) {
+        if contains(bodies[i],
+                "\"method\": "
+                + "\"textDocument/publishDiagnostics\"") {
+            push(out, bodies[i]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// Balanced [...] / {...} starting at the first
+// opener at or after `from`, string-aware; "" when
+// there is none. Used to scope children / changes /
+// data extraction to one array.
+fn balanced(s: str, from: int, open: str,
+            close: str) -> str {
+    let start: int = find_sub_from(s, open, from);
+    if start < 0 { return ""; }
+    let mut depth: int = 0;
+    let mut in_str: bool = false;
+    let mut i: int = start;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if in_str {
+            if c == "\\" { i = i + 1; }
+            else if c == "\"" { in_str = false; }
+        } else if c == "\"" {
+            in_str = true;
+        } else if c == open {
+            depth = depth + 1;
+        } else if c == close {
+            depth = depth - 1;
+            if depth == 0 {
+                return substr(s, start,
+                    i - start + 1);
+            }
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn array_after(s: str, key: str) -> str {
+    let at: int = find_sub_from(s, key, 0);
+    if at < 0 { return ""; }
+    return balanced(s, at + len(key), "[", "]");
+}
+
+// caps.get(cap) truthiness on the reply body.
+fn cap_truthy(body: str, cap: str) -> bool {
+    let key: str = "\"" + cap + "\": ";
+    if !contains(body, key) { return false; }
+    if contains(body, key + "false") { return false; }
+    if contains(body, key + "null") { return false; }
+    if contains(body, key + "{}") { return false; }
+    if contains(body, key + "[]") { return false; }
+    if contains(body, key + "0,")
+            || contains(body, key + "0}") {
+        return false;
+    }
+    return true;
+}
+
+fn assert_fail(msg: str) -> int {
+    eprintln("AssertionError: " + msg);
+    return 1;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut python: str = "";
+    let mut tmp: str = "";
+    let mut seen_sep: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_sep {
+            let unused: int = 0;
+        } else if a == "--" {
+            seen_sep = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--python"
+                && i + 1 < len(argv) {
+            python = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    let uri: str = "file:///test.fg";
+    let dot_uri: str = "file:///dot.fg";
+    let fmt_uri: str = "file:///fmt.fg";
+    let other_uri: str = "file:///caller.fg";
+    let mut stream: str = "";
+    stream = stream + req(1, "initialize",
+        "{\"capabilities\": {}}");
+    stream = stream + notif("initialized", "{}");
+    stream = stream + did_open(uri, good_doc());
+    // Hover on sum_point call at line 23 (0-based),
+    // col 24 as sent.
+    stream = stream + req(10, "textDocument/hover",
+        at_pos(uri, 23, 24));
+    stream = stream + req(11,
+        "textDocument/definition",
+        at_pos(uri, 23, 24));
+    stream = stream + req(12,
+        "textDocument/documentSymbol",
+        "{\"textDocument\": {\"uri\": "
+        + jstr(uri) + "}}");
+    stream = stream + req(13,
+        "textDocument/references",
+        at_pos(uri, 14, 4));
+    stream = stream + req(2,
+        "textDocument/completion",
+        at_pos(uri, 0, 0));
+    stream = stream + did_open(dot_uri, dot_doc());
+    stream = stream + req(14,
+        "textDocument/completion",
+        at_pos(dot_uri, 7, 21));
+    stream = stream + did_open(fmt_uri,
+        "fn main()->int{let x:int=1;return x;}\n");
+    stream = stream + req(15,
+        "textDocument/formatting",
+        "{\"textDocument\": {\"uri\": "
+        + jstr(fmt_uri)
+        + "}, \"options\": {\"tabSize\": 4,"
+        + " \"insertSpaces\": true}}");
+    stream = stream + req(16, "workspace/symbol",
+        "{\"query\": \"sum_p\"}");
+    stream = stream + req(17,
+        "textDocument/prepareRename",
+        at_pos(uri, 14, 4));
+    stream = stream + req(18,
+        "textDocument/prepareRename",
+        at_pos(uri, 14, 0));
+    stream = stream + did_open(other_uri,
+        "fn main() { worker(2); }\n");
+    stream = stream + req(19, "textDocument/rename",
+        "{\"textDocument\": {\"uri\": " + jstr(uri)
+        + "}, \"position\": {\"line\": 14,"
+        + " \"character\": 4}, \"newName\": \"job\"}");
+    stream = stream + req(20,
+        "textDocument/semanticTokens/full",
+        "{\"textDocument\": {\"uri\": "
+        + jstr(uri) + "}}");
+    stream = stream + notif("textDocument/didChange",
+        "{\"textDocument\": {\"uri\": " + jstr(uri)
+        + ", \"version\": 2}, \"contentChanges\":"
+        + " [{\"text\": " + jstr(broken_doc())
+        + "}]}");
+    stream = stream + req(3, "shutdown", "null");
+    stream = stream + frame(
+        "{\"jsonrpc\": \"2.0\", \"method\": \"exit\"}");
+    let in_path: str = tmp + ".in";
+    let wrote: bool = write_file(in_path, stream);
+    let proc: Res = capture(tmp, root,
+        argv_cmd(python,
+            [root + "/forge.py", "--python", "lsp"]),
+        in_path);
+    let bodies: [str] = split_frames(proc.out);
+    let diags: [str] = diagnostics(bodies);
+    if len(bodies) == 0 {
+        eprintln("RuntimeError: LSP process closed"
+            + " the stream");
+        return 1;
+    }
+    let init: str = by_id(bodies, 1);
+    if init == "" {
+        eprintln("RuntimeError: expected LSP message"
+            + " did not arrive");
+        return 1;
+    }
+    let caps: [str] = ["completionProvider",
+        "hoverProvider", "definitionProvider",
+        "documentSymbolProvider",
+        "documentFormattingProvider",
+        "referencesProvider"];
+    let mut ci: int = 0;
+    while ci < len(caps) {
+        if !cap_truthy(init, caps[ci]) {
+            return assert_fail("missing " + caps[ci]
+                + " in " + init);
+        }
+        ci = ci + 1;
+    }
+    if len(diags) < 1 {
+        eprintln("RuntimeError: expected LSP message"
+            + " did not arrive");
+        return 1;
+    }
+    if !contains(diags[0],
+            "\"diagnostics\": []") {
+        return assert_fail(
+            "good program produced diagnostics: "
+            + diags[0]);
+    }
+    let hov: str = by_id(bodies, 10);
+    if hov == "" || contains(hov,
+            "\"result\": null") {
+        return assert_fail("hover returned None for"
+            + " sum_point");
+    }
+    if !contains(hov,
+            "fn sum_point(p: Point) -> int") {
+        return assert_fail("bad hover sig: " + hov);
+    }
+    if !contains(hov, "requires")
+            || !contains(hov, "unconfined") {
+        return assert_fail("hover missing contract/effect: "
+            + hov);
+    }
+    if !contains(hov,
+            "Compute sum of point coordinates.") {
+        return assert_fail("hover missing doc: " + hov);
+    }
+    // Definition on sum_point call jumps to line 7
+    // (0-based).
+    let defn: str = by_id(bodies, 11);
+    if defn == "" || contains(defn,
+            "\"result\": null")
+            || !contains(defn,
+                "\"range\": {\"start\": {\"line\": 7,") {
+        return assert_fail("bad definition: " + defn);
+    }
+    // Document symbols include Point (with x/y
+    // children), sum_point, worker, main.
+    let syms: str = by_id(bodies, 12);
+    let want_syms: [str] = ["Point", "sum_point",
+        "worker", "main"];
+    ci = 0;
+    while ci < len(want_syms) {
+        if !contains(syms, "\"name\": \""
+                + want_syms[ci] + "\"") {
+            return assert_fail("missing symbol "
+                + want_syms[ci] + " in " + syms);
+        }
+        ci = ci + 1;
+    }
+    let children: str = array_after(syms,
+        "\"children\":");
+    if count_sub(children, "\"name\":") != 2
+            || !contains(children,
+                "\"name\": \"x\"")
+            || !contains(children,
+                "\"name\": \"y\"") {
+        return assert_fail("bad Point children: "
+            + children);
+    }
+    // References on `worker` finds definition +
+    // spawn call (2 occurrences).
+    let refs: str = by_id(bodies, 13);
+    if count_sub(refs, "\"uri\":") != 2 {
+        return assert_fail("expected 2 refs to worker, got "
+            + refs);
+    }
+    // Completion contains keywords and builtins.
+    let comp: str = by_id(bodies, 2);
+    let want_labels: [str] = ["scope", "break",
+        "http_listen", "alloc_count", "parallel_dot",
+        "read_bytes", "sum_point", "Point"];
+    ci = 0;
+    while ci < len(want_labels) {
+        if !contains(comp, "\"label\": \""
+                + want_labels[ci] + "\"") {
+            return assert_fail("completion missing "
+                + py_repr(want_labels[ci]));
+        }
+        ci = ci + 1;
+    }
+    // Dot completion on `v.` returns Vec fields x
+    // and y (the didOpen diagnostics notification
+    // for dot.fg is consumed in arrival order).
+    if len(diags) < 2 {
+        eprintln("RuntimeError: expected LSP message"
+            + " did not arrive");
+        return 1;
+    }
+    let dcomp: str = by_id(bodies, 14);
+    if !contains(dcomp, "\"label\": \"x\"")
+            || !contains(dcomp,
+                "\"label\": \"y\"") {
+        return assert_fail("dot completion missing fields: "
+            + dcomp);
+    }
+    // Formatting returns canonical edit.
+    if len(diags) < 3 {
+        eprintln("RuntimeError: expected LSP message"
+            + " did not arrive");
+        return 1;
+    }
+    let edits: str = by_id(bodies, 15);
+    if count_sub(edits, "\"newText\":") != 1
+            || !contains(edits,
+                "fn main() -> int") {
+        return assert_fail("bad formatting edits: " + edits);
+    }
+    // Workspace symbols search across open docs.
+    let wsyms: str = by_id(bodies, 16);
+    if !contains(wsyms,
+            "\"name\": \"sum_point\"") {
+        return assert_fail("bad workspace/symbol: "
+            + wsyms);
+    }
+    // prepareRename allows identifier, rejects
+    // keyword.
+    let prep: str = by_id(bodies, 17);
+    if prep == "" || contains(prep,
+            "\"result\": null")
+            || !contains(prep,
+                "\"placeholder\": \"worker\"") {
+        return assert_fail("bad prepareRename: " + prep);
+    }
+    let prep_kw: str = by_id(bodies, 18);
+    if !contains(prep_kw, "\"result\": null") {
+        return assert_fail("keyword should not be"
+            + " renameable: " + prep_kw);
+    }
+    // Cross-file rename across two open documents.
+    if len(diags) < 4 {
+        eprintln("RuntimeError: expected LSP message"
+            + " did not arrive");
+        return 1;
+    }
+    let ren: str = by_id(bodies, 19);
+    if ren == "" || contains(ren,
+            "\"result\": null")
+            || !contains(ren, "\"" + uri + "\":")
+            || !contains(ren,
+                "\"" + other_uri + "\":") {
+        return assert_fail("expected cross-file rename"
+            + " changes, got " + ren);
+    }
+    let ren_main: str = array_after(ren,
+        "\"" + uri + "\":");
+    let ren_other: str = array_after(ren,
+        "\"" + other_uri + "\":");
+    if count_sub(ren_main, "\"newText\":") != 2
+            || count_sub(ren_other,
+                "\"newText\":") != 1
+            || !contains(ren_other,
+                "\"newText\": \"job\"") {
+        return assert_fail("bad cross-file rename edits: "
+            + ren);
+    }
+    // Semantic tokens returns delta-encoded tuples
+    // of 5 ints.
+    if !cap_truthy(init, "semanticTokensProvider") {
+        return assert_fail("missing semanticTokensProvider"
+            + " in " + init);
+    }
+    let sem: str = by_id(bodies, 20);
+    let data: str = array_after(sem, "\"data\":");
+    if data == "" || data == "[]" {
+        return assert_fail("bad semanticTokens payload: "
+            + sem);
+    }
+    let inner: str = substr(data, 1, len(data) - 2);
+    let nums: [str] = split(inner, ", ");
+    if len(nums) < 10 {
+        return assert_fail("bad semanticTokens payload: "
+            + sem);
+    }
+    if len(nums) % 5 != 0 {
+        return assert_fail("semanticTokens not multiple"
+            + " of 5: " + itoa(len(nums)));
+    }
+    // Broken file produces did-you-mean diagnostic.
+    if len(diags) < 5 {
+        eprintln("RuntimeError: expected LSP message"
+            + " did not arrive");
+        return 1;
+    }
+    let last_diag: str = diags[4];
+    let diag_arr: str = array_after(last_diag,
+        "\"diagnostics\":");
+    if count_sub(diag_arr, "\"message\":") != 1 {
+        return assert_fail("expected 1 diagnostic, got "
+            + last_diag);
+    }
+    if !contains(last_diag,
+            "Did you mean 'count'?") {
+        return assert_fail("diagnostic lacks the fix hint: "
+            + last_diag);
+    }
+    if by_id(bodies, 3) == "" {
+        eprintln("RuntimeError: expected LSP message"
+            + " did not arrive");
+        return 1;
+    }
+    if proc.rc != 0 {
+        return assert_fail("LSP exited with "
+            + itoa(proc.rc));
+    }
+    println("PASS: LSP smoke test passed"
+        + " (diagnostics, completion,"
+        + " dot-completion, hover, definition,"
+        + " documentSymbol, workspaceSymbol,"
+        + " references, prepareRename,"
+        + " cross-file rename, semanticTokens,"
+        + " formatting)");
+    return 0;
+}

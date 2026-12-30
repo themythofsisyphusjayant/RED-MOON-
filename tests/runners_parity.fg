@@ -1,0 +1,292 @@
+// Parity test for the Qasida LSP smoke, big32, and
+// WASM test runners, in Qasida.
+//
+// Run by tests/test_runners_qasida_v1.py (the minimal
+// harness exception: it pins the launcher shape,
+// builds the three programs, provides stub
+// node/iverilog/vvp, and runs this file).
+// Args: <lsp-binary> <wasm-binary> <big32-binary>
+//       <tmp-dir> <python> <node-good> <node-bad>
+//       <iverilog-stub> <vvp-stub>
+//
+// The binaries are driven against a synthetic root
+// whose forge.py stub returns every expected output
+// (and exits 3 for `lsp`, so the closed-stream
+// failure shape is pinned): the WASM and big32 PASS
+// reports, one exact WASM failure line, the big32
+// missing-checkout line, and the LSP failure shape
+// are the pre-migration shapes. The real PASS paths
+// are `python3 tests/lsp_smoke.py`,
+// `python3 tests/run_wasm_tests.py`, and
+// `python3 tests/run_big32_tests.py` themselves
+// (the last needs a big32 checkout and iverilog).
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn count_sub(s: str, sub: str) -> int {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            n = n + 1;
+            i = i + len(sub);
+        } else {
+            i = i + 1;
+        }
+    }
+    return n;
+}
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn stub_forge() -> str {
+    return "import os, sys\n"
+        + "EXP = {\n"
+        + " 'break': 'total = 10\\n',\n"
+        + " 'fib': 'fib = 55\\n',\n"
+        + " 'forge_os': 'forge OS on big32\\n'"
+        + " 'boot ok\\napp_sum = 55\\n'"
+        + " 'app_mul = 42\\ndone\\n',\n"
+        + " 'hello': 'hello from Forge on big32\\n'"
+        + " 'forge + big32\\n',\n"
+        + " 'loop_call': 'total = 14\\n'"
+        + " 'len = 5 xs[2] = 4\\n',\n"
+        + " 'muldiv': 'mul = 83810205\\n'"
+        + " 'div = 14 rem = 2\\nneg = -42\\n'"
+        + " 'flag = true false\\n',\n"
+        + " 'sum': 'sum = 55\\n'}\n"
+        + "a = sys.argv[1:]\n"
+        + "if 'lsp' in a:\n"
+        + "    raise SystemExit(3)\n"
+        + "if a[0] == 'emit-wasm':\n"
+        + "    if '--wit' in a:\n"
+        + "        wit = a[a.index('--wit') + 1]\n"
+        + "        if 'wit_bad' in wit:\n"
+        + "            sys.stderr.write("
+        + "open(wit).read())\n"
+        + "            raise SystemExit(1)\n"
+        + "    open(a[a.index('-o') + 1], 'w')"
+        + ".write('wasm')\n"
+        + "elif a[0] == 'build':\n"
+        + "    open(a[a.index('-o') + 1] + '.hex',"
+        + " 'w').write('00\\n')\n"
+        + "elif a[0] == 'run':\n"
+        + "    name = os.path.basename(a[1])[:-3]\n"
+        + "    sys.stdout.write(EXP[name])\n";
+}
+
+fn stub_model() -> str {
+    return "import os, sys\n"
+        + "EXP = {\n"
+        + " 'break': 'total = 10\\n',\n"
+        + " 'fib': 'fib = 55\\n',\n"
+        + " 'forge_os': 'forge OS on big32\\n'"
+        + " 'boot ok\\napp_sum = 55\\n'"
+        + " 'app_mul = 42\\ndone\\n',\n"
+        + " 'hello': 'hello from Forge on big32\\n'"
+        + " 'forge + big32\\n',\n"
+        + " 'loop_call': 'total = 14\\n'"
+        + " 'len = 5 xs[2] = 4\\n',\n"
+        + " 'muldiv': 'mul = 83810205\\n'"
+        + " 'div = 14 rem = 2\\nneg = -42\\n'"
+        + " 'flag = true false\\n',\n"
+        + " 'sum': 'sum = 55\\n'}\n"
+        + "name = os.path.basename(sys.argv[1])[:-4]\n"
+        + "sys.stdout.write('halted=True steps=1"
+        + " a0=0 sp=63476\\nuart:\\n' + EXP[name])\n";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) < 9 {
+        eprintln("usage: runners_parity <lsp>"
+            + " <wasm> <big32> <tmp> <python>"
+            + " <node-good> <node-bad> <iverilog>"
+            + " <vvp>");
+        return 2;
+    }
+    let lsp_bin: str = argv[0];
+    let wasm_bin: str = argv[1];
+    let big32_bin: str = argv[2];
+    let tmp: str = argv[3];
+    let python: str = argv[4];
+    let node_good: str = argv[5];
+    let node_bad: str = argv[6];
+    let iverilog: str = argv[7];
+    let vvp: str = argv[8];
+    let root: str = tmp + "/parity-root";
+    let big32: str = tmp + "/parity-big32";
+    let mut fails: int = 0;
+    let cleaned: int = run_command_argv("rm",
+        ["-rf", root, big32]);
+    let made: int = run_command_argv("mkdir",
+        ["-p", root + "/examples/big32",
+         root + "/examples/wasm",
+         root + "/tests", root + "/tools",
+         big32 + "/tools", big32 + "/src"]);
+    let w1: bool = write_file(root + "/forge.py",
+        stub_forge());
+    let w2: bool = write_file(
+        big32 + "/tools/model.py", stub_model());
+    let w3: bool = write_file(
+        big32 + "/src/big32_core.v", "// stub\n");
+    let w4: bool = write_file(
+        big32 + "/src/big32.v", "// stub\n");
+    // WIT mismatch files carry their needle; the
+    // stub compiler prints it to stderr and fails,
+    // exactly the shape the runner checks.
+    let bad: [str] = [
+        "wit_bad_missing", "wit_bad_param",
+        "wit_bad_ret", "wit_bad_undeclared",
+        "wit_bad_import", "wit_bad_arity",
+        "wit_bad_iface", "wit_bad_noworld"];
+    let needles: [str] = [
+        "world exports 'sub' but the program has no such function",
+        "parameter 2: WIT type f64 but the function takes s64",
+        "returns f64 but the function returns s64",
+        "function 'greet' is not declared in the world's exports",
+        "WIT imports are not supported",
+        "declares 1 parameter(s) but the function takes 2",
+        "only func exports/imports are supported",
+        "no world declaration found"];
+    let mut wrote_all: bool = w1 && w2 && w3 && w4;
+    let mut i: int = 0;
+    while i < len(bad) {
+        let ok_w: bool = write_file(
+            root + "/tests/" + bad[i] + ".wit",
+            needles[i]);
+        if !ok_w { wrote_all = false; }
+        i = i + 1;
+    }
+    fails = fails + check("synthetic root written",
+        wrote_all);
+    let out_path: str = tmp + "/parity.out";
+    // WASM PASS path, argv ignored.
+    let mut cmd: str = shell_quote(wasm_bin)
+        + " --root " + shell_quote(root)
+        + " --cwd " + shell_quote(root)
+        + " --python " + shell_quote(python)
+        + " --tmp " + shell_quote(tmp + "/wasm-tmp")
+        + " --node " + shell_quote(node_good)
+        + " -- --help ignored"
+        + " > " + shell_quote(out_path) + " 2>&1";
+    let mut rc: int = run_command(cmd);
+    let mut out: str = read_file(out_path);
+    fails = fails + check("wasm exit 0", rc == 0);
+    fails = fails + check("wasm PASS exact",
+        out == "PASS: all WASM tests passed\n");
+    // WASM failure line exact (node prints 54).
+    cmd = shell_quote(wasm_bin)
+        + " --root " + shell_quote(root)
+        + " --cwd " + shell_quote(root)
+        + " --python " + shell_quote(python)
+        + " --tmp " + shell_quote(tmp + "/wasm-tmp")
+        + " --node " + shell_quote(node_bad)
+        + " --"
+        + " > " + shell_quote(out_path) + " 2>&1";
+    rc = run_command(cmd);
+    out = read_file(out_path);
+    fails = fails + check("wasm exit 1 on failure",
+        rc == 1);
+    fails = fails + check("wasm FAIL report exact",
+        out == "FAIL:\n - examples/wasm/sum.fg:"
+            + " expected 55, got '54' err=\n");
+    // big32 PASS path with stub iverilog/vvp.
+    cmd = shell_quote(big32_bin)
+        + " --root " + shell_quote(root)
+        + " --python " + shell_quote(python)
+        + " --tmp " + shell_quote(tmp + "/big32-tmp")
+        + " --big32-dir " + shell_quote(big32)
+        + " --iverilog " + shell_quote(iverilog)
+        + " --vvp " + shell_quote(vvp)
+        + " --"
+        + " > " + shell_quote(out_path) + " 2>&1";
+    rc = run_command(cmd);
+    out = read_file(out_path);
+    fails = fails + check("big32 exit 0", rc == 0);
+    fails = fails + check("big32 PASS lines",
+        count_sub(out, "PASS: ") == 8
+        && contains(out,
+            "PASS: break | x86 ok=True | model:"
+            + " halted=True steps=1 a0=0 sp=63476"
+            + " | verilog: halted=1 cycles=2"
+            + " a0=0\n")
+        && contains(out,
+            "PASS: all Forge-on-big32 programs"
+            + " match in model and Verilog\n"));
+    fails = fails + check("big32 tb written",
+        file_exists(root
+            + "/examples/big32/out/tb_forge.v")
+        && contains(read_file(root
+            + "/examples/big32/out/tb_forge.v"),
+            "$readmemh(\"" + root
+            + "/examples/big32/out/sum.hex\""));
+    // big32 missing checkout line exact.
+    cmd = shell_quote(big32_bin)
+        + " --root " + shell_quote(root)
+        + " --python " + shell_quote(python)
+        + " --tmp " + shell_quote(tmp + "/big32-tmp")
+        + " --big32-dir "
+        + shell_quote(tmp + "/no-such-big32")
+        + " --iverilog " + shell_quote(iverilog)
+        + " --vvp " + shell_quote(vvp)
+        + " --"
+        + " > " + shell_quote(out_path) + " 2>&1";
+    rc = run_command(cmd);
+    out = read_file(out_path);
+    fails = fails + check("big32 missing exit 1",
+        rc == 1);
+    fails = fails + check("big32 missing exact",
+        out == "missing big32 file: " + tmp
+            + "/no-such-big32/tools/model.py"
+            + " (pass --big32-dir)\n");
+    // LSP closed-stream failure shape.
+    cmd = shell_quote(lsp_bin)
+        + " --root " + shell_quote(root)
+        + " --python " + shell_quote(python)
+        + " --tmp " + shell_quote(tmp + "/lsp-tmp")
+        + " --"
+        + " > " + shell_quote(out_path) + " 2>&1";
+    rc = run_command(cmd);
+    out = read_file(out_path);
+    fails = fails + check("lsp exit 1 on dead server",
+        rc == 1);
+    fails = fails + check("lsp closed-stream exact",
+        contains(out, "RuntimeError: LSP process"
+            + " closed the stream")
+        && !contains(out, "PASS: LSP smoke"));
+    if fails > 0 {
+        println("runners_parity: failures present");
+        return 1;
+    }
+    println("runners_parity: all passed");
+    return 0;
+}
