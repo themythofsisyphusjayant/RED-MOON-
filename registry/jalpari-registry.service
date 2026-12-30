@@ -17,6 +17,9 @@ Type=simple
 User=nobody
 WorkingDirectory=/opt/jalpari
 Environment=PORT=8765
+# The Qasida handler is built once with the system C compiler
+# (cc must be installed) and cached here; nobody has no home.
+Environment=QASIDA_CACHE_DIR=/tmp/qasida-cache
 EnvironmentFile=-/etc/jalpari-registry.env
 ExecStart=/usr/bin/python3 forge_lang/registry_server.py --dir /var/lib/jalpari-registry
 Restart=always

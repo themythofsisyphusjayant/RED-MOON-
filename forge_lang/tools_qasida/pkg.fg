@@ -23,9 +23,12 @@
 // Delegations (the daemon precedent -- one argv prefix out):
 // `pkg build`/`run` delegate compilation to the Python CLI
 // `build` command, `pkg test` runs each test through the
-// forge entry point, and `pkg serve` delegates to the Python
-// registry server (forge_lang/registry_server.py, not yet
-// migrated). HTTP transport uses curl (status, headers, POST,
+// forge entry point, and `pkg serve` runs the Qasida
+// registry server (tools_qasida/registry_server.fg) behind
+// its Python socket transport (forge_lang/registry_server.py:
+// http_listen binds 0.0.0.0 only and http_read_request is a
+// single 8191-byte recv, so the accept loop stays Python).
+// HTTP client transport uses curl (status, headers, POST,
 // size cap); Qasida's http_get builtin has none of those.
 // Every guard, parse, and decision around those calls is here.
 //
@@ -1954,7 +1957,7 @@ fn dispatch_add_static(mut ctx0: Ctx, rest: [str]) -> int {
     return rc;
 }
 
-// ---- serve (delegates to the Python registry server) -----------
+// ---- serve (Qasida registry behind its socket transport) ------
 
 fn parse_port(text: str) -> int {
     let t: str = trim(text);

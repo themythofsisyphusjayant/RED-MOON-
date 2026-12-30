@@ -1,0 +1,1411 @@
+// qasida registry server: request handling, in Qasida.
+//
+// This program is the implementation behind the hosted
+// registry (`qasida pkg serve` and
+// `python3 -m forge_lang.registry_server`). Every endpoint,
+// guard, and decision lives here: routing, safe-name checks,
+// symlink containment, bearer-token auth (no early-exit
+// compare), Content-Length framing rules (missing 411,
+// garbage/negative 400, over the 10 MB cap 413), JSON
+// publish parsing, the atomic mkdir version claim (409 on
+// re-publish, so a published version is immutable), temp
+// file + rename writes with full cleanup on failure, and
+// sha256 hashes on the version endpoint.
+//
+// The Python side (forge_lang/registry_server.py) is only a
+// socket transport + launcher, the named exception: Qasida's
+// http_listen builtin binds 0.0.0.0 only (the registry must
+// default to loopback and honour --host) and
+// http_read_request is a single 8191-byte recv (publish
+// bodies run to the 10 MB cap), so the accept loop cannot
+// be Qasida yet without weakening those guarantees. The
+// transport forwards one request per invocation of this
+// program and sends back the status/body it produces; it
+// holds no registry logic.
+//
+// Endpoints (all JSON unless noted):
+//   GET  /  and  /health
+//   GET  /api/packages
+//   GET  /api/packages/<name>
+//   GET  /api/packages/<name>/<version>   (files + hashes)
+//   GET  /api/packages/<name>/<version>/<file>  (raw .fg)
+//   POST /api/publish  {"name","version","files":{...}}
+//        (Authorization: Bearer <token> when a token is set)
+//
+// Internal argv (from the transport, one request):
+//   registry_server handle --root DIR --cwd DIR
+//       --method M --path RAW --has-token 0|1
+//       --token-file FILE --auth-file FILE
+//       --has-clen 0|1 --clen RAW --body-file FILE
+//       --resp-file FILE
+// Token and Authorization travel in files, never argv.
+// Output: one stdout line "<status> <content-type>"; the
+// response body is left in --resp-file (byte-exact).
+
+// Registers Result<T, E> for try_readlink/try_readdir.
+import "result.fg";
+
+// ---- small helpers ---------------------------------------------
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn is_digit(c: str) -> bool {
+    return c >= "0" && c <= "9";
+}
+
+fn is_alpha(c: str) -> bool {
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+}
+
+fn char_at(s: str, i: int) -> str {
+    if i < 0 || i >= len(s) { return ""; }
+    return substr(s, i, 1);
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    if len(sub) == 0 { return 0; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn lower(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower_t: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let at: int = find_sub(upper, c);
+        if at >= 0 { out = out + substr(lower_t, at, 1); }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn sort_strs(mut xs0: [str]) -> [str] {
+    let mut xs: [str] = xs0;
+    let mut i: int = 1;
+    while i < len(xs) {
+        let key: str = xs[i];
+        let mut j: int = i - 1;
+        while j >= 0 && str_compare(xs[j], key) > 0 {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = key;
+        i = i + 1;
+    }
+    return xs;
+}
+
+fn sorted_dir(path: str) -> [str] {
+    let r = try_readdir(path);
+    if !r.ok {
+        let empty: [str] = [];
+        return empty;
+    }
+    return sort_strs(r.value);
+}
+
+// ---- paths ------------------------------------------------------
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn path_dir(path: str) -> str {
+    let mut i: int = len(path) - 1;
+    while i >= 0 {
+        if substr(path, i, 1) == "/" {
+            if i == 0 { return "/"; }
+            return substr(path, 0, i);
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+fn mkdir_p(path: str) {
+    if path == "" || path == "/" { return; }
+    let parts: [str] = split(path, "/");
+    let mut cur: str = "";
+    if starts_with(path, "/") { cur = "/"; }
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] != "" {
+            if cur == "" || cur == "/" {
+                cur = cur + parts[i];
+            } else {
+                cur = cur + "/" + parts[i];
+            }
+            let ok: bool = mkdir(cur);
+            if !ok && !is_dir(cur) { return; }
+        }
+        i = i + 1;
+    }
+}
+
+fn rm_rf(path: str) {
+    if path != "" && path != "/" {
+        let rc: int = run_command_argv("rm", ["-rf", path]);
+        if rc != 0 {
+            eprintln("qasida registry: warning: could not "
+                + "remove " + path);
+        }
+    }
+}
+
+fn exists_any(path: str) -> bool {
+    if file_exists(path) || is_dir(path) { return true; }
+    let r = try_readlink(path);
+    return r.ok;
+}
+
+fn is_file_reg(path: str) -> bool {
+    let mode: int = stat_mode(path);
+    if mode < 0 { return false; }
+    return (mode & 61440) == 32768;
+}
+
+// realpath for an absolute path: resolve symlinks component
+// by component (relative targets against the link's dir),
+// "." skipped, ".." pops the resolved prefix. Missing tail
+// components stay lexical, like os.path.realpath. A symlink
+// loop (over 40 hops) returns "" and callers treat it as an
+// escape, never serving through it.
+fn resolve_path(path: str) -> str {
+    let mut pending: [str] = split(path, "/");
+    let mut done: [str] = [];
+    let mut hops: int = 0;
+    let mut i: int = 0;
+    while i < len(pending) {
+        let comp: str = pending[i];
+        i = i + 1;
+        if comp == "" || comp == "." {
+            continue;
+        }
+        if comp == ".." {
+            if len(done) > 0 {
+                let mut kept: [str] = [];
+                let mut k: int = 0;
+                while k < len(done) - 1 {
+                    push(kept, done[k]);
+                    k = k + 1;
+                }
+                done = kept;
+            }
+            continue;
+        }
+        let cur: str = "/" + join(done, "/");
+        let cand: str = join_path(cur, comp);
+        let r = try_readlink(cand);
+        if r.ok {
+            hops = hops + 1;
+            if hops > 40 { return ""; }
+            let target: str = r.value;
+            let mut rest: [str] = [];
+            if starts_with(target, "/") {
+                done = [];
+                let tparts: [str] = split(target, "/");
+                let mut t: int = 0;
+                while t < len(tparts) {
+                    push(rest, tparts[t]);
+                    t = t + 1;
+                }
+            } else {
+                let tparts2: [str] = split(target, "/");
+                let mut t2: int = 0;
+                while t2 < len(tparts2) {
+                    push(rest, tparts2[t2]);
+                    t2 = t2 + 1;
+                }
+            }
+            let mut k2: int = i;
+            while k2 < len(pending) {
+                push(rest, pending[k2]);
+                k2 = k2 + 1;
+            }
+            pending = rest;
+            i = 0;
+        } else {
+            push(done, comp);
+        }
+    }
+    return "/" + join(done, "/");
+}
+
+struct Contained {
+    ok: bool;
+    path: str;
+}
+
+// Resolve root/parts and accept only if the result stays
+// inside the resolved registry root (symlink escapes and
+// loops are rejected).
+fn contained(root: str, parts: [str]) -> Contained {
+    let mut out: Contained = Contained { ok: false, path: "" };
+    let base: str = resolve_path(root);
+    if base == "" { return out; }
+    let mut target: str = base;
+    let mut i: int = 0;
+    while i < len(parts) {
+        target = join_path(target, parts[i]);
+        i = i + 1;
+    }
+    let resolved: str = resolve_path(target);
+    if resolved == "" { return out; }
+    if base == "/" || resolved == base
+            || starts_with(resolved, base + "/") {
+        out.ok = true;
+        out.path = resolved;
+    }
+    return out;
+}
+
+// ---- request / response ----------------------------------------
+
+struct Req {
+    root: str;
+    method: str;
+    path: str;
+    token: str;
+    has_token: bool;
+    auth: str;
+    has_clen: bool;
+    clen_raw: str;
+    body_file: str;
+    resp_file: str;
+}
+
+struct Resp {
+    status: int;
+    ctype: str;
+    body: str;
+    is_bytes: bool;
+    data: [int];
+}
+
+fn json_resp(status: int, body: str) -> Resp {
+    return Resp {
+        status: status, ctype: "application/json",
+        body: body, is_bytes: false, data: []
+    };
+}
+
+fn err_resp(status: int, msg: str) -> Resp {
+    return json_resp(status, "{\"error\": \"" + msg + "\"}");
+}
+
+// JSON-quote a disk name byte-exactly (control characters
+// escaped, other bytes passed through). Uses the response
+// file as scratch before the response is emitted.
+fn json_quote_disk(req: Req, s: str) -> str {
+    let wok: bool = write_file(req.resp_file, s);
+    if !wok { return "\"\""; }
+    let bytes: [int] = read_bytes(req.resp_file);
+    let hexd: str = "0123456789abcdef";
+    let mut out: str = "\"";
+    let mut i: int = 0;
+    while i < len(bytes) {
+        let b: int = bytes[i];
+        if b == 34 { out = out + "\\\""; }
+        else if b == 92 { out = out + "\\\\"; }
+        else if b == 10 { out = out + "\\n"; }
+        else if b == 13 { out = out + "\\r"; }
+        else if b == 9 { out = out + "\\t"; }
+        else if b == 8 { out = out + "\\b"; }
+        else if b == 12 { out = out + "\\f"; }
+        else if b < 32 {
+            out = out + "\\u00" + substr(hexd, b / 16, 1)
+                + substr(hexd, b % 16, 1);
+        } else if b < 128 {
+            let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+            out = out + substr(table, b - 32, 1);
+        } else {
+            // Non-ASCII byte: pass the original byte through
+            // (valid when the name is UTF-8, as clients send).
+            out = out + substr(s, i, 1);
+        }
+        i = i + 1;
+    }
+    return out + "\"";
+}
+
+// A single safe path segment: [A-Za-z0-9_][A-Za-z0-9_.-]*
+// (dots allowed so versions like 1.2.3 pass; ".." fails the
+// first-character rule, slashes fail everywhere).
+fn safe_name(s: str) -> bool {
+    if len(s) == 0 { return false; }
+    let first: str = substr(s, 0, 1);
+    if !is_alpha(first) && !is_digit(first) && first != "_" {
+        return false;
+    }
+    let mut i: int = 1;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if !is_alpha(c) && !is_digit(c) && c != "_"
+                && c != "." && c != "-" {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// No early exit on the first differing byte (the
+// hmac.compare_digest contract, as far as a byte loop can
+// honour it; length itself is not secret here).
+fn ct_equal(a: str, b: str) -> bool {
+    let mut diff: int = 0;
+    if len(a) != len(b) { diff = 1; }
+    let mut n: int = len(a);
+    if len(b) > n { n = len(b); }
+    let mut i: int = 0;
+    while i < n {
+        if char_at(a, i) != char_at(b, i) { diff = 1; }
+        i = i + 1;
+    }
+    return diff == 0;
+}
+
+fn hex_val(c: str) -> int {
+    if is_digit(c) { return parse_int(c); }
+    let at: int = find_sub("abcdef", lower(c));
+    if at >= 0 { return 10 + at; }
+    return 0;
+}
+
+// Percent-decode one path segment. Bytes outside printable
+// ASCII become "?", which safe_name and route matching both
+// reject, exactly where the decoded character would fail.
+fn percent_decode(seg: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(seg) {
+        let c: str = substr(seg, i, 1);
+        if c == "%" && i + 2 < len(seg) {
+            let h1: str = substr(seg, i + 1, 1);
+            let h2: str = substr(seg, i + 2, 1);
+            let hexok: bool = (is_digit(h1)
+                || (lower(h1) >= "a" && lower(h1) <= "f"))
+                && (is_digit(h2)
+                || (lower(h2) >= "a" && lower(h2) <= "f"));
+            if hexok {
+                let v: int = hex_val(h1) * 16 + hex_val(h2);
+                if v >= 32 && v <= 126 {
+                    let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+                    out = out + substr(table, v - 32, 1);
+                } else {
+                    out = out + "?";
+                }
+                i = i + 3;
+                continue;
+            }
+        }
+        out = out + c;
+        i = i + 1;
+    }
+    return out;
+}
+
+// urlparse().path for the request targets a registry sees:
+// absolute-form scheme/authority stripped, query/fragment
+// dropped.
+fn url_path(raw: str) -> str {
+    let mut s: str = raw;
+    let scheme_at: int = find_sub(s, "://");
+    if scheme_at > 0 {
+        let rest: str = substr(s, scheme_at + 3,
+                               len(s) - scheme_at - 3);
+        let slash: int = find_sub(rest, "/");
+        if slash < 0 { return ""; }
+        s = substr(rest, slash, len(rest) - slash);
+    }
+    let q: int = find_sub(s, "?");
+    if q >= 0 { s = substr(s, 0, q); }
+    let h: int = find_sub(s, "#");
+    if h >= 0 { s = substr(s, 0, h); }
+    return s;
+}
+
+fn path_parts(path: str) -> [str] {
+    let raw: [str] = split(path, "/");
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(raw) {
+        if raw[i] != "" {
+            push(out, percent_decode(raw[i]));
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// ---- SHA-256 (FIPS 180-4, same construction as stdlib) --------
+
+fn sha256_rotr(x: int, n: int) -> int {
+    return (x >> n | x << 32 - n) & 4294967295;
+}
+
+fn sha256_hex(data: [int]) -> str {
+    let k: [int] = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298];
+    let mut h0: int = 1779033703;
+    let mut h1: int = 3144134277;
+    let mut h2: int = 1013904242;
+    let mut h3: int = 2773480762;
+    let mut h4: int = 1359893119;
+    let mut h5: int = 2600822924;
+    let mut h6: int = 528734635;
+    let mut h7: int = 1541459225;
+    let bitlen: int = len(data) * 8;
+    let len_lo: int = bitlen & 4294967295;
+    let len_hi: int = bitlen >> 32;
+    let mut total: int = len(data) + 9;
+    while total % 64 != 0 { total = total + 1; }
+    let mut msg: [int] = [];
+    let mut di: int = 0;
+    while di < len(data) {
+        push(msg, data[di]);
+        di = di + 1;
+    }
+    push(msg, 128);
+    while len(msg) < total - 8 { push(msg, 0); }
+    push(msg, len_hi / 16777216);
+    push(msg, len_hi / 65536 % 256);
+    push(msg, len_hi / 256 % 256);
+    push(msg, len_hi % 256);
+    push(msg, len_lo / 16777216);
+    push(msg, len_lo / 65536 % 256);
+    push(msg, len_lo / 256 % 256);
+    push(msg, len_lo % 256);
+    let mut block: int = 0;
+    while block < total / 64 {
+        let mut w: [int] = [];
+        let mut wi: int = 0;
+        while wi < 64 {
+            push(w, 0);
+            wi = wi + 1;
+        }
+        let mut j: int = 0;
+        while j < 16 {
+            let base: int = block * 64 + j * 4;
+            w[j] = msg[base] * 16777216 + msg[base + 1] * 65536
+                + msg[base + 2] * 256 + msg[base + 3] & 4294967295;
+            j = j + 1;
+        }
+        j = 16;
+        while j < 64 {
+            let s0: int = sha256_rotr(w[j - 15], 7)
+                ^ sha256_rotr(w[j - 15], 18) ^ w[j - 15] >> 3;
+            let s1: int = sha256_rotr(w[j - 2], 17)
+                ^ sha256_rotr(w[j - 2], 19) ^ w[j - 2] >> 10;
+            w[j] = w[j - 16] + s0 + w[j - 7] + s1 & 4294967295;
+            j = j + 1;
+        }
+        let mut a: int = h0;
+        let mut b: int = h1;
+        let mut c: int = h2;
+        let mut d: int = h3;
+        let mut e: int = h4;
+        let mut f: int = h5;
+        let mut g: int = h6;
+        let mut h: int = h7;
+        let mut r: int = 0;
+        while r < 64 {
+            let big_s1: int = sha256_rotr(e, 6)
+                ^ sha256_rotr(e, 11) ^ sha256_rotr(e, 25);
+            let ch: int = e & f ^ 4294967295 - e & g;
+            let temp1: int = h + big_s1 + ch + k[r] + w[r]
+                & 4294967295;
+            let big_s0: int = sha256_rotr(a, 2)
+                ^ sha256_rotr(a, 13) ^ sha256_rotr(a, 22);
+            let maj: int = a & b ^ a & c ^ b & c;
+            let temp2: int = big_s0 + maj & 4294967295;
+            h = g;
+            g = f;
+            f = e;
+            e = d + temp1 & 4294967295;
+            d = c;
+            c = b;
+            b = a;
+            a = temp1 + temp2 & 4294967295;
+            r = r + 1;
+        }
+        h0 = h0 + a & 4294967295;
+        h1 = h1 + b & 4294967295;
+        h2 = h2 + c & 4294967295;
+        h3 = h3 + d & 4294967295;
+        h4 = h4 + e & 4294967295;
+        h5 = h5 + f & 4294967295;
+        h6 = h6 + g & 4294967295;
+        h7 = h7 + h & 4294967295;
+        block = block + 1;
+    }
+    let hs: [int] = [h0, h1, h2, h3, h4, h5, h6, h7];
+    let hexd: str = "0123456789abcdef";
+    let mut out: str = "";
+    let mut hi: int = 0;
+    while hi < 8 {
+        let mut shift: int = 28;
+        while shift >= 0 {
+            out = out + substr(hexd, hs[hi] >> shift & 15, 1);
+            shift = shift - 4;
+        }
+        hi = hi + 1;
+    }
+    return out;
+}
+
+
+// ---- minimal JSON (validate + field/element raw spans) --------
+
+struct Json {
+    s: str;
+    pos: int;
+    err: bool;
+}
+
+fn j_peek(j: Json) -> str {
+    return char_at(j.s, j.pos);
+}
+
+fn j_ws(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    while j.pos < len(j.s) {
+        let c: str = substr(j.s, j.pos, 1);
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            j.pos = j.pos + 1;
+        } else {
+            return j;
+        }
+    }
+    return j;
+}
+
+fn j_scan_string(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    if j_peek(j) != "\"" { j.err = true; return j; }
+    j.pos = j.pos + 1;
+    // Scan in 1024-byte chunks: substr() rescans its whole
+    // string argument, so per-char substr on a large publish
+    // body would be quadratic.
+    while j.pos < len(j.s) {
+        let chunk_start: int = j.pos;
+        let chunk: str = substr(j.s, chunk_start, 1024);
+        let mut i: int = 0;
+        let mut reload: bool = false;
+        while i < len(chunk) && !reload {
+            let c: str = substr(chunk, i, 1);
+            if c == "\"" {
+                j.pos = chunk_start + i + 1;
+                return j;
+            }
+            if c == "\\" {
+                let at: int = chunk_start + i;
+                if at + 1 >= len(j.s) {
+                    j.err = true;
+                    return j;
+                }
+                let e: str = char_at(j.s, at + 1);
+                if e == "u" {
+                    if at + 5 >= len(j.s) {
+                        j.err = true;
+                        return j;
+                    }
+                    let mut k: int = 0;
+                    while k < 4 {
+                        let h: str = char_at(j.s, at + 2 + k);
+                        let hex: bool = is_digit(h)
+                            || (h >= "a" && h <= "f")
+                            || (h >= "A" && h <= "F");
+                        if !hex { j.err = true; return j; }
+                        k = k + 1;
+                    }
+                    i = i + 6;
+                } else if e == "\"" || e == "\\" || e == "/"
+                    || e == "b" || e == "f" || e == "n"
+                    || e == "r" || e == "t" {
+                    i = i + 2;
+                } else {
+                    j.err = true;
+                    return j;
+                }
+                if i >= len(chunk) {
+                    j.pos = chunk_start + i;
+                    reload = true;
+                }
+            } else if c < " " {
+                j.err = true;
+                return j;
+            } else {
+                i = i + 1;
+            }
+        }
+        if !reload {
+            j.pos = chunk_start + len(chunk);
+        }
+    }
+    j.err = true;
+    return j;
+}
+
+fn j_scan_number(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    if j_peek(j) == "-" { j.pos = j.pos + 1; }
+    if !is_digit(j_peek(j)) { j.err = true; return j; }
+    while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    if j_peek(j) == "." {
+        j.pos = j.pos + 1;
+        if !is_digit(j_peek(j)) { j.err = true; return j; }
+        while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    }
+    let e: str = j_peek(j);
+    if e == "e" || e == "E" {
+        j.pos = j.pos + 1;
+        let sign: str = j_peek(j);
+        if sign == "+" || sign == "-" { j.pos = j.pos + 1; }
+        if !is_digit(j_peek(j)) { j.err = true; return j; }
+        while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    }
+    return j;
+}
+
+fn j_scan_value(mut j0: Json, depth: int) -> Json {
+    let mut j: Json = j_ws(j0);
+    if depth > 200 { j.err = true; return j; }
+    let c: str = j_peek(j);
+    if c == "\"" { return j_scan_string(j); }
+    if c == "{" {
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        if j_peek(j) == "}" { j.pos = j.pos + 1; return j; }
+        while true {
+            j = j_ws(j);
+            j = j_scan_string(j);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) != ":" { j.err = true; return j; }
+            j.pos = j.pos + 1;
+            j = j_scan_value(j, depth + 1);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) == "," { j.pos = j.pos + 1; }
+            else if j_peek(j) == "}" {
+                j.pos = j.pos + 1;
+                return j;
+            } else { j.err = true; return j; }
+        }
+    }
+    if c == "[" {
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        if j_peek(j) == "]" { j.pos = j.pos + 1; return j; }
+        while true {
+            j = j_scan_value(j, depth + 1);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) == "," { j.pos = j.pos + 1; }
+            else if j_peek(j) == "]" {
+                j.pos = j.pos + 1;
+                return j;
+            } else { j.err = true; return j; }
+        }
+    }
+    if c == "t" && substr(j.s, j.pos, 4) == "true" {
+        j.pos = j.pos + 4;
+        return j;
+    }
+    if c == "f" && substr(j.s, j.pos, 5) == "false" {
+        j.pos = j.pos + 5;
+        return j;
+    }
+    if c == "n" && substr(j.s, j.pos, 4) == "null" {
+        j.pos = j.pos + 4;
+        return j;
+    }
+    if c == "-" || is_digit(c) { return j_scan_number(j); }
+    j.err = true;
+    return j;
+}
+
+fn json_valid(s: str) -> bool {
+    let mut j: Json = Json { s: s, pos: 0, err: false };
+    j = j_scan_value(j, 0);
+    if j.err { return false; }
+    j = j_ws(j);
+    return j.pos >= len(s);
+}
+
+struct Fields {
+    ok: bool;
+    key: [str];
+    raw: [str];
+    is_str: [bool];
+    text: [str];
+    off: [int];
+    end_pos: int;
+}
+
+// Top-level fields of a JSON object document/span.
+fn j_fields(s: str, start: int) -> Fields {
+    let mut f: Fields = Fields {
+        ok: false, key: [], raw: [], is_str: [], text: [],
+        off: [], end_pos: 0
+    };
+    let mut j: Json = Json { s: s, pos: start, err: false };
+    j = j_ws(j);
+    if j_peek(j) != "{" { return f; }
+    j.pos = j.pos + 1;
+    j = j_ws(j);
+    if j_peek(j) == "}" {
+        j.pos = j.pos + 1;
+        f.ok = true;
+        f.end_pos = j.pos;
+        return f;
+    }
+    while true {
+        j = j_ws(j);
+        let kstart: int = j.pos;
+        j = j_scan_string(j);
+        if j.err { return f; }
+        let mut key: str = "";
+        if j.pos - kstart <= 4096 {
+            key = j_string_value(s, kstart, j.pos);
+        } else {
+            key = "?big-key";
+        }
+        j = j_ws(j);
+        if j_peek(j) != ":" { return f; }
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        let vstart: int = j.pos;
+        let is_str: bool = j_peek(j) == "\"";
+        j = j_scan_value(j, 1);
+        if j.err { return f; }
+        push(f.key, key);
+        push(f.off, vstart);
+        push(f.raw, substr(s, vstart, j.pos - vstart));
+        push(f.is_str, is_str);
+        if is_str && j.pos - vstart <= 4096 {
+            push(f.text, j_string_value(s, vstart, j.pos));
+        } else {
+            push(f.text, "");
+        }
+        j = j_ws(j);
+        if j_peek(j) == "," { j.pos = j.pos + 1; }
+        else if j_peek(j) == "}" {
+            j.pos = j.pos + 1;
+            f.ok = true;
+            f.end_pos = j.pos;
+            return f;
+        }
+        else { return f; }
+    }
+    return f;
+}
+
+
+
+// Decode the string span s[start..end) (quotes included) for
+// names/keys: ASCII escapes exact, raw bytes pass through,
+// non-ASCII \u points are dropped (safe_name rejects them
+// either way; file contents use the byte decoder below).
+fn j_string_value(s: str, start: int, end: int) -> str {
+    let mut out: str = "";
+    let mut i: int = start + 1;
+    while i < end - 1 {
+        let c: str = substr(s, i, 1);
+        if c != "\\" {
+            out = out + c;
+            i = i + 1;
+        } else {
+            let e: str = substr(s, i + 1, 1);
+            if e == "n" { out = out + "\n"; i = i + 2; }
+            else if e == "r" { out = out + "\r"; i = i + 2; }
+            else if e == "t" { out = out + "\t"; i = i + 2; }
+            else if e == "b" || e == "f" { i = i + 2; }
+            else if e == "u" {
+                let cp: int = hex_val(substr(s, i + 2, 1)) * 4096
+                    + hex_val(substr(s, i + 3, 1)) * 256
+                    + hex_val(substr(s, i + 4, 1)) * 16
+                    + hex_val(substr(s, i + 5, 1));
+                if cp >= 32 && cp < 127 {
+                    let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+                    out = out + substr(table, cp - 32, 1);
+                }
+                i = i + 6;
+            } else {
+                out = out + e;
+                i = i + 2;
+            }
+        }
+    }
+    return out;
+}
+
+struct BytesOut {
+    ok: bool;
+    data: [int];
+}
+
+// Decode a JSON string span to exact UTF-8 bytes, reading
+// raw bytes from the body byte array (offsets are byte
+// offsets). Surrogate pairs combine; a lone surrogate is
+// an error, matching a strict UTF-8 encode of the parsed
+// text. This is what publish writes to disk.
+fn hex_val_byte(b: int) -> int {
+    if b >= 48 && b <= 57 { return b - 48; }
+    if b >= 97 && b <= 102 { return b - 87; }
+    if b >= 65 && b <= 70 { return b - 55; }
+    return 0;
+}
+
+fn j_string_bytes(body: [int], s: str, start: int, end: int)
+        -> BytesOut {
+    let mut out: BytesOut = BytesOut { ok: true, data: [] };
+    let mut i: int = start + 1;
+    while i < end - 1 {
+        let b: int = body[i];
+        if b != 92 {
+            push(out.data, b);
+            i = i + 1;
+            continue;
+        }
+        let e: int = body[i + 1];
+        if e == 110 { push(out.data, 10); i = i + 2; }
+        else if e == 114 { push(out.data, 13); i = i + 2; }
+        else if e == 116 { push(out.data, 9); i = i + 2; }
+        else if e == 98 { push(out.data, 8); i = i + 2; }
+        else if e == 102 { push(out.data, 12); i = i + 2; }
+        else if e == 117 {
+            let mut cp: int = hex_val_byte(body[i + 2]) * 4096
+                + hex_val_byte(body[i + 3]) * 256
+                + hex_val_byte(body[i + 4]) * 16
+                + hex_val_byte(body[i + 5]);
+            i = i + 6;
+            if cp >= 55296 && cp <= 56319 {
+                if i + 5 < end && body[i] == 92
+                        && body[i + 1] == 117 {
+                    let lo: int =
+                        hex_val_byte(body[i + 2]) * 4096
+                        + hex_val_byte(body[i + 3]) * 256
+                        + hex_val_byte(body[i + 4]) * 16
+                        + hex_val_byte(body[i + 5]);
+                    if lo >= 56320 && lo <= 57343 {
+                        cp = 65536 + (cp - 55296) * 1024
+                            + (lo - 56320);
+                        i = i + 6;
+                    } else {
+                        out.ok = false;
+                        return out;
+                    }
+                } else {
+                    out.ok = false;
+                    return out;
+                }
+            } else if cp >= 56320 && cp <= 57343 {
+                out.ok = false;
+                return out;
+            }
+            if cp < 128 {
+                push(out.data, cp);
+            } else if cp < 2048 {
+                push(out.data, 192 + cp / 64);
+                push(out.data, 128 + cp % 64);
+            } else if cp < 65536 {
+                push(out.data, 224 + cp / 4096);
+                push(out.data, 128 + cp / 64 % 64);
+                push(out.data, 128 + cp % 64);
+            } else {
+                push(out.data, 240 + cp / 262144);
+                push(out.data, 128 + cp / 4096 % 64);
+                push(out.data, 128 + cp / 64 % 64);
+                push(out.data, 128 + cp % 64);
+            }
+        } else {
+            push(out.data, e);
+            i = i + 2;
+        }
+    }
+    return out;
+}
+
+// Strict UTF-8 validation of the request body (a body that
+// is not UTF-8 is bad JSON, never published raw).
+fn utf8_valid(data: [int]) -> bool {
+    let mut i: int = 0;
+    while i < len(data) {
+        let b: int = data[i];
+        if b < 128 {
+            i = i + 1;
+            continue;
+        }
+        let mut need: int = 0;
+        let mut cp: int = 0;
+        let mut min_cp: int = 0;
+        if b >= 194 && b <= 223 {
+            need = 1; cp = b - 192; min_cp = 128;
+        } else if b >= 224 && b <= 239 {
+            need = 2; cp = b - 224; min_cp = 2048;
+        } else if b >= 240 && b <= 244 {
+            need = 3; cp = b - 240; min_cp = 65536;
+        } else {
+            return false;
+        }
+        if i + need >= len(data) { return false; }
+        let mut k: int = 1;
+        while k <= need {
+            let cb: int = data[i + k];
+            if cb < 128 || cb > 191 { return false; }
+            cp = cp * 64 + (cb - 128);
+            k = k + 1;
+        }
+        if cp < min_cp || cp > 1114111 { return false; }
+        if cp >= 55296 && cp <= 57343 { return false; }
+        i = i + need + 1;
+    }
+    return true;
+}
+
+// Last occurrence wins, like a parsed JSON object.
+fn field_last(f: Fields, key: str) -> int {
+    let mut found: int = 0 - 1;
+    let mut i: int = 0;
+    while i < len(f.key) {
+        if f.key[i] == key { found = i; }
+        i = i + 1;
+    }
+    return found;
+}
+
+struct Clen {
+    ok: bool;
+    value: int;
+}
+
+// Python int() grammar for Content-Length: surrounding
+// whitespace, optional sign, digits with single underscores
+// between them. Values saturate above the cap (the caller
+// only needs the over-cap verdict); absurd digit counts
+// are a parse error, as int() itself refuses them.
+fn parse_clen(raw: str) -> Clen {
+    let mut out: Clen = Clen { ok: false, value: 0 };
+    let t: str = trim(raw);
+    if t == "" { return out; }
+    let mut i: int = 0;
+    let mut neg: bool = false;
+    if char_at(t, 0) == "-" || char_at(t, 0) == "+" {
+        neg = char_at(t, 0) == "-";
+        i = 1;
+    }
+    if i >= len(t) { return out; }
+    let mut digits: int = 0;
+    let mut value: int = 0;
+    let mut prev_digit: bool = false;
+    while i < len(t) {
+        let c: str = substr(t, i, 1);
+        if is_digit(c) {
+            digits = digits + 1;
+            if value <= 10485760 {
+                value = value * 10 + parse_int(c);
+            }
+            prev_digit = true;
+        } else if c == "_" && prev_digit
+                && is_digit(char_at(t, i + 1)) {
+            prev_digit = false;
+        } else {
+            return out;
+        }
+        i = i + 1;
+    }
+    if digits == 0 || digits > 4300 { return out; }
+    out.ok = true;
+    if neg { out.value = 0 - value; }
+    else { out.value = value; }
+    return out;
+}
+
+
+// ---- GET endpoints ----------------------------------------------
+
+fn handle_get(req: Req, path: str) -> Resp {
+    if path == "/" || path == "/health" {
+        return json_resp(200,
+            "{\"ok\": true, \"service\": \"qasida-registry\"}");
+    }
+    let parts: [str] = path_parts(path);
+    if len(parts) == 2 && parts[0] == "api"
+            && parts[1] == "packages" {
+        let mut body: str = "{\"packages\": [";
+        let mut first: bool = true;
+        if is_dir(req.root) {
+            let names: [str] = sorted_dir(req.root);
+            let mut i: int = 0;
+            while i < len(names) {
+                let base: str = join_path(req.root, names[i]);
+                if is_dir(base) {
+                    if !first { body = body + ", "; }
+                    first = false;
+                    body = body + "{\"name\": "
+                        + json_quote_disk(req, names[i])
+                        + ", \"versions\": [";
+                    let versions: [str] = sorted_dir(base);
+                    let mut v: int = 0;
+                    while v < len(versions) {
+                        if v > 0 { body = body + ", "; }
+                        body = body
+                            + json_quote_disk(req, versions[v]);
+                        v = v + 1;
+                    }
+                    body = body + "]}";
+                }
+                i = i + 1;
+            }
+        }
+        return json_resp(200, body + "]}");
+    }
+    if len(parts) >= 3 && parts[0] == "api"
+            && parts[1] == "packages" {
+        let name: str = parts[2];
+        if !safe_name(name) {
+            return err_resp(400, "bad name");
+        }
+        let base_c: Contained = contained(req.root, [name]);
+        if !base_c.ok {
+            return err_resp(400, "bad name");
+        }
+        if len(parts) == 3 {
+            let mut body2: str = "{\"name\": \""
+                + name + "\", \"versions\": [";
+            if is_dir(base_c.path) {
+                let versions2: [str] = sorted_dir(base_c.path);
+                let mut v2: int = 0;
+                while v2 < len(versions2) {
+                    if v2 > 0 { body2 = body2 + ", "; }
+                    body2 = body2
+                        + json_quote_disk(req, versions2[v2]);
+                    v2 = v2 + 1;
+                }
+            }
+            return json_resp(200, body2 + "]}");
+        }
+        let version: str = parts[3];
+        if !safe_name(version) {
+            return err_resp(400, "bad version");
+        }
+        let pkg_c: Contained =
+            contained(req.root, [name, version]);
+        if !pkg_c.ok {
+            return err_resp(400, "bad version");
+        }
+        if len(parts) == 4 {
+            if !is_dir(pkg_c.path) {
+                return err_resp(404, "not found");
+            }
+            let src_c: Contained =
+                contained(req.root, [name, version, "src"]);
+            if !src_c.ok {
+                return err_resp(400, "bad version");
+            }
+            let mut files_json: str = "";
+            let mut hashes_json: str = "";
+            let mut first2: bool = true;
+            if is_dir(src_c.path) {
+                let entries: [str] = sorted_dir(src_c.path);
+                let mut i2: int = 0;
+                while i2 < len(entries) {
+                    let fname: str = entries[i2];
+                    i2 = i2 + 1;
+                    if !ends_with(fname, ".fg") { continue; }
+                    let f_c: Contained = contained(req.root,
+                        [name, version, "src", fname]);
+                    if !f_c.ok { continue; }
+                    if !is_file_reg(f_c.path) { continue; }
+                    if !first2 {
+                        files_json = files_json + ", ";
+                        hashes_json = hashes_json + ", ";
+                    }
+                    first2 = false;
+                    files_json = files_json
+                        + json_quote_disk(req, fname);
+                    hashes_json = hashes_json
+                        + json_quote_disk(req, fname) + ": \""
+                        + sha256_hex(read_bytes(f_c.path)) + "\"";
+                }
+            }
+            return json_resp(200, "{\"name\": \"" + name
+                + "\", \"version\": \"" + version
+                + "\", \"files\": [" + files_json
+                + "], \"hashes\": {" + hashes_json + "}}");
+        }
+        let fname2: str = parts[4];
+        if !safe_name(fname2) || !ends_with(fname2, ".fg") {
+            return err_resp(400, "bad file");
+        }
+        let file_c: Contained = contained(req.root,
+            [name, version, "src", fname2]);
+        if !file_c.ok {
+            return err_resp(400, "bad file");
+        }
+        if !is_file_reg(file_c.path) {
+            return err_resp(404, "not found");
+        }
+        return Resp {
+            status: 200, ctype: "text/plain", body: "",
+            is_bytes: true, data: read_bytes(file_c.path)
+        };
+    }
+    return err_resp(404, "not found");
+}
+
+// ---- POST /api/publish ------------------------------------------
+
+fn handle_publish(req: Req) -> Resp {
+    if req.has_token
+            && !ct_equal(req.auth, "Bearer " + req.token) {
+        return err_resp(401, "unauthorized");
+    }
+    if !req.has_clen {
+        return err_resp(411, "Content-Length required");
+    }
+    let clen: Clen = parse_clen(req.clen_raw);
+    if !clen.ok || clen.value < 0 {
+        return err_resp(400, "bad Content-Length");
+    }
+    if clen.value > 10485760 {
+        return err_resp(413, "request too large");
+    }
+    let body_bytes: [int] = read_bytes(req.body_file);
+    let body: str = read_file(req.body_file);
+    if len(body) != len(body_bytes) || !utf8_valid(body_bytes) {
+        return err_resp(400, "bad json");
+    }
+    let trimmed: str = trim(body);
+    if !starts_with(trimmed, "{") {
+        if !json_valid(body) {
+            return err_resp(400, "bad json");
+        }
+        return err_resp(400, "bad publish body");
+    }
+    // One structural scan validates the whole document,
+    // including the nested files object.
+    let top: Fields = j_fields(body, 0);
+    if !top.ok
+            || trim(substr(body, top.end_pos,
+                           len(body) - top.end_pos)) != "" {
+        return err_resp(400, "bad json");
+    }
+    let name_at: int = field_last(top, "name");
+    let version_at: int = field_last(top, "version");
+    let files_at: int = field_last(top, "files");
+    if name_at < 0 || version_at < 0 || files_at < 0
+            || !top.is_str[name_at] || !top.is_str[version_at]
+            || top.is_str[files_at] {
+        return err_resp(400, "bad publish body");
+    }
+    let name: str = top.text[name_at];
+    let version: str = top.text[version_at];
+    let files_off: int = top.off[files_at];
+    if !safe_name(name) || !safe_name(version)
+            || char_at(body, files_off) != "{" {
+        return err_resp(400, "bad publish body");
+    }
+    // Files object must be non-empty (cheap check; the full
+    // parse happens after the version claim below, so a
+    // losing concurrent publish never pays for it).
+    let mut probe: int = files_off + 1;
+    while probe < len(body) {
+        let pc: str = char_at(body, probe);
+        if pc == " " || pc == "\t" || pc == "\n"
+                || pc == "\r" {
+            probe = probe + 1;
+        } else {
+            break;
+        }
+    }
+    if char_at(body, probe) == "}" {
+        return err_resp(400, "bad publish body");
+    }
+    let pkg_root_c: Contained = contained(req.root, [name]);
+    let version_c: Contained =
+        contained(req.root, [name, version]);
+    if !pkg_root_c.ok || !version_c.ok {
+        return err_resp(400, "bad publish body");
+    }
+    mkdir_p(pkg_root_c.path);
+    if !is_dir(pkg_root_c.path) {
+        return err_resp(400, "publish failed");
+    }
+    // Atomic claim: exactly one of two concurrent publishes
+    // of the same version wins the mkdir; the loser gets 409
+    // and a published version stays immutable.
+    if !mkdir(version_c.path) {
+        if exists_any(version_c.path) {
+            return err_resp(409, "version already exists");
+        }
+        return err_resp(400, "publish failed");
+    }
+    let src_dir: str = join_path(version_c.path, "src");
+    if !mkdir(src_dir) {
+        rm_rf(version_c.path);
+        return err_resp(400, "publish failed");
+    }
+    let files: Fields = j_fields(body, files_off);
+    if !files.ok || len(files.key) == 0 {
+        rm_rf(version_c.path);
+        return err_resp(400, "bad publish body");
+    }
+    let mut i: int = 0;
+    while i < len(files.key) {
+        let fname: str = files.key[i];
+        let at: int = i;
+        i = i + 1;
+        // Duplicate keys: only the last one is published.
+        if field_last(files, fname) != at { continue; }
+        if !safe_name(fname) || !ends_with(fname, ".fg") {
+            continue;
+        }
+        if !files.is_str[at] {
+            rm_rf(version_c.path);
+            return err_resp(400, "publish failed");
+        }
+        let start: int = files.off[at];
+        let decoded: BytesOut = j_string_bytes(body_bytes,
+            body, start, start + len(files.raw[at]));
+        if !decoded.ok {
+            rm_rf(version_c.path);
+            return err_resp(400, "publish failed");
+        }
+        let final_c: Contained =
+            contained(version_c.path, ["src", fname]);
+        if !final_c.ok {
+            rm_rf(version_c.path);
+            return err_resp(400, "publish failed");
+        }
+        // Temp file + rename, so a failed publish leaves
+        // nothing behind and readers never see torn files.
+        let tmp_path: str = join_path(src_dir, ".publish-tmp");
+        if !write_bytes(tmp_path, decoded.data)
+                || !rename(tmp_path, final_c.path) {
+            rm_rf(version_c.path);
+            return err_resp(400, "publish failed");
+        }
+    }
+    return json_resp(200, "{\"ok\": true, \"name\": \"" + name
+        + "\", \"version\": \"" + version + "\"}");
+}
+
+fn handle(req: Req) -> Resp {
+    let path: str = url_path(req.path);
+    if req.method == "GET" {
+        return handle_get(req, path);
+    }
+    if req.method == "POST" {
+        if path != "/api/publish" {
+            return err_resp(404, "not found");
+        }
+        return handle_publish(req);
+    }
+    return err_resp(404, "not found");
+}
+
+// ---- main ---------------------------------------------------------
+
+fn read_small(path: str) -> str {
+    if path != "" && file_exists(path) && !is_dir(path) {
+        return read_file(path);
+    }
+    return "";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut req: Req = Req {
+        root: "", method: "", path: "", token: "",
+        has_token: false, auth: "", has_clen: false,
+        clen_raw: "", body_file: "", resp_file: ""
+    };
+    let mut cwd: str = "";
+    let mut token_file: str = "";
+    let mut auth_file: str = "";
+    let mut mode: str = "";
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if a == "handle" && mode == "" {
+            mode = a;
+        } else if i + 1 < len(argv) {
+            let v: str = argv[i + 1];
+            if a == "--root" { req.root = v; }
+            else if a == "--cwd" { cwd = v; }
+            else if a == "--method" { req.method = v; }
+            else if a == "--path" { req.path = v; }
+            else if a == "--has-token" {
+                req.has_token = v == "1";
+            }
+            else if a == "--token-file" { token_file = v; }
+            else if a == "--auth-file" { auth_file = v; }
+            else if a == "--has-clen" {
+                req.has_clen = v == "1";
+            }
+            else if a == "--clen" { req.clen_raw = v; }
+            else if a == "--body-file" { req.body_file = v; }
+            else if a == "--resp-file" { req.resp_file = v; }
+            else {
+                eprintln("usage: registry_server handle "
+                    + "--root DIR --method M --path RAW ...");
+                return 2;
+            }
+            i = i + 1;
+        } else {
+            eprintln("usage: registry_server handle "
+                + "--root DIR --method M --path RAW ...");
+            return 2;
+        }
+        i = i + 1;
+    }
+    if mode != "handle" || req.root == "" || req.method == ""
+            || req.body_file == "" || req.resp_file == "" {
+        eprintln("usage: registry_server handle "
+            + "--root DIR --method M --path RAW ...");
+        return 2;
+    }
+    if !starts_with(req.root, "/") {
+        req.root = join_path(cwd, req.root);
+    }
+    if req.has_token { req.token = read_small(token_file); }
+    req.auth = read_small(auth_file);
+    let resp: Resp = handle(req);
+    let mut wok: bool = false;
+    if resp.is_bytes {
+        wok = write_bytes(req.resp_file, resp.data);
+    } else {
+        wok = write_file(req.resp_file, resp.body);
+    }
+    if !wok {
+        eprintln("qasida registry: could not write response");
+        return 1;
+    }
+    println(itoa(resp.status) + " " + resp.ctype);
+    return 0;
+}

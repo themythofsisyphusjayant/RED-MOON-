@@ -1,0 +1,306 @@
+// Parity test for the Qasida registry server, in Qasida.
+//
+// Run by tests/test_registry_qasida_v1.py (the minimal
+// harness exception: it builds the registry program and this
+// test, then this file drives the program's internal
+// one-request `handle` mode through the behaviour recorded
+// from the previous Python implementation: endpoints, auth,
+// Content-Length rules, traversal/symlink guards, atomic
+// immutable publish, hashes, and tamper visibility).
+//
+// Args: <registry-binary> <tmp-dir>
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut out: str = "";
+    let mut v: int = n;
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+struct Runner {
+    bin: str;
+    tmp: str;
+    root: str;
+}
+
+fn quote(s: str) -> str {
+    return "'" + s + "'";
+}
+
+// One request through the handler program; returns
+// [status-line, response-body].
+fn req(r: Runner, method: str, path: str, has_token: str,
+       token: str, auth: str, has_clen: str, clen: str,
+       body: str) -> [str] {
+    let w1: bool = write_file(r.tmp + "/token", token);
+    let w2: bool = write_file(r.tmp + "/auth", auth);
+    let w3: bool = write_file(r.tmp + "/body", body);
+    let cmd: str = quote(r.bin) + " handle"
+        + " --root " + quote(r.root)
+        + " --cwd " + quote(r.tmp)
+        + " --method " + quote(method)
+        + " --path " + quote(path)
+        + " --has-token " + quote(has_token)
+        + " --token-file " + quote(r.tmp + "/token")
+        + " --auth-file " + quote(r.tmp + "/auth")
+        + " --has-clen " + quote(has_clen)
+        + " --clen " + quote(clen)
+        + " --body-file " + quote(r.tmp + "/body")
+        + " --resp-file " + quote(r.tmp + "/resp")
+        + " > " + quote(r.tmp + "/cap") + " 2>&1";
+    let rc: int = run_command(cmd);
+    let mut out: [str] = [];
+    if rc != 0 || !w1 || !w2 || !w3 {
+        push(out, "rc=" + itoa(rc));
+        push(out, read_file(r.tmp + "/cap"));
+        return out;
+    }
+    push(out, trim(read_file(r.tmp + "/cap")));
+    push(out, read_file(r.tmp + "/resp"));
+    return out;
+}
+
+fn get(r: Runner, path: str) -> [str] {
+    return req(r, "GET", path, "1", "secret",
+               "Bearer secret", "0", "", "");
+}
+
+fn publish(r: Runner, auth: str, body: str) -> [str] {
+    return req(r, "POST", "/api/publish", "1", "secret",
+               auth, "1", itoa(len(body)), body);
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) < 2 {
+        eprintln("usage: registry_parity <bin> <tmp>");
+        return 2;
+    }
+    let r: Runner = Runner {
+        bin: argv[0], tmp: argv[1], root: argv[1] + "/root"
+    };
+    let m1: bool = mkdir(r.root);
+    let mut fails: int = 0;
+    fails = fails + check("root created", m1 || is_dir(r.root));
+
+    let health: [str] = get(r, "/health");
+    fails = fails + check("health",
+        health[0] == "200 application/json"
+        && health[1] == "{\"ok\": true, "
+            + "\"service\": \"qasida-registry\"}");
+    let empty: [str] = get(r, "/api/packages");
+    fails = fails + check("packages empty",
+        empty[1] == "{\"packages\": []}");
+
+    let demo: str = "{\"name\": \"demo\", \"version\": \"1.0.0\","
+        + " \"files\": {\"main.fg\": \"fn main() -> int {\\n"
+        + " return 0;\\n}\\n\", \"lib.fg\": \"fn hello() -> int"
+        + " {\\n return 42;\\n}\\n\"}}";
+    let noauth: [str] = publish(r, "", demo);
+    fails = fails + check("publish no token 401",
+        noauth[0] == "401 application/json");
+    let wrong: [str] = publish(r, "Bearer wrong", demo);
+    fails = fails + check("publish wrong token 401",
+        wrong[0] == "401 application/json");
+    let ok: [str] = publish(r, "Bearer secret", demo);
+    fails = fails + check("publish ok",
+        ok[0] == "200 application/json"
+        && ok[1] == "{\"ok\": true, \"name\": \"demo\", "
+            + "\"version\": \"1.0.0\"}");
+    let dup: [str] = publish(r, "Bearer secret", demo);
+    fails = fails + check("re-publish 409 immutable",
+        dup[0] == "409 application/json");
+
+    let list: [str] = get(r, "/api/packages");
+    fails = fails + check("packages list",
+        list[1] == "{\"packages\": [{\"name\": \"demo\", "
+            + "\"versions\": [\"1.0.0\"]}]}");
+    let versions: [str] = get(r, "/api/packages/demo");
+    fails = fails + check("name versions",
+        versions[1] == "{\"name\": \"demo\", "
+            + "\"versions\": [\"1.0.0\"]}");
+    let ver: [str] = get(r, "/api/packages/demo/1.0.0");
+    fails = fails + check("version files and hashes",
+        contains(ver[1], "\"files\": [\"lib.fg\", \"main.fg\"]")
+        && contains(ver[1], "56a2cb69f4971e099b685ea77ed0703"
+            + "cd6b15ca697d22a2108ff07185f387d47")
+        && contains(ver[1], "cd8ec8f61da93c15ef2ee3856d3c573b"
+            + "6bf9f9090908cfdde9cbdc1dd78dc105"));
+    let file: [str] = get(r, "/api/packages/demo/1.0.0/main.fg");
+    fails = fails + check("file raw",
+        file[0] == "200 text/plain"
+        && file[1] == "fn main() -> int {\n return 0;\n}\n");
+
+    let trav: [str] = get(r, "/api/packages/%2e%2e");
+    fails = fails + check("traversal dotdot 400",
+        trav[0] == "400 application/json");
+    let trav2: [str] = get(r, "/api/packages/a%2fb");
+    fails = fails + check("traversal slash 400",
+        trav2[0] == "400 application/json");
+    let trav3: [str] = get(r,
+        "/api/packages/demo/1.0.0/%2e%2e%2fmain.fg");
+    fails = fails + check("traversal file 400",
+        trav3[0] == "400 application/json");
+    let unknown: [str] = get(r, "/nope");
+    fails = fails + check("unknown 404",
+        unknown[0] == "404 application/json");
+    let missing_name: [str] = get(r, "/api/packages/ghost");
+    fails = fails + check("missing name versions empty",
+        missing_name[1] == "{\"name\": \"ghost\", "
+            + "\"versions\": []}");
+    let missing_ver: [str] = get(r, "/api/packages/demo/9.9.9");
+    fails = fails + check("missing version 404",
+        missing_ver[0] == "404 application/json");
+    let bad_file: [str] = get(r,
+        "/api/packages/demo/1.0.0/notes.txt");
+    fails = fails + check("bad file 400",
+        bad_file[0] == "400 application/json");
+
+    let no_clen: [str] = req(r, "POST", "/api/publish", "1",
+        "secret", "Bearer secret", "0", "", demo);
+    fails = fails + check("missing content-length 411",
+        no_clen[0] == "411 application/json");
+    let bad_clen: [str] = req(r, "POST", "/api/publish", "1",
+        "secret", "Bearer secret", "1", "abc", demo);
+    fails = fails + check("garbage content-length 400",
+        bad_clen[0] == "400 application/json");
+    let neg_clen: [str] = req(r, "POST", "/api/publish", "1",
+        "secret", "Bearer secret", "1", "-5", demo);
+    fails = fails + check("negative content-length 400",
+        neg_clen[0] == "400 application/json");
+    let big_clen: [str] = req(r, "POST", "/api/publish", "1",
+        "secret", "Bearer secret", "1", "10485761", demo);
+    fails = fails + check("over-cap content-length 413",
+        big_clen[0] == "413 application/json");
+    let bad_json: [str] = publish(r, "Bearer secret", "{nope");
+    fails = fails + check("bad json 400",
+        bad_json[1] == "{\"error\": \"bad json\"}");
+    let not_obj: [str] = publish(r, "Bearer secret", "[]");
+    fails = fails + check("non-object body 400",
+        not_obj[1] == "{\"error\": \"bad publish body\"}");
+
+    // Unsafe file names are skipped, never written outside.
+    let sneaky: str = "{\"name\": \"demo\", "
+        + "\"version\": \"2.0.0\", \"files\": "
+        + "{\"../evil.fg\": \"x\", \"notes.txt\": \"y\"}}";
+    let sneaky_out: [str] = publish(r, "Bearer secret", sneaky);
+    fails = fails + check("unsafe files skipped publish ok",
+        sneaky_out[0] == "200 application/json"
+        && !file_exists(r.root + "/evil.fg")
+        && !file_exists(r.root + "/demo/evil.fg"));
+    let sneaky_ver: [str] = get(r, "/api/packages/demo/2.0.0");
+    fails = fails + check("unsafe files not listed",
+        contains(sneaky_ver[1], "\"files\": []"));
+
+    // A non-string file value fails the whole publish and
+    // leaves no version behind.
+    let bad_val: str = "{\"name\": \"demo\", "
+        + "\"version\": \"3.0.0\", \"files\": {\"main.fg\": 42}}";
+    let bad_out: [str] = publish(r, "Bearer secret", bad_val);
+    let gone: [str] = get(r, "/api/packages/demo/3.0.0");
+    fails = fails + check("non-string file publish fails clean",
+        bad_out[0] == "400 application/json"
+        && gone[0] == "404 application/json");
+
+    // Symlink escapes serve nothing.
+    let outside: str = r.tmp + "/outside";
+    let mo: bool = mkdir(outside);
+    let wo: bool = write_file(outside + "/main.fg", "SECRET\n");
+    let linked: bool = symlink(outside, r.root + "/evil");
+    let evil: [str] = get(r, "/api/packages/evil");
+    let evil_file: [str] = get(r,
+        "/api/packages/evil/1.0/main.fg");
+    fails = fails + check("symlinked package 400",
+        mo && wo && linked
+        && evil[0] == "400 application/json"
+        && evil_file[0] == "400 application/json"
+        && !contains(evil_file[1], "SECRET"));
+    let link2: bool = symlink(outside + "/main.fg",
+        r.root + "/demo/1.0.0/src/evil-link.fg");
+    let linked_file: [str] = get(r,
+        "/api/packages/demo/1.0.0/evil-link.fg");
+    fails = fails + check("symlinked file 400",
+        link2 && linked_file[0] == "400 application/json");
+
+    // Tampering on disk changes the served hash (clients
+    // refuse on mismatch; the server never hides it).
+    let wt: bool = write_file(
+        r.root + "/demo/1.0.0/src/main.fg", "tampered\n");
+    let ver2: [str] = get(r, "/api/packages/demo/1.0.0");
+    fails = fails + check("tamper changes hash",
+        wt && contains(ver2[1], "92e78d0b032962f47792a9fa95fd"
+            + "981ef63e1e3ef074d536d6304c75eddbe29f"));
+
+    // Open registry (no token configured) publishes freely.
+    let open_body: str = "{\"name\": \"demo\", "
+        + "\"version\": \"4.0.0\", \"files\": "
+        + "{\"main.fg\": \"fn main() -> int { return 1; }\"}}";
+    let open_out: [str] = req(r, "POST", "/api/publish", "0",
+        "", "", "1", itoa(len(open_body)), open_body);
+    fails = fails + check("open publish without token",
+        open_out[0] == "200 application/json");
+
+    // Unicode escapes decode to exact UTF-8 bytes.
+    let uni: str = "{\"name\": \"uni\", \"version\": \"1.0.0\","
+        + " \"files\": {\"main.fg\": \"caf\\u00e9 "
+        + "\\ud83d\\ude00\\n\"}}";
+    let uni_out: [str] = publish(r, "Bearer secret", uni);
+    let uni_file: [str] = get(r,
+        "/api/packages/uni/1.0.0/main.fg");
+    fails = fails + check("unicode publish byte-exact",
+        uni_out[0] == "200 application/json"
+        && len(uni_file[1]) == 11
+        && contains(uni_file[1], "caf"));
+
+    // A publish far beyond the 8191-byte http builtin cap.
+    let mut chunk: str = "";
+    let mut ci: int = 0;
+    while ci < 100 {
+        chunk = chunk + "x";
+        ci = ci + 1;
+    }
+    let mut padding: str = "";
+    let mut pi: int = 0;
+    while pi < 300 {
+        padding = padding + chunk;
+        pi = pi + 1;
+    }
+    let big: str = "{\"name\": \"big\", \"version\": \"1.0.0\","
+        + " \"files\": {\"main.fg\": \"// " + padding + "\\n\"}}";
+    let big_out: [str] = publish(r, "Bearer secret", big);
+    let big_file: [str] = get(r,
+        "/api/packages/big/1.0.0/main.fg");
+    fails = fails + check("large publish beyond 8191 bytes",
+        big_out[0] == "200 application/json"
+        && len(big_file[1]) == 30004);
+
+    if fails > 0 {
+        println("registry_parity: " + itoa(fails)
+            + " failure(s)");
+        return 1;
+    }
+    println("registry_parity: all passed");
+    return 0;
+}

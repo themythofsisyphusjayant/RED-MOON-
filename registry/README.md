@@ -1,8 +1,11 @@
 # Qasida dynamic registry — deploy
 
 This is a dynamic registry: clients publish with POST, not git push.
-It is a single Python file with no dependencies
-(`forge_lang/registry_server.py`).
+The implementation is Qasida
+(`forge_lang/tools_qasida/registry_server.fg`) behind a thin
+Python socket transport (`forge_lang/registry_server.py`):
+deploying needs the `forge_lang` tree and a C compiler to
+build the handler once (cached under `QASIDA_CACHE_DIR`).
 
 The server reads its settings from the environment, so no secret
 lives in a command line: `PORT` (default 8765), `FORGE_REGISTRY_TOKEN`
