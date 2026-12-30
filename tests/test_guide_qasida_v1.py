@@ -28,8 +28,8 @@ FAIL = 0
 # sha256 of the guide text with "(<n> modules" normalised to
 # "({n} modules" (needs/provide Services section with env
 # and the Result front doors included, still exactly 70 lines).
-GUIDE_SHA256 = ("86ee42f15b3c945bde31459815b196fcad05f5d0218c"
-                "375818992c8d7f3595d6")
+GUIDE_SHA256 = ("be8c50a2eef47dc6f191cd1d5431146b03b6a51bcff"
+                "099657faaa000ad2f1146")
 
 
 def check(name, cond, detail=""):
@@ -54,7 +54,7 @@ def main():
     check("guide exact bytes (count normalised)",
           digest == GUIDE_SHA256, digest)
     for needle in ("No null", "Immutable by default", "requires",
-                   "capabilities", "signatures", "srcgen",
+                   "capabilities", "signatures", "@derive(Json",
                    "never validate", "[bool]", "0..n", "range(n)",
                    "materializes", "needs { fs",
                    "provide { fs: memfs }", "env_get over getenv()"):

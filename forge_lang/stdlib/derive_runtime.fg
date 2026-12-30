@@ -1,0 +1,553 @@
+// Qasida — @derive runtime helpers.
+// Import with: import "derive_runtime.fg";
+// The @derive(Json, Eq, Debug, Cli) attribute on a struct
+// expands at compile time (forge_lang/expand.py, mirrored in
+// examples/selfhost_expand.fg) to Name_default plus the
+// requested Name_to_json / Name_from_json / Name_eq /
+// Name_debug / Name_cli_help / Name_try_from_cli /
+// Name_from_cli functions. Those generated functions call
+// the dv_* helpers here: number/bool formatting, JSON string
+// escaping, primitive-array JSON/equality, and the typed
+// JSON object scanner behind Name_from_json (missing,
+// unknown, duplicate and wrong-typed fields are rejected
+// with an error naming the struct and field). You do not
+// normally import this module yourself: the expansion emits
+// the import once per file that uses @derive. The sgdv_*
+// helpers emitted by srcgen.fg's sg_derive_helper_text are
+// the same code under a different prefix, so the two derive
+// routes can coexist in one file.
+
+import "result.fg";
+
+fn dv_itoa(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let mut v: int = n;
+    let mut neg: bool = false;
+    if v < 0 {
+        neg = true;
+        v = 0 - v;
+    }
+    let mut s: str = "";
+    while v > 0 {
+        s = substr("0123456789", v % 10, 1) + s;
+        v = v / 10;
+    }
+    if neg {
+        return "-" + s;
+    }
+    return s;
+}
+fn dv_ftoa(x: float) -> str {
+    let mut v: float = x;
+    let mut neg: bool = false;
+    if v < 0.0 {
+        neg = true;
+        v = 0.0 - v;
+    }
+    let mut ip: int = v as int;
+    let mut frac: int = ((v - (ip as float)) * 1000000.0 + 0.5) as int;
+    if frac >= 1000000 {
+        ip = ip + 1;
+        frac = 0;
+    }
+    let mut fs: str = dv_itoa(frac);
+    while len(fs) < 6 {
+        fs = "0" + fs;
+    }
+    while len(fs) > 1 && substr(fs, len(fs) - 1, 1) == "0" {
+        fs = substr(fs, 0, len(fs) - 1);
+    }
+    let mut s: str = dv_itoa(ip) + "." + fs;
+    if neg {
+        return "-" + s;
+    }
+    return s;
+}
+fn dv_bool(b: bool) -> str {
+    if b {
+        return "true";
+    }
+    return "false";
+}
+fn dv_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if c == "\"" {
+            out = out + "\\\"";
+        } else if c == "\\" {
+            out = out + "\\\\";
+        } else if c == "\n" {
+            out = out + "\\n";
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+fn dv_empty_int() -> [int] {
+    let mut xs: [int] = [];
+    return xs;
+}
+fn dv_empty_float() -> [float] {
+    let mut xs: [float] = [];
+    return xs;
+}
+fn dv_empty_str() -> [str] {
+    let mut xs: [str] = [];
+    return xs;
+}
+fn dv_empty_bool() -> [bool] {
+    let mut xs: [bool] = [];
+    return xs;
+}
+fn dv_json_arr_int(xs: [int]) -> str {
+    let mut out: str = "[";
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i > 0 {
+            out = out + ", ";
+        }
+        out = out + dv_itoa(xs[i]);
+        i = i + 1;
+    }
+    return out + "]";
+}
+fn dv_json_arr_float(xs: [float]) -> str {
+    let mut out: str = "[";
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i > 0 {
+            out = out + ", ";
+        }
+        out = out + dv_ftoa(xs[i]);
+        i = i + 1;
+    }
+    return out + "]";
+}
+fn dv_json_arr_str(xs: [str]) -> str {
+    let mut out: str = "[";
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i > 0 {
+            out = out + ", ";
+        }
+        out = out + "\"" + dv_escape(xs[i]) + "\"";
+        i = i + 1;
+    }
+    return out + "]";
+}
+fn dv_json_arr_bool(xs: [bool]) -> str {
+    let mut out: str = "[";
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i > 0 {
+            out = out + ", ";
+        }
+        out = out + dv_bool(xs[i]);
+        i = i + 1;
+    }
+    return out + "]";
+}
+fn dv_eq_arr_int(a: [int], b: [int]) -> bool {
+    if len(a) != len(b) {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(a) {
+        if a[i] != b[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+fn dv_eq_arr_float(a: [float], b: [float]) -> bool {
+    if len(a) != len(b) {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(a) {
+        if a[i] != b[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+fn dv_eq_arr_str(a: [str], b: [str]) -> bool {
+    if len(a) != len(b) {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(a) {
+        if a[i] != b[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+fn dv_eq_arr_bool(a: [bool], b: [bool]) -> bool {
+    if len(a) != len(b) {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(a) {
+        if a[i] != b[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+fn dv_j_ws(c: str) -> bool {
+    return c == " " || c == "\n" || c == "\t" || c == "\r";
+}
+fn dv_j_trim(s: str) -> str {
+    let mut a: int = 0;
+    while a < len(s) && dv_j_ws(s[a]) {
+        a = a + 1;
+    }
+    let mut b: int = len(s);
+    while b > a && dv_j_ws(s[b - 1]) {
+        b = b - 1;
+    }
+    return substr(s, a, b - a);
+}
+fn dv_j_skip(s: str, pos: int) -> int {
+    let mut i: int = pos;
+    while i < len(s) && dv_j_ws(s[i]) {
+        i = i + 1;
+    }
+    return i;
+}
+fn dv_j_str_end(s: str, pos: int) -> int {
+    let mut i: int = pos + 1;
+    while i < len(s) {
+        let c: str = s[i];
+        if c == "\\" {
+            i = i + 2;
+        } else if c == "\"" {
+            return i + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    return -1;
+}
+fn dv_j_value_end(s: str, pos: int) -> int {
+    let mut i: int = dv_j_skip(s, pos);
+    if i >= len(s) {
+        return -1;
+    }
+    let c: str = s[i];
+    if c == "\"" {
+        return dv_j_str_end(s, i);
+    }
+    if c == "{" || c == "[" {
+        let mut stack: str = "";
+        while i < len(s) {
+            let d: str = s[i];
+            if d == "\"" {
+                let e: int = dv_j_str_end(s, i);
+                if e < 0 {
+                    return -1;
+                }
+                i = e;
+            } else if d == "{" {
+                stack = stack + "}";
+                i = i + 1;
+            } else if d == "[" {
+                stack = stack + "]";
+                i = i + 1;
+            } else if d == "}" || d == "]" {
+                if len(stack) == 0 || substr(stack, len(stack) - 1, 1) != d {
+                    return -1;
+                }
+                stack = substr(stack, 0, len(stack) - 1);
+                i = i + 1;
+                if len(stack) == 0 {
+                    return i;
+                }
+            } else {
+                i = i + 1;
+            }
+        }
+        return -1;
+    }
+    while i < len(s) && s[i] != "," && s[i] != "}" && s[i] != "]" {
+        i = i + 1;
+    }
+    return i;
+}
+fn dv_j_unquote(raw: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 1;
+    while i + 1 < len(raw) {
+        let c: str = raw[i];
+        if c == "\\" {
+            let e: str = raw[i + 1];
+            if e == "n" {
+                out = out + "\n";
+            } else if e == "t" {
+                out = out + "\t";
+            } else if e == "r" {
+                out = out + "\r";
+            } else {
+                out = out + e;
+            }
+            i = i + 2;
+        } else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+fn dv_j_is_str(raw: str) -> bool {
+    let t: str = dv_j_trim(raw);
+    if len(t) < 2 || t[0] != "\"" || dv_j_str_end(t, 0) != len(t) {
+        return false;
+    }
+    let mut i: int = 1;
+    while i + 1 < len(t) {
+        if t[i] == "\\" {
+            let e: str = t[i + 1];
+            if e != "\"" && e != "\\" && e != "/" && e != "n" && e != "t" && e != "r" {
+                return false;
+            }
+            i = i + 2;
+        } else {
+            i = i + 1;
+        }
+    }
+    return true;
+}
+fn dv_j_digit(c: str) -> bool {
+    return str_compare(c, "0") >= 0 && str_compare(c, "9") <= 0;
+}
+fn dv_j_is_int(raw: str) -> bool {
+    let t: str = dv_j_trim(raw);
+    let mut i: int = 0;
+    if len(t) > 0 && t[0] == "-" {
+        i = 1;
+    }
+    if i >= len(t) {
+        return false;
+    }
+    while i < len(t) {
+        if !dv_j_digit(t[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+fn dv_j_is_num(raw: str) -> bool {
+    let t: str = dv_j_trim(raw);
+    let mut i: int = 0;
+    if len(t) > 0 && t[0] == "-" {
+        i = 1;
+    }
+    let mut digits: int = 0;
+    while i < len(t) && dv_j_digit(t[i]) {
+        i = i + 1;
+        digits = digits + 1;
+    }
+    if digits == 0 {
+        return false;
+    }
+    if i < len(t) && t[i] == "." {
+        i = i + 1;
+        let mut frac: int = 0;
+        while i < len(t) && dv_j_digit(t[i]) {
+            i = i + 1;
+            frac = frac + 1;
+        }
+        if frac == 0 {
+            return false;
+        }
+    }
+    if i < len(t) && (t[i] == "e" || t[i] == "E") {
+        i = i + 1;
+        if i < len(t) && (t[i] == "+" || t[i] == "-") {
+            i = i + 1;
+        }
+        let mut exp: int = 0;
+        while i < len(t) && dv_j_digit(t[i]) {
+            i = i + 1;
+            exp = exp + 1;
+        }
+        if exp == 0 {
+            return false;
+        }
+    }
+    return i == len(t);
+}
+fn dv_j_is_bool(raw: str) -> bool {
+    let t: str = dv_j_trim(raw);
+    return t == "true" || t == "false";
+}
+fn dv_j_is_array(raw: str) -> bool {
+    let t: str = dv_j_trim(raw);
+    if len(t) < 2 || t[0] != "[" || substr(t, len(t) - 1, 1) != "]" {
+        return false;
+    }
+    let mut i: int = dv_j_skip(t, 1);
+    if i < len(t) && t[i] == "]" {
+        return i == len(t) - 1;
+    }
+    while true {
+        let ve: int = dv_j_value_end(t, i);
+        if ve < 0 || dv_j_trim(substr(t, i, ve - i)) == "" {
+            return false;
+        }
+        i = dv_j_skip(t, ve);
+        if i < len(t) && t[i] == "," {
+            i = dv_j_skip(t, i + 1);
+            if i < len(t) && t[i] == "]" {
+                return false;
+            }
+        } else if i < len(t) && t[i] == "]" {
+            return i == len(t) - 1;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+fn dv_j_split_arr(raw: str) -> [str] {
+    let t: str = dv_j_trim(raw);
+    let mut out: [str] = [];
+    let mut i: int = dv_j_skip(t, 1);
+    if i < len(t) && t[i] == "]" {
+        return out;
+    }
+    while i < len(t) {
+        let ve: int = dv_j_value_end(t, i);
+        if ve < 0 {
+            return out;
+        }
+        push(out, dv_j_trim(substr(t, i, ve - i)));
+        i = dv_j_skip(t, ve);
+        if i < len(t) && t[i] == "," {
+            i = i + 1;
+        } else {
+            return out;
+        }
+    }
+    return out;
+}
+fn dv_j_object_ok(text: str) -> bool {
+    let t: str = dv_j_trim(text);
+    if len(t) < 2 || t[0] != "{" {
+        return false;
+    }
+    let mut i: int = dv_j_skip(t, 1);
+    if i < len(t) && t[i] == "}" {
+        return i == len(t) - 1;
+    }
+    while true {
+        i = dv_j_skip(t, i);
+        if i >= len(t) || t[i] != "\"" {
+            return false;
+        }
+        let ke: int = dv_j_str_end(t, i);
+        if ke < 0 || !dv_j_is_str(substr(t, i, ke - i)) {
+            return false;
+        }
+        i = dv_j_skip(t, ke);
+        if i >= len(t) || t[i] != ":" {
+            return false;
+        }
+        let ve: int = dv_j_value_end(t, i + 1);
+        if ve < 0 || dv_j_trim(substr(t, i + 1, ve - i - 1)) == "" {
+            return false;
+        }
+        i = dv_j_skip(t, ve);
+        if i < len(t) && t[i] == "," {
+            i = i + 1;
+        } else if i < len(t) && t[i] == "}" {
+            return i == len(t) - 1;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+fn dv_j_keys(text: str) -> [str] {
+    let t: str = dv_j_trim(text);
+    let mut out: [str] = [];
+    let mut i: int = dv_j_skip(t, 1);
+    if i < len(t) && t[i] == "}" {
+        return out;
+    }
+    while i < len(t) {
+        i = dv_j_skip(t, i);
+        if i >= len(t) || t[i] != "\"" {
+            return out;
+        }
+        let ke: int = dv_j_str_end(t, i);
+        if ke < 0 {
+            return out;
+        }
+        push(out, dv_j_unquote(substr(t, i, ke - i)));
+        i = dv_j_skip(t, ke);
+        if i >= len(t) || t[i] != ":" {
+            return out;
+        }
+        let ve: int = dv_j_value_end(t, i + 1);
+        if ve < 0 {
+            return out;
+        }
+        i = dv_j_skip(t, ve);
+        if i < len(t) && t[i] == "," {
+            i = i + 1;
+        } else {
+            return out;
+        }
+    }
+    return out;
+}
+fn dv_j_field(text: str, key: str) -> str {
+    let t: str = dv_j_trim(text);
+    let mut i: int = dv_j_skip(t, 1);
+    if i < len(t) && t[i] == "}" {
+        return "";
+    }
+    while i < len(t) {
+        i = dv_j_skip(t, i);
+        if i >= len(t) || t[i] != "\"" {
+            return "";
+        }
+        let ke: int = dv_j_str_end(t, i);
+        if ke < 0 {
+            return "";
+        }
+        let k: str = dv_j_unquote(substr(t, i, ke - i));
+        i = dv_j_skip(t, ke);
+        if i >= len(t) || t[i] != ":" {
+            return "";
+        }
+        let vs: int = dv_j_skip(t, i + 1);
+        let ve: int = dv_j_value_end(t, vs);
+        if ve < 0 {
+            return "";
+        }
+        if k == key {
+            return dv_j_trim(substr(t, vs, ve - vs));
+        }
+        i = dv_j_skip(t, ve);
+        if i < len(t) && t[i] == "," {
+            i = i + 1;
+        } else {
+            return "";
+        }
+    }
+    return "";
+}

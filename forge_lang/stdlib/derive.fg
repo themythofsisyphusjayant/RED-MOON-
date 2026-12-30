@@ -6,7 +6,11 @@
 // dv_type_count() counts the types deriving a trait.
 // Adding the same pair twice is idempotent. v1 limits:
 // trait names are free text, not checked against a fixed
-// list; no derive expansion, only the registry.
+// list; this module is only the registry. Real expansion
+// is the @derive(Json, Eq, Debug, Cli) attribute above a
+// struct (both compilers; dv_* helpers in
+// derive_runtime.fg), or the sg_derive_*_text generators
+// in srcgen.fg for emitting derive code as text.
 
 struct Derive {
     types: [str];

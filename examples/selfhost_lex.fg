@@ -128,7 +128,7 @@ fn is_one_op(ch: str) -> bool {
         || ch == "<" || ch == ">" || ch == "=" || ch == "!" || ch == ";"
         || ch == "," || ch == ":" || ch == "(" || ch == ")" || ch == "{"
         || ch == "}" || ch == "[" || ch == "]" || ch == "." || ch == "?"
-        || ch == "&" || ch == "|" || ch == "^" || ch == "~";
+        || ch == "&" || ch == "|" || ch == "^" || ch == "~" || ch == "@";
 }
 
 fn has_bad_underscore(text: str) -> bool {

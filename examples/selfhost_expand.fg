@@ -4,7 +4,8 @@
 // (#118), const functions (#120), macros (#461),
 // compile-time execution (#462), hygienic macros (#470),
 // procedural macros (#471), type-level numbers (#473),
-// user-defined syntax (#479) and staged compilation (#480),
+// user-defined syntax (#479), staged compilation (#480)
+// and @derive(Json, Eq, Debug, Cli) on structs,
 // all desugared to core Qasida before parsing. Identity when
 // a file uses none of the new forms. See expand.py for the
 // full design and named v1 limits.
@@ -200,6 +201,7 @@ struct ExpState {
     counter: int;
     steps: int;
     changed: bool;
+    derive_imported: bool;
 }
 
 struct ExpEval {
@@ -800,7 +802,7 @@ fn exp_state_new() -> ExpState {
         known_types: ["int", "float", "str", "bool"],
         generated: exp_tok_new(), appended: exp_tok_new(),
         anons: [], cg_done: [], counter: 0, steps: 0,
-        changed: false
+        changed: false, derive_imported: false
     };
 }
 
@@ -3269,6 +3271,498 @@ struct ExpPendingBox {
     items: [ExpPendingConst];
 }
 
+// ---------- @derive attribute ----------
+//
+// Mirror of expand_derive in forge_lang/expand.py:
+// @derive(Json, Eq, Debug, Cli) above a struct expands to
+// the struct plus Name_default and the requested generated
+// functions calling dv_* helpers in stdlib
+// derive_runtime.fg (import emitted once per file).
+
+fn exp_dv_is_struct_name(t: str) -> bool {
+    if len(t) == 0 {
+        return false;
+    }
+    let c: str = substr(t, 0, 1);
+    if str_compare(c, "A") < 0 || str_compare(c, "Z") > 0 {
+        return false;
+    }
+    let mut i: int = 1;
+    while i < len(t) {
+        let d: str = substr(t, i, 1);
+        let ok: bool = (str_compare(d, "A") >= 0 && str_compare(d, "Z") <= 0) || (str_compare(d, "a") >= 0 && str_compare(d, "z") <= 0) || (str_compare(d, "0") >= 0 && str_compare(d, "9") <= 0) || d == "_";
+        if !ok {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn exp_dv_is_prim(t: str) -> bool {
+    return t == "int" || t == "float" || t == "str" || t == "bool";
+}
+
+fn exp_dv_elem(t: str) -> str {
+    if len(t) >= 3 && substr(t, 0, 1) == "[" && substr(t, len(t) - 1, 1) == "]" {
+        return substr(t, 1, len(t) - 2);
+    }
+    return "";
+}
+
+fn exp_dv_kind(t: str) -> str {
+    if exp_dv_is_prim(t) {
+        return "prim";
+    }
+    if exp_dv_is_struct_name(t) {
+        return "struct";
+    }
+    let elem: str = exp_dv_elem(t);
+    if exp_dv_is_prim(elem) {
+        return "arr_prim";
+    }
+    if exp_dv_is_struct_name(elem) {
+        return "arr_struct";
+    }
+    return "";
+}
+
+fn exp_dv_check_fn(t: str) -> str {
+    if t == "int" {
+        return "dv_j_is_int";
+    }
+    if t == "float" {
+        return "dv_j_is_num";
+    }
+    if t == "str" {
+        return "dv_j_is_str";
+    }
+    return "dv_j_is_bool";
+}
+
+fn exp_dv_conv(t: str, raw: str) -> str {
+    if t == "int" {
+        return "parse_int(" + raw + ")";
+    }
+    if t == "float" {
+        return "parse_float(" + raw + ")";
+    }
+    if t == "str" {
+        return "dv_j_unquote(" + raw + ")";
+    }
+    return "(" + raw + " == \"true\")";
+}
+
+fn exp_dv_value_expr(name: str, t: str, mode: str) -> str {
+    if t == "int" {
+        return "dv_itoa(v." + name + ")";
+    }
+    if t == "float" {
+        return "dv_ftoa(v." + name + ")";
+    }
+    if t == "bool" {
+        return "dv_bool(v." + name + ")";
+    }
+    if t == "str" {
+        return "\"\\\"\" + dv_escape(v." + name + ") + \"\\\"\"";
+    }
+    if exp_dv_kind(t) == "arr_prim" {
+        return "dv_json_arr_" + exp_dv_elem(t) + "(v." + name + ")";
+    }
+    if mode == "debug" {
+        return t + "_debug(v." + name + ")";
+    }
+    return t + "_to_json(v." + name + ")";
+}
+
+fn exp_dv_short_flag(names: [str], tys: [str], idx: int) -> str {
+    let name: str = names[idx];
+    if len(name) == 0 {
+        return "";
+    }
+    let mut i: int = 0;
+    while i < len(names) {
+        if i != idx && exp_dv_is_prim(tys[i]) && len(names[i]) > 0 && substr(names[i], 0, 1) == substr(name, 0, 1) {
+            return "";
+        }
+        i = i + 1;
+    }
+    return "-" + substr(name, 0, 1);
+}
+
+fn exp_dv_err(struct_name: str, indent: str, msg_expr: str) -> str {
+    return indent + "return Result { ok: false, value: " + struct_name + "_default(), error: " + msg_expr + " };\n";
+}
+
+fn exp_dv_default_text(struct_name: str, names: [str], tys: [str]) -> str {
+    let mut out: str = "fn " + struct_name + "_default() -> " + struct_name + " {\n";
+    let mut assigns: str = "";
+    let mut i: int = 0;
+    while i < len(names) {
+        if i > 0 {
+            assigns = assigns + ", ";
+        }
+        let kind: str = exp_dv_kind(tys[i]);
+        if kind == "arr_prim" || kind == "arr_struct" {
+            out = out + "    let mut dv_empty_" + names[i] + ": " + tys[i] + " = [];\n";
+            assigns = assigns + names[i] + ": dv_empty_" + names[i];
+        } else if kind == "struct" {
+            assigns = assigns + names[i] + ": " + tys[i] + "_default()";
+        } else if tys[i] == "int" {
+            assigns = assigns + names[i] + ": 0";
+        } else if tys[i] == "float" {
+            assigns = assigns + names[i] + ": 0.0";
+        } else if tys[i] == "str" {
+            assigns = assigns + names[i] + ": \"\"";
+        } else {
+            assigns = assigns + names[i] + ": false";
+        }
+        i = i + 1;
+    }
+    out = out + "    return " + struct_name + " { " + assigns + " };\n}\n";
+    return out;
+}
+
+fn exp_dv_render_text(struct_name: str, names: [str], tys: [str], mode: str) -> str {
+    let mut fn_name: str = "to_json";
+    let mut head: str = "{";
+    let mut tail: str = "}";
+    if mode == "debug" {
+        fn_name = "debug";
+        head = struct_name + " {";
+        tail = " }";
+    }
+    let mut out: str = "fn " + struct_name + "_" + fn_name + "(v: " + struct_name + ") -> str {\n";
+    out = out + "    let mut out: str = \"" + head + "\";\n";
+    let mut i: int = 0;
+    while i < len(names) {
+        let mut label: str = "";
+        if mode == "json" {
+            if i > 0 {
+                label = ", ";
+            }
+            label = label + "\\\"" + names[i] + "\\\": ";
+        } else {
+            if i == 0 {
+                label = " ";
+            } else {
+                label = ", ";
+            }
+            label = label + names[i] + ": ";
+        }
+        if exp_dv_kind(tys[i]) == "arr_struct" {
+            let elem: str = exp_dv_elem(tys[i]);
+            out = out + "    out = out + \"" + label + "[\";\n";
+            out = out + "    let mut dv_i: int = 0;\n";
+            out = out + "    while dv_i < len(v." + names[i] + ") {\n";
+            out = out + "        if dv_i > 0 {\n            out = out + \", \";\n        }\n";
+            out = out + "        out = out + " + elem + "_" + fn_name + "(v." + names[i] + "[dv_i]);\n";
+            out = out + "        dv_i = dv_i + 1;\n    }\n";
+            out = out + "    out = out + \"]\";\n";
+        } else {
+            out = out + "    out = out + \"" + label + "\" + " + exp_dv_value_expr(names[i], tys[i], mode) + ";\n";
+        }
+        i = i + 1;
+    }
+    out = out + "    return out + \"" + tail + "\";\n}\n";
+    return out;
+}
+
+fn exp_dv_eq_text(struct_name: str, names: [str], tys: [str]) -> str {
+    let mut out: str = "fn " + struct_name + "_eq(a: " + struct_name + ", b: " + struct_name + ") -> bool {\n";
+    let mut i: int = 0;
+    while i < len(names) {
+        let kind: str = exp_dv_kind(tys[i]);
+        if kind == "arr_struct" {
+            let elem: str = exp_dv_elem(tys[i]);
+            out = out + "    if len(a." + names[i] + ") != len(b." + names[i] + ") {\n        return false;\n    }\n";
+            out = out + "    let mut dv_i: int = 0;\n";
+            out = out + "    while dv_i < len(a." + names[i] + ") {\n";
+            out = out + "        if !" + elem + "_eq(a." + names[i] + "[dv_i], b." + names[i] + "[dv_i]) {\n            return false;\n        }\n";
+            out = out + "        dv_i = dv_i + 1;\n    }\n";
+        } else if kind == "arr_prim" {
+            out = out + "    if !dv_eq_arr_" + exp_dv_elem(tys[i]) + "(a." + names[i] + ", b." + names[i] + ") {\n        return false;\n    }\n";
+        } else if kind == "struct" {
+            out = out + "    if !" + tys[i] + "_eq(a." + names[i] + ", b." + names[i] + ") {\n        return false;\n    }\n";
+        } else {
+            out = out + "    if a." + names[i] + " != b." + names[i] + " {\n        return false;\n    }\n";
+        }
+        i = i + 1;
+    }
+    out = out + "    return true;\n}\n";
+    return out;
+}
+
+fn exp_dv_from_json_text(struct_name: str, names: [str], tys: [str]) -> str {
+    let mut out: str = "fn " + struct_name + "_from_json(text: str) -> Result<" + struct_name + ", str> {\n";
+    out = out + "    if !dv_j_object_ok(text) {\n";
+    out = out + exp_dv_err(struct_name, "        ", "\"" + struct_name + "_from_json: expected JSON object\"");
+    out = out + "    }\n";
+    out = out + "    let dv_keys: [str] = dv_j_keys(text);\n";
+    out = out + "    let mut dv_ki: int = 0;\n";
+    out = out + "    while dv_ki < len(dv_keys) {\n";
+    out = out + "        let dv_k: str = dv_keys[dv_ki];\n";
+    let mut known: str = "true";
+    if len(names) > 0 {
+        known = "";
+        let mut k: int = 0;
+        while k < len(names) {
+            if k > 0 {
+                known = known + " && ";
+            }
+            known = known + "dv_k != \"" + names[k] + "\"";
+            k = k + 1;
+        }
+    }
+    out = out + "        if " + known + " {\n";
+    out = out + exp_dv_err(struct_name, "            ", "\"" + struct_name + "_from_json: unknown field '\" + dv_k + \"'\"");
+    out = out + "        }\n";
+    out = out + "        let mut dv_kj: int = 0;\n";
+    out = out + "        while dv_kj < dv_ki {\n";
+    out = out + "            if dv_keys[dv_kj] == dv_k {\n";
+    out = out + exp_dv_err(struct_name, "                ", "\"" + struct_name + "_from_json: duplicate field '\" + dv_k + \"'\"");
+    out = out + "            }\n            dv_kj = dv_kj + 1;\n        }\n";
+    out = out + "        dv_ki = dv_ki + 1;\n    }\n";
+    out = out + "    let mut out: " + struct_name + " = " + struct_name + "_default();\n";
+    let mut i: int = 0;
+    while i < len(names) {
+        let name: str = names[i];
+        let t: str = tys[i];
+        let kind: str = exp_dv_kind(t);
+        let raw: str = "dv_raw_" + name;
+        out = out + "    let " + raw + ": str = dv_j_field(text, \"" + name + "\");\n";
+        out = out + "    if " + raw + " == \"\" {\n";
+        out = out + exp_dv_err(struct_name, "        ", "\"" + struct_name + "_from_json: missing field '" + name + "'\"");
+        out = out + "    }\n";
+        if kind == "prim" {
+            out = out + "    if !" + exp_dv_check_fn(t) + "(" + raw + ") {\n";
+            out = out + exp_dv_err(struct_name, "        ", "\"" + struct_name + "_from_json: field '" + name + "' expected " + t + "\"");
+            out = out + "    }\n";
+            out = out + "    out." + name + " = " + exp_dv_conv(t, raw) + ";\n";
+        } else if kind == "arr_prim" || kind == "arr_struct" {
+            let elem: str = exp_dv_elem(t);
+            out = out + "    if !dv_j_is_array(" + raw + ") {\n";
+            out = out + exp_dv_err(struct_name, "        ", "\"" + struct_name + "_from_json: field '" + name + "' expected " + t + "\"");
+            out = out + "    }\n";
+            out = out + "    let mut dv_f_" + name + ": " + t + " = [];\n";
+            out = out + "    let dv_elems_" + name + ": [str] = dv_j_split_arr(" + raw + ");\n";
+            out = out + "    let mut dv_ei_" + name + ": int = 0;\n";
+            out = out + "    while dv_ei_" + name + " < len(dv_elems_" + name + ") {\n";
+            let item: str = "dv_elems_" + name + "[dv_ei_" + name + "]";
+            if kind == "arr_prim" {
+                out = out + "        if !" + exp_dv_check_fn(elem) + "(" + item + ") {\n";
+                out = out + exp_dv_err(struct_name, "            ", "\"" + struct_name + "_from_json: field '" + name + "' expected " + t + "\"");
+                out = out + "        }\n";
+                out = out + "        push(dv_f_" + name + ", " + exp_dv_conv(elem, item) + ");\n";
+            } else {
+                out = out + "        let dv_r_" + name + ": Result<" + elem + ", str> = " + elem + "_from_json(" + item + ");\n";
+                out = out + "        if !dv_r_" + name + ".ok {\n";
+                out = out + exp_dv_err(struct_name, "            ", "\"" + struct_name + "_from_json: field '" + name + "': \" + dv_r_" + name + ".error");
+                out = out + "        }\n";
+                out = out + "        push(dv_f_" + name + ", dv_r_" + name + ".value);\n";
+            }
+            out = out + "        dv_ei_" + name + " = dv_ei_" + name + " + 1;\n    }\n";
+            out = out + "    out." + name + " = dv_f_" + name + ";\n";
+        } else {
+            out = out + "    let dv_r_" + name + ": Result<" + t + ", str> = " + t + "_from_json(" + raw + ");\n";
+            out = out + "    if !dv_r_" + name + ".ok {\n";
+            out = out + exp_dv_err(struct_name, "        ", "\"" + struct_name + "_from_json: field '" + name + "': \" + dv_r_" + name + ".error");
+            out = out + "    }\n";
+            out = out + "    out." + name + " = dv_r_" + name + ".value;\n";
+        }
+        i = i + 1;
+    }
+    out = out + "    return Result { ok: true, value: out, error: \"\" };\n}\n";
+    return out;
+}
+
+fn exp_dv_cli_text(struct_name: str, names: [str], tys: [str]) -> str {
+    let mut help_text: str = "";
+    let mut shown: int = 0;
+    let mut i: int = 0;
+    while i < len(names) {
+        if exp_dv_is_prim(tys[i]) {
+            if shown > 0 {
+                help_text = help_text + "\\n";
+            }
+            shown = shown + 1;
+            help_text = help_text + "--" + names[i] + " <" + tys[i] + ">";
+            let sflag: str = exp_dv_short_flag(names, tys, i);
+            if sflag != "" {
+                help_text = help_text + " (" + sflag + ")";
+            }
+        }
+        i = i + 1;
+    }
+    let mut out: str = "fn " + struct_name + "_cli_help() -> str {\n";
+    out = out + "    return \"" + help_text + "\";\n}\n";
+    out = out + "fn " + struct_name + "_try_from_cli(argv: [str]) -> Result<" + struct_name + ", str> {\n";
+    out = out + "    let mut out: " + struct_name + " = " + struct_name + "_default();\n";
+    out = out + "    let mut dv_i: int = 0;\n";
+    out = out + "    while dv_i < len(argv) {\n";
+    let mut first: bool = true;
+    i = 0;
+    while i < len(names) {
+        if exp_dv_is_prim(tys[i]) {
+            let name: str = names[i];
+            let t: str = tys[i];
+            let mut kw: str = "if";
+            if !first {
+                kw = "else if";
+            }
+            first = false;
+            let mut cond: str = "argv[dv_i] == \"--" + name + "\"";
+            let sflag2: str = exp_dv_short_flag(names, tys, i);
+            if sflag2 != "" {
+                cond = cond + " || argv[dv_i] == \"" + sflag2 + "\"";
+            }
+            out = out + "        " + kw + " " + cond + " {\n";
+            out = out + "            if dv_i + 1 >= len(argv) {\n";
+            out = out + exp_dv_err(struct_name, "                ", "\"" + struct_name + "_from_cli: missing value for '\" + argv[dv_i] + \"'\"");
+            out = out + "            }\n";
+            if t != "str" {
+                out = out + "            if !" + exp_dv_check_fn(t) + "(argv[dv_i + 1]) {\n";
+                out = out + exp_dv_err(struct_name, "                ", "\"" + struct_name + "_from_cli: field '" + name + "' expected " + t + "\"");
+                out = out + "            }\n";
+            }
+            let mut conv: str = exp_dv_conv(t, "argv[dv_i + 1]");
+            if t == "str" {
+                conv = "argv[dv_i + 1]";
+            }
+            out = out + "            out." + name + " = " + conv + ";\n";
+            out = out + "        }";
+        }
+        i = i + 1;
+    }
+    if first {
+        out = out + "        if true {\n";
+    } else {
+        out = out + " else {\n";
+    }
+    out = out + exp_dv_err(struct_name, "            ", "\"" + struct_name + "_from_cli: unknown flag '\" + argv[dv_i] + \"'\"");
+    out = out + "        }\n";
+    out = out + "        dv_i = dv_i + 2;\n    }\n";
+    out = out + "    return Result { ok: true, value: out, error: \"\" };\n}\n";
+    out = out + "fn " + struct_name + "_from_cli(argv: [str]) -> " + struct_name + " {\n";
+    out = out + "    let dv_r: Result<" + struct_name + ", str> = " + struct_name + "_try_from_cli(argv);\n";
+    out = out + "    if !dv_r.ok {\n        fail(dv_r.error);\n    }\n";
+    out = out + "    return dv_r.value;\n}\n";
+    return out;
+}
+
+fn exp_dv_generated_text(struct_name: str, names: [str], tys: [str], derives: [str]) -> str {
+    let mut out: str = exp_dv_default_text(struct_name, names, tys);
+    if exp_str_contains(derives, "Json") {
+        out = out + exp_dv_render_text(struct_name, names, tys, "json");
+        out = out + exp_dv_from_json_text(struct_name, names, tys);
+    }
+    if exp_str_contains(derives, "Eq") {
+        out = out + exp_dv_eq_text(struct_name, names, tys);
+    }
+    if exp_str_contains(derives, "Debug") {
+        out = out + exp_dv_render_text(struct_name, names, tys, "debug");
+    }
+    if exp_str_contains(derives, "Cli") {
+        out = out + exp_dv_cli_text(struct_name, names, tys);
+    }
+    return out;
+}
+
+fn exp_dv_type_text(toks: ExpTok) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(toks.t) {
+        out = out + toks.t[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn exp_expand_derive(mut box: [ExpState], seg: ExpTok, mut remaining: ExpTok) -> ExpTok {
+    if !exp_is_id(seg, 1, "") {
+        exp_error("expected an attribute name after '@' (only @derive(...) is supported)", seg, 0);
+    }
+    if seg.t[1] != "derive" {
+        exp_error("unknown attribute '@" + seg.t[1] + "' (only @derive(...) is supported)", seg, 1);
+    }
+    if !exp_is_op(seg, 2, "(") {
+        exp_error("@derive needs a parenthesised list, e.g. @derive(Json, Eq, Debug, Cli)", seg, 0);
+    }
+    let close: int = exp_match_bracket(seg, 2);
+    if close < 0 {
+        exp_error("@derive(...) list is not closed", seg, 0);
+    }
+    let mut derives: [str] = [];
+    let parts: [ExpTok] = exp_split_top(exp_tok_slice(seg, 3, close), ",", false);
+    let mut p: int = 0;
+    while p < len(parts) {
+        let part: ExpTok = parts[p];
+        if len(part.t) > 0 {
+            if len(part.t) != 1 || !exp_is_id(part, 0, "") {
+                exp_error("@derive entries must be plain names (Json, Eq, Debug, Cli)", part, 0);
+            }
+            let dname: str = part.t[0];
+            if dname != "Json" && dname != "Eq" && dname != "Debug" && dname != "Cli" {
+                exp_error("unknown derive '" + dname + "' (supported: Json, Eq, Debug, Cli)", part, 0);
+            }
+            if exp_str_contains(derives, dname) {
+                exp_error("duplicate derive '" + dname + "'", part, 0);
+            }
+            push(derives, dname);
+        }
+        p = p + 1;
+    }
+    if len(derives) == 0 {
+        exp_error("@derive needs at least one of Json, Eq, Debug, Cli", seg, 0);
+    }
+    let rest: ExpTok = exp_tok_slice(seg, close + 1, len(seg.t));
+    let sd: ExpStructDecl = exp_parse_struct_decl(rest, 0);
+    if !sd.ok {
+        exp_error("@derive(...) must be followed by a struct declaration", seg, 0);
+    }
+    if len(sd.generics.t) > 0 {
+        exp_error("@derive does not support generic struct '" + sd.name + "' yet", seg, 0);
+    }
+    let items: [ExpTok] = exp_split_fields(sd.body);
+    let mut k: int = 0;
+    while k < len(items) {
+        let item: ExpTok = items[k];
+        if len(item.t) > 0 {
+            if exp_is_id(item, 0, "embed") || exp_is_id(item, 0, "mixin") || exp_is_kw(item, 0, "invariant") {
+                exp_error("@derive struct '" + sd.name + "' may not contain embed/mixin/invariant items yet", item, 0);
+            }
+            let colon: int = exp_find_top(item, ":", 0);
+            if colon <= 0 || !exp_is_id(item, 0, "") {
+                exp_error("@derive struct '" + sd.name + "' contains an item that is not a plain field", item, 0);
+            }
+        }
+        k = k + 1;
+    }
+    let fields: ExpParams = exp_parse_struct_fields(sd.body);
+    let mut tys: [str] = [];
+    let mut f: int = 0;
+    while f < len(fields.names) {
+        let t: str = exp_dv_type_text(fields.types[f]);
+        if exp_dv_kind(t) == "" {
+            exp_error("@derive field '" + fields.names[f] + "' of struct '" + sd.name + "' has unsupported type '" + t + "' (supported: int/float/str/bool, arrays of those, a named struct, or an array of named structs)", seg, 0);
+        }
+        push(tys, t);
+        f = f + 1;
+    }
+    let mut out: ExpTok = remaining;
+    let mut st: ExpState = box[0];
+    if !st.derive_imported {
+        out = exp_tok_extend(out, exp_lex_code("import \"derive_runtime.fg\";"));
+        st.derive_imported = true;
+    }
+    out = exp_tok_extend(out, rest);
+    out = exp_tok_extend(out, exp_lex_code(exp_dv_generated_text(sd.name, fields.names, tys, derives)));
+    push(st.known_types, sd.name);
+    st.changed = true;
+    box[0] = st;
+    return out;
+}
+
 fn exp_extract_decls(mut box: [ExpState], toks: ExpTok) -> ExpTok {
     let spans: ExpSpans = exp_top_level_items(toks);
     let mut impls: [ExpImpl] = [];
@@ -3281,6 +3775,18 @@ fn exp_extract_decls(mut box: [ExpState], toks: ExpTok) -> ExpTok {
                 let mut st: ExpState = box[0];
                 push(st.known_types, toks.t[start + 1]);
                 box[0] = st;
+            }
+        } else if exp_is_op(toks, start, "@") && exp_is_id(toks, start + 1, "derive") {
+            let mut j: int = start + 2;
+            while j + 1 < end {
+                if exp_is_kw(toks, j, "struct") && exp_is_id(toks, j + 1, "") {
+                    let mut st0: ExpState = box[0];
+                    push(st0.known_types, toks.t[j + 1]);
+                    box[0] = st0;
+                    j = end;
+                } else {
+                    j = j + 1;
+                }
             }
         } else if exp_is_kw(toks, start, "impl") {
             push(impls, exp_parse_impl_decl(toks, start));
@@ -3382,6 +3888,9 @@ fn exp_extract_decls(mut box: [ExpState], toks: ExpTok) -> ExpTok {
 fn exp_extract_one(mut box: [ExpState], mut seg: ExpTok, mut pending_box: [ExpPendingBox], mut remaining: ExpTok) -> ExpTok {
     if len(seg.t) == 0 {
         return remaining;
+    }
+    if exp_is_op(seg, 0, "@") {
+        return exp_expand_derive(box, seg, remaining);
     }
     if exp_is_id(seg, 0, "macro") && exp_is_id(seg, 1, "") {
         exp_register_macro(box, seg);
@@ -5565,6 +6074,9 @@ fn exp_expand_lexed(lx: LexOut) -> ExpTok {
     let mut k: int = 0;
     while k < len(lx.texts) && !trigger {
         if lx.kinds[k] == 3 && exp_is_trigger_ident(lx.texts[k]) {
+            trigger = true;
+        }
+        if lx.kinds[k] == 5 && lx.texts[k] == "@" {
             trigger = true;
         }
         if lx.kinds[k] == 4 && lx.texts[k] == "struct" && k + 1 < len(lx.texts) && lx.kinds[k + 1] == 5 && lx.texts[k + 1] == "{" {

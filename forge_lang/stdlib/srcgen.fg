@@ -52,7 +52,8 @@ fn sg_build_sig(struct_name: str) -> str {
 // duplicate or wrong-typed fields are rejected with an error
 // naming the struct and field; nested struct fields decode via
 // the nested type's own Name_from_json, [int]/[float]/[str]/
-// [bool] fields element by element), sg_derive_eq_text ->
+// [bool] and [Struct] fields element by element),
+// sg_derive_eq_text ->
 // Name_eq, sg_derive_debug_text -> Name_debug,
 // sg_derive_cli_text -> Name_cli_help + Name_try_from_cli
 // (Result, unknown/missing-value/wrong-typed flags rejected by
@@ -64,13 +65,16 @@ fn sg_build_sig(struct_name: str) -> str {
 // sg_derive_struct_text per struct (helpers would collide if
 // emitted twice). Individual texts assume the helpers from
 // sg_derive_helper_text are present (the CLI text also assumes
-// Name_default from the from_json text). A nested struct field
-// requires that struct's own derive_all emitted too. There is
-// no @derive attribute syntax yet: expansion is by emitting
-// sg_derive_all_text output into the source file. v1 limits:
-// field types int/float/str/bool, arrays of those, or a named
-// struct (sg_derive_supported checks; arrays of structs and
-// nested arrays are not supported); float prints 6 fractional
+// Name_default from the from_json text). A nested struct or
+// [Struct] field requires that struct's own derive emitted
+// too. The @derive(Json, Eq, Debug, Cli) attribute above a
+// struct is the direct route (compile-time expansion in both
+// compilers, dv_* helpers in derive_runtime.fg); these
+// generators remain for emitting derive code as text. v1
+// limits: field types int/float/str/bool, arrays of those, a
+// named struct, or an array of named structs
+// (sg_derive_supported checks; nested arrays are not
+// supported); float prints 6 fractional
 // digits, trailing zeros trimmed; JSON string escapes are
 // \" \\ \/ \n \t \r only (no \u, matching json2.fg);
 // CLI flags cover primitive fields only (array/struct fields
@@ -110,7 +114,7 @@ fn sg_derive_supported(fields: [str]) -> bool {
     let mut i: int = 0;
     while i < len(fields) {
         let t: str = sg_field_type(fields[i]);
-        if !sg_type_is_prim(t) && !sg_type_is_prim(sg_type_elem(t)) && !sg_type_is_struct(t) {
+        if !sg_type_is_prim(t) && !sg_type_is_prim(sg_type_elem(t)) && !sg_type_is_struct(t) && !sg_type_is_struct(sg_type_elem(t)) {
             return false;
         }
         i = i + 1;
@@ -647,7 +651,32 @@ fn sg_derive_helper_text() -> str {
     return out;
 }
 
+fn sg_arr_struct_helper(owner: str, field: str, mode: str) -> str {
+    return "sgdv_" + mode + "_arr_" + owner + "_" + sg_field_name(field);
+}
+
+fn sg_arr_struct_helper_text(owner: str, field: str, mode: str) -> str {
+    let elem: str = sg_type_elem(sg_field_type(field));
+    let mut suffix: str = "_to_json";
+    if mode == "debug" {
+        suffix = "_debug";
+    }
+    let mut out: str = "fn " + sg_arr_struct_helper(owner, field, mode) + "(xs: [" + elem + "]) -> str {\n";
+    out = out + "    let mut out: str = \"[\";\n";
+    out = out + "    let mut i: int = 0;\n";
+    out = out + "    while i < len(xs) {\n";
+    out = out + "        if i > 0 {\n            out = out + \", \";\n        }\n";
+    out = out + "        out = out + " + elem + suffix + "(xs[i]);\n";
+    out = out + "        i = i + 1;\n    }\n";
+    out = out + "    return out + \"]\";\n}\n";
+    return out;
+}
+
 fn sg_derive_value_expr_mode(field: str, mode: str) -> str {
+    return sg_derive_value_expr_owner("", field, mode);
+}
+
+fn sg_derive_value_expr_owner(owner: str, field: str, mode: str) -> str {
     let name: str = sg_field_name(field);
     let t: str = sg_field_type(field);
     if t == "int" {
@@ -663,6 +692,9 @@ fn sg_derive_value_expr_mode(field: str, mode: str) -> str {
         return "\"\\\"\" + sgdv_escape(v." + name + ") + \"\\\"\"";
     }
     if sg_type_elem(t) != "" {
+        if sg_type_is_struct(sg_type_elem(t)) {
+            return sg_arr_struct_helper(owner, field, mode) + "(v." + name + ")";
+        }
         return "sgdv_json_arr_" + sg_type_elem(t) + "(v." + name + ")";
     }
     if mode == "debug" {
@@ -682,14 +714,22 @@ fn sg_derive_value_expr(field: str, quoted: bool) -> str {
 }
 
 fn sg_derive_json_text(struct_name: str, fields: [str]) -> str {
-    let mut out: str = "fn " + struct_name + "_to_json(v: " + struct_name + ") -> str {\n    return \"{\"";
+    let mut out: str = "";
+    let mut h: int = 0;
+    while h < len(fields) {
+        if sg_type_is_struct(sg_type_elem(sg_field_type(fields[h]))) {
+            out = out + sg_arr_struct_helper_text(struct_name, fields[h], "json");
+        }
+        h = h + 1;
+    }
+    out = out + "fn " + struct_name + "_to_json(v: " + struct_name + ") -> str {\n    return \"{\"";
     let mut i: int = 0;
     while i < len(fields) {
         let mut sep: str = "";
         if i > 0 {
             sep = ", ";
         }
-        out = out + " + \"" + sep + "\\\"" + sg_field_name(fields[i]) + "\\\": \" + " + sg_derive_value_expr_mode(fields[i], "json");
+        out = out + " + \"" + sep + "\\\"" + sg_field_name(fields[i]) + "\\\": \" + " + sg_derive_value_expr_owner(struct_name, fields[i], "json");
         i = i + 1;
     }
     out = out + " + \"}\";\n}\n";
@@ -697,14 +737,22 @@ fn sg_derive_json_text(struct_name: str, fields: [str]) -> str {
 }
 
 fn sg_derive_debug_text(struct_name: str, fields: [str]) -> str {
-    let mut out: str = "fn " + struct_name + "_debug(v: " + struct_name + ") -> str {\n    return \"" + struct_name + " {\"";
+    let mut out: str = "";
+    let mut h: int = 0;
+    while h < len(fields) {
+        if sg_type_is_struct(sg_type_elem(sg_field_type(fields[h]))) {
+            out = out + sg_arr_struct_helper_text(struct_name, fields[h], "debug");
+        }
+        h = h + 1;
+    }
+    out = out + "fn " + struct_name + "_debug(v: " + struct_name + ") -> str {\n    return \"" + struct_name + " {\"";
     let mut i: int = 0;
     while i < len(fields) {
         let mut sep: str = " ";
         if i > 0 {
             sep = ", ";
         }
-        out = out + " + \"" + sep + sg_field_name(fields[i]) + ": \" + " + sg_derive_value_expr_mode(fields[i], "debug");
+        out = out + " + \"" + sep + sg_field_name(fields[i]) + ": \" + " + sg_derive_value_expr_owner(struct_name, fields[i], "debug");
         i = i + 1;
     }
     out = out + " + \" }\";\n}\n";
@@ -712,7 +760,22 @@ fn sg_derive_debug_text(struct_name: str, fields: [str]) -> str {
 }
 
 fn sg_derive_eq_text(struct_name: str, fields: [str]) -> str {
-    let mut out: str = "fn " + struct_name + "_eq(a: " + struct_name + ", b: " + struct_name + ") -> bool {\n    return ";
+    let mut out: str = "";
+    let mut h: int = 0;
+    while h < len(fields) {
+        if sg_type_is_struct(sg_type_elem(sg_field_type(fields[h]))) {
+            let elem: str = sg_type_elem(sg_field_type(fields[h]));
+            out = out + "fn sgdv_eq_arr_" + struct_name + "_" + sg_field_name(fields[h]) + "(a: [" + elem + "], b: [" + elem + "]) -> bool {\n";
+            out = out + "    if len(a) != len(b) {\n        return false;\n    }\n";
+            out = out + "    let mut i: int = 0;\n";
+            out = out + "    while i < len(a) {\n";
+            out = out + "        if !" + elem + "_eq(a[i], b[i]) {\n            return false;\n        }\n";
+            out = out + "        i = i + 1;\n    }\n";
+            out = out + "    return true;\n}\n";
+        }
+        h = h + 1;
+    }
+    out = out + "fn " + struct_name + "_eq(a: " + struct_name + ", b: " + struct_name + ") -> bool {\n    return ";
     if len(fields) == 0 {
         out = out + "true";
     }
@@ -724,7 +787,11 @@ fn sg_derive_eq_text(struct_name: str, fields: [str]) -> str {
         let name: str = sg_field_name(fields[i]);
         let t: str = sg_field_type(fields[i]);
         if sg_type_elem(t) != "" {
-            out = out + "sgdv_eq_arr_" + sg_type_elem(t) + "(a." + name + ", b." + name + ")";
+            if sg_type_is_struct(sg_type_elem(t)) {
+                out = out + "sgdv_eq_arr_" + struct_name + "_" + name + "(a." + name + ", b." + name + ")";
+            } else {
+                out = out + "sgdv_eq_arr_" + sg_type_elem(t) + "(a." + name + ", b." + name + ")";
+            }
         } else if sg_type_is_struct(t) {
             out = out + t + "_eq(a." + name + ", b." + name + ")";
         } else {
@@ -766,14 +833,32 @@ fn sg_conv_expr(t: str, raw: str) -> str {
     return "(" + raw + " == \"true\")";
 }
 
+fn sg_empty_expr(owner: str, field: str) -> str {
+    let t: str = sg_field_type(field);
+    if sg_type_is_struct(sg_type_elem(t)) {
+        return "sgdv_empty_" + owner + "_" + sg_field_name(field) + "()";
+    }
+    return sg_default_expr(t);
+}
+
 fn sg_derive_from_json_text(struct_name: str, fields: [str]) -> str {
-    let mut out: str = "fn " + struct_name + "_default() -> " + struct_name + " {\n    return " + struct_name + " { ";
+    let mut out: str = "";
+    let mut h: int = 0;
+    while h < len(fields) {
+        if sg_type_is_struct(sg_type_elem(sg_field_type(fields[h]))) {
+            out = out + "fn sgdv_empty_" + struct_name + "_" + sg_field_name(fields[h]) + "() -> " + sg_field_type(fields[h]) + " {\n";
+            out = out + "    let mut xs: " + sg_field_type(fields[h]) + " = [];\n";
+            out = out + "    return xs;\n}\n";
+        }
+        h = h + 1;
+    }
+    out = out + "fn " + struct_name + "_default() -> " + struct_name + " {\n    return " + struct_name + " { ";
     let mut i: int = 0;
     while i < len(fields) {
         if i > 0 {
             out = out + ", ";
         }
-        out = out + sg_field_name(fields[i]) + ": " + sg_default_expr(sg_field_type(fields[i]));
+        out = out + sg_field_name(fields[i]) + ": " + sg_empty_expr(struct_name, fields[i]);
         i = i + 1;
     }
     out = out + " };\n}\n";
@@ -829,10 +914,18 @@ fn sg_derive_from_json_text(struct_name: str, fields: [str]) -> str {
             out = out + "    let sgdv_elems_" + name + ": [str] = sgdv_j_split_arr(" + raw + ");\n";
             out = out + "    let mut sgdv_ei_" + name + ": int = 0;\n";
             out = out + "    while sgdv_ei_" + name + " < len(sgdv_elems_" + name + ") {\n";
-            out = out + "        if !" + sg_check_fn(elem) + "(sgdv_elems_" + name + "[sgdv_ei_" + name + "]) {\n";
-            out = out + sg_err_return(struct_name, "            ", "\"" + struct_name + "_from_json: field '" + name + "' expected " + t + "\"");
-            out = out + "        }\n";
-            out = out + "        push(sgdv_f_" + name + ", " + sg_conv_expr(elem, "sgdv_elems_" + name + "[sgdv_ei_" + name + "]") + ");\n";
+            if sg_type_is_struct(elem) {
+                out = out + "        let sgdv_r_" + name + ": Result<" + elem + ", str> = " + elem + "_from_json(sgdv_elems_" + name + "[sgdv_ei_" + name + "]);\n";
+                out = out + "        if !sgdv_r_" + name + ".ok {\n";
+                out = out + sg_err_return(struct_name, "            ", "\"" + struct_name + "_from_json: field '" + name + "': \" + sgdv_r_" + name + ".error");
+                out = out + "        }\n";
+                out = out + "        push(sgdv_f_" + name + ", sgdv_r_" + name + ".value);\n";
+            } else {
+                out = out + "        if !" + sg_check_fn(elem) + "(sgdv_elems_" + name + "[sgdv_ei_" + name + "]) {\n";
+                out = out + sg_err_return(struct_name, "            ", "\"" + struct_name + "_from_json: field '" + name + "' expected " + t + "\"");
+                out = out + "        }\n";
+                out = out + "        push(sgdv_f_" + name + ", " + sg_conv_expr(elem, "sgdv_elems_" + name + "[sgdv_ei_" + name + "]") + ");\n";
+            }
             out = out + "        sgdv_ei_" + name + " = sgdv_ei_" + name + " + 1;\n    }\n";
         } else {
             out = out + "    let sgdv_r_" + name + ": Result<" + t + ", str> = " + t + "_from_json(" + raw + ");\n";
@@ -878,7 +971,7 @@ fn sg_derive_cli_text(struct_name: str, fields: [str]) -> str {
     out = out + "fn " + struct_name + "_try_from_cli(argv: [str]) -> Result<" + struct_name + ", str> {\n";
     i = 0;
     while i < len(fields) {
-        out = out + "    let mut sgdv_f_" + sg_field_name(fields[i]) + ": " + sg_field_type(fields[i]) + " = " + sg_default_expr(sg_field_type(fields[i])) + ";\n";
+        out = out + "    let mut sgdv_f_" + sg_field_name(fields[i]) + ": " + sg_field_type(fields[i]) + " = " + sg_empty_expr(struct_name, fields[i]) + ";\n";
         i = i + 1;
     }
     out = out + "    let mut sgdv_i: int = 0;\n";

@@ -553,6 +553,34 @@ def collect_file_diagnostics(path, require_main=True, mode="safe",
     """
     with open(path, encoding="utf-8") as f:
         source = f.read()
+    # Expansion-layer forms (@derive, macros, modules, ...)
+    # must expand before diagnostics parse the file, or a
+    # valid program reports parse errors at the attribute /
+    # macro. An expansion error is itself the diagnostic
+    # (it carries the original line/column). Expanded files
+    # skip blank-line recovery: the expanded text is one
+    # line, so recovery would blank the whole program.
+    from .expand import expand_source
+    try:
+        expanded = expand_source(source)
+    except ForgeError as e:
+        return source, {"errors": [e], "warnings": []}
+    if expanded != source:
+        from .checker import check_multi
+        from .compiler import load_program
+        try:
+            program = load_program(path, _source=expanded)
+        except ForgeError as e:
+            return source, {"errors": [e], "warnings": []}
+        _eff, _cap, errors = check_multi(
+            program, require_main=require_main,
+            freestanding=freestanding, target=target, mode=mode)
+        errors = list(errors) + comptime_errors(program)
+        errors = (_all_sites(errors, set()) if all_sites
+                  else minimize(errors))
+        warnings = minimize(suppress_explained_warnings(
+            collect_warnings(program), errors))
+        return source, {"errors": errors, "warnings": warnings}
     if not _IMPORT_RE.search(source):
         return source, collect_diagnostics(
             source, require_main=require_main, mode=mode,

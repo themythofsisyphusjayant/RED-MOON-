@@ -805,11 +805,19 @@ Agent-first surface (Blood steal, 26 Dec 2026): `qasida guide`
 prints the language rules on one screen, and
 `qasida signatures result.fg` (or `--all` / `--list`) emits
 machine-readable JSON signatures for every stdlib module, not
-just the contracted ones in `specs/stdlib.md`. Derive codegen
-lives in `srcgen.fg`: `sg_derive_all_text("Point", fields)`
-generates compilable `Point_to_json` / `Point_eq` /
-`Point_debug` / `Point_cli_help` / `Point_from_cli` code from
-`"name:type"` fields (int/float/str/bool).
+just the contracted ones in `specs/stdlib.md`. Derive is an
+attribute: `@derive(Json, Eq, Debug, Cli)` above a struct
+expands at compile time in both compilers to
+`Name_default` plus the requested `Name_to_json` /
+`Name_from_json` (typed decode returning
+`Result<Name, str>`, with missing/unknown/duplicate/
+wrong-typed fields rejected by name) / `Name_eq` /
+`Name_debug` / `Name_cli_help` / `Name_try_from_cli` /
+`Name_from_cli` functions. Field types are
+int/float/str/bool, arrays of those, a named struct, or an
+array of named structs. The `srcgen.fg`
+`sg_derive_all_text("Point", fields)` generators remain
+for emitting the same derive code as text.
 
 The standard library is 698 `.fg` modules under
 `forge_lang/stdlib/` (import by name, e.g.

@@ -11,7 +11,8 @@ the struct and field, nested struct fields and [prim] array
 fields included; Name_default; CLI unique-first-letter short
 flags plus Name_try_from_cli rejecting unknown flags, missing
 values and wrong-typed values by name (Name_from_cli fail()s
-with the same error). No @derive attribute yet: expansion is
+with the same error). (@derive attribute expansion landed later; see
+test_derive_attribute_v1.py.) Expansion here is
 emitting sg_derive_helper_text once plus
 sg_derive_struct_text per struct (sg_derive_all_text bundles
 both for a single struct). Generated code is plain Qasida, so
@@ -157,8 +158,8 @@ def main():
         check("derive generator runs", r.returncode == 0,
               r.stderr[:300])
         lines = r.stdout.split("\n")
-        check("supported prim/array/struct, not [struct]/nested",
-              lines[:3] == ["true", "false", "false"],
+        check("supported prim/array/struct/[struct], not nested",
+              lines[:3] == ["true", "true", "false"],
               r.stdout[:100])
         body = "\n".join(lines[3:])
         check("generated from_json present",

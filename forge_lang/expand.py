@@ -42,6 +42,13 @@ module / const family as desugaring to core Qasida before parsing:
 - #479 user-defined syntax: `syntax unless { unless ?c: expr
   { ?body: block } => if !?c { ?body } }` registers a new
   statement form expanding to core syntax.
+- @derive(Json, Eq, Debug, Cli) on a struct: expands to the
+  struct plus Name_default and the requested generated
+  functions (to_json/from_json with typed, named-error
+  decode, eq, debug, cli_help/try_from_cli/from_cli),
+  calling dv_* helpers in stdlib derive_runtime.fg (import
+  emitted once per file). Field types: primitives, arrays
+  of primitives, a named struct, an array of named structs.
 - #480 staged compilation: `stage1 fn gen() -> str { ... }`
   plus `splice gen();` and `quote { ... }` code-as-data,
   generating code compiled in the same build.
@@ -870,6 +877,7 @@ class State:
         self.counter = 0
         self.steps = 0
         self.changed = False
+        self.derive_imported = False
 
     def fresh(self, base):
         self.counter += 1
@@ -1361,6 +1369,13 @@ def extract_decls(state, toks):
                 or is_kw(t, "newtype"):
             if start + 1 < end and is_id(toks[start + 1]):
                 state.known_types.add(toks[start + 1][1])
+        elif is_op(t, "@") and start + 1 < end \
+                and is_id(toks[start + 1], "derive"):
+            for j in range(start + 2, end - 1):
+                if is_kw(toks[j], "struct") \
+                        and is_id(toks[j + 1]):
+                    state.known_types.add(toks[j + 1][1])
+                    break
         elif is_kw(t, "impl"):
             impl = parse_impl_decl(toks, start)
             if impl:
@@ -1429,6 +1444,8 @@ def extract_one(state, seg, pending_consts, remaining):
     """Handle one top-level span. Returns True if consumed
     (extracted or rewritten into `remaining`)."""
     t = seg[0]
+    if is_op(t, "@"):
+        return expand_derive(state, seg, remaining)
     if is_id(t, "macro") and len(seg) > 1 and is_id(seg[1]):
         register_macro(state, seg)
         return True
@@ -1565,6 +1582,456 @@ def parse_struct_fields(body, owner):
         if colon > 0 and is_id(item[0]):
             fields.append((item[0][1], item[colon + 1:]))
     return fields
+
+
+# ---------- @derive attribute ----------
+#
+# `@derive(Json, Eq, Debug, Cli)` above a struct expands to
+# the struct plus generated functions (Name_default always;
+# Json: Name_to_json/Name_from_json, Eq: Name_eq, Debug:
+# Name_debug, Cli: Name_cli_help/Name_try_from_cli/
+# Name_from_cli) calling the dv_* helpers in
+# forge_lang/stdlib/derive_runtime.fg, imported once per
+# file. Field types: int/float/str/bool, arrays of those, a
+# named struct, or an array of named structs; a nested or
+# array-element struct needs the same derive on itself.
+# Mirrored in examples/selfhost_expand.fg (exp_derive_*).
+
+DERIVE_NAMES = ("Json", "Eq", "Debug", "Cli")
+
+
+def _dv_is_struct_name(t):
+    return bool(t) and t[0].isupper() and all(
+        c.isalnum() or c == "_" for c in t)
+
+
+def _dv_type(t):
+    """(kind, elem): kind prim/struct/arr_prim/arr_struct,
+    or (None, None) when @derive does not support t."""
+    if t in PRIMITIVE_TYPES:
+        return "prim", t
+    if _dv_is_struct_name(t):
+        return "struct", t
+    if len(t) >= 3 and t[0] == "[" and t[-1] == "]":
+        elem = t[1:-1]
+        if elem in PRIMITIVE_TYPES:
+            return "arr_prim", elem
+        if _dv_is_struct_name(elem):
+            return "arr_struct", elem
+    return None, None
+
+
+def _dv_check_fn(t):
+    return {"int": "dv_j_is_int", "float": "dv_j_is_num",
+            "str": "dv_j_is_str"}.get(t, "dv_j_is_bool")
+
+
+def _dv_conv(t, raw):
+    if t == "int":
+        return f"parse_int({raw})"
+    if t == "float":
+        return f"parse_float({raw})"
+    if t == "str":
+        return f"dv_j_unquote({raw})"
+    return f'({raw} == "true")'
+
+
+def _dv_value_expr(name, t, mode):
+    kind, elem = _dv_type(t)
+    if t == "int":
+        return f"dv_itoa(v.{name})"
+    if t == "float":
+        return f"dv_ftoa(v.{name})"
+    if t == "bool":
+        return f"dv_bool(v.{name})"
+    if t == "str":
+        return f'"\\"" + dv_escape(v.{name}) + "\\""'
+    if kind == "arr_prim":
+        return f"dv_json_arr_{elem}(v.{name})"
+    if mode == "debug":
+        return f"{t}_debug(v.{name})"
+    return f"{t}_to_json(v.{name})"
+
+
+def _dv_short_flag(fields, idx):
+    name = fields[idx][0]
+    if not name:
+        return ""
+    for i, (other, ot) in enumerate(fields):
+        if i != idx and ot in PRIMITIVE_TYPES and other \
+                and other[0] == name[0]:
+            return ""
+    return "-" + name[0]
+
+
+def _dv_err(struct_name, indent, msg_expr):
+    return (f"{indent}return Result {{ ok: false, value: "
+            f"{struct_name}_default(), error: {msg_expr} }};")
+
+
+def _dv_default_text(struct_name, fields):
+    lines = [f"fn {struct_name}_default() -> {struct_name} {{"]
+    assigns = []
+    for name, t in fields:
+        kind, _elem = _dv_type(t)
+        if kind in ("arr_prim", "arr_struct"):
+            lines.append(f"    let mut dv_empty_{name}: {t} = [];")
+            assigns.append(f"{name}: dv_empty_{name}")
+        elif kind == "struct":
+            assigns.append(f"{name}: {t}_default()")
+        elif t == "int":
+            assigns.append(f"{name}: 0")
+        elif t == "float":
+            assigns.append(f"{name}: 0.0")
+        elif t == "str":
+            assigns.append(f'{name}: ""')
+        else:
+            assigns.append(f"{name}: false")
+    lines.append(f"    return {struct_name} "
+                 f"{{ {', '.join(assigns)} }};")
+    lines.append("}")
+    return lines
+
+
+def _dv_render_text(struct_name, fields, mode):
+    """Name_to_json (mode json) or Name_debug (mode debug)."""
+    fn = "to_json" if mode == "json" else "debug"
+    head = "{" if mode == "json" else f"{struct_name} {{"
+    tail = "}" if mode == "json" else " }"
+    lines = [f"fn {struct_name}_{fn}(v: {struct_name}) -> str {{",
+             f'    let mut out: str = "{head}";']
+    for i, (name, t) in enumerate(fields):
+        sep = "" if i == 0 else ", "
+        if mode == "json":
+            label = f'{sep}\\"{name}\\": '
+        else:
+            label = f"{' ' if i == 0 else sep}{name}: "
+        kind, elem = _dv_type(t)
+        if kind == "arr_struct":
+            lines.append(f'    out = out + "{label}[";')
+            lines.append("    let mut dv_i: int = 0;")
+            lines.append(f"    while dv_i < len(v.{name}) {{")
+            lines.append("        if dv_i > 0 {")
+            lines.append('            out = out + ", ";')
+            lines.append("        }")
+            lines.append(f"        out = out + {elem}_{fn}"
+                         f"(v.{name}[dv_i]);")
+            lines.append("        dv_i = dv_i + 1;")
+            lines.append("    }")
+            lines.append('    out = out + "]";')
+        else:
+            expr = _dv_value_expr(name, t, mode)
+            lines.append(f'    out = out + "{label}" + {expr};')
+    lines.append(f'    return out + "{tail}";')
+    lines.append("}")
+    return lines
+
+
+def _dv_eq_text(struct_name, fields):
+    lines = [f"fn {struct_name}_eq(a: {struct_name}, "
+             f"b: {struct_name}) -> bool {{"]
+    for name, t in fields:
+        kind, elem = _dv_type(t)
+        if kind == "arr_struct":
+            lines.append(f"    if len(a.{name}) != len(b.{name}) {{")
+            lines.append("        return false;")
+            lines.append("    }")
+            lines.append("    let mut dv_i: int = 0;")
+            lines.append(f"    while dv_i < len(a.{name}) {{")
+            lines.append(f"        if !{elem}_eq(a.{name}[dv_i], "
+                         f"b.{name}[dv_i]) {{")
+            lines.append("            return false;")
+            lines.append("        }")
+            lines.append("        dv_i = dv_i + 1;")
+            lines.append("    }")
+        elif kind == "arr_prim":
+            lines.append(f"    if !dv_eq_arr_{elem}(a.{name}, "
+                         f"b.{name}) {{")
+            lines.append("        return false;")
+            lines.append("    }")
+        elif kind == "struct":
+            lines.append(f"    if !{t}_eq(a.{name}, b.{name}) {{")
+            lines.append("        return false;")
+            lines.append("    }")
+        else:
+            lines.append(f"    if a.{name} != b.{name} {{")
+            lines.append("        return false;")
+            lines.append("    }")
+    lines.append("    return true;")
+    lines.append("}")
+    return lines
+
+
+def _dv_from_json_text(struct_name, fields):
+    lines = [f"fn {struct_name}_from_json(text: str) "
+             f"-> Result<{struct_name}, str> {{",
+             "    if !dv_j_object_ok(text) {",
+             _dv_err(struct_name, "        ",
+                     f'"{struct_name}_from_json: '
+                     f'expected JSON object"'),
+             "    }",
+             "    let dv_keys: [str] = dv_j_keys(text);",
+             "    let mut dv_ki: int = 0;",
+             "    while dv_ki < len(dv_keys) {",
+             "        let dv_k: str = dv_keys[dv_ki];"]
+    if fields:
+        known = " && ".join(f'dv_k != "{n}"' for n, _t in fields)
+    else:
+        known = "true"
+    lines += [f"        if {known} {{",
+              _dv_err(struct_name, "            ",
+                      f'"{struct_name}_from_json: unknown '
+                      f'field \'" + dv_k + "\'"'),
+              "        }",
+              "        let mut dv_kj: int = 0;",
+              "        while dv_kj < dv_ki {",
+              "            if dv_keys[dv_kj] == dv_k {",
+              _dv_err(struct_name, "                ",
+                      f'"{struct_name}_from_json: duplicate '
+                      f'field \'" + dv_k + "\'"'),
+              "            }",
+              "            dv_kj = dv_kj + 1;",
+              "        }",
+              "        dv_ki = dv_ki + 1;",
+              "    }",
+              f"    let mut out: {struct_name} = "
+              f"{struct_name}_default();"]
+    for name, t in fields:
+        kind, elem = _dv_type(t)
+        raw = f"dv_raw_{name}"
+        lines.append(f'    let {raw}: str = dv_j_field(text, '
+                     f'"{name}");')
+        lines.append(f'    if {raw} == "" {{')
+        lines.append(_dv_err(
+            struct_name, "        ",
+            f'"{struct_name}_from_json: missing field '
+            f'\'{name}\'"'))
+        lines.append("    }")
+        if kind == "prim":
+            lines.append(f"    if !{_dv_check_fn(t)}({raw}) {{")
+            lines.append(_dv_err(
+                struct_name, "        ",
+                f'"{struct_name}_from_json: field \'{name}\' '
+                f'expected {t}"'))
+            lines.append("    }")
+            lines.append(f"    out.{name} = {_dv_conv(t, raw)};")
+        elif kind in ("arr_prim", "arr_struct"):
+            lines.append(f"    if !dv_j_is_array({raw}) {{")
+            lines.append(_dv_err(
+                struct_name, "        ",
+                f'"{struct_name}_from_json: field \'{name}\' '
+                f'expected {t}"'))
+            lines.append("    }")
+            lines.append(f"    let mut dv_f_{name}: {t} = [];")
+            lines.append(f"    let dv_elems_{name}: [str] = "
+                         f"dv_j_split_arr({raw});")
+            lines.append(f"    let mut dv_ei_{name}: int = 0;")
+            lines.append(f"    while dv_ei_{name} < "
+                         f"len(dv_elems_{name}) {{")
+            item = f"dv_elems_{name}[dv_ei_{name}]"
+            if kind == "arr_prim":
+                lines.append(f"        if !{_dv_check_fn(elem)}"
+                             f"({item}) {{")
+                lines.append(_dv_err(
+                    struct_name, "            ",
+                    f'"{struct_name}_from_json: field '
+                    f'\'{name}\' expected {t}"'))
+                lines.append("        }")
+                lines.append(f"        push(dv_f_{name}, "
+                             f"{_dv_conv(elem, item)});")
+            else:
+                lines.append(f"        let dv_r_{name}: "
+                             f"Result<{elem}, str> = "
+                             f"{elem}_from_json({item});")
+                lines.append(f"        if !dv_r_{name}.ok {{")
+                lines.append(_dv_err(
+                    struct_name, "            ",
+                    f'"{struct_name}_from_json: field '
+                    f'\'{name}\': " + dv_r_{name}.error'))
+                lines.append("        }")
+                lines.append(f"        push(dv_f_{name}, "
+                             f"dv_r_{name}.value);")
+            lines.append(f"        dv_ei_{name} = dv_ei_{name} + 1;")
+            lines.append("    }")
+            lines.append(f"    out.{name} = dv_f_{name};")
+        else:
+            lines.append(f"    let dv_r_{name}: Result<{t}, str> "
+                         f"= {t}_from_json({raw});")
+            lines.append(f"    if !dv_r_{name}.ok {{")
+            lines.append(_dv_err(
+                struct_name, "        ",
+                f'"{struct_name}_from_json: field \'{name}\': " '
+                f"+ dv_r_{name}.error"))
+            lines.append("    }")
+            lines.append(f"    out.{name} = dv_r_{name}.value;")
+    lines.append("    return Result { ok: true, value: out, "
+                 'error: "" };')
+    lines.append("}")
+    return lines
+
+
+def _dv_cli_text(struct_name, fields):
+    help_lines = []
+    for i, (name, t) in enumerate(fields):
+        if t in PRIMITIVE_TYPES:
+            entry = f"--{name} <{t}>"
+            sflag = _dv_short_flag(fields, i)
+            if sflag:
+                entry += f" ({sflag})"
+            help_lines.append(entry)
+    help_text = "\\n".join(help_lines)
+    lines = [f"fn {struct_name}_cli_help() -> str {{",
+             f'    return "{help_text}";',
+             "}",
+             f"fn {struct_name}_try_from_cli(argv: [str]) "
+             f"-> Result<{struct_name}, str> {{",
+             f"    let mut out: {struct_name} = "
+             f"{struct_name}_default();",
+             "    let mut dv_i: int = 0;",
+             "    while dv_i < len(argv) {"]
+    first = True
+    for i, (name, t) in enumerate(fields):
+        if t not in PRIMITIVE_TYPES:
+            continue
+        kw = "if" if first else "else if"
+        first = False
+        cond = f'argv[dv_i] == "--{name}"'
+        sflag = _dv_short_flag(fields, i)
+        if sflag:
+            cond += f' || argv[dv_i] == "{sflag}"'
+        lines.append(f"        {kw} {cond} {{")
+        lines.append("            if dv_i + 1 >= len(argv) {")
+        lines.append(_dv_err(
+            struct_name, "                ",
+            f'"{struct_name}_from_cli: missing value for \'" '
+            f'+ argv[dv_i] + "\'"'))
+        lines.append("            }")
+        if t != "str":
+            lines.append(f"            if !{_dv_check_fn(t)}"
+                         f"(argv[dv_i + 1]) {{")
+            lines.append(_dv_err(
+                struct_name, "                ",
+                f'"{struct_name}_from_cli: field \'{name}\' '
+                f'expected {t}"'))
+            lines.append("            }")
+        conv = "argv[dv_i + 1]" if t == "str" else _dv_conv(
+            t, "argv[dv_i + 1]")
+        lines.append(f"            out.{name} = {conv};")
+        lines.append("        }")
+    if first:
+        lines.append("        if true {")
+    else:
+        lines[-1] += " else {"
+    lines.append(_dv_err(
+        struct_name, "            ",
+        f'"{struct_name}_from_cli: unknown flag \'" '
+        f'+ argv[dv_i] + "\'"'))
+    lines += ["        }",
+              "        dv_i = dv_i + 2;",
+              "    }",
+              "    return Result { ok: true, value: out, "
+              'error: "" };',
+              "}",
+              f"fn {struct_name}_from_cli(argv: [str]) "
+              f"-> {struct_name} {{",
+              f"    let dv_r: Result<{struct_name}, str> = "
+              f"{struct_name}_try_from_cli(argv);",
+              "    if !dv_r.ok {",
+              "        fail(dv_r.error);",
+              "    }",
+              "    return dv_r.value;",
+              "}"]
+    return lines
+
+
+def derive_generated_text(struct_name, fields, names):
+    lines = _dv_default_text(struct_name, fields)
+    if "Json" in names:
+        lines += _dv_render_text(struct_name, fields, "json")
+        lines += _dv_from_json_text(struct_name, fields)
+    if "Eq" in names:
+        lines += _dv_eq_text(struct_name, fields)
+    if "Debug" in names:
+        lines += _dv_render_text(struct_name, fields, "debug")
+    if "Cli" in names:
+        lines += _dv_cli_text(struct_name, fields)
+    return "\n".join(lines) + "\n"
+
+
+def expand_derive(state, seg, remaining):
+    """`@derive(Json, Eq, Debug, Cli) struct Name { ... }`:
+    keep the struct, append the generated functions."""
+    at = seg[0]
+    if len(seg) < 2 or not is_id(seg[1]):
+        ct_error("expected an attribute name after '@' "
+                 "(only @derive(...) is supported)", at)
+    if seg[1][1] != "derive":
+        ct_error(f"unknown attribute '@{seg[1][1]}' "
+                 f"(only @derive(...) is supported)", seg[1])
+    if len(seg) < 3 or not is_op(seg[2], "("):
+        ct_error("@derive needs a parenthesised list, e.g. "
+                 "@derive(Json, Eq, Debug, Cli)", at)
+    close = match_bracket(seg, 2)
+    if close == -1:
+        ct_error("@derive(...) list is not closed", at)
+    names = []
+    for part in split_top(seg[3:close]):
+        if not part:
+            continue
+        if len(part) != 1 or not is_id(part[0]):
+            ct_error("@derive entries must be plain names "
+                     "(Json, Eq, Debug, Cli)", part[0])
+        name = part[0][1]
+        if name not in DERIVE_NAMES:
+            ct_error(f"unknown derive '{name}' (supported: "
+                     f"Json, Eq, Debug, Cli)", part[0])
+        if name in names:
+            ct_error(f"duplicate derive '{name}'", part[0])
+        names.append(name)
+    if not names:
+        ct_error("@derive needs at least one of Json, Eq, "
+                 "Debug, Cli", at)
+    rest = seg[close + 1:]
+    sd = parse_struct_decl(rest, 0) if rest else None
+    if sd is None:
+        ct_error("@derive(...) must be followed by a struct "
+                 "declaration", at)
+    if sd["generics"]:
+        ct_error(f"@derive does not support generic struct "
+                 f"'{sd['name']}' yet", at)
+    for item in split_fields(sd["body"]):
+        if not item:
+            continue
+        if is_id(item[0], "embed") or is_id(item[0], "mixin") \
+                or is_kw(item[0], "invariant"):
+            ct_error(f"@derive struct '{sd['name']}' may not "
+                     f"contain embed/mixin/invariant items yet",
+                     item[0])
+        colon = find_top(item, ":")
+        if colon <= 0 or not is_id(item[0]):
+            ct_error(f"@derive struct '{sd['name']}' contains "
+                     f"an item that is not a plain field",
+                     item[0])
+    fields = [(name, type_text(tt).replace(" ", ""))
+              for name, tt in parse_struct_fields(
+                  sd["body"], sd["name"])]
+    for name, t in fields:
+        if _dv_type(t)[0] is None:
+            ct_error(f"@derive field '{name}' of struct "
+                     f"'{sd['name']}' has unsupported type "
+                     f"'{t}' (supported: int/float/str/bool, "
+                     f"arrays of those, a named struct, or an "
+                     f"array of named structs)", at)
+    if not state.derive_imported:
+        remaining.extend(state.lex_code(
+            'import "derive_runtime.fg";'))
+        state.derive_imported = True
+    remaining.extend(rest)
+    remaining.extend(state.lex_code(
+        derive_generated_text(sd["name"], fields, names)))
+    state.known_types.add(sd["name"])
+    state.changed = True
+    return True
 
 
 def decl_body(seg, what):
@@ -3501,6 +3968,9 @@ def expand_tokens(state, toks):
         if is_id(t) and t[1] in TRIGGER_IDENTS:
             trigger = True
             break
+        if is_op(t, "@"):
+            trigger = True
+            break
         if is_kw(t, "struct") and i + 1 < len(toks) \
                 and is_op(toks[i + 1], "{"):
             trigger = True
@@ -3548,6 +4018,8 @@ def _has_raw_trigger(raw):
     trig = _TRIGGER_SET
     for i, t in enumerate(raw):
         kind = t.kind
+        if kind == "OP" and t.value == "@":
+            return True
         if kind == "IDENT":
             val = t.value
             if val in trig:
