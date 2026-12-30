@@ -909,6 +909,13 @@ class CodegenExprMixin:
         return "forge_clock_micros()"
 
 
+
+    def _gen_call_concurrency(self, expr):
+        # Runtime names are forge_<builtin> for every concurrency
+        # builtin; arguments are plain ints.
+        args = ", ".join(self.gen_expr(a) for a in expr.args)
+        return f"forge_{expr.name}({args})"
+
     def _gen_call_panicked_tasks(self, expr):
         # Top-500 #44: total tasks that have panicked so far
         # (atomic read; the counter only grows).
@@ -1692,6 +1699,23 @@ _CALL_BUILTIN_HANDLERS = {
     "range": CodegenExprMixin._gen_call_range,
     "clock_micros": CodegenExprMixin._gen_call_clock_micros,
     "panicked_tasks": CodegenExprMixin._gen_call_panicked_tasks,
+    "atomic_new": CodegenExprMixin._gen_call_concurrency,
+    "atomic_load": CodegenExprMixin._gen_call_concurrency,
+    "atomic_store": CodegenExprMixin._gen_call_concurrency,
+    "atomic_fetch_add": CodegenExprMixin._gen_call_concurrency,
+    "atomic_cas": CodegenExprMixin._gen_call_concurrency,
+    "atomic_free": CodegenExprMixin._gen_call_concurrency,
+    "chan_new": CodegenExprMixin._gen_call_concurrency,
+    "chan_send": CodegenExprMixin._gen_call_concurrency,
+    "chan_try_send": CodegenExprMixin._gen_call_concurrency,
+    "chan_recv": CodegenExprMixin._gen_call_concurrency,
+    "chan_try_recv": CodegenExprMixin._gen_call_concurrency,
+    "chan_close": CodegenExprMixin._gen_call_concurrency,
+    "chan_len": CodegenExprMixin._gen_call_concurrency,
+    "chan_free": CodegenExprMixin._gen_call_concurrency,
+    "det_gate_begin": CodegenExprMixin._gen_call_concurrency,
+    "det_yield": CodegenExprMixin._gen_call_concurrency,
+    "det_gate_end": CodegenExprMixin._gen_call_concurrency,
     "last_errno": CodegenExprMixin._gen_call_last_errno,
     "sqrt": CodegenExprMixin._gen_call_sqrt,
     "exp": CodegenExprMixin._gen_call_sqrt,
