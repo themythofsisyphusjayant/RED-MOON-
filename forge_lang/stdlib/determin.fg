@@ -16,7 +16,7 @@ fn dt_new() -> Determin {
     return Determin { inputs: [], outputs: [] };
 }
 
-fn dt_record(d: Determin, input: int, output: int) -> Determin {
+fn dt_record(mut d: Determin, input: int, output: int) -> Determin {
     let mut m: Determin = d;
     push(m.inputs, input);
     push(m.outputs, output);
