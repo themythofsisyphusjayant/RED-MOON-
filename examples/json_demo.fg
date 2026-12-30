@@ -1,12 +1,25 @@
-// JSON get/make demo — daily-ten 11 Nov 2026 (library track, #16).
-// Verifies json_get on string values, the missing-key empty
-// return, and json_make building a one-field object.
+// JSON typed-accessor demo.
+// json_get_str / json_get_num / json_get_int / json_get_bool
+// parse with the real json2 parser and return Result<T, str>:
+// a missing key or wrong type is a named error, never a
+// silent empty string. The legacy stringly json_get is
+// deprecated; it is shown once at the end for contrast.
 import "json.fg";
 
 fn main() {
-    let text: str = "{\"name\": \"qasida\", \"version\": \"2.0.0\"}";
-    println(json_get(text, "name"));
-    println(json_get(text, "version"));
-    println("missing=[", json_get(text, "missing"), "]");
+    let text: str = "{\"name\": \"qasida\", \"age\": 42, \"admin\": true, \"user\": {\"score\": 9.5}}";
+    let name: Result<str, str> = json_get_str(text, "name");
+    println(name.value);
+    let age: Result<int, str> = json_get_int(text, "age");
+    println(age.value);
+    let admin: Result<bool, str> = json_get_bool(text, "admin");
+    println(admin.value);
+    let score: Result<float, str> = json_get_num_path(text, ["user", "score"]);
+    println(score.value);
+    let missing: Result<float, str> = json_get_num(text, "version");
+    println(missing.error);
+    let wrong: Result<float, str> = json_get_num(text, "name");
+    println(wrong.error);
     println(json_make("lang", "qasida"));
+    println("legacy age=[", json_get(text, "age"), "]");
 }
