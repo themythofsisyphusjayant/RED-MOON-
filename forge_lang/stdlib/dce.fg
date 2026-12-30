@@ -21,13 +21,13 @@ fn dc_new() -> Dce {
     return Dce { fns: [] };
 }
 
-fn dc_add(d: Dce, name: str, callees: [str]) -> Dce {
+fn dc_add(mut d: Dce, name: str, callees: [str]) -> Dce {
     let mut m: Dce = d;
     push(m.fns, DcFn { name: name, callees: copy_arr(callees) });
     return m;
 }
 
-fn dc_callees_of(d: Dce, name: str) -> [str] {
+fn dc_callees_of(mut d: Dce, name: str) -> [str] {
     let mut i: int = 0;
     while i < len(d.fns) {
         if d.fns[i].name == name {
@@ -49,7 +49,7 @@ fn dc_seen(seen: [str], name: str) -> bool {
     return false;
 }
 
-fn dc_reachable(d: Dce, roots: [str]) -> [str] {
+fn dc_reachable(mut d: Dce, roots: [str]) -> [str] {
     let mut out: [str] = [];
     let mut i: int = 0;
     while i < len(roots) {
@@ -73,7 +73,7 @@ fn dc_reachable(d: Dce, roots: [str]) -> [str] {
     return out;
 }
 
-fn dc_dead(d: Dce, roots: [str]) -> [str] {
+fn dc_dead(mut d: Dce, roots: [str]) -> [str] {
     let reach: [str] = dc_reachable(d, roots);
     let mut out: [str] = [];
     let mut i: int = 0;
