@@ -1,0 +1,2947 @@
+// qasida test --selective: selective test running, in Qasida.
+//
+// This program is the implementation behind selective mode.
+// The Python side (forge_lang/selective_tests.py) is only a
+// launcher (the named Python exception): it builds/caches this
+// file via the shared bootstrap launcher and forwards the
+// root, patterns, changed paths, cache path, timeout, and the
+// environment values Qasida cannot read itself (no getenv
+// builtin: home, $QASIDA_TEST_CACHE, the Python executable,
+// the realpath of the root, and the current epoch second).
+// Everything else lives here: test discovery, dependency
+// extraction, core-import closure, SHA-256 fingerprints, the
+// pass-cache JSON format, changed-path force-all rules,
+// fnmatch patterns, plan formatting/JSON, and running the
+// plan with per-test timeouts.
+//
+// Safety rule (the whole point): selection may only ever run
+// MORE tests than the old Python implementation, never fewer.
+// Dependency extraction is therefore a conservative superset
+// of the old AST walk: a raw-text scan for forge_lang dotted
+// names and import statements, quoted-string literals (with
+// os.path.join reconstruction), path-like tokens anywhere in
+// the file (comments included), embedded import "x.fg"
+// expansion (transitive), the test-name-to-stdlib stem, and
+// wholesale directory scopes for globbing tests. A static
+// scan cannot prove a test never invokes the compiler
+// dynamically, so invokes_core is conservatively always
+// true: a core change invalidates every cached pass.
+//
+// Fingerprints are SHA-256 (same construction as stdlib
+// hashlib.fg, embedded because tool programs cannot rely on
+// cwd-relative stdlib imports). The fingerprint composition
+// is version 2 (per-file segment digests, so scope files are
+// hashed once per plan) and the pass cache is version 2:
+// version 1 entries are never reinterpreted, they simply do
+// not match and the tests run again. core_fingerprint keeps
+// the exact old byte construction over CORE_FILES (which now
+// also lists this file and its launcher, so a selective-mode
+// change invalidates cached passes and selects everything).
+//
+// Internal argv (from the launcher):
+//   selective --root R --root-real RR --home H --cache-env E
+//             --python PY --tmp PREFIX --now N --cmd CMD ...
+// CMD is main|plan|extract|core-fingerprint|test-fingerprint
+// |load-cache|save-cache|default-cache-path, each followed by
+// counted argument groups (see main()).
+
+struct Ctx {
+    root: str;
+    root_real: str;
+    home: str;
+    cache_env: str;
+    python: str;
+    tmp: str;
+    now: int;
+}
+
+fn new_ctx() -> Ctx {
+    return Ctx {
+        root: "", root_real: "", home: "", cache_env: "",
+        python: "python3", tmp: "", now: 0
+    };
+}
+
+// ---- small helpers ---------------------------------------------
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn is_digit(c: str) -> bool {
+    return c >= "0" && c <= "9";
+}
+
+fn is_alpha(c: str) -> bool {
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+}
+
+fn is_ident(c: str) -> bool {
+    return is_alpha(c) || is_digit(c) || c == "_";
+}
+
+fn char_at(s: str, i: int) -> str {
+    if i < 0 || i >= len(s) { return ""; }
+    return s[i];
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    if len(sub) == 0 { return 0; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if s[i] == sub[0] && substr(s, i, len(sub)) == sub {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn contains_sub(s: str, sub: str) -> bool {
+    return find_sub(s, sub) >= 0;
+}
+
+fn lower(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower_t: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        let at: int = find_sub(upper, c);
+        if at >= 0 { out = out + lower_t[at]; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b {
+        let c: str = s[a];
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            a = a + 1;
+        } else { break; }
+    }
+    while b > a {
+        let c2: str = s[b - 1];
+        if c2 == " " || c2 == "\t" || c2 == "\n" || c2 == "\r" {
+            b = b - 1;
+        } else { break; }
+    }
+    return substr(s, a, b - a);
+}
+
+fn sort_strs(mut xs0: [str]) -> [str] {
+    let mut xs: [str] = xs0;
+    let mut i: int = 1;
+    while i < len(xs) {
+        let key: str = xs[i];
+        let mut j: int = i - 1;
+        while j >= 0 && str_compare(xs[j], key) > 0 {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = key;
+        i = i + 1;
+    }
+    return xs;
+}
+
+fn sorted_copy(xs: [str]) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return sort_strs(out);
+}
+
+fn has_str(xs: [str], s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] == s { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn add_unique(mut xs0: [str], s: str) -> [str] {
+    let mut xs: [str] = xs0;
+    if !has_str(xs, s) { push(xs, s); }
+    return xs;
+}
+
+fn remove_str(mut xs0: [str], s: str) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(xs0) {
+        if xs0[i] != s { push(out, xs0[i]); }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn join_strs(xs: [str], sep: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i > 0 { out = out + sep; }
+        out = out + xs[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+// ---- paths ------------------------------------------------------
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn path_base(path: str) -> str {
+    let mut end: int = len(path);
+    while end > 1 && path[end - 1] == "/" {
+        end = end - 1;
+    }
+    let mut i: int = end - 1;
+    while i >= 0 {
+        if path[i] == "/" {
+            return substr(path, i + 1, end - i - 1);
+        }
+        i = i - 1;
+    }
+    return substr(path, 0, end);
+}
+
+fn path_dir(path: str) -> str {
+    let mut i: int = len(path) - 1;
+    while i >= 0 {
+        if path[i] == "/" {
+            if i == 0 { return "/"; }
+            return substr(path, 0, i);
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+fn mkdir_p(path: str) -> bool {
+    if path == "" || path == "/" { return true; }
+    let parts: [str] = split(path, "/");
+    let mut cur: str = "";
+    if starts_with(path, "/") { cur = "/"; }
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] != "" {
+            if cur == "" || cur == "/" {
+                cur = cur + parts[i];
+            } else {
+                cur = cur + "/" + parts[i];
+            }
+            let ok: bool = mkdir(cur);
+            if !ok && !is_dir(cur) { return false; }
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+// ---- SHA-256 (FIPS 180-4, same construction as stdlib) ---------
+
+fn sha256_rotr(x: int, n: int) -> int {
+    return (x >> n | x << 32 - n) & 4294967295;
+}
+
+fn sha256_hex(data: [int]) -> str {
+    let k: [int] = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298];
+    let mut h0: int = 1779033703;
+    let mut h1: int = 3144134277;
+    let mut h2: int = 1013904242;
+    let mut h3: int = 2773480762;
+    let mut h4: int = 1359893119;
+    let mut h5: int = 2600822924;
+    let mut h6: int = 528734635;
+    let mut h7: int = 1541459225;
+    let bitlen: int = len(data) * 8;
+    let len_lo: int = bitlen & 4294967295;
+    let len_hi: int = bitlen >> 32;
+    let mut total: int = len(data) + 9;
+    while total % 64 != 0 { total = total + 1; }
+    let mut msg: [int] = [];
+    let mut di: int = 0;
+    while di < len(data) {
+        push(msg, data[di]);
+        di = di + 1;
+    }
+    push(msg, 128);
+    while len(msg) < total - 8 { push(msg, 0); }
+    push(msg, len_hi / 16777216);
+    push(msg, len_hi / 65536 % 256);
+    push(msg, len_hi / 256 % 256);
+    push(msg, len_hi % 256);
+    push(msg, len_lo / 16777216);
+    push(msg, len_lo / 65536 % 256);
+    push(msg, len_lo / 256 % 256);
+    push(msg, len_lo % 256);
+    let mut block: int = 0;
+    while block < total / 64 {
+        let mut w: [int] = [];
+        let mut wi: int = 0;
+        while wi < 64 {
+            push(w, 0);
+            wi = wi + 1;
+        }
+        let mut j: int = 0;
+        while j < 16 {
+            let base: int = block * 64 + j * 4;
+            w[j] = msg[base] * 16777216 + msg[base + 1] * 65536
+                + msg[base + 2] * 256 + msg[base + 3] & 4294967295;
+            j = j + 1;
+        }
+        j = 16;
+        while j < 64 {
+            let s0: int = sha256_rotr(w[j - 15], 7)
+                ^ sha256_rotr(w[j - 15], 18) ^ w[j - 15] >> 3;
+            let s1: int = sha256_rotr(w[j - 2], 17)
+                ^ sha256_rotr(w[j - 2], 19) ^ w[j - 2] >> 10;
+            w[j] = w[j - 16] + s0 + w[j - 7] + s1 & 4294967295;
+            j = j + 1;
+        }
+        let mut a: int = h0;
+        let mut b: int = h1;
+        let mut c: int = h2;
+        let mut d: int = h3;
+        let mut e: int = h4;
+        let mut f: int = h5;
+        let mut g: int = h6;
+        let mut h: int = h7;
+        let mut r: int = 0;
+        while r < 64 {
+            let big_s1: int = sha256_rotr(e, 6)
+                ^ sha256_rotr(e, 11) ^ sha256_rotr(e, 25);
+            let ch: int = e & f ^ 4294967295 - e & g;
+            let temp1: int = h + big_s1 + ch + k[r] + w[r]
+                & 4294967295;
+            let big_s0: int = sha256_rotr(a, 2)
+                ^ sha256_rotr(a, 13) ^ sha256_rotr(a, 22);
+            let maj: int = a & b ^ a & c ^ b & c;
+            let temp2: int = big_s0 + maj & 4294967295;
+            h = g;
+            g = f;
+            f = e;
+            e = d + temp1 & 4294967295;
+            d = c;
+            c = b;
+            b = a;
+            a = temp1 + temp2 & 4294967295;
+            r = r + 1;
+        }
+        h0 = h0 + a & 4294967295;
+        h1 = h1 + b & 4294967295;
+        h2 = h2 + c & 4294967295;
+        h3 = h3 + d & 4294967295;
+        h4 = h4 + e & 4294967295;
+        h5 = h5 + f & 4294967295;
+        h6 = h6 + g & 4294967295;
+        h7 = h7 + h & 4294967295;
+        block = block + 1;
+    }
+    let hs: [int] = [h0, h1, h2, h3, h4, h5, h6, h7];
+    let hexd: str = "0123456789abcdef";
+    let mut out: str = "";
+    let mut hi: int = 0;
+    while hi < 8 {
+        let mut shift: int = 28;
+        while shift >= 0 {
+            out = out + substr(hexd, hs[hi] >> shift & 15, 1);
+            shift = shift - 4;
+        }
+        hi = hi + 1;
+    }
+    return out;
+}
+
+// Bytes of an ASCII string (paths/markers reaching here are
+// ASCII in practice; a non-ASCII byte becomes "?" in the
+// marker only -- file contents always hash via read_bytes).
+fn str_bytes(s: str) -> [int] {
+    let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        let mut code: int = 63;
+        let at: int = find_sub(table, c);
+        if at >= 0 { code = at + 32; }
+        if c == "\n" { code = 10; }
+        if c == "\t" { code = 9; }
+        if c == "\r" { code = 13; }
+        push(out, code);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn push_bytes(mut out0: [int], data: [int]) -> [int] {
+    let mut out: [int] = out0;
+    let mut i: int = 0;
+    while i < len(data) {
+        push(out, data[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn push_str(mut out0: [int], s: str) -> [int] {
+    return push_bytes(out0, str_bytes(s));
+}
+// ---- minimal JSON (validate + field/element raw spans) --------
+
+struct Json {
+    s: str;
+    pos: int;
+    err: bool;
+}
+
+fn j_peek(j: Json) -> str {
+    return char_at(j.s, j.pos);
+}
+
+fn j_ws(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    while j.pos < len(j.s) {
+        let c: str = substr(j.s, j.pos, 1);
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            j.pos = j.pos + 1;
+        } else {
+            return j;
+        }
+    }
+    return j;
+}
+
+fn j_scan_string(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    if j_peek(j) != "\"" { j.err = true; return j; }
+    j.pos = j.pos + 1;
+    while j.pos < len(j.s) {
+        let c: str = substr(j.s, j.pos, 1);
+        if c == "\"" {
+            j.pos = j.pos + 1;
+            return j;
+        }
+        if c == "\\" {
+            if j.pos + 1 >= len(j.s) { j.err = true; return j; }
+            let e: str = substr(j.s, j.pos + 1, 1);
+            if e == "u" {
+                if j.pos + 5 >= len(j.s) { j.err = true; return j; }
+                let mut k: int = 0;
+                while k < 4 {
+                    let h: str = substr(j.s, j.pos + 2 + k, 1);
+                    let hex: bool = is_digit(h)
+                        || (h >= "a" && h <= "f")
+                        || (h >= "A" && h <= "F");
+                    if !hex { j.err = true; return j; }
+                    k = k + 1;
+                }
+                j.pos = j.pos + 6;
+            } else if e == "\"" || e == "\\" || e == "/"
+                || e == "b" || e == "f" || e == "n" || e == "r"
+                || e == "t" {
+                j.pos = j.pos + 2;
+            } else {
+                j.err = true;
+                return j;
+            }
+        } else if c < " " {
+            j.err = true;
+            return j;
+        } else {
+            j.pos = j.pos + 1;
+        }
+    }
+    j.err = true;
+    return j;
+}
+
+fn hex_val(c: str) -> int {
+    if is_digit(c) { return parse_int(c); }
+    let at: int = find_sub("abcdef", lower(c));
+    if at >= 0 { return 10 + at; }
+    return 0;
+}
+
+// Decode the string span s[start..end) (quotes included).
+// Non-ASCII \u points become their UTF-8 bytes (BMP).
+fn j_string_value(s: str, start: int, end: int) -> str {
+    let mut out: str = "";
+    let mut i: int = start + 1;
+    while i < end - 1 {
+        let c: str = s[i];
+        if c != "\\" {
+            out = out + c;
+            i = i + 1;
+        } else {
+            let e: str = s[i + 1];
+            if e == "n" { out = out + "\n"; i = i + 2; }
+            else if e == "r" { out = out + "\r"; i = i + 2; }
+            else if e == "t" { out = out + "\t"; i = i + 2; }
+            else if e == "b" || e == "f" { i = i + 2; }
+            else if e == "u" {
+                let cp: int = hex_val(s[i + 2]) * 4096
+                    + hex_val(s[i + 3]) * 256
+                    + hex_val(s[i + 4]) * 16
+                    + hex_val(s[i + 5]);
+                if cp < 128 {
+                    if cp >= 32 {
+                        let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+                        out = out + table[cp - 32];
+                    }
+                }
+                i = i + 6;
+            } else {
+                out = out + e;
+                i = i + 2;
+            }
+        }
+    }
+    return out;
+}
+
+fn j_scan_number(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    if j_peek(j) == "-" { j.pos = j.pos + 1; }
+    if !is_digit(j_peek(j)) { j.err = true; return j; }
+    while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    if j_peek(j) == "." {
+        j.pos = j.pos + 1;
+        if !is_digit(j_peek(j)) { j.err = true; return j; }
+        while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    }
+    let e: str = j_peek(j);
+    if e == "e" || e == "E" {
+        j.pos = j.pos + 1;
+        let sign: str = j_peek(j);
+        if sign == "+" || sign == "-" { j.pos = j.pos + 1; }
+        if !is_digit(j_peek(j)) { j.err = true; return j; }
+        while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    }
+    return j;
+}
+
+fn j_scan_value(mut j0: Json) -> Json {
+    let mut j: Json = j_ws(j0);
+    let c: str = j_peek(j);
+    if c == "\"" { return j_scan_string(j); }
+    if c == "{" {
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        if j_peek(j) == "}" { j.pos = j.pos + 1; return j; }
+        while true {
+            j = j_ws(j);
+            j = j_scan_string(j);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) != ":" { j.err = true; return j; }
+            j.pos = j.pos + 1;
+            j = j_scan_value(j);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) == "," { j.pos = j.pos + 1; }
+            else if j_peek(j) == "}" {
+                j.pos = j.pos + 1;
+                return j;
+            } else { j.err = true; return j; }
+        }
+    }
+    if c == "[" {
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        if j_peek(j) == "]" { j.pos = j.pos + 1; return j; }
+        while true {
+            j = j_scan_value(j);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) == "," { j.pos = j.pos + 1; }
+            else if j_peek(j) == "]" {
+                j.pos = j.pos + 1;
+                return j;
+            } else { j.err = true; return j; }
+        }
+    }
+    if c == "t" && substr(j.s, j.pos, 4) == "true" {
+        j.pos = j.pos + 4;
+        return j;
+    }
+    if c == "f" && substr(j.s, j.pos, 5) == "false" {
+        j.pos = j.pos + 5;
+        return j;
+    }
+    if c == "n" && substr(j.s, j.pos, 4) == "null" {
+        j.pos = j.pos + 4;
+        return j;
+    }
+    if c == "-" || is_digit(c) { return j_scan_number(j); }
+    j.err = true;
+    return j;
+}
+
+fn json_valid(s: str) -> bool {
+    let mut j: Json = Json { s: s, pos: 0, err: false };
+    j = j_scan_value(j);
+    if j.err { return false; }
+    j = j_ws(j);
+    return j.pos >= len(s);
+}
+
+struct Fields {
+    ok: bool;
+    key: [str];
+    raw: [str];
+    is_str: [bool];
+    text: [str];
+}
+
+// Top-level fields of a JSON object document/span.
+fn j_fields(s: str) -> Fields {
+    let mut f: Fields = Fields {
+        ok: false, key: [], raw: [], is_str: [], text: []
+    };
+    let mut j: Json = Json { s: s, pos: 0, err: false };
+    j = j_ws(j);
+    if j_peek(j) != "{" { return f; }
+    j.pos = j.pos + 1;
+    j = j_ws(j);
+    if j_peek(j) == "}" { f.ok = true; return f; }
+    while true {
+        j = j_ws(j);
+        let kstart: int = j.pos;
+        j = j_scan_string(j);
+        if j.err { return f; }
+        let key: str = j_string_value(s, kstart, j.pos);
+        j = j_ws(j);
+        if j_peek(j) != ":" { return f; }
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        let vstart: int = j.pos;
+        let is_str: bool = j_peek(j) == "\"";
+        j = j_scan_value(j);
+        if j.err { return f; }
+        push(f.key, key);
+        push(f.raw, substr(s, vstart, j.pos - vstart));
+        push(f.is_str, is_str);
+        if is_str {
+            push(f.text, j_string_value(s, vstart, j.pos));
+        } else {
+            push(f.text, "");
+        }
+        j = j_ws(j);
+        if j_peek(j) == "," { j.pos = j.pos + 1; }
+        else if j_peek(j) == "}" { f.ok = true; return f; }
+        else { return f; }
+    }
+    return f;
+}
+
+fn field_at(f: Fields, key: str) -> int {
+    let mut i: int = 0;
+    while i < len(f.key) {
+        if f.key[i] == key { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+struct Elems {
+    ok: bool;
+    raw: [str];
+    is_str: [bool];
+    text: [str];
+}
+
+fn j_elems(s: str) -> Elems {
+    let mut el: Elems = Elems {
+        ok: false, raw: [], is_str: [], text: []
+    };
+    let mut j: Json = Json { s: s, pos: 0, err: false };
+    j = j_ws(j);
+    if j_peek(j) != "[" { return el; }
+    j.pos = j.pos + 1;
+    j = j_ws(j);
+    if j_peek(j) == "]" { el.ok = true; return el; }
+    while true {
+        j = j_ws(j);
+        let vstart: int = j.pos;
+        let is_str: bool = j_peek(j) == "\"";
+        j = j_scan_value(j);
+        if j.err { return el; }
+        push(el.raw, substr(s, vstart, j.pos - vstart));
+        push(el.is_str, is_str);
+        if is_str {
+            push(el.text, j_string_value(s, vstart, j.pos));
+        } else {
+            push(el.text, "");
+        }
+        j = j_ws(j);
+        if j_peek(j) == "," { j.pos = j.pos + 1; }
+        else if j_peek(j) == "]" { el.ok = true; return el; }
+        else { return el; }
+    }
+    return el;
+}
+
+fn json_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if c == "\"" { out = out + "\\\""; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else if c < " " {
+            // Other control characters: byte value is not
+            // recoverable from a 1-char string portably; emit
+            // the replacement escape (paths reaching here are
+            // printable in practice).
+            out = out + "\\ufffd";
+        } else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn json_quote(s: str) -> str {
+    return "\"" + json_escape(s) + "\"";
+}
+
+// ---- selective core data ----------------------------------------
+
+fn core_files() -> [str] {
+    // Changing any of these can change any test's result.
+    return [
+        "forge.py",
+        "forge_lang/__init__.py",
+        "forge_lang/ast_nodes.py",
+        "forge_lang/bootstrap_launcher.py",
+        "forge_lang/checker.py",
+        "forge_lang/checker_call.py",
+        "forge_lang/checker_common.py",
+        "forge_lang/checker_stmt.py",
+        "forge_lang/cli.py",
+        "forge_lang/codegen.py",
+        "forge_lang/codegen_cuda.py",
+        "forge_lang/codegen_expr.py",
+        "forge_lang/codegen_rv.py",
+        "forge_lang/codegen_stmt.py",
+        "forge_lang/codegen_wasm.py",
+        "forge_lang/compiler.py",
+        "forge_lang/dispatch.py",
+        "forge_lang/errors.py",
+        "forge_lang/generics.py",
+        "forge_lang/infer.py",
+        "forge_lang/launcher.py",
+        "forge_lang/lexer.py",
+        "forge_lang/parser.py",
+        "forge_lang/runtime/ai_kernels.c",
+        "forge_lang/runtime/freestanding.h",
+        "forge_lang/runtime/native.h",
+        "forge_lang/selective_tests.py",
+        "forge_lang/tools_qasida/selective.fg",
+        "tests/run_tests.py",
+        "pyproject.toml"
+    ];
+}
+
+fn scope_names() -> [str] {
+    return ["tests", "stdlib", "examples", "forge_lang"];
+}
+
+fn scope_prefix(scope: str) -> str {
+    if scope == "stdlib" { return "forge_lang/stdlib"; }
+    return scope;
+}
+
+fn exists_rel(ctx: Ctx, rel: str) -> bool {
+    let path: str = join_path(ctx.root, rel);
+    return file_exists(path) && !is_dir(path);
+}
+
+fn discover_tests(ctx: Ctx) -> [str] {
+    let dir: str = join_path(ctx.root, "tests");
+    if !is_dir(dir) {
+        let empty: [str] = [];
+        return empty;
+    }
+    let names: [str] = readdir(dir);
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(names) {
+        let name: str = names[i];
+        if starts_with(name, "test_") && ends_with(name, ".py")
+            && exists_rel(ctx, "tests/" + name) {
+            push(out, "tests/" + name);
+        }
+        i = i + 1;
+    }
+    return sort_strs(out);
+}
+
+fn stdlib_module(ctx: Ctx, name: str) -> str {
+    let rel: str = "forge_lang/stdlib/" + path_base(name);
+    if exists_rel(ctx, rel) { return rel; }
+    return "";
+}
+
+// Byte predicates for the hot extraction scans: string
+// indexing allocates a 1-char string per character, byte
+// arrays do not (measured ~100x on a 27 KB test file).
+fn b_alpha(c: int) -> bool {
+    return (c >= 97 && c <= 122) || (c >= 65 && c <= 90);
+}
+
+fn b_digit(c: int) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+fn b_ident(c: int) -> bool {
+    return b_alpha(c) || b_digit(c) || c == 95;
+}
+
+fn b_at(bytes: [int], i: int) -> int {
+    if i < 0 || i >= len(bytes) { return 0; }
+    return bytes[i];
+}
+
+// import "x.fg" occurrences anywhere in text (the old regex
+// import\s+"([^"]+\.fg)"), returning the quoted names.
+fn fg_import_names(text: str, bytes: [int]) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(bytes) {
+        if bytes[i] == 105 && substr(text, i, 6) == "import"
+            && !b_ident(b_at(bytes, i - 1))
+            && !b_ident(b_at(bytes, i + 6)) {
+            let mut j: int = i + 6;
+            let mut saw_ws: bool = false;
+            while j < len(bytes) {
+                let c: int = bytes[j];
+                if c == 32 || c == 9 || c == 10 || c == 13 {
+                    saw_ws = true;
+                    j = j + 1;
+                } else { break; }
+            }
+            if saw_ws && b_at(bytes, j) == 34 {
+                let start: int = j + 1;
+                let mut k: int = start;
+                while k < len(bytes) && bytes[k] != 34 {
+                    k = k + 1;
+                }
+                if k < len(bytes) {
+                    let name: str = substr(text, start,
+                                           k - start);
+                    if ends_with(name, ".fg") && len(name) > 3 {
+                        push(out, name);
+                    }
+                    i = k;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+struct Info {
+    deps: [str];
+    scopes: [str];
+}
+
+fn new_info() -> Info {
+    return Info { deps: [], scopes: [] };
+}
+
+fn expand_fg_deps(ctx: Ctx, mut info0: Info) -> Info {
+    let mut info: Info = info0;
+    let mut queue: [str] = [];
+    let mut seen: [str] = [];
+    let mut i: int = 0;
+    while i < len(info.deps) {
+        if ends_with(info.deps[i], ".fg") {
+            push(queue, info.deps[i]);
+            push(seen, info.deps[i]);
+        }
+        i = i + 1;
+    }
+    while len(queue) > 0 {
+        let rel: str = queue[len(queue) - 1];
+        let mut rest: [str] = [];
+        let mut qi: int = 0;
+        while qi < len(queue) - 1 {
+            push(rest, queue[qi]);
+            qi = qi + 1;
+        }
+        queue = rest;
+        if exists_rel(ctx, rel) {
+            let text: str = read_file(join_path(ctx.root, rel));
+            let bytes: [int] = read_bytes(
+                join_path(ctx.root, rel));
+            let names: [str] = fg_import_names(text, bytes);
+            let mut ni: int = 0;
+            while ni < len(names) {
+                let mod: str = stdlib_module(ctx, names[ni]);
+                if mod != "" && !has_str(seen, mod) {
+                    push(seen, mod);
+                    info.deps = add_unique(info.deps, mod);
+                    push(queue, mod);
+                }
+                ni = ni + 1;
+            }
+        }
+    }
+    return info;
+}
+
+// ---- quoted-string scan -----------------------------------------
+
+struct Strs {
+    val: [str];
+    start: [int];
+    end: [int];
+    suppressed: [bool];
+    base: int;
+}
+
+fn hex_digit_val(c: str) -> int {
+    if is_digit(c) { return parse_int(c); }
+    let at: int = find_sub("abcdef", lower(c));
+    if at >= 0 { return 10 + at; }
+    return 0 - 1;
+}
+
+fn ascii_char(code: int) -> str {
+    if code == 10 { return "\n"; }
+    if code == 9 { return "\t"; }
+    if code == 13 { return "\r"; }
+    if code >= 32 && code < 127 {
+        let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+        return table[code - 32];
+    }
+    return "?";
+}
+
+fn scan_strings(text: str, bytes: [int]) -> Strs {
+    let mut out: Strs = Strs {
+        val: [], start: [], end: [], suppressed: [], base: 0
+    };
+    let mut i: int = 0;
+    while i < len(bytes) {
+        let c: int = bytes[i];
+        if c == 35 {
+            while i < len(bytes) && bytes[i] != 10 {
+                i = i + 1;
+            }
+        } else if c == 34 || c == 39 {
+            // Raw prefix (r"..." / rb'...') immediately before?
+            let mut raw: bool = false;
+            let mut p: int = i - 1;
+            while p >= 0 {
+                let pc: int = bytes[p];
+                if pc == 114 || pc == 82 { raw = true; }
+                if pc == 114 || pc == 82 || pc == 98
+                    || pc == 66 || pc == 102 || pc == 70
+                    || pc == 117 || pc == 85 {
+                    p = p - 1;
+                } else { break; }
+            }
+            if p >= 0 && b_ident(bytes[p]) { raw = false; }
+            let triple: bool = b_at(bytes, i + 1) == c
+                && b_at(bytes, i + 2) == c;
+            let mut j: int = i + 1;
+            if triple { j = i + 3; }
+            let content_start: int = j;
+            let mut value: str = "";
+            let mut chunk_start: int = j;
+            let mut saw_escape: bool = false;
+            while j < len(bytes) {
+                if triple && bytes[j] == c
+                    && b_at(bytes, j + 1) == c
+                    && b_at(bytes, j + 2) == c {
+                    break;
+                }
+                let ch: int = bytes[j];
+                if !triple && ch == c { break; }
+                if !triple && ch == 10 { break; }
+                if ch == 92 && j + 1 < len(bytes) {
+                    saw_escape = true;
+                    value = value + substr(
+                        text, chunk_start, j - chunk_start);
+                    let e: int = bytes[j + 1];
+                    if raw {
+                        value = value + substr(text, j, 2);
+                        j = j + 2;
+                    } else if e == 110 {
+                        value = value + "\n"; j = j + 2;
+                    } else if e == 116 {
+                        value = value + "\t"; j = j + 2;
+                    } else if e == 114 {
+                        value = value + "\r"; j = j + 2;
+                    } else if e == 10 {
+                        j = j + 2;
+                    } else if e == 120 && j + 3 < len(bytes)
+                        && hex_digit_val(text[j + 2]) >= 0
+                        && hex_digit_val(text[j + 3]) >= 0 {
+                        value = value + ascii_char(
+                            hex_digit_val(text[j + 2]) * 16
+                            + hex_digit_val(text[j + 3]));
+                        j = j + 4;
+                    } else if e == 117 && j + 5 < len(bytes) {
+                        let mut cp: int = 0;
+                        let mut ok: bool = true;
+                        let mut k: int = 0;
+                        while k < 4 {
+                            let hv: int = hex_digit_val(
+                                text[j + 2 + k]);
+                            if hv < 0 { ok = false; }
+                            else { cp = cp * 16 + hv; }
+                            k = k + 1;
+                        }
+                        if ok {
+                            value = value + ascii_char(cp);
+                            j = j + 6;
+                        } else {
+                            value = value + substr(text, j, 2);
+                            j = j + 2;
+                        }
+                    } else if e == 92 || e == 34 || e == 39
+                        || e == 47 {
+                        value = value + text[j + 1];
+                        j = j + 2;
+                    } else {
+                        value = value + substr(text, j, 2);
+                        j = j + 2;
+                    }
+                    chunk_start = j;
+                } else {
+                    j = j + 1;
+                }
+            }
+            if saw_escape {
+                value = value + substr(
+                    text, chunk_start, j - chunk_start);
+            } else {
+                value = substr(text, content_start,
+                               j - content_start);
+            }
+            if triple && b_at(bytes, j) == c
+                && b_at(bytes, j + 1) == c
+                && b_at(bytes, j + 2) == c {
+                j = j + 3;
+            } else if !triple && j < len(bytes)
+                && bytes[j] == c {
+                j = j + 1;
+            }
+            push(out.val, value);
+            push(out.start, i);
+            push(out.end, j);
+            push(out.suppressed, false);
+            if j > i { i = j; } else { i = i + 1; }
+        } else {
+            i = i + 1;
+        }
+    }
+    // f-string literal parts as extra strings (superset of the
+    // AST constants), plus join()/concat reconstruction below.
+    let base_count: int = len(out.val);
+    out.base = base_count;
+    let mut bi: int = 0;
+    while bi < base_count {
+        let v: str = out.val[bi];
+        if contains_sub(v, "{") {
+            let vb: [int] = str_bytes(v);
+            let mut part_start: int = 0;
+            let mut vi: int = 0;
+            while vi <= len(vb) {
+                if vi == len(vb) || vb[vi] == 123
+                    || vb[vi] == 125 {
+                    if vi > part_start {
+                        push(out.val, substr(
+                            v, part_start, vi - part_start));
+                        push(out.start, out.start[bi]);
+                        push(out.end, out.end[bi]);
+                        push(out.suppressed, false);
+                    }
+                    part_start = vi + 1;
+                }
+                vi = vi + 1;
+            }
+        }
+        bi = bi + 1;
+    }
+    return out;
+}
+
+// os.path.join(ROOT, "forge_lang", "stdlib", "*.fg") is one
+// path, not separate scope-sized components: add the joined
+// string and suppress the components (as the AST version did
+// with join_part_ids). Adjacent "a" + "b" / "a" / "b" / "a" "b"
+// concatenations are added too (superset).
+fn reconstruct_paths(text: str, bytes: [int],
+                     mut strs0: Strs) -> Strs {
+    let mut strs: Strs = strs0;
+    let base: int = strs.base;
+    let mut i: int = 0;
+    while i + 5 <= len(bytes) {
+        if bytes[i] == 46 && substr(text, i, 5) == ".join"
+            && !b_ident(b_at(bytes, i + 5)) {
+            let mut j: int = i + 5;
+            while j < len(bytes) {
+                let c: int = bytes[j];
+                if c == 32 || c == 9 || c == 10 || c == 13 {
+                    j = j + 1;
+                } else { break; }
+            }
+            if b_at(bytes, j) == 40 {
+                // Matching close paren, skipping quoted spans
+                // (base strings are in start order).
+                let mut depth: int = 0;
+                let mut k: int = j;
+                let mut close: int = len(bytes);
+                let mut si: int = 0;
+                while si < base && strs.start[si] < k {
+                    si = si + 1;
+                }
+                while k < len(bytes) {
+                    if si < base && strs.start[si] == k {
+                        k = strs.end[si];
+                        si = si + 1;
+                        continue;
+                    }
+                    let ch: int = bytes[k];
+                    if ch == 40 { depth = depth + 1; }
+                    if ch == 41 {
+                        depth = depth - 1;
+                        if depth == 0 {
+                            close = k;
+                            k = len(bytes);
+                        }
+                    }
+                    k = k + 1;
+                }
+                // Direct string arguments only: a nested
+                // string (join(ROOT, "examples", name + ".fg"))
+                // is not a join component in the AST version,
+                // so "examples" alone still yields its scope.
+                let mut parts: [str] = [];
+                let mut idxs: [int] = [];
+                let mut seg_start: int = j + 1;
+                let mut seg_depth: int = 0;
+                let mut sk: int = j + 1;
+                let mut ssi: int = 0;
+                while ssi < base && strs.start[ssi] < sk {
+                    ssi = ssi + 1;
+                }
+                while sk <= close {
+                    let at_end: bool = sk == close;
+                    let is_comma: bool = !at_end
+                        && bytes[sk] == 44 && seg_depth == 0;
+                    if at_end || is_comma {
+                        // Segment [seg_start, sk): exactly one
+                        // string span plus whitespace?
+                        let mut found: int = 0 - 1;
+                        let mut fi: int = 0;
+                        while fi < base
+                            && strs.start[fi] < seg_start {
+                            fi = fi + 1;
+                        }
+                        while fi < base
+                            && strs.start[fi] < sk {
+                            if strs.end[fi] <= sk {
+                                if found >= 0 {
+                                    found = 0 - 2;
+                                } else if found == 0 - 1 {
+                                    found = fi;
+                                }
+                            }
+                            fi = fi + 1;
+                        }
+                        if found >= 0 {
+                            let mut only_ws: bool = true;
+                            let mut wi: int = seg_start;
+                            while wi < sk {
+                                if wi < strs.start[found]
+                                    || wi >= strs.end[found] {
+                                    let wc: int = bytes[wi];
+                                    if wc != 32 && wc != 9
+                                        && wc != 10
+                                        && wc != 13 {
+                                        only_ws = false;
+                                    }
+                                }
+                                wi = wi + 1;
+                            }
+                            if only_ws {
+                                push(parts, strs.val[found]);
+                                push(idxs, found);
+                            }
+                        }
+                        seg_start = sk + 1;
+                    }
+                    if at_end { break; }
+                    if ssi < base && strs.start[ssi] == sk {
+                        sk = strs.end[ssi];
+                        ssi = ssi + 1;
+                        continue;
+                    }
+                    let sc2: int = bytes[sk];
+                    if sc2 == 40 || sc2 == 91 || sc2 == 123 {
+                        seg_depth = seg_depth + 1;
+                    }
+                    if sc2 == 41 || sc2 == 93 || sc2 == 125 {
+                        seg_depth = seg_depth - 1;
+                    }
+                    sk = sk + 1;
+                }
+                if len(parts) >= 2 {
+                    push(strs.val, join_strs(parts, "/"));
+                    push(strs.start, i);
+                    push(strs.end, close);
+                    push(strs.suppressed, false);
+                    let mut ii: int = 0;
+                    while ii < len(idxs) {
+                        strs.suppressed[idxs[ii]] = true;
+                        ii = ii + 1;
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    // Adjacent-literal concatenation chains (base strings).
+    let mut a: int = 0;
+    while a < base {
+        let mut joined: str = strs.val[a];
+        let mut b: int = a;
+        let mut chained: bool = false;
+        while b + 1 < base
+            && strs.start[b + 1] >= strs.end[b] {
+            // Between-text, whitespace removed, must be
+            // "", "+" or "/".
+            let mut mid: int = 0;
+            let mut mid_count: int = 0;
+            let mut mi: int = strs.end[b];
+            while mi < strs.start[b + 1] {
+                let mc: int = bytes[mi];
+                if mc != 32 && mc != 9 && mc != 10
+                    && mc != 13 {
+                    mid = mc;
+                    mid_count = mid_count + 1;
+                }
+                mi = mi + 1;
+            }
+            if mid_count == 0
+                || (mid_count == 1
+                    && (mid == 43 || mid == 47)) {
+                joined = joined + strs.val[b + 1];
+                b = b + 1;
+                chained = true;
+            } else { break; }
+        }
+        if chained {
+            push(strs.val, joined);
+            push(strs.start, strs.start[a]);
+            push(strs.end, strs.end[b]);
+            push(strs.suppressed, false);
+        }
+        a = a + 1;
+    }
+    return strs;
+}
+
+fn strip_chars(s: str, chars: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b && contains_sub(chars, s[a]) {
+        a = a + 1;
+    }
+    while b > a && contains_sub(chars, s[b - 1]) {
+        b = b - 1;
+    }
+    return substr(s, a, b - a);
+}
+
+fn scope_for_text(text: str) -> str {
+    // Longest matching scope prefix only: forge_lang/stdlib is
+    // the stdlib scope, not also the whole forge_lang scope.
+    let names: [str] = scope_names();
+    let mut best: str = "";
+    let mut best_len: int = 0;
+    let mut i: int = 0;
+    while i < len(names) {
+        let prefix: str = scope_prefix(names[i]);
+        if text == prefix || starts_with(text, prefix + "/") {
+            if len(prefix) > best_len {
+                best = names[i];
+                best_len = len(prefix);
+            }
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+fn string_deps(ctx: Ctx, value: str, globs: bool,
+               mut info0: Info) -> Info {
+    let mut info: Info = info0;
+    let names: [str] = fg_import_names(
+        value, str_bytes(value));
+    let mut i: int = 0;
+    while i < len(names) {
+        let mod: str = stdlib_module(ctx, names[i]);
+        if mod != "" { info.deps = add_unique(info.deps, mod); }
+        i = i + 1;
+    }
+    let text: str = strip_chars(trim_ws(value), "./");
+    if ends_with(text, ".fg") {
+        let mod2: str = stdlib_module(ctx, text);
+        if mod2 != "" { info.deps = add_unique(info.deps, mod2); }
+    }
+    if contains_sub(text, "/") && !contains_sub(text, "*") {
+        let mut first: str = text;
+        let mut k: int = 0;
+        while k < len(text) {
+            let c: str = text[k];
+            if c == " " || c == "\t" || c == "\n" || c == "\r" {
+                first = substr(text, 0, k);
+                k = len(text);
+            } else { k = k + 1; }
+        }
+        let candidate: str = strip_chars(first, "\"'(),;:");
+        if candidate != "" && exists_rel(ctx, candidate) {
+            info.deps = add_unique(info.deps, candidate);
+        }
+    }
+    if globs && (contains_sub(text, "*")
+        || text == "tests" || text == "forge_lang/stdlib"
+        || text == "examples" || text == "forge_lang") {
+        let scope: str = scope_for_text(text);
+        if scope != "" {
+            info.scopes = add_unique(info.scopes, scope);
+        }
+    }
+    return info;
+}
+
+fn glob_hint(text: str, bytes: [int]) -> bool {
+    let mut i: int = 0;
+    while i < len(bytes) {
+        let c: int = bytes[i];
+        if c == 111 && substr(text, i, 7) == "os.walk" {
+            return true;
+        }
+        if (b_alpha(c) || c == 95)
+            && !b_ident(b_at(bytes, i - 1)) {
+            let mut j: int = i;
+            while j < len(bytes) && b_ident(bytes[j]) {
+                j = j + 1;
+            }
+            let wlen: int = j - i;
+            if wlen == 4 || wlen == 7 || wlen == 8 {
+                let word: str = substr(text, i, wlen);
+                if word == "glob" || word == "listdir"
+                    || word == "scandir" || word == "iterdir" {
+                    return true;
+                }
+            }
+            i = j;
+        } else {
+            i = i + 1;
+        }
+    }
+    return false;
+}
+
+// ---- import / dotted-name scan (superset of the AST walk) ------
+
+struct Scan {
+    name: str;
+    next: int;
+}
+
+fn scan_ident(text: str, bytes: [int], start: int) -> Scan {
+    let mut i: int = start;
+    while i < len(bytes) && b_ident(bytes[i]) {
+        i = i + 1;
+    }
+    return Scan {
+        name: substr(text, start, i - start), next: i
+    };
+}
+
+fn skip_ws(bytes: [int], start: int) -> int {
+    let mut i: int = start;
+    while i < len(bytes) {
+        let c: int = bytes[i];
+        if c == 32 || c == 9 || c == 13 {
+            i = i + 1;
+        } else { break; }
+    }
+    return i;
+}
+
+struct Dotted {
+    parts: [str];
+    next: int;
+    dots: int;
+}
+
+// Parse [.]*ident(.ident)* at start (whitespace tolerated).
+fn scan_dotted(text: str, bytes: [int], start: int) -> Dotted {
+    let mut out: Dotted = Dotted { parts: [], next: start, dots: 0 };
+    let mut i: int = skip_ws(bytes, start);
+    while b_at(bytes, i) == 46 {
+        out.dots = out.dots + 1;
+        i = i + 1;
+    }
+    i = skip_ws(bytes, i);
+    if !b_alpha(b_at(bytes, i)) && char_at(text, i) != "_" {
+        out.next = i;
+        return out;
+    }
+    let first: Scan = scan_ident(text, bytes, i);
+    push(out.parts, first.name);
+    i = first.next;
+    while b_at(bytes, i) == 46
+        && (b_alpha(b_at(bytes, i + 1))
+            || b_at(bytes, i + 1) == 95) {
+        let part: Scan = scan_ident(text, bytes, i + 1);
+        push(out.parts, part.name);
+        i = part.next;
+    }
+    out.next = i;
+    return out;
+}
+
+fn note_forge_parts(ctx: Ctx, parts: [str],
+                    mut deps0: [str]) -> [str] {
+    // parts[0] == "forge_lang": add every existing prefix
+    // module (the AST version added only the full dotted path;
+    // prefixes are a superset).
+    let mut deps: [str] = deps0;
+    if len(parts) == 1 {
+        deps = add_unique(deps, "forge_lang/__init__.py");
+        return deps;
+    }
+    let mut rel: str = "forge_lang";
+    let mut i: int = 1;
+    while i < len(parts) {
+        rel = rel + "/" + parts[i];
+        let cand: str = rel + ".py";
+        if exists_rel(ctx, cand) {
+            deps = add_unique(deps, cand);
+        }
+        i = i + 1;
+    }
+    return deps;
+}
+
+// Names after `from <module> import`: idents separated by
+// commas/parens, `as` aliases skipped, until newline outside
+// parens or a semicolon. Returns the imported names.
+fn scan_import_names(text: str, bytes: [int], start: int) -> [str] {
+    let mut names: [str] = [];
+    let mut i: int = start;
+    let mut depth: int = 0;
+    let mut expect_name: bool = true;
+    while i < len(bytes) {
+        let c: int = bytes[i];
+        if c == 40 { depth = depth + 1; i = i + 1; }
+        else if c == 41 {
+            depth = depth - 1;
+            i = i + 1;
+            if depth <= 0 { return names; }
+        } else if c == 59 && depth == 0 { return names; }
+        else if c == 10 && depth == 0 { return names; }
+        else if b_alpha(c) || c == 95 {
+            let sc: Scan = scan_ident(text, bytes, i);
+            if sc.name == "as" {
+                expect_name = false;
+            } else if expect_name {
+                push(names, sc.name);
+                expect_name = false;
+            }
+            i = sc.next;
+        } else if c == 44 {
+            expect_name = true;
+            i = i + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    return names;
+}
+
+// Every forge_lang module a text can be seen to reference:
+// dotted names anywhere (code, strings, comments), plain
+// `import x` / `from x import y` where x is a forge_lang
+// module, and relative imports resolved inside forge_lang.
+fn forge_refs(ctx: Ctx, text: str, bytes: [int],
+              mut deps0: [str]) -> [str] {
+    let mut deps: [str] = deps0;
+    let mut i: int = 0;
+    while i < len(bytes) {
+        let c: int = bytes[i];
+        if (b_alpha(c) || c == 95)
+            && !b_ident(b_at(bytes, i - 1)) {
+            let sc: Scan = scan_ident(text, bytes, i);
+            if sc.name == "forge_lang" {
+                let mut parts: [str] = ["forge_lang"];
+                let mut j: int = sc.next;
+                while b_at(bytes, j) == 46
+                    && (b_alpha(b_at(bytes, j + 1))
+                        || b_at(bytes, j + 1) == 95) {
+                    let part: Scan = scan_ident(text, bytes, j + 1);
+                    push(parts, part.name);
+                    j = part.next;
+                }
+                deps = note_forge_parts(ctx, parts, deps);
+                i = j;
+            } else if sc.name == "from" {
+                let d: Dotted = scan_dotted(text, bytes, sc.next);
+                let mut j: int = skip_ws(bytes, d.next);
+                // Continuation lines: allow one newline before
+                // the `import` keyword (parenthesised forms).
+                if b_at(bytes, j) == 10 {
+                    j = skip_ws(bytes, j + 1);
+                }
+                let kw: Scan = scan_ident(text, bytes, j);
+                if kw.name == "import" {
+                    let names: [str] = scan_import_names(
+                        text, bytes, kw.next);
+                    let mut ni: int = 0;
+                    while ni < len(names) {
+                        if len(d.parts) > 0
+                            && d.parts[0] == "forge_lang" {
+                            let mut parts: [str] = d.parts;
+                            push(parts, names[ni]);
+                            deps = note_forge_parts(
+                                ctx, parts, deps);
+                        } else if d.dots > 0 {
+                            // Relative import inside a package;
+                            // resolve inside forge_lang (the
+                            // only package tests import from).
+                            let mut rel: str = "forge_lang";
+                            let mut pi: int = 0;
+                            while pi < len(d.parts) {
+                                rel = rel + "/" + d.parts[pi];
+                                pi = pi + 1;
+                            }
+                            if len(d.parts) > 0
+                                && exists_rel(ctx, rel + ".py") {
+                                deps = add_unique(
+                                    deps, rel + ".py");
+                            }
+                            let cand: str = rel + "/"
+                                + names[ni] + ".py";
+                            if exists_rel(ctx, cand) {
+                                deps = add_unique(deps, cand);
+                            }
+                        } else if len(d.parts) == 1 {
+                            let cand2: str = "forge_lang/"
+                                + d.parts[0] + ".py";
+                            if exists_rel(ctx, cand2) {
+                                deps = add_unique(deps, cand2);
+                            }
+                        }
+                        ni = ni + 1;
+                    }
+                }
+                i = sc.next;
+            } else if sc.name == "import" {
+                // Plain import list on this logical line.
+                let mut j: int = sc.next;
+                let mut depth: int = 0;
+                while j < len(bytes) {
+                    let ch: int = bytes[j];
+                    if ch == 40 { depth = depth + 1; j = j + 1; }
+                    else if ch == 41 {
+                        depth = depth - 1;
+                        j = j + 1;
+                    } else if (ch == 10 || ch == 59)
+                        && depth == 0 {
+                        break;
+                    } else if b_alpha(ch) || ch == 95 {
+                        let d2: Dotted = scan_dotted(text, bytes, j);
+                        if len(d2.parts) > 0
+                            && d2.parts[0] == "forge_lang" {
+                            deps = note_forge_parts(
+                                ctx, d2.parts, deps);
+                        } else if len(d2.parts) == 1 {
+                            let cand: str = "forge_lang/"
+                                + d2.parts[0] + ".py";
+                            if exists_rel(ctx, cand) {
+                                deps = add_unique(deps, cand);
+                            }
+                        }
+                        if d2.next > j { j = d2.next; }
+                        else { j = j + 1; }
+                    } else {
+                        j = j + 1;
+                    }
+                }
+                i = sc.next;
+            } else {
+                i = sc.next;
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    return deps;
+}
+
+// ---- path-like token backstop -----------------------------------
+
+fn is_token_char(c: int) -> bool {
+    return b_ident(c) || c == 46 || c == 47 || c == 42
+        || c == 45;
+}
+
+fn known_prefix(s: str) -> bool {
+    return starts_with(s, "forge_lang/")
+        || starts_with(s, "tests/") || starts_with(s, "examples/")
+        || starts_with(s, "docs/") || starts_with(s, "specs/")
+        || starts_with(s, "registry/") || starts_with(s, "web/")
+        || starts_with(s, "editors/") || starts_with(s, "skills/")
+        || starts_with(s, "validation/") || starts_with(s, "data/");
+}
+
+fn token_deps(ctx: Ctx, text: str, bytes: [int],
+              globs: bool,
+              mut info0: Info) -> Info {
+    let mut info: Info = info0;
+    let mut i: int = 0;
+    while i < len(bytes) {
+        if is_token_char(bytes[i]) {
+            let start: int = i;
+            while i < len(bytes)
+                && is_token_char(bytes[i]) {
+                i = i + 1;
+            }
+            let raw: str = substr(text, start, i - start);
+            let token: str = strip_chars(raw, ".-");
+            if token == "" { continue; }
+            if ends_with(token, ".fg") {
+                let mod: str = stdlib_module(ctx, token);
+                if mod != "" {
+                    info.deps = add_unique(info.deps, mod);
+                }
+            }
+            if ends_with(token, ".py")
+                && !contains_sub(token, "/") {
+                let cand: str = "forge_lang/" + token;
+                if exists_rel(ctx, cand) {
+                    info.deps = add_unique(info.deps, cand);
+                }
+                let cand2: str = "tests/" + token;
+                if exists_rel(ctx, cand2) {
+                    info.deps = add_unique(info.deps, cand2);
+                }
+            }
+            if contains_sub(token, "/") {
+                // The token and every known-prefix suffix of it
+                // (absolute paths, ./-prefixed paths, paths
+                // embedded in longer strings).
+                let mut k: int = 0;
+                while k < len(token) {
+                    if k == 0 || token[k - 1] == "/" {
+                        let suffix: str = substr(
+                            token, k, len(token) - k);
+                        if known_prefix(suffix) {
+                            if contains_sub(suffix, "*") {
+                                if globs {
+                                    let scope: str =
+                                        scope_for_text(suffix);
+                                    if scope != "" {
+                                        info.scopes = add_unique(
+                                            info.scopes, scope);
+                                    }
+                                }
+                            } else if exists_rel(ctx, suffix) {
+                                info.deps = add_unique(
+                                    info.deps, suffix);
+                            }
+                        }
+                    }
+                    k = k + 1;
+                }
+                if globs && token == "forge_lang/stdlib" {
+                    info.scopes = add_unique(
+                        info.scopes, "stdlib");
+                }
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    return info;
+}
+
+// ---- dependency extraction --------------------------------------
+
+fn extract_dependencies(ctx: Ctx, test_rel: str) -> Info {
+    let mut info: Info = new_info();
+    if !exists_rel(ctx, test_rel) { return info; }
+    let text: str = read_file(join_path(ctx.root, test_rel));
+    let bytes: [int] = read_bytes(join_path(ctx.root, test_rel));
+    let globs: bool = glob_hint(text, bytes);
+    // Embedded import "x.fg" anywhere.
+    let names: [str] = fg_import_names(text, bytes);
+    let mut i: int = 0;
+    while i < len(names) {
+        let mod: str = stdlib_module(ctx, names[i]);
+        if mod != "" { info.deps = add_unique(info.deps, mod); }
+        i = i + 1;
+    }
+    // Test-name stem -> stdlib module:
+    // test_crc32_v1.py -> crc32.fg
+    let base: str = path_base(test_rel);
+    if starts_with(base, "test_") && ends_with(base, ".py") {
+        let mut stem: str = substr(base, 5, len(base) - 8);
+        let mut cut: int = 0 - 1;
+        let mut k: int = 0;
+        while k + 2 < len(stem) {
+            if substr(stem, k, 2) == "_v" {
+                let mut all_digits: bool = true;
+                let mut m: int = k + 2;
+                while m < len(stem) {
+                    if !is_digit(stem[m]) {
+                        all_digits = false;
+                    }
+                    m = m + 1;
+                }
+                if all_digits && m > k + 2 { cut = k; }
+            }
+            k = k + 1;
+        }
+        if cut >= 0 { stem = substr(stem, 0, cut); }
+        let mod2: str = stdlib_module(ctx, stem + ".fg");
+        if mod2 != "" { info.deps = add_unique(info.deps, mod2); }
+    }
+    // forge_lang references (dotted/import/relative).
+    info.deps = forge_refs(ctx, text, bytes, info.deps);
+    // Quoted strings (+ join/concat reconstruction).
+    let strs: Strs = reconstruct_paths(
+        text, bytes, scan_strings(text, bytes));
+    let mut si: int = 0;
+    while si < len(strs.val) {
+        if !strs.suppressed[si] {
+            info = string_deps(ctx, strs.val[si], globs, info);
+        }
+        si = si + 1;
+    }
+    // Path-like tokens anywhere (comments included).
+    info = token_deps(ctx, text, bytes, globs, info);
+    info.deps = remove_str(info.deps, test_rel);
+    info = expand_fg_deps(ctx, info);
+    info.deps = sorted_copy(info.deps);
+    info.scopes = sorted_copy(info.scopes);
+    return info;
+}
+
+// forge_lang modules reachable by imports from core files.
+// A change to one of these can change compiler behaviour, so
+// changed-mode treats it like a core change. (Superset of the
+// old AST closure: relative imports count too.)
+fn core_import_closure(ctx: Ctx) -> [str] {
+    let dispatchers: [str] = [
+        "forge_lang/__init__.py", "forge_lang/cli.py",
+        "forge_lang/dispatch.py", "forge_lang/launcher.py"
+    ];
+    let core: [str] = core_files();
+    let mut seen: [str] = [];
+    let mut queue: [str] = [];
+    let mut i: int = 0;
+    while i < len(core) {
+        if starts_with(core[i], "forge_lang/")
+            && ends_with(core[i], ".py")
+            && !has_str(dispatchers, core[i]) {
+            push(queue, core[i]);
+        }
+        i = i + 1;
+    }
+    while len(queue) > 0 {
+        let rel: str = queue[len(queue) - 1];
+        let mut rest: [str] = [];
+        let mut qi: int = 0;
+        while qi < len(queue) - 1 {
+            push(rest, queue[qi]);
+            qi = qi + 1;
+        }
+        queue = rest;
+        if has_str(seen, rel) || !exists_rel(ctx, rel) {
+            continue;
+        }
+        push(seen, rel);
+        let text: str = read_file(join_path(ctx.root, rel));
+        let bytes: [int] = read_bytes(join_path(ctx.root, rel));
+        let no_deps: [str] = [];
+        let refs: [str] = forge_refs(ctx, text, bytes, no_deps);
+        let mut ri: int = 0;
+        while ri < len(refs) {
+            // Dispatchers lazily import per-subcommand tooling;
+            // never enter them from the closure (a change there
+            // is already a core-file change).
+            if !has_str(seen, refs[ri])
+                && !has_str(dispatchers, refs[ri]) {
+                push(queue, refs[ri]);
+            }
+            ri = ri + 1;
+        }
+    }
+    return seen;
+}
+
+// ---- fingerprints ------------------------------------------------
+
+fn file_segment(ctx: Ctx, rel: str) -> str {
+    // sha256(rel \0 contents \0), "<missing>" for absent files
+    // (the old _hash_file byte layout, as a segment digest).
+    let mut data: [int] = [];
+    data = push_str(data, rel);
+    push(data, 0);
+    if exists_rel(ctx, rel) {
+        data = push_bytes(
+            data, read_bytes(join_path(ctx.root, rel)));
+    } else {
+        data = push_str(data, "<missing>");
+    }
+    push(data, 0);
+    return sha256_hex(data);
+}
+
+fn core_fingerprint(ctx: Ctx) -> str {
+    // Exact old byte construction over CORE_FILES.
+    let core: [str] = core_files();
+    let mut data: [int] = [];
+    let mut i: int = 0;
+    while i < len(core) {
+        data = push_str(data, core[i]);
+        push(data, 0);
+        if exists_rel(ctx, core[i]) {
+            data = push_bytes(
+                data, read_bytes(join_path(ctx.root, core[i])));
+        } else {
+            data = push_str(data, "<missing>");
+        }
+        push(data, 0);
+        i = i + 1;
+    }
+    return sha256_hex(data);
+}
+
+fn scope_files(ctx: Ctx, scope: str) -> [str] {
+    let prefix: str = scope_prefix(scope);
+    let mut out: [str] = [];
+    let mut stack: [str] = [prefix];
+    while len(stack) > 0 {
+        let dir: str = stack[len(stack) - 1];
+        let mut rest: [str] = [];
+        let mut qi: int = 0;
+        while qi < len(stack) - 1 {
+            push(rest, stack[qi]);
+            qi = qi + 1;
+        }
+        stack = rest;
+        let abs_dir: str = join_path(ctx.root, dir);
+        if is_dir(abs_dir) {
+            let names: [str] = readdir(abs_dir);
+            let mut i: int = 0;
+            while i < len(names) {
+                let rel: str = dir + "/" + names[i];
+                let abs: str = join_path(ctx.root, rel);
+                if is_dir(abs) {
+                    if names[i] != "__pycache__" {
+                        push(stack, rel);
+                    }
+                } else if file_exists(abs) {
+                    push(out, rel);
+                }
+                i = i + 1;
+            }
+        }
+    }
+    return sort_strs(out);
+}
+
+fn scope_digest(ctx: Ctx, scope: str) -> str {
+    let files: [str] = scope_files(ctx, scope);
+    let mut data: [int] = [];
+    data = push_str(data, "scope:" + scope);
+    push(data, 0);
+    let mut i: int = 0;
+    while i < len(files) {
+        data = push_str(data, file_segment(ctx, files[i]));
+        i = i + 1;
+    }
+    return sha256_hex(data);
+}
+
+// Fingerprint v2: segment digests of the test, its sorted
+// deps, its scope digests, and (conservatively always, from
+// plan_tests) the core fingerprint. scope_digests is a
+// precomputed name->digest map (parallel arrays) so a scope
+// is hashed once per plan, not once per test.
+fn test_fingerprint(ctx: Ctx, test_rel: str, info: Info,
+                    core_fp: str, invokes_core: bool,
+                    sd_names: [str], sd_vals: [str]) -> str {
+    let mut data: [int] = [];
+    data = push_str(data, "selective-fingerprint-v2");
+    push(data, 0);
+    data = push_str(data, file_segment(ctx, test_rel));
+    let deps: [str] = sorted_copy(info.deps);
+    let mut i: int = 0;
+    while i < len(deps) {
+        data = push_str(data, file_segment(ctx, deps[i]));
+        i = i + 1;
+    }
+    let scopes: [str] = sorted_copy(info.scopes);
+    let mut si: int = 0;
+    while si < len(scopes) {
+        let mut digest: str = "";
+        let mut k: int = 0;
+        while k < len(sd_names) {
+            if sd_names[k] == scopes[si] { digest = sd_vals[k]; }
+            k = k + 1;
+        }
+        if digest == "" {
+            digest = scope_digest(ctx, scopes[si]);
+        }
+        data = push_str(data, "scope:" + scopes[si] + ":"
+                        + digest);
+        si = si + 1;
+    }
+    if invokes_core {
+        data = push_str(data, "core:" + core_fp);
+    }
+    return sha256_hex(data);
+}
+
+// ---- pass cache ---------------------------------------------------
+
+struct Map {
+    key: [str];
+    val: [str];
+}
+
+fn new_map() -> Map {
+    return Map { key: [], val: [] };
+}
+
+fn map_lookup(m: Map, key: str) -> str {
+    let mut i: int = 0;
+    while i < len(m.key) {
+        if m.key[i] == key { return m.val[i]; }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn default_cache_path(ctx: Ctx) -> str {
+    if ctx.cache_env != "" { return ctx.cache_env; }
+    return join_path(ctx.home,
+                     ".cache/qasida/selective-tests.json");
+}
+
+fn load_cache(ctx: Ctx, cache_path: str) -> Map {
+    // Passing fingerprints for this repo; empty on any problem
+    // (missing/corrupt/foreign-version cache runs more).
+    let mut out: Map = new_map();
+    if !file_exists(cache_path) || is_dir(cache_path) {
+        return out;
+    }
+    let text: str = read_file(cache_path);
+    if !json_valid(text) { return out; }
+    let top: Fields = j_fields(text);
+    if !top.ok { return out; }
+    let vi: int = field_at(top, "version");
+    if vi >= 0 && top.raw[vi] != "1" && top.raw[vi] != "2" {
+        return out;
+    }
+    let ri: int = field_at(top, "roots");
+    if ri < 0 { return out; }
+    let roots: Fields = j_fields(top.raw[ri]);
+    if !roots.ok { return out; }
+    let ei: int = field_at(roots, ctx.root_real);
+    if ei < 0 { return out; }
+    let entry: Fields = j_fields(roots.raw[ei]);
+    if !entry.ok { return out; }
+    let ti: int = field_at(entry, "tests");
+    if ti < 0 { return out; }
+    let tests: Fields = j_fields(entry.raw[ti]);
+    if !tests.ok { return out; }
+    let mut i: int = 0;
+    while i < len(tests.key) {
+        let item: Fields = j_fields(tests.raw[i]);
+        if item.ok {
+            let fi: int = field_at(item, "fingerprint");
+            if fi >= 0 && item.is_str[fi] {
+                push(out.key, tests.key[i]);
+                push(out.val, item.text[fi]);
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn indent_raw(raw: str, pad: str) -> str {
+    // Re-indent a preserved raw JSON span under pad.
+    let lines: [str] = split(raw, "\n");
+    if len(lines) <= 1 { return raw; }
+    let mut out: str = lines[0];
+    let mut i: int = 1;
+    while i < len(lines) {
+        out = out + "\n" + pad + trim_ws(lines[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+// Merge passing fingerprints into the cache file (version 2).
+// Entries not in updates are kept; an update with an empty
+// value removes the entry (a failed test). Returns "" on
+// success, else an error message.
+fn save_cache(ctx: Ctx, cache_path: str, updates: Map) -> str {
+    let mut top: Fields = Fields {
+        ok: false, key: [], raw: [], is_str: [], text: []
+    };
+    if file_exists(cache_path) && !is_dir(cache_path) {
+        let text: str = read_file(cache_path);
+        if json_valid(text) { top = j_fields(text); }
+    }
+    let mut roots: Fields = Fields {
+        ok: false, key: [], raw: [], is_str: [], text: []
+    };
+    if top.ok {
+        let ri: int = field_at(top, "roots");
+        if ri >= 0 { roots = j_fields(top.raw[ri]); }
+    }
+    let mut entry: Fields = Fields {
+        ok: false, key: [], raw: [], is_str: [], text: []
+    };
+    if roots.ok {
+        let ei: int = field_at(roots, ctx.root_real);
+        if ei >= 0 { entry = j_fields(roots.raw[ei]); }
+    }
+    let mut tests: Fields = Fields {
+        ok: false, key: [], raw: [], is_str: [], text: []
+    };
+    if entry.ok {
+        let ti: int = field_at(entry, "tests");
+        if ti >= 0 { tests = j_fields(entry.raw[ti]); }
+    }
+    // Final test entries: preserved raw, minus updates/deletes.
+    let mut final_keys: [str] = [];
+    let mut final_raw: [str] = [];
+    if tests.ok {
+        let mut i: int = 0;
+        while i < len(tests.key) {
+            if !has_str(updates.key, tests.key[i]) {
+                push(final_keys, tests.key[i]);
+                push(final_raw, tests.raw[i]);
+            }
+            i = i + 1;
+        }
+    }
+    let mut ui: int = 0;
+    while ui < len(updates.key) {
+        if updates.val[ui] != "" {
+            push(final_keys, updates.key[ui]);
+            push(final_raw,
+                 "{\"fingerprint\": "
+                 + json_quote(updates.val[ui])
+                 + ", \"passed_at\": " + itoa(ctx.now) + "}");
+        }
+        ui = ui + 1;
+    }
+    // Sort final entries by key.
+    let order: [str] = sort_strs(final_keys);
+    let mut tests_json: str = "{";
+    let mut oi: int = 0;
+    while oi < len(order) {
+        let mut raw: str = "";
+        let mut k: int = 0;
+        while k < len(final_keys) {
+            if final_keys[k] == order[oi] { raw = final_raw[k]; }
+            k = k + 1;
+        }
+        if oi > 0 { tests_json = tests_json + ","; }
+        tests_json = tests_json + "\n     "
+            + json_quote(order[oi]) + ": "
+            + indent_raw(raw, "     ");
+        oi = oi + 1;
+    }
+    if len(order) > 0 { tests_json = tests_json + "\n    "; }
+    tests_json = tests_json + "}";
+    // Our root entry: preserved other fields + tests.
+    let mut entry_json: str = "{";
+    let mut wrote: bool = false;
+    if entry.ok {
+        let mut i2: int = 0;
+        while i2 < len(entry.key) {
+            if entry.key[i2] != "tests" {
+                if wrote { entry_json = entry_json + ","; }
+                entry_json = entry_json + "\n    "
+                    + json_quote(entry.key[i2]) + ": "
+                    + indent_raw(entry.raw[i2], "    ");
+                wrote = true;
+            }
+            i2 = i2 + 1;
+        }
+    }
+    if wrote { entry_json = entry_json + ","; }
+    entry_json = entry_json + "\n    \"tests\": " + tests_json
+        + "\n   }";
+    // Roots: preserved other roots + ours, sorted.
+    let mut root_keys: [str] = [];
+    let mut root_raw: [str] = [];
+    if roots.ok {
+        let mut i3: int = 0;
+        while i3 < len(roots.key) {
+            if roots.key[i3] != ctx.root_real {
+                push(root_keys, roots.key[i3]);
+                push(root_raw, roots.raw[i3]);
+            }
+            i3 = i3 + 1;
+        }
+    }
+    push(root_keys, ctx.root_real);
+    push(root_raw, entry_json);
+    let root_order: [str] = sort_strs(root_keys);
+    let mut roots_json: str = "{";
+    let mut roi: int = 0;
+    while roi < len(root_order) {
+        let mut raw2: str = "";
+        let mut k2: int = 0;
+        while k2 < len(root_keys) {
+            if root_keys[k2] == root_order[roi] {
+                raw2 = root_raw[k2];
+            }
+            k2 = k2 + 1;
+        }
+        if roi > 0 { roots_json = roots_json + ","; }
+        roots_json = roots_json + "\n   "
+            + json_quote(root_order[roi]) + ": "
+            + indent_raw(raw2, "   ");
+        roi = roi + 1;
+    }
+    roots_json = roots_json + "\n  }";
+    // Top level: preserved other keys + roots + version 2.
+    let mut out: str = "{";
+    let mut wrote_top: bool = false;
+    if top.ok {
+        let mut i4: int = 0;
+        while i4 < len(top.key) {
+            if top.key[i4] != "roots"
+                && top.key[i4] != "version" {
+                if wrote_top { out = out + ","; }
+                out = out + "\n " + json_quote(top.key[i4])
+                    + ": " + indent_raw(top.raw[i4], " ");
+                wrote_top = true;
+            }
+            i4 = i4 + 1;
+        }
+    }
+    if wrote_top { out = out + ","; }
+    out = out + "\n \"roots\": " + roots_json
+        + ",\n \"version\": 2\n}";
+    let parent: str = path_dir(cache_path);
+    if parent != "" && !mkdir_p(parent) {
+        return "could not create cache directory " + parent;
+    }
+    let tmp: str = cache_path + ".tmp";
+    if !write_file(tmp, out) {
+        return "could not write " + tmp;
+    }
+    if !rename(tmp, cache_path) {
+        return "could not rename " + tmp + " to " + cache_path;
+    }
+    return "";
+}
+
+// ---- fnmatch ------------------------------------------------------
+
+struct Pat {
+    kind: [int];  // 0 literal, 1 star, 2 any, 3 class
+    ch: [str];
+    spec: [str];
+    neg: [bool];
+}
+
+fn parse_pattern(pat: str) -> Pat {
+    let mut out: Pat = Pat {
+        kind: [], ch: [], spec: [], neg: []
+    };
+    let mut i: int = 0;
+    while i < len(pat) {
+        let c: str = pat[i];
+        if c == "*" {
+            push(out.kind, 1);
+            push(out.ch, "");
+            push(out.spec, "");
+            push(out.neg, false);
+            i = i + 1;
+        } else if c == "?" {
+            push(out.kind, 2);
+            push(out.ch, "");
+            push(out.spec, "");
+            push(out.neg, false);
+            i = i + 1;
+        } else if c == "[" {
+            let mut j: int = i + 1;
+            let mut neg: bool = false;
+            if char_at(pat, j) == "!" {
+                neg = true;
+                j = j + 1;
+            }
+            if char_at(pat, j) == "]" { j = j + 1; }
+            while j < len(pat) && pat[j] != "]" {
+                j = j + 1;
+            }
+            if j >= len(pat) {
+                push(out.kind, 0);
+                push(out.ch, "[");
+                push(out.spec, "");
+                push(out.neg, false);
+                i = i + 1;
+            } else {
+                let mut spec_start: int = i + 1;
+                if neg { spec_start = i + 2; }
+                push(out.kind, 3);
+                push(out.ch, "");
+                push(out.spec, substr(pat, spec_start,
+                                      j - spec_start));
+                push(out.neg, neg);
+                i = j + 1;
+            }
+        } else {
+            push(out.kind, 0);
+            push(out.ch, c);
+            push(out.spec, "");
+            push(out.neg, false);
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn class_match(spec: str, neg: bool, c: str) -> bool {
+    let mut hit: bool = false;
+    let mut i: int = 0;
+    while i < len(spec) {
+        if i + 2 < len(spec) && spec[i + 1] == "-" {
+            let lo: str = spec[i];
+            let hi: str = spec[i + 2];
+            if str_compare(c, lo) >= 0
+                && str_compare(c, hi) <= 0 {
+                hit = true;
+            }
+            i = i + 3;
+        } else {
+            if spec[i] == c { hit = true; }
+            i = i + 1;
+        }
+    }
+    if neg { return !hit; }
+    return hit;
+}
+
+fn fnmatch(pat: str, s: str) -> bool {
+    let p: Pat = parse_pattern(pat);
+    let mut dp: [bool] = [];
+    let mut i: int = 0;
+    while i <= len(s) {
+        push(dp, i == 0);
+        i = i + 1;
+    }
+    let mut pi: int = 0;
+    while pi < len(p.kind) {
+        let mut next: [bool] = [];
+        let mut j: int = 0;
+        while j <= len(s) {
+            push(next, false);
+            j = j + 1;
+        }
+        if p.kind[pi] == 1 {
+            let mut seen: bool = false;
+            let mut k: int = 0;
+            while k <= len(s) {
+                if dp[k] { seen = true; }
+                next[k] = seen;
+                k = k + 1;
+            }
+        } else {
+            let mut k2: int = 1;
+            while k2 <= len(s) {
+                if dp[k2 - 1] {
+                    let c: str = s[k2 - 1];
+                    if p.kind[pi] == 2 { next[k2] = true; }
+                    else if p.kind[pi] == 0
+                        && p.ch[pi] == c {
+                        next[k2] = true;
+                    } else if p.kind[pi] == 3
+                        && class_match(p.spec[pi], p.neg[pi], c) {
+                        next[k2] = true;
+                    }
+                }
+                k2 = k2 + 1;
+            }
+        }
+        dp = next;
+        pi = pi + 1;
+    }
+    return dp[len(s)];
+}
+
+fn matches_patterns(test_rel: str, patterns: [str]) -> bool {
+    if len(patterns) == 0 { return true; }
+    let name: str = path_base(test_rel);
+    let mut i: int = 0;
+    while i < len(patterns) {
+        let pattern: str = patterns[i];
+        if fnmatch(pattern, name) || fnmatch(pattern, test_rel)
+            || contains_sub(name, pattern)
+            || contains_sub(test_rel, pattern) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// ---- plan ----------------------------------------------------------
+
+struct Plan {
+    test: [str];
+    action: [str];
+    reason: [str];
+    fingerprint: [str];
+    has_fp: [bool];
+}
+
+fn new_plan() -> Plan {
+    return Plan {
+        test: [], action: [], reason: [], fingerprint: [],
+        has_fp: []
+    };
+}
+
+fn plan_push(mut plan0: Plan, test: str, action: str,
+             reason: str, fingerprint: str, has_fp: bool)
+        -> Plan {
+    let mut plan: Plan = plan0;
+    push(plan.test, test);
+    push(plan.action, action);
+    push(plan.reason, reason);
+    push(plan.fingerprint, fingerprint);
+    push(plan.has_fp, has_fp);
+    return plan;
+}
+
+fn normalise_changed(ctx: Ctx, changed: [str]) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(changed) {
+        let mut path: str = trim_ws(changed[i]);
+        if starts_with(path, "/") {
+            if starts_with(path, ctx.root_real + "/") {
+                path = substr(path, len(ctx.root_real) + 1,
+                              len(path) - len(ctx.root_real) - 1);
+            } else if path == ctx.root_real {
+                path = ".";
+            }
+            // Other absolute paths stay absolute and force all
+            // as unknown/unmappable (run more, never less).
+        }
+        while starts_with(path, "./") {
+            path = substr(path, 2, len(path) - 2);
+        }
+        push(out, path);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn changed_forces_all(ctx: Ctx, changed: [str],
+                      closure: [str]) -> str {
+    let core: [str] = core_files();
+    let mut i: int = 0;
+    while i < len(changed) {
+        let rel: str = changed[i];
+        if has_str(core, rel) || has_str(closure, rel) {
+            return "core file changed: " + rel;
+        }
+        if starts_with(rel, ".github/workflows/") {
+            return "CI file changed: " + rel;
+        }
+        if starts_with(rel, "forge_lang/runtime/") {
+            return "native runtime changed: " + rel;
+        }
+        if starts_with(rel, "forge_lang/stdlib/")
+            && ends_with(rel, ".fg") {
+            i = i + 1;
+            continue;
+        }
+        if starts_with(rel, "forge_lang/")
+            && ends_with(rel, ".py") {
+            i = i + 1;
+            continue;
+        }
+        if starts_with(rel, "tests/test_")
+            && ends_with(rel, ".py") {
+            i = i + 1;
+            continue;
+        }
+        if starts_with(rel, "examples/")
+            && exists_rel(ctx, rel) {
+            i = i + 1;
+            continue;
+        }
+        return "unknown/unmappable changed path: " + rel;
+    }
+    return "";
+}
+
+fn scope_hit(scopes: [str], changed: [str]) -> str {
+    let mut i: int = 0;
+    while i < len(scopes) {
+        let prefix: str = scope_prefix(scopes[i]) + "/";
+        let mut k: int = 0;
+        while k < len(changed) {
+            if starts_with(changed[k], prefix) {
+                return scopes[i];
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn plan_tests(ctx: Ctx, patterns: [str], changed_mode: bool,
+              changed_in: [str], cache: Map) -> Plan {
+    let all: [str] = discover_tests(ctx);
+    let mut tests: [str] = [];
+    let mut i: int = 0;
+    while i < len(all) {
+        if matches_patterns(all[i], patterns) {
+            push(tests, all[i]);
+        }
+        i = i + 1;
+    }
+    let mut plan: Plan = new_plan();
+    if changed_mode {
+        let changed: [str] = normalise_changed(ctx, changed_in);
+        let force: str = changed_forces_all(
+            ctx, changed, core_import_closure(ctx));
+        let mut ti: int = 0;
+        while ti < len(tests) {
+            let test_rel: str = tests[ti];
+            if force != "" {
+                plan = plan_push(plan, test_rel, "run", force,
+                                 "", false);
+            } else {
+                let info: Info = extract_dependencies(
+                    ctx, test_rel);
+                let mut hit: [str] = [];
+                let mut ci: int = 0;
+                while ci < len(changed) {
+                    if changed[ci] == test_rel
+                        || has_str(info.deps, changed[ci]) {
+                        hit = add_unique(hit, changed[ci]);
+                    }
+                    ci = ci + 1;
+                }
+                let scope: str = scope_hit(info.scopes, changed);
+                if len(hit) > 0 {
+                    plan = plan_push(
+                        plan, test_rel, "run",
+                        "affected by "
+                        + join_strs(sort_strs(hit), ", "),
+                        "", false);
+                } else if scope != "" {
+                    plan = plan_push(
+                        plan, test_rel, "run",
+                        "globs " + scope
+                        + "/ scope, changed there",
+                        "", false);
+                } else {
+                    plan = plan_push(
+                        plan, test_rel, "skip",
+                        "not affected by changed paths",
+                        "", false);
+                }
+            }
+            ti = ti + 1;
+        }
+        return plan;
+    }
+    let core_fp: str = core_fingerprint(ctx);
+    let mut sd_names: [str] = [];
+    let mut sd_vals: [str] = [];
+    let mut ti2: int = 0;
+    while ti2 < len(tests) {
+        let test_rel2: str = tests[ti2];
+        let info2: Info = extract_dependencies(ctx, test_rel2);
+        let mut si: int = 0;
+        while si < len(info2.scopes) {
+            if !has_str(sd_names, info2.scopes[si]) {
+                push(sd_names, info2.scopes[si]);
+                push(sd_vals, scope_digest(ctx, info2.scopes[si]));
+            }
+            si = si + 1;
+        }
+        let fingerprint: str = test_fingerprint(
+            ctx, test_rel2, info2, core_fp, true,
+            sd_names, sd_vals);
+        let cached: str = map_lookup(cache, test_rel2);
+        if cached != "" && cached == fingerprint {
+            plan = plan_push(plan, test_rel2, "skip",
+                             "unchanged cached pass",
+                             fingerprint, true);
+        } else if cached == "" {
+            plan = plan_push(plan, test_rel2, "run",
+                             "no cached pass",
+                             fingerprint, true);
+        } else {
+            plan = plan_push(plan, test_rel2, "run",
+                             "fingerprint changed",
+                             fingerprint, true);
+        }
+        ti2 = ti2 + 1;
+    }
+    return plan;
+}
+
+fn format_plan(plan: Plan) -> str {
+    let mut out: str = "";
+    let mut ran: int = 0;
+    let mut i: int = 0;
+    while i < len(plan.test) {
+        let mut verb: str = "SKIP";
+        if plan.action[i] == "run" {
+            verb = "RUN ";
+            ran = ran + 1;
+        }
+        if i > 0 { out = out + "\n"; }
+        out = out + verb + " " + plan.test[i] + " ("
+            + plan.reason[i] + ")";
+        i = i + 1;
+    }
+    if len(plan.test) > 0 { out = out + "\n"; }
+    out = out + "selective plan: " + itoa(ran) + " run, "
+        + itoa(len(plan.test) - ran) + " skipped";
+    return out;
+}
+
+fn plan_json(plan: Plan, statuses: [str], key: str) -> str {
+    // json.dumps(..., indent=1, sort_keys=True) shape.
+    if len(plan.test) == 0 {
+        return "{\n \"" + key + "\": []\n}";
+    }
+    let mut out: str = "{\n \"" + key + "\": [";
+    let mut i: int = 0;
+    while i < len(plan.test) {
+        if i > 0 { out = out + ","; }
+        out = out + "\n  {\n   \"action\": "
+            + json_quote(plan.action[i]);
+        if plan.has_fp[i] {
+            out = out + ",\n   \"fingerprint\": "
+                + json_quote(plan.fingerprint[i]);
+        }
+        out = out + ",\n   \"reason\": "
+            + json_quote(plan.reason[i]);
+        if len(statuses) > 0 {
+            out = out + ",\n   \"status\": "
+                + json_quote(statuses[i]);
+        }
+        out = out + ",\n   \"test\": " + json_quote(plan.test[i])
+            + "\n  }";
+        i = i + 1;
+    }
+    out = out + "\n ]\n}";
+    return out;
+}
+
+// ---- run -----------------------------------------------------------
+
+struct RunOut {
+    code: int;
+    statuses: [str];
+}
+
+fn rstrip_newlines(s: str) -> str {
+    let mut end: int = len(s);
+    while end > 0 && s[end - 1] == "\n" {
+        end = end - 1;
+    }
+    return substr(s, 0, end);
+}
+
+fn run_plan(ctx: Ctx, plan: Plan, cache_path: str,
+            timeout: str, quiet: bool) -> RunOut {
+    let mut statuses: [str] = [];
+    let mut updates: Map = new_map();
+    let mut failures: int = 0;
+    let mut core_fp: str = "";
+    let mut sd_names: [str] = [];
+    let mut sd_vals: [str] = [];
+    let out_file: str = ctx.tmp + ".out";
+    let mut i: int = 0;
+    while i < len(plan.test) {
+        let test_rel: str = plan.test[i];
+        if plan.action[i] == "skip" {
+            push(statuses, "skipped");
+            if !quiet {
+                println("SKIP " + test_rel + " ("
+                        + plan.reason[i] + ")");
+            }
+            i = i + 1;
+            continue;
+        }
+        let mut cmd: str = "cd " + shell_quote(ctx.root)
+            + " && ";
+        if timeout != "" {
+            cmd = cmd + "timeout -k 5 " + timeout + " ";
+        }
+        cmd = cmd + shell_quote(ctx.python) + " "
+            + shell_quote(join_path(ctx.root, test_rel))
+            + " > " + shell_quote(out_file) + " 2>&1";
+        let rc: int = run_command(cmd);
+        let mut status: str = "failed";
+        if rc == 0 { status = "passed"; }
+        if timeout != "" && rc == 124 { status = "timeout"; }
+        let mut output: str = "";
+        if file_exists(out_file) && !is_dir(out_file) {
+            output = read_file(out_file);
+        }
+        if status == "timeout" {
+            output = output + "\n(timed out after " + timeout
+                + "s)";
+        }
+        push(statuses, status);
+        if status == "passed" {
+            let mut fingerprint: str = plan.fingerprint[i];
+            if !plan.has_fp[i] {
+                if core_fp == "" {
+                    core_fp = core_fingerprint(ctx);
+                }
+                let info: Info = extract_dependencies(
+                    ctx, test_rel);
+                let mut si: int = 0;
+                while si < len(info.scopes) {
+                    if !has_str(sd_names, info.scopes[si]) {
+                        push(sd_names, info.scopes[si]);
+                        push(sd_vals, scope_digest(
+                            ctx, info.scopes[si]));
+                    }
+                    si = si + 1;
+                }
+                fingerprint = test_fingerprint(
+                    ctx, test_rel, info, core_fp, true,
+                    sd_names, sd_vals);
+            }
+            push(updates.key, test_rel);
+            push(updates.val, fingerprint);
+            if !quiet {
+                println("PASS " + test_rel + " ("
+                        + plan.reason[i] + ")");
+            }
+        } else {
+            failures = failures + 1;
+            push(updates.key, test_rel);
+            push(updates.val, "");
+            if !quiet {
+                println("FAIL " + test_rel + " ("
+                        + plan.reason[i] + ")");
+                if trim_ws(output) != "" {
+                    println(rstrip_newlines(output));
+                }
+            }
+        }
+        i = i + 1;
+    }
+    if len(updates.key) > 0 {
+        let err: str = save_cache(ctx, cache_path, updates);
+        if err != "" && !quiet {
+            println("warning: could not write test cache: "
+                    + err);
+        }
+    }
+    let mut ran: int = 0;
+    let mut k: int = 0;
+    while k < len(statuses) {
+        if statuses[k] != "skipped" { ran = ran + 1; }
+        k = k + 1;
+    }
+    if !quiet {
+        println("selective: " + itoa(ran) + " run, "
+                + itoa(len(statuses) - ran) + " skipped, "
+                + itoa(failures) + " failed");
+    }
+    let mut code: int = 0;
+    if failures > 0 { code = 1; }
+    return RunOut { code: code, statuses: statuses };
+}
+
+fn selective_main(ctx: Ctx, patterns: [str],
+                  changed_mode: bool, changed: [str],
+                  list_only: bool, as_json: bool,
+                  cache_path_in: str, timeout: str) -> int {
+    let mut cache_path: str = cache_path_in;
+    if cache_path == "" {
+        cache_path = default_cache_path(ctx);
+    }
+    let mut cache: Map = new_map();
+    if !changed_mode {
+        cache = load_cache(ctx, cache_path);
+    }
+    let plan: Plan = plan_tests(ctx, patterns, changed_mode,
+                                changed, cache);
+    if list_only {
+        if as_json {
+            let empty: [str] = [];
+            println(plan_json(plan, empty, "plan"));
+        } else {
+            println(format_plan(plan));
+        }
+        return 0;
+    }
+    let run: RunOut = run_plan(ctx, plan, cache_path, timeout,
+                               as_json);
+    if as_json {
+        println(plan_json(plan, run.statuses, "results"));
+    }
+    return run.code;
+}
+
+// ---- internal argv ---------------------------------------------------
+
+fn arg_at(argv: [str], i: int) -> str {
+    if i < 0 || i >= len(argv) { return ""; }
+    return argv[i];
+}
+
+fn str_list_json(xs: [str]) -> str {
+    let mut out: str = "[";
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i > 0 { out = out + ", "; }
+        out = out + json_quote(xs[i]);
+        i = i + 1;
+    }
+    return out + "]";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut ctx: Ctx = new_ctx();
+    let mut cmd: str = "";
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if a == "--cmd" && i + 1 < len(argv) {
+            cmd = argv[i + 1];
+            i = i + 2;
+            break;
+        } else if a == "--root" && i + 1 < len(argv) {
+            ctx.root = argv[i + 1];
+            i = i + 2;
+        } else if a == "--root-real" && i + 1 < len(argv) {
+            ctx.root_real = argv[i + 1];
+            i = i + 2;
+        } else if a == "--home" && i + 1 < len(argv) {
+            ctx.home = argv[i + 1];
+            i = i + 2;
+        } else if a == "--cache-env" && i + 1 < len(argv) {
+            ctx.cache_env = argv[i + 1];
+            i = i + 2;
+        } else if a == "--python" && i + 1 < len(argv) {
+            ctx.python = argv[i + 1];
+            i = i + 2;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            ctx.tmp = argv[i + 1];
+            i = i + 2;
+        } else if a == "--now" && i + 1 < len(argv) {
+            ctx.now = parse_int(argv[i + 1]);
+            i = i + 2;
+        } else {
+            eprintln("usage: selective --root R --root-real RR "
+                     + "--home H --cache-env E --python PY "
+                     + "--tmp PREFIX --now N --cmd CMD ...");
+            return 2;
+        }
+    }
+    if ctx.root == "" { ctx.root = "."; }
+    if ctx.root_real == "" { ctx.root_real = ctx.root; }
+    if ctx.tmp == "" { ctx.tmp = "/tmp/qasida-selective"; }
+    if cmd == "default-cache-path" {
+        println(default_cache_path(ctx));
+        return 0;
+    }
+    if cmd == "core-fingerprint" {
+        println(core_fingerprint(ctx));
+        return 0;
+    }
+    if cmd == "extract" {
+        // --test REL
+        let info: Info = extract_dependencies(
+            ctx, arg_at(argv, i + 1));
+        println("{\"deps\": " + str_list_json(info.deps)
+                + ", \"invokes_core\": true, \"scopes\": "
+                + str_list_json(info.scopes) + "}");
+        return 0;
+    }
+    if cmd == "load-cache" {
+        // --cache PATH
+        let cache: Map = load_cache(ctx, arg_at(argv, i + 1));
+        let mut out: str = "{";
+        let mut k: int = 0;
+        while k < len(cache.key) {
+            if k > 0 { out = out + ", "; }
+            out = out + json_quote(cache.key[k]) + ": "
+                + json_quote(cache.val[k]);
+            k = k + 1;
+        }
+        println(out + "}");
+        return 0;
+    }
+    if cmd == "save-cache" {
+        // --cache PATH --n N (KEY VALUE)*  (empty VALUE deletes)
+        let cache_path: str = arg_at(argv, i + 1);
+        let n: int = parse_int(arg_at(argv, i + 3));
+        let mut updates: Map = new_map();
+        let mut k2: int = 0;
+        while k2 < n {
+            push(updates.key, arg_at(argv, i + 4 + k2 * 2));
+            push(updates.val, arg_at(argv, i + 5 + k2 * 2));
+            k2 = k2 + 1;
+        }
+        let err: str = save_cache(ctx, cache_path, updates);
+        if err != "" {
+            eprintln(err);
+            return 1;
+        }
+        return 0;
+    }
+    if cmd == "test-fingerprint" {
+        // --test T --core-fp F --ndeps N DEPS --nscopes M
+        // SCOPES --invokes 0|1
+        let test_rel: str = arg_at(argv, i + 1);
+        let core_fp: str = arg_at(argv, i + 3);
+        let ndeps: int = parse_int(arg_at(argv, i + 5));
+        let mut info2: Info = new_info();
+        let mut k3: int = 0;
+        while k3 < ndeps {
+            push(info2.deps, arg_at(argv, i + 6 + k3));
+            k3 = k3 + 1;
+        }
+        let scopes_at: int = i + 6 + ndeps;
+        let nscopes: int = parse_int(arg_at(argv, scopes_at + 1));
+        let mut k4: int = 0;
+        while k4 < nscopes {
+            push(info2.scopes,
+                 arg_at(argv, scopes_at + 2 + k4));
+            k4 = k4 + 1;
+        }
+        let invokes: bool = arg_at(
+            argv, scopes_at + 2 + nscopes + 1) == "1";
+        let empty_names: [str] = [];
+        let empty_vals: [str] = [];
+        println(test_fingerprint(ctx, test_rel, info2, core_fp,
+                                 invokes, empty_names,
+                                 empty_vals));
+        return 0;
+    }
+    if cmd == "plan" || cmd == "main" {
+        // --npatterns N PATS --changed-mode 0|1 --nchanged M
+        // CHANGED then plan: --ncache K (KEY VALUE)*
+        //          main: --list 0|1 --json 0|1 --cache P
+        //                --timeout T
+        let npatterns: int = parse_int(arg_at(argv, i + 1));
+        let mut patterns: [str] = [];
+        let mut k5: int = 0;
+        while k5 < npatterns {
+            push(patterns, arg_at(argv, i + 2 + k5));
+            k5 = k5 + 1;
+        }
+        let at: int = i + 2 + npatterns;
+        let changed_mode: bool = arg_at(argv, at + 1) == "1";
+        let nchanged: int = parse_int(arg_at(argv, at + 3));
+        let mut changed: [str] = [];
+        let mut k6: int = 0;
+        while k6 < nchanged {
+            push(changed, arg_at(argv, at + 4 + k6));
+            k6 = k6 + 1;
+        }
+        let rest: int = at + 4 + nchanged;
+        if cmd == "plan" {
+            let ncache: int = parse_int(arg_at(argv, rest + 1));
+            let mut cache: Map = new_map();
+            let mut k7: int = 0;
+            while k7 < ncache {
+                push(cache.key, arg_at(argv, rest + 2 + k7 * 2));
+                push(cache.val, arg_at(argv, rest + 3 + k7 * 2));
+                k7 = k7 + 1;
+            }
+            let plan: Plan = plan_tests(ctx, patterns,
+                                        changed_mode, changed,
+                                        cache);
+            let empty: [str] = [];
+            println(plan_json(plan, empty, "plan"));
+            return 0;
+        }
+        let list_only: bool = arg_at(argv, rest + 1) == "1";
+        let as_json: bool = arg_at(argv, rest + 3) == "1";
+        let cache_path2: str = arg_at(argv, rest + 5);
+        let timeout: str = arg_at(argv, rest + 7);
+        return selective_main(ctx, patterns, changed_mode,
+                              changed, list_only, as_json,
+                              cache_path2, timeout);
+    }
+    eprintln("usage: selective ... --cmd main|plan|extract|"
+             + "core-fingerprint|test-fingerprint|load-cache|"
+             + "save-cache|default-cache-path");
+    return 2;
+}

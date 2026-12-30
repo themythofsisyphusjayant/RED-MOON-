@@ -1,0 +1,111 @@
+// Parity test for the Qasida selective implementation, in
+// Qasida.
+//
+// Run by tests/test_selective_qasida_v1.py (the minimal harness
+// exception: it builds the selective program and this test,
+// then checks plan/cache behaviour on a fixture repo).
+//
+// Args: <selective-binary> <fixture-root> <python>
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if s[i] == sub[0] && substr(s, i, len(sub)) == sub {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) < 3 {
+        eprintln("usage: selective_parity <bin> <root> <python>");
+        return 2;
+    }
+    let bin: str = argv[0];
+    let root: str = argv[1];
+    let python: str = argv[2];
+    let prefix: str = shell_quote(bin)
+        + " --root " + shell_quote(root)
+        + " --root-real " + shell_quote(root)
+        + " --home /tmp --cache-env '' --python "
+        + shell_quote(python)
+        + " --tmp " + shell_quote(root + "/sel-parity")
+        + " --now 123 --cmd ";
+    let mut fails: int = 0;
+
+    // Changed stdlib module selects the globbing fixture test.
+    let out1: str = root + "/parity-plan.txt";
+    let rc1: int = run_command(
+        prefix + "main --npatterns 0 --changed-mode 1 "
+        + "--nchanged 1 forge_lang/stdlib/alpha.fg "
+        + "--list 1 --json 0 --cache '' --timeout '' > "
+        + shell_quote(out1));
+    let plan: str = read_file(out1);
+    fails = fails + check("plan exit 0", rc1 == 0);
+    fails = fails + check(
+        "plan selects glob scope test",
+        contains(plan, "RUN  tests/test_mix_v1.py"));
+    fails = fails + check(
+        "plan summary",
+        contains(plan, "selective plan:"));
+
+    // Extract reports the stdlib scope.
+    let out2: str = root + "/parity-extract.txt";
+    let rc2: int = run_command(
+        prefix + "extract --test tests/test_mix_v1.py > "
+        + shell_quote(out2));
+    let extract: str = read_file(out2);
+    fails = fails + check("extract exit 0", rc2 == 0);
+    fails = fails + check(
+        "extract scopes stdlib",
+        contains(extract, "\"stdlib\""));
+    fails = fails + check(
+        "extract invokes_core true",
+        contains(extract, "\"invokes_core\": true"));
+
+    // Core fingerprint is 64 hex chars.
+    let out3: str = root + "/parity-core.txt";
+    let rc3: int = run_command(
+        prefix + "core-fingerprint > " + shell_quote(out3));
+    let core: str = read_file(out3);
+    fails = fails + check("core fingerprint exit 0", rc3 == 0);
+    fails = fails + check(
+        "core fingerprint shape", len(core) == 65);
+
+    // Unknown command is a usage error.
+    let rc4: int = run_command(
+        prefix + "bogus > " + shell_quote(root + "/parity-b.txt")
+        + " 2>/dev/null");
+    fails = fails + check("bogus cmd exit 2", rc4 == 2);
+
+    if fails == 0 {
+        println("selective_parity: all passed");
+        return 0;
+    }
+    println("selective_parity: failures above");
+    return 1;
+}

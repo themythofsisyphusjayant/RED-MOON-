@@ -8,6 +8,39 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Selective test running is now implemented in Qasida
+  (`forge_lang/tools_qasida/selective.fg`, shipped as package
+  data): discovery, dependency extraction, the core-import
+  closure, SHA-256 fingerprints, the pass-cache JSON format,
+  changed-path force-all rules, fnmatch patterns, plan
+  formatting/JSON, and running the plan with per-test timeouts
+  live in the Qasida program, built and cached via the shared
+  bootstrap launcher. `forge_lang/selective_tests.py` shrinks
+  609 to 101 lines: a thin launcher (the named Python
+  exception, no selective logic) forwarding root/patterns/
+  changed/list/json/cache/timeout plus environment values
+  Qasida cannot read itself; net 508 fewer Python lines.
+  Parity: selection is a superset-or-equal of the previous
+  Python implementation for representative changed paths
+  (core, stdlib, tooling, test-only, unknown, CI, runtime,
+  example; oracle captured first, pinned in
+  `tests/test_selective_qasida_v1.py` plus
+  `tests/selective_parity.fg`), and
+  `tests/test_selective_tests_v1.py` passes unchanged (26/26).
+  Extraction is a conservative superset of the old AST walk
+  (raw-text dotted/import scan including `from forge_lang
+  import x` and relative imports, string literals with
+  `os.path.join` reconstruction, path-like tokens, embedded
+  `import "x.fg"` expansion, glob scopes; `invokes_core`
+  always true), so it may run more tests, never fewer.
+  Fingerprint composition and the pass cache bump to version
+  2 (version 1 entries simply do not match and rerun; unknown
+  cache roots/fields are preserved), and `CORE_FILES` now
+  lists the launcher and `selective.fg`. Limits: each launcher
+  API call spawns the cached binary; per-test timeout uses the
+  external `timeout` command (a test exiting 124 itself is
+  reported as a timeout, still a failure, never cached).
+
 - Hardware slice: `fill(n, v)` builds a `[int]`/`[float]`/`[bool]`
   in one allocation, `reserve(xs, n)` pre-sizes array capacity
   without changing length (scalar and `[str]` arrays in v1), and
