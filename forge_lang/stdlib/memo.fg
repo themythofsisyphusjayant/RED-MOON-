@@ -47,7 +47,7 @@ fn me_compute(op: str, arg: int) -> int {
     return 0;
 }
 
-fn me_call(m: Memo, op: str, arg: int) -> Memo {
+fn me_call(mut m: Memo, op: str, arg: int) -> Memo {
     let mut n: Memo = m;
     let mut i: int = 0;
     while i < len(n.ops) {
