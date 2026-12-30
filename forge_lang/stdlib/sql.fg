@@ -80,7 +80,7 @@ fn sql_matches(a: str, op: str, b: str) -> bool {
     return false;
 }
 
-fn sql_query(t: Table, query: str) -> Table {
+fn sql_query(mut t: Table, query: str) -> Table {
     let toks: [str] = split(query, " ");
     if len(toks) < 4 || toks[0] != "SELECT" {
         fail("sql: query must start with SELECT");
