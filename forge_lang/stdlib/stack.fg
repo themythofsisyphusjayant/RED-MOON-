@@ -6,7 +6,7 @@ fn stack_new() -> Stack {
     return Stack { items: [] };
 }
 
-fn stack_push(s: Stack, v: int) -> Stack {
+fn stack_push(mut s: Stack, v: int) -> Stack {
     let mut items: [int] = s.items;
     push(items, v);
     return Stack { items: items };
