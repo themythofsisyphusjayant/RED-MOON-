@@ -31,7 +31,7 @@ fn mt_new() -> MSched {
     return MSched { tasks: [], current: -1 };
 }
 
-fn mt_add(s: MSched, t: MTask) -> MSched {
+fn mt_add(mut s: MSched, t: MTask) -> MSched {
     let mut n: MSched = s;
     push(n.tasks, t);
     return n;
@@ -51,7 +51,7 @@ fn mt_state(s: MSched, name: str) -> str {
     return "";
 }
 
-fn mt_step(s: MSched) -> MSched {
+fn mt_step(mut s: MSched) -> MSched {
     let count: int = len(s.tasks);
     if count == 0 {
         return s;
