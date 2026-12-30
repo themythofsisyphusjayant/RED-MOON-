@@ -1,0 +1,85 @@
+// Daily-ten 18 Nov 2026 — library track (10 new stdlib modules).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly. Expected values were hand-computed
+// BEFORE the first run (independent Python replica;
+//  /tmp/replica_20261118.py), including the float32 RMSNorm /
+// SwiGLU / RoPE values, the gzip stored-block bytes (asserted
+// byte-exact against Python gzip.compress(mtime=0,
+// compresslevel=0)), and the tar header checksum field.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261118.fg
+//
+// Converted from tests/test_daily_20261118.py (86 Python lines, deleted):
+// the same demos, expected transcripts, and
+// assertions, run by the daily entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261118.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261118() -> bool {
+    return mt_run_daily(
+        "daily_20261118", "daily-ten 18 Nov 2026 — library track (10 demos x 2 compilers)",
+        [
+        "translation_demo",
+        "inferenceserver_demo",
+        "wordpiece_demo",
+        "llamablock_demo",
+        "gzip_demo",
+        "parallel_demo",
+        "vision2_demo",
+        "augmentimg_demo",
+        "docgen_demo",
+        "tardata_demo"
+    ],
+        [
+        "bonjour\nmerci\nxyzzy\n2\n3 3\n",
+        "POST\n/predict\n4.75\n{\"prediction\": 4.75}\n4.75 -2.75 1.75\n",
+        "2\nplay\n##ing\nplaying\n1\nhello\nhello\n2\nun\n##known\nunknown\n",
+        "0.365148 0.730297 1.09545 1.46059\n1.46212\n-0.0812685 2.23459\n1\n",
+        "31\n139\n8\n0\n0\n0\n0\n0\n4\n3\n1\n5\n0\n250\n255\n104\n101\n108\n108\n111\n134\n166\n16\n54\n5\n0\n0\n0\n28\n907060870\n",
+        "3 5 7 9\n10\n2 4 6\n",
+        "80\n50\n1\n5\n",
+        "3 2 1 6 5 4\n4 5 6 1 2 3\n2 3\n11 12 13 14 15 16\n255 2 3 4 5 255\n",
+        "# add\n\n`add(a: int, b: int) -> int`\n\nAdds two numbers.\n- add(a: int, b: int) -> int\nadd: Adds two numbers.\n# greet\n\n`greet(name: str) -> str`\n\nGreets a person by name.\n- greet(name: str) -> str\ngreet: Greets a person by name.\n",
+        "007304\n1\n104 101 108 108 111\n0\n1\n1\n2\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 3);
+}
+
+fn main() -> int {
+    if test_daily_20261118() { return 0; }
+    return 1;
+}

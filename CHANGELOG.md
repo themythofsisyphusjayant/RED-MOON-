@@ -8,6 +8,41 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The daily-ten library demo test files and the
+  two non-exact-stdout stdlib tests are now
+  Qasida-only (batch 7): 28 more tests (the 26
+  daily-ten files `test_daily_20261110` through
+  `test_daily_20261122`, plus eigpower and
+  dataaugment) move from `tests/test_<name>.py`
+  (2,899 Python lines, deleted, no launcher) to
+  `tests/test_<name>.fg` data files (3,073
+  lines) run by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +434 lines). The daily entry point
+  (`mt_run_daily`) preserves each file as
+  written: default-compiler-only for
+  20261110/11, Python compiler for every demo
+  then the hosted subset (all but tgt_demo) for
+  20261112, Python then hosted for 20261113,
+  and hosted then Python per demo with the
+  original 180-second timeout for the rest,
+  with stdin from /dev/null or the per-demo
+  INPUT text where the originals had it; the
+  Python compiler is selected with
+  `QASIDA_COMPILER=python` and `FORGE_PY` is
+  honoured, as in the originals. eigpower keeps
+  its float-tolerance line specs under both
+  compilers, fmt on temp copies with real files
+  checked untouched, and its ASan stderr rule;
+  dataaugment keeps its Python-only demo, OK
+  cases, bounds cases (every printed value
+  strictly inside the amount of its base and
+  moved), in-place fmt, and ASan run. 1,543
+  checks, all PASS through the selective runner
+  in 7 partitions (`ulimit -s 65536`). 194
+  `tests/test_*.py` files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - Loop-proof performance: counted `<=` / `>=` loops, stride
   steps (`j = j + p` with `p` proven positive), affine counter
   indices (`a[i + 1]`, `a[i - 1]`), and non-negative entry

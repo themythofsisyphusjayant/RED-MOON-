@@ -1,0 +1,132 @@
+// Daily-ten 21 Nov 2026 — library sprint batch 8 (20 items).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly. Expected values were hand-derived
+// BEFORE the first run (independent Python replica;
+// ~/workspace/blackmoon-iso/daily-20261121-batch8/replica_20261121h.py),
+// including import sorting by ASCII rank, complexity counts,
+// call-hierarchy edges, doc-comment extraction, TODO/FIXME
+// marks, case-style rules, FFI bindings, proto structs, SIMD
+// chunks, grapheme clusters, dtype-checked tensors, the new
+// div/exp/log backward rules (also checked against central
+// finite differences in the replica), ONNX params, the FNV-1a
+// signature, docgen cross-links, stream watermarks and typed
+// channels. No demo writes files; every demo runs with stdin
+// as /dev/null so no demo can block.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261121h.fg
+//
+// Converted from tests/test_daily_20261121h.py (96 Python lines, deleted):
+// the same demos, expected transcripts, INPUT,
+// and assertions, run by the daily entry point
+// of the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout and
+// stdin from /dev/null or the INPUT text. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261121h.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261121h() -> bool {
+    return mt_run_daily(
+        "daily_20261121h", "daily-ten 21 Nov 2026 — library sprint batch 8 (20 items x 2 compilers)",
+        [
+        "imporg_demo",
+        "complexity_demo",
+        "unsafecheck_demo",
+        "docsym_demo",
+        "callhier_demo",
+        "wsym_demo",
+        "doccomment_demo",
+        "todotrack_demo",
+        "casestyle_demo",
+        "ffibind_demo",
+        "schemagen_demo",
+        "simd_demo",
+        "grapheme_demo",
+        "tensor2_demo",
+        "autograd2_demo",
+        "onnx_demo",
+        "signrel_demo",
+        "docgen2_demo",
+        "bpstream_demo",
+        "typedchan_demo"
+    ],
+        [
+        "4\nautograd.fg\nnn.fg\ntensor.fg\nzlib.fg\n-1\n1\n0\n",
+        "6\n5\ntrue\nfalse\n1\ntrue\n",
+        "3\ntrue\nraw_ptr\nunchecked_add\nraw_ptr\n1\nraw_ptr\n",
+        "3\n2\nmain\nadd\nmul\nfn main @ 3\nstruct Tensor @ 10\nfn add @ 15\nfn mul @ 20\nstruct Node @ 25\n",
+        "2\nmain\ntest\n1\nlex\n1\nparse\n1\nparse\n",
+        "1\ntensor.fg:tensor_add\n2\nmain.fg:main\nutil.fg:main_loop\n0\n",
+        "2\nadd\nAdds two numbers. Pure function.\ngreet\nGreets.\n",
+        "3\n2\n1\na.fg:1 TODO // TODO fix this\na.fg:3 FIXME // FIXME: handle empty\nb.fg:1 TODO // TODO add tests\n",
+        "true\ntrue\n2\nMyFunc\nbad__name\n2\ntensor\nMy_Type\n",
+        "extern fn add(a: int, b: int) -> int;\nextern fn reset() -> void;\nextern fn mix(x: float, n: int) -> float;\nextern fn greet(name: str) -> str;\n",
+        "struct Point {\n    x: int;\n    y: int;\n}\nfalse\nstruct User {\n    name: str;\n    age: int;\n    active: bool;\n}\ntrue\n",
+        "4\n11\n11\n10\n10\n220\n",
+        "5\n1\n2\n1\n1\n1\n1\n2\n1\n3\n2\n1\n1\ntrue\nfalse\n",
+        "6\nf32\n7\n7\n3\n2\n3\n2\n4\n6\n",
+        "2\n3\n7.38906\n20.0855\n2\n3\n0.25\n-0.25\n0.166667\n0.5\n-0.5\n2\n6\n-4\n-9\n9\n17\n3\n6\n",
+        "58\n5\n512\nMatMul,Add,Relu,MatMul,Add\n",
+        "sig-2842604388\ntrue\nfalse\nfalse\nqasida==2.3.0 #abc123 sig-2842604388\n",
+        "# add\n\n`add(a: int, b: int) -> int`\n\nAdds two numbers.\n## Example: add\n```qasida\nadd(2, 3) // 5\n```\n[#mul]\nSee [#add] and [#mul] and [[nope]].\n",
+        "3\n1\n3\n1\ntrue\n2\n2\n3\n5\n3\n1\n2\n",
+        "1.5\n2\n2.5\n1\ntrue\n2\nfalse\ntrue\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 4);
+}
+
+fn main() -> int {
+    if test_daily_20261121h() { return 0; }
+    return 1;
+}

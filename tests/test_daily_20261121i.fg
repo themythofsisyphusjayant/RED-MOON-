@@ -1,0 +1,141 @@
+// Daily-ten 21 Nov 2026 — library sprint batch 9 (20 flips + triple advance).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly: 21 demos x 2 compilers x 2 checks
+// = 84 checks. The 20 flips are the catalog items below; the 21st
+// demo (triple) verifies triple.fg, which advances #326 (triples
+// landed) without closing it — sysroots are still missing, so
+// #326 stays PARTIAL. Expected values were hand-derived
+// BEFORE the first run (independent Python replica;
+// ~/workspace/blackmoon-iso/daily-20261121-batch9/replica_20261121i.py),
+// including builder text, specialization names, the recursive
+// type-level evaluator, pass violations from line lengths and
+// substring hits, AST nodes and whole-word rename, trait
+// registries, extract-function text, coverage percents, the
+// mock-lite call count, harness summary, the one-operator
+// evaluator with mutants, load-plan arithmetic, golden diffs,
+// doctest extraction, workspace edges, profile flags, triple
+// splits, FNV-1a staleness, cache ops and vendor paths. No demo
+// writes files; every demo runs with stdin as /dev/null so no
+// demo can block.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261121i.fg
+//
+// Converted from tests/test_daily_20261121i.py (102 Python lines, deleted):
+// the same demos, expected transcripts, INPUT,
+// and assertions, run by the daily entry point
+// of the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout and
+// stdin from /dev/null or the INPUT text. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261121i.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261121i() -> bool {
+    return mt_run_daily(
+        "daily_20261121i", "daily-ten 21 Nov 2026 — library sprint batch 9 (21 demos x 2 compilers)",
+        [
+        "srcgen_demo",
+        "genspec_demo",
+        "typemeta_demo",
+        "ccpass_demo",
+        "astapi_demo",
+        "typehier_demo",
+        "extractfn_demo",
+        "cov_demo",
+        "mock_demo",
+        "itharness_demo",
+        "muttest_demo",
+        "loadtest_demo",
+        "golden_demo",
+        "doctest_demo",
+        "workspace_demo",
+        "buildprof_demo",
+        "triple_demo",
+        "incr_demo",
+        "buildcache_demo",
+        "vendor_demo",
+        "unused_demo"
+    ],
+        [
+        "PointBuilder\n2\nx\nint\nstruct PointBuilder {\n    x: int;\n    y: int;\n}\nPointBuilder__with_x\nfn PointBuilder__build(b: PointBuilder) -> Point\n",
+        "3\nmax_int\nmax_float\nmax_str\ntrue\nfalse\nspecialized\ngeneric\n",
+        "5\n20\n6\n4\nint\nstr\n10\ntrue\nfalse\n",
+        "3\nerror max-len: line 1: line too long\nwarn no-println: line 2: println in library code\nerror max-len: line 3: line too long\n2\n1\n",
+        "3\nfn main @ 1\nlet x @ 2\nstruct Tensor @ 5\n0\n2\n-1\nlet x = sum(2, 3);\n",
+        "2\nPoint\nUser\ntrue\nfalse\n2\nDisplay\nClone\n0\n",
+        "2\nfn sum2(a: int, b: int) -> int {\n    let s = a + b;\n    return s;\n}\nsum2(a, b)\n",
+        "40\n50\ntrue\nfalse\ntrue\nfalse\n",
+        "0\n2\n42\n",
+        "2\n2\n120\n2 passed, 2 failed, 120ms\n",
+        "7\na-b\ntrue\ntrue\nfalse\n66\n",
+        "12000\n200\n50\n100\n",
+        "0\ntrue\n1\nline 1: expected 'mov rax, 1' got 'mov rax, 2'\nfalse\n1\nline 2: missing 'ret'\n",
+        "2\na+b\na*b\ntrue\ntrue\nfalse\n2\n",
+        "crates/cli\nfalse\ntrue\nfalse\n2\ncli\nweb\n",
+        "-O0 -g --checks\n-O3\ntrue\n0\n3\n",
+        "aarch64\nunknown\nlinux-gnu\ntrue\nfalse\nwasm32\nunknown\ntrue\nfalse\n/opt/sysroot/aarch64\n\ntrue\nfalse\n/opt/sysroot/x86_64\n3\n",
+        "false\ntrue\ntrue\n1\nb.fg\n",
+        "true\nfalse\n3\n2\n2\n75\n",
+        "vendor/foo-1.0\nfalse\n1\nbaz-0.9\n2\n",
+        "4\n1\nw\ntrue\nfalse\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 4);
+}
+
+fn main() -> int {
+    if test_daily_20261121i() { return 0; }
+    return 1;
+}

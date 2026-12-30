@@ -1,0 +1,89 @@
+// Daily-ten 11 Nov 2026 — library demos (forge run).
+//
+// Ten new pure-Qasida library demos under examples/*_demo.fg. Each is run
+// with `forge.py run` and its stdout must match the expected transcript
+// exactly.
+// - Libraries: csv (#15), json (#16), log (#53), metrics, option,
+//   result, stats, collections, cli (#54), dataset — modules that had
+//   no demo; expectations computed independently (float32, %g).
+// Verified 11 Nov 2026: 20/20 under the Python reference compiler AND
+// 20/20 under the hosted compiler (with the OS half below).
+// Note: csv.fg's header claims a non-numeric field becomes 0.0 in `data`,
+// but parse_float raises instead — only the label column may hold strings
+// (fix candidate).
+//
+// OS half REMOVED 12 Nov 2026: the ten native OS apps under
+// examples/os/app_*.fg (termwin, env, echo, pwd, ls, cat, cp, grep, wc,
+// date) moved with the OS to MOON-OS
+// (https://github.com/themythofsisyphusjayant/MOON-OS); this file now
+// covers the library demos only (10/10).
+//
+// Converted from tests/test_daily_20261111.py (69 Python lines, deleted):
+// the same demos, expected transcripts, and
+// assertions, run by the daily entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// under the default compiler, as in the original. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261111.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261111() -> bool {
+    return mt_run_daily(
+        "daily_20261111", "daily-ten 11 Nov 2026 library demos (forge run)",
+        [
+        "csv_demo",
+        "json_demo",
+        "log_demo",
+        "metrics_demo",
+        "option_demo",
+        "result_demo",
+        "stats_demo",
+        "collections_demo",
+        "cli_demo",
+        "dataset_demo"
+    ],
+        [
+        "2\n2\n1\n20\n2\n19\ngorakhpur\nkanpur\nid\nage\ncity\n0\n1\n",
+        "qasida\n42\ntrue\n9.5\njson: missing key 'version'\njson: key 'name' is string, not number\n{\"lang\": \"qasida\"}\nlegacy age=[  ]\n",
+        "[DEBUG] boot\n0\n[INFO] ready\n0\n[WARN] low disk\n0\n[ERROR] disk full\n0\n0\n0\n[WARN] warn shown\n0\n[ERROR] error shown\n0\n",
+        "0.8\n2\n1\n0\n2\n1\n0.666667\n0.666667\n1\n0.8\n0.8\n0.333333\n0.333333\n0.785714\n2.71828\n",
+        "true\n42\n7\n42\nqasida\n",
+        "true\n5\nfalse\ndiv by zero\n99\n5\n",
+        "33\n1\n6\n2.66667\n1.63299\n4\n",
+        "3\n30\n20\n2\n2\ntrue\nfalse\ntrue\n2\n",
+        "true\nfalse\n0.05\n10\n0.05\n10\nprog\n0.05\ntrain.fg\n",
+        "3\n20\n30\n40\n50\n2\n1\n2\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 0);
+}
+
+fn main() -> int {
+    if test_daily_20261111() { return 0; }
+    return 1;
+}

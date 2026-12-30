@@ -1,0 +1,54 @@
+// Daily-ten 22 Nov 2026 — sprint day 2, #393 live reload.
+//
+// Runs livereload_demo.fg under `forge.py run` with BOTH compilers
+// (hosted default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly. Expected values were hand-derived from
+// the independent Python replica
+// (~/workspace/blackmoon-iso/daily-20261122-batch1/replica_20261122.py)
+// BEFORE the first run; the replica output was cross-checked against
+// the demo transcript line by line.
+//
+// Note: the cron run's #393 scratch copy was lost when a VM restart
+// wiped /tmp (22 Nov ~09:40 IST). This file rebuilds the module from
+// the surviving LANDING_NOTES.md + replica, re-verified in-tree against
+// the then-current hosted binary (build 4, md5 db234d82).
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261122.fg
+//
+// Converted from tests/test_daily_20261122.py (71 Python lines, deleted):
+// the same demo, expected transcript, and
+// assertions, run by the daily entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// under the hosted compiler, then the Python
+// compiler (QASIDA_COMPILER=python), with the
+// original 180-second timeout and stdin from
+// /dev/null. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261122.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261122() -> bool {
+    return mt_run_daily(
+        "daily_20261122", "daily-ten 22 Nov 2026 — sprint day 2 (#393 live reload)",
+        [
+        "livereload_demo"
+    ],
+        [
+        "false\nhello v1:/hi\n1\nhello v2:/hi\n2\n2\n1\n2\nhello v1:/hi\n1\nhello v2:/hi\nhello v2 fixed:/hi\n2\n\nfalse\nbye:/x\nbye:/x\nfalse\n\n-1\n"
+    ],
+        [
+        ""
+    ],
+        [
+        0
+    ],
+        [], 5);
+}
+
+fn main() -> int {
+    if test_daily_20261122() { return 0; }
+    return 1;
+}

@@ -1,0 +1,125 @@
+// Daily-ten 21 Nov 2026 — library sprint batch 3 (20 new stdlib modules).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly. Expected values were hand-computed
+// BEFORE the first run (independent Python replica;
+// ~/workspace/blackmoon-iso/daily-20261121-batch3/replica_20261121c.py),
+// including the glob star-backtrack matcher, the LEB128 varints,
+// zlib.crc32 for the checksum file, the plural rule table, and the
+// fixed-decimal float formatting.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261121c.fg
+//
+// Converted from tests/test_daily_20261121c.py (88 Python lines, deleted):
+// the same demos, expected transcripts, and
+// assertions, run by the daily entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261121c.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261121c() -> bool {
+    return mt_run_daily(
+        "daily_20261121c", "daily-ten 21 Nov 2026 — library sprint batch 3 (20 demos x 2 compilers)",
+        [
+        "fmtstr_demo",
+        "lines_demo",
+        "plural_demo",
+        "bufio_demo",
+        "glob_demo",
+        "config2_demo",
+        "logrot_demo",
+        "checkread_demo",
+        "journal_demo",
+        "protobuf_demo",
+        "sqlbuild_demo",
+        "valid_demo",
+        "migrate_demo",
+        "audit_demo",
+        "timeout_demo",
+        "throttle_demo",
+        "snap_demo",
+        "faketime_demo",
+        "lockfile_demo",
+        "trace_demo"
+    ],
+        [
+        "3.14\n2.500\n-2.50\n1.00\n42\n-123\n   42\nhi...\n00x\n",
+        "3\nalpha\nbeta\ngamma\n2\none\ntwo\n0\ntrue\nx\nfalse\n",
+        "cats\nboxes\nbabies\nchildren\nleaves\nsheep\nchurches\ndays\nknives\nbuses\nwolves\ncities\n",
+        "abc\ndefg\n3\nhij\n0\n\n10\nfoobar!\n3\n",
+        "true\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\nfalse\ntrue\nfalse\n",
+        "localhost\n9090\ntrue\n3\nnone\n",
+        "0\n3\n3\na\nc\n1\nd\n2\ne\n",
+        "222957957\ntrue\nhello world\n222957957\ntrue\nfalse\n222957957\n",
+        "3\n3\nopen\nsave\nclose\n",
+        "2\n172\n2\n300\n2\n2\n8\n42\n4\n18\n2\n104\n105\n1\n0\n1\n2\n2\n1\n",
+        "SELECT id, name FROM users\nSELECT id, name FROM users WHERE name = 'O''Brien'\nINSERT INTO users (id, name) VALUES ('1', 'ann')\nDELETE FROM users WHERE id = '7'\nit''s\n",
+        "true\n0\nfalse\n2\nage: out of range\nname: required\nfalse\n1\nname: required\n",
+        "3\n2\n2\n3\n2\n3\n0\n3\n",
+        "3\n1000|alice|login|console\n3000|alice|write|config\n2\n1000|alice|login|console\n3000|alice|write|config\n1\n",
+        "1500000\n300000\n0\ntrue\nfalse\n250000\ntrue\n",
+        "true\nfalse\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse\ntrue\n",
+        "true\n-1\nfalse\n1\nb\nB\nfalse\n2\n\nc\nfalse\n0\nx\ny\n",
+        "1000000\n1250000\n250000\n5000000\n1000000\n",
+        "2\n2.1.0\ntrue\nfalse\n\n3\n1.14.0\nnumpy==2.1.0 #a1b2\npandas==2.2.0 #c3d4\nscipy==1.14.0 #e5f6\n\n",
+        "500\n600\n-1\n2\nparse: 500 us\nrender: 600 us\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 3);
+}
+
+fn main() -> int {
+    if test_daily_20261121c() { return 0; }
+    return 1;
+}

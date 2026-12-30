@@ -1,0 +1,132 @@
+// Daily-ten 21 Nov 2026 — library sprint batch 5 (20 items: 11
+// verification flips + 9 new libraries).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly. Expected values were hand-computed
+// BEFORE the first run (independent Python replica;
+// ~/workspace/blackmoon-iso/daily-20261121-batch5/replica_20261121e.py),
+// including bench timing arithmetic, eval accuracy/MSE/perplexity,
+// embedding cosine + nearest neighbour, profiler section totals,
+// JWT HMAC-SHA256 tokens, the tar header checksum (mirroring
+// archive.fg), dataset windows/splits/batches, BPE training
+// (first-seen pair order, first max wins ties), int8 calibration
+// (round-half-up + clamp), SVG shape strings, plot scaling,
+// Prometheus text, SBOM JSON, CORS/CSP header text, CSRF LCG
+// tokens, iterated SHA-256 password hashing, parameterized-query
+// rendering, input validation rules, and 1-D convolution.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261121e.fg
+//
+// Converted from tests/test_daily_20261121e.py (124 Python lines, deleted):
+// the same demos, expected transcripts, and
+// assertions, run by the daily entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261121e.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261121e() -> bool {
+    return mt_run_daily(
+        "daily_20261121e", "daily-ten 21 Nov 2026 — library sprint batch 5 (20 items x 2 compilers)",
+        [
+        "bench_demo",
+        "evalharness_demo",
+        "embeddings_demo",
+        "profiler_demo",
+        "jwt_demo",
+        "tarball_demo",
+        "dataset_demo",
+        "tokenizer_demo",
+        "quant_demo",
+        "svg_demo",
+        "plot_demo",
+        "promet_demo",
+        "sbom_demo",
+        "cors_demo",
+        "csp_demo",
+        "csrf_demo",
+        "pwhash_demo",
+        "paramq_demo",
+        "valid2_demo",
+        "conv1d_demo"
+    ],
+        [
+        "250\n4000\n250\n4999950000\ntrue\ntrue\n",
+        "0.75\n1\n1\n2\n0.75\n",
+        "3\ncat\n1\nfish\n0\n1\n",
+        "3000\n3000\n-1\nparse: 3000us x2\nemit: 3000us x1\n\n",
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMiLCJuYW1lIjoiSmF5YW50In0.7I_PjT5lkV7bmsa02DMO0k8Wv6Sh5PmNXWMvv78wwUc\ntrue\nfalse\nfalse\n",
+        "3345\n2048\ntrue\n5\ntrue\ntrue\n2048\n",
+        "3\n20\n30\n40\n50\n2\n1\n2\n",
+        "char vocab = helo wrd\nchar ids len = 23\nchar roundtrip = hello world hello world\nbpe merges = 5\nbpe ids len = 13\nbpe roundtrip = hello world hello world\nwindows = 19\ntrain + test = 19\nbatch = 3\nshuffled = 19\n",
+        "0.00784314 128\n128 192 255 64\n0.00392157\n0.00196078 0\n",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"140\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"50\" height=\"30\" fill=\"red\"/><circle cx=\"100\" cy=\"40\" r=\"20\" fill=\"blue\"/><line x1=\"0\" y1=\"0\" x2=\"120\" y2=\"60\" stroke=\"green\"/><text x=\"10\" y=\"90\">hi</text></svg>\n<polyline points=\"0,0 10,5 20,0\" fill=\"none\" stroke=\"black\"/>\n",
+        "9\n70\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"90\"><rect x=\"0\" y=\"60\" width=\"23\" height=\"30\" fill=\"steelblue\"/><rect x=\"25\" y=\"20\" width=\"23\" height=\"70\" fill=\"steelblue\"/><rect x=\"50\" y=\"70\" width=\"23\" height=\"20\" fill=\"steelblue\"/><rect x=\"75\" y=\"0\" width=\"23\" height=\"90\" fill=\"steelblue\"/></svg>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"90\"><polyline points=\"0,80 10,40 20,60 30,10\" fill=\"none\" stroke=\"black\"/></svg>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"90\"><circle cx=\"0\" cy=\"80\" r=\"3\" fill=\"red\"/><circle cx=\"10\" cy=\"40\" r=\"3\" fill=\"red\"/><circle cx=\"20\" cy=\"60\" r=\"3\" fill=\"red\"/><circle cx=\"30\" cy=\"10\" r=\"3\" fill=\"red\"/></svg>\n",
+        "5\n7\n-1\n# TYPE requests counter\nrequests 5\n# TYPE queue gauge\nqueue 7\n\n",
+        "2\n{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.5\",\"components\":[{\"name\":\"qasida\",\"version\":\"2.3.0\",\"licenses\":[{\"license\":{\"id\":\"MIT\"}}]},{\"name\":\"zlib\",\"version\":\"1.3.0\",\"licenses\":[{\"license\":{\"id\":\"Zlib\"}}]}]}\n",
+        "true\nfalse\nhttps://a.example\n\nAccess-Control-Allow-Methods: GET, POST\nAccess-Control-Allow-Origin: https://b.example\nAccess-Control-Allow-Methods: GET\n",
+        "default-src 'self'; script-src 'self' https://cdn.example.com; object-src 'none'\nContent-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.com; object-src 'none'\n",
+        "gu5z222nvh5t\ntrue\nfalse\nfalse\n",
+        "dfe06f1885f3657d729b5613d8bdefc0c5852427fd03e76aa33c7dd40b96f037\ntrue\nfalse\n",
+        "2\nSELECT * FROM users WHERE id = 7 AND name = 'O''Brien'\nDELETE FROM t WHERE a = 'x'\n",
+        "true\nfalse\nfalse\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\nhello world\n",
+        "valid 2\n-2\n-2\nstride2 1\n-2\nsame 4\n-2\n-2\n-2\n3\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 3);
+}
+
+fn main() -> int {
+    if test_daily_20261121e() { return 0; }
+    return 1;
+}

@@ -1,0 +1,114 @@
+// Daily-ten 13 Nov 2026 - library demos (forge run).
+//
+// Ten NEW pure-Qasida stdlib modules (plus demos), each for a roadmap
+// item that had no module. Every demo is run with `forge.py run` under
+// both compilers and its stdout must match the expected transcript
+// exactly. All expectations were hand-computed (or computed with an
+// independent Python model) BEFORE running.
+// - aes (#67 aes-lite): AES-128 single-block encrypt; FIPS-197 vector
+//   + all-zero vector, verified against an independent pure-Python
+//   AES-128 reference (which itself reproduces the FIPS vector).
+// - async (#69 async-lite): spawn/scope structured concurrency;
+//   workers write marker files, scope joins, main reads them back.
+//   Marker files are pre-seeded "pending-*" so a worker that never
+//   ran would show in the output.
+// - channels (#70): single-owner FIFO queues (int + string).
+// - datetime (#21, substituted for #79): ISO date/time format +
+//   parse + round-trip. #79 property-test already existed
+//   (stdlib/property.fg + examples/property_demo.fg, both passing
+//   under both compilers), so datetime fills this slot instead.
+// - shell (#55 shell-utils): exec-lite over run_command; the echo
+//   runs first because println output is stdio-buffered when piped
+//   while the child writes directly.
+// - canvas (#104): in-memory pixel buffer, rect/line/circle +
+//   ASCII render; expected rows from an independent Python model
+//   of the same Bresenham (both step tests are independent ifs).
+// - font (#105 font-plus): 5x7 glyphs for space, A-Z, 0-9; renders
+//   "HI 12". Expected rows from the Python glyph table that
+//   generated font.fg (trailing spaces are significant).
+// - frames (#14 frames-fast): filter-eq / filter-lt / project /
+//   head over pandas.fg. (No trailing comma in struct literals:
+//   the first frames_demo failed to parse on one - fixed.)
+// - huffman (#58): fixed a=0,b=10,c=110,d=111 codes; round-trip.
+// - tablestore (#20, the 10th item): file-backed insert/select/
+//   delete. #72 parallel was probed and SKIPPED for this slot:
+//   parallel_dot/matmul are real pthread builtins and work under
+//   both compilers, but they cover only dot/matmul/reduce - no
+//   parallel map/filter primitive exists to build on, and spawn
+//   takes only void fns of 0/1 int with no return, so a general
+//   parallel map cannot be expressed honestly.
+// Verified 13 Nov 2026: 10/10 under the Python reference compiler,
+// 10/10 under the hosted compiler (bin/qasida-hosted, rebuild4).
+// No hosted divergences, no skipped hosted checks.
+//
+// Converted from tests/test_daily_20261113.py (98 Python lines, deleted):
+// the same demos, expected transcripts, and
+// assertions, run by the daily entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// every demo under the Python compiler
+// (QASIDA_COMPILER=python), then under the
+// hosted compiler, as in the original. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261113.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261113() -> bool {
+    return mt_run_daily(
+        "daily_20261113", "daily-ten 13 Nov 2026 library demos (forge run)",
+        [
+        "aes_demo",
+        "async_demo",
+        "channels_demo",
+        "datetime_demo",
+        "shell_demo",
+        "canvas_demo",
+        "font_demo",
+        "frames_demo",
+        "huffman_demo",
+        "tablestore_demo"
+    ],
+        [
+        "69c4e0d86a7b0430d8cdb78070b4c55a\n66e94bd4ef8a2c3b884cfa59ca342b2e\n",
+        "spawning\njoined\nmarker-1\nmarker-2\n",
+        "10\n20\n2\n30\n40\ntrue\nhello\n",
+        "2026-11-13\n09:05:07\n2026\n11\n13\ntrue\n9\n5\n7\n",
+        "hello-shell\n0\n0\n1\ntrue\n",
+        "##........\n.####..#..\n.########.\n......##..\n........##\n",
+        "#   #  ###          #    ### \n#   #   #          ##   #   #\n#   #   #           #       #\n#####   #           #     ## \n#   #   #           #    #   \n#   #   #           #   #    \n#   #  ###         ###  #####\n37\n",
+        "4\n2\n4\n10\n40\n2\n",
+        "01001100100111\nabacabad\ntrue\n111\nd\n",
+        "3\n3\n1,ana,10\n1\n2,bo,20\n2\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 2);
+}
+
+fn main() -> int {
+    if test_daily_20261113() { return 0; }
+    return 1;
+}

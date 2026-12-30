@@ -1,0 +1,113 @@
+// Daily-ten 21 Nov 2026 — library sprint batch 14 (15 flips).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly: 15 demos x 2 compilers x 2 checks
+// = 60 checks. The 15 flips are the catalog items below (14
+// GAP -> HAVE + 1 PARTIAL -> HAVE, #352). Expected values were
+// hand-derived BEFORE the first run (independent Python replica;
+// ~/workspace/blackmoon-iso/daily-20261121-batch14/replica_20261121n.py)
+// and cross-checked programmatically against the replica output,
+// including chunk splits, LCG case generation and shrink chains,
+// template substitution, the CI fmt gate, inline/unroll/vectorize/
+// escape/PGO decisions, linear-scan register allocation, list
+// scheduling, bench verdicts, cross-language hover, LTO dead/
+// inline sets and alloc-free loop counts.
+// No demo writes files; every demo runs with stdin as /dev/null
+// so no demo can block.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261121n.fg
+//
+// Converted from tests/test_daily_20261121n.py (92 Python lines, deleted):
+// the same demos, expected transcripts, INPUT,
+// and assertions, run by the daily entry point
+// of the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout and
+// stdin from /dev/null or the INPUT text. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261121n.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261121n() -> bool {
+    return mt_run_daily(
+        "daily_20261121n", "daily-ten 21 Nov 2026 — library sprint batch 14 (15 demos x 2 compilers)",
+        [
+        "pariter_demo",
+        "proptest_demo",
+        "buildgen_demo",
+        "cigate_demo",
+        "inlinean_demo",
+        "unroll_demo",
+        "loopvec_demo",
+        "escape_demo",
+        "pgo_demo",
+        "regalloc_demo",
+        "sched_demo",
+        "benchtune_demo",
+        "xhover_demo",
+        "lto_demo",
+        "allocfree_demo"
+    ],
+        [
+        "3\n3\n2\n2\n0\n3\n5\n2\n4\n6\n8\n10\n12\n14\n4\n9\n5\n3\n",
+        "100\n60\n10\n79\n47\n83\n93\n97\n3\n93\n46\n23\n11\n5\n2\n1\n0\n1\n1\n",
+        "getter_count.fg\n3\nfn get_count() -> int {\n    return self.count;\n}\n// generated\na x b x\n",
+        "false\nutil.fg\nnet.fg\n2\ntrue\n0\n0\n",
+        "true\nfalse\ntrue\nfalse\nfalse\ntrue\n3\ntiny\nhot8\nhot3\n",
+        "4\n0\n4\n4\n2\n2\n4\n3\n1\n2\n0\n6\n4\n1\n2\n2\n1\n2\n1\n0\n3\n",
+        "true\n4\n4\n0\ntrue\n4\n2\n2\nfalse\n1\n3\n0\nfalse\n1\n8\n0\nfalse\n1\n8\n0\ntrue\n4\n1\n0\n",
+        "heap\nheap\nstack\nstack\nheap\n3\n2\n",
+        "true\ntrue\nfalse\nfalse\ntrue\nfalse\ninline\nkeep\noutline\nkeep\ninline\noutline\n3\n",
+        "0\n1\n2\n1\n1\n0\n0\n0\n1\n2\n3\n-1\n1\n",
+        "0\n2\n3\n6\n2\n2\n3\n6\n7\n4\n7\n",
+        "stable\nregress\nimprove\nstable\nregress\n2\n1\n",
+        "parse: fn(str) -> int - parse a number\nunknown\nmemcpy: void* memcpy(void*, const void*, size_t)\nunknown\nparse -> strlen: size_t strlen(const char*)\nrender -> memcpy: void* memcpy(void*, const void*, size_t)\nunknown\n",
+        "unused\ndead2\nhelper\n2\n1\n",
+        "true\nfalse\ntrue\nfalse\n2\n3\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 4);
+}
+
+fn main() -> int {
+    if test_daily_20261121n() { return 0; }
+    return 1;
+}

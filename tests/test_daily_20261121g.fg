@@ -1,0 +1,134 @@
+// Daily-ten 21 Nov 2026 — library sprint batch 7 (20 items).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly. Expected values were hand-derived
+// BEFORE the first run (independent Python replica;
+// ~/workspace/blackmoon-iso/daily-20261121-batch7/replica_20261121g.py),
+// including iterator walks, FSM steps, scheduler picks and the
+// seeded lottery, ELF header fields, IPv6 parse/expand/compress,
+// CRC32 file-format records, cancellation, semaphore permits,
+// wait-for-graph cycle detection, backpressure policies, timer
+// wheel firing, parameterized-test counting, spy calls, flaky
+// history, contract checks, dependency audit, license policy,
+// task ordering, feature flags and lint counts.
+//
+// flaky_demo writes /tmp/flaky_demo_g.txt with write_file
+// (overwrite, so repeated runs are deterministic). Every other
+// demo runs with stdin as /dev/null so no demo can block.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261121g.fg
+//
+// Converted from tests/test_daily_20261121g.py (103 Python lines, deleted):
+// the same demos, expected transcripts, INPUT,
+// and assertions, run by the daily entry point
+// of the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout and
+// stdin from /dev/null or the INPUT text. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261121g.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261121g() -> bool {
+    return mt_run_daily(
+        "daily_20261121g", "daily-ten 21 Nov 2026 — library sprint batch 7 (20 items x 2 compilers)",
+        [
+        "iter_demo",
+        "fsm_demo",
+        "schedpol_demo",
+        "elf_demo",
+        "ipv6_demo",
+        "fmtcrc_demo",
+        "cancel_demo",
+        "sema_demo",
+        "deadlock_demo",
+        "bpstrat_demo",
+        "timerwheel_demo",
+        "paramtest_demo",
+        "doubles_demo",
+        "flaky_demo",
+        "contract_demo",
+        "depcheck_demo",
+        "license_demo",
+        "tasks_demo",
+        "flags_demo",
+        "lint_demo"
+    ],
+        [
+        "true\n3\n1\n14\n3\n1\n4\n5\n4\nfalse\n",
+        "0\n1\n2\n0\ntrue\nfalse\n0\n",
+        "2\n3\n1\n-1\n-1\n",
+        "true\n2\n1\n2\n243\n65536\nfalse\n",
+        "8193\n3512\n1\n2001:0db8:0000:0000:0000:0000:0000:0001\n2001:db8::1\ntrue\nfalse\nfalse\n",
+        "5:hello:907060870\n5:world:980881731\ntrue\nhello\nworld\nfalse\n",
+        "false\ntrue\n5\n0\n10\n0\n",
+        "2\ntrue\n1\ntrue\n0\nfalse\n0\n1\n2\n",
+        "3\ntrue\n2\nfalse\n1\ntrue\n",
+        "true\ntrue\n2\nfalse\n2\n1\ntrue\n2\n2\ntrue\n1\n4\n",
+        "1\n1\n2\n2\n2\n3\n0\n",
+        "2\n1\nneg\n3\n0\n",
+        "3\ntrue\nfalse\n2\ny\n",
+        "5\ntrue\nfalse\nfalse\n1\na\n",
+        "true\n0\nfalse\n1\nname\nfalse\n",
+        "1\nzlib\n1.3.0\n0\n",
+        "2\nb\nd\ntrue\nfalse\n",
+        "test\nlint\nbuild\ndeploy\nbuild\nlint\n",
+        "true\nfalse\nfalse\n1\ndark\n",
+        "2\n1\n1\n1\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 4);
+}
+
+fn main() -> int {
+    if test_daily_20261121g() { return 0; }
+    return 1;
+}

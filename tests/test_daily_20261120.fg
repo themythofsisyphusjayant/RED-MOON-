@@ -1,0 +1,84 @@
+// Daily-ten 20 Nov 2026 — library track (10 new stdlib modules).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly. Expected values were hand-computed
+// BEFORE the first run (independent Python replica;
+//  /tmp/replica_20261120.py), including the float32 GELU /
+//  softmax / layernorm / quantisation values, the decision-tree
+//  Gini splits, and the Dijkstra distances.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261120.fg
+//
+// Converted from tests/test_daily_20261120.py (75 Python lines, deleted):
+// the same demos, expected transcripts, and
+// assertions, run by the daily entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261120.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261120() -> bool {
+    return mt_run_daily(
+        "daily_20261120", "daily-ten 20 Nov 2026 — library track (10 demos x 2 compilers)",
+        [
+        "decisiontree_demo",
+        "quantv3_demo",
+        "visionv3_demo",
+        "nnextv2_demo",
+        "framesext2_demo",
+        "sentencepiece2_demo",
+        "csv2_demo",
+        "pandasv2_demo",
+        "numpyv2_demo",
+        "graphv2_demo"
+    ],
+        [
+        "0 3.5 0.2\n0 1.5\n0 5.5\n0 0 1 0\n",
+        "0.0117647\n85\n0 64 85 106 255\n-0.247059 0.247059\n0.0117647 170\n0.0196078 0\n",
+        "3 2 1 6 5 4\n5 6 8 9\n30 35 40 45 50 55 60 65 70\n0 0 255 255 255\n",
+        "-0.158808 0 0.841192 1.9546\n0.50648 0.307196 0.186324\n-1.34164 -0.447212 0.447212 1.34164\n2 0 6 0\n",
+        "2 20 200 3 30 300\n2 1 1\n2 3 4\n",
+        "1\nlow\n1\ntest\nlow test\n",
+        "4\na\nb,c\nd\"e\nf\na,\"b,c\",\"d\"\"e\",f\n",
+        "3 1 5\n1 3 2 2 3 1\n1 3 3 3 5\n",
+        "1 3 6 10\n1 2 0\n2 3\n32\n",
+        "0 1 2 3\n0 1 3 2\n0 4 1 5\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 3);
+}
+
+fn main() -> int {
+    if test_daily_20261120() { return 0; }
+    return 1;
+}

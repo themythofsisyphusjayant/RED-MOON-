@@ -1,0 +1,82 @@
+// Daily-ten 14 Nov 2026 — library track (10 new stdlib modules).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly. Expected values were hand-computed
+// BEFORE the first run (Python replicas for the LCG sequences and
+// the tar checksum; hand traces for the rest).
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261114.fg
+//
+// Converted from tests/test_daily_20261114.py (71 Python lines, deleted):
+// the same demos, expected transcripts, and
+// assertions, run by the daily entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261114.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261114() -> bool {
+    return mt_run_daily(
+        "daily_20261114", "daily-ten 14 Nov 2026 — library track (10 demos x 2 compilers)",
+        [
+        "strutils_demo",
+        "regexfull_demo",
+        "apimock_demo",
+        "workerpool_demo",
+        "unittest_demo",
+        "propgen_demo",
+        "feedreader_demo",
+        "randext_demo",
+        "mdhtml_demo",
+        "tarball_demo"
+    ],
+        [
+        "00042\nab***\nQASIDA\nmoon\nHello World\n3\n",
+        "4\ndog\n0\n4\n",
+        "200\nuser-list\n201\n404\n3\n",
+        "25\n27\n14\n3\n",
+        "3\n1\n4\n",
+        "6\ntrue\na\n",
+        "First Post\n/first\nSecond Post\n/second\n2\n1\n",
+        "10\ngreen\n3\n2\n1\n4\n5\n",
+        "<h1>Hello</h1>\n<p>This is <b>bold</b> text</p>\n<p>plain line</p>\n3\n",
+        "3345\n2048\ntrue\n5\ntrue\ntrue\n2048\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 3);
+}
+
+fn main() -> int {
+    if test_daily_20261114() { return 0; }
+    return 1;
+}

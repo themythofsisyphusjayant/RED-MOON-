@@ -1,0 +1,102 @@
+// Top-500 scipy-lite extension: dominant eigenpair by power iteration
+// (tests/test_eigpower_v1.fg). eigpower.fg on top of linalg.fg: norm,
+// normalize, Rayleigh quotient, power iteration, eigenvalue estimate,
+// residual gate, iteration count. Every expected value was hand-computed
+// before the first Qasida run: eigenpairs via numpy eig, iteration
+// counts and residuals via a pure-Python mimic of the same loop
+// (case 1: 11 iters, residual 8.0e-06; case 2: 11 iters, 1.1e-05;
+// case 3: 26 iters, 2.6e-05; case 4: 1 iter, residual 1.0).
+// Vector components are compared at 1e-4: power iteration stops on a
+// Rayleigh-quotient change < 1e-9, which leaves a vector error of a few
+// 1e-6; eigenvalue estimates are compared at 1e-6.
+//
+// Converted from tests/test_eigpower_v1.py (274 Python lines, deleted):
+// the same demo, OK cases, float-tolerance
+// line specs, fmt files, and assertions, run by
+// the eigpower entry point of the shared Qasida
+// harness (forge_lang/tools_qasida/
+// migtest_harness.fg) under both compilers, as
+// in the original. Run with
+// `qasida test --timeout 3600 tests/test_eigpower_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_eigpower_v1() -> bool {
+    return mt_run_eigpower(
+        "eigpower", "examples/eigpower_demo.fg",
+        "case1 lambda:\n3.0000\ncase1 vector:\n0.7071\n0.7071\ncase1 iters:\n11\ncase1 ok:\ntrue\ncase2 lambda:\n3.0000\ncase2 vector:\n1.0000\n0.0000\ncase2 iters:\n11\ncase2 ok:\ntrue\ncase3 lambda:\n3.0000\ncase3 vector:\n0.0000\n1.0000\n0.0000\ncase3 iters:\n26\ncase3 ok:\ntrue\ncase4 lambda:\n0.0000\ncase4 vector:\n0.0000\n1.0000\ncase4 iters:\n1\ncase4 ok:\nfalse\n",
+        [
+        "ep_norm: 3-4-5 triangle and the zero vector",
+        "ep_normalize: [3,4] -> [0.6,0.8], zero vector unchanged",
+        "ep_matvec: [[2,1],[1,2]] * [1,1] = [3,3]",
+        "ep_rayleigh at exact eigenvectors is the eigenvalue",
+        "ep_rayleigh of the zero vector is 0",
+        "ep_power case1: value 3, unit vector ~(1,1)/sqrt(2)",
+        "ep_power case2: value 3, vector (1,0)",
+        "ep_power case3: value 3, vector (0,1,0)",
+        "ep_power case4: oscillating, value 0 and ok false",
+        "ep_power_ok: true for converged, false for oscillating",
+        "ep_power_iters: 11, 11, 26, 1 (hand-computed)",
+        "ep_power_iters caps at max_iter",
+        "sign follows x0: negative start gives -v, same value",
+        "ep_power_value of a raw start vector is its Rayleigh quotient"
+    ],
+        [
+        "import \"eigpower.fg\";\nfn main() {\n  println(ep_norm([3.0, 4.0]));\n  println(ep_norm([0.0, 0.0, 0.0]));\n  println(ep_norm([1.0, 2.0, 2.0]));\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  let v: [float] = ep_normalize([3.0, 4.0]);\n  println(v[0]);\n  println(v[1]);\n  let z: [float] = ep_normalize([0.0, 0.0]);\n  println(z[0]);\n  println(z[1]);\n  println(ep_norm(v));\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  let w: [float] = ep_matvec([2.0, 1.0, 1.0, 2.0], [1.0, 1.0], 2);\n  println(w[0]);\n  println(w[1]);\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  println(ep_rayleigh([2.0, 1.0, 1.0, 2.0], [0.7071067811865476, 0.7071067811865476], 2));\n  println(ep_rayleigh([3.0, 0.0, 0.0, 1.0], [1.0, 0.0], 2));\n  println(ep_rayleigh([3.0, 0.0, 0.0, 1.0], [0.0, 1.0], 2));\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  println(ep_rayleigh([2.0, 1.0, 1.0, 2.0], [0.0, 0.0], 2));\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  let v: [float] = ep_power([2.0, 1.0, 1.0, 2.0], 2, [1.0, 0.0], 0.000000001, 100);\n  println(ep_power_value([2.0, 1.0, 1.0, 2.0], v, 2));\n  println(v[0]);\n  println(v[1]);\n  println(ep_norm(v));\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  let v: [float] = ep_power([3.0, 0.0, 0.0, 1.0], 2, [1.0, 1.0], 0.000000001, 100);\n  println(ep_power_value([3.0, 0.0, 0.0, 1.0], v, 2));\n  println(v[0]);\n  println(v[1]);\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  let v: [float] = ep_power([2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 1.0], 3, [1.0, 1.0, 1.0], 0.000000001, 100);\n  println(ep_power_value([2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 1.0], v, 3));\n  println(v[0]);\n  println(v[1]);\n  println(v[2]);\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  let v: [float] = ep_power([0.0, 1.0, 1.0, 0.0], 2, [1.0, 0.0], 0.000000001, 100);\n  println(ep_power_value([0.0, 1.0, 1.0, 0.0], v, 2));\n  println(ep_power_ok([0.0, 1.0, 1.0, 0.0], v, 2, 0.0001));\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  let v1: [float] = ep_power([2.0, 1.0, 1.0, 2.0], 2, [1.0, 0.0], 0.000000001, 100);\n  println(ep_power_ok([2.0, 1.0, 1.0, 2.0], v1, 2, 0.0001));\n  let v3: [float] = ep_power([2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 1.0], 3, [1.0, 1.0, 1.0], 0.000000001, 100);\n  println(ep_power_ok([2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 1.0], v3, 3, 0.0001));\n  let v4: [float] = ep_power([0.0, 1.0, 1.0, 0.0], 2, [1.0, 0.0], 0.000000001, 100);\n  println(ep_power_ok([0.0, 1.0, 1.0, 0.0], v4, 2, 0.0001));\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  println(ep_power_iters([2.0, 1.0, 1.0, 2.0], 2, [1.0, 0.0], 0.000000001, 100));\n  println(ep_power_iters([3.0, 0.0, 0.0, 1.0], 2, [1.0, 1.0], 0.000000001, 100));\n  println(ep_power_iters([2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 1.0], 3, [1.0, 1.0, 1.0], 0.000000001, 100));\n  println(ep_power_iters([0.0, 1.0, 1.0, 0.0], 2, [1.0, 0.0], 0.000000001, 100));\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  println(ep_power_iters([2.0, 1.0, 1.0, 2.0], 2, [1.0, 0.0], 0.000000001, 1));\n  println(ep_power_iters([2.0, 1.0, 1.0, 2.0], 2, [1.0, 0.0], 0.000000001, 3));\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  let v: [float] = ep_power([2.0, 1.0, 1.0, 2.0], 2, [-1.0, 0.0], 0.000000001, 100);\n  println(ep_power_value([2.0, 1.0, 1.0, 2.0], v, 2));\n  println(v[0]);\n  println(v[1]);\n}\n",
+        "import \"eigpower.fg\";\nfn main() {\n  println(ep_power_value([2.0, 1.0, 1.0, 2.0], [1.0, 0.0], 2));\n  println(ep_power_value([2.0, 1.0, 1.0, 2.0], [1.0, 1.0], 2));\n}\n"
+    ],
+        [
+        "f:5.0\nf:0.0\nf:3.0",
+        "f:0.6\nf:0.8\nf:0.0\nf:0.0\nf:1.0",
+        "f:3.0\nf:3.0",
+        "f:3.0\nf:3.0\nf:1.0",
+        "f:0.0",
+        "f:3.0\nf:0.7071067811865476\nf:0.7071067811865476\nf:1.0",
+        "f:3.0\nf:1.0\nf:0.0",
+        "f:3.0\nf:0.0\nf:1.0\nf:0.0",
+        "f:0.0\ns:false",
+        "s:true\ns:true\ns:false",
+        "s:11\ns:11\ns:26\ns:1",
+        "s:1\ns:3",
+        "f:3.0\nf:-0.7071067811865476\nf:-0.7071067811865476",
+        "f:2.0\nf:3.0"
+    ],
+        [
+        "1e-06",
+        "1e-06",
+        "1e-06",
+        "1e-06",
+        "1e-06",
+        "0.0001",
+        "0.0001",
+        "0.0001",
+        "1e-06",
+        "1e-06",
+        "1e-06",
+        "1e-06",
+        "0.0001",
+        "1e-06"
+    ],
+        [
+        "forge_lang/stdlib/eigpower.fg",
+        "examples/eigpower_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_eigpower_v1() { return 0; }
+    return 1;
+}

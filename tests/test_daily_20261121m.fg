@@ -1,0 +1,135 @@
+// Daily-ten 21 Nov 2026 — library sprint batch 13 (20 flips).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly: 20 demos x 2 compilers x 2 checks
+// = 80 checks. The 20 flips are the catalog items below (6
+// PARTIAL -> HAVE + 14 GAP -> HAVE). Expected values were
+// hand-derived BEFORE the first run (independent Python replica;
+// ~/workspace/blackmoon-iso/daily-20261121-batch13/replica_20261121m.py)
+// and cross-checked programmatically against the replica output,
+// including sysroot lookup, numeric-trait dispatch, round-robin
+// scheduling, clock-driven timers, bounds proofs, LSP formatting
+// edits, condvar wait/notify, STM commit/abort, RCU grace
+// periods, lockset race detection, interleaving outcomes,
+// channel select, sample aggregation, heap reachability,
+// reverse stepping, crash symbolication, REPL eval, publish
+// validation, FNV-1a shell hashes and LCG fuzz counts.
+// No demo writes files; every demo runs with stdin as /dev/null
+// so no demo can block.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261121m.fg
+//
+// Converted from tests/test_daily_20261121m.py (99 Python lines, deleted):
+// the same demos, expected transcripts, INPUT,
+// and assertions, run by the daily entry point
+// of the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout and
+// stdin from /dev/null or the INPUT text. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261121m.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261121m() -> bool {
+    return mt_run_daily(
+        "daily_20261121m", "daily-ten 21 Nov 2026 — library sprint batch 13 (20 demos x 2 compilers)",
+        [
+        "triple_demo",
+        "numtrait_demo",
+        "mntask_demo",
+        "rtimer_demo",
+        "bce_demo",
+        "lspfmt_demo",
+        "condvar_demo",
+        "stm_demo",
+        "rcu_demo",
+        "racedet_demo",
+        "loom_demo",
+        "select_demo",
+        "sampleprof_demo",
+        "heapdump_demo",
+        "revdbg_demo",
+        "crashrep_demo",
+        "repldbg_demo",
+        "publish_demo",
+        "devshell_demo",
+        "stdlibfuzz_demo"
+    ],
+        [
+        "aarch64\nunknown\nlinux-gnu\ntrue\nfalse\nwasm32\nunknown\ntrue\nfalse\n/opt/sysroot/aarch64\n\ntrue\nfalse\n/opt/sysroot/x86_64\n3\n",
+        "13\n42\n-1\n0\n-6\n6\n3\n1.25\n5\n2\nint\nfloat\n",
+        "fetch\nparse\nwrite\nfetch\nwrite\nwrite\n3\n0\ndone\ndone\n",
+        "1\na\n1\n2\n2000\n1\n1\n1\n0\n",
+        "true\nfalse\nfalse\ntrue\nfalse\ntrue\nfalse\nfalse\n1\n1\n",
+        "fn main() {\n    let x = 1;\n    println(x);\n}\n3\nfalse\ntrue\n7\nabc\n",
+        "2\n1\nt1\n1\n1\n0\nt3\n0\n\n",
+        "true\nfalse\n20\n1\ntrue\n25\n2\n1\n1\n",
+        "2\n2\n0\n2\n0\n0\n2\n0\n1\n3\n2\n",
+        "2\nfalse\ntrue\nfalse\ntrue\nfalse\n8\n",
+        "2\n0\n5\ntrue\nfalse\n1\n4\n2\n0\n5\n",
+        "2\na\n10\n1\nc\n30\n0\n\nfalse\n-1\n",
+        "10\nparse\n5\n3\n50\n20\n3\n0\n",
+        "480\n4\n256\ntrue\ntrue\nfalse\n256\n1\n",
+        "3\nx\n3\n2\ny\n10\n1\nx\n2\n2\ny\n10\n0\nx\n1\n4\n10\nx\n",
+        "3\nrender\nparse\n???\ntrue\nSIGSEGV\nfalse\n",
+        "10\nfalse\n15\n40\n0\n-1\n2\n3\n",
+        "4\n2\npublished\nrejected\nabsent\nretracted\n1\ntrue\nfalse\nfalse\n",
+        "3\n2\ntrue\nfalse\ngcc\n\n1291821686\n1291821686\ntrue\nfalse\n",
+        "18\n0\n9\ntrue\nfalse\n-42\ntrue\ntrue\nfalse\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 4);
+}
+
+fn main() -> int {
+    if test_daily_20261121m() { return 0; }
+    return 1;
+}

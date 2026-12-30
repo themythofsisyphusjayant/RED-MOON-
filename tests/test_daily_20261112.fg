@@ -1,0 +1,115 @@
+// Daily-ten 12 Nov 2026 — library demos (forge run).
+//
+// Ten new pure-Qasida demos under examples/*_demo.fg, each for a
+// stdlib module that had no demo (plus one new stdlib module,
+// version_info.fg, roadmap #120). Each is run with `forge.py run`
+// and its stdout must match the expected transcript exactly.
+// - dates: leap years, month lengths, days_from_civil, days_between.
+// - map: MapStrInt put/get/has, fallback, overwrite, key count.
+// - rand: deterministic LCG outputs + rand_float for fixed seeds.
+// - preprocess: col_stats, standardize, minmax_scale, one_hot,
+//   split_indices, vocab_build / vocab_encode.
+// - ml: dot, mean, relu, sigmoid, 2x2 matmul.
+// - test: check / check_eq_int / check_close / check_eq_str, all pass.
+// - gpt: param count 776, LCG, init_params(7) spot values.
+// - gpt2: block size / param count / offsets + init spot values
+//   (V=12, d=8, S=8, H=16, L=1).
+// - tgt: block size / param count / size+shape tables + init spot
+//   values (same tiny config).
+// - version_info: Qasida 2.4.0, version_code 20400, at_least
+//   answers, WASM/GC/freestanding/self-hosted flags.
+// Expectations were hand-computed before running (Python
+// datetime.date for the calendar values, exact integer LCG
+// math, float32 struct 'f' + %g for floats).
+// Verified 12 Nov 2026: 10/10 under the Python reference
+// compiler, 9/10 under the hosted compiler. tgt_demo segfaults
+// UNDER THE HOSTED COMPILER ITSELF (exit 139, 0 bytes emitted
+// on `forge.py emit`; the Python emit is 311,954 bytes of C) —
+// the known step-4 hosted-binary segfault on large emits, not
+// a demo bug; the Python-passing version is kept and the
+// hosted check for tgt is skipped until the hosted binary is
+// fixed. map_put's push(m.keys, ...) inside map.fg passes the
+// hosted checker (unlike the index-assignment-through-param
+// case from 11 Nov).
+//
+// Converted from tests/test_daily_20261112.py (100 Python lines, deleted):
+// the same demos, expected transcripts, and
+// assertions, run by the daily entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// every demo under the Python compiler
+// (QASIDA_COMPILER=python), then the hosted
+// subset (all but tgt_demo), as in the original. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261112.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261112() -> bool {
+    return mt_run_daily(
+        "daily_20261112", "daily-ten 12 Nov 2026 library demos (forge run)",
+        [
+        "dates_demo",
+        "map_demo",
+        "rand_demo",
+        "preprocess_demo",
+        "ml_demo",
+        "test_demo",
+        "gpt_demo",
+        "gpt2_demo",
+        "tgt_demo",
+        "version_info_demo"
+    ],
+        [
+        "true\nfalse\ntrue\nfalse\n29\n28\n30\n0\n10957\n20769\n315\n9812\n",
+        "208001\n-1\ntrue\nfalse\n208002\n3\n",
+        "1103527590\n944465040\n1250496048\n0.51387\n0.439801\n0.78941\n0.582308\n",
+        "2\n3\n1\n1\n-1\n-1\n1\n1\n0\n0\n1\n1\n1\n2\n3\n4\n0\n0\n1\n0\n2\n3\n0\n1\n4\nthe\ncat\nsat\n1\n2\n-1\n",
+        "32\n2.5\n0\n2.5\n0.5\n0.731059\n0.119203\n19\n22\n43\n50\n",
+        "0\n0\n0\n0\n0\n",
+        "776\n1103527590\n1282168119\n0.0970561\n0.238494\n0.0504394\n1\n0\n",
+        "600\n776\n160\n760\n1103527590\n0.0970561\n0.0504394\n1\n0\n0.333559\n",
+        "600\n776\n96\n64\n8\n192\n8\n8\n16\n12\n8\n8\n0\n8\n24\n32\n1103527590\n0.0194112\n0.0100879\n1\n0\n",
+        "2\n4\n0\n2.4.0\n20400\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [
+        "dates_demo",
+        "map_demo",
+        "rand_demo",
+        "preprocess_demo",
+        "ml_demo",
+        "test_demo",
+        "gpt_demo",
+        "gpt2_demo",
+        "version_info_demo"
+    ], 1);
+}
+
+fn main() -> int {
+    if test_daily_20261112() { return 0; }
+    return 1;
+}

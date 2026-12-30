@@ -910,3 +910,437 @@ fn mt_run_stdlib2(tag: str, demo_rel: str, demo_expected: str, ok_names: [str], 
     ctx = mt_asan2(ctx, tag, demo_rel, demo_expected, "AddressSanitizer", "", false);
     return mt_finish(ctx, 2 + n + 2 + 1);
 }
+
+// Daily-ten + non-exact-stdout entry points
+// (batch 7). mt_run_daily preserves the
+// daily-ten library demo tests as written:
+// mode 0 default compiler only (20261110/11),
+// mode 1 Python compiler for every demo then
+// the hosted subset (20261112, tgt_demo
+// excluded), mode 2 Python then hosted for
+// every demo (20261113), mode 3 hosted then
+// Python per demo with a 180-second timeout
+// (20261114-20261121e), mode 4 mode 3 with
+// stdin from /dev/null or the per-demo INPUT
+// text (20261121f-n), mode 5 mode 3 with
+// stdin from /dev/null (20261122). The Python
+// compiler is selected exactly as in the
+// originals (QASIDA_COMPILER=python), the
+// hosted runs inherit the environment, and
+// FORGE_PY is honoured where the originals
+// honoured it. mt_run_eigpower preserves the
+// float-tolerance line specs (compared with
+// each case's tolerance, exact lines for
+// string specs) and mt_run_dataaugment the
+// bounds cases (every printed value strictly
+// inside amount of its base and moved).
+
+fn mt_tail(s: str, n: int) -> str {
+    if len(s) <= n {
+        return s;
+    }
+    return substr(s, len(s) - n, n);
+}
+
+fn mt_failures_repr(failures: [str]) -> str {
+    let mut out: str = "[";
+    let mut i: int = 0;
+    while i < len(failures) {
+        if i > 0 {
+            out = out + ", ";
+        }
+        out = out + mt_py_repr(failures[i]);
+        i = i + 1;
+    }
+    return out + "]";
+}
+
+fn mt_daily_env(tag: str) -> [str] {
+    let stamp: str = mt_itoa(clock_micros());
+    let file: str = ".migtest-env-" + tag + "-" + stamp + ".txt";
+    let cmd: str = "printf '%s\\n%s\\n%s\\n' " + "\"${QASIDA_TEST_ROOT:-}\" " + "\"${QASIDA_TEST_PYTHON:-}\" " + "\"${FORGE_PY:-}\" > " + mt_shell_quote(file);
+    let rc: int = run_command(cmd);
+    let mut root: str = ".";
+    let mut python: str = "python3";
+    let mut forge_py: str = "";
+    if rc == 0 && file_exists(file) {
+        let lines: [str] = split(read_file(file), "\n");
+        if len(lines) > 0 && lines[0] != "" {
+            root = lines[0];
+        }
+        if len(lines) > 1 && lines[1] != "" {
+            python = lines[1];
+        }
+        if len(lines) > 2 {
+            forge_py = lines[2];
+        }
+    }
+    let _rm: int = run_command_argv("rm", ["-f", file]);
+    return [root, python, forge_py];
+}
+
+fn mt_forge_env(ctx: MtCtx, forge_py: str, compiler: int, args: [str], stdin_file: str, devnull: bool, use_timeout: bool) -> MtRes {
+    let mut cmd: str = "";
+    if use_timeout {
+        cmd = "timeout 180 ";
+    }
+    if compiler == 1 {
+        cmd = cmd + "env QASIDA_COMPILER=python ";
+    } else if compiler == 2 {
+        cmd = cmd + "env -u QASIDA_COMPILER ";
+    }
+    let mut forge_path: str = forge_py;
+    if forge_path == "" {
+        forge_path = ctx.root + "/forge.py";
+    }
+    cmd = cmd + mt_shell_quote(ctx.python) + " " + mt_shell_quote(forge_path);
+    let mut i: int = 0;
+    while i < len(args) {
+        cmd = cmd + " " + mt_shell_quote(args[i]);
+        i = i + 1;
+    }
+    if stdin_file != "" {
+        cmd = cmd + " < " + mt_shell_quote(stdin_file);
+    } else if devnull {
+        cmd = cmd + " < /dev/null";
+    }
+    return mt_capture(ctx, cmd);
+}
+
+fn mt_daily_one(mut ctx0: MtCtx, forge_py: str, name: str, expected: str, input_text: str, has_input: bool, mode: int, compiler: int, label: str) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let mut stdin_file: str = "";
+    if has_input {
+        stdin_file = ctx.scratch + "/input.txt";
+        let _w: bool = write_file(stdin_file, input_text);
+    }
+    let devnull: bool = mode == 5 || (mode == 4 && !has_input);
+    let use_timeout: bool = mode >= 3;
+    let r: MtRes = mt_forge_env(ctx, forge_py, compiler, ["run", "examples/" + name + ".fg"], stdin_file, devnull, use_timeout);
+    if use_timeout && r.rc == 124 {
+        ctx = mt_check(ctx, name + " runs", false, "TIMEOUT after 180s");
+        return ctx;
+    }
+    if mode >= 3 {
+        ctx = mt_check(ctx, name + " runs rc=0", r.rc == 0, mt_tail(r.err, 300));
+        let mut detail: str = "";
+        if r.out != expected {
+            detail = "got: " + mt_py_repr(r.out);
+        }
+        ctx = mt_check(ctx, name + " exact stdout", r.out == expected, detail);
+    } else if mode == 0 {
+        ctx = mt_check(ctx, name + " runs", r.rc == 0, mt_tail(r.err, 200));
+        ctx = mt_check(ctx, name + " exact output", r.out == expected, mt_py_repr(r.out));
+    } else {
+        ctx = mt_check(ctx, name + " runs (" + label + ")", r.rc == 0, mt_tail(r.err, 200));
+        ctx = mt_check(ctx, name + " exact output (" + label + ")", r.out == expected, mt_py_repr(r.out));
+    }
+    return ctx;
+}
+
+fn mt_run_daily(tag: str, title: str, names: [str], expected: [str], inputs: [str], has_inputs: [int], hosted_names: [str], mode: int) -> bool {
+    let env: [str] = mt_daily_env(tag);
+    let scratch: str = env[0] + "/tests/.migtest-" + tag + "-" + mt_itoa(clock_micros());
+    let _mk: int = run_command_argv("mkdir", ["-p", scratch]);
+    let mut ctx: MtCtx = MtCtx { root: env[0], python: env[1], scratch: scratch, failures: [] };
+    let forge_py: str = env[2];
+    println(title);
+    let mut i: int = 0;
+    if mode == 0 {
+        while i < len(names) {
+            ctx = mt_daily_one(ctx, forge_py, names[i], expected[i], "", false, mode, 0, "");
+            i = i + 1;
+        }
+    } else if mode == 1 || mode == 2 {
+        while i < len(names) {
+            ctx = mt_daily_one(ctx, forge_py, names[i], expected[i], "", false, mode, 1, "python");
+            i = i + 1;
+        }
+        if mode == 1 {
+            let mut j: int = 0;
+            while j < len(hosted_names) {
+                let mut k: int = 0;
+                while k < len(names) && names[k] != hosted_names[j] {
+                    k = k + 1;
+                }
+                ctx = mt_daily_one(ctx, forge_py, hosted_names[j], expected[k], "", false, mode, 0, "hosted");
+                j = j + 1;
+            }
+        } else {
+            i = 0;
+            while i < len(names) {
+                ctx = mt_daily_one(ctx, forge_py, names[i], expected[i], "", false, mode, 0, "hosted");
+                i = i + 1;
+            }
+        }
+    } else {
+        while i < len(names) {
+            println(names[i] + " (hosted):");
+            ctx = mt_daily_one(ctx, forge_py, names[i], expected[i], inputs[i], has_inputs[i] == 1, mode, 0, "hosted");
+            println(names[i] + " (python):");
+            ctx = mt_daily_one(ctx, forge_py, names[i], expected[i], inputs[i], has_inputs[i] == 1, mode, 1, "python");
+            i = i + 1;
+        }
+    }
+    let _clean: int = run_command_argv("rm", ["-rf", scratch]);
+    println("");
+    println(mt_itoa(len(ctx.failures)) + " failure(s): " + mt_failures_repr(ctx.failures));
+    return len(ctx.failures) == 0;
+}
+
+struct MtFloat {
+    ok: bool;
+    v: float;
+}
+
+fn mt_is_digit(c: str) -> bool {
+    return c >= "0" && c <= "9";
+}
+
+fn mt_parse_float(s0: str) -> MtFloat {
+    let s: str = mt_trim(s0);
+    let mut i: int = 0;
+    if i < len(s) && (substr(s, i, 1) == "+" || substr(s, i, 1) == "-") {
+        i = i + 1;
+    }
+    let rest: str = substr(s, i, len(s) - i);
+    if rest == "inf" || rest == "infinity" || rest == "nan" || rest == "Inf" || rest == "Infinity" || rest == "NaN" {
+        return MtFloat { ok: true, v: 1.0e308 };
+    }
+    let mut digits: int = 0;
+    while i < len(s) && mt_is_digit(substr(s, i, 1)) {
+        i = i + 1;
+        digits = digits + 1;
+    }
+    if i < len(s) && substr(s, i, 1) == "." {
+        i = i + 1;
+        while i < len(s) && mt_is_digit(substr(s, i, 1)) {
+            i = i + 1;
+            digits = digits + 1;
+        }
+    }
+    if digits == 0 {
+        return MtFloat { ok: false, v: 0.0 };
+    }
+    if i < len(s) && (substr(s, i, 1) == "e" || substr(s, i, 1) == "E") {
+        i = i + 1;
+        if i < len(s) && (substr(s, i, 1) == "+" || substr(s, i, 1) == "-") {
+            i = i + 1;
+        }
+        let mut edigits: int = 0;
+        while i < len(s) && mt_is_digit(substr(s, i, 1)) {
+            i = i + 1;
+            edigits = edigits + 1;
+        }
+        if edigits == 0 {
+            return MtFloat { ok: false, v: 0.0 };
+        }
+    }
+    if i != len(s) {
+        return MtFloat { ok: false, v: 0.0 };
+    }
+    return MtFloat { ok: true, v: parse_float(s) };
+}
+
+fn mt_fabs(x: float) -> float {
+    if x < 0.0 {
+        return 0.0 - x;
+    }
+    return x;
+}
+
+fn mt_lines_match(stdout: str, spec_text: str, tol_text: str) -> MtRes {
+    let mut lines: [str] = split(stdout, "\n");
+    if len(lines) > 0 && lines[len(lines) - 1] == "" {
+        let mut kept: [str] = [];
+        let mut i: int = 0;
+        while i + 1 < len(lines) {
+            push(kept, lines[i]);
+            i = i + 1;
+        }
+        lines = kept;
+    }
+    let specs: [str] = split(spec_text, "\n");
+    if len(lines) != len(specs) {
+        return MtRes { rc: 1, out: "(want " + mt_itoa(len(specs)) + " lines, got " + mt_itoa(len(lines)) + ": " + mt_py_repr(stdout) + ")", err: "" };
+    }
+    let tol: float = parse_float(tol_text);
+    let mut i2: int = 0;
+    while i2 < len(specs) {
+        let spec: str = specs[i2];
+        let kind: str = substr(spec, 0, 2);
+        let want: str = substr(spec, 2, len(spec) - 2);
+        if kind == "f:" {
+            let got: MtFloat = mt_parse_float(lines[i2]);
+            if !got.ok {
+                return MtRes { rc: 1, out: "(line " + mt_py_repr(lines[i2]) + " is not a float)", err: "" };
+            }
+            if mt_fabs(got.v - parse_float(want)) > tol {
+                return MtRes { rc: 1, out: "(got " + lines[i2] + ", want " + want + " within " + tol_text + ")", err: "" };
+            }
+        } else if lines[i2] != want {
+            return MtRes { rc: 1, out: "(got " + mt_py_repr(lines[i2]) + ", want " + mt_py_repr(want) + ")", err: "" };
+        }
+        i2 = i2 + 1;
+    }
+    return MtRes { rc: 0, out: "", err: "" };
+}
+
+fn mt_run_eigpower(tag: str, demo_rel: str, demo_expected: str, ok_names: [str], ok_progs: [str], ok_specs: [str], ok_tols: [str], fmt_rels: [str]) -> bool {
+    let mut ctx: MtCtx = mt_ctx(tag);
+    let compilers: [int] = [2, 1];
+    let labels: [str] = ["hosted", "python"];
+    let mut mi: int = 0;
+    while mi < 2 {
+        let r: MtRes = mt_forge_env(ctx, "", compilers[mi], ["run", demo_rel], "", false, false);
+        ctx = mt_check(ctx, tag + " demo (" + labels[mi] + ")", r.rc == 0 && r.out == demo_expected, mt_detail(r));
+        mi = mi + 1;
+    }
+    let case_path: str = ctx.scratch + "/case.fg";
+    let mut ci: int = 0;
+    while ci < len(ok_names) {
+        let _w: bool = write_file(case_path, ok_progs[ci]);
+        let mut ok_all: bool = true;
+        mi = 0;
+        while mi < 2 && ok_all {
+            let r2: MtRes = mt_forge_env(ctx, "", compilers[mi], ["run", case_path], "", false, false);
+            let mut detail: str = "";
+            let mut ok: bool = false;
+            if r2.rc == 0 {
+                let m: MtRes = mt_lines_match(r2.out, ok_specs[ci], ok_tols[ci]);
+                ok = m.rc == 0;
+                detail = m.out;
+            }
+            if !ok {
+                ok_all = false;
+                ctx = mt_check(ctx, ok_names[ci] + " (" + labels[mi] + ")", false, "(rc=" + mt_itoa(r2.rc) + " out=" + mt_py_repr(r2.out) + " err=" + mt_py_repr(mt_trunc(r2.err, 200)) + " " + detail + ")");
+            }
+            mi = mi + 1;
+        }
+        if ok_all {
+            ctx = mt_check(ctx, ok_names[ci], true, "");
+        }
+        ci = ci + 1;
+    }
+    let mut fi: int = 0;
+    while fi < len(fmt_rels) {
+        let rel: str = fmt_rels[fi];
+        let orig: str = read_file(ctx.root + "/" + rel);
+        let copy_path: str = ctx.scratch + "/" + mt_basename(rel);
+        let _w2: bool = write_file(copy_path, orig);
+        let rf: MtRes = mt_forge_env(ctx, "", 2, ["fmt", copy_path], "", false, false);
+        if rf.rc != 0 {
+            ctx = mt_check(ctx, "fmt runs (" + rel + ")", false, mt_trim(rf.err));
+        } else {
+            let rf2: MtRes = mt_forge_env(ctx, "", 2, ["fmt", "--check", copy_path], "", false, false);
+            let ok_fmt: bool = rf2.rc == 0 && mt_code_only(read_file(copy_path)) == mt_code_only(orig);
+            ctx = mt_check_as(ctx, "fmt idempotent, comments only (" + rel + ")", "fmt idempotent (" + rel + ")", ok_fmt, mt_trim(rf2.err));
+        }
+        if read_file(ctx.root + "/" + rel) != orig {
+            ctx = mt_check(ctx, "real file untouched (" + rel + ")", false, "");
+        }
+        fi = fi + 1;
+    }
+    let emit: MtRes = mt_forge_env(ctx, "", 2, ["emit", demo_rel], "", false, false);
+    let c_path: str = ctx.scratch + "/" + tag + ".c";
+    let bin_path: str = ctx.scratch + "/" + tag + "_asan";
+    let _wc: bool = write_file(c_path, emit.out);
+    let cc: MtRes = mt_capture(ctx, "cc -g -fsanitize=address -o " + mt_shell_quote(bin_path) + " " + mt_shell_quote(c_path) + " -lssl -lcrypto -lm");
+    if cc.rc != 0 {
+        ctx = mt_check(ctx, "ASan build", false, "(cc err=" + mt_py_repr(mt_trunc(cc.err, 300)) + ")");
+    } else {
+        let ra: MtRes = mt_capture(ctx, mt_shell_quote(bin_path));
+        let ok_asan: bool = ra.rc == 0 && ra.out == demo_expected && !mt_contains(ra.err, "AddressSanitizer");
+        ctx = mt_check_as(ctx, "ASan run clean", "ASan run", ok_asan, "(rc=" + mt_itoa(ra.rc) + " out=" + mt_py_repr(ra.out) + " err=" + mt_py_repr(mt_trunc(ra.err, 300)) + ")");
+    }
+    return mt_finish(ctx, 2 + len(ok_names) + 2 + 1);
+}
+
+fn mt_split_ws(s: str) -> [str] {
+    let mut out: [str] = [];
+    let mut cur: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == " " || c == "\n" || c == "\r" || c == "\t" {
+            if cur != "" {
+                push(out, cur);
+                cur = "";
+            }
+        } else {
+            cur = cur + c;
+        }
+        i = i + 1;
+    }
+    if cur != "" {
+        push(out, cur);
+    }
+    return out;
+}
+
+fn mt_run_dataaugment(tag: str, demo_rel: str, demo_expected: str, ok_names: [str], ok_progs: [str], ok_expected: [str], bounds_names: [str], bounds_progs: [str], bounds_bases: [str], bounds_amounts: [str], fmt_rels: [str]) -> bool {
+    let mut ctx: MtCtx = mt_ctx(tag);
+    let r: MtRes = mt_forge_env(ctx, "", 1, ["run", demo_rel], "", false, false);
+    ctx = mt_check(ctx, tag + " demo", r.rc == 0 && r.out == demo_expected, mt_detail(r));
+    let case_path: str = ctx.scratch + "/case.fg";
+    let mut ci: int = 0;
+    while ci < len(ok_names) {
+        let _w: bool = write_file(case_path, ok_progs[ci]);
+        let r2: MtRes = mt_forge_env(ctx, "", 1, ["run", case_path], "", false, false);
+        ctx = mt_check(ctx, ok_names[ci], r2.rc == 0 && r2.out == ok_expected[ci], mt_detail(r2));
+        ci = ci + 1;
+    }
+    ci = 0;
+    while ci < len(bounds_names) {
+        let _w2: bool = write_file(case_path, bounds_progs[ci]);
+        let r3: MtRes = mt_forge_env(ctx, "", 1, ["run", case_path], "", false, false);
+        let mut ok: bool = false;
+        let mut detail: str = "(rc=" + mt_itoa(r3.rc) + " out=" + mt_py_repr(r3.out) + ")";
+        if r3.rc == 0 {
+            let vals: [str] = mt_split_ws(r3.out);
+            let bases: [str] = split(bounds_bases[ci], " ");
+            let amount: float = parse_float(bounds_amounts[ci]);
+            let mut all_ok: bool = len(vals) == len(bases);
+            let mut parse_ok: bool = true;
+            let mut pi: int = 0;
+            while pi < len(vals) {
+                if !mt_parse_float(vals[pi]).ok {
+                    parse_ok = false;
+                }
+                pi = pi + 1;
+            }
+            let mut vi: int = 0;
+            while vi < len(vals) && vi < len(bases) {
+                let v: MtFloat = mt_parse_float(vals[vi]);
+                if !v.ok {
+                    all_ok = false;
+                    parse_ok = false;
+                } else {
+                    let b: float = parse_float(bases[vi]);
+                    if !(mt_fabs(v.v - b) < amount && v.v != b) {
+                        all_ok = false;
+                    }
+                }
+                vi = vi + 1;
+            }
+            if parse_ok {
+                let mut listing: str = "[";
+                let mut li: int = 0;
+                while li < len(vals) {
+                    if li > 0 {
+                        listing = listing + ", ";
+                    }
+                    listing = listing + vals[li];
+                    li = li + 1;
+                }
+                detail = "(vals=" + listing + "])";
+                ok = all_ok;
+            }
+        }
+        ctx = mt_check(ctx, bounds_names[ci], ok, detail);
+        ci = ci + 1;
+    }
+    ctx = mt_fmt_inplace(ctx, fmt_rels, " --python");
+    ctx = mt_asan(ctx, tag, demo_rel, demo_expected, " --python", "");
+    return mt_finish(ctx, 1 + len(ok_names) + len(bounds_names) + 4 + 1);
+}

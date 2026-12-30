@@ -1,0 +1,134 @@
+// Daily-ten 21 Nov 2026 — library sprint batch 10 (20 flips).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly: 20 demos x 2 compilers x 2 checks
+// = 80 checks. The 20 flips are the catalog items below (18 GAP
+// + 2 PARTIAL: #363 go to definition, #379 REPL history).
+// Expected values were hand-derived BEFORE the first run
+// (independent Python replica;
+// ~/workspace/blackmoon-iso/daily-20261121-batch10/replica_20261121j.py),
+// including straight-line reachability, definition/reference
+// indexes, prefix completions, signature params, token
+// classes, inlay hints, history blocks, notebook exec
+// numbers, breakpoint hits, C field offsets, ASCII byte
+// values, plugin loads, header lines, hover info, BFS
+// reachability, intern ids, SSO capacities, const folds
+// and determinism conflicts. No demo writes files; every
+// demo runs with stdin as /dev/null so no demo can block.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261121j.fg
+//
+// Converted from tests/test_daily_20261121j.py (98 Python lines, deleted):
+// the same demos, expected transcripts, INPUT,
+// and assertions, run by the daily entry point
+// of the shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout and
+// stdin from /dev/null or the INPUT text. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261121j.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261121j() -> bool {
+    return mt_run_daily(
+        "daily_20261121j", "daily-ten 21 Nov 2026 — library sprint batch 10 (20 demos x 2 compilers)",
+        [
+        "unreach_demo",
+        "godef_demo",
+        "findrefs_demo",
+        "complete_demo",
+        "sighelp_demo",
+        "semhl_demo",
+        "inlay_demo",
+        "replhist_demo",
+        "notebook_demo",
+        "bp_demo",
+        "clayout_demo",
+        "marshal_demo",
+        "plugin_demo",
+        "cheader_demo",
+        "hover_demo",
+        "dce_demo",
+        "intern_demo",
+        "sso_demo",
+        "consteval_demo",
+        "determin_demo"
+    ],
+        [
+        "4\n4\n5\n6\n7\ntrue\nfalse\n",
+        "3\nmath.fg:12\ngeom.fg:3\ntrue\nfalse\n",
+        "3\nmath.fg:20\nmain.fg:5\nmath.fg:31\n1\n0\n",
+        "3\nmap\nmax\nmatch\n1\nPoint\n0\n",
+        "max(a: int, b: int) -> int\n2\nb\nlen(s: str) -> int\nfalse\n",
+        "keyword\ntype\nnumber\nstring\nfunction\nvariable\ncomment\n",
+        "x: int\nname: str\npts: [int]\nfalse\n3\n",
+        "5\n3\n2\n3\nlet x = 1\n3\n1\n",
+        "3\n3\n4\n1\n2\nmd\n",
+        "true\nfalse\ntrue\n2\n10\n-1\n",
+        "0\n4\n8\n16\n24\n4\n",
+        "72\n105\n33\nHi!\ntrue\n3\n",
+        "true\nfalse\ntrue\nfalse\n1\n0\n",
+        "5\n#ifndef MATH_H\n#define MATH_H\nint max(int a, int b);\nint min(int a, int b);\n#endif\n",
+        "max: fn(int, int) -> int - returns the larger value\nPoint: struct { x: int, y: int }\nfalse\n2\n",
+        "4\nmain\nhelper\nrender\nutil\n2\norphan\ndead2\n",
+        "0\n1\n0\n2\n3\nworld\n-1\n",
+        "2\ntrue\n15\n15\ntrue\n16\nfalse\n16\n",
+        "5\n20\n3\n1\n-9\n20\n0\n",
+        "true\n3\nfalse\n4\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 4);
+}
+
+fn main() -> int {
+    if test_daily_20261121j() { return 0; }
+    return 1;
+}

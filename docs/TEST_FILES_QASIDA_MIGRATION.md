@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-6)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-7)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -419,6 +419,114 @@ fmt checks also normalized
 the Python original's in-place fmt would
 have; that fmt-normalized file is included
 so the converted tests leave a clean tree.
+
+## Batch 7
+
+The daily-ten library demo test files and the
+two non-exact-stdout stdlib tests left by
+batch 6 are now Qasida-only: 28 more test
+files (2,899 Python lines) are deleted and
+replaced by `tests/test_<name>.fg` files
+(3,073 lines of data), run by the shared
+harness. No Python launcher remains for these
+tests, and no selective-runner change was
+needed (the harness is already a core file, so
+extending it invalidates cached selective
+passes as intended). 194 `tests/test_*.py`
+files remain.
+
+Converted: daily_20261110, daily_20261111,
+daily_20261112, daily_20261113, daily_20261114,
+daily_20261115, daily_20261116, daily_20261117,
+daily_20261118, daily_20261119, daily_20261120,
+daily_20261121, daily_20261121b,
+daily_20261121c, daily_20261121d,
+daily_20261121e, daily_20261121f,
+daily_20261121g, daily_20261121h,
+daily_20261121i, daily_20261121j,
+daily_20261121k, daily_20261121l,
+daily_20261121m, daily_20261121n,
+daily_20261122, eigpower_v1, and
+dataaugment_v1. These are the largest
+remaining safe family outside the
+language-feature, diagnostics, safety, and
+performance test files, which are left for
+their own slices: every daily-ten file runs
+library demos (`examples/<name>_demo.fg`)
+against exact expected transcripts, and
+eigpower/dataaugment are the two stdlib
+template-like files whose case assertions are
+not exact-stdout.
+
+The harness gains `mt_run_daily`,
+`mt_run_eigpower`, and `mt_run_dataaugment`
+(+434 lines), preserving each file's checks
+as written rather than strengthening them to
+a common template. The daily modes are:
+default compiler only (20261110/11); Python
+compiler (`QASIDA_COMPILER=python`, as in the
+originals) for every demo, then the hosted
+subset with tgt_demo excluded (20261112);
+Python then hosted for every demo (20261113);
+and hosted then Python per demo with the
+original 180-second per-demo timeout for
+20261114 onward, with stdin inherited
+(20261114-20261121e), from /dev/null or the
+per-demo INPUT text (20261121f-n; only
+stdio_demo has input), or from /dev/null
+(20261122). `FORGE_PY` is honoured where the
+originals honoured it, check names, order,
+titles, headings, and the final
+failure-count line match the originals, and
+expected transcripts are carried over
+unchanged, so hosted/Python parity is checked
+exactly where the originals checked it (both
+compilers against the same transcript).
+eigpower keeps its demo under both compilers
+(hosted with `QASIDA_COMPILER` unset, as in
+the original), its float-tolerance line specs
+(float lines compared within each case's
+tolerance, string lines exact, one combined
+check per case, breaking on the first failing
+compiler), fmt on temp copies with the
+comments-only comparison and real files
+checked untouched, and its ASan stderr rule.
+dataaugment keeps its Python-only demo, OK
+cases, and bounds cases (every printed value
+strictly inside the amount of its base and
+moved from it), in-place fmt, and ASan run
+with no stderr rule. Check totals are the
+Python originals' counts, including
+eigpower's formula, which does not count the
+fmt-runs lines it only prints on failure.
+
+1,543 checks across the batch. Verified: all
+28 converted tests PASS through the selective
+runner (7 partitions, separate caches,
+`ulimit -s 65536` for the hosted compiler's
+recursion; `ASAN_OPTIONS=use_sigaltstack=0`
+in the verification sandbox, whose munmap
+restriction otherwise kills every ASan binary
+at thread exit, including under the Python
+originals). The Python originals of eigpower
+and dataaugment were also run through the
+selective runner alongside the conversions
+and PASS, as did the daily_20261122 original.
+
+Batch 7 limits, beyond the shared limits
+below: the 180-second daily timeout is the
+shell `timeout` command, so a demo that exits
+124 by itself would be reported as a timeout
+instead of a non-zero exit; float parsing for
+the eigpower/dataaugment specs accepts plain
+decimal forms (and inf/nan, which then fail
+the tolerance/bounds comparison), where
+Python's `float()` would also accept
+underscore-separated digits, so a case
+printing those would fail instead of pass;
+float values in failure details are the
+printed text, not Python's float repr.
+
 
 ## Limits
 

@@ -1,0 +1,130 @@
+// Daily-ten 21 Nov 2026 — library sprint batch 4 (20 items: 12
+// verification flips + icalparse + 7 new libraries).
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly. Expected values were hand-computed
+// BEFORE the first run (independent Python replica;
+// ~/workspace/blackmoon-iso/daily-20261121-batch4/replica_20261121d.py),
+// including the bloom double hash, FIFO LRU eviction, heapq, the
+// regexfull alternation/group matcher, the csv module, json.loads
+// plus the j2_num_str truncation rule, greedy word wrap, the
+// token-bucket simulation, iCalendar line parsing, the template
+// if/each/escape rules, the Markdown AST + HTML render, sentence
+// splitting with abbreviations, posixpath normalization, XML path
+// search, test-kit counting, and REST request/response construction.
+//
+// Usage:
+//   qasida test --timeout 3600 tests/test_daily_20261121d.fg
+//
+// Converted from tests/test_daily_20261121d.py (107 Python lines, deleted):
+// the same demos, expected transcripts, and
+// assertions, run by the daily entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg):
+// each demo under the hosted compiler, then the
+// Python compiler (QASIDA_COMPILER=python),
+// with the original 180-second timeout. Run with
+// `qasida test --timeout 3600 tests/test_daily_20261121d.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daily_20261121d() -> bool {
+    return mt_run_daily(
+        "daily_20261121d", "daily-ten 21 Nov 2026 — library sprint batch 4 (20 items x 2 compilers)",
+        [
+        "bitset_demo",
+        "bloom_demo",
+        "lru_demo",
+        "deque_demo",
+        "heap_demo",
+        "rss_demo",
+        "regexfull_demo",
+        "csv2_demo",
+        "json2_demo",
+        "textwrap_demo",
+        "tempfile_demo",
+        "ratelimit_demo",
+        "icalparse_demo",
+        "template2_demo",
+        "mdast_demo",
+        "sentenc_demo",
+        "pathnorm_demo",
+        "xmlpath_demo",
+        "testkit_demo",
+        "rest_demo"
+    ],
+        [
+        "37\ntrue\nfalse\n3\n33\n2\n",
+        "true\ntrue\nfalse\nfalse\n",
+        "10\n-1\n20\n30\n99\n",
+        "0\n2\n3\n1\n1\n1\n",
+        "1\n3\n5\n2\n",
+        "3\nFirst post\nSecond post\nThird post\n3\nhttps://a.example/1\nhttps://a.example/2\nhttps://a.example/3\n",
+        "4\ndog\n0\n4\n",
+        "4\na\nb,c\nd\"e\nf\na,\"b,c\",\"d\"\"e\",f\n",
+        "5\nAda\n36\n3.14\ntrue\n2\nb\n2.5\n0\n{\"name\":\"Ada\",\"age\":36,\"pi\":3.14,\"ok\":true,\"tags\":[\"a\",\"b\"],\"nested\":{\"x\":2.5},\"none\":null}\n4\nx\nfalse\n[1,2.5,\"x\",false]\n",
+        "lines = 3\n> The quick brown fox\n> jumps over the lazy\n> dog\nfill =\nhello\nworld from\nqasida\n  a\n  b\n",
+        "build_tmp_7\n/tmp/job_tmp_3\n",
+        "1\n1\n1\n0\n1\n1\n",
+        "true\nevt-1\nTeam sync\n20261121T103000Z\n20261121T113000Z\nfalse\n\n",
+        "Hello Ada!\nVisible\n\n<li>a</li><li>b</li>\n&lt;a &amp; &quot;b&quot;&gt;\nHi Bo\n\n",
+        "1\n2\n1\n1\n<h1>Guide</h1>\n<p>Intro text here</p>\n<li>alpha</li>\n<li>beta</li>\n<blockquote>quoted</blockquote>\n<pre>code line</pre>\nGuide\n",
+        "4\nDr. Smith went to Washington.\nHe met Mr. Jones there!\nDr. Smith went to Washington.\n1\n0\n",
+        "/a/c\na/b\n../b\n/a/b\n.\na/c\ntrue\nfalse\n",
+        "News\nFirst\n2\n<title>Second</title>\n3\nSecond\n",
+        "6\n1\n7\n6 passed, 1 failed\nfailed: bad\n60\n3\n",
+        "https://api.example.com/v1/langs?q=qasida\ntrue\nfalse\n2.0.0\nqasida\n\nNot Found\nOK\nPOST /users HTTP/1.1\nHost: api.example\nContent-Type: application/json\nContent-Length: 14\n\n{\"name\":\"Ada\"}\n201\ntrue\nAda\n7\n{\"id\": 7, \"name\": \"Ada\"}\nGET /users?page=2 HTTP/1.1\nHost: api.example\n\n\n404\nfalse\n"
+    ],
+        [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    ],
+        [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ],
+        [], 3);
+}
+
+fn main() -> int {
+    if test_daily_20261121d() { return 0; }
+    return 1;
+}
