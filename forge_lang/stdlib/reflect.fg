@@ -16,7 +16,7 @@ fn rf_new() -> Reflect {
     return Reflect { names: [], kinds: [], fields: [] };
 }
 
-fn rf_add(r: Reflect, name: str, kind: str, fields: str) -> Reflect {
+fn rf_add(mut r: Reflect, name: str, kind: str, fields: str) -> Reflect {
     let mut m: Reflect = r;
     push(m.names, name);
     push(m.kinds, kind);
