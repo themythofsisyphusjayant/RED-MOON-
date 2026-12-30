@@ -13,7 +13,7 @@ fn region_new() -> Region {
     return Region { mem: [], next: 0, generation: 1 };
 }
 
-fn region_alloc(r: Region, value: int) -> (int, Region) {
+fn region_alloc(mut r: Region, value: int) -> (int, Region) {
     let mut m = r;
     if m.next < len(m.mem) {
         let mut mem = m.mem;
@@ -47,7 +47,7 @@ fn region_valid(r: Region, handle: int) -> bool {
     return gen == r.generation && idx >= 0 && idx < r.next;
 }
 
-fn region_close(r: Region) -> Region {
+fn region_close(mut r: Region) -> Region {
     let mut m = r;
     m.next = 0;
     m.generation = m.generation + 1;
