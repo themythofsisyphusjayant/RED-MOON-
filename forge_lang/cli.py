@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Qasida compiler CLI — the real entry point.
 
 Installed as the `qasida` command ([project.scripts] in
