@@ -45,13 +45,13 @@ fn au_new() -> Audit {
     return Audit { lines: [] };
 }
 
-fn au_log(a: Audit, ts_us: int, actor: str, action: str, target: str) -> Audit {
+fn au_log(mut a: Audit, ts_us: int, actor: str, action: str, target: str) -> Audit {
     let mut aa: Audit = a;
     push(aa.lines, au_int_str(ts_us) + "|" + actor + "|" + action + "|" + target);
     return aa;
 }
 
-fn au_lines(a: Audit) -> [str] {
+fn au_lines(mut a: Audit) -> [str] {
     return a.lines;
 }
 
