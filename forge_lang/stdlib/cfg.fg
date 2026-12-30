@@ -18,7 +18,7 @@ fn cfg_new(os: str, arch: str, mode: str) -> Cfg {
     return Cfg { os: os, arch: arch, mode: mode, feats: [] };
 }
 
-fn cfg_feat(c: Cfg, feat: str) -> Cfg {
+fn cfg_feat(mut c: Cfg, feat: str) -> Cfg {
     let mut m: Cfg = c;
     push(m.feats, feat);
     return m;
