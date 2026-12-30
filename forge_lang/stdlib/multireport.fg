@@ -26,7 +26,7 @@ fn mr_new() -> MultiError {
     return m;
 }
 
-fn mr_add(m: MultiError, code: str, message: str, file: str, line: int, col: int) -> MultiError {
+fn mr_add(mut m: MultiError, code: str, message: str, file: str, line: int, col: int) -> MultiError {
     let mut r: MultiError = m;
     let mut codes = r.codes;
     push(codes, code);
