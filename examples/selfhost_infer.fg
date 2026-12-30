@@ -2897,7 +2897,7 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
             h = infer_walk_expr(h, e.kids[i]);
             i = i + 1;
         }
-        if e.name == "len" || e.name == "clock_micros" || e.name == "panicked_tasks" || e.name == "last_errno" || e.name == "abs" || e.name == "parse_int" || e.name == "run_command" || e.name == "run_command_argv" || e.name == "alloc_count" || e.name == "free_count" || e.name == "arr_alloc_count" || e.name == "arr_free_count" || e.name == "refcount" || e.name == "weak_new" || e.name == "mmap_open" || e.name == "mmap_get" || e.name == "mmap_grow" || e.name == "mmap_get32" || e.name == "peek32" || e.name == "csr_read" || e.name == "ecall" || e.name == "ecall3" || e.name == "sbi_call" || e.name == "sbi_last_value" || e.name == "wrapping_add" || e.name == "wrapping_sub" || e.name == "wrapping_mul" || e.name == "wrapping_neg" || e.name == "stat_mode" || e.name == "stat_uid" || e.name == "stat_gid" || e.name == "str_compare" {
+        if e.name == "len" || e.name == "clock_micros" || e.name == "panicked_tasks" || e.name == "last_errno" || e.name == "abs" || e.name == "parse_int" || e.name == "run_command" || e.name == "run_command_argv" || e.name == "alloc_count" || e.name == "free_count" || e.name == "arr_alloc_count" || e.name == "arr_free_count" || e.name == "refcount" || e.name == "weak_new" || e.name == "mmap_open" || e.name == "mmap_get" || e.name == "mmap_grow" || e.name == "mmap_get32" || e.name == "peek32" || e.name == "csr_read" || e.name == "ecall" || e.name == "ecall3" || e.name == "sbi_call" || e.name == "sbi_last_value" || e.name == "wrapping_add" || e.name == "wrapping_sub" || e.name == "wrapping_mul" || e.name == "wrapping_neg" || e.name == "stat_mode" || e.name == "stat_uid" || e.name == "stat_gid" || e.name == "str_compare" || e.name == "atomic_new" || e.name == "atomic_load" || e.name == "atomic_store" || e.name == "atomic_fetch_add" || e.name == "chan_new" || e.name == "chan_recv" || e.name == "chan_len" || e.name == "det_yield" {
             return infer_set(h, e, "int");
         }
         if e.name == "weak_upgrade" {
@@ -2940,8 +2940,11 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
         if e.name == "read_file" || e.name == "read_line" || e.name == "join" || e.name == "substr" || e.name == "trim" || e.name == "readlink" {
             return infer_set(h, e, "str");
         }
-        if e.name == "write_file" {
+        if e.name == "write_file" || e.name == "atomic_cas" || e.name == "atomic_free" || e.name == "chan_send" || e.name == "chan_try_send" || e.name == "chan_close" || e.name == "chan_free" || e.name == "det_gate_begin" || e.name == "det_gate_end" {
             return infer_set(h, e, "bool");
+        }
+        if e.name == "chan_try_recv" {
+            return infer_set(h, e, "[int]");
         }
         if e.name == "try_alloc" {
             // 4e: Python's infer returns the checker's concrete_type
