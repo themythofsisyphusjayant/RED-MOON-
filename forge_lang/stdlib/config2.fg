@@ -9,7 +9,7 @@
 
 import "config.fg";
 
-fn cfg2_merge(base: Config, over: Config) -> Config {
+fn cfg2_merge(mut base: Config, over: Config) -> Config {
     let mut keys: [str] = base.keys;
     let mut vals: [str] = base.vals;
     let mut i: int = 0;
@@ -34,7 +34,7 @@ fn cfg2_merge(base: Config, over: Config) -> Config {
     return Config { keys: keys, vals: vals };
 }
 
-fn cfg2_keys(c: Config) -> [str] {
+fn cfg2_keys(mut c: Config) -> [str] {
     return c.keys;
 }
 
