@@ -432,7 +432,7 @@ harness. No Python launcher remains for these
 tests, and no selective-runner change was
 needed (the harness is already a core file, so
 extending it invalidates cached selective
-passes as intended). 194 `tests/test_*.py`
+passes as intended). 195 `tests/test_*.py`
 files remain.
 
 Converted: daily_20261110, daily_20261111,

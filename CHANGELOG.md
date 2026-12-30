@@ -39,7 +39,7 @@ without a major version bump (see docs/STABILITY.md).
   strictly inside the amount of its base and
   moved), in-place fmt, and ASan run. 1,543
   checks, all PASS through the selective runner
-  in 7 partitions (`ulimit -s 65536`). 194
+  in 7 partitions (`ulimit -s 65536`). 195
   `tests/test_*.py` files remain. Limits are in
   `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 
