@@ -6,7 +6,7 @@
 
 import "pandas.fg";
 
-fn fr_filter_eq(f: Frame, name: str, v: float) -> Frame {
+fn fr_filter_eq(mut f: Frame, name: str, v: float) -> Frame {
     let ci: int = df_col_index(f, name);
     if ci < 0 {
         fail("fr_filter_eq: unknown column");
@@ -28,7 +28,7 @@ fn fr_filter_eq(f: Frame, name: str, v: float) -> Frame {
     return Frame { names: f.names, data: out, nrows: n, ncols: f.ncols };
 }
 
-fn fr_filter_lt(f: Frame, name: str, v: float) -> Frame {
+fn fr_filter_lt(mut f: Frame, name: str, v: float) -> Frame {
     let ci: int = df_col_index(f, name);
     if ci < 0 {
         fail("fr_filter_lt: unknown column");
@@ -74,7 +74,7 @@ fn fr_project(f: Frame, keep: [str]) -> Frame {
     return Frame { names: names, data: out, nrows: f.nrows, ncols: len(keep) };
 }
 
-fn fr_head(f: Frame, n: int) -> Frame {
+fn fr_head(mut f: Frame, n: int) -> Frame {
     let mut rows: int = n;
     if rows > f.nrows {
         rows = f.nrows;
