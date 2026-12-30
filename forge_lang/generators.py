@@ -115,6 +115,23 @@ _BUILTIN_RET = {
     "tan": "float",
     "pow": "float",
     "range": "range",
+    "atomic_new": "int",
+    "atomic_load": "int",
+    "atomic_store": "int",
+    "atomic_fetch_add": "int",
+    "atomic_cas": "bool",
+    "atomic_free": "bool",
+    "chan_new": "int",
+    "chan_send": "bool",
+    "chan_try_send": "bool",
+    "chan_recv": "int",
+    "chan_try_recv": "[int]",
+    "chan_close": "bool",
+    "chan_len": "int",
+    "chan_free": "bool",
+    "det_gate_begin": "bool",
+    "det_yield": "int",
+    "det_gate_end": "bool",
 }
 
 
