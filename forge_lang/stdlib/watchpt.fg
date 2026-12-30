@@ -18,7 +18,7 @@ fn wp_new() -> Watch {
     return Watch { addrs: [], conds: [], hits: [], last_hit: false };
 }
 
-fn wp_add(w: Watch, addr: int, cond: str) -> Watch {
+fn wp_add(mut w: Watch, addr: int, cond: str) -> Watch {
     let mut n: Watch = w;
     push(n.addrs, addr);
     push(n.conds, cond);
@@ -37,7 +37,7 @@ fn wp_cond_hit(cond: str, value: int) -> bool {
     return false;
 }
 
-fn wp_write(w: Watch, addr: int, value: int) -> Watch {
+fn wp_write(mut w: Watch, addr: int, value: int) -> Watch {
     let mut n: Watch = w;
     n.last_hit = false;
     let mut i: int = 0;
