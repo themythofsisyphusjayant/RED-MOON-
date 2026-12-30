@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Deep readonly structs + mut exclusivity (safety slice).
 
 A plain struct parameter (and method self) whose type
@@ -113,12 +112,12 @@ CASES = [
      "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return f(b); }\n",
      "cannot push to a readonly view readonly [int]"),
     ("exclusivity mut a, a",
-     "fn g(mut a: [int], b: [int]) -> int { a[0] = 99; return b[0]; }\n"
-     "fn main() -> int { let mut a: [int] = [1]; return g(a, a); }\n",
+     ("fn g(mut a: [int], b: [int]) -> int { a[0] = 99; return b[0]; }\n"
+      "fn main() -> int { let mut a: [int] = [1]; return g(a, a); }\n"),
      "overlaps parameter 'b' in call to 'g'"),
     ("exclusivity mut a, mut a",
-     "fn g(mut a: [int], mut b: [int]) -> int { a[0] = 99; return b[0]; }\n"
-     "fn main() -> int { let mut a: [int] = [1]; return g(a, a); }\n",
+     ("fn g(mut a: [int], mut b: [int]) -> int { a[0] = 99; return b[0]; }\n"
+      "fn main() -> int { let mut a: [int] = [1]; return g(a, a); }\n"),
      "overlaps parameter 'b' in call to 'g'"),
     ("exclusivity mut s, mut s.field",
      BOX + "fn g(mut b: Box, mut xs: [int]) -> int { xs[0] = 99; return b.xs[0]; }\n"
@@ -139,8 +138,8 @@ CASES = [
      "fn main() -> int { let mut bs: [Box] = [Box { xs: [1], n: 0 }]; return f(bs)[0].xs[0]; }\n",
      "readonly Box"),
     ("readonly scalar type rejected",
-     "fn f(x: readonly int) -> int { return x; }\n"
-     "fn main() -> int { return f(1); }\n",
+     ("fn f(x: readonly int) -> int { return x; }\n"
+      "fn main() -> int { return f(1); }\n"),
      "readonly only applies to array and struct types"),
 ]
 
