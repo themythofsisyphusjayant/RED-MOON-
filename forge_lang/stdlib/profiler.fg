@@ -17,7 +17,7 @@ fn profiler_new() -> Profiler {
     return Profiler { names: [], totals: [], counts: [] };
 }
 
-fn profiler_add(p: Profiler, name: str, start_us: int, end_us: int) -> Profiler {
+fn profiler_add(mut p: Profiler, name: str, start_us: int, end_us: int) -> Profiler {
     let mut q = p;
     let mut i: int = 0;
     while i < len(q.names) {
