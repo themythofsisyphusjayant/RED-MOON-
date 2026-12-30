@@ -380,7 +380,7 @@ fn load_index() -> [str] {
     return out;
 }
 
-fn route(idx: [str], method: str, path: str, auth: str, body: str, token: str) -> Outcome {
+fn route(mut idx: [str], method: str, path: str, auth: str, body: str, token: str) -> Outcome {
     let parts: [str] = path_parts(path);
     if method == "GET" {
         if len(parts) == 2 {
