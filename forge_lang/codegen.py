@@ -12,6 +12,7 @@ shared by reference on assignment, like Python lists.
 """
 
 import os
+import re
 
 from . import ast_nodes as A
 from .codegen_expr import CodegenExprMixin
@@ -193,6 +194,24 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             for fn in program.funcs}
         self.func_is_extern = {fn.name: bool(getattr(fn, "is_extern", False))
                                for fn in program.funcs}
+        # Mut parameters are true inouts: infer's
+        # strip_mut_params recorded fn.mut_params =
+        # [(name, inner_type)] and stripped fn.params to the
+        # plain types. func_mut_idx maps callee name ->
+        # {param index: inner_type} for call lowering;
+        # _mut_params is the current function's
+        # {name: inner_type} (empty in lambda trampolines,
+        # where mut parameters are checker-rejected).
+        self.func_mut_idx = {}
+        for fn in program.funcs:
+            mut = getattr(fn, "mut_params", None) or []
+            if mut:
+                names = {pn for pn, _pt in fn.params}
+                self.func_mut_idx[fn.name] = {
+                    i: dict(mut)[pn]
+                    for i, (pn, _pt) in enumerate(fn.params)
+                    if pn in dict(mut) and pn in names}
+        self._mut_params = {}
         # Contracts v1: function objects by name (clauses, origin
         # display name), the function being generated, and whether
         # clause emission is inside ensures (result -> __forge_ret).
@@ -314,6 +333,120 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
     def _c_type(self, t):
         """Lower a Qasida type name to its C type using this instance's newtypes."""
         return c_type(t, self.newtype_targets)
+
+    def _is_mut_var(self, name):
+        """True when `name` currently resolves to a mut
+        parameter of the function being generated (not a
+        shadowing let/for/match binding, not a capture)."""
+        if name not in self._mut_params:
+            return False
+        if self._capture_code(name) is not None:
+            return False
+        return not any(name in frame
+                       for frame in self._shadow_stack)
+
+    def _is_place(self, expr):
+        """A place whose address can be taken for a mut
+        argument: a variable, or a field/index/tuple slot
+        of a place. Anything else (literal, call result,
+        cast) binds to a temporary at the call site."""
+        if isinstance(expr, A.Var):
+            return True
+        if isinstance(expr, (A.FieldAccess, A.Index,
+                             A.TupleIndex)):
+            return self._is_place(expr.base)
+        return False
+
+    def _place_addr(self, expr):
+        """C pointer to a place, for a mut argument. An
+        index place bounds-checks once (safe mode) before
+        taking the element address."""
+        if isinstance(expr, A.Var):
+            return f"&({self.gen_expr(expr)})"
+        if isinstance(expr, A.FieldAccess):
+            return f"&(({self._place_addr(expr.base)})->{expr.field})"
+        if isinstance(expr, A.TupleIndex):
+            return f"&(({self._place_addr(expr.base)})->_{expr.index})"
+        # Index place.
+        base_addr = self._place_addr(expr.base)
+        idx_code = self.gen_expr(expr.index)
+        self.assign_counter += 1
+        n = self.assign_counter
+        base_t = self._c_type(self.expr_type(expr.base))
+        check = ""
+        # Always check in safe mode (no contract-proof elision
+        # for a place address; mirrors selfhost cg_place_addr).
+        if self._bounds_on:
+            check = (f"if (__forge_muti{n} < 0 || "
+                     f"__forge_muti{n} >= __forge_mutb{n}->len) "
+                     f"forge_fail_oob_loc(\"array\", "
+                     f"__forge_muti{n}, __forge_mutb{n}->len"
+                     f"{self.trap_loc_args(expr)}); ")
+        return (f"({{ {base_t} *__forge_mutb{n} = {base_addr}; "
+                f"long long __forge_muti{n} = {idx_code}; "
+                f"{check}"
+                f"&(__forge_mutb{n}->data[__forge_muti{n}]); }})")
+
+    def _mut_arg_code(self, arg, inner_t):
+        """Argument code for a mut parameter: the address
+        of the caller's place. Non-place arguments are
+        replaced by a temporary variable before this runs
+        (see _wrap_mut_temps), so arg is always a place."""
+        return self._place_addr(arg)
+
+    def _wrap_mut_temps(self, expr, params, mut_idx, make_code,
+                        ret_type):
+        """Call lowering with mut arguments. A place
+        argument passes its address (write-back reaches
+        the caller); a non-place argument binds to an
+        owned temporary, passes its address, and frees the
+        temporary after the call (write-back discarded).
+        make_code(replaced_expr) emits the call itself."""
+        if not mut_idx:
+            return make_code(expr)
+        args = list(expr.args)
+        binds = []
+        frees = []
+        changed = False
+        for i, inner_t in sorted(mut_idx.items()):
+            if i >= len(args) or self._is_place(args[i]):
+                continue
+            arg = args[i]
+            code = self.gen_expr(arg)
+            self.assign_counter += 1
+            n = self.assign_counter
+            temp = f"__forge_mutarg{n}"
+            binds.append(f"{self._c_type(inner_t)} {temp} = {code};")
+            if self.is_array_type(inner_t):
+                if not self.is_fresh_array(arg):
+                    binds.append(f"forge_arr_inc({temp}.ref);")
+                frees.append(self.array_free_code(temp, inner_t))
+            elif self.is_struct_type(inner_t):
+                if not self.is_fresh_struct(arg):
+                    own = self.struct_own_code(temp, inner_t)
+                    if own:
+                        binds.append(own)
+                free = self.struct_free_code(temp, inner_t)
+                if free:
+                    frees.append(free)
+            args[i] = A.Var(temp, arg.line, arg.col)
+            changed = True
+        if not changed:
+            return make_code(expr)
+        import copy
+        replaced = copy.copy(expr)
+        replaced.args = args
+        call_code = make_code(replaced)
+        bind_code = " ".join(binds)
+        free_code = " ".join(frees)
+        if ret_type == "void":
+            return f"({{ {bind_code} {call_code}; {free_code} }})"
+        self.assign_counter += 1
+        n = self.assign_counter
+        return (f"({{ {bind_code} "
+                f"{self._c_type(ret_type)} __forge_mutres{n} = "
+                f"{call_code}; {free_code} "
+                f"__forge_mutres{n}; }})")
 
     @property
     def _bounds_on(self):
@@ -979,6 +1112,11 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         if expr.name not in self.func_params:
             return False  # builtin / enum variant / indirect (fn_type)
         if self.func_is_extern.get(expr.name):
+            return False
+        if self.func_mut_idx.get(expr.name):
+            # A mut argument is a borrowed place: binding it
+            # to a temp and freeing locals before the call
+            # would lose the write-back (and dangle).
             return False
         if self.debug:
             return False
@@ -2225,7 +2363,12 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         self.lines.append(("    " * self.indent) + text if text else "")
 
     def c_sig(self, fn):
-        params = ", ".join(f"{self._c_type(pt)} {pn}" for pn, pt in fn.params)
+        mut_names = {pn for pn, _pt in
+                     (getattr(fn, "mut_params", None) or [])}
+        params = ", ".join(
+            f"{self._c_type(pt)} *__forge_mut_{pn}"
+            if pn in mut_names else f"{self._c_type(pt)} {pn}"
+            for pn, pt in fn.params)
         # Contracts v1: a requires function takes a hidden blame
         # site (NULL = proved at the call site) in safe mode.
         # Fast mode strips it with the checks. main has no caller
@@ -2259,7 +2402,20 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
     def guard_text(self, guard):
         """Trap locations: fill the loopproof guard's file
         placeholder with this function's defining-file
-        basename (see loopproof.TRAP_FILE_PLACEHOLDER)."""
+        basename (see loopproof.TRAP_FILE_PLACEHOLDER).
+        Loopproof guard text spells variables bare; a mut
+        parameter's C name is (*__forge_mut_<name>), so
+        rewrite mut identifiers outside string literals."""
+        muts = [pn for pn in self._mut_params
+                if self._is_mut_var(pn)]
+        if muts:
+            parts = re.split(r'("[^"]*")', guard)
+            for i in range(0, len(parts), 2):
+                for pn in muts:
+                    parts[i] = re.sub(
+                        r"\b" + re.escape(pn) + r"\b",
+                        f"(*__forge_mut_{pn})", parts[i])
+            guard = "".join(parts)
         base = os.path.basename(self.current_file) if self.current_file else ""
         esc = base.replace("\\", "\\\\").replace('"', '\\"')
         return guard.replace("__FORGE_TRAP_FILE__", esc)
@@ -2274,9 +2430,12 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         self.emit("{")
         self.indent += 1
         for arr, elem, ptr, lname in hoists:
+            arr_code = (f"(*__forge_mut_{arr})"
+                        if self._is_mut_var(arr) else arr)
             self.emit(f"{self._c_type(elem)} *restrict {ptr} = "
-                      f"{arr}.data;")
-            self.emit(f"long long {lname} = {arr}.len; (void){lname};")
+                      f"{arr_code}.data;")
+            self.emit(f"long long {lname} = {arr_code}.len; "
+                      f"(void){lname};")
         return True
 
     def _close_hoist_block(self, opened):
@@ -2334,6 +2493,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         same name."""
         from .fntypes import fn_env_name, fn_lambda_name, fn_parts, is_fn_type
         _params, ret = fn_parts(lam.fn_type)
+        self._mut_params = {}
         self.current_fn = fn_lambda_name(lid)
         self._current_contract_fn = None
         self._in_ensures = False
@@ -2783,8 +2943,14 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         # Fn parameters own an env reference after inc-on-call (see gen_expr Call, Top-500 #101).
         # Tuple parameters own their elements after own-on-call (see gen_expr Call).
         from .fntypes import is_fn_type
+        # Mut parameters borrow the caller's place through
+        # __forge_mut_<name>: never owned, never freed here.
+        self._mut_params = dict(
+            getattr(fn, "mut_params", None) or [])
         for pn, pt in fn.params:
             self.local_types[pn] = pt
+            if pn in self._mut_params:
+                continue
             if pt == "str" or self.is_array_type(pt) or self.is_struct_type(pt) \
                     or is_union_type(pt) or is_opaque_type(pt) or is_fn_type(pt) \
                     or self.is_enum_type(pt):
@@ -2813,6 +2979,8 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         # a conditional move of a parameter must be visible
         # to the function-end free, which checks this flag.
         for pn, pt in fn.params:
+            if pn in self._mut_params:
+                continue
             if pt == "str" or self.is_array_type(pt) or self.is_struct_type(pt) \
                     or is_union_type(pt) or is_opaque_type(pt) or is_tuple_type(pt) \
                     or is_fn_type(pt) or self.is_enum_type(pt):
@@ -3484,7 +3652,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         filled.args = resolved
         return filled
 
-    def _call_arg_codes(self, expr, params):
+    def _call_arg_codes(self, expr, params, mut_idx=None):
         """Argument C code for a call with the given param types.
 
         Shared by direct calls (params from func_params) and
@@ -3498,7 +3666,13 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         """
         from .fntypes import is_fn_type
         arg_codes = []
-        for a, (_pn, pt) in zip(expr.args, params, strict=False):
+        for i, (a, (_pn, pt)) in enumerate(
+                zip(expr.args, params, strict=False)):
+            if mut_idx and i in mut_idx:
+                # Inout: pass the place address, no own/inc.
+                arg_codes.append(
+                    self._mut_arg_code(a, mut_idx[i]))
+                continue
             code = self.gen_expr(a)
             if self.expr_type(a) == "never":
                 code = self.never_wrap(code, pt)
