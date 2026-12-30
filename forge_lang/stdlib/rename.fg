@@ -18,7 +18,7 @@ fn rn_new() -> Rename {
     return Rename { names: [], kinds: [], files: [], lines: [], last_count: 0 };
 }
 
-fn rn_add(r: Rename, name: str, kind: str, file: str, line: int) -> Rename {
+fn rn_add(mut r: Rename, name: str, kind: str, file: str, line: int) -> Rename {
     let mut n: Rename = r;
     push(n.names, name);
     push(n.kinds, kind);
@@ -27,7 +27,7 @@ fn rn_add(r: Rename, name: str, kind: str, file: str, line: int) -> Rename {
     return n;
 }
 
-fn rn_rename(r: Rename, old: str, new_name: str) -> Rename {
+fn rn_rename(mut r: Rename, old: str, new_name: str) -> Rename {
     let mut n: Rename = r;
     let mut c: int = 0;
     let mut i: int = 0;
