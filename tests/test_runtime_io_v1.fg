@@ -1,0 +1,57 @@
+// read_line full-input (audit item B): the old forge_read_line used
+// a static 8 KiB fgets buffer, silently splitting or truncating any
+// line longer than 8 KiB. The new version reads until '\n' or EOF
+// into a growing buffer.
+//
+// Runs the program through the PYTHON compiler (`forge.py --python
+// run`): the shipped hosted binary predates the fix and gets the new
+// runtime only when it is rebuilt, so the hosted path is covered by
+// the rebuild, not here.
+//
+// Run: python3 tests/test_runtime_io_v1.fg
+//
+// Converted from tests/test_runtime_io_v1.py (76 Python lines, deleted):
+// the same program(s), cases, expected
+// outputs, and checks, run by the
+// bespoke small-test entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_runtime_io_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_runtime_io_v1() -> bool {
+    return mt_run_bespoke11(
+        "runtime_io_v1", 4, "PASS: read_line returns full lines (20000, 8192, CRLF, EOF)",
+        "fn main() {\n"
+        + "    let a = read_line();\n"
+        + "    println(len(a));\n"
+        + "    let b = read_line();\n"
+        + "    println(len(b));\n"
+        + "    let c = read_line();\n"
+        + "    println(len(c));\n"
+        + "    let d = read_line();\n"
+        + "    println(len(d));\n"
+        + "}\n",
+        "",
+        [],
+        [],
+        [
+        "20000\n"
+            + "5\n"
+            + "2\n"
+            + "3\n",
+        "8192\n"
+    ],
+        "fn main() {\n"
+        + "    let a = read_line();\n"
+        + "    println(len(a));\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_runtime_io_v1() { return 0; }
+    return 1;
+}

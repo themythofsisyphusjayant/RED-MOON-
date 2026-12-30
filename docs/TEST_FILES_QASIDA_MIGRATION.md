@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-10)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-11)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -843,6 +843,107 @@ run by hand from the repo root without
 `QASIDA_TEST_ROOT`; arena's struct-field
 case detail and traits' fmt paths are as
 written except the fmt temp file name.
+
+## Batch 11
+
+The bespoke small test files are now
+Qasida-only: 10 more test files (836 Python
+lines) are deleted and replaced by
+`tests/test_<name>.fg` files (674 lines of
+data), run by the shared harness. No Python
+launcher remains for these tests, and no
+selective-runner change was needed (the
+harness is already a core file, so extending
+it invalidates cached selective passes as
+intended). 148 `tests/test_*.py` files
+remain.
+
+Converted: hosted_stdlib_cwd (the hosted
+binary resolving a stdlib import from a
+scratch cwd, with the Linux skip line);
+str_order (string ordering under the Python
+then hosted compiler) and print_arrays
+(exact stdout under both compilers plus
+byte-identical emit parity with its byte
+count); closures_proofs and
+function_values_proofs (library demos under
+hosted then `QASIDA_COMPILER=python`, stdin
+from /dev/null, the original 180-second
+timeout, `FORGE_PY` honoured); runtime_io
+(full-length `read_line` under the Python
+compiler only, generated 20,000/8,192-char
+stdin, 120-second timeout); nestedpush_fix
+and structpush_fix (the shared-push
+copy-on-write regression cases with fmt
+checks, structpush also fmt --check on its
+demo); openssl_conditional (the cc-wrapper
+log proving hello compiles with
+`-DFORGE_NO_OPENSSL` and no `-lssl` while
+an `http_get` program links OpenSSL, with
+the OpenSSL env vars scrubbed); and qjson
+(the C runtime built with
+ASan+UBSan+-Wpedantic, edge/empty/
+10,000-object inputs with the sum computed
+in the harness, `--decode`, and the missing
+file). These are the remaining safe bespoke
+small files outside the compiler-core,
+safety, performance, and effects-semantics
+test files, which are left for their own
+slices, outside the files needing the
+external big32 model, and outside
+checked_casts, sizedarrays, and
+sizedunif_fix, whose big32 gate was fixed
+separately and which convert in a later
+batch, and cow and tour_snippets, whose
+checks still fail identically in the
+Python originals (cow's demo: readonly
+refcount; tour snippet 5: push to a
+readonly view), so they convert once those
+pass again.
+
+The harness gains `mt_run_bespoke11` (+330
+lines with its helpers), one mode per file
+shape, preserving each file's checks as
+written rather than strengthening them to a
+common template. Compiler order (str_order
+and print_arrays run Python first, the
+proofs hosted first), stdin handling,
+timeouts, env scrubbing, check names,
+order, detail text (including the proofs'
+stderr tail and print_arrays' emit byte
+count), failure-list names, and the final
+`ALL PASS`, `FAIL`, `FAILED: [...]`,
+failure-count, and per-file PASS lines
+match the originals.
+
+51 checks across the batch. Verified: all
+10 converted tests PASS through the
+selective runner (4 partitions, separate
+caches, `ulimit -s 65536` for the hosted
+compiler's recursion). All 10 Python
+originals were also run alongside the
+conversions and PASS.
+
+Batch 11 limits, beyond the shared limits
+below: assert-style originals
+(hosted_stdlib_cwd, str_order, runtime_io,
+qjson) stop at the first failure with a
+FAIL line carrying the same detail instead
+of a Python traceback, and their
+`check=True` subprocess failures surface
+the same way; the proofs' timeout is the
+shell `timeout` command, so a demo exiting
+124 by itself is reported as a timeout
+where Python would have checked its
+output; scratch files live under `tests/`
+where the originals used temp directories;
+the qjson 10,000-object input is generated
+by the harness in chunks with the same
+items and sum as the original's
+`json.dump`; a whitespace-only stderr in
+the push-fix cases yields an empty
+last-line detail where the originals'
+`splitlines()[-1]` would have raised.
 
 ## Limits
 

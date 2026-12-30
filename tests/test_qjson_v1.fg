@@ -1,0 +1,29 @@
+// Tests for forge_lang/runtime/qjson.c under ASan+UBSan+-Wpedantic.
+//
+// Converted from tests/test_qjson_v1.py (63 Python lines, deleted):
+// the same program(s), cases, expected
+// outputs, and checks, run by the
+// bespoke small-test entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_qjson_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_qjson_v1() -> bool {
+    return mt_run_bespoke11(
+        "qjson_v1", 7, "qjson_v1: all checks passed (ASan+UBSan+Wpedantic)",
+        "forge_lang/runtime/qjson.c",
+        "42",
+        [],
+        [],
+        [],
+        "[{\"name\": \"a\\\"b\\\\\", \"nested\": {\"score\": 999, \"active\": true}, \"score\": -5, \"active\": true}, {\"active\": false, \"score\": 100}, {\"score\": 47, \"active\": true}]");
+}
+
+fn main() -> int {
+    if test_qjson_v1() { return 0; }
+    return 1;
+}

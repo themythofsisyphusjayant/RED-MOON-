@@ -1,0 +1,83 @@
+// Function-values slice 21 Nov 2026 — library proofs #102 / #129 / #273.
+//
+// Runs each demo under `forge.py run` with BOTH compilers (hosted
+// default + QASIDA_COMPILER=python) and compares stdout to the
+// expected transcript exactly: 3 demos x 2 compilers x 2 checks
+// = 12 checks. Expected values were hand-derived BEFORE the first
+// run (independent Python replica;
+// ~/workspace/blackmoon-iso/function-values-slice/replica_proofs.py)
+// and cross-checked against the replica output.
+// No demo writes files; every demo runs with stdin as /dev/null
+// so no demo can block.
+//
+// Usage:
+//   python3 tests/test_function_values_proofs.fg
+//
+// Converted from tests/test_function_values_proofs.py (74 Python lines, deleted):
+// the same program(s), cases, expected
+// outputs, and checks, run by the
+// bespoke small-test entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_function_values_proofs.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_function_values_proofs() -> bool {
+    return mt_run_bespoke11(
+        "function_values_proofs", 3, "function-values slice — proofs #102/#129/#273 (3 demos x 2 compilers)",
+        "",
+        "",
+        [
+        "hof_demo",
+        "sortby_demo",
+        "emitter_demo"
+    ],
+        [],
+        [
+        "2\n"
+            + "4\n"
+            + "6\n"
+            + "a!\n"
+            + "b!\n"
+            + "2\n"
+            + "2\n"
+            + "4\n"
+            + "2\n"
+            + "2\n"
+            + "4\n"
+            + "10\n"
+            + "24\n"
+            + "16\n",
+        "1\n"
+            + "2\n"
+            + "3\n"
+            + "3\n"
+            + "2\n"
+            + "1\n"
+            + "0\n"
+            + "1\n"
+            + "-2\n"
+            + "-3\n"
+            + "3\n",
+        "5\n"
+            + "10\n"
+            + "2\n"
+            + "100\n"
+            + "1\n"
+            + "0\n"
+            + "7\n"
+            + "1\n"
+            + "7\n"
+            + "14\n"
+            + "2\n"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_function_values_proofs() { return 0; }
+    return 1;
+}

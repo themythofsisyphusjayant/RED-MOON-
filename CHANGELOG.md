@@ -8,6 +8,54 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The bespoke small test files are now
+  Qasida-only (batch 11): 10 more tests
+  (hosted_stdlib_cwd, the hosted binary
+  resolving stdlib imports from a scratch
+  cwd; str_order and print_arrays, exact
+  stdout under both compilers, print_arrays
+  with byte-identical emit parity; the
+  closures and function-values proofs, demos
+  under hosted then QASIDA_COMPILER=python;
+  runtime_io, full-length read_line under
+  the Python compiler; nestedpush_fix and
+  structpush_fix, the shared-push regression
+  cases with fmt checks; openssl_conditional,
+  the cc-wrapper OpenSSL link checks; and
+  qjson, the C runtime under
+  ASan+UBSan+-Wpedantic) move from
+  `tests/test_<name>.py` (836 Python lines,
+  deleted, no launcher) to
+  `tests/test_<name>.fg` data files (674
+  lines) run by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +330 lines). These are the remaining safe
+  bespoke small files outside the
+  compiler-core, safety, performance, and
+  effects-semantics test files, the files
+  needing the external big32 model, the
+  checked_casts/sizedarrays/sizedunif_fix
+  trio, whose big32 gate was fixed
+  separately and which convert in a later
+  batch, and cow and tour_snippets, whose
+  checks still fail identically in the
+  Python originals (readonly refcount;
+  tour snippet 5 readonly push). The new
+  `mt_run_bespoke11` entry point preserves
+  each file as written: compiler order,
+  stdin, timeouts, env scrubbing, check
+  names, order, detail text, failure-list
+  names, and the final lines match the
+  originals; assert-style originals stop at
+  the first failure with a FAIL line instead
+  of a Python traceback. 51 checks, all PASS
+  through the selective runner in 4
+  partitions (`ulimit -s 65536`); all 10
+  Python originals were also run alongside
+  and PASS. 148 `tests/test_*.py` files
+  remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - The big32 gate checks in `checked_casts`,
   `sizedarrays`, and `sizedunif_fix` pass again.
   Sized arrays: the checker now rejects them on

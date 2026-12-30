@@ -1,0 +1,35 @@
+// Verify hosted qasida-hosted resolves stdlib imports from any CWD on Linux.
+//
+// Converted from tests/test_hosted_stdlib_cwd_v1.py (42 Python lines, deleted):
+// the same program(s), cases, expected
+// outputs, and checks, run by the
+// bespoke small-test entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_hosted_stdlib_cwd_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_hosted_stdlib_cwd_v1() -> bool {
+    return mt_run_bespoke11(
+        "hosted_stdlib_cwd_v1", 0, "hosted_stdlib_cwd_v1: PASS (stdlib import resolved from outside CWD)",
+        "import \"map.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let mut m: MapStrInt = map_new();\n"
+        + "    m = map_put(m, \"ok\", 42);\n"
+        + "    println(map_get(m, \"ok\", 0));\n"
+        + "    return 0;\n"
+        + "}\n",
+        "42",
+        [],
+        [],
+        [],
+        "hosted_stdlib_cwd_v1: skipped (linux /proc/self/exe test)");
+}
+
+fn main() -> int {
+    if test_hosted_stdlib_cwd_v1() { return 0; }
+    return 1;
+}
