@@ -34,7 +34,7 @@ fn emb_cosine(a: [float], b: [float]) -> float {
     return dot / (sqrt(na) * sqrt(nb));
 }
 
-fn emb_add(s: EmbStore, label: str, v: [float]) -> EmbStore {
+fn emb_add(mut s: EmbStore, label: str, v: [float]) -> EmbStore {
     let mut q = s;
     if len(v) != q.dim { return q; }
     push(q.labels, label);
