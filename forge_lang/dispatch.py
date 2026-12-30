@@ -45,7 +45,7 @@ DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg
                      "guide", "signatures", "modelcheck", "replay",
                      # Diagnostics slice (30 Dec 2026): explain is
                      # Python-only tooling, hosted deferred.
-                     "explain")
+                     "explain", "lint")
 ALL_COMMANDS = CORE_COMMANDS + DEFERRED_COMMANDS
 
 

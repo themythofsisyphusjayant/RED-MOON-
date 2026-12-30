@@ -65,6 +65,10 @@ DEFAULT_HINTS = {
     "E901": "minimise the program and report it as a compiler bug",
     "W001": "rename it with a leading '_' or use the value",
     "W002": "call it, export it, or remove it",
+    "W003": "remove the unused import, or use one of its symbols",
+    "W004": "check the discarded Result/bool, or bind it with 'let _ =' if ignoring it is intentional",
+    "W005": "rename one of the shadowing bindings",
+    "W006": "drop 'mut' if the binding is never written, or write to it",
 }
 
 

@@ -7,7 +7,9 @@ A package is a directory with:
   vendor/<name>/    vendored dependencies (copied by `qasida pkg add`)
 
 Commands (run from the package directory):
-  qasida pkg init [name]     create a new package skeleton
+  qasida pkg init [name] [--lib]  create a package skeleton
+                             (never overwrites; --lib makes
+                             src/lib.fg instead of main.fg)
   qasida pkg add <path>      vendor another package's src/*.fg into vendor/
   qasida pkg build [--mode safe|fast]   build src/main.fg to build/<name>
   qasida pkg run [-- args...]           build, then run the binary
@@ -177,29 +179,96 @@ def read_manifest(cwd):
     return path, text, pkg, deps
 
 
-def cmd_init(cwd, name):
-    if os.path.exists(os.path.join(cwd, "forge.toml")):
-        print("qasida pkg: forge.toml already exists here", file=sys.stderr)
-        return 1
+def cmd_init(cwd, name, lib=False):
+    """Create a package skeleton; never overwrite existing files.
+
+    Writes forge.toml (with a [lint] section), src/main.fg (or
+    src/lib.fg with --lib), tests/test_main.fg + tests/smoke.fg,
+    README.md, AGENTS.md and .gitignore. If any of those paths
+    already exists, nothing is written and the conflicts are
+    listed -- previously a stray src/main.fg without a forge.toml
+    was silently overwritten.
+    """
     if not name:
         name = os.path.basename(os.path.abspath(cwd)) or "mytool"
     name = re.sub(r"[^A-Za-z0-9_-]", "-", name)
-    os.makedirs(os.path.join(cwd, "src"), exist_ok=True)
-    os.makedirs(os.path.join(cwd, "tests"), exist_ok=True)
+    entry = "lib.fg" if lib else "main.fg"
+    if lib:
+        entry_src = (
+            f"// {name}: library entry point. Import it with:\n"
+            f'//   import "src/lib.fg";\n'
+            f"fn {name.replace('-', '_')}_version() -> str {{\n"
+            f'    return "0.1.0";\n}}\n')
+    else:
+        entry_src = (
+            f"// {name}: a Qasida package.\nfn main() -> int {{\n"
+            f'    println("hello from {name}");\n    return 0;\n}}\n')
+    files = {
+        "forge.toml": (
+            f'[package]\nname = "{name}"\nversion = "0.1.0"\n'
+            f'description = ""\n\n[dependencies]\n\n'
+            f"# Lint rules to allow for this package, e.g. "
+            f'allow = "W005, W006".\n[lint]\nallow = ""\n'),
+        os.path.join("src", entry): entry_src,
+        os.path.join("tests", "test_main.fg"): (
+            "// Test skeleton for src/" + entry + ": each tests/*.fg\n"
+            "// program must exit 0 (run with `qasida pkg test`).\n"
+            "// Replace the placeholder check with real assertions.\n"
+            "fn main() -> int {\n"
+            '    assert(1 + 1 == 2, "arithmetic sanity");\n'
+            '    println("test_main ok");\n'
+            "    return 0;\n}\n"),
+        os.path.join("tests", "smoke.fg"): (
+            'fn main() -> int {\n    println("smoke ok");\n'
+            "    return 0;\n}\n"),
+        "README.md": (
+            f"# {name}\n\nA Qasida package.\n\n"
+            f"## Usage\n\n"
+            + ("Import the library with `import \"src/lib.fg\";`.\n\n"
+               if lib else
+               "Build with `qasida pkg build`, run with "
+               "`qasida pkg run`.\n\n")
+            + "## Development\n\n"
+              "- Test: `qasida pkg test`\n"
+              "- Lint: `qasida lint src/" + entry + "`\n"
+              "- Format: `qasida fmt src/" + entry + "`\n"),
+        "AGENTS.md": (
+            f"# {name} -- agent notes\n\n"
+            f"Qasida package. Entry point: `src/{entry}`; tests in "
+            f"`tests/` (each `*.fg` must exit 0).\n\n"
+            "## Commands\n\n"
+            "- Build: `qasida pkg build`\n"
+            "- Test: `qasida pkg test`\n"
+            f"- Lint: `qasida lint src/{entry}` "
+            "(`--json` for machine output, `--fix` for safe fixes)\n"
+            f"- Check: `qasida check src/{entry}`\n"
+            "- Guide: `qasida guide` prints the language rules on "
+            "one screen; `qasida signatures <module>` lists stdlib "
+            "signatures as JSON.\n\n"
+            "## Rules\n\n"
+            "- Immutable by default: `let` cannot be reassigned; "
+            "use `let mut` only when the binding is written again.\n"
+            "- No null and no implicit conversion; absence/errors "
+            "are `Option<T>` / `Result<T, E>` -- do not discard a "
+            "Result/bool return value silently.\n"
+            "- Prefix intentionally unused bindings with `_`.\n"
+            "- Lint allowances live in `forge.toml` under `[lint]` "
+            "(`allow = \"W005\"`); prefer fixing the finding.\n"),
+        ".gitignore": "build/\n",
+    }
+    conflicts = [rel for rel in files
+                 if os.path.exists(os.path.join(cwd, rel))]
+    if conflicts:
+        print("qasida pkg: refusing to overwrite existing "
+              "file(s): " + ", ".join(sorted(conflicts)),
+              file=sys.stderr)
+        return 1
+    for rel, content in files.items():
+        path = os.path.join(cwd, rel)
+        os.makedirs(os.path.dirname(path) or cwd, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
     os.makedirs(os.path.join(cwd, "build"), exist_ok=True)
-    with open(os.path.join(cwd, "forge.toml"), "w", encoding="utf-8") as f:
-        f.write(f'[package]\nname = "{name}"\nversion = "0.1.0"\n'
-                f'description = ""\n\n[dependencies]\n')
-    with open(os.path.join(cwd, "src", "main.fg"), "w", encoding="utf-8") as f:
-        f.write(f'// {name}: a Forge package.\nfn main() -> int {{\n'
-                f'    println("hello from {name}");\n    return 0;\n}}\n')
-    with open(os.path.join(cwd, "tests", "smoke.fg"), "w", encoding="utf-8") as f:
-        f.write('fn main() -> int {\n    println("smoke ok");\n    return 0;\n}\n')
-    with open(os.path.join(cwd, "README.md"), "w", encoding="utf-8") as f:
-        f.write(f"# {name}\n\nA Forge package. Build with `qasida pkg build`, "
-                f"test with `qasida pkg test`.\n")
-    with open(os.path.join(cwd, ".gitignore"), "w", encoding="utf-8") as f:
-        f.write("build/\n")
     print(f"created package '{name}' in {cwd}")
     return 0
 
@@ -637,8 +706,20 @@ def _dispatch_verify(cwd, _rest, _forge_path):
     return 0
 
 
+def _dispatch_init(cwd, rest):
+    lib = "--lib" in rest
+    names = [a for a in rest if not a.startswith("-")]
+    unknown = [a for a in rest
+               if a.startswith("-") and a != "--lib"]
+    if unknown or len(names) > 1:
+        print("usage: qasida pkg init [name] [--lib]",
+              file=sys.stderr)
+        return 1
+    return cmd_init(cwd, names[0] if names else None, lib=lib)
+
+
 _PKG_COMMANDS = {
-    "init": lambda cwd, rest, _fp: cmd_init(cwd, rest[0] if rest else None),
+    "init": lambda cwd, rest, _fp: _dispatch_init(cwd, rest),
     "add": _dispatch_add,
     "publish": lambda cwd, _rest, _fp: cmd_publish(cwd),
     "serve": lambda cwd, rest, _fp: cmd_serve(cwd, rest),

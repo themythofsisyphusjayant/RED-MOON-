@@ -8,6 +8,31 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `qasida lint <file>... [--json] [--fix] [--allow CODE] [--lib]`:
+  opt-in ergonomics lints reusing the diagnostics warning engine
+  (W001 unused variable, W002 unused function -- suppressed for
+  library files without `main` or with `--lib`, so imported/stdlib
+  files do not flood) plus four new rules: W003 unused import,
+  W004 silently discarded Result/bool return value, W005
+  shadowing an outer binding, W006 `let mut` never written.
+  Every finding carries a hint; `--json` emits
+  `{ok, files, finding_count, fixed_count, findings}` with the
+  standard diagnostic dict shape; exit 1 on findings. `--fix`
+  applies only safe edits (unused-variable `_` rename,
+  unused-import removal) and re-lints. Rules can be allowed per
+  run (`--allow W005`) or per project (`[lint] allow = "W005"`
+  in forge.toml). `qasida explain` covers W003-W006; dispatch
+  routes `lint` to Python (hosted deferred). Python-only in v1;
+  unused-import detection resolves the imported file and stays
+  silent when it cannot. Regression: `tests/test_lint_v1.py`.
+- `qasida pkg init [name] [--lib]` now also writes `AGENTS.md`
+  (build/test/lint commands and language rules for agents), a
+  `tests/test_main.fg` assertion skeleton, a fuller README stub,
+  and a `[lint]` section in forge.toml. `--lib` creates
+  `src/lib.fg` instead of `src/main.fg`. Init never overwrites:
+  if any file it would write already exists (previously a stray
+  `src/main.fg` without forge.toml was silently clobbered),
+  nothing is written and the conflicts are listed.
 - User-program tests: `qasida test <file.fg>` discovers
   `test_*` functions (`-> bool`, `-> int` with 0 passing, or
   void with asserts; each runs in its own process so an abort

@@ -18,7 +18,7 @@ Run/check:  qasida run prog.fg | qasida check prog.fg | qasida fmt prog.fg
             qasida check --error-format json prog.fg   (all errors, E-codes, hints, suggested_edits)
             qasida check --incremental|--apply-fixes prog.fg (cached / apply edits, re-check)
             qasida graph --json prog.fg                (contracts/effects/calls)
-            qasida signatures result.fg | qasida explain E201  (JSON sigs; error help)
+            qasida signatures result.fg | qasida explain E201 | qasida lint prog.fg (JSON sigs; codes; lints)
             qasida test --selective [--changed P ...]  (skip unchanged passes)
             qasida test prog.fg [--json] [--replay T]  (test_*/prop_*; shrink+cache)
             --python first = Python compiler; default = hosted (self-hosted).
@@ -60,15 +60,15 @@ Types:      int float bool str [T] structs enums generics fn f<T>(...)
             trait default methods, struct embedding (embed User;) exist;
             exact-match resolution, ambiguity is an error, no ranking.
 
-Promises:   requires = caller's promise, ensures = callee's promise
-            about `result`, effect total|never_panics|unconfined,
-            capabilities clock|console|file|machine|net|process,
-            assurance checked|contracted|proved. Clause order pinned:
-            requires, ensures, effect, capabilities, assurance.
-            Declaring stronger than inferred is a checker error naming
-            the witness. Dump with check --dump-contracts / --dump-effects
-            / --dump-capabilities / --dump-assurance.
-            Authority review: check --capability-diff OLD.fg NEW.fg flags
+Promises:   requires = caller's promise, ensures = callee's promise about
+            `result`; effect total|never_panics|unconfined; capabilities
+            clock|console|file|machine|net|process; fails { Variant, ... }
+            on Result<T, E> (declared set must cover the inferred error
+            set); assurance checked|contracted|proved. Clause order pinned:
+            requires, ensures, effect, capabilities, fails, assurance.
+            Declaring stronger than inferred is a checker error naming the
+            witness. Dump: check --dump-contracts/-effects/-capabilities/
+            -assurance. Authority: check --capability-diff OLD NEW flags
             growth; check --untrusted flags untrusted data reaching a sink.
 
 Stdlib:     import "result.fg";  ({n} modules in forge_lang/stdlib/)

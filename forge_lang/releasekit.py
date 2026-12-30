@@ -63,6 +63,14 @@ _EXPLAIN = {
              "Rename it with a leading '_' or use the value; --fix applies the rename."),
     "W002": ("unused function (warning)", "A function is never called or exported.",
              "Call it, export it, or remove it."),
+    "W003": ("unused import (warning)", "No symbol defined by the imported file is used.",
+             "Remove the import (lint --fix does this), or use one of its symbols."),
+    "W004": ("discarded Result/bool (warning)", "A Result or bool return value is silently ignored.",
+             "Check the result, or bind it with 'let _ =' if ignoring it is intentional."),
+    "W005": ("shadowing (warning)", "A nested binding reuses an outer binding's name.",
+             "Rename one of the bindings."),
+    "W006": ("mut never written (warning)", "A let mut binding is never written after declaration.",
+             "Drop 'mut', or write to the binding."),
 }
 
 

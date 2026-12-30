@@ -19,6 +19,7 @@ Usage:
     qasida test <file.fg> [--json] [--seed N] [--trials N] [--lo N] [--hi N]
                  [--replay TOKEN] [--no-cache]  (test_*/prop_* in a user program)
     qasida fmt <file.fg> [--check]
+    qasida lint <file.fg>... [--json] [--fix] [--allow W005] [--lib]
     qasida lsp
     qasida mcp
     qasida repl
@@ -258,6 +259,23 @@ def main(argv=None):
     p.add_argument("--no-cache", action="store_true",
                    help=".fg mode: do not use the selective "
                         "pass cache")
+    p = sub.add_parser("lint",
+                       help="ergonomics lints: unused variable/import, "
+                            "discarded Result/bool, shadowing, "
+                            "mut-never-written (exit 1 on findings)")
+    p.add_argument("files", nargs="+", metavar="FILE")
+    p.add_argument("--json", action="store_true",
+                   help="machine-readable findings")
+    p.add_argument("--fix", action="store_true",
+                   help="apply safe fixes (unused-variable '_', "
+                        "unused-import removal), then re-lint")
+    p.add_argument("--allow", action="append", default=[],
+                   metavar="CODE",
+                   help="allow a lint code, e.g. --allow W005 "
+                        "(repeatable; also [lint] allow in forge.toml)")
+    p.add_argument("--lib", action="store_true",
+                   help="library file: suppress unused-function "
+                        "(W002) findings")
     p = sub.add_parser("fmt")
     p.add_argument("file")
     p.add_argument("--check", action="store_true")
@@ -511,6 +529,60 @@ def _json_error_payload(file_path, diagnostics):
         "error_count": len(diagnostics),
         "diagnostics": diagnostics,
     }
+
+
+def _cmd_lint(args):
+    from forge_lang.diagnostics import format_diagnostic
+    from forge_lang.lint import apply_lint_fixes, lint_file
+
+    all_findings = []
+    fixed_count = 0
+    for path in args.files:
+        try:
+            source, findings = lint_file(path, allow=args.allow,
+                                         library=args.lib)
+        except OSError as e:
+            print(f"qasida lint: {e}", file=sys.stderr)
+            return 1
+        except ForgeError as e:
+            findings = [e]
+            source = ""
+            try:
+                with open(path, encoding="utf-8") as f:
+                    source = f.read()
+            except OSError:
+                pass
+        if args.fix and findings:
+            fixed, applied = apply_lint_fixes(source, findings)
+            if applied:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(fixed)
+                fixed_count += len(applied)
+                if not args.json:
+                    for edit in applied:
+                        print(f"fix: {path}:{edit['line']}: "
+                              f"{edit['old']!r} -> {edit['new']!r} "
+                              f"({edit['kind']})")
+                source, findings = lint_file(path, allow=args.allow,
+                                             library=args.lib)
+        for finding in findings:
+            all_findings.append((path, source, finding))
+    if args.json:
+        print(json.dumps({
+            "ok": not all_findings,
+            "files": list(args.files),
+            "finding_count": len(all_findings),
+            "fixed_count": fixed_count,
+            "findings": [f.to_dict(path)
+                         for path, _src, f in all_findings],
+        }, indent=2))
+    else:
+        for path, source, finding in all_findings:
+            print(format_diagnostic(finding, source, path),
+                  file=sys.stderr)
+        if not all_findings:
+            print("ok: no lint findings")
+    return 1 if all_findings else 0
 
 
 def _cmd_guide(args):
@@ -1020,6 +1092,7 @@ _CMD_HANDLERS = {
     "expand": _cmd_expand,
     "explain": _cmd_explain,
     "guide": _cmd_guide,
+    "lint": _cmd_lint,
     "signatures": _cmd_signatures,
     "modelcheck": _cmd_modelcheck,
     "replay": _cmd_replay,
