@@ -823,9 +823,21 @@ JSON access is typed: `json.fg` parses with the real
 `json_get_str` / `json_get_bool` (plus `*_path` variants
 taking a key path for nested objects) return
 `Result<T, str>`, so a missing key or a wrong-typed value
-is a named error instead of a silent empty string. The
-older stringly `json_get` is deprecated: it only finds
-string values and returns `""` for everything else.
+is a named error instead of a silent empty string.
+Malformed JSON is a named error too: `json_parse` (and
+every accessor) validates the document first, so
+`{"age": }` returns `json: unexpected character at byte 8`
+instead of aborting the program. The older stringly
+`json_get` is deprecated: it only finds string values and
+returns `""` for everything else.
+
+The same pattern covers the other common failures.
+`try_parse_int` / `try_parse_float` in `result.fg` return
+`Result<T, str>` for bad or out-of-range numbers, and
+`try_read_file` / `read_file_io` (in `errcode.fg`) return
+`Result` for a missing or unreadable file. The legacy
+`parse_int`, `read_file`, and `j2_parse` keep their
+aborting behaviour for callers that prefer it.
 
 ## Where next
 
