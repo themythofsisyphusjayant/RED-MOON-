@@ -123,16 +123,36 @@ def unify(pattern, actual, bindings, type_params):
     that before calling unify).
     """
     if pattern.startswith("mut "):
-        # A mut parameter needs a mutable array argument.
+        # A mut parameter needs a mutable argument.
         if actual.startswith("readonly "):
             return False
         return unify(pattern[4:], actual, bindings, type_params)
     if pattern.startswith("readonly "):
         inner = actual.removeprefix("readonly ")
         return unify(pattern[9:], inner, bindings, type_params)
-    if actual.startswith("readonly ") and pattern.startswith("["):
-        # Non-mut array parameter: readonly argument accepted.
-        return unify(pattern, actual[9:], bindings, type_params)
+    if actual.startswith("readonly ") and pattern not in type_params:
+        # Non-mut array/struct parameter: readonly argument
+        # accepted (it binds readonly in the callee). A type
+        # parameter pattern instead binds the readonly type
+        # itself, so a generic identity cannot launder a view
+        # back to mutable. An array pattern [T] binds T to
+        # the deep-readonly element type for the same reason:
+        # copy_arr(readonly [Node]) is [readonly Node], never
+        # a mutable [Node] sharing the elements' interiors.
+        inner_actual = actual[9:]
+        if (pattern.startswith("[") and pattern.endswith("]")
+                and inner_actual.startswith("[")
+                and inner_actual.endswith("]")
+                and contains_type_param(pattern[1:-1], type_params)):
+            elem = inner_actual[1:-1]
+            if elem.startswith("[") or (
+                    elem[:1].isalpha() and elem not in (
+                        "int", "float", "bool", "str", "range",
+                        "i8", "i16", "i32", "u8", "u16", "u32",
+                        "u64", "never", "void")):
+                elem = "readonly " + elem
+            return unify(pattern[1:-1], elem, bindings, type_params)
+        return unify(pattern, inner_actual, bindings, type_params)
     if pattern in type_params:
         if pattern in bindings:
             return bindings[pattern] == actual
