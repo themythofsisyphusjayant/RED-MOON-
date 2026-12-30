@@ -1754,6 +1754,12 @@ fn substitute_type(t: str, names: [str], types: [str]) -> str {
         }
         return out + ">";
     }
+    if is_mut_param(t) {
+        return "mut " + substitute_type(mut_inner(t), names, types);
+    }
+    if is_readonly(t) {
+        return "readonly " + substitute_type(readonly_inner(t), names, types);
+    }
     if is_array(t) {
         return "[" + substitute_type(elem_type(t), names, types) + "]";
     }
@@ -2597,6 +2603,56 @@ fn func_is_extern(c: HChecker, name: str) -> bool {
     while i < len(c.func_names) {
         if c.func_names[i] == name {
             return c.func_extern[i];
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// True when the named function has a mut (inout) parameter:
+// the signature encoding keeps the "mut " prefix on the type.
+fn func_has_mut(c: HChecker, name: str) -> bool {
+    let sig: str = func_sig(c, name);
+    if sig == "" {
+        return false;
+    }
+    let mut ai: int = -1;
+    let mut si: int = 0;
+    while si + 1 < len(sig) {
+        if substr(sig, si, 2) == "=>" {
+            ai = si;
+        }
+        si = si + 1;
+    }
+    if ai < 0 {
+        return false;
+    }
+    let param_part: str = substr(sig, 0, ai);
+    if param_part == "" {
+        return false;
+    }
+    let parts: [str] = split(param_part, "~");
+    let mut i: int = 0;
+    while i < len(parts) {
+        if is_mut_param(parts[i]) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// True when `name` is a mut parameter of the function being
+// checked. check_func seeds label_names with "@mut:<name>"
+// entries (a user label is an identifier, so the marker can
+// never collide); check_lambda clears label_names, so a move
+// of a captured value inside a lambda is not rejected, exactly
+// like Python (current_fn is None there).
+fn is_current_mut_param(c: HChecker, name: str) -> bool {
+    let mut i: int = 0;
+    while i < len(c.label_names) {
+        if c.label_names[i] == "@mut:" + name {
+            return true;
         }
         i = i + 1;
     }
@@ -5814,6 +5870,9 @@ fn check_expr_inner(mut c0: HChecker, mut n: Node) -> COut {
             if func_tparams(c, n.name) != "" {
                 fail_at(n.line, n.col, "generic function '" + n.name + "' cannot be used as a value; call it (the call instantiates it)");
             }
+            if func_has_mut(c, n.name) {
+                fail_at(n.line, n.col, "function '" + n.name + "' with a mut parameter cannot be used as a value in v1 (a fn type cannot spell mut; call it directly so the inout write-back reaches a place)");
+            }
             if func_is_extern(c, n.name) {
                 fail_at(n.line, n.col, "extern function '" + n.name + "' cannot be used as a value (its C ABI type differs from the Qasida type)");
             }
@@ -7514,6 +7573,14 @@ fn check_builtin_call(mut c0: HChecker, mut n: Node) -> COut {
         if arg.kind != 34 && arg.kind != 32 {
             fail_at(n.line, n.col, "move needs a variable or field");
         }
+        // A mut parameter is a borrowed inout place, not an
+        // owned value: moving it (or a field of it) would
+        // leave the caller's place holding a moved-from
+        // header. Copy it into a let first, then move that.
+        let move_root: str = access_root(arg);
+        if move_root != "" && is_current_mut_param(c, move_root) {
+            fail_at(n.line, n.col, "cannot move mut parameter '" + move_root + "' (it is a borrowed inout place; copy it into a let first, then move that)");
+        }
         if arg.kind == 34 {
             // move of a for-loop variable is not supported in v2.
             let mut lv: int = 0;
@@ -7661,6 +7728,9 @@ fn check_builtin_call(mut c0: HChecker, mut n: Node) -> COut {
         }
         if func_tparams(c, callee.name) != "" {
             fail_at(n.line, n.col, "generic function '" + callee.name + "' cannot be used as a value; call it (the call instantiates it)");
+        }
+        if func_has_mut(c, callee.name) {
+            fail_at(n.line, n.col, "function '" + callee.name + "' with a mut parameter cannot be used as a value in v1 (a fn type cannot spell mut; call it directly so the inout write-back reaches a place)");
         }
         if func_is_extern(c, callee.name) {
             fail_at(n.line, n.col, "extern function '" + callee.name + "' cannot be used as a value (its C ABI type differs from the Qasida type)");
@@ -10293,6 +10363,9 @@ fn check_lambda(mut c0: HChecker, mut n: Node) -> COut {
         if str_in_arr(k.name, pnames) {
             fail_at(n.line, n.col, "duplicate parameter '" + k.name + "' in lambda");
         }
+        if is_mut_param(k.sval) {
+            fail_at(n.line, n.col, "mut parameter is not supported on a lambda in v1 (a fn type cannot spell mut; use a named function and call it directly)");
+        }
         if !hc_valid_type(c, k.sval, []) || k.sval == "void" {
             fail_at(n.line, n.col, "lambda parameter type '" + k.sval + "' is not a value type");
         }
@@ -10585,6 +10658,16 @@ fn check_func(mut c0: HChecker, mut fn_node: Node, file: str) -> HChecker {
             fail_at(fn_node.line, fn_node.col, "crash_handler() must take exactly (code: int, pc: int) and return nothing");
         }
     }
+    if fn_node.bval {
+        let mut ei: int = 0;
+        while ei < len(fn_node.kids) {
+            let ek: Node = fn_node.kids[ei];
+            if ek.kind == 43 && is_mut_param(ek.sval) {
+                fail_at(fn_node.line, fn_node.col, "mut parameter is not supported on extern function '" + sp[0] + "' in v1 (the C ABI passes by value; wrap it in a Qasida function)");
+            }
+            ei = ei + 1;
+        }
+    }
     if sp[1] != "" {
         // Top-500 #107: abstract-arg overload calls inside a
         // generic template are a named v1 limit.
@@ -10600,7 +10683,10 @@ fn check_func(mut c0: HChecker, mut fn_node: Node, file: str) -> HChecker {
             if is_c_keyword(k.name) {
                 fail_at(fn_node.line, fn_node.col, "'" + k.name + "' is a C keyword and cannot be used as a parameter name; rename it");
             }
-            c = env_declare(c, k.name, param_binding_type(c, k.sval, k.bval));
+            // A mut parameter binds mutable: it is a true
+            // inout, so field assignment and rebinding write
+            // through to the caller's place.
+            c = env_declare_mut(c, k.name, param_binding_type(c, k.sval, k.bval), is_mut_param(k.sval));
         }
         i = i + 1;
     }
@@ -10637,6 +10723,16 @@ fn check_func(mut c0: HChecker, mut fn_node: Node, file: str) -> HChecker {
     c.loop_vars = trunc_str(c.loop_vars, 0);
     // Top-500 #62: labels are function-scoped, like loop_depth.
     c.label_names = trunc_str(c.label_names, 0);
+    // Seed the mut-parameter markers is_current_mut_param
+    // reads (move rejection); see that helper.
+    let mut mi: int = 0;
+    while mi < len(fn_node.kids) {
+        let mk: Node = fn_node.kids[mi];
+        if mk.kind == 43 && is_mut_param(mk.sval) {
+            push(c.label_names, "@mut:" + mk.name);
+        }
+        mi = mi + 1;
+    }
     c.lam_boundaries = trunc_int(c.lam_boundaries, 0);
     c.lam_caps = trunc_str(c.lam_caps, 0);
     c = check_block(c, body);
@@ -23393,7 +23489,7 @@ fn contract_check_func(mut c0: HChecker, mut fn_node: Node) -> HChecker {
     c.ret_type = fn_node.sval;
     let mut qi: int = 0;
     while qi < len(params) {
-        c = env_declare(c, params[qi].name, param_binding_type(c, params[qi].sval, params[qi].bval));
+        c = env_declare_mut(c, params[qi].name, param_binding_type(c, params[qi].sval, params[qi].bval), is_mut_param(params[qi].sval));
         qi = qi + 1;
     }
     if ens_clause.kind == 56 {
