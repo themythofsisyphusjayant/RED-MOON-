@@ -1,165 +1,121 @@
-"""`qasida daemon`: persistent JSON-lines check server.
+"""`qasida daemon` launcher (the named Python exception).
 
-A one-shot `qasida check --incremental` still pays Python +
-compiler-module startup on every invocation, so even a cache
-hit costs hundreds of milliseconds under load. The daemon pays
-that startup once, then answers check requests over stdin /
-stdout, one JSON object per line:
+The daemon implementation itself is Qasida:
+``forge_lang/tools_qasida/daemon.fg`` holds the JSON-lines
+protocol (ready/check/ping/shutdown, bad-JSON survival),
+request validation, the in-memory LRU cache with content-key
+invalidation, hit/miss accounting, and response shaping. This
+module contains no daemon logic; it only builds and caches
+that program (with the hosted compiler when present, else the
+Python compiler as a bootstrap) and forwards stdin/stdout.
+Dispatch therefore still routes ``daemon`` to Python, which
+immediately runs the Qasida implementation.
 
-    -> {"id": 1, "method": "check", "file": "prog.fg"}
-    <- {"id": 1, "ok": true, "exit_code": 0, "file": "prog.fg",
-        "error_count": 0, "warning_count": 0, "diagnostics": [],
-        "warnings": [], "cache_hit": true, "elapsed_ms": 0.4}
-    -> {"id": 2, "method": "ping"}       <- {"id": 2, "ok": true, ...}
-    -> {"id": 3, "method": "shutdown"}   (daemon exits 0)
-
-On startup the daemon emits one ready line
-``{"method": "ready", "version": ...}`` after the compiler
-modules are imported, so a client can tell warm from cold.
-
-Check semantics are exactly `check --incremental
---error-format json`: same diagnostics payload, same exit-code
-rule (1 on errors, or on warnings with ``"werror": true``).
-Optional request fields mirror the CLI flags: ``mode``
-(safe|fast), ``target`` (native|big32|wasm), ``freestanding``
-and ``werror`` booleans.
-
-Caching is two layers over the existing diagnostics cache:
-an in-memory LRU keyed by the same content hash the on-disk
-cache uses (file + transitive imports + flags + diagnostics
-and compiler version), falling back to
-``cached_file_diagnostics``. Any edit to the file or an import,
-or a compiler upgrade, changes the key, so a warm answer is
-never stale. Bad requests get an error response; the daemon
-keeps serving.
+On an in-memory cache miss the Qasida daemon delegates the
+check itself to one ``check --incremental --error-format
+json`` invocation (the argv prefix forwarded below), which
+consults the on-disk diagnostics cache and produces the exact
+diagnostics payload; warm hits spawn nothing.
 """
 
-import json
+import hashlib
+import os
+import subprocess
 import sys
-import time
-from collections import OrderedDict
 
 from . import __version__ as VERSION
-from .diagnostics import _content_key, cached_file_diagnostics
-from .errors import ForgeError
 
-_MAX_ENTRIES = 128
-_MODES = ("safe", "fast")
-_TARGETS = ("native", "big32", "wasm")
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_DAEMON_FG = os.path.join(_HERE, "tools_qasida", "daemon.fg")
 
 
-class CheckDaemon:
-    """Stateful check handler: in-memory cache over the disk cache."""
+def _hosted_bin():
+    env = os.environ.get("QASIDA_HOSTED_BIN")
+    if env:
+        return env
+    bundled = os.path.join(_HERE, "bin", "qasida-hosted")
+    if os.path.isfile(bundled):
+        return bundled
+    repo = os.path.join(os.path.dirname(_HERE), "bin",
+                        "qasida-hosted")
+    return repo if os.path.isfile(repo) else None
 
-    def __init__(self, max_entries=_MAX_ENTRIES):
-        self._max = max_entries
-        self._store = OrderedDict()
-        self.hits = 0
-        self.misses = 0
 
-    def check(self, req):
-        path = req.get("file")
-        if not isinstance(path, str) or not path:
-            return {"ok": False, "exit_code": 2,
-                    "error": "check request needs a 'file' string"}
-        mode = req.get("mode", "safe")
-        target = req.get("target", "native")
-        if mode not in _MODES or target not in _TARGETS:
-            return {"ok": False, "exit_code": 2, "file": path,
-                    "error": f"mode must be one of {_MODES}, "
-                             f"target one of {_TARGETS}"}
-        freestanding = bool(req.get("freestanding", False))
-        werror = bool(req.get("werror", False))
-        start = time.perf_counter()
-        try:
-            with open(path, "rb"):
-                pass
-        except OSError:
-            err = ForgeError(f"file not found: {path}", code="E001")
-            return self._response(path, [err.to_dict(path)], [],
-                                  werror, False, start)
-        # The content key covers the file, its transitive
-        # imports, the flags, and the diagnostics + compiler
-        # version, so it is the whole invalidation story.
-        key = _content_key(path, mode, target, freestanding, werror)
-        payload = self._store.get(key)
-        if payload is not None:
-            self._store.move_to_end(key)
-            self.hits += 1
-            hit = True
-        else:
-            self.misses += 1
-            payload, hit = cached_file_diagnostics(
-                path, mode=mode, target=target,
-                freestanding=freestanding, werror=werror)
-            self._store[key] = payload
-            while len(self._store) > self._max:
-                self._store.popitem(last=False)
-        return self._response(path, payload["errors"],
-                              payload["warnings"], werror, hit, start)
+def _raise_stack():
+    # The hosted compiler needs a large stack for a program this
+    # size; children inherit the raised limit.
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+        want = 256 * 1024 * 1024
+        if soft < want:
+            resource.setrlimit(
+                resource.RLIMIT_STACK,
+                (want if hard == resource.RLIM_INFINITY
+                 else min(want, hard), hard))
+    except (ImportError, OSError, ValueError):
+        pass
 
-    @staticmethod
-    def _response(path, errors, warnings, werror, hit, start):
-        ok = not errors and not (werror and warnings)
-        return {
-            "ok": ok,
-            "exit_code": 0 if ok else 1,
-            "file": path,
-            "error_count": len(errors),
-            "warning_count": len(warnings),
-            "diagnostics": errors,
-            "warnings": warnings,
-            "cache_hit": hit,
-            "elapsed_ms": round((time.perf_counter() - start) * 1000, 3),
-        }
 
-    def handle(self, req):
-        """One request dict -> (response dict, keep_serving)."""
-        if not isinstance(req, dict):
-            return {"ok": False, "exit_code": 2,
-                    "error": "request must be a JSON object"}, True
-        method = req.get("method", "check")
-        if method == "check":
-            resp = self.check(req)
-        elif method == "ping":
-            resp = {"ok": True, "exit_code": 0, "version": VERSION,
-                    "hits": self.hits, "misses": self.misses}
-        elif method in ("shutdown", "exit"):
-            resp = {"ok": True, "exit_code": 0}
-            resp["id"] = req.get("id")
-            return resp, False
-        else:
-            resp = {"ok": False, "exit_code": 2,
-                    "error": f"unknown method: {method!r} "
-                             "(check|ping|shutdown)"}
-        resp["id"] = req.get("id")
-        return resp, True
+def _cache_dir():
+    cache = os.environ.get("QASIDA_CACHE_DIR") or os.path.join(
+        os.path.expanduser("~"), ".cache", "qasida")
+    os.makedirs(cache, exist_ok=True)
+    return cache
+
+
+def _cache_bin():
+    with open(_DAEMON_FG, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()[:16]
+    target = os.path.join(_cache_dir(), f"daemon-{digest}")
+    if os.path.isfile(target) and os.access(target, os.X_OK):
+        return target
+    tmp = f"{target}.tmp{os.getpid()}"
+    hosted = _hosted_bin()
+    if hosted:
+        cmd = [hosted, "build", _DAEMON_FG, "-o", tmp]
+    else:
+        # Bootstrap exception: no hosted binary on this platform,
+        # so the Python compiler builds the Qasida daemon program.
+        cmd = [sys.executable, "-c",
+               "import sys; from forge_lang.cli import main; "
+               "raise SystemExit(main(sys.argv[1:]))",
+               "build", _DAEMON_FG, "-o", tmp]
+    _raise_stack()
+    proc = subprocess.run(cmd, capture_output=True, text=True,
+                          check=False)
+    if proc.returncode != 0 or not os.path.isfile(tmp):
+        sys.stderr.write(proc.stdout)
+        sys.stderr.write(proc.stderr)
+        raise OSError("failed to build the Qasida daemon program "
+                      f"({_DAEMON_FG})")
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, target)
+    return target
 
 
 def serve(stdin=None, stdout=None):
-    """Run the JSON-lines loop until shutdown or EOF. Returns 0."""
-    stdin = stdin if stdin is not None else sys.stdin
-    stdout = stdout if stdout is not None else sys.stdout
-    daemon = CheckDaemon()
-    # Importing this module already pulled in diagnostics; the
-    # checker/compiler load lazily on the first cold check, the
-    # same one-time cost a one-shot check pays every time.
-    stdout.write(json.dumps({"method": "ready",
-                             "version": VERSION}) + "\n")
-    stdout.flush()
-    for line in stdin:
-        line = line.strip()
-        if not line:
-            continue
+    """Run the Qasida daemon; return its exit code (0 on
+    shutdown/EOF)."""
+    try:
+        binary = _cache_bin()
+    except OSError as e:
+        print(f"qasida daemon: {e}", file=sys.stderr)
+        return 1
+    tmp = os.path.join(_cache_dir(),
+                       f"daemon-cold-{os.getpid()}.json")
+    cmd = [binary, "--version", VERSION, "--cwd", os.getcwd(),
+           "--tmp", tmp, "--stdout", "/dev/stdout", "--",
+           sys.executable, "-c",
+           "import sys; from forge_lang.cli import main; "
+           "raise SystemExit(main(sys.argv[1:]))",
+           "check", "--incremental", "--error-format", "json"]
+    _raise_stack()
+    try:
+        return subprocess.run(cmd, stdin=stdin, stdout=stdout,
+                              check=False).returncode
+    finally:
         try:
-            req = json.loads(line)
-        except ValueError as exc:
-            resp, keep = ({"id": None, "ok": False, "exit_code": 2,
-                           "error": f"bad JSON: {exc}"}, True)
-        else:
-            resp, keep = daemon.handle(req)
-        stdout.write(json.dumps(resp) + "\n")
-        stdout.flush()
-        if not keep:
-            break
-    return 0
+            os.unlink(tmp)
+        except OSError:
+            pass

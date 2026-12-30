@@ -1,0 +1,109 @@
+// Parity test for the Qasida daemon implementation, in Qasida.
+//
+// Run by tests/test_daemon_qasida_v1.py (the minimal harness
+// exception: it builds the daemon program and this test, then
+// this test drives the daemon over a request file and checks
+// the protocol responses).
+//
+// Args: <daemon-binary> <tmp-dir> <python-executable>
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) < 3 {
+        eprintln("usage: daemon_parity <daemon-bin> <tmp> <python>");
+        return 2;
+    }
+    let daemon_bin: str = argv[0];
+    let tmp: str = argv[1];
+    let python: str = argv[2];
+    let good: str = tmp + "/good.fg";
+    let wrote: bool = write_file(good,
+        "fn main() -> int { return 0; }\n");
+    if !wrote { return 2; }
+    let requests: str =
+        "{\"id\": 1, \"method\": \"check\", \"file\": \""
+        + good + "\"}\n"
+        + "{\"id\": 2, \"method\": \"check\", \"file\": \""
+        + good + "\"}\n"
+        + "not json\n"
+        + "{\"id\": 3, \"method\": \"bogus\"}\n"
+        + "{\"id\": 4, \"method\": \"check\"}\n"
+        + "{\"id\": 5, \"method\": \"check\", \"file\": \""
+        + tmp + "/nope.fg\"}\n"
+        + "{\"id\": 6, \"method\": \"ping\"}\n"
+        + "{\"id\": 7, \"method\": \"shutdown\"}\n";
+    let req_path: str = tmp + "/requests.jsonl";
+    let out_path: str = tmp + "/responses.jsonl";
+    let w2: bool = write_file(req_path, requests);
+    if !w2 { return 2; }
+    let cmd: str = shell_quote(daemon_bin)
+        + " --version parity --cwd " + shell_quote(tmp)
+        + " --tmp " + shell_quote(tmp + "/cold.json")
+        + " --stdout /dev/stdout -- "
+        + shell_quote(python)
+        + " -c 'import sys; from forge_lang.cli import main; "
+        + "raise SystemExit(main(sys.argv[1:]))'"
+        + " check --incremental --error-format json"
+        + " < " + shell_quote(req_path)
+        // Pipe through cat: the daemon emits via /dev/stdout,
+        // which must be a pipe/terminal, not a regular file.
+        + " 2>/dev/null | cat > " + shell_quote(out_path);
+    let rc: int = run_command(cmd);
+    let out: str = read_file(out_path);
+    let mut fails: int = 0;
+    fails = fails + check("exit-0", rc == 0);
+    fails = fails + check("ready",
+        contains(out, "\"method\": \"ready\""));
+    fails = fails + check("cold-ok",
+        contains(out, "\"cache_hit\": false"));
+    fails = fails + check("warm-hit",
+        contains(out, "\"cache_hit\": true"));
+    fails = fails + check("bad-json-survives",
+        contains(out, "\"error\": \"bad JSON:"));
+    fails = fails + check("unknown-method",
+        contains(out, "unknown method: 'bogus'"));
+    fails = fails + check("missing-file-field",
+        contains(out, "check request needs a 'file' string"));
+    fails = fails + check("missing-file-e001",
+        contains(out, "\"code\": \"E001\""));
+    fails = fails + check("ping-counts",
+        contains(out, "\"hits\": 1, \"misses\": 1"));
+    fails = fails + check("shutdown-id",
+        contains(out, "\"exit_code\": 0, \"id\": 7"));
+    if fails == 0 {
+        println("daemon_parity: PASS");
+        return 0;
+    }
+    println("daemon_parity: FAIL");
+    return 1;
+}

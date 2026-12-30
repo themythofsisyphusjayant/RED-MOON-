@@ -50,8 +50,9 @@ DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg
                      # (tools_qasida/lint.fg); dispatch routes to
                      # the thin Python launcher that builds/runs it.
                      "lint",
-                     # Daemon slice (30 Dec 2026): the JSON-lines
-                     # check server is Python-only, hosted deferred.
+                     # Daemon is implemented in Qasida
+                     # (tools_qasida/daemon.fg); dispatch routes to
+                     # the thin Python launcher that builds/runs it.
                      "daemon")
 ALL_COMMANDS = CORE_COMMANDS + DEFERRED_COMMANDS
 

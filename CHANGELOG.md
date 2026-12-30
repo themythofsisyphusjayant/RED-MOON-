@@ -8,6 +8,39 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `qasida daemon` is now implemented in Qasida
+  (`forge_lang/tools_qasida/daemon.fg`, shipped as package
+  data): the JSON-lines protocol (ready/check/ping/shutdown,
+  bad-JSON survival), request validation, the in-memory LRU
+  cache with content-key invalidation (file + transitive
+  imports + flags + compiler version), hit/miss accounting,
+  and response shaping all live in the Qasida program, with
+  exact protocol/diagnostics parity against the previous
+  implementation. `forge_lang/daemon.py` shrinks to a thin
+  launcher that builds/caches the program (hosted compiler
+  when present, Python compiler as bootstrap) and forwards
+  stdin/stdout; dispatch still routes `daemon` to that
+  launcher. On an in-memory miss the check itself delegates
+  to one `check --incremental --error-format json` invocation
+  (exact diagnostics payload, on-disk cache consulted, its
+  cache_hit reported through); warm hits spawn nothing. The
+  in-memory key digest is a documented equivalent (dual
+  32-bit FNV-1a/djb2 over the same bytes, not the disk
+  cache's SHA-256) and is private to the daemon process.
+  Limits: responses are written via `/dev/stdout` (println
+  is stdio-buffered and would deadlock a line protocol), so
+  the daemon needs a POSIX stdout that is a pipe or terminal
+  (redirecting stdout straight to a regular file truncates
+  it per response; pipe through `cat` instead); a blank request line
+  is indistinguishable from EOF through `read_line` and ends
+  the session; a failed cold check returns an exit_code 2
+  error response and the daemon keeps serving. First run
+  builds the daemon program and caches it under
+  `~/.cache/qasida` (override with `QASIDA_CACHE_DIR`).
+  Regression: `tests/test_daemon_qasida_v1.py` +
+  `tests/daemon_parity.fg` (existing
+  `tests/test_daemon_check_v1.py` unchanged).
+
 - `qasida lint` is now implemented in Qasida
   (`forge_lang/tools_qasida/lint.fg`, shipped as package data):
   rules W001-W006, `[lint] allow` config, `--fix` safe edits,

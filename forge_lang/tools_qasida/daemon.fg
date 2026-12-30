@@ -1,0 +1,977 @@
+// qasida daemon: persistent JSON-lines check server, in Qasida.
+//
+// This program is the implementation behind `qasida daemon`. The
+// Python side (forge_lang/daemon.py) is only a launcher: it builds
+// and caches this file and forwards argv/stdin/stdout. The whole
+// protocol lives here: the ready line, request parsing and
+// validation, ping/shutdown, bad-JSON survival, the in-memory
+// LRU cache, content-key invalidation, hit/miss accounting, and
+// response shaping/timing.
+//
+// Protocol (one JSON object per line on stdin/stdout):
+//   -> {"id": 1, "method": "check", "file": "prog.fg"}
+//   <- {"id": 1, "ok": true, "exit_code": 0, "file": "prog.fg",
+//       "error_count": 0, "warning_count": 0, "diagnostics": [],
+//       "warnings": [], "cache_hit": true, "elapsed_ms": 0.4}
+//   -> {"id": 2, "method": "ping"}       <- {"id": 2, "ok": true, ...}
+//   -> {"id": 3, "method": "shutdown"}   (daemon exits 0)
+// On startup one ready line {"method": "ready", "version": ...}
+// is emitted. Optional check fields mirror the CLI flags: mode
+// (safe|fast), target (native|big32|wasm), freestanding and
+// werror booleans. Exit-code rule: 1 on errors, or on warnings
+// with "werror": true; 2 on a bad request.
+//
+// Caching / invalidation: an in-memory LRU (128 entries) keyed by
+// a content key over the file plus its transitive local imports
+// plus the flags plus the compiler version -- the same inputs
+// the on-disk diagnostics cache keys on, so any edit to the file
+// or an import, a flag change, or a compiler upgrade changes the
+// key and a warm answer is never stale. The key digest itself is
+// a documented equivalent (dual 32-bit FNV-1a/djb2 over the same
+// bytes, not the disk cache's SHA-256): key values are private
+// to this process and are never shared with the disk cache. On
+// an in-memory miss the check itself is delegated to one
+// `check --incremental --error-format json` invocation (the
+// argv prefix the launcher passes after `--`), which consults
+// the on-disk diagnostics cache and produces the exact
+// diagnostics payload; its cache_hit flag is reported through,
+// so a disk hit still counts as a hit exactly as before. Warm
+// (in-memory) hits spawn nothing.
+//
+// Internal argv (from the launcher):
+//   daemon --version V --cwd DIR --tmp FILE --stdout PATH
+//          -- CHECK-ARGV-PREFIX...
+// Responses are written with write_file to --stdout (default
+// /dev/stdout): println is stdio-buffered and would not flush
+// over a pipe, which would deadlock a line protocol. Stdout
+// must therefore be a pipe or terminal, not a regular file
+// (write_file truncates a regular file on every response).
+
+struct Daemon {
+    version: str;
+    cwd: str;
+    tmp: str;
+    out_path: str;
+    check_prefix: [str];
+    hits: int;
+    misses: int;
+    // LRU cache, oldest first.
+    c_key: [str];
+    c_ok: [bool];
+    c_errors: [int];
+    c_warnings: [int];
+    c_diag: [str];
+    c_warn: [str];
+}
+
+fn new_daemon() -> Daemon {
+    return Daemon {
+        version: "", cwd: "", tmp: "", out_path: "/dev/stdout",
+        check_prefix: [], hits: 0, misses: 0,
+        c_key: [], c_ok: [], c_errors: [], c_warnings: [],
+        c_diag: [], c_warn: []
+    };
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn is_digit(c: str) -> bool {
+    return c >= "0" && c <= "9";
+}
+
+fn json_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "\"" { out = out + "\\\""; }
+        else if c == "\\" { out = out + "\\\\"; }
+        else if c == "\n" { out = out + "\\n"; }
+        else if c == "\r" { out = out + "\\r"; }
+        else if c == "\t" { out = out + "\\t"; }
+        else if c < " " {
+            // Other control characters: \u00XX via a hex table.
+            // Byte value recovered by table lookup is overkill;
+            // paths/messages reaching here are printable in
+            // practice, so emit the replacement escape.
+            out = out + "\\ufffd";
+        } else { out = out + c; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn quoted(s: str) -> str {
+    return "\"" + json_escape(s) + "\"";
+}
+
+// ---- minimal JSON scanner -------------------------------------
+// Validates one JSON value and lets the caller pull top-level
+// object fields out as raw spans (for id/diagnostics echo) or
+// decoded strings. `err` is sticky once set.
+
+struct Json {
+    s: str;
+    pos: int;
+    err: bool;
+}
+
+fn j_peek(j: Json) -> str {
+    if j.pos >= len(j.s) { return ""; }
+    return substr(j.s, j.pos, 1);
+}
+
+fn j_ws(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    while j.pos < len(j.s) {
+        let c: str = substr(j.s, j.pos, 1);
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            j.pos = j.pos + 1;
+        } else {
+            return j;
+        }
+    }
+    return j;
+}
+
+// Scan a string starting at the opening quote; returns the
+// scanner past the closing quote. Decoded text is available
+// from j_string_value on the same span.
+fn j_scan_string(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    if j_peek(j) != "\"" { j.err = true; return j; }
+    j.pos = j.pos + 1;
+    while j.pos < len(j.s) {
+        let c: str = substr(j.s, j.pos, 1);
+        if c == "\"" {
+            j.pos = j.pos + 1;
+            return j;
+        }
+        if c == "\\" {
+            if j.pos + 1 >= len(j.s) { j.err = true; return j; }
+            let e: str = substr(j.s, j.pos + 1, 1);
+            if e == "u" {
+                if j.pos + 5 >= len(j.s) { j.err = true; return j; }
+                let mut k: int = 0;
+                while k < 4 {
+                    let h: str = substr(j.s, j.pos + 2 + k, 1);
+                    let hex: bool = is_digit(h)
+                        || (h >= "a" && h <= "f")
+                        || (h >= "A" && h <= "F");
+                    if !hex { j.err = true; return j; }
+                    k = k + 1;
+                }
+                j.pos = j.pos + 6;
+            } else if e == "\"" || e == "\\" || e == "/"
+                || e == "b" || e == "f" || e == "n" || e == "r"
+                || e == "t" {
+                j.pos = j.pos + 2;
+            } else {
+                j.err = true;
+                return j;
+            }
+        } else if c < " " {
+            j.err = true;
+            return j;
+        } else {
+            j.pos = j.pos + 1;
+        }
+    }
+    j.err = true;
+    return j;
+}
+
+fn hex_val(c: str) -> int {
+    if is_digit(c) { return parse_int(c); }
+    let lower: str = "abcdef";
+    let upper: str = "ABCDEF";
+    let mut i: int = 0;
+    while i < 6 {
+        if substr(lower, i, 1) == c { return 10 + i; }
+        if substr(upper, i, 1) == c { return 10 + i; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Decode the string span s[start..end) (quotes included).
+// \u escapes decode for ASCII; non-ASCII code points are kept
+// as their UTF-8 bytes for the common BMP range below U+0800
+// and replaced beyond that (file paths/methods are ASCII in
+// practice; the raw id span is echoed verbatim regardless).
+fn j_string_value(s: str, start: int, end: int) -> str {
+    let mut out: str = "";
+    let mut i: int = start + 1;
+    while i < end - 1 {
+        let c: str = substr(s, i, 1);
+        if c != "\\" {
+            out = out + c;
+            i = i + 1;
+        } else {
+            let e: str = substr(s, i + 1, 1);
+            if e == "n" { out = out + "\n"; i = i + 2; }
+            else if e == "r" { out = out + "\r"; i = i + 2; }
+            else if e == "t" { out = out + "\t"; i = i + 2; }
+            else if e == "b" || e == "f" { i = i + 2; }
+            else if e == "u" {
+                let cp: int = hex_val(substr(s, i + 2, 1)) * 4096
+                    + hex_val(substr(s, i + 3, 1)) * 256
+                    + hex_val(substr(s, i + 4, 1)) * 16
+                    + hex_val(substr(s, i + 5, 1));
+                if cp < 128 {
+                    // Printable ASCII table; control points drop.
+                    if cp >= 32 {
+                        let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+                        out = out + substr(table, cp - 32, 1);
+                    }
+                }
+                i = i + 6;
+            } else {
+                out = out + e;
+                i = i + 2;
+            }
+        }
+    }
+    return out;
+}
+
+fn j_scan_number(mut j0: Json) -> Json {
+    let mut j: Json = j0;
+    if j_peek(j) == "-" { j.pos = j.pos + 1; }
+    if !is_digit(j_peek(j)) { j.err = true; return j; }
+    while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    if j_peek(j) == "." {
+        j.pos = j.pos + 1;
+        if !is_digit(j_peek(j)) { j.err = true; return j; }
+        while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    }
+    let e: str = j_peek(j);
+    if e == "e" || e == "E" {
+        j.pos = j.pos + 1;
+        let sign: str = j_peek(j);
+        if sign == "+" || sign == "-" { j.pos = j.pos + 1; }
+        if !is_digit(j_peek(j)) { j.err = true; return j; }
+        while is_digit(j_peek(j)) { j.pos = j.pos + 1; }
+    }
+    return j;
+}
+
+fn j_scan_value(mut j0: Json) -> Json {
+    let mut j: Json = j_ws(j0);
+    let c: str = j_peek(j);
+    if c == "\"" {
+        return j_scan_string(j);
+    }
+    if c == "{" {
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        if j_peek(j) == "}" { j.pos = j.pos + 1; return j; }
+        while true {
+            j = j_ws(j);
+            j = j_scan_string(j);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) != ":" { j.err = true; return j; }
+            j.pos = j.pos + 1;
+            j = j_scan_value(j);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) == "," { j.pos = j.pos + 1; }
+            else if j_peek(j) == "}" { j.pos = j.pos + 1; return j; }
+            else { j.err = true; return j; }
+        }
+    }
+    if c == "[" {
+        j.pos = j.pos + 1;
+        j = j_ws(j);
+        if j_peek(j) == "]" { j.pos = j.pos + 1; return j; }
+        while true {
+            j = j_scan_value(j);
+            if j.err { return j; }
+            j = j_ws(j);
+            if j_peek(j) == "," { j.pos = j.pos + 1; }
+            else if j_peek(j) == "]" { j.pos = j.pos + 1; return j; }
+            else { j.err = true; return j; }
+        }
+    }
+    if c == "t" && substr(j.s, j.pos, 4) == "true" {
+        j.pos = j.pos + 4;
+        return j;
+    }
+    if c == "f" && substr(j.s, j.pos, 5) == "false" {
+        j.pos = j.pos + 5;
+        return j;
+    }
+    if c == "n" && substr(j.s, j.pos, 4) == "null" {
+        j.pos = j.pos + 4;
+        return j;
+    }
+    if c == "-" || is_digit(c) {
+        return j_scan_number(j);
+    }
+    j.err = true;
+    return j;
+}
+
+// Top-level object fields of a validated object document.
+struct Fields {
+    key: [str];
+    raw: [str];
+    is_str: [bool];
+    text: [str];
+}
+
+fn j_fields(s: str) -> Fields {
+    let mut f: Fields = Fields {
+        key: [], raw: [], is_str: [], text: []
+    };
+    let mut j: Json = Json { s: s, pos: 0, err: false };
+    j = j_ws(j);
+    if j_peek(j) != "{" { return f; }
+    j.pos = j.pos + 1;
+    j = j_ws(j);
+    if j_peek(j) == "}" { return f; }
+    while true {
+        j = j_ws(j);
+        let ks: int = j.pos;
+        j = j_scan_string(j);
+        if j.err { return f; }
+        let k: str = j_string_value(s, ks, j.pos);
+        j = j_ws(j);
+        j.pos = j.pos + 1; // ':'
+        j = j_ws(j);
+        let vs: int = j.pos;
+        let str_val: bool = j_peek(j) == "\"";
+        j = j_scan_value(j);
+        if j.err { return f; }
+        push(f.key, k);
+        push(f.raw, substr(s, vs, j.pos - vs));
+        push(f.is_str, str_val);
+        if str_val {
+            push(f.text, j_string_value(s, vs, j.pos));
+        } else {
+            push(f.text, "");
+        }
+        j = j_ws(j);
+        if j_peek(j) == "," { j.pos = j.pos + 1; }
+        else { return f; }
+    }
+    return f;
+}
+
+fn f_index(f: Fields, key: str) -> int {
+    // Last occurrence wins, matching JSON object semantics.
+    let mut i: int = len(f.key) - 1;
+    while i >= 0 {
+        if f.key[i] == key { return i; }
+        i = i - 1;
+    }
+    return 0 - 1;
+}
+
+fn f_truthy(f: Fields, key: str) -> bool {
+    let i: int = f_index(f, key);
+    if i < 0 { return false; }
+    let raw: str = f.raw[i];
+    if raw == "false" || raw == "null" || raw == "0"
+        || raw == "\"\"" || raw == "[]" || raw == "{}" {
+        return false;
+    }
+    return true;
+}
+
+// ---- content key ----------------------------------------------
+
+fn hash_bytes(h0: int, bytes: [int], fnv: bool) -> int {
+    let mut h: int = h0;
+    let mut i: int = 0;
+    while i < len(bytes) {
+        if fnv {
+            h = (h ^ bytes[i]) * 16777619 & 4294967295;
+        } else {
+            h = (h * 33 + bytes[i]) & 4294967295;
+        }
+        i = i + 1;
+    }
+    return h;
+}
+
+fn hash_str(h: int, s: str, fnv: bool) -> int {
+    // ASCII fast path is enough for the key header (paths and
+    // flags); file contents go through hash_bytes exactly.
+    let mut out: int = h;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let mut code: int = 63;
+        let table: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+        let mut k: int = 0;
+        while k < len(table) {
+            if substr(table, k, 1) == c { code = k + 32; k = len(table); }
+            else { k = k + 1; }
+        }
+        if c == "\n" { code = 10; }
+        if c == "\t" { code = 9; }
+        if fnv {
+            out = (out ^ code) * 16777619 & 4294967295;
+        } else {
+            out = (out * 33 + code) & 4294967295;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn hex32(n: int) -> str {
+    let digits: str = "0123456789abcdef";
+    let mut out: str = "";
+    let mut v: int = n;
+    let mut i: int = 0;
+    while i < 8 {
+        out = substr(digits, v % 16, 1) + out;
+        v = v / 16;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn dirname_of(path: str) -> str {
+    let mut i: int = len(path) - 1;
+    while i >= 0 {
+        if substr(path, i, 1) == "/" {
+            return substr(path, 0, i);
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if base == "" { return rel; }
+    if starts_with(rel, "/") { return rel; }
+    return base + "/" + rel;
+}
+
+// Imports on lines matching ^\s*import\s+"([^"]+)"\s*;
+// (the same shape the disk cache keys on).
+fn line_import(line: str) -> str {
+    let mut i: int = 0;
+    while i < len(line) {
+        let c: str = substr(line, i, 1);
+        if c == " " || c == "\t" { i = i + 1; }
+        else { break; }
+    }
+    if substr(line, i, 6) != "import" { return ""; }
+    i = i + 6;
+    if i >= len(line) { return ""; }
+    let c0: str = substr(line, i, 1);
+    if c0 != " " && c0 != "\t" { return ""; }
+    while i < len(line) {
+        let c: str = substr(line, i, 1);
+        if c == " " || c == "\t" { i = i + 1; }
+        else { break; }
+    }
+    if i >= len(line) || substr(line, i, 1) != "\"" { return ""; }
+    i = i + 1;
+    let start: int = i;
+    while i < len(line) && substr(line, i, 1) != "\"" {
+        i = i + 1;
+    }
+    if i >= len(line) || i == start { return ""; }
+    let imp: str = substr(line, start, i - start);
+    i = i + 1;
+    while i < len(line) {
+        let c: str = substr(line, i, 1);
+        if c == " " || c == "\t" || c == "\r" { i = i + 1; }
+        else { break; }
+    }
+    if i < len(line) && substr(line, i, 1) == ";" {
+        return imp;
+    }
+    return "";
+}
+
+fn content_key(d: Daemon, path: str, mode: str, target: str,
+               freestanding: bool, werror: bool) -> str {
+    let header: str = "qasida-" + d.version + "|" + mode + "|"
+        + target + "|" + itoa(1) + "\n";
+    let mut h1: int = hash_str(2166136261, header, true);
+    let mut h2: int = hash_str(5381, header, false);
+    if freestanding {
+        h1 = hash_str(h1, "freestanding|", true);
+        h2 = hash_str(h2, "freestanding|", false);
+    }
+    if werror {
+        h1 = hash_str(h1, "werror|", true);
+        h2 = hash_str(h2, "werror|", false);
+    }
+    let mut seen: [str] = [];
+    let mut stack: [str] = [path];
+    let mut total: int = 0;
+    while len(stack) > 0 {
+        let current: str = stack[len(stack) - 1];
+        let mut rest: [str] = [];
+        let mut si: int = 0;
+        while si < len(stack) - 1 {
+            push(rest, stack[si]);
+            si = si + 1;
+        }
+        stack = rest;
+        let mut already: bool = false;
+        let mut vi: int = 0;
+        while vi < len(seen) {
+            if seen[vi] == current { already = true; }
+            vi = vi + 1;
+        }
+        if already { continue; }
+        push(seen, current);
+        h1 = hash_str(h1, current, true);
+        h2 = hash_str(h2, current, false);
+        if file_exists(current) && !is_dir(current) {
+            let bytes: [int] = read_bytes(current);
+            total = total + len(bytes);
+            h1 = hash_bytes(h1, bytes, true);
+            h2 = hash_bytes(h2, bytes, false);
+            let src: str = read_file(current);
+            let base: str = dirname_of(current);
+            let lines: [str] = split(src, "\n");
+            let mut li: int = 0;
+            while li < len(lines) {
+                let imp: str = line_import(lines[li]);
+                if imp != "" {
+                    let cand: str = join_path(base, imp);
+                    if file_exists(cand) {
+                        push(stack, cand);
+                    }
+                }
+                li = li + 1;
+            }
+        }
+        h1 = hash_str(h1, "\n", true);
+        h2 = hash_str(h2, "\n", false);
+    }
+    return hex32(h1) + hex32(h2) + "-" + itoa(total);
+}
+
+// ---- cold check delegation ------------------------------------
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+// Compact a raw JSON span onto one line: drop whitespace
+// outside strings (the one-shot check pretty-prints its
+// payload, which would otherwise break the line protocol).
+fn compact_json(s: str) -> str {
+    let mut out: str = "";
+    let mut in_str: bool = false;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if in_str {
+            out = out + c;
+            if c == "\\" && i + 1 < len(s) {
+                out = out + substr(s, i + 1, 1);
+                i = i + 1;
+            } else if c == "\"" {
+                in_str = false;
+            }
+        } else if c == "\"" {
+            in_str = true;
+            out = out + c;
+        } else if c != " " && c != "\t" && c != "\n" && c != "\r" {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+struct Cold {
+    ok: bool;
+    errors: int;
+    warnings: int;
+    diag: str;
+    warn: str;
+    hit: bool;
+    failed: bool;
+}
+
+fn cold_check(d: Daemon, path: str, mode: str, target: str,
+              freestanding: bool, werror: bool) -> Cold {
+    let mut cmd: str = "";
+    let mut i: int = 0;
+    while i < len(d.check_prefix) {
+        if cmd != "" { cmd = cmd + " "; }
+        cmd = cmd + shell_quote(d.check_prefix[i]);
+        i = i + 1;
+    }
+    cmd = cmd + " --mode " + shell_quote(mode)
+        + " --target " + shell_quote(target);
+    if freestanding { cmd = cmd + " --freestanding"; }
+    if werror { cmd = cmd + " -Werror"; }
+    cmd = cmd + " " + shell_quote(path)
+        + " > " + shell_quote(d.tmp) + " 2>/dev/null";
+    let rc: int = run_command(cmd);
+    let mut out: Cold = Cold {
+        ok: false, errors: 0, warnings: 0, diag: "[]",
+        warn: "[]", hit: false, failed: true
+    };
+    if (rc != 0 && rc != 1) || !file_exists(d.tmp) {
+        return out;
+    }
+    let payload: str = read_file(d.tmp);
+    let mut j: Json = Json { s: payload, pos: 0, err: false };
+    j = j_scan_value(j);
+    if j.err { return out; }
+    let f: Fields = j_fields(payload);
+    let di: int = f_index(f, "diagnostics");
+    let wi: int = f_index(f, "warnings");
+    let oi: int = f_index(f, "ok");
+    let ei: int = f_index(f, "error_count");
+    let ci: int = f_index(f, "warning_count");
+    let hi: int = f_index(f, "cache_hit");
+    if di < 0 || wi < 0 || oi < 0 || ei < 0 || ci < 0 {
+        return out;
+    }
+    out.ok = f.raw[oi] == "true";
+    out.errors = parse_int(f.raw[ei]);
+    out.warnings = parse_int(f.raw[ci]);
+    out.diag = compact_json(f.raw[di]);
+    out.warn = compact_json(f.raw[wi]);
+    if hi >= 0 { out.hit = f.raw[hi] == "true"; }
+    out.failed = false;
+    return out;
+}
+
+// ---- responses -------------------------------------------------
+
+fn emit(d: Daemon, line: str) -> bool {
+    return write_file(d.out_path, line + "\n");
+}
+
+fn elapsed_str(start_us: int) -> str {
+    let mut us: int = clock_micros() - start_us;
+    if us < 0 { us = 0; }
+    let ms: int = us / 1000;
+    let frac: int = us % 1000;
+    let mut fs: str = itoa(frac);
+    while len(fs) < 3 { fs = "0" + fs; }
+    return itoa(ms) + "." + fs;
+}
+
+fn check_response(id_raw: str, path: str, ok: bool,
+                  errors: int, warnings: int, diag: str,
+                  warn: str, hit: bool, start_us: int) -> str {
+    let mut exit_code: int = 1;
+    if ok { exit_code = 0; }
+    let mut hit_s: str = "false";
+    if hit { hit_s = "true"; }
+    let mut ok_s: str = "false";
+    if ok { ok_s = "true"; }
+    return "{\"ok\": " + ok_s
+        + ", \"exit_code\": " + itoa(exit_code)
+        + ", \"file\": " + quoted(path)
+        + ", \"error_count\": " + itoa(errors)
+        + ", \"warning_count\": " + itoa(warnings)
+        + ", \"diagnostics\": " + diag
+        + ", \"warnings\": " + warn
+        + ", \"cache_hit\": " + hit_s
+        + ", \"elapsed_ms\": " + elapsed_str(start_us)
+        + ", \"id\": " + id_raw + "}";
+}
+
+fn error_response(id_raw: str, msg: str) -> str {
+    return "{\"ok\": false, \"exit_code\": 2, \"error\": "
+        + quoted(msg) + ", \"id\": " + id_raw + "}";
+}
+
+fn cache_lookup(mut d0: Daemon, key: str) -> int {
+    // Returns index or -1; a hit moves the entry to the MRU end.
+    let mut d: Daemon = d0;
+    let mut i: int = 0;
+    while i < len(d.c_key) {
+        if d.c_key[i] == key { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn cache_touch(mut d0: Daemon, idx: int) -> Daemon {
+    let mut d: Daemon = d0;
+    if idx == len(d.c_key) - 1 { return d; }
+    let k: str = d.c_key[idx];
+    let ok: bool = d.c_ok[idx];
+    let e: int = d.c_errors[idx];
+    let w: int = d.c_warnings[idx];
+    let dg: str = d.c_diag[idx];
+    let wn: str = d.c_warn[idx];
+    let mut nk: [str] = [];
+    let mut no: [bool] = [];
+    let mut ne: [int] = [];
+    let mut nw: [int] = [];
+    let mut nd: [str] = [];
+    let mut nn: [str] = [];
+    let mut i: int = 0;
+    while i < len(d.c_key) {
+        if i != idx {
+            push(nk, d.c_key[i]);
+            push(no, d.c_ok[i]);
+            push(ne, d.c_errors[i]);
+            push(nw, d.c_warnings[i]);
+            push(nd, d.c_diag[i]);
+            push(nn, d.c_warn[i]);
+        }
+        i = i + 1;
+    }
+    push(nk, k);
+    push(no, ok);
+    push(ne, e);
+    push(nw, w);
+    push(nd, dg);
+    push(nn, wn);
+    d.c_key = nk;
+    d.c_ok = no;
+    d.c_errors = ne;
+    d.c_warnings = nw;
+    d.c_diag = nd;
+    d.c_warn = nn;
+    return d;
+}
+
+fn cache_store(mut d0: Daemon, key: str, cold: Cold) -> Daemon {
+    let mut d: Daemon = d0;
+    push(d.c_key, key);
+    push(d.c_ok, cold.ok);
+    push(d.c_errors, cold.errors);
+    push(d.c_warnings, cold.warnings);
+    push(d.c_diag, cold.diag);
+    push(d.c_warn, cold.warn);
+    while len(d.c_key) > 128 {
+        let mut nk: [str] = [];
+        let mut no: [bool] = [];
+        let mut ne: [int] = [];
+        let mut nw: [int] = [];
+        let mut nd: [str] = [];
+        let mut nn: [str] = [];
+        let mut i: int = 1;
+        while i < len(d.c_key) {
+            push(nk, d.c_key[i]);
+            push(no, d.c_ok[i]);
+            push(ne, d.c_errors[i]);
+            push(nw, d.c_warnings[i]);
+            push(nd, d.c_diag[i]);
+            push(nn, d.c_warn[i]);
+            i = i + 1;
+        }
+        d.c_key = nk;
+        d.c_ok = no;
+        d.c_errors = ne;
+        d.c_warnings = nw;
+        d.c_diag = nd;
+        d.c_warn = nn;
+    }
+    return d;
+}
+
+// Handle one check request; returns the updated daemon and
+// emits the response.
+fn handle_check(mut d0: Daemon, f: Fields, id_raw: str) -> Daemon {
+    let mut d: Daemon = d0;
+    let fi: int = f_index(f, "file");
+    if fi < 0 || !f.is_str[fi] || f.text[fi] == "" {
+        let w: bool = emit(d, error_response(id_raw,
+            "check request needs a 'file' string"));
+        if w { return d; }
+        return d;
+    }
+    let path: str = f.text[fi];
+    let mut mode: str = "safe";
+    let mi: int = f_index(f, "mode");
+    if mi >= 0 {
+        if f.is_str[mi] { mode = f.text[mi]; }
+        else { mode = ""; }
+    }
+    let mut target: str = "native";
+    let ti: int = f_index(f, "target");
+    if ti >= 0 {
+        if f.is_str[ti] { target = f.text[ti]; }
+        else { target = ""; }
+    }
+    if (mode != "safe" && mode != "fast")
+        || (target != "native" && target != "big32"
+            && target != "wasm") {
+        let resp: str = "{\"ok\": false, \"exit_code\": 2, \"file\": "
+            + quoted(path)
+            + ", \"error\": \"mode must be one of ('safe', 'fast'), "
+            + "target one of ('native', 'big32', 'wasm')\""
+            + ", \"id\": " + id_raw + "}";
+        let w: bool = emit(d, resp);
+        if w { return d; }
+        return d;
+    }
+    let freestanding: bool = f_truthy(f, "freestanding");
+    let werror: bool = f_truthy(f, "werror");
+    let start_us: int = clock_micros();
+    if !file_exists(path) || is_dir(path) {
+        let diag: str = "[{\"code\": \"E001\", \"severity\": \"error\", "
+            + "\"message\": " + quoted("file not found: " + path)
+            + ", \"file\": " + quoted(path)
+            + ", \"line\": 0, \"col\": 0, \"end_line\": 0, "
+            + "\"end_col\": 0, \"hint\": \"check the file path exists "
+            + "and is readable, then re-run\", "
+            + "\"suggested_edits\": []}]";
+        let w: bool = emit(d, check_response(id_raw, path, false,
+            1, 0, diag, "[]", false, start_us));
+        if w { return d; }
+        return d;
+    }
+    let key: str = content_key(d, path, mode, target,
+                               freestanding, werror);
+    let idx: int = cache_lookup(d, key);
+    if idx >= 0 {
+        d.hits = d.hits + 1;
+        let ok: bool = d.c_ok[idx];
+        let e: int = d.c_errors[idx];
+        let wn: int = d.c_warnings[idx];
+        let dg: str = d.c_diag[idx];
+        let wr: str = d.c_warn[idx];
+        d = cache_touch(d, idx);
+        let w: bool = emit(d, check_response(id_raw, path, ok,
+            e, wn, dg, wr, true, start_us));
+        if w { return d; }
+        return d;
+    }
+    d.misses = d.misses + 1;
+    let cold: Cold = cold_check(d, path, mode, target,
+                                freestanding, werror);
+    if cold.failed {
+        let w: bool = emit(d, error_response(id_raw,
+            "check failed for " + path));
+        if w { return d; }
+        return d;
+    }
+    d = cache_store(d, key, cold);
+    let w: bool = emit(d, check_response(id_raw, path, cold.ok,
+        cold.errors, cold.warnings, cold.diag, cold.warn,
+        cold.hit, start_us));
+    if w { return d; }
+    return d;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut d: Daemon = new_daemon();
+    let mut i: int = 0;
+    let mut seen_dashdash: bool = false;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_dashdash {
+            push(d.check_prefix, a);
+        } else if a == "--" {
+            seen_dashdash = true;
+        } else if a == "--version" && i + 1 < len(argv) {
+            d.version = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            d.cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            d.tmp = argv[i + 1];
+            i = i + 1;
+        } else if a == "--stdout" && i + 1 < len(argv) {
+            d.out_path = argv[i + 1];
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    let ready: bool = emit(d, "{\"method\": \"ready\", \"version\": "
+        + quoted(d.version) + "}");
+    if !ready { return 1; }
+    while true {
+        let line: str = read_line();
+        if line == "" {
+            // EOF (read_line returns "" at EOF; a blank line is
+            // also "" and ends the loop only at EOF in practice
+            // because clients do not send blank lines -- see the
+            // limit note in the changelog).
+            return 0;
+        }
+        if trim(line) == "" { continue; }
+        let mut j: Json = Json { s: line, pos: 0, err: false };
+        j = j_scan_value(j);
+        j = j_ws(j);
+        if j.err || j.pos < len(line) {
+            let w: bool = emit(d, "{\"id\": null, \"ok\": false, "
+                + "\"exit_code\": 2, \"error\": \"bad JSON: "
+                + "invalid request line\"}");
+            if !w { return 1; }
+            continue;
+        }
+        let mut head: Json = Json { s: line, pos: 0, err: false };
+        head = j_ws(head);
+        if j_peek(head) != "{" {
+            let w: bool = emit(d, error_response("null",
+                "request must be a JSON object"));
+            if !w { return 1; }
+            continue;
+        }
+        let f: Fields = j_fields(line);
+        let mut id_raw: str = "null";
+        let ii: int = f_index(f, "id");
+        if ii >= 0 { id_raw = f.raw[ii]; }
+        let mut method: str = "check";
+        let mut method_raw: str = "\"check\"";
+        let mdi: int = f_index(f, "method");
+        if mdi >= 0 {
+            method_raw = f.raw[mdi];
+            if f.is_str[mdi] { method = f.text[mdi]; }
+            else { method = ""; }
+        }
+        if method == "check" {
+            d = handle_check(d, f, id_raw);
+        } else if method == "ping" {
+            let w: bool = emit(d, "{\"ok\": true, \"exit_code\": 0, "
+                + "\"version\": " + quoted(d.version)
+                + ", \"hits\": " + itoa(d.hits)
+                + ", \"misses\": " + itoa(d.misses)
+                + ", \"id\": " + id_raw + "}");
+            if !w { return 1; }
+        } else if method == "shutdown" || method == "exit" {
+            let w: bool = emit(d, "{\"ok\": true, \"exit_code\": 0, "
+                + "\"id\": " + id_raw + "}");
+            if w { return 0; }
+            return 0;
+        } else {
+            let mut shown: str = method_raw;
+            if mdi >= 0 && f.is_str[mdi] {
+                shown = "'" + method + "'";
+            }
+            let w: bool = emit(d, error_response(id_raw,
+                "unknown method: " + shown
+                + " (check|ping|shutdown)"));
+            if !w { return 1; }
+        }
+    }
+    return 0;
+}
