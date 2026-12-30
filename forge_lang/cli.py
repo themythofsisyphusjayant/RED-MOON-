@@ -16,6 +16,8 @@ Usage:
     qasida stack <file.fg> [--mode safe|fast] [--limit N]
     qasida test
     qasida test --selective [PATTERN ...] [--changed PATH ...] [--list] [--json]
+    qasida test <file.fg> [--json] [--seed N] [--trials N] [--lo N] [--hi N]
+                 [--replay TOKEN] [--no-cache]  (test_*/prop_* in a user program)
     qasida fmt <file.fg> [--check]
     qasida lsp
     qasida mcp
@@ -216,10 +218,12 @@ def main(argv=None):
         "test",
         help="run the test suite (full suite by default; "
              "--selective skips unchanged cached passes, or with "
-             "--changed runs only tests affected by those paths)")
+             "--changed runs only tests affected by those paths), "
+             "or run test_*/prop_* functions in a user .fg file")
     p.add_argument("patterns", nargs="*", metavar="PATTERN",
-                   help="selective mode: substring/glob filters on "
-                        "test file names")
+                   help="a .fg file runs its test_*/prop_* "
+                        "functions; otherwise selective mode "
+                        "substring/glob filters on test file names")
     p.add_argument("--selective", action="store_true",
                    help="run only tests with no unchanged cached "
                         "pass (first run runs everything uncached)")
@@ -239,7 +243,21 @@ def main(argv=None):
                         "$QASIDA_TEST_CACHE)")
     p.add_argument("--timeout", type=float, default=None,
                    metavar="SECONDS",
-                   help="selective mode: per-test timeout")
+                   help="per-test timeout (selective and .fg modes)")
+    p.add_argument("--seed", type=int, default=17,
+                   help=".fg mode: property-test seed (default 17)")
+    p.add_argument("--trials", type=int, default=200,
+                   help=".fg mode: property trials (default 200)")
+    p.add_argument("--lo", type=int, default=0,
+                   help=".fg mode: property range low (default 0)")
+    p.add_argument("--hi", type=int, default=1000,
+                   help=".fg mode: property range high (default 1000)")
+    p.add_argument("--replay", default=None, metavar="TOKEN",
+                   help=".fg mode: reproduce a property failure "
+                        "from its replay token")
+    p.add_argument("--no-cache", action="store_true",
+                   help=".fg mode: do not use the selective "
+                        "pass cache")
     p = sub.add_parser("fmt")
     p.add_argument("file")
     p.add_argument("--check", action="store_true")
@@ -903,6 +921,28 @@ def _cmd_emit_wasm(args):
 
 
 def _cmd_test(args):
+    fg_files = [p for p in args.patterns if p.endswith(".fg")]
+    if fg_files:
+        if len(fg_files) != len(args.patterns):
+            raise ForgeError("qasida test: cannot mix .fg files "
+                             "with selective test patterns")
+        if args.selective or args.changed:
+            raise ForgeError("qasida test: --selective/--changed "
+                             "apply to the repo suite, not a .fg file")
+        from forge_lang.user_tests import run_user_tests
+        code = 0
+        for path in fg_files:
+            code = run_user_tests(
+                path, REPO_ROOT, seed=args.seed, trials=args.trials,
+                lo=args.lo, hi=args.hi, as_json=args.json,
+                cache_path=args.cache,
+                use_cache=not args.no_cache,
+                timeout=args.timeout, replay_token=args.replay,
+                list_only=args.list_only) or code
+        return code
+    if args.replay or args.no_cache:
+        raise ForgeError("qasida test: --replay/--no-cache need "
+                         "a .fg file")
     suite = os.path.join(REPO_ROOT, "tests", "run_tests.py")
     if not os.path.exists(suite):
         raise ForgeError("the test suite ships only with a source checkout "
