@@ -483,6 +483,24 @@ class CodegenStmtMixin:
         elif isinstance(base, (A.Var, A.FieldAccess)):
             base_code = self.gen_expr(base)
             base_is_temp = False
+            if isinstance(base, A.FieldAccess):
+                # bs[0].xs[0] = v: the field access on an
+                # indexed struct generates a statement
+                # expression (a value, not an lvalue), so
+                # &base_code would not compile. The array
+                # handle is shared, so binding it to a temp
+                # and writing through the temp mutates the
+                # same buffer. Pure Var-rooted field chains
+                # keep their existing emission.
+                node = base
+                while isinstance(node, A.FieldAccess):
+                    node = node.base
+                if isinstance(node, (A.Index, A.TupleIndex)):
+                    tmp = f"__forge_base{self.assign_counter}"
+                    self.assign_counter += 1
+                    self.emit(f"{self._c_type(self.expr_type(base))} {tmp} = {base_code};")
+                    base_code = tmp
+                    base_is_temp = True
         else:
             raise ForgeError("index assignment target must be a variable or a field")
         et = self.expr_type(stmt.base)
