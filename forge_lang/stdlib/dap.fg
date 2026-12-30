@@ -20,7 +20,7 @@ fn dp_new() -> Dap {
     return Dap { seqs: [], cmds: [], args: [], oks: [], state: "running", next_seq: 1 };
 }
 
-fn dp_request(d: Dap, cmd: str, arg: str) -> Dap {
+fn dp_request(mut d: Dap, cmd: str, arg: str) -> Dap {
     let mut n: Dap = d;
     push(n.seqs, n.next_seq);
     push(n.cmds, cmd);
@@ -30,7 +30,7 @@ fn dp_request(d: Dap, cmd: str, arg: str) -> Dap {
     return n;
 }
 
-fn dp_respond(d: Dap, seq: int, ok: bool) -> Dap {
+fn dp_respond(mut d: Dap, seq: int, ok: bool) -> Dap {
     let mut n: Dap = d;
     let mut i: int = 0;
     while i < len(n.seqs) {
@@ -73,7 +73,7 @@ fn dp_pending(d: Dap) -> int {
     return n;
 }
 
-fn dp_set_state(d: Dap, state: str) -> Dap {
+fn dp_set_state(mut d: Dap, state: str) -> Dap {
     let mut n: Dap = d;
     n.state = state;
     return n;
