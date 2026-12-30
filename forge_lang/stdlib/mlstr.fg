@@ -14,7 +14,7 @@ fn ml_new() -> Ml {
     return Ml { lines: [] };
 }
 
-fn ml_add(m: Ml, line: str) -> Ml {
+fn ml_add(mut m: Ml, line: str) -> Ml {
     let mut n: Ml = m;
     push(n.lines, line);
     return n;
@@ -70,7 +70,7 @@ fn ml_leading(line: str) -> int {
     return n;
 }
 
-fn ml_dedent(m: Ml) -> Ml {
+fn ml_dedent(mut m: Ml) -> Ml {
     let mut common: int = -1;
     let mut i: int = 0;
     while i < len(m.lines) {
