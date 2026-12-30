@@ -41,6 +41,7 @@ CORE_FILES = (
     "forge.py",
     "forge_lang/__init__.py",
     "forge_lang/ast_nodes.py",
+    "forge_lang/bootstrap_launcher.py",
     "forge_lang/checker.py",
     "forge_lang/checker_call.py",
     "forge_lang/checker_common.py",

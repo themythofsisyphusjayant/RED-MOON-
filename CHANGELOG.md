@@ -8,6 +8,17 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Shared bootstrap launcher: the duplicated build/cache logic
+  in the `qasida lint` and `qasida daemon` Python launchers now
+  lives once in `forge_lang/bootstrap_launcher.py` (the named
+  Python exception, no tool logic); `lint.py` shrinks 103 to 40
+  lines and `daemon.py` 121 to 46, net 60 fewer Python lines.
+  Behaviour is unchanged (same content-keyed cache names, hosted
+  compiler when present, Python compiler as bootstrap), and
+  future Qasida tools reuse the helper instead of duplicating
+  it. Selective-test migration design recorded in
+  `docs/SELECTIVE_QASIDA_MIGRATION.md`.
+
 - `qasida daemon` is now implemented in Qasida
   (`forge_lang/tools_qasida/daemon.fg`, shipped as package
   data): the JSON-lines protocol (ready/check/ping/shutdown,
