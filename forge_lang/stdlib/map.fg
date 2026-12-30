@@ -29,7 +29,7 @@ fn map_has(m: MapStrInt, key: str) -> bool {
     return false;
 }
 
-fn map_put(m: MapStrInt, key: str, val: int) -> MapStrInt {
+fn map_put(mut m: MapStrInt, key: str, val: int) -> MapStrInt {
     let mut i: int = 0;
     while i < len(m.keys) {
         if m.keys[i] == key {
