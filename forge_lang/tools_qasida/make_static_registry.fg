@@ -1,0 +1,408 @@
+// tools/make_static_registry.py, in Qasida: build a
+// static, centrally-hostable registry from a local
+// registry dir.
+//
+// Usage:
+//   python3 tools/make_static_registry.py \
+//       <local_registry_dir> <output_dir>
+//
+// Output layout (push output_dir to a GitHub repo,
+// enable Pages, and clients can discover/pull from
+// https://<user>.github.io/<repo>/):
+//   packages.json
+//   packages/<name>/<version>/<file>.fg
+//
+// packages.json format:
+//   {"packages": [{"name": ..., "versions": [...],
+//                  "files": {"<version>": [...]},
+//                  "hashes": {"<version>":
+//                      {"<file>": "<sha256hex>"}}}]}
+//
+// Clients fetch packages.json, then the .fg files, with
+// no server code running -- this is the static-registry
+// pattern (like a Go module proxy backed by git), not a
+// dynamic POST server. The "hashes" map lets clients
+// verify every fetched file (see forge_lang/pkg.py); it
+// is computed over the copied files here.
+//
+// The Python side (tools/make_static_registry.py) is
+// only a launcher (the named Python exception): it
+// builds and caches this program via the shared
+// bootstrap launcher and forwards argv. Directory
+// walking, copying, sha256, and the exact
+// json.dump(indent=2) rendering live here.
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+fn sort_strs(mut xs0: [str]) -> [str] {
+    let mut xs: [str] = xs0;
+    let mut i: int = 1;
+    while i < len(xs) {
+        let key: str = xs[i];
+        let mut j: int = i - 1;
+        while j >= 0 && str_compare(xs[j], key) > 0 {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = key;
+        i = i + 1;
+    }
+    return xs;
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+fn mkdir_p(path: str) {
+    if path == "" || path == "/" { return; }
+    let parts: [str] = split(path, "/");
+    let mut cur: str = "";
+    if starts_with(path, "/") { cur = "/"; }
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] != "" {
+            if cur == "" || cur == "/" {
+                cur = cur + parts[i];
+            } else {
+                cur = cur + "/" + parts[i];
+            }
+            let ok: bool = mkdir(cur);
+            if !ok && !is_dir(cur) { return; }
+        }
+        i = i + 1;
+    }
+}
+
+// json.dump string escaping for the names that occur
+// in a registry (ASCII package/version/file names):
+// quote, backslash, and the short escapes match Python
+// exactly. Other control characters render as the
+// replacement escape and non-ASCII bytes pass through
+// as UTF-8, where Python ensure_ascii would emit
+// \uXXXX per code point -- valid JSON either way, a
+// documented byte-level limit for exotic names.
+fn json_str(s: str) -> str {
+    let mut out: str = "\"";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "\"" {
+            out = out + "\\\"";
+        } else if c == "\\" {
+            out = out + "\\\\";
+        } else if c == "\n" {
+            out = out + "\\n";
+        } else if c == "\r" {
+            out = out + "\\r";
+        } else if c == "\t" {
+            out = out + "\\t";
+        } else if c < " " {
+            out = out + "\\ufffd";
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out + "\"";
+}
+
+// ---- SHA-256 (FIPS 180-4, same construction as pkg) ---
+
+fn sha256_rotr(x: int, n: int) -> int {
+    return (x >> n | x << 32 - n) & 4294967295;
+}
+
+fn sha256_hex(data: [int]) -> str {
+    let k: [int] = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298];
+    let mut h0: int = 1779033703;
+    let mut h1: int = 3144134277;
+    let mut h2: int = 1013904242;
+    let mut h3: int = 2773480762;
+    let mut h4: int = 1359893119;
+    let mut h5: int = 2600822924;
+    let mut h6: int = 528734635;
+    let mut h7: int = 1541459225;
+    let bitlen: int = len(data) * 8;
+    let len_lo: int = bitlen & 4294967295;
+    let len_hi: int = bitlen >> 32;
+    let mut total: int = len(data) + 9;
+    while total % 64 != 0 { total = total + 1; }
+    let mut msg: [int] = [];
+    let mut di: int = 0;
+    while di < len(data) {
+        push(msg, data[di]);
+        di = di + 1;
+    }
+    push(msg, 128);
+    while len(msg) < total - 8 { push(msg, 0); }
+    push(msg, len_hi / 16777216);
+    push(msg, len_hi / 65536 % 256);
+    push(msg, len_hi / 256 % 256);
+    push(msg, len_hi % 256);
+    push(msg, len_lo / 16777216);
+    push(msg, len_lo / 65536 % 256);
+    push(msg, len_lo / 256 % 256);
+    push(msg, len_lo % 256);
+    let mut block: int = 0;
+    while block < total / 64 {
+        let mut w: [int] = [];
+        let mut wi: int = 0;
+        while wi < 64 {
+            push(w, 0);
+            wi = wi + 1;
+        }
+        let mut j: int = 0;
+        while j < 16 {
+            let base: int = block * 64 + j * 4;
+            w[j] = msg[base] * 16777216 + msg[base + 1] * 65536
+                + msg[base + 2] * 256 + msg[base + 3] & 4294967295;
+            j = j + 1;
+        }
+        j = 16;
+        while j < 64 {
+            let s0: int = sha256_rotr(w[j - 15], 7)
+                ^ sha256_rotr(w[j - 15], 18) ^ w[j - 15] >> 3;
+            let s1: int = sha256_rotr(w[j - 2], 17)
+                ^ sha256_rotr(w[j - 2], 19) ^ w[j - 2] >> 10;
+            w[j] = w[j - 16] + s0 + w[j - 7] + s1 & 4294967295;
+            j = j + 1;
+        }
+        let mut a: int = h0;
+        let mut b: int = h1;
+        let mut c: int = h2;
+        let mut d: int = h3;
+        let mut e: int = h4;
+        let mut f: int = h5;
+        let mut g: int = h6;
+        let mut h: int = h7;
+        let mut r: int = 0;
+        while r < 64 {
+            let big_s1: int = sha256_rotr(e, 6)
+                ^ sha256_rotr(e, 11) ^ sha256_rotr(e, 25);
+            let ch: int = e & f ^ 4294967295 - e & g;
+            let temp1: int = h + big_s1 + ch + k[r] + w[r]
+                & 4294967295;
+            let big_s0: int = sha256_rotr(a, 2)
+                ^ sha256_rotr(a, 13) ^ sha256_rotr(a, 22);
+            let maj: int = a & b ^ a & c ^ b & c;
+            let temp2: int = big_s0 + maj & 4294967295;
+            h = g;
+            g = f;
+            f = e;
+            e = d + temp1 & 4294967295;
+            d = c;
+            c = b;
+            b = a;
+            a = temp1 + temp2 & 4294967295;
+            r = r + 1;
+        }
+        h0 = h0 + a & 4294967295;
+        h1 = h1 + b & 4294967295;
+        h2 = h2 + c & 4294967295;
+        h3 = h3 + d & 4294967295;
+        h4 = h4 + e & 4294967295;
+        h5 = h5 + f & 4294967295;
+        h6 = h6 + g & 4294967295;
+        h7 = h7 + h & 4294967295;
+        block = block + 1;
+    }
+    let hs: [int] = [h0, h1, h2, h3, h4, h5, h6, h7];
+    let hexd: str = "0123456789abcdef";
+    let mut out: str = "";
+    let mut hi: int = 0;
+    while hi < 8 {
+        let mut shift: int = 28;
+        while shift >= 0 {
+            out = out + substr(hexd, hs[hi] >> shift & 15, 1);
+            shift = shift - 4;
+        }
+        hi = hi + 1;
+    }
+    return out;
+}
+
+
+// json.dump(indent=2) rendering of a string list at the
+// given indent: [] when empty, else one item per line.
+fn json_str_list(items: [str], indent: str) -> str {
+    if len(items) == 0 { return "[]"; }
+    let mut out: str = "[\n";
+    let mut i: int = 0;
+    while i < len(items) {
+        out = out + indent + "  " + json_str(items[i]);
+        if i + 1 < len(items) { out = out + ","; }
+        out = out + "\n";
+        i = i + 1;
+    }
+    return out + indent + "]";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) != 2 {
+        eprintln("usage: make_static_registry.py "
+            + "<local_registry_dir> <output_dir>");
+        return 1;
+    }
+    let src: str = argv[0];
+    let out: str = argv[1];
+    if file_exists(out) {
+        if !is_dir(out) {
+            eprintln("make_static_registry: " + out
+                + " exists and is not a directory");
+            return 1;
+        }
+        // shutil.rmtree, via the pkg precedent (POSIX rm).
+        let rc: int = run_command_argv("rm", ["-rf", out]);
+        if rc != 0 || file_exists(out) {
+            eprintln("make_static_registry: cannot remove "
+                + out);
+            return 1;
+        }
+    }
+    mkdir_p(out);
+    if !is_dir(out) {
+        eprintln("make_static_registry: cannot create " + out);
+        return 1;
+    }
+    let mut packages_json: str = "";
+    let mut npackages: int = 0;
+    if is_dir(src) {
+        let names: [str] = sort_strs(readdir(src));
+        let mut ni: int = 0;
+        while ni < len(names) {
+            let name: str = names[ni];
+            let base: str = join_path(src, name);
+            if is_dir(base) {
+                let versions: [str] = sort_strs(readdir(base));
+                let mut files_json: str = "";
+                let mut hashes_json: str = "";
+                let mut vi: int = 0;
+                while vi < len(versions) {
+                    let version: str = versions[vi];
+                    let srcdir: str = join_path(
+                        join_path(base, version), "src");
+                    let mut files: [str] = [];
+                    if is_dir(srcdir) {
+                        files = sort_strs(readdir(srcdir));
+                    }
+                    // Hash every file, then copy every file
+                    // (the Python order).
+                    let mut hashes: [str] = [];
+                    let mut fi: int = 0;
+                    while fi < len(files) {
+                        let fpath: str = join_path(
+                            srcdir, files[fi]);
+                        if is_dir(fpath) || !file_exists(fpath) {
+                            eprintln("make_static_registry: "
+                                + "cannot read " + fpath);
+                            return 1;
+                        }
+                        push(hashes,
+                             sha256_hex(read_bytes(fpath)));
+                        fi = fi + 1;
+                    }
+                    fi = 0;
+                    while fi < len(files) {
+                        let dst: str = join_path(
+                            join_path(join_path(
+                                join_path(out, "packages"),
+                                name), version), files[fi]);
+                        mkdir_p(join_path(
+                            join_path(join_path(
+                                join_path(out, "packages"),
+                                name), version), ""));
+                        if !write_bytes(dst, read_bytes(
+                                join_path(srcdir, files[fi]))) {
+                            eprintln("make_static_registry: "
+                                + "cannot write " + dst);
+                            return 1;
+                        }
+                        fi = fi + 1;
+                    }
+                    if vi > 0 {
+                        files_json = files_json + ",\n";
+                        hashes_json = hashes_json + ",\n";
+                    }
+                    files_json = files_json + "        "
+                        + json_str(version) + ": "
+                        + json_str_list(files, "        ");
+                    hashes_json = hashes_json + "        "
+                        + json_str(version) + ": ";
+                    if len(files) == 0 {
+                        hashes_json = hashes_json + "{}";
+                    } else {
+                        hashes_json = hashes_json + "{\n";
+                        fi = 0;
+                        while fi < len(files) {
+                            hashes_json = hashes_json
+                                + "          "
+                                + json_str(files[fi]) + ": "
+                                + json_str(hashes[fi]);
+                            if fi + 1 < len(files) {
+                                hashes_json = hashes_json + ",";
+                            }
+                            hashes_json = hashes_json + "\n";
+                            fi = fi + 1;
+                        }
+                        hashes_json = hashes_json + "        }";
+                    }
+                    vi = vi + 1;
+                }
+                if npackages > 0 {
+                    packages_json = packages_json + ",\n";
+                }
+                packages_json = packages_json + "    {\n"
+                    + "      \"name\": " + json_str(name) + ",\n"
+                    + "      \"versions\": "
+                    + json_str_list(versions, "      ") + ",\n"
+                    + "      \"files\": ";
+                if len(versions) == 0 {
+                    packages_json = packages_json + "{},\n";
+                } else {
+                    packages_json = packages_json + "{\n"
+                        + files_json + "\n      },\n";
+                }
+                packages_json = packages_json
+                    + "      \"hashes\": ";
+                if len(versions) == 0 {
+                    packages_json = packages_json + "{}\n";
+                } else {
+                    packages_json = packages_json + "{\n"
+                        + hashes_json + "\n      }\n";
+                }
+                packages_json = packages_json + "    }";
+                npackages = npackages + 1;
+            }
+            ni = ni + 1;
+        }
+    }
+    let mut manifest: str = "{\n  \"packages\": ";
+    if npackages == 0 {
+        manifest = manifest + "[]\n}";
+    } else {
+        manifest = manifest + "[\n" + packages_json
+            + "\n  ]\n}";
+    }
+    if !write_file(join_path(out, "packages.json"), manifest) {
+        eprintln("make_static_registry: cannot write "
+            + join_path(out, "packages.json"));
+        return 1;
+    }
+    println("static registry: " + itoa(npackages)
+        + " package(s) in " + out);
+    return 0;
+}

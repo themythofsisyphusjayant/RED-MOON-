@@ -1,0 +1,245 @@
+// tools/read_coredump.py, in Qasida: reader for Qasida
+// kernel core dumps (Top-500 #390).
+//
+// Parses the QCD1 format written by
+// forge_lang/stdlib/coredump.fg: magic, version, cause,
+// pc, sp, registers, memory regions, and a trailing
+// byte-sum checksum (verified; a corrupt dump is an
+// error, never a partial print).
+//
+// The Python side (tools/read_coredump.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap launcher
+// and forwards argv. Parsing and reporting live here.
+// Errors print the same message text the Python
+// ValueError carried, to stderr, exit 1 (no traceback).
+//
+// Usage: python3 tools/read_coredump.py <dump.qcd>
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+// Python {:#x}: 0x plus lowercase hex, no padding.
+fn hex(n: int) -> str {
+    if n == 0 { return "0x0"; }
+    let hexd: str = "0123456789abcdef";
+    let mut out: str = "";
+    let mut v: int = n;
+    while v > 0 {
+        out = substr(hexd, v % 16, 1) + out;
+        v = v / 16;
+    }
+    return "0x" + out;
+}
+
+// Python {:#010x}: 0x plus exactly 8 hex digits.
+fn hex8(n: int) -> str {
+    let hexd: str = "0123456789abcdef";
+    let mut out: str = "0x";
+    let mut shift: int = 28;
+    while shift >= 0 {
+        out = out + substr(hexd, n >> shift & 15, 1);
+        shift = shift - 4;
+    }
+    return out;
+}
+
+fn hex_bytes(data: [int], start: int, count: int) -> str {
+    let hexd: str = "0123456789abcdef";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < count {
+        let b: int = data[start + i];
+        out = out + substr(hexd, b / 16, 1)
+            + substr(hexd, b % 16, 1);
+        i = i + 1;
+    }
+    return out;
+}
+
+// Python repr of a short bytes object, for the
+// bad-magic message: b'...' with \xNN escapes.
+fn bytes_repr(data: [int], count: int) -> str {
+    let hexd: str = "0123456789abcdef";
+    let mut out: str = "b'";
+    let mut i: int = 0;
+    while i < count {
+        let b: int = data[i];
+        if b == 39 {
+            out = out + "\\'";
+        } else if b == 92 {
+            out = out + "\\\\";
+        } else if b >= 32 && b < 127 {
+            out = out + substr(
+                " !\"#$%&'()*+,-./0123456789:;<=>?@"
+                + "ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`"
+                + "abcdefghijklmnopqrstuvwxyz{|}~",
+                b - 32, 1);
+        } else {
+            out = out + "\\x" + substr(hexd, b / 16, 1)
+                + substr(hexd, b % 16, 1);
+        }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+struct Dump {
+    err: str;
+    cause: int;
+    pc: int;
+    sp: int;
+    regs: [int];
+    bases: [int];
+    lens: [int];
+    heads: [str];
+}
+
+fn dump_err(msg: str) -> Dump {
+    let empty: [int] = [];
+    let no_heads: [str] = [];
+    return Dump { err: msg, cause: 0, pc: 0, sp: 0,
+                  regs: empty, bases: empty, lens: empty,
+                  heads: no_heads };
+}
+
+fn u32_at(data: [int], off: int) -> int {
+    return data[off] | data[off + 1] << 8
+        | data[off + 2] << 16 | data[off + 3] << 24;
+}
+
+// Same check order as the Python parse(): length, magic,
+// checksum, header fields, version, registers, regions,
+// trailing garbage. err is "" on success.
+fn parse(data: [int]) -> Dump {
+    let n: int = len(data);
+    if n < 28 { return dump_err("core dump too short"); }
+    if data[0] != 81 || data[1] != 67
+        || data[2] != 68 || data[3] != 49 {
+        return dump_err("bad magic " + bytes_repr(data, 4)
+            + ", expected QCD1");
+    }
+    let stored: int = u32_at(data, n - 4);
+    let mut actual: int = 0;
+    let mut i: int = 0;
+    while i < n - 4 {
+        actual = actual + data[i] & 4294967295;
+        i = i + 1;
+    }
+    if stored != actual {
+        return dump_err("checksum mismatch: stored "
+            + hex8(stored) + ", computed " + hex8(actual));
+    }
+    let mut off: int = 4;
+    // version, cause, pc, sp (each bounds-checked in the
+    // Python u32(); n >= 28 guarantees these four fit).
+    let version: int = u32_at(data, off);
+    let cause: int = u32_at(data, off + 4);
+    let pc: int = u32_at(data, off + 8);
+    let sp: int = u32_at(data, off + 12);
+    off = off + 16;
+    if version != 1 {
+        return dump_err("unsupported core dump version "
+            + itoa(version));
+    }
+    if off + 4 > n - 4 { return dump_err("core dump truncated"); }
+    let nregs: int = u32_at(data, off);
+    off = off + 4;
+    let mut regs: [int] = [];
+    i = 0;
+    while i < nregs {
+        if off + 4 > n - 4 {
+            return dump_err("core dump truncated");
+        }
+        push(regs, u32_at(data, off));
+        off = off + 4;
+        i = i + 1;
+    }
+    if off + 4 > n - 4 { return dump_err("core dump truncated"); }
+    let nregions: int = u32_at(data, off);
+    off = off + 4;
+    let mut bases: [int] = [];
+    let mut lens: [int] = [];
+    let mut heads: [str] = [];
+    i = 0;
+    while i < nregions {
+        if off + 4 > n - 4 {
+            return dump_err("core dump truncated");
+        }
+        let base: int = u32_at(data, off);
+        off = off + 4;
+        if off + 4 > n - 4 {
+            return dump_err("core dump truncated");
+        }
+        let length: int = u32_at(data, off);
+        off = off + 4;
+        if off + length > n - 4 {
+            return dump_err("core dump truncated in region data");
+        }
+        let mut head_len: int = length;
+        if head_len > 16 { head_len = 16; }
+        push(bases, base);
+        push(lens, length);
+        push(heads, hex_bytes(data, off, head_len));
+        off = off + length;
+        i = i + 1;
+    }
+    if off != n - 4 {
+        return dump_err("core dump has trailing garbage");
+    }
+    return Dump { err: "", cause: cause, pc: pc, sp: sp,
+                  regs: regs, bases: bases, lens: lens,
+                  heads: heads };
+}
+
+fn usage() -> str {
+    return "Reader for Qasida kernel core dumps (Top-500 #390).\n"
+        + "\n"
+        + "Parses the QCD1 format written by forge_lang/stdlib/coredump.fg:\n"
+        + "magic, version, cause, pc, sp, registers, memory regions, and a\n"
+        + "trailing byte-sum checksum (verified; a corrupt dump is an error,\n"
+        + "never a partial print).\n"
+        + "\n"
+        + "Usage: python3 tools/read_coredump.py <dump.qcd>\n";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) != 1 {
+        println(usage());
+        return 2;
+    }
+    if !file_exists(argv[0]) || is_dir(argv[0]) {
+        eprintln("read_coredump: cannot read " + argv[0]);
+        return 1;
+    }
+    let dump: Dump = parse(read_bytes(argv[0]));
+    if dump.err != "" {
+        eprintln("ValueError: " + dump.err);
+        return 1;
+    }
+    println("cause=" + itoa(dump.cause)
+        + " pc=" + hex(dump.pc) + " sp=" + hex(dump.sp));
+    let mut i: int = 0;
+    while i < len(dump.regs) {
+        println("reg[" + itoa(i) + "]=" + hex(dump.regs[i]));
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(dump.bases) {
+        println("region base=" + hex(dump.bases[i])
+            + " len=" + itoa(dump.lens[i])
+            + " head=" + dump.heads[i]);
+        i = i + 1;
+    }
+    println("checksum ok");
+    return 0;
+}

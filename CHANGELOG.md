@@ -8,6 +8,37 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Six `tools/` scripts are now implemented in Qasida
+  (`forge_lang/tools_qasida/gen_font.fg`,
+  `simulate_cuda.fg`, `complexity_ratchet.fg`,
+  `rebase_soc2.fg`, `make_static_registry.fg`,
+  `read_coredump.fg`, shipped as package data), built
+  and cached via the shared bootstrap launcher:
+  glyph emission, the CUDA kernel simulation (no numpy
+  anymore), the complexity ratchet (ruff resolution,
+  output parsing, baseline, verdict), SOC2 literal
+  rebasing, static-registry building (sha256 +
+  manifest), and the QCD1 core-dump reader. The
+  `tools/*.py` files shrink 618 to 227 lines total:
+  thin launchers (the named Python exception) forwarding
+  argv (plus root/env/scratch for the ratchet); net 391
+  fewer Python lines. Entry points and outputs are
+  unchanged, including CI. Parity:
+  `tests/test_tools_qasida_v1.py` (32/32) pins the exact
+  pre-migration bytes (gen_font by sha256, simulate_cuda
+  demo text, rebase/coredump/static-registry outputs,
+  complexity ratchet against a fake ruff) plus
+  `tests/tools_parity.fg` Qasida-side; existing gates
+  (`test_pkg_remote_v1`, `test_systems_batch_y_v1`,
+  `test_library_day_20261222`, run_tests simulate_cuda
+  needles) pass unchanged. Limits: traceback error
+  paths become one-line stderr + exit 1 (coredump keeps
+  the `ValueError:` message text); float rendering is
+  16 significant digits (exact for the demo, not a
+  general shortest-repr); static-registry tree removal
+  is POSIX `rm -rf` (pkg precedent). See
+  `docs/TOOLS_QASIDA_MIGRATION.md`.
+
 - User-program tests (`qasida test <file.fg>`) are now
   implemented in Qasida
   (`forge_lang/tools_qasida/user_tests.fg`, shipped as

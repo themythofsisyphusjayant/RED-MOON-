@@ -1,0 +1,210 @@
+// tools/rebase_soc2.py, in Qasida: rebase a freestanding
+// big32 kernel from the model's flat 64 KB memory to
+// SOC2 RAM at 0x80000000.
+//
+// The model's DMEM lives at 0x00000000-0x0000FFFF; SOC2
+// RAM lives at 0x80000000-0x80100000. Kernel sources
+// spell their scratch/stack/heap addresses as decimal
+// literals, so this shifts every decimal literal in
+// [0x8000, 0x10000) by +0x80000000. Deliberately
+// untouched: MMIO addresses (0x10000000+, above the
+// range), CSR numbers, ASCII codes, counts, sizes, and
+// tick periods (all below 0x8000), and anything inside
+// a // comment.
+//
+// The Python side (tools/rebase_soc2.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap launcher
+// and forwards argv. Scanning, shifting, and reporting
+// live here.
+//
+// Usage: rebase_soc2.py [--check] <in.fg> <out.fg>
+//   --check prints every replacement and writes nothing.
+// The generated file carries a header comment naming its
+// source; it is a build artifact of the source kernel,
+// and the source stays the version of record.
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+fn is_digit(c: str) -> bool {
+    return c >= "0" && c <= "9";
+}
+
+fn is_word(c: str) -> bool {
+    return is_digit(c)
+        || (c >= "a" && c <= "z")
+        || (c >= "A" && c <= "Z")
+        || c == "_";
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+struct Rebased {
+    line: str;
+    olds: [int];
+    news: [int];
+}
+
+// One line: shift word-boundary decimal literals in
+// [32768, 65536) in the code part (before any //) by
+// +2147483648, exactly the Python regex \b\d+\b pass:
+// a digit run touching a word character on either side
+// (123abc, abc123, 1_000) is not a literal and stays.
+fn rebase_line(line: str) -> Rebased {
+    let mut code: str = line;
+    let mut comment: str = "";
+    let at: int = find_sub(line, "//");
+    if at >= 0 {
+        code = substr(line, 0, at);
+        comment = substr(line, at, len(line) - at);
+    }
+    let mut out: str = "";
+    let mut olds: [int] = [];
+    let mut news: [int] = [];
+    let mut i: int = 0;
+    while i < len(code) {
+        let c: str = substr(code, i, 1);
+        if is_digit(c) {
+            let start: int = i;
+            let mut value: int = 0;
+            let mut big: bool = false;
+            while i < len(code) && is_digit(substr(code, i, 1)) {
+                if value > 100000000 { big = true; }
+                if !big {
+                    value = value * 10
+                        + parse_int(substr(code, i, 1));
+                }
+                i = i + 1;
+            }
+            let before_ok: bool = start == 0
+                || !is_word(substr(code, start - 1, 1));
+            let after_ok: bool = i >= len(code)
+                || !is_word(substr(code, i, 1));
+            if before_ok && after_ok && !big
+                && value >= 32768 && value < 65536 {
+                push(olds, value);
+                push(news, value + 2147483648);
+                out = out + itoa(value + 2147483648);
+            } else {
+                out = out + substr(code, start, i - start);
+            }
+        } else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    return Rebased { line: out + comment, olds: olds,
+                     news: news };
+}
+
+fn usage() -> str {
+    return "Rebase a freestanding big32 kernel from the model's flat\n"
+        + "64 KB memory to SOC2 RAM at 0x80000000.\n"
+        + "\n"
+        + "The model's DMEM lives at 0x00000000-0x0000FFFF; SOC2 RAM\n"
+        + "lives at 0x80000000-0x80100000. Kernel sources spell their\n"
+        + "scratch/stack/heap addresses as decimal literals, so this\n"
+        + "shifts every decimal literal in [0x8000, 0x10000) by\n"
+        + "+0x80000000. Deliberately untouched: MMIO addresses\n"
+        + "(0x10000000+, above the range), CSR numbers, ASCII codes,\n"
+        + "counts, sizes, and tick periods (all below 0x8000), and\n"
+        + "anything inside a // comment.\n"
+        + "\n"
+        + "Usage: rebase_soc2.py [--check] <in.fg> <out.fg>\n"
+        + "  --check prints every replacement and writes nothing.\n"
+        + "The generated file carries a header comment naming its\n"
+        + "source; it is a build artifact of the source kernel, and\n"
+        + "the source stays the version of record.\n";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut check: bool = false;
+    let mut rest: [str] = [];
+    let mut i: int = 0;
+    while i < len(argv) {
+        if argv[i] == "--check" { check = true; }
+        else { push(rest, argv[i]); }
+        i = i + 1;
+    }
+    if len(rest) != 2 {
+        println(usage());
+        return 2;
+    }
+    let src: str = rest[0];
+    let dst: str = rest[1];
+    if !file_exists(src) || is_dir(src) {
+        eprintln("rebase_soc2: cannot read " + src);
+        return 1;
+    }
+    // Python splitlines(): \n and \r\n endings, no
+    // trailing empty line.
+    let raw: [str] = split(read_file(src), "\n");
+    let mut lines: [str] = [];
+    i = 0;
+    while i < len(raw) {
+        let mut line: str = raw[i];
+        if ends_with(line, "\r") {
+            line = substr(line, 0, len(line) - 1);
+        }
+        if i == len(raw) - 1 && line == "" && len(raw) > 1 {
+            i = i + 1;
+        } else {
+            push(lines, line);
+            i = i + 1;
+        }
+    }
+    if len(raw) == 1 && raw[0] == "" {
+        lines = [];
+    }
+    let mut out_lines: [str] = [];
+    let mut total: int = 0;
+    i = 0;
+    while i < len(lines) {
+        let rebased: Rebased = rebase_line(lines[i]);
+        let mut j: int = 0;
+        while j < len(rebased.olds) {
+            println("  " + src + ":" + itoa(i + 1) + ": "
+                + itoa(rebased.olds[j]) + " -> "
+                + itoa(rebased.news[j]));
+            total = total + 1;
+            j = j + 1;
+        }
+        push(out_lines, rebased.line);
+        i = i + 1;
+    }
+    println(itoa(total) + " literal(s) shifted by +0x80000000");
+    if check { return 0; }
+    let header: str = "// GENERATED by tools/rebase_soc2.py from "
+        + src + " — do not hand-edit; "
+        + "edit the source and regenerate.\n";
+    let mut body: str = "";
+    i = 0;
+    while i < len(out_lines) {
+        if i > 0 { body = body + "\n"; }
+        body = body + out_lines[i];
+        i = i + 1;
+    }
+    if !write_file(dst, header + body + "\n") {
+        eprintln("rebase_soc2: cannot write " + dst);
+        return 1;
+    }
+    println("wrote " + dst);
+    return 0;
+}

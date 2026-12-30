@@ -1,0 +1,429 @@
+// tools/simulate_cuda.py, in Qasida: simulate the CUDA
+// kernels thread-by-thread, to prove the kernel algorithm
+// is correct -- this is NOT execution on a GPU.
+//
+// It mirrors forge_lang/codegen_cuda.py exactly:
+// - dot: 256 threads per block, shared-memory tree
+//   reduction, one partial per block, host sums partials.
+// - matmul: 16x16 thread blocks, one thread per cell.
+// Plus embedding, layernorm, causal attention, and an
+// fp16 matmul (round-to-nearest-even to 10 mantissa bits
+// after every multiply-add, as numpy float16 did).
+//
+// The Python side (tools/simulate_cuda.py) is only a
+// launcher (the named Python exception): it builds and
+// caches this program via the shared bootstrap launcher
+// and forwards argv (the demo takes none). No numpy.
+//
+// Run: python3 tools/simulate_cuda.py
+// Expected: cuda dot = 70.0, cuda matmul = 19.0 22.0
+// 43.0 50.0 (the same numbers the CPU-thread kernels and
+// the serial code give).
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+// Python-repr-style float rendering: 16 significant
+// decimal digits, correctly rounded (round-half-even on
+// the exact binary value, via mantissa long division),
+// trailing zeros trimmed, ".0" kept on integers. This
+// matches Python repr for every value this demo prints;
+// it is not a general shortest-repr (a value needing 17
+// digits, e.g. 0.1 + 0.2, renders one digit shorter),
+// and the supported range is roughly [2^-7, 2^52) in
+// magnitude -- outside it, "0.0" is returned rather than
+// a wrong digit string. The demo values are 0.19..70.
+fn py_float(v: float) -> str {
+    if v == 0.0 { return "0.0"; }
+    let mut sign: str = "";
+    let mut a: float = v;
+    if a < 0.0 { sign = "-"; a = 0.0 - a; }
+    // Normalise to [1, 2) * 2^e2; scaling by 2 is exact.
+    let mut e2: int = 0;
+    while a >= 2.0 { a = a / 2.0; e2 = e2 + 1; }
+    while a < 1.0 { a = a * 2.0; e2 = e2 - 1; }
+    // value = m * 2^(e2 - 52), m an exact 53-bit integer.
+    let m: int = (a * 4503599627370496.0) as int;
+    let s: int = 52 - e2;
+    if s < 0 || s > 59 { return "0.0"; }
+    let mut intpart: int = 0;
+    if s < 53 { intpart = m >> s; }
+    let mut rem: int = m;
+    if s < 63 { rem = m - (intpart << s); }
+    // Collect 18 significant digits; e10 is the decimal
+    // exponent of the first (value = d.ddd * 10^e10).
+    let mut digs: [int] = [];
+    let mut e10: int = 0;
+    let mut have_e10: bool = false;
+    if intpart > 0 {
+        let ids: str = itoa(intpart);
+        e10 = len(ids) - 1;
+        have_e10 = true;
+        let mut i: int = 0;
+        while i < len(ids) {
+            push(digs, parse_int(substr(ids, i, 1)));
+            i = i + 1;
+        }
+    }
+    let mut pos: int = 0 - 1;
+    while len(digs) < 18 {
+        rem = rem * 10;
+        let d: int = rem >> s;
+        rem = rem - (d << s);
+        if !have_e10 {
+            if d == 0 {
+                pos = pos - 1;
+            } else {
+                e10 = pos;
+                have_e10 = true;
+                push(digs, d);
+                pos = pos - 1;
+            }
+        } else {
+            push(digs, d);
+            pos = pos - 1;
+        }
+        if rem == 0 && len(digs) >= 17 {
+            while len(digs) < 18 { push(digs, 0); }
+        }
+    }
+    let sticky: bool = rem != 0 || digs[17] != 0;
+    // Round to 16 digits, half-even.
+    if digs[16] > 5
+        || (digs[16] == 5 && (sticky || digs[15] % 2 == 1)) {
+        let mut i: int = 15;
+        while i >= 0 && digs[i] == 9 {
+            digs[i] = 0;
+            i = i - 1;
+        }
+        if i < 0 {
+            digs[0] = 1;
+            e10 = e10 + 1;
+        } else {
+            digs[i] = digs[i] + 1;
+        }
+    }
+    let mut s16: str = "";
+    let mut i: int = 0;
+    while i < 16 {
+        s16 = s16 + substr("0123456789", digs[i], 1);
+        i = i + 1;
+    }
+    while len(s16) > 1 && ends_with(s16, "0") {
+        s16 = substr(s16, 0, len(s16) - 1);
+    }
+    if e10 >= 0 {
+        if len(s16) <= e10 + 1 {
+            let mut out: str = sign + s16;
+            let mut pad: int = e10 + 1 - len(s16);
+            while pad > 0 { out = out + "0"; pad = pad - 1; }
+            return out + ".0";
+        }
+        return sign + substr(s16, 0, e10 + 1) + "."
+            + substr(s16, e10 + 1, len(s16) - e10 - 1);
+    }
+    let mut out: str = sign + "0.";
+    let mut zeros: int = 0 - e10 - 1;
+    while zeros > 0 { out = out + "0"; zeros = zeros - 1; }
+    return out + s16;
+}
+
+fn join_floats(xs: [float]) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i > 0 { out = out + " "; }
+        out = out + py_float(xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn cuda_dot(a: [float], b: [float]) -> float {
+    let n: int = len(a);
+    let blocks: int = (n + 255) / 256;
+    let mut total: float = 0.0;
+    let mut blk: int = 0;
+    while blk < blocks {
+        let mut s: [float] = [];
+        let mut tid: int = 0;
+        while tid < 256 {
+            let i: int = blk * 256 + tid;
+            if i < n { push(s, a[i] * b[i]); }
+            else { push(s, 0.0); }
+            tid = tid + 1;
+        }
+        let mut stride: int = 128;
+        while stride > 0 {
+            tid = 0;
+            while tid < stride {
+                s[tid] = s[tid] + s[tid + stride];
+                tid = tid + 1;
+            }
+            stride = stride >> 1;
+        }
+        total = total + s[0];
+        blk = blk + 1;
+    }
+    return total;
+}
+
+fn cuda_matmul(a: [float], b: [float], n: int) -> [float] {
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < n * n { push(out, 0.0); i = i + 1; }
+    let mut by: int = 0;
+    while by < (n + 15) / 16 {
+        let mut bx: int = 0;
+        while bx < (n + 15) / 16 {
+            let mut ty: int = 0;
+            while ty < 16 {
+                let mut tx: int = 0;
+                while tx < 16 {
+                    let r: int = by * 16 + ty;
+                    let c: int = bx * 16 + tx;
+                    if r < n && c < n {
+                        let mut sum: float = 0.0;
+                        let mut k: int = 0;
+                        while k < n {
+                            sum = sum + a[r * n + k] * b[k * n + c];
+                            k = k + 1;
+                        }
+                        out[r * n + c] = sum;
+                    }
+                    tx = tx + 1;
+                }
+                ty = ty + 1;
+            }
+            bx = bx + 1;
+        }
+        by = by + 1;
+    }
+    return out;
+}
+
+fn cuda_embedding(tokens: [int], emb: [float],
+                  posemb: [float], d: int,
+                  use_pos: bool) -> [float] {
+    let mut out: [float] = [];
+    let mut pos: int = 0;
+    while pos < len(tokens) {
+        let tok: int = tokens[pos];
+        let mut c: int = 0;
+        while c < d {
+            let mut v: float = emb[tok * d + c];
+            if use_pos { v = v + posemb[pos * d + c]; }
+            push(out, v);
+            c = c + 1;
+        }
+        pos = pos + 1;
+    }
+    return out;
+}
+
+fn cuda_layernorm(x: [float], gamma: [float], beta: [float],
+                  rows: int, d: int) -> [float] {
+    let eps: float = 0.00001;
+    let mut out: [float] = [];
+    let mut r: int = 0;
+    while r < rows {
+        let mut mean: float = 0.0;
+        let mut c: int = 0;
+        while c < d {
+            mean = mean + x[r * d + c];
+            c = c + 1;
+        }
+        mean = mean / (d as float);
+        let mut var: float = 0.0;
+        c = 0;
+        while c < d {
+            let diff: float = x[r * d + c] - mean;
+            var = var + diff * diff;
+            c = c + 1;
+        }
+        var = var / (d as float);
+        let inv: float = 1.0 / sqrt(var + eps);
+        c = 0;
+        while c < d {
+            push(out, (x[r * d + c] - mean) * inv * gamma[c]
+                + beta[c]);
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    return out;
+}
+
+fn cuda_attention(q: [float], k: [float], v: [float],
+                  seq: int, d: int) -> [float] {
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < seq {
+        let mut scores: [float] = [];
+        let mut j: int = 0;
+        while j < seq {
+            if j <= i {
+                let mut sum: float = 0.0;
+                let mut c: int = 0;
+                while c < d {
+                    sum = sum + q[i * d + c] * k[j * d + c];
+                    c = c + 1;
+                }
+                push(scores, sum / sqrt(d as float));
+            } else {
+                push(scores, 0.0 - 1e30);
+            }
+            j = j + 1;
+        }
+        let mut m: float = scores[0];
+        j = 1;
+        while j <= i {
+            if scores[j] > m { m = scores[j]; }
+            j = j + 1;
+        }
+        let mut exps: [float] = [];
+        let mut denom: float = 0.0;
+        j = 0;
+        while j < seq {
+            if j <= i {
+                let e: float = exp(scores[j] - m);
+                push(exps, e);
+                denom = denom + e;
+            } else {
+                push(exps, 0.0);
+            }
+            j = j + 1;
+        }
+        let mut c: int = 0;
+        while c < d {
+            let mut sum: float = 0.0;
+            j = 0;
+            while j <= i {
+                sum = sum + exps[j] / denom * v[j * d + c];
+                j = j + 1;
+            }
+            push(out, sum);
+            c = c + 1;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// Round to fp16 (10 mantissa bits, round-half-even) for
+// normal-range values; subnormals and overflow are out
+// of scope (the demo values are small integers, exact).
+fn to_half(v: float) -> float {
+    if v == 0.0 { return 0.0; }
+    let mut sign: float = 1.0;
+    let mut a: float = v;
+    if a < 0.0 { sign = 0.0 - 1.0; a = 0.0 - a; }
+    let mut e2: int = 0;
+    while a >= 2.0 { a = a / 2.0; e2 = e2 + 1; }
+    while a < 1.0 { a = a * 2.0; e2 = e2 - 1; }
+    let scaled: float = a * 1024.0;
+    let mut mant: int = scaled as int;
+    let frac: float = scaled - (mant as float);
+    if frac > 0.5 || (frac == 0.5 && mant % 2 == 1) {
+        mant = mant + 1;
+    }
+    if mant == 2048 { mant = 1024; e2 = e2 + 1; }
+    let mut out: float = (mant as float) / 1024.0;
+    while e2 > 0 { out = out * 2.0; e2 = e2 - 1; }
+    while e2 < 0 { out = out / 2.0; e2 = e2 + 1; }
+    return sign * out;
+}
+
+fn cuda_matmul_half(a: [float], b: [float], n: int) -> [float] {
+    let mut out: [float] = [];
+    let mut r: int = 0;
+    while r < n {
+        let mut c: int = 0;
+        while c < n {
+            let mut sum: float = 0.0;
+            let mut k: int = 0;
+            while k < n {
+                sum = to_half(sum + to_half(
+                    to_half(a[r * n + k])
+                    * to_half(b[k * n + c])));
+                k = k + 1;
+            }
+            push(out, sum);
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    return out;
+}
+
+fn floats_eq(a: [float], b: [float]) -> bool {
+    if len(a) != len(b) { return false; }
+    let mut i: int = 0;
+    while i < len(a) {
+        if a[i] != b[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn main() -> int {
+    let a: [float] = [1.0, 2.0, 3.0, 4.0];
+    let b: [float] = [5.0, 6.0, 7.0, 8.0];
+    println("cuda dot = " + py_float(cuda_dot(a, b)));
+    println("cuda matmul = " + join_floats(cuda_matmul(a, b, 2)));
+    if cuda_dot(a, b) != 70.0 {
+        eprintln("simulate_cuda: dot assertion failed");
+        return 1;
+    }
+    if !floats_eq(cuda_matmul(a, b, 2),
+                  [19.0, 22.0, 43.0, 50.0]) {
+        eprintln("simulate_cuda: matmul assertion failed");
+        return 1;
+    }
+    let emb: [float] = cuda_embedding(
+        [0, 1, 0], [1.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 2, true);
+    println("cuda embedding = " + join_floats(emb));
+    if !floats_eq(emb, [1.0, 0.0, 0.0, 1.0, 1.0, 0.0]) {
+        eprintln("simulate_cuda: embedding assertion failed");
+        return 1;
+    }
+    let ln: [float] = cuda_layernorm(
+        emb, [1.0, 1.0], [0.0, 0.0], 3, 2);
+    println("cuda layernorm = " + join_floats(ln));
+    if !(ln[0] - 1.0 < 0.001 && ln[0] - 1.0 > 0.0 - 0.001)
+        || !(ln[1] + 1.0 < 0.001 && ln[1] + 1.0 > 0.0 - 0.001) {
+        eprintln("simulate_cuda: layernorm assertion failed");
+        return 1;
+    }
+    let att: [float] = cuda_attention(emb, emb, emb, 3, 2);
+    println("cuda attention = " + join_floats(att));
+    if !(att[0] - 1.0 < 1e-9 && att[0] - 1.0 > 0.0 - 1e-9)
+        || !(att[1] < 1e-9 && att[1] > 0.0 - 1e-9)
+        || !(att[2] - 0.330238 < 0.001
+             && att[2] - 0.330238 > 0.0 - 0.001)
+        || !(att[3] - 0.669762 < 0.001
+             && att[3] - 0.669762 > 0.0 - 0.001) {
+        eprintln("simulate_cuda: attention assertion failed");
+        return 1;
+    }
+    let half: [float] = cuda_matmul_half(a, b, 2);
+    println("cuda half matmul = " + join_floats(half));
+    if !floats_eq(half, [19.0, 22.0, 43.0, 50.0]) {
+        eprintln("simulate_cuda: half assertion failed");
+        return 1;
+    }
+    println("cuda simulation ok — algorithm matches serial/CPU results");
+    return 0;
+}

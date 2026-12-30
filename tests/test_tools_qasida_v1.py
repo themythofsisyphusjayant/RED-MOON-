@@ -1,0 +1,386 @@
+"""Own test: tools/ Qasida migration parity.
+
+gen_font, simulate_cuda, rebase_soc2, read_coredump,
+make_static_registry, and complexity_ratchet are
+implemented in Qasida (forge_lang/tools_qasida/*.fg);
+the tools/*.py files are thin launchers (the named
+Python exception). This is the minimal harness
+exception: it pins the exact pre-migration outputs
+(captured from the Python implementations), the
+launcher-only shape, and runs tests/tools_parity.fg
+(Qasida-side).
+
+Run: python3 tests/test_tools_qasida_v1.py
+"""
+
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+
+from forge_lang.bootstrap_launcher import cached_binary
+
+PASS = 0
+FAIL = 0
+
+TOOLS = ["gen_font", "simulate_cuda", "rebase_soc2",
+         "read_coredump", "make_static_registry",
+         "complexity_ratchet"]
+
+# sha256 of the pre-migration `python3 tools/gen_font.py`
+# stdout (1463 lines, 17805 bytes).
+GEN_FONT_SHA256 = ("6893a2d64ad5aa62c95c4e930bd7b26c3634402465"
+                   "b288b101b38616d09bec96")
+
+SIMULATE_CUDA_OUT = (
+    "cuda dot = 70.0\n"
+    "cuda matmul = 19.0 22.0 43.0 50.0\n"
+    "cuda embedding = 1.0 0.0 0.0 1.0 1.0 0.0\n"
+    "cuda layernorm = 0.9999800005999799 "
+    "-0.9999800005999799 -0.9999800005999799 "
+    "0.9999800005999799 0.9999800005999799 "
+    "-0.9999800005999799\n"
+    "cuda attention = 1.0 0.0 0.3302384506733431 "
+    "0.6697615493266569 0.8022241853595719 "
+    "0.1977758146404282\n"
+    "cuda half matmul = 19.0 22.0 43.0 50.0\n"
+    "cuda simulation ok — algorithm matches "
+    "serial/CPU results\n")
+
+
+def check(name, cond, detail=""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print(f"PASS {name}")
+    else:
+        FAIL += 1
+        print(f"FAIL {name} {detail}")
+
+
+def run_tool(name, args, cwd=REPO, env=None):
+    return subprocess.run(
+        [sys.executable, os.path.join(REPO, "tools",
+                                      name + ".py"), *args],
+        cwd=cwd, env=env, capture_output=True, text=True,
+        check=False)
+
+
+def main():
+    # Launcher-only shape: logic needles live in .fg,
+    # not in the Python launchers.
+    needles = {
+        "gen_font": "glyph_capK",
+        "simulate_cuda": "cuda_dot",
+        "rebase_soc2": "2147483648",
+        "read_coredump": "checksum mismatch",
+        "make_static_registry": "hashlib",
+        "complexity_ratchet": "is too complex",
+    }
+    for name in TOOLS:
+        with open(os.path.join(REPO, "tools", name + ".py"),
+                  encoding="utf-8") as f:
+            launcher = f.read()
+        check(f"{name} launcher holds no tool logic",
+              needles[name] not in launcher
+              and f"tools_qasida/{name}.fg" in launcher)
+        check(f"{name}.fg shipped as package data path exists",
+              os.path.isfile(os.path.join(
+                  REPO, "forge_lang", "tools_qasida",
+                  name + ".fg")))
+
+    with tempfile.TemporaryDirectory() as td:
+        # gen_font: exact bytes, stdout and file modes.
+        r = run_tool("gen_font", [])
+        digest = hashlib.sha256(r.stdout.encode()).hexdigest()
+        check("gen_font exact bytes",
+              r.returncode == 0 and digest == GEN_FONT_SHA256,
+              f"rc={r.returncode} sha={digest} {r.stderr[:200]}")
+        font_path = os.path.join(td, "font.fg")
+        r = run_tool("gen_font", [font_path])
+        with open(font_path, encoding="utf-8") as f:
+            font_file = f.read()
+        check("gen_font file mode",
+              r.returncode == 0
+              and r.stdout == f"wrote {font_path}: 47 glyphs\n"
+              and hashlib.sha256(
+                  font_file.encode()).hexdigest()
+              == GEN_FONT_SHA256, r.stdout + r.stderr[:200])
+
+        # simulate_cuda: exact demo output.
+        r = run_tool("simulate_cuda", [])
+        check("simulate_cuda exact output",
+              r.returncode == 0
+              and r.stdout == SIMULATE_CUDA_OUT,
+              f"rc={r.returncode} out={r.stdout!r} "
+              f"err={r.stderr[:200]}")
+
+        # rebase_soc2: report, file, --check, usage.
+        kernel = os.path.join(td, "kernel.fg")
+        with open(kernel, "w", encoding="utf-8") as f:
+            f.write("let a: int = 65500; // 40000\n"
+                    "let b: int = 32767;\n"
+                    "let c: int = 32768;\n"
+                    "let x40000y: int = 40000;\n")
+        rebased = os.path.join(td, "rebased.fg")
+        r = run_tool("rebase_soc2", [kernel, rebased])
+        check("rebase_soc2 report",
+              r.returncode == 0 and r.stdout == (
+                  f"  {kernel}:1: 65500 -> 2147549148\n"
+                  f"  {kernel}:3: 32768 -> 2147516416\n"
+                  f"  {kernel}:4: 40000 -> 2147523648\n"
+                  "3 literal(s) shifted by +0x80000000\n"
+                  f"wrote {rebased}\n"),
+              f"rc={r.returncode} out={r.stdout!r}")
+        with open(rebased, encoding="utf-8") as f:
+            rebased_text = f.read()
+        check("rebase_soc2 file",
+              rebased_text == (
+                  "// GENERATED by tools/rebase_soc2.py from "
+                  f"{kernel} — do not hand-edit; "
+                  "edit the source and regenerate.\n"
+                  "let a: int = 2147549148; // 40000\n"
+                  "let b: int = 32767;\n"
+                  "let c: int = 2147516416;\n"
+                  "let x40000y: int = 2147523648;\n"),
+              repr(rebased_text))
+        never = os.path.join(td, "never.fg")
+        r = run_tool("rebase_soc2",
+                     ["--check", kernel, never])
+        check("rebase_soc2 --check writes nothing",
+              r.returncode == 0 and not os.path.exists(never)
+              and "3 literal(s) shifted" in r.stdout,
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_tool("rebase_soc2", [])
+        check("rebase_soc2 usage exit 2",
+              r.returncode == 2
+              and r.stdout.startswith(
+                  "Rebase a freestanding big32 kernel")
+              and r.stdout.endswith(
+                  "the source stays the version of record.\n\n"),
+              f"rc={r.returncode} out={r.stdout[:120]!r}")
+
+        # read_coredump: exact report, usage, corrupt.
+        body = (b"QCD1"
+                + struct.pack("<IIII", 1, 11, 0x1234, 0x8000)
+                + struct.pack("<I", 4)
+                + struct.pack("<IIII", 0, 1, 0x12345678,
+                              0xDEADBEEF)
+                + struct.pack("<I", 2)
+                + struct.pack("<II", 0x1000, 20)
+                + bytes(range(20))
+                + struct.pack("<II", 0x2000, 3) + b"abc")
+        dump_path = os.path.join(td, "dump.qcd")
+        with open(dump_path, "wb") as f:
+            f.write(body + struct.pack(
+                "<I", sum(body) % (1 << 32)))
+        r = run_tool("read_coredump", [dump_path])
+        check("read_coredump exact report",
+              r.returncode == 0 and r.stdout == (
+                  "cause=11 pc=0x1234 sp=0x8000\n"
+                  "reg[0]=0x0\nreg[1]=0x1\n"
+                  "reg[2]=0x12345678\nreg[3]=0xdeadbeef\n"
+                  "region base=0x1000 len=20 "
+                  "head=000102030405060708090a0b0c0d0e0f\n"
+                  "region base=0x2000 len=3 head=616263\n"
+                  "checksum ok\n"),
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_tool("read_coredump", [])
+        check("read_coredump usage exit 2",
+              r.returncode == 2 and r.stdout == (
+                  "Reader for Qasida kernel core dumps "
+                  "(Top-500 #390).\n\n"
+                  "Parses the QCD1 format written by "
+                  "forge_lang/stdlib/coredump.fg:\n"
+                  "magic, version, cause, pc, sp, registers, "
+                  "memory regions, and a\n"
+                  "trailing byte-sum checksum (verified; a "
+                  "corrupt dump is an error,\n"
+                  "never a partial print).\n\n"
+                  "Usage: python3 tools/read_coredump.py "
+                  "<dump.qcd>\n\n"),
+              f"rc={r.returncode} out={r.stdout[:120]!r}")
+        bad = bytearray(body)
+        bad[10] ^= 0xFF
+        bad_path = os.path.join(td, "bad.qcd")
+        with open(bad_path, "wb") as f:
+            f.write(bytes(bad) + struct.pack(
+                "<I", sum(body) % (1 << 32)))
+        r = run_tool("read_coredump", [bad_path])
+        check("read_coredump corrupt rejected",
+              r.returncode == 1 and r.stderr.startswith(
+                  "ValueError: checksum mismatch: stored "),
+              f"rc={r.returncode} err={r.stderr[:200]!r}")
+
+        # make_static_registry: exact manifest + tree.
+        reg = os.path.join(td, "reg")
+        for rel, text in [
+                ("demo/0.1.0/src/lib.fg",
+                 "fn lib() -> int { return 1; }\n"),
+                ("demo/0.1.0/src/util.fg",
+                 "fn util() -> int { return 2; }\n"),
+                ("aaa/2.0/src/a.fg",
+                 "fn a() -> int { return 3; }\n"),
+                ("aaa/1.0/src/.keep", "")]:
+            path = os.path.join(reg, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        with open(os.path.join(reg, "README.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write("not a dir\n")
+        static_out = os.path.join(td, "static_out")
+        r = run_tool("make_static_registry", [reg, static_out])
+        check("make_static_registry report",
+              r.returncode == 0 and r.stdout == (
+                  f"static registry: 2 package(s) in "
+                  f"{static_out}\n"),
+              f"rc={r.returncode} out={r.stdout!r} "
+              f"err={r.stderr[:200]}")
+        with open(os.path.join(static_out, "packages.json"),
+                  encoding="utf-8") as f:
+            manifest = f.read()
+        want = {"packages": [
+            {"name": "aaa", "versions": ["1.0", "2.0"],
+             "files": {"1.0": [".keep"], "2.0": ["a.fg"]},
+             "hashes": {
+                 "1.0": {".keep": hashlib.sha256(
+                     b"").hexdigest()},
+                 "2.0": {"a.fg": hashlib.sha256(
+                     b"fn a() -> int { return 3; }\n"
+                 ).hexdigest()}}},
+            {"name": "demo", "versions": ["0.1.0"],
+             "files": {"0.1.0": ["lib.fg", "util.fg"]},
+             "hashes": {"0.1.0": {
+                 "lib.fg": hashlib.sha256(
+                     b"fn lib() -> int { return 1; }\n"
+                 ).hexdigest(),
+                 "util.fg": hashlib.sha256(
+                     b"fn util() -> int { return 2; }\n"
+                 ).hexdigest()}}}]}
+        check("make_static_registry exact manifest",
+              manifest == json.dumps(want, indent=2),
+              manifest[:400])
+        check("make_static_registry copied files",
+              os.path.isfile(os.path.join(
+                  static_out, "packages", "demo", "0.1.0",
+                  "lib.fg"))
+              and os.path.isfile(os.path.join(
+                  static_out, "packages", "aaa", "1.0",
+                  ".keep")))
+        # Rerun over an existing output dir (rmtree path).
+        r = run_tool("make_static_registry", [reg, static_out])
+        check("make_static_registry rerun replaces output",
+              r.returncode == 0, r.stderr[:200])
+        r = run_tool("make_static_registry", [])
+        check("make_static_registry usage exit 1",
+              r.returncode == 1 and r.stderr == (
+                  "usage: make_static_registry.py "
+                  "<local_registry_dir> <output_dir>\n"),
+              f"rc={r.returncode} err={r.stderr!r}")
+
+        # complexity_ratchet with a fake ruff: violation,
+        # --update exact baseline, PASS, ruff missing.
+        # The launcher resolves the repo root from its own
+        # location, so run a copy of the launcher layout:
+        # instead point RUFF at the fake and use the real
+        # root only for the missing-ruff case; for the
+        # fake-root cases invoke the Qasida binary through
+        # the same internal argv the launcher forwards.
+        fake_root = os.path.join(td, "root")
+        os.makedirs(os.path.join(fake_root, "tools"))
+        baseline = os.path.join(
+            fake_root, "tools", "complexity_baseline.json")
+        with open(baseline, "w", encoding="utf-8") as f:
+            json.dump({"forge.py::big": 20}, f, indent=1)
+            f.write("\n")
+        findings = [
+            {"filename": os.path.join(fake_root, "forge.py"),
+             "message": "`big` is too complex (25 > 10)"},
+            {"filename": os.path.join(
+                fake_root, "forge_lang", "x.py"),
+             "message": "`small` is too complex (11 > 10)"},
+            {"filename": os.path.join(fake_root, "forge.py"),
+             "message": "`big` is too complex (23 > 10)"}]
+        fake_ruff = os.path.join(td, "ruff")
+        with open(fake_ruff, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\ncat <<'JSON'\n"
+                    + json.dumps(findings) + "\nJSON\n")
+        os.chmod(fake_ruff, 0o755)
+        binary = cached_binary("complexity_ratchet")
+        tmp_json = os.path.join(td, "ruff-out.json")
+
+        def run_ratchet(user_args, ruff_env=fake_ruff,
+                        path_env="", home=td):
+            return subprocess.run(
+                [binary, "--root", fake_root,
+                 "--ruff-env", ruff_env, "--path", path_env,
+                 "--home", home, "--tmp", tmp_json,
+                 "--", *user_args],
+                capture_output=True, text=True, check=False)
+
+        r = run_ratchet([])
+        check("complexity_ratchet violation exact",
+              r.returncode == 1 and r.stdout == (
+                  "FAIL: complexity ratchet violations:\n"
+                  "  - forge.py::big: complexity grew "
+                  "20 -> 25\n"),
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_ratchet(["--update"])
+        with open(baseline, encoding="utf-8") as f:
+            baseline_text = f.read()
+        check("complexity_ratchet --update exact",
+              r.returncode == 0 and r.stdout == (
+                  "complexity baseline updated: 2 functions "
+                  "-> tools/complexity_baseline.json\n")
+              and baseline_text == json.dumps(
+                  {"forge.py::big": 25,
+                   "forge_lang/x.py::small": 11},
+                  indent=1, sort_keys=True) + "\n",
+              f"rc={r.returncode} out={r.stdout!r} "
+              f"baseline={baseline_text!r}")
+        r = run_ratchet([])
+        check("complexity_ratchet PASS exact",
+              r.returncode == 0 and r.stdout == (
+                  "PASS: complexity ratchet (2 functions over "
+                  "threshold, 2 baselined, 0 shrunk/gone, "
+                  "no growth, no new function over 20)\n"),
+              f"rc={r.returncode} out={r.stdout!r}")
+        r = run_ratchet([], ruff_env="", path_env="/nonexistent")
+        check("complexity_ratchet ruff missing exit 2",
+              r.returncode == 2 and r.stdout == (
+                  "complexity ratchet: ruff not found "
+                  "(pip install ruff, or set "
+                  "RUFF=/path/to/ruff)\n"),
+              f"rc={r.returncode} out={r.stdout!r}")
+
+        # Qasida-side parity program.
+        bin_dir = os.path.join(td, "bin")
+        os.makedirs(bin_dir)
+        for name in TOOLS[:-1]:
+            os.symlink(cached_binary(name),
+                       os.path.join(bin_dir, name))
+        proc = subprocess.run(
+            [sys.executable, os.path.join(REPO, "forge.py"),
+             "run", os.path.join(REPO, "tests",
+                                 "tools_parity.fg"),
+             "--", bin_dir, td],
+            cwd=REPO, capture_output=True, text=True,
+            check=False)
+        check("tools_parity.fg passes",
+              proc.returncode == 0
+              and "tools_parity: all passed" in proc.stdout,
+              proc.stdout[-800:] + proc.stderr[-400:])
+
+    print(f"\n{PASS} passed, {FAIL} failed")
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

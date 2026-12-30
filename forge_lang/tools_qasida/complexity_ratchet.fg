@@ -1,0 +1,546 @@
+// tools/complexity_ratchet.py, in Qasida: complexity
+// ratchet (22 Dec 2026 library day, tools review).
+//
+// Many functions exceed cyclomatic complexity 10; a
+// big-bang refactor is unsafe, so CI caps growth
+// instead: this tool fails only when a function NOT in
+// the baseline exceeds 20, or a baselined function's
+// complexity grows past its recorded value. Shrinking
+// is always fine; re-record with --update after a
+// deliberate refactor.
+//
+// Baseline: tools/complexity_baseline.json, keyed
+// "file::function" (max complexity when a name repeats
+// in one file), generated from
+// `ruff check forge.py forge_lang --select C901`.
+//
+// The Python side (tools/complexity_ratchet.py) is only
+// a launcher (the named Python exception): it builds
+// and caches this program via the shared bootstrap
+// launcher and forwards the values Qasida cannot read
+// itself (repo root, $RUFF, $PATH, $HOME, a scratch
+// file for ruff's stdout) plus the user argv. Ruff
+// resolution, output parsing, baseline handling, and
+// the verdict live here.
+//
+// Usage: python3 tools/complexity_ratchet.py [--update]
+// Exit 0 = no growth, 1 = ratchet violation,
+// 2 = ruff unavailable.
+//
+// Internal argv (from the launcher):
+//   complexity_ratchet --root DIR --ruff-env V
+//       --path V --home DIR --tmp FILE -- [user argv...]
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { return "-" + out; }
+    return out;
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    if len(sub) == 0 { return 0; }
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn contains_sub(s: str, sub: str) -> bool {
+    return find_sub(s, sub) >= 0;
+}
+
+fn sort_strs(mut xs0: [str]) -> [str] {
+    let mut xs: [str] = xs0;
+    let mut i: int = 1;
+    while i < len(xs) {
+        let key: str = xs[i];
+        let mut j: int = i - 1;
+        while j >= 0 && str_compare(xs[j], key) > 0 {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = key;
+        i = i + 1;
+    }
+    return xs;
+}
+
+fn copy_strs(xs: [str]) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(out, xs[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn shell_quote(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "'" { out = out + "'\\''"; }
+        else { out = out + c; }
+        i = i + 1;
+    }
+    return out + "'";
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") { return rel; }
+    if base == "" { return rel; }
+    if ends_with(base, "/") { return base + rel; }
+    return base + "/" + rel;
+}
+
+// os.path.relpath for absolute paths (ruff reports
+// absolute filenames under the repo root in practice).
+fn relpath(path: str, root: str) -> str {
+    if path == root { return "."; }
+    if starts_with(path, root + "/") {
+        return substr(path, len(root) + 1,
+                      len(path) - len(root) - 1);
+    }
+    let pp: [str] = split(path, "/");
+    let rp: [str] = split(root, "/");
+    let mut common: int = 0;
+    while common < len(pp) && common < len(rp)
+        && pp[common] == rp[common] {
+        common = common + 1;
+    }
+    let mut out: str = "";
+    let mut i: int = common;
+    while i < len(rp) {
+        if rp[i] != "" {
+            if out != "" { out = out + "/"; }
+            out = out + "..";
+        }
+        i = i + 1;
+    }
+    i = common;
+    while i < len(pp) {
+        if pp[i] != "" {
+            if out != "" { out = out + "/"; }
+            out = out + pp[i];
+        }
+        i = i + 1;
+    }
+    if out == "" { return "."; }
+    return out;
+}
+
+// Parse a JSON string starting at s[at] == '"'. Returns
+// the decoded value; next_pos (via a 1-element array
+// out-param, Qasida has no tuples) is set past the
+// closing quote, or -1 on malformed input. Handles the
+// escapes ruff and the baseline actually emit; \uXXXX
+// decodes ASCII, other code points become U+FFFD
+// bytes (filenames/function names here are ASCII).
+fn json_string(s: str, at: int, mut next_pos: [int]) -> str {
+    let mut out: str = "";
+    let mut i: int = at + 1;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "\"" {
+            next_pos[0] = i + 1;
+            return out;
+        }
+        if c == "\\" && i + 1 < len(s) {
+            let e: str = substr(s, i + 1, 1);
+            if e == "n" { out = out + "\n"; i = i + 2; }
+            else if e == "t" { out = out + "\t"; i = i + 2; }
+            else if e == "r" { out = out + "\r"; i = i + 2; }
+            else if e == "b" { out = out + "�"; i = i + 2; }
+            else if e == "f" { out = out + "�"; i = i + 2; }
+            else if e == "u" && i + 5 < len(s) {
+                let hexd: str = "0123456789abcdef";
+                let mut code: int = 0;
+                let mut ok: bool = true;
+                let mut j: int = 0;
+                while j < 4 {
+                    let h: str = substr(s, i + 2 + j, 1);
+                    let at_h: int = find_sub(hexd, h);
+                    if at_h < 0 { ok = false; }
+                    else { code = code * 16 + at_h; }
+                    j = j + 1;
+                }
+                if ok && code >= 32 && code < 127 {
+                    out = out + substr(
+                        " !\"#$%&'()*+,-./0123456789:;<=>?@"
+                        + "ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`"
+                        + "abcdefghijklmnopqrstuvwxyz{|}~",
+                        code - 32, 1);
+                } else {
+                    out = out + "�";
+                }
+                i = i + 6;
+            } else {
+                out = out + e;
+                i = i + 2;
+            }
+        } else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    next_pos[0] = 0 - 1;
+    return out;
+}
+
+// Value of "key": "..." at or after `from`, or "" with
+// next_pos -1 when absent. Ruff emits "filename"
+// before "message" in each finding object.
+fn json_field(s: str, key: str, from: int,
+              mut next_pos: [int]) -> str {
+    let needle: str = "\"" + key + "\"";
+    let mut i: int = from;
+    while i + len(needle) <= len(s) {
+        if substr(s, i, len(needle)) == needle {
+            let mut j: int = i + len(needle);
+            while j < len(s)
+                && (substr(s, j, 1) == " "
+                    || substr(s, j, 1) == ":"
+                    || substr(s, j, 1) == "\n"
+                    || substr(s, j, 1) == "\t") {
+                j = j + 1;
+            }
+            if j < len(s) && substr(s, j, 1) == "\"" {
+                return json_string(s, j, next_pos);
+            }
+            next_pos[0] = 0 - 1;
+            return "";
+        }
+        i = i + 1;
+    }
+    next_pos[0] = 0 - 1;
+    return "";
+}
+
+struct Complexities {
+    ok: bool;
+    keys: [str];
+    vals: [int];
+}
+
+fn lookup(keys: [str], vals: [int], key: str) -> int {
+    let mut i: int = 0;
+    while i < len(keys) {
+        if keys[i] == key { return vals[i]; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+// $RUFF, else ruff on $PATH, else the tools venv --
+// the Python resolution order. PATH search checks
+// existence only (shutil.which also checks the
+// executable bit; a non-executable ruff on PATH would
+// be picked here and then fail to run, surfacing as
+// unparsable output, exit 2 either way).
+fn resolve_ruff(ruff_env: str, path_env: str,
+                home: str) -> str {
+    if ruff_env != "" { return ruff_env; }
+    let dirs: [str] = split(path_env, ":");
+    let mut i: int = 0;
+    while i < len(dirs) {
+        if dirs[i] != "" {
+            let cand: str = join_path(dirs[i], "ruff");
+            if file_exists(cand) && !is_dir(cand) {
+                return cand;
+            }
+        }
+        i = i + 1;
+    }
+    let venv: str = join_path(home,
+        "workspace/code-review-platform/.venv-tools/bin/ruff");
+    if file_exists(venv) { return venv; }
+    return "";
+}
+
+fn current_complexities(root: str, ruff_env: str,
+                        path_env: str, home: str,
+                        tmp: str) -> Complexities {
+    let mut keys: [str] = [];
+    let mut vals: [int] = [];
+    let ruff: str = resolve_ruff(ruff_env, path_env, home);
+    if ruff == "" {
+        println("complexity ratchet: ruff not found "
+            + "(pip install ruff, or set RUFF=/path/to/ruff)");
+        return Complexities { ok: false, keys: keys,
+                              vals: vals };
+    }
+    let cmd: str = "cd " + shell_quote(root) + " && "
+        + shell_quote(ruff)
+        + " check forge.py forge_lang --select C901"
+        + " --output-format json > " + shell_quote(tmp)
+        + " 2>/dev/null";
+    let rc: int = run_command(cmd);
+    let mut text: str = "";
+    if file_exists(tmp) { text = read_file(tmp); }
+    if text == "" { text = "[]"; }
+    let mut first: int = 0;
+    while first < len(text)
+        && (substr(text, first, 1) == " "
+            || substr(text, first, 1) == "\n"
+            || substr(text, first, 1) == "\t"
+            || substr(text, first, 1) == "\r") {
+        first = first + 1;
+    }
+    if first >= len(text) || substr(text, first, 1) != "[" {
+        let mut shown: str = text;
+        if len(shown) > 500 { shown = substr(shown, 0, 500); }
+        println("complexity ratchet: unparsable ruff output:\n"
+            + shown);
+        return Complexities { ok: false, keys: keys,
+                              vals: vals };
+    }
+    // Pair each "filename" with the following "message";
+    // extract `name` is too complex (N > M) from it.
+    let mut pos: int = 0;
+    while true {
+        let mut next_pos: [int] = [0];
+        let filename: str = json_field(
+            text, "filename", pos, next_pos);
+        if next_pos[0] < 0 { break; }
+        pos = next_pos[0];
+        let message: str = json_field(
+            text, "message", pos, next_pos);
+        if next_pos[0] < 0 { break; }
+        pos = next_pos[0];
+        let marker: str = "` is too complex (";
+        let at: int = find_sub(message, marker);
+        if starts_with(message, "`") && at > 0 {
+            let name: str = substr(message, 1, at - 1);
+            let rest: str = substr(message, at + len(marker),
+                                   len(message) - at
+                                   - len(marker));
+            let mut cx: int = 0;
+            let mut i: int = 0;
+            let mut any: bool = false;
+            while i < len(rest)
+                && substr(rest, i, 1) >= "0"
+                && substr(rest, i, 1) <= "9" {
+                cx = cx * 10 + parse_int(substr(rest, i, 1));
+                any = true;
+                i = i + 1;
+            }
+            if any && contains_sub(rest, " > ") {
+                let key: str = relpath(filename, root)
+                    + "::" + name;
+                let existing: int = lookup(keys, vals, key);
+                if existing < 0 {
+                    push(keys, key);
+                    push(vals, cx);
+                } else if cx > existing {
+                    let mut j: int = 0;
+                    while j < len(keys) {
+                        if keys[j] == key { vals[j] = cx; }
+                        j = j + 1;
+                    }
+                }
+            }
+        }
+    }
+    return Complexities { ok: true, keys: keys, vals: vals };
+}
+
+// Baseline file: a JSON object of "key": int. Scanned
+// as string/int pairs in file order.
+fn load_baseline(path: str) -> Complexities {
+    let mut keys: [str] = [];
+    let mut vals: [int] = [];
+    if !file_exists(path) {
+        return Complexities { ok: false, keys: keys,
+                              vals: vals };
+    }
+    let text: str = read_file(path);
+    let mut i: int = 0;
+    while i < len(text) {
+        if substr(text, i, 1) == "\"" {
+            let mut next_pos: [int] = [0];
+            let key: str = json_string(text, i, next_pos);
+            if next_pos[0] < 0 {
+                return Complexities { ok: false, keys: keys,
+                                      vals: vals };
+            }
+            let mut j: int = next_pos[0];
+            while j < len(text)
+                && substr(text, j, 1) != ":"
+                && substr(text, j, 1) != "\"" {
+                j = j + 1;
+            }
+            if j < len(text) && substr(text, j, 1) == ":" {
+                j = j + 1;
+                while j < len(text)
+                    && (substr(text, j, 1) == " "
+                        || substr(text, j, 1) == "\n"
+                        || substr(text, j, 1) == "\t") {
+                    j = j + 1;
+                }
+                let mut value: int = 0;
+                let mut any: bool = false;
+                while j < len(text)
+                    && substr(text, j, 1) >= "0"
+                    && substr(text, j, 1) <= "9" {
+                    value = value * 10
+                        + parse_int(substr(text, j, 1));
+                    any = true;
+                    j = j + 1;
+                }
+                if any {
+                    push(keys, key);
+                    push(vals, value);
+                }
+                i = j;
+            } else {
+                i = next_pos[0];
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    return Complexities { ok: true, keys: keys, vals: vals };
+}
+
+// json.dump(dict(sorted(...)), indent=1) + "\n".
+fn render_baseline(keys: [str], vals: [int]) -> str {
+    let mut keys_copy: [str] = copy_strs(keys);
+    let sorted: [str] = sort_strs(keys_copy);
+    if len(sorted) == 0 { return "{}\n"; }
+    let mut out: str = "{\n";
+    let mut i: int = 0;
+    while i < len(sorted) {
+        out = out + " \"" + sorted[i] + "\": "
+            + itoa(lookup(keys, vals, sorted[i]));
+        if i + 1 < len(sorted) { out = out + ","; }
+        out = out + "\n";
+        i = i + 1;
+    }
+    return out + "}\n";
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut root: str = "";
+    let mut ruff_env: str = "";
+    let mut path_env: str = "";
+    let mut home: str = "";
+    let mut tmp: str = "";
+    let mut user_args: [str] = [];
+    let mut i: int = 0;
+    let mut seen_dashdash: bool = false;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if seen_dashdash {
+            push(user_args, a);
+        } else if a == "--" {
+            seen_dashdash = true;
+        } else if a == "--root" && i + 1 < len(argv) {
+            root = argv[i + 1];
+            i = i + 1;
+        } else if a == "--ruff-env" && i + 1 < len(argv) {
+            ruff_env = argv[i + 1];
+            i = i + 1;
+        } else if a == "--path" && i + 1 < len(argv) {
+            path_env = argv[i + 1];
+            i = i + 1;
+        } else if a == "--home" && i + 1 < len(argv) {
+            home = argv[i + 1];
+            i = i + 1;
+        } else if a == "--tmp" && i + 1 < len(argv) {
+            tmp = argv[i + 1];
+            i = i + 1;
+        } else {
+            push(user_args, a);
+        }
+        i = i + 1;
+    }
+    let current: Complexities = current_complexities(
+        root, ruff_env, path_env, home, tmp);
+    if !current.ok { return 2; }
+    let baseline_path: str = join_path(root,
+        "tools/complexity_baseline.json");
+    let mut update: bool = false;
+    i = 0;
+    while i < len(user_args) {
+        if user_args[i] == "--update" { update = true; }
+        i = i + 1;
+    }
+    if update {
+        if !write_file(baseline_path,
+                       render_baseline(current.keys,
+                                       current.vals)) {
+            eprintln("complexity_ratchet: cannot write "
+                + baseline_path);
+            return 1;
+        }
+        println("complexity baseline updated: "
+            + itoa(len(current.keys)) + " functions -> "
+            + relpath(baseline_path, root));
+        return 0;
+    }
+    let baseline: Complexities = load_baseline(baseline_path);
+    let base_keys: [str] = baseline.keys;
+    let base_vals: [int] = baseline.vals;
+    if !baseline.ok {
+        eprintln("complexity_ratchet: cannot read "
+            + baseline_path);
+        return 1;
+    }
+    let mut current_copy: [str] = copy_strs(current.keys);
+    let sorted_current: [str] = sort_strs(current_copy);
+    let mut violations: [str] = [];
+    i = 0;
+    while i < len(sorted_current) {
+        let key: str = sorted_current[i];
+        let cx: int = lookup(current.keys, current.vals, key);
+        let base: int = lookup(base_keys, base_vals, key);
+        if base >= 0 {
+            if cx > base {
+                push(violations, key + ": complexity grew "
+                    + itoa(base) + " -> " + itoa(cx));
+            }
+        } else if cx > 20 {
+            push(violations, key + ": new function complexity "
+                + itoa(cx) + " > cap 20");
+        }
+        i = i + 1;
+    }
+    let mut shrunk: int = 0;
+    i = 0;
+    while i < len(base_keys) {
+        let cur: int = lookup(current.keys, current.vals,
+                               base_keys[i]);
+        if cur < 0 || cur < base_vals[i] {
+            shrunk = shrunk + 1;
+        }
+        i = i + 1;
+    }
+    if len(violations) > 0 {
+        println("FAIL: complexity ratchet violations:");
+        i = 0;
+        while i < len(violations) {
+            println("  - " + violations[i]);
+            i = i + 1;
+        }
+        return 1;
+    }
+    println("PASS: complexity ratchet ("
+        + itoa(len(current.keys))
+        + " functions over threshold, "
+        + itoa(len(base_keys)) + " baselined, "
+        + itoa(shrunk)
+        + " shrunk/gone, no growth, no new function over 20)");
+    return 0;
+}

@@ -16,7 +16,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        # tools/simulate_cuda.py needs numpy; libblas3 tests --blas.
+        # numpy for the ML tests; libblas3 tests --blas.
         run: |
           pip install numpy ruff mypy z3-solver
           sudo apt-get update && sudo apt-get install -y libblas3
@@ -67,6 +67,7 @@ jobs:
           python3 tests/test_run_command_argv_v1.py
           python3 tests/test_comp_v1.py
           python3 tests/test_library_day_20261222.py
+          python3 tests/test_tools_qasida_v1.py
           python3 examples/flagship_agent_sandbox_demo.py
       - name: Bootstrap parity (Python vs hosted emit)
         env:
