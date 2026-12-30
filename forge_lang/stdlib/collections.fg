@@ -15,13 +15,13 @@ fn stack_new() -> IntStack {
     return IntStack { items: [] };
 }
 
-fn stack_push(st: IntStack, v: int) -> IntStack {
+fn stack_push(mut st: IntStack, v: int) -> IntStack {
     let mut items: [int] = st.items;
     push(items, v);
     return IntStack { items: items };
 }
 
-fn stack_pop(st: IntStack) -> IntStack {
+fn stack_pop(mut st: IntStack) -> IntStack {
     let mut items: [int] = st.items;
     let mut out: [int] = [];
     let mut i: int = 0;
@@ -57,7 +57,7 @@ fn set_has(s: IntSet, v: int) -> bool {
     return false;
 }
 
-fn set_add(s: IntSet, v: int) -> IntSet {
+fn set_add(mut s: IntSet, v: int) -> IntSet {
     if set_has(s, v) { return s; }
     let mut items: [int] = s.items;
     push(items, v);
@@ -85,7 +85,7 @@ fn strset_has(s: StrSet, v: str) -> bool {
     return false;
 }
 
-fn strset_add(s: StrSet, v: str) -> StrSet {
+fn strset_add(mut s: StrSet, v: str) -> StrSet {
     if strset_has(s, v) { return s; }
     let mut items: [str] = s.items;
     push(items, v);
