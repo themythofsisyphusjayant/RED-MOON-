@@ -20,14 +20,14 @@ fn cr_new(signal: str) -> CrashRep {
     return CrashRep { sym_addrs: [], sym_fns: [], frames: [], signal: signal };
 }
 
-fn cr_symbol(r: CrashRep, addr: int, fn_name: str) -> CrashRep {
+fn cr_symbol(mut r: CrashRep, addr: int, fn_name: str) -> CrashRep {
     let mut n: CrashRep = r;
     push(n.sym_addrs, addr);
     push(n.sym_fns, fn_name);
     return n;
 }
 
-fn cr_frame(r: CrashRep, addr: int) -> CrashRep {
+fn cr_frame(mut r: CrashRep, addr: int) -> CrashRep {
     let mut n: CrashRep = r;
     push(n.frames, addr);
     return n;
