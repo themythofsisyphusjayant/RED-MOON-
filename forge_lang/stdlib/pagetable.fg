@@ -91,7 +91,7 @@ fn pt_addr_ok(t: PageTable, va: int) -> int {
     return 0;
 }
 
-fn pt_map(t: PageTable, va: int, pa: int, flags: int) -> (int, PageTable) {
+fn pt_map(mut t: PageTable, va: int, pa: int, flags: int) -> (int, PageTable) {
     let vok: int = pt_va_ok(t, va);
     if vok == -1 {
         return (-1, t);
@@ -114,7 +114,7 @@ fn pt_map(t: PageTable, va: int, pa: int, flags: int) -> (int, PageTable) {
     return (0, PageTable { entries: entries, mapped: t.mapped + 1 });
 }
 
-fn pt_unmap(t: PageTable, va: int) -> (int, PageTable) {
+fn pt_unmap(mut t: PageTable, va: int) -> (int, PageTable) {
     let vok: int = pt_va_ok(t, va);
     if vok == -1 {
         return (-1, t);
@@ -131,7 +131,7 @@ fn pt_unmap(t: PageTable, va: int) -> (int, PageTable) {
     return (0, PageTable { entries: entries, mapped: t.mapped - 1 });
 }
 
-fn pt_protect(t: PageTable, va: int, flags: int) -> (int, PageTable) {
+fn pt_protect(mut t: PageTable, va: int, flags: int) -> (int, PageTable) {
     let vok: int = pt_va_ok(t, va);
     if vok == -1 {
         return (-1, t);
