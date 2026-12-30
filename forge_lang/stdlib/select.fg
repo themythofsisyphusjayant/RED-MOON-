@@ -22,7 +22,7 @@ fn sc_new() -> SelChans {
     return SelChans { names: [], vals: [], has: [] };
 }
 
-fn sc_add(c: SelChans, name: str) -> SelChans {
+fn sc_add(mut c: SelChans, name: str) -> SelChans {
     let mut n: SelChans = c;
     push(n.names, name);
     push(n.vals, 0);
@@ -41,7 +41,7 @@ fn sc_find(c: SelChans, name: str) -> int {
     return -1;
 }
 
-fn sc_send(c: SelChans, name: str, v: int) -> SelChans {
+fn sc_send(mut c: SelChans, name: str, v: int) -> SelChans {
     let mut n: SelChans = c;
     let at: int = sc_find(n, name);
     if at < 0 {
@@ -86,7 +86,7 @@ fn sc_value(c: SelChans, name: str) -> int {
     return c.vals[at];
 }
 
-fn sc_recv(c: SelChans, name: str) -> SelChans {
+fn sc_recv(mut c: SelChans, name: str) -> SelChans {
     let mut n: SelChans = c;
     let at: int = sc_find(n, name);
     if at < 0 {
