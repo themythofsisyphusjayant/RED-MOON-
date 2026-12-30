@@ -15,8 +15,8 @@ GUIDE = """\
 Qasida guide -- the rules on one screen (long form: skills/qasida/SKILL.md)
 
 Run/check:  qasida run prog.fg | qasida check prog.fg | qasida fmt prog.fg
-            qasida check --error-format json prog.fg   (all errors, E-codes)
-            qasida check --incremental prog.fg         (cached diagnostics)
+            qasida check --error-format json prog.fg   (all errors, E-codes, hints, suggested_edits)
+            qasida check --incremental|--apply-fixes prog.fg (cached / apply edits, re-check)
             qasida graph --json prog.fg                (contracts/effects/calls)
             qasida signatures result.fg                (stdlib signatures, JSON)
             qasida explain E201                        (what an error code means)

@@ -27,7 +27,7 @@ from .errors import ForgeError
 
 # Bump when diagnostic semantics change so stale disk-cache
 # entries (keyed partly on this) are never served.
-DIAGNOSTICS_VERSION = "1"
+DIAGNOSTICS_VERSION = "2"  # hints/all-sites (30 Dec 2026)
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 _DID_YOU_MEAN_RE = re.compile(r"Did you mean '(" + _IDENT + r")'\?")
@@ -310,6 +310,50 @@ def suggested_fix(error, source):
                         "old": m.group(1), "new": "_" + m.group(1),
                         "kind": "unused-variable"}
         return None
+    if error.code == "E303":
+        # Immutable reassign: insert `mut` at the unique `let`
+        # declaration. Ambiguous (zero or several declarations
+        # of the name, or a parameter) -> no edit, hint only.
+        m = re.search(r"immutable variable '(" + _IDENT + r")'",
+                      error.message)
+        if m:
+            decls = []
+            for ln, text in enumerate(src_lines, 1):
+                d = re.search(r"\blet\s+(" + re.escape(m.group(1))
+                              + r")\b", text)
+                if d:
+                    decls.append((ln, d))
+            if len(decls) == 1:
+                ln, d = decls[0]
+                return {"line": ln, "col": d.start() + 1,
+                        "old": "let", "new": "let mut",
+                        "kind": "immutable-let-mut"}
+        return None
+    if error.code == "E402" and "readonly" in error.message:
+        # Write through a readonly view: name the target from
+        # the error line (xs[i] = v / push(xs, v)), then insert
+        # `mut` at its unique parameter declaration. A `let`
+        # of the same name makes the fix ambiguous -> no edit.
+        target = re.match(r"\s*(?:push\(\s*)?(" + _IDENT + r")\b",
+                          line_text)
+        if target:
+            name = target.group(1)
+            if not re.search(r"\blet\s+(?:mut\s+)?"
+                             + re.escape(name) + r"\b", source):
+                params = []
+                for ln, text in enumerate(src_lines, 1):
+                    for d in re.finditer(
+                            r"(?<![\w.])(mut\s+)?(" + re.escape(name)
+                            + r")\s*:", text):
+                        if re.search(r"\bfn\b.*\(", text):
+                            params.append((ln, d))
+                params = [(ln, d) for ln, d in params if not d.group(1)]
+                if len(params) == 1:
+                    ln, d = params[0]
+                    return {"line": ln, "col": d.start(2) + 1,
+                            "old": name, "new": "mut " + name,
+                            "kind": "readonly-mut-param"}
+        return None
     mean = _DID_YOU_MEAN_RE.search(error.message)
     undef = _UNDEFINED_RE.search(error.message)
     if mean and undef:
@@ -410,9 +454,35 @@ def recover_parse(source, max_errors=10):
     return None, errors
 
 
+def _all_sites(errors, recovery_declared=()):
+    """Every distinct error site, exact duplicates removed.
+
+    Unlike minimize(), repeat uses of one stale name are all
+    kept (a rename refactor reports every stale call site).
+    Undefined-name errors for a name whose declaration line was
+    blanked by recovery are recovery artifacts, not real sites.
+    """
+    out = []
+    seen = set()
+    has_primary = any(
+        not any(m in e.message for m in _CASCADE_MARKERS) for e in errors)
+    for e in sorted(errors, key=lambda e: (e.line or 0, e.col or 0)):
+        exact = (e.line, e.col, e.message)
+        if exact in seen:
+            continue
+        seen.add(exact)
+        if has_primary and any(m in e.message for m in _CASCADE_MARKERS):
+            continue
+        m = _UNDEFINED_RE.search(e.message)
+        if m and m.group(1) in recovery_declared:
+            continue
+        out.append(e)
+    return out
+
+
 def collect_diagnostics(source, require_main=True, mode="safe",
                         target="native", freestanding=False,
-                        max_errors=20):
+                        max_errors=20, all_sites=False):
     """All diagnostics for one source text, minimized.
 
     Returns {"errors": [...], "warnings": [...]} of ForgeError.
@@ -426,12 +496,15 @@ def collect_diagnostics(source, require_main=True, mode="safe",
 
     program, parse_errors = recover_parse(source)
     if program is None:
-        return {"errors": minimize(parse_errors), "warnings": []}
+        errs = (_all_sites(parse_errors) if all_sites
+                else minimize(parse_errors))
+        return {"errors": errs, "warnings": []}
     warnings = collect_warnings(program)
     errors = list(parse_errors)
     errors.extend(comptime_errors(program))
     scratch = source
-    for _ in range(6):
+    recovery_declared = set()
+    for _ in range(12 if all_sites else 6):
         prog, _pe = recover_parse(scratch)
         if prog is None:
             break
@@ -447,18 +520,25 @@ def collect_diagnostics(source, require_main=True, mode="safe",
         blanked = False
         for e in fresh:
             if _recoverable_line(scratch, e.line):
+                decl = re.search(r"\blet\s+(?:mut\s+)?(" + _IDENT
+                                 + r")\b",
+                                 scratch.splitlines()[e.line - 1])
+                if decl:
+                    recovery_declared.add(decl.group(1))
                 scratch = _blank_line(scratch, e.line)
                 blanked = True
         if not blanked or len(errors) >= max_errors:
             break
-    errors = minimize(errors)[:max_errors]
+    errors = (_all_sites(errors, recovery_declared) if all_sites
+              else minimize(errors))[:max_errors]
     return {"errors": errors,
             "warnings": minimize(
                 suppress_explained_warnings(warnings, errors))}
 
 
 def collect_file_diagnostics(path, require_main=True, mode="safe",
-                             target="native", freestanding=False):
+                             target="native", freestanding=False,
+                             all_sites=False):
     """collect_diagnostics for a file, honouring its imports.
 
     Import-free files get full recovery; files with imports go
@@ -471,7 +551,8 @@ def collect_file_diagnostics(path, require_main=True, mode="safe",
     if not _IMPORT_RE.search(source):
         return source, collect_diagnostics(
             source, require_main=require_main, mode=mode,
-            target=target, freestanding=freestanding)
+            target=target, freestanding=freestanding,
+            all_sites=all_sites)
     from .checker import check_multi
     from .compiler import load_program
 
@@ -483,7 +564,7 @@ def collect_file_diagnostics(path, require_main=True, mode="safe",
         program, require_main=require_main, freestanding=freestanding,
         target=target, mode=mode)
     errors = list(errors) + comptime_errors(program)
-    errors = minimize(errors)
+    errors = _all_sites(errors) if all_sites else minimize(errors)
     return source, {"errors": errors,
                     "warnings": minimize(suppress_explained_warnings(
                         collect_warnings(program), errors))}
@@ -579,11 +660,23 @@ def cached_file_diagnostics(path, mode="safe", target="native",
             return json.load(f), True
     except (OSError, ValueError):
         pass
-    _source, result = collect_file_diagnostics(
-        path, mode=mode, target=target, freestanding=freestanding)
+    source, result = collect_file_diagnostics(
+        path, mode=mode, target=target, freestanding=freestanding,
+        all_sites=True)
+
+    def _dicts(diags):
+        out = []
+        for e in diags:
+            d = e.to_dict(path)
+            fix = suggested_fix(e, source)
+            if fix:
+                d["suggested_edits"] = [fix]
+            out.append(d)
+        return out
+
     payload = {
-        "errors": [e.to_dict(path) for e in result["errors"]],
-        "warnings": [e.to_dict(path) for e in result["warnings"]],
+        "errors": _dicts(result["errors"]),
+        "warnings": _dicts(result["warnings"]),
     }
     try:
         os.makedirs(_cache_dir(), exist_ok=True)

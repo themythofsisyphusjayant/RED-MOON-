@@ -140,9 +140,13 @@ def main(argv=None):
             p.add_argument("-Werror", action="store_true",
                            help="treat warnings as errors (implies "
                                 "--warnings)")
-            p.add_argument("--fix", action="store_true",
+            p.add_argument("--fix", "--apply-fixes", action="store_true",
+                           dest="fix",
                            help="apply safe auto-fixes (did-you-mean "
-                                "renames, unused-variable '_') in place")
+                                "renames, unused-variable '_', "
+                                "immutable 'let mut', readonly "
+                                "'mut' parameter) in place, then "
+                                "re-check")
             p.add_argument("--incremental", action="store_true",
                            help="reuse cached diagnostics for an "
                                 "unchanged file (content-hash cache)")
@@ -593,9 +597,10 @@ def _cmd_check_diagnostics(args):
                 print("ok: no errors")
         return 1 if errors or (werror and warnings) else 0
 
+    all_sites = not getattr(args, "minimize", False)
     source, result = collect_file_diagnostics(
         args.file, mode=args.mode, target=args.target,
-        freestanding=args.freestanding)
+        freestanding=args.freestanding, all_sites=all_sites)
     errors, warnings = result["errors"], result["warnings"]
     if getattr(args, "fix", False):
         fixed, applied = apply_fixes(source, errors + warnings)
@@ -605,9 +610,10 @@ def _cmd_check_diagnostics(args):
         if applied:
             with open(args.file, "w", encoding="utf-8") as f:
                 f.write(fixed)
+            print(f"fix: applied {len(applied)} fix(es); re-checking")
             source, result = collect_file_diagnostics(
                 args.file, mode=args.mode, target=args.target,
-                freestanding=args.freestanding)
+                freestanding=args.freestanding, all_sites=all_sites)
             errors, warnings = result["errors"], result["warnings"]
         else:
             print("fix: no safe fixes to apply")
@@ -742,15 +748,54 @@ def _cmd_check(args):
                     args.file, [err.to_dict(args.file)]), indent=2))
                 return 1
             raise
+    # Plain text check (Python path): friendly Elm-style
+    # diagnostics for every error site (snippet + caret + hint),
+    # then the full compile_file pass so codegen-level errors
+    # and dump flags keep their exact behaviour. The hosted
+    # plain-check fast path is untouched (dispatch.py); rich
+    # diagnostics are Python-only, like --error-format json.
+    dump_flags = any(getattr(args, name, False) for name in
+                     ("dump_error_sets", "dump_tail_calls",
+                      "dump_contracts", "dump_effects",
+                      "dump_assurance", "dump_capabilities"))
+    if not dump_flags:
+        from forge_lang.diagnostics import collect_file_diagnostics, format_diagnostic
+        try:
+            source, result = collect_file_diagnostics(
+                args.file, mode=args.mode, target=args.target,
+                freestanding=args.freestanding, all_sites=True)
+        except FileNotFoundError:
+            err = ForgeError(f"file not found: {args.file}", code="E001")
+            print(format_diagnostic(err, "", args.file),
+                  file=sys.stderr)
+            return 1
+        if result["errors"]:
+            for e in result["errors"]:
+                print(format_diagnostic(e, source, args.file),
+                      file=sys.stderr)
+            return 1
     from forge_lang.compiler import compile_file
-    compile_file(args.file, mode=args.mode, freestanding=args.freestanding,
-                 dump_error_sets=args.dump_error_sets,
-                 dump_tail_calls=args.dump_tail_calls,
-                 dump_contracts=args.dump_contracts,
-                 dump_effects=args.dump_effects,
-                 dump_assurance=args.dump_assurance,
-                 dump_capabilities=args.dump_capabilities,
-                 target=args.target)
+    try:
+        compile_file(args.file, mode=args.mode,
+                     freestanding=args.freestanding,
+                     dump_error_sets=args.dump_error_sets,
+                     dump_tail_calls=args.dump_tail_calls,
+                     dump_contracts=args.dump_contracts,
+                     dump_effects=args.dump_effects,
+                     dump_assurance=args.dump_assurance,
+                     dump_capabilities=args.dump_capabilities,
+                     target=args.target)
+    except ForgeError as e:
+        if dump_flags:
+            raise
+        try:
+            with open(args.file, encoding="utf-8") as f:
+                source = f.read()
+        except OSError:
+            source = ""
+        from forge_lang.diagnostics import format_diagnostic
+        print(format_diagnostic(e, source, args.file), file=sys.stderr)
+        return 1
     print("ok: no errors")
     return 0
 

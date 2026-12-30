@@ -54,8 +54,15 @@ _EXPLAIN = {
              "Add the missing arms or a wildcard."),
     "E701": ("target restriction", "The construct is unavailable on this target.",
              "Gate it per-target or use a portable alternative."),
+    "E801": ("compile-time evaluation error",
+             "A constant expression is invalid (division by zero, overflow, bad shift, or out-of-range constant index).",
+             "Fix the constant expression; the value must be computable at compile time."),
     "E901": ("internal error", "The compiler itself failed.",
              "Minimize the program and report it as a bug."),
+    "W001": ("unused variable (warning)", "A let binding is never read.",
+             "Rename it with a leading '_' or use the value; --fix applies the rename."),
+    "W002": ("unused function (warning)", "A function is never called or exported.",
+             "Call it, export it, or remove it."),
 }
 
 

@@ -42,7 +42,10 @@ DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg
                      "emit-big32", "emit-cuda", "emit-wasm", "expand",
                      # Blood steal (26 Dec 2026): guide + signatures are
                      # Python-only tooling in v1, hosted deferred.
-                     "guide", "signatures", "modelcheck", "replay")
+                     "guide", "signatures", "modelcheck", "replay",
+                     # Diagnostics slice (30 Dec 2026): explain is
+                     # Python-only tooling, hosted deferred.
+                     "explain")
 ALL_COMMANDS = CORE_COMMANDS + DEFERRED_COMMANDS
 
 
@@ -125,7 +128,8 @@ def _decide_core_token(cmd, argv, i):
         return ("python", "--error-format (Python-only)"), _flag_value(argv, i)
     # Diagnostics tooling (#346/#349/#350/#359) is Python-only in v1.
     if cmd == "check" and tok in ("-Werror", "--warnings", "--fix",
-                                  "--incremental", "--minimize"):
+                                  "--apply-fixes", "--incremental",
+                                  "--minimize"):
         return ("python", f"{tok} diagnostics (Python-only)"), i + 1
     if _is_ffi_or_blas_flag(cmd, tok):
         return ("python", f"{tok} (FFI/BLAS flag, Python-only)"), i + 1

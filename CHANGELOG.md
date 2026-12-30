@@ -8,6 +8,29 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Diagnostics: every error code now carries a concrete hint
+  (per-code default table in `forge_lang/errors.py`; an explicit
+  site hint or a fix phrase in the message wins), and immutable
+  reassign / readonly write-through classify as E303/E402
+  instead of the generic E301. Plain Python-path `qasida check`
+  renders friendly diagnostics (code, location, snippet, caret,
+  hint) for every error site -- a rename refactor reports all
+  stale sites; `--minimize` keeps the collapsed primary set.
+  `--error-format json` keeps its schema with `hint` always
+  populated and machine-applicable `suggested_edits` for
+  did-you-mean renames, unused variables, immutable `let mut`,
+  and readonly `mut` parameters (ambiguous cases get a hint
+  only, never an edit). `--apply-fixes` (alias of `--fix`)
+  applies only unambiguous edits, reports the count, and
+  re-checks. `qasida explain` now covers every code including
+  E801/W001/W002 and routes to Python in dispatch. Hosted
+  divergence, honestly: the hosted plain-`check` fast path
+  still prints its one-line error (speed path untouched);
+  rich diagnostics are Python-path, reached via
+  `--error-format json`, `--apply-fixes`, `--warnings`, or
+  `--python check`. Regression:
+  `tests/test_diagnostics_hints_v1.py`.
+
 - Selective test running: `qasida test --selective` skips
   standalone tests with an unchanged cached pass (content
   fingerprint over the test, its statically resolved
