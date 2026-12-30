@@ -18,7 +18,7 @@ fn bp_new() -> Bp {
     return Bp { files: [], lines: [], enabled: [] };
 }
 
-fn bp_add(b: Bp, file: str, line: int) -> Bp {
+fn bp_add(mut b: Bp, file: str, line: int) -> Bp {
     let mut m: Bp = b;
     push(m.files, file);
     push(m.lines, line);
@@ -26,7 +26,7 @@ fn bp_add(b: Bp, file: str, line: int) -> Bp {
     return m;
 }
 
-fn bp_set(b: Bp, file: str, line: int, on: bool) -> Bp {
+fn bp_set(mut b: Bp, file: str, line: int, on: bool) -> Bp {
     let mut m: Bp = b;
     let mut i: int = 0;
     while i < len(m.files) {
