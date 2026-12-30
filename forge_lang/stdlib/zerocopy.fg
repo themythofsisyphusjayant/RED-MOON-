@@ -19,13 +19,13 @@ fn zc_new() -> ZcBuf {
     return ZcBuf { data: [], view_offs: [], view_lens: [], copies: 0 };
 }
 
-fn zc_put(b: ZcBuf, val: int) -> ZcBuf {
+fn zc_put(mut b: ZcBuf, val: int) -> ZcBuf {
     let mut n: ZcBuf = b;
     push(n.data, val);
     return n;
 }
 
-fn zc_view(b: ZcBuf, off: int, len: int) -> ZcBuf {
+fn zc_view(mut b: ZcBuf, off: int, len: int) -> ZcBuf {
     let mut n: ZcBuf = b;
     push(n.view_offs, off);
     push(n.view_lens, len);
