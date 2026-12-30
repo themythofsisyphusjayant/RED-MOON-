@@ -8,6 +8,22 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `qasida guide` is now implemented in Qasida
+  (`forge_lang/tools_qasida/guide.fg`, shipped as package data):
+  the one-screen guide text (exactly 70 lines) and the live
+  stdlib module count (`readdir` over `forge_lang/stdlib/`,
+  missing dir counts 0, as before) live in the Qasida program,
+  with byte-exact output parity against the previous Python
+  implementation. `forge_lang/guide.py` shrinks 96 to 29 lines:
+  a thin launcher (the named Python exception, no guide text or
+  logic) that builds/caches the program via the shared
+  bootstrap launcher and returns its stdout; net 67 fewer
+  Python lines. Dispatch and the CLI are unchanged. Parity:
+  `tests/test_guide_qasida_v1.py` (exact-bytes hash with the
+  count normalised, needles, live count, dispatch equality)
+  plus `tests/guide_parity.fg` (Qasida-side) pass, and
+  `tests/test_blood_steals_v1.py` passes unchanged.
+
 - Typed `fails { Variant, ... }` clauses on functions returning
   `Result<T, E>` (E an enum): the declared set must cover the
   checker's inferred error set, so a new failure in a leaf flags

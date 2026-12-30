@@ -1,0 +1,110 @@
+// Parity test for the Qasida guide implementation, in Qasida.
+//
+// Run by tests/test_guide_qasida_v1.py (the minimal harness
+// exception: it builds the guide program and this test, then
+// pins the exact guide bytes by hash).
+//
+// Args: <guide-binary> <stdlib-dir> <tmp-dir>
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn count_char(s: str, c: str) -> int {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        if substr(s, i, 1) == c { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) < 3 {
+        eprintln("usage: guide_parity <guide-bin> <stdlib> <tmp>");
+        return 2;
+    }
+    let guide_bin: str = argv[0];
+    let stdlib: str = argv[1];
+    let tmp: str = argv[2];
+    let mut fails: int = 0;
+
+    let out_path: str = tmp + "/guide.txt";
+    let rc: int = run_command(guide_bin + " --stdlib " + stdlib
+                              + " > " + out_path);
+    let out: str = read_file(out_path);
+    fails = fails + check("guide exit 0", rc == 0);
+    fails = fails + check("guide exactly 70 lines",
+                          count_char(out, "\n") == 70);
+    fails = fails + check("guide first line", starts_with(out,
+        "Qasida guide -- the rules on one screen"));
+    fails = fails + check("guide last line", ends_with(out,
+        "invent no syntax.\n"));
+    fails = fails + check("guide names No null",
+                          contains(out, "No null"));
+    fails = fails + check("guide names Immutable",
+                          contains(out, "Immutable by default"));
+    fails = fails + check("guide names requires",
+                          contains(out, "requires"));
+    fails = fails + check("guide names capabilities",
+                          contains(out, "capabilities"));
+    fails = fails + check("guide names signatures",
+                          contains(out, "signatures"));
+    fails = fails + check("guide names srcgen",
+                          contains(out, "srcgen"));
+    fails = fails + check("guide names never validate",
+                          contains(out, "never validate"));
+    fails = fails + check("guide names [bool]",
+                          contains(out, "[bool]"));
+    fails = fails + check("guide names 0..n",
+                          contains(out, "0..n"));
+    fails = fails + check("guide names range(n)",
+                          contains(out, "range(n)"));
+    fails = fails + check("guide names materializes",
+                          contains(out, "materializes"));
+    fails = fails + check("guide counts stdlib modules",
+                          contains(out, " modules in "
+                                   + "forge_lang/stdlib/)"));
+    fails = fails + check("guide count is live, not zero",
+                          !contains(out, "(0 modules"));
+
+    // Missing stdlib dir counts as 0, like the old Python.
+    let miss_path: str = tmp + "/guide-missing.txt";
+    let rc2: int = run_command(guide_bin + " --stdlib "
+                               + tmp + "/no-such-dir > "
+                               + miss_path);
+    let miss: str = read_file(miss_path);
+    fails = fails + check("missing stdlib exit 0", rc2 == 0);
+    fails = fails + check("missing stdlib counts 0",
+                          contains(miss, "(0 modules"));
+    fails = fails + check("missing stdlib still 70 lines",
+                          count_char(miss, "\n") == 70);
+
+    // Unknown internal argv is a usage error.
+    let rc3: int = run_command(guide_bin + " --bogus > "
+                               + tmp + "/guide-bogus.txt");
+    fails = fails + check("bogus argv exit 2", rc3 == 2);
+
+    if fails == 0 {
+        println("guide_parity: all passed");
+        return 0;
+    }
+    println("guide_parity: failures above");
+    return 1;
+}

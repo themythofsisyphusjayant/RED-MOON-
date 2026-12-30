@@ -1,0 +1,134 @@
+// qasida guide: the language rules on one screen, in Qasida.
+//
+// This program is the implementation behind `qasida guide`
+// (Blood steal, 26 Dec 2026: Blood ships a `blood guide`
+// command that prints the language rules on one screen so a
+// human or an agent can load the whole surface without
+// reading a book; Qasida's long form is skills/qasida/SKILL.md,
+// docs/TOUR.md, docs/BOOK.md). The Python side
+// (forge_lang/guide.py) is only a launcher: it builds and
+// caches this file via the shared bootstrap launcher and
+// forwards the stdlib path. The guide text (exactly 70 lines,
+// pinned by tests/test_blood_steals_v1.py needles and
+// tests/test_guide_qasida_v1.py byte parity) and the live
+// stdlib module count live here.
+//
+// Internal argv (from the launcher):
+//   guide --stdlib DIR
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+fn stdlib_count(stdlib: str) -> int {
+    if !is_dir(stdlib) { return 0; }
+    let names: [str] = readdir(stdlib);
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i < len(names) {
+        if ends_with(names[i], ".fg") { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn guide_text(stdlib: str) -> str {
+    let mut out: str = "";
+    out = out + "Qasida guide -- the rules on one screen (long form: skills/qasida/SKILL.md)\n";
+    out = out + "\n";
+    out = out + "Run/check:  qasida run prog.fg | qasida check prog.fg | qasida fmt prog.fg\n";
+    out = out + "            qasida check --error-format json prog.fg   (all errors, E-codes, hints, suggested_edits)\n";
+    out = out + "            qasida check --incremental|--apply-fixes prog.fg; qasida daemon (warm JSON-lines checks)\n";
+    out = out + "            qasida graph --json prog.fg                (contracts/effects/calls)\n";
+    out = out + "            qasida signatures result.fg | qasida explain E201 | qasida lint prog.fg [--json] [--fix] [--allow W005] [--lib] (W001-W006)\n";
+    out = out + "            qasida test --selective [--changed P ...]  (skip unchanged passes)\n";
+    out = out + "            qasida test prog.fg [--json] [--replay T]  (test_*/prop_*; shrink+cache)\n";
+    out = out + "            --python first = Python compiler; default = hosted (self-hosted).\n";
+    out = out + "\n";
+    out = out + "Core:       fn main() -> int { ... return 0; }  Semicolons required.\n";
+    out = out + "            No null, no implicit conversion (write `1 as float`).\n";
+    out = out + "            Immutable by default: `let` and parameters cannot be\n";
+    out = out + "            reassigned; copy into `let mut` to change a value.\n";
+    out = out + "            Conditions must be bool; no truthiness. && / || short-circuit.\n";
+    out = out + "            int is 64-bit, `/` truncates, `%` is int-only.\n";
+    out = out + "            Strings: == compares contents, no `<` (use str_compare),\n";
+    out = out + "            s[i] is a 1-char string, strings are immutable.\n";
+    out = out + "            println(a, b) space-separates; arrays/structs cannot print.\n";
+    out = out + "            No int-to-string builtin: println(\"n =\", 3), not \"n=\" + 3.\n";
+    out = out + "            Empty array literal needs a type: let mut xs: [int] = [];\n";
+    out = out + "            push(xs, v) is copy-on-write; xs[i] = v is shared.\n";
+    out = out + "            Value builtins are expressions: let ok: bool = write_file(p, t);\n";
+    out = out + "            assert(cond, \"message\") -- message required. fail(\"msg\") exits 1.\n";
+    out = out + "            Safe mode (default) checks arithmetic/bounds/contracts;\n";
+    out = out + "            --mode fast trusts promises, never validate in fast first.\n";
+    out = out + "\n";
+    out = out + "Perf:       Flag arrays are [bool], not [int]: one byte per flag\n";
+    out = out + "            instead of eight (5M sieve = 5 MB, cache-resident).\n";
+    out = out + "            let mut seen: [bool] = []; push(seen, true); seen[i] = false;\n";
+    out = out + "            `for i in 0..n` is lazy; range(n) materializes [int] 0..n-1\n";
+    out = out + "            -- use it to pre-size: let mut xs: [int] = range(n);\n";
+    out = out + "            then xs[i] = v in place instead of n push() calls.\n";
+    out = out + "\n";
+    out = out + "Types:      int float bool str [T] structs enums generics fn f<T>(...)\n";
+    out = out + "            struct Point { x: int; y: int; }  Point { x: 3, y: 4 }\n";
+    out = out + "            impl Point { fn norm2(p: Point) -> int { ... } }\n";
+    out = out + "            enum Shape { Circle(int), Dot } + match (cover every variant).\n";
+    out = out + "            Absence/errors: Option<T> / Result<T, E>, `expr?` propagates.\n";
+    out = out + "            Overloading, extension/operator methods, trait defaults,\n";
+    out = out + "            struct embedding exist; exact-match, ambiguity is an error.\n";
+    out = out + "\n";
+    out = out + "Promises:   requires = caller's promise, ensures = callee's promise about\n";
+    out = out + "            `result`; effect total|never_panics|unconfined; capabilities\n";
+    out = out + "            clock|console|file|machine|net|process; fails { Variant, ... }\n";
+    out = out + "            on Result<T, E> (declared set must cover the inferred error\n";
+    out = out + "            set); assurance checked|contracted|proved. Clause order pinned:\n";
+    out = out + "            requires, ensures, effect, capabilities, fails, assurance.\n";
+    out = out + "            Declaring stronger than inferred is an error naming the\n";
+    out = out + "            witness. Dump: check --dump-contracts/-effects/-capabilities/\n";
+    out = out + "            -assurance; --capability-diff OLD NEW; --untrusted.\n";
+    out = out + "Concurrency: scope { spawn worker(arg); } joins tasks at `}` (worker:\n";
+    out = out + "            void, 0/1 int arg). Shared state = int handles: atomic_new/\n";
+    out = out + "            load/store/fetch_add/cas/free; bounded chan_new/send/recv\n";
+    out = out + "            (blocking), try_send/try_recv ([v] or []), close/len/free;\n";
+    out = out + "            free after join. Replay: det_gate_begin(seed, parties) +\n";
+    out = out + "            det_yield(id)-bracketed chunks + det_gate_end().\n";
+    out = out + "\n";
+    out = out + "Stdlib:     import \"result.fg\";  (";
+    out = out + itoa(stdlib_count(stdlib));
+    out = out + " modules in forge_lang/stdlib/)\n";
+    out = out + "            Before writing a helper, check `qasida signatures <module>`\n";
+    out = out + "            or specs/stdlib.md. Derive: import \"srcgen.fg\";\n";
+    out = out + "            sg_derive_all_text -> Name_to_json/from_json (Result, named\n";
+    out = out + "            errors, nested/array), eq/debug, try_from_cli (strict).\n";
+    out = out + "            JSON: json.fg json_get_num/int/str/bool (+ *_path) ->\n";
+    out = out + "            Result<T, str>, named errors; json_get deprecated.\n";
+    out = out + "Limits:     contracts/effects/assurance are top-level-only in v1;\n";
+    out = out + "            big32/WASM/CUDA reject some features by name; hosted stdlib\n";
+    out = out + "            imports resolve relative to cwd (repo root or --python).\n";
+    out = out + "            Missing feature: say so, name the limit, invent no syntax.\n";
+    return out;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut stdlib: str = "";
+    let mut i: int = 0;
+    while i < len(argv) {
+        if argv[i] == "--stdlib" && i + 1 < len(argv) {
+            stdlib = argv[i + 1];
+            i = i + 2;
+        } else {
+            eprintln("usage: guide --stdlib DIR");
+            return 2;
+        }
+    }
+    print(guide_text(stdlib));
+    return 0;
+}
