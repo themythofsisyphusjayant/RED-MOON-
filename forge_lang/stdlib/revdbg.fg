@@ -19,7 +19,7 @@ fn rd_new() -> RevTrace {
     return RevTrace { vars: [], vals: [], pos: -1 };
 }
 
-fn rd_record(t: RevTrace, var: str, val: int) -> RevTrace {
+fn rd_record(mut t: RevTrace, var: str, val: int) -> RevTrace {
     let mut n: RevTrace = t;
     push(n.vars, var);
     push(n.vals, val);
@@ -27,14 +27,14 @@ fn rd_record(t: RevTrace, var: str, val: int) -> RevTrace {
     return n;
 }
 
-fn rd_step_back(t: RevTrace) -> RevTrace {
+fn rd_step_back(mut t: RevTrace) -> RevTrace {
     if t.pos <= 0 {
         return RevTrace { vars: t.vars, vals: t.vals, pos: 0 };
     }
     return RevTrace { vars: t.vars, vals: t.vals, pos: t.pos - 1 };
 }
 
-fn rd_step_fwd(t: RevTrace) -> RevTrace {
+fn rd_step_fwd(mut t: RevTrace) -> RevTrace {
     if t.pos >= len(t.vars) - 1 {
         return RevTrace { vars: t.vars, vals: t.vals, pos: len(t.vars) - 1 };
     }
