@@ -35,7 +35,7 @@ fn rt_now_us() -> int {
     return clock_micros();
 }
 
-fn rt_schedule(ts: RTimers, name: str, due_us: int) -> RTimers {
+fn rt_schedule(mut ts: RTimers, name: str, due_us: int) -> RTimers {
     let mut n: RTimers = ts;
     push(n.timers, RTimer { name: name, due_us: due_us, fired: false, cancelled: false });
     return n;
