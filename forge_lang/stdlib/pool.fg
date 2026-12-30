@@ -25,7 +25,7 @@ fn pool_new(cap: int) -> Pool {
     return p;
 }
 
-fn pool_alloc(p: Pool) -> (int, Pool) {
+fn pool_alloc(mut p: Pool) -> (int, Pool) {
     let mut m = p;
     if m.free_top <= 0 {
         return (-1, m);
@@ -36,7 +36,7 @@ fn pool_alloc(p: Pool) -> (int, Pool) {
     return (slot, m);
 }
 
-fn pool_free(p: Pool, slot: int) -> (bool, Pool) {
+fn pool_free(mut p: Pool, slot: int) -> (bool, Pool) {
     let mut m = p;
     if slot < 0 {
         return (false, m);
@@ -67,7 +67,7 @@ fn pool_get(p: Pool, slot: int) -> (bool, int) {
     return (true, p.slots[slot]);
 }
 
-fn pool_set(p: Pool, slot: int, val: int) -> (bool, Pool) {
+fn pool_set(mut p: Pool, slot: int, val: int) -> (bool, Pool) {
     let mut m = p;
     if slot < 0 {
         return (false, m);
@@ -98,7 +98,7 @@ fn pool_full(p: Pool) -> bool {
     return p.free_top == 0;
 }
 
-fn pool_reset(p: Pool) -> Pool {
+fn pool_reset(mut p: Pool) -> Pool {
     let mut m = p;
     let mut i = 0;
     while i < m.cap {
