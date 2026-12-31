@@ -8,6 +8,25 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Perf: counted push-loop idiom recognition in both
+  compilers. The natural array-building loop
+  (`let mut xs: [int] = []; let mut i: int = 0;
+  while i <= n { push(xs, v); i = i + 1; }`, and the
+  `i < n` / counter-dependent-value / multi-array
+  spellings) over a fresh `[int]`/`[float]`/`[bool]`
+  now lowers to one `fill()` allocation instead of
+  per-element push (capacity/refcount/weak-table
+  checks plus geometric realloc copying); invariant
+  values fill directly, counter-dependent values
+  store by index into the pre-sized buffer. Final
+  counter value, empty-range behaviour, safe-mode
+  overflow/OOB traps and per-iteration value traps
+  are preserved; shapes outside the idiom (calls,
+  shared arrays, `[str]`/struct elements) keep the
+  push loop. `fill` for non-zero 8-byte elements now
+  seeds one element and doubles with `memcpy`.
+
+
 - The failing-originals fix batch test files are now Qasida-only
   (batch 28): 6 more tests (tour_snippets_v1, 18/18 TOUR
   snippets run, already passing at the base head; variadic_v1,

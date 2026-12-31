@@ -3436,7 +3436,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         self._shadow_stack.append(set(shadow_names))
         self._ret_declared_stack.append(False)
         try:
-            for stmt in block.stmts:
+            for _pf_idx, stmt in enumerate(block.stmts):
                 if self.debug and self.current_file:
                     line = getattr(stmt, "line", None)
                     if line:
@@ -3452,7 +3452,15 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                         # next frame (and the failing frame shows
                         # the failing statement's line).
                         self.emit(f"forge_bt_setline({line});")
-                self.gen_stmt(stmt, ret_type)
+                # Push-loop idiom (codegen_stmt._pushfill_match):
+                # the preceding lets were emitted normally; a
+                # recognised counted push loop lowers to fill().
+                _pf = (self._pushfill_match(block.stmts, _pf_idx)
+                       if type(stmt).__name__ == "While" else None)
+                if _pf is not None:
+                    self._gen_pushfill(_pf, stmt)
+                else:
+                    self.gen_stmt(stmt, ret_type)
         finally:
             self._shadow_stack.pop()
             self._ret_declared_stack.pop()

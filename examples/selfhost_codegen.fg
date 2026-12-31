@@ -12272,6 +12272,317 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
     return g;
 }
 
+
+// Push-loop idiom recognition (perf slice, 1 Jan 2027; mirror
+// of codegen_stmt.py _pushfill_*): the counted loop building a
+// fresh scalar array element by element lowers to one fill()
+// allocation -- invariant values fill directly, counter-
+// dependent values fill with zeros and store by index into the
+// pre-sized buffer. The lets immediately before the loop are
+// emitted normally first (fresh, unshared, weak-free by
+// construction); anything outside the shape keeps the ordinary
+// push loop. Emission is byte-identical to the Python
+// compiler's.
+struct CGPushFill {
+    ok: bool;
+    counter: str;
+    inclusive: bool;
+    bound: Node;
+    names: [str];
+    elems: [str];
+    values: [Node];
+    varying: [bool];
+}
+
+// (pure, uses_counter) packed as 0/1/2: 0 = impure or mentions
+// a target, 1 = pure, 2 = pure and mentions the counter.
+fn cg_pushfill_scan(mut e: Node, targets: [str], counter: str) -> int {
+    if e.kind == 25 || e.kind == 26 || e.kind == 28 {
+        return 1;
+    }
+    if e.kind == 34 {
+        let mut i: int = 0;
+        while i < len(targets) {
+            if e.name == targets[i] {
+                return 0;
+            }
+            i = i + 1;
+        }
+        if e.name == counter {
+            return 2;
+        }
+        return 1;
+    }
+    if e.kind == 40 {
+        // Operator-method stamps live in label on BinOp nodes;
+        // a stamped node is a call, not arithmetic.
+        if e.label != "" {
+            return 0;
+        }
+        let l: int = cg_pushfill_scan(e.kids[0], targets, counter);
+        let r: int = cg_pushfill_scan(e.kids[1], targets, counter);
+        if l == 0 || r == 0 {
+            return 0;
+        }
+        if l == 2 || r == 2 {
+            return 2;
+        }
+        return 1;
+    }
+    if e.kind == 41 {
+        if e.label != "" {
+            return 0;
+        }
+        return cg_pushfill_scan(e.kids[0], targets, counter);
+    }
+    if e.kind == 39 {
+        return cg_pushfill_scan(e.kids[0], targets, counter);
+    }
+    if e.kind == 36 {
+        let b: int = cg_pushfill_scan(e.kids[0], targets, counter);
+        let ix: int = cg_pushfill_scan(e.kids[1], targets, counter);
+        if b == 0 || ix == 0 {
+            return 0;
+        }
+        if b == 2 || ix == 2 {
+            return 2;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+fn cg_pushfill_none() -> CGPushFill {
+    return CGPushFill { ok: false, counter: "", inclusive: false, bound: new_node(25, 0, 0), names: [], elems: [], values: [], varying: [] };
+}
+
+fn cg_pushfill_match(mut blk: Node, idx: int) -> CGPushFill {
+    let mut st: Node = blk.kids[idx];
+    if st.kind != 15 || st.label != "" {
+        return cg_pushfill_none();
+    }
+    // Loopproof guards/hoists ride in sval, ivdep in has_nul:
+    // a tagged loop keeps the ordinary lowering.
+    if st.sval != "" || st.has_nul {
+        return cg_pushfill_none();
+    }
+    let mut cond: Node = st.kids[0];
+    if cond.kind != 40 || (cond.name != "<" && cond.name != "<=") || cond.label != "" {
+        return cg_pushfill_none();
+    }
+    if cond.kids[0].kind != 34 {
+        return cg_pushfill_none();
+    }
+    let counter: str = cond.kids[0].name;
+    let mut body: Node = st.kids[1];
+    if body.kind != 9 || len(body.kids) < 2 {
+        return cg_pushfill_none();
+    }
+    let mut inc: Node = body.kids[len(body.kids) - 1];
+    if inc.kind != 11 || inc.name != counter {
+        return cg_pushfill_none();
+    }
+    let mut ince: Node = inc.kids[0];
+    if ince.kind != 40 || ince.name != "+" || ince.kids[0].kind != 34 || ince.kids[0].name != counter || ince.kids[1].kind != 25 || ince.kids[1].ival != 1 {
+        return cg_pushfill_none();
+    }
+    let mut names: [str] = [];
+    let mut values: [Node] = [];
+    let mut bi: int = 0;
+    while bi < len(body.kids) - 1 {
+        let mut s: Node = body.kids[bi];
+        if s.kind != 24 {
+            return cg_pushfill_none();
+        }
+        let mut call: Node = s.kids[0];
+        if call.kind != 35 || call.name != "push" || len(call.kids) != 2 || call.kids[0].kind != 34 {
+            return cg_pushfill_none();
+        }
+        push(names, call.kids[0].name);
+        push(values, call.kids[1]);
+        bi = bi + 1;
+    }
+    let mut ni: int = 0;
+    while ni < len(names) {
+        if names[ni] == counter {
+            return cg_pushfill_none();
+        }
+        let mut nj: int = ni + 1;
+        while nj < len(names) {
+            if names[ni] == names[nj] {
+                return cg_pushfill_none();
+            }
+            nj = nj + 1;
+        }
+        ni = ni + 1;
+    }
+    // Walk back over the immediately preceding lets.
+    let mut found_names: [str] = [];
+    let mut found_elems: [str] = [];
+    let mut j: int = idx - 1;
+    let mut walking: bool = true;
+    while walking && j >= 0 {
+        let mut letn: Node = blk.kids[j];
+        if letn.kind != 10 || !letn.bval {
+            walking = false;
+        } else {
+            let mut dup: bool = false;
+            let mut fi: int = 0;
+            while fi < len(found_names) {
+                if found_names[fi] == letn.name {
+                    dup = true;
+                }
+                fi = fi + 1;
+            }
+            if dup {
+                walking = false;
+            } else {
+                let mut is_target: bool = false;
+                let mut ti: int = 0;
+                while ti < len(names) {
+                    if names[ti] == letn.name {
+                        is_target = true;
+                    }
+                    ti = ti + 1;
+                }
+                if is_target && (letn.sval == "[int]" || letn.sval == "[float]" || letn.sval == "[bool]") && letn.kids[0].kind == 29 && len(letn.kids[0].kids) == 0 {
+                    push(found_names, letn.name);
+                    push(found_elems, substr(letn.sval, 1, len(letn.sval) - 2));
+                    j = j - 1;
+                } else if letn.name == counter && (letn.sval == "" || letn.sval == "int") && letn.kids[0].kind == 25 && letn.kids[0].ival == 0 {
+                    push(found_names, letn.name);
+                    push(found_elems, "int");
+                    j = j - 1;
+                } else {
+                    walking = false;
+                }
+            }
+        }
+    }
+    if len(found_names) != len(names) + 1 {
+        return cg_pushfill_none();
+    }
+    let mut elems: [str] = [];
+    let mut ei: int = 0;
+    while ei < len(names) {
+        let mut elem: str = "";
+        let mut fi2: int = 0;
+        while fi2 < len(found_names) {
+            if found_names[fi2] == names[ei] {
+                elem = found_elems[fi2];
+            }
+            fi2 = fi2 + 1;
+        }
+        if elem == "" {
+            return cg_pushfill_none();
+        }
+        push(elems, elem);
+        ei = ei + 1;
+    }
+    let mut counter_found: bool = false;
+    let mut fi3: int = 0;
+    while fi3 < len(found_names) {
+        if found_names[fi3] == counter {
+            counter_found = true;
+        }
+        fi3 = fi3 + 1;
+    }
+    if !counter_found {
+        return cg_pushfill_none();
+    }
+    if cg_pushfill_scan(cond.kids[1], names, counter) != 1 {
+        return cg_pushfill_none();
+    }
+    let mut varying: [bool] = [];
+    let mut vi: int = 0;
+    while vi < len(values) {
+        let scan: int = cg_pushfill_scan(values[vi], names, counter);
+        if scan == 0 {
+            return cg_pushfill_none();
+        }
+        push(varying, scan == 2);
+        vi = vi + 1;
+    }
+    return CGPushFill { ok: true, counter: counter, inclusive: cond.name == "<=", bound: cond.kids[1], names: names, elems: elems, values: values, varying: varying };
+}
+
+fn cg_gen_pushfill(mut g0: HCodegen, mut m: CGPushFill, line: int) -> HCodegen {
+    let mut g: HCodegen = g0;
+    g = cg_cache_clear(g);
+    g = cg_facts_clear(g);
+    let n: int = g.assign_counter;
+    g.assign_counter = g.assign_counter + 1;
+    let cnt: str = "__forge_pushfill" + qasida_itoa(n);
+    let bnd: str = cnt + "_b";
+    g = cg_emit(g, "{");
+    g.indent = g.indent + 1;
+    let bout: CGExpr = cg_gen_expr(g, m.bound);
+    g = bout.g;
+    g = cg_emit(g, "long long " + bnd + " = " + bout.code + ";");
+    if m.inclusive {
+        let mut plus: str = "(" + bnd + " + 1LL)";
+        if !g.no_overflow_checks {
+            plus = "forge_add_loc(" + bnd + ", 1LL" + cg_trap_loc_args(g, line) + ")";
+        }
+        g = cg_emit(g, "long long " + cnt + " = " + bnd + " < 0LL ? 0LL : " + plus + ";");
+    } else {
+        g = cg_emit(g, "long long " + cnt + " = " + bnd + " > 0LL ? " + bnd + " : 0LL;");
+    }
+    let mut i: int = 0;
+    while i < len(m.names) {
+        let mut zero: str = "0LL";
+        if m.elems[i] == "float" {
+            zero = "0.0";
+        }
+        if m.elems[i] == "bool" {
+            zero = "false";
+        }
+        if m.varying[i] {
+            g = cg_emit(g, "forge_" + m.elems[i] + "_array_free(" + m.names[i] + ");");
+            g = cg_emit(g, m.names[i] + " = forge_fill_" + m.elems[i] + "(" + cnt + ", " + zero + ");");
+        } else {
+            g = cg_emit(g, "if (" + cnt + " > 0LL) {");
+            g.indent = g.indent + 1;
+            g = cg_emit(g, "forge_" + m.elems[i] + "_array_free(" + m.names[i] + ");");
+            let vout: CGExpr = cg_gen_expr(g, m.values[i]);
+            g = vout.g;
+            g = cg_emit(g, m.names[i] + " = forge_fill_" + m.elems[i] + "(" + cnt + ", " + vout.code + ");");
+            g.indent = g.indent - 1;
+            g = cg_emit(g, "}");
+        }
+        i = i + 1;
+    }
+    let mut any_varying: bool = false;
+    let mut ai: int = 0;
+    while ai < len(m.varying) {
+        if m.varying[ai] {
+            any_varying = true;
+        }
+        ai = ai + 1;
+    }
+    if any_varying {
+        g = cg_emit(g, "for (" + m.counter + " = 0LL; " + m.counter + " < " + cnt + "; " + m.counter + "++) {");
+        g.indent = g.indent + 1;
+        let mut si: int = 0;
+        while si < len(m.names) {
+            if m.varying[si] {
+                let sout: CGExpr = cg_gen_expr(g, m.values[si]);
+                g = sout.g;
+                g = cg_emit(g, m.names[si] + ".data[" + m.counter + "] = " + sout.code + ";");
+            }
+            si = si + 1;
+        }
+        g.indent = g.indent - 1;
+        g = cg_emit(g, "}");
+    } else {
+        g = cg_emit(g, m.counter + " = " + cnt + ";");
+    }
+    g.indent = g.indent - 1;
+    g = cg_emit(g, "}");
+    g = cg_facts_clear(g);
+    return g;
+}
+
 fn cg_gen_block(mut g0: HCodegen, mut blk: Node, ret_type: str) -> HCodegen {
     let mut g: HCodegen = g0;
     // Every block gets its own shadow frame (Top-500 #101): a Let
@@ -12306,7 +12617,15 @@ fn cg_gen_block(mut g0: HCodegen, mut blk: Node, ret_type: str) -> HCodegen {
                 g = cg_emit(g, "forge_bt_setline(" + qasida_itoa(ln) + ");");
             }
         }
-        g = cg_gen_stmt(g, blk.kids[i], ret_type);
+        // Push-loop idiom (cg_pushfill_match): preceding lets
+        // were emitted normally; a recognised counted push
+        // loop lowers to fill().
+        let pf: CGPushFill = cg_pushfill_match(blk, i);
+        if pf.ok {
+            g = cg_gen_pushfill(g, pf, blk.kids[i].line);
+        } else {
+            g = cg_gen_stmt(g, blk.kids[i], ret_type);
+        }
         i = i + 1;
     }
     g = cg_shadow_pop(g);

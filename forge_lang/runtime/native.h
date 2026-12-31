@@ -1210,15 +1210,31 @@ FORGE_ARRAY_HELPERS(char *, ForgeStrArray, forge_str, forge_copy_str(a->data[i])
    allocation -- the sieve/DP-table constructor the push loop
    cannot be (push pays a bounds/refcount check and geometric
    realloc copying per element). Zero values go through calloc
-   so the kernel/memset does the work. Negative n traps in both
-   modes (an explicit size request, unlike range's clamp). */
+   so the kernel/memset does the work. Non-zero 8-byte values
+   seed one element then double with memcpy (perf slice,
+   1 Jan 2027): glibc memcpy runs at full vector width with
+   non-temporal stores on large buffers, where the scalar
+   store loop it replaces was bound by store-port throughput
+   on the 40 MB sieve table. Negative n traps in both modes
+   (an explicit size request, unlike range's clamp). */
+#define FORGE_FILL8(data, n, v) do { \
+    if (n > 0) { \
+        (data)[0] = (v); \
+        long long _done = 1; \
+        while (_done < (n)) { \
+            long long _chunk = _done < (n) - _done ? _done : (n) - _done; \
+            memcpy((data) + _done, (data), sizeof(*(data)) * (size_t)_chunk); \
+            _done += _chunk; \
+        } \
+    } \
+} while (0)
 static ForgeIntArray forge_fill_int(long long n, long long v) {
     if (FORGE_UNLIKELY(n < 0)) forge_fail("fill: negative size", FORGE_FAIL_BOUNDS);
     ForgeIntArray a; a.len = n; a.cap = n; a.ref = forge_arr_ref_new();
     a.data = n ? (long long *)(v == 0 ? calloc((size_t)n, sizeof(long long))
                                       : malloc(sizeof(long long) * (size_t)n)) : NULL;
     if (n && !a.data) forge_fail("out of memory", FORGE_FAIL_OOM);
-    if (v != 0) for (long long i = 0; i < n; i++) a.data[i] = v;
+    if (v != 0) FORGE_FILL8(a.data, n, v);
     return a;
 }
 static ForgeFloatArray forge_fill_float(long long n, double v) {
@@ -1227,7 +1243,7 @@ static ForgeFloatArray forge_fill_float(long long n, double v) {
     a.data = n ? (double *)(v == 0.0 ? calloc((size_t)n, sizeof(double))
                                      : malloc(sizeof(double) * (size_t)n)) : NULL;
     if (n && !a.data) forge_fail("out of memory", FORGE_FAIL_OOM);
-    if (v != 0.0) for (long long i = 0; i < n; i++) a.data[i] = v;
+    if (v != 0.0) FORGE_FILL8(a.data, n, v);
     return a;
 }
 static ForgeBoolArray forge_fill_bool(long long n, bool v) {

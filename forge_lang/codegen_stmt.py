@@ -1601,6 +1601,179 @@ class CodegenStmtMixin:
             self.emit(f'fprintf(stderr, "%s\\n", {code});')
 
 
+    # Push-loop idiom recognition (perf slice, 1 Jan 2027): the
+    # counted loop that builds a fresh scalar array element by
+    # element --
+    #   let mut xs: [int] = []; let mut i: int = 0;
+    #   while i <= n { push(xs, v); i = i + 1; }
+    # -- pays per element a capacity compare, a refcount atomic
+    # load, a weak-table liveness load and a checked increment
+    # (profiled ~14 instructions/element on the frozen sieve),
+    # plus geometric realloc copying. The shape is recognised
+    # in gen_block (the lets are emitted normally first, so the
+    # arrays are fresh, unshared and weak-free by construction)
+    # and lowered to one fill() allocation: an invariant value
+    # fills directly (memset / doubling memcpy in the runtime),
+    # a value mentioning the counter fills with zeros and the
+    # loop becomes plain index stores into the pre-sized
+    # buffer. Semantics preserved exactly: the final counter
+    # value equals the element count in both spellings, a
+    # non-positive count leaves the empty array untouched (the
+    # invariant value is not evaluated, as in the loop), the
+    # inclusive count's +1 is overflow-checked in safe mode,
+    # and per-iteration value traps fire in the same order.
+    # Anything outside the shape (calls, shared/aliased arrays,
+    # [str]/struct elements, labels, loopproof guards) keeps
+    # the ordinary push loop. The hosted compiler mirrors this
+    # emission byte-for-byte (cg_pushfill_* in
+    # examples/selfhost_codegen.fg).
+    def _pushfill_scan(self, expr, targets, counter):
+        """(pure, uses_counter): pure = literals, vars, arithmetic,
+        casts and indexing only -- no calls, no operator-method
+        stamps, and no mention of a target array (its length and
+        contents change across the original loop)."""
+        if isinstance(expr, (A.IntLit, A.FloatLit, A.BoolLit)):
+            return (True, False)
+        if isinstance(expr, A.Var):
+            if expr.name in targets:
+                return (False, False)
+            return (True, expr.name == counter)
+        if isinstance(expr, A.BinOp) and not getattr(expr, "resolved", None):
+            lok, lu = self._pushfill_scan(expr.left, targets, counter)
+            rok, ru = self._pushfill_scan(expr.right, targets, counter)
+            return (lok and rok, lu or ru)
+        if isinstance(expr, A.UnaryOp) and not getattr(expr, "resolved", None):
+            return self._pushfill_scan(expr.expr, targets, counter)
+        if isinstance(expr, A.Cast):
+            return self._pushfill_scan(expr.expr, targets, counter)
+        if isinstance(expr, A.Index):
+            bok, bu = self._pushfill_scan(expr.base, targets, counter)
+            iok, iu = self._pushfill_scan(expr.index, targets, counter)
+            return (bok and iok, bu or iu)
+        return (False, False)
+
+    def _pushfill_match(self, stmts, idx):
+        """Match the push-loop idiom ending at stmts[idx] (a While);
+        the array/counter lets must immediately precede it.
+        Returns (counter, inclusive, bound, pushes) where pushes
+        is [(name, elem, value, varying)], or None."""
+        stmt = stmts[idx]
+        if not isinstance(stmt, A.While) or getattr(stmt, "label", None):
+            return None
+        if getattr(stmt, "has_walrus", False):
+            return None
+        if (id(stmt) in self._fix1_guards or id(stmt) in self._hoists
+                or id(stmt) in self._ivdep_loops):
+            return None
+        cond = stmt.cond
+        if not (isinstance(cond, A.BinOp) and cond.op in ("<", "<=")
+                and isinstance(cond.left, A.Var)
+                and not getattr(cond, "resolved", None)):
+            return None
+        counter = cond.left.name
+        body = stmt.body.stmts if isinstance(stmt.body, A.Block) else []
+        if len(body) < 2:
+            return None
+        inc = body[-1]
+        if not (isinstance(inc, A.Assign) and inc.name == counter
+                and isinstance(inc.expr, A.BinOp) and inc.expr.op == "+"
+                and isinstance(inc.expr.left, A.Var)
+                and inc.expr.left.name == counter
+                and isinstance(inc.expr.right, A.IntLit)
+                and inc.expr.right.value == 1):
+            return None
+        pushes = []
+        for s in body[:-1]:
+            if not (isinstance(s, A.ExprStmt) and isinstance(s.expr, A.Call)
+                    and s.expr.name == "push" and len(s.expr.args) == 2
+                    and isinstance(s.expr.args[0], A.Var)):
+                return None
+            pushes.append([s.expr.args[0].name, None, s.expr.args[1], False])
+        names = [p[0] for p in pushes]
+        if len(set(names)) != len(names) or counter in names:
+            return None
+        # Walk back over the immediately preceding lets: each must
+        # be a target array (mut, [int]/[float]/[bool], empty
+        # literal) or the counter (mut int = 0).
+        found = {}
+        j = idx - 1
+        while j >= 0 and isinstance(stmts[j], A.Let) and not stmts[j].rebind:
+            let = stmts[j]
+            if let.name in found or not let.mutable:
+                break
+            if (let.name in names and let.ann in ("[int]", "[float]", "[bool]")
+                    and isinstance(let.expr, A.ArrayLit)
+                    and not let.expr.elems):
+                found[let.name] = let.ann[1:-1]
+            elif (let.name == counter and let.ann in (None, "int")
+                    and isinstance(let.expr, A.IntLit)
+                    and let.expr.value == 0):
+                found[let.name] = "int"
+            else:
+                break
+            j -= 1
+        if set(found) != set(names) | {counter}:
+            return None
+        targets = set(names)
+        ok, uses = self._pushfill_scan(cond.right, targets, counter)
+        if not ok or uses:
+            return None
+        for p in pushes:
+            p[1] = found[p[0]]
+            ok, uses = self._pushfill_scan(p[2], targets, counter)
+            if not ok:
+                return None
+            p[3] = uses
+        return (counter, cond.op == "<=", cond.right, pushes)
+
+    def _gen_pushfill(self, match, stmt):
+        counter, inclusive, bound, pushes = match
+        self._check_cache = {}
+        self._facts = {}
+        n = self.assign_counter
+        self.assign_counter += 1
+        cnt = f"__forge_pushfill{n}"
+        bnd = cnt + "_b"
+        self.emit("{")
+        self.indent += 1
+        self.emit(f"long long {bnd} = {self.gen_expr(bound)};")
+        if inclusive:
+            if self.mode == "safe" and not self.no_overflow_checks:
+                plus = f"forge_add_loc({bnd}, 1LL{self.trap_loc_args(stmt)})"
+            else:
+                plus = f"({bnd} + 1LL)"
+            self.emit(f"long long {cnt} = {bnd} < 0LL ? 0LL : {plus};")
+        else:
+            self.emit(f"long long {cnt} = {bnd} > 0LL ? {bnd} : 0LL;")
+        zero = {"int": "0LL", "float": "0.0", "bool": "false"}
+        for name, elem, value, varying in pushes:
+            if varying:
+                self.emit(f"forge_{elem}_array_free({name});")
+                self.emit(f"{name} = forge_fill_{elem}({cnt}, {zero[elem]});")
+            else:
+                self.emit(f"if ({cnt} > 0LL) {{")
+                self.indent += 1
+                self.emit(f"forge_{elem}_array_free({name});")
+                self.emit(f"{name} = forge_fill_{elem}({cnt}, "
+                          f"{self.gen_expr(value)});")
+                self.indent -= 1
+                self.emit("}")
+        if any(p[3] for p in pushes):
+            self.emit(f"for ({counter} = 0LL; {counter} < {cnt}; "
+                      f"{counter}++) {{")
+            self.indent += 1
+            for name, elem, value, varying in pushes:
+                if varying:
+                    self.emit(f"{name}.data[{counter}] = "
+                              f"{self.gen_expr(value)};")
+            self.indent -= 1
+            self.emit("}")
+        else:
+            self.emit(f"{counter} = {cnt};")
+        self.indent -= 1
+        self.emit("}")
+        self._facts = {}
+
     def _gen_expr_stmt_pin(self, call):
         # Pinning is compile-time only (Top-500 #34): the
         # checker enforces immovability, so there is no

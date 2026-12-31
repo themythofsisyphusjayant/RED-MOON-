@@ -1,0 +1,152 @@
+// Perf slice: counted push-loop idiom recognition
+// (tests/test_perf5_pushfill_v1.fg).
+//
+// Profile first (1 Jan 2027, frozen battery programs): the
+// sieve built its [int] table with 5M push() calls, each
+// paying a capacity compare, a refcount atomic load, a
+// weak-table liveness load and a checked increment (~14
+// instructions/element in the emitted asm), plus geometric
+// realloc copying -- where Blood's Vec<u8> fill is one
+// memset. fill(n, v) and [bool] already existed; the gap was
+// that the natural push-loop spelling never reached them.
+//
+// Both compilers now recognise the counted push loop over a
+// fresh empty [int]/[float]/[bool] (lets immediately before
+// the loop, pure bound/value expressions, no calls) and lower
+// it to one fill() allocation: invariant values fill directly
+// (runtime doubling memcpy for 8-byte elements), counter-
+// dependent values fill with zeros and store by index. The
+// final counter value, empty-range behaviour (the invariant
+// value is not evaluated), safe-mode overflow trap on the
+// inclusive count, and per-iteration value traps are all
+// preserved; anything outside the shape keeps push().
+//
+// Run with `qasida test tests/test_perf5_pushfill_v1.fg` or
+// directly as a program; prints PASS lines, exits 1 on the
+// first mismatch.
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn test_perf5_pushfill_v1() -> bool {
+    return run_cases() == 0;
+}
+
+fn main() -> int {
+    return run_cases();
+}
+
+fn run_cases() -> int {
+    let mut fails: int = 0;
+
+    // Invariant value, inclusive bound (the sieve shape).
+    let n: int = 5;
+    let mut xs: [int] = [];
+    let mut i: int = 0;
+    while i <= n { push(xs, 1); i = i + 1; }
+    fails = fails + check("invariant inclusive len", len(xs) == 6);
+    fails = fails + check("invariant inclusive vals", xs[0] + xs[5] == 2);
+    fails = fails + check("invariant inclusive counter", i == 6);
+
+    // Invariant value, exclusive bound, variable value.
+    let v: int = 7;
+    let mut ys: [int] = [];
+    let mut j: int = 0;
+    while j < 3 { push(ys, v); j = j + 1; }
+    fails = fails + check("invariant exclusive", len(ys) == 3 && ys[2] == 7 && j == 3);
+
+    // Negative bound: empty array, counter stays 0, and the
+    // invariant value (a trapping division) is never evaluated.
+    let z: int = 0;
+    let mut es: [int] = [];
+    let mut e: int = 0;
+    while e <= 0 - 1 { push(es, 10 / z); e = e + 1; }
+    fails = fails + check("negative bound empty", len(es) == 0 && e == 0);
+
+    // Zero exclusive bound with a varying value.
+    let zero: int = 0;
+    let mut zs: [int] = [];
+    let mut k: int = 0;
+    while k < zero { push(zs, k * k); k = k + 1; }
+    fails = fails + check("zero bound varying empty", len(zs) == 0 && k == 0);
+
+    // Varying values, two arrays in one loop (the matmul shape).
+    let m: int = 4;
+    let mut a: [int] = [];
+    let mut b: [int] = [];
+    let mut t: int = 0;
+    while t < m * m {
+        push(a, (t * 7) % 13 - 6);
+        push(b, t + 100);
+        t = t + 1;
+    }
+    fails = fails + check("varying two arrays", len(a) == 16 && len(b) == 16 && t == 16);
+    fails = fails + check("varying values", a[0] == 0 - 6 && a[1] == 1 && b[15] == 115);
+
+    // Mixed invariant + varying in one loop.
+    let mut c: [int] = [];
+    let mut d: [int] = [];
+    let mut u: int = 0;
+    while u < 4 { push(c, 9); push(d, u * 2); u = u + 1; }
+    fails = fails + check("mixed invariant varying", c[3] == 9 && d[3] == 6 && u == 4);
+
+    // [bool] and [float] invariant fills.
+    let mut flags: [bool] = [];
+    let mut f: int = 0;
+    while f <= 2 { push(flags, true); f = f + 1; }
+    flags[1] = false;
+    fails = fails + check("bool fill", len(flags) == 3 && flags[0] && !flags[1] && flags[2]);
+    let mut fs: [float] = [];
+    let mut g: int = 0;
+    while g < 3 { push(fs, 1.5); g = g + 1; }
+    fails = fails + check("float fill", len(fs) == 3 && fs[0] + fs[2] == 3.0);
+
+    // Varying bool.
+    let mut bs: [bool] = [];
+    let mut h: int = 0;
+    while h < 4 { push(bs, h % 2 == 0); h = h + 1; }
+    fails = fails + check("bool varying", bs[0] && !bs[1] && bs[2] && !bs[3]);
+
+    // Indexing another array in the value expression.
+    let src: [int] = [10, 20, 30];
+    let mut ws: [int] = [];
+    let mut w: int = 0;
+    while w < 3 { push(ws, src[w] + 1); w = w + 1; }
+    fails = fails + check("indexed value", ws[0] == 11 && ws[2] == 31);
+
+    // Outside the shape: a call in the value keeps the push
+    // loop, with identical results.
+    let mut qs: [int] = [];
+    let mut q: int = 0;
+    while q < 3 { push(qs, len(src) + q); q = q + 1; }
+    fails = fails + check("call value push loop", qs[0] == 3 && qs[2] == 5 && q == 3);
+
+    // Outside the shape: pushing onto a non-fresh array.
+    let mut rs: [int] = [1];
+    let mut r: int = 0;
+    while r < 2 { push(rs, 5); r = r + 1; }
+    fails = fails + check("non-fresh push loop", len(rs) == 3 && rs[0] == 1 && rs[2] == 5);
+
+    // The filled array is a normal owned array afterwards:
+    // aliasing shares, push detaches, index writes are shared.
+    let mut ps: [int] = [];
+    let mut p: int = 0;
+    while p < 3 { push(ps, 4); p = p + 1; }
+    let alias: [int] = ps;
+    push(ps, 8);
+    ps[0] = 6;
+    fails = fails + check("post-fill cow", len(ps) == 4 && len(alias) == 3 && alias[0] == 4 && ps[0] == 6);
+
+    if fails == 0 {
+        println("ALL PASS perf5_pushfill");
+        return 0;
+    }
+    println("FAILURES perf5_pushfill");
+    return 1;
+}
