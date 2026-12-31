@@ -8,6 +8,82 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe
+  derive/unions/default-args/named-args/overload/backtrace/nested-fn
+  bespoke test files are now Qasida-only
+  (batch 18): 8 more tests
+  (derive_from_json, srcgen supported-shape
+  pins, generated from_json round-trip and
+  rejects under both compilers, from_cli
+  unknown-flag failure, srcgen fmt
+  idempotent; derive_attribute, @derive
+  round-trip under both compilers, 8
+  rejection cases under both compilers,
+  srcgen [Struct] round-trip, fmt idempotent
+  on the three derive stdlib files; unions,
+  union program build/run, alias cast, 11
+  rejection cases, fmt round-trip,
+  big32/wasm named rejections; default_args
+  and named_args, main run/emit under both
+  compilers with byte-identical emit,
+  freestanding build+run exit codes, big32
+  freestanding build with the external model
+  check when present, wasm build, 11 and 14
+  rejection cases under both compilers, the
+  str default '~' divergence pin, fmt on the
+  demos; overload, main and demo run/emit
+  under both compilers with byte-identical
+  emit and mangled-name pins, freestanding
+  and wasm builds, 12 rejection cases, fmt
+  on the demo; backtrace, demo and 6 case
+  programs in debug and release under both
+  compilers with exact stderr traces,
+  release/debug backtrace-string proof,
+  spawned-task panic trace, --debug
+  rejections, fmt on the demo; and nestedfn,
+  18 OK and 12 error cases under both
+  compilers, big32/wasm/freestanding named
+  Lambda rejections, fmt statement form and
+  idempotence) move from
+  `tests/test_<name>.py` (2,383 Python
+  lines, deleted, no launcher) to
+  `tests/test_<name>.fg` data files (1,455
+  lines) run by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +704 lines). These are the next safe files
+  outside the compiler-core, safety,
+  performance, and effects-semantics test
+  files. Rechecked at this head: variadic_v1
+  (2 freestanding plain-array control
+  checks: the heap-backed needle says
+  '[int]', the error now says 'readonly
+  [int]'), extension_v1 and
+  operator_overload_v1 (multi-file emit
+  byte-identical hosted vs python) fail in
+  their Python originals and are left
+  failing, not converted, as are
+  tour_snippets, wave2_steals, read_line,
+  library_day_20261222, errcode_v1,
+  ai_formats_v1, and tool_cache from earlier
+  batches; cow_v1 is left for its
+  safety/refcount slice. The new
+  `mt_run_bespoke18` entry point preserves
+  each file as written: check names, order,
+  compiler modes, timeouts, environment
+  scrubbing, failure counts, and final lines
+  match the originals; the big32 model check
+  still runs only when the external model is
+  present, through a helper in scratch, the
+  backtrace binary string proof greps the
+  binary, its fmt step still runs in place
+  on the demo, and nestedfn still clears
+  /tmp/qasida_cache before each run. 275
+  checks, all PASS through the selective
+  runner in 3 partitions (`ulimit -s
+  65536`). 110 `tests/test_*.py` files
+  remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - Complexity ratchet green again by refactor, with
   no baseline change: 18 functions that had grown
   past their recorded complexity (checker

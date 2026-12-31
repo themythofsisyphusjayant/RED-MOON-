@@ -1,0 +1,372 @@
+// Top-500 #77: nested function definitions (tests/test_nestedfn_v1.fg).
+//
+// `fn name(params) -> Ret { body }` as a STATEMENT inside a function
+// body (Python `def` shape). Checker-side desugar rewrites it in place
+// to `let name = fn(params) -> Ret { body };` before the body's
+// statements are checked, so infer/codegen see only ordinary closures.
+// v1 rules (DESIGN.md §3.5): `-> Ret` required; NO recursion (named
+// error); may NOT shadow a top-level fn or a parameter (named errors);
+// allowed in any block directly inside a function/method body incl.
+// loop/if blocks, NOT in match arms or comptime-if branches (named
+// errors); a nested fn itself is NOT generic (named error); a
+// non-generic nested fn inside a generic outer fn IS allowed; capture
+// by value, read-only, exactly like closures (#101); binding lives in
+// the enclosing block, visible after its declaration line, dies at
+// block end (use-before-def is the existing `undefined function`
+// error); second nested fn of the same name in one block is a named
+// error. Backends inherit closures: native only in v1 — big32 and WASM
+// codegen reject Lambda expressions outright (named errors, and the
+// plain fn-literal form fails identically, so this is a pre-existing
+// closure limit, not a #77 gap); freestanding keeps the existing named
+// lambda error. A nested fn returning a
+// generic struct type (Result/Option) hits the PRE-EXISTING closure
+// typedef-order C gap (the plain fn-literal form fails identically) —
+// a named v1 limit, inherited from closures, NOT a #77 gap; `?` inside
+// a nested fn works exactly as at top level (propagation-only — it
+// requires the enclosing fn to return Option/Result).
+// Both compilers (Python + hosted) for the native cases. big32/wasm/
+// freestanding are Python-compiler only (the hosted driver defers
+// emit-big32/emit-wasm and freestanding is a check-time gate).
+//
+// Converted from tests/test_nestedfn_v1.py (485 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_nestedfn_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_nestedfn_v1() -> bool {
+    return mt_run_bespoke18(
+        "nestedfn_v1", 7, "",
+        "fn main() -> int {\n"
+        + "  fn helper(y:int)->int { return y*2; }\n"
+        + "  fn say()->void { println(\"hi\"); }\n"
+        + "  println(helper(21));\n"
+        + "  say();\n"
+        + "  return 0;\n"
+        + "}\n",
+        "fn main() -> int {\n"
+        + "    fn helper(y: int) -> int {\n"
+        + "        return y * 2;\n"
+        + "    }\n"
+        + "    fn say() -> void {\n"
+        + "        println(\"hi\");\n"
+        + "    }\n"
+        + "    println(helper(21));\n"
+        + "    say();\n"
+        + "    return 0;\n"
+        + "}\n",
+        [
+        "ok\t1 basic decl + call",
+        "ok\t2 capture read",
+        "ok\t3 nested fn in if-block",
+        "ok\t4 sibling calls",
+        "ok\t5 per-iteration capture",
+        "ok\t6 generic outer fn",
+        "ok\t7 sibling branch blocks",
+        "ok\t8 pass as arg (map)",
+        "ok\t9 return nested fn",
+        "ok\t10a p6 write-only capture (literal form)",
+        "ok\t10b p6 write-only capture (nested-fn form)",
+        "ok\t11 defer in nested fn",
+        "ok\t12 fail in nested fn",
+        "ok\t13 shadow plain local let (inner block)",
+        "ok\t14 nested fn in struct method",
+        "ok\t15 nested fn in lambda body",
+        "ok\t16 void nested fn",
+        "ok\t17 self-call shadowed by inner let is not recursion",
+        "err\tE01 self-call direct",
+        "err\tE02 self-call via nested lambda",
+        "err\tE03 self-reference as value",
+        "err\tE04 shadow top-level fn",
+        "err\tE05 shadow parameter",
+        "err\tE06 generic nested fn",
+        "err\tE07 duplicate in one block",
+        "err\tE08 nested fn in match arm",
+        "err\tE09 nested fn in comptime-if branch",
+        "err\tE10 missing return type",
+        "err\tE11 use-before-def",
+        "err\tE12 same-block let shadow (different type)"
+    ],
+        [
+        "fn outer(x: int) -> int {\n"
+            + "    fn helper(y: int) -> int { return y * 2; }\n"
+            + "    return helper(x);\n"
+            + "}\n"
+            + "fn main() -> int { println(outer(21)); return 0; }\n",
+        "fn outer() -> int {\n"
+            + "    let base: int = 10;\n"
+            + "    fn helper(y: int) -> int { return y + base; }\n"
+            + "    return helper(5);\n"
+            + "}\n"
+            + "fn main() -> int { println(outer()); return 0; }\n",
+        "fn main() -> int {\n"
+            + "    let x: int = 3;\n"
+            + "    if (x > 0) {\n"
+            + "        fn helper(y: int) -> int { return y * 10; }\n"
+            + "        println(helper(x));\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    fn dbl(y: int) -> int { return y * 2; }\n"
+            + "    fn quad(y: int) -> int { return dbl(dbl(y)); }\n"
+            + "    println(dbl(21));\n"
+            + "    println(quad(5));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    let mut total: int = 0;\n"
+            + "    let mut i: int = 0;\n"
+            + "    while (i < 3) {\n"
+            + "        fn get() -> int { return 10 + i; }\n"
+            + "        total = total + get();\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    println(total);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn apply<T>(x: T, y: int) -> int {\n"
+            + "    fn helper(z: int) -> int { return z + y; }\n"
+            + "    return helper(40);\n"
+            + "}\n"
+            + "fn main() -> int { println(apply(1, 3)); return 0; }\n",
+        "fn main() -> int {\n"
+            + "    if (true) {\n"
+            + "        fn h(y: int) -> int { return y + 1; }\n"
+            + "        println(h(1));\n"
+            + "    }\n"
+            + "    if (true) {\n"
+            + "        fn h(y: int) -> int { return y + 10; }\n"
+            + "        println(h(1));\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn map(f: fn(int) -> int, xs: [int]) -> [int] {\n"
+            + "    let mut out: [int] = [];\n"
+            + "    let mut i: int = 0;\n"
+            + "    while (i < len(xs)) {\n"
+            + "        push(out, f(xs[i]));\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    return out;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    fn dbl(y: int) -> int { return y * 2; }\n"
+            + "    let r: [int] = map(dbl, [1, 2, 3]);\n"
+            + "    println(r[0]);\n"
+            + "    println(r[1]);\n"
+            + "    println(r[2]);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn make(n: int) -> fn(int) -> int {\n"
+            + "    fn helper(y: int) -> int { return y + n; }\n"
+            + "    return helper;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let f: fn(int) -> int = make(10);\n"
+            + "    println(f(5));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    let mut buf: [int] = [0, 0, 0];\n"
+            + "    let f = fn(i: int) -> int { buf[i] = 7; return buf[i]; };\n"
+            + "    println(f(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    let mut buf: [int] = [0, 0, 0];\n"
+            + "    fn set(i: int) -> int { buf[i] = 7; return buf[i]; }\n"
+            + "    println(set(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn cleanup() -> int { println(\"clean\"); return 0; }\n"
+            + "fn main() -> int {\n"
+            + "    fn work(y: int) -> int {\n"
+            + "        defer cleanup();\n"
+            + "        return y * 2;\n"
+            + "    }\n"
+            + "    println(work(21));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    fn guarded(y: int) -> int {\n"
+            + "        if (y < 0) { fail(\"neg\"); }\n"
+            + "        return y * 2;\n"
+            + "    }\n"
+            + "    println(guarded(21));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    let dbl: int = 5;\n"
+            + "    if (true) {\n"
+            + "        fn dbl(y: int) -> int { return y * 2; }\n"
+            + "        println(dbl(21));\n"
+            + "    }\n"
+            + "    println(dbl);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "struct Rect { w: int, h: int }\n"
+            + "impl Rect {\n"
+            + "    fn perim(r: Rect) -> int {\n"
+            + "        fn dbl(y: int) -> int { return y * 2; }\n"
+            + "        return dbl(r.w + r.h);\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let r: Rect = Rect { w: 10, h: 11 };\n"
+            + "    println(r.perim());\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn outer() -> int {\n"
+            + "    let f = fn(x: int) -> int {\n"
+            + "        fn h(y: int) -> int { return y + x; }\n"
+            + "        return h(x);\n"
+            + "    };\n"
+            + "    return f(3);\n"
+            + "}\n"
+            + "fn main() -> int { println(outer()); return 0; }\n",
+        "fn main() -> int {\n"
+            + "    fn say() -> void { println(\"hi\"); }\n"
+            + "    say();\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    fn fact(n: int) -> int {\n"
+            + "        let fact: int = 5;\n"
+            + "        return fact;\n"
+            + "    }\n"
+            + "    println(fact(3));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    fn fact(n: int) -> int {\n"
+            + "        if (n <= 1) { return 1; }\n"
+            + "        return n * fact(n - 1);\n"
+            + "    }\n"
+            + "    println(fact(5));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    fn fact(n: int) -> int {\n"
+            + "        let g = fn(x: int) -> int { return fact(x); };\n"
+            + "        return g(n);\n"
+            + "    }\n"
+            + "    println(fact(5));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    fn fact(n: int) -> int {\n"
+            + "        return fact;\n"
+            + "    }\n"
+            + "    println(fact(3));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn f(x: int) -> int { return x; }\n"
+            + "fn main() -> int {\n"
+            + "    fn f(y: int) -> int { return y * 2; }\n"
+            + "    return f(1);\n"
+            + "}\n",
+        "fn outer(f: int) -> int {\n"
+            + "    fn f(y: int) -> int { return y; }\n"
+            + "    return f(1);\n"
+            + "}\n"
+            + "fn main() -> int { return outer(1); }\n",
+        "fn main() -> int {\n"
+            + "    fn id<T>(x: T) -> T { return x; }\n"
+            + "    println(id(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    fn h(y: int) -> int { return y; }\n"
+            + "    fn h(y: int) -> int { return y * 2; }\n"
+            + "    println(h(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "enum Color { Red, Blue }\n"
+            + "fn main() -> int {\n"
+            + "    let c: Color = Red;\n"
+            + "    match c {\n"
+            + "        Red => {\n"
+            + "            fn h(y: int) -> int { return y; }\n"
+            + "            println(h(1));\n"
+            + "        }\n"
+            + "        _ => { println(0); }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    comptime if target == \"native\" {\n"
+            + "        fn h(y: int) -> int { return y; }\n"
+            + "        println(h(1));\n"
+            + "    } else {\n"
+            + "        println(0);\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    fn h(y: int) { return y; }\n"
+            + "    return h(1);\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    println(h(1));\n"
+            + "    fn h(y: int) -> int { return y; }\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "    let dbl: int = 5;\n"
+            + "    fn dbl(y: int) -> int { return y * 2; }\n"
+            + "    println(dbl(21));\n"
+            + "    return 0;\n"
+            + "}\n"
+    ],
+        [
+        "42\n",
+        "15\n",
+        "30\n",
+        "42\n"
+            + "20\n",
+        "33\n",
+        "43\n",
+        "2\n"
+            + "11\n",
+        "2\n"
+            + "4\n"
+            + "6\n",
+        "15\n",
+        "7\n",
+        "7\n",
+        "clean\n"
+            + "42\n",
+        "42\n",
+        "42\n"
+            + "5\n",
+        "42\n",
+        "6\n",
+        "hi\n",
+        "5\n",
+        "nested function 'fact' cannot call itself in v1 (use a top-level function or a loop)",
+        "nested function 'fact' cannot call itself in v1 (use a top-level function or a loop)",
+        "nested function 'fact' cannot call itself in v1 (use a top-level function or a loop)",
+        "nested function 'f' shadows top-level function 'f'",
+        "nested function 'f' shadows parameter 'f'",
+        "generic nested functions are not supported in v1",
+        "nested function 'h' is already defined in this block",
+        "nested functions are not allowed in match arms in v1",
+        "nested functions are not allowed in comptime-if branches in v1",
+        "nested function 'h' must declare a return type (-> Ret)",
+        "undefined function 'h'",
+        "cannot shadow 'dbl' with a different type in v1"
+    ],
+        "fn main() -> int {\n    fn step(n: int) -> int { return n - 1; }\n    let mut n: int = 2;\n    while (n >= 0) {\n        println(n);\n        n = step(n);\n    }\n    return 0;\n}\n|MTSEP|fn main() -> int {\n    fn get() -> int { return 7; }\n    return get();\n}\n|MTSEP|fn main() -> int {\n    fn h(y: int) -> int { return y; }\n    return h(1);\n}\n");
+}
+
+fn main() -> int {
+    if test_nestedfn_v1() { return 0; }
+    return 1;
+}

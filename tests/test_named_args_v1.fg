@@ -1,0 +1,156 @@
+// Top-500 #105: named arguments (all-A: `f(name: value)`,
+// positional first then named in any order, checker resolves
+// names to declared positions, codegen reorders to full
+// positional arity at emission in every backend).
+//
+// - OK cases run under BOTH compilers (native hosted mode):
+//   all-named in declared order, all-named out of order, mixed
+//   positional + named, named supplying a middle default while
+//   an earlier default fills (#104 interplay), named supplying
+//   all params of a defaulted fn, named values that are a call /
+//   binop / variable, named args on a generic fn, named args
+//   from inside another fn, a named call in return position
+//   (split-return path, full arity). Emits are byte-identical
+//   hosted vs python.
+// - Freestanding: a named call runs under both compilers.
+// - big32 (python only): a named call fills correctly and the
+//   model runs to UART "OK".
+// - WASM (hosted only): a program with a named call builds.
+// - Rejections (both compilers unless noted): unknown name;
+//   duplicate name (named twice); named + the same param
+//   positionally; positional after named; missing required param;
+//   named arg on a fn value; named arg on a builtin; named arg
+//   on a lambda; named arg on a method; named arg on extern;
+//   named arg on an enum variant; too many args (positional +
+//   named over arity, plain and defaulted); wrong-type named
+//   value names the parameter. Each rejection pins its message.
+// - fmt: --check passes and a rewrite is idempotent on the demo.
+//
+// QASIDA_COMPILER is scrubbed in run() so a "hosted" run really
+// uses the hosted driver.
+//
+// Exits 0 only if every check passes. Prints one PASS/FAIL line
+// per check.
+//
+// Converted from tests/test_named_args_v1.py (279 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_named_args_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_named_args_v1() -> bool {
+    return mt_run_bespoke18(
+        "named_args_v1", 3, "",
+        "fn dial(host: str, port: int, timeout_ms: int = 5000, retries: int = 3) -> int { return port + timeout_ms + retries; }\n"
+        + "fn greet(name: str, punct: str = \"!\") -> str { return name + punct; }\n"
+        + "fn add(x: int, y: int = 10, z: int = 20) -> int { return x + y + z; }\n"
+        + "fn f(a: int, b: int) -> int { return a * 10 + b; }\n"
+        + "fn ident<T>(x: T, y: T) -> T { return x; }\n"
+        + "fn caller(n: int) -> int { return add(n, z: 5); }\n"
+        + "fn ret_dial() -> int { return dial(\"db\", 5432, retries: 1); }\n"
+        + "fn ret_all() -> int { return dial(host: \"db\", port: 5432, timeout_ms: 5000, retries: 1); }\n"
+        + "\n"
+        + "fn main() {\n"
+        + "    println(dial(\"db\", 5432, retries: 1));\n"
+        + "    println(dial(host: \"db\", port: 5432));\n"
+        + "    println(dial(\"db\", port: 5432, retries: 1));\n"
+        + "    println(dial(\"db\", 5432));\n"
+        + "    println(greet(name: \"hi\"));\n"
+        + "    println(add(1, z: 5));\n"
+        + "    println(add(y: 2, x: 1));\n"
+        + "    println(add(z: 7, y: 2, x: 1));\n"
+        + "    let v = 7;\n"
+        + "    println(f(a: 1 + 2, b: v));\n"
+        + "    println(f(b: f(a: 1, b: 2), a: 0));\n"
+        + "    println(ident(y: 2, x: 1));\n"
+        + "    println(caller(1));\n"
+        + "    println(ret_dial());\n"
+        + "    println(ret_all());\n"
+        + "}\n",
+        "10433\n"
+        + "10435\n"
+        + "10433\n"
+        + "10435\n"
+        + "hi!\n"
+        + "16\n"
+        + "23\n"
+        + "10\n"
+        + "37\n"
+        + "12\n"
+        + "1\n"
+        + "16\n"
+        + "10433\n"
+        + "10433\n",
+        [
+        "unknown name",
+        "duplicate name (named twice)",
+        "named + same param positionally",
+        "positional after named",
+        "missing required param",
+        "named arg on a fn value",
+        "named arg on a builtin",
+        "named arg on a lambda",
+        "named arg on a method",
+        "named arg on extern",
+        "named arg on an enum variant",
+        "too many args (positional + named)",
+        "too many args (positional + named, defaulted)",
+        "wrong-type named value names the parameter"
+    ],
+        [
+        "fn f(a: int, b: int) -> int { return a + b; }\n"
+            + "fn main() { println(f(a: 1, c: 2)); }\n",
+        "fn f(a: int, b: int) -> int { return a + b; }\n"
+            + "fn main() { println(f(a: 1, a: 2)); }\n",
+        "fn f(a: int, b: int) -> int { return a + b; }\n"
+            + "fn main() { println(f(1, a: 2)); }\n",
+        "fn f(a: int, b: int) -> int { return a + b; }\n"
+            + "fn main() { println(f(a: 1, 2)); }\n",
+        "fn f(a: int, b: int) -> int { return a + b; }\n"
+            + "fn main() { println(f(a: 1)); }\n",
+        "fn main() { let g = fn(x: int) -> int { return x; }; println(g(x: 1)); }\n",
+        "fn main() { println(len(x: 1)); }\n",
+        "fn main() { println((fn(x: int) -> int { return x; })(x: 1)); }\n",
+        "struct S { v: int }\n"
+            + "impl S { fn get(s: S) -> int { return s.v; } }\n"
+            + "fn main() { let s = S { v: 1 }; println(s.get(v: 2)); }\n",
+        "extern fn puts(s: str) -> int;\n"
+            + "fn main() { println(puts(s: \"x\")); }\n",
+        "enum E { Some(int) }\n"
+            + "fn main() { let e = Some(x: 1); println(1); }\n",
+        "fn f(a: int, b: int, c: int) -> int { return a + b + c; }\n"
+            + "fn main() { println(f(1, b: 2, c: 3, a: 4)); }\n",
+        "fn f(a: int, b: int = 5, c: int = 6) -> int { return a + b + c; }\n"
+            + "fn main() { println(f(1, b: 2, c: 3, a: 4)); }\n",
+        "fn f(a: int, b: int) -> int { return a + b; }\n"
+            + "fn main() { println(f(a: \"s\", b: 1)); }\n"
+    ],
+        [
+        "no parameter named 'c' in 'f'",
+        "parameter 'a' supplied twice",
+        "parameter 'a' supplied twice",
+        "positional argument after named arguments",
+        "missing required argument 'b' of 'f'",
+        "cannot use named arguments on a function value in v1",
+        "named arguments are only supported for user functions in v1",
+        "named arguments are not supported in lambdas in v1",
+        "named arguments are not supported in methods in v1",
+        "named arguments are not supported in extern functions in v1",
+        "named arguments are not supported for enum variant 'Some' in v1",
+        "'f' takes 3 argument(s), got 4",
+        "takes at least 1 and at most 3 argument(s), got 4",
+        "argument 'a' of 'f' must be int, got str"
+    ],
+        "1|MTSEP|examples/named_args_demo.fg|MTSEP|fn add(x: int, y: int = 10) -> int { return x + y; }\nfn main() -> int { return add(1, y: 3) + add(1) + 8; }\n|MTSEP|fn add(x: int, y: int = 10) -> int { return x + y; }\nfn main() {\n    let v = add(1, y: 3);\n    if v == 4 {\n        poke32(268435456, 79);\n        poke32(268435456, 75);\n    }\n}\n|MTSEP|fn add(x: int, y: int = 10) -> int { return x + y; }\nfn main() -> int { return add(1, y: 3); }\n|MTSEP|");
+}
+
+fn main() -> int {
+    if test_named_args_v1() { return 0; }
+    return 1;
+}

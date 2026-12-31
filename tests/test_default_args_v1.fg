@@ -1,0 +1,144 @@
+// Top-500 #104: default arguments (all-A: trailing defaults,
+// literals only in v1, call-site fill by codegen).
+//
+// - OK cases run under BOTH compilers (native hosted mode):
+//   omit one trailing default, omit two, supply all explicitly,
+//   explicit value differs from default, int / float / str / bool
+//   defaults, int literal for a float param, negative int/float
+//   defaults, a default used in a second call after a full call,
+//   a defaulted fn called from another fn, a defaulted fn in
+//   return position (the split-return path). Emits are
+//   byte-identical hosted vs python.
+// - Freestanding: a defaulted fn runs under both compilers.
+// - big32 (python only): a defaulted call fills correctly and the
+//   model runs to UART "OK".
+// - WASM (hosted only): a program with a defaulted fn builds.
+// - Rejections (both compilers unless noted): non-trailing
+//   default; non-literal default (variable, binop); wrong-type
+//   literal; too few args; too many args; default in a lambda;
+//   default in a nested fn; default on a method; default on an
+//   extern fn; default in a trait method; str default containing
+//   "~". Each rejection pins its message.
+// - fmt: --check passes and a rewrite is idempotent on the demo.
+//
+// QASIDA_COMPILER is scrubbed in run() so a "hosted" run really
+// uses the hosted driver.
+//
+// Exits 0 only if every check passes. Prints one PASS/FAIL line
+// per check.
+//
+// Converted from tests/test_default_args_v1.py (281 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_default_args_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_default_args_v1() -> bool {
+    return mt_run_bespoke18(
+        "default_args_v1", 3, "",
+        "fn greet(name: str, punct: str = \"!\") -> str { return name + punct; }\n"
+        + "fn add(x: int, y: int = 10, z: int = 20) -> int { return x + y + z; }\n"
+        + "fn scale(x: float, f: float = 2.0) -> float { return x * f; }\n"
+        + "fn scale_int(x: float, f: float = 2) -> float { return x * f; }\n"
+        + "fn flag(on: bool = true) -> bool { return on; }\n"
+        + "fn sub(x: int, d: int = -5) -> int { return x + d; }\n"
+        + "fn subf(x: float, d: float = -0.5) -> float { return x + d; }\n"
+        + "fn caller(n: int) -> int { return add(n); }\n"
+        + "fn ret_greet() -> str { return greet(\"yo\"); }\n"
+        + "\n"
+        + "fn main() {\n"
+        + "    println(greet(\"hi\"));\n"
+        + "    println(greet(\"hi\", \"?\"));\n"
+        + "    println(add(1));\n"
+        + "    println(add(1, 2));\n"
+        + "    println(add(1, 2, 3));\n"
+        + "    println(scale(3.0));\n"
+        + "    println(scale(3.0, 4.0));\n"
+        + "    println(scale_int(3.0));\n"
+        + "    println(flag());\n"
+        + "    println(flag(false));\n"
+        + "    println(sub(10));\n"
+        + "    println(subf(1.0));\n"
+        + "    println(add(5));\n"
+        + "    println(add(5, 6, 7));\n"
+        + "    println(caller(2));\n"
+        + "    println(ret_greet());\n"
+        + "}\n",
+        "hi!\n"
+        + "hi?\n"
+        + "31\n"
+        + "23\n"
+        + "6\n"
+        + "6\n"
+        + "12\n"
+        + "6\n"
+        + "true\n"
+        + "false\n"
+        + "5\n"
+        + "0.5\n"
+        + "35\n"
+        + "18\n"
+        + "32\n"
+        + "yo!\n",
+        [
+        "non-trailing default",
+        "non-literal default (variable)",
+        "non-literal default (binop)",
+        "wrong-type literal",
+        "too few args",
+        "too many args",
+        "default in a lambda",
+        "default in a nested fn",
+        "default on a method",
+        "default on an extern fn",
+        "default in a trait method"
+    ],
+        [
+        "fn f(a: int = 1, b: int) -> int { return a + b; }\n"
+            + "fn main() { println(f(1, 2)); }\n",
+        "fn f(a: int, b: int = a) -> int { return a + b; }\n"
+            + "fn main() { println(f(1)); }\n",
+        "fn f(a: int, b: int = 1 + 2) -> int { return a + b; }\n"
+            + "fn main() { println(f(1)); }\n",
+        "fn f(a: int, b: str = 5) -> str { return b; }\n"
+            + "fn main() { println(f(1)); }\n",
+        "fn f(a: int, b: int = 5) -> int { return a + b; }\n"
+            + "fn main() { println(f()); }\n",
+        "fn f(a: int, b: int = 5) -> int { return a + b; }\n"
+            + "fn main() { println(f(1, 2, 3)); }\n",
+        "fn main() { let g = fn(x: int = 5) -> int { return x; }; println(g()); }\n",
+        "fn main() { fn h(x: int = 5) -> int { return x; } println(h()); }\n",
+        "struct S { v: int }\n"
+            + "impl S { fn get(s: S, d: int = 7) -> int { return s.v + d; } }\n"
+            + "fn main() { let s = S { v: 1 }; println(s.get()); }\n",
+        "extern fn puts(s: str = \"x\") -> int;\n"
+            + "fn main() { println(puts()); }\n",
+        "trait T { fn m(x: int = 1) -> int; }\n"
+            + "fn main() { println(1); }\n"
+    ],
+        [
+        "must be trailing",
+        "must be a literal in v1",
+        "must be a literal in v1",
+        "must be str, got int",
+        "takes at least 1 and at most 2 argument(s), got 0",
+        "takes at least 1 and at most 2 argument(s), got 3",
+        "not supported in lambdas in v1",
+        "not supported in nested functions in v1",
+        "not supported in methods in v1",
+        "not supported in extern functions in v1",
+        "not supported in trait methods in v1"
+    ],
+        "0|MTSEP|examples/default_args_demo.fg|MTSEP|fn add(x: int, y: int = 10) -> int { return x + y; }\nfn main() -> int { return add(1) + add(1, 2) + 8; }\n|MTSEP|fn add(x: int, y: int = 10) -> int { return x + y; }\nfn main() {\n    let v = add(1);\n    if v == 11 {\n        poke32(268435456, 79);\n        poke32(268435456, 75);\n    }\n}\n|MTSEP|fn add(x: int, y: int = 10) -> int { return x + y; }\nfn main() -> int { return add(1); }\n|MTSEP|");
+}
+
+fn main() -> int {
+    if test_default_args_v1() { return 0; }
+    return 1;
+}

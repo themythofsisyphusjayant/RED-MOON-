@@ -1,0 +1,173 @@
+// Top-500 #7: union types v1 (tests/test_unions_v1.fg).
+//
+// `int | str` holds exactly one member value, tagged by member
+// index. Member values wrap into a union at assignment, argument,
+// return, and struct-field sites; a union leaves only through match
+// arms named by member type, which bind the narrowed value. v1
+// members are the four scalars; struct, enum, array, and generic
+// members, subset conversions, and arrays of unions are later
+// slices. big32 and WASM reject union programs in v1.
+//
+// Converted from tests/test_unions_v1.py (219 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_unions_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_unions_v1() -> bool {
+    return mt_run_bespoke18(
+        "unions_v1", 2, "",
+        "\n"
+        + "fn describe(x: int | str) -> int {\n"
+        + "  let mut out: int = 0;\n"
+        + "  match x {\n"
+        + "    int(v) => { out = v; }\n"
+        + "    str(s) => { out = 7; }\n"
+        + "  }\n"
+        + "  return out;\n"
+        + "}\n"
+        + "struct Box { v: int | str; }\n"
+        + "fn make() -> int | str {\n"
+        + "  return 9;\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  let u: int | str = 42;\n"
+        + "  match u {\n"
+        + "    int(v) => { println(v); }\n"
+        + "    str(s) => { println(s); }\n"
+        + "  }\n"
+        + "  let v: int | str = \"hi\";\n"
+        + "  match v {\n"
+        + "    int(n) => { println(n); }\n"
+        + "    str(s) => { println(s); }\n"
+        + "  }\n"
+        + "  println(describe(v));\n"
+        + "  let mut w: int | str = 1;\n"
+        + "  w = \"yo\";\n"
+        + "  match w {\n"
+        + "    int(n) => { println(n); }\n"
+        + "    str(s) => { println(s); }\n"
+        + "  }\n"
+        + "  let y: int | str = v;\n"
+        + "  match y {\n"
+        + "    int(n) => { println(n); }\n"
+        + "    str(s) => { println(s); }\n"
+        + "  }\n"
+        + "  let b = Box { v: \"s\" };\n"
+        + "  match b.v {\n"
+        + "    int(n) => { println(n); }\n"
+        + "    str(s) => { println(s); }\n"
+        + "  }\n"
+        + "  let m: int | str = make();\n"
+        + "  match m {\n"
+        + "    int(n) => { println(n); }\n"
+        + "    str(s) => { println(s); }\n"
+        + "  }\n"
+        + "}\n",
+        "42\n"
+        + "hi\n"
+        + "7\n"
+        + "yo\n"
+        + "hi\n"
+        + "s\n"
+        + "9\n",
+        [
+        "union to member assignment",
+        "non-member value",
+        "duplicate member",
+        "struct member",
+        "non-exhaustive match",
+        "arm without binding",
+        "unknown member arm",
+        "union equality",
+        "mixed array literal",
+        "union to member cast",
+        "member passed as wrong union"
+    ],
+        [
+        "fn main() {\n"
+            + "  let u: int | str = 5;\n"
+            + "  let n: int = u;\n"
+            + "  println(n);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let u: int | str = 5.5;\n"
+            + "  println(1);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let u: int | int = 5;\n"
+            + "  println(1);\n"
+            + "}\n",
+        "struct P { x: int; }\n"
+            + "fn main() {\n"
+            + "  let u: int | P = 5;\n"
+            + "  println(1);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let u: int | str = 5;\n"
+            + "  match u {\n"
+            + "    int(v) => { println(v); }\n"
+            + "  }\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let u: int | str = 5;\n"
+            + "  match u {\n"
+            + "    int => { println(1); }\n"
+            + "    str(s) => { println(s); }\n"
+            + "  }\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let u: int | str = 5;\n"
+            + "  match u {\n"
+            + "    int(v) => { println(v); }\n"
+            + "    bool(b) => { println(b); }\n"
+            + "  }\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let u: int | str = 5;\n"
+            + "  let v: int | str = 5;\n"
+            + "  println(u == v);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let xs: [int | str] = [1, \"a\"];\n"
+            + "  println(1);\n"
+            + "}\n",
+        "fn main() {\n"
+            + "  let u: int | str = 5;\n"
+            + "  let n: int = u as int;\n"
+            + "  println(n);\n"
+            + "}\n",
+        "fn take(x: int | bool) -> int {\n"
+            + "  return 1;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let u: int | str = 5;\n"
+            + "  println(take(u));\n"
+            + "}\n"
+    ],
+        [
+        "declared int but initialised with int | str",
+        "declared int | str but initialised with float",
+        "unknown type",
+        "unknown type",
+        "not exhaustive",
+        "has a value",
+        "not a member of union",
+        "not supported on union type",
+        "same type",
+        "cannot cast int | str to int",
+        "must be int | bool, got int | str"
+    ],
+        "type U = int | str;\nfn main() {\n  let u: U = 5 as U;\n  match u {\n    int(v) => { println(v); }\n    str(s) => { println(s); }\n  }\n}\n|MTSEP|fn main() {\n  let u: int | float = 5;\n  let n: int = 1;\n}\n");
+}
+
+fn main() -> int {
+    if test_unions_v1() { return 0; }
+    return 1;
+}

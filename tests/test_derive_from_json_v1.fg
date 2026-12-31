@@ -1,0 +1,91 @@
+// Own test: derive Json round-trip (30 Dec 2026).
+//
+// Checked existing first: sg_derive_*_text in srcgen.fg was
+// encode-only (to_json/eq/debug/cli, primitive fields only, CLI
+// skipped unknown flags and defaulted missing ones), json2.fg is
+// a typed DOM with no struct decode, and there is no @derive
+// attribute syntax. This slice adds typed decode:
+// Name_from_json -> Result<Name, str> rejecting missing,
+// unknown, duplicate and wrong-typed fields with errors naming
+// the struct and field, nested struct fields and [prim] array
+// fields included; Name_default; CLI unique-first-letter short
+// flags plus Name_try_from_cli rejecting unknown flags, missing
+// values and wrong-typed values by name (Name_from_cli fail()s
+// with the same error). (@derive attribute expansion landed later; see
+// test_derive_attribute_v1.py.) Expansion here is
+// emitting sg_derive_helper_text once plus
+// sg_derive_struct_text per struct (sg_derive_all_text bundles
+// both for a single struct). Generated code is plain Qasida, so
+// both compilers run it identically; no parser/expand mirror is
+// touched.
+//
+// Converted from tests/test_derive_from_json_v1.py (221 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_derive_from_json_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_derive_from_json_v1() -> bool {
+    return mt_run_bespoke18(
+        "derive_from_json_v1", 0, "",
+        "import \"srcgen.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    println(sg_derive_supported([\"name:str\", \"tags:[str]\", \"addr:Addr\"]));\n"
+        + "    println(sg_derive_supported([\"p:[Point]\"]));\n"
+        + "    println(sg_derive_supported([\"p:[[int]]\"]));\n"
+        + "    print(sg_derive_helper_text());\n"
+        + "    print(sg_derive_struct_text(\"Addr\", [\"city:str\", \"zip:int\"]));\n"
+        + "    print(sg_derive_struct_text(\"User\", [\"name:str\", \"age:int\", \"score:float\", \"admin:bool\", \"tags:[str]\", \"nums:[int]\", \"addr:Addr\"]));\n"
+        + "    return 0;\n"
+        + "}\n",
+        "{\"name\": \"jay\", \"age\": 21, \"score\": 1.5, \"admin\": true, \"tags\": [\"a\\\"b\", \"c\"], \"nums\": [1, -2], \"addr\": {\"city\": \"Pune\", \"zip\": 411001}}\n"
+        + "true\n"
+        + "true\n"
+        + "User { name: \"jay\", age: 21, score: 1.5, admin: true, tags: [\"a\\\"b\", \"c\"], nums: [1, -2], addr: Addr { city: \"Pune\", zip: 411001 } }\n"
+        + "true\n"
+        + "true\n"
+        + "{\"name\": \"x\", \"age\": 3, \"score\": 2.0, \"admin\": false, \"tags\": [], \"nums\": [], \"addr\": {\"city\": \"Goa\", \"zip\": 403001}}\n"
+        + "false\n"
+        + "User_from_json: missing field 'age'\n"
+        + "false\n"
+        + "User_from_json: field 'age' expected int\n"
+        + "false\n"
+        + "User_from_json: field 'nums' expected [int]\n"
+        + "false\n"
+        + "User_from_json: field 'addr': Addr_from_json: field 'zip' expected int\n"
+        + "false\n"
+        + "User_from_json: unknown field 'extra'\n"
+        + "false\n"
+        + "User_from_json: duplicate field 'name'\n"
+        + "false\n"
+        + "User_from_json: expected JSON object\n"
+        + "false\n"
+        + "User_from_json: expected JSON object\n"
+        + "--name <str> (-n)\n"
+        + "--age <int>\n"
+        + "--score <float> (-s)\n"
+        + "--admin <bool>\n"
+        + "true\n"
+        + "{\"name\": \"jay\", \"age\": 3, \"score\": 2.5, \"admin\": true, \"tags\": [], \"nums\": [], \"addr\": {\"city\": \"\", \"zip\": 0}}\n"
+        + "User_from_cli: unknown flag '--bogus'\n"
+        + "User_from_cli: missing value for '--age'\n"
+        + "User_from_cli: field 'age' expected int\n"
+        + "User_from_cli: unknown flag '-a'\n",
+        [
+        "\nfn show_err(text: str) -> int {\n    let r: Result<User, str> = User_from_json(text);\n    println(r.ok);\n    println(r.error);\n    return 0;\n}\nfn main() -> int {\n    let u: User = User { name: \"jay\", age: 21, score: 1.5,\n        admin: true, tags: [\"a\\\"b\", \"c\"], nums: [1, -2],\n        addr: Addr { city: \"Pune\", zip: 411001 } };\n    let text: str = User_to_json(u);\n    println(text);\n    let r: Result<User, str> = User_from_json(text);\n    println(r.ok);\n    println(User_eq(r.value, u));\n    println(User_debug(r.value));\n    println(User_eq(User_default(), User_default()));\n    let full: str = \"{\\\"name\\\": \\\"x\\\", \\\"age\\\": 3, \\\"score\\\": 2, \\\"admin\\\": false, \\\"tags\\\": [], \\\"nums\\\": [], \\\"addr\\\": {\\\"city\\\": \\\"Goa\\\", \\\"zip\\\": 403001}}\";\n    let r2: Result<User, str> = User_from_json(full);\n    println(r2.ok);\n    println(User_to_json(r2.value));\n    show_err(\"{\\\"name\\\": \\\"x\\\"}\");\n    show_err(\"{\\\"name\\\": \\\"x\\\", \\\"age\\\": \\\"old\\\", \\\"score\\\": 1.0, \\\"admin\\\": true, \\\"tags\\\": [], \\\"nums\\\": [], \\\"addr\\\": {\\\"city\\\": \\\"Goa\\\", \\\"zip\\\": 1}}\");\n    show_err(\"{\\\"name\\\": \\\"x\\\", \\\"age\\\": 3, \\\"score\\\": 1.0, \\\"admin\\\": true, \\\"tags\\\": [], \\\"nums\\\": [\\\"x\\\"], \\\"addr\\\": {\\\"city\\\": \\\"Goa\\\", \\\"zip\\\": 1}}\");\n    show_err(\"{\\\"name\\\": \\\"x\\\", \\\"age\\\": 3, \\\"score\\\": 1.0, \\\"admin\\\": true, \\\"tags\\\": [], \\\"nums\\\": [], \\\"addr\\\": {\\\"city\\\": \\\"Goa\\\", \\\"zip\\\": \\\"1\\\"}}\");\n    show_err(\"{\\\"name\\\": \\\"x\\\", \\\"age\\\": 3, \\\"score\\\": 1.0, \\\"admin\\\": true, \\\"tags\\\": [], \\\"nums\\\": [], \\\"addr\\\": {\\\"city\\\": \\\"Goa\\\", \\\"zip\\\": 1}, \\\"extra\\\": 1}\");\n    show_err(\"{\\\"name\\\": \\\"x\\\", \\\"name\\\": \\\"y\\\", \\\"age\\\": 3, \\\"score\\\": 1.0, \\\"admin\\\": true, \\\"tags\\\": [], \\\"nums\\\": [], \\\"addr\\\": {\\\"city\\\": \\\"Goa\\\", \\\"zip\\\": 1}}\");\n    show_err(\"[1, 2]\");\n    show_err(\"{} garbage\");\n    println(User_cli_help());\n    let c: Result<User, str> = User_try_from_cli([\"-n\", \"jay\", \"--age\", \"3\", \"-s\", \"2.5\", \"--admin\", \"true\"]);\n    println(c.ok);\n    println(User_to_json(c.value));\n    let bad1: Result<User, str> = User_try_from_cli([\"--bogus\", \"1\"]);\n    println(bad1.error);\n    let bad2: Result<User, str> = User_try_from_cli([\"--age\"]);\n    println(bad2.error);\n    let bad3: Result<User, str> = User_try_from_cli([\"--age\", \"old\"]);\n    println(bad3.error);\n    let bad4: Result<User, str> = User_try_from_cli([\"-a\", \"3\"]);\n    println(bad4.error);\n    return 0;\n}\n"
+    ],
+        [],
+        [],
+        "struct Addr { city: str; zip: int; }\nstruct User { name: str; age: int; score: float; admin: bool; tags: [str]; nums: [int]; addr: Addr; }\n|MTSEP|\nfn main() -> int {\n    let u: User = User_from_cli([\"--bogus\", \"1\"]);\n    println(u.age);\n    return 0;\n}\n|MTSEP|forge_lang/stdlib/srcgen.fg");
+}
+
+fn main() -> int {
+    if test_derive_from_json_v1() { return 0; }
+    return 1;
+}

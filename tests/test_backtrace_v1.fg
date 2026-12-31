@@ -1,0 +1,126 @@
+// Top-500 #47: backtraces on fail in debug builds (tests/test_backtrace_v1.fg).
+//
+// A DEBUG build (`build --debug`) prints a native backtrace after the
+// failure message: `stack backtrace:` followed by one line per frame,
+// innermost first, `  N: <fn> at <file>:<line>`. A RELEASE build prints
+// the failure message only — no backtrace, and the binary contains no
+// "stack backtrace" string at all (verified by reading the binary).
+//
+// Covered: fail() in a nested chain (exact stderr, both compilers);
+// fail() at top level (single frame); runtime faults via forge_fail
+// (bounds, div-by-zero) in debug and release; assert failure; fail()
+// in a spawned task (the task's own chain only — no main frame —
+// siblings finish, panicked_tasks() counts it, #44 still works);
+// recursion depth 5 (push/pop balance); the --debug rejections
+// (big32/wasm/freestanding/shared); the stripped-release proof.
+//
+// Converted from tests/test_backtrace_v1.py (287 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_backtrace_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_backtrace_v1() -> bool {
+    return mt_run_bespoke18(
+        "backtrace_v1", 6, "",
+        "fn helper() {\n"
+        + "  fail(\"boom\");\n"
+        + "}\n"
+        + "fn worker(n: int) {\n"
+        + "  helper();\n"
+        + "}\n"
+        + "fn steady(n: int) {\n"
+        + "  println(\"steady done\", n);\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "  scope {\n"
+        + "    spawn worker(1);\n"
+        + "    spawn steady(2);\n"
+        + "  }\n"
+        + "  println(\"count\", panicked_tasks());\n"
+        + "  return 0;\n"
+        + "}\n",
+        "",
+        [
+        "3-deep chain",
+        "fail at top level (single frame)",
+        "bounds fault in a helper",
+        "div-by-zero in a helper",
+        "assert failure",
+        "recursion depth 5"
+    ],
+        [
+        "fn helper() { fail(\"deep boom\"); }\n"
+            + "fn middle() { helper(); }\n"
+            + "fn main() -> int { middle(); return 0; }\n",
+        "fn main() -> int {\n"
+            + "  fail(\"solo\");\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn get(xs: [int], i: int) -> int {\n"
+            + "  return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let xs: [int] = [10, 20];\n"
+            + "  let v: int = get(xs, 5);\n"
+            + "  println(v);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn divide(a: int, b: int) -> int {\n"
+            + "  return a / b;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  println(divide(10, 0));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn check(n: int) {\n"
+            + "  assert(n > 0, \"n must be positive\");\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  check(0);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn down(n: int) {\n"
+            + "  if n == 0 {\n"
+            + "    fail(\"bottom\");\n"
+            + "  }\n"
+            + "  down(n - 1);\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  down(4);\n"
+            + "  return 0;\n"
+            + "}\n"
+    ],
+        [
+        "qasida: deep boom\n"
+            + "|MTSEP|qasida: deep boom\n"
+            + "|MTSEP|helper:1,middle:2,main:3",
+        "qasida: solo\n"
+            + "|MTSEP|qasida: solo\n"
+            + "|MTSEP|main:2",
+        "qasida: runtime error: array index out of bounds (index 5, len 2) at c.fg:2\n"
+            + "|MTSEP|qasida: runtime error: array index out of bounds (index 5, len 2) at c.fg:2\n"
+            + "|MTSEP|get:2,main:6",
+        "qasida: runtime error: division by zero at c.fg:2\n"
+            + "|MTSEP|qasida: runtime error: division by zero at c.fg:2\n"
+            + "|MTSEP|divide:2,main:5",
+        "qasida: assertion failed: n must be positive\n"
+            + "|MTSEP|qasida: assertion failed: n must be positive\n"
+            + "|MTSEP|check:2,main:5",
+        "qasida: bottom\n"
+            + "|MTSEP|qasida: bottom\n"
+            + "|MTSEP|down:3,down:5,down:5,down:5,down:5,main:8"
+    ],
+        "examples/backtrace_demo.fg|MTSEP|fn main() -> int { return 0; }\n");
+}
+
+fn main() -> int {
+    if test_backtrace_v1() { return 0; }
+    return 1;
+}

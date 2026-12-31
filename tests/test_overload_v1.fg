@@ -1,0 +1,199 @@
+// Top-500 #107: overloading by arity and type (all-A).
+//
+// Exact-match only after #104 defaults, #105 named arguments
+// and #106 variadic packing are resolved per candidate; a
+// call matching two candidates through an existing coercion
+// is an ambiguity error naming the candidates, never a
+// silent first pick. Return type is not part of identity.
+// Top-level functions only in v1 (methods, lambdas, nested
+// fns, externs, trait methods, builtins, main and fn-type
+// values keep their existing duplicate/named errors).
+// Generic overloads participate; their instantiations take
+// an __inst__ marker so they cannot collide with a concrete
+// overload's mangled name (__qasida_ovl__...).
+//
+// QASIDA_COMPILER is scrubbed in run() so a "hosted" run
+// really uses the hosted driver.
+//
+// Exits 0 only if every check passes. Prints one PASS/FAIL
+// line per check.
+//
+// Converted from tests/test_overload_v1.py (292 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_overload_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_overload_v1() -> bool {
+    return mt_run_bespoke18(
+        "overload_v1", 4, "",
+        "fn add(a: int, b: int) -> int { return a + b; }\n"
+        + "fn add(a: float, b: float) -> float { return a + b; }\n"
+        + "fn add(a: str, b: str) -> str { return a + b; }\n"
+        + "fn greet() -> str { return \"hi\"; }\n"
+        + "fn greet(name: str) -> str { return \"hi \" + name; }\n"
+        + "fn tag(n: int, x: int) -> str { return \"int\"; }\n"
+        + "fn tag(n: int, x: str) -> str { return \"str\"; }\n"
+        + "struct Pt { x: int, y: int }\n"
+        + "fn area(p: Pt) -> int { return p.x * p.y; }\n"
+        + "fn area(side: int) -> int { return side * side; }\n"
+        + "fn describe(n: int) -> str { return \"num\"; }\n"
+        + "fn describe(s: str) -> int { return len(s); }\n"
+        + "fn first<T>(xs: [T]) -> T { return xs[0]; }\n"
+        + "fn first(x: int) -> int { return x * 10; }\n"
+        + "fn rect(w: int, h: int) -> int { return w * h; }\n"
+        + "fn rect(w: int) -> int { return w * w; }\n"
+        + "fn cfg(a: int, b: int = 10) -> int { return a + b; }\n"
+        + "fn cfg(a: str) -> int { return len(a); }\n"
+        + "fn total(nums: ...int) -> int {\n"
+        + "    let mut t = 0;\n"
+        + "    let mut i = 0;\n"
+        + "    while i < len(nums) {\n"
+        + "        t = t + nums[i];\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return t;\n"
+        + "}\n"
+        + "fn total(s: str) -> int { return len(s); }\n"
+        + "fn show(xs: [int]) -> int { return len(xs); }\n"
+        + "fn show(parts: ...str) -> int { return len(parts); }\n"
+        + "fn take(xs: readonly [int]) -> int { return len(xs); }\n"
+        + "fn take(n: int) -> int { return n; }\n"
+        + "fn caller(n: int) -> int { return add(n, 1) + area(n); }\n"
+        + "\n"
+        + "fn main() {\n"
+        + "    println(add(1, 2));\n"
+        + "    println(add(1.5, 2.5));\n"
+        + "    println(add(\"qa\", \"sida\"));\n"
+        + "    println(greet());\n"
+        + "    println(greet(\"jayant\"));\n"
+        + "    println(tag(1, 2));\n"
+        + "    println(tag(1, \"x\"));\n"
+        + "    println(area(Pt { x: 3, y: 4 }));\n"
+        + "    println(area(5));\n"
+        + "    println(describe(7));\n"
+        + "    println(describe(\"abcd\"));\n"
+        + "    println(first([7, 8]));\n"
+        + "    println(first(3));\n"
+        + "    println(rect(w: 3, h: 4));\n"
+        + "    println(rect(w: 3));\n"
+        + "    println(cfg(1));\n"
+        + "    println(cfg(\"xyz\"));\n"
+        + "    println(total(1, 2, 3));\n"
+        + "    println(total());\n"
+        + "    println(total(\"hello\"));\n"
+        + "    println(show([1, 2]));\n"
+        + "    println(show(\"a\", \"b\"));\n"
+        + "    let xs = [1, 2, 3];\n"
+        + "    println(take(xs));\n"
+        + "    println(take(9));\n"
+        + "    println(caller(2));\n"
+        + "}\n",
+        "3\n"
+        + "4\n"
+        + "qasida\n"
+        + "hi\n"
+        + "hi jayant\n"
+        + "int\n"
+        + "str\n"
+        + "12\n"
+        + "25\n"
+        + "num\n"
+        + "4\n"
+        + "7\n"
+        + "30\n"
+        + "12\n"
+        + "9\n"
+        + "11\n"
+        + "3\n"
+        + "6\n"
+        + "0\n"
+        + "5\n"
+        + "2\n"
+        + "2\n"
+        + "3\n"
+        + "9\n"
+        + "7\n",
+        [
+        "duplicate same signature",
+        "no overload matches lists candidates",
+        "ambiguity via int-literal adaptation",
+        "ambiguity via defaults",
+        "ambiguity via variadic",
+        "named arg matching no overload",
+        "generic + concrete ambiguity",
+        "method overload rejected",
+        "extern overload rejected",
+        "trait method overload rejected",
+        "overloaded fn as value rejected",
+        "second main rejected"
+    ],
+        [
+        "fn f(x: int) -> int { return x; }\n"
+            + "fn f(x: int) -> str { return \"s\"; }\n"
+            + "fn main() { println(1); }\n",
+        "fn f(x: int) -> int { return x; }\n"
+            + "fn f(x: str) -> int { return len(x); }\n"
+            + "fn main() { println(f(true)); }\n",
+        "fn f(x: int) -> int { return x; }\n"
+            + "fn f(x: i32) -> int { return 2; }\n"
+            + "fn main() { println(f(5)); }\n",
+        "fn f(a: int) -> int { return a; }\n"
+            + "fn f(a: int, b: int = 0) -> int { return a + b; }\n"
+            + "fn main() { println(f(1)); }\n",
+        "fn f(a: int) -> int { return a; }\n"
+            + "fn f(xs: ...int) -> int { return len(xs); }\n"
+            + "fn main() { println(f(1)); }\n",
+        "fn f(a: int) -> int { return a; }\n"
+            + "fn f(b: str) -> int { return len(b); }\n"
+            + "fn main() { println(f(c: 1)); }\n",
+        "fn pick<T>(x: T) -> T { return x; }\n"
+            + "fn pick(x: str) -> str { return x; }\n"
+            + "fn main() { println(pick(\"a\")); }\n",
+        "struct S { v: int }\n"
+            + "impl S {\n"
+            + "    fn get(s: S) -> int { return s.v; }\n"
+            + "    fn get(s: S, x: int) -> int { return s.v + x; }\n"
+            + "}\n"
+            + "fn main() { println(1); }\n",
+        "extern fn f(x: int) -> int;\n"
+            + "fn f(x: str) -> int { return len(x); }\n"
+            + "fn main() { println(1); }\n",
+        "trait T {\n"
+            + "    fn m(x: int) -> int;\n"
+            + "    fn m(x: str) -> int;\n"
+            + "}\n"
+            + "fn main() { println(1); }\n",
+        "fn f(x: int) -> int { return x; }\n"
+            + "fn f(x: str) -> int { return len(x); }\n"
+            + "fn main() { let g = f; println(1); }\n",
+        "fn main() { println(1); }\n"
+            + "fn main(x: int) { println(x); }\n"
+    ],
+        [
+        "duplicate function 'f'",
+        "no overload of 'f' matches (bool); candidates: f(x: int) -> int; f(x: str) -> int",
+        "call to 'f' is ambiguous; matching overloads: f(x: int) -> int; f(x: i32) -> int",
+        "call to 'f' is ambiguous",
+        "call to 'f' is ambiguous",
+        "no overload of 'f' matches (int); candidates:",
+        "call to 'pick' is ambiguous; matching overloads: pick<T>(x: T) -> T; pick(x: str) -> str",
+        "duplicate method 'get' for struct 'S'",
+        "duplicate function 'f'",
+        "duplicate method 'm' in trait 'T'",
+        "overloaded function 'f' cannot be used as a value in v1",
+        "duplicate function 'main'"
+    ],
+        "examples/overload_demo.fg|MTSEP|3\n4\nqasida\nhi\nhi jayant\n|MTSEP|fn add(a: int, b: int) -> int { return a + b; }\nfn add(a: int) -> int { return a + 100; }\nfn main() -> int { return add(1, 2) + add(1); }\n|MTSEP|fn add(a: int, b: int) -> int { return a + b; }\nfn add(a: str, b: str) -> str { return a + b; }\nfn main() -> int { return add(1, 2); }\n|MTSEP|__qasida_ovl__add__0__2__pint__pint|MTSEP|__qasida_ovl__first__1__1__p_a_y0_z__inst__int");
+}
+
+fn main() -> int {
+    if test_overload_v1() { return 0; }
+    return 1;
+}

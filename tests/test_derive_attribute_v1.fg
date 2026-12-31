@@ -1,0 +1,194 @@
+// Own test: @derive attribute expansion (30 Dec 2026).
+//
+// Checked existing first: srcgen.fg sg_derive_*_text generators
+// emitted derive code as text (no attribute syntax; arrays of
+// structs unsupported) and derive.fg was only a (type, trait)
+// registry. This slice adds @derive(Json, Eq, Debug, Cli) on a
+// struct in the token expansion layer of both compilers
+// (forge_lang/expand.py + examples/selfhost_expand.fg),
+// generating Name_default plus the requested Name_to_json /
+// Name_from_json (typed decode, named errors) / Name_eq /
+// Name_debug / Name_cli_help / Name_try_from_cli /
+// Name_from_cli functions over the dv_* helpers in stdlib
+// derive_runtime.fg. Field types: primitives, arrays of
+// primitives, a named struct, and an array of named structs
+// (the srcgen generators gain [Struct] support too). Unknown,
+// duplicate or misplaced derives and unsupported field types
+// are expansion errors naming the problem, in both compilers.
+//
+// Converted from tests/test_derive_attribute_v1.py (319 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_derive_attribute_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_derive_attribute_v1() -> bool {
+    return mt_run_bespoke18(
+        "derive_attribute_v1", 1, "",
+        "\n"
+        + "@derive(Json, Eq, Debug, Cli)\n"
+        + "struct Point { x: int; y: int; }\n"
+        + "\n"
+        + "@derive(Json, Eq, Debug, Cli)\n"
+        + "struct User {\n"
+        + "    name: str;\n"
+        + "    age: int;\n"
+        + "    score: float;\n"
+        + "    admin: bool;\n"
+        + "    tags: [str];\n"
+        + "    nums: [int];\n"
+        + "    home: Point;\n"
+        + "    points: [Point];\n"
+        + "}\n"
+        + "\n"
+        + "@derive(Eq)\n"
+        + "struct Tag { name: str; n: int; }\n"
+        + "\n"
+        + "@derive(Json)\n"
+        + "struct Note { text: str; at: Point; }\n"
+        + "\n"
+        + "fn show_err(text: str) -> int {\n"
+        + "    let r: Result<User, str> = User_from_json(text);\n"
+        + "    println(r.ok);\n"
+        + "    println(r.error);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    let u: User = User { name: \"jay\", age: 21, score: 1.5,\n"
+        + "        admin: true, tags: [\"a\\\"b\", \"c\"], nums: [1, -2],\n"
+        + "        home: Point { x: 1, y: 2 },\n"
+        + "        points: [Point { x: 3, y: 4 }, Point { x: 5, y: 6 }] };\n"
+        + "    let text: str = User_to_json(u);\n"
+        + "    println(text);\n"
+        + "    let r: Result<User, str> = User_from_json(text);\n"
+        + "    println(r.ok);\n"
+        + "    println(User_eq(r.value, u));\n"
+        + "    println(User_eq(u, User_default()));\n"
+        + "    println(User_debug(u));\n"
+        + "    println(User_eq(User_default(), User_default()));\n"
+        + "    println(Point_debug(Point_default()));\n"
+        + "    println(Tag_eq(Tag { name: \"a\", n: 1 },\n"
+        + "                   Tag { name: \"a\", n: 1 }));\n"
+        + "    println(Tag_eq(Tag_default(), Tag { name: \"\", n: 0 }));\n"
+        + "    let note: Result<Note, str> = Note_from_json(\n"
+        + "        \"{\\\"text\\\": \\\"hi\\\", \\\"at\\\": {\\\"x\\\": 7, \\\"y\\\": 8}}\");\n"
+        + "    println(note.ok);\n"
+        + "    println(Note_to_json(note.value));\n"
+        + "    show_err(\"{\\\"name\\\": \\\"x\\\"}\");\n"
+        + "    show_err(\"{\\\"name\\\": \\\"x\\\", \\\"age\\\": \\\"old\\\", \\\"score\\\": 1.0, \\\"admin\\\": true, \\\"tags\\\": [], \\\"nums\\\": [], \\\"home\\\": {\\\"x\\\": 1, \\\"y\\\": 2}, \\\"points\\\": []}\");\n"
+        + "    show_err(\"{\\\"name\\\": \\\"x\\\", \\\"age\\\": 3, \\\"score\\\": 1.0, \\\"admin\\\": true, \\\"tags\\\": [], \\\"nums\\\": [], \\\"home\\\": {\\\"x\\\": 1, \\\"y\\\": 2}, \\\"points\\\": [{\\\"x\\\": \\\"a\\\", \\\"y\\\": 2}]}\");\n"
+        + "    show_err(\"{\\\"name\\\": \\\"x\\\", \\\"age\\\": 3, \\\"score\\\": 1.0, \\\"admin\\\": true, \\\"tags\\\": [], \\\"nums\\\": [], \\\"home\\\": {\\\"x\\\": 1, \\\"y\\\": 2}, \\\"points\\\": [], \\\"extra\\\": 1}\");\n"
+        + "    show_err(\"{\\\"name\\\": \\\"x\\\", \\\"name\\\": \\\"y\\\", \\\"age\\\": 3, \\\"score\\\": 1.0, \\\"admin\\\": true, \\\"tags\\\": [], \\\"nums\\\": [], \\\"home\\\": {\\\"x\\\": 1, \\\"y\\\": 2}, \\\"points\\\": []}\");\n"
+        + "    show_err(\"[1, 2]\");\n"
+        + "    println(User_cli_help());\n"
+        + "    let c: Result<User, str> = User_try_from_cli(\n"
+        + "        [\"-n\", \"jay\", \"--age\", \"3\", \"-s\", \"2.5\",\n"
+        + "         \"--admin\", \"true\"]);\n"
+        + "    println(c.ok);\n"
+        + "    println(User_to_json(c.value));\n"
+        + "    let bad1: Result<User, str> =\n"
+        + "        User_try_from_cli([\"--bogus\", \"1\"]);\n"
+        + "    println(bad1.error);\n"
+        + "    let bad2: Result<User, str> = User_try_from_cli([\"--age\"]);\n"
+        + "    println(bad2.error);\n"
+        + "    let bad3: Result<User, str> =\n"
+        + "        User_try_from_cli([\"--age\", \"old\"]);\n"
+        + "    println(bad3.error);\n"
+        + "    let bad4: Result<User, str> =\n"
+        + "        User_try_from_cli([\"-a\", \"3\"]);\n"
+        + "    println(bad4.error);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "{\"name\": \"jay\", \"age\": 21, \"score\": 1.5, \"admin\": true, \"tags\": [\"a\\\"b\", \"c\"], \"nums\": [1, -2], \"home\": {\"x\": 1, \"y\": 2}, \"points\": [{\"x\": 3, \"y\": 4}, {\"x\": 5, \"y\": 6}]}\n"
+        + "true\n"
+        + "true\n"
+        + "false\n"
+        + "User { name: \"jay\", age: 21, score: 1.5, admin: true, tags: [\"a\\\"b\", \"c\"], nums: [1, -2], home: Point { x: 1, y: 2 }, points: [Point { x: 3, y: 4 }, Point { x: 5, y: 6 }] }\n"
+        + "true\n"
+        + "Point { x: 0, y: 0 }\n"
+        + "true\n"
+        + "true\n"
+        + "true\n"
+        + "{\"text\": \"hi\", \"at\": {\"x\": 7, \"y\": 8}}\n"
+        + "false\n"
+        + "User_from_json: missing field 'age'\n"
+        + "false\n"
+        + "User_from_json: field 'age' expected int\n"
+        + "false\n"
+        + "User_from_json: field 'points': Point_from_json: field 'x' expected int\n"
+        + "false\n"
+        + "User_from_json: unknown field 'extra'\n"
+        + "false\n"
+        + "User_from_json: duplicate field 'name'\n"
+        + "false\n"
+        + "User_from_json: expected JSON object\n"
+        + "--name <str> (-n)\n"
+        + "--age <int>\n"
+        + "--score <float> (-s)\n"
+        + "--admin <bool>\n"
+        + "true\n"
+        + "{\"name\": \"jay\", \"age\": 3, \"score\": 2.5, \"admin\": true, \"tags\": [], \"nums\": [], \"home\": {\"x\": 0, \"y\": 0}, \"points\": []}\n"
+        + "User_from_cli: unknown flag '--bogus'\n"
+        + "User_from_cli: missing value for '--age'\n"
+        + "User_from_cli: field 'age' expected int\n"
+        + "User_from_cli: unknown flag '-a'\n",
+        [
+        "unknown derive",
+        "duplicate derive",
+        "empty derive",
+        "unknown attribute",
+        "derive on fn",
+        "generic struct",
+        "nested array field",
+        "embed item"
+    ],
+        [
+        "@derive(Http)\n"
+            + "struct S { x: int; }\n"
+            + "fn main() -> int { return 0; }\n",
+        "@derive(Json, Json)\n"
+            + "struct S { x: int; }\n"
+            + "fn main() -> int { return 0; }\n",
+        "@derive()\n"
+            + "struct S { x: int; }\n"
+            + "fn main() -> int { return 0; }\n",
+        "@foo\n"
+            + "struct S { x: int; }\n"
+            + "fn main() -> int { return 0; }\n",
+        "@derive(Json)\n"
+            + "fn main() -> int { return 0; }\n",
+        "@derive(Json)\n"
+            + "struct S<T> { x: T; }\n"
+            + "fn main() -> int { return 0; }\n",
+        "@derive(Json)\n"
+            + "struct S { xs: [[int]]; }\n"
+            + "fn main() -> int { return 0; }\n",
+        "struct A { x: int; }\n"
+            + "@derive(Json)\n"
+            + "struct S { embed A; y: int; }\n"
+            + "fn main() -> int { return 0; }\n"
+    ],
+        [
+        "unknown derive 'Http'",
+        "duplicate derive 'Json'",
+        "@derive needs at least one",
+        "unknown attribute '@foo'",
+        "must be followed by a struct",
+        "does not support generic struct 'S'",
+        "unsupported type '[[int]]'",
+        "may not contain embed/mixin/invariant"
+    ],
+        "import \"srcgen.fg\";\nfn main() -> int {\n    println(sg_derive_supported([\"p:[Point]\"]));\n    println(sg_derive_supported([\"p:[[int]]\"]));\n    print(sg_derive_helper_text());\n    print(sg_derive_struct_text(\"Point\", [\"x:int\", \"y:int\"]));\n    print(sg_derive_struct_text(\"Team\", [\"name:str\", \"members:[Point]\"]));\n    return 0;\n}\n|MTSEP|\nfn main() -> int {\n    let t: Team = Team { name: \"core\",\n        members: [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }] };\n    let text: str = Team_to_json(t);\n    println(text);\n    let r: Result<Team, str> = Team_from_json(text);\n    println(r.ok);\n    println(Team_eq(r.value, t));\n    println(Team_debug(t));\n    println(Team_eq(Team_default(), Team_default()));\n    let bad: Result<Team, str> = Team_from_json(\n        \"{\\\"name\\\": \\\"x\\\", \\\"members\\\": [{\\\"x\\\": \\\"a\\\", \\\"y\\\": 2}]}\");\n    println(bad.error);\n    let c: Result<Team, str> = Team_try_from_cli([\"-n\", \"core\"]);\n    println(Team_to_json(c.value));\n    return 0;\n}\n|MTSEP|{\"name\": \"core\", \"members\": [{\"x\": 1, \"y\": 2}, {\"x\": 3, \"y\": 4}]}\ntrue\ntrue\nTeam { name: \"core\", members: [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }] }\ntrue\nTeam_from_json: field 'members': Point_from_json: field 'x' expected int\n{\"name\": \"core\", \"members\": []}\n|MTSEP|struct Point { x: int; y: int; }\nstruct Team { name: str; members: [Point]; }\n|MTSEP|forge_lang/stdlib/derive_runtime.fg,forge_lang/stdlib/srcgen.fg,forge_lang/stdlib/derive.fg");
+}
+
+fn main() -> int {
+    if test_derive_attribute_v1() { return 0; }
+    return 1;
+}

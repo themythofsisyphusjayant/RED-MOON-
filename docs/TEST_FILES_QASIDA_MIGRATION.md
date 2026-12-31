@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-17)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-18)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -1926,6 +1926,124 @@ the 50 runs; case programs,
 consumer/registry trees, and the fstr driver
 live in the scratch directory under tests/
 where the originals used temp directories.
+
+## Batch 18
+
+The next safe
+derive/unions/default-args/named-args/overload/backtrace/nested-fn
+bespoke test files are now Qasida-only: 8
+more test files (2,383 Python lines) are
+deleted and replaced by
+`tests/test_<name>.fg` files (1,455 lines of
+data), run by the shared harness. No Python
+launcher remains for these tests, and no
+selective-runner change was needed (the
+harness is already a core file, so extending
+it invalidates cached selective passes as
+intended). 110 `tests/test_*.py` files
+remain.
+
+Converted: derive_from_json (srcgen
+supported prim/array/struct/[struct] pins,
+generated User/Addr from_json round-trip and
+rejects under both compilers, from_cli
+unknown-flag failure under both compilers,
+srcgen fmt idempotent); derive_attribute
+(@derive round-trip and rejects under both
+compilers, 8 rejection cases under both
+compilers, srcgen [Struct] round-trip under
+both compilers, fmt idempotent on
+derive_runtime, srcgen, and derive stdlib
+files); unions (union program build and
+exact results, alias cast into a union, 11
+rejection cases, fmt
+runs/idempotent/formatted-still-runs, big32
+and wasm named rejections); default_args
+(main run/emit under both compilers with
+byte-identical emit, freestanding build+run
+exits 22 under both compilers, big32
+freestanding build with the external model
+UART check when the model is present, wasm
+build, 11 rejection cases under both
+compilers, str default with '~' rejected
+hosted and running python, fmt on the demo);
+named_args (the same shape, freestanding
+exits 23, 14 rejection cases, no '~' pin);
+overload (main and demo run/emit under both
+compilers with byte-identical emit, mangled
+overload name pins, freestanding builds
+under both compilers, wasm build, 12
+rejection cases under both compilers, fmt on
+the demo); backtrace (demo debug and release
+under both compilers with exact stderr,
+release binary without and debug binary with
+the backtrace string, 6 case programs
+debug/release under both compilers,
+spawned-task panic trace, --debug
+big32/wasm/freestanding/shared rejections,
+fmt runs/idempotent on the demo); and
+nestedfn (18 OK cases and 12 error cases
+under both compilers, big32, wasm, and
+freestanding named Lambda rejections, fmt
+statement form and idempotence). These are
+the next safe files outside the
+compiler-core, safety, performance, and
+effects-semantics test files, which are left
+for their own slices. Rechecked at this
+head: variadic_v1 fails 2 checks in its
+Python original (freestanding plain-array
+control rejected identically, hosted and
+python: the needle says heap-backed type
+'[int]', the error now says 'readonly
+[int]'), extension_v1 and
+operator_overload_v1 each fail 1 check
+(multi-file emit byte-identical hosted vs
+python), so all three are left failing, not
+converted; tour_snippets, wave2_steals,
+read_line, library_day_20261222, errcode_v1,
+and ai_formats_v1 still fail from earlier
+batches, as does tool_cache; cow_v1 passes
+but is left for its safety/refcount slice.
+
+The harness gains `mt_run_bespoke18` (+704
+lines with its helpers), one mode per file
+shape, preserving each file's checks as
+written rather than strengthening them to a
+common template. Check names, order,
+compiler modes, timeouts, environment
+scrubbing (QASIDA_COMPILER, and
+QASIDA_STRICT_PROOFS where the original
+scrubbed it), failure counts, and the final
+8/8 PASS / 25/25 PASS / ALL PASS lines match
+the originals.
+
+275 checks across the batch. Verified: all 8
+converted tests PASS through the selective
+runner (3 partitions, separate caches, `ulimit -s 65536` for the hosted
+compiler's recursion). The Python originals
+were also run alongside the conversions and
+all 8 PASS.
+
+Batch 18 limits, beyond the shared limits
+below: the big32 model check in
+default_args/named_args still runs only when
+the external model is present
+($BIG32_TOOLS_DIR or ../big32/tools, as
+written) and drives it through a Python
+helper in scratch instead of importing it
+in-process; the backtrace release/debug
+string proof greps the binary for 'stack
+backtrace' instead of reading it in-process,
+and its fmt step still runs in place on
+examples/backtrace_demo.fg as written;
+nestedfn still clears /tmp/qasida_cache
+before every run and backend build, as
+written; the derive generator body is the
+generator output after its supported-shape
+lines, as written; case programs, multi-file
+trees, and fmt copies live in the scratch
+directory under tests/ where the originals
+used temp directories.
 
 ## Limits
 
