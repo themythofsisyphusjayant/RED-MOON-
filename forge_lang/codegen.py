@@ -1184,7 +1184,6 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         result (every is_fresh_* fixup is a no-op for a user-fn
         call result, and no wrap fires). Anything else takes the
         normal path — correct, just without the guarantee."""
-        from .fntypes import is_fn_type
         expr = stmt.expr
         if not isinstance(expr, A.Call):
             return False
@@ -1214,24 +1213,31 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             return False  # nothing to free: plain path already TCOs
         if self.expr_type(expr) == "never":
             return False
+        return not self._tc_result_needs_fixup(expr, ret_type)
+
+    def _tc_result_needs_fixup(self, expr, ret_type):
+        """True when the normal return path would emit post-call
+        code for this result (a wrap/convert, or an own/copy
+        fixup for a non-fresh owned value)."""
+        from .fntypes import is_fn_type
         if is_opaque_type(ret_type):
-            return False  # opaque_convert would run after the call
+            return True  # opaque_convert would run after the call
         if is_union_type(ret_type) and self.expr_type(expr) in union_members(ret_type):
-            return False  # union_wrap would run after the call
+            return True  # union_wrap would run after the call
         if ret_type == "str" and not self.is_fresh_str(expr):
-            return False
+            return True
         if self.is_array_type(ret_type) and not self.is_fresh_array(expr):
-            return False
+            return True
         if self.is_struct_type(ret_type) and not self.is_fresh_struct(expr):
-            return False
+            return True
         if is_tuple_type(ret_type) and not self.is_fresh_tuple(expr):
-            return False
+            return True
         if is_fn_type(ret_type) and not self.is_fresh_fn(expr):
-            return False
+            return True
         if is_union_type(ret_type) and self.expr_type(expr) == ret_type \
                 and not self.is_fresh_union(expr):
-            return False
-        return not (self.is_enum_type(ret_type) and self.expr_type(expr) == ret_type and not self.is_fresh_enum(expr))
+            return True
+        return (self.is_enum_type(ret_type) and self.expr_type(expr) == ret_type and not self.is_fresh_enum(expr))
 
     def _tc_emit_split_return(self, stmt, ret_type):
         """Emit the temp split for `return <call>;` (see above).
@@ -2979,6 +2985,55 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                          "char **__forge_argv)")
         return self.c_sig(fn)
 
+    def _owned_param_type(self, pt, include_tuple=False):
+        """Parameter types that own their value after
+        copy-on-call. Tuple params get a moved flag but are
+        not entered in owned_stack, hence include_tuple."""
+        from .fntypes import is_fn_type
+        return (pt == "str" or self.is_array_type(pt)
+                or self.is_struct_type(pt) or is_union_type(pt)
+                or is_opaque_type(pt)
+                or (include_tuple and is_tuple_type(pt))
+                or is_fn_type(pt) or self.is_enum_type(pt))
+
+    def _gen_entry_contracts(self, fn):
+        # Contracts v1: requires at entry. The hidden site is
+        # NULL when the call site was proved; main checks with a
+        # generic entry blame.
+        if getattr(fn, "requires", None) is not None:
+            if fn.name == "main":
+                from .contracts import display_name, requires_msg
+                self.emit_contract_check(
+                    fn.requires,
+                    self.c_str_literal(requires_msg(
+                        display_name(fn), fn.requires, "entry")),
+                    blame_types=dict(fn.params))
+            else:
+                self.emit_contract_check(
+                    fn.requires, "__forge_contract_site",
+                    guard_site=True,
+                    blame_types=dict(fn.params))
+        # Old/new v1: entry snapshots for old(expr) in ensures,
+        # after the requires check (caller blame first), safe
+        # mode only — fast mode strips the residue, snapshots
+        # included. A fault while snapshotting is the ensures
+        # contract failure (callee blame) via forge_contract_ctx.
+        # Snapshot types are value types (checker-enforced), so
+        # the temp owns nothing and needs no free.
+        if self.mode == "safe" and \
+                getattr(fn, "ensures", None) is not None:
+            from .contracts import clause_text, display_name, ensures_msg, old_exprs
+            msg = self.c_str_literal(ensures_msg(
+                display_name(fn), fn.ensures))
+            for i, inner in enumerate(old_exprs(fn.ensures)):
+                temp = f"__forge_old_{i}"
+                self._old_temps[clause_text(inner)] = temp
+                code = self.contract_clause_code(inner)
+                self.emit(f"forge_contract_ctx = {msg};")
+                self.emit(f"{self._c_type(self.expr_type(inner))} "
+                          f"{temp} = {code};")
+                self.emit("forge_contract_ctx = NULL;")
+
     def gen_func(self, fn):
         self.current_fn = fn.name
         self._current_contract_fn = fn
@@ -3030,7 +3085,6 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         # Enum parameters own their payload after copy-on-call (see gen_expr Call, leak follow-ups).
         # Fn parameters own an env reference after inc-on-call (see gen_expr Call, Top-500 #101).
         # Tuple parameters own their elements after own-on-call (see gen_expr Call).
-        from .fntypes import is_fn_type
         # Mut parameters borrow the caller's place through
         # __forge_mut_<name>: never owned, never freed here.
         self._mut_params = dict(
@@ -3039,9 +3093,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self.local_types[pn] = pt
             if pn in self._mut_params:
                 continue
-            if pt == "str" or self.is_array_type(pt) or self.is_struct_type(pt) \
-                    or is_union_type(pt) or is_opaque_type(pt) or is_fn_type(pt) \
-                    or self.is_enum_type(pt):
+            if self._owned_param_type(pt):
                 self.owned_stack[0][pn] = pt
         # Big-stack main (30 Dec 2026): hosted entry runs on a
         # 1 GB-stack thread via forge_run_main (runtime header);
@@ -3069,9 +3121,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         for pn, pt in fn.params:
             if pn in self._mut_params:
                 continue
-            if pt == "str" or self.is_array_type(pt) or self.is_struct_type(pt) \
-                    or is_union_type(pt) or is_opaque_type(pt) or is_tuple_type(pt) \
-                    or is_fn_type(pt) or self.is_enum_type(pt):
+            if self._owned_param_type(pt, include_tuple=True):
                 self.emit(f"int {self.moved_flag(pn)} = 0;")
         if fn.name == "main" and not self.freestanding:
             self.emit("forge_args_global.len = __forge_argc > 0 ? __forge_argc - 1 : 0;")
@@ -3081,42 +3131,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self.emit("for (long long __forge_arg_i = 0; __forge_arg_i < forge_args_global.len; "
                       "__forge_arg_i++) forge_args_global.data[__forge_arg_i] = "
                       "forge_copy_str(__forge_argv[__forge_arg_i + 1]);")
-        # Contracts v1: requires at entry. The hidden site is
-        # NULL when the call site was proved; main checks with a
-        # generic entry blame.
-        if getattr(fn, "requires", None) is not None:
-            if fn.name == "main":
-                from .contracts import display_name, requires_msg
-                self.emit_contract_check(
-                    fn.requires,
-                    self.c_str_literal(requires_msg(
-                        display_name(fn), fn.requires, "entry")),
-                    blame_types=dict(fn.params))
-            else:
-                self.emit_contract_check(
-                    fn.requires, "__forge_contract_site",
-                    guard_site=True,
-                    blame_types=dict(fn.params))
-        # Old/new v1: entry snapshots for old(expr) in ensures,
-        # after the requires check (caller blame first), safe
-        # mode only — fast mode strips the residue, snapshots
-        # included. A fault while snapshotting is the ensures
-        # contract failure (callee blame) via forge_contract_ctx.
-        # Snapshot types are value types (checker-enforced), so
-        # the temp owns nothing and needs no free.
-        if self.mode == "safe" and \
-                getattr(fn, "ensures", None) is not None:
-            from .contracts import clause_text, display_name, ensures_msg, old_exprs
-            msg = self.c_str_literal(ensures_msg(
-                display_name(fn), fn.ensures))
-            for i, inner in enumerate(old_exprs(fn.ensures)):
-                temp = f"__forge_old_{i}"
-                self._old_temps[clause_text(inner)] = temp
-                code = self.contract_clause_code(inner)
-                self.emit(f"forge_contract_ctx = {msg};")
-                self.emit(f"{self._c_type(self.expr_type(inner))} "
-                          f"{temp} = {code};")
-                self.emit("forge_contract_ctx = NULL;")
+        self._gen_entry_contracts(fn)
         self.gen_block(fn.body, fn.ret)
         if fn.name == "main":
             self._emit_defer_frame(self.defer_stack[0], fn.ret)
@@ -3583,21 +3598,9 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         self.indent -= 1
         self.emit("}")
 
-    def gen_print(self, call):
-        newline = call.name == "println"
-        if any(self.expr_type(a) in ("[int]", "[float]", "[bool]", "[str]") for a in call.args):
-            self._gen_print_with_arrays(call, newline)
-            return
-        # Atomic print: one printf for the whole statement.
-        # Per-arg printf let spawned threads interleave mid-line
-        # ("worker doneworker done 2\n 1", CI dad09b8 scope_demo).
-        # A single printf call is locked by libc, so the line
-        # lands whole; args still evaluate before the call.
-        # When an argument can have an effect or trap, every
-        # argument is first bound to a temporary in source
-        # order (see _arg_seq_needed): C printf argument order
-        # is unspecified, and println(grow(a), len(a), a[2])
-        # must grow before it reads the length or the element.
+    def _print_rows(self, call):
+        """[type, code, bind, free] per print argument, with
+        fresh-str temps bound and effectful args sequenced."""
         rows = []
         for arg in call.args:
             t = self.expr_type(arg)
@@ -3627,6 +3630,10 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                     temp = f"__forge_seq{n}"
                     row[2] = f"{self._c_type(row[0])} {temp} = {row[1]};"
                     row[1] = temp
+        return rows
+
+    def _print_fmt_rows(self, rows):
+        """(fmts, codes, binds, frees) for the atomic printf."""
         fmts = []
         codes = []
         binds = []
@@ -3655,6 +3662,25 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             else:
                 fmts.append("%s")
                 codes.append(code)
+        return fmts, codes, binds, frees
+
+    def gen_print(self, call):
+        newline = call.name == "println"
+        if any(self.expr_type(a) in ("[int]", "[float]", "[bool]", "[str]") for a in call.args):
+            self._gen_print_with_arrays(call, newline)
+            return
+        # Atomic print: one printf for the whole statement.
+        # Per-arg printf let spawned threads interleave mid-line
+        # ("worker doneworker done 2\n 1", CI dad09b8 scope_demo).
+        # A single printf call is locked by libc, so the line
+        # lands whole; args still evaluate before the call.
+        # When an argument can have an effect or trap, every
+        # argument is first bound to a temporary in source
+        # order (see _arg_seq_needed): C printf argument order
+        # is unspecified, and println(grow(a), len(a), a[2])
+        # must grow before it reads the length or the element.
+        rows = self._print_rows(call)
+        fmts, codes, binds, frees = self._print_fmt_rows(rows)
         fmt = " ".join(fmts) + ("\\n" if newline else "")
         args = "".join(f", {c}" for c in codes)
         stmt = f'printf("{fmt}"{args});'
@@ -3762,6 +3788,73 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         filled.args = resolved
         return filled
 
+    def _convert_call_arg(self, a, pt, code):
+        """Opaque/union conversion for one call argument;
+        other types take the shared-value copy below."""
+        if is_opaque_type(pt):
+            return self.opaque_convert(code, self.expr_type(a),
+                                       pt, a)
+        if is_union_type(pt):
+            at = self.expr_type(a)
+            if at in union_members(pt):
+                copy_str = at == "str" and not self.is_fresh_str(a)
+                return self.union_wrap(code, at, pt,
+                                       copy_str=copy_str)
+            if at == pt and not self.is_fresh_union(a):
+                # Shared union argument: callee gains an
+                # independent str payload, if any.
+                self.assign_counter += 1
+                n = self.assign_counter
+                copy = self.union_copy_stmt(f"__forge_arg{n}", pt)
+                return (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
+                        f"{copy} __forge_arg{n};}})")
+            return code
+        return self._shared_arg_copy(a, pt, code)
+
+    def _shared_arg_copy(self, a, pt, code):
+        """Copy/inc so the callee owns its parameter when the
+        argument is a shared (non-fresh) owned value."""
+        from .fntypes import is_fn_type
+        if self.is_enum_type(pt):
+            if self.expr_type(a) == pt and not self.is_fresh_enum(a):
+                # Shared enum argument: callee gains an
+                # independent payload (leak follow-ups).
+                self.assign_counter += 1
+                n = self.assign_counter
+                copy = self.enum_copy_stmt(f"__forge_arg{n}", pt)
+                code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
+                        f"{copy} __forge_arg{n};}})")
+        elif pt == "str" and not self.is_fresh_str(a):
+            code = f"forge_copy_str({code})"
+        elif self.is_array_type(pt) and not self.is_fresh_array(a):
+            # Shared array argument: callee gains a reference.
+            self.assign_counter += 1
+            n = self.assign_counter
+            code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
+                    f"forge_arr_inc(__forge_arg{n}.ref); __forge_arg{n};}})")
+        elif self.is_struct_type(pt) and not self.is_fresh_struct(a):
+            # Shared struct argument: callee gains independent fields.
+            self.assign_counter += 1
+            n = self.assign_counter
+            own = self.struct_own_code(f"__forge_arg{n}", pt)
+            code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
+                    f"{own} __forge_arg{n};}})")
+        elif is_tuple_type(pt) and not self.is_fresh_tuple(a):
+            # Shared tuple argument: callee gains independent elements.
+            self.assign_counter += 1
+            n = self.assign_counter
+            own = self.tuple_own_code(f"__forge_arg{n}", pt)
+            code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
+                    f"{own} __forge_arg{n};}})")
+        elif is_fn_type(pt) and not self.is_fresh_fn(a):
+            # Shared closure argument: callee gains an env
+            # reference (Top-500 #101).
+            self.assign_counter += 1
+            n = self.assign_counter
+            code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
+                    f"forge_closure_inc(__forge_arg{n}.env); __forge_arg{n};}})")
+        return code
+
     def _call_arg_codes(self, expr, params, mut_idx=None):
         """Argument C code for a call with the given param types.
 
@@ -3774,7 +3867,6 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         Arguments beyond the known signature (should not
         happen for checked code) pass through unchanged.
         """
-        from .fntypes import is_fn_type
         arg_codes = []
         for i, (a, (_pn, pt)) in enumerate(
                 zip(expr.args, params, strict=False)):
@@ -3786,61 +3878,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             code = self.gen_expr(a)
             if self.expr_type(a) == "never":
                 code = self.never_wrap(code, pt)
-            if is_opaque_type(pt):
-                code = self.opaque_convert(code, self.expr_type(a),
-                                           pt, a)
-            elif is_union_type(pt):
-                at = self.expr_type(a)
-                if at in union_members(pt):
-                    copy_str = at == "str" and not self.is_fresh_str(a)
-                    code = self.union_wrap(code, at, pt, copy_str=copy_str)
-                elif at == pt and not self.is_fresh_union(a):
-                    # Shared union argument: callee gains an
-                    # independent str payload, if any.
-                    self.assign_counter += 1
-                    n = self.assign_counter
-                    copy = self.union_copy_stmt(f"__forge_arg{n}", pt)
-                    code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
-                            f"{copy} __forge_arg{n};}})")
-            elif self.is_enum_type(pt):
-                if self.expr_type(a) == pt and not self.is_fresh_enum(a):
-                    # Shared enum argument: callee gains an
-                    # independent payload (leak follow-ups).
-                    self.assign_counter += 1
-                    n = self.assign_counter
-                    copy = self.enum_copy_stmt(f"__forge_arg{n}", pt)
-                    code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
-                            f"{copy} __forge_arg{n};}})")
-            elif pt == "str" and not self.is_fresh_str(a):
-                code = f"forge_copy_str({code})"
-            elif self.is_array_type(pt) and not self.is_fresh_array(a):
-                # Shared array argument: callee gains a reference.
-                self.assign_counter += 1
-                n = self.assign_counter
-                code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
-                        f"forge_arr_inc(__forge_arg{n}.ref); __forge_arg{n};}})")
-            elif self.is_struct_type(pt) and not self.is_fresh_struct(a):
-                # Shared struct argument: callee gains independent fields.
-                self.assign_counter += 1
-                n = self.assign_counter
-                own = self.struct_own_code(f"__forge_arg{n}", pt)
-                code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
-                        f"{own} __forge_arg{n};}})")
-            elif is_tuple_type(pt) and not self.is_fresh_tuple(a):
-                # Shared tuple argument: callee gains independent elements.
-                self.assign_counter += 1
-                n = self.assign_counter
-                own = self.tuple_own_code(f"__forge_arg{n}", pt)
-                code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
-                        f"{own} __forge_arg{n};}})")
-            elif is_fn_type(pt) and not self.is_fresh_fn(a):
-                # Shared closure argument: callee gains an env
-                # reference (Top-500 #101).
-                self.assign_counter += 1
-                n = self.assign_counter
-                code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
-                        f"forge_closure_inc(__forge_arg{n}.env); __forge_arg{n};}})")
-            arg_codes.append(code)
+            arg_codes.append(self._convert_call_arg(a, pt, code))
         if len(expr.args) > len(params):
             for a in expr.args[len(params):]:
                 arg_codes.append(self.gen_expr(a))

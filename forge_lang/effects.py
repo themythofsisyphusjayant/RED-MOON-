@@ -1226,6 +1226,34 @@ class EffectAnalysis:
                 and prover.prove(A.BinOp("<", expr.index, length,
                                          expr.line, expr.col)))
 
+    def _spawn_task_call(self, expr, facts):
+        for a in expr.args[1:]:
+            self._walk_expr(a, facts)
+        self._join(2, "call to 'spawn_task'", expr)
+        self._cap_leaf({"process"}, "spawn_task", expr)
+        callee = expr.args[0].name if expr.args and \
+            isinstance(expr.args[0], A.Var) else ""
+        if callee in self.spec_funcs:
+            key = self.alias.get(callee, callee)
+            self._callees.add(key)
+            self._cap_call(key)
+            self._join(self.summaries.get(key, 2),
+                       f"call to '{key}'", expr)
+        return "?"
+
+    def _assert_call(self, expr, facts):
+        if expr.args:
+            self._walk_expr(expr.args[0], facts)
+        for a in expr.args[1:]:
+            self._walk_expr(a, facts)
+        cond = expr.args[0] if expr.args else None
+        proved = cond is not None and (
+            (isinstance(cond, A.BoolLit) and cond.value)
+            or self._prove(cond, facts))
+        if not proved:
+            self._join(2, "assert operation", expr)
+        return "void"
+
     def _call(self, expr, facts):
         name = expr.name
         if name == "old" and len(expr.args) == 1:
@@ -1235,19 +1263,7 @@ class EffectAnalysis:
                 self._walk_expr(a, facts)
             return self.enum_variants[name]
         if name == "spawn_task":
-            for a in expr.args[1:]:
-                self._walk_expr(a, facts)
-            self._join(2, "call to 'spawn_task'", expr)
-            self._cap_leaf({"process"}, "spawn_task", expr)
-            callee = expr.args[0].name if expr.args and \
-                isinstance(expr.args[0], A.Var) else ""
-            if callee in self.spec_funcs:
-                key = self.alias.get(callee, callee)
-                self._callees.add(key)
-                self._cap_call(key)
-                self._join(self.summaries.get(key, 2),
-                           f"call to '{key}'", expr)
-            return "?"
+            return self._spawn_task_call(expr, facts)
         if name == "try_call":
             for a in expr.args[1:]:
                 self._walk_expr(a, facts)
@@ -1255,17 +1271,7 @@ class EffectAnalysis:
             self._cap_leaf(ALL_CAPABILITIES, "try_call", expr)
             return "?"
         if name == "assert":
-            if expr.args:
-                self._walk_expr(expr.args[0], facts)
-            for a in expr.args[1:]:
-                self._walk_expr(a, facts)
-            cond = expr.args[0] if expr.args else None
-            proved = cond is not None and (
-                (isinstance(cond, A.BoolLit) and cond.value)
-                or self._prove(cond, facts))
-            if not proved:
-                self._join(2, "assert operation", expr)
-            return "void"
+            return self._assert_call(expr, facts)
         if name == "abs":
             for a in expr.args:
                 self._walk_expr(a, facts)

@@ -438,6 +438,45 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                      or (self._is_enum_type(inner)
                          and self.valid_type(inner))))
 
+    def _valid_fn_type(self, t, allow_row):
+        # Fn type (Top-500 #103): every param a valid value type
+        # (not void, no union anywhere inside — a union nested in
+        # a fn type would never get its C typedef emitted), the
+        # ret void or a valid value type (same union rule).
+        # Type params inside a fn type are valid when in scope
+        # (generic map needs fn(T) -> T); they pass through the
+        # recursive valid_type calls below.
+        parts = fn_parts(t)
+        if parts is None:
+            return False
+        params, ret = parts
+        needs, fails = fn_row(t)
+        if needs and not allow_row:
+            # A row-carrying callback may not be stored
+            # in a container type (array/tuple/generic/
+            # struct field/enum payload): the container
+            # would outlive the provide scope.
+            return False
+        if any(k not in SERVICE_KINDS for k in needs):
+            return False
+        if fails is not None and fails != ["*"]:
+            # A fails row needs a Result<T, E> return
+            # with E an enum and every variant real.
+            rp = self._es_result_parts(ret)
+            if rp is None:
+                return False
+            base = self._es_enum_base(rp[1])
+            if base is None:
+                return False
+            variants = self.enums.get(base, [])
+            if any(v not in variants for v in fails):
+                return False
+        if any(" | " in p for p in params) or " | " in ret:
+            return False
+        if not all(self.valid_type(p) for p in params):
+            return False
+        return ret == "void" or self.valid_type(ret)
+
     def valid_type(self, t, allow_row=True):
         if t in SCALARS:
             return True
@@ -448,43 +487,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         if t in getattr(self, "newtypes", set()):
             return True
         if is_fn_type(t):
-            # Fn type (Top-500 #103): every param a valid value type
-            # (not void, no union anywhere inside — a union nested in
-            # a fn type would never get its C typedef emitted), the
-            # ret void or a valid value type (same union rule).
-            # Type params inside a fn type are valid when in scope
-            # (generic map needs fn(T) -> T); they pass through the
-            # recursive valid_type calls below.
-            parts = fn_parts(t)
-            if parts is None:
-                return False
-            params, ret = parts
-            needs, fails = fn_row(t)
-            if needs and not allow_row:
-                # A row-carrying callback may not be stored
-                # in a container type (array/tuple/generic/
-                # struct field/enum payload): the container
-                # would outlive the provide scope.
-                return False
-            if any(k not in SERVICE_KINDS for k in needs):
-                return False
-            if fails is not None and fails != ["*"]:
-                # A fails row needs a Result<T, E> return
-                # with E an enum and every variant real.
-                rp = self._es_result_parts(ret)
-                if rp is None:
-                    return False
-                base = self._es_enum_base(rp[1])
-                if base is None:
-                    return False
-                variants = self.enums.get(base, [])
-                if any(v not in variants for v in fails):
-                    return False
-            if any(" | " in p for p in params) or " | " in ret:
-                return False
-            if not all(self.valid_type(p) for p in params):
-                return False
-            return ret == "void" or self.valid_type(ret)
+            return self._valid_fn_type(t, allow_row)
         if is_union_type(t):
             # v1 unions: at least two distinct scalar members.
             members = union_members(t)
@@ -3871,6 +3874,56 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         if err is not None:
             raise ForgeError(err[0], err[1], err[2])
 
+    def _check_param_defaults(self, fn, defaults):
+        for (pn, pt), d in zip(fn.params, defaults, strict=True):
+            if d is None:
+                continue
+            # A negative literal parses as unary minus over
+            # a literal (`-5` is UnaryOp("-", IntLit(5)));
+            # unwrap one minus for the literal check.
+            lit = d
+            if (isinstance(lit, A.UnaryOp) and lit.op == "-"
+                    and isinstance(lit.expr, (A.IntLit, A.FloatLit))):
+                lit = lit.expr
+            if not isinstance(lit, (A.IntLit, A.FloatLit, A.StrLit, A.BoolLit)):
+                raise ForgeError(
+                    f"default argument for parameter '{pn}' of "
+                    f"'{fn.name}' must be a literal in v1",
+                    d.line, d.col)
+            lit_type = ("int" if isinstance(lit, A.IntLit) else
+                        "float" if isinstance(lit, A.FloatLit) else
+                        "str" if isinstance(lit, A.StrLit) else "bool")
+            if lit_type != pt and not (lit_type == "int" and pt == "float"):
+                raise ForgeError(
+                    f"default argument for parameter '{pn}' of "
+                    f"'{fn.name}' must be {pt}, got {lit_type}",
+                    d.line, d.col)
+
+    def _check_crash_handler(self, fn):
+        # Top-500 #60 (stage B): the freestanding crash
+        # hook. A top-level fn with this name IS the hook,
+        # so its shape is enforced here, in both compilers:
+        # exactly (code: int, pc: int) -> void, not generic,
+        # not extern, freestanding only (hosted fail()
+        # already prints and exits; there is nothing to hook).
+        if getattr(fn, "type_params", None):
+            raise ForgeError("crash_handler() cannot be generic "
+                             "(the hook signature is (int, int) -> void)",
+                             fn.line, fn.col)
+        if getattr(fn, "is_extern", False):
+            raise ForgeError("crash_handler() must be defined in Qasida "
+                             "(an extern declaration is not a hook)",
+                             fn.line, fn.col)
+        if not self.freestanding:
+            raise ForgeError("crash_handler() is a freestanding-only hook "
+                             "(not in hosted mode)",
+                             fn.line, fn.col)
+        if (len(fn.params) != 2 or fn.params[0][1] != "int"
+                or fn.params[1][1] != "int" or fn.ret != "void"):
+            raise ForgeError("crash_handler() must take exactly "
+                             "(code: int, pc: int) and return nothing",
+                             fn.line, fn.col)
+
     def check_func(self, fn):
         # Save outer state: checking a generic instantiation can happen
         # in the middle of checking another function (a call site), and
@@ -3921,29 +3974,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             # too (no literal can match it).
             defaults = getattr(fn, "defaults", None)
             if defaults:
-                for (pn, pt), d in zip(fn.params, defaults, strict=True):
-                    if d is None:
-                        continue
-                    # A negative literal parses as unary minus over
-                    # a literal (`-5` is UnaryOp("-", IntLit(5)));
-                    # unwrap one minus for the literal check.
-                    lit = d
-                    if (isinstance(lit, A.UnaryOp) and lit.op == "-"
-                            and isinstance(lit.expr, (A.IntLit, A.FloatLit))):
-                        lit = lit.expr
-                    if not isinstance(lit, (A.IntLit, A.FloatLit, A.StrLit, A.BoolLit)):
-                        raise ForgeError(
-                            f"default argument for parameter '{pn}' of "
-                            f"'{fn.name}' must be a literal in v1",
-                            d.line, d.col)
-                    lit_type = ("int" if isinstance(lit, A.IntLit) else
-                                "float" if isinstance(lit, A.FloatLit) else
-                                "str" if isinstance(lit, A.StrLit) else "bool")
-                    if lit_type != pt and not (lit_type == "int" and pt == "float"):
-                        raise ForgeError(
-                            f"default argument for parameter '{pn}' of "
-                            f"'{fn.name}' must be {pt}, got {lit_type}",
-                            d.line, d.col)
+                self._check_param_defaults(fn, defaults)
             # Top-500 #106: a variadic parameter must be the
             # last parameter and may not carry a default. The
             # parser enforces "only one" and both of these at
@@ -3966,29 +3997,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                  fn.line, fn.col)
             self._check_contracts(fn)
             if fn.name == "crash_handler":
-                # Top-500 #60 (stage B): the freestanding crash
-                # hook. A top-level fn with this name IS the hook,
-                # so its shape is enforced here, in both compilers:
-                # exactly (code: int, pc: int) -> void, not generic,
-                # not extern, freestanding only (hosted fail()
-                # already prints and exits; there is nothing to hook).
-                if getattr(fn, "type_params", None):
-                    raise ForgeError("crash_handler() cannot be generic "
-                                     "(the hook signature is (int, int) -> void)",
-                                     fn.line, fn.col)
-                if getattr(fn, "is_extern", False):
-                    raise ForgeError("crash_handler() must be defined in Qasida "
-                                     "(an extern declaration is not a hook)",
-                                     fn.line, fn.col)
-                if not self.freestanding:
-                    raise ForgeError("crash_handler() is a freestanding-only hook "
-                                     "(not in hosted mode)",
-                                     fn.line, fn.col)
-                if (len(fn.params) != 2 or fn.params[0][1] != "int"
-                        or fn.params[1][1] != "int" or fn.ret != "void"):
-                    raise ForgeError("crash_handler() must take exactly "
-                                     "(code: int, pc: int) and return nothing",
-                                     fn.line, fn.col)
+                self._check_crash_handler(fn)
             if getattr(fn, "is_extern", False) and any(
                     is_mut_param(pt) for _pn, pt in fn.params):
                 raise ForgeError(
@@ -5525,17 +5534,13 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             # Re-check field types against the concrete fields
             # (unify already ensured the type-param fields match;
             # concrete fields must match exactly, except empty arrays).
-            for fname, ftype in fields.items():
-                if provided[fname] != ftype:
-                    fexpr = dict(expr.fields)[fname]
-                    if not (isinstance(fexpr, A.ArrayLit) and not fexpr.elems
-                            and ftype.startswith("[") and not (is_sized_array(ftype) and sized_len(ftype) > 0)) \
-                            and not self.accepts(provided[fname], ftype, fexpr) \
-                            and not self._sized_literal_ok(fexpr, ftype):
-                        raise ForgeError(f"field '{fname}' of '{expr.name}' must be {ftype}, "
-                                         f"got {provided[fname]}", expr.line, expr.col)
+            self._check_struct_field_types(expr, fields, provided)
             return concrete
-        fields = template_fields
+        self._check_struct_field_types(expr, template_fields, provided)
+        expr.concrete_type = expr.name
+        return expr.name
+
+    def _check_struct_field_types(self, expr, fields, provided):
         for fname, ftype in fields.items():
             if provided[fname] != ftype:
                 # Empty array literal, like in let, takes the field type.
@@ -5546,8 +5551,6 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                         and not self._sized_literal_ok(fexpr, ftype):
                     raise ForgeError(f"field '{fname}' of '{expr.name}' must be {ftype}, "
                                      f"got {provided[fname]}", expr.line, expr.col)
-        expr.concrete_type = expr.name
-        return expr.name
 
 
     def _promote_field(self, expr, bt):
@@ -5886,19 +5889,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                         expr.line, expr.col)
         return ret
 
-    def check_lambda(self, expr):
-        """Check a lambda expression (Top-500 #101, CL-C1).
-
-        Params must be annotated (like fn declarations); the
-        return type defaults to void. The body is checked in a
-        fresh function context (loop depth reset — a `break`
-        inside a lambda must not break the enclosing loop),
-        starting from a COPY of the enclosing move/pin state
-        (a variable moved before the lambda was created stays
-        unusable inside it; a move inside the lambda moves
-        only the lambda's own copy). Captures are collected by
-        the Var branch (CL-C2) into the frame pushed here.
-        """
+    def _check_lambda_params(self, expr):
         seen = set()
         for pn, pt in expr.params:
             if pn in C_KEYWORDS:
@@ -5917,6 +5908,21 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             if not self.valid_type(pt) or pt == "void":
                 raise ForgeError(f"lambda parameter type '{pt}' is not a value type",
                                  expr.line, expr.col)
+
+    def check_lambda(self, expr):
+        """Check a lambda expression (Top-500 #101, CL-C1).
+
+        Params must be annotated (like fn declarations); the
+        return type defaults to void. The body is checked in a
+        fresh function context (loop depth reset — a `break`
+        inside a lambda must not break the enclosing loop),
+        starting from a COPY of the enclosing move/pin state
+        (a variable moved before the lambda was created stays
+        unusable inside it; a move inside the lambda moves
+        only the lambda's own copy). Captures are collected by
+        the Var branch (CL-C2) into the frame pushed here.
+        """
+        self._check_lambda_params(expr)
         if expr.ret != "void" and not self.valid_type(expr.ret):
             raise ForgeError(f"unknown lambda return type '{expr.ret}'"
                              f"{suggest(expr.ret, list(SCALARS) + list(self.structs) + list(self.enums))}",

@@ -8,6 +8,27 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Complexity ratchet green again by refactor, with
+  no baseline change: 18 functions that had grown
+  past their recorded complexity (checker
+  `valid_type` 27, `check_func` 34, codegen
+  `gen_print` 17, diagnostics `suggested_fix` 23
+  over the new-function cap, loopproof
+  `_call_arg_roots` 21 over the cap, and 13 more)
+  were split by extracting helpers (fn-type
+  validation, parameter-default and crash-handler
+  checks, lambda-parameter and struct-field checks,
+  field-move checking, spawn/assert effect calls,
+  declaration pre-scan, fn-type parsing, print row
+  building, tail-call fixup checks, call-argument
+  conversion, owned-parameter predicate, entry
+  contract emission, per-code suggested fixes,
+  lambda formatting, and loopproof call-root and
+  R3-guard helpers). Behaviour-identical: the
+  ratchet baseline file is untouched, bootstrap
+  emit stays 7/7 byte-identical, and
+  `test_library_day_20261222` passes including
+  the ratchet check.
 - CI verify test fixed in the z3-present
   environment: `test_verify_v1` asserted the
   overall SMT status of an unannotated-loop

@@ -1316,6 +1316,49 @@ class Parser:
         sd.embeds = embeds
         return sd
 
+    def _parse_fn_type(self):
+        # Fn type (Top-500 #103): fn(P1, P2, ...) -> R, with
+        # the `-> R` optional (defaults to void, as in fn
+        # declarations). The return type parses with the same
+        # allow_union threading as the caller, so
+        # `fn(int) -> int | str` is one string — the checker
+        # rejects unions inside fn types (FN-C6).
+        self.next()
+        self.expect_op("(")
+        params = []
+        if not self.at_op(")"):
+            while True:
+                params.append(self.parse_type())
+                if self.at_op(","):
+                    self.next()
+                    if self.at_op(")"):
+                        break
+                    continue
+                break
+        self.expect_op(")")
+        ret = "void"
+        if self.at_op("->"):
+            self.next()
+            ret = self.parse_type()
+        # Fn-type row: `fn(str) -> str needs { fs }
+        # fails { Io }` (clause order as on fn
+        # declarations). The row binds to the innermost
+        # fn type it follows, so a fn-typed return type
+        # consumes its own row first.
+        row = ""
+        if self._at_needs_clause():
+            self.next()
+            kinds = self.parse_needs_set()
+            kinds = [k for k in self.SERVICE_NAMES
+                     if k in kinds]
+            row += " needs { " + ", ".join(kinds) + " }"
+        if self._at_fails_clause():
+            self.next()
+            variants = self.parse_fails_set()
+            row += (" fails { " + ", ".join(variants) + " }"
+                    if variants else " fails {}")
+        return f"fn({', '.join(params)}) -> {ret}{row}"
+
     def parse_type(self, allow_union=True):
         # Union members are joined with " | ". A cast target parses
         # with allow_union=False: `x as int | y` is a cast to int
@@ -1364,47 +1407,7 @@ class Parser:
             self.next()
             base = f"opaque {self.expect_ident().value}"
         elif self.at_kw("fn"):
-            # Fn type (Top-500 #103): fn(P1, P2, ...) -> R, with
-            # the `-> R` optional (defaults to void, as in fn
-            # declarations). The return type parses with the same
-            # allow_union threading as the caller, so
-            # `fn(int) -> int | str` is one string — the checker
-            # rejects unions inside fn types (FN-C6).
-            self.next()
-            self.expect_op("(")
-            params = []
-            if not self.at_op(")"):
-                while True:
-                    params.append(self.parse_type())
-                    if self.at_op(","):
-                        self.next()
-                        if self.at_op(")"):
-                            break
-                        continue
-                    break
-            self.expect_op(")")
-            ret = "void"
-            if self.at_op("->"):
-                self.next()
-                ret = self.parse_type()
-            # Fn-type row: `fn(str) -> str needs { fs }
-            # fails { Io }` (clause order as on fn
-            # declarations). The row binds to the innermost
-            # fn type it follows, so a fn-typed return type
-            # consumes its own row first.
-            row = ""
-            if self._at_needs_clause():
-                self.next()
-                kinds = self.parse_needs_set()
-                kinds = [k for k in self.SERVICE_NAMES
-                         if k in kinds]
-                row += " needs { " + ", ".join(kinds) + " }"
-            if self._at_fails_clause():
-                self.next()
-                variants = self.parse_fails_set()
-                row += (" fails { " + ", ".join(variants) + " }"
-                        if variants else " fails {}")
-            base = f"fn({', '.join(params)}) -> {ret}{row}"
+            base = self._parse_fn_type()
         elif self.at_kw("readonly"):
             # `readonly [T]` / `readonly Box` / `readonly E` /
             # `readonly (int, [int])`: a read-only view of an

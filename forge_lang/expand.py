@@ -1355,12 +1355,17 @@ def parse_impl_decl(toks, i):
             "methods": methods, "end": close + 1}
 
 
-def extract_decls(state, toks):
-    """Pass 1: register and remove new-form declarations,
-    rewrite mixin inclusions in struct bodies, and build
-    generated core declarations. Returns remaining tokens."""
-    spans = top_level_items(toks)
-    # Pre-scan: known types, impls, fn table.
+def _prescan_derive(state, toks, start, end):
+    """Register the struct name inside a @derive span."""
+    for j in range(start + 2, end - 1):
+        if is_kw(toks[j], "struct") \
+                and is_id(toks[j + 1]):
+            state.known_types.add(toks[j + 1][1])
+            break
+
+
+def _prescan_decls(state, toks, spans):
+    """Pre-scan: known types, impls, fn table. Returns impls."""
     impls = []
     for start, end in spans:
         t = toks[start]
@@ -1371,11 +1376,7 @@ def extract_decls(state, toks):
                 state.known_types.add(toks[start + 1][1])
         elif is_op(t, "@") and start + 1 < end \
                 and is_id(toks[start + 1], "derive"):
-            for j in range(start + 2, end - 1):
-                if is_kw(toks[j], "struct") \
-                        and is_id(toks[j + 1]):
-                    state.known_types.add(toks[j + 1][1])
-                    break
+            _prescan_derive(state, toks, start, end)
         elif is_kw(t, "impl"):
             impl = parse_impl_decl(toks, start)
             if impl:
@@ -1386,11 +1387,19 @@ def extract_decls(state, toks):
                 state.fn_table.setdefault(fn["name"], []).append(
                     ([type_text(pt) for _n, pt in fn["params"]],
                      type_text(fn["ret"])))
+    return impls
+
+
+def extract_decls(state, toks):
+    """Pass 1: register and remove new-form declarations,
+    rewrite mixin inclusions in struct bodies, and build
+    generated core declarations. Returns remaining tokens."""
+    spans = top_level_items(toks)
+    impls = _prescan_decls(state, toks, spans)
     remaining = []
     pending_consts = []
     for start, end in spans:
         seg = toks[start:end]
-        t = seg[0]
         handled = extract_one(state, seg, pending_consts,
                               remaining)
         if not handled:
@@ -1446,19 +1455,13 @@ def extract_one(state, seg, pending_consts, remaining):
     t = seg[0]
     if is_op(t, "@"):
         return expand_derive(state, seg, remaining)
-    if is_id(t, "macro") and len(seg) > 1 and is_id(seg[1]):
-        register_macro(state, seg)
-        return True
-    if is_id(t, "proc_macro") and len(seg) > 1 \
-            and is_id(seg[1]):
-        register_proc(state, seg)
-        return True
-    if is_id(t, "syntax") and len(seg) > 1 and is_id(seg[1]):
-        register_syntax(state, seg)
-        return True
-    if is_id(t, "mixin") and len(seg) > 1 and is_id(seg[1]):
-        register_mixin(state, seg)
-        return True
+    for kw, register in (("macro", register_macro),
+                         ("proc_macro", register_proc),
+                         ("syntax", register_syntax),
+                         ("mixin", register_mixin)):
+        if is_id(t, kw) and len(seg) > 1 and is_id(seg[1]):
+            register(state, seg)
+            return True
     if is_id(t, "module") and len(seg) > 1:
         if is_kw(seg[1], "type"):
             register_sig(state, seg)

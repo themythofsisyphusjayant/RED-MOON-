@@ -508,6 +508,67 @@ def _field_fix(error, lines, source):
             "kind": "field-rename"}
 
 
+def _unused_var_fix(error, line_text):
+    """W001: prefix the unused variable with ``_``."""
+    m = re.search(r"unused variable '(" + _IDENT + r")'", error.message)
+    if m:
+        decl = re.search(r"\blet\s+(?:mut\s+)?(" + re.escape(m.group(1)) + r")\b",
+                         line_text)
+        if decl:
+            return {"line": error.line, "col": decl.start(1) + 1,
+                    "old": m.group(1), "new": "_" + m.group(1),
+                    "kind": "unused-variable"}
+    return None
+
+
+def _immutable_fix(error, src_lines):
+    """E303: insert `mut` at the unique `let` declaration.
+    Ambiguous (zero or several declarations of the name, or
+    a parameter) -> no edit, hint only."""
+    m = re.search(r"immutable variable '(" + _IDENT + r")'",
+                  error.message)
+    if m:
+        decls = []
+        for ln, text in enumerate(src_lines, 1):
+            d = re.search(r"\blet\s+(" + re.escape(m.group(1))
+                          + r")\b", text)
+            if d:
+                decls.append((ln, d))
+        if len(decls) == 1:
+            ln, d = decls[0]
+            return {"line": ln, "col": d.start() + 1,
+                    "old": "let", "new": "let mut",
+                    "kind": "immutable-let-mut"}
+    return None
+
+
+def _readonly_fix(error, src_lines, line_text, source):
+    """E402 readonly write: name the target from the error
+    line (xs[i] = v / push(xs, v)), then insert `mut` at
+    its unique parameter declaration. A `let` of the same
+    name makes the fix ambiguous -> no edit."""
+    target = re.match(r"\s*(?:push\(\s*)?(" + _IDENT + r")\b",
+                      line_text)
+    if target:
+        name = target.group(1)
+        if not re.search(r"\blet\s+(?:mut\s+)?"
+                         + re.escape(name) + r"\b", source):
+            params = []
+            for ln, text in enumerate(src_lines, 1):
+                for d in re.finditer(
+                        r"(?<![\w.])(mut\s+)?(" + re.escape(name)
+                        + r")\s*:", text):
+                    if re.search(r"\bfn\b.*\(", text):
+                        params.append((ln, d))
+            params = [(ln, d) for ln, d in params if not d.group(1)]
+            if len(params) == 1:
+                ln, d = params[0]
+                return {"line": ln, "col": d.start(2) + 1,
+                        "old": name, "new": "mut " + name,
+                        "kind": "readonly-mut-param"}
+    return None
+
+
 def suggested_fix(error, source):
     """A safe mechanical edit for ``error``, or None.
 
@@ -524,59 +585,11 @@ def suggested_fix(error, source):
         return None
     line_text = src_lines[error.line - 1]
     if error.code == "W001":
-        m = re.search(r"unused variable '(" + _IDENT + r")'", error.message)
-        if m:
-            decl = re.search(r"\blet\s+(?:mut\s+)?(" + re.escape(m.group(1)) + r")\b",
-                             line_text)
-            if decl:
-                return {"line": error.line, "col": decl.start(1) + 1,
-                        "old": m.group(1), "new": "_" + m.group(1),
-                        "kind": "unused-variable"}
-        return None
+        return _unused_var_fix(error, line_text)
     if error.code == "E303":
-        # Immutable reassign: insert `mut` at the unique `let`
-        # declaration. Ambiguous (zero or several declarations
-        # of the name, or a parameter) -> no edit, hint only.
-        m = re.search(r"immutable variable '(" + _IDENT + r")'",
-                      error.message)
-        if m:
-            decls = []
-            for ln, text in enumerate(src_lines, 1):
-                d = re.search(r"\blet\s+(" + re.escape(m.group(1))
-                              + r")\b", text)
-                if d:
-                    decls.append((ln, d))
-            if len(decls) == 1:
-                ln, d = decls[0]
-                return {"line": ln, "col": d.start() + 1,
-                        "old": "let", "new": "let mut",
-                        "kind": "immutable-let-mut"}
-        return None
+        return _immutable_fix(error, src_lines)
     if error.code == "E402" and "readonly" in error.message:
-        # Write through a readonly view: name the target from
-        # the error line (xs[i] = v / push(xs, v)), then insert
-        # `mut` at its unique parameter declaration. A `let`
-        # of the same name makes the fix ambiguous -> no edit.
-        target = re.match(r"\s*(?:push\(\s*)?(" + _IDENT + r")\b",
-                          line_text)
-        if target:
-            name = target.group(1)
-            if not re.search(r"\blet\s+(?:mut\s+)?"
-                             + re.escape(name) + r"\b", source):
-                params = []
-                for ln, text in enumerate(src_lines, 1):
-                    for d in re.finditer(
-                            r"(?<![\w.])(mut\s+)?(" + re.escape(name)
-                            + r")\s*:", text):
-                        if re.search(r"\bfn\b.*\(", text):
-                            params.append((ln, d))
-                params = [(ln, d) for ln, d in params if not d.group(1)]
-                if len(params) == 1:
-                    ln, d = params[0]
-                    return {"line": ln, "col": d.start(2) + 1,
-                            "old": name, "new": "mut " + name,
-                            "kind": "readonly-mut-param"}
-        return None
+        return _readonly_fix(error, src_lines, line_text, source)
     if error.code == "E504":
         return _fails_fix(error, src_lines)
     if error.code == "E505":

@@ -1406,33 +1406,46 @@ def _call_arg_roots(node, own_only=False):
     else:
         nodes = _walk(node)
     for n in nodes:
-        if isinstance(n, A.Call):
-            if n.name == "push":
-                if n.args:
-                    r = _place_root(n.args[0])
-                    if r:
-                        roots.add(r)
-            elif n.name not in _PURE_CALLS:
-                for a in n.args:
-                    r = _place_root(a)
-                    if r:
-                        roots.add(r)
-        elif isinstance(n, A.MethodCall):
-            if n.method == "push":
-                r = _place_root(n.base)
-                if r:
-                    roots.add(r)
-            elif n.method not in _PURE_CALLS:
-                for a in [n.base] + list(n.args):
-                    r = _place_root(a)
-                    if r:
-                        roots.add(r)
-        elif isinstance(n, A.IndirectCall):
-            for a in n.args:
-                r = _place_root(a)
-                if r:
-                    roots.add(r)
+        _node_arg_roots(n, roots)
     return roots
+
+
+def _node_arg_roots(n, roots):
+    """Add the place roots one call node may mutate."""
+    if isinstance(n, A.Call):
+        _direct_call_roots(n, roots)
+    elif isinstance(n, A.MethodCall):
+        _method_arg_roots(n, roots)
+    elif isinstance(n, A.IndirectCall):
+        for a in n.args:
+            r = _place_root(a)
+            if r:
+                roots.add(r)
+
+
+def _direct_call_roots(n, roots):
+    if n.name == "push":
+        if n.args:
+            r = _place_root(n.args[0])
+            if r:
+                roots.add(r)
+    elif n.name not in _PURE_CALLS:
+        for a in n.args:
+            r = _place_root(a)
+            if r:
+                roots.add(r)
+
+
+def _method_arg_roots(n, roots):
+    if n.method == "push":
+        r = _place_root(n.base)
+        if r:
+            roots.add(r)
+    elif n.method not in _PURE_CALLS:
+        for a in [n.base] + list(n.args):
+            r = _place_root(a)
+            if r:
+                roots.add(r)
 
 
 def _invalidate_push_facts(node, env):
@@ -2151,6 +2164,21 @@ def _lt_n(var, nnode, env):
     return False
 
 
+def _r3_guard(env, iname, kname, nhi, ncode, arr, line):
+    """R3 guard C text: the tight interval bound when both
+    index hi's are known (see _try_r3), else coarse n*n."""
+    ilo, ihi = env.interval_of(iname)
+    klo, khi = env.interval_of(kname)
+    if (ihi is not None and khi is not None
+            and ilo is not None and ilo >= 0
+            and klo is not None and klo >= 0
+            and nhi is not None and ihi < nhi and khi < nhi):
+        return (f"if ({ihi} * {ncode} + {khi} >= ({arr}).len) "
+                f"{_oob_fail(arr, f'({ihi} * {ncode} + {khi})', line)};")
+    return (f"if ({ncode} * {ncode} > ({arr}).len) "
+            f"{_oob_fail(arr, f'({ncode} * {ncode} - 1)', line)};")
+
+
 def _try_r3(ix, env, loops, covered, guards, plain, idx_guards,
             loop_runs=None):
     """B2 R3 — `a[i*n+k]` (and the `k+i*n` / `n*i` orders).
@@ -2216,17 +2244,7 @@ def _try_r3(ix, env, loops, covered, guards, plain, idx_guards,
     # 4*4 = 16 > 8). The < nhi gate also keeps the guard's own C
     # arithmetic inside INT64 via the P3 sqrt bound
     # (ihi,khi < nhi <= 3037000499, so ihi*n + khi < nhi^2).
-    ilo, ihi = env.interval_of(iname)
-    klo, khi = env.interval_of(kname)
-    if (ihi is not None and khi is not None
-            and ilo is not None and ilo >= 0
-            and klo is not None and klo >= 0
-            and nhi is not None and ihi < nhi and khi < nhi):
-        guard = (f"if ({ihi} * {ncode} + {khi} >= ({arr}).len) "
-                 f"{_oob_fail(arr, f'({ihi} * {ncode} + {khi})', ix.line)};")
-    else:
-        guard = (f"if ({ncode} * {ncode} > ({arr}).len) "
-                 f"{_oob_fail(arr, f'({ncode} * {ncode} - 1)', ix.line)};")
+    guard = _r3_guard(env, iname, kname, nhi, ncode, arr, ix.line)
     covered.add(id(ix))
     free_vars = [nnode.name] if isinstance(nnode, A.Var) else []
     target = _guard_move_target(loops, arr, free_vars, loop_runs)
@@ -3037,14 +3055,18 @@ def analyze_program(program):
             _rollback(snap, covered, guards, plain, idx_guards)
             handle_proof_error(f"analyze_program:{getattr(fn, 'name', '?')}", exc)
             continue
-    # De-dup guard lists, preserving order.
+    _dedup_guards(guards)
+    return covered, guards, plain, idx_guards
+
+
+def _dedup_guards(guards):
+    """De-dup guard lists in place, preserving order."""
     for k, items in guards.items():
         seen = []
         for g in items:
             if g not in seen:
                 seen.append(g)
         guards[k] = seen
-    return covered, guards, plain, idx_guards
 
 
 # ------------------------------------------------------------------

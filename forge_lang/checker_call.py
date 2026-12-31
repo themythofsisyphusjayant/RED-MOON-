@@ -156,6 +156,37 @@ class CheckerCallMixin:
         return "(bool, [int])"
 
 
+    def _check_field_move(self, call, arg, in_conditional):
+        # Field moves are straight-line only in v2: a field
+        # move in a branch or loop would need a per-field
+        # runtime flag, which is a named follow-up, not
+        # silently approximated (see TOP_500_PROGRESS).
+        if in_conditional:
+            raise ForgeError("move of a field inside a branch or loop is not "
+                             "supported in v2; move the field in straight-line "
+                             "code", call.line, call.col)
+        path = self._field_path(arg)
+        if path is None:
+            raise ForgeError("move needs a variable or field", call.line, call.col)
+        if path.split(".")[0] in self.pinned:
+            raise ForgeError(f"cannot move a field of pinned value "
+                             f"'{path.split('.')[0]}' (pin forbids "
+                             f"moving it)", call.line, call.col)
+        t = self.check_expr(arg)
+        # #111: a promoted field access rewrites to its
+        # explicit path during checking; record that path.
+        path = self._field_path(arg) or path
+        if self._for_iterable_conflict(arg):
+            raise ForgeError(f"cannot move '{path}' (it is the iterable of an "
+                             f"enclosing for loop; moving it frees the buffer "
+                             f"the loop is reading)", call.line, call.col)
+        if not self._is_owned_type(t):
+            raise ForgeError(f"move needs an owned value (array, str, struct, tuple, function value), "
+                             f"got {t}", call.line, call.col)
+        self.moved_fields.add(path)
+        call.in_conditional = False
+        return t
+
     def _check_call_move(self, call):
         if len(call.args) != 1:
             raise ForgeError("move() takes exactly one argument", call.line, call.col)
@@ -188,35 +219,7 @@ class CheckerCallMixin:
                              f"(pin forbids moving it)",
                              call.line, call.col)
         if isinstance(arg, A.FieldAccess):
-            # Field moves are straight-line only in v2: a field
-            # move in a branch or loop would need a per-field
-            # runtime flag, which is a named follow-up, not
-            # silently approximated (see TOP_500_PROGRESS).
-            if in_conditional:
-                raise ForgeError("move of a field inside a branch or loop is not "
-                                 "supported in v2; move the field in straight-line "
-                                 "code", call.line, call.col)
-            path = self._field_path(arg)
-            if path is None:
-                raise ForgeError("move needs a variable or field", call.line, call.col)
-            if path.split(".")[0] in self.pinned:
-                raise ForgeError(f"cannot move a field of pinned value "
-                                 f"'{path.split('.')[0]}' (pin forbids "
-                                 f"moving it)", call.line, call.col)
-            t = self.check_expr(arg)
-            # #111: a promoted field access rewrites to its
-            # explicit path during checking; record that path.
-            path = self._field_path(arg) or path
-            if self._for_iterable_conflict(arg):
-                raise ForgeError(f"cannot move '{path}' (it is the iterable of an "
-                                 f"enclosing for loop; moving it frees the buffer "
-                                 f"the loop is reading)", call.line, call.col)
-            if not self._is_owned_type(t):
-                raise ForgeError(f"move needs an owned value (array, str, struct, tuple, function value), "
-                                 f"got {t}", call.line, call.col)
-            self.moved_fields.add(path)
-            call.in_conditional = False
-            return t
+            return self._check_field_move(call, arg, in_conditional)
         t = self.check_expr(arg)
         if self._for_iterable_conflict(arg):
             raise ForgeError(f"cannot move '{arg.name}' (it is the iterable of an "

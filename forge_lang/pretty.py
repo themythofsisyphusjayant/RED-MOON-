@@ -38,6 +38,27 @@ def expr_prec(expr):
     return 99
 
 
+def _fmt_lambda(expr):
+    # Lambda (Top-500 #101): the body formats multi-line,
+    # relative to indent 0 — Formatter.emit pads every line
+    # of a multi-line statement text, so nesting composes.
+    params = fmt_params(expr.params)
+    ret = f" -> {expr.ret}" if expr.ret != "void" else ""
+    if getattr(expr, "needs", None):
+        ret += " needs { " + ", ".join(expr.needs) + " }"
+    if getattr(expr, "fails", None) is not None:
+        ret += (" fails { " + ", ".join(expr.fails) + " }"
+                if expr.fails else " fails {}")
+    if not expr.body.stmts:
+        return f"fn({params}){ret} {{}}"
+    sub = Formatter()
+    sub.fmt_block(expr.body, 1)
+    lines = [f"fn({params}){ret} {{"]
+    lines.extend(sub.lines)
+    lines.append("}")
+    return "\n".join(lines)
+
+
 def fmt_expr(expr, parent_prec=0):
     if isinstance(expr, A.IntLit):
         return str(expr.value)
@@ -104,24 +125,7 @@ def fmt_expr(expr, parent_prec=0):
         # `x := (f() > 0)`, a different program.
         return f"({expr.name} := {fmt_expr(expr.expr)})"
     if isinstance(expr, A.Lambda):
-        # Lambda (Top-500 #101): the body formats multi-line,
-        # relative to indent 0 — Formatter.emit pads every line
-        # of a multi-line statement text, so nesting composes.
-        params = fmt_params(expr.params)
-        ret = f" -> {expr.ret}" if expr.ret != "void" else ""
-        if getattr(expr, "needs", None):
-            ret += " needs { " + ", ".join(expr.needs) + " }"
-        if getattr(expr, "fails", None) is not None:
-            ret += (" fails { " + ", ".join(expr.fails) + " }"
-                    if expr.fails else " fails {}")
-        if not expr.body.stmts:
-            return f"fn({params}){ret} {{}}"
-        sub = Formatter()
-        sub.fmt_block(expr.body, 1)
-        lines = [f"fn({params}){ret} {{"]
-        lines.extend(sub.lines)
-        lines.append("}")
-        return "\n".join(lines)
+        return _fmt_lambda(expr)
     raise ForgeError(f"formatter: unsupported expression {type(expr).__name__}")
 
 
