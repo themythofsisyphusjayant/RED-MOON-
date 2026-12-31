@@ -8,6 +8,33 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- `@derive(Cli)` now covers every field, and derive JSON
+  decode accepts `\uXXXX` escapes: CLI flags previously
+  covered primitive fields only (array/struct fields silently
+  took their default and were missing from `Name_cli_help`).
+  Primitive flags keep the last value, array flags repeat and
+  append in order (`--tags a --tags b`, `--nums 1 --nums 2`),
+  and struct / `[struct]` flags take a JSON object value
+  decoded by the nested type's `Name_from_json`, with errors
+  naming the field (`User_from_cli: field 'home':
+  Point_from_json: ...`); `Cli` on a struct with struct
+  fields therefore needs `Json` on the nested type too.
+  Short flags remain primitive-only. JSON string decode
+  (keys and values) now accepts `\uXXXX` including surrogate
+  pairs, encoded to UTF-8; lone surrogates, bad hex, `\u`
+  for control code points other than tab/newline/
+  carriage-return, `\u007f`, `\b`/`\f` and raw control
+  bytes in a string are rejected as a wrong-typed field, and
+  `Name_to_json` now escapes tab/carriage-return as well as
+  newline. Both compilers (`forge_lang/expand.py` +
+  `examples/selfhost_expand.fg`, hosted binary rebuilt -O1)
+  and the `srcgen.fg` text generators (`sg_derive_cli_text`,
+  `sgdv_*` helpers) carry the same behaviour; generic-struct
+  derive remains unsupported. New
+  `tests/test_derive_cli_unicode_v1.fg` (3 cases under both
+  compilers); the two existing derive tests' help-text
+  expectations gain the new flag lines.
+
 - The next safe
   rc/weak/lifetime/move/drop/chelp-fix/mut-params/readonly/move-branch-field/use-after-move
   bespoke test files are now Qasida-only (batch 22):

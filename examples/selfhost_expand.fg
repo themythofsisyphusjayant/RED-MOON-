@@ -3578,19 +3578,24 @@ fn exp_dv_from_json_text(struct_name: str, names: [str], tys: [str]) -> str {
 
 fn exp_dv_cli_text(struct_name: str, names: [str], tys: [str]) -> str {
     let mut help_text: str = "";
-    let mut shown: int = 0;
     let mut i: int = 0;
     while i < len(names) {
-        if exp_dv_is_prim(tys[i]) {
-            if shown > 0 {
-                help_text = help_text + "\\n";
-            }
-            shown = shown + 1;
+        if i > 0 {
+            help_text = help_text + "\\n";
+        }
+        let kind: str = exp_dv_kind(tys[i]);
+        if kind == "prim" {
             help_text = help_text + "--" + names[i] + " <" + tys[i] + ">";
             let sflag: str = exp_dv_short_flag(names, tys, i);
             if sflag != "" {
                 help_text = help_text + " (" + sflag + ")";
             }
+        } else if kind == "arr_prim" {
+            help_text = help_text + "--" + names[i] + " <" + exp_dv_elem(tys[i]) + "> (repeatable)";
+        } else if kind == "struct" {
+            help_text = help_text + "--" + names[i] + " <" + tys[i] + " JSON>";
+        } else {
+            help_text = help_text + "--" + names[i] + " <" + exp_dv_elem(tys[i]) + " JSON> (repeatable)";
         }
         i = i + 1;
     }
@@ -3603,35 +3608,60 @@ fn exp_dv_cli_text(struct_name: str, names: [str], tys: [str]) -> str {
     let mut first: bool = true;
     i = 0;
     while i < len(names) {
-        if exp_dv_is_prim(tys[i]) {
-            let name: str = names[i];
-            let t: str = tys[i];
-            let mut kw: str = "if";
-            if !first {
-                kw = "else if";
-            }
-            first = false;
-            let mut cond: str = "argv[dv_i] == \"--" + name + "\"";
+        let name: str = names[i];
+        let t: str = tys[i];
+        let kind2: str = exp_dv_kind(t);
+        let mut kw: str = "if";
+        if !first {
+            kw = "else if";
+        }
+        first = false;
+        let mut cond: str = "argv[dv_i] == \"--" + name + "\"";
+        if kind2 == "prim" {
             let sflag2: str = exp_dv_short_flag(names, tys, i);
             if sflag2 != "" {
                 cond = cond + " || argv[dv_i] == \"" + sflag2 + "\"";
             }
-            out = out + "        " + kw + " " + cond + " {\n";
-            out = out + "            if dv_i + 1 >= len(argv) {\n";
-            out = out + exp_dv_err(struct_name, "                ", "\"" + struct_name + "_from_cli: missing value for '\" + argv[dv_i] + \"'\"");
-            out = out + "            }\n";
-            if t != "str" {
-                out = out + "            if !" + exp_dv_check_fn(t) + "(argv[dv_i + 1]) {\n";
+        }
+        out = out + "        " + kw + " " + cond + " {\n";
+        out = out + "            if dv_i + 1 >= len(argv) {\n";
+        out = out + exp_dv_err(struct_name, "                ", "\"" + struct_name + "_from_cli: missing value for '\" + argv[dv_i] + \"'\"");
+        out = out + "            }\n";
+        if kind2 == "prim" || kind2 == "arr_prim" {
+            let mut vt: str = t;
+            if kind2 == "arr_prim" {
+                vt = exp_dv_elem(t);
+            }
+            if vt != "str" {
+                out = out + "            if !" + exp_dv_check_fn(vt) + "(argv[dv_i + 1]) {\n";
                 out = out + exp_dv_err(struct_name, "                ", "\"" + struct_name + "_from_cli: field '" + name + "' expected " + t + "\"");
                 out = out + "            }\n";
             }
-            let mut conv: str = exp_dv_conv(t, "argv[dv_i + 1]");
-            if t == "str" {
+            let mut conv: str = exp_dv_conv(vt, "argv[dv_i + 1]");
+            if vt == "str" {
                 conv = "argv[dv_i + 1]";
             }
-            out = out + "            out." + name + " = " + conv + ";\n";
-            out = out + "        }";
+            if kind2 == "prim" {
+                out = out + "            out." + name + " = " + conv + ";\n";
+            } else {
+                out = out + "            push(out." + name + ", " + conv + ");\n";
+            }
+        } else {
+            let mut elem: str = t;
+            if kind2 == "arr_struct" {
+                elem = exp_dv_elem(t);
+            }
+            out = out + "            let dv_r_" + name + ": Result<" + elem + ", str> = " + elem + "_from_json(argv[dv_i + 1]);\n";
+            out = out + "            if !dv_r_" + name + ".ok {\n";
+            out = out + exp_dv_err(struct_name, "                ", "\"" + struct_name + "_from_cli: field '" + name + "': \" + dv_r_" + name + ".error");
+            out = out + "            }\n";
+            if kind2 == "struct" {
+                out = out + "            out." + name + " = dv_r_" + name + ".value;\n";
+            } else {
+                out = out + "            push(out." + name + ", dv_r_" + name + ".value);\n";
+            }
         }
+        out = out + "        }";
         i = i + 1;
     }
     if first {

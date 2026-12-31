@@ -1598,6 +1598,11 @@ def parse_struct_fields(body, owner):
 # file. Field types: int/float/str/bool, arrays of those, a
 # named struct, or an array of named structs; a nested or
 # array-element struct needs the same derive on itself.
+# CLI flags cover every field: primitive flags keep the
+# last value, array flags repeat and append in order, and
+# struct / [struct] flags take a JSON object value decoded
+# by the nested type's Name_from_json (so a Cli struct with
+# struct fields needs Json on the nested type too).
 # Mirrored in examples/selfhost_expand.fg (exp_derive_*).
 
 DERIVE_NAMES = ("Json", "Eq", "Debug", "Cli")
@@ -1876,12 +1881,19 @@ def _dv_from_json_text(struct_name, fields):
 def _dv_cli_text(struct_name, fields):
     help_lines = []
     for i, (name, t) in enumerate(fields):
-        if t in PRIMITIVE_TYPES:
+        kind, elem = _dv_type(t)
+        if kind == "prim":
             entry = f"--{name} <{t}>"
             sflag = _dv_short_flag(fields, i)
             if sflag:
                 entry += f" ({sflag})"
-            help_lines.append(entry)
+        elif kind == "arr_prim":
+            entry = f"--{name} <{elem}> (repeatable)"
+        elif kind == "struct":
+            entry = f"--{name} <{t} JSON>"
+        else:
+            entry = f"--{name} <{elem} JSON> (repeatable)"
+        help_lines.append(entry)
     help_text = "\\n".join(help_lines)
     lines = [f"fn {struct_name}_cli_help() -> str {{",
              f'    return "{help_text}";',
@@ -1894,14 +1906,14 @@ def _dv_cli_text(struct_name, fields):
              "    while dv_i < len(argv) {"]
     first = True
     for i, (name, t) in enumerate(fields):
-        if t not in PRIMITIVE_TYPES:
-            continue
+        kind, elem = _dv_type(t)
         kw = "if" if first else "else if"
         first = False
         cond = f'argv[dv_i] == "--{name}"'
-        sflag = _dv_short_flag(fields, i)
-        if sflag:
-            cond += f' || argv[dv_i] == "{sflag}"'
+        if kind == "prim":
+            sflag = _dv_short_flag(fields, i)
+            if sflag:
+                cond += f' || argv[dv_i] == "{sflag}"'
         lines.append(f"        {kw} {cond} {{")
         lines.append("            if dv_i + 1 >= len(argv) {")
         lines.append(_dv_err(
@@ -1909,17 +1921,38 @@ def _dv_cli_text(struct_name, fields):
             f'"{struct_name}_from_cli: missing value for \'" '
             f'+ argv[dv_i] + "\'"'))
         lines.append("            }")
-        if t != "str":
-            lines.append(f"            if !{_dv_check_fn(t)}"
-                         f"(argv[dv_i + 1]) {{")
+        if kind in ("prim", "arr_prim"):
+            vt = t if kind == "prim" else elem
+            if vt != "str":
+                lines.append(f"            if !{_dv_check_fn(vt)}"
+                             f"(argv[dv_i + 1]) {{")
+                lines.append(_dv_err(
+                    struct_name, "                ",
+                    f'"{struct_name}_from_cli: field \'{name}\' '
+                    f'expected {t}"'))
+                lines.append("            }")
+            conv = "argv[dv_i + 1]" if vt == "str" else _dv_conv(
+                vt, "argv[dv_i + 1]")
+            if kind == "prim":
+                lines.append(f"            out.{name} = {conv};")
+            else:
+                lines.append(f"            push(out.{name}, {conv});")
+        else:
+            lines.append(f"            let dv_r_{name}: "
+                         f"Result<{elem}, str> = "
+                         f"{elem}_from_json(argv[dv_i + 1]);")
+            lines.append(f"            if !dv_r_{name}.ok {{")
             lines.append(_dv_err(
                 struct_name, "                ",
-                f'"{struct_name}_from_cli: field \'{name}\' '
-                f'expected {t}"'))
+                f'"{struct_name}_from_cli: field \'{name}\': " '
+                f"+ dv_r_{name}.error"))
             lines.append("            }")
-        conv = "argv[dv_i + 1]" if t == "str" else _dv_conv(
-            t, "argv[dv_i + 1]")
-        lines.append(f"            out.{name} = {conv};")
+            if kind == "struct":
+                lines.append(f"            out.{name} = "
+                             f"dv_r_{name}.value;")
+            else:
+                lines.append(f"            push(out.{name}, "
+                             f"dv_r_{name}.value);")
         lines.append("        }")
     if first:
         lines.append("        if true {")
@@ -1945,7 +1978,6 @@ def _dv_cli_text(struct_name, fields):
               "    return dv_r.value;",
               "}"]
     return lines
-
 
 def derive_generated_text(struct_name, fields, names):
     lines = _dv_default_text(struct_name, fields)

@@ -819,7 +819,17 @@ wrong-typed fields rejected by name) / `Name_eq` /
 `Name_debug` / `Name_cli_help` / `Name_try_from_cli` /
 `Name_from_cli` functions. Field types are
 int/float/str/bool, arrays of those, a named struct, or an
-array of named structs. The `srcgen.fg`
+array of named structs. CLI flags cover every field:
+primitive flags keep the last value, array flags repeat and
+append in order (`--tags a --tags b`), and struct /
+`[struct]` flags take a JSON object value decoded by the
+nested type's `Name_from_json` (so `Cli` on a struct with
+struct fields needs `Json` on the nested type too). JSON
+string decode accepts `\uXXXX` escapes including surrogate
+pairs, encoded to UTF-8, in keys and values; lone
+surrogates, bad hex, `\u` for control code points other
+than tab/newline/carriage-return, `\u007f`, `\b`/`\f` and
+raw control bytes in a string are rejected. The `srcgen.fg`
 `sg_derive_all_text("Point", fields)` generators remain
 for emitting the same derive code as text.
 

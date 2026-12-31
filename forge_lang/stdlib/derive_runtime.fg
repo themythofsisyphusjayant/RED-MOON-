@@ -82,6 +82,10 @@ fn dv_escape(s: str) -> str {
             out = out + "\\\\";
         } else if c == "\n" {
             out = out + "\\n";
+        } else if c == "\t" {
+            out = out + "\\t";
+        } else if c == "\r" {
+            out = out + "\\r";
         } else {
             out = out + c;
         }
@@ -285,6 +289,74 @@ fn dv_j_value_end(s: str, pos: int) -> int {
     }
     return i;
 }
+// \uXXXX decoding: Qasida strings are bytes and there is
+// no chr(), so dv_j_utf8 slices the lead/continuation bytes
+// it needs out of literal tables (each table character's
+// UTF-8 encoding carries the wanted byte at a fixed offset;
+// dv_j_cont's table is U+00C0..U+00FF, whose second bytes
+// are exactly the continuation bytes 0x80..0xBF).
+fn dv_j_hex(c: str) -> int {
+    let digits: str = "0123456789abcdef";
+    let mut i: int = 0;
+    while i < 16 {
+        if substr(digits, i, 1) == c {
+            return i;
+        }
+        i = i + 1;
+    }
+    let upper: str = "0123456789ABCDEF";
+    i = 0;
+    while i < 16 {
+        if substr(upper, i, 1) == c {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+fn dv_j_hex4(s: str, pos: int) -> int {
+    if pos < 0 || pos + 3 >= len(s) {
+        return -1;
+    }
+    let mut v: int = 0;
+    let mut i: int = 0;
+    while i < 4 {
+        let d: int = dv_j_hex(substr(s, pos + i, 1));
+        if d < 0 {
+            return -1;
+        }
+        v = v * 16 + d;
+        i = i + 1;
+    }
+    return v;
+}
+fn dv_j_cp_ok(cp: int) -> bool {
+    return cp == 9 || cp == 10 || cp == 13 || (cp >= 32 && cp != 127);
+}
+fn dv_j_cont(k: int) -> str {
+    return substr("ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ", k * 2 + 1, 1);
+}
+fn dv_j_utf8(cp: int) -> str {
+    if cp == 9 {
+        return "\t";
+    }
+    if cp == 10 {
+        return "\n";
+    }
+    if cp == 13 {
+        return "\r";
+    }
+    if cp < 127 {
+        return substr(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", cp - 32, 1);
+    }
+    if cp < 2048 {
+        return substr("©éĩũƩǩȩɩʩ˩̩ͩΩϩЩѩҩөԩթ֩שة٩ک۩ܩݩީߩ", (cp / 64 - 2) * 2, 1) + dv_j_cont(cp % 64);
+    }
+    if cp < 65536 {
+        return substr("ࠠဠ†〠䀠倠怠瀠耠造ꀠ뀠쀠퀠", (cp / 4096) * 3, 1) + dv_j_cont((cp / 64) % 64) + dv_j_cont(cp % 64);
+    }
+    return substr("𐀠񀀠򀀠󀀠􀀠", (cp / 262144) * 4, 1) + dv_j_cont((cp / 4096) % 64) + dv_j_cont((cp / 64) % 64) + dv_j_cont(cp % 64);
+}
 fn dv_j_unquote(raw: str) -> str {
     let mut out: str = "";
     let mut i: int = 1;
@@ -294,14 +366,27 @@ fn dv_j_unquote(raw: str) -> str {
             let e: str = raw[i + 1];
             if e == "n" {
                 out = out + "\n";
+                i = i + 2;
             } else if e == "t" {
                 out = out + "\t";
+                i = i + 2;
             } else if e == "r" {
                 out = out + "\r";
+                i = i + 2;
+            } else if e == "u" {
+                let mut cp: int = dv_j_hex4(raw, i + 2);
+                let mut adv: int = 6;
+                if cp >= 55296 && cp < 56320 {
+                    let lo: int = dv_j_hex4(raw, i + 8);
+                    cp = 65536 + (cp - 55296) * 1024 + (lo - 56320);
+                    adv = 12;
+                }
+                out = out + dv_j_utf8(cp);
+                i = i + adv;
             } else {
                 out = out + e;
+                i = i + 2;
             }
-            i = i + 2;
         } else {
             out = out + c;
             i = i + 1;
@@ -318,10 +403,34 @@ fn dv_j_is_str(raw: str) -> bool {
     while i + 1 < len(t) {
         if t[i] == "\\" {
             let e: str = t[i + 1];
-            if e != "\"" && e != "\\" && e != "/" && e != "n" && e != "t" && e != "r" {
+            if e == "\"" || e == "\\" || e == "/" || e == "n" || e == "t" || e == "r" {
+                i = i + 2;
+            } else if e == "u" {
+                let cp: int = dv_j_hex4(t, i + 2);
+                if cp < 0 {
+                    return false;
+                }
+                if cp >= 55296 && cp < 56320 {
+                    if substr(t, i + 6, 2) != "\\u" {
+                        return false;
+                    }
+                    let lo: int = dv_j_hex4(t, i + 8);
+                    if lo < 56320 || lo >= 57344 {
+                        return false;
+                    }
+                    i = i + 12;
+                } else if cp >= 56320 && cp < 57344 {
+                    return false;
+                } else if !dv_j_cp_ok(cp) {
+                    return false;
+                } else {
+                    i = i + 6;
+                }
+            } else {
                 return false;
             }
-            i = i + 2;
+        } else if str_compare(t[i], " ") < 0 {
+            return false;
         } else {
             i = i + 1;
         }
