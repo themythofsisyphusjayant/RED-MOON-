@@ -49,23 +49,23 @@ jobs:
           python3 tests/test_capability_diff_v1.py
           python3 tests/test_untrusted_v1.py
           python3 tests/test_loopproof_negative_v1.py
-          python3 tests/test_agent_skill_v1.py
+          python3 forge.py test tests/test_agent_skill_v1.fg --no-cache --timeout 3600
           python3 tests/lsp_smoke.py
           python3 tests/test_fences_v1.py
           python3 forge.py test tests/test_dispatch_parity_v1.fg --no-cache --timeout 3600
-          python3 tests/test_stdlib_dir_v1.py
+          python3 forge.py test tests/test_stdlib_dir_v1.fg --no-cache --timeout 3600
           python3 forge.py test tests/test_ffi_flags_v1.fg --no-cache --timeout 3600
           python3 forge.py test tests/test_blas_v1.fg --no-cache --timeout 3600
-          python3 tests/test_str_order_v1.py
-          python3 tests/test_print_arrays_v1.py
+          python3 forge.py test tests/test_str_order_v1.fg --no-cache --timeout 3600
+          python3 forge.py test tests/test_print_arrays_v1.fg --no-cache --timeout 3600
           python3 forge.py test tests/test_agent_tooling_v1.fg --no-cache --timeout 3600
           python3 tests/test_sandbox_v1.py
           python3 forge.py test tests/test_verify_v1.fg --no-cache --timeout 3600
           python3 tests/test_ai_formats_v1.py
           python3 forge.py test tests/test_incremental_cache_v1.fg --no-cache --timeout 3600
           python3 forge.py test tests/test_selective_tests_v1.fg --no-cache --timeout 3600
-          python3 tests/test_run_command_argv_v1.py
-          python3 tests/test_comp_v1.py
+          python3 forge.py test tests/test_run_command_argv_v1.fg --no-cache --timeout 3600
+          python3 forge.py test tests/test_comp_v1.fg --no-cache --timeout 3600
           python3 tests/test_library_day_20261222.py
           python3 tests/test_tools_qasida_v1.py
           python3 examples/flagship_agent_sandbox_demo.py

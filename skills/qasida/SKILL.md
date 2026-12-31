@@ -165,9 +165,10 @@ outside the repo tree. Run from the repo root, or use
   `let mut xs: [int] = [];`.
 - `push(xs, v)` appends, but growth is copy-on-write: aliases
   and callers do not see a pushed array grow (their `len` is
-  unchanged). Push on the owning `let mut` variable, or return
-  the array. Index assignment `xs[i] = v` **is** shared
-  through aliases and parameters.
+  unchanged), except through a declared `mut` parameter,
+  which writes through to the caller. Push on the owning
+  `let mut` variable, or return the array. Index assignment
+  `xs[i] = v` **is** shared through aliases and parameters.
 - Value-returning builtins are expressions, not statements:
   `write_file(path, text);` alone is an error — bind it:
   `let ok: bool = write_file(path, text);`.
@@ -622,7 +623,7 @@ Contract rules that matter:
 
 ```qasida
 // expect: 4
-// expect: 3
+// expect: 4
 fn grow(mut xs: [int], v: int) -> int
     ensures result == old(len(xs)) + 1
 {

@@ -8,6 +8,21 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- CI stale test references fixed: the
+  standalone regression step still ran six
+  Python test files deleted by the Qasida
+  test migration (agent_skill, stdlib_dir,
+  str_order, print_arrays, run_command_argv,
+  comp), failing the test job at
+  test_agent_skill_v1.py. Each line now runs
+  the migrated .fg test through the selective
+  runner, the same pattern as the other
+  migrated tests in CI; coverage unchanged.
+  Unmasking agent_skill exposed a stale pin
+  in skills/qasida/SKILL.md: the `mut`
+  grow example pinned caller `len` 3, but
+  write-through makes it 4 in both
+  compilers; pin and push prose corrected.
 - The next safe
   daemon/specs/blas/jpeg/filesystem bespoke
   test files are now Qasida-only (batch 16):
