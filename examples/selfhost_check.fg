@@ -10494,7 +10494,7 @@ fn check_stmt(mut c0: HChecker, mut n: Node) -> HChecker {
         // anything else is checked as an expression and its value
         // discarded.
         let e0: Node = n.kids[0];
-        if e0.kind == 35 && (e0.name == "pin" || e0.name == "assert" || e0.name == "print" || e0.name == "println" || e0.name == "fail" || e0.name == "fail_compile" || e0.name == "eprintln" || e0.name == "push" || e0.name == "poke32" || e0.name == "mmap_set" || e0.name == "mmap_close" || e0.name == "mmap_set32" || e0.name == "csr_write" || e0.name == "csr_set" || e0.name == "csr_clear" || e0.name == "asm" || e0.name == "fence") {
+        if e0.kind == 35 && (e0.name == "pin" || e0.name == "assert" || e0.name == "print" || e0.name == "println" || e0.name == "fail" || e0.name == "fail_compile" || e0.name == "eprintln" || e0.name == "push" || e0.name == "reserve" || e0.name == "poke32" || e0.name == "mmap_set" || e0.name == "mmap_close" || e0.name == "mmap_set32" || e0.name == "csr_write" || e0.name == "csr_set" || e0.name == "csr_clear" || e0.name == "asm" || e0.name == "fence") {
             return check_stmt_builtin(c, e0);
         }
         // An expression builtin used as a statement is an error

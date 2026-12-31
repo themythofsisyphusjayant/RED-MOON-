@@ -8,6 +8,19 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Complexity ratchet gate fix: `forge_lang/effects.py`
+  `_call` (25 -> 21, baseline 24) and `_walk_expr`
+  (33 -> 30, baseline 32) refactored back under baseline
+  by extracting `_try_call` and `_walk_var` helpers;
+  behaviour-identical, baseline file untouched. Also
+  `reserve(a, 64);` as a statement: the hosted checker's
+  ExprStmt dispatch omitted `reserve`, so the hosted
+  compiler rejected the statement form the Python
+  compiler accepts; dispatch fixed in
+  `examples/selfhost_check.fg` (hosted binary rebuild
+  carries it to the hosted compiler), pinned in
+  `tests/test_perf3_push_split_v1.py`.
+
 - Typed workers take richer arguments and payloads, and
   structured parallel map/reduce land in `workers.fg`:
   `spawn_task(f, args...)` now accepts any number of typed

@@ -231,6 +231,34 @@ def main():
             if not check(name + " traps exit 1", ok,
                          f"rc={rr.returncode} {rr.stderr.strip()}"):
                 failures.append(name)
+        # reserve() is a statement builtin in both compilers:
+        # value position stays rejected, and the hosted
+        # ExprStmt dispatch (kind 24) must route it to
+        # check_stmt_builtin like push() -- it was missing
+        # there, so the hosted checker rejected the statement
+        # form the OK cases above use (binary rebuild carries
+        # the source fix to the hosted compiler).
+        rr = forge("check", prog_file(
+            "fn main() -> int {\n"
+            "  let mut a: [int] = [1, 2];\n"
+            "  let x: int = reserve(a, 64);\n"
+            "  return x;\n}\n"))
+        ok = (rr.returncode == 1 and "'reserve' can only be "
+              "used as a statement" in rr.stderr)
+        if not check("reserve as value rejected", ok,
+                     f"rc={rr.returncode} {rr.stderr.strip()}"):
+            failures.append("reserve as value")
+        with open(os.path.join(ROOT, "examples",
+                               "selfhost_check.fg")) as f:
+            hosted = f.read()
+        start = hosted.find("if n.kind == 24")
+        seg = hosted[start:hosted.find(
+            "check_stmt_builtin(c, e0)", start)]
+        if not check("hosted ExprStmt dispatch has reserve",
+                     start >= 0
+                     and 'e0.name == "reserve"' in seg,
+                     "missing from kind-24 dispatch"):
+            failures.append("hosted reserve dispatch")
         rr = forge("emit", prog_file(EMIT_PROG))
         if not check("emit runs", rr.returncode == 0, rr.stderr.strip()):
             failures.append("emit")

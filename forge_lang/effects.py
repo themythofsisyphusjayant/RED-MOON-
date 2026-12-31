@@ -1048,6 +1048,26 @@ class EffectAnalysis:
                 return joined
             return self._binop(expr, lt, rt, facts)
 
+    def _walk_var(self, expr):
+        vt = self._lookup(expr.name)
+        if vt is not None:
+            return vt
+        if expr.name in self.enum_variants:
+            return self.enum_variants[expr.name]
+        fn = self.funcs.get(expr.name)
+        if fn is not None:
+            # Bare function name as a value: its fn type
+            # carries the declared capability row, so a
+            # let-bound callback call joins that row.
+            return fn_type_string(
+                fn.params, fn.ret,
+                needs=getattr(fn, "needs", None),
+                fails=(list(fn.fails)
+                       if getattr(fn, "fails", None)
+                       is not None else ["*"]),
+                caps=declared_cap_row(fn))
+        return "?"
+
     def _walk_expr(self, expr, facts):
         if expr is None:
             return "?"
@@ -1055,24 +1075,7 @@ class EffectAnalysis:
         if t is A.IntLit:
             return "int"
         if t is A.Var:
-            vt = self._lookup(expr.name)
-            if vt is not None:
-                return vt
-            if expr.name in self.enum_variants:
-                return self.enum_variants[expr.name]
-            fn = self.funcs.get(expr.name)
-            if fn is not None:
-                # Bare function name as a value: its fn type
-                # carries the declared capability row, so a
-                # let-bound callback call joins that row.
-                return fn_type_string(
-                    fn.params, fn.ret,
-                    needs=getattr(fn, "needs", None),
-                    fails=(list(fn.fails)
-                           if getattr(fn, "fails", None)
-                           is not None else ["*"]),
-                    caps=declared_cap_row(fn))
-            return "?"
+            return self._walk_var(expr)
         if t is A.FloatLit:
             return "float"
         if t is A.StrLit:
@@ -1400,6 +1403,25 @@ class EffectAnalysis:
             self._join(2, "assert operation", expr)
         return "void"
 
+    def _try_call(self, expr, facts):
+        for a in expr.args[1:]:
+            self._walk_expr(a, facts)
+        self._join(2, "call to 'try_call'", expr)
+        # A bare named callee with a declared ceiling
+        # bounds the call; undeclared widens to all.
+        caps = ["*"]
+        if expr.args and isinstance(expr.args[0], A.Var):
+            callee = self.spec_funcs.get(expr.args[0].name)
+            if callee is not None and not getattr(
+                    callee, "is_extern", False):
+                caps = declared_cap_row(callee)
+        if "*" in caps:
+            self._cap_leaf(ALL_CAPABILITIES,
+                           "try_call", expr)
+        else:
+            self._cap_leaf(set(caps), "try_call", expr)
+        return "?"
+
     def _call(self, expr, facts):
         name = expr.name
         if name == "old" and len(expr.args) == 1:
@@ -1411,23 +1433,7 @@ class EffectAnalysis:
         if name == "spawn_task":
             return self._spawn_task_call(expr, facts)
         if name == "try_call":
-            for a in expr.args[1:]:
-                self._walk_expr(a, facts)
-            self._join(2, "call to 'try_call'", expr)
-            # A bare named callee with a declared ceiling
-            # bounds the call; undeclared widens to all.
-            caps = ["*"]
-            if expr.args and isinstance(expr.args[0], A.Var):
-                callee = self.spec_funcs.get(expr.args[0].name)
-                if callee is not None and not getattr(
-                        callee, "is_extern", False):
-                    caps = declared_cap_row(callee)
-            if "*" in caps:
-                self._cap_leaf(ALL_CAPABILITIES,
-                               "try_call", expr)
-            else:
-                self._cap_leaf(set(caps), "try_call", expr)
-            return "?"
+            return self._try_call(expr, facts)
         if name == "assert":
             return self._assert_call(expr, facts)
         if name == "abs":
