@@ -1,0 +1,69 @@
+fn dea_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn dea_is_upper(c: str) -> bool {
+    let alpha: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut j: int = 0;
+    while j < 26 {
+        if alpha[j] == c {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+fn dea_check_digit(s: str) -> int {
+    if len(s) != 8 {
+        fail("dea_check_digit: need 2 letters and 6 digits");
+    }
+    if !dea_is_upper(substr(s, 0, 1)) || !dea_is_upper(substr(s, 1, 1)) {
+        fail("dea_check_digit: first two characters must be uppercase letters");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 6 {
+        let d: int = dea_digit(substr(s, i + 2, 1));
+        if d < 0 {
+            fail("dea_check_digit: non-digit character");
+        }
+        if i % 2 == 0 {
+            total = total + d;
+        } else {
+            total = total + 2 * d;
+        }
+        i = i + 1;
+    }
+    return total % 10;
+}
+
+fn dea_complete(s: str) -> str {
+    let alpha: str = "0123456789";
+    return s + alpha[dea_check_digit(s)];
+}
+
+fn dea_valid(s: str) -> bool {
+    if len(s) != 9 {
+        return false;
+    }
+    if !dea_is_upper(substr(s, 0, 1)) || !dea_is_upper(substr(s, 1, 1)) {
+        return false;
+    }
+    let mut i: int = 2;
+    while i < 9 {
+        if dea_digit(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return dea_digit(substr(s, 8, 1)) == dea_check_digit(substr(s, 0, 8));
+}

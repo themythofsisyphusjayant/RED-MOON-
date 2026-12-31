@@ -1,0 +1,72 @@
+fn nhs_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn nhs_all_digits(s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(s) {
+        if nhs_digit(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn nhs_weighted_sum(s: str) -> int {
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 9 {
+        total = total + (10 - i) * nhs_digit(substr(s, i, 1));
+        i = i + 1;
+    }
+    return total;
+}
+
+fn nhs_check_digit(s: str) -> int {
+    if len(s) != 9 {
+        fail("nhs_check_digit: need exactly 9 digits");
+    }
+    if !nhs_all_digits(s) {
+        fail("nhs_check_digit: non-digit character");
+    }
+    let r: int = 11 - nhs_weighted_sum(s) % 11;
+    if r == 10 {
+        fail("nhs_check_digit: no valid check digit for this body");
+    }
+    if r == 11 {
+        return 0;
+    }
+    return r;
+}
+
+fn nhs_complete(s: str) -> str {
+    let alpha: str = "0123456789";
+    return s + alpha[nhs_check_digit(s)];
+}
+
+fn nhs_valid(s: str) -> bool {
+    if len(s) != 10 {
+        return false;
+    }
+    if !nhs_all_digits(s) {
+        return false;
+    }
+    let r: int = 11 - nhs_weighted_sum(substr(s, 0, 9)) % 11;
+    if r == 10 {
+        return false;
+    }
+    let mut expected: int = r;
+    if r == 11 {
+        expected = 0;
+    }
+    return nhs_digit(substr(s, 9, 1)) == expected;
+}

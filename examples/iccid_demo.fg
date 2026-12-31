@@ -1,0 +1,9 @@
+import "iccid.fg";
+
+fn main() {
+    println(iccid_check_digit("898600123456789012"));
+    println(iccid_complete("898600123456789012"));
+    println(iccid_valid("8986001234567890120"));
+    println(iccid_valid("8986001234567890121"));
+    println(iccid_complete("8986001234567890123"));
+}

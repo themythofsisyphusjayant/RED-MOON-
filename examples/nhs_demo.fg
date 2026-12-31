@@ -1,0 +1,9 @@
+import "nhs.fg";
+
+fn main() {
+    println(nhs_check_digit("943476587"));
+    println(nhs_complete("943476587"));
+    println(nhs_valid("9434765870"));
+    println(nhs_valid("9434765871"));
+    println(nhs_complete("999999999"));
+}

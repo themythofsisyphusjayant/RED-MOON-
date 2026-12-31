@@ -1,0 +1,9 @@
+import "abn.fg";
+
+fn main() {
+    println(abn_check_digit("5182475355"));
+    println(abn_complete("5182475355"));
+    println(abn_valid("51824753556"));
+    println(abn_valid("51824753557"));
+    println(abn_valid("5182475355"));
+}

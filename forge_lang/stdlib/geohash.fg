@@ -1,0 +1,129 @@
+fn geohash_value(c: str) -> int {
+    let alpha: str = "0123456789bcdefghjkmnpqrstuvwxyz";
+    let mut j: int = 0;
+    while j < 32 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn geohash_valid(s: str) -> bool {
+    if len(s) < 1 || len(s) > 12 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < len(s) {
+        if geohash_value(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn geohash_encode(lat_e6: int, lon_e6: int, precision: int) -> str {
+    if lat_e6 < -90000000 || lat_e6 > 90000000 {
+        fail("geohash_encode: latitude out of range -90000000..90000000");
+    }
+    if lon_e6 < -180000000 || lon_e6 > 180000000 {
+        fail("geohash_encode: longitude out of range -180000000..180000000");
+    }
+    if precision < 1 || precision > 12 {
+        fail("geohash_encode: precision must be 1..12");
+    }
+    let alpha: str = "0123456789bcdefghjkmnpqrstuvwxyz";
+    let mut lat_v: int = lat_e6 + 90000000;
+    let mut lon_v: int = lon_e6 + 180000000;
+    let mut out: str = "";
+    let mut bits: int = 0;
+    let mut nbits: int = 0;
+    let mut lon_turn: bool = true;
+    while len(out) < precision {
+        let mut bit: int = 0;
+        if lon_turn {
+            lon_v = lon_v * 2;
+            if lon_v >= 360000000 {
+                bit = 1;
+                lon_v = lon_v - 360000000;
+            }
+        } else {
+            lat_v = lat_v * 2;
+            if lat_v >= 180000000 {
+                bit = 1;
+                lat_v = lat_v - 180000000;
+            }
+        }
+        lon_turn = !lon_turn;
+        bits = bits * 2 + bit;
+        nbits = nbits + 1;
+        if nbits == 5 {
+            out = out + alpha[bits];
+            bits = 0;
+            nbits = 0;
+        }
+    }
+    return out;
+}
+
+fn geohash_pow2(n: int) -> int {
+    let mut result: int = 1;
+    let mut i: int = 0;
+    while i < n {
+        result = result * 2;
+        i = i + 1;
+    }
+    return result;
+}
+
+fn geohash_decode_lat_e6(s: str) -> int {
+    if !geohash_valid(s) {
+        fail("geohash_decode_lat_e6: not a valid geohash");
+    }
+    let mut idx: int = 0;
+    let mut nbits: int = 0;
+    let mut lon_turn: bool = true;
+    let mut i: int = 0;
+    while i < len(s) {
+        let v: int = geohash_value(substr(s, i, 1));
+        let mut shift: int = 16;
+        while shift >= 1 {
+            let bit: int = v / shift % 2;
+            if !lon_turn {
+                idx = idx * 2 + bit;
+                nbits = nbits + 1;
+            }
+            lon_turn = !lon_turn;
+            shift = shift / 2;
+        }
+        i = i + 1;
+    }
+    return -90000000 + (2 * idx + 1) * 90000000 / geohash_pow2(nbits);
+}
+
+fn geohash_decode_lon_e6(s: str) -> int {
+    if !geohash_valid(s) {
+        fail("geohash_decode_lon_e6: not a valid geohash");
+    }
+    let mut idx: int = 0;
+    let mut nbits: int = 0;
+    let mut lon_turn: bool = true;
+    let mut i: int = 0;
+    while i < len(s) {
+        let v: int = geohash_value(substr(s, i, 1));
+        let mut shift: int = 16;
+        while shift >= 1 {
+            let bit: int = v / shift % 2;
+            if lon_turn {
+                idx = idx * 2 + bit;
+                nbits = nbits + 1;
+            }
+            lon_turn = !lon_turn;
+            shift = shift / 2;
+        }
+        i = i + 1;
+    }
+    return -180000000 + (2 * idx + 1) * 180000000 / geohash_pow2(nbits);
+}

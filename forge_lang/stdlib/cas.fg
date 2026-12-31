@@ -1,0 +1,77 @@
+fn cas_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn cas_check_digit(s: str) -> int {
+    if len(s) < 5 || len(s) > 10 {
+        fail("cas_check_digit: need D..D-DD body (2-7 digits, hyphen, 2 digits)");
+    }
+    if substr(s, len(s) - 3, 1) != "-" {
+        fail("cas_check_digit: hyphen must precede the last two digits");
+    }
+    let mut hyphens: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        if substr(s, i, 1) == "-" {
+            hyphens = hyphens + 1;
+        } else if cas_digit(substr(s, i, 1)) < 0 {
+            fail("cas_check_digit: non-digit character");
+        }
+        i = i + 1;
+    }
+    if hyphens != 1 {
+        fail("cas_check_digit: exactly one hyphen required");
+    }
+    let mut total: int = 0;
+    let mut weight: int = 1;
+    let mut j: int = len(s) - 1;
+    while j >= 0 {
+        if substr(s, j, 1) != "-" {
+            total = total + weight * cas_digit(substr(s, j, 1));
+            weight = weight + 1;
+        }
+        j = j - 1;
+    }
+    return total % 10;
+}
+
+fn cas_complete(s: str) -> str {
+    let alpha: str = "0123456789";
+    return s + "-" + alpha[cas_check_digit(s)];
+}
+
+fn cas_valid(s: str) -> bool {
+    if len(s) < 7 || len(s) > 12 {
+        return false;
+    }
+    if substr(s, len(s) - 2, 1) != "-" || substr(s, len(s) - 5, 1) != "-" {
+        return false;
+    }
+    let check: int = cas_digit(substr(s, len(s) - 1, 1));
+    if check < 0 {
+        return false;
+    }
+    let body: str = substr(s, 0, len(s) - 2);
+    let mut hyphens: int = 0;
+    let mut i: int = 0;
+    while i < len(body) {
+        if substr(body, i, 1) == "-" {
+            hyphens = hyphens + 1;
+        } else if cas_digit(substr(body, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    if hyphens != 1 {
+        return false;
+    }
+    return check == cas_check_digit(body);
+}

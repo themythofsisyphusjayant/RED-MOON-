@@ -1,0 +1,71 @@
+fn ulid_value(c: str) -> int {
+    let alpha: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let lower: str = "0123456789abcdefghjkmnpqrstvwxyz";
+    let mut j: int = 0;
+    while j < 32 {
+        if alpha[j] == c || lower[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn ulid_valid(s: str) -> bool {
+    if len(s) != 26 {
+        return false;
+    }
+    if ulid_value(substr(s, 0, 1)) < 0 || ulid_value(substr(s, 0, 1)) > 7 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < 26 {
+        if ulid_value(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn ulid_timestamp(s: str) -> int {
+    if !ulid_valid(s) {
+        fail("ulid_timestamp: not a valid ULID");
+    }
+    let mut result: int = 0;
+    let mut i: int = 0;
+    while i < 10 {
+        result = result * 32 + ulid_value(substr(s, i, 1));
+        i = i + 1;
+    }
+    return result;
+}
+
+fn ulid_from_timestamp(ms: int, randomness: str) -> str {
+    if ms < 0 || ms > 281474976710655 {
+        fail("ulid_from_timestamp: timestamp out of 48-bit range");
+    }
+    if len(randomness) != 16 {
+        fail("ulid_from_timestamp: randomness must be 16 characters");
+    }
+    let alpha: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut rand_out: str = "";
+    let mut i: int = 0;
+    while i < 16 {
+        let v: int = ulid_value(substr(randomness, i, 1));
+        if v < 0 {
+            fail("ulid_from_timestamp: randomness outside ULID alphabet");
+        }
+        rand_out = rand_out + alpha[v];
+        i = i + 1;
+    }
+    let mut out: str = "";
+    let mut m: int = ms;
+    let mut k: int = 0;
+    while k < 10 {
+        out = alpha[m % 32] + out;
+        m = m / 32;
+        k = k + 1;
+    }
+    return out + rand_out;
+}

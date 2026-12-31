@@ -1,0 +1,9 @@
+import "cpf.fg";
+
+fn main() {
+    println(cpf_check_digits("111444777"));
+    println(cpf_complete("111444777"));
+    println(cpf_valid("11144477735"));
+    println(cpf_valid("11144477736"));
+    println(cpf_complete("529982247"));
+}

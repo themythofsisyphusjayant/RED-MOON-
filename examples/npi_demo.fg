@@ -1,0 +1,9 @@
+import "npi.fg";
+
+fn main() {
+    println(npi_check_digit("123456789"));
+    println(npi_complete("123456789"));
+    println(npi_valid("1234567893"));
+    println(npi_valid("1234567890"));
+    println(npi_complete("298765432"));
+}

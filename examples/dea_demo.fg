@@ -1,0 +1,9 @@
+import "dea.fg";
+
+fn main() {
+    println(dea_check_digit("AB123456"));
+    println(dea_complete("AB123456"));
+    println(dea_valid("AB1234563"));
+    println(dea_valid("AB1234564"));
+    println(dea_complete("XY987654"));
+}

@@ -1,0 +1,9 @@
+import "geohash.fg";
+
+fn main() {
+    println(geohash_encode(57649110, 10407440, 11));
+    println(geohash_encode(42600000, 0 - 5600000, 5));
+    println(geohash_decode_lat_e6("u4pruydqqvj"));
+    println(geohash_decode_lon_e6("u4pruydqqvj"));
+    println(geohash_valid("u4pruydqqvj"));
+}

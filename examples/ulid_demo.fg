@@ -1,0 +1,9 @@
+import "ulid.fg";
+
+fn main() {
+    println(ulid_valid("01ARZ3NDEKTSV4RRFFQ69G5FAV"));
+    println(ulid_timestamp("01ARZ3NDEKTSV4RRFFQ69G5FAV"));
+    println(ulid_from_timestamp(1469922850259, "TSV4RRFFQ69G5FAV"));
+    println(ulid_valid("81ARZ3NDEKTSV4RRFFQ69G5FAV"));
+    println(ulid_timestamp("7ZZZZZZZZZZZZZZZZZZZZZZZZZ"));
+}

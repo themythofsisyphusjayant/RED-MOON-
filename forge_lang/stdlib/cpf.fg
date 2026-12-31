@@ -1,0 +1,85 @@
+fn cpf_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn cpf_all_digits(s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(s) {
+        if cpf_digit(substr(s, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn cpf_all_same(s: str) -> bool {
+    let mut i: int = 1;
+    while i < len(s) {
+        if substr(s, i, 1) != substr(s, 0, 1) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn cpf_check_digits(s: str) -> str {
+    if len(s) != 9 {
+        fail("cpf_check_digits: need exactly 9 digits");
+    }
+    if !cpf_all_digits(s) {
+        fail("cpf_check_digits: non-digit character");
+    }
+    if cpf_all_same(s) {
+        fail("cpf_check_digits: repeated-digit body is not a valid CPF");
+    }
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < 9 {
+        total = total + (10 - i) * cpf_digit(substr(s, i, 1));
+        i = i + 1;
+    }
+    let mut d1: int = total * 10 % 11;
+    if d1 == 10 {
+        d1 = 0;
+    }
+    let alpha: str = "0123456789";
+    let ten: str = s + alpha[d1];
+    let mut total2: int = 0;
+    let mut j: int = 0;
+    while j < 10 {
+        total2 = total2 + (11 - j) * cpf_digit(substr(ten, j, 1));
+        j = j + 1;
+    }
+    let mut d2: int = total2 * 10 % 11;
+    if d2 == 10 {
+        d2 = 0;
+    }
+    return alpha[d1] + alpha[d2];
+}
+
+fn cpf_complete(s: str) -> str {
+    return s + cpf_check_digits(s);
+}
+
+fn cpf_valid(s: str) -> bool {
+    if len(s) != 11 {
+        return false;
+    }
+    if !cpf_all_digits(s) {
+        return false;
+    }
+    if cpf_all_same(s) {
+        return false;
+    }
+    return substr(s, 9, 2) == cpf_check_digits(substr(s, 0, 9));
+}

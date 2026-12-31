@@ -1,0 +1,9 @@
+import "cas.fg";
+
+fn main() {
+    println(cas_check_digit("7732-18"));
+    println(cas_complete("7732-18"));
+    println(cas_valid("7732-18-5"));
+    println(cas_valid("7732-18-6"));
+    println(cas_complete("64-17"));
+}

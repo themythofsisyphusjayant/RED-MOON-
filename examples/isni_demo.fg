@@ -1,0 +1,9 @@
+import "isni.fg";
+
+fn main() {
+    println(isni_check_char("000000012103268"));
+    println(isni_complete("000000012103268"));
+    println(isni_valid("0000000121032683"));
+    println(isni_valid("0000000121032684"));
+    println(isni_check_char("000000021825009"));
+}
