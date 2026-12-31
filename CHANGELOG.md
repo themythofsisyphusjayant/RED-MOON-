@@ -8,6 +8,30 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Perf: interned 1-char strings, array ref-cell freelist,
+  and `str_compare` against a 1-byte literal inlined. The
+  analyzer profile paid, per CSV digit, a 1-char string
+  alloc/free/memset triple for `s[i]` plus two `strcmp`
+  calls for `str_compare(c, "0")`/`str_compare(c, "9")`,
+  and every `split()` result paid a malloc/free pair for
+  its 8-byte array refcount cell. Now `s[i]` returns a
+  shared immortal interned char (free is a no-op,
+  self-append detaches first; extern FFI must treat a
+  1-char string as read-only, as with a literal), ref
+  cells recycle through a bounded main-thread freelist
+  (wiped on free, cached only at refcount 0 after weak
+  entries naming the cell are nulled), a 1-byte-literal
+  `str_compare` lowers to a two-byte compare with
+  `strcmp`-identical byte-difference semantics (NUL and
+  non-ASCII literals keep the `strcmp` path in both
+  compilers), and `split()` reuses its measured length
+  instead of a second `strlen`. Both compilers
+  (`forge_lang/codegen_expr.py` +
+  `examples/selfhost_codegen.fg`, header mirror
+  regenerated); hosted binary rebuild carries it to the
+  hosted compiler. New
+  `tests/test_perf4_intern_refcmp_v1.py`.
+
 - The next safe
   threads-refcount/deep-recursion/gatefix-nested-calls/gatefix-refcount-readonly/loopproof-o3/hosted-stack-launcher/deep-readonly/needs-provide/generic-inc-fix/mut-inout
   bespoke test files are now Qasida-only (batch 23):

@@ -5688,7 +5688,7 @@ fn cg_array_free_code(mut g0: HCodegen, var_code: str, typ: str) -> CGExpr {
         let n: int = g.assign_counter;
         g.assign_counter = g.assign_counter + 1;
         let tmp: str = "__forge_fi" + qasida_itoa(n);
-        let code: str = "if (" + var_code + ".ref && __atomic_sub_fetch(" + var_code + ".ref, 1, __ATOMIC_ACQ_REL) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { forge_closure_release(" + var_code + ".data[" + tmp + "].env); } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); if (" + var_code + ".ref) memset(" + var_code + ".ref, 0, sizeof(long long)); free(" + var_code + ".ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }";
+        let code: str = "if (" + var_code + ".ref && __atomic_sub_fetch(" + var_code + ".ref, 1, __ATOMIC_ACQ_REL) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { forge_closure_release(" + var_code + ".data[" + tmp + "].env); } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); forge_arr_ref_free(" + var_code + ".ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }";
         return CGExpr { g: g, code: code };
     }
     // Nested array: refcount the outer, free each element array,
@@ -5699,7 +5699,7 @@ fn cg_array_free_code(mut g0: HCodegen, var_code: str, typ: str) -> CGExpr {
     let tmp: str = "__forge_fi" + qasida_itoa(n);
     let inner_out: CGExpr = cg_array_free_code(g, var_code + ".data[" + tmp + "]", inner);
     g = inner_out.g;
-    let code: str = "if (" + var_code + ".ref && __atomic_sub_fetch(" + var_code + ".ref, 1, __ATOMIC_ACQ_REL) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { " + inner_out.code + " } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); if (" + var_code + ".ref) memset(" + var_code + ".ref, 0, sizeof(long long)); free(" + var_code + ".ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }";
+    let code: str = "if (" + var_code + ".ref && __atomic_sub_fetch(" + var_code + ".ref, 1, __ATOMIC_ACQ_REL) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { " + inner_out.code + " } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); forge_arr_ref_free(" + var_code + ".ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }";
     return CGExpr { g: g, code: code };
 }
 
@@ -8988,6 +8988,27 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         // Filesystem slice FS-X1: strcmp — the
         // string-ordering primitive. Cast to long long:
         // Qasida int is long long, strcmp returns int.
+        // Perf slice (31 Dec 2026): a 1-byte literal on
+        // either side lowers to forge_str_cmp_char (see
+        // codegen_expr.py _gen_call_str_compare). len()
+        // counts characters, so char_at < 128 keeps a
+        // 1-char non-ASCII literal on the strcmp path,
+        // matching the Python byte-length check; the
+        // literal slot is skipped in cg_builtin_call.
+        let right_lit: bool = e.kids[1].kind == 27 && len(e.kids[1].sval) == 1 && char_at(e.kids[1].sval, 0) < 128;
+        if right_lit {
+            let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
+            g = aout.g;
+            let lit: str = cg_c_str_literal(e.kids[1].sval, e.kids[1].has_nul);
+            return cg_builtin_call(g, e, ["forge_str_cmp_char(", ", " + lit + "[0])", ""], [aout.code, ""], 1);
+        }
+        let left_lit: bool = e.kids[0].kind == 27 && len(e.kids[0].sval) == 1 && char_at(e.kids[0].sval, 0) < 128;
+        if left_lit {
+            let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
+            g = bout.g;
+            let lit: str = cg_c_str_literal(e.kids[0].sval, e.kids[0].has_nul);
+            return cg_builtin_call(g, e, ["(-forge_str_cmp_char(", "", ", " + lit + "[0]))"], ["", bout.code], 0);
+        }
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
         g = aout.g;
         let bout: CGExpr = cg_gen_expr(g, e.kids[1]);
@@ -13214,7 +13235,7 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
                 g = cg_emit(g, "            " + fc.code);
             }
             g = cg_emit(g, "        }");
-            g = cg_emit(g, "        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);");
+            g = cg_emit(g, "        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); forge_arr_ref_free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);");
             g = cg_emit(g, "    }");
             g = cg_emit(g, "}");
             let mut si: int = 0;

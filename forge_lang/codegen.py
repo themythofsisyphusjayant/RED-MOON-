@@ -1350,7 +1350,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self.assign_counter += 1
             return (f"if ({var_code}.ref && __atomic_sub_fetch({var_code}.ref, 1, __ATOMIC_ACQ_REL) == 0) {{ "
                     f"for (long long {i} = 0; {i} < {var_code}.len; {i}++) {{ forge_closure_release({var_code}.data[{i}].env); }} "
-                    f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); if ({var_code}.ref) memset({var_code}.ref, 0, sizeof(long long)); free({var_code}.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }}")
+                    f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); forge_arr_ref_free({var_code}.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }}")
         # Nested array: refcount the outer, free each element array,
         # then the outer buffer.
         i = f"__forge_fi{self.assign_counter}"
@@ -1358,7 +1358,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         inner_code = self.array_free_code(f"{var_code}.data[{i}]", inner)
         return (f"if ({var_code}.ref && __atomic_sub_fetch({var_code}.ref, 1, __ATOMIC_ACQ_REL) == 0) {{ "
                 f"for (long long {i} = 0; {i} < {var_code}.len; {i}++) {{ {inner_code} }} "
-                f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); if ({var_code}.ref) memset({var_code}.ref, 0, sizeof(long long)); free({var_code}.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }}")
+                f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); forge_arr_ref_free({var_code}.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }}")
 
     def struct_type_name(self, t):
         if is_readonly(t):
@@ -2209,7 +2209,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             if free_code:
                 self.emit(f"            {free_code}")
             self.emit("        }")
-            self.emit("        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); if (a.ref) memset(a.ref, 0, sizeof(long long)); free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);")
+            self.emit("        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); forge_arr_ref_free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);")
             self.emit("    }")
             self.emit("}")
             self._emit_struct_get_set(name, arr_t)

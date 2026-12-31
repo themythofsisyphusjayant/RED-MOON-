@@ -1653,6 +1653,31 @@ class CodegenExprMixin:
         # Filesystem slice FS-X1: strcmp — the
         # string-ordering primitive. Cast to long long:
         # Qasida int is long long, strcmp returns int.
+        # Perf slice (31 Dec 2026): a 1-byte literal on either
+        # side lowers to forge_str_cmp_char, whose answer is
+        # decided by the first two bytes (byte-difference
+        # semantics identical to strcmp, empty string and NUL
+        # literal included); the literal-first form negates,
+        # which is exact for byte differences. The literal
+        # arg slot is skipped in _builtin_call (no code, no
+        # fresh-free); the other side keeps its fresh handling.
+        def lit1(node):
+            return (isinstance(node, A.StrLit)
+                    and node.value != "\x00"
+                    and len(node.value.encode("utf-8")) == 1)
+
+        if lit1(expr.args[1]):
+            a = self.gen_expr(expr.args[0])
+            lit = self.c_str_literal(expr.args[1].value)
+            return self._builtin_call(
+                expr, ["forge_str_cmp_char(", f", {lit}[0])", ""],
+                [a, ""], skip=(1,))
+        if lit1(expr.args[0]):
+            b = self.gen_expr(expr.args[1])
+            lit = self.c_str_literal(expr.args[0].value)
+            return self._builtin_call(
+                expr, ["(-forge_str_cmp_char(", "", f", {lit}[0]))"],
+                ["", b], skip=(0,))
         a = self.gen_expr(expr.args[0])
         b = self.gen_expr(expr.args[1])
         return self._builtin_call(expr, ["(long long)strcmp(", ", ", ")"],

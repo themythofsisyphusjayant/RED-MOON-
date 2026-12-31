@@ -396,12 +396,44 @@ static pthread_mutex_t forge_weak_mu = PTHREAD_MUTEX_INITIALIZER;
    are skipped entirely -- the common case for programs that
    never call weak_new. */
 static long long forge_weak_live = 0;
+/* Set on spawned-task threads (forge_spawn): the small-block
+   caches below (array ref cells here, small strings further
+   down) are main-thread only, so they need no locking and no
+   per-thread teardown; tasks keep plain malloc/free. */
+static __attribute__((unused)) _Thread_local int forge_in_task = 0;
+/* Array ref-cell freelist (perf slice, 31 Dec 2026): every
+   array value owns a separate 8-byte refcount cell, so the
+   analyzer profile paid a malloc/free pair per split() result
+   (and per array literal / fill / range) for 8 bytes. Freed
+   cells (wiped first, zero-on-free retained) go onto a bounded
+   main-thread freelist and the next ref cell reuses one. A
+   cell only reaches the freelist at refcount 0 -- no holders
+   remain, and for [int] forge_weak_dead_locked has already
+   nulled any weak entry naming it -- so reuse cannot alias a
+   live array or a live weak entry. arr_alloc_count still
+   counts logical ref cells, cached or not. */
+static long long *forge_ref_cache[256];
+static int forge_ref_cache_n = 0;
 static long long *forge_arr_ref_new(void) {
-    long long *r = (long long *)malloc(sizeof(long long));
-    if (!r) forge_fail("out of memory", FORGE_FAIL_OOM);
+    long long *r;
+    if (!forge_in_task && forge_ref_cache_n > 0) {
+        r = forge_ref_cache[--forge_ref_cache_n];
+    } else {
+        r = (long long *)malloc(sizeof(long long));
+        if (!r) forge_fail("out of memory", FORGE_FAIL_OOM);
+    }
     *r = 1;
     __atomic_add_fetch(&forge_arr_allocs, 1, __ATOMIC_RELAXED);
     return r;
+}
+static void forge_arr_ref_free(long long *ref) {
+    if (!ref) return;
+    memset(ref, 0, sizeof(long long));
+    if (!forge_in_task && forge_ref_cache_n < 256) {
+        forge_ref_cache[forge_ref_cache_n++] = ref;
+    } else {
+        free(ref);
+    }
 }
 static void forge_arr_inc(long long *ref) { if (ref) __atomic_add_fetch(ref, 1, __ATOMIC_RELAXED); }
 static void forge_weak_dead(long long *ref);
@@ -416,25 +448,23 @@ static void forge_int_array_free(ForgeIntArray a) {
         forge_weak_dead_locked(a.ref);
         if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); }
         free(a.data);
-        if (a.ref) { memset(a.ref, 0, sizeof(long long)); }
-        free(a.ref);
+        forge_arr_ref_free(a.ref);
         __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);
     }
     pthread_mutex_unlock(&forge_weak_mu);
 }
 static void forge_float_array_free(ForgeFloatArray a) {
-    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); if (a.ref) { memset(a.ref, 0, sizeof(long long)); } free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
+    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); forge_arr_ref_free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
 }
 static void forge_bool_array_free(ForgeBoolArray a) {
-    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); if (a.ref) { memset(a.ref, 0, sizeof(long long)); } free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
+    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); forge_arr_ref_free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
 }
 static void forge_str_array_free(ForgeStrArray a) {
     if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {
         for (long long i = 0; i < a.len; i++) forge_free_str(a.data[i]);
         if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); }
         free(a.data);
-        if (a.ref) { memset(a.ref, 0, sizeof(long long)); }
-        free(a.ref);
+        forge_arr_ref_free(a.ref);
         __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);
     }
 }
@@ -634,6 +664,7 @@ static long long forge_str_frees = 0;
 #define FORGE_STR_MAGIC 0x5141534944415354ULL
 #define FORGE_STR_ARENA_MAGIC 0x5141534944414152ULL
 #define FORGE_STR_CACHE_MAGIC 0x5141534944414348ULL
+#define FORGE_STR_INTERN_MAGIC 0x514153494441494eULL
 typedef struct { uint64_t magic; long long len; long long cap; } ForgeStrHdr;
 typedef struct { long long live; long long total; } ForgeStrArena;
 static ForgeStrHdr *forge_str_hdr(char *p) { return ((ForgeStrHdr *)p) - 1; }
@@ -659,7 +690,6 @@ static const ForgeStrHdr *forge_str_chdr(const char *p) { return ((const ForgeSt
    must not enter the cache (it may be smaller than its
    class), and a realloc-grown block resets to the plain
    magic for the same reason. */
-static __attribute__((unused)) _Thread_local int forge_in_task = 0;
 static void *forge_str_cache[5];
 static int forge_str_cache_n[5];
 static const size_t forge_str_cache_sizes[5] = {32, 48, 64, 96, 128};
@@ -694,6 +724,80 @@ static char *forge_str_new_cap(long long len, long long cap) {
 }
 static long long forge_str_len_hdr(const char *s) { return forge_str_chdr(s)->len; }
 
+/* Interned single-char strings (perf slice, 31 Dec 2026): s[i]
+   materialised a fresh 1-char owned string per read -- the
+   analyzer profile paid an alloc/free/memset triple per CSV
+   digit in its validation loop. There are only 256 byte
+   values, so forge_str_at* now return a shared immortal
+   table entry carrying a normal owned-string header
+   (len == cap == 1): len/strcmp/concat/copy all read it
+   exactly like a heap string, forge_free_str is a no-op on
+   it, and self-append detaches into a fresh allocation
+   first, exactly like a split-arena piece. Strings are
+   immutable in the language, so sharing is unobservable
+   from Qasida code; the one boundary that could write
+   through the pointer is extern FFI, which must treat a
+   1-char string as read-only (as it already must a literal
+   passed the same way). alloc_count/free_count count real
+   allocations only, so interned chars move neither. */
+typedef struct { ForgeStrHdr h; char bytes[2]; } ForgeInternChar;
+#define FORGE_INTERN_ENTRY(c) \
+    { { FORGE_STR_INTERN_MAGIC, 1, 1 }, { (char)(c), '\0' } }
+static ForgeInternChar forge_intern_chars[256] = {
+    FORGE_INTERN_ENTRY(0), FORGE_INTERN_ENTRY(1), FORGE_INTERN_ENTRY(2), FORGE_INTERN_ENTRY(3), FORGE_INTERN_ENTRY(4), FORGE_INTERN_ENTRY(5), FORGE_INTERN_ENTRY(6), FORGE_INTERN_ENTRY(7),
+    FORGE_INTERN_ENTRY(8), FORGE_INTERN_ENTRY(9), FORGE_INTERN_ENTRY(10), FORGE_INTERN_ENTRY(11), FORGE_INTERN_ENTRY(12), FORGE_INTERN_ENTRY(13), FORGE_INTERN_ENTRY(14), FORGE_INTERN_ENTRY(15),
+    FORGE_INTERN_ENTRY(16), FORGE_INTERN_ENTRY(17), FORGE_INTERN_ENTRY(18), FORGE_INTERN_ENTRY(19), FORGE_INTERN_ENTRY(20), FORGE_INTERN_ENTRY(21), FORGE_INTERN_ENTRY(22), FORGE_INTERN_ENTRY(23),
+    FORGE_INTERN_ENTRY(24), FORGE_INTERN_ENTRY(25), FORGE_INTERN_ENTRY(26), FORGE_INTERN_ENTRY(27), FORGE_INTERN_ENTRY(28), FORGE_INTERN_ENTRY(29), FORGE_INTERN_ENTRY(30), FORGE_INTERN_ENTRY(31),
+    FORGE_INTERN_ENTRY(32), FORGE_INTERN_ENTRY(33), FORGE_INTERN_ENTRY(34), FORGE_INTERN_ENTRY(35), FORGE_INTERN_ENTRY(36), FORGE_INTERN_ENTRY(37), FORGE_INTERN_ENTRY(38), FORGE_INTERN_ENTRY(39),
+    FORGE_INTERN_ENTRY(40), FORGE_INTERN_ENTRY(41), FORGE_INTERN_ENTRY(42), FORGE_INTERN_ENTRY(43), FORGE_INTERN_ENTRY(44), FORGE_INTERN_ENTRY(45), FORGE_INTERN_ENTRY(46), FORGE_INTERN_ENTRY(47),
+    FORGE_INTERN_ENTRY(48), FORGE_INTERN_ENTRY(49), FORGE_INTERN_ENTRY(50), FORGE_INTERN_ENTRY(51), FORGE_INTERN_ENTRY(52), FORGE_INTERN_ENTRY(53), FORGE_INTERN_ENTRY(54), FORGE_INTERN_ENTRY(55),
+    FORGE_INTERN_ENTRY(56), FORGE_INTERN_ENTRY(57), FORGE_INTERN_ENTRY(58), FORGE_INTERN_ENTRY(59), FORGE_INTERN_ENTRY(60), FORGE_INTERN_ENTRY(61), FORGE_INTERN_ENTRY(62), FORGE_INTERN_ENTRY(63),
+    FORGE_INTERN_ENTRY(64), FORGE_INTERN_ENTRY(65), FORGE_INTERN_ENTRY(66), FORGE_INTERN_ENTRY(67), FORGE_INTERN_ENTRY(68), FORGE_INTERN_ENTRY(69), FORGE_INTERN_ENTRY(70), FORGE_INTERN_ENTRY(71),
+    FORGE_INTERN_ENTRY(72), FORGE_INTERN_ENTRY(73), FORGE_INTERN_ENTRY(74), FORGE_INTERN_ENTRY(75), FORGE_INTERN_ENTRY(76), FORGE_INTERN_ENTRY(77), FORGE_INTERN_ENTRY(78), FORGE_INTERN_ENTRY(79),
+    FORGE_INTERN_ENTRY(80), FORGE_INTERN_ENTRY(81), FORGE_INTERN_ENTRY(82), FORGE_INTERN_ENTRY(83), FORGE_INTERN_ENTRY(84), FORGE_INTERN_ENTRY(85), FORGE_INTERN_ENTRY(86), FORGE_INTERN_ENTRY(87),
+    FORGE_INTERN_ENTRY(88), FORGE_INTERN_ENTRY(89), FORGE_INTERN_ENTRY(90), FORGE_INTERN_ENTRY(91), FORGE_INTERN_ENTRY(92), FORGE_INTERN_ENTRY(93), FORGE_INTERN_ENTRY(94), FORGE_INTERN_ENTRY(95),
+    FORGE_INTERN_ENTRY(96), FORGE_INTERN_ENTRY(97), FORGE_INTERN_ENTRY(98), FORGE_INTERN_ENTRY(99), FORGE_INTERN_ENTRY(100), FORGE_INTERN_ENTRY(101), FORGE_INTERN_ENTRY(102), FORGE_INTERN_ENTRY(103),
+    FORGE_INTERN_ENTRY(104), FORGE_INTERN_ENTRY(105), FORGE_INTERN_ENTRY(106), FORGE_INTERN_ENTRY(107), FORGE_INTERN_ENTRY(108), FORGE_INTERN_ENTRY(109), FORGE_INTERN_ENTRY(110), FORGE_INTERN_ENTRY(111),
+    FORGE_INTERN_ENTRY(112), FORGE_INTERN_ENTRY(113), FORGE_INTERN_ENTRY(114), FORGE_INTERN_ENTRY(115), FORGE_INTERN_ENTRY(116), FORGE_INTERN_ENTRY(117), FORGE_INTERN_ENTRY(118), FORGE_INTERN_ENTRY(119),
+    FORGE_INTERN_ENTRY(120), FORGE_INTERN_ENTRY(121), FORGE_INTERN_ENTRY(122), FORGE_INTERN_ENTRY(123), FORGE_INTERN_ENTRY(124), FORGE_INTERN_ENTRY(125), FORGE_INTERN_ENTRY(126), FORGE_INTERN_ENTRY(127),
+    FORGE_INTERN_ENTRY(128), FORGE_INTERN_ENTRY(129), FORGE_INTERN_ENTRY(130), FORGE_INTERN_ENTRY(131), FORGE_INTERN_ENTRY(132), FORGE_INTERN_ENTRY(133), FORGE_INTERN_ENTRY(134), FORGE_INTERN_ENTRY(135),
+    FORGE_INTERN_ENTRY(136), FORGE_INTERN_ENTRY(137), FORGE_INTERN_ENTRY(138), FORGE_INTERN_ENTRY(139), FORGE_INTERN_ENTRY(140), FORGE_INTERN_ENTRY(141), FORGE_INTERN_ENTRY(142), FORGE_INTERN_ENTRY(143),
+    FORGE_INTERN_ENTRY(144), FORGE_INTERN_ENTRY(145), FORGE_INTERN_ENTRY(146), FORGE_INTERN_ENTRY(147), FORGE_INTERN_ENTRY(148), FORGE_INTERN_ENTRY(149), FORGE_INTERN_ENTRY(150), FORGE_INTERN_ENTRY(151),
+    FORGE_INTERN_ENTRY(152), FORGE_INTERN_ENTRY(153), FORGE_INTERN_ENTRY(154), FORGE_INTERN_ENTRY(155), FORGE_INTERN_ENTRY(156), FORGE_INTERN_ENTRY(157), FORGE_INTERN_ENTRY(158), FORGE_INTERN_ENTRY(159),
+    FORGE_INTERN_ENTRY(160), FORGE_INTERN_ENTRY(161), FORGE_INTERN_ENTRY(162), FORGE_INTERN_ENTRY(163), FORGE_INTERN_ENTRY(164), FORGE_INTERN_ENTRY(165), FORGE_INTERN_ENTRY(166), FORGE_INTERN_ENTRY(167),
+    FORGE_INTERN_ENTRY(168), FORGE_INTERN_ENTRY(169), FORGE_INTERN_ENTRY(170), FORGE_INTERN_ENTRY(171), FORGE_INTERN_ENTRY(172), FORGE_INTERN_ENTRY(173), FORGE_INTERN_ENTRY(174), FORGE_INTERN_ENTRY(175),
+    FORGE_INTERN_ENTRY(176), FORGE_INTERN_ENTRY(177), FORGE_INTERN_ENTRY(178), FORGE_INTERN_ENTRY(179), FORGE_INTERN_ENTRY(180), FORGE_INTERN_ENTRY(181), FORGE_INTERN_ENTRY(182), FORGE_INTERN_ENTRY(183),
+    FORGE_INTERN_ENTRY(184), FORGE_INTERN_ENTRY(185), FORGE_INTERN_ENTRY(186), FORGE_INTERN_ENTRY(187), FORGE_INTERN_ENTRY(188), FORGE_INTERN_ENTRY(189), FORGE_INTERN_ENTRY(190), FORGE_INTERN_ENTRY(191),
+    FORGE_INTERN_ENTRY(192), FORGE_INTERN_ENTRY(193), FORGE_INTERN_ENTRY(194), FORGE_INTERN_ENTRY(195), FORGE_INTERN_ENTRY(196), FORGE_INTERN_ENTRY(197), FORGE_INTERN_ENTRY(198), FORGE_INTERN_ENTRY(199),
+    FORGE_INTERN_ENTRY(200), FORGE_INTERN_ENTRY(201), FORGE_INTERN_ENTRY(202), FORGE_INTERN_ENTRY(203), FORGE_INTERN_ENTRY(204), FORGE_INTERN_ENTRY(205), FORGE_INTERN_ENTRY(206), FORGE_INTERN_ENTRY(207),
+    FORGE_INTERN_ENTRY(208), FORGE_INTERN_ENTRY(209), FORGE_INTERN_ENTRY(210), FORGE_INTERN_ENTRY(211), FORGE_INTERN_ENTRY(212), FORGE_INTERN_ENTRY(213), FORGE_INTERN_ENTRY(214), FORGE_INTERN_ENTRY(215),
+    FORGE_INTERN_ENTRY(216), FORGE_INTERN_ENTRY(217), FORGE_INTERN_ENTRY(218), FORGE_INTERN_ENTRY(219), FORGE_INTERN_ENTRY(220), FORGE_INTERN_ENTRY(221), FORGE_INTERN_ENTRY(222), FORGE_INTERN_ENTRY(223),
+    FORGE_INTERN_ENTRY(224), FORGE_INTERN_ENTRY(225), FORGE_INTERN_ENTRY(226), FORGE_INTERN_ENTRY(227), FORGE_INTERN_ENTRY(228), FORGE_INTERN_ENTRY(229), FORGE_INTERN_ENTRY(230), FORGE_INTERN_ENTRY(231),
+    FORGE_INTERN_ENTRY(232), FORGE_INTERN_ENTRY(233), FORGE_INTERN_ENTRY(234), FORGE_INTERN_ENTRY(235), FORGE_INTERN_ENTRY(236), FORGE_INTERN_ENTRY(237), FORGE_INTERN_ENTRY(238), FORGE_INTERN_ENTRY(239),
+    FORGE_INTERN_ENTRY(240), FORGE_INTERN_ENTRY(241), FORGE_INTERN_ENTRY(242), FORGE_INTERN_ENTRY(243), FORGE_INTERN_ENTRY(244), FORGE_INTERN_ENTRY(245), FORGE_INTERN_ENTRY(246), FORGE_INTERN_ENTRY(247),
+    FORGE_INTERN_ENTRY(248), FORGE_INTERN_ENTRY(249), FORGE_INTERN_ENTRY(250), FORGE_INTERN_ENTRY(251), FORGE_INTERN_ENTRY(252), FORGE_INTERN_ENTRY(253), FORGE_INTERN_ENTRY(254), FORGE_INTERN_ENTRY(255),
+};
+#undef FORGE_INTERN_ENTRY
+static char *forge_intern_char(unsigned char c) {
+    return forge_intern_chars[c].bytes;
+}
+
+/* str_compare(s, "x") against a 1-byte literal (perf slice,
+   31 Dec 2026): strcmp's answer is decided by the first two
+   bytes -- s[0] vs the literal byte, then s[1] vs the
+   literal's NUL -- so the call, its PLT hop and its vector
+   setup are pure overhead in digit/letter validation loops.
+   Byte-difference semantics match strcmp exactly, including
+   the empty string and a NUL literal byte. */
+static FORGE_ALWAYS_INLINE long long forge_str_cmp_char(
+        const char *s, int c) {
+    unsigned char a = (unsigned char)s[0];
+    if (c == 0) return (long long)a;
+    if (a != (unsigned char)c)
+        return (long long)a - (long long)(unsigned char)c;
+    return (long long)(unsigned char)s[1];
+}
+
 /* For generated code that fills a fresh buffer itself
    (try_read_file / try_readlink): publish the filled length. */
 static void forge_str_set_len(char *p, long long n) { forge_str_hdr(p)->len = n; p[n] = '\0'; }
@@ -709,6 +813,7 @@ static char *forge_copy_str(const char *s) {
 static void forge_free_str(char *p) {
     if (p) {
         ForgeStrHdr *ah = forge_str_hdr(p);
+        if (ah->magic == FORGE_STR_INTERN_MAGIC) return;
         if (ah->magic == FORGE_STR_ARENA_MAGIC) {
             /* Split-arena piece: wipe this piece, drop the
                arena live count, and let the last piece wipe
@@ -754,19 +859,13 @@ static void forge_free_str(char *p) {
 static char *forge_str_at(const char *s, long long i) {
     long long n = (long long)strlen(s);
     if (i < 0 || i >= n) forge_fail("string index out of bounds", FORGE_FAIL_BOUNDS);
-    char *p = forge_str_new_cap(1, 1);
-    p[0] = s[i];
-    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
-    return p;
+    return forge_intern_char((unsigned char)s[i]);
 }
 
 static char *forge_str_at_loc(const char *s, long long i, const char *file, int line) {
     long long n = (long long)strlen(s);
     if (i < 0 || i >= n) forge_fail_oob_loc("string", i, n, file, line);
-    char *p = forge_str_new_cap(1, 1);
-    p[0] = s[i];
-    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
-    return p;
+    return forge_intern_char((unsigned char)s[i]);
 }
 
 /* Owned-base index: the bounds check reads the header length
@@ -774,17 +873,11 @@ static char *forge_str_at_loc(const char *s, long long i, const char *file, int 
 static char *forge_str_at_loc_hdr(const char *s, long long i, const char *file, int line) {
     long long n = forge_str_chdr(s)->len;
     if (i < 0 || i >= n) forge_fail_oob_loc("string", i, n, file, line);
-    char *p = forge_str_new_cap(1, 1);
-    p[0] = s[i];
-    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
-    return p;
+    return forge_intern_char((unsigned char)s[i]);
 }
 
 static char *forge_str_at_fast(const char *s, long long i) {
-    char *p = forge_str_new_cap(1, 1);
-    p[0] = s[i];
-    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
-    return p;
+    return forge_intern_char((unsigned char)s[i]);
 }
 
 /* char_at(s, i): the byte at i as an int (0-255), zero
@@ -831,9 +924,11 @@ static void forge_str_append_inplace(char **a, const char *b) {
     size_t na = (size_t)h->len, nb = strlen(b);
     long long alias_off = -1;
     if (b >= *a && b <= *a + na) alias_off = (long long)(b - *a);
-    if (h->magic == FORGE_STR_ARENA_MAGIC) {
-        /* Arena piece: no spare capacity and the block is
-           shared with sibling pieces, so detach into a fresh
+    if (h->magic == FORGE_STR_ARENA_MAGIC ||
+        h->magic == FORGE_STR_INTERN_MAGIC) {
+        /* Arena piece or interned char: no spare capacity
+           and the block is shared (sibling pieces / the
+           intern table), so detach into a fresh
            owned allocation (geometric cap, as below), copy,
            then release this piece's arena hold. b may alias
            inside *a; it is read before the release. */
@@ -1672,7 +1767,8 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
     long long pieces = 1;
     size_t arena = sizeof(ForgeStrArena);
     const char *start = s;
-    size_t rem = strlen(s);
+    size_t total_len = strlen(s);
+    size_t rem = total_len;
     for (;;) {
         const char *hit = sl == 1
             ? (const char *)memchr(start, sep[0], rem)
@@ -1699,7 +1795,7 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
     if (!out.data) forge_fail("out of memory", FORGE_FAIL_OOM);
     char *cur = (char *)(ar + 1);
     start = s;
-    rem = strlen(s);
+    rem = total_len;
     for (long long i = 0; i < pieces; i++) {
         const char *hit = sl == 1
             ? (const char *)memchr(start, sep[0], rem)
@@ -1780,8 +1876,8 @@ static long long forge_thread_joined[1024];
    task's thread ends just that task and counts one panic here;
    fail() on the main thread still exits the process. A program
    reads the count with the panicked_tasks() builtin after a join. */
-/* forge_in_task is defined with the string cache above
-   (the cache needs it); spawn wrappers set it per task. */
+/* forge_in_task is defined with the ref-cell cache above
+   (the caches need it); spawn wrappers set it per task. */
 static volatile long long forge_panicked_total = 0;
 
 static void forge_join_scope(long long start) {
