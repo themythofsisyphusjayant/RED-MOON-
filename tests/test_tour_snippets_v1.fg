@@ -1,0 +1,34 @@
+// Every ```qasida snippet in docs/TOUR.md extracts and runs (#500).
+//
+// Snippets with `fn main` run as-is. Declaration fragments get a
+// trivial main appended so they still compile and execute;
+// statement fragments are wrapped in a main. This is the guard
+// that keeps the Tour honest as the language moves.
+//
+// Converted from tests/test_tour_snippets_v1.py (68 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_tour_snippets_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_tour_snippets_v1() -> bool {
+    return mt_run_bespoke28(
+        "tour_snippets_v1", 0, "",
+        "",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_tour_snippets_v1() { return 0; }
+    return 1;
+}

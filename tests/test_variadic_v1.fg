@@ -1,0 +1,249 @@
+// Top-500 #106: variadic functions (all-A: Go-style typed
+// trailing `...T`, e.g. `fn sum(nums: ...int) -> int`; exactly
+// ONE variadic parameter and it MUST be last; inside the body
+// the pack IS an ordinary `[T]` array; caller passes 0..n
+// values each type-checked individually; checker resolves the
+// pack to ONE array-literal argument before emission; emitted
+// C never sees `...`, no C va_list; top-level `fn` only in v1).
+//
+// - OK cases run under BOTH compilers (native hosted mode):
+//   zero/one/many extra args; pack as array (len/index/iterate/
+//   push); fixed+pack; pack of strings; pack of floats; pack of
+//   a struct type; generic variadic (`first<T>`); variadic fn called from another fn;
+//   defaults+variadic (F4); named fixed args of a variadic fn
+//   with an empty pack; variadic call in return position
+//   (split-return path). Emits are byte-identical hosted vs
+//   python.
+// - Freestanding: a variadic program is REJECTED exactly like a plain
+//   `[int]`-param program — the pack IS an ordinary heap-backed array
+//   and freestanding v1 has no heap allocator (control program with a
+//   plain `[int]` param fails with the identical message, both
+//   compilers). Same for big32 (python only).
+// - WASM (hosted only): a program with a variadic call builds.
+// - Rejections (both compilers unless noted): wrong element type
+//   (position-named); too few fixed args; variadic not last; two
+//   variadic params; default on a variadic param; variadic param
+//   supplied by name; positional after named with a pack; array
+//   passed as a pack; variadic in a lambda / method / extern fn;
+//   generic variadic with an empty call (unbound type parameter).
+//   Each rejection pins its message.
+// - fmt: --check passes and a rewrite is idempotent on the demo.
+//
+// QASIDA_COMPILER is scrubbed in run() so a "hosted" run really
+// uses the hosted driver.
+//
+// Exits 0 only if every check passes. Prints one PASS/FAIL line
+// per check.
+//
+// Converted from tests/test_variadic_v1.py (367 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_variadic_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_variadic_v1() -> bool {
+    return mt_run_bespoke28(
+        "variadic_v1", 1, "",
+        "fn sum(nums: ...int) -> int {\n"
+        + "    let mut total = 0;\n"
+        + "    let mut i = 0;\n"
+        + "    while i < len(nums) {\n"
+        + "        total = total + nums[i];\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return total;\n"
+        + "}\n"
+        + "fn count_strs(parts: ...str) -> int { return len(parts); }\n"
+        + "fn sum_f(nums: ...float) -> float {\n"
+        + "    let mut total = 0.0;\n"
+        + "    let mut i = 0;\n"
+        + "    while i < len(nums) {\n"
+        + "        total = total + nums[i];\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return total;\n"
+        + "}\n"
+        + "fn log_msg(level: str, parts: ...str) -> str {\n"
+        + "    let mut out = level;\n"
+        + "    let mut i = 0;\n"
+        + "    while i < len(parts) {\n"
+        + "        out = out + \"|\" + parts[i];\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return out;\n"
+        + "}\n"
+        + "fn first<T>(xs: ...T) -> T { return xs[0]; }\n"
+        + "fn with_default(a: int = 1, rest: ...int) -> int {\n"
+        + "    let mut total = a;\n"
+        + "    let mut i = 0;\n"
+        + "    while i < len(rest) {\n"
+        + "        total = total + rest[i];\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return total;\n"
+        + "}\n"
+        + "struct Pt { x: int, y: int }\n"
+        + "fn sum_pts(pts: ...Pt) -> int {\n"
+        + "    let mut total = 0;\n"
+        + "    let mut i = 0;\n"
+        + "    while i < len(pts) {\n"
+        + "        total = total + pts[i].x + pts[i].y;\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return total;\n"
+        + "}\n"
+        + "fn grow(nums: ...int) -> int {\n"
+        + "    push(nums, 99);\n"
+        + "    return len(nums);\n"
+        + "}\n"
+        + "fn caller(n: int) -> int { return sum(n, n + 1, n + 2); }\n"
+        + "fn ret_sum() -> int { return sum(4, 5, 6); }\n"
+        + "\n"
+        + "fn main() {\n"
+        + "    println(sum());\n"
+        + "    println(sum(1));\n"
+        + "    println(sum(1, 2, 3));\n"
+        + "    println(count_strs());\n"
+        + "    println(count_strs(\"a\"));\n"
+        + "    println(count_strs(\"a\", \"b\", \"c\"));\n"
+        + "    println(sum_f(1.5, 2.5));\n"
+        + "    println(log_msg(\"info\"));\n"
+        + "    println(log_msg(\"info\", \"boot\", \"ok\"));\n"
+        + "    println(log_msg(level: \"err\"));\n"
+        + "    println(first(7, 8));\n"
+        + "    println(first(\"a\", \"b\"));\n"
+        + "    println(with_default());\n"
+        + "    println(with_default(2));\n"
+        + "    println(with_default(2, 3, 4));\n"
+        + "    println(with_default(a: 5));\n"
+        + "    println(sum_pts());\n"
+        + "    println(sum_pts(Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }));\n"
+        + "    println(grow(1, 2));\n"
+        + "    println(caller(10));\n"
+        + "    println(ret_sum());\n"
+        + "}\n",
+        "0\n"
+        + "1\n"
+        + "6\n"
+        + "0\n"
+        + "1\n"
+        + "3\n"
+        + "4\n"
+        + "info\n"
+        + "info|boot|ok\n"
+        + "err\n"
+        + "7\n"
+        + "a\n"
+        + "1\n"
+        + "2\n"
+        + "9\n"
+        + "5\n"
+        + "0\n"
+        + "10\n"
+        + "3\n"
+        + "33\n"
+        + "15\n",
+        [
+            "wrong element type (position-named)",
+            "too few fixed args",
+            "variadic not last",
+            "two variadic params",
+            "default on a variadic param",
+            "variadic param supplied by name",
+            "positional after named with a pack",
+            "array passed as a pack",
+            "variadic in a lambda",
+            "variadic in a method",
+            "variadic in an extern fn",
+            "generic variadic, empty call (unbound T)"
+        ],
+        [
+            "fn sum(nums: ...int) -> int { return 0; }\n"
+            + "fn main() { println(sum(1, \"s\")); }\n",
+            "fn f(a: int, b: int, rest: ...int) -> int { return a + b; }\n"
+            + "fn main() { println(f(1)); }\n",
+            "fn f(a: ...int, b: int) -> int { return 0; }\n"
+            + "fn main() { println(1); }\n",
+            "fn f(a: ...int, b: ...str) -> int { return 0; }\n"
+            + "fn main() { println(1); }\n",
+            "fn f(a: ...int = 1) -> int { return 0; }\n"
+            + "fn main() { println(1); }\n",
+            "fn sum(nums: ...int) -> int { return 0; }\n"
+            + "fn main() { println(sum(nums: 1)); }\n",
+            "fn log_msg(level: str, parts: ...str) -> str { return level; }\n"
+            + "fn main() { println(log_msg(level: \"x\", \"y\")); }\n",
+            "fn sum(nums: ...int) -> int { return 0; }\n"
+            + "fn main() { let a = [1, 2]; println(sum(a)); }\n",
+            "fn main() { let g = fn(nums: ...int) -> int { return 0; }; println(1); }\n",
+            "struct S { v: int }\n"
+            + "impl S { fn get(s: S, xs: ...int) -> int { return s.v; } }\n"
+            + "fn main() { println(1); }\n",
+            "extern fn f(xs: ...int) -> int;\n"
+            + "fn main() { println(1); }\n",
+            "fn first<T>(xs: ...T) -> T { return xs[0]; }\n"
+            + "fn main() { println(first()); }\n"
+        ],
+        [
+            "argument 2 of 'sum' has type str, expected int",
+            "takes at least 2 argument(s), got 1",
+            "variadic parameter must be the last parameter",
+            "only one variadic parameter is allowed",
+            "variadic parameter 'a' cannot have a default argument",
+            "cannot supply variadic parameter 'nums' by name in v1",
+            "positional argument after named arguments",
+            "cannot pass an array as a variadic pack in v1",
+            "variadic parameters are not supported in lambdas in v1",
+            "variadic parameters are not supported in methods in v1",
+            "variadic parameters are not supported in extern functions in v1",
+            "could not infer type parameter(s) T for 'first'"
+        ],
+        "fn sum(nums: ...int) -> int {\n"
+        + "    let mut total = 0;\n"
+        + "    let mut i = 0;\n"
+        + "    while i < len(nums) {\n"
+        + "        total = total + nums[i];\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return total;\n"
+        + "}\n"
+        + "fn main() -> int { return sum(10, 10, 3); }\n"
+        + "|MTSEP|fn f(xs: [int]) -> int { return xs[0]; }\n"
+        + "fn main() -> int { return f([1, 2]); }\n"
+        + "|MTSEP|fn sum(nums: ...int) -> int {\n"
+        + "    let mut total = 0;\n"
+        + "    let mut i = 0;\n"
+        + "    while i < len(nums) {\n"
+        + "        total = total + nums[i];\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return total;\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "    let v = sum(1, 2, 3);\n"
+        + "    if v == 6 {\n"
+        + "        poke32(268435456, 79);\n"
+        + "        poke32(268435456, 75);\n"
+        + "    }\n"
+        + "}\n"
+        + "|MTSEP|fn sum(nums: ...int) -> int {\n"
+        + "    let mut total = 0;\n"
+        + "    let mut i = 0;\n"
+        + "    while i < len(nums) {\n"
+        + "        total = total + nums[i];\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return total;\n"
+        + "}\n"
+        + "fn main() -> int { return sum(1, 2, 3); }\n");
+}
+
+fn main() -> int {
+    if test_variadic_v1() { return 0; }
+    return 1;
+}

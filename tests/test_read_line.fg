@@ -1,0 +1,64 @@
+// End-to-end tests for the read_line builtin (stdin, one line at a time).
+//
+// Builds small Qasida programs that use read_line, feeds them piped
+// stdin, and asserts exact outputs. No network, no repo changes.
+//
+// Tests:
+//   1. two lines echoed exactly
+//   2. five lines read in a loop (multi-line input)
+//   3. EOF returns the empty string (short input, extra read)
+//   4. empty stdin returns the empty string
+//   5. CRLF line endings are stripped (\r and \n)
+//   6. read_line() with an argument is a checker error
+//   7. WASM backend rejects read_line with a clear error
+//   8. big32 backend rejects read_line with a clear error
+//   9. lines longer than the old 8192-byte buffer read in full
+//      (audit fix: chunked dynamic buffer, no split/truncation)
+//
+// Exits 0 only if every test passes.
+//
+// Converted from tests/test_read_line.py (139 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_read_line.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_read_line() -> bool {
+    return mt_run_bespoke28(
+        "read_line", 5, "",
+        "fn main() -> int {\n"
+        + "    let a: str = read_line();\n"
+        + "    let b: str = read_line();\n"
+        + "    println(\"a=[\", a, \"]\");\n"
+        + "    println(\"b=[\", b, \"]\");\n"
+        + "    return 0;\n"
+        + "}\n",
+        "fn main() -> int {\n"
+        + "    for i in range(5) {\n"
+        + "        let l: str = read_line();\n"
+        + "        println(i, l);\n"
+        + "    }\n"
+        + "    return 0;\n"
+        + "}\n",
+        [],
+        [],
+        [],
+        "fn main() -> int {\n"
+        + "    let a: str = read_line();\n"
+        + "    println(len(a));\n"
+        + "    let b: str = read_line();\n"
+        + "    println(len(b));\n"
+        + "    return 0;\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_read_line() { return 0; }
+    return 1;
+}

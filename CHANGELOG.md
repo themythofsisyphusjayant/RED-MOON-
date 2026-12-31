@@ -8,6 +8,39 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The failing-originals fix batch test files are now Qasida-only
+  (batch 28): 6 more tests (tour_snippets_v1, 18/18 TOUR
+  snippets run, already passing at the base head; variadic_v1,
+  main run/emit both compilers, freestanding variadic and
+  readonly plain-array control rejections, big32 rejection, WASM
+  build, 12 rejections, fmt; blood_steals_v1, guide one screen
+  at 75 lines with @derive needle, dispatch, signatures
+  result/list/unknown/ all, derive generated code both
+  compilers, srcgen fmt; pin_v1, demo, 9 OK and 20 rejection
+  cases with the parameter case spelled `mut n`, big32/WASM
+  rejections, fmt; counterexamples_v1, demo, 7 static and 9
+  runtime blame cases exact and byte-identical including the
+  clause-fault site suffix, fast mode; and read_line, stdin
+  lines/EOF/CRLF/arity/WASM/big32 and a 9,000-char line read in
+  full after the dynamic-buffer audit fix) move from
+  `tests/test_<name>.py` (1,323 Python lines, deleted, no
+  launcher) to `tests/test_<name>.fg` data files (955 lines) run
+  by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg` gains
+  `mt_run_bespoke28`, +544 lines). Five of the six failed at the
+  base head only on stale expectations left by documented
+  language changes (explicit-mut readonly parameters, clause-
+  fault blame site, read_line dynamic buffer,
+  guide/signatures/derive growth); each was fixed in the Python
+  original and re-run green before conversion. wave2_steals_v1
+  and top500_syntax were proved real regressions, not stale
+  (array-of-fn effect rows reject bare and empty-row functions;
+  array ascription desugars through a readonly-binding lambda
+  and `readonly [int]` ascription breaks C closure mangling), so
+  they are left for their checker/codegen slices, not converted
+  and not test-edited. 23 `tests/test_*.py` files remain. Limits
+  are in `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - The CI-named
   sync-steal/capability-diff/sandbox/hosted-stack/loopproof-negative/untrusted/effects/fences/tools-qasida/library-day
   bespoke test files are now Qasida-only (batch 27):

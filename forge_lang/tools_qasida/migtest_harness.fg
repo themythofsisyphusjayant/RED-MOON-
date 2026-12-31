@@ -14153,3 +14153,547 @@ fn mt_run_bespoke27(tag: str, mode: int, title: str, prog: str, expected: str, n
     let _clean27b: int = run_command_argv("rm", ["-rf", ctx.scratch]);
     return false;
 }
+// Batch 28 bespoke modes: failing-originals fix batch.
+// tour_snippets / variadic / blood_steals / pin /
+// counterexamples / read_line, each preserving its
+// original checks, order, compiler modes, environment
+// scrubbing, and final lines. Stale expectations fixed
+// where the language change is documented (see
+// docs/TEST_FILES_QASIDA_MIGRATION.md batch 28).
+
+fn mt_count28(s: str, sub: str) -> int {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            n = n + 1;
+            i = i + len(sub);
+        } else {
+            i = i + 1;
+        }
+    }
+    return n;
+}
+
+fn mt_shown28(s: str, label: str) -> int {
+    let at: int = mt_index(s, label + " = ");
+    if at < 0 {
+        return 0;
+    }
+    let rest: str = substr(s, at + len(label) + 3, len(s) - at - len(label) - 3);
+    return mt_parse_int12(rest);
+}
+
+fn mt_finish28(ctx: MtCtx, style: int, total: int) -> bool {
+    if style == 1 {
+        if len(ctx.failures) > 0 {
+            println("FAIL: " + mt_itoa(len(ctx.failures)) + " check(s): " + mt_failures_repr(ctx.failures));
+        } else {
+            println("ALL PASS");
+        }
+        let _c1: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return len(ctx.failures) == 0;
+    }
+    if style == 2 {
+        println("");
+        if len(ctx.failures) > 0 {
+            println(mt_itoa(len(ctx.failures)) + " FAILURES: " + mt_join(ctx.failures, ", "));
+        } else {
+            println("ALL READ_LINE TESTS PASSED");
+        }
+        let _c2: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return len(ctx.failures) == 0;
+    }
+    return mt_finish27(ctx, style, total);
+}
+
+fn mt_tour_decl28(snippet: str) -> bool {
+    let kws: [str] = ["fn", "struct", "enum", "trait", "impl", "import"];
+    let lines: [str] = split(snippet, "\n");
+    let mut i: int = 0;
+    while i < len(lines) {
+        let mut k: int = 0;
+        while k < len(kws) {
+            let kw: str = kws[k];
+            if mt_starts(lines[i], kw) && len(lines[i]) > len(kw) {
+                let c: str = substr(lines[i], len(kw), 1);
+                if c == " " || c == "\t" || c == "(" || c == "<" {
+                    return true;
+                }
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn mt_tour_runnable28(snippet: str) -> str {
+    if mt_contains(snippet, "fn main") {
+        return snippet;
+    }
+    if mt_tour_decl28(snippet) {
+        return snippet + "\nfn main() -> int {\n    return 0;\n}\n";
+    }
+    let lines: [str] = split(snippet, "\n");
+    let mut out: str = "fn main() -> int {\n";
+    let mut i: int = 0;
+    while i < len(lines) {
+        if mt_trim(lines[i]) != "" {
+            out = out + "    " + lines[i] + "\n";
+        } else {
+            out = out + lines[i] + "\n";
+        }
+        i = i + 1;
+    }
+    return out + "    return 0;\n}\n";
+}
+
+fn mt_run_bespoke28(tag: str, mode: int, title: str, prog: str, expected: str, names: [str], progs: [str], expecteds: [str], extra: str) -> bool {
+    let env: [str] = mt_daily_env(tag);
+    let scratch_name: str = ".migtest-" + tag + "-" + mt_itoa(clock_micros());
+    let scratch: str = env[0] + "/tests/" + scratch_name;
+    let _mk: int = run_command_argv("mkdir", ["-p", scratch]);
+    let mut ctx: MtCtx = MtCtx { root: env[0], python: env[1], scratch: scratch, failures: [] };
+    let abs_root: str = mt_abs_root(ctx);
+    let scratch_abs: str = abs_root + "/tests/" + scratch_name;
+    let scrub: str = "env -u QASIDA_COMPILER ";
+    let modes: [str] = ["hosted", "python"];
+    let prefixes: [str] = ["", " --python"];
+    if mode == 0 {
+        let tour: str = read_file(abs_root + "/docs/TOUR.md");
+        let mut snippets: [str] = [];
+        let mut pos: int = 0;
+        while true {
+            let open_at: int = mt_index_from(tour, "```qasida\n", pos);
+            if open_at < 0 {
+                break;
+            }
+            let start: int = open_at + 10;
+            let close_at: int = mt_index_from(tour, "```", start);
+            if close_at < 0 {
+                break;
+            }
+            push(snippets, substr(tour, start, close_at - start));
+            pos = close_at + 3;
+        }
+        if len(snippets) == 0 {
+            println("FAIL tour snippets: no qasida snippets found in TOUR.md");
+            let _c0: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        let mut fail_idx: [int] = [];
+        let mut fail_out: [str] = [];
+        let mut fail_err: [str] = [];
+        let mut i0: int = 0;
+        while i0 < len(snippets) {
+            let path0: str = scratch_abs + "/snippet_" + mt_itoa(i0) + ".fg";
+            let _w0: bool = write_file(path0, mt_tour_runnable28(snippets[i0]));
+            let r0: MtRes = mt_forge12(ctx, "", " --python", ["run", path0], "", 120);
+            let ok0: bool = r0.rc == 0 || (mt_contains(snippets[i0], "return add(40, 2)") && r0.rc == 42);
+            let first0: str = mt_trunc(mt_trim(split(snippets[i0], "\n")[0]), 50);
+            if ok0 {
+                println("PASS tour snippet " + mt_itoa(i0) + " (" + first0 + ")");
+            } else {
+                println("FAIL tour snippet " + mt_itoa(i0) + " (" + first0 + ")");
+                push(fail_idx, i0);
+                push(fail_out, r0.out);
+                push(fail_err, r0.err);
+            }
+            i0 = i0 + 1;
+        }
+        println(tag + ": " + mt_itoa(len(snippets) - len(fail_idx)) + "/" + mt_itoa(len(snippets)) + " snippets run");
+        if len(fail_idx) > 0 {
+            let mut j0: int = 0;
+            while j0 < len(fail_idx) {
+                println("--- snippet " + mt_itoa(fail_idx[j0]) + " stdout ---\n" + fail_out[j0] + "\n--- snippet " + mt_itoa(fail_idx[j0]) + " stderr ---\n" + fail_err[j0]);
+                j0 = j0 + 1;
+            }
+            let _c0b: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        println("ALL PASS");
+        let _c0c: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    if mode == 1 {
+        let parts1: [str] = split(extra, "|MTSEP|");
+        println("native main program (both compilers)");
+        let main_path: str = scratch_abs + "/main.fg";
+        let _wm: bool = write_file(main_path, prog);
+        let mut emits: [str] = ["", ""];
+        let mut mi1: int = 0;
+        while mi1 < 2 {
+            let r1: MtRes = mt_forge12(ctx, scrub, prefixes[mi1], ["run", main_path], "", 120);
+            ctx = mt_check18(ctx, 1, "main run output (" + modes[mi1] + ")", "main run output (" + modes[mi1] + ")", r1.rc == 0 && r1.out == expected, "rc=" + mt_itoa(r1.rc) + " out=" + mt_py_repr(mt_trunc(r1.out, 80)) + " err=" + mt_py_repr(mt_trunc(mt_trim(r1.err), 100)));
+            let e1: MtRes = mt_forge12(ctx, scrub, prefixes[mi1], ["emit", main_path], "", 120);
+            ctx = mt_check18(ctx, 1, "main emit ok (" + modes[mi1] + ")", "main emit ok (" + modes[mi1] + ")", e1.rc == 0, "rc=" + mt_itoa(e1.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(e1.err), 100)));
+            if e1.rc == 0 {
+                emits[mi1] = e1.out;
+            }
+            mi1 = mi1 + 1;
+        }
+        ctx = mt_check18(ctx, 1, "main emit byte-identical hosted vs python", "main emit byte-identical hosted vs python", emits[0] != "" && emits[0] == emits[1], "");
+        println("native freestanding (both compilers)");
+        let free_path: str = scratch_abs + "/free.fg";
+        let ctrl_path: str = scratch_abs + "/free_control.fg";
+        let _wf: bool = write_file(free_path, parts1[0]);
+        let _wc: bool = write_file(ctrl_path, parts1[1]);
+        let mut mi1b: int = 0;
+        while mi1b < 2 {
+            let out1: str = scratch_abs + "/free_" + modes[mi1b];
+            let rf1: MtRes = mt_forge12(ctx, scrub, prefixes[mi1b], ["build", free_path, "--freestanding", "-o", out1], "", 120);
+            ctx = mt_check18(ctx, 1, "freestanding variadic rejected as heap-backed (" + modes[mi1b] + ")", "freestanding variadic rejected as heap-backed (" + modes[mi1b] + ")", rf1.rc != 0 && mt_contains(rf1.err, "has heap-backed type '[int]' (not in freestanding v1"), "build_rc=" + mt_itoa(rf1.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(rf1.err), 100)));
+            let rc1: MtRes = mt_forge12(ctx, scrub, prefixes[mi1b], ["build", ctrl_path, "--freestanding", "-o", out1], "", 120);
+            ctx = mt_check18(ctx, 1, "freestanding plain-array control rejected identically (" + modes[mi1b] + ")", "freestanding plain-array control rejected identically (" + modes[mi1b] + ")", rc1.rc != 0 && mt_contains(rc1.err, "has heap-backed type 'readonly [int]' (not in freestanding v1"), "build_rc=" + mt_itoa(rc1.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(rc1.err), 100)));
+            mi1b = mi1b + 1;
+        }
+        println("big32 (python only)");
+        let big_path: str = scratch_abs + "/big32.fg";
+        let _wb: bool = write_file(big_path, parts1[2]);
+        let rb1: MtRes = mt_forge12(ctx, scrub, " --python", ["build", big_path, "--target", "big32", "--freestanding", "-o", scratch_abs + "/big32"], "", 120);
+        ctx = mt_check18(ctx, 1, "big32 variadic rejected as heap-backed", "big32 variadic rejected as heap-backed", rb1.rc != 0 && mt_contains(rb1.err, "has heap-backed type '[int]' (not in freestanding v1"), "rc=" + mt_itoa(rb1.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(rb1.err), 120)));
+        println("wasm (hosted only)");
+        let wasm_path: str = scratch_abs + "/wasm.fg";
+        let _ww: bool = write_file(wasm_path, parts1[3]);
+        let rw1: MtRes = mt_forge12(ctx, scrub, "", ["build", wasm_path, "--target", "wasm", "-o", scratch_abs + "/wasm_out"], "", 180);
+        ctx = mt_check18(ctx, 1, "wasm build succeeds", "wasm build succeeds", rw1.rc == 0, "rc=" + mt_itoa(rw1.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(rw1.err), 120)));
+        println("rejections (both compilers)");
+        let mut i1: int = 0;
+        while i1 < len(names) {
+            let err_path: str = scratch_abs + "/err.fg";
+            let _we: bool = write_file(err_path, progs[i1]);
+            let mut mi1c: int = 0;
+            while mi1c < 2 {
+                let re1: MtRes = mt_forge12(ctx, scrub, prefixes[mi1c], ["check", err_path], "", 120);
+                ctx = mt_check18(ctx, 1, names[i1] + " rejected (" + modes[mi1c] + ")", names[i1] + " rejected (" + modes[mi1c] + ")", re1.rc != 0 && mt_contains(re1.err, expecteds[i1]), "rc=" + mt_itoa(re1.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(re1.err), 120)));
+                mi1c = mi1c + 1;
+            }
+            i1 = i1 + 1;
+        }
+        println("fmt on the demo");
+        let demo1: str = abs_root + "/examples/variadic_demo.fg";
+        let rf1b: MtRes = mt_forge12(ctx, scrub, " --python", ["fmt", "--check", demo1], "", 120);
+        ctx = mt_check18(ctx, 1, "fmt --check passes on demo", "fmt --check passes on demo", rf1b.rc == 0, "rc=" + mt_itoa(rf1b.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(rf1b.err), 120)));
+        let probe1: str = scratch_abs + "/fmt_probe.fg";
+        let src1: str = read_file(demo1);
+        let _wp: bool = write_file(probe1, src1);
+        let rp1: MtRes = mt_forge12(ctx, scrub, " --python", ["fmt", probe1], "", 120);
+        let mut ok1: bool = rp1.rc == 0;
+        if ok1 {
+            let after1: str = read_file(probe1);
+            let rp2: MtRes = mt_forge12(ctx, scrub, " --python", ["fmt", "--check", probe1], "", 120);
+            ok1 = rp2.rc == 0 && after1 == src1;
+        }
+        ctx = mt_check18(ctx, 1, "fmt rewrite idempotent on demo", "fmt rewrite idempotent on demo", ok1, "rc=" + mt_itoa(rp1.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(rp1.err), 120)));
+        return mt_finish27(ctx, 1, 0);
+    }
+    if mode == 2 {
+        let probe2: str = "import os, sys\n"
+            + "sys.path.insert(0, sys.argv[1])\n"
+            + "from forge_lang.guide import guide_text\n"
+            + "text = guide_text()\n"
+            + "open(os.path.join(sys.argv[2], 'guide.txt'), 'w').write(text)\n"
+            + "print('guide_lines\\t' + str(len(text.rstrip(chr(10)).split(chr(10)))))\n"
+            + "from forge_lang.dispatch import _decide\n"
+            + "print('dispatch_guide\\t' + _decide(['guide'])[0])\n"
+            + "print('dispatch_sig\\t' + _decide(['signatures', 'result'])[0])\n"
+            + "from forge_lang.signatures import all_signatures\n"
+            + "all_data = all_signatures()\n"
+            + "print('all_errors\\t' + str(len(all_data['errors'])))\n"
+            + "print('all_modules\\t' + str(len(all_data['modules'])))\n"
+            + "print('all_fns\\t' + str(sum(len(m['functions']) for m in all_data['modules'])))\n"
+            + "srcgen = next(m for m in all_data['modules'] if m['module'] == 'srcgen.fg')\n"
+            + "print('srcgen_derive\\t' + str(any('sg_derive_all_text' in f for f in srcgen['functions'])))\n";
+        let rp2: MtRes = mt_probe27(ctx, abs_root, scratch_abs, "blood_probe28.py", probe2, [abs_root, scratch_abs]);
+        let mut vals2: [str] = ["", "", "", "", "", "", ""];
+        let keys2: [str] = ["guide_lines", "dispatch_guide", "dispatch_sig", "all_errors", "all_modules", "all_fns", "srcgen_derive"];
+        let plines2: [str] = split(mt_trim(rp2.out), "\n");
+        let mut pi2: int = 0;
+        while pi2 < len(plines2) {
+            let pp2: [str] = split(plines2[pi2], "\t");
+            if len(pp2) >= 2 {
+                let mut ki2: int = 0;
+                while ki2 < len(keys2) {
+                    if pp2[0] == keys2[ki2] {
+                        vals2[ki2] = pp2[1];
+                    }
+                    ki2 = ki2 + 1;
+                }
+            }
+            pi2 = pi2 + 1;
+        }
+        let mut guide2: str = "";
+        if file_exists(scratch_abs + "/guide.txt") {
+            guide2 = read_file(scratch_abs + "/guide.txt");
+        }
+        let glines2: int = mt_parse_int12(vals2[0]);
+        ctx = mt_check18(ctx, 0, "guide one screen", "guide one screen", rp2.rc == 0 && glines2 >= 30 && glines2 <= 75, mt_itoa(glines2) + " lines");
+        let mut ni2: int = 0;
+        while ni2 < len(names) {
+            ctx = mt_check18(ctx, 0, "guide names '" + names[ni2] + "'", "guide names '" + names[ni2] + "'", mt_contains(guide2, names[ni2]), "");
+            ni2 = ni2 + 1;
+        }
+        let rg2: MtRes = mt_forge12(ctx, scrub, "", ["guide"], "", 120);
+        ctx = mt_check18(ctx, 0, "guide via dispatch rc0", "guide via dispatch rc0", rg2.rc == 0, mt_trunc(rg2.err, 200));
+        ctx = mt_check18(ctx, 0, "guide via dispatch same text", "guide via dispatch same text", rg2.out == guide2, "");
+        ctx = mt_check18(ctx, 0, "dispatch guide python", "dispatch guide python", vals2[1] == "python", vals2[1]);
+        ctx = mt_check18(ctx, 0, "dispatch signatures python", "dispatch signatures python", vals2[2] == "python", vals2[2]);
+        let rs2: MtRes = mt_forge12(ctx, scrub, "", ["signatures", "result"], "", 120);
+        ctx = mt_check18(ctx, 0, "signatures result rc0", "signatures result rc0", rs2.rc == 0, mt_trunc(rs2.err, 200));
+        let mut fn_ok2: bool = mt_count28(rs2.out, "\"fn ") == len(expecteds);
+        let mut fi2: int = 0;
+        while fi2 < len(expecteds) {
+            if !mt_contains(rs2.out, expecteds[fi2]) {
+                fn_ok2 = false;
+            }
+            fi2 = fi2 + 1;
+        }
+        ctx = mt_check18(ctx, 0, "signatures result fn", "signatures result fn", fn_ok2, mt_trunc(rs2.out, 300));
+        ctx = mt_check18(ctx, 0, "signatures result struct", "signatures result struct", mt_contains(rs2.out, "struct Result<T, E> { ok: bool; value: T; error: E }"), "");
+        let rs2b: MtRes = mt_forge12(ctx, scrub, "", ["signatures", "result.fg"], "", 120);
+        ctx = mt_check18(ctx, 0, "signatures deterministic + .fg form", "signatures deterministic + .fg form", rs2b.out == rs2.out, "");
+        let rl2: MtRes = mt_forge12(ctx, scrub, "", ["signatures", "--list"], "", 120);
+        let nmods2: int = mt_count28(rl2.out, ".fg\"");
+        ctx = mt_check18(ctx, 0, "signatures list has result/srcgen", "signatures list has result/srcgen", mt_contains(rl2.out, "\"result.fg\"") && mt_contains(rl2.out, "\"srcgen.fg\"") && nmods2 > 100, mt_itoa(nmods2) + " modules");
+        let ru2: MtRes = mt_forge12(ctx, scrub, "", ["signatures", "nosuchmodule"], "", 120);
+        ctx = mt_check18(ctx, 0, "signatures unknown rc1", "signatures unknown rc1", ru2.rc == 1, "");
+        ctx = mt_check18(ctx, 0, "signatures all modules parse", "signatures all modules parse", vals2[3] == "0" && mt_parse_int12(vals2[4]) == nmods2, "errors=" + vals2[3] + " modules=" + vals2[4] + "/" + mt_itoa(nmods2));
+        ctx = mt_check18(ctx, 0, "signatures all function count", "signatures all function count", mt_parse_int12(vals2[5]) > 1000, vals2[5]);
+        ctx = mt_check18(ctx, 0, "signatures see derive generators", "signatures see derive generators", vals2[6] == "True", vals2[6]);
+        let gen_path2: str = scratch_abs + "/gen.fg";
+        let _wg2: bool = write_file(gen_path2, prog);
+        let rgen2: MtRes = mt_forge12(ctx, scrub, " --python", ["run", gen_path2], "", 120);
+        ctx = mt_check18(ctx, 0, "derive generator runs", "derive generator runs", rgen2.rc == 0, mt_trunc(rgen2.err, 300));
+        let olines2: [str] = split(rgen2.out, "\n");
+        let mut sup_ok2: bool = false;
+        if len(olines2) > 4 {
+            sup_ok2 = olines2[0] == "true" && olines2[1] == "true" && olines2[2] == "true" && olines2[3] == "false";
+        }
+        ctx = mt_check18(ctx, 0, "derive supported true/false", "derive supported true/false", sup_ok2, mt_trunc(rgen2.out, 100));
+        let mut body2: str = "";
+        let mut bi2: int = 4;
+        while bi2 < len(olines2) {
+            if bi2 > 4 {
+                body2 = body2 + "\n";
+            }
+            body2 = body2 + olines2[bi2];
+            bi2 = bi2 + 1;
+        }
+        let use2: str = "struct Point { x: int; name: str; ratio: float; ok: bool; }\n" + body2
+            + "fn main() -> int {\n"
+            + "    let p: Point = Point { x: -3, name: \"a\\\"b\", ratio: 1.5, ok: true };\n"
+            + "    println(Point_to_json(p));\n"
+            + "    println(Point_debug(p));\n"
+            + "    println(Point_eq(p, p));\n"
+            + "    println(Point_cli_help());\n"
+            + "    let q: Point = Point_from_cli([\"--x\", \"7\", \"--name\", \"jay\", \"--ratio\", \"2.25\", \"--ok\", \"true\"]);\n"
+            + "    println(Point_to_json(q));\n"
+            + "    let bad: Result<Point, str> = Point_try_from_cli([\"--bogus\", \"1\"]);\n"
+            + "    println(bad.error);\n"
+            + "    let s: Point = Point_from_cli([\"-x\", \"9\"]);\n"
+            + "    println(Point_debug(s));\n"
+            + "    return 0;\n}\n";
+        let use_path2: str = scratch_abs + "/use.fg";
+        let _wu2: bool = write_file(use_path2, use2);
+        let labels2: [str] = ["python", "hosted"];
+        let prefs2: [str] = [" --python", ""];
+        let mut li2: int = 0;
+        while li2 < 2 {
+            let ruse2: MtRes = mt_forge12(ctx, scrub, prefs2[li2], ["run", use_path2], "", 120);
+            ctx = mt_check18(ctx, 0, "derive generated runs " + labels2[li2], "derive generated runs " + labels2[li2], ruse2.rc == 0 && ruse2.out == expected, "rc=" + mt_itoa(ruse2.rc) + " out=" + mt_py_repr(ruse2.out) + " err=" + mt_trunc(ruse2.err, 200));
+            li2 = li2 + 1;
+        }
+        let copy2: str = scratch_abs + "/srcgen.fg";
+        let _wcp2: bool = write_file(copy2, read_file(abs_root + "/forge_lang/stdlib/srcgen.fg"));
+        let _rf2: MtRes = mt_forge12(ctx, scrub, " --python", ["fmt", copy2], "", 120);
+        let once2: str = read_file(copy2);
+        let _rf2b: MtRes = mt_forge12(ctx, scrub, " --python", ["fmt", copy2], "", 120);
+        let twice2: str = read_file(copy2);
+        ctx = mt_check18(ctx, 0, "srcgen fmt idempotent", "srcgen fmt idempotent", once2 == twice2, "");
+        return mt_finish18(ctx, 30, 0);
+    }
+    if mode == 3 {
+        let demo3: str = abs_root + "/" + expected;
+        let rd3: MtRes = mt_forge12(ctx, "", "", ["run", demo3], "", 120);
+        let demo_ok3: bool = rd3.rc == 0;
+        ctx = mt_check18(ctx, 1, "pin demo runs", "pin demo runs", demo_ok3, mt_last_line(mt_trim(rd3.err)));
+        if demo_ok3 {
+            ctx = mt_check18(ctx, 1, "pin demo results", "pin demo results", rd3.out == prog, mt_py_repr(rd3.out));
+        }
+        let mut i3: int = 0;
+        while i3 < len(names) {
+            let pp3: [str] = split(names[i3], "\t");
+            let path3: str = scratch_abs + "/c.fg";
+            let _w3: bool = write_file(path3, progs[i3]);
+            let r3: MtRes = mt_forge12(ctx, "", "", ["run", path3], "", 120);
+            if pp3[0] == "ok" {
+                ctx = mt_check18(ctx, 1, pp3[1] + " runs", pp3[1], r3.rc == 0 && r3.out == expecteds[i3], mt_py_repr(r3.out) + mt_last_line(mt_trim(r3.err)));
+            } else {
+                ctx = mt_check18(ctx, 1, pp3[1] + " rejected", pp3[1], r3.rc != 0 && mt_contains(r3.err + r3.out, expecteds[i3]), mt_last_line(mt_trim(r3.err)));
+            }
+            i3 = i3 + 1;
+        }
+        let cmds3: [str] = ["emit-big32", "emit-wasm"];
+        let frags3: [str] = ["big32: pin is not supported", "wasm: pin is not supported"];
+        let mut ci3: int = 0;
+        while ci3 < 2 {
+            let rc3: MtRes = mt_forge12(ctx, "", "", [cmds3[ci3], demo3], "", 120);
+            ctx = mt_check18(ctx, 1, cmds3[ci3] + " rejects pin", cmds3[ci3], rc3.rc != 0 && mt_contains(rc3.err + rc3.out, frags3[ci3]), mt_last_line(mt_trim(rc3.err)));
+            ci3 = ci3 + 1;
+        }
+        let rf3: MtRes = mt_forge12(ctx, "", "", ["fmt", demo3], "", 120);
+        ctx = mt_check18(ctx, 1, "fmt runs", "fmt runs", rf3.rc == 0, mt_trim(rf3.err));
+        if rf3.rc == 0 {
+            let rf3b: MtRes = mt_forge12(ctx, "", "", ["fmt", "--check", demo3], "", 120);
+            ctx = mt_check18(ctx, 1, "fmt idempotent", "fmt idempotent", rf3b.rc == 0, mt_trim(rf3b.err));
+        }
+        return mt_finish27(ctx, 7, 0);
+    }
+    if mode == 4 {
+        let demo4: str = abs_root + "/examples/counterexample_demo.fg";
+        println("demo program (both compilers)");
+        let mut emits4: [str] = ["", ""];
+        let mut mi4: int = 0;
+        while mi4 < 2 {
+            let r4: MtRes = mt_forge12(ctx, scrub, prefixes[mi4], ["run", demo4], "", 180);
+            ctx = mt_check18(ctx, 1, "demo run output (" + modes[mi4] + ")", "demo run output (" + modes[mi4] + ")", r4.rc == 0 && r4.out == extra, "rc=" + mt_itoa(r4.rc) + " out=" + mt_py_repr(mt_trunc(r4.out, 80)) + " err=" + mt_py_repr(mt_trunc(mt_trim(r4.err), 160)));
+            let e4: MtRes = mt_forge12(ctx, scrub, prefixes[mi4], ["emit", demo4], "", 180);
+            ctx = mt_check18(ctx, 1, "demo emit ok (" + modes[mi4] + ")", "demo emit ok (" + modes[mi4] + ")", e4.rc == 0, "rc=" + mt_itoa(e4.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(e4.err), 120)));
+            if e4.rc == 0 {
+                emits4[mi4] = e4.out;
+            }
+            mi4 = mi4 + 1;
+        }
+        ctx = mt_check18(ctx, 1, "demo emit byte-identical hosted vs python", "demo emit byte-identical hosted vs python", emits4[0] != "" && emits4[0] == emits4[1], "");
+        println("static counterexamples (both compilers, exact message)");
+        let mut static_idx4: int = 0;
+        let mut i4: int = 0;
+        while i4 < len(names) {
+            let pp4: [str] = split(names[i4], "\t");
+            if pp4[0] == "static" {
+                let path4: str = scratch_abs + "/prog.fg";
+                let _w4: bool = write_file(path4, progs[i4]);
+                let message4: str = mt_trim(substr(expecteds[i4], 20, len(expecteds[i4]) - 20));
+                let mut errs4: [str] = ["", ""];
+                let mut mi4b: int = 0;
+                while mi4b < 2 {
+                    let r4b: MtRes = mt_forge12(ctx, scrub, prefixes[mi4b], ["check", path4], "", 180);
+                    errs4[mi4b] = r4b.err;
+                    ctx = mt_check18(ctx, 1, pp4[1] + " (" + modes[mi4b] + ")", pp4[1] + " (" + modes[mi4b] + ")", r4b.rc != 0 && mt_contains(r4b.err, message4) && mt_starts(r4b.err, "error[E") && mt_contains(r4b.err, "--> " + path4 + ":1:1") && mt_contains(r4b.err, "^") && mt_contains(r4b.err, "hint:") && mt_contains(r4b.err, "for details"), "rc=" + mt_itoa(r4b.rc) + " err=" + mt_py_repr(mt_trunc(r4b.err, 240)));
+                    mi4b = mi4b + 1;
+                }
+                ctx = mt_check18(ctx, 1, pp4[1] + " byte-identical", pp4[1] + " byte-identical", errs4[0] == errs4[1], "");
+                if static_idx4 == 0 {
+                    let v_i: int = mt_shown28(expecteds[i4], "i");
+                    let v_len: int = mt_shown28(expecteds[i4], "len(xs)");
+                    ctx = mt_check18(ctx, 1, pp4[1] + ": shown values violate the clause", pp4[1] + ": shown values violate the clause", !(v_i >= 0 && v_i < v_len), "values={'i': " + mt_itoa(v_i) + ", 'len(xs)': " + mt_itoa(v_len) + "}");
+                } else if static_idx4 == 1 {
+                    let v_r: int = mt_shown28(expecteds[i4], "result");
+                    ctx = mt_check18(ctx, 1, pp4[1] + ": shown values violate the clause", pp4[1] + ": shown values violate the clause", !(v_r >= 0), "values={'result': " + mt_itoa(v_r) + "}");
+                } else if static_idx4 == 2 {
+                    let v_x: int = mt_shown28(expecteds[i4], "x");
+                    ctx = mt_check18(ctx, 1, pp4[1] + ": shown values violate the clause", pp4[1] + ": shown values violate the clause", !(v_x > 0 && v_x < 10), "values={'x': " + mt_itoa(v_x) + "}");
+                } else if static_idx4 == 5 {
+                    let v_x5: int = mt_shown28(expecteds[i4], "x");
+                    ctx = mt_check18(ctx, 1, pp4[1] + ": shown values violate the clause", pp4[1] + ": shown values violate the clause", !(v_x5 > 0), "values={'x': " + mt_itoa(v_x5) + "}");
+                } else if static_idx4 == 6 {
+                    ctx = mt_check18(ctx, 1, pp4[1] + ": shown values violate the clause", pp4[1] + ": shown values violate the clause", mt_contains(expecteds[i4], "b = false"), "values={'b': False}");
+                }
+                static_idx4 = static_idx4 + 1;
+            }
+            i4 = i4 + 1;
+        }
+        println("runtime blame values (both compilers, exact)");
+        let mut j4: int = 0;
+        while j4 < len(names) {
+            let pp4b: [str] = split(names[j4], "\t");
+            if pp4b[0] == "runtime" {
+                let path4b: str = scratch_abs + "/prog.fg";
+                let _w4b: bool = write_file(path4b, progs[j4]);
+                let mut errs4b: [str] = ["", ""];
+                let mut mi4c: int = 0;
+                while mi4c < 2 {
+                    let r4c: MtRes = mt_forge12(ctx, scrub, prefixes[mi4c], ["run", path4b], "", 180);
+                    errs4b[mi4c] = r4c.err;
+                    ctx = mt_check18(ctx, 1, pp4b[1] + " (" + modes[mi4c] + ")", pp4b[1] + " (" + modes[mi4c] + ")", r4c.rc != 0 && r4c.err == expecteds[j4], "rc=" + mt_itoa(r4c.rc) + " err=" + mt_py_repr(mt_trunc(r4c.err, 240)));
+                    mi4c = mi4c + 1;
+                }
+                ctx = mt_check18(ctx, 1, pp4b[1] + " byte-identical", pp4b[1] + " byte-identical", errs4b[0] == errs4b[1] && errs4b[1] == expecteds[j4], "");
+            }
+            j4 = j4 + 1;
+        }
+        println("emitted C byte-identical for a blame program");
+        let mut first_runtime4: int = 0;
+        while first_runtime4 < len(names) && !mt_starts(names[first_runtime4], "runtime\t") {
+            first_runtime4 = first_runtime4 + 1;
+        }
+        let blame_path4: str = scratch_abs + "/prog.fg";
+        let _wbl4: bool = write_file(blame_path4, progs[first_runtime4]);
+        let mut bemits4: [str] = ["", ""];
+        let mut mi4d: int = 0;
+        while mi4d < 2 {
+            let e4b: MtRes = mt_forge12(ctx, scrub, prefixes[mi4d], ["emit", blame_path4], "", 180);
+            ctx = mt_check18(ctx, 1, "blame emit ok (" + modes[mi4d] + ")", "blame emit ok (" + modes[mi4d] + ")", e4b.rc == 0, "rc=" + mt_itoa(e4b.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(e4b.err), 120)));
+            if e4b.rc == 0 {
+                bemits4[mi4d] = e4b.out;
+            }
+            mi4d = mi4d + 1;
+        }
+        ctx = mt_check18(ctx, 1, "blame emit byte-identical hosted vs python", "blame emit byte-identical hosted vs python", bemits4[0] != "" && bemits4[0] == bemits4[1] && mt_contains(bemits4[0], "forge_blame_int"), "");
+        println("fast mode strips checks and values");
+        let fast_path4: str = scratch_abs + "/prog.fg";
+        let _wfa4: bool = write_file(fast_path4, prog);
+        let mut mi4e: int = 0;
+        while mi4e < 2 {
+            let r4d: MtRes = mt_forge12(ctx, scrub, prefixes[mi4e], ["run", fast_path4], "", 180);
+            ctx = mt_check18(ctx, 1, "safe mode blame (" + modes[mi4e] + ")", "safe mode blame (" + modes[mi4e] + ")", r4d.rc != 0 && r4d.err == expected, "rc=" + mt_itoa(r4d.rc) + " err=" + mt_py_repr(mt_trunc(r4d.err, 200)));
+            let r4e: MtRes = mt_forge12(ctx, scrub, prefixes[mi4e], ["run", "--mode", "fast", fast_path4], "", 180);
+            ctx = mt_check18(ctx, 1, "fast mode no check (" + modes[mi4e] + ")", "fast mode no check (" + modes[mi4e] + ")", r4e.rc == 0 && r4e.out == "-1\n", "rc=" + mt_itoa(r4e.rc) + " out=" + mt_py_repr(mt_trunc(r4e.out, 80)) + " err=" + mt_py_repr(mt_trunc(mt_trim(r4e.err), 120)));
+            mi4e = mi4e + 1;
+        }
+        return mt_finish28(ctx, 1, 0);
+    }
+    if mode == 5 {
+        let echo_path5: str = scratch_abs + "/prog.fg";
+        let _we5: bool = write_file(echo_path5, prog);
+        let in1: str = scratch_abs + "/in1.txt";
+        let _wi1: bool = write_file(in1, "hello\nworld\n");
+        let r5a: MtRes = mt_forge12(ctx, "", "", ["run", echo_path5], in1, 60);
+        ctx = mt_check18(ctx, 0, "1 two-lines", "1 two-lines", r5a.rc == 0 && r5a.out == "a=[ hello ]\nb=[ world ]\n", "rc=" + mt_itoa(r5a.rc) + " out=" + mt_py_repr(r5a.out) + " err=" + mt_py_repr(r5a.err));
+        let loop_path5: str = scratch_abs + "/loop.fg";
+        let _wl5: bool = write_file(loop_path5, expected);
+        let in2: str = scratch_abs + "/in2.txt";
+        let _wi2: bool = write_file(in2, "one\ntwo\nthree\nfour\nfive\n");
+        let r5b: MtRes = mt_forge12(ctx, "", "", ["run", loop_path5], in2, 60);
+        ctx = mt_check18(ctx, 0, "2 five-lines-loop", "2 five-lines-loop", r5b.rc == 0 && r5b.out == "0 one\n1 two\n2 three\n3 four\n4 five\n", "rc=" + mt_itoa(r5b.rc) + " out=" + mt_py_repr(r5b.out) + " err=" + mt_py_repr(r5b.err));
+        let in3: str = scratch_abs + "/in3.txt";
+        let _wi3: bool = write_file(in3, "only\n");
+        let r5c: MtRes = mt_forge12(ctx, "", "", ["run", echo_path5], in3, 60);
+        ctx = mt_check18(ctx, 0, "3 eof-empty", "3 eof-empty", r5c.rc == 0 && r5c.out == "a=[ only ]\nb=[  ]\n", "rc=" + mt_itoa(r5c.rc) + " out=" + mt_py_repr(r5c.out) + " err=" + mt_py_repr(r5c.err));
+        let in4: str = scratch_abs + "/in4.txt";
+        let _wi4: bool = write_file(in4, "");
+        let r5d: MtRes = mt_forge12(ctx, "", "", ["run", echo_path5], in4, 60);
+        ctx = mt_check18(ctx, 0, "4 empty-stdin", "4 empty-stdin", r5d.rc == 0 && r5d.out == "a=[  ]\nb=[  ]\n", "rc=" + mt_itoa(r5d.rc) + " out=" + mt_py_repr(r5d.out) + " err=" + mt_py_repr(r5d.err));
+        let in5: str = scratch_abs + "/in5.txt";
+        let _wi5: bool = write_file(in5, "crline\r\nnext\n");
+        let r5e: MtRes = mt_forge12(ctx, "", "", ["run", echo_path5], in5, 60);
+        ctx = mt_check18(ctx, 0, "5 crlf-stripped", "5 crlf-stripped", r5e.rc == 0 && r5e.out == "a=[ crline ]\nb=[ next ]\n", "rc=" + mt_itoa(r5e.rc) + " out=" + mt_py_repr(r5e.out) + " err=" + mt_py_repr(r5e.err));
+        let bad_path5: str = scratch_abs + "/bad.fg";
+        let _wbd5: bool = write_file(bad_path5, "fn main() -> int {\n    let a: str = read_line(\"x\");\n    return 0;\n}\n");
+        let r5f: MtRes = mt_forge12(ctx, "", "", ["check", bad_path5], "", 60);
+        ctx = mt_check18(ctx, 0, "6 arity-error", "6 arity-error", r5f.rc != 0 && mt_contains(r5f.err, "takes no arguments"), "rc=" + mt_itoa(r5f.rc) + " out=" + mt_py_repr(r5f.out) + " err=" + mt_py_repr(r5f.err));
+        let r5g: MtRes = mt_forge12(ctx, "", "", ["emit-wasm", "-o", scratch_abs + "/o.wasm", echo_path5], "", 60);
+        ctx = mt_check18(ctx, 0, "7 wasm-rejects", "7 wasm-rejects", r5g.rc != 0 && mt_contains(r5g.err, "not supported"), "rc=" + mt_itoa(r5g.rc) + " out=" + mt_py_repr(r5g.out) + " err=" + mt_py_repr(r5g.err));
+        let r5h: MtRes = mt_forge12(ctx, "", "", ["emit-big32", echo_path5], "", 60);
+        ctx = mt_check18(ctx, 0, "8 big32-rejects", "8 big32-rejects", r5h.rc != 0 && mt_contains(r5h.err, "not supported"), "rc=" + mt_itoa(r5h.rc) + " out=" + mt_py_repr(r5h.out) + " err=" + mt_py_repr(r5h.err));
+        let len_path5: str = scratch_abs + "/len.fg";
+        let _wln5: bool = write_file(len_path5, extra);
+        let in9: str = scratch_abs + "/in9.txt";
+        let _wi9: bool = write_file(in9, mt_repeat("x", 9000) + "\n");
+        let r5i: MtRes = mt_forge12(ctx, "", "", ["run", len_path5], in9, 60);
+        ctx = mt_check18(ctx, 0, "9 long-line-full", "9 long-line-full", r5i.rc == 0 && r5i.out == "9000\n0\n", "rc=" + mt_itoa(r5i.rc) + " out=" + mt_py_repr(r5i.out) + " err=" + mt_py_repr(r5i.err));
+        return mt_finish28(ctx, 2, 0);
+    }
+    return mt_finish27(ctx, 0, 0);
+}

@@ -1,0 +1,85 @@
+// Own test: Blood steals (26 Dec 2026).
+//
+// Checked existing first: incremental check (#359), the agent
+// skill file (skills/qasida/SKILL.md) and capability effects
+// already existed, so they were not rebuilt. Taken from Blood
+// (Anomaly, agent-first systems language): `qasida guide`
+// (one-screen rules), `qasida signatures` (machine-readable
+// stdlib signature index, all modules not just contracted ones),
+// and derive codegen in srcgen.fg (JSON/Eq/Debug/CLI generating
+// real compilable code; derive.fg was registry-only).
+//
+// Converted from tests/test_blood_steals_v1.py (189 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_blood_steals_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_blood_steals_v1() -> bool {
+    return mt_run_bespoke28(
+        "blood_steals_v1", 2, "",
+        "import \"srcgen.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let fields: [str] = [\"x:int\", \"name:str\", \"ratio:float\", \"ok:bool\"];\n"
+        + "    println(sg_derive_supported(fields));\n"
+        + "    println(sg_derive_supported([\"p:Point\"]));\n"
+        + "    println(sg_derive_supported([\"p:[Point]\"]));\n"
+        + "    println(sg_derive_supported([\"p:[[Point]]\"]));\n"
+        + "    print(sg_derive_all_text(\"Point\", fields));\n"
+        + "    return 0;\n"
+        + "}\n",
+        "{\"x\": -3, \"name\": \"a\\\"b\", \"ratio\": 1.5, \"ok\": true}\n"
+        + "Point { x: -3, name: \"a\\\"b\", ratio: 1.5, ok: true }\n"
+        + "true\n"
+        + "--x <int> (-x)\n"
+        + "--name <str> (-n)\n"
+        + "--ratio <float> (-r)\n"
+        + "--ok <bool> (-o)\n"
+        + "{\"x\": 7, \"name\": \"jay\", \"ratio\": 2.25, \"ok\": true}\n"
+        + "Point_from_cli: unknown flag '--bogus'\n"
+        + "Point { x: 9, name: \"\", ratio: 0.0, ok: false }\n",
+        [
+            "No null",
+            "Immutable by default",
+            "requires",
+            "capabilities",
+            "signatures",
+            "@derive",
+            "never validate",
+            "[bool]",
+            "0..n",
+            "range(n)",
+            "materializes"
+        ],
+        [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+        ],
+        [
+            "fn result_is_digit(c: str) -> bool",
+            "fn result_value_or<T, E>(r: Result<T, E>, fallback: T) -> T",
+            "fn try_parse_float(s: str) -> Result<float, str>",
+            "fn try_parse_int(s: str) -> Result<int, str>"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_blood_steals_v1() { return 0; }
+    return 1;
+}

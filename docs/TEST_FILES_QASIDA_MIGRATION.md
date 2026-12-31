@@ -2974,6 +2974,122 @@ fences_v1's big32 model check prints SKIP when
 the external model is absent, as written, and its
 detail omits the model step count.
 
+## Batch 28
+
+The failing-originals fix batch is now Qasida-only: 6 more test
+files (1,323 Python lines) are deleted and replaced by
+`tests/test_<name>.fg` files (955 lines of data), run by the
+shared harness. No Python launcher remains for these tests, and
+no selective-runner or ci.yml change was needed (none of the six
+is named in ci.yml; the harness is already a core file, so
+extending it invalidates cached selective passes as intended).
+23 `tests/test_*.py` files remain.
+
+Each file was first proved stale-vs-real at the base head
+(87d51688, batch 27). tour_snippets_v1 already passes there
+(18/18 snippets; the earlier readonly-push snippet failure was
+fixed by the explicit-mut TOUR update), so it converts
+unchanged. The other five failed only on stale expectations left
+by documented language changes, and each expectation was fixed
+in the Python original, re-run green, and only then converted:
+variadic_v1 (2 checks: the freestanding plain-array control
+needle said `'[int]'`, a plain `[int]` parameter now binds as a
+readonly view under the explicit-mut change, so the needle names
+`'readonly [int]'`; the variadic pack needle is unchanged);
+pin_v1 (1 check: `pin` of a plain `[int]` parameter is now
+rejected because the parameter is a readonly view and pin needs
+an owned value, so the case spells the parameter `mut n`, which
+pins and runs); counterexamples_v1 (3 checks: clause-fault blame
+now also names the fault site, `[i = 5] at prog.fg:2`, byte-
+identical in both compilers); read_line (1 check: the audit fix
+replaced the static 8 KiB fgets buffer with a chunked dynamic
+buffer, so a 9,000-char line reads in full, `9000/0`, instead of
+splitting `8191/809`; the check is renamed long-line-full); and
+blood_steals_v1 (4 checks: the guide grew to 75 lines with the
+perf-idiom and services sections and names the `@derive` route
+instead of `srcgen`, so the one-screen bound is 75 and the
+needle is `@derive`; `signatures result` now lists the three
+result-front-door functions beside `result_value_or`; and derive
+supports `[Point]` fields, so the supported probe pins
+`[[Point]]` as the unsupported nested-array case).
+
+Converted: tour_snippets_v1 (every ```qasida snippet in
+docs/TOUR.md extracted, declaration fragments given a trivial
+main, statement fragments wrapped, run under the Python
+compiler, the WASM-step 42 exit accepted); variadic_v1 (main
+program run/emit both compilers with byte-identical emit,
+freestanding variadic and plain-array control rejections, big32
+rejection, WASM build, 12 rejections both compilers, fmt on the
+demo); blood_steals_v1 (guide one screen and load-bearing
+needles, guide via dispatch, dispatch routing, signatures
+result/ list/unknown/all-modules, derive generator and generated
+code both compilers, srcgen fmt idempotent); pin_v1 (demo
+run/results, 9 OK cases, 20 rejections, big32/WASM pin
+rejections, fmt on the demo); counterexamples_v1 (demo run/emit
+both compilers, 7 static counterexamples with rich-diagnostic
+shape, byte-identity and shown-values-violate-clause, 9 runtime
+blame cases exact and byte-identical, blame emit byte-identical,
+fast mode strips checks); and read_line (two lines, five-line
+loop, EOF, empty stdin, CRLF, arity error, WASM/big32
+rejections, 9,000-char line in full).
+
+Left, not converted, with verdicts proved at this head:
+wave2_steals_v1 is a real regression, not stale -- a bare
+function reference now carries the top effect row (`capabilities
+{ * } fails { * }`), and an array-of-fn parameter (`[fn() ->
+int]`, structured.fg `sc_scope_sum`) rejects it, and also
+rejects a `capabilities none fails {}` function, while a direct
+fn parameter accepts both; the row-spelled array type is
+rejected as not a value type, so the structured-concurrency API
+is uncallable as written and needs a checker/stdlib slice, not a
+test edit. top500_syntax is likewise real: ascribing an array
+(`([1, 2, 3]: [int])`, `([]: [int])`) desugars through a lambda
+whose plain parameter binds readonly, so the return mismatches
+`[int]` in both compilers (9/98 checks), and spelling the
+ascription `readonly [int]` breaks C closure mangling; it needs
+an ascription/codegen slice. top500_batch1 fails only its big32
+kernel build without the external big32 model present. The
+remaining files are unchanged: errcode_v1, tool_cache,
+extension_v1, operator_overload_v1, struct_embedding_v1,
+inline_asm_v1, tailcall_v1, async_batch_v1, systems_batch_y_v1,
+runtime_c_v1, crashdump_v1, stackusage_v1, user_tests_speed_v1,
+noheap_freestanding_v1, comptime_if_v1 and ai_formats_v1
+(failing Python originals / heavy / external model); cow_v1 and
+cow_isolation_mut_v1 are left for their safety/refcount slice;
+perf_weak_sync_v1 is left for its performance slice;
+gpu_matmul_v1 is left for its heavy GPU slice.
+
+The harness gains `mt_run_bespoke28` (+544 lines with its
+helpers), one mode per file shape, preserving each file's checks
+as written rather than strengthening them to a common template.
+Check names, order, compiler modes, environment scrubbing
+(variadic, blood_steals and counterexamples scrub
+QASIDA_COMPILER as written; tour, pin and read_line inherit it
+as written), failure counts, section headers, and the final ALL
+PASS / FAIL / FAILED / passed lines match the fixed originals.
+
+194 checks across the batch. Verified: the fixed Python
+originals all PASS at the base head (QASIDA_STRICT_PROOFS=1 as
+in CI), and all 6 converted tests PASS through the selective
+runner (3 partitions, separate caches, `ulimit -s 65536` for
+the hosted compiler's recursion).
+
+Batch 28 limits, beyond the shared limits below: case programs
+and fixtures live in the scratch directory under tests/ where
+the originals used temp directories, so exact outputs that embed
+fixture paths embed the scratch path instead; blood_steals_v1's
+in-process Python API checks (guide text, dispatch routing, all-
+signatures) run through a small probe written into scratch, the
+batch 18/26/27 model-helper precedent, with every assertion made
+in the harness, and its signatures checks pin the function list
+by exact count plus each signature substring in the JSON instead
+of parsing it; counterexamples_v1's shown-values clause re-
+evaluation is spelled per static case in the harness instead of
+through Python lambdas; tour_snippets_v1 extracts snippets by
+scanning for the ```qasida fence instead of a regex, with the
+same declaration-fragment rule; pin_v1's fmt step still runs in
+place on the demo, as written.
+
 ## Limits
 
 - A child killed by a signal surfaces through

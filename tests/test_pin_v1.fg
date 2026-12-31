@@ -1,0 +1,284 @@
+// Top-500 #34: pinning v1 (tests/test_pin_v1.fg).
+// `pin(x);` marks an owned binding immovable for the rest of
+// its scope: no move or copy after it (any whole-value use,
+// call argument, return, reassignment, or push is a checker
+// error), while in-place field/index writes, scalar field and
+// element reads, len/refcount, and for-iteration still work.
+// Pinning is compile-time only (native codegen emits nothing
+// for the statement); big32 and WASM reject pin programs.
+//
+// Converted from tests/test_pin_v1.py (214 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_pin_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_pin_v1() -> bool {
+    return mt_run_bespoke28(
+        "pin_v1", 3, "",
+        "2\n"
+        + "2\n"
+        + "25\n"
+        + "3\n"
+        + "65\n"
+        + "9\n"
+        + "3\n",
+        "examples/pin_demo.fg",
+        [
+            "ok\tscalar element through an owned field",
+            "ok\tscalar field write and read of pinned struct",
+            "ok\tnested scalar read",
+            "ok\tpin of a parameter",
+            "ok\tpin in an else branch, scalar read after",
+            "ok\tpin inside a loop body, scalar read after",
+            "ok\tshadowing a pinned binding",
+            "ok\trefcount of a pinned array",
+            "ok\tfor over a pinned nested array",
+            "rej\tmove of pinned",
+            "rej\tcopy via let",
+            "rej\tcopy via call argument",
+            "rej\treturn of pinned",
+            "rej\treassign pinned",
+            "rej\tpush to pinned",
+            "rej\towned field read",
+            "rej\towned element read",
+            "rej\tpin of int",
+            "rej\tpin of literal",
+            "rej\tdouble pin",
+            "rej\tpin of moved",
+            "rej\tpin of for-loop variable",
+            "rej\tmove a field of pinned",
+            "rej\tmethod call on pinned",
+            "rej\tpin of a struct with a drop method",
+            "rej\tpin in a branch, then move after",
+            "rej\tpin used as a value",
+            "rej\tpin of a field",
+            "rej\tstring index of pinned"
+        ],
+        [
+            "struct B { vals: [int]; tag: int; }\n"
+            + "fn main() {\n"
+            + "  let b: B = B { vals: [1, 2], tag: 2 };\n"
+            + "  pin(b);\n"
+            + "  println(b.vals[1]);\n"
+            + "}\n",
+            "struct B { vals: [int]; tag: int; }\n"
+            + "fn main() {\n"
+            + "  let mut b: B = B { vals: [1], tag: 2 };\n"
+            + "  pin(b);\n"
+            + "  b.tag = 5;\n"
+            + "  println(b.tag);\n"
+            + "}\n",
+            "struct I { x: int; }\n"
+            + "struct O { inner: I; }\n"
+            + "fn main() {\n"
+            + "  let o: O = O { inner: I { x: 4 } };\n"
+            + "  pin(o);\n"
+            + "  println(o.inner.x);\n"
+            + "}\n",
+            "fn use_it(mut n: [int]) -> int {\n"
+            + "  pin(n);\n"
+            + "  return n[0];\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  println(use_it([8]));\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  if false {\n"
+            + "    println(0);\n"
+            + "  } else {\n"
+            + "    pin(a);\n"
+            + "  }\n"
+            + "  println(a[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [1, 2];\n"
+            + "  let mut i = 0;\n"
+            + "  while i < 1 {\n"
+            + "    pin(a);\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "  println(a[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  pin(a);\n"
+            + "  if true {\n"
+            + "    let a = [9];\n"
+            + "    println(a[0]);\n"
+            + "  }\n"
+            + "  println(a[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1, 2];\n"
+            + "  pin(a);\n"
+            + "  println(refcount(a));\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [[1, 2], [3, 4]];\n"
+            + "  pin(a);\n"
+            + "  let mut t = 0;\n"
+            + "  for row in a {\n"
+            + "    t = t + row[0];\n"
+            + "  }\n"
+            + "  println(t);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  pin(a);\n"
+            + "  let b = move(a);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  pin(a);\n"
+            + "  let b = a;\n"
+            + "}\n",
+            "fn f(x: [int]) -> int { return x[0]; }\n"
+            + "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  pin(a);\n"
+            + "  println(f(a));\n"
+            + "}\n",
+            "fn f() -> [int] {\n"
+            + "  let a = [1];\n"
+            + "  pin(a);\n"
+            + "  return a;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  println(f()[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [1];\n"
+            + "  pin(a);\n"
+            + "  a = [2];\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [1];\n"
+            + "  pin(a);\n"
+            + "  push(a, 2);\n"
+            + "}\n",
+            "struct B { vals: [int]; tag: int; }\n"
+            + "fn main() {\n"
+            + "  let b: B = B { vals: [1], tag: 2 };\n"
+            + "  pin(b);\n"
+            + "  let v = b.vals;\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [[1], [2]];\n"
+            + "  pin(a);\n"
+            + "  let b = a[0];\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = 5;\n"
+            + "  pin(a);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  pin([1, 2]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  pin(a);\n"
+            + "  pin(a);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  let b = move(a);\n"
+            + "  pin(a);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let xs = [[1], [2]];\n"
+            + "  for x in xs {\n"
+            + "    pin(x);\n"
+            + "  }\n"
+            + "}\n",
+            "struct B { vals: [int]; tag: int; }\n"
+            + "fn main() {\n"
+            + "  let b: B = B { vals: [1], tag: 2 };\n"
+            + "  pin(b);\n"
+            + "  let v = move(b.vals);\n"
+            + "}\n",
+            "struct B { tag: int; }\n"
+            + "impl B {\n"
+            + "  fn get(b: B) -> int { return b.tag; }\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let b: B = B { tag: 7 };\n"
+            + "  pin(b);\n"
+            + "  println(b.get());\n"
+            + "}\n",
+            "struct B { tag: int; }\n"
+            + "impl B {\n"
+            + "  fn drop(b: B) { println(b.tag); }\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let b: B = B { tag: 7 };\n"
+            + "  pin(b);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  if true {\n"
+            + "    pin(a);\n"
+            + "  }\n"
+            + "  let b = move(a);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  let b = pin(a);\n"
+            + "}\n",
+            "struct B { vals: [int]; tag: int; }\n"
+            + "fn main() {\n"
+            + "  let b: B = B { vals: [1], tag: 2 };\n"
+            + "  pin(b.vals);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let s = \"hi\";\n"
+            + "  pin(s);\n"
+            + "  println(s[0]);\n"
+            + "}\n"
+        ],
+        [
+            "2\n",
+            "5\n",
+            "4\n",
+            "8\n",
+            "1\n",
+            "1\n",
+            "9\n"
+            + "1\n",
+            "1\n",
+            "4\n",
+            "cannot move pinned value 'a'",
+            "use of pinned value 'a'",
+            "use of pinned value 'a'",
+            "use of pinned value 'a'",
+            "cannot reassign pinned variable 'a'",
+            "cannot push to pinned value 'a'",
+            "use of pinned value 'b'",
+            "use of pinned value 'a'",
+            "pin needs an owned value",
+            "pin needs a variable",
+            "already pinned",
+            "cannot pin moved value 'a'",
+            "pin of a for-loop variable",
+            "cannot move a field of pinned value 'b'",
+            "use of pinned value 'b'",
+            "cannot pin a value of struct 'B' with a drop method",
+            "cannot move pinned value 'a'",
+            "can only be used as a statement",
+            "pin needs a variable",
+            "use of pinned value 's'"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_pin_v1() { return 0; }
+    return 1;
+}
