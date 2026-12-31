@@ -8,6 +8,22 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Gate fix: the shipped hosted binary is rebuilt from
+  current source so hosted emit matches Python emit
+  byte-for-byte again. The `REG_RSP` include-order
+  fallback landed in `forge_lang/runtime/native.h` and
+  the embedded-header source without a binary rebuild,
+  and the next hosted rebuild was cut from a tree that
+  predated that fix, so hosted emit lacked the 612-byte
+  `gregs[15]` fallback block and the effects, assurance
+  and capabilities demo emit byte-identical checks
+  failed. Rebuilt via Python emit of
+  `examples/selfhost_cli.fg` plus split-TU `cc -O1`
+  (jobs=2), installed byte-identical at
+  `bin/qasida-hosted` and `forge_lang/bin/qasida-hosted`;
+  no source change -- the sources were already correct,
+  only the binary was stale.
+
 - The next safe
   perf4-intern-refcmp/concurrency-atomic-channel/interop/typed-workers/assurance/leak-followups/capabilities/generators
   bespoke test files are now Qasida-only (batch 25):
