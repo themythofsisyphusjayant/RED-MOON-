@@ -1,0 +1,110 @@
+// Top-500 #14: never/bottom type v1 (tests/test_never_v1.fg).
+//
+// `never` is the type of expressions that never produce a value
+// (a call to a function declared `-> never`). It coerces to any
+// expected type at value sites, and a function body containing a
+// top-level diverging statement satisfies the return requirement.
+// A never function must diverge and cannot return.
+//
+// Converted from tests/test_never_v1.py (146 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_never_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_never_v1() -> bool {
+    return mt_run_bespoke20(
+        "never_v1", 0, "",
+        "\n"
+        + "fn die(msg: str) -> never {\n"
+        + "  fail(msg);\n"
+        + "}\n"
+        + "fn die2() -> never {\n"
+        + "  die(\"boom\");\n"
+        + "}\n"
+        + "fn get(cond: int) -> int {\n"
+        + "  if cond == 1 {\n"
+        + "    return 5;\n"
+        + "  }\n"
+        + "  die(\"no value\");\n"
+        + "}\n"
+        + "fn use_never() -> int {\n"
+        + "  let x: int = die(\"x\");\n"
+        + "  return x;\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  println(get(1));\n"
+        + "  println(use_never());\n"
+        + "  println(1);\n"
+        + "  let mut y: int = 0;\n"
+        + "  y = die(\"y\");\n"
+        + "  println(y);\n"
+        + "}\n",
+        "5\n",
+        [
+            "never function that falls off the end",
+            "never function that returns",
+            "never function diverging only inside a branch",
+            "non-void function with no return and no diverger",
+            "never value in a binary operation"
+        ],
+        [
+            "fn die() -> never {\n"
+            + "  println(1);\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  die();\n"
+            + "}\n",
+            "fn die() -> never {\n"
+            + "  return die();\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  die();\n"
+            + "}\n",
+            "fn die(c: int) -> never {\n"
+            + "  if c == 1 {\n"
+            + "    fail(\"x\");\n"
+            + "  }\n"
+            + "  println(1);\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  die(1);\n"
+            + "}\n",
+            "fn get() -> int {\n"
+            + "  println(1);\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  println(get());\n"
+            + "}\n",
+            "fn die() -> never {\n"
+            + "  fail(\"x\");\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  println(die() + 1);\n"
+            + "}\n"
+        ],
+        [
+            "must end with a diverging statement",
+            "cannot return",
+            "must end with a diverging statement",
+            "does not end with a return",
+            "needs matching int or float operands"
+        ],
+        "fn die() -> never {\n"
+        + "  fail(\"x\");\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  die();\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_never_v1() { return 0; }
+    return 1;
+}

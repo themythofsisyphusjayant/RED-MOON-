@@ -1,0 +1,105 @@
+// End-to-end tests for the peek32/poke32 raw-memory builtins.
+//
+// Phase B of the freestanding track: kernel code must touch device
+// registers, and the only honest way is volatile 32-bit loads/stores
+// through a raw address. Semantics, pinned here:
+//
+//   * peek32(addr: int) -> int: one volatile 32-bit load.
+//   * poke32(addr: int, val: int): one volatile 32-bit store, as a
+//     statement only (like push) — a write has no value to return,
+//     and the checker rejects using it as a value.
+//   * Both are UNCHECKED in every mode: a raw address is unsafe by
+//     definition, and safe-mode checks cannot judge whether an
+//     address is a valid device register.
+//   * WASM rejects both loudly: WASM has no raw addresses.
+//   * There is no address-of operator in the language, so a native
+//     runtime round-trip cannot be addressed from Qasida code
+//     itself; native coverage is build + generated-C inspection +
+//     a guarded (never executed) poke, and the real runtime proof
+//     is the big32 model run below.
+//
+// big32 addresses used (decimal, since the language has no hex
+// literals): UART TX 268435456 (0x10000000), RX 268435460
+// (0x10000004, model returns -1), status 268435464 (0x10000008,
+// model returns 0), scratch RAM 32768 (0x8000, above any small
+// program's statics/frame).
+//
+// Tests:
+//   1. big32 model: UART byte write + status/RX reads + RAM
+//      round-trip, exact UART transcript
+//   2. native: generated C contains volatile helpers
+//   3. native: guarded (never executed) poke runs fine, safe + fast
+//   4. checker rejects bad arity and non-int arguments
+//   5. WASM rejects both builtins with a clear error
+//
+// Exits 0 only if every test passes.
+//
+// Converted from tests/test_peek_poke.py (166 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_peek_poke.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_peek_poke() -> bool {
+    return mt_run_bespoke20(
+        "peek_poke", 3, "",
+        "fn main() {\n"
+        + "  let v: int = peek32(1024);\n"
+        + "  poke32(2048, v);\n"
+        + "  println(v);\n"
+        + "}\n",
+        "fn main() {\n"
+        + "  if false {\n"
+        + "    poke32(0, 1);\n"
+        + "  }\n"
+        + "  println(99);\n"
+        + "}\n",
+        [
+            "check\tpeek32 arity",
+            "check\tpeek32 str arg",
+            "check\tpeek32 float arg",
+            "check\tpoke32 arity",
+            "check\tpoke32 str val",
+            "check\tpoke32 as value",
+            "wasm\tpeek32",
+            "wasm\tpoke32"
+        ],
+        [
+            "fn main() { println(peek32(1, 2)); }\n",
+            "fn main() { println(peek32(\"x\")); }\n",
+            "fn main() { println(peek32(1.5)); }\n",
+            "fn main() { poke32(1); }\n",
+            "fn main() { poke32(1, \"x\"); }\n",
+            "fn main() { let x: int = poke32(1, 2); println(x); }\n",
+            "fn main() -> int { return peek32(1024); }\n",
+            "fn main() { poke32(1024, 7); }\n"
+        ],
+        [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "raw memory",
+            "raw memory"
+        ],
+        "fn main() {\n"
+        + "  poke32(268435456, 65);\n"
+        + "  println(peek32(268435464));\n"
+        + "  println(peek32(268435460));\n"
+        + "  poke32(32768, 123456);\n"
+        + "  println(peek32(32768));\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_peek_poke() { return 0; }
+    return 1;
+}

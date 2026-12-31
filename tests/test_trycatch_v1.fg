@@ -1,0 +1,539 @@
+// Top-500 #48: try/catch across a module boundary (tests/test_trycatch_v1.fg).
+//
+// try_call(f, ...) guards a call to a FOREIGN function f (defined in a
+// different .fg file from the caller) and returns Result<R, str>: Ok
+// with f's return value, or Err(message) when f fail()s. Only fail()
+// is caught in v1: runtime faults (bounds, overflow, div-by-zero) and
+// assert stay fatal via forge_fail, untouched. In a --debug build a
+// caught failure still prints its backtrace; the catch path truncates
+// the backtrace stack, so a later failure's trace shows only its own
+// frames. v1 limits (named in the catalog): on the Err path the
+// callee's owned locals and fresh argument temps leak (the unwind
+// never runs their frees), and defers in the guarded call do not run
+// — the defer pin below asserts the defer does NOT run, and the
+// unwind-leak number is measured by asan_tc.py (recorded, not
+// asserted zero). Both compilers (Python + hosted).
+//
+// Converted from tests/test_trycatch_v1.py (751 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_trycatch_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_trycatch_v1() -> bool {
+    return mt_run_bespoke20(
+        "trycatch_v1", 7, "",
+        "import \"result.fg\";\n"
+        + "import \"helper2.fg\";\n"
+        + "\n"
+        + "fn helper_ok(x: int) -> int {\n"
+        + "    return x + 1;\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_boom(x: int) -> int {\n"
+        + "    fail(\"helper boom\");\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_deep(x: int) -> int {\n"
+        + "    return helper_boom(x);\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_deeper(x: int) -> int {\n"
+        + "    return helper_deep(x);\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_zero() -> int {\n"
+        + "    return 7;\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_str(x: int) -> str {\n"
+        + "    if x == 0 {\n"
+        + "        fail(\"str boom\");\n"
+        + "    }\n"
+        + "    return \"hello\";\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_arr(x: int) -> [int] {\n"
+        + "    if x == 0 {\n"
+        + "        fail(\"arr boom\");\n"
+        + "    }\n"
+        + "    return [1, 2, 3];\n"
+        + "}\n"
+        + "\n"
+        + "fn note_defer() {\n"
+        + "    println(\"defer ran\");\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_with_defer(x: int) -> int {\n"
+        + "    defer note_defer();\n"
+        + "    fail(\"defer boom\");\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "\n"
+        + "fn outer_guarded(x: int) -> int {\n"
+        + "    let r: Result<int, str> = try_call(inner_boom, x);\n"
+        + "    if r.ok {\n"
+        + "        return r.value;\n"
+        + "    }\n"
+        + "    fail(\"outer boom\");\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "\n"
+        + "fn flaky_task(n: int) {\n"
+        + "    fail(\"task boom\");\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_spawns_task(x: int) -> int {\n"
+        + "    scope {\n"
+        + "        spawn flaky_task(1);\n"
+        + "    }\n"
+        + "    return 99;\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_oob(x: int) -> int {\n"
+        + "    let a: [int] = [1, 2, 3];\n"
+        + "    return a[x];\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_div(x: int) -> int {\n"
+        + "    return 10 / x;\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_overflow(x: int) -> int {\n"
+        + "    return x + 9223372036854775807;\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_assert(x: int) -> int {\n"
+        + "    assert(x > 0, \"x must be positive\");\n"
+        + "    return x;\n"
+        + "}\n"
+        + "\n"
+        + "fn helper_void(x: int) {\n"
+        + "    println(\"v\");\n"
+        + "}\n",
+        "42\n"
+        + "helper boom\n"
+        + "helper boom\n"
+        + "44\n"
+        + "helper boom\n"
+        + "boundary ok\n",
+        [
+            "ok\t1 ok path",
+            "ok\t2 err with exact message, program continues",
+            "ok\t3 fail in foreign helper caught",
+            "ok\t4 fail in further foreign fn caught",
+            "ok\t5 ? propagation",
+            "ok\t6 zero-arg call",
+            "ok\t7 nested try_call",
+            "ok\t8 try_call inside a task, panicked_tasks stays 0",
+            "ok\t17 task spawned inside a guarded call is not caught",
+            "ok\tstr return, ok and err",
+            "ok\tarray return, ok and err",
+            "fatal\t10 fail outside try_call stays fatal",
+            "fatal\t15a bounds fault inside try_call stays fatal",
+            "fatal\t15b div-by-zero inside try_call stays fatal",
+            "fatal\t15c overflow inside try_call stays fatal",
+            "fatal\t16 assert inside try_call stays fatal",
+            "reject\t11 same-file callee",
+            "reject\t12a closure literal callee",
+            "reject\t12b fn-typed variable callee",
+            "reject\t12c method callee",
+            "reject\t13 no import of result.fg",
+            "reject\t14a arity too few",
+            "reject\t14b arity too many",
+            "reject\tgeneric callee",
+            "reject\tvoid callee",
+            "backend\t18a emit-big32 rejects try_call",
+            "backend\t18b emit-wasm rejects try_call"
+        ],
+        [
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(helper_ok, 41);\n"
+            + "    if r.ok {\n"
+            + "        println(r.value);\n"
+            + "    } else {\n"
+            + "        println(\"unexpected err\");\n"
+            + "    }\n"
+            + "    println(\"after\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(helper_boom, 7);\n"
+            + "    if r.ok {\n"
+            + "        println(\"unexpected ok\");\n"
+            + "    } else {\n"
+            + "        println(r.error);\n"
+            + "    }\n"
+            + "    println(\"after\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(helper_deep, 7);\n"
+            + "    if r.ok {\n"
+            + "        println(\"unexpected ok\");\n"
+            + "    } else {\n"
+            + "        println(r.error);\n"
+            + "    }\n"
+            + "    println(\"after\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(helper_deeper, 7);\n"
+            + "    if r.ok {\n"
+            + "        println(\"unexpected ok\");\n"
+            + "    } else {\n"
+            + "        println(r.error);\n"
+            + "    }\n"
+            + "    println(\"after\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn guarded_double(x: int) -> Result<int, str> {\n"
+            + "    let r: Result<int, str> = try_call(helper_ok, x);\n"
+            + "    let v: int = r?;\n"
+            + "    return Result { ok: true, value: v * 2, error: \"\" };\n"
+            + "}\n"
+            + "fn guarded_boom(x: int) -> Result<int, str> {\n"
+            + "    let r: Result<int, str> = try_call(helper_boom, x);\n"
+            + "    let v: int = r?;\n"
+            + "    return Result { ok: true, value: v * 2, error: \"\" };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let d1: Result<int, str> = guarded_double(21);\n"
+            + "    if d1.ok {\n"
+            + "        println(d1.value);\n"
+            + "    } else {\n"
+            + "        println(\"unexpected err\");\n"
+            + "    }\n"
+            + "    let d2: Result<int, str> = guarded_boom(3);\n"
+            + "    if d2.ok {\n"
+            + "        println(\"unexpected ok\");\n"
+            + "    } else {\n"
+            + "        println(d2.error);\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(helper_zero);\n"
+            + "    if r.ok {\n"
+            + "        println(r.value);\n"
+            + "    } else {\n"
+            + "        println(\"unexpected err\");\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "import \"helper2.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(outer_guarded, 5);\n"
+            + "    if r.ok {\n"
+            + "        println(\"unexpected ok\");\n"
+            + "    } else {\n"
+            + "        println(r.error);\n"
+            + "    }\n"
+            + "    println(\"after\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn worker(n: int) {\n"
+            + "    let r: Result<int, str> = try_call(helper_boom, n);\n"
+            + "    if r.ok {\n"
+            + "        println(\"unexpected ok\");\n"
+            + "    } else {\n"
+            + "        println(\"caught in task:\", r.error);\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    scope {\n"
+            + "        spawn worker(1);\n"
+            + "    }\n"
+            + "    println(\"panicked\", panicked_tasks());\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(helper_spawns_task, 1);\n"
+            + "    if r.ok {\n"
+            + "        println(r.value);\n"
+            + "    } else {\n"
+            + "        println(\"unexpected err\");\n"
+            + "    }\n"
+            + "    println(\"panicked\", panicked_tasks());\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let a: Result<str, str> = try_call(helper_str, 1);\n"
+            + "    if a.ok {\n"
+            + "        println(a.value);\n"
+            + "    } else {\n"
+            + "        println(\"unexpected err\");\n"
+            + "    }\n"
+            + "    let b: Result<str, str> = try_call(helper_str, 0);\n"
+            + "    if b.ok {\n"
+            + "        println(\"unexpected ok\");\n"
+            + "    } else {\n"
+            + "        println(b.error);\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let a: Result<[int], str> = try_call(helper_arr, 1);\n"
+            + "    if a.ok {\n"
+            + "        println(len(a.value));\n"
+            + "        println(a.value[2]);\n"
+            + "    } else {\n"
+            + "        println(\"unexpected err\");\n"
+            + "    }\n"
+            + "    let b: Result<[int], str> = try_call(helper_arr, 0);\n"
+            + "    if b.ok {\n"
+            + "        println(\"unexpected ok\");\n"
+            + "    } else {\n"
+            + "        println(b.error);\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    println(\"start\");\n"
+            + "    let x: int = helper_boom(1);\n"
+            + "    println(\"unreached\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    println(\"start\");\n"
+            + "    let r: Result<int, str> = try_call(helper_oob, 5);\n"
+            + "    println(\"unreached\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    println(\"start\");\n"
+            + "    let r: Result<int, str> = try_call(helper_div, 0);\n"
+            + "    println(\"unreached\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    println(\"start\");\n"
+            + "    let r: Result<int, str> = try_call(helper_overflow, 1);\n"
+            + "    println(\"unreached\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    println(\"start\");\n"
+            + "    let r: Result<int, str> = try_call(helper_assert, 0);\n"
+            + "    println(\"unreached\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn boom() -> int {\n"
+            + "    fail(\"boom\");\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(boom);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let f = fn(x: int) -> int { return x + 1; };\n"
+            + "    let r: Result<int, str> = try_call(f, 1);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let f = helper_ok;\n"
+            + "    let r: Result<int, str> = try_call(f, 1);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "struct Box {\n"
+            + "    v: int;\n"
+            + "}\n"
+            + "impl Box {\n"
+            + "    fn get(self: Box) -> int {\n"
+            + "        return self.v;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let b: Box = Box { v: 5 };\n"
+            + "    let r: Result<int, str> = try_call(b.get);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"helper_min.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r = try_call(helper_ok, 1);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(helper_ok);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(helper_ok, 1, 2);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn id_gen<T>(x: T) -> T {\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = try_call(id_gen, 1);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let r = try_call(helper_void, 1);\n"
+            + "    println(\"unreached\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "",
+            ""
+        ],
+        [
+            "42\n"
+            + "after\n"
+            + "\t",
+            "helper boom\n"
+            + "after\n"
+            + "\t",
+            "helper boom\n"
+            + "after\n"
+            + "\t",
+            "helper boom\n"
+            + "after\n"
+            + "\t",
+            "44\n"
+            + "helper boom\n"
+            + "\t",
+            "7\n"
+            + "\t",
+            "outer boom\n"
+            + "after\n"
+            + "\t",
+            "caught in task: helper boom\n"
+            + "panicked 0\n"
+            + "\t",
+            "99\n"
+            + "panicked 1\n"
+            + "\tqasida: task panicked: task boom",
+            "hello\n"
+            + "str boom\n"
+            + "\t",
+            "3\n"
+            + "3\n"
+            + "arr boom\n"
+            + "\t",
+            "start\n"
+            + "\tqasida: helper boom",
+            "start\n"
+            + "\tqasida: runtime error: array index out of bounds",
+            "start\n"
+            + "\tqasida: runtime error: division by zero",
+            "start\n"
+            + "\tqasida: runtime error: integer overflow",
+            "start\n"
+            + "\tqasida: assertion failed:",
+            "\tdefined in this file",
+            "\tbare function name",
+            "\tbare function name",
+            "\tbare function name",
+            "\tneeds import",
+            "\ttakes 1 argument(s), got 0",
+            "\t0 or 1 arguments",
+            "\tgeneric function",
+            "\treturns void",
+            "emit-big32\tbig32: try_call is not supported",
+            "emit-wasm\twasm: try_call is not supported"
+        ],
+        "fn inner_boom(x: int) -> int {\n"
+        + "    fail(\"inner boom\");\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "\n"
+        + "fn inner_ok(x: int) -> int {\n"
+        + "    return x * 2;\n"
+        + "}\n"
+        + "|MTSEP|fn helper_ok(x: int) -> int {\n"
+        + "    return x + 1;\n"
+        + "}\n"
+        + "|MTSEP|import \"result.fg\";\n"
+        + "import \"helper.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let r: Result<int, str> = try_call(helper_boom, 7);\n"
+        + "    println(r.error);\n"
+        + "    fail(\"second boom\");\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|import \"result.fg\";\n"
+        + "import \"helper.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let r: Result<int, str> = try_call(helper_with_defer, 1);\n"
+        + "    if r.ok {\n"
+        + "        println(\"unexpected ok\");\n"
+        + "    } else {\n"
+        + "        println(r.error);\n"
+        + "    }\n"
+        + "    println(\"after\");\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|import \"result.fg\";\n"
+        + "import \"helper_min.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let r: Result<int, str> = try_call(helper_ok, 41);\n"
+        + "    println(r.value);\n"
+        + "    return 0;\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_trycatch_v1() { return 0; }
+    return 1;
+}

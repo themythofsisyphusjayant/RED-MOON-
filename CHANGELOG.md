@@ -8,6 +8,57 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe
+  never/defer/blood-steals-v2/peek-poke/bitwise/arg-order/freestanding/trycatch
+  bespoke test files are now Qasida-only (batch 20):
+  8 more tests (never_v1, never/bottom type
+  build/results, 5 rejections, fmt, big32/wasm
+  rejections; defer_v1, block-scoped defer exact
+  output, 2 rejections, fmt round-trip, big32/wasm
+  rejections; blood_steals_v2, provide fakes/refine
+  run, replay token and CLI, modelcheck and CLI,
+  refinement scan and CLI; peek_poke, big32 model
+  transcript or SKIP, volatile-helper emit, guarded
+  poke safe/fast, checker and wasm rejections;
+  bitwise, native/wasm/big32 values, checker
+  rejections, fmt stability; arg_order_v1,
+  left-to-right argument evaluation run/emit both
+  compilers, byte-identical emit, trap cases;
+  freestanding, exit codes, ldd/nm, void/fast,
+  overflow halt, big32 or SKIP, rejections, hosted
+  control; and trycatch_v1, demo and OK/fatal/reject
+  cases both compilers, debug backtrace, defer pin,
+  backend/freestanding rejections, fmt) move from
+  `tests/test_<name>.py` (1,996 Python lines,
+  deleted, no launcher) to `tests/test_<name>.fg`
+  data files (1,358 lines) run by the shared Qasida
+  harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`
+  gains `mt_run_bespoke20`, +527 lines). None of the
+  eight is named directly in CI. These are the next
+  safe files outside the compiler-core, safety,
+  performance, and effects-semantics test files, and
+  outside the files needing the external big32 model
+  unconditionally. Rechecked at this head and left
+  failing, not converted: blood_steals_v1 (26/30),
+  struct_embedding_v1 (1/75), top500_syntax (9/98),
+  inline_asm_v1, tailcall_v1 (62/66),
+  async_batch_v1, systems_batch_y_v1, runtime_c_v1,
+  crashdump_v1, stackusage_v1 and
+  user_tests_speed_v1; gpu_matmul_v1's original did
+  not finish within 20 minutes under load. Left from
+  earlier batches, not converted: tour_snippets,
+  wave2_steals, read_line, library_day_20261222,
+  errcode_v1, ai_formats_v1, tool_cache,
+  variadic_v1, extension_v1, and
+  operator_overload_v1 (failing Python originals);
+  cow_v1 is left for its safety/refcount slice. 169
+  checks: the Python originals all PASS at the base
+  head, the converted tests PASS run directly and
+  through the selective runner in 3 partitions
+  (`ulimit -s 65536`). 92 `tests/test_*.py` files
+  remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 - The 31 Dec 2026 library daily-ten stdlib test
   files are now Qasida-only (batch 19): 10 more
   tests (dea, US DEA registration number; nhs, UK

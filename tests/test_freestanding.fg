@@ -1,0 +1,128 @@
+// End-to-end tests for --freestanding mode.
+//
+// Phase C of the freestanding track: the language stands without
+// Linux underneath. Freestanding v1 is the integer/bool kernel
+// subset, and its rules are:
+//
+//   * No libc: the native build uses -nostdlib, the program's own
+//     _start entry calls qasida_main and exits via the raw Linux
+//     exit_group syscall with main's return value. ldd reports
+//     "statically linked" and nm shows no undefined symbols.
+//   * No OS at check time: files, sockets, threads (spawn/scope),
+//     clock, args, print/println, libm builtins (sqrt/exp/log/sin/
+//     cos/tan/pow/abs), and extern C functions are all clean checker errors.
+//   * No allocator at codegen time: strings and arrays have no
+//     values, so any program building one fails with a clear
+//     error, never a C or link error. fail() halts (infinite loop)
+//     instead of exiting: there is no OS to exit to.
+//   * big32 runs under the same flag (its output is already bare
+//     metal); WASM refuses the flag outright.
+//   * main may return int (the exit code) or nothing (exit 0).
+//
+// Tests:
+//   1. native: exit code from computed value (safe mode)
+//   2. native: ldd static + nm no-undefined + _start present
+//   3. native: void main exits 0; fast mode also builds+runs
+//   4. native: checked overflow halts (timeout, not exit)
+//   5. big32 model: freestanding OK via poke32 + RAM round-trip
+//   6. checker rejects print, read_file, http_get, clock_micros,
+//      args, spawn, scope, sqrt, sin, cos, tan, abs, extern (freestanding only)
+//   7. codegen rejects a string literal (freestanding only)
+//   8. wasm + freestanding refused clearly
+//   9. hosted control: the print program builds WITHOUT the flag
+//
+// Exits 0 only if every test passes.
+//
+// Converted from tests/test_freestanding.py (225 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_freestanding.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_freestanding() -> bool {
+    return mt_run_bespoke20(
+        "freestanding", 6, "",
+        "fn helper(x: int) -> int {\n"
+        + "  return (x & 12) + (1 << 4);\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "  let mut v: int = helper(10);\n"
+        + "  let mut i: int = 0;\n"
+        + "  while i < 3 {\n"
+        + "    v = v + 1;\n"
+        + "    i = i + 1;\n"
+        + "  }\n"
+        + "  return v;\n"
+        + "}\n",
+        "",
+        [
+            "println",
+            "read_file",
+            "http_get",
+            "clock_micros",
+            "args",
+            "spawn",
+            "scope",
+            "sqrt",
+            "sin",
+            "cos",
+            "tan",
+            "abs",
+            "extern"
+        ],
+        [
+            "fn main() { println(1); }\n",
+            "fn main() { let s: str = read_file(\"x\"); }\n",
+            "fn main() { let s: str = http_get(\"http://x\"); }\n",
+            "fn main() -> int { return clock_micros(); }\n",
+            "fn main() { let a: [str] = args(); }\n",
+            "fn worker() { }\n"
+            + "fn main() { spawn worker(); }\n",
+            "fn worker() { }\n"
+            + "fn main() { scope { spawn worker(); } }\n",
+            "fn f() -> float { return sqrt(4.0); }\n"
+            + "fn main() { let x: float = f(); }\n",
+            "fn f() -> float { return sin(1.0); }\n"
+            + "fn main() { let x: float = f(); }\n",
+            "fn f() -> float { return cos(1.0); }\n"
+            + "fn main() { let x: float = f(); }\n",
+            "fn f() -> float { return tan(1.0); }\n"
+            + "fn main() { let x: float = f(); }\n",
+            "fn main() -> int { return abs(0 - 5); }\n",
+            "extern fn puts(s: str) -> int;\n"
+            + "fn main() { let x: int = puts(\"hi\"); }\n"
+        ],
+        [
+            "build",
+            "check",
+            "check",
+            "check",
+            "check",
+            "check",
+            "check",
+            "check",
+            "check",
+            "check",
+            "check",
+            "check",
+            "check"
+        ],
+        "fn main() {\n"
+        + "  poke32(32768, 24);\n"
+        + "  if peek32(32768) == 24 {\n"
+        + "    poke32(268435456, 79);\n"
+        + "    poke32(268435456, 75);\n"
+        + "  }\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_freestanding() { return 0; }
+    return 1;
+}

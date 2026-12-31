@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-19)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-20)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -2096,6 +2096,124 @@ recursion). Check names, order, compiler modes,
 failure counts, and the final ALL PASS lines match
 the originals; the shared limits below apply
 unchanged.
+
+## Batch 20
+
+The next safe
+never/defer/blood-steals-v2/peek-poke/bitwise/arg-order/freestanding/trycatch
+bespoke test files are now Qasida-only: 8 more test
+files (1,996 Python lines) are deleted and replaced
+by `tests/test_<name>.fg` files (1,358 lines of
+data), run by the shared harness. No Python launcher
+remains for these tests, and no selective-runner
+change was needed (the harness is already a core
+file, so extending it invalidates cached selective
+passes as intended). 92 `tests/test_*.py` files
+remain.
+
+Converted: never_v1 (never/bottom type: program
+build, exact stdout before the divergence with a
+non-zero exit, 5 rejection cases, fmt
+runs/idempotent, big32 and wasm named rejections);
+defer_v1 (Zig-style block-scoped defer: build, exact
+LIFO/early-return/loop/break output, 2 rejection
+cases, fmt runs/idempotent/formatted-still-runs,
+big32 and wasm named rejections); blood_steals_v2
+(provide fakes and refine runtime run, proptest
+replay token shape/parse/deterministic cases and the
+replay CLI, finite model checking
+bad/good/rejects-calls and the modelcheck CLI,
+refinement literal scan and the refine CLI);
+peek_poke (big32 model UART transcript when the
+model is present, else the SKIP line, native
+volatile-helper emit, guarded poke in safe and fast
+mode, 6 checker rejections, wasm raw-memory
+rejections); bitwise (native & | ^ << >> ~ values
+with precedence, shift masking and wrap, 4 checker
+rejections, 9 wasm values through node, big32 model
+transcript or SKIP, fmt keeps ops and is
+idempotent); arg_order_v1 (left-to-right argument
+evaluation run/emit under both compilers with
+byte-identical emit and sequencing-temp pin, 4 trap
+cases under both compilers with exact stdout/stderr
+fragment and exit 1); freestanding (native exit
+codes, ldd static, nm
+no-undefined/_start/qasida_main, void main, fast
+mode, checked overflow halts, big32 model UART OK or
+SKIP, 13 freestanding rejections, string-value and
+wasm+freestanding rejections, hosted control build);
+and trycatch_v1 (demo under both compilers, 11 OK, 5
+fatal and 9 reject cases under both compilers across
+the helper module boundary, debug
+catch-then-second-failure backtrace, defer-not-run
+pin, backend and freestanding rejections, fmt on the
+demo). None of the eight is named directly in
+`.github/workflows/ci.yml`. These are the next safe
+files outside the compiler-core, safety,
+performance, and effects-semantics test files, which
+are left for their own slices, and outside the files
+needing the external big32 model unconditionally.
+Rechecked at this head and left failing, not
+converted: blood_steals_v1 (26/30: guide is 73 lines
+and no longer names srcgen, the signatures result
+function list has grown, derive supported-shape line
+changed), struct_embedding_v1 (1/75: multi-file emit
+byte-identical hosted vs python), top500_syntax
+(9/98: ascribe and lambda-infer readonly [int]
+return), inline_asm_v1 (generic asm rejected at
+check hosted now exits 0), tailcall_v1 (62/66),
+async_batch_v1 (29 failures, accept4 conflicting
+types in generated C), systems_batch_y_v1 (ASan demo
+runs), runtime_c_v1, crashdump_v1 (big32 model
+import), stackusage_v1 (2 failures) and
+user_tests_speed_v1 (2 failures); gpu_matmul_v1's
+original did not finish within 20 minutes under
+load, so it is left for a later batch. Left from
+earlier batches, not converted: tour_snippets,
+wave2_steals, read_line, library_day_20261222,
+errcode_v1, ai_formats_v1, tool_cache, variadic_v1,
+extension_v1, and operator_overload_v1 (failing
+Python originals); cow_v1 is left for its
+safety/refcount slice.
+
+The harness gains `mt_run_bespoke20` (+527 lines
+with its helpers), one mode per file shape,
+preserving each file's checks as written rather than
+strengthening them to a common template. Check
+names, order, compiler modes, timeouts (peek_poke,
+bitwise and freestanding 60/120 seconds,
+freestanding binary runs 30 seconds and the overflow
+halt 5 seconds), environment scrubbing
+(blood_steals_v2 scrubs QASIDA_COMPILER, the others
+inherit it as written), failure counts, and the
+final ALL PASS / 14/14 PASS / failure(s) lines match
+the originals.
+
+169 checks across the batch. Verified: the Python
+originals all PASS at the base head, all 8 converted
+tests PASS run directly as programs, and all 8 PASS
+through the selective runner (3 partitions, separate
+caches, `ulimit -s 65536` for the hosted compiler's
+recursion).
+
+Batch 20 limits, beyond the shared limits below:
+where an original imported a Python launcher API
+(blood_steals_v2's modelcheck, replay_token and
+refine), the harness drives that same API through a
+Python helper invocation and compares the printed
+results in Qasida, rather than reimplementing it;
+the big32 model in peek_poke, bitwise and
+freestanding runs through the shared model helper
+(importing model.run) instead of the model.py
+script, with the same SKIP line when the model is
+absent; the freestanding overflow halt is the shell
+`timeout` command, so a binary exiting 124 by itself
+would be reported as halting where Python would have
+checked its exit; the trycatch fmt step still runs
+in place on examples/trycatch_demo.fg as written;
+case programs, helper modules and fmt copies live in
+the scratch directory under tests/ where the
+originals used temp directories.
 
 ## Limits
 

@@ -1,0 +1,176 @@
+// Left-to-right argument evaluation (beat-Blood retest 2).
+//
+// C leaves argument evaluation order unspecified and gcc
+// evaluates right-to-left, so println(grow(a), len(a), a[2])
+// read the stale length and trapped on a[2] before grow ran.
+// Call arguments (user/method/opaque/indirect/fn-value calls
+// and print/println) are now sequenced into temporaries in
+// source order when one of them can have an effect or trap;
+// pure argument lists keep the plain C call.
+//
+// The stale-fact half: println(shrink(a), a[i]) must trap, not
+// read out of bounds. Loop-proof hoisted guards now reject an
+// array passed to a non-pure call in the loop body, and the
+// contract prover threads facts through subexpressions in
+// evaluation order, dropping len/field facts after a call.
+//
+// Pinned on both compilers with exact stdout/stderr: the grow
+// repro, observable call order, void/method/opaque/indirect
+// calls, the reverse-order trap (index before grow), and the
+// shrink traps (same statement, separate statements, loop).
+//
+// Python test harness (named exception to .fg-default): it must
+// drive both compiler binaries, like the existing
+// tests/test_*_v1.py harness files.
+// Run: python3 tests/test_arg_order_v1.fg
+//
+// Converted from tests/test_arg_order_v1.py (215 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_arg_order_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_arg_order_v1() -> bool {
+    return mt_run_bespoke20(
+        "arg_order_v1", 5, "",
+        "\n"
+        + "fn g() -> int { println(111); return 1; }\n"
+        + "fn h() -> int { println(222); return 2; }\n"
+        + "fn grow(mut xs: [int]) -> int { push(xs, 9); return len(xs); }\n"
+        + "fn shrink(mut xs: [int]) -> int { xs = []; return 0; }\n"
+        + "fn show(x: int, y: int, z: int) -> int {\n"
+        + "  println(x); println(y); println(z); return 0;\n"
+        + "}\n"
+        + "fn sink(x: int, y: int) { println(x + y); }\n"
+        + "struct Counter { n: int; }\n"
+        + "impl Counter {\n"
+        + "  fn add(c: Counter, x: int, y: int) -> int {\n"
+        + "    return c.n + x + y;\n"
+        + "  }\n"
+        + "}\n"
+        + "trait Adder { fn add2(x: int, y: int) -> int; }\n"
+        + "struct Rect { w: int; }\n"
+        + "impl Adder for Rect {\n"
+        + "  fn add2(r: Rect, x: int, y: int) -> int {\n"
+        + "    return r.w + x + y;\n"
+        + "  }\n"
+        + "}\n"
+        + "fn make() -> opaque Adder { return Rect { w: 7 }; }\n"
+        + "fn make_fn() -> fn(int, int) -> int {\n"
+        + "  return fn(x: int, y: int) -> int { return x * 10 + y; };\n"
+        + "}\n"
+        + "fn greet(s: str, n: int) -> int {\n"
+        + "  println(s); println(n); return n;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "  let mut a: [int] = [1, 2];\n"
+        + "  println(grow(a), len(a), a[2]);\n"
+        + "  println(show(grow(a), len(a), a[3]));\n"
+        + "  println(g(), h());\n"
+        + "  sink(g(), h());\n"
+        + "  let c: Counter = Counter { n: 100 };\n"
+        + "  println(c.add(g(), h()));\n"
+        + "  let o: opaque Adder = make();\n"
+        + "  println(o.add2(g(), h()));\n"
+        + "  let f = fn(x: int, y: int) -> int { return x * 10 + y; };\n"
+        + "  println(f(g(), h()));\n"
+        + "  println(make_fn()(g(), h()));\n"
+        + "  println(greet(\"hi\" + \"!\", g()));\n"
+        + "  let mut b: [int] = [1, 2, 3];\n"
+        + "  println(shrink(b), len(b));\n"
+        + "  return 0;\n"
+        + "}\n",
+        "3 3 9\n"
+        + "4\n"
+        + "4\n"
+        + "9\n"
+        + "0\n"
+        + "111\n"
+        + "222\n"
+        + "1 2\n"
+        + "111\n"
+        + "222\n"
+        + "3\n"
+        + "111\n"
+        + "222\n"
+        + "103\n"
+        + "111\n"
+        + "222\n"
+        + "10\n"
+        + "111\n"
+        + "222\n"
+        + "12\n"
+        + "111\n"
+        + "222\n"
+        + "12\n"
+        + "111\n"
+        + "hi!\n"
+        + "1\n"
+        + "1\n"
+        + "0 0\n",
+        [
+            "index before grow traps first",
+            "shrink in same println traps",
+            "shrink in loop same statement traps",
+            "shrink in loop separate statement traps"
+        ],
+        [
+            "fn grow(mut xs: [int]) -> int {\n"
+            + "  push(xs, 9); println(777); return len(xs);\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let mut a: [int] = [1, 2];\n"
+            + "  println(a[2], grow(a));\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn shrink(mut xs: [int]) -> int { xs = []; return 0; }\n"
+            + "fn main() -> int {\n"
+            + "  let mut a: [int] = [1, 2, 3];\n"
+            + "  let i: int = 0;\n"
+            + "  if i < 3 {\n"
+            + "    println(shrink(a), a[i]);\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn shrink(mut xs: [int]) -> int { xs = []; return 0; }\n"
+            + "fn main() -> int {\n"
+            + "  let mut a: [int] = [1, 2, 3];\n"
+            + "  let mut i: int = 0;\n"
+            + "  while i < 3 {\n"
+            + "    println(shrink(a), a[i]);\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn shrink(mut xs: [int]) -> int { xs = []; return 0; }\n"
+            + "fn main() -> int {\n"
+            + "  let mut a: [int] = [1, 2, 3];\n"
+            + "  let mut i: int = 0;\n"
+            + "  while i < 3 {\n"
+            + "    println(shrink(a));\n"
+            + "    println(a[i]);\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n"
+        ],
+        [
+            "\tarray index out of bounds (index 2, len 2)",
+            "\tarray index out of bounds (index 0, len 0)",
+            "\tarray index out of bounds (index 0, len 0)",
+            "0\n"
+            + "\tarray index out of bounds (index 0, len 0)"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_arg_order_v1() { return 0; }
+    return 1;
+}

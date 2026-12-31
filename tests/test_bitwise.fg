@@ -1,0 +1,144 @@
+// End-to-end tests for the bitwise operators & | ^ << >> ~.
+//
+// Bitwise ops are the first language capability on the road to a
+// from-scratch OS (device registers are all bitfields). Semantics,
+// pinned here on every backend that supports them:
+//
+//   * & | ^ operate on ints, two's-complement.
+//   * << wraps through the unsigned width (never UB for negative
+//     left operands, unlike plain C).
+//   * >> is an arithmetic shift (sign-extending).
+//   * Shift counts are masked: to 0..63 on native (i64) and WASM
+//     (i64), to 0..31 on big32 (32-bit words). Counts >= the word
+//     width therefore differ across backends by design; the tests
+//     below only assert masking on native/WASM, and only small
+//     counts on big32.
+//   * Precedence is C-like: | loosest, then ^, then &, then
+//     ==/!=, then comparisons, then << >>, then + -, then * / %.
+//
+// Tests:
+//   1. native: & | ^ values
+//   2. native: << >> values, including negative >> (arithmetic)
+//   3. native: ~ values
+//   4. native: precedence (1 << 2 + 3 == 32; 2 | 3 & 1 == 3)
+//   5. native: shift-count masking (1 << 64 == 1; 256 >> 65 == 128)
+//   6. native: wrap (1 << 62, 1 << 63 == INT_MIN)
+//   7. native: checker rejects float & int, str | str, ~bool
+//   8. WASM: & | ^ << >> ~ via main()'s return value
+//   9. big32: build + model run, UART transcript (32-bit values)
+//  10. fmt: formatting a bitwise program is stable and keeps the ops
+//
+// Exits 0 only if every test passes.
+//
+// Converted from tests/test_bitwise.py (190 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_bitwise.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_bitwise() -> bool {
+    return mt_run_bespoke20(
+        "bitwise", 4, "",
+        "fn main() {\n"
+        + "  println(12 & 10);\n"
+        + "  println(12 | 10);\n"
+        + "  println(12 ^ 10);\n"
+        + "  println(255 & 15);\n"
+        + "  println(0 | 0);\n"
+        + "  println(1 << 10);\n"
+        + "  println(1024 >> 3);\n"
+        + "  println(256 >> 8);\n"
+        + "  println(-8 >> 2);\n"
+        + "  println(~0);\n"
+        + "  println(~5);\n"
+        + "  println(1 << 2 + 3);\n"
+        + "  println(2 | 3 & 1);\n"
+        + "  println(1 << 64);\n"
+        + "  println(256 >> 65);\n"
+        + "  println(1 << 62);\n"
+        + "  println(1 << 63);\n"
+        + "}\n",
+        "8\n"
+        + "14\n"
+        + "6\n"
+        + "15\n"
+        + "0\n"
+        + "1024\n"
+        + "128\n"
+        + "1\n"
+        + "-2\n"
+        + "-1\n"
+        + "-6\n"
+        + "32\n"
+        + "3\n"
+        + "1\n"
+        + "128\n"
+        + "4611686018427387904\n"
+        + "-9223372036854775808\n",
+        [
+            "check\tfloat & int",
+            "check\tstr | str",
+            "check\t~bool",
+            "check\tint & bool",
+            "wasm\t12 & 10",
+            "wasm\t12 | 10",
+            "wasm\t12 ^ 10",
+            "wasm\t1 << 10",
+            "wasm\t1024 >> 3",
+            "wasm\t-8 >> 2",
+            "wasm\t~5",
+            "wasm\t1 << 64",
+            "wasm\t1 << 2 + 3"
+        ],
+        [
+            "fn main() { println(1.5 & 2); }\n",
+            "fn main() { println(\"a\" | \"b\"); }\n",
+            "fn main() { println(~true); }\n",
+            "fn main() { println(3 & true); }\n",
+            "12 & 10",
+            "12 | 10",
+            "12 ^ 10",
+            "1 << 10",
+            "1024 >> 3",
+            "-8 >> 2",
+            "~5",
+            "1 << 64",
+            "1 << 2 + 3"
+        ],
+        [
+            "",
+            "",
+            "",
+            "",
+            "8",
+            "14",
+            "6",
+            "1024",
+            "128",
+            "-2",
+            "-6",
+            "1",
+            "32"
+        ],
+        "fn main() {\n"
+        + "  println(12 & 10);\n"
+        + "  println(12 | 10);\n"
+        + "  println(12 ^ 10);\n"
+        + "  println(1 << 10);\n"
+        + "  println(1024 >> 3);\n"
+        + "  println(-8 >> 2);\n"
+        + "  println(~5);\n"
+        + "  println(1 << 30);\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_bitwise() { return 0; }
+    return 1;
+}
