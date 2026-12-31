@@ -1,0 +1,334 @@
+// Own test: tools/ Qasida migration parity.
+//
+// gen_font, simulate_cuda, rebase_soc2, read_coredump,
+// make_static_registry, gen_specs, check_stdlib,
+// bootstrap_check, bench_compile, simulate_cu, fuzz,
+// interop, monomorph_dump, constfold_dump,
+// dist_train_demo, forge_py, and complexity_ratchet are
+// implemented in Qasida (forge_lang/tools_qasida/*.fg);
+// the tools/*.py files are thin launchers (the named
+// Python exception). This is the minimal harness
+// exception: it pins the exact pre-migration outputs
+// (captured from the Python implementations), the
+// launcher-only shape, and runs tests/tools_parity.fg
+// (Qasida-side).
+//
+// Run: python3 tests/test_tools_qasida_v1.fg
+//
+// Converted from tests/test_tools_qasida_v1.py (1116 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_tools_qasida_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_tools_qasida_v1() -> bool {
+    return mt_run_bespoke27(
+        "tools_qasida_v1", 9, "",
+        "",
+        "",
+        [
+            "gen_font",
+            "simulate_cuda",
+            "rebase_soc2",
+            "read_coredump",
+            "make_static_registry",
+            "gen_specs",
+            "check_stdlib",
+            "bootstrap_check",
+            "bench_compile",
+            "simulate_cu",
+            "fuzz",
+            "interop",
+            "monomorph_dump",
+            "constfold_dump",
+            "dist_train_demo",
+            "forge_py",
+            "complexity_ratchet",
+            "cpp/shim.h",
+            "cpp/shim.cpp",
+            "py/pybridge.c",
+            "dl/dlbridge.c",
+            "cb/callbacks.c",
+            "fb/floatbits.c",
+            "node/addon.c",
+            "jni/jni.h",
+            "jni/jni_shim.c",
+            "jni/dev/qasida/Native.java",
+            "go/gowrap.go",
+            "go/gowrap.fg",
+            "go/BUILD.txt",
+            "safe/safewrap.fg",
+            "win32/win32.fg",
+            "win32/win32_shim.c",
+            "objc/objc_shim.m",
+            "objc/objc.fg"
+        ],
+        [
+            "glyph_capK",
+            "cuda_dot",
+            "2147483648",
+            "checksum mismatch",
+            "hashlib",
+            "specs drift",
+            "stdlib check:",
+            "examples/hello2.fg",
+            "total timed runs",
+            "_forge_g",
+            "fuzz done",
+            "cb_trampoline",
+            "total instantiations",
+            "folded: ",
+            "ALL PASS",
+            "ForgeIntArray",
+            "is too complex",
+            "9825cc64fd89242011b51ed066513f2a39a0f1fe68ffc418f8efb684df3bec11",
+            "7338fd8fdf92270504e35f863a93c4be2112ea9a762a681e319733dbc0432048",
+            "a754c5b2aa643b45a1f0a7e554ebc8b5e47a9c6ae360b2a6d7d2f36e044e37db",
+            "6d36997787f3f744e2d4da78be879c58d1c2ae5d42747357fb88bbe98b37e2b4",
+            "a5b0964e3bb1c625b8c13f016224fb9f19bbadc57e81f24703cfe3f3f9675813",
+            "f23c9c3cf6dcd4a75ab0935f5922d84333fefcb0c88f8ceb5a7be60c25aa0f47",
+            "8c7a17a690c48858038f58d15db027d529b570caa0d25ca2cf793cbcf35dbdf7",
+            "cdc30149025ebf0ecb089fae40e8d71eb57221cba73d85ab7b58943de48003d3",
+            "620844823d67f6d01828cd2cc4475d4c885b13d66be31ea92eac9ded65986410",
+            "c5907592633cada48b8b64c48305b2c629808e6404b41e563f13b0b92dfbdd6d",
+            "1817396cd1445aeb64909461cd84ce148f1d64c55ba40926d440d85cb361560c",
+            "bd4e977e9af97adca22b1de6831561b11a30b86499c1e5117faab90161843d82",
+            "6c9177be26197a55ff4649d1032a38d7fd99cb258adc85273100dff4f10666a8",
+            "e102258646b6e2247e30dfcb332cec4bfcdf46d177db9ffb88dd71418a7bad50",
+            "5ef5b034e80bfce40dbaecc80e3028b6d291ce84b1f1392e8cf77355ce811227",
+            "9f9a7b78348e7c0a033f1ac43d47e61d5c743e961a73ce5a7563225bd9cf37ec",
+            "c2486f46a797b12a6ff015d4d240336a6d3d2446ebfb0eac5334462af35ec32d",
+            "8a9f0c6c5fc2ce7dadcbf582e4af102125570ded8a605a8eca00c8c7e0bc7947"
+        ],
+        [
+            "gen\tcpp\t{IDIR}/cpp\tdemo\tCalc\tadd=calc_add(a:int,b:int)->int\tscale=calc_scale(x:float)->float\treset=calc_reset()->void\tlabel=calc_label(s:str,flag:bool)->str",
+            "gen\tpython\t{IDIR}/py",
+            "gen\tdlopen\t{IDIR}/dl",
+            "gen\tcallbacks\t{IDIR}/cb\tmy_cb=1\tzero_cb=0\tpair_cb=2",
+            "gen\tfloatbits\t{IDIR}/fb",
+            "gen\tnapi\t{IDIR}/node\tqasida_demo\tadd=napi_add_impl(a:int,b:int)->int\thalf=napi_half_impl(x:float)->float\tzero=napi_zero_impl()->int",
+            "gen\tjni\t{IDIR}/jni\tdev.qasida\tNative\tadd=jni_add_impl(a:int,b:int)->int\tgreet=jni_greet_impl(name:str)->int\tnoop=jni_noop_impl()->void\tratio=jni_ratio_impl(x:float)->float",
+            "gen\tjni-stub\t{IDIR}/jni",
+            "gen\tgo\t{IDIR}/go\tgo_add(a:int,b:int)->int\tgo_noop()->void\tgo_name(s:str)->str\tgo_half(x:float)->float",
+            "gen\tsafewrap\t{IDIR}/safe\tbounded_copy=raw_copy(dst:str,src:str,cap:int)->int\tchecked_int=raw_twice(x:int)->int\tchecked_int=plain(s:str)->float",
+            "gen\twin32\t{IDIR}/win32",
+            "gen\tobjc\t{IDIR}/objc\tQasidaDemo\tanswer=objc_answer()->int\tdoubleIt=objc_double(x:int)->int\tgreet=objc_greet(name:str)->str",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+        ],
+        "6893a2d64ad5aa62c95c4e930bd7b26c3634402465b288b101b38616d09bec96|MTSEP|cuda dot = 70.0\n"
+        + "cuda matmul = 19.0 22.0 43.0 50.0\n"
+        + "cuda embedding = 1.0 0.0 0.0 1.0 1.0 0.0\n"
+        + "cuda layernorm = 0.9999800005999799 -0.9999800005999799 -0.9999800005999799 0.9999800005999799 0.9999800005999799 -0.9999800005999799\n"
+        + "cuda attention = 1.0 0.0 0.3302384506733431 0.6697615493266569 0.8022241853595719 0.1977758146404282\n"
+        + "cuda half matmul = 19.0 22.0 43.0 50.0\n"
+        + "cuda simulation ok — algorithm matches serial/CPU results\n"
+        + "|MTSEP|let a: int = 65500; // 40000\n"
+        + "let b: int = 32767;\n"
+        + "let c: int = 32768;\n"
+        + "let x40000y: int = 40000;\n"
+        + "|MTSEP|cause=11 pc=0x1234 sp=0x8000\n"
+        + "reg[0]=0x0\n"
+        + "reg[1]=0x1\n"
+        + "reg[2]=0x12345678\n"
+        + "reg[3]=0xdeadbeef\n"
+        + "region base=0x1000 len=20 head=000102030405060708090a0b0c0d0e0f\n"
+        + "region base=0x2000 len=3 head=616263\n"
+        + "checksum ok\n"
+        + "|MTSEP|Reader for Qasida kernel core dumps (Top-500 #390).\n"
+        + "\n"
+        + "Parses the QCD1 format written by forge_lang/stdlib/coredump.fg:\n"
+        + "magic, version, cause, pc, sp, registers, memory regions, and a\n"
+        + "trailing byte-sum checksum (verified; a corrupt dump is an error,\n"
+        + "never a partial print).\n"
+        + "\n"
+        + "Usage: python3 tools/read_coredump.py <dump.qcd>\n"
+        + "\n"
+        + "|MTSEP|{\n"
+        + "  \"packages\": [\n"
+        + "    {\n"
+        + "      \"name\": \"aaa\",\n"
+        + "      \"versions\": [\n"
+        + "        \"1.0\",\n"
+        + "        \"2.0\"\n"
+        + "      ],\n"
+        + "      \"files\": {\n"
+        + "        \"1.0\": [\n"
+        + "          \".keep\"\n"
+        + "        ],\n"
+        + "        \"2.0\": [\n"
+        + "          \"a.fg\"\n"
+        + "        ]\n"
+        + "      },\n"
+        + "      \"hashes\": {\n"
+        + "        \"1.0\": {\n"
+        + "          \".keep\": \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n"
+        + "        },\n"
+        + "        \"2.0\": {\n"
+        + "          \"a.fg\": \"4349f578d812400a0c147ad6859559c02c458e5007500ed937f6fab1bdb12de3\"\n"
+        + "        }\n"
+        + "      }\n"
+        + "    },\n"
+        + "    {\n"
+        + "      \"name\": \"demo\",\n"
+        + "      \"versions\": [\n"
+        + "        \"0.1.0\"\n"
+        + "      ],\n"
+        + "      \"files\": {\n"
+        + "        \"0.1.0\": [\n"
+        + "          \"lib.fg\",\n"
+        + "          \"util.fg\"\n"
+        + "        ]\n"
+        + "      },\n"
+        + "      \"hashes\": {\n"
+        + "        \"0.1.0\": {\n"
+        + "          \"lib.fg\": \"9a6c355d8b49884a199a75dd51182e12ea651d29fb94c791128f5fa854b79a97\",\n"
+        + "          \"util.fg\": \"d87448047d3e338ed99916c61019c0fdc7d9acd39ba547584cd13ba539739113\"\n"
+        + "        }\n"
+        + "      }\n"
+        + "    }\n"
+        + "  ]\n"
+        + "}|MTSEP|{\n"
+        + " \"forge.py::big\": 20\n"
+        + "}\n"
+        + "|MTSEP|[{\"filename\": \"{FAKE}/forge.py\", \"message\": \"`big` is too complex (25 > 10)\"}, {\"filename\": \"{FAKE}/forge_lang/x.py\", \"message\": \"`small` is too complex (11 > 10)\"}, {\"filename\": \"{FAKE}/forge.py\", \"message\": \"`big` is too complex (23 > 10)\"}]|MTSEP|{\n"
+        + " \"forge.py::big\": 25,\n"
+        + " \"forge_lang/x.py::small\": 11\n"
+        + "}\n"
+        + "|MTSEP|capabilities console;\n"
+        + "fn greet(name: str) -> void\n"
+        + "    effect never_panics\n"
+        + "{\n"
+        + "    println(\"hello\", name);\n"
+        + "}\n"
+        + "fn at<T>(xs: [T], i: int) -> T\n"
+        + "    requires i >= 0 && i < len(xs)\n"
+        + "    effect total\n"
+        + "    capabilities partial\n"
+        + "{\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "struct Box {\n"
+        + "    v: int;\n"
+        + "    invariant v >= 0;\n"
+        + "}\n"
+        + "|MTSEP|fn needs_import(x: int) -> int\n"
+        + "    requires x > 0\n"
+        + "{\n"
+        + "    return undefined_helper(x);\n"
+        + "}\n"
+        + "|MTSEP|usage: bootstrap_check.py [-h] [--rebuild] [--keep-c KEEP_C]\n"
+        + "\n"
+        + "Bootstrap parity check\n"
+        + "\n"
+        + "options:\n"
+        + "  -h, --help       show this help message and exit\n"
+        + "  --rebuild        rebuild the hosted binary first (release step)\n"
+        + "  --keep-c KEEP_C  keep emitted C files in DIR for inspection\n"
+        + "|MTSEP|#include <cuda_runtime.h>\n"
+        + "#include <stdio.h>\n"
+        + "__global__ void add_kernel(float* x, float v) { int i = threadIdx.x + blockIdx.x * blockDim.x; x[i] = x[i] + v; }\n"
+        + "int main() { float x[4] = {1.0f, 2.0f, 3.0f, 4.0f}; float* d = x; add_kernel<<<2, 2>>>(d, 10.0f); printf(\"%g %g %g %g\\n\", x[0], x[1], x[2], x[3]); return 0; }\n"
+        + "|MTSEP|#include <stdio.h>\n"
+        + "int main() { return 0; }\n"
+        + "|MTSEP|usage: fuzz.py [-h] [--seeds SEEDS] [--start START] [--timeout TIMEOUT]\n"
+        + "               [--save-corpus SAVE_CORPUS] [--keep-programs KEEP_PROGRAMS]\n"
+        + "               [--compare-hosted]\n"
+        + "\n"
+        + "Qasida fuzzer\n"
+        + "\n"
+        + "options:\n"
+        + "  -h, --help            show this help message and exit\n"
+        + "  --seeds SEEDS\n"
+        + "  --start START\n"
+        + "  --timeout TIMEOUT\n"
+        + "  --save-corpus SAVE_CORPUS\n"
+        + "                        also copy failing programs here\n"
+        + "  --keep-programs KEEP_PROGRAMS\n"
+        + "                        keep every generated program here\n"
+        + "  --compare-hosted      also compare hosted vs Python run output (differential\n"
+        + "                        oracle; Python is the reference)\n"
+        + "|MTSEP|4c402bfad47e0aa9d7ea52ab1dac64b2a4beacbf77cd73a8221d54a7e249a539|MTSEP|template fn identity<T> -> 2 instantiation(s)\n"
+        + "  identity_int(x: int) -> int\n"
+        + "  identity_str(x: str) -> str\n"
+        + "template fn first<T> -> 1 instantiation(s)\n"
+        + "  first_float(xs: [float]) -> float\n"
+        + "template struct Pair<T, U> -> 1 instantiation(s)\n"
+        + "  struct Pair_int_str { first: int, second: str }\n"
+        + "total instantiations: 4\n"
+        + "|MTSEP|Monomorphization dump (Top-500 #407).\n"
+        + "\n"
+        + "Qasida generics are monomorphized: the checker appends one\n"
+        + "concrete function/struct per instantiation (identity_int,\n"
+        + "identity_str, Pair_int_str, ...) and codegen emits each as an\n"
+        + "ordinary specialized definition — no boxing, no dictionary\n"
+        + "passing, no runtime type dispatch. This tool proves it for a\n"
+        + "program: it checks the program and lists every generic template\n"
+        + "with the concrete instantiations the checker produced.\n"
+        + "\n"
+        + "Usage: python3 tools/monomorph_dump.py <program.fg>\n"
+        + "\n"
+        + "|MTSEP|fn sink<T>(x: T) { println(x); }\n"
+        + "fn wrap<T>(b: [T]) -> [T] { return b; }\n"
+        + "fn main() { sink(1); println(wrap([\"t\"])); }\n"
+        + "|MTSEP|template fn sink<T> -> 1 instantiation(s)\n"
+        + "  sink_int(x: int) -> void\n"
+        + "template fn wrap<T> -> 1 instantiation(s)\n"
+        + "  wrap_str(b: [str]) -> [str]\n"
+        + "total instantiations: 2\n"
+        + "|MTSEP|Constant-folding dump (Top-500 #410).\n"
+        + "\n"
+        + "Checks a program, runs forge_lang.constfold.fold_constants, and\n"
+        + "reports how many constant expressions were evaluated at compile\n"
+        + "time. With QASIDA_CONST_FOLD=1 the same pass runs inside\n"
+        + "compile_file before codegen.\n"
+        + "\n"
+        + "Usage: python3 tools/constfold_dump.py <program.fg>\n"
+        + "\n"
+        + "|MTSEP|struct P { x: int; y: int; }\n"
+        + "fn main() {\n"
+        + "    let xs: [int] = [1 + 2, 3 * 4];\n"
+        + "    let p: P = P { x: 5 - 2, y: 6 / 2 };\n"
+        + "    match xs[0] {\n"
+        + "        3 => { println(4 + 5); }\n"
+        + "        _ => { println(6 + 7); }\n"
+        + "    }\n"
+        + "    let a: int = 9223372036854775807 + 1;\n"
+        + "    let b: int = 10 / 0;\n"
+        + "    let c: bool = false && (1 + 2 == 3);\n"
+        + "    println(xs, p.x, a, b, c);\n"
+        + "}\n"
+        + "|MTSEP|96fbd93ab5f931d5751a409ad639ae8f9c2c0ec5367e570ddcb6137b6d5b2837");
+}
+
+fn main() -> int {
+    if test_tools_qasida_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,376 @@
+// Effect levels v1: total / never_panics / unconfined,
+// (dump lines carry the governing source since file-level
+// effect defaults: declared / file-default / opt-out /
+// inferred; levels pinned here are unchanged),
+// inferred for every function, declared with an `effect`
+// clause between signature and body (after requires/ensures),
+// checked where declared, erased at runtime.
+//
+// Both compilers must agree: run output, emitted C, dump
+// output, and rejection messages (with witnesses) are pinned
+// byte-identically where the brief requires it.
+//
+// QASIDA_COMPILER is scrubbed in run() so a "hosted" run really
+// uses the hosted driver. Exits 0 only if every check passes.
+//
+// Converted from tests/test_effects_v1.py (430 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_effects_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_effects_v1() -> bool {
+    return mt_run_bespoke27(
+        "effects_v1", 6, "",
+        "",
+        "",
+        [
+            "declared total, unproved index",
+            "declared total, IO",
+            "declared never_panics, unproved overflow",
+            "declared total, recursion",
+            "declared total, while loop",
+            "clause order requires after effect",
+            "clause order ensures after effect",
+            "duplicate effect clause",
+            "unknown effect level",
+            "missing effect level",
+            "method effect clause",
+            "lambda effect clause",
+            "nested effect clause",
+            "extern effect clause",
+            "trait effect clause",
+            "generator effect clause",
+            "effect clause at top level",
+            "effect clause as statement"
+        ],
+        [
+            "fn f(xs: [int], i: int) -> int\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f(x: int) -> int\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    println(x);\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f(x: int) -> int\n"
+            + "    effect never_panics\n"
+            + "{\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f(n: int) -> int\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    if n == 0 {\n"
+            + "        return 0;\n"
+            + "    }\n"
+            + "    return f(n);\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f(x: int) -> int\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    while x < 0 {\n"
+            + "        return x;\n"
+            + "    }\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f(x: int) -> int\n"
+            + "    effect total\n"
+            + "    requires x > 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    effect total\n"
+            + "    ensures result > 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    effect total\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    effect pure\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    effect\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "struct S { v: int }\n"
+            + "impl S {\n"
+            + "    fn get(s: S) -> int\n"
+            + "        effect total\n"
+            + "    {\n"
+            + "        return s.v;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn main() -> int {\n"
+            + "    let g = fn (x: int) -> int effect total { return x; };\n"
+            + "    return g(1);\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    fn inner(x: int) -> int\n"
+            + "        effect total\n"
+            + "    {\n"
+            + "        return x;\n"
+            + "    }\n"
+            + "    return inner(1);\n"
+            + "}\n",
+            "extern fn puts(s: str) -> int\n"
+            + "    effect total;\n"
+            + "fn main() -> int { return 0; }\n",
+            "trait Show { fn show(x: int) -> int effect total; }\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn gen() -> Generator<int>\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    yield 1;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "effect total\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn main() -> int {\n"
+            + "    effect total\n"
+            + "    return 0;\n"
+            + "}\n"
+        ],
+        [
+            "function 'f' declares effect total but its inferred effect is unconfined (witness: index operation at 4:14)",
+            "function 'f' declares effect total but its inferred effect is never_panics (witness: call to 'println' at 4:5)",
+            "function 'f' declares effect never_panics but its inferred effect is unconfined (witness: arithmetic operation '+' at 4:14)",
+            "function 'f' declares effect total but its inferred effect is never_panics (witness: call to 'f' at 7:12)",
+            "function 'f' declares effect total but its inferred effect is never_panics (witness: while loop at 4:5)",
+            "requires must come before effect",
+            "ensures must come before effect",
+            "duplicate effect clause in v1",
+            "unknown effect level 'pure' (expected total, never_panics, unconfined, or partial)",
+            "effect clause needs a level (total, never_panics, or unconfined, or partial to opt out of a file effect default)",
+            "effect clauses are not supported in methods in v1",
+            "effect clauses are not supported in lambdas in v1",
+            "effect clauses are not supported in nested functions in v1",
+            "effect clauses are not supported in extern functions in v1",
+            "effect clauses are not supported in trait methods in v1",
+            "effect clauses are not supported on generator functions in v1",
+            "effect clauses belong between a function's return type and its body",
+            "effect clauses belong between a function's return type and its body"
+        ],
+        "20\n"
+        + "10\n"
+        + "hello jayant\n"
+        + "60\n"
+        + "|MTSEP|fn at: total (declared)\n"
+        + "fn clamp: total (declared)\n"
+        + "fn greet: never_panics (declared)\n"
+        + "fn sum: unconfined (declared)\n"
+        + "fn main: unconfined (inferred)\n"
+        + "|MTSEP|extern fn puts(s: str) -> int;\n"
+        + "fn at(xs: [int], i: int) -> int\n"
+        + "    requires i >= 0 && i < len(xs)\n"
+        + "    effect total\n"
+        + "{\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "fn ident<T>(x: T) -> T\n"
+        + "    effect total\n"
+        + "{\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn greet(name: str)\n"
+        + "    effect never_panics\n"
+        + "{\n"
+        + "    println(\"hello \" + name);\n"
+        + "}\n"
+        + "fn spin(x: int) -> int {\n"
+        + "    while x < 0 {\n"
+        + "        return x;\n"
+        + "    }\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn count(n: int) -> int {\n"
+        + "    if n == 0 {\n"
+        + "        return 0;\n"
+        + "    }\n"
+        + "    return count(n);\n"
+        + "}\n"
+        + "fn raw(xs: [int], i: int) -> int {\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "fn weaker(x: int) -> int\n"
+        + "    effect unconfined\n"
+        + "{\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn worker(n: int) {\n"
+        + "    println(n);\n"
+        + "}\n"
+        + "fn spawner() -> int {\n"
+        + "    scope {\n"
+        + "        spawn worker(1);\n"
+        + "    }\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "fn indirect(f: fn(int) -> int, x: int) -> int {\n"
+        + "    return f(x);\n"
+        + "}\n"
+        + "struct Counter { v: int }\n"
+        + "impl Counter {\n"
+        + "    fn get(c: Counter) -> int {\n"
+        + "        return c.v;\n"
+        + "    }\n"
+        + "    fn show(c: Counter) -> int {\n"
+        + "        println(c.v);\n"
+        + "        return c.v;\n"
+        + "    }\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [10, 20, 30];\n"
+        + "    println(at(xs, 1));\n"
+        + "    println(ident(7));\n"
+        + "    greet(\"jayant\");\n"
+        + "    println(weaker(3));\n"
+        + "    let c: Counter = Counter { v: 5 };\n"
+        + "    println(c.get());\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn puts: unconfined (inferred)\n"
+        + "fn at: total (declared)\n"
+        + "fn ident: total (declared)\n"
+        + "fn greet: never_panics (declared)\n"
+        + "fn spin: never_panics (inferred)\n"
+        + "fn count: never_panics (inferred)\n"
+        + "fn raw: unconfined (inferred)\n"
+        + "fn weaker: total (declared)\n"
+        + "fn worker: never_panics (inferred)\n"
+        + "fn spawner: unconfined (inferred)\n"
+        + "fn indirect: unconfined (inferred)\n"
+        + "fn main: never_panics (inferred)\n"
+        + "fn Counter__get: total (inferred)\n"
+        + "fn Counter__show: never_panics (inferred)\n"
+        + "|MTSEP|fn div_by(a: int, b: int) -> int\n"
+        + "    requires b > 1\n"
+        + "    effect total\n"
+        + "{\n"
+        + "    return a / b;\n"
+        + "}\n"
+        + "fn caller_proved() -> int\n"
+        + "    effect total\n"
+        + "{\n"
+        + "    return div_by(17, 5);\n"
+        + "}\n"
+        + "fn caller_unproved(b: int) -> int {\n"
+        + "    return div_by(17, b);\n"
+        + "}\n"
+        + "fn bad_ensures(x: int) -> int\n"
+        + "    ensures result > x\n"
+        + "{\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn good_ensures(x: int) -> int\n"
+        + "    requires x >= 0 && x < 100\n"
+        + "    ensures result > x\n"
+        + "    effect total\n"
+        + "{\n"
+        + "    return x + 1;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    println(caller_proved());\n"
+        + "    println(good_ensures(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn div_by: total (declared)\n"
+        + "fn caller_proved: total (declared)\n"
+        + "fn caller_unproved: unconfined (inferred)\n"
+        + "fn bad_ensures: unconfined (inferred)\n"
+        + "fn good_ensures: total (declared)\n"
+        + "fn main: never_panics (inferred)\n"
+        + "|MTSEP|fn at(xs: [int], i: int) -> int\n"
+        + "    requires i >= 0 && i < len(xs)\n"
+        + "    effect total\n"
+        + "{\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "fn greet(name: str)\n"
+        + "    effect never_panics\n"
+        + "{\n"
+        + "    println(\"hello \" + name);\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [10, 20, 30];\n"
+        + "    println(at(xs, 1));\n"
+        + "    greet(\"jayant\");\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn at(xs: [int], i: int) -> int\n"
+        + "    requires i >= 0 && i < len(xs)\n"
+        + "{\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "fn greet(name: str) {\n"
+        + "    println(\"hello \" + name);\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [10, 20, 30];\n"
+        + "    println(at(xs, 1));\n"
+        + "    greet(\"jayant\");\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn guard_target(n: int) -> int {\n"
+        + "    println(n);\n"
+        + "    return n;\n"
+        + "}\n"
+        + "|MTSEP|import \"result.fg\";\n"
+        + "import \"effect_lib.fg\";\n"
+        + "fn tried() -> int {\n"
+        + "    let r: Result<int, str> = try_call(guard_target, 1);\n"
+        + "    if r.ok {\n"
+        + "        return 1;\n"
+        + "    }\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "fn main() -> int { return tried(); }\n"
+        + "|MTSEP|fn tried: unconfined (inferred)\n"
+        + "fn main: unconfined (inferred)\n"
+        + "fn result_value_or: total (file-default)\n"
+        + "fn result_is_digit: total (file-default)\n"
+        + "fn try_parse_int: unconfined (declared)\n"
+        + "fn try_parse_float: unconfined (declared)\n"
+        + "fn guard_target: never_panics (inferred)\n"
+        + "|MTSEP|fn f(x: int) -> int\n"
+        + "    effect never_panics\n"
+        + "{\n"
+        + "    println(x);\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn main() -> int { return f(1); }\n");
+}
+
+fn main() -> int {
+    if test_effects_v1() { return 0; }
+    return 1;
+}

@@ -8,6 +8,65 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The CI-named
+  sync-steal/capability-diff/sandbox/hosted-stack/loopproof-negative/untrusted/effects/fences/tools-qasida/library-day
+  bespoke test files are now Qasida-only (batch 27):
+  10 more tests (sync_steal_v1, signed seal,
+  wrong-key and 1-byte tamper rejection, fixpoint,
+  explain and CLI explain, region+hotpatch run;
+  capability_diff_v1, 10 widening patches flagged,
+  10 clean patches not flagged, falsifiable bar;
+  sandbox_v1, unsupported-combination rejections,
+  pure sandbox run, kernel EPERM blocks for
+  open/socket/exec through rogue C, file-cap
+  allows open and blocks socket; hosted_stack_v1,
+  nested-loop-if, strings.fg import and 160-deep
+  nested calls under an explicit 8 MB stack limit;
+  loopproof_negative_v1, 5 must-trap and 3 positive
+  cases both compilers; untrusted_v1, 30 injection
+  routes and 3 shared-array routes blocked, 7 legit
+  flows pass, falsifiable bar; effects_v1, demo
+  run/emit/dump both compilers, ladder and
+  contracts dumps byte-identical, try_call dump,
+  erasure emit identity, 18 rejections both
+  compilers, fmt, cache stale probe; fences_v1,
+  native and freestanding fence emit/build/run both
+  compilers, big32 fence .s/.hex/model, spawn and
+  generic fence, rejections, WASM no-op, fmt;
+  tools_qasida_v1, launcher-only shape for 17
+  tools, exact gen_font/simulate_cuda/rebase_soc2/
+  read_coredump/make_static_registry/
+  complexity_ratchet/gen_specs/check_stdlib/
+  bootstrap_check/simulate_cu/bench_compile/fuzz/
+  interop/monomorph_dump/constfold_dump/
+  dist_train_demo/forge_py outputs, tools_parity.fg;
+  and library_day_20261222, loopproof rollback,
+  tuple_c_name single import, program both
+  compilers, complexity ratchet) move from
+  `tests/test_<name>.py` (2,932 Python lines,
+  deleted, no launcher) to `tests/test_<name>.fg`
+  data files (1,810 lines) run by the shared Qasida
+  harness (`forge_lang/tools_qasida/migtest_harness.fg`
+  gains `mt_run_bespoke27`, +1,112 lines).
+  `.github/workflows/ci.yml` now runs each of the
+  ten as `python3 forge.py test
+  tests/test_<name>.fg --no-cache --timeout 3600`
+  in the same step, in place of the Python files;
+  every path ci.yml references exists (42 paths
+  audited, 0 missing). ai_formats_v1 is left, not
+  converted: its Python original FAILS at the base
+  head (the read-only mmap_set check returns 0
+  instead of the expected read-only rejection), so
+  its ci.yml line stays on the Python file.
+  library_day_20261222's original passes at the
+  base head and is converted. 304 checks: the
+  Python originals all PASS at the base head
+  (8b83cd51, QASIDA_STRICT_PROOFS=1 as in CI), the
+  converted tests PASS run directly and through
+  the selective runner in 3 partitions
+  (`ulimit -s 65536`), with the external big32
+  model present. 29 `tests/test_*.py` files remain.
+  Limits are in `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 - The next safe
   aliases/errsets/hex-literals/labeled-break/newtypes/range-syntax/value-patterns/walrus/wrapping
   bespoke test files are now Qasida-only (batch 26):

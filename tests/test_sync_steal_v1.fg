@@ -1,0 +1,49 @@
+// Sync-steal v1: signed seal, explain, fixpoint, region, hotpatch.
+//
+// Converted from tests/test_sync_steal_v1.py (99 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_sync_steal_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_sync_steal_v1() -> bool {
+    return mt_run_bespoke27(
+        "sync_steal_v1", 0, "",
+        "import \"region.fg\";\n"
+        + "import \"hotpatch.fg\";\n"
+        + "fn main() {\n"
+        + "  let mut r = region_new();\n"
+        + "  let a = region_alloc(r, 42); r = a.1;\n"
+        + "  println(region_get(r, a.0));\n"
+        + "  r = region_close(r);\n"
+        + "  println(region_get(r, a.0));\n"
+        + "  println(region_valid(r, a.0));\n"
+        + "  let p = hp_new(\"fix\", 3, 4, 777);\n"
+        + "  println(hp_apply(3, p, 777));\n"
+        + "  println(hp_apply(3, p, 999));\n"
+        + "  println(hp_apply(2, p, 777));\n"
+        + "  println(hp_rollback(4, p));\n"
+        + "}\n",
+        "42\n"
+        + "-1\n"
+        + "false\n"
+        + "4\n"
+        + "3\n"
+        + "2\n"
+        + "3\n",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_sync_steal_v1() { return 0; }
+    return 1;
+}

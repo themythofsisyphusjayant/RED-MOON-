@@ -1,0 +1,114 @@
+// Top-500 #83: memory barriers / fences (all-A: single fence(),
+// allowed everywhere, WASM documented no-op).
+//
+// - Native: fence() emits `__atomic_thread_fence(__ATOMIC_SEQ_CST);`
+//   (a GCC builtin — no header, works freestanding too) and the built
+//   binary runs and exits 42, hosted and freestanding, both compilers.
+//   Emits are byte-identical hosted vs python.
+// - big32: fence() emits the plain `fence` instruction in the .s
+//   (0x0FF0000F — the encoding already exists in the big32 assembler
+//   from #81), and the model run executes past it to poke "OK" to
+//   UART (the model treats fence as a NOP — no caches, single hart).
+// - spawn: fence() inside a spawned thread compiles and runs (the
+//   hosted-thread case that motivates allowing fence() everywhere);
+//   a scope joins the workers, main exits 42. Only the exit code is
+//   asserted (println interleaving in threaded tests is the known
+//   flaky pattern).
+// - WASM: documented no-op — a wasm build succeeds, and a direct API
+//   probe pins that a program with fence() generates byte-identical
+//   wasm to the same program without it (fence emits nothing).
+// - Rejections (both compilers unless noted): fence(1) is rejected
+//   ("takes no arguments"); fence() as a value is rejected
+//   ("can only be used as a statement"). fence() in a generic fn
+//   body is accepted in both modes (no freestanding gate to leak —
+//   unlike asm(), there is nothing for the pre-existing generic-body
+//   re-check gap to hide).
+// - fmt: --check passes and a rewrite is idempotent on fence code.
+//
+// big32 runs under the Python compiler only (emit-big32 and
+// build --target big32 are deferred to Python); the checker/native
+// parts run under BOTH compilers. QASIDA_COMPILER is scrubbed in
+// run() so a "hosted" run really uses the hosted driver.
+//
+// Exits 0 only if every check passes. Prints one PASS/FAIL line
+// per check.
+//
+// Converted from tests/test_fences_v1.py (296 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_fences_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_fences_v1() -> bool {
+    return mt_run_bespoke27(
+        "fences_v1", 7, "",
+        "",
+        "",
+        [
+            "hosted",
+            "freestanding",
+            "big32",
+            "spawn",
+            "gen"
+        ],
+        [
+            "fn main() -> int {\n"
+            + "    fence();\n"
+            + "    let mut x = 0;\n"
+            + "    x = x + 1;\n"
+            + "    fence();\n"
+            + "    return 40 + x + 1;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    fence();\n"
+            + "    return 42;\n"
+            + "}\n",
+            "fn main() {\n"
+            + "    fence();\n"
+            + "    fence();\n"
+            + "    poke32(268435456, 79);\n"
+            + "    poke32(268435456, 75);\n"
+            + "}\n",
+            "fn worker(n: int) {\n"
+            + "    fence();\n"
+            + "    println(\"worker done\", n);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    scope {\n"
+            + "        spawn worker(1);\n"
+            + "        spawn worker(2);\n"
+            + "    }\n"
+            + "    fence();\n"
+            + "    return 42;\n"
+            + "}\n",
+            "fn id<T>(x: T) -> T {\n"
+            + "    fence();\n"
+            + "    return x;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let y = id(5);\n"
+            + "    return y;\n"
+            + "}\n"
+        ],
+        [
+            "",
+            "",
+            "",
+            "",
+            ""
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_fences_v1() { return 0; }
+    return 1;
+}

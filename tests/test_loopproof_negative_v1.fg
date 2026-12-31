@@ -1,0 +1,150 @@
+// loopproof negative / mutation tests (audit item F): the
+// bounds-check elimination in forge_lang/loopproof.py must NOT fire
+// where its proof does not hold. Each FAIL case is a program that
+// would read out of bounds (or misbehave) if the check were wrongly
+// eliminated — it must fail loudly with a bounds error instead.
+// Each OK case is a program where the proof SHOULD fire (or where a
+// mutation must invalidate it) and the program must produce the
+// right answer.
+//
+//   FAIL (must trap with "out of bounds"):
+//     R5 OOB guard: a[i] for i in 0..5 on a 3-long array — the R5
+//       guard (hi >= len) must fire, not an unchecked read.
+//     R2 bad modulus: a[i % 5] on a 3-long array — n=5 > len, so R2
+//       must not eliminate; the per-access check traps.
+//     R3 bad product: a[i*2] for i in 0..3 on a 3-long array — the
+//       R3 guard must fire.
+//     aliased push: b = a; push(b, 9) — CoW leaves a at len 3, so
+//       a[3] is OOB; the analysis must not conclude a grew to 4.
+//     wrapping index: a[wrapping_add(INT64_MAX, 1)] — the wrapped
+//       (negative) index must trap, not get a bogus tight interval.
+//   OK (must print the right answer):
+//     push inside loop: push(a, 9) inside the loop grows a, so a[i]
+//       stays in bounds — the proof must NOT use the stale len 3
+//       (that would wrongly trap a correct program). Sum is 24.
+//     R5 positive control: a[i] for i in 0..5 on a 5-long array — 15.
+//     R2 positive control: a[i % 3] for i in 0..9 — 180.
+//
+// Runs every case under BOTH compilers (forge.py run and
+// --python run): loopproof exists in both, and the answers must agree.
+//
+// Run: python3 tests/test_loopproof_negative_v1.fg
+//
+// Converted from tests/test_loopproof_negative_v1.py (171 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_loopproof_negative_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_loopproof_negative_v1() -> bool {
+    return mt_run_bespoke27(
+        "loopproof_negative_v1", 3, "",
+        "",
+        "",
+        [
+            "fail\tR5 OOB guard fires",
+            "fail\tR2 bad modulus traps",
+            "fail\tR3 bad product traps",
+            "fail\taliased push does not extend a",
+            "fail\twrapping index traps",
+            "ok\tpush inside loop not mis-proven",
+            "ok\tR5 positive control",
+            "ok\tR2 positive control"
+        ],
+        [
+            "fn main() -> int {\n"
+            + "    let a = [1, 2, 3];\n"
+            + "    let mut s = 0;\n"
+            + "    for i in 0..5 {\n"
+            + "        s = s + a[i];\n"
+            + "    }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [1, 2, 3];\n"
+            + "    let mut s = 0;\n"
+            + "    for i in 0..10 {\n"
+            + "        s = s + a[i % 5];\n"
+            + "    }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [1, 2, 3];\n"
+            + "    let mut s = 0;\n"
+            + "    for i in 0..3 {\n"
+            + "        s = s + a[i * 2];\n"
+            + "    }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let mut a = [1, 2, 3];\n"
+            + "    let b = a;\n"
+            + "    push(b, 9);\n"
+            + "    let mut s = 0;\n"
+            + "    for i in 0..4 {\n"
+            + "        s = s + a[i];\n"
+            + "    }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [1, 2, 3];\n"
+            + "    let i = wrapping_add(9223372036854775807, 1);\n"
+            + "    println(a[i]);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let mut a = [1, 2, 3];\n"
+            + "    let mut s = 0;\n"
+            + "    for i in 0..5 {\n"
+            + "        push(a, 9);\n"
+            + "        s = s + a[i];\n"
+            + "    }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [1, 2, 3, 4, 5];\n"
+            + "    let mut s = 0;\n"
+            + "    for i in 0..5 {\n"
+            + "        s = s + a[i];\n"
+            + "    }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [10, 20, 30];\n"
+            + "    let mut s = 0;\n"
+            + "    for i in 0..9 {\n"
+            + "        s = s + a[i % 3];\n"
+            + "    }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n"
+        ],
+        [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "24\n",
+            "15\n",
+            "180\n"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_loopproof_negative_v1() { return 0; }
+    return 1;
+}

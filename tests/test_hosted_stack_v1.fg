@@ -1,0 +1,64 @@
+// Hosted compiler stack regression (30 Dec 2026).
+//
+// The hosted (self-hosted) compiler segfaulted with rc=139 on any
+// program containing an `if` inside a nested loop -- which includes
+// importing stdlib strings.fg/stats.fg (word_count/median) and
+// examples/ecosystem/word_stats.fg -- whenever the process stack
+// limit was the Linux/macOS default 8 MB. It passed at 12 MB: the
+// recursive check/infer/codegen walk simply needs more stack than
+// the default main thread gets. The Python compiler was unaffected.
+//
+// Fix: codegen emits the entry as forge_qasida_main plus a thin C
+// main that runs it on a big-stack thread (forge_run_main in
+// forge_lang/runtime/native.h), mirrored in the selfhost codegen.
+//
+// Second failure (fuzz seed 189, 30 Dec 2026): 256 MB was still
+// not enough for deeply nested call expressions. The hosted
+// codegen walk spends ~3.5 MB of stack per nesting level at -O0
+// (cg_gen_expr + cg_gen_call frames, HCodegen by value), so calls
+// nested 75 deep segfaulted silently (rc=139, empty output) while
+// the Python compiler ran the same program fine; seed 189 nests
+// 85. Fix: the entry thread stack is 1 GB with a quartering
+// fallback ladder, the SIGSEGV handler also recognises the
+// large-frame overflow signature (fault address just above sp),
+// and the shipped hosted binary is rebuilt at -O1 (the documented
+// bootstrap flags), halving those frames. Case 3 below pins
+// 160-deep nested calls, over twice the old ceiling.
+//
+// This test pins the user-visible behaviour: the shipped hosted
+// binary must check/emit/run the nested-loop-if repro and a
+// strings.fg import under an explicit 8 MB stack limit (soft AND
+// hard, so the fix cannot pass merely by raising RLIMIT_STACK --
+// the big-stack thread has to carry it). Program content is unique
+// per run so the hosted compiler's /tmp/qasida_cache cannot mask a
+// crashing compile with a cached result.
+//
+// Run: python3 tests/test_hosted_stack_v1.fg
+//
+// Converted from tests/test_hosted_stack_v1.py (166 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_hosted_stack_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_hosted_stack_v1() -> bool {
+    return mt_run_bespoke27(
+        "hosted_stack_v1", 4, "",
+        "",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_hosted_stack_v1() { return 0; }
+    return 1;
+}

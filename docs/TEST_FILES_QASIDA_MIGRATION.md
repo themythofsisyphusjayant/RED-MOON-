@@ -2814,6 +2814,166 @@ present; value_patterns_v1 and walrus_v1 still clear
 errsets_v1's fmt step still runs in place on
 examples/errsets_demo.fg as written.
 
+## Batch 27
+
+The CI-named
+sync-steal/capability-diff/sandbox/hosted-stack/loopproof-negative/untrusted/effects/fences/tools-qasida/library-day
+bespoke test files are now Qasida-only: 10 more test
+files (2,932 Python lines) are deleted and replaced
+by `tests/test_<name>.fg` files (1,810 lines of
+data), run by the shared harness. No Python launcher
+remains for these tests, and no selective-runner
+change was needed (the harness is already a core
+file, so extending it invalidates cached selective
+passes as intended). 29 `tests/test_*.py` files
+remain.
+
+Converted: sync_steal_v1 (signed seal verify,
+wrong-key and 1-byte tamper rejection, fixpoint
+identical and diff offset, explain E201/lowercase/
+unknown/coverage, CLI explain and unknown-exit-1,
+region+hotpatch run); capability_diff_v1 (10
+widening patches flagged, 10 clean patches not
+flagged, falsifiable bar); sandbox_v1
+(--sandbox+--freestanding/--shared rejections,
+pure sandbox build with allowed/blocked caps in
+the emitted C and clean run, kernel EPERM blocks
+for open/socket/exec through rogue C linked into
+the binary, file+console caps allow open and
+block socket); hosted_stack_v1 (nested-loop-if
+check/emit/run, strings.fg import check/run, and
+160-deep nested calls emit/run, all under an
+explicit 8 MB stack limit, soft and hard, with a
+per-run cache-busting token); loopproof_negative_v1
+(5 must-trap and 3 positive cases, both
+compilers); untrusted_v1 (30 injection routes and
+3 shared-array routes blocked, 7 legit endorsed/
+data-position flows pass, falsifiable bar);
+effects_v1 (demo run/emit/dump both compilers with
+byte-identical emit, ladder and contracts dumps
+byte-identical, try_call widening dump, erasure
+emit identity with and without declarations, 18
+rejections both compilers, fmt on the demo, step-6
+cache stale probe); fences_v1 (native and
+freestanding fence emit/build/run exits 42 both
+compilers with byte-identical hosted emit, big32
+fence in .s and .hex plus model run to UART OK,
+fence in spawned threads and generic bodies,
+fence(1) and fence-as-value rejections, WASM
+build and byte-identical-with/without probe, fmt
+--check and idempotent rewrite); tools_qasida_v1
+(launcher-only shape and shipped .fg path for all
+17 tools, exact gen_font bytes/file mode,
+simulate_cuda, rebase_soc2 report/file/--check/
+usage, read_coredump report/usage/corrupt,
+make_static_registry report/manifest/copied/
+rerun/usage, complexity_ratchet violation/
+--update/PASS/ruff-missing with a fake ruff,
+gen_specs synthetic counts/clauses/write/--check/
+drift, check_stdlib synthetic failure and
+all-pass, bootstrap_check help/usage, simulate_cu
+exact/missing-include/usage, bench_compile
+missing-program and one-cell shape, fuzz help/
+usage/smoke/determinism/compare-hosted/timeout
+corpus, interop usage bytes, all gen kinds, shim
+sha256s, mangle, napi rejection, ABI manifest and
+check, monomorph_dump report/usage/void-array,
+constfold_dump count/usage/quirks, dist_train_demo
+rounds 0/1/10/default and invalid rounds,
+forge_py generated-module sha256, script no-op,
+import surface and missing-library, and
+tools_parity.fg); and library_day_20261222
+(loopproof scan and analyze rollback, strict
+re-raise, tuple_c_name single import, multi-type
+println/join/tuple program both compilers,
+complexity ratchet).
+
+`.github/workflows/ci.yml` changes in the same
+commit: each of the ten
+`python3 tests/test_<name>.py` lines in the Core
+standalone regression tests step becomes
+`python3 forge.py test tests/test_<name>.fg
+--no-cache --timeout 3600`, the pattern the other
+converted tests in that step already use, keeping
+the step's QASIDA_STRICT_PROOFS=1 environment.
+Every path ci.yml references was audited against
+the tree after conversion: 42 referenced paths, 0
+missing. ai_formats_v1 is left, not converted, and
+its ci.yml line stays on the Python file: its
+Python original FAILS at the base head (the
+read-only safetensors mmap_set check returns 0
+with no stderr instead of the expected read-only
+rejection), so converting it would pin a failing
+test. library_day_20261222's original passes at
+the base head and is converted. The remaining
+28 failing/reserved/heavy files from batch 26 are
+unchanged: tour_snippets, wave2_steals, read_line,
+errcode_v1, tool_cache, variadic_v1,
+extension_v1, operator_overload_v1,
+blood_steals_v1, struct_embedding_v1,
+top500_syntax, inline_asm_v1, tailcall_v1,
+async_batch_v1, systems_batch_y_v1, runtime_c_v1,
+crashdump_v1, stackusage_v1, user_tests_speed_v1,
+noheap_freestanding_v1, counterexamples_v1,
+pin_v1, top500_batch1 and comptime_if_v1 (failing
+Python originals / external big32 model
+unconditionally); cow_v1 and
+cow_isolation_mut_v1 are left for their
+safety/refcount slice; perf_weak_sync_v1 is left
+for its performance slice; gpu_matmul_v1 is left
+for its heavy GPU slice.
+
+The harness gains `mt_run_bespoke27` (+1,112
+lines with its helpers), one mode per file shape,
+preserving each file's checks as written rather
+than strengthening them to a common template.
+Check names, order, compiler modes, environment
+scrubbing (capability_diff, untrusted, effects and
+fences scrub QASIDA_COMPILER as written; the
+others inherit it as written), failure counts,
+section headers, and the final ALL PASS / FAILED /
+FAILURES / passed-failed lines match the
+originals.
+
+304 checks across the batch. Verified: the Python
+originals all PASS at the base head (8b83cd51,
+with QASIDA_STRICT_PROOFS=1 as in CI;
+ai_formats_v1 FAILS there and is skipped), all 10
+converted tests PASS run directly as programs, and
+all 10 PASS through the selective runner (3
+partitions, separate caches, `ulimit -s 65536` for
+the hosted compiler's recursion), with the
+external big32 model present (`$BIG32_TOOLS_DIR`).
+
+Batch 27 limits, beyond the shared limits below:
+case programs and fixtures live in the scratch
+directory under tests/ where the originals used
+temp directories, so exact outputs that embed
+fixture paths embed the scratch path instead;
+in-process Python API checks with no CLI surface
+(releasekit sign/verify/fixpoint/explain,
+loopproof rollback, the forge_py import surface,
+bench_compile JSON shape, the coredump fixture
+writer, and the fences WASM API probe) run through
+small probes written into scratch, the batch
+18/26 model-helper precedent, with every assertion
+made in the harness; sandbox_v1's assert-style
+checks stop at the first failure and print a FAIL
+line with the assertion detail instead of a Python
+traceback, and print nothing per check on success
+as written; hosted_stack_v1 sets the 8 MB limit
+with the shell's ulimit (soft and hard) instead of
+setrlimit in a preexec hook, and its cache-busting
+token is clock-derived instead of a uuid;
+tools_qasida_v1 sha256s are taken with
+sha256sum/shasum over the captured stdout or file
+instead of hashlib in-process, and its
+cached_binary lookups go through the same
+bootstrap_launcher helper the original imported;
+fences_v1's big32 model check prints SKIP when
+the external model is absent, as written, and its
+detail omits the model step count.
+
 ## Limits
 
 - A child killed by a signal surfaces through

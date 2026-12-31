@@ -1,0 +1,74 @@
+// Library-track day 22 Dec 2026 — own test.
+//
+// Covers the verifiable behaviour of the day's 10 items:
+//  1. Atomic print (single printf) — see test_atomic_print_v1.py;
+//     here: multi-type println output is byte-exact both compilers.
+//  2. tuple_c_name single definition — tuple program runs; the
+//     name is imported once in codegen.py (no shadowing re-import).
+//  3. loopproof swallowed-exception audit — a proof scan that
+//     records elisions then raises must roll ALL of them back
+//     (proof failure => runtime checks stay), at both the
+//     _scan_guarded level and the analyze_program() per-function level;
+//     QASIDA_STRICT_PROOFS=1 re-raises.
+//  4-7,10. subprocess check=False / zip strict / F401 / B023 /
+//     B904 — pinned by Ruff being clean for those codes (checked
+//     in CI tools job); here: the compiler still compiles+runs.
+//  8. forge_join cursor+memcpy — join of many pieces, empty and
+//     single-element arrays, exact output both compilers.
+//  9. Complexity ratchet — script passes on the recorded baseline.
+//
+// Run: python3 tests/test_library_day_20261222.fg
+//
+// Converted from tests/test_library_day_20261222.py (161 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_library_day_20261222.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_library_day_20261222() -> bool {
+    return mt_run_bespoke27(
+        "library_day_20261222", 8, "",
+        "fn main() -> int {\n"
+        + "    let parts: [str] = [\"a\", \"bb\", \"ccc\", \"dddd\"];\n"
+        + "    println(join(parts, \"-\"));\n"
+        + "    let empty: [str] = [];\n"
+        + "    println(\"empty=[\" + join(empty, \"-\") + \"]\");\n"
+        + "    let one: [str] = [\"solo\"];\n"
+        + "    println(join(one, \"-\"));\n"
+        + "    let mut many: [str] = [];\n"
+        + "    let mut i: int = 0;\n"
+        + "    while i < 200 {\n"
+        + "        push(many, \"x\");\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    println(len(join(many, \",\")));\n"
+        + "    println(\"types\", 42, 1.5, true, \"end\");\n"
+        + "    print(\"no-newline\", 7);\n"
+        + "    println();\n"
+        + "    let pair: (int, str) = (7, \"seven\");\n"
+        + "    println(pair.0, pair.1);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "a-bb-ccc-dddd\n"
+        + "empty=[]\n"
+        + "solo\n"
+        + "399\n"
+        + "types 42 1.5 true end\n"
+        + "no-newline 7\n"
+        + "7 seven\n",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_library_day_20261222() { return 0; }
+    return 1;
+}

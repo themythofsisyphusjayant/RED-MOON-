@@ -1,0 +1,70 @@
+// Tests for Qasida Phase B runtime OS capability sandbox (`--sandbox`).
+//
+// Verifies on Linux that:
+//   1. Pure programs built with `--sandbox` run cleanly and produce normal output.
+//   2. Denied OS capabilities (`net`, `file`, `process`) are ACTUALLY blocked by
+//      the Linux kernel (seccomp-BPF returning EPERM) even when invoked through
+//      a C FFI function linked into the binary.
+//   3. `--sandbox` refuses unsupported combinations (`--freestanding`, `--shared`).
+//
+// Converted from tests/test_sandbox_v1.py (163 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_sandbox_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_sandbox_v1() -> bool {
+    return mt_run_bespoke27(
+        "sandbox_v1", 5, "",
+        "",
+        "",
+        [
+            "rogue",
+            "probe2"
+        ],
+        [
+            "#include <errno.h>\n"
+            + "#include <fcntl.h>\n"
+            + "#include <sys/socket.h>\n"
+            + "#include <unistd.h>\n"
+            + "long long rogue_open(void) {\n"
+            + "    int fd = open(\"/etc/hostname\", O_RDONLY);\n"
+            + "    if (fd >= 0) { close(fd); return 0; }\n"
+            + "    return (long long)errno;\n"
+            + "}\n"
+            + "long long rogue_socket(void) {\n"
+            + "    int fd = socket(AF_INET, SOCK_STREAM, 0);\n"
+            + "    if (fd >= 0) { close(fd); return 0; }\n"
+            + "    return (long long)errno;\n"
+            + "}\n"
+            + "long long rogue_exec(void) {\n"
+            + "    char *argv[] = { (char *)\"/bin/true\", NULL };\n"
+            + "    execve(\"/bin/true\", argv, NULL);\n"
+            + "    return (long long)errno;\n"
+            + "}\n",
+            "#include <errno.h>\n"
+            + "#include <sys/socket.h>\n"
+            + "#include <unistd.h>\n"
+            + "long long probe_socket(void) {\n"
+            + "    int fd = socket(AF_INET, SOCK_STREAM, 0);\n"
+            + "    if (fd >= 0) { close(fd); return 0; }\n"
+            + "    return (long long)errno;\n"
+            + "}\n"
+        ],
+        [
+            "",
+            ""
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_sandbox_v1() { return 0; }
+    return 1;
+}
