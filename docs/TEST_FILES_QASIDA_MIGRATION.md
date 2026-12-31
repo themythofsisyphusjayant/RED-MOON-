@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-21)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-22)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -2315,6 +2315,83 @@ non-comment lines in Qasida; case programs, helper
 modules and fmt copies live in the scratch directory
 under tests/ where the originals used temp
 directories.
+
+## Batch 22
+
+The next safe
+rc/weak/lifetime/move/drop/chelp-fix/mut-params/readonly/move-branch-field/use-after-move
+bespoke test files are now Qasida-only: 10 more test
+files (1,289 Python lines) are deleted and replaced
+by `tests/test_<name>.fg` files (1,297 lines of
+data), run by the shared harness. No Python launcher
+remains for these tests, and no selective-runner
+change was needed (the harness is already a core
+file, so extending it invalidates cached selective
+passes as intended). 75 `tests/test_*.py` files
+remain.
+
+Converted: rc_v1 (refcount/Rc demo, 2 rejection
+cases, fmt on the stdlib module); weak_v1 (weak
+demo, 3 rejection cases, fmt on the demo);
+lifetime_v1 (lifetime demo, overflow program, fmt on
+the stdlib module); move_v1 (move demo, 4 rejection
+cases, fmt on the demo); drop_v1 (drop demo, 2
+checker cases, freestanding/big32/wasm rejections,
+fmt on the demo, 30-second timeouts); chelp_fix (6
+write_bytes programs, each run, exact results, fmt,
+and run after fmt, 30-second timeouts);
+mut_params_v1 (mut program run, 9 rejection cases,
+fmt runs/idempotent/keeps mut spelling); readonly_v1
+(program build and results, 7 rejection cases, fmt
+runs/idempotent/formatted-still-runs, big32 and wasm
+rejections); move_branch_field (branch demo, 7 OK
+and 7 reject cases, second loop move runtime
+failure, emit-big32/emit-wasm rejections, fmt on the
+demo); and useaftermove_v1 (demo, 11 OK and 14
+reject cases, emit-big32/emit-wasm rejections, fmt
+on the demo). None of the ten is named directly in
+`.github/workflows/ci.yml`. These are the next safe
+files outside the compiler-core, safety,
+performance, and effects-semantics test files, which
+are left for their own slices, and outside the files
+needing the external big32 model unconditionally.
+Rechecked at this head and left failing, not
+converted: pin_v1 (1 check: pin of a parameter now
+rejected as readonly [int]). Left from earlier
+batches, not converted: tour_snippets, wave2_steals,
+read_line, library_day_20261222, errcode_v1,
+ai_formats_v1, tool_cache, variadic_v1,
+extension_v1, operator_overload_v1, blood_steals_v1,
+struct_embedding_v1, top500_syntax, inline_asm_v1,
+tailcall_v1, async_batch_v1, systems_batch_y_v1,
+runtime_c_v1, crashdump_v1, stackusage_v1,
+user_tests_speed_v1, noheap_freestanding_v1 and
+counterexamples_v1 (failing Python originals);
+cow_v1 is left for its safety/refcount slice.
+
+The harness gains `mt_run_bespoke22` (+193 lines
+with its helpers), one mode per file shape,
+preserving each file's checks as written rather than
+strengthening them to a common template. Check
+names, order, compiler modes, timeouts (drop_v1 and
+chelp_fix 30 seconds, the others none), environment
+scrubbing (none; the originals inherit as written),
+failure counts, and the final ALL PASS / FAILED
+lines match the originals.
+
+139 checks across the batch. Verified: the Python
+originals all PASS at the base head, all 10
+converted tests PASS run directly as programs, and
+all 10 PASS through the selective runner (3
+partitions, separate caches, `ulimit -s 65536` for
+the hosted compiler's recursion).
+
+Batch 22 limits, beyond the shared limits below: the
+fmt steps still run in place on the demo and stdlib
+files as written; case programs and fmt copies live
+in the scratch directory under tests/ where the
+originals used temp directories; chelp_fix programs
+still write their /tmp/chelp_*.bin files as written.
 
 ## Limits
 

@@ -1,0 +1,385 @@
+// Top-500 #40: use-after-move checking (tests/test_useaftermove_v1.fg).
+// Move semantics (#27 v2) already rejected the direct uses — a plain use,
+// a second move, len/for-iteration after a move — but five holes stayed
+// open, each confirmed as a real heap-use-after-free under AddressSanitizer
+// before the fix:
+//
+// - push(a, v) and a[i] = v through a moved array (the push/index-assign
+//   paths only looked the target up, never checked it);
+// - a whole-value use of an intermediate struct path after a nested field
+//   move (let x = o.inner after move(o.inner.vals));
+// - a while condition that reads a value the body moves (the condition is
+//   re-evaluated after the body frees the moved-to binding);
+// - moving a for loop's iterable inside its body (the next iteration reads
+//   the freed buffer, even if the body reassigns the variable afterwards
+//   — the loop still holds the old buffer).
+//
+// The fix is checker-only (forge_lang/checker.py): moved checks on the
+// push/index-assign variable targets, a descendant-moved-field check on
+// outermost field accesses, a re-check of the while condition against the
+// post-body moved set, and a for-iterable stack consulted by move().
+// Native-only; big32 and WASM reject move programs.
+//
+// Converted from tests/test_useaftermove_v1.py (189 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_useaftermove_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_useaftermove_v1() -> bool {
+    return mt_run_bespoke22(
+        "useaftermove_v1", 6, "",
+        "",
+        "1\n"
+        + "9\n"
+        + "hi\n"
+        + "3\n"
+        + "5\n"
+        + "done\n",
+        [
+            "ok\tfield move then sibling use",
+            "ok\treassign revives moved var",
+            "ok\tfield assign revives moved field",
+            "ok\twhole intermediate assign revives nested field",
+            "ok\tsibling of nested moved field stays usable",
+            "ok\twhile cond uses var body does not move",
+            "ok\twhile body moves then reassigns before next check",
+            "ok\tfor over field, body does not move it",
+            "ok\tfor body moves a body-local, not the iterable",
+            "ok\tshadowed iterable name may move",
+            "ok\tnested fors over different arrays",
+            "reject\tpush into moved array",
+            "reject\tindex-assign into moved array",
+            "reject\tintermediate path after nested field move",
+            "reject\tpush into moved intermediate field",
+            "reject\twhile condition uses var the body moves",
+            "reject\twhile condition indexes var the body moves",
+            "reject\twhile condition uses field the body moves",
+            "reject\tfor iterable moved in body",
+            "reject\tfor iterable field move rejected by v2 rule first",
+            "reject\tfor iterable struct moved in body",
+            "reject\tfor iterable moved then reassigned in body",
+            "reject\tsecond move straight-line",
+            "reject\tpush into moved field",
+            "reject\tindex-assign into moved field"
+        ],
+        [
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let b: Bag = Bag { vals: [1], tag: \"x\" };\n"
+            + "  let v = move(b.vals);\n"
+            + "  println(b.tag);\n"
+            + "  println(v[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [1];\n"
+            + "  let b = move(a);\n"
+            + "  a = [9];\n"
+            + "  println(a[0]);\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let mut b: Bag = Bag { vals: [1], tag: \"x\" };\n"
+            + "  let v = move(b.vals);\n"
+            + "  b.vals = [9];\n"
+            + "  println(b.vals[0]);\n"
+            + "}\n",
+            "struct Inner {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "struct Outer {\n"
+            + "  inner: Inner;\n"
+            + "  n: int;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let mut o: Outer = Outer { inner: Inner { vals: [1], tag: \"x\" }, n: 1 };\n"
+            + "  let f = move(o.inner.vals);\n"
+            + "  o.inner = Inner { vals: [7], tag: \"y\" };\n"
+            + "  println(o.inner.vals[0]);\n"
+            + "  println(o.inner.tag);\n"
+            + "}\n",
+            "struct Inner {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "struct Outer {\n"
+            + "  inner: Inner;\n"
+            + "  n: int;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let mut o: Outer = Outer { inner: Inner { vals: [1], tag: \"x\" }, n: 1 };\n"
+            + "  let f = move(o.inner.vals);\n"
+            + "  println(o.inner.tag);\n"
+            + "  println(o.n);\n"
+            + "  println(f[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1, 2];\n"
+            + "  let mut i = 0;\n"
+            + "  while i < len(a) {\n"
+            + "    println(a[i]);\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [5];\n"
+            + "  let mut i = 0;\n"
+            + "  while i < len(a) {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "    a = [0];\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "  println(\"done\");\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let b: Bag = Bag { vals: [1, 2], tag: \"x\" };\n"
+            + "  for x in b.vals {\n"
+            + "    println(x);\n"
+            + "  }\n"
+            + "  println(b.tag);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1, 2];\n"
+            + "  for x in a {\n"
+            + "    let tmp = [5];\n"
+            + "    let e = move(tmp);\n"
+            + "    println(e[0] + x);\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1, 2];\n"
+            + "  for x in a {\n"
+            + "    let a = [9, 8];\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "    println(x);\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1, 2];\n"
+            + "  let c = [3];\n"
+            + "  for x in a {\n"
+            + "    for y in c {\n"
+            + "      println(x + y);\n"
+            + "    }\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [1, 2];\n"
+            + "  let b = move(a);\n"
+            + "  push(a, 3);\n"
+            + "  println(b[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [1, 2];\n"
+            + "  let b = move(a);\n"
+            + "  a[0] = 9;\n"
+            + "  println(b[0]);\n"
+            + "}\n",
+            "struct Inner {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "struct Outer {\n"
+            + "  inner: Inner;\n"
+            + "  n: int;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let mut o: Outer = Outer { inner: Inner { vals: [1], tag: \"x\" }, n: 1 };\n"
+            + "  let f = move(o.inner.vals);\n"
+            + "  let x = o.inner;\n"
+            + "  println(x.tag);\n"
+            + "}\n",
+            "struct Inner {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "struct Outer {\n"
+            + "  inner: Inner;\n"
+            + "  n: int;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let mut o: Outer = Outer { inner: Inner { vals: [1], tag: \"x\" }, n: 1 };\n"
+            + "  let q = move(o.inner);\n"
+            + "  push(o.inner.vals, 2);\n"
+            + "  println(q.tag);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [1, 2];\n"
+            + "  let mut i = 0;\n"
+            + "  while i < len(a) {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [1, 2];\n"
+            + "  let mut i = 0;\n"
+            + "  while a[0] > 0 {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "    i = i + 1;\n"
+            + "    if i > 1 {\n"
+            + "      a = [0];\n"
+            + "    }\n"
+            + "  }\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let mut b: Bag = Bag { vals: [1, 2], tag: \"x\" };\n"
+            + "  let mut i = 0;\n"
+            + "  while b.vals[0] > 0 {\n"
+            + "    let c = move(b);\n"
+            + "    println(c.tag);\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1, 2];\n"
+            + "  for x in a {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "  }\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let b: Bag = Bag { vals: [1, 2], tag: \"x\" };\n"
+            + "  for x in b.vals {\n"
+            + "    let v = move(b.vals);\n"
+            + "    println(v[0]);\n"
+            + "  }\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let b: Bag = Bag { vals: [1, 2], tag: \"x\" };\n"
+            + "  for x in b.vals {\n"
+            + "    let c = move(b);\n"
+            + "    println(c.tag);\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [1, 2];\n"
+            + "  for x in a {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "    a = [9];\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  let b = move(a);\n"
+            + "  let c = move(a);\n"
+            + "  println(b[0]);\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let mut b: Bag = Bag { vals: [1], tag: \"x\" };\n"
+            + "  let v = move(b.vals);\n"
+            + "  push(b.vals, 2);\n"
+            + "  println(v[0]);\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let mut b: Bag = Bag { vals: [1], tag: \"x\" };\n"
+            + "  let v = move(b.vals);\n"
+            + "  b.vals[0] = 9;\n"
+            + "  println(v[0]);\n"
+            + "}\n"
+        ],
+        [
+            "x\n"
+            + "1\n",
+            "9\n",
+            "9\n",
+            "7\n"
+            + "y\n",
+            "x\n"
+            + "1\n"
+            + "1\n",
+            "1\n"
+            + "2\n",
+            "5\n"
+            + "done\n",
+            "1\n"
+            + "2\n"
+            + "x\n",
+            "6\n"
+            + "7\n",
+            "9\n"
+            + "1\n"
+            + "9\n"
+            + "2\n",
+            "4\n"
+            + "5\n",
+            "use of moved value 'a'",
+            "use of moved value 'a'",
+            "with moved field 'o.inner.vals'",
+            "use of moved value 'o.inner'",
+            "use of moved value 'a'",
+            "use of moved value 'a'",
+            "use of moved value 'b'",
+            "it is the iterable of an enclosing for loop",
+            "move of a field inside a branch or loop is not supported in v2",
+            "it is the iterable of an enclosing for loop",
+            "it is the iterable of an enclosing for loop",
+            "use of moved value 'a'",
+            "use of moved value 'b.vals'",
+            "use of moved value 'b.vals'"
+        ],
+        "examples/useaftermove_demo.fg|MTSEP|examples/useaftermove_demo.fg|MTSEP|use-after-move demo runs|MTSEP|use-after-move demo results|MTSEP|");
+}
+
+fn main() -> int {
+    if test_useaftermove_v1() { return 0; }
+    return 1;
+}

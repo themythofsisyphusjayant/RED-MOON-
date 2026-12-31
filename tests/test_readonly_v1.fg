@@ -1,0 +1,135 @@
+// Top-500 #13: readonly collection views v1 (tests/test_readonly_v1.fg).
+//
+// `readonly [T]` is a handle through which an array can be read
+// (index, len, iteration) but not written (no push, no index
+// assignment). A mutable array coerces to a readonly view of the
+// same array kind; a view never coerces back, and kinds never
+// mix. Views are shallow: the underlying buffer is shared.
+//
+// Converted from tests/test_readonly_v1.py (166 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_readonly_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_readonly_v1() -> bool {
+    return mt_run_bespoke22(
+        "readonly_v1", 5, "",
+        "\n"
+        + "struct Bag { items: readonly [int]; }\n"
+        + "fn sum_view(v: readonly [int]) -> int {\n"
+        + "  let mut s: int = 0;\n"
+        + "  for x in v {\n"
+        + "    s = s + x;\n"
+        + "  }\n"
+        + "  return s;\n"
+        + "}\n"
+        + "fn first(v: readonly [int]) -> int {\n"
+        + "  return v[0];\n"
+        + "}\n"
+        + "fn sum_sized(v: readonly [int; 3]) -> int {\n"
+        + "  return v[0] + v[1] + v[2];\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  let mut a: [int] = [1, 2, 3];\n"
+        + "  println(sum_view(a));\n"
+        + "  println(first(a));\n"
+        + "  let v: readonly [int] = a;\n"
+        + "  println(v[1]);\n"
+        + "  println(len(v));\n"
+        + "  println(sum_view(v));\n"
+        + "  println(first(v));\n"
+        + "  a[0] = 10;\n"
+        + "  println(v[0]);\n"
+        + "  let s: [int; 3] = [4, 5, 6];\n"
+        + "  println(sum_sized(s));\n"
+        + "  let sv: readonly [int; 3] = s;\n"
+        + "  println(sv[2]);\n"
+        + "  let b: Bag = Bag { items: a };\n"
+        + "  println(b.items[0]);\n"
+        + "  println(sum_view(b.items));\n"
+        + "}\n",
+        "6\n"
+        + "1\n"
+        + "2\n"
+        + "3\n"
+        + "6\n"
+        + "1\n"
+        + "10\n"
+        + "15\n"
+        + "6\n"
+        + "10\n"
+        + "15\n",
+        [
+            "reject\tpush through a view",
+            "reject\tindex assignment through a view",
+            "reject\tview back to mutable",
+            "reject\tsized into dynamic view",
+            "reject\tdynamic into sized view",
+            "reject\treadonly of a non-array",
+            "reject\tnested readonly"
+        ],
+        [
+            "fn main() {\n"
+            + "  let a: [int] = [1, 2];\n"
+            + "  let v: readonly [int] = a;\n"
+            + "  push(v, 3);\n"
+            + "  println(1);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a: [int] = [1, 2];\n"
+            + "  let v: readonly [int] = a;\n"
+            + "  v[0] = 9;\n"
+            + "  println(1);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a: [int] = [1, 2];\n"
+            + "  let v: readonly [int] = a;\n"
+            + "  let b: [int] = v;\n"
+            + "  println(b[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let s: [int; 3] = [1, 2, 3];\n"
+            + "  let v: readonly [int] = s;\n"
+            + "  println(v[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a: [int] = [1, 2, 3];\n"
+            + "  let v: readonly [int; 3] = a;\n"
+            + "  println(v[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let x: readonly int = 5;\n"
+            + "  println(x);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a: [int] = [1];\n"
+            + "  let v: readonly readonly [int] = a;\n"
+            + "  println(v[0]);\n"
+            + "}\n"
+        ],
+        [
+            "cannot push to a readonly view",
+            "cannot assign through a readonly view",
+            "declared [int] but initialised with readonly [int]",
+            "declared readonly [int] but initialised with [int; 3]",
+            "declared readonly [int; 3] but initialised with [int]",
+            "readonly only applies to array, struct, tuple and enum types",
+            "readonly cannot be nested"
+        ],
+        "fn main() {\n"
+        + "  let a: [int] = [1, 2];\n"
+        + "  let v: readonly [int] = a;\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_readonly_v1() { return 0; }
+    return 1;
+}

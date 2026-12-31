@@ -1,0 +1,227 @@
+// Top-500 #27 v2: branch/loop moves + field moves
+// (tests/test_move_branch_field.fg). A move in a branch
+// or loop is a runtime-flagged transfer: the branch may
+// not run (so the source must still free), and a loop
+// may run twice (so a second move fails at runtime
+// instead of transferring a freed buffer). After a
+// conditional move the source counts as moved, so a
+// later use is a checker error until reassignment
+// revives it. A field move transfers one struct field;
+// sibling fields stay usable, the whole struct and the
+// moved field do not, and assigning the field revives
+// it. Field moves in branches/loops and moves of
+// for-loop variables are rejected (named limits).
+// Native-only; big32 and WASM reject move programs.
+//
+// Converted from tests/test_move_branch_field.py (161 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_move_branch_field.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_move_branch_field() -> bool {
+    return mt_run_bespoke22(
+        "move_branch_field", 6, "",
+        "",
+        "1\n"
+        + "3\n"
+        + "9\n"
+        + "8\n"
+        + "5\n"
+        + "hi\n",
+        [
+            "ok\tbranch taken",
+            "ok\tbranch not taken",
+            "ok\tboth branches move",
+            "ok\tloop once",
+            "ok\tloop break after move",
+            "ok\tstr branch revive",
+            "ok\tfield move",
+            "reject\tuse after conditional move",
+            "reject\tmoved field reuse",
+            "reject\twhole struct after field move",
+            "reject\tfield move in branch",
+            "reject\tfield move in loop",
+            "reject\tfor-loop variable move",
+            "reject\tmove of literal"
+        ],
+        [
+            "fn main() {\n"
+            + "  let mut a = [1, 2, 3];\n"
+            + "  if true {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "  }\n"
+            + "  a = [9];\n"
+            + "  println(a[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut a = [1, 2, 3];\n"
+            + "  if false {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "  } else {\n"
+            + "    println(a[0]);\n"
+            + "  }\n"
+            + "  a = [5];\n"
+            + "  println(a[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1, 2];\n"
+            + "  if false {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "  } else {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[1]);\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [7, 8];\n"
+            + "  let mut i = 0;\n"
+            + "  while i < 1 {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[1]);\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [7, 8];\n"
+            + "  let mut i = 0;\n"
+            + "  while i < 5 {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "    break;\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let mut s = \"hello\";\n"
+            + "  if false {\n"
+            + "    let t = move(s);\n"
+            + "    println(t);\n"
+            + "  } else {\n"
+            + "    println(s);\n"
+            + "  }\n"
+            + "  s = \"bye\";\n"
+            + "  println(s);\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let mut b: Bag = Bag { vals: [1, 2, 3], tag: \"hi\" };\n"
+            + "  let v = move(b.vals);\n"
+            + "  println(v[2]);\n"
+            + "  println(b.tag);\n"
+            + "  b.vals = [9];\n"
+            + "  println(b.vals[0]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  if true {\n"
+            + "    let b = move(a);\n"
+            + "    println(b[0]);\n"
+            + "  }\n"
+            + "  println(a[0]);\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let b: Bag = Bag { vals: [1], tag: \"x\" };\n"
+            + "  let v = move(b.vals);\n"
+            + "  println(b.vals[0]);\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let b: Bag = Bag { vals: [1], tag: \"x\" };\n"
+            + "  let v = move(b.vals);\n"
+            + "  println(b);\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let b: Bag = Bag { vals: [1], tag: \"x\" };\n"
+            + "  if true {\n"
+            + "    let v = move(b.vals);\n"
+            + "    println(v[0]);\n"
+            + "  }\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "  vals: [int];\n"
+            + "  tag: str;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let b: Bag = Bag { vals: [1], tag: \"x\" };\n"
+            + "  let mut i = 0;\n"
+            + "  while i < 1 {\n"
+            + "    let v = move(b.vals);\n"
+            + "    println(v[0]);\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let xs = [[1], [2]];\n"
+            + "  for x in xs {\n"
+            + "    let y = move(x);\n"
+            + "    println(y[0]);\n"
+            + "  }\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let b = move([1, 2]);\n"
+            + "}\n"
+        ],
+        [
+            "1\n"
+            + "9\n",
+            "1\n"
+            + "5\n",
+            "2\n",
+            "8\n",
+            "7\n",
+            "hello\n"
+            + "bye\n",
+            "3\n"
+            + "hi\n"
+            + "9\n",
+            "use of moved value 'a'",
+            "use of moved value 'b.vals'",
+            "with moved field 'b.vals'",
+            "move of a field inside a branch or loop is not supported in v2",
+            "move of a field inside a branch or loop is not supported in v2",
+            "move of a for-loop variable is not supported in v2",
+            "move needs a variable or field"
+        ],
+        "examples/move_branch_demo.fg|MTSEP|examples/move_branch_demo.fg|MTSEP|branch demo runs|MTSEP|branch demo results|MTSEP|fn main() {\n"
+        + "  let a = [7, 8];\n"
+        + "  let mut i = 0;\n"
+        + "  while i < 2 {\n"
+        + "    let b = move(a);\n"
+        + "    println(b[0]);\n"
+        + "    i = i + 1;\n"
+        + "  }\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_move_branch_field() { return 0; }
+    return 1;
+}

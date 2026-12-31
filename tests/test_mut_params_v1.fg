@@ -1,0 +1,107 @@
+// Explicit mut parameters (external reviewer fix, 28 Dec 2026).
+//
+// A plain array parameter binds as a readonly view inside the
+// callee; `mut xs: [int]` declares write-through in the
+// signature. Aliasing, push, nested element writes, returning
+// the parameter, annotated aliases and struct-field stores
+// cannot launder a readonly parameter back to mutable.
+// copy_arr (stdlib copy.fg) is the copy-then-change pattern.
+//
+// Converted from tests/test_mut_params_v1.py (148 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_mut_params_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_mut_params_v1() -> bool {
+    return mt_run_bespoke22(
+        "mut_params_v1", 4, "",
+        "\n"
+        + "import \"copy.fg\";\n"
+        + "fn poke(mut xs: [int]) -> int {\n"
+        + "    xs[0] = 99;\n"
+        + "    return xs[0];\n"
+        + "}\n"
+        + "fn total(xs: [int]) -> int {\n"
+        + "    let mut t: int = 0;\n"
+        + "    for x in xs {\n"
+        + "        t = t + x;\n"
+        + "    }\n"
+        + "    return t;\n"
+        + "}\n"
+        + "fn bumped(xs: [int]) -> [int] {\n"
+        + "    let mut out: [int] = copy_arr(xs);\n"
+        + "    out[0] = out[0] + 1;\n"
+        + "    return out;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let mut a: [int] = [1, 2, 3];\n"
+        + "    println(total(a));\n"
+        + "    println(bumped(a)[0]);\n"
+        + "    println(a[0]);\n"
+        + "    println(poke(a));\n"
+        + "    println(a[0]);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "6\n"
+        + "2\n"
+        + "1\n"
+        + "99\n"
+        + "99\n",
+        [
+            "reject\tindex write through non-mut param",
+            "reject\talias write through non-mut param",
+            "reject\tpush through non-mut param",
+            "reject\tnested write through non-mut param",
+            "reject\treadonly param passed to mut param",
+            "reject\treturning non-mut param as mutable",
+            "reject\tannotated alias laundering",
+            "reject\tstruct field store laundering",
+            "reject\tmut on a scalar parameter"
+        ],
+        [
+            "fn f(xs: [int]) -> int { xs[0] = 9; return xs[0]; }\n"
+            + "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+            "fn f(xs: [int]) -> int { let mut ys = xs; ys[0] = 9; return ys[0]; }\n"
+            + "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+            "fn f(xs: [int]) -> int { push(xs, 9); return len(xs); }\n"
+            + "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+            "fn f(xs: [[int]]) -> int { xs[0][0] = 9; return xs[0][0]; }\n"
+            + "fn main() -> int { let mut a: [[int]] = [[1]]; return f(a); }\n",
+            "fn poke(mut xs: [int]) -> int { xs[0] = 9; return xs[0]; }\n"
+            + "fn f(ys: [int]) -> int { return poke(ys); }\n"
+            + "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+            "fn f(xs: [int]) -> [int] { return xs; }\n"
+            + "fn main() -> int { let mut a: [int] = [1]; return f(a)[0]; }\n",
+            "fn f(xs: [int]) -> int { let mut ys: [int] = xs; ys[0] = 9; return ys[0]; }\n"
+            + "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+            "struct Bag { xs: [int]; }\n"
+            + "fn f(xs: [int]) -> Bag { return Bag { xs: xs }; }\n"
+            + "fn main() -> int { let mut a: [int] = [1]; return f(a).xs[0]; }\n",
+            "fn f(mut x: int) -> int { return x; }\n"
+            + "fn main() -> int { return f(1); }\n"
+        ],
+        [
+            "cannot assign through a readonly view",
+            "cannot assign through a readonly view",
+            "cannot push to a readonly view",
+            "cannot assign through a readonly view",
+            "must be mut [int], got readonly [int]",
+            "return type is readonly [int]",
+            "initialised with readonly [int]",
+            "got readonly [int]",
+            "is not a value type"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_mut_params_v1() { return 0; }
+    return 1;
+}

@@ -8,6 +8,52 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe
+  rc/weak/lifetime/move/drop/chelp-fix/mut-params/readonly/move-branch-field/use-after-move
+  bespoke test files are now Qasida-only (batch 22):
+  10 more tests (rc_v1, demo, 2 rejections, fmt
+  stdlib; weak_v1, demo, 3 rejections, fmt demo;
+  lifetime_v1, demo, overflow, fmt stdlib; move_v1,
+  demo, 4 rejections, fmt demo; drop_v1, demo,
+  checker cases, freestanding/big32/wasm rejections,
+  fmt; chelp_fix, 6 write_bytes programs
+  run/results/fmt/after-fmt; mut_params_v1, program
+  run, 9 rejections, fmt keeps mut spelling;
+  readonly_v1, build/results, 7 rejections, fmt
+  formatted-still-runs, big32/wasm rejections;
+  move_branch_field, demo, 7 OK and 7 reject cases,
+  second loop move, backend rejections, fmt; and
+  useaftermove_v1, demo, 11 OK and 14 reject cases,
+  backend rejections, fmt) move from
+  `tests/test_<name>.py` (1,289 Python lines,
+  deleted, no launcher) to `tests/test_<name>.fg`
+  data files (1,297 lines) run by the shared Qasida
+  harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`
+  gains `mt_run_bespoke22`, +193 lines). None of the
+  ten is named directly in CI. These are the next
+  safe files outside the compiler-core, safety,
+  performance, and effects-semantics test files, and
+  outside the files needing the external big32 model
+  unconditionally. Rechecked at this head and left
+  failing, not converted: pin_v1 (pin of a
+  parameter). Left from earlier batches, not
+  converted: tour_snippets, wave2_steals, read_line,
+  library_day_20261222, errcode_v1, ai_formats_v1,
+  tool_cache, variadic_v1, extension_v1,
+  operator_overload_v1, blood_steals_v1,
+  struct_embedding_v1, top500_syntax, inline_asm_v1,
+  tailcall_v1, async_batch_v1, systems_batch_y_v1,
+  runtime_c_v1, crashdump_v1, stackusage_v1,
+  user_tests_speed_v1, noheap_freestanding_v1 and
+  counterexamples_v1 (failing Python originals);
+  cow_v1 is left for its safety/refcount slice. 139
+  checks: the Python originals all PASS at the base
+  head, the converted tests PASS run directly and
+  through the selective runner in 3 partitions
+  (`ulimit -s 65536`). 75 `tests/test_*.py` files
+  remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 - Capability row in fn types: a callback parameter can
   declare `fn(int) -> int capabilities {}` (or
   `capabilities { console }`, clause order capabilities,

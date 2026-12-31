@@ -1,0 +1,83 @@
+// Top-500 #33: destructor hooks v1 (tests/test_drop_v1.fg).
+// A struct method named `drop` runs automatically when an
+// owned binding of that struct dies: block end, function
+// end, return path, break — every site funnels through
+// _emit_free_one, and the hook fires before the free so
+// drop still sees live fields. The hook passes an
+// independently owned copy (the call-arg pattern), and
+// the drop method's own receiver parameter never hooks
+// (otherwise drop would call itself forever — caught by
+// the first demo run, which printed forever until killed).
+// Native-only in v1; big32/WASM/freestanding reject.
+//
+// Converted from tests/test_drop_v1.py (137 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_drop_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_drop_v1() -> bool {
+    return mt_run_bespoke22(
+        "drop_v1", 2, "",
+        "struct Guard {\n"
+        + "  id: int;\n"
+        + "}\n"
+        + "impl Guard {\n"
+        + "  fn drop(g: Guard) {\n"
+        + "  }\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  let g = Guard { id: 1 };\n"
+        + "}\n",
+        "before\n"
+        + "inside\n"
+        + "dropped\n"
+        + "7\n"
+        + "after\n"
+        + "bag inside\n"
+        + "3\n"
+        + "done\n",
+        [
+            "check\tdrop extra param",
+            "check\tdrop non-void"
+        ],
+        [
+            "struct Guard {\n"
+            + "  id: int;\n"
+            + "}\n"
+            + "impl Guard {\n"
+            + "  fn drop(g: Guard, x: int) {\n"
+            + "  }\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let g = Guard { id: 1 };\n"
+            + "}\n",
+            "struct Guard {\n"
+            + "  id: int;\n"
+            + "}\n"
+            + "impl Guard {\n"
+            + "  fn drop(g: Guard) -> int {\n"
+            + "    return 1;\n"
+            + "  }\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let g = Guard { id: 1 };\n"
+            + "}\n"
+        ],
+        [
+            "drop must take only its struct as receiver",
+            "drop must return void"
+        ],
+        "examples/drop_demo.fg|MTSEP|examples/drop_demo.fg|MTSEP|drop demo runs|MTSEP|drop results");
+}
+
+fn main() -> int {
+    if test_drop_v1() { return 0; }
+    return 1;
+}

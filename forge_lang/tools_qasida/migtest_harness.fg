@@ -9785,3 +9785,196 @@ fn mt_run_bespoke21(tag: str, mode: int, title: str, prog: str, expected: str, n
     }
     return mt_finish18(ctx, 0, 2);
 }
+
+// Batch 22: rc/weak/lifetime/move/drop/chelp-fix/
+// mut-params/readonly/move-branch-field/use-after-move
+// bespoke test files. One mode per file shape,
+// preserving each file's checks as written.
+
+fn mt_demo22(mut ctx0: MtCtx, abs_root: str, demo_rel: str, runs_name: str, results_name: str, expected: str, timeout_secs: int) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let demo: str = abs_root + "/" + demo_rel;
+    let r: MtRes = mt_forge12(ctx, "", "", ["run", demo], "", timeout_secs);
+    ctx = mt_check18(ctx, 1, runs_name, runs_name, r.rc == 0, mt_last_line(r.err));
+    if r.rc == 0 {
+        ctx = mt_check18(ctx, 1, results_name, results_name, r.out == expected, mt_py_repr(r.out));
+    }
+    return ctx;
+}
+
+fn mt_fmt22(mut ctx0: MtCtx, abs_root: str, fmt_rel: str, timeout_secs: int) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let fmt: str = abs_root + "/" + fmt_rel;
+    let rf: MtRes = mt_forge12(ctx, "", "", ["fmt", fmt], "", timeout_secs);
+    ctx = mt_check18(ctx, 1, "fmt runs", "fmt runs", rf.rc == 0, mt_trim(rf.err));
+    if rf.rc == 0 {
+        let rf2: MtRes = mt_forge12(ctx, "", "", ["fmt", "--check", fmt], "", timeout_secs);
+        ctx = mt_check18(ctx, 1, "fmt idempotent", "fmt idempotent", rf2.rc == 0, mt_trim(rf2.err));
+    }
+    return ctx;
+}
+
+fn mt_cases22(mut ctx0: MtCtx, scratch_abs: str, names: [str], progs: [str], expecteds: [str], timeout_secs: int) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let path: str = scratch_abs + "/c.fg";
+    let mut i: int = 0;
+    while i < len(names) {
+        let parts: [str] = split(names[i], "\t");
+        let _w: bool = write_file(path, progs[i]);
+        if parts[0] == "ok" {
+            let r: MtRes = mt_forge12(ctx, "", "", ["run", path], "", timeout_secs);
+            ctx = mt_check18(ctx, 1, parts[1] + " runs", parts[1], r.rc == 0 && r.out == expecteds[i], mt_py_repr(r.out) + mt_last_line(r.err));
+        } else if parts[0] == "check" {
+            let r2: MtRes = mt_forge12(ctx, "", "", ["check", path], "", timeout_secs);
+            ctx = mt_check18(ctx, 1, parts[1], parts[1], r2.rc != 0 && mt_contains(r2.out + r2.err, expecteds[i]), mt_tail(r2.out + r2.err, 200));
+        } else {
+            let r3: MtRes = mt_forge12(ctx, "", "", ["run", path], "", timeout_secs);
+            ctx = mt_check18(ctx, 1, parts[1] + " rejected", parts[1], r3.rc != 0 && mt_contains(r3.err + r3.out, expecteds[i]), mt_last_line(r3.err));
+        }
+        i = i + 1;
+    }
+    return ctx;
+}
+
+fn mt_run_bespoke22(tag: str, mode: int, title: str, prog: str, expected: str, names: [str], progs: [str], expecteds: [str], extra: str) -> bool {
+    let env: [str] = mt_daily_env(tag);
+    let scratch_name: str = ".migtest-" + tag + "-" + mt_itoa(clock_micros());
+    let scratch: str = env[0] + "/tests/" + scratch_name;
+    let _mk: int = run_command_argv("mkdir", ["-p", scratch]);
+    let mut ctx: MtCtx = MtCtx { root: env[0], python: env[1], scratch: scratch, failures: [] };
+    let abs_root: str = mt_abs_root(ctx);
+    let scratch_abs: str = abs_root + "/tests/" + scratch_name;
+    let f: [str] = split(extra, "|MTSEP|");
+    if mode == 0 {
+        ctx = mt_demo22(ctx, abs_root, f[0], f[2], f[3], expected, 0);
+        ctx = mt_cases22(ctx, scratch_abs, names, progs, expecteds, 0);
+        ctx = mt_fmt22(ctx, abs_root, f[1], 0);
+        return mt_finish18(ctx, 0, 2);
+    }
+    if mode == 1 {
+        ctx = mt_demo22(ctx, abs_root, f[0], f[2], f[3], expected, 0);
+        let opath1: str = scratch_abs + "/o.fg";
+        let _wo1: bool = write_file(opath1, prog);
+        let ro1: MtRes = mt_forge12(ctx, "", "", ["run", opath1], "", 0);
+        ctx = mt_check18(ctx, 1, "overflow runs", "overflow runs", ro1.rc == 0, mt_last_line(ro1.err));
+        if ro1.rc == 0 {
+            ctx = mt_check18(ctx, 1, "overflow results", "overflow results", ro1.out == f[4], mt_py_repr(ro1.out));
+        }
+        ctx = mt_fmt22(ctx, abs_root, f[1], 0);
+        return mt_finish18(ctx, 0, 2);
+    }
+    if mode == 2 {
+        ctx = mt_demo22(ctx, abs_root, f[0], f[2], f[3], expected, 30);
+        ctx = mt_cases22(ctx, scratch_abs, names, progs, expecteds, 30);
+        let fpath2: str = scratch_abs + "/f.fg";
+        let _wf2: bool = write_file(fpath2, prog);
+        let rf2: MtRes = mt_forge12(ctx, "", "", ["check", "--freestanding", fpath2], "", 30);
+        ctx = mt_check18(ctx, 1, "freestanding rejects drop", "freestanding rejects drop", rf2.rc != 0 && mt_contains(rf2.out + rf2.err, "drop is not supported in freestanding v1"), mt_tail(rf2.out + rf2.err, 200));
+        let demo2: str = abs_root + "/" + f[0];
+        let rb2: MtRes = mt_forge12(ctx, "", "", ["build", "--target", "big32", demo2], "", 30);
+        ctx = mt_check18(ctx, 1, "big32 rejects drop", "big32 rejects drop", rb2.rc != 0 && mt_contains(rb2.out + rb2.err, "big32: drop is not supported in v1"), mt_tail(rb2.out + rb2.err, 200));
+        let rw2: MtRes = mt_forge12(ctx, "", "", ["emit-wasm", "-o", scratch_abs + "/d.wasm", demo2], "", 30);
+        ctx = mt_check18(ctx, 1, "wasm rejects drop", "wasm rejects drop", rw2.rc != 0 && mt_contains(rw2.out + rw2.err, "wasm: drop is not supported in v1"), mt_tail(rw2.out + rw2.err, 200));
+        ctx = mt_fmt22(ctx, abs_root, f[1], 30);
+        return mt_finish18(ctx, 0, 2);
+    }
+    if mode == 3 {
+        let mut i3: int = 0;
+        while i3 < len(names) {
+            let path3: str = scratch_abs + "/" + names[i3] + ".fg";
+            let _w3: bool = write_file(path3, progs[i3]);
+            let r3: MtRes = mt_forge12(ctx, "", "", ["run", path3], "", 30);
+            ctx = mt_check18(ctx, 1, names[i3] + " runs", names[i3] + " runs", r3.rc == 0, mt_last_line(r3.err));
+            if r3.rc == 0 {
+                ctx = mt_check18(ctx, 1, names[i3] + " results", names[i3] + " results", r3.out == expecteds[i3], mt_py_repr(r3.out));
+                if r3.out == expecteds[i3] {
+                    let rf3: MtRes = mt_forge12(ctx, "", "", ["fmt", path3], "", 30);
+                    ctx = mt_check18(ctx, 1, names[i3] + " fmt", names[i3] + " fmt", rf3.rc == 0, mt_last_line(rf3.err));
+                    if rf3.rc == 0 {
+                        let ra3: MtRes = mt_forge12(ctx, "", "", ["run", path3], "", 30);
+                        ctx = mt_check18(ctx, 1, names[i3] + " after fmt", names[i3] + " after fmt", ra3.out == expecteds[i3], mt_py_repr(ra3.out));
+                    }
+                }
+            }
+            i3 = i3 + 1;
+        }
+        return mt_finish18(ctx, 0, 2);
+    }
+    if mode == 4 {
+        let src4: str = scratch_abs + "/m.fg";
+        let _w4: bool = write_file(src4, prog);
+        let r4: MtRes = mt_forge12(ctx, "", "", ["run", src4], "", 0);
+        ctx = mt_check18(ctx, 1, "mut program runs", "mut program runs", r4.rc == 0 && r4.out == expected, mt_py_repr(r4.out) + mt_tail(mt_trim(r4.err), 200));
+        ctx = mt_cases22(ctx, scratch_abs, names, progs, expecteds, 0);
+        let fmt4: str = scratch_abs + "/f.fg";
+        let _wf4: bool = write_file(fmt4, prog);
+        let rf4: MtRes = mt_forge12(ctx, "", "", ["fmt", fmt4], "", 0);
+        ctx = mt_check18(ctx, 1, "fmt runs", "fmt runs", rf4.rc == 0, mt_trim(rf4.err));
+        if rf4.rc == 0 {
+            let rf4b: MtRes = mt_forge12(ctx, "", "", ["fmt", "--check", fmt4], "", 0);
+            ctx = mt_check18(ctx, 1, "fmt idempotent", "fmt idempotent", rf4b.rc == 0, mt_trim(rf4b.err));
+            let body4: str = read_file(fmt4);
+            ctx = mt_check18(ctx, 1, "fmt keeps mut spelling", "fmt keeps mut spelling", mt_contains(body4, "mut xs: [int]"), "");
+        }
+        return mt_finish18(ctx, 0, 2);
+    }
+    if mode == 5 {
+        let src5: str = scratch_abs + "/r.fg";
+        let _w5: bool = write_file(src5, prog);
+        let exe5: str = scratch_abs + "/r";
+        let rb5: MtRes = mt_forge12(ctx, "", "", ["build", "-o", exe5, src5], "", 0);
+        ctx = mt_check18(ctx, 1, "readonly program builds", "readonly program builds", rb5.rc == 0, mt_last_line(rb5.err));
+        if rb5.rc == 0 {
+            let rr5: MtRes = mt_bin18(ctx, exe5, scratch_abs, 0);
+            ctx = mt_check18(ctx, 1, "readonly results", "readonly results", rr5.out == expected, mt_py_repr(rr5.out));
+        }
+        ctx = mt_cases22(ctx, scratch_abs, names, progs, expecteds, 0);
+        let fmt5: str = scratch_abs + "/f.fg";
+        let _wf5: bool = write_file(fmt5, prog);
+        let rf5: MtRes = mt_forge12(ctx, "", "", ["fmt", fmt5], "", 0);
+        ctx = mt_check18(ctx, 1, "fmt runs", "fmt runs", rf5.rc == 0, mt_trim(rf5.err));
+        if rf5.rc == 0 {
+            let rf5b: MtRes = mt_forge12(ctx, "", "", ["fmt", "--check", fmt5], "", 0);
+            ctx = mt_check18(ctx, 1, "fmt idempotent", "fmt idempotent", rf5b.rc == 0, mt_trim(rf5b.err));
+            if rf5b.rc == 0 {
+                let fexe5: str = scratch_abs + "/f";
+                let rbf5: MtRes = mt_forge12(ctx, "", "", ["build", "-o", fexe5, fmt5], "", 0);
+                if rbf5.rc == 0 {
+                    let rr5b: MtRes = mt_bin18(ctx, fexe5, scratch_abs, 0);
+                    ctx = mt_check18(ctx, 1, "formatted program still runs", "formatted program still runs", rr5b.out == expected, mt_py_repr(rr5b.out));
+                } else {
+                    ctx = mt_check18(ctx, 1, "formatted program still runs", "formatted program still runs", false, mt_trim(rbf5.err));
+                }
+            }
+        }
+        let bsrc5: str = scratch_abs + "/bk.fg";
+        let _wb5: bool = write_file(bsrc5, f[0]);
+        let rbb5: MtRes = mt_forge12(ctx, "", "", ["build", "--target", "big32", "--freestanding", "-o", scratch_abs + "/b", bsrc5], "", 0);
+        ctx = mt_check18(ctx, 1, "big32 rejects readonly", "big32 rejects readonly", rbb5.rc != 0 && mt_contains(rbb5.err + rbb5.out, "big32: readonly views are not supported"), mt_tail(mt_trim(rbb5.err), 120));
+        let rw5: MtRes = mt_forge12(ctx, "", "", ["emit-wasm", "-o", scratch_abs + "/w.wasm", bsrc5], "", 0);
+        ctx = mt_check18(ctx, 1, "wasm rejects readonly", "wasm rejects readonly", rw5.rc != 0 && mt_contains(rw5.err + rw5.out, "wasm: readonly views are not supported"), mt_tail(mt_trim(rw5.err), 120));
+        return mt_finish18(ctx, 0, 2);
+    }
+    if mode == 6 {
+        ctx = mt_demo22(ctx, abs_root, f[0], f[2], f[3], expected, 0);
+        ctx = mt_cases22(ctx, scratch_abs, names, progs, expecteds, 0);
+        if f[4] != "" {
+            let twice6: str = scratch_abs + "/twice.fg";
+            let _wt6: bool = write_file(twice6, f[4]);
+            let rt6: MtRes = mt_forge12(ctx, "", "", ["run", twice6], "", 0);
+            ctx = mt_check18(ctx, 1, "second loop move fails at runtime", "second loop move", rt6.rc != 0 && rt6.out == "7\n" && mt_contains(rt6.err, "use of moved value 'a'"), mt_py_repr(rt6.out) + mt_last_line(rt6.err));
+        }
+        let demo6: str = abs_root + "/" + f[0];
+        let cmds6: [str] = ["emit-big32", "emit-wasm"];
+        let frags6: [str] = ["big32: move is not supported", "wasm: move is not supported"];
+        let mut k6: int = 0;
+        while k6 < 2 {
+            let rk6: MtRes = mt_forge12(ctx, "", "", [cmds6[k6], demo6], "", 0);
+            ctx = mt_check18(ctx, 1, cmds6[k6] + " rejects move", cmds6[k6], rk6.rc != 0 && mt_contains(rk6.err + rk6.out, frags6[k6]), mt_last_line(rk6.err));
+            k6 = k6 + 1;
+        }
+        ctx = mt_fmt22(ctx, abs_root, f[1], 0);
+        return mt_finish18(ctx, 0, 2);
+    }
+    return mt_finish18(ctx, 0, 2);
+}

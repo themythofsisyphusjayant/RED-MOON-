@@ -1,0 +1,59 @@
+// Top-500 #26: weak references v1
+// (tests/test_weak_v1.fg). weak_new registers an [int]
+// array without gaining a holder; weak_upgrade returns
+// (alive, array) — the current array while any strong
+// holder lives (pushes and in-place writes visible),
+// (false, []) after the last strong holder's scope ends.
+// Native-only in v1; big32 and WASM reject weak programs.
+//
+// Converted from tests/test_weak_v1.py (83 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_weak_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_weak_v1() -> bool {
+    return mt_run_bespoke22(
+        "weak_v1", 0, "",
+        "",
+        "true\n"
+        + "9\n"
+        + "50\n"
+        + "false\n"
+        + "0\n",
+        [
+            "reject\tweak_new non-int-array",
+            "reject\tweak_new non-array",
+            "reject\tweak_upgrade non-int"
+        ],
+        [
+            "fn main() {\n"
+            + "  let a = [1.5];\n"
+            + "  let w = weak_new(a);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let w = weak_new(5);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a = [1];\n"
+            + "  let up = weak_upgrade(a);\n"
+            + "}\n"
+        ],
+        [
+            "weak_new() needs an [int] array",
+            "weak_new() needs an [int] array",
+            "weak_upgrade() takes a weak id"
+        ],
+        "examples/weak_demo.fg|MTSEP|examples/weak_demo.fg|MTSEP|weak demo runs|MTSEP|weak results");
+}
+
+fn main() -> int {
+    if test_weak_v1() { return 0; }
+    return 1;
+}
