@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-16)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-17)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -1762,6 +1762,170 @@ as the original cleaned them; the specs test
 names forge_lang/stdlib so the selective
 runner keeps the stdlib scope the Python
 original had.
+
+## Batch 17
+
+The next safe
+diagnostics/macros/png/proxy/pkg-remote/atomic-print/fstr/self-append/trait-defaults
+bespoke test files are now Qasida-only: 9
+more test files (2,466 Python lines) are
+deleted and replaced by
+`tests/test_<name>.fg` files (1,243 lines of
+data), run by the shared harness. No Python
+launcher remains for these tests, and no
+selective-runner change was needed (the
+harness is already a core file, so extending
+it invalidates cached selective passes as
+intended). 108 `tests/test_*.py` files
+remain.
+
+Converted: diagnostics_hint_quality (plain
+and JSON code/hint/suggested-edits for
+exclusivity E403, fails E504, needs E505,
+derive unknown/typo E506, and field
+unknown/typo/missing E205, --apply-fixes
+round-trips for
+fails/needs/derive-typo/field-typo, explain
+coverage for the five codes, 8
+classification edges, the fails non-variant
+hint, and 4 suggested-edit set-add/refusal
+cases); macros_modules_const (demo run/emit
+under both compilers with byte-identical
+emit and the folded-literal pin, 10 OK cases
+and 17 error cases under both compilers, fmt
+on the demo and its fixed point); pngdec2
+(fixture-list pin against pngdec2_test.fg,
+the 20 fixtures with exact stdout and RGBA
+byte-exact against PIL, the inflate demo,
+the photo demo with RGBA byte-exact, and the
+backward-compat pngdec demo, each under both
+compilers); proxy_connect (direct, via
+CONNECT proxy with the logged target,
+no_proxy bypass with an empty log, 403
+refusal, proxy auth, non-http scheme
+ignored); pkg_remote (hashing-server
+add-remote with byte-identical vendoring,
+lock and verify, tamper refusal vendoring
+nothing, hashless server warning but
+proceeding, file:// and ftp:// scheme
+refusals, token over non-localhost http
+refused with no request recorded, token over
+localhost http allowed with warning and
+landing, FORGE_REGISTRY_TOKEN default, 8
+flag-value usage errors, serve --host
+127.0.0.2 answering only there and
+FORGE_REGISTRY_HOST honored, static registry
+generation/add-static/tamper refusal,
+shipped registry-static hashes over 30
+files); atomic_print (--python emit of
+scope_demo is one combined-format printf
+with no per-arg printf, fast build, 50 runs
+producing only whole lines); fstr (the C
+driver against forge_lang/runtime/fstr.h
+compiled -Wall -Wextra -Wpedantic under
+ASan+UBSan and at -O3,
+SSO/NUL/borrowed-slice/self-append/1M-byte
+and 1M-SSO asserts, final PASS line printed
+from the -O3 run); str_self_append (hosted
+and QASIDA_COMPILER=python builds with exact
+output, Python emit carrying
+forge_str_append_inplace); and
+trait_defaults (main, demo,
+ambiguity-resolved, and multi-file extension
+programs run/emit under both compilers with
+byte-identical emit, the Struct__method
+specialisation pin, extension duplicating a
+default rejected, 7 rejection cases under
+both compilers, big32/wasm named rejections
+under both compilers, fmt --check and fmt
+fixed point on the demo). These are the next
+safe files outside the compiler-core,
+safety, performance, and effects-semantics
+test files, which are left for their own
+slices, and outside the files needing the
+external big32 model. Rechecked at this
+head: cow_v1's Python original passes again,
+so it converts in its safety/refcount slice;
+tour_snippets (snippet 5 push to a readonly
+view), wave2_steals (hosted sc_scope_sum
+fails-row argument type), read_line
+(long-line split 9000/0, want 8191/809),
+library_day_20261222 (complexity ratchet),
+errcode_v1 (4 emit-big32/emit-wasm
+try_read_file reject checks), and
+ai_formats_v1 (read-only mmap_set assert)
+still fail in their Python originals, so
+they are left failing, not converted;
+tool_cache remains left from earlier
+batches.
+
+The harness gains `mt_run_bespoke17` (+1,327
+lines with its helpers), one mode per file
+shape, preserving each file's checks as
+written rather than strengthening them to a
+common template. Check names, order, failure
+counts, and the final 38/38 PASS / ALL PASS
+(92 checks) / failure(s) / PROXY TEST PASSED
+/ ALL PASS / fstr PASS / ALL PASS lines
+match the originals.
+
+300 checks across the batch. Verified: all 9
+converted tests PASS through the selective
+runner (3 partitions, separate caches,
+`ulimit -s 65536` for the hosted compiler's
+recursion). The Python originals were also
+run alongside the conversions and all 9
+PASS.
+
+Batch 17 limits, beyond the shared limits
+below: where an original imported a Python
+launcher API (diagnostics classification and
+suggested fixes, pkg _http_json, the
+static-manifest and shipped-registry hash
+comparisons) or used PIL as the pixel
+reference and fixture generator, the harness
+drives that same API/oracle through a Python
+launcher invocation or a background helper
+written to the scratch directory and
+compares the printed result in Qasida,
+rather than reimplementing the launcher or
+PIL in Qasida; the TLS/CONNECT proxy servers
+and the
+registry/static/recording/token-gated
+servers likewise run as background Python
+helpers in scratch (the originals ran them
+in-process), with the good proxy's CONNECT
+log and the recording server's seen list
+passed back through files in scratch, and
+the servers are killed by pid at the end of
+each section where the originals shut them
+down in-process; pkg commands run through
+the CLI (`forge.py pkg ...`) in each
+consumer directory where the original called
+pkg.dispatch in-process, and consumers are
+created with `pkg init` instead of cmd_init,
+so stdout/stderr and exit codes are the
+CLI's; the serve --host health probes use
+curl with --noproxy where the original used
+a direct urllib opener, and the serve
+processes are killed by pid; the proxy
+test's openssl-missing SKIP exits as a
+failing test function instead of exit code
+2; generated PNG fixtures still land in
+tests/fixtures_png/ and decoded RGBA still
+lands in /tmp/pngdec2_*.rgba, as written;
+assert-style fstr stops at the first failure
+with a FAIL line carrying the compiler/run
+output instead of a Python traceback, and
+its check total counts the grouped
+assertions as written (ASan compile, ASan
+run PASS, -O3 compile, -O3 run);
+atomic_print's sorted-lines comparison
+counts each expected line exactly once in
+the 50 runs; case programs,
+consumer/registry trees, and the fstr driver
+live in the scratch directory under tests/
+where the originals used temp directories.
 
 ## Limits
 

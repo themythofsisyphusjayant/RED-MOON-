@@ -1,0 +1,49 @@
+// End-to-end test for HTTPS proxy (CONNECT) support in http_get.
+//
+// Spins up, all on 127.0.0.1 with stdlib only:
+//   - a TLS server with a cert from a throwaway CA (via the openssl CLI),
+//   - a CONNECT proxy (good / refusing / auth-checking modes),
+// then builds a tiny Qasida program that http_get()s the TLS server
+// and runs it under different proxy envs.
+//
+// Tests:
+//   1. direct (no proxy env)            -> body ok
+//   2. via proxy                        -> body ok, proxy saw CONNECT
+//   3. no_proxy=localhost bypass        -> body ok, proxy saw nothing
+//   4. proxy refuses (403)              -> nonzero exit, "proxy CONNECT refused"
+//   5. proxy auth (user:pass in URL)    -> body ok, auth header verified
+//   6. non-http proxy scheme ignored    -> body ok (direct, as before)
+//
+// Exits 0 only if every test passes. Ambient proxy env vars are scrubbed
+// so the sandbox's own egress proxy cannot interfere.
+//
+// The TLS and CONNECT proxy servers
+// run as a Python launcher helper in
+// scratch, as in the original.
+// Converted from tests/test_proxy_connect.py (279 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_proxy_connect.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_proxy_connect() -> bool {
+    return mt_run_bespoke17(
+        "proxy_connect", 3, "",
+        "proxy-tls-ok",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_proxy_connect() { return 0; }
+    return 1;
+}

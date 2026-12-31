@@ -1,0 +1,72 @@
+// PNG decoder v2 test (21 Nov 2026) — general PNG decode in pure Qasida.
+//
+// Generates real PNG fixtures (all color types, all five filters,
+// stored/fixed/dynamic DEFLATE, Adam7 interlace, tRNS), computes the
+// reference pixels with PIL (convert("RGBA")), runs the Qasida
+// decoder under BOTH compilers (hosted default + QASIDA_COMPILER=python),
+// and compares stdout exactly AND the decoded RGBA bytes byte-exact
+// (the .fg drivers write RGBA to /tmp/pngdec2_<stem>.rgba).
+//
+// Fixtures are (re)generated deterministically on every run into
+// tests/fixtures_png/ so the demo also works standalone.
+//
+// Usage:
+//   python3 tests/test_pngdec2.fg
+//
+// The PIL reference, fixture
+// generation, and RGBA byte comparison
+// run through a Python launcher helper
+// in the harness, as in the original;
+// examples/pngdec2_test.fg,
+// examples/zlinflate_demo.fg,
+// examples/pngdec2_demo.fg, and
+// examples/pngdec_demo.fg are the
+// programs under test.
+// Converted from tests/test_pngdec2.py (357 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_pngdec2.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_pngdec2() -> bool {
+    return mt_run_bespoke17(
+        "pngdec2", 2, "",
+        "",
+        "",
+        [
+        "rgb_8x8",
+        "rgb_16x16",
+        "gray_12x7",
+        "palette_10x10",
+        "grayalpha_9x9",
+        "rgba_13x11",
+        "rgb_interlaced_20x14",
+        "photo_64x64",
+        "rgb_trns",
+        "gray_trns",
+        "filt_none_8x8",
+        "filt_sub_8x8",
+        "filt_up_8x8",
+        "filt_avg_8x8",
+        "filt_paeth_8x8",
+        "filt_mixed_8x8",
+        "rgb_stored_8x8",
+        "rgb_fixed_8x8",
+        "rgb_level1_8x8",
+        "rgb_level9_8x8"
+    ],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_pngdec2() { return 0; }
+    return 1;
+}

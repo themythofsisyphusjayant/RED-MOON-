@@ -1,0 +1,125 @@
+// Tests & micro-benchmark for Qasida's 24-byte SSO NUL-safe string runtime (`fstr.h`).
+//
+// Verifies under -Wall -Wextra -Wpedantic -fsanitize=address,undefined:
+//   - sizeof(QasFStr) == 24
+//   - Zero heap allocations for strings <= 22 bytes (inline SSO)
+//   - Embedded NUL preservation: len("ab\0cd") == 5, memcmp equality
+//   - Zero-copy borrowed mmap-style slices (O(1), 0 heap allocs)
+//   - Out-of-bounds slice rejection
+//   - Self-append aliasing safety (s += s) and 1M-byte amortized O(1) append
+//
+// The C driver is compiled against
+// forge_lang/runtime/fstr.h under
+// ASan+UBSan and -O3, as in the original;
+// scratch replaces the temp directory.
+// Converted from tests/test_fstr_v1.py (133 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_fstr_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_fstr_v1() -> bool {
+    return mt_run_bespoke17(
+        "fstr_v1", 6, "",
+        "\n"
+        + "#define _POSIX_C_SOURCE 199309L\n"
+        + "#include \"fstr.h\"\n"
+        + "#include <assert.h>\n"
+        + "#include <stdio.h>\n"
+        + "#include <time.h>\n"
+        + "\n"
+        + "static double now_ms(void) {\n"
+        + "    struct timespec ts;\n"
+        + "    clock_gettime(CLOCK_MONOTONIC, &ts);\n"
+        + "    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec * 1e-6;\n"
+        + "}\n"
+        + "\n"
+        + "int main(void) {\n"
+        + "    assert(sizeof(QasFStr) == 24);\n"
+        + "    qas_fstr_heap_allocs = 0;\n"
+        + "\n"
+        + "    /* 1. Embedded NUL safety inside inline SSO (0 heap allocs!). */\n"
+        + "    QasFStr nul = qas_fstr_from_bytes(\"ab\\0cd\", 5);\n"
+        + "    assert(qas_fstr_len(nul) == 5);\n"
+        + "    assert(qas_fstr_tag(nul) == QAS_FSTR_TAG_SSO);\n"
+        + "    assert(qas_fstr_heap_allocs == 0);\n"
+        + "    QasFStr nul2 = qas_fstr_from_bytes(\"ab\\0ce\", 5);\n"
+        + "    assert(!qas_fstr_eq(&nul, &nul2));\n"
+        + "    assert(qas_fstr_eq(&nul, &nul));\n"
+        + "\n"
+        + "    /* 2. Exact SSO boundary (22 bytes inline, 23 bytes heap). */\n"
+        + "    QasFStr s22 = qas_fstr_from_bytes(\"0123456789012345678901\", 22);\n"
+        + "    assert(qas_fstr_tag(s22) == QAS_FSTR_TAG_SSO);\n"
+        + "    assert(qas_fstr_heap_allocs == 0);\n"
+        + "    QasFStr s23 = qas_fstr_from_bytes(\"01234567890123456789012\", 23);\n"
+        + "    assert(qas_fstr_tag(s23) == QAS_FSTR_TAG_HEAP);\n"
+        + "    assert(qas_fstr_heap_allocs == 1);\n"
+        + "\n"
+        + "    /* 3. Zero-copy borrowed slice (0 extra heap allocs) + OOB rejection. */\n"
+        + "    uint64_t before = qas_fstr_heap_allocs;\n"
+        + "    QasFStr big = qas_fstr_borrow(\"abcdefghijklmnopqrstuvwxyz0123456789\", 36);\n"
+        + "    QasFStr sub;\n"
+        + "    assert(qas_fstr_slice(&big, 2, 30, &sub) == 0);\n"
+        + "    assert(qas_fstr_len(sub) == 28);\n"
+        + "    assert(qas_fstr_tag(sub) == QAS_FSTR_TAG_BORROW);\n"
+        + "    assert(qas_fstr_data(&sub) == qas_fstr_data(&big) + 2);\n"
+        + "    assert(qas_fstr_heap_allocs == before);\n"
+        + "    assert(qas_fstr_slice(&big, 10, 5, &sub) == -1);\n"
+        + "    assert(qas_fstr_slice(&big, 0, 99, &sub) == -1);\n"
+        + "    /* Short slice fits in SSO cleanly. */\n"
+        + "    assert(qas_fstr_slice(&big, 0, 5, &sub) == 0);\n"
+        + "    assert(qas_fstr_tag(sub) == QAS_FSTR_TAG_SSO);\n"
+        + "    assert(qas_fstr_heap_allocs == before);\n"
+        + "\n"
+        + "    /* 4. Self-append aliasing safety across SSO -> heap promotion. */\n"
+        + "    QasFStr sa = qas_fstr_from_bytes(\"hi\\0!\", 4);\n"
+        + "    qas_fstr_push_bytes(&sa, qas_fstr_data(&sa), qas_fstr_len(sa)); /* 8 */\n"
+        + "    qas_fstr_push_bytes(&sa, qas_fstr_data(&sa), qas_fstr_len(sa)); /* 16 */\n"
+        + "    qas_fstr_push_bytes(&sa, qas_fstr_data(&sa), qas_fstr_len(sa)); /* 32 -> heap */\n"
+        + "    assert(qas_fstr_len(sa) == 32);\n"
+        + "    assert(qas_fstr_tag(sa) == QAS_FSTR_TAG_HEAP);\n"
+        + "    assert(memcmp(qas_fstr_data(&sa), \"hi\\0!hi\\0!hi\\0!hi\\0!\", 16) == 0);\n"
+        + "    qas_fstr_free(&sa);\n"
+        + "    qas_fstr_free(&s23);\n"
+        + "\n"
+        + "    /* 5. 1M-byte amortized O(1) append throughput check. */\n"
+        + "    double t0 = now_ms();\n"
+        + "    QasFStr buf = qas_fstr_empty();\n"
+        + "    for (int i = 0; i < 125000; i++) {\n"
+        + "        qas_fstr_push_bytes(&buf, \"abcdefgh\", 8);\n"
+        + "    }\n"
+        + "    double dt = now_ms() - t0;\n"
+        + "    assert(qas_fstr_len(buf) == 1000000);\n"
+        + "    qas_fstr_free(&buf);\n"
+        + "\n"
+        + "    /* 6. 1M short SSO strings: 0 heap allocations! */\n"
+        + "    uint64_t a0 = qas_fstr_heap_allocs;\n"
+        + "    volatile size_t sink = 0;\n"
+        + "    double t1 = now_ms();\n"
+        + "    for (int i = 0; i < 1000000; i++) {\n"
+        + "        QasFStr x = qas_fstr_from_bytes(\"hello world!\", 12);\n"
+        + "        sink += qas_fstr_len(x);\n"
+        + "    }\n"
+        + "    double dt_sso = now_ms() - t1;\n"
+        + "    assert(qas_fstr_heap_allocs == a0);\n"
+        + "    assert(sink == 12000000);\n"
+        + "    printf(\"fstr_v1: PASS (sizeof=24, 1MB_append=%.2fms, 1M_sso=%.2fms, 0_sso_allocs)\\n\", dt, dt_sso);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_fstr_v1() { return 0; }
+    return 1;
+}

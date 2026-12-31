@@ -1,0 +1,308 @@
+// Top-500 batch M: macros / modules / const family.
+//
+// #112 mixins, #113 first-class modules, #118 anonymous
+// structs, #120 const functions, #461 macros, #462
+// compile-time execution, #470 hygienic macros, #471
+// procedural macros, #473 type-level numbers, #479
+// user-defined syntax, #480 staged compilation.
+//
+// One token-level expansion layer desugars all of it to core
+// Qasida before parsing, mirrored in both compilers
+// (forge_lang/expand.py + examples/selfhost_expand.fg).
+// Identity when a file uses none of the new forms.
+//
+// QASIDA_COMPILER is scrubbed in run() so a "hosted" run
+// really uses the hosted driver.
+//
+// Exits 0 only if every check passes. Prints one PASS/FAIL
+// line per check.
+//
+// Converted from tests/test_macros_modules_const_v1.py (357 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_macros_modules_const_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_macros_modules_const_v1() -> bool {
+    return mt_run_bespoke17(
+        "macros_modules_const_v1", 1, "",
+        "examples/macros_modules_const_demo.fg",
+        "hi jayant\n"
+        + "hi jayant!\n"
+        + "21\n"
+        + "admin root\n"
+        + "admin root!\n"
+        + "3\n"
+        + "0\n"
+        + "20\n"
+        + "13\n"
+        + "13\n"
+        + "42\n"
+        + "55\n"
+        + "55\n"
+        + "144\n"
+        + "22\n"
+        + "1\n"
+        + "2\n"
+        + "42\n"
+        + "2\n"
+        + "1\n"
+        + "99\n"
+        + "199\n"
+        + "HI\n"
+        + "42\n"
+        + "unless ran\n"
+        + "42\n"
+        + "quoted\n"
+        + "42\n"
+        + "b\n"
+        + "v\n"
+        + "10\n"
+        + "18\n"
+        + "7\n"
+        + "25\n"
+        + "anon\n"
+        + "true\n",
+        [
+        "ok\tmixin_required_override",
+        "ok\tmodule_return_conversion",
+        "ok\tanon_nested_array",
+        "ok\tconst_comptime_stmt",
+        "ok\tmacro_fragments",
+        "ok\tproc_repeat",
+        "ok\tsyntax_dbg",
+        "ok\tstaged_quote_splice",
+        "ok\tcg_explicit",
+        "ok\tidentity_names",
+        "err\tmixin_ambiguity",
+        "err\tmixin_required_missing",
+        "err\tmodule_sig_missing",
+        "err\tmodule_unknown_member",
+        "err\tanon_duplicate",
+        "err\tanon_nonliteral",
+        "err\tconst_div_zero",
+        "err\tcomptime_div_zero",
+        "err\tmacro_no_arm",
+        "err\tmacro_unknown",
+        "err\tproc_bad_return",
+        "err\tcg_mismatch",
+        "err\tcg_bare",
+        "err\tsized_mismatch",
+        "err\tsyntax_bad_use",
+        "err\tstage_runtime_call",
+        "err\tsplice_runtime"
+    ],
+        [
+        "mixin Greeter {\n"
+            + "    fn name(self) -> str;\n"
+            + "    fn greet(self) -> str { return \"hi \" + self.name(); }\n"
+            + "}\n"
+            + "struct Person { who: str }\n"
+            + "impl Greeter for Person {\n"
+            + "    fn name(self: Person) -> str { return self.who; }\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    let p = Person { who: \"jay\" };\n"
+            + "    println(p.greet());\n"
+            + "}\n",
+        "module Inc {\n"
+            + "    fn apply(a: int) -> int { return a + 1; }\n"
+            + "}\n"
+            + "module type Step {\n"
+            + "    fn apply(int) -> int;\n"
+            + "}\n"
+            + "fn make() -> Step {\n"
+            + "    return Inc;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    let s: Step = make();\n"
+            + "    println(s.apply(41));\n"
+            + "    let m: Inc = Inc;\n"
+            + "    println(m.apply(1));\n"
+            + "}\n",
+        "fn main() {\n"
+            + "    let p = struct { pos: struct { x: 1, y: 2 }, tags: [\"a\", \"b\"] };\n"
+            + "    println(p.pos.x + p.pos.y);\n"
+            + "    println(p.tags[1]);\n"
+            + "    let q: struct { pos: struct { x: int, y: int }, tags: [str] } = p;\n"
+            + "    println(q.pos.y);\n"
+            + "}\n",
+        "const fn square(n: int) -> int { return n * n; }\n"
+            + "const LIMIT: int = square(9);\n"
+            + "fn main() {\n"
+            + "    comptime { let t = square(3); }\n"
+            + "    let arr = comptime { [square(2), square(3)] };\n"
+            + "    println(arr[0] + arr[1]);\n"
+            + "    println(LIMIT);\n"
+            + "    let mut x = 5;\n"
+            + "    println(square(x));\n"
+            + "}\n",
+        "macro declare(?name: ident, ?ty: type, ?val: expr) {\n"
+            + "    let ?name: ?ty = ?val;\n"
+            + "}\n"
+            + "macro run_twice(?body: block) {\n"
+            + "    ?body\n"
+            + "    ?body\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    declare!(answer, int, 40 + 2);\n"
+            + "    println(answer);\n"
+            + "    let mut n = 0;\n"
+            + "    run_twice!({ n = n + 1; });\n"
+            + "    println(n);\n"
+            + "}\n",
+        "proc_macro repeat_print(n: int, s: str) -> tokens {\n"
+            + "    let mut out = \"\";\n"
+            + "    let mut i = 0;\n"
+            + "    while i < n {\n"
+            + "        out = out + \"println(\\\"\" + s + \"\\\");\";\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    return out;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    repeat_print!(2, \"yo\");\n"
+            + "}\n",
+        "syntax dbg {\n"
+            + "    dbg ?e: expr ; => println(?e);\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    let x = 20;\n"
+            + "    dbg x + 22;\n"
+            + "}\n",
+        "stage1 fn gen_mul() -> str {\n"
+            + "    let mut out = \"fn mul3(a: int) -> int { return a\";\n"
+            + "    let mut i = 0;\n"
+            + "    while i < 2 {\n"
+            + "        out = out + \" + a\";\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    return out + \"; }\";\n"
+            + "}\n"
+            + "splice gen_mul();\n"
+            + "fn main() {\n"
+            + "    splice quote { println(mul3(14)); };\n"
+            + "}\n",
+        "struct Fixed<const N: int> { data: [int; N] }\n"
+            + "fn sum_n<const N: int>(v: [int; N]) -> int {\n"
+            + "    let mut total = 0;\n"
+            + "    let mut i = 0;\n"
+            + "    while i < N {\n"
+            + "        total = total + v[i];\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    return total;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    let a: Fixed<1 + 2> = Fixed<1 + 2> { data: [10, 20, 12] };\n"
+            + "    println(a.data[2]);\n"
+            + "    println(sum_n<3>([1, 2, 39]));\n"
+            + "}\n",
+        "fn main() {\n"
+            + "    let module = 40;\n"
+            + "    let quote = 2;\n"
+            + "    println(module + quote);\n"
+            + "}\n",
+        "mixin A { fn hi(self) -> str { return \"A\"; } }\n"
+            + "mixin B { fn hi(self) -> str { return \"B\"; } }\n"
+            + "struct S { mixin A; mixin B; x: int }\n"
+            + "fn main() { let s = S { x: 1 }; println(s.hi()); }\n",
+        "mixin M {\n"
+            + "    fn name(self) -> str;\n"
+            + "    fn greet(self) -> str { return \"hi \" + self.name(); }\n"
+            + "}\n"
+            + "struct S { mixin M; x: int }\n"
+            + "fn main() { let s = S { x: 1 }; println(s.greet()); }\n",
+        "module M { fn f(a: int) -> int { return a; } }\n"
+            + "module type Sig { fn f(int) -> int; fn g(int) -> int; }\n"
+            + "fn use(m: Sig) -> int { return m.f(1); }\n"
+            + "fn main() { println(use(M)); }\n",
+        "module M { fn f(a: int) -> int { return a; } }\n"
+            + "fn main() { println(M.nope(1)); }\n",
+        "fn main() { let p = struct { x: 1, x: 2 }; println(p.x); }\n",
+        "fn main() {\n"
+            + "    let v = 3;\n"
+            + "    let p = struct { x: v };\n"
+            + "    println(p.x);\n"
+            + "}\n",
+        "const fn f(a: int) -> int { return 10 / a; }\n"
+            + "fn main() { println(f(0)); }\n",
+        "fn main() { let x = comptime { 1 / 0 }; println(x); }\n",
+        "macro pick { (one) => 1; }\n"
+            + "fn main() { println(pick!(two)); }\n",
+        "fn main() { println(nope!(1)); }\n",
+        "proc_macro bad(x: int) -> tokens { return x; }\n"
+            + "fn main() { println(bad!(1)); }\n",
+        "struct Fixed<const N: int> { data: [int; N] }\n"
+            + "fn take(v: Fixed<3>) -> int { return v.data[0]; }\n"
+            + "fn main() {\n"
+            + "    let a: Fixed<2> = Fixed<2> { data: [1, 2] };\n"
+            + "    println(take(a));\n"
+            + "}\n",
+        "struct Fixed<const N: int> { data: [int; N] }\n"
+            + "fn main() { let a = Fixed { data: [1, 2] }; println(a.data[0]); }\n",
+        "fn sum3(v: [int; 3]) -> int { return v[0]; }\n"
+            + "fn main() { println(sum3([1, 2])); }\n",
+        "syntax unless {\n"
+            + "    unless ?c: expr ?body: block => if !?c { ?body }\n"
+            + "}\n"
+            + "fn main() { unless true; }\n",
+        "stage1 fn gen() -> str {\n"
+            + "    return \"fn f() -> int { return 1; }\";\n"
+            + "}\n"
+            + "fn main() { println(gen()); }\n",
+        "fn main() {\n"
+            + "    let mut s = \"println(1);\";\n"
+            + "    splice s;\n"
+            + "}\n"
+    ],
+        [
+        "hi jay\n",
+        "42\n"
+            + "2\n",
+        "3\n"
+            + "b\n"
+            + "2\n",
+        "13\n"
+            + "81\n"
+            + "25\n",
+        "42\n"
+            + "2\n",
+        "yo\n"
+            + "yo\n",
+        "42\n",
+        "42\n",
+        "12\n"
+            + "42\n",
+        "42\n",
+        "both provide method 'hi'",
+        "missing method 'name'",
+        "does not satisfy module type 'Sig': missing fn 'g'",
+        "module 'M' has no member 'nope'",
+        "anonymous struct has a duplicate field",
+        "type cannot be inferred from a non-literal",
+        "compile-time: division by zero",
+        "compile-time: division by zero",
+        "no arm matches",
+        "unknown macro 'nope'",
+        "must return a token string",
+        "must be Fixed_3, got Fixed_2",
+        "needs generic arguments",
+        "sized array [int; 3] needs 3 elements, got 2",
+        "does not match the registered pattern",
+        "can only run at compile time",
+        "splice needs a compile-time string"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_macros_modules_const_v1() { return 0; }
+    return 1;
+}

@@ -6543,3 +6543,1330 @@ fn mt_run_bespoke16(tag: str, mode: int, title: str, prog: str, expected: str, n
     }
     return mt_bespoke_fail(ctx, "FAIL: unknown bespoke16 mode " + mt_itoa(mode));
 }
+
+// Batch 17 bespoke entry point: diagnostics hint
+// quality, macros/modules/const, PNG decoder v2,
+// HTTPS proxy CONNECT, the package remote
+// client, atomic print, the fstr string runtime,
+// string self-append, and trait default methods. One mode per file shape, preserving each
+// original's checks as written. Where an original
+// imported a Python launcher API (diagnostics
+// classification / suggested fixes, pkg _http_json)
+// or used PIL / local servers (PNG fixture
+// generation and pixel reference, TLS + CONNECT
+// proxy servers, registry/static/recording
+// servers), the harness drives that same API /
+// oracle / server through a Python launcher
+// invocation or a background helper written to
+// scratch, and compares the printed result in
+// Qasida; the rest runs through the CLI or the
+// filesystem.
+
+struct MtBoth17 {
+    ctx: MtCtx;
+    hosted: str;
+    python: str;
+}
+
+fn mt_check17(mut ctx0: MtCtx, name: str, ok: bool, detail: str) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    if ok {
+        println("PASS " + name);
+    } else {
+        println("FAIL " + name + " " + detail);
+        push(ctx.failures, name);
+    }
+    return ctx;
+}
+
+fn mt_check17i(mut ctx0: MtCtx, name: str, ok: bool, detail: str) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    if ok {
+        println("  PASS " + name + " " + detail);
+    } else {
+        println("  FAIL " + name + " " + detail);
+        push(ctx.failures, name);
+    }
+    return ctx;
+}
+
+fn mt_finish17(ctx: MtCtx, total: int, style: int) -> bool {
+    if style == 0 {
+        println(mt_itoa(total - len(ctx.failures)) + "/" + mt_itoa(total) + " PASS");
+        if len(ctx.failures) > 0 {
+            println("FAILURES: " + mt_failures_repr(ctx.failures));
+        } else {
+            println("ALL PASS");
+        }
+    } else if style == 1 {
+        if len(ctx.failures) > 0 {
+            println("FAILURES: " + mt_itoa(len(ctx.failures)) + " of " + mt_itoa(total) + " checks");
+        } else {
+            println("ALL PASS (" + mt_itoa(total) + " checks)");
+        }
+    } else if style == 2 {
+        println("");
+        println(mt_itoa(len(ctx.failures)) + " failure(s): " + mt_failures_repr(ctx.failures));
+    } else if style == 4 {
+        if len(ctx.failures) > 0 {
+            println("FAILURES: " + mt_failures_repr(ctx.failures));
+        } else {
+            println("ALL PASS");
+        }
+    } else {
+        if len(ctx.failures) > 0 {
+            println("FAILED: " + mt_failures_repr(ctx.failures));
+        } else {
+            println("ALL PASS");
+        }
+    }
+    let _clean: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+    return len(ctx.failures) == 0;
+}
+
+fn mt_detail17(r: MtRes) -> str {
+    return "rc=" + mt_itoa(r.rc) + " out=" + mt_py_repr(mt_trunc(r.out, 80)) + " err=" + mt_py_repr(mt_trunc(mt_trim(r.err), 160));
+}
+
+fn mt_run_both17(mut ctx0: MtCtx, name: str, path: str, expected: str) -> MtBoth17 {
+    let mut ctx: MtCtx = ctx0;
+    let scrub: str = "env -u QASIDA_COMPILER -u QASIDA_STRICT_PROOFS ";
+    let mut emits: [str] = ["", ""];
+    let modes: [str] = ["hosted", "python"];
+    let prefixes: [str] = ["", " --python"];
+    let mut i: int = 0;
+    while i < 2 {
+        let r: MtRes = mt_forge12(ctx, scrub, prefixes[i], ["run", path], "", 300);
+        ctx = mt_check17(ctx, name + " run output (" + modes[i] + ")", r.rc == 0 && r.out == expected, mt_detail17(r));
+        let e: MtRes = mt_forge12(ctx, scrub, prefixes[i], ["emit", path], "", 300);
+        ctx = mt_check17(ctx, name + " emit ok (" + modes[i] + ")", e.rc == 0, "rc=" + mt_itoa(e.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(e.err), 160)));
+        if e.rc == 0 {
+            emits[i] = e.out;
+        }
+        i = i + 1;
+    }
+    ctx = mt_check17(ctx, name + " emit byte-identical hosted vs python", emits[0] != "" && emits[0] == emits[1], "");
+    return MtBoth17 { ctx: ctx, hosted: emits[0], python: emits[1] };
+}
+
+fn mt_err_both17(mut ctx0: MtCtx, name: str, path: str, needle: str) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let scrub: str = "env -u QASIDA_COMPILER -u QASIDA_STRICT_PROOFS ";
+    let modes: [str] = ["hosted", "python"];
+    let prefixes: [str] = ["", " --python"];
+    let mut i: int = 0;
+    while i < 2 {
+        let r: MtRes = mt_forge12(ctx, scrub, prefixes[i], ["check", path], "", 300);
+        ctx = mt_check17(ctx, name + " rejected (" + modes[i] + ")", r.rc != 0 && mt_contains(r.err, needle), "rc=" + mt_itoa(r.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(r.err), 200)));
+        i = i + 1;
+    }
+    return ctx;
+}
+
+fn mt_run_both17i(mut ctx0: MtCtx, name: str, path: str, expected: str) -> MtBoth17 {
+    let mut ctx: MtCtx = ctx0;
+    let scrub: str = "env -u QASIDA_COMPILER -u QASIDA_STRICT_PROOFS ";
+    let mut emits: [str] = ["", ""];
+    let modes: [str] = ["hosted", "python"];
+    let prefixes: [str] = ["", " --python"];
+    let mut i: int = 0;
+    while i < 2 {
+        let r: MtRes = mt_forge12(ctx, scrub, prefixes[i], ["run", path], "", 120);
+        ctx = mt_check17i(ctx, name + " run output (" + modes[i] + ")", r.rc == 0 && r.out == expected, mt_detail17(r));
+        let e: MtRes = mt_forge12(ctx, scrub, prefixes[i], ["emit", path], "", 120);
+        ctx = mt_check17i(ctx, name + " emit ok (" + modes[i] + ")", e.rc == 0, "rc=" + mt_itoa(e.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(e.err), 160)));
+        if e.rc == 0 {
+            emits[i] = e.out;
+        }
+        i = i + 1;
+    }
+    ctx = mt_check17i(ctx, name + " emit byte-identical hosted vs python", emits[0] != "" && emits[0] == emits[1], "");
+    return MtBoth17 { ctx: ctx, hosted: emits[0], python: emits[1] };
+}
+
+fn mt_err_both17i(mut ctx0: MtCtx, name: str, path: str, needles: [str]) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    let scrub: str = "env -u QASIDA_COMPILER -u QASIDA_STRICT_PROOFS ";
+    let modes: [str] = ["hosted", "python"];
+    let prefixes: [str] = ["", " --python"];
+    let mut i: int = 0;
+    while i < 2 {
+        let r: MtRes = mt_forge12(ctx, scrub, prefixes[i], ["check", path], "", 120);
+        let mut ok: bool = r.rc != 0;
+        let mut j: int = 0;
+        while j < len(needles) {
+            if !mt_contains(r.err, needles[j]) {
+                ok = false;
+            }
+            j = j + 1;
+        }
+        ctx = mt_check17i(ctx, name + " rejected (" + modes[i] + ")", ok, "rc=" + mt_itoa(r.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(r.err), 220)));
+        i = i + 1;
+    }
+    return ctx;
+}
+
+fn mt_wait_file17(ctx: MtCtx, path: str) -> bool {
+    let cmd: str = "timeout 120 sh -c " + mt_shell_quote("while [ ! -s " + mt_shell_quote(path) + " ]; do sleep 0.05; done");
+    let r: MtRes = mt_capture(ctx, cmd);
+    return r.rc == 0 && file_exists(path);
+}
+
+fn mt_kill17(ctx: MtCtx, pid_file: str) -> int {
+    let r: MtRes = mt_capture(ctx, "kill $(cat " + mt_shell_quote(pid_file) + ") 2>/dev/null; sleep 0.3; true");
+    return r.rc;
+}
+
+fn mt_pkg17(ctx: MtCtx, consumer: str, argv: [str], env_str: str) -> MtRes {
+    let cmd: str = mt_shell_quote(ctx.python) + " " + mt_shell_quote(mt_abs_root(ctx) + "/forge.py") + " pkg" + mt_args_str(argv);
+    return mt_shell13(ctx, "env -u FORGE_REGISTRY_TOKEN " + env_str, cmd, consumer);
+}
+
+fn mt_consumer17(ctx: MtCtx, scratch_abs: str, name: str, util: str) -> str {
+    let d: str = scratch_abs + "/" + name;
+    let _mk: int = run_command_argv("mkdir", ["-p", d]);
+    let r: MtRes = mt_pkg17(ctx, d, ["init", name], "");
+    let _w: bool = write_file(d + "/src/util.fg", util);
+    return d;
+}
+
+fn mt_write_lib17(ctx: MtCtx, root: str, lib: str, util: str) -> str {
+    let srcdir: str = root + "/demo/0.1.0/src";
+    let _mk: int = run_command_argv("mkdir", ["-p", srcdir]);
+    let _w0: bool = write_file(root + "/demo/0.1.0/forge.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\n");
+    let _w1: bool = write_file(srcdir + "/lib.fg", lib);
+    let _w2: bool = write_file(srcdir + "/util.fg", util);
+    return srcdir;
+}
+
+fn mt_run_bespoke17(tag: str, mode: int, title: str, prog: str, expected: str, names: [str], progs: [str], expecteds: [str], extra: str) -> bool {
+    let env: [str] = mt_daily_env(tag);
+    let scratch_name: str = ".migtest-" + tag + "-" + mt_itoa(clock_micros());
+    let scratch: str = env[0] + "/tests/" + scratch_name;
+    let _mk: int = run_command_argv("mkdir", ["-p", scratch]);
+    let mut ctx: MtCtx = MtCtx { root: env[0], python: env[1], scratch: scratch, failures: [] };
+    let abs_root: str = mt_abs_root(ctx);
+    let scratch_abs: str = abs_root + "/tests/" + scratch_name;
+    if mode == 0 {
+        let case_path: str = scratch_abs + "/case.fg";
+        let mut i0: int = 0;
+        while i0 < len(names) {
+            let kind_label: [str] = split(names[i0], "\t");
+            let kind0: str = kind_label[0];
+            let label0: str = kind_label[1];
+            let fields0: [str] = split(expecteds[i0], "|MTSEP|");
+            if kind0 == "pj" {
+                let _w0: bool = write_file(case_path, progs[i0]);
+                let r0: MtRes = mt_forge12(ctx, "", "", ["check", case_path], "", 300);
+                let plain0: str = r0.err + r0.out;
+                ctx = mt_check17(ctx, label0 + ": plain code+hint", r0.rc == 1 && mt_contains(plain0, "error[" + fields0[0] + "]:") && mt_contains(plain0, "hint: " + fields0[1]) && mt_contains(plain0, "run `qasida explain " + fields0[0] + "`"), mt_trunc(plain0, 400));
+                let rj0: MtRes = mt_forge12(ctx, "", "", ["check", "--error-format", "json", case_path], "", 300);
+                let json_path0: str = scratch_abs + "/diag.json";
+                let _wj0: bool = write_file(json_path0, rj0.out);
+                let code0: str = "import json\n"
+                    + "try:\n"
+                    + "    diags = json.load(open('" + json_path0 + "'))['diagnostics']\n"
+                    + "except Exception:\n"
+                    + "    diags = []\n"
+                    + "print(repr((len(diags), diags[0]['code'], diags[0]['hint'], diags[0]['suggested_edits'])) if len(diags) == 1 else repr((len(diags),)))";
+                let rp0: MtRes = mt_py13(ctx, "", code0);
+                ctx = mt_check17(ctx, label0 + ": json code+hint+edits", mt_trim(rp0.out) == fields0[2], mt_trunc(rj0.out, 600));
+            } else if kind0 == "apply" {
+                let _w0b: bool = write_file(case_path, progs[i0]);
+                let ra0: MtRes = mt_forge12(ctx, "", "", ["check", "--apply-fixes", case_path], "", 300);
+                let fixed0: str = mt_read13(case_path);
+                ctx = mt_check17(ctx, label0 + ": apply-fixes round-trip", ra0.rc == 0 && mt_contains(ra0.out, "ok: no errors") && mt_contains(fixed0, fields0[0]), mt_trunc(ra0.out + ra0.err, 400));
+            } else if kind0 == "explain" {
+                let re0: MtRes = mt_forge12(ctx, "", "", ["explain", fields0[0]], "", 300);
+                ctx = mt_check17(ctx, "explain " + fields0[0], re0.rc == 0 && mt_starts(re0.out, fields0[0] + ": " + fields0[1]), mt_trunc(re0.out, 200));
+            } else if kind0 == "classify" {
+                let code0c: str = "from forge_lang.errors import classify_error_code\nprint(classify_error_code(" + mt_py_repr(progs[i0]) + "))";
+                let rc0: MtRes = mt_py13(ctx, "", code0c);
+                ctx = mt_check17(ctx, "classify " + label0, mt_trim(rc0.out) == fields0[0], mt_trim(rc0.out));
+            } else if kind0 == "hint1" {
+                let code0h: str = "from forge_lang.errors import ForgeError\nprint(ForgeError(" + mt_py_repr(progs[i0]) + ").hint)";
+                let rh0: MtRes = mt_py13(ctx, "", code0h);
+                ctx = mt_check17(ctx, label0, mt_trim(rh0.out) == fields0[0], mt_trim(rh0.out));
+            } else if kind0 == "fix" {
+                let code0f: str = "from forge_lang.diagnostics import suggested_fix\n"
+                    + "from forge_lang.errors import ForgeError\n"
+                    + "err = ForgeError(" + mt_py_repr(fields0[1]) + ", " + fields0[2] + ", " + fields0[3] + ")\n"
+                    + "print(suggested_fix(err, " + mt_py_repr(progs[i0]) + "))";
+                let rf0: MtRes = mt_py13(ctx, "", code0f);
+                ctx = mt_check17(ctx, label0, mt_trim(rf0.out) == fields0[0], mt_trim(rf0.out));
+            }
+            i0 = i0 + 1;
+        }
+        return mt_finish17(ctx, 38, 0);
+    }
+    if mode == 1 {
+        let demo1: MtBoth17 = mt_run_both17(ctx, "demo", abs_root + "/" + prog, expected);
+        ctx = demo1.ctx;
+        ctx = mt_check17(ctx, "demo emit has folded literals", mt_contains(demo1.python, "55LL") && !mt_contains(demo1.python, "fib((10LL))"), "");
+        let mut i1: int = 0;
+        while i1 < len(names) {
+            let kind_label1: [str] = split(names[i1], "\t");
+            let path1: str = scratch_abs + "/" + kind_label1[1] + ".fg";
+            let _w1: bool = write_file(path1, progs[i1]);
+            if kind_label1[0] == "ok" {
+                let both1: MtBoth17 = mt_run_both17(ctx, kind_label1[1], path1, expecteds[i1]);
+                ctx = both1.ctx;
+            } else {
+                ctx = mt_err_both17(ctx, kind_label1[1], path1, expecteds[i1]);
+            }
+            i1 = i1 + 1;
+        }
+        let probe1: str = scratch_abs + "/fmt_probe.fg";
+        let _cp1: MtRes = mt_capture(ctx, "cp " + mt_shell_quote(abs_root + "/" + prog) + " " + mt_shell_quote(probe1));
+        let scrub1: str = "env -u QASIDA_COMPILER -u QASIDA_STRICT_PROOFS ";
+        let rf1: MtRes = mt_forge12(ctx, scrub1, " --python", ["fmt", probe1], "", 300);
+        ctx = mt_check17(ctx, "fmt demo ok", rf1.rc == 0, "rc=" + mt_itoa(rf1.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(rf1.err), 160)));
+        let once1: str = mt_read13(probe1);
+        let rf1b: MtRes = mt_forge12(ctx, scrub1, " --python", ["fmt", "--check", probe1], "", 300);
+        ctx = mt_check17(ctx, "fmt idempotent on expanded demo", rf1b.rc == 0 && once1 != "", "rc=" + mt_itoa(rf1b.rc) + " out=" + mt_py_repr(mt_trunc(mt_trim(rf1b.out), 120)));
+        return mt_finish17(ctx, 92, 1);
+    }
+    if mode == 2 {
+        println("PNG decoder v2 test — 21 Nov 2026");
+        let helper2: str = scratch_abs + "/png_helper.py";
+        let _wh2: bool = write_file(helper2, "import os, pathlib, random, re, struct, sys, zlib\n"
+        + "from PIL import Image\n"
+        + "ROOT = sys.argv[2]\n"
+        + "FIXDIR = os.path.join(ROOT, 'tests', 'fixtures_png')\n"
+        + "FIXTURES = [\"rgb_8x8\", \"rgb_16x16\", \"gray_12x7\", \"palette_10x10\",\n"
+        + "            \"grayalpha_9x9\", \"rgba_13x11\", \"rgb_interlaced_20x14\",\n"
+        + "            \"photo_64x64\", \"rgb_trns\", \"gray_trns\", \"filt_none_8x8\",\n"
+        + "            \"filt_sub_8x8\", \"filt_up_8x8\", \"filt_avg_8x8\",\n"
+        + "            \"filt_paeth_8x8\", \"filt_mixed_8x8\", \"rgb_stored_8x8\",\n"
+        + "            \"rgb_fixed_8x8\", \"rgb_level1_8x8\", \"rgb_level9_8x8\"]\n"
+        + "\n"
+        + "INF_DATA1 = b\"hello world, hello deflate! \" * 4\n"
+        + "\n"
+        + "INF_DATA2 = b\"The quick brown fox jumps over the lazy dog. \" * 20\n"
+        + "\n"
+        + "def _fixed(data):\n"
+        + "    co = zlib.compressobj(9, zlib.DEFLATED, 15, 8, zlib.Z_FIXED)\n"
+        + "    return co.compress(data) + co.flush()\n"
+        + "\n"
+        + "INF_STREAMS = [\n"
+        + "    (\"inf_stored.bin\", zlib.compress(INF_DATA1, 0)),\n"
+        + "    (\"inf_fixed.bin\", _fixed(INF_DATA1)),\n"
+        + "    (\"inf_dynamic.bin\", zlib.compress(INF_DATA1, 6)),\n"
+        + "    (\"inf_dynamic9.bin\", zlib.compress(INF_DATA2, 9)),\n"
+        + "    (\"inf_empty.bin\", zlib.compress(b\"\", 6)),\n"
+        + "]\n"
+        + "\n"
+        + "def chunk(typ, data):\n"
+        + "    out = struct.pack(\">I\", len(data)) + typ + data\n"
+        + "    out += struct.pack(\">I\", zlib.crc32(typ + data) & 0xFFFFFFFF)\n"
+        + "    return out\n"
+        + "\n"
+        + "def build_png(w, h, ctype, raw, level=6, strategy=zlib.Z_DEFAULT_STRATEGY,\n"
+        + "              interlace=0, plte=None, trns=None, bitdepth=8):\n"
+        + "    comp = zlib.compressobj(level, zlib.DEFLATED, 15, 8, strategy)\n"
+        + "    idat = comp.compress(raw) + comp.flush()\n"
+        + "    out = b\"\\x89PNG\\r\\n\\x1a\\n\"\n"
+        + "    out += chunk(b\"IHDR\", struct.pack(\">IIBBBBB\", w, h, bitdepth, ctype,\n"
+        + "                                      0, 0, interlace))\n"
+        + "    if plte is not None:\n"
+        + "        out += chunk(b\"PLTE\", plte)\n"
+        + "    if trns is not None:\n"
+        + "        out += chunk(b\"tRNS\", trns)\n"
+        + "    out += chunk(b\"IDAT\", idat)\n"
+        + "    out += chunk(b\"IEND\", b\"\")\n"
+        + "    return out\n"
+        + "\n"
+        + "def apply_filter(ftype, row, prior, bpp):\n"
+        + "    out = bytearray(len(row))\n"
+        + "    for i, x in enumerate(row):\n"
+        + "        a = row[i - bpp] if i >= bpp else 0\n"
+        + "        b = prior[i] if prior else 0\n"
+        + "        c = prior[i - bpp] if (prior and i >= bpp) else 0\n"
+        + "        if ftype == 0:\n"
+        + "            pred = 0\n"
+        + "        elif ftype == 1:\n"
+        + "            pred = a\n"
+        + "        elif ftype == 2:\n"
+        + "            pred = b\n"
+        + "        elif ftype == 3:\n"
+        + "            pred = (a + b) // 2\n"
+        + "        else:\n"
+        + "            p = a + b - c\n"
+        + "            pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)\n"
+        + "            if pa <= pb and pa <= pc:\n"
+        + "                pred = a\n"
+        + "            elif pb <= pc:\n"
+        + "                pred = b\n"
+        + "            else:\n"
+        + "                pred = c\n"
+        + "        out[i] = (x - pred) & 0xFF\n"
+        + "    return bytes(out)\n"
+        + "\n"
+        + "def raw_scanlines(w, h, bpp, pixels, filters):\n"
+        + "    raw = bytearray()\n"
+        + "    for r in range(h):\n"
+        + "        f = filters[r] if isinstance(filters, list) else filters\n"
+        + "        row = pixels[r * w * bpp:(r + 1) * w * bpp]\n"
+        + "        prior = pixels[(r - 1) * w * bpp:r * w * bpp] if r > 0 else None\n"
+        + "        raw.append(f)\n"
+        + "        raw += apply_filter(f, row, prior, bpp)\n"
+        + "    return bytes(raw)\n"
+        + "\n"
+        + "ADAM7_PASSES = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),\n"
+        + "                (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)]\n"
+        + "\n"
+        + "def adam7_raw(w, h, bpp, pixels, filters=0):\n"
+        + "    \"\"\"Filtered scanlines of all 7 Adam7 passes, in pass order.\"\"\"\n"
+        + "    raw = bytearray()\n"
+        + "    for (x0, y0, dx, dy) in ADAM7_PASSES:\n"
+        + "        pw = (w - x0 + dx - 1) // dx if w > x0 else 0\n"
+        + "        ph = (h - y0 + dy - 1) // dy if h > y0 else 0\n"
+        + "        for py in range(ph):\n"
+        + "            row = bytearray()\n"
+        + "            prior = bytearray()\n"
+        + "            for px in range(pw):\n"
+        + "                sx, sy = x0 + px * dx, y0 + py * dy\n"
+        + "                row += pixels[(sy * w + sx) * bpp:(sy * w + sx + 1) * bpp]\n"
+        + "                if py > 0:\n"
+        + "                    sx2, sy2 = x0 + px * dx, y0 + (py - 1) * dy\n"
+        + "                    prior += pixels[(sy2 * w + sx2) * bpp:\n"
+        + "                                    (sy2 * w + sx2 + 1) * bpp]\n"
+        + "            f = filters[py] if isinstance(filters, list) else filters\n"
+        + "            raw.append(f)\n"
+        + "            raw += apply_filter(f, bytes(row),\n"
+        + "                                bytes(prior) if py > 0 else None, bpp)\n"
+        + "    return bytes(raw)\n"
+        + "\n"
+        + "def gen_fixtures():\n"
+        + "    os.makedirs(FIXDIR, exist_ok=True)\n"
+        + "    for name, data in INF_STREAMS:\n"
+        + "        with open(os.path.join(FIXDIR, name), \"wb\") as f:\n"
+        + "            f.write(data)\n"
+        + "    # PIL images (color types + interlace).\n"
+        + "    img = Image.new(\"RGB\", (8, 8))\n"
+        + "    img.putdata([(x * 36 % 256, y * 36 % 256, (x + y) * 18 % 256)\n"
+        + "                 for y in range(8) for x in range(8)])\n"
+        + "    img.save(os.path.join(FIXDIR, \"rgb_8x8.png\"))\n"
+        + "    img = Image.new(\"RGB\", (16, 16))\n"
+        + "    img.putdata([((x * 16) % 256, (y * 16) % 256, ((x ^ y) * 16) % 256)\n"
+        + "                 for y in range(16) for x in range(16)])\n"
+        + "    img.save(os.path.join(FIXDIR, \"rgb_16x16.png\"))\n"
+        + "    img = Image.new(\"L\", (12, 7))\n"
+        + "    img.putdata([(x * 20 + y * 30) % 256\n"
+        + "                 for y in range(7) for x in range(12)])\n"
+        + "    img.save(os.path.join(FIXDIR, \"gray_12x7.png\"))\n"
+        + "    img = Image.new(\"P\", (10, 10))\n"
+        + "    img.putpalette([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0,\n"
+        + "                    0, 255, 255, 255, 0, 255, 128, 128, 128, 0, 0, 0])\n"
+        + "    img.putdata([(x + y) % 8 for y in range(10) for x in range(10)])\n"
+        + "    img.save(os.path.join(FIXDIR, \"palette_10x10.png\"),\n"
+        + "             transparency=bytes([255, 128, 0, 255, 255, 64, 255, 255]))\n"
+        + "    img = Image.new(\"LA\", (9, 9))\n"
+        + "    img.putdata([((x * 28) % 256, (y * 28) % 256)\n"
+        + "                 for y in range(9) for x in range(9)])\n"
+        + "    img.save(os.path.join(FIXDIR, \"grayalpha_9x9.png\"))\n"
+        + "    img = Image.new(\"RGBA\", (13, 11))\n"
+        + "    img.putdata([((x * 20) % 256, (y * 24) % 256, ((x + y) * 12) % 256,\n"
+        + "                  (x * y * 3) % 256)\n"
+        + "                 for y in range(11) for x in range(13)])\n"
+        + "    img.save(os.path.join(FIXDIR, \"rgba_13x11.png\"))\n"
+        + "    # Adam7 interlaced RGB, hand-built (PIL's save ignores interlace=1).\n"
+        + "    px20 = bytes([v for y in range(14) for x in range(20)\n"
+        + "                  for v in ((x * 13) % 256, (y * 19) % 256,\n"
+        + "                            (x * y) % 256)])\n"
+        + "    with open(os.path.join(FIXDIR, \"rgb_interlaced_20x14.png\"),\n"
+        + "              \"wb\") as f:\n"
+        + "        f.write(build_png(20, 14, 2, adam7_raw(20, 14, 3, px20),\n"
+        + "                          level=6, interlace=1))\n"
+        + "    rng = random.Random(7)\n"
+        + "    img = Image.new(\"RGB\", (64, 64))\n"
+        + "    img.putdata([((x * 4 + rng.randrange(40)) % 256,\n"
+        + "                  (y * 4 + rng.randrange(40)) % 256,\n"
+        + "                  ((x + y) * 2 + rng.randrange(40)) % 256)\n"
+        + "                 for y in range(64) for x in range(64)])\n"
+        + "    img.save(os.path.join(FIXDIR, \"photo_64x64.png\"))\n"
+        + "    # Hand-built PNGs (filter / level / tRNS control).\n"
+        + "    px = b\"\".join(bytes([(x * 32) % 256, (y * 32) % 256,\n"
+        + "                         ((x + y) * 16) % 256])\n"
+        + "                   for y in range(8) for x in range(8))\n"
+        + "    for ftype, stem in [(0, \"filt_none_8x8\"), (1, \"filt_sub_8x8\"),\n"
+        + "                        (2, \"filt_up_8x8\"), (3, \"filt_avg_8x8\"),\n"
+        + "                        (4, \"filt_paeth_8x8\")]:\n"
+        + "        raw = raw_scanlines(8, 8, 3, px, ftype)\n"
+        + "        with open(os.path.join(FIXDIR, stem + \".png\"), \"wb\") as f:\n"
+        + "            f.write(build_png(8, 8, 2, raw, level=6))\n"
+        + "    raw = raw_scanlines(8, 8, 3, px, [r % 5 for r in range(8)])\n"
+        + "    with open(os.path.join(FIXDIR, \"filt_mixed_8x8.png\"), \"wb\") as f:\n"
+        + "        f.write(build_png(8, 8, 2, raw, level=6))\n"
+        + "    raw = raw_scanlines(8, 8, 3, px, 0)\n"
+        + "    with open(os.path.join(FIXDIR, \"rgb_stored_8x8.png\"), \"wb\") as f:\n"
+        + "        f.write(build_png(8, 8, 2, raw, level=0))\n"
+        + "    with open(os.path.join(FIXDIR, \"rgb_fixed_8x8.png\"), \"wb\") as f:\n"
+        + "        f.write(build_png(8, 8, 2, raw, level=9,\n"
+        + "                          strategy=zlib.Z_FIXED))\n"
+        + "    with open(os.path.join(FIXDIR, \"rgb_level1_8x8.png\"), \"wb\") as f:\n"
+        + "        f.write(build_png(8, 8, 2, raw, level=1))\n"
+        + "    with open(os.path.join(FIXDIR, \"rgb_level9_8x8.png\"), \"wb\") as f:\n"
+        + "        f.write(build_png(8, 8, 2, raw, level=9))\n"
+        + "    # tRNS: RGB with transparent red, gray with transparent value 100.\n"
+        + "    px6 = b\"\".join(bytes([255, 0, 0] if (x + y) % 3 == 0 else\n"
+        + "                         [(x * 40) % 256, (y * 40) % 256, 128])\n"
+        + "                   for y in range(5) for x in range(6))\n"
+        + "    raw = raw_scanlines(6, 5, 3, px6, 0)\n"
+        + "    with open(os.path.join(FIXDIR, \"rgb_trns.png\"), \"wb\") as f:\n"
+        + "        f.write(build_png(6, 5, 2, raw, level=6,\n"
+        + "                          trns=bytes([0, 255, 0, 0, 0, 0])))\n"
+        + "    pxg = bytes([(x * 40 + y * 10) % 256 for y in range(5)\n"
+        + "                 for x in range(6)])\n"
+        + "    pxg = bytearray(pxg)\n"
+        + "    pxg[0] = 100\n"
+        + "    raw = raw_scanlines(6, 5, 1, bytes(pxg), 0)\n"
+        + "    with open(os.path.join(FIXDIR, \"gray_trns.png\"), \"wb\") as f:\n"
+        + "        f.write(build_png(6, 5, 0, raw, level=6,\n"
+        + "                          trns=bytes([0, 100])))\n"
+        + "\n"
+        + "def reference(stem):\n"
+        + "    \"\"\"(w, h, rgba bytes) for a fixture, from PIL.\"\"\"\n"
+        + "    path = os.path.join(FIXDIR, stem + \".png\")\n"
+        + "    im = Image.open(path).convert(\"RGBA\")\n"
+        + "    return im.width, im.height, im.tobytes()\n"
+        + "\n"
+        + "mode = sys.argv[1]\n"
+        + "if mode == 'gen':\n"
+        + "    scratch = sys.argv[3]\n"
+        + "    gen_fixtures()\n"
+        + "    fg_text = open(os.path.join(ROOT, 'examples', 'pngdec2_test.fg')).read()\n"
+        + "    listed = [p.split('/')[-1][:-4] for p in re.findall(r'tests/fixtures_png/([a-z0-9_]+\\.png)', fg_text)]\n"
+        + "    open(os.path.join(scratch, 'listed.txt'), 'w').write('\\n'.join(listed) + '\\n')\n"
+        + "    lines = []\n"
+        + "    for stem in FIXTURES:\n"
+        + "        w, h, rgba = reference(stem)\n"
+        + "        lines += [str(w), str(h), '1', str(sum(rgba)), '1']\n"
+        + "    open(os.path.join(scratch, 'expected_test.txt'), 'w').write('\\n'.join(lines) + '\\n')\n"
+        + "    inf = ''.join(f'{len(zlib.decompress(s))}\\n{sum(zlib.decompress(s))}\\n' for _, s in INF_STREAMS)\n"
+        + "    open(os.path.join(scratch, 'expected_inf.txt'), 'w').write(inf)\n"
+        + "    w, h, rgba = reference('photo_64x64')\n"
+        + "    open(os.path.join(scratch, 'expected_demo.txt'), 'w').write(f'{w}\\n{h}\\n4\\n1\\n{sum(rgba)}\\n1\\n')\n"
+        + "elif mode == 'compare':\n"
+        + "    for stem in FIXTURES:\n"
+        + "        _, _, rgba = reference(stem)\n"
+        + "        got_path = f'/tmp/pngdec2_{stem}.rgba'\n"
+        + "        if not os.path.exists(got_path):\n"
+        + "            print('0\\tmissing output file')\n"
+        + "        else:\n"
+        + "            got = pathlib.Path(got_path).read_bytes()\n"
+        + "            print(f\"{1 if got == rgba else 0}\\tgot {len(got)} bytes, want {len(rgba)}\")\n"
+        + "elif mode == 'compare_demo':\n"
+        + "    _, _, rgba = reference('photo_64x64')\n"
+        + "    got_path = '/tmp/pngdec2_demo.rgba'\n"
+        + "    if not os.path.exists(got_path):\n"
+        + "        print('0\\tmissing output file')\n"
+        + "    else:\n"
+        + "        got = pathlib.Path(got_path).read_bytes()\n"
+        + "        print(f\"{1 if got == rgba else 0}\\tgot {len(got)} bytes, want {len(rgba)}\")\n");
+        let forge_py2: str = env[2];
+        let mut forge2: str = abs_root + "/forge.py";
+        if forge_py2 != "" {
+            forge2 = forge_py2;
+        }
+        let gen2: MtRes = mt_shell13(ctx, "", mt_shell_quote(ctx.python) + " " + mt_shell_quote(helper2) + mt_args_str(["gen", abs_root, scratch_abs]), abs_root);
+        let listed2: str = mt_trim(mt_read13(scratch_abs + "/listed.txt"));
+        ctx = mt_check17i(ctx, "pngdec2_test.fg fixture list matches FIXTURES", gen2.rc == 0 && listed2 == mt_join(names, "\n"), "listed=['" + mt_join(mt_lines13(listed2), "', '") + "']" + mt_trunc(gen2.err, 200));
+        let expected_test2: str = mt_read13(scratch_abs + "/expected_test.txt");
+        let expected_inf2: str = mt_read13(scratch_abs + "/expected_inf.txt");
+        let expected_demo2: str = mt_read13(scratch_abs + "/expected_demo.txt");
+        let labels2: [str] = ["hosted", "python"];
+        let envs2: [str] = ["", "env QASIDA_COMPILER=python "];
+        let mut li2: int = 0;
+        while li2 < 2 {
+            let label2: str = labels2[li2];
+            println("pngdec2_test (" + label2 + "):");
+            let r2: MtRes = mt_shell13(ctx, envs2[li2], mt_shell_quote(ctx.python) + " " + mt_shell_quote(forge2) + " run " + mt_shell_quote(abs_root + "/examples/pngdec2_test.fg"), abs_root);
+            ctx = mt_check17i(ctx, "pngdec2_test runs rc=0", r2.rc == 0, mt_tail(r2.err, 300));
+            let mut detail2: str = "";
+            if r2.out != expected_test2 {
+                detail2 = "got: " + mt_py_repr(mt_trunc(r2.out, 200)) + " ...";
+            }
+            ctx = mt_check17i(ctx, "pngdec2_test exact stdout", r2.out == expected_test2, detail2);
+            let cmp2: MtRes = mt_shell13(ctx, "", mt_shell_quote(ctx.python) + " " + mt_shell_quote(helper2) + mt_args_str(["compare", abs_root]), abs_root);
+            let cmp_lines2: [str] = mt_lines13(cmp2.out);
+            let mut fi2: int = 0;
+            while fi2 < len(names) {
+                let mut verdict2: str = "0";
+                let mut cdetail2: str = "missing output file";
+                if fi2 < len(cmp_lines2) {
+                    let parts2: [str] = split(cmp_lines2[fi2], "\t");
+                    if len(parts2) >= 2 {
+                        verdict2 = parts2[0];
+                        cdetail2 = parts2[1];
+                    }
+                }
+                ctx = mt_check17i(ctx, "pngdec2 " + names[fi2] + " RGBA byte-exact (" + label2 + ")", verdict2 == "1", cdetail2);
+                fi2 = fi2 + 1;
+            }
+            println("zlinflate_demo (" + label2 + "):");
+            let ri2: MtRes = mt_shell13(ctx, envs2[li2], mt_shell_quote(ctx.python) + " " + mt_shell_quote(forge2) + " run " + mt_shell_quote(abs_root + "/examples/zlinflate_demo.fg"), abs_root);
+            ctx = mt_check17i(ctx, "zlinflate_demo runs rc=0", ri2.rc == 0, mt_tail(ri2.err, 300));
+            let mut idetail2: str = "";
+            if ri2.out != expected_inf2 {
+                idetail2 = "got: " + mt_py_repr(ri2.out);
+            }
+            ctx = mt_check17i(ctx, "zlinflate_demo exact stdout", ri2.out == expected_inf2, idetail2);
+            println("pngdec2_demo (" + label2 + "):");
+            let rd2: MtRes = mt_shell13(ctx, envs2[li2], mt_shell_quote(ctx.python) + " " + mt_shell_quote(forge2) + " run " + mt_shell_quote(abs_root + "/examples/pngdec2_demo.fg"), abs_root);
+            ctx = mt_check17i(ctx, "pngdec2_demo runs rc=0", rd2.rc == 0, mt_tail(rd2.err, 300));
+            let mut ddetail2: str = "";
+            if rd2.out != expected_demo2 {
+                ddetail2 = "got: " + mt_py_repr(rd2.out);
+            }
+            ctx = mt_check17i(ctx, "pngdec2_demo exact stdout", rd2.out == expected_demo2, ddetail2);
+            let cmpd2: MtRes = mt_shell13(ctx, "", mt_shell_quote(ctx.python) + " " + mt_shell_quote(helper2) + mt_args_str(["compare_demo", abs_root]), abs_root);
+            let dparts2: [str] = split(mt_trim(cmpd2.out), "\t");
+            let mut dverdict2: str = "0";
+            let mut dcdetail2: str = "missing output file";
+            if len(dparts2) >= 2 {
+                dverdict2 = dparts2[0];
+                dcdetail2 = dparts2[1];
+            }
+            ctx = mt_check17i(ctx, "pngdec2_demo photo RGBA byte-exact (" + label2 + ")", dverdict2 == "1", dcdetail2);
+            println("pngdec_demo backward compat (" + label2 + "):");
+            let rb2: MtRes = mt_shell13(ctx, envs2[li2], mt_shell_quote(ctx.python) + " " + mt_shell_quote(forge2) + " run " + mt_shell_quote(abs_root + "/examples/pngdec_demo.fg"), abs_root);
+            ctx = mt_check17i(ctx, "pngdec_demo runs rc=0", rb2.rc == 0, mt_tail(rb2.err, 300));
+            let mut bdetail2: str = "";
+            if rb2.out != "1\n1\n200\n100\n50\n1\n0\n" {
+                bdetail2 = "got: " + mt_py_repr(rb2.out);
+            }
+            ctx = mt_check17i(ctx, "pngdec_demo exact stdout", rb2.out == "1\n1\n200\n100\n50\n1\n0\n", bdetail2);
+            li2 = li2 + 1;
+        }
+        return mt_finish17(ctx, 59, 2);
+    }
+    if mode == 3 {
+        let which3: MtRes = mt_capture(ctx, "command -v openssl");
+        if which3.rc != 0 {
+            println("SKIP: openssl CLI not found");
+            let _c3s: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        let helper3: str = scratch_abs + "/proxy_helper.py";
+        let _wh3: bool = write_file(helper3, "import base64, os, shutil, socket, ssl, subprocess, sys, threading, time\n"
+        + "BODY = \"proxy-tls-ok\"\n"
+        + "\n"
+        + "def sh(*args, cwd):\n"
+        + "    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)\n"
+        + "    if r.returncode != 0:\n"
+        + "        raise RuntimeError(f\"{args} failed: {r.stderr.strip()}\")\n"
+        + "    return r\n"
+        + "\n"
+        + "def make_certs(d):\n"
+        + "    if not shutil.which(\"openssl\"):\n"
+        + "        print(\"SKIP: openssl CLI not found\")\n"
+        + "        sys.exit(2)\n"
+        + "    sh(\"openssl\", \"req\", \"-x509\", \"-newkey\", \"rsa:2048\", \"-keyout\", \"ca.key\",\n"
+        + "       \"-out\", \"ca.pem\", \"-days\", \"2\", \"-nodes\", \"-subj\", \"/CN=TestCA\", cwd=d)\n"
+        + "    sh(\"openssl\", \"req\", \"-newkey\", \"rsa:2048\", \"-keyout\", \"srv.key\",\n"
+        + "       \"-out\", \"srv.csr\", \"-nodes\", \"-subj\", \"/CN=localhost\", cwd=d)\n"
+        + "    with open(os.path.join(d, \"san.cnf\"), \"w\") as f:\n"
+        + "        f.write(\"subjectAltName=DNS:localhost,IP:127.0.0.1\\n\")\n"
+        + "    sh(\"openssl\", \"x509\", \"-req\", \"-in\", \"srv.csr\", \"-CA\", \"ca.pem\",\n"
+        + "       \"-CAkey\", \"ca.key\", \"-CAcreateserial\", \"-out\", \"srv.pem\",\n"
+        + "       \"-days\", \"2\", \"-extfile\", \"san.cnf\", cwd=d)\n"
+        + "\n"
+        + "class TLSServer(threading.Thread):\n"
+        + "    def __init__(self, d):\n"
+        + "        super().__init__(daemon=True)\n"
+        + "        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)\n"
+        + "        self.ctx.load_cert_chain(os.path.join(d, \"srv.pem\"),\n"
+        + "                                 os.path.join(d, \"srv.key\"))\n"
+        + "        self.sock = socket.socket()\n"
+        + "        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+        + "        self.sock.bind((\"127.0.0.1\", 0))\n"
+        + "        self.sock.listen(8)\n"
+        + "        self.sock.settimeout(0.5)\n"
+        + "        self.port = self.sock.getsockname()[1]\n"
+        + "        self.stop_flag = False\n"
+        + "\n"
+        + "    def run(self):\n"
+        + "        while not self.stop_flag:\n"
+        + "            try:\n"
+        + "                raw, _ = self.sock.accept()\n"
+        + "            except TimeoutError:\n"
+        + "                continue\n"
+        + "            except OSError:\n"
+        + "                return\n"
+        + "            try:\n"
+        + "                conn = self.ctx.wrap_socket(raw, server_side=True)\n"
+        + "                data = b\"\"\n"
+        + "                while b\"\\r\\n\\r\\n\" not in data:\n"
+        + "                    chunk = conn.recv(4096)\n"
+        + "                    if not chunk:\n"
+        + "                        break\n"
+        + "                    data += chunk\n"
+        + "                payload = f\"HTTP/1.0 200 OK\\r\\nContent-Length: {len(BODY)}\\r\\n\\r\\n{BODY}\"\n"
+        + "                conn.sendall(payload.encode())\n"
+        + "                conn.close()\n"
+        + "            except OSError:\n"
+        + "                break\n"
+        + "\n"
+        + "    def stop(self):\n"
+        + "        self.stop_flag = True\n"
+        + "        self.sock.close()\n"
+        + "\n"
+        + "def pump(src, dst):\n"
+        + "    try:\n"
+        + "        while True:\n"
+        + "            data = src.recv(4096)\n"
+        + "            if not data:\n"
+        + "                break\n"
+        + "            dst.sendall(data)\n"
+        + "    except OSError:\n"
+        + "        pass\n"
+        + "    finally:\n"
+        + "        try:\n"
+        + "            dst.shutdown(socket.SHUT_WR)\n"
+        + "        except OSError:\n"
+        + "            pass\n"
+        + "\n"
+        + "class ProxyServer(threading.Thread):\n"
+        + "    def __init__(self, mode='good', expect=None, log_path=None):\n"
+        + "        super().__init__(daemon=True)\n"
+        + "        self.mode = mode\n"
+        + "        self.expect = expect\n"
+        + "        self.log_path = log_path\n"
+        + "        self.sock = socket.socket()\n"
+        + "        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+        + "        self.sock.bind(('127.0.0.1', 0))\n"
+        + "        self.sock.listen(8)\n"
+        + "        self.sock.settimeout(0.5)\n"
+        + "        self.port = self.sock.getsockname()[1]\n"
+        + "        self.stop_flag = False\n"
+        + "    def run(self):\n"
+        + "        while not self.stop_flag:\n"
+        + "            try:\n"
+        + "                conn, _ = self.sock.accept()\n"
+        + "            except TimeoutError:\n"
+        + "                continue\n"
+        + "            except OSError:\n"
+        + "                return\n"
+        + "            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()\n"
+        + "    def handle(self, conn):\n"
+        + "        try:\n"
+        + "            data = b''\n"
+        + "            while b'\\r\\n\\r\\n' not in data:\n"
+        + "                chunk = conn.recv(4096)\n"
+        + "                if not chunk:\n"
+        + "                    return\n"
+        + "                data += chunk\n"
+        + "            head = data.split(b'\\r\\n\\r\\n', 1)[0].decode('latin1')\n"
+        + "            lines = head.split('\\r\\n')\n"
+        + "            verb, target = lines[0].split(' ', 2)[0], lines[0].split(' ', 2)[1]\n"
+        + "            if verb != 'CONNECT':\n"
+        + "                conn.sendall(b'HTTP/1.1 405 Nope\\r\\n\\r\\n')\n"
+        + "                return\n"
+        + "            if self.mode == 'refuse':\n"
+        + "                conn.sendall(b'HTTP/1.1 403 Forbidden\\r\\n\\r\\n')\n"
+        + "                return\n"
+        + "            if self.mode == 'auth':\n"
+        + "                auth = ''\n"
+        + "                for ln in lines[1:]:\n"
+        + "                    if ln.lower().startswith('proxy-authorization:'):\n"
+        + "                        auth = ln.split(':', 1)[1].strip()\n"
+        + "                if auth != 'Basic ' + self.expect:\n"
+        + "                    conn.sendall(b'HTTP/1.1 407 Auth required\\r\\n\\r\\n')\n"
+        + "                    return\n"
+        + "            if self.log_path:\n"
+        + "                with open(self.log_path, 'a') as f:\n"
+        + "                    f.write(target + '\\n')\n"
+        + "            host, port = target.rsplit(':', 1)\n"
+        + "            upstream = socket.create_connection((host, int(port)), timeout=10)\n"
+        + "            conn.sendall(b'HTTP/1.1 200 Connection established\\r\\n\\r\\n')\n"
+        + "            t1 = threading.Thread(target=pump, args=(conn, upstream), daemon=True)\n"
+        + "            t2 = threading.Thread(target=pump, args=(upstream, conn), daemon=True)\n"
+        + "            t1.start(); t2.start(); t1.join(); t2.join()\n"
+        + "        except OSError:\n"
+        + "            return\n"
+        + "        finally:\n"
+        + "            try:\n"
+        + "                conn.close()\n"
+        + "            except OSError:\n"
+        + "                pass\n"
+        + "\n"
+        + "d = sys.argv[1]\n"
+        + "make_certs(d)\n"
+        + "tls = TLSServer(d); tls.start()\n"
+        + "good = ProxyServer('good', log_path=os.path.join(d, 'good.log')); good.start()\n"
+        + "refuse = ProxyServer('refuse'); refuse.start()\n"
+        + "expect = base64.b64encode(b'user:pass').decode()\n"
+        + "auth = ProxyServer('auth', expect=expect); auth.start()\n"
+        + "open(os.path.join(d, 'good.log'), 'w').write('')\n"
+        + "open(os.path.join(d, 'ports.txt'), 'w').write(f'{tls.port}\\n{good.port}\\n{refuse.port}\\n{auth.port}\\n')\n"
+        + "while True:\n"
+        + "    time.sleep(60)\n");
+        let ports3: str = scratch_abs + "/ports.txt";
+        let pid3: str = scratch_abs + "/helper.pid";
+        let start3: str = "nohup " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(helper3) + " " + mt_shell_quote(scratch_abs) + " > " + mt_shell_quote(scratch_abs + "/helper.log") + " 2>&1 & echo $! > " + mt_shell_quote(pid3);
+        let _st3: MtRes = mt_capture(ctx, start3);
+        let ready3: bool = mt_wait_file17(ctx, ports3);
+        let port_lines3: [str] = mt_lines13(mt_read13(ports3));
+        if !ready3 || len(port_lines3) < 4 {
+            println("BUILD FAILED: proxy helper did not start " + mt_read13(scratch_abs + "/helper.log"));
+            let _k3: int = mt_kill17(ctx, pid3);
+            let _c3a: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        let tls_port3: str = port_lines3[0];
+        let good_port3: str = port_lines3[1];
+        let refuse_port3: str = port_lines3[2];
+        let auth_port3: str = port_lines3[3];
+        let prog3: str = scratch_abs + "/get.fg";
+        let _wp3: bool = write_file(prog3, "fn main() -> int {\n    let body = http_get(\"https://localhost:" + tls_port3 + "/\");\n    println(body);\n    return 0;\n}\n");
+        let binary3: str = scratch_abs + "/getbin";
+        let build3: MtRes = mt_forge12(ctx, "", "", ["build", prog3, "-o", binary3], "", 300);
+        if build3.rc != 0 {
+            println("BUILD FAILED: " + build3.out + " " + build3.err);
+            let _k3b: int = mt_kill17(ctx, pid3);
+            let _c3b: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        let base_env3: str = "env -u https_proxy -u HTTPS_PROXY -u http_proxy -u HTTP_PROXY -u no_proxy -u NO_PROXY SSL_CERT_FILE=" + mt_shell_quote(scratch_abs + "/ca.pem") + " ";
+        let case_names3: [str] = ["1 direct, no proxy env", "2 via proxy", "3 no_proxy bypass", "4 proxy refuses", "5 proxy auth", "6 non-http scheme ignored (direct)"];
+        let case_envs3: [str] = ["", "https_proxy=" + mt_shell_quote("127.0.0.1:" + good_port3) + " ", "https_proxy=" + mt_shell_quote("127.0.0.1:" + good_port3) + " no_proxy=localhost ", "https_proxy=" + mt_shell_quote("127.0.0.1:" + refuse_port3) + " ", "https_proxy=" + mt_shell_quote("http://user:pass@127.0.0.1:" + auth_port3) + " ", "https_proxy=" + mt_shell_quote("socks5://127.0.0.1:" + good_port3) + " "];
+        let mut ci3: int = 0;
+        while ci3 < 6 {
+            if ci3 == 1 || ci3 == 2 {
+                let _clear3: bool = write_file(scratch_abs + "/good.log", "");
+            }
+            let r3: MtRes = mt_shell13(ctx, base_env3 + case_envs3[ci3], "timeout 30 " + mt_shell_quote(binary3), scratch_abs);
+            let log3: str = mt_read13(scratch_abs + "/good.log");
+            let mut ok3: bool = false;
+            if ci3 == 3 {
+                ok3 = r3.rc != 0 && mt_contains(r3.err, "proxy CONNECT refused");
+            } else if ci3 == 1 {
+                ok3 = r3.rc == 0 && mt_trim(r3.out) == prog && log3 == "localhost:" + tls_port3 + "\n";
+            } else if ci3 == 2 {
+                ok3 = r3.rc == 0 && mt_trim(r3.out) == prog && log3 == "";
+            } else {
+                ok3 = r3.rc == 0 && mt_trim(r3.out) == prog;
+            }
+            if ok3 {
+                println("PASS " + case_names3[ci3]);
+            } else {
+                println("FAIL " + case_names3[ci3] + " (rc=" + mt_itoa(r3.rc) + " out=" + mt_py_repr(r3.out) + " log=" + mt_py_repr(log3) + " err=" + mt_py_repr(mt_tail(r3.err, 200)) + ")");
+                push(ctx.failures, case_names3[ci3]);
+            }
+            ci3 = ci3 + 1;
+        }
+        let _k3c: int = mt_kill17(ctx, pid3);
+        println("");
+        if len(ctx.failures) > 0 {
+            println("PROXY TEST FAILED: " + mt_itoa(len(ctx.failures)) + " failing: " + mt_join(ctx.failures, ", "));
+            let _c3c: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        println("PROXY TEST PASSED: HTTPS CONNECT works, bypass and errors behave.");
+        let _c3d: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    if mode == 4 {
+        let lib4: str = progs[0];
+        let util4: str = progs[1];
+        let tampered4: str = progs[2];
+        let helper4: str = scratch_abs + "/pkg_helper.py";
+        let _wh4: bool = write_file(helper4, "import functools, hashlib, os, sys, threading\n"
+        + "from http.server import BaseHTTPRequestHandler, HTTPServer, SimpleHTTPRequestHandler, ThreadingHTTPServer\n"
+        + "from typing import ClassVar\n"
+        + "from urllib.parse import unquote, urlparse\n"
+        + "sys.path.insert(0, sys.argv[4])\n"
+        + "from forge_lang.registry_server import make_handler\n"
+        + "def hashing_handler(root):\n"
+        + "    \"\"\"Real registry_server handler, plus the contract \"hashes\" field.\n"
+        + "\n"
+        + "    Hashes are snapshotted when the server starts (as a real registry\n"
+        + "    records them at publish time) — so rewriting a file on disk afterwards\n"
+        + "    makes the served bytes disagree with the served hashes, which is\n"
+        + "    exactly the tamper case (b).\n"
+        + "    \"\"\"\n"
+        + "    base_cls = make_handler(root)\n"
+        + "    snapshot = {}\n"
+        + "    if os.path.isdir(root):\n"
+        + "        for name in sorted(os.listdir(root)):\n"
+        + "            for version in sorted(os.listdir(os.path.join(root, name))):\n"
+        + "                srcdir = os.path.join(root, name, version, \"src\")\n"
+        + "                if not os.path.isdir(srcdir):\n"
+        + "                    continue\n"
+        + "                hashes = {}\n"
+        + "                for fn in sorted(os.listdir(srcdir)):\n"
+        + "                    if fn.endswith(\".fg\"):\n"
+        + "                        with open(os.path.join(srcdir, fn), \"rb\") as f:\n"
+        + "                            hashes[fn] = hashlib.sha256(f.read()).hexdigest()\n"
+        + "                snapshot[(name, version)] = hashes\n"
+        + "\n"
+        + "    class HashingHandler(base_cls):\n"
+        + "        def do_GET(self):\n"
+        + "            parts = [unquote(p) for p in urlparse(self.path).path.split(\"/\") if p]\n"
+        + "            if len(parts) == 4 and parts[0] == \"api\" and parts[1] == \"packages\":\n"
+        + "                name, version = parts[2], parts[3]\n"
+        + "                hashes = snapshot.get((name, version))\n"
+        + "                if hashes is not None:\n"
+        + "                    return self._json({\"name\": name, \"version\": version,\n"
+        + "                                       \"files\": sorted(hashes),\n"
+        + "                                       \"hashes\": dict(hashes)})\n"
+        + "            return super().do_GET()\n"
+        + "\n"
+        + "    return HashingHandler\n"
+        + "\n"
+        + "def hashless_handler(root):\n"
+        + "    \"\"\"Real registry_server handler with the pre-contract manifest:\n"
+        + "    the version endpoint returns files but no \"hashes\" (old server).\n"
+        + "    Needed because the live server has since gained the hashes field.\n"
+        + "    \"\"\"\n"
+        + "    base_cls = make_handler(root)\n"
+        + "\n"
+        + "    class HashlessHandler(base_cls):\n"
+        + "        def do_GET(self):\n"
+        + "            parts = [unquote(p) for p in urlparse(self.path).path.split(\"/\") if p]\n"
+        + "            if len(parts) == 4 and parts[0] == \"api\" and parts[1] == \"packages\":\n"
+        + "                name, version = parts[2], parts[3]\n"
+        + "                srcdir = os.path.join(root, name, version, \"src\")\n"
+        + "                if os.path.isdir(srcdir):\n"
+        + "                    files = sorted(f for f in os.listdir(srcdir)\n"
+        + "                                   if f.endswith(\".fg\"))\n"
+        + "                    return self._json({\"name\": name, \"version\": version,\n"
+        + "                                       \"files\": files})\n"
+        + "            return super().do_GET()\n"
+        + "\n"
+        + "    return HashlessHandler\n"
+        + "\n"
+        + "class RecordingHandler(BaseHTTPRequestHandler):\n"
+        + "    \"\"\"Records every request (headers included); always answers 200.\"\"\"\n"
+        + "    seen: ClassVar[list] = []\n"
+        + "\n"
+        + "    def log_message(self, *args):\n"
+        + "        pass\n"
+        + "\n"
+        + "    def _record(self):\n"
+        + "        RecordingHandler.seen.append(\n"
+        + "            {\"method\": self.command, \"path\": self.path,\n"
+        + "             \"auth\": self.headers.get(\"Authorization\")})\n"
+        + "        body = b'{\"ok\": true}'\n"
+        + "        self.send_response(200)\n"
+        + "        self.send_header(\"Content-Type\", \"application/json\")\n"
+        + "        self.send_header(\"Content-Length\", str(len(body)))\n"
+        + "        self.end_headers()\n"
+        + "        self.wfile.write(body)\n"
+        + "\n"
+        + "    do_GET = _record\n"
+        + "    do_POST = _record\n"
+        + "\n"
+        + "class QuietStaticHandler(SimpleHTTPRequestHandler):\n"
+        + "    def log_message(self, *args):\n"
+        + "        pass\n"
+        + "\n"
+        + "mode, root, port_file = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+        + "if mode == 'hashing':\n"
+        + "    server = HTTPServer(('127.0.0.1', 0), hashing_handler(root))\n"
+        + "elif mode == 'hashless':\n"
+        + "    server = HTTPServer(('127.0.0.1', 0), hashless_handler(root))\n"
+        + "elif mode == 'auth':\n"
+        + "    server = HTTPServer(('127.0.0.1', 0), make_handler(root, token='secret123'))\n"
+        + "elif mode == 'recording':\n"
+        + "    _orig = RecordingHandler._record\n"
+        + "    def _record(self):\n"
+        + "        with open(root, 'a') as f:\n"
+        + "            f.write(repr({'method': self.command, 'path': self.path, 'auth': self.headers.get('Authorization')}) + '\\n')\n"
+        + "        return _orig(self)\n"
+        + "    RecordingHandler._record = _record\n"
+        + "    RecordingHandler.do_GET = _record\n"
+        + "    RecordingHandler.do_POST = _record\n"
+        + "    server = HTTPServer(('127.0.0.1', 0), RecordingHandler)\n"
+        + "elif mode == 'static':\n"
+        + "    handler = functools.partial(QuietStaticHandler, directory=root)\n"
+        + "    server = ThreadingHTTPServer(('127.0.0.1', 0), handler)\n"
+        + "open(port_file, 'w').write(str(server.server_address[1]) + '\\n')\n"
+        + "server.serve_forever()\n");
+        let td4: str = scratch_abs + "/td";
+        let _mk4: int = run_command_argv("mkdir", ["-p", td4]);
+        // (a) + (b): hashing server, verify then tamper.
+        let reg4: str = td4 + "/reg";
+        let lib_src4: str = mt_write_lib17(ctx, reg4, lib4, util4);
+        let port_file4: str = scratch_abs + "/port_hashing.txt";
+        let pid4: str = scratch_abs + "/pid_hashing.txt";
+        let _st4: MtRes = mt_capture(ctx, "nohup " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(helper4) + mt_args_str(["hashing", reg4, port_file4, abs_root]) + " > " + mt_shell_quote(scratch_abs + "/hashing.log") + " 2>&1 & echo $! > " + mt_shell_quote(pid4));
+        let _ready4: bool = mt_wait_file17(ctx, port_file4);
+        let base4: str = "http://127.0.0.1:" + mt_trim(mt_read13(port_file4));
+        let consumer_a4: str = mt_consumer17(ctx, td4, "c_a", util4);
+        let ra4: MtRes = mt_pkg17(ctx, consumer_a4, ["add-remote", base4, "demo@0.1.0"], "");
+        ctx = mt_check17i(ctx, "(a) add-remote succeeds with hashes", ra4.rc == 0, mt_trim(ra4.err));
+        ctx = mt_check17i(ctx, "(a) no 'no hashes' warning when hashes present", !mt_contains(ra4.err, "no file hashes"), mt_trim(ra4.err));
+        ctx = mt_check17i(ctx, "(a) lib.fg vendored byte-identical", file_exists(consumer_a4 + "/vendor/demo/lib.fg") && mt_read13(consumer_a4 + "/vendor/demo/lib.fg") == lib4, "");
+        ctx = mt_check17i(ctx, "(a) util.fg vendored byte-identical", file_exists(consumer_a4 + "/vendor/demo/util.fg") && mt_read13(consumer_a4 + "/vendor/demo/util.fg") == util4, "");
+        let rl4: MtRes = mt_pkg17(ctx, consumer_a4, ["lock"], "");
+        ctx = mt_check17i(ctx, "(a) pkg lock works on verified vendor", rl4.rc == 0, mt_trim(rl4.err));
+        let rv4: MtRes = mt_pkg17(ctx, consumer_a4, ["verify"], "");
+        ctx = mt_check17i(ctx, "(a) pkg verify passes on verified vendor", rv4.rc == 0, mt_trim(rv4.err));
+        let _wt4: bool = write_file(lib_src4 + "/lib.fg", tampered4);
+        let consumer_b4: str = mt_consumer17(ctx, td4, "c_b", util4);
+        let rb4: MtRes = mt_pkg17(ctx, consumer_b4, ["add-remote", base4, "demo@0.1.0"], "");
+        ctx = mt_check17i(ctx, "(b) tampered file -> add-remote refuses", rb4.rc != 0, mt_trim(rb4.err));
+        ctx = mt_check17i(ctx, "(b) mismatch error names the file", mt_contains(rb4.err, "hash mismatch") && mt_contains(rb4.err, "lib.fg"), mt_trim(rb4.err));
+        let vend_b4: MtRes = mt_capture(ctx, "test -e " + mt_shell_quote(consumer_b4 + "/vendor"));
+        ctx = mt_check17i(ctx, "(b) nothing vendored after refusal", vend_b4.rc != 0, "");
+        ctx = mt_check17i(ctx, "(b) no traceback on refusal", !mt_contains(rb4.err, "Traceback"), "");
+        let _k4: int = mt_kill17(ctx, pid4);
+        // (c): old server without hashes.
+        let reg_old4: str = td4 + "/reg_old";
+        let _ls4: str = mt_write_lib17(ctx, reg_old4, lib4, util4);
+        let port_old4: str = scratch_abs + "/port_hashless.txt";
+        let pid_old4: str = scratch_abs + "/pid_hashless.txt";
+        let _st4b: MtRes = mt_capture(ctx, "nohup " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(helper4) + mt_args_str(["hashless", reg_old4, port_old4, abs_root]) + " > " + mt_shell_quote(scratch_abs + "/hashless.log") + " 2>&1 & echo $! > " + mt_shell_quote(pid_old4));
+        let _ready4b: bool = mt_wait_file17(ctx, port_old4);
+        let base_old4: str = "http://127.0.0.1:" + mt_trim(mt_read13(port_old4));
+        let consumer_c4: str = mt_consumer17(ctx, td4, "c_c", util4);
+        let rc4: MtRes = mt_pkg17(ctx, consumer_c4, ["add-remote", base_old4, "demo@0.1.0"], "");
+        ctx = mt_check17i(ctx, "(c) hashless server -> add-remote still succeeds", rc4.rc == 0, mt_trim(rc4.err));
+        ctx = mt_check17i(ctx, "(c) hashless server -> loud warning printed", mt_contains(rc4.err, "WARNING") && mt_contains(rc4.err, "no file hashes"), mt_trim(rc4.err));
+        ctx = mt_check17i(ctx, "(c) files still vendored byte-identical", mt_read13(consumer_c4 + "/vendor/demo/lib.fg") == lib4, "");
+        let _k4b: int = mt_kill17(ctx, pid_old4);
+        // (d): non-http(s) URL.
+        let consumer_d4: str = mt_consumer17(ctx, td4, "c_d", util4);
+        let rd4: MtRes = mt_pkg17(ctx, consumer_d4, ["add-remote", "file:///etc/passwd", "demo@0.1.0"], "");
+        ctx = mt_check17i(ctx, "(d) file:// add-remote refused", rd4.rc != 0, mt_trim(rd4.err));
+        ctx = mt_check17i(ctx, "(d) file:// error names the scheme, no traceback", mt_contains(rd4.err, "scheme") && !mt_contains(rd4.err, "Traceback"), mt_trim(rd4.err));
+        let vend_d4: MtRes = mt_capture(ctx, "test -e " + mt_shell_quote(consumer_d4 + "/vendor"));
+        ctx = mt_check17i(ctx, "(d) file:// vendored nothing", vend_d4.rc != 0, "");
+        let code_d4: str = "from forge_lang import pkg as pkgmod\n"
+            + "from forge_lang.errors import ForgeError\n"
+            + "try:\n"
+            + "    pkgmod._http_json('ftp://example.com/packages.json')\n"
+            + "    print('0|no error raised')\n"
+            + "except ForgeError as e:\n"
+            + "    print(('1|' if 'scheme' in str(e) else '0|') + str(e))\n"
+            + "except Exception as e:\n"
+            + "    print('0|' + repr(e))";
+        let rp_d4: MtRes = mt_py13(ctx, "", code_d4);
+        let parts_d4: [str] = split(mt_trim(rp_d4.out), "|");
+        ctx = mt_check17i(ctx, "(d) ftp:// _http_json raises ForgeError", len(parts_d4) >= 2 && parts_d4[0] == "1", substr(mt_trim(rp_d4.out), 2, len(mt_trim(rp_d4.out)) - 2));
+        // (e): token + http:// non-localhost.
+        let seen4: str = scratch_abs + "/seen.txt";
+        let _ws4: bool = write_file(seen4, "");
+        let port_rec4: str = scratch_abs + "/port_rec.txt";
+        let pid_rec4: str = scratch_abs + "/pid_rec.txt";
+        let _st4c: MtRes = mt_capture(ctx, "nohup " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(helper4) + mt_args_str(["recording", seen4, port_rec4, abs_root]) + " > " + mt_shell_quote(scratch_abs + "/rec.log") + " 2>&1 & echo $! > " + mt_shell_quote(pid_rec4));
+        let _ready4c: bool = mt_wait_file17(ctx, port_rec4);
+        let rec_url4: str = "http://0.0.0.0:" + mt_trim(mt_read13(port_rec4));
+        let consumer_e4: str = mt_consumer17(ctx, td4, "c_e", util4);
+        let re4: MtRes = mt_pkg17(ctx, consumer_e4, ["publish-remote", rec_url4, "--token", "secret123"], "");
+        ctx = mt_check17i(ctx, "(e) token over http:// non-localhost refused", re4.rc != 0, mt_trim(re4.err));
+        ctx = mt_check17i(ctx, "(e) refusal tells user to use https:// or local", mt_contains(re4.err, "https://") && mt_contains(re4.err, "refusing"), mt_trim(re4.err));
+        ctx = mt_check17i(ctx, "(e) recording server saw no request (no Authorization sent)", mt_read13(seen4) == "", mt_py_repr(mt_read13(seen4)));
+        ctx = mt_check17i(ctx, "(e) no traceback on refusal", !mt_contains(re4.err, "Traceback"), "");
+        let code_e4: str = "from forge_lang import pkg as pkgmod\n"
+            + "from forge_lang.errors import ForgeError\n"
+            + "try:\n"
+            + "    pkgmod._http_json('http://example.invalid/api/packages', token='secret123')\n"
+            + "    print('0|no error')\n"
+            + "except ForgeError as exc:\n"
+            + "    print(('1|' if 'refusing' in str(exc) else '0|') + str(exc))";
+        let rp_e4: MtRes = mt_py13(ctx, "", code_e4);
+        let parts_e4: [str] = split(mt_trim(rp_e4.out), "|");
+        ctx = mt_check17i(ctx, "(e) _http_json token+http non-local raises", len(parts_e4) >= 2 && parts_e4[0] == "1", substr(mt_trim(rp_e4.out), 2, len(mt_trim(rp_e4.out)) - 2));
+        let _k4c: int = mt_kill17(ctx, pid_rec4);
+        // (f): token + http://127.0.0.1 allowed with warning.
+        let reg_auth4: str = td4 + "/reg_auth";
+        let _mk_auth4: int = run_command_argv("mkdir", ["-p", reg_auth4]);
+        let port_auth4: str = scratch_abs + "/port_auth.txt";
+        let pid_auth4: str = scratch_abs + "/pid_auth.txt";
+        let _st4d: MtRes = mt_capture(ctx, "nohup " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(helper4) + mt_args_str(["auth", reg_auth4, port_auth4, abs_root]) + " > " + mt_shell_quote(scratch_abs + "/auth.log") + " 2>&1 & echo $! > " + mt_shell_quote(pid_auth4));
+        let _ready4d: bool = mt_wait_file17(ctx, port_auth4);
+        let base_auth4: str = "http://127.0.0.1:" + mt_trim(mt_read13(port_auth4));
+        let consumer_f4: str = mt_consumer17(ctx, td4, "c_f", util4);
+        let rf4: MtRes = mt_pkg17(ctx, consumer_f4, ["publish-remote", base_auth4, "--token", "secret123"], "");
+        ctx = mt_check17i(ctx, "(f) token over http://127.0.0.1 allowed", rf4.rc == 0, mt_trim(rf4.err));
+        ctx = mt_check17i(ctx, "(f) localhost http:// + token warns", mt_contains(rf4.err, "WARNING") && mt_contains(rf4.err, "http://"), mt_trim(rf4.err));
+        ctx = mt_check17i(ctx, "(f) publish actually landed (token was sent: server is authed)", file_exists(reg_auth4 + "/c_f/0.1.0/src/util.fg"), "");
+        let consumer_f24: str = mt_consumer17(ctx, td4, "c_f2", util4);
+        let _wtoml4: bool = write_file(consumer_f24 + "/forge.toml", "[package]\nname = \"c_f2\"\nversion = \"0.2.0\"\n\n[dependencies]\n");
+        let rf24: MtRes = mt_pkg17(ctx, consumer_f24, ["publish-remote", base_auth4], "FORGE_REGISTRY_TOKEN=secret123 ");
+        ctx = mt_check17i(ctx, "(f) FORGE_REGISTRY_TOKEN used when --token absent", rf24.rc == 0, mt_trim(rf24.err));
+        ctx = mt_check17i(ctx, "(f) env-token publish landed", file_exists(reg_auth4 + "/c_f2/0.2.0/src/util.fg"), "");
+        let _k4d: int = mt_kill17(ctx, pid_auth4);
+        // (g): flag values missing / bad.
+        let consumer_g4: str = mt_consumer17(ctx, td4, "c_g", util4);
+        let flag_names4: [str] = ["serve --port with no value", "serve --port with bad value", "serve --dir with no value", "serve --host with no value", "serve --token with no value", "publish-remote --token with no value", "build --mode with no value", "run --mode with no value"];
+        let flag_argvs4: [str] = ["serve\t--port", "serve\t--port\tabc", "serve\t--dir", "serve\t--host", "serve\t--token", "publish-remote\thttp://127.0.0.1:9\t--token", "build\t--mode", "run\t--mode"];
+        let mut gi4: int = 0;
+        while gi4 < 8 {
+            let rg4: MtRes = mt_pkg17(ctx, consumer_g4, split(flag_argvs4[gi4], "\t"), "");
+            ctx = mt_check17i(ctx, "(g) " + flag_names4[gi4] + " -> usage error, no traceback", rg4.rc != 0 && !mt_contains(rg4.err, "Traceback") && (mt_contains(rg4.err, "needs a value") || mt_contains(rg4.err, "needs an integer")), mt_trim(rg4.err));
+            gi4 = gi4 + 1;
+        }
+        // serve --host passthrough.
+        let serve_root4: str = td4 + "/serve_root";
+        let consumer_s4: str = mt_consumer17(ctx, td4, "c_s", util4);
+        let free4: MtRes = mt_py13(ctx, "", "import socket\ns = socket.socket()\ns.bind(('127.0.0.2', 0))\nprint(s.getsockname()[1])\ns.close()");
+        let port_s4: str = mt_trim(free4.out);
+        let pid_s4: str = scratch_abs + "/pid_serve.txt";
+        let _st4e: MtRes = mt_capture(ctx, "cd " + mt_shell_quote(consumer_s4) + " && nohup " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(abs_root + "/forge.py") + " pkg serve --dir " + mt_shell_quote(serve_root4) + " --port " + port_s4 + " --host 127.0.0.2 > " + mt_shell_quote(scratch_abs + "/serve.log") + " 2>&1 & echo $! > " + mt_shell_quote(pid_s4));
+        let wait4: MtRes = mt_capture(ctx, "for i in $(seq 1 100); do curl -s --noproxy '*' --max-time 1 -w '\\n%{http_code}' " + mt_shell_quote("http://127.0.0.2:" + port_s4 + "/health") + " 2>/dev/null && break; sleep 0.1; done");
+        ctx = mt_check17i(ctx, "serve --host 127.0.0.2 answers on 127.0.0.2", mt_contains(wait4.out, "200") && mt_contains(wait4.out, "qasida-registry"), wait4.out);
+        let probe4: MtRes = mt_capture(ctx, "curl -s --noproxy '*' --max-time 1 " + mt_shell_quote("http://127.0.0.1:" + port_s4 + "/health"));
+        ctx = mt_check17i(ctx, "serve --host 127.0.0.2 does not answer on 127.0.0.1", probe4.rc != 0, "unexpectedly answered");
+        let _k4e: int = mt_kill17(ctx, pid_s4);
+        let free24: MtRes = mt_py13(ctx, "", "import socket\ns = socket.socket()\ns.bind(('127.0.0.2', 0))\nprint(s.getsockname()[1])\ns.close()");
+        let port_s24: str = mt_trim(free24.out);
+        let pid_s24: str = scratch_abs + "/pid_serve2.txt";
+        let _st4f: MtRes = mt_capture(ctx, "cd " + mt_shell_quote(consumer_s4) + " && FORGE_REGISTRY_HOST=127.0.0.2 nohup " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(abs_root + "/forge.py") + " pkg serve --dir " + mt_shell_quote(serve_root4) + " --port " + port_s24 + " > " + mt_shell_quote(scratch_abs + "/serve2.log") + " 2>&1 & echo $! > " + mt_shell_quote(pid_s24));
+        let wait24: MtRes = mt_capture(ctx, "for i in $(seq 1 100); do curl -s --noproxy '*' --max-time 1 -w '\\n%{http_code}' " + mt_shell_quote("http://127.0.0.2:" + port_s24 + "/health") + " 2>/dev/null && break; sleep 0.1; done");
+        ctx = mt_check17i(ctx, "FORGE_REGISTRY_HOST honored when --host absent", mt_contains(wait24.out, "200") && mt_contains(wait24.out, "qasida-registry"), wait24.out);
+        let _k4f: int = mt_kill17(ctx, pid_s24);
+        // (h): static flow.
+        let local_reg4: str = td4 + "/local_reg";
+        let _ls_h4: str = mt_write_lib17(ctx, local_reg4, lib4, util4);
+        let static_out4: str = td4 + "/static_out";
+        let rstatic4: MtRes = mt_shell13(ctx, "", mt_shell_quote(ctx.python) + " " + mt_shell_quote(abs_root + "/tools/make_static_registry.py") + mt_args_str([local_reg4, static_out4]), abs_root);
+        ctx = mt_check17i(ctx, "(h) make_static_registry.py runs", rstatic4.rc == 0, mt_trim(rstatic4.err));
+        let code_h4: str = "import hashlib, json, pathlib\n"
+            + "manifest = json.loads(pathlib.Path('" + static_out4 + "', 'packages.json').read_text(encoding='utf-8'))\n"
+            + "entry = next(p for p in manifest['packages'] if p['name'] == 'demo')\n"
+            + "print(entry.get('hashes', {}).get('0.1.0', {}).get('lib.fg') == hashlib.sha256(" + mt_py_repr(lib4) + ".encode()).hexdigest() and entry.get('hashes', {}).get('0.1.0', {}).get('util.fg') == hashlib.sha256(" + mt_py_repr(util4) + ".encode()).hexdigest())";
+        let rp_h4: MtRes = mt_py13(ctx, "", code_h4);
+        ctx = mt_check17i(ctx, "(h) packages.json has hashes matching the files", mt_trim(rp_h4.out) == "True", mt_trim(rp_h4.out + rp_h4.err));
+        let port_static4: str = scratch_abs + "/port_static.txt";
+        let pid_static4: str = scratch_abs + "/pid_static.txt";
+        let _st4g: MtRes = mt_capture(ctx, "nohup " + mt_shell_quote(ctx.python) + " " + mt_shell_quote(helper4) + mt_args_str(["static", static_out4, port_static4, abs_root]) + " > " + mt_shell_quote(scratch_abs + "/static.log") + " 2>&1 & echo $! > " + mt_shell_quote(pid_static4));
+        let _ready4g: bool = mt_wait_file17(ctx, port_static4);
+        let static_base4: str = "http://127.0.0.1:" + mt_trim(mt_read13(port_static4));
+        let consumer_h4: str = mt_consumer17(ctx, td4, "c_h", util4);
+        let rh4: MtRes = mt_pkg17(ctx, consumer_h4, ["add-static", static_base4, "demo@0.1.0"], "");
+        ctx = mt_check17i(ctx, "(h) add-static verifies hashes and vendors", rh4.rc == 0, mt_trim(rh4.err));
+        ctx = mt_check17i(ctx, "(h) static lib.fg vendored byte-identical", mt_read13(consumer_h4 + "/vendor/demo/lib.fg") == lib4, "");
+        let _wt_h4: bool = write_file(static_out4 + "/packages/demo/0.1.0/lib.fg", tampered4);
+        let consumer_h24: str = mt_consumer17(ctx, td4, "c_h2", util4);
+        let rh24: MtRes = mt_pkg17(ctx, consumer_h24, ["add-static", static_base4, "demo@0.1.0"], "");
+        ctx = mt_check17i(ctx, "(h) tampered static file -> add-static refuses", rh24.rc != 0, mt_trim(rh24.err));
+        ctx = mt_check17i(ctx, "(h) tampered static mismatch names the file", mt_contains(rh24.err, "hash mismatch") && mt_contains(rh24.err, "lib.fg"), mt_trim(rh24.err));
+        let vend_h4: MtRes = mt_capture(ctx, "test -e " + mt_shell_quote(consumer_h24 + "/vendor"));
+        ctx = mt_check17i(ctx, "(h) tampered static vendors nothing", vend_h4.rc != 0, "");
+        let _k4g: int = mt_kill17(ctx, pid_static4);
+        // Shipped registry-static hashes.
+        let code_ship4: str = "import hashlib, json, os, pathlib\n"
+            + "root = '" + abs_root + "'\n"
+            + "data = json.loads(pathlib.Path(root, 'registry-static', 'packages.json').read_text(encoding='utf-8'))\n"
+            + "all_ok, checked = True, 0\n"
+            + "for pkg_entry in data['packages']:\n"
+            + "    for version, fnames in pkg_entry['files'].items():\n"
+            + "        for fn in fnames:\n"
+            + "            path = os.path.join(root, 'registry-static', 'packages', pkg_entry['name'], version, fn)\n"
+            + "            got = hashlib.sha256(open(path, 'rb').read()).hexdigest()\n"
+            + "            checked += 1\n"
+            + "            if pkg_entry.get('hashes', {}).get(version, {}).get(fn) != got:\n"
+            + "                all_ok = False\n"
+            + "print(str(checked) + '|' + str(all_ok and checked == 30))";
+        let rp_ship4: MtRes = mt_py13(ctx, "", code_ship4);
+        let ship_parts4: [str] = split(mt_trim(rp_ship4.out), "|");
+        let mut checked4: str = "0";
+        if len(ship_parts4) >= 1 {
+            checked4 = ship_parts4[0];
+        }
+        ctx = mt_check17i(ctx, "shipped registry-static/packages.json hashes match tree (" + checked4 + " files)", len(ship_parts4) >= 2 && ship_parts4[1] == "True", mt_trim(rp_ship4.err));
+        return mt_finish17(ctx, 47, 3);
+    }
+    if mode == 5 {
+        let r5: MtRes = mt_forge12(ctx, "", " --python", ["emit", "examples/scope_demo.fg"], "", 0);
+        ctx = mt_check17(ctx, "emit rc", r5.rc == 0, mt_trunc(r5.err, 200));
+        ctx = mt_check17(ctx, "single printf format", mt_contains(r5.out, prog), "combined-format printf not found");
+        ctx = mt_check17(ctx, "no per-arg printf", !mt_contains(r5.out, names[0]) && !mt_contains(r5.out, names[1]), "");
+        let bin5: str = scratch_abs + "/scope_demo_bin";
+        let rb5: MtRes = mt_forge12(ctx, "", "", ["build", "examples/scope_demo.fg", "-o", bin5, "--mode", "fast"], "", 0);
+        ctx = mt_check17(ctx, "build rc", rb5.rc == 0, mt_tail(rb5.err, 200));
+        let want5: [str] = mt_lines13(expected);
+        let mut bad5: int = 0;
+        let mut run5: int = 0;
+        while run5 < 50 {
+            let out5: MtRes = mt_shell13(ctx, "", mt_shell_quote(bin5), abs_root);
+            let lines5: [str] = mt_lines13(out5.out);
+            let mut ok5: bool = len(lines5) == len(want5);
+            let mut wi5: int = 0;
+            while wi5 < len(want5) {
+                let mut cnt5: int = 0;
+                let mut li5: int = 0;
+                while li5 < len(lines5) {
+                    if lines5[li5] == want5[wi5] {
+                        cnt5 = cnt5 + 1;
+                    }
+                    li5 = li5 + 1;
+                }
+                if cnt5 != 1 {
+                    ok5 = false;
+                }
+                wi5 = wi5 + 1;
+            }
+            if !ok5 {
+                bad5 = bad5 + 1;
+            }
+            run5 = run5 + 1;
+        }
+        ctx = mt_check17(ctx, "50 runs whole lines", bad5 == 0, mt_itoa(bad5) + " interleaved");
+        return mt_finish17(ctx, 6, 4);
+    }
+    if mode == 6 {
+        let src6: str = scratch_abs + "/driver.c";
+        let _w6: bool = write_file(src6, prog);
+        let inc6: str = "-I" + abs_root + "/forge_lang/runtime";
+        let asan6: str = scratch_abs + "/driver_asan";
+        let cc6: MtRes = mt_shell13(ctx, "", "cc -std=c11 -O1 -Wall -Wextra -Wpedantic -fsanitize=address,undefined -fno-omit-frame-pointer " + mt_shell_quote(inc6) + " " + mt_shell_quote(src6) + " -o " + mt_shell_quote(asan6), abs_root);
+        if cc6.rc != 0 {
+            println("FAIL: fstr ASan compile " + cc6.out + cc6.err);
+            let _c6a: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        let ra6: MtRes = mt_shell13(ctx, "", mt_shell_quote(asan6), abs_root);
+        if ra6.rc != 0 || !mt_contains(ra6.out, "fstr_v1: PASS") {
+            println("FAIL: fstr ASan run " + ra6.out + ra6.err);
+            let _c6b: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        let opt6: str = scratch_abs + "/driver_opt";
+        let cc6b: MtRes = mt_shell13(ctx, "", "cc -std=c11 -O3 -Wall -Wextra -Wpedantic " + mt_shell_quote(inc6) + " " + mt_shell_quote(src6) + " -o " + mt_shell_quote(opt6), abs_root);
+        if cc6b.rc != 0 {
+            println("FAIL: fstr opt compile " + cc6b.out + cc6b.err);
+            let _c6c: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        let ro6: MtRes = mt_shell13(ctx, "", mt_shell_quote(opt6), abs_root);
+        if ro6.rc != 0 {
+            println("FAIL: fstr opt run " + ro6.out + ro6.err);
+            let _c6d: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        println(mt_trim(ro6.out));
+        let _c6e: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    if mode == 7 {
+        let src7: str = scratch_abs + "/t.fg";
+        let _w7: bool = write_file(src7, prog);
+        let labels7: [str] = ["hosted", "python"];
+        let envs7: [str] = ["", "env QASIDA_COMPILER=python "];
+        let mut i7: int = 0;
+        while i7 < 2 {
+            let out7: str = scratch_abs + "/bin_" + labels7[i7];
+            let r7: MtRes = mt_forge12(ctx, envs7[i7], "", ["build", src7, "-o", out7], "", 0);
+            if r7.rc != 0 {
+                push(ctx.failures, labels7[i7] + " build: " + mt_tail(r7.err, 300));
+            } else {
+                let run7: MtRes = mt_shell13(ctx, "", mt_shell_quote(out7), abs_root);
+                if run7.out != expected {
+                    push(ctx.failures, labels7[i7] + " output: " + mt_py_repr(run7.out));
+                }
+            }
+            i7 = i7 + 1;
+        }
+        let re7: MtRes = mt_forge12(ctx, "", " --python", ["emit", src7], "", 0);
+        if !mt_contains(re7.out, extra) {
+            push(ctx.failures, "python emit missing append_inplace");
+        }
+        if len(ctx.failures) > 0 {
+            println("FAIL " + mt_failures_repr(ctx.failures));
+        } else {
+            println("ALL PASS");
+        }
+        let _c7: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return len(ctx.failures) == 0;
+    }
+    if mode == 8 {
+        let scrub8: str = "env -u QASIDA_COMPILER -u QASIDA_STRICT_PROOFS ";
+        println("native main program (both compilers)");
+        let main8: str = scratch_abs + "/main.fg";
+        let _w8a: bool = write_file(main8, progs[0]);
+        let both8: MtBoth17 = mt_run_both17i(ctx, "main", main8, expecteds[0]);
+        ctx = both8.ctx;
+        let needles8: [str] = split(extra, "|MTSEP|");
+        let mut spec_ok8: bool = true;
+        let mut ni8: int = 0;
+        while ni8 < len(needles8) {
+            if !mt_contains(both8.hosted, needles8[ni8]) {
+                spec_ok8 = false;
+            }
+            ni8 = ni8 + 1;
+        }
+        ctx = mt_check17i(ctx, "main emit specialises defaults as Struct__method", spec_ok8, "");
+        println("demo (both compilers)");
+        let demo8: str = abs_root + "/examples/trait_defaults_demo.fg";
+        let both8b: MtBoth17 = mt_run_both17i(ctx, "demo", demo8, expecteds[1]);
+        ctx = both8b.ctx;
+        println("ambiguity resolved by inherent/override (both)");
+        let resolved8: str = scratch_abs + "/resolved.fg";
+        let _w8b: bool = write_file(resolved8, progs[2]);
+        let both8c: MtBoth17 = mt_run_both17i(ctx, "resolved", resolved8, expecteds[2]);
+        ctx = both8c.ctx;
+        println("extension overload beside a default (both)");
+        let multi_parts8: [str] = split(progs[3], "|MTSEP|");
+        let multi8: str = scratch_abs + "/multi";
+        let _mk8: int = run_command_argv("mkdir", ["-p", multi8]);
+        let _w8c: bool = write_file(multi8 + "/shape.fg", multi_parts8[1]);
+        let _w8d: bool = write_file(multi8 + "/ext.fg", multi_parts8[2]);
+        let _w8e: bool = write_file(multi8 + "/extdup.fg", multi_parts8[3]);
+        let _w8f: bool = write_file(multi8 + "/main.fg", multi_parts8[0]);
+        let multi_exp8: [str] = split(expecteds[3], "|MTSEP|");
+        let both8d: MtBoth17 = mt_run_both17i(ctx, "multi", multi8 + "/main.fg", multi_exp8[0]);
+        ctx = both8d.ctx;
+        let _w8g: bool = write_file(multi8 + "/main_dup.fg", multi_parts8[4]);
+        ctx = mt_err_both17i(ctx, "extension duplicating a default", multi8 + "/main_dup.fg", [multi_exp8[1]]);
+        println("rejections (both compilers)");
+        let mut i8: int = 4;
+        while i8 < len(names) - 1 {
+            let err8: str = scratch_abs + "/err.fg";
+            let _w8h: bool = write_file(err8, progs[i8]);
+            let label8: [str] = split(names[i8], "\t");
+            ctx = mt_err_both17i(ctx, label8[1], err8, split(expecteds[i8], "|MTSEP|"));
+            i8 = i8 + 1;
+        }
+        println("big32/wasm named rejection (both compilers)");
+        let backend8: str = scratch_abs + "/backend.fg";
+        let _w8i: bool = write_file(backend8, progs[len(names) - 1]);
+        let backend_needles8: [str] = split(expecteds[len(names) - 1], "|MTSEP|");
+        let targets8: [str] = ["emit-wasm", "emit-big32"];
+        let modes8: [str] = ["hosted", "python"];
+        let prefixes8: [str] = ["", " --python"];
+        let mut ti8: int = 0;
+        while ti8 < 2 {
+            let mut mi8: int = 0;
+            while mi8 < 2 {
+                let r8: MtRes = mt_forge12(ctx, scrub8, prefixes8[mi8], [targets8[ti8], backend8], "", 120);
+                ctx = mt_check17i(ctx, targets8[ti8] + " default rejection (" + modes8[mi8] + ")", r8.rc != 0 && mt_contains(r8.err, backend_needles8[ti8]), "rc=" + mt_itoa(r8.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(r8.err), 180)));
+                mi8 = mi8 + 1;
+            }
+            ti8 = ti8 + 1;
+        }
+        println("fmt on the demo");
+        let rf8: MtRes = mt_forge12(ctx, scrub8, " --python", ["fmt", "--check", demo8], "", 120);
+        ctx = mt_check17i(ctx, "fmt --check passes on demo", rf8.rc == 0, "rc=" + mt_itoa(rf8.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(rf8.err), 160)));
+        let probe8: str = scratch_abs + "/fmt_probe.fg";
+        let demo_src8: str = mt_read13(demo8);
+        let _w8j: bool = write_file(probe8, demo_src8);
+        let rf8b: MtRes = mt_forge12(ctx, scrub8, " --python", ["fmt", probe8], "", 120);
+        let mut ok8: bool = rf8b.rc == 0;
+        if ok8 {
+            let after8: str = mt_read13(probe8);
+            let rf8c: MtRes = mt_forge12(ctx, scrub8, " --python", ["fmt", "--check", probe8], "", 120);
+            ok8 = rf8c.rc == 0 && after8 == demo_src8;
+        }
+        ctx = mt_check17i(ctx, "fmt rewrite idempotent on demo", ok8, "rc=" + mt_itoa(rf8b.rc) + " err=" + mt_py_repr(mt_trunc(mt_trim(rf8b.err), 160)));
+        println("");
+        if len(ctx.failures) > 0 {
+            println("FAIL: " + mt_itoa(len(ctx.failures)) + " check(s) failed:");
+            let mut fi8: int = 0;
+            while fi8 < len(ctx.failures) {
+                println("  - " + ctx.failures[fi8]);
+                fi8 = fi8 + 1;
+            }
+            let _c8: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        println("ALL PASS");
+        let _c8b: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    return mt_bespoke_fail(ctx, "FAIL: unknown bespoke17 mode " + mt_itoa(mode));
+}

@@ -1,0 +1,46 @@
+// Atomic print v1: one printf per print/println statement.
+//
+// Regression for CI dad09b8: scope_demo (fast) failed with
+// 'worker doneworker done 2\n 1\nafter scope\n' — per-arg
+// printf let spawned threads interleave mid-line. gen_print now
+// emits a single printf with a combined format, which libc
+// locks, so each line lands whole.
+//
+// Checks: emitted C for a multi-arg println is one printf;
+// 50 runs of the compiled scope_demo binary produce only
+// whole lines. Exits 0 only if every check passes.
+//
+// examples/scope_demo.fg is the
+// program under test.
+// Converted from tests/test_atomic_print_v1.py (64 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_atomic_print_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_atomic_print_v1() -> bool {
+    return mt_run_bespoke17(
+        "atomic_print_v1", 5, "",
+        "printf(\"%s %lld\\n\", \"worker done\", n);",
+        "after scope\n"
+        + "worker done 1\n"
+        + "worker done 2\n",
+        [
+        "printf(\"%s\", \"worker done\")",
+        "printf(\" \");"
+    ],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_atomic_print_v1() { return 0; }
+    return 1;
+}

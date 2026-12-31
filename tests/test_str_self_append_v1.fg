@@ -1,0 +1,49 @@
+// Self-append peephole (25 Dec 2026): s = s + x / s += x lowers to
+// forge_str_append_inplace (realloc) in both compilers; semantics
+// unchanged incl. alias s = s + s and fresh-rhs freeing.
+//
+// Converted from tests/test_str_self_append_v1.py (50 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_str_self_append_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_str_self_append_v1() -> bool {
+    return mt_run_bespoke17(
+        "str_self_append_v1", 7, "",
+        "\n"
+        + "fn shout() -> str { return \"HEY\"; }\n"
+        + "fn main() {\n"
+        + "    let mut s = \"\";\n"
+        + "    let mut i = 0;\n"
+        + "    while i < 20000 { s = s + \"abcdefghij\"; i = i + 1; }\n"
+        + "    println(len(s));\n"
+        + "    let mut t = \"ab\";\n"
+        + "    t = t + t;\n"
+        + "    println(t);\n"
+        + "    t += shout();\n"
+        + "    println(t);\n"
+        + "    let mut u = \"x\";\n"
+        + "    u += u + \"y\";\n"
+        + "    println(u);\n"
+        + "}\n",
+        "200000\n"
+        + "abab\n"
+        + "ababHEY\n"
+        + "xxy\n",
+        [],
+        [],
+        [],
+        "forge_str_append_inplace(&s");
+}
+
+fn main() -> int {
+    if test_str_self_append_v1() { return 0; }
+    return 1;
+}

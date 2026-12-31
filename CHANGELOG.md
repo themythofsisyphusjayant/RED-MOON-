@@ -8,6 +8,86 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe
+  diagnostics/macros/png/proxy/pkg-remote/atomic-print/fstr/self-append/trait-defaults
+  bespoke test files are now Qasida-only
+  (batch 17): 9 more tests
+  (diagnostics_hint_quality, plain and JSON
+  code/hint/suggested-edits for exclusivity
+  E403, fails E504, needs E505, derive E506,
+  and field E205, --apply-fixes round-trips,
+  explain coverage, classification edges,
+  and suggested-edit ambiguity refusals;
+  macros_modules_const, demo plus 10 OK and
+  17 error cases under both compilers with
+  byte-identical emit, folded-literal pin,
+  fmt fixed point; pngdec2, fixture list
+  pin, 20 fixtures plus inflate and photo
+  demos and the backward-compat demo under
+  both compilers against the PIL reference,
+  RGBA byte-exact; proxy_connect, direct,
+  via CONNECT proxy, no_proxy bypass, 403
+  refusal, proxy auth, and non-http scheme
+  ignored against local TLS/proxy servers;
+  pkg_remote, hashing/hashless registry
+  add-remote, tamper refusal, scheme and
+  token-over-http refusals, localhost token
+  publish and env-token default, flag-value
+  usage errors, serve --host and
+  FORGE_REGISTRY_HOST, static registry flow
+  and tamper refusal, shipped
+  registry-static hashes; atomic_print,
+  single-printf emit pin and 50 whole-line
+  runs of the fast scope demo; fstr, the C
+  string-runtime driver under ASan+UBSan and
+  -O3; str_self_append, hosted and Python
+  builds with exact output and the
+  append-inplace emit pin; and
+  trait_defaults, main/demo/resolved/multi
+  under both compilers with byte-identical
+  emit, specialisation pin, 7 rejection
+  cases, big32/wasm named rejections, fmt on
+  the demo) move from `tests/test_<name>.py`
+  (2,466 Python lines, deleted, no launcher)
+  to `tests/test_<name>.fg` data files
+  (1,243 lines) run by the shared Qasida
+  harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +1,327 lines). These are the next safe
+  files outside the compiler-core, safety,
+  performance, and effects-semantics test
+  files and the files needing the external
+  big32 model. Rechecked at this head:
+  cow_v1's original passes again (left for
+  its safety/refcount slice); tour_snippets,
+  wave2_steals, read_line,
+  library_day_20261222, errcode_v1, and
+  ai_formats_v1 still fail in their Python
+  originals and are left failing, not
+  converted, as is tool_cache from earlier
+  batches. The new `mt_run_bespoke17` entry
+  point preserves each file as written:
+  check names, order, failure counts, and
+  final lines match the originals; where an
+  original imported a Python launcher API
+  (diagnostics classification/suggested
+  fixes, pkg _http_json) or used PIL and
+  local servers (PNG fixture generation and
+  pixel reference, TLS/CONNECT proxy,
+  registry/static/recording/token-gated
+  servers), the harness drives that same
+  API/oracle/server through a Python
+  launcher invocation or a background helper
+  in scratch and compares the printed result
+  in Qasida, pkg commands run through the
+  CLI in each consumer directory, and the
+  rest runs through the CLI or filesystem.
+  300 checks, all PASS through the selective
+  runner in 3 partitions (`ulimit -s
+  65536`). 108 `tests/test_*.py` files
+  remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - CI stale test references fixed: the
   standalone regression step still ran six
   Python test files deleted by the Qasida

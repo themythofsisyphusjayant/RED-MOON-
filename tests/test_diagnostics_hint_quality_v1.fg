@@ -1,0 +1,218 @@
+// Diagnostics hint quality v1 (31 Dec 2026).
+//
+// The frozen-battery retest found diagnostics tied with Blood
+// but capped by hint quality: fails/effects/derive/field errors
+// classified E000 with the generic 'read the message' hint and
+// empty suggested_edits, and a mut-exclusivity error classified
+// E302 (arity) with the arity hint. This test pins the fix:
+// specific codes (E205 field, E403 exclusivity, E504 fails,
+// E505 needs/provide, E506 derive), hints naming the exact
+// variant/service/field, safe suggested edits where the edit is
+// unambiguous (fails add-variant, needs add-service, derive /
+// field typo rename), no edit where it is not (which overlapping
+// argument to copy, a derive/field name with no close match),
+// identical plain and JSON diagnostics, --apply-fixes
+// round-trips, and qasida explain coverage for the new codes.
+//
+// Classification and suggested-fix
+// checks drive forge_lang/diagnostics.py
+// and forge_lang/errors.py through a
+// Python launcher invocation.
+// Converted from tests/test_diagnostics_hint_quality_v1.py (278 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_diagnostics_hint_quality_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_diagnostics_hint_quality_v1() -> bool {
+    return mt_run_bespoke17(
+        "diagnostics_hint_quality_v1", 0, "",
+        "",
+        "",
+        [
+        "pj\texclusivity",
+        "pj\tfails",
+        "apply\tfails",
+        "pj\tneeds",
+        "apply\tneeds",
+        "pj\tderive unknown",
+        "pj\tderive typo",
+        "apply\tderive typo",
+        "pj\tfield unknown",
+        "pj\tfield typo",
+        "apply\tfield typo",
+        "pj\tfield missing",
+        "explain\tE205",
+        "explain\tE403",
+        "explain\tE504",
+        "explain\tE505",
+        "explain\tE506",
+        "classify\tduplicate derive 'Eq'",
+        "classify\tduplicate service 'env' in needs",
+        "classify\tunknown service 'net' in needs c",
+        "classify\tfails clause on 'f' names 'Nope'",
+        "classify\tunknown attribute '@deriv' (only",
+        "classify\t'add' takes 2 argument(s), got 1",
+        "classify\tduplicate function 'f'",
+        "classify\tstruct 'Item' has no field 'name",
+        "hint1\tfails non-variant hint",
+        "fix\tneeds existing-set edit",
+        "fix\tneeds main refusal",
+        "fix\tfield duplicate-rename refusal",
+        "fix\tderive already-present refusal"
+    ],
+        [
+        "fn f(mut xs: [int], ys: [int]) -> int {\n"
+            + "    push(xs, ys[0]);\n"
+            + "    return len(xs);\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut a: [int] = [1, 2];\n"
+            + "    println(f(a, a));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "import \"result.fg\";\n"
+            + "enum LoadError { NotFound, Other }\n"
+            + "fn leaf(x: int) -> Result<int, LoadError> fails { NotFound } {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: true, value: x, error: Other };\n"
+            + "}\n"
+            + "fn mid(x: int) -> Result<int, LoadError> fails { Other } {\n"
+            + "    let v: int = leaf(x)?;\n"
+            + "    return Result { ok: true, value: v * 2, error: Other };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, LoadError> = mid(0);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "import \"result.fg\";\n"
+            + "enum LoadError { NotFound, Other }\n"
+            + "fn leaf(x: int) -> Result<int, LoadError> fails { NotFound } {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: true, value: x, error: Other };\n"
+            + "}\n"
+            + "fn mid(x: int) -> Result<int, LoadError> fails { Other } {\n"
+            + "    let v: int = leaf(x)?;\n"
+            + "    return Result { ok: true, value: v * 2, error: Other };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, LoadError> = mid(0);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "import \"provide.fg\";\n"
+            + "fn mode() -> str needs { env } { return env_get(\"DIAG3_MODE\"); }\n"
+            + "fn caller() -> str { return mode(); }\n"
+            + "fn main() -> int { println(caller()); return 0; }\n",
+        "import \"provide.fg\";\n"
+            + "fn mode() -> str needs { env } { return env_get(\"DIAG3_MODE\"); }\n"
+            + "fn caller() -> str { return mode(); }\n"
+            + "fn main() -> int { println(caller()); return 0; }\n",
+        "@derive(Bogus)\n"
+            + "struct P { x: int; }\n"
+            + "fn main() -> int { println(1); return 0; }\n",
+        "@derive(Jsonn, Eq)\n"
+            + "struct P { x: int; }\n"
+            + "fn main() -> int { println(1); return 0; }\n",
+        "@derive(Jsonn, Eq)\n"
+            + "struct P { x: int; }\n"
+            + "fn main() -> int { println(1); return 0; }\n",
+        "struct Item { id: int; title: str; }\n"
+            + "fn main() -> int {\n"
+            + "    let it: Item = Item { id: 1, title: \"x\" };\n"
+            + "    println(it.name);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "struct Item { id: int; title: str; }\n"
+            + "fn main() -> int {\n"
+            + "    let it: Item = Item { id: 1, titel: \"x\" };\n"
+            + "    println(it.title);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "struct Item { id: int; title: str; }\n"
+            + "fn main() -> int {\n"
+            + "    let it: Item = Item { id: 1, titel: \"x\" };\n"
+            + "    println(it.title);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "struct Item { id: int; title: str; }\n"
+            + "fn main() -> int {\n"
+            + "    let it: Item = Item { id: 1 };\n"
+            + "    println(it.id);\n"
+            + "    return 0;\n"
+            + "}\n",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "duplicate derive 'Eq'",
+        "duplicate service 'env' in needs clause in v1",
+        "unknown service 'net' in needs clause (expected fs, clock, stdio, or env)",
+        "fails clause on 'f' names 'Nope', which is not a variant of LoadError",
+        "unknown attribute '@deriv' (only @derive(...) is supported)",
+        "'add' takes 2 argument(s), got 1",
+        "duplicate function 'f'",
+        "struct 'Item' has no field 'name'",
+        "fails clause on 'f' names 'Nope', which is not a variant of LoadError",
+        "fn caller() -> str needs { fs } { return \"\"; }\n"
+            + "fn main() -> int { return 0; }\n",
+        "fn caller() -> str needs { fs } { return \"\"; }\n"
+            + "fn main() -> int { return 0; }\n",
+        "struct Item { id: int; title: str; }\n"
+            + "fn main() -> int {\n"
+            + "    let it: Item = Item { id: 1, title: \"x\", titel: \"y\" };\n"
+            + "    return it.id;\n"
+            + "}\n",
+        "@derive(Jsonn, Json)\n"
+    ],
+        [
+        "E403|MTSEP|pass a copy of 'a' for one of the overlapping arguments (copy_arr(...) for an array, with import \"copy.fg\"), or use separate variables; a mut parameter may not alias another argument|MTSEP|(1, 'E403', 'pass a copy of \\'a\\' for one of the overlapping arguments (copy_arr(...) for an array, with import \"copy.fg\"), or use separate variables; a mut parameter may not alias another argument', [])",
+        "E504|MTSEP|add 'NotFound' to the fails { ... } clause on 'mid', or handle that error before returning|MTSEP|(1, 'E504', \"add 'NotFound' to the fails { ... } clause on 'mid', or handle that error before returning\", [{'line': 9, 'col': 49, 'old': ' Other ', 'new': ' Other, NotFound ', 'kind': 'fails-add-variant'}])",
+        "fails { Other, NotFound }",
+        "E505|MTSEP|declare needs { env } on 'caller' to propagate the service, or wrap the call in provide { env: ... } { ... } to supply it here|MTSEP|(1, 'E505', \"declare needs { env } on 'caller' to propagate the service, or wrap the call in provide { env: ... } { ... } to supply it here\", [{'line': 3, 'col': 20, 'old': '{', 'new': 'needs { env } {', 'kind': 'needs-add-service'}])",
+        "fn caller() -> str needs { env } { return mode(); }",
+        "E506|MTSEP|replace 'Bogus' with one of the supported derives: Json, Eq, Debug, Cli (check the spelling)|MTSEP|(1, 'E506', \"replace 'Bogus' with one of the supported derives: Json, Eq, Debug, Cli (check the spelling)\", [])",
+        "E506|MTSEP|replace 'Jsonn' with one of the supported derives: Json, Eq, Debug, Cli (check the spelling)|MTSEP|(1, 'E506', \"replace 'Jsonn' with one of the supported derives: Json, Eq, Debug, Cli (check the spelling)\", [{'line': 1, 'col': 9, 'old': 'Jsonn', 'new': 'Json', 'kind': 'derive-rename'}])",
+        "@derive(Json, Eq)",
+        "E205|MTSEP|check the spelling of 'name' against the fields declared on struct 'Item', or add that field to the struct|MTSEP|(1, 'E205', \"check the spelling of 'name' against the fields declared on struct 'Item', or add that field to the struct\", [])",
+        "E205|MTSEP|check the spelling of 'titel' against the fields declared on struct 'Item', or add that field to the struct|MTSEP|(1, 'E205', \"check the spelling of 'titel' against the fields declared on struct 'Item', or add that field to the struct\", [{'line': 3, 'col': 34, 'old': 'titel', 'new': 'title', 'kind': 'field-rename'}])",
+        "title: \"x\"",
+        "E205|MTSEP|add the missing field(s) title to the struct literal, with a value of the declared type|MTSEP|(1, 'E205', 'add the missing field(s) title to the struct literal, with a value of the declared type', [])",
+        "E205|MTSEP|unknown or missing field",
+        "E403|MTSEP|mut parameter exclusivity",
+        "E504|MTSEP|fails clause violation",
+        "E505|MTSEP|unprovided service",
+        "E506|MTSEP|derive/attribute error",
+        "E506",
+        "E505",
+        "E505",
+        "E504",
+        "E506",
+        "E302",
+        "E203",
+        "E205",
+        "fix the spelling of 'Nope' or remove it from the fails clause on 'f'; it is not a variant of LoadError",
+        "{'line': 1, 'col': 27, 'old': ' fs ', 'new': ' fs, env ', 'kind': 'needs-add-service'}|MTSEP|call to 'mode' needs service 'env': declare needs { env } on 'caller' or wrap the call in provide { env: ... } { ... }|MTSEP|1|MTSEP|1",
+        "None|MTSEP|call to 'mode' needs service 'env': declare needs { env } on 'main' or wrap the call in provide { env: ... } { ... }|MTSEP|1|MTSEP|1",
+        "None|MTSEP|struct 'Item' has no field 'titel'|MTSEP|3|MTSEP|49",
+        "None|MTSEP|unknown derive 'Jsonn' (supported: Json, Eq, Debug, Cli)|MTSEP|1|MTSEP|9"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_diagnostics_hint_quality_v1() { return 0; }
+    return 1;
+}

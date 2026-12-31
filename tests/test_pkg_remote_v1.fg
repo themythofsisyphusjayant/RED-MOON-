@@ -1,0 +1,83 @@
+// Qasida audit, package client (items 4, 6-pkg-side, G, 12-IndexError).
+//
+// Tests forge_lang/pkg.py against a REAL local registry server run
+// in-process (forge_lang.registry_server on 127.0.0.1, ephemeral port)
+// plus a real static tree built by tools/make_static_registry.py.
+//
+// Covered:
+//   (a) add-remote verifies manifest hashes, vendors byte-identical files
+//       (and the vendored files then pass `pkg lock` / `pkg verify`);
+//   (b) tampering with a file on the server after publish -> add-remote
+//       REFUSES with a hash-mismatch error and vendors nothing;
+//   (c) a server without hashes (pre-contract) -> add-remote warns but
+//       proceeds (backward compatible). NOTE: the live registry_server
+//       has since gained the "hashes" field (cluster A), so the old
+//       server is simulated here by a handler that strips it;
+//   (f2) serve --host passthrough: `pkg serve --host 127.0.0.2` binds
+//       that address (reachable there, not on 127.0.0.1), and
+//       FORGE_REGISTRY_HOST is honored when --host is absent;
+//   (d) a non-http(s) URL (file://, ftp://) -> clean usage error, no fetch;
+//   (e) token + http:// non-localhost URL -> refused, no Authorization
+//       header sent (asserted against a recording server);
+//   (f) token + http://127.0.0.1 -> allowed, with a warning (proved by a
+//       successful publish to a token-gated server, which 401s without it);
+//   (g) --token / --port / --mode / --dir with no value, and a bad --port
+//       -> usage error, no traceback;
+//   (h) static flow: make_static_registry.py emits hashes, add-static
+//       verifies them, a tampered static file -> refused;
+//   plus: FORGE_REGISTRY_TOKEN is the token default for publish-remote,
+//   and the shipped registry-static/packages.json hashes match its tree.
+//
+// Standalone-script pattern (like tests/test_guard_v1.py): run with
+// `python3 tests/test_pkg_remote_v1.fg`, prints PASS/FAIL per check,
+// exits 0 only when all pass. Tempfile dirs only; the real registry
+// and the repo tree are never touched (except read-only for the
+// shipped packages.json check).
+//
+// Registry, static, recording, and
+// token-gated servers run as Python
+// launcher helpers in scratch; pkg
+// commands run through the CLI in each
+// consumer directory, and _http_json /
+// manifest-hash checks drive
+// forge_lang/pkg.py through a launcher
+// invocation. tools/make_static_registry.py
+// and registry-static/packages.json are
+// exercised as written.
+// Converted from tests/test_pkg_remote_v1.py (518 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_pkg_remote_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_pkg_remote_v1() -> bool {
+    return mt_run_bespoke17(
+        "pkg_remote_v1", 4, "",
+        "",
+        "",
+        [],
+        [
+        "fn libval() -> int {\n"
+            + "    return 42;\n"
+            + "}\n",
+        "fn utilval() -> int {\n"
+            + "    return 7;\n"
+            + "}\n",
+        "fn libval() -> int {\n"
+            + "    return 1337;\n"
+            + "}\n"
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_pkg_remote_v1() { return 0; }
+    return 1;
+}
