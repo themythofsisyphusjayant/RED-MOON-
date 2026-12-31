@@ -1,0 +1,70 @@
+// Baseline JPEG decoder tests (gap item, README.md:383).
+//
+// Decodes real JPEGs with the pure-Qasida decoder
+// (forge_lang/stdlib/jpeg.fg, via examples/jpeg_demo.fg) and
+// compares every pixel against PIL (libjpeg). Reports the max
+// per-channel difference per file — integer-IDCT rounding is
+// expected, so the bar is maxdiff <= 5; anything above that
+// is a real bug, not rounding (nearest-neighbour upsampling
+// gave 95 at sharp chroma edges before fancy upsampling
+// landed; fancy upsampling brought it to IDCT level).
+//
+// Fixtures (data/, generated once with PIL, deterministic):
+//   16x16 4:4:4 / 4:2:2 / 4:2:0, 17x13 4:2:0 (odd dims),
+//   24x16 grayscale, 32x32 with restart markers,
+//   32x32 quality 10, 320x240 photo (quality 85, 4:2:0),
+//   plus solid-colour and sharp-edge 4:2:0 images.
+// Also: a 16-bit-DQT file (DQT segment of the 4:4:4 file
+// rewritten with Pq=1, same values — must decode
+// identically), and negative cases (progressive JPEG and a
+// non-JPEG file must fail with a clear message).
+//
+// Each fixture is run under BOTH compilers (hosted default
+// and QASIDA_COMPILER=python). The demo streams pixels on
+// stdout ("r g b" per line) — it does NOT save a PPM, because
+// building a whole PPM by repeated string concat is
+// quadratic and OOMs on a photo.
+//
+// The PIL pixel oracle and the generated
+// fixtures run through a Python launcher
+// invocation in the harness, as in the
+// original; scratch replaces /tmp.
+// Converted from tests/test_jpeg.py (214 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_jpeg.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_jpeg() -> bool {
+    return mt_run_bespoke16(
+        "jpeg", 3, "",
+        "",
+        "",
+        [
+        "data/jpeg_16x16_444.jpg",
+        "data/jpeg_16x16_422.jpg",
+        "data/jpeg_16x16_420.jpg",
+        "data/jpeg_17x13_420.jpg",
+        "data/jpeg_24x16_gray.jpg",
+        "data/jpeg_32x32_rst.jpg",
+        "data/jpeg_32x32_q10.jpg",
+        "data/jpeg_photo_320x240.jpg",
+        "data/jpeg_solid_red.jpg",
+        "data/jpeg_solid_gb.jpg",
+        "data/jpeg_edge.jpg"
+    ],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_jpeg() { return 0; }
+    return 1;
+}

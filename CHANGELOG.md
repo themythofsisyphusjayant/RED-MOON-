@@ -8,6 +8,79 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe
+  daemon/specs/blas/jpeg/filesystem bespoke
+  test files are now Qasida-only (batch 16):
+  5 more tests (daemon_check, cold/warm
+  cache hits, diagnostics identical to
+  one-shot incremental JSON, interleaved
+  warm latency median < 50 ms and 5x below
+  one-shot, edit and imported-file
+  invalidation, missing-file E001,
+  bad-request survival, ping, shutdown;
+  specs, committed specs header,
+  regeneration byte-equal and deterministic,
+  independent parser coverage count,
+  invariant structs,
+  clause/inferred/assurance/capability pins,
+  mutated-source and hand-edited drift
+  negatives, synthetic
+  declared-effect/generic/unknown
+  extraction, CLI --check/--stdout, its CI
+  line updated and the selective crc32
+  oracle entry updated to the .fg test,
+  which now names forge_lang/stdlib so a
+  stdlib change still selects it; blas,
+  --blas dispatch to the Python compiler,
+  reference and --blas first lines,
+  undersized-input bounds abort, its CI line
+  updated; jpeg, 11 fixtures plus 16-bit DQT
+  and 640x480 photo under both compilers
+  against the PIL pixel oracle at the same
+  maxdiff bars, progressive and non-JPEG
+  rejection; and filesystem, 5 demos, 13 OK,
+  2 fatal, 10 reject, 3 freestanding, and 5
+  backend cases under both compilers, fmt on
+  the demos) move from
+  `tests/test_<name>.py` (1,443 Python
+  lines, deleted, no launcher) to
+  `tests/test_<name>.fg` data files (785
+  lines) run by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +735 lines). These are the next safe files
+  outside the compiler-core, safety,
+  performance, and effects-semantics test
+  files and the files needing the external
+  big32 model; cow, tour_snippets,
+  wave2_steals, read_line,
+  library_day_20261222, and tool_cache
+  remain left from earlier batches, and
+  errcode_v1 (4 backend-reject checks fail
+  at this head: the emit-big32/emit-wasm
+  try_read_file error no longer carries the
+  pinned fragment) and ai_formats_v1 (the
+  read-only mmap_set assert fails) are left
+  failing, not converted. The new
+  `mt_run_bespoke16` entry point preserves
+  each file as written: check names, order,
+  failure counts, and final lines match the
+  originals; where an original imported a
+  Python launcher API (dispatch _decide, the
+  stdlib parser for the specs coverage
+  count) or used PIL as the pixel oracle and
+  fixture generator, the harness drives that
+  same API/oracle through a Python launcher
+  invocation and compares the printed result
+  in Qasida, and the rest runs through the
+  CLI, the filesystem, or FIFOs to the
+  daemon; assert-style daemon_check and blas
+  stop at the first failure with a FAIL line
+  instead of a Python traceback. 181 checks,
+  all PASS through the selective runner in 3
+  partitions (`ulimit -s 65536`). 117
+  `tests/test_*.py` files remain. Limits are
+  in `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - Higher-order effect/error rows:
   a callback parameter can carry
   `fn(str) -> str needs { fs }` or
@@ -2550,7 +2623,7 @@ Detailed entries follow, newest first.
   compilers, no compiler change): Top-500 #202 TLS record-layer
   framing, #217 network interface listing, #219 STUN framing;
   roadmap #61 SHA-256, #72 parallel map/reduce/filter, #92 linear
-  regression, k-means, naive Bayes, decision tree, #115 iCalendar
+  regression, k-means, naive Bayes, decision tree, #117 iCalendar
   events. Own tests 221 checks ALL PASS both compilers; demos
   byte-identical; fmt idempotent; ASan clean. Full suite 194/202 hosted (8 fails: 7 known + threads println-interleave flake, cleared by two consecutive clean 4x series) + 195/202 python (7 known fails only).
   HAVE 425/500 (85.0%).

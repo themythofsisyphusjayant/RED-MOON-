@@ -34,7 +34,7 @@ fn test_selective_qasida_v1() -> bool {
         "tests/test_crc32_v1.fg",
         "tests/test_file_effects_v1.py",
         "tests/test_guide_qasida_v1.fg",
-        "tests/test_specs_v1.py"
+        "tests/test_specs_v1.fg"
     ],
         [
         "tests/test_bootstrap_launcher_v1.fg",

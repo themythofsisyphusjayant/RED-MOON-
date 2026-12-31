@@ -1,0 +1,58 @@
+// Verify opt-in CBLAS matmul acceleration (--blas / QASIDA_BLAS=1).
+//
+// Dispatch runs through
+// forge_lang/dispatch.py.
+// Converted from tests/test_blas_v1.py (80 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_blas_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_blas_v1() -> bool {
+    return mt_run_bespoke16(
+        "blas_v1", 2, "",
+        "\n"
+        + "fn main() -> int {\n"
+        + "    let a: [float] = [1.0, 2.0, 3.0, 4.0];\n"
+        + "    let b: [float] = [5.0, 6.0, 7.0, 8.0];\n"
+        + "    let c: [float] = parallel_matmul(a, b, 2);\n"
+        + "    println(c[0], c[1], c[2], c[3]);\n"
+        + "    let mut big_a: [float] = [];\n"
+        + "    let mut big_b: [float] = [];\n"
+        + "    let n: int = 128;\n"
+        + "    let mut i: int = 0;\n"
+        + "    while i < n * n {\n"
+        + "        push(big_a, ((i % 13) as float) * 0.1);\n"
+        + "        push(big_b, ((i % 7) as float) * 0.1);\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    let t0: int = clock_micros();\n"
+        + "    let d: [float] = parallel_matmul(big_a, big_b, n);\n"
+        + "    let t1: int = clock_micros();\n"
+        + "    println(\"d0 =\", d[0], \"us =\", t1 - t0);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "\n"
+        + "fn main() -> int {\n"
+        + "    let a: [float] = [1.0, 2.0];\n"
+        + "    let b: [float] = [3.0, 4.0];\n"
+        + "    let c: [float] = parallel_matmul(a, b, 2);\n"
+        + "    println(c[0]);\n"
+        + "    return 0;\n"
+        + "}\n",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_blas_v1() { return 0; }
+    return 1;
+}

@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-15)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-16)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -1636,6 +1636,132 @@ the guide test names its listdir of
 forge_lang/stdlib so the selective runner
 keeps the stdlib scope the Python original
 had.
+
+## Batch 16
+
+The next safe
+daemon/specs/blas/jpeg/filesystem bespoke
+test files are now Qasida-only: 5 more test
+files (1,443 Python lines) are deleted and
+replaced by `tests/test_<name>.fg` files
+(785 lines of data), run by the shared
+harness. No Python launcher remains for
+these tests, and no selective-runner change
+was needed (the harness is already a core
+file, so extending it invalidates cached
+selective passes as intended). The specs and
+blas CI lines now run the `.fg` tests. 117
+`tests/test_*.py` files remain.
+
+Converted: daemon_check (ready, cold ok,
+warm cache hit with identical empty
+diagnostics, 7 interleaved warm/one-shot
+rounds with the warm median < 50 ms and 5x
+below the one-shot median, edit invalidation
+with diagnostics and warnings identical to
+one-shot incremental JSON, warm error cache
+hit, imported-file edit flipping the
+verdict, missing-file E001, bad-JSON and
+bogus-method survival, ping hits, shutdown
+exit 0); specs (committed specs exist with
+the generated header, regeneration
+byte-equals the committed file and is
+deterministic, the independent parser
+coverage count of contracted/declared
+functions plus invariant structs equals the
+spec entry count, invariant structs and the
+contracted functions are listed with clause
+text, inferred/assurance/capability pins,
+mutated-source regeneration and checker
+drift, hand-edited specs drift, synthetic
+declared-effect-only, generic, and
+non-standalone-unknown extraction, CLI
+--check and --stdout); blas (build/run
+--blas dispatch to the Python compiler,
+reference and --blas runs with the 19 22 43
+50 first line, undersized input aborting
+with the bounds message); jpeg (11 fixtures,
+the generated 16-bit-DQT rewrite, and the
+generated 640x480 photo under both compilers
+against PIL at maxdiff bars 5/5/6,
+progressive and non-JPEG rejection under
+both compilers); and filesystem (5 demos
+runs+results, 13 OK, 2 fatal, 10 reject, 3
+freestanding, and 5 backend cases under both
+compilers, fmt runs/idempotent on the 5
+demos). The selective crc32 oracle entry is
+updated from the deleted test_specs_v1.py to
+test_specs_v1.fg and that test now names
+forge_lang/stdlib, so a stdlib change still
+selects it. These are the next safe files
+outside the compiler-core, safety,
+performance, and effects-semantics test
+files, which are left for their own slices,
+and outside the files needing the external
+big32 model. cow, tour_snippets,
+wave2_steals, read_line,
+library_day_20261222, and tool_cache remain
+left from earlier batches, so they convert
+once those pass again; errcode_v1 and
+ai_formats_v1 were run as candidates and
+fail at this head (errcode: the 4
+emit-big32/emit-wasm try_read_file reject
+checks no longer carry the pinned fragment;
+ai_formats: the read-only mmap_set assert),
+so they are left failing, not converted.
+
+The harness gains `mt_run_bespoke16` (+735
+lines with its helpers), one mode per file
+shape, preserving each file's checks as
+written rather than strengthening them to a
+common template. Check names, order, failure
+counts, and the final PASS, ALL PASS (26
+checks), failure(s), and ALL PASS/FAILED
+lines match the originals.
+
+181 checks across the batch. Verified: all 5
+converted tests PASS through the selective
+runner (3 partitions, separate caches,
+`ulimit -s 65536` for the hosted compiler's
+recursion). The Python originals were also
+run alongside the conversions and all 5
+PASS.
+
+Batch 16 limits, beyond the shared limits
+below: where an original imported a Python
+launcher API (dispatch _decide, the stdlib
+parser for the specs coverage count) or used
+PIL as the pixel oracle and to generate the
+16-bit-DQT/640x480/progressive fixtures, the
+harness drives that same API/oracle through
+a Python launcher invocation and compares
+the printed result in Qasida, rather than
+reimplementing the launcher or PIL in
+Qasida; the daemon is driven over FIFOs (the
+original used subprocess pipes), warm
+latency therefore includes the shell printf
+that sends each request, and daemon/one-shot
+diagnostics equality is compared field by
+field (code, severity, message, file, hint,
+line/col/end positions) because the daemon
+prints compact JSON and one-shot prints
+pretty JSON; assert-style daemon_check and
+blas stop at the first failure with a FAIL
+line carrying the same detail instead of a
+Python traceback, and their check totals
+count the grouped assertions as written
+(daemon_check 22, blas 7); the generated
+JPEG fixtures and the specs
+synthetic/mutated trees live in the scratch
+directory under tests/ where the originals
+used /tmp and temp directories, while the
+filesystem cases themselves still write
+under /tmp/fs_demo_* and /tmp/fs_test_* as
+written and are cleaned before/after exactly
+as the original cleaned them; the specs test
+names forge_lang/stdlib so the selective
+runner keeps the stdlib scope the Python
+original had.
 
 ## Limits
 

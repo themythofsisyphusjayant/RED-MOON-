@@ -1,0 +1,37 @@
+// `qasida daemon`: warm JSON-lines checks.
+//
+// Pins: identical diagnostics/exit codes to one-shot
+// `check --incremental --error-format json`, invalidation on
+// edit and on imported-file edit, bad-request survival, and
+// warm latency (median of interleaved rounds < 50 ms, and far
+// below a one-shot incremental invocation measured the same way).
+//
+// The daemon route runs through
+// forge_lang/daemon.py.
+// Converted from tests/test_daemon_check_v1.py (151 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_daemon_check_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_daemon_check_v1() -> bool {
+    return mt_run_bespoke16(
+        "daemon_check_v1", 0, "",
+        "fn main() -> int { return 0; }\n",
+        "fn main() -> int { return \"nope\"; }\n",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_daemon_check_v1() { return 0; }
+    return 1;
+}

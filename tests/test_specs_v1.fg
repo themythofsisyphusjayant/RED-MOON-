@@ -1,0 +1,81 @@
+// Specs separation v1: specs/stdlib.md is generated from
+// the contracted stdlib functions (signatures + requires /
+// ensures + declared/inferred effect levels, readable
+// without the bodies) by tools/gen_specs.py, and this test
+// is the drift checker: it regenerates the specs and
+// byte-compares them with the committed file, so a source
+// change without regeneration — or a hand edit of the
+// specs — fails here instead of silently diverging.
+//
+// Extraction uses the real parser, not regex, so clause
+// text in the specs is what the checker parsed. Named
+// limits, pinned below: only top-level functions are
+// listed (methods cannot carry contracts/declarations in
+// v1 anyway); the inferred level is from checking the
+// module standalone, and a module that does not check
+// standalone is listed as `unknown`, never guessed.
+//
+// Exits 0 only if every check passes.
+//
+// The coverage count is a listdir of
+// forge_lang/stdlib, as in the original;
+// generation runs tools/gen_specs.py
+// against specs/stdlib.md.
+// Converted from tests/test_specs_v1.py (299 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_specs_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_specs_v1() -> bool {
+    return mt_run_bespoke16(
+        "specs_v1", 1, "",
+        "forge_lang/stdlib",
+        "",
+        [
+        "op_div",
+        "op_mod",
+        "op_getitem_int",
+        "op_getitem_str",
+        "slice_of",
+        "slice_get",
+        "slice_set",
+        "slice_sub",
+        "slice_len",
+        "bi_insort_int",
+        "bi_insort_str",
+        "counter_inc",
+        "dec_abs"
+    ],
+        [
+        "fn greet(name: str) -> void\n"
+            + "    effect never_panics\n"
+            + "{\n"
+            + "    println(\"hello\", name);\n"
+            + "}\n"
+            + "fn at<T>(xs: [T], i: int) -> T\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n",
+        "fn needs_import(x: int) -> int\n"
+            + "    requires x > 0\n"
+            + "{\n"
+            + "    return undefined_helper(x);\n"
+            + "}\n"
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_specs_v1() { return 0; }
+    return 1;
+}

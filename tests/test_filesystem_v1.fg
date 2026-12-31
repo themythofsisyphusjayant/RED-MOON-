@@ -1,0 +1,539 @@
+// Top-500 filesystem slice: mkdir/readdir/rename/symlink/readlink/
+// chmod/chown/stat/is_dir/str_compare builtins + the five library
+// proofs #181 (dirs.fg), #187 (atomicfile.fg), #188 (links.fg),
+// #189 (fileperms.fg), #190 (walk.fg). Both compilers (Python + hosted).
+//
+// The demos write under /tmp/fs_demo_* and the inline cases under
+// /tmp/fs_test_*; both are removed before and after the run so
+// nothing is left behind. Runs use cwd=ROOT (like
+// test_errcode_v1.py): the hosted binary resolves stdlib imports
+// relative to the repo root (forge_lang/stdlib/), so a temp cwd
+// would break every import.
+//
+// Library proofs: forge_lang/stdlib/dirs.fg,
+// forge_lang/stdlib/atomicfile.fg,
+// forge_lang/stdlib/links.fg,
+// forge_lang/stdlib/fileperms.fg,
+// forge_lang/stdlib/walk.fg.
+// Converted from tests/test_filesystem_v1.py (699 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_filesystem_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_filesystem_v1() -> bool {
+    return mt_run_bespoke16(
+        "filesystem_v1", 4, "",
+        "",
+        "",
+        [
+        "demo\tdemo dirs",
+        "demo\tdemo atomicfile",
+        "demo\tdemo links",
+        "demo\tdemo fileperms",
+        "demo\tdemo walk",
+        "ok\tmkdir fresh, again, and EEXIST",
+        "ok\treaddir names, len, try_readdir ok and missing",
+        "ok\trename basic, missing, and errno",
+        "ok\tsymlink, readlink, try_readlink, read through link",
+        "ok\tchmod and stat_mode exact values, missing is -1",
+        "ok\tchown to own uid/gid, missing fails with errno",
+        "ok\tis_dir on dir, file, and missing path",
+        "ok\tstr_compare signs only (magnitudes are libc-defined)",
+        "ok\tdirs.fg: create, sorted list, create_all nested",
+        "ok\tatomicfile.fg: replace twice, temp gone, missing dir",
+        "ok\tlinks.fg: create, read back, missing is Err 2",
+        "ok\tfileperms.fg: set, mode, chown self, missing",
+        "ok\twalk.fg: full walk, files only, missing root is empty",
+        "fatal\treaddir on a missing directory stays fatal",
+        "fatal\treadlink on a missing path stays fatal",
+        "reject\tmkdir with no argument",
+        "reject\tmkdir with an int argument",
+        "reject\treaddir with an int argument",
+        "reject\trename with one argument",
+        "reject\tchmod with a str mode",
+        "reject\tchown with two arguments",
+        "reject\tstat_mode with an int argument",
+        "reject\tstr_compare with one argument",
+        "reject\ttry_readdir without importing result.fg",
+        "reject\ttry_readlink without importing result.fg",
+        "freestanding\tfreestanding rejects mkdir",
+        "freestanding\tfreestanding rejects try_readdir",
+        "freestanding\tfreestanding rejects str_compare",
+        "backend\temit-big32 rejects mkdir",
+        "backend\temit-big32 rejects readdir",
+        "backend\temit-big32 rejects str_compare",
+        "backend\temit-wasm rejects mkdir",
+        "backend\temit-wasm rejects str_compare",
+        "fmt\tfmt runs (dirs)",
+        "fmt\tfmt runs (atomicfile)",
+        "fmt\tfmt runs (links)",
+        "fmt\tfmt runs (fileperms)",
+        "fmt\tfmt runs (walk)"
+    ],
+        [
+        "examples/dirs_demo.fg",
+        "examples/atomicfile_demo.fg",
+        "examples/links_demo.fg",
+        "examples/fileperms_demo.fg",
+        "examples/walk_demo.fg",
+        "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_mkdir\";\n"
+            + "  println(mkdir(base));\n"
+            + "  println(mkdir(base));\n"
+            + "  println(last_errno());\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"result.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_readdir\";\n"
+            + "  println(mkdir(base));\n"
+            + "  let w1 = write_file(base + \"/b.txt\", \"b\");\n"
+            + "  let w2 = write_file(base + \"/a.txt\", \"a\");\n"
+            + "  println(w1);\n"
+            + "  println(w2);\n"
+            + "  let names = readdir(base);\n"
+            + "  println(len(names));\n"
+            + "  let t = try_readdir(base);\n"
+            + "  println(t.ok);\n"
+            + "  println(len(t.value));\n"
+            + "  let t2 = try_readdir(base + \"/nope\");\n"
+            + "  println(t2.ok);\n"
+            + "  println(t2.error);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_rename\";\n"
+            + "  println(mkdir(base));\n"
+            + "  let w = write_file(base + \"/old.txt\", \"x\");\n"
+            + "  println(w);\n"
+            + "  println(rename(base + \"/old.txt\", base + \"/new.txt\"));\n"
+            + "  println(file_exists(base + \"/old.txt\"));\n"
+            + "  println(file_exists(base + \"/new.txt\"));\n"
+            + "  println(rename(base + \"/gone.txt\", base + \"/x.txt\"));\n"
+            + "  println(last_errno());\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"result.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_links\";\n"
+            + "  println(mkdir(base));\n"
+            + "  let w = write_file(base + \"/real.txt\", \"content\");\n"
+            + "  println(w);\n"
+            + "  println(symlink(base + \"/real.txt\", base + \"/link.txt\"));\n"
+            + "  println(readlink(base + \"/link.txt\"));\n"
+            + "  println(read_file(base + \"/link.txt\"));\n"
+            + "  let r = try_readlink(base + \"/link.txt\");\n"
+            + "  println(r.ok);\n"
+            + "  println(r.value);\n"
+            + "  let r2 = try_readlink(base + \"/gone.txt\");\n"
+            + "  println(r2.ok);\n"
+            + "  println(r2.error);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_chmod\";\n"
+            + "  println(mkdir(base));\n"
+            + "  let w = write_file(base + \"/f.txt\", \"d\");\n"
+            + "  println(w);\n"
+            + "  println(chmod(base + \"/f.txt\", 384));\n"
+            + "  println(stat_mode(base + \"/f.txt\"));\n"
+            + "  println(chmod(base + \"/f.txt\", 420));\n"
+            + "  println(stat_mode(base + \"/f.txt\"));\n"
+            + "  println(stat_mode(base + \"/gone.txt\"));\n"
+            + "  println(last_errno());\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_chown\";\n"
+            + "  println(mkdir(base));\n"
+            + "  let w = write_file(base + \"/f.txt\", \"d\");\n"
+            + "  println(w);\n"
+            + "  let uid = stat_uid(base + \"/f.txt\");\n"
+            + "  let gid = stat_gid(base + \"/f.txt\");\n"
+            + "  println(chown(base + \"/f.txt\", uid, gid));\n"
+            + "  println(stat_uid(base + \"/f.txt\") == uid);\n"
+            + "  println(stat_gid(base + \"/f.txt\") == gid);\n"
+            + "  println(chown(base + \"/gone.txt\", 0, 0));\n"
+            + "  println(last_errno());\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_isdir\";\n"
+            + "  println(mkdir(base));\n"
+            + "  let w = write_file(base + \"/f.txt\", \"d\");\n"
+            + "  println(w);\n"
+            + "  println(is_dir(base));\n"
+            + "  println(is_dir(base + \"/f.txt\"));\n"
+            + "  println(is_dir(base + \"/gone\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(str_compare(\"a\", \"b\") < 0);\n"
+            + "  println(str_compare(\"b\", \"a\") > 0);\n"
+            + "  println(str_compare(\"a\", \"a\") == 0);\n"
+            + "  println(str_compare(\"\", \"a\") < 0);\n"
+            + "  println(str_compare(\"a\", \"\") > 0);\n"
+            + "  println(str_compare(\"abc\", \"abd\") < 0);\n"
+            + "  println(str_compare(\"abc\", \"abc\") == 0);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"dirs.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_dirs\";\n"
+            + "  println(dir_create(base));\n"
+            + "  let w1 = write_file(base + \"/b.txt\", \"b\");\n"
+            + "  let w2 = write_file(base + \"/a.txt\", \"a\");\n"
+            + "  println(w1);\n"
+            + "  println(w2);\n"
+            + "  println(join(dir_list(base), \",\"));\n"
+            + "  println(dir_create_all(base + \"/x/y/z\"));\n"
+            + "  println(is_dir(base + \"/x/y/z\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"atomicfile.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_atomic\";\n"
+            + "  println(mkdir(base));\n"
+            + "  println(atomic_write(base + \"/f.txt\", \"v1\"));\n"
+            + "  println(read_file(base + \"/f.txt\"));\n"
+            + "  println(atomic_write(base + \"/f.txt\", \"v2\"));\n"
+            + "  println(read_file(base + \"/f.txt\"));\n"
+            + "  println(file_exists(base + \"/f.txt.tmp\"));\n"
+            + "  println(atomic_write(base + \"/gone/f.txt\", \"x\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"links.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_linkslib\";\n"
+            + "  println(mkdir(base));\n"
+            + "  let w = write_file(base + \"/real.txt\", \"hi\");\n"
+            + "  println(w);\n"
+            + "  println(link_create(base + \"/real.txt\", base + \"/l.txt\"));\n"
+            + "  let r = link_read(base + \"/l.txt\");\n"
+            + "  println(r.ok);\n"
+            + "  println(r.value);\n"
+            + "  let r2 = link_read(base + \"/gone.txt\");\n"
+            + "  println(r2.ok);\n"
+            + "  println(err_name(err_from_code(r2.error)));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"fileperms.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_perms\";\n"
+            + "  println(mkdir(base));\n"
+            + "  let w = write_file(base + \"/f.txt\", \"d\");\n"
+            + "  println(w);\n"
+            + "  println(err_name(perm_set(base + \"/f.txt\", 384)));\n"
+            + "  println(perm_mode(base + \"/f.txt\"));\n"
+            + "  let uid = perm_uid(base + \"/f.txt\");\n"
+            + "  let gid = perm_gid(base + \"/f.txt\");\n"
+            + "  println(err_name(perm_chown(base + \"/f.txt\", uid, gid)));\n"
+            + "  println(err_name(perm_chown(base + \"/gone.txt\", 0, 0)));\n"
+            + "  println(perm_is_dir(base));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"walk.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let base = \"/tmp/fs_test_walk\";\n"
+            + "  println(mkdir(base));\n"
+            + "  println(mkdir(base + \"/sub\"));\n"
+            + "  let w1 = write_file(base + \"/a.txt\", \"a\");\n"
+            + "  let w2 = write_file(base + \"/sub/b.txt\", \"b\");\n"
+            + "  println(w1);\n"
+            + "  println(w2);\n"
+            + "  println(join(walk(base), \",\"));\n"
+            + "  println(join(walk_files(base), \",\"));\n"
+            + "  println(len(walk(base + \"/gone\")));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(\"start\");\n"
+            + "  let names = readdir(\"/tmp/fs_test_fatal_nope\");\n"
+            + "  println(len(names));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(\"start\");\n"
+            + "  let t = readlink(\"/tmp/fs_test_fatal_nope\");\n"
+            + "  println(t);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(mkdir());\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(mkdir(42));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let names = readdir(42);\n"
+            + "  println(len(names));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(rename(\"/tmp/x\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(chmod(\"/tmp/x\", \"0600\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(chown(\"/tmp/x\", 0));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(stat_mode(42));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(str_compare(\"a\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let r = try_readdir(\"/tmp/x\");\n"
+            + "  println(r.ok);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let r = try_readlink(\"/tmp/x\");\n"
+            + "  println(r.ok);\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let ok: bool = mkdir(\"/tmp/x\");\n"
+            + "  return 0;\n"
+            + "}\n",
+        "import \"result.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let r = try_readdir(\"/tmp/x\");\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let n: int = str_compare(\"a\", \"b\");\n"
+            + "  return n;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(mkdir(\"/tmp/x\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  let names = readdir(\"/tmp/x\");\n"
+            + "  println(len(names));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(str_compare(\"a\", \"b\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(mkdir(\"/tmp/x\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn main() -> int {\n"
+            + "  println(str_compare(\"a\", \"b\"));\n"
+            + "  return 0;\n"
+            + "}\n",
+        "examples/dirs_demo.fg",
+        "examples/atomicfile_demo.fg",
+        "examples/links_demo.fg",
+        "examples/fileperms_demo.fg",
+        "examples/walk_demo.fg"
+    ],
+        [
+        "true\n"
+            + "false\n"
+            + "17\n"
+            + "AlreadyExists\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "a.txt, b.txt, c.txt\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n",
+        "true\n"
+            + "true\n"
+            + "v1\n"
+            + "true\n"
+            + "v2\n"
+            + "false\n"
+            + "false\n",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "/tmp/fs_demo_links/real.txt\n"
+            + "hello link\n"
+            + "false\n"
+            + "2\n"
+            + "NotFound\n",
+        "true\n"
+            + "true\n"
+            + "Success\n"
+            + "33152\n"
+            + "Success\n"
+            + "33188\n"
+            + "Success\n"
+            + "true\n"
+            + "true\n"
+            + "NotFound\n"
+            + "true\n"
+            + "false\n"
+            + "-1\n",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "/tmp/fs_demo_walk/root.txt, /tmp/fs_demo_walk/sub, /tmp/fs_demo_walk/sub/deep, /tmp/fs_demo_walk/sub/deep/leaf.txt, /tmp/fs_demo_walk/sub/mid.txt\n"
+            + "/tmp/fs_demo_walk/root.txt, /tmp/fs_demo_walk/sub/deep/leaf.txt, /tmp/fs_demo_walk/sub/mid.txt\n"
+            + "0\n",
+        "true\n"
+            + "false\n"
+            + "17\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "2\n"
+            + "true\n"
+            + "2\n"
+            + "false\n"
+            + "2\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "false\n"
+            + "true\n"
+            + "false\n"
+            + "2\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "/tmp/fs_test_links/real.txt\n"
+            + "content\n"
+            + "true\n"
+            + "/tmp/fs_test_links/real.txt\n"
+            + "false\n"
+            + "2\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "33152\n"
+            + "true\n"
+            + "33188\n"
+            + "-1\n"
+            + "2\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "false\n"
+            + "2\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "false\n"
+            + "false\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "a.txt,b.txt\n"
+            + "true\n"
+            + "true\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "v1\n"
+            + "true\n"
+            + "v2\n"
+            + "false\n"
+            + "false\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "/tmp/fs_test_linkslib/real.txt\n"
+            + "false\n"
+            + "NotFound\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "Success\n"
+            + "33152\n"
+            + "Success\n"
+            + "NotFound\n"
+            + "true\n"
+            + "|MTSEP|",
+        "true\n"
+            + "true\n"
+            + "true\n"
+            + "true\n"
+            + "/tmp/fs_test_walk/a.txt,/tmp/fs_test_walk/sub,/tmp/fs_test_walk/sub/b.txt\n"
+            + "/tmp/fs_test_walk/a.txt,/tmp/fs_test_walk/sub/b.txt\n"
+            + "0\n"
+            + "|MTSEP|",
+        "start\n"
+            + "|MTSEP|qasida: runtime error: cannot read directory",
+        "start\n"
+            + "|MTSEP|qasida: runtime error: cannot read link",
+        "mkdir() takes exactly one str argument",
+        "mkdir() takes exactly one str argument",
+        "readdir() takes exactly one str argument",
+        "rename() takes exactly two arguments",
+        "chmod() takes an int mode",
+        "chown() takes exactly three arguments",
+        "stat_mode() takes exactly one str argument",
+        "str_compare() takes exactly two arguments",
+        "try_readdir() needs import \"result.fg\"",
+        "try_readlink() needs import \"result.fg\"",
+        "needs the hosted runtime",
+        "needs the hosted runtime",
+        "needs the hosted runtime",
+        "emit-big32|MTSEP|builtin mkdir() is not supported on big32 (v1)",
+        "emit-big32|MTSEP|builtin readdir() is not supported on big32 (v1)",
+        "emit-big32|MTSEP|builtin str_compare() is not supported on big32 (v1)",
+        "emit-wasm|MTSEP|wasm: mkdir() needs the hosted filesystem",
+        "emit-wasm|MTSEP|wasm: str_compare() needs strcmp",
+        "fmt idempotent (dirs)",
+        "fmt idempotent (atomicfile)",
+        "fmt idempotent (links)",
+        "fmt idempotent (fileperms)",
+        "fmt idempotent (walk)"
+    ],
+        "filesystem");
+}
+
+fn main() -> int {
+    if test_filesystem_v1() { return 0; }
+    return 1;
+}
