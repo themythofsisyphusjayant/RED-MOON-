@@ -1204,49 +1204,226 @@ fn cmd_list(ctx: Ctx) -> int {
 }
 
 // ---- lock / verify ----------------------------------------------
+//
+// forge.lock format 2 (31 Dec 2026): a reproducible, exact pin
+// of the vendored tree. Dependencies and files are sorted, so
+// the same forge.toml + vendor/ tree always writes byte-
+// identical lock bytes on any machine (no absolute paths, no
+// timestamps). Every regular file under vendor/<dep>/ is
+// hashed recursively -- not only top-level .fg files -- so a
+// nested module or a data asset cannot drift unnoticed.
+// `verify` is exact-set: a malformed lock, a duplicate key, a
+// non-hex hash, an unsafe path, a declared/vendored/locked
+// dependency set that differs in any direction, or a file
+// added/removed/changed since locking all fail. (Before this,
+// verify silently passed a malformed lock and extra vendored
+// files, and lock ignored nested and non-.fg files.) A
+// format-1 lock (no "format" field) is still read, under the
+// same exact-set rules; re-running `pkg lock` upgrades it.
+// Limits: empty directories and symlink identity are not
+// recorded (a symlink is hashed as its target's bytes), and
+// the dependency source/version is not recorded because
+// vendor/<dep>/ carries no manifest -- the hashes pin the
+// content itself, which is what a build consumes.
+
+fn lock_safe_rel(path: str) -> bool {
+    if path == "" || starts_with(path, "/")
+            || contains_sub(path, "\\") {
+        return false;
+    }
+    let parts: [str] = split(path, "/");
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] == "" || parts[i] == "."
+                || parts[i] == ".." {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn lock_safe_dep(name: str) -> bool {
+    return lock_safe_rel(name) && !contains_sub(name, "/");
+}
+
+fn lock_is_hex64(s: str) -> bool {
+    if len(s) != 64 { return false; }
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let ok: bool = is_digit(c)
+            || (c >= "a" && c <= "f");
+        if !ok { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn lock_dup_key(f: Fields) -> str {
+    let mut i: int = 0;
+    while i < len(f.key) {
+        let mut j: int = i + 1;
+        while j < len(f.key) {
+            if f.key[i] == f.key[j] { return f.key[i]; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// Every regular file under dir, as sorted relative paths.
+fn lock_collect(mut out0: [str], dir: str, prefix: str)
+        -> [str] {
+    let mut out: [str] = out0;
+    let names: [str] = sorted_dir(dir);
+    let mut i: int = 0;
+    while i < len(names) {
+        let mut rel: str = names[i];
+        if prefix != "" { rel = prefix + "/" + names[i]; }
+        let path: str = join_path(dir, names[i]);
+        if is_dir(path) {
+            out = lock_collect(out, path, rel);
+        } else {
+            push(out, rel);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn lock_dep_files(dep_dir: str) -> [str] {
+    let empty: [str] = [];
+    return sort_strs(lock_collect(empty, dep_dir, ""));
+}
+
+// Dependency directory names under vendor/, sorted.
+fn lock_vendor_deps(ctx: Ctx) -> [str] {
+    let mut deps: [str] = [];
+    let vendor_dir: str = join_path(ctx.cwd, "vendor");
+    let entries: [str] = sorted_dir(vendor_dir);
+    let mut i: int = 0;
+    while i < len(entries) {
+        if is_dir(join_path(vendor_dir, entries[i])) {
+            push(deps, entries[i]);
+        }
+        i = i + 1;
+    }
+    return deps;
+}
+
+// Non-directory entries directly under vendor/, sorted.
+fn lock_vendor_stray(ctx: Ctx) -> [str] {
+    let mut stray: [str] = [];
+    let vendor_dir: str = join_path(ctx.cwd, "vendor");
+    let entries: [str] = sorted_dir(vendor_dir);
+    let mut i: int = 0;
+    while i < len(entries) {
+        if !is_dir(join_path(vendor_dir, entries[i])) {
+            push(stray, entries[i]);
+        }
+        i = i + 1;
+    }
+    return stray;
+}
+
+// Declared-vs-vendored set problems, shared by lock/verify.
+fn lock_set_problems(ctx: Ctx, m: Manifest) -> [str] {
+    let mut bad: [str] = [];
+    let vendor_dir: str = join_path(ctx.cwd, "vendor");
+    if file_exists(vendor_dir) && !is_dir(vendor_dir) {
+        push(bad, "vendor is not a directory");
+    }
+    let vendored: [str] = lock_vendor_deps(ctx);
+    let mut i: int = 0;
+    while i < len(m.dep_key) {
+        let dep: str = m.dep_key[i];
+        if !lock_safe_dep(dep) {
+            push(bad, "dependency '" + dep
+                + "' is not a safe vendor name");
+        } else if !has_str(vendored, dep) {
+            push(bad, dep + " declared but not vendored");
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(vendored) {
+        if !has_str(m.dep_key, vendored[i]) {
+            push(bad, vendored[i]
+                + " vendored but not declared");
+        }
+        i = i + 1;
+    }
+    let stray: [str] = lock_vendor_stray(ctx);
+    i = 0;
+    while i < len(stray) {
+        push(bad, "vendor/" + stray[i] + " unexpected");
+        i = i + 1;
+    }
+    return bad;
+}
 
 fn cmd_lock(ctx: Ctx) -> int {
     let m: Manifest = read_manifest(ctx.cwd);
     if !m.ok { return 1; }
     let pkg_name: str = map_get(m.pkg_key, m.pkg_val,
-                                "name", "?");
-    let vendor_dir: str = join_path(ctx.cwd, "vendor");
-    let mut dep_names: [str] = [];
+                                "name", "");
+    let pkg_version: str = map_get(m.pkg_key, m.pkg_val,
+                                   "version", "");
+    let mut bad: [str] = lock_set_problems(ctx, m);
+    if pkg_name == "" {
+        push(bad, "package has no name in forge.toml");
+    }
+    let deps: [str] = sort_strs(m.dep_key);
     let mut dep_json: [str] = [];
-    let entries: [str] = sorted_dir(vendor_dir);
     let mut i: int = 0;
-    while i < len(entries) {
-        let dep: str = entries[i];
-        let dep_dir: str = join_path(vendor_dir, dep);
+    while i < len(deps) {
+        let dep: str = deps[i];
+        let dep_dir: str = join_path(ctx.cwd,
+                                     "vendor/" + dep);
+        let mut file_json: [str] = [];
         if is_dir(dep_dir) {
-            let mut file_json: [str] = [];
-            let files: [str] = sorted_dir(dep_dir);
+            let files: [str] = lock_dep_files(dep_dir);
             let mut k: int = 0;
             while k < len(files) {
-                let fn_name: str = files[k];
-                if ends_with(fn_name, ".fg")
-                        && !is_dir(join_path(dep_dir, fn_name)) {
+                if !lock_safe_rel(files[k]) {
+                    push(bad, dep + "/" + files[k]
+                        + " is not a safe lock path");
+                } else {
                     let hex: str = sha256_hex(read_bytes(
-                        join_path(dep_dir, fn_name)));
+                        join_path(dep_dir, files[k])));
                     push(file_json, "      "
-                        + json_quote(fn_name) + ": "
+                        + json_quote(files[k]) + ": "
                         + json_quote(hex));
                 }
                 k = k + 1;
             }
-            push(dep_names, dep);
-            if len(file_json) == 0 {
-                push(dep_json, "    " + json_quote(dep) + ": {}");
-            } else {
-                push(dep_json, "    " + json_quote(dep)
-                    + ": {\n" + join(file_json, ",\n")
-                    + "\n    }");
-            }
+        }
+        if len(file_json) == 0 {
+            push(dep_json, "    " + json_quote(dep) + ": {}");
+        } else {
+            push(dep_json, "    " + json_quote(dep)
+                + ": {\n" + join(file_json, ",\n")
+                + "\n    }");
         }
         i = i + 1;
     }
-    let mut lock: str = "{\n  \"package\": "
-        + json_quote(pkg_name) + ",\n  \"dependencies\": ";
+    if len(bad) > 0 {
+        let sorted_bad: [str] = sort_strs(bad);
+        i = 0;
+        while i < len(sorted_bad) {
+            eprintln("qasida pkg: cannot lock: "
+                + sorted_bad[i]);
+            i = i + 1;
+        }
+        return 1;
+    }
+    let mut lock: str = "{\n  \"format\": 2,\n  \"package\": "
+        + json_quote(pkg_name)
+        + ",\n  \"package_version\": "
+        + json_quote(pkg_version)
+        + ",\n  \"dependencies\": ";
     if len(dep_json) == 0 {
         lock = lock + "{}\n}\n";
     } else {
@@ -1259,51 +1436,159 @@ fn cmd_lock(ctx: Ctx) -> int {
         eprintln("qasida pkg: could not write forge.lock");
         return 1;
     }
-    println("wrote forge.lock (" + itoa(len(dep_names))
+    println("wrote forge.lock (" + itoa(len(deps))
         + " dependencies)");
     return 0;
 }
 
+fn lock_malformed(why: str) -> int {
+    eprintln("qasida pkg: forge.lock is malformed (" + why
+        + "); run 'qasida pkg lock' to regenerate it");
+    return 1;
+}
+
 fn cmd_verify(ctx: Ctx) -> int {
     let lock_path: str = join_path(ctx.cwd, "forge.lock");
-    if !file_exists(lock_path) {
+    if !file_exists(lock_path) || is_dir(lock_path) {
         eprintln("qasida pkg: no forge.lock (run "
             + "'qasida pkg lock' first)");
         return 1;
     }
-    let top: Fields = j_fields(read_file(lock_path));
-    let deps_at: int = field_at(top, "dependencies");
-    let mut bad: [str] = [];
-    if top.ok && deps_at >= 0 {
-        let deps: Fields = j_fields(top.raw[deps_at]);
-        let mut i: int = 0;
-        while i < len(deps.key) {
-            let files: Fields = j_fields(deps.raw[i]);
-            let mut k: int = 0;
-            while k < len(files.key) {
-                let path: str = join_path(ctx.cwd,
-                    "vendor/" + deps.key[i] + "/"
-                    + files.key[k]);
-                if !file_exists(path) || is_dir(path) {
-                    push(bad, deps.key[i] + "/" + files.key[k]
-                        + " missing");
-                } else {
-                    let got: str = sha256_hex(
-                        read_bytes(path));
-                    if got != files.text[k] {
-                        push(bad, deps.key[i] + "/"
-                            + files.key[k] + " changed");
-                    }
-                }
-                k = k + 1;
-            }
-            i = i + 1;
+    let m: Manifest = read_manifest(ctx.cwd);
+    if !m.ok { return 1; }
+    let text: str = read_file(lock_path);
+    if !json_valid(text) {
+        return lock_malformed("not valid JSON");
+    }
+    let top: Fields = j_fields(text);
+    if !top.ok {
+        return lock_malformed("not a JSON object");
+    }
+    let mut dup: str = lock_dup_key(top);
+    if dup != "" {
+        return lock_malformed("duplicate key '" + dup + "'");
+    }
+    let mut i: int = 0;
+    while i < len(top.key) {
+        let key: str = top.key[i];
+        if key != "format" && key != "package"
+                && key != "package_version"
+                && key != "dependencies" {
+            return lock_malformed("unknown key '" + key + "'");
         }
+        i = i + 1;
+    }
+    let format_at: int = field_at(top, "format");
+    if format_at >= 0 && trim(top.raw[format_at]) != "2" {
+        return lock_malformed("unsupported format "
+            + trim(top.raw[format_at]));
+    }
+    let pkg_at: int = field_at(top, "package");
+    if pkg_at < 0 || !top.is_str[pkg_at] {
+        return lock_malformed("missing package name");
+    }
+    let version_at: int = field_at(top, "package_version");
+    if format_at >= 0
+            && (version_at < 0 || !top.is_str[version_at]) {
+        return lock_malformed("missing package_version");
+    }
+    let deps_at: int = field_at(top, "dependencies");
+    if deps_at < 0 {
+        return lock_malformed("missing dependencies");
+    }
+    let deps: Fields = j_fields(top.raw[deps_at]);
+    if !deps.ok {
+        return lock_malformed("dependencies is not an object");
+    }
+    dup = lock_dup_key(deps);
+    if dup != "" {
+        return lock_malformed("duplicate dependency '"
+            + dup + "'");
+    }
+    let mut bad: [str] = lock_set_problems(ctx, m);
+    if top.text[pkg_at]
+            != map_get(m.pkg_key, m.pkg_val, "name", "") {
+        push(bad, "package changed");
+    }
+    if version_at >= 0 && top.text[version_at]
+            != map_get(m.pkg_key, m.pkg_val, "version", "") {
+        push(bad, "package_version changed");
+    }
+    i = 0;
+    while i < len(m.dep_key) {
+        if field_at(deps, m.dep_key[i]) < 0 {
+            push(bad, m.dep_key[i]
+                + " missing from forge.lock");
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(deps.key) {
+        let dep: str = deps.key[i];
+        if !lock_safe_dep(dep) {
+            return lock_malformed("unsafe dependency '"
+                + dep + "'");
+        }
+        if !has_str(m.dep_key, dep) {
+            push(bad, dep
+                + " in forge.lock but not declared");
+        }
+        let files: Fields = j_fields(deps.raw[i]);
+        if !files.ok {
+            return lock_malformed("files of '" + dep
+                + "' are not an object");
+        }
+        dup = lock_dup_key(files);
+        if dup != "" {
+            return lock_malformed("duplicate file '" + dep
+                + "/" + dup + "'");
+        }
+        let dep_dir: str = join_path(ctx.cwd,
+                                     "vendor/" + dep);
+        let mut on_disk: [str] = [];
+        if is_dir(dep_dir) {
+            on_disk = lock_dep_files(dep_dir);
+        }
+        let mut k: int = 0;
+        while k < len(files.key) {
+            let rel: str = files.key[k];
+            if !lock_safe_rel(rel) {
+                return lock_malformed("unsafe file path '"
+                    + dep + "/" + rel + "'");
+            }
+            if !files.is_str[k]
+                    || !lock_is_hex64(files.text[k]) {
+                return lock_malformed("hash of '" + dep
+                    + "/" + rel + "' is not sha256 hex");
+            }
+            let path: str = join_path(dep_dir, rel);
+            if !file_exists(path) || is_dir(path) {
+                push(bad, dep + "/" + rel + " missing");
+            } else if sha256_hex(read_bytes(path))
+                    != files.text[k] {
+                push(bad, dep + "/" + rel + " changed");
+            }
+            k = k + 1;
+        }
+        k = 0;
+        while k < len(on_disk) {
+            if field_at(files, on_disk[k]) < 0 {
+                push(bad, dep + "/" + on_disk[k]
+                    + " not in forge.lock");
+            }
+            k = k + 1;
+        }
+        i = i + 1;
     }
     if len(bad) > 0 {
-        let mut i: int = 0;
-        while i < len(bad) {
-            println("MISMATCH " + bad[i]);
+        let sorted_bad: [str] = sort_strs(bad);
+        let mut prev: str = "";
+        i = 0;
+        while i < len(sorted_bad) {
+            if sorted_bad[i] != prev {
+                println("MISMATCH " + sorted_bad[i]);
+                prev = sorted_bad[i];
+            }
             i = i + 1;
         }
         return 1;

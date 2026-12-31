@@ -8,6 +8,36 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Ergonomics: reproducible exact-set package lockfile.
+  `qasida pkg lock` now writes `forge.lock` format 2
+  (sorted dependencies/files, package name/version, no
+  absolute paths or timestamps -- the same tree locks
+  byte-identically anywhere) hashing every regular file
+  under `vendor/<dep>/` recursively, including nested
+  modules and non-`.fg` assets. `qasida pkg verify` is
+  exact-set and fails on a malformed lock, duplicate keys,
+  non-hex hashes, unsafe paths, any
+  declared/vendored/locked dependency difference, and
+  files added, removed, or changed since locking; `pkg
+  lock` refuses an inconsistent vendor tree without
+  overwriting the existing lock. Format-1 locks are still
+  read under the same rules and upgraded by re-running
+  `pkg lock`. (Previously verify silently passed malformed
+  locks and extra vendored files, and lock ignored nested
+  and non-`.fg` files.) Limits: empty directories and
+  symlink identity are not recorded (a symlink hashes as
+  its target's bytes); dependency source/version is not
+  recorded because `vendor/<dep>/` carries no manifest --
+  the hashes pin the content a build consumes. The shipped
+  prebuilt tools (`pkg`/`lint`/`guide`/`user_tests`/
+  `selective`) are rebuilt against the current hosted
+  compiler and `bin/tools/manifest.json` refreshed, so a
+  cold first run installs them instead of falling back to
+  a source compile on a stale compiler id. New
+  `tests/test_pkg_lock_v2.fg` pins the lock/verify
+  contract end to end from a clean temp project;
+  `docs/ECOSYSTEM.md` updated.
+
 - Complexity ratchet gate fix: `forge_lang/effects.py`
   `_call` (25 -> 21, baseline 24) and `_walk_expr`
   (33 -> 30, baseline 32) refactored back under baseline

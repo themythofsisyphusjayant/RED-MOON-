@@ -116,9 +116,24 @@ and pull request.
 - **Tests:** `assert(condition, "message")` as a statement builtin.
 - **Docs:** `qasida doc <file.fg>` — Markdown from // comments
   above structs, enums, and functions.
-- **Lockfile:** `qasida pkg lock` writes `forge.lock` with sha256
-  of every vendored file; `qasida pkg verify` detects changes
-  (tested: tampering a vendored file is reported as MISMATCH).
+- **Lockfile:** `qasida pkg lock` writes a reproducible
+  `forge.lock` (format 2: sorted dependencies/files, package
+  name/version, no absolute paths or timestamps, so the same
+  tree locks byte-identically anywhere) with the sha256 of
+  every regular file under `vendor/<dep>/`, recursively --
+  nested modules and data assets included, not only top-level
+  `.fg` files. `qasida pkg verify` is exact-set: a malformed
+  lock, a duplicate key, a non-hex hash, an unsafe path, any
+  declared/vendored/locked dependency difference, or a file
+  added, removed, or changed since locking fails (MISMATCH /
+  malformed, exit 1); format-1 locks are still read under the
+  same rules and upgraded by re-running `pkg lock`. Limits:
+  empty directories and symlink identity are not recorded (a
+  symlink hashes as its target's bytes), and dependency
+  source/version is not recorded because `vendor/<dep>/`
+  carries no manifest -- the hashes pin the content a build
+  consumes. Tested end to end from a clean temp project in
+  `tests/test_pkg_lock_v2.fg`.
 
 ## New in the "do it then" pass (26 Oct 2026)
 

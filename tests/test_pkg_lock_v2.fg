@@ -1,0 +1,218 @@
+// `qasida pkg lock` / `qasida pkg verify`: reproducible,
+// exact-set lockfile (format 2), end to end from a clean
+// temp project through the real CLI.
+//
+// Falsifiable checks: locking twice writes byte-identical
+// forge.lock bytes covering nested and non-.fg vendored
+// files; verify passes on the locked tree and fails (exit 1)
+// on a tampered nested file, an extra vendored file, a
+// malformed lock, a missing vendored file, an undeclared
+// vendored dependency, and an unsafe locked path; `pkg lock`
+// refuses an undeclared vendored dependency without
+// overwriting the existing lock. (Before format 2, verify
+// silently passed malformed locks and extra files, and lock
+// ignored nested/non-.fg files.)
+//
+// Run from the repo root:
+//   python3 forge.py run tests/test_pkg_lock_v2.fg
+// or through the test suite / selective runner.
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+struct Ctx {
+    proj: str;
+    repo: str;
+    seq: int;
+    fails: int;
+}
+
+fn check(mut c0: Ctx, name: str, cond: bool) -> Ctx {
+    let mut c: Ctx = c0;
+    if cond {
+        println("PASS " + name);
+    } else {
+        println("FAIL " + name);
+        c.fails = c.fails + 1;
+    }
+    return c;
+}
+
+// Run `qasida pkg <argv>` in the temp project; return
+// [rc-as-text, combined output].
+fn run_pkg(mut c0: Ctx, argv: str) -> [str] {
+    let mut c: Ctx = c0;
+    c.seq = c.seq + 1;
+    let out_path: str = c.proj + "/cap" + itoa(c.seq) + ".txt";
+    let cmd: str = "cd '" + c.proj
+        + "' && python3 '" + c.repo + "/forge.py' pkg "
+        + argv + " > '" + out_path + "' 2>&1";
+    let rc: int = run_command(cmd);
+    let mut out: [str] = [];
+    push(out, itoa(rc));
+    push(out, read_file(out_path));
+    return out;
+}
+
+fn write_text_file(path: str, text: str) {
+    let ok: bool = write_file(path, text);
+    assert(ok, "write failed");
+}
+
+fn run_all() -> int {
+    let base: str = "/tmp/qasida_pkg_lock_v2_"
+        + itoa(clock_micros());
+    let proj: str = base + "/proj";
+    let setup: int = run_command(
+        "mkdir -p '" + proj + "/vendor/stats/sub' '"
+        + proj + "/src' && pwd > '" + base + "/repo.txt'");
+    assert(setup == 0, "temp project setup failed");
+    let repo_raw: str = read_file(base + "/repo.txt");
+    let repo: str = substr(repo_raw, 0, len(repo_raw) - 1);
+    write_text_file(proj + "/forge.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n"
+        + "[dependencies]\nstats = \"../stats\"\n");
+    write_text_file(proj + "/vendor/stats/stats.fg",
+        "fn mean() -> int { return 1; }\n");
+    write_text_file(proj + "/vendor/stats/sub/helper.fg",
+        "fn helper() -> int { return 2; }\n");
+    write_text_file(proj + "/vendor/stats/data.txt", "data\n");
+
+    let mut c: Ctx = Ctx {
+        proj: proj, repo: repo, seq: 0, fails: 0
+    };
+
+    let lock1: [str] = run_pkg(c, "lock");
+    c.seq = c.seq + 1;
+    c = check(c, "lock rc/message", lock1[0] == "0"
+        && lock1[1] == "wrote forge.lock (1 dependencies)\n");
+    let lock_text: str = read_file(proj + "/forge.lock");
+    c = check(c, "lock format 2 + package pin",
+        contains(lock_text, "\"format\": 2")
+        && contains(lock_text, "\"package\": \"demo\"")
+        && contains(lock_text,
+            "\"package_version\": \"0.1.0\""));
+    c = check(c, "lock covers nested + data files",
+        contains(lock_text, "\"sub/helper.fg\"")
+        && contains(lock_text, "\"data.txt\"")
+        && contains(lock_text, "\"stats.fg\""));
+
+    let lock2: [str] = run_pkg(c, "lock");
+    c.seq = c.seq + 1;
+    c = check(c, "lock reproducible byte-identical",
+        lock2[0] == "0"
+        && read_file(proj + "/forge.lock") == lock_text);
+
+    let ok: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify locked tree", ok[0] == "0"
+        && contains(ok[1], "forge.lock verified"));
+
+    write_text_file(proj + "/vendor/stats/sub/helper.fg",
+        "fn helper() -> int { return 99; }\n");
+    let tamper: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify catches nested tamper",
+        tamper[0] == "1" && contains(tamper[1],
+            "MISMATCH stats/sub/helper.fg changed"));
+    write_text_file(proj + "/vendor/stats/sub/helper.fg",
+        "fn helper() -> int { return 2; }\n");
+
+    write_text_file(proj + "/vendor/stats/evil.fg",
+        "fn evil() -> int { return 1; }\n");
+    let extra: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify catches extra file",
+        extra[0] == "1" && contains(extra[1],
+            "MISMATCH stats/evil.fg not in forge.lock"));
+    let rm1: int = run_command(
+        "rm '" + proj + "/vendor/stats/evil.fg'");
+    assert(rm1 == 0, "cleanup extra failed");
+
+    write_text_file(proj + "/forge.lock", "not json");
+    let malformed: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify rejects malformed lock",
+        malformed[0] == "1" && contains(malformed[1],
+            "forge.lock is malformed"));
+    write_text_file(proj + "/forge.lock", lock_text);
+
+    let rm2: int = run_command(
+        "rm '" + proj + "/vendor/stats/data.txt'");
+    assert(rm2 == 0, "cleanup data failed");
+    let missing: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify catches missing file",
+        missing[0] == "1" && contains(missing[1],
+            "MISMATCH stats/data.txt missing"));
+    write_text_file(proj + "/vendor/stats/data.txt", "data\n");
+
+    let mk: int = run_command(
+        "mkdir -p '" + proj + "/vendor/ghost'");
+    assert(mk == 0, "ghost setup failed");
+    write_text_file(proj + "/vendor/ghost/g.fg",
+        "fn g() -> int { return 0; }\n");
+    let ghost: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify catches undeclared vendor dep",
+        ghost[0] == "1" && contains(ghost[1],
+            "MISMATCH ghost vendored but not declared"));
+    let refuse: [str] = run_pkg(c, "lock");
+    c.seq = c.seq + 1;
+    c = check(c, "lock refuses undeclared dep, lock intact",
+        refuse[0] == "1" && contains(refuse[1],
+            "cannot lock: ghost vendored but not declared")
+        && read_file(proj + "/forge.lock") == lock_text);
+    let rm3: int = run_command(
+        "rm -rf '" + proj + "/vendor/ghost'");
+    assert(rm3 == 0, "ghost cleanup failed");
+
+    write_text_file(proj + "/forge.lock",
+        "{\"format\": 2, \"package\": \"demo\", "
+        + "\"package_version\": \"0.1.0\", \"dependencies\": "
+        + "{\"stats\": {\"../escape.fg\": \""
+        + "00000000000000000000000000000000"
+        + "00000000000000000000000000000000\"}}}\n");
+    let unsafe: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify rejects unsafe locked path",
+        unsafe[0] == "1" && contains(unsafe[1],
+            "unsafe file path"));
+    write_text_file(proj + "/forge.lock", lock_text);
+
+    let again: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify passes again after restore",
+        again[0] == "0");
+
+    let cleanup: int = run_command("rm -rf '" + base + "'");
+    assert(cleanup == 0, "temp cleanup failed");
+    if c.fails > 0 { return 1; }
+    println("pkg lock v2: all checks passed");
+    return 0;
+}
+
+fn test_pkg_lock_v2() -> bool {
+    return run_all() == 0;
+}
+
+fn main() -> int {
+    return run_all();
+}
