@@ -1,0 +1,126 @@
+// Wrapping arithmetic tests (#10): wrapping_add/sub/mul/neg.
+//
+// Defined wraparound beside the checked default: these never fail.
+// Native wraps via unsigned arithmetic; big32 and WASM wrap by
+// nature; all three backends are exercised here.
+//
+// Converted from tests/test_wrapping_v1.py (147 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_wrapping_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_wrapping_v1() -> bool {
+    return mt_run_bespoke26(
+        "wrapping_v1", 0, "wrapping arithmetic (#10)",
+        "",
+        "",
+        [
+            "buildrun\twrapping program builds\twrapping results\twrap",
+            "reject\tarity add rejected\tbad",
+            "reject\tfloat arg rejected\tbad",
+            "reject\tarity neg rejected\tbad",
+            "kernel\twrapping kernel builds big32\twrapkern",
+            "wasmemit\twrapping emits wasm\twrap"
+        ],
+        [
+            "fn main() {\n"
+            + "  let max: int = 9223372036854775807;\n"
+            + "  println(wrapping_add(max, 1));\n"
+            + "  let min: int = 0 - 9223372036854775807 - 1;\n"
+            + "  println(wrapping_sub(min, 1));\n"
+            + "  println(wrapping_mul(max, 2));\n"
+            + "  println(wrapping_neg(min));\n"
+            + "  println(wrapping_add(5, 7));\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  println(wrapping_add(1));\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  println(wrapping_add(1.5, 2));\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  println(wrapping_neg(1, 2));\n"
+            + "}\n",
+            "fn put(c: int) {\n"
+            + "  poke32(0x10000000, c);\n"
+            + "}\n"
+            + "\n"
+            + "fn print_int(v: int) {\n"
+            + "  if v < 0 {\n"
+            + "    put(45);\n"
+            + "    print_int(0 - v);\n"
+            + "    return;\n"
+            + "  }\n"
+            + "  if v >= 10 {\n"
+            + "    print_int(v / 10);\n"
+            + "  }\n"
+            + "  put(48 + v % 10);\n"
+            + "}\n"
+            + "\n"
+            + "fn trap_handler(frame: int) {\n"
+            + "  let cause = csr_read(834);\n"
+            + "  if cause < 0 {\n"
+            + "    poke32(0x10000018, 0 - 1);\n"
+            + "    poke32(0x1000001C, 0 - 1);\n"
+            + "    return;\n"
+            + "  }\n"
+            + "  csr_write(833, csr_read(833) + 4);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  print_int(wrapping_add(2147483647, 2));\n"
+            + "  put(10);\n"
+            + "  print_int(wrapping_neg(0 - 2147483647));\n"
+            + "  put(10);\n"
+            + "  let min32: int = 0 - 2147483647 - 1;\n"
+            + "  if wrapping_add(2147483647, 1) == min32 {\n"
+            + "    put(89);\n"
+            + "    put(10);\n"
+            + "  }\n"
+            + "  put(68);\n"
+            + "  put(79);\n"
+            + "  put(78);\n"
+            + "  put(69);\n"
+            + "  put(10);\n"
+            + "  csr_write(773, 0);\n"
+            + "  let h = ecall(0, 0);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let max: int = 9223372036854775807;\n"
+            + "  println(wrapping_add(max, 1));\n"
+            + "  let min: int = 0 - 9223372036854775807 - 1;\n"
+            + "  println(wrapping_sub(min, 1));\n"
+            + "  println(wrapping_mul(max, 2));\n"
+            + "  println(wrapping_neg(min));\n"
+            + "  println(wrapping_add(5, 7));\n"
+            + "}\n"
+        ],
+        [
+            "-9223372036854775808\n"
+            + "9223372036854775807\n"
+            + "-2\n"
+            + "-9223372036854775808\n"
+            + "12\n",
+            "takes exactly two arguments",
+            "takes int arguments",
+            "takes exactly one int argument",
+            "-2147483647\n"
+            + "2147483647\n"
+            + "Y\n"
+            + "DONE\n",
+            ""
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_wrapping_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,465 @@
+// Top-500 #62: labeled break/continue, Go-style (tests/test_labeled_break_v1.fg).
+//
+// `outer: for ... { break outer; }` / `continue outer;` — a label prefix
+// on a loop, no new lexer token. v1 is loops only (no labeled blocks).
+// Labels are function-scoped in their own namespace (a label may share a
+// name with a variable); an inner loop may shadow an outer label name
+// (inner wins while in scope); there is NO duplicate-label error for
+// loops — a sibling loop may reuse a name too; a labeled break/continue inside a
+// nested function/closure must NOT see the outer function's labels
+// (the label stack resets on fn entry, like loop_depth).
+//
+// The hard part is break-across-frames cleanup: a labeled break runs
+// cleanup for EVERY frame between the labeled loop and the innermost
+// (defers downto the labeled loop's defer frame, scope joins at each
+// crossed depth, frame frees downto the labeled loop's frame), then
+// `goto`s a per-loop end label — a bare C `break;` cannot do this. A
+// labeled continue jumps to the labeled loop's continue label (for: the
+// increment step; while: the condition re-check) after the same
+// cleanup. Unlabeled break/continue keep exactly today's behaviour.
+//
+// Both compilers (Python + hosted). big32/wasm cases run under the
+// Python compiler only: the hosted driver defers emit-big32/emit-wasm
+// and routes them to the same backends (byte-identical emit).
+//
+// Converted from tests/test_labeled_break_v1.py (562 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_labeled_break_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_labeled_break_v1() -> bool {
+    return mt_run_bespoke26(
+        "labeled_break_v1", 1, "",
+        "",
+        "",
+        [
+            "demo\texamples/labeled_break_demo.fg",
+            "ok\t1 break outer from inner (range for)",
+            "ok\t2 continue outer from inner (range for)",
+            "ok\t3 break to innermost label",
+            "ok\t4 continue to innermost label",
+            "ok\t5 unlabeled nested break unchanged",
+            "ok\t6 break outer from inner while",
+            "ok\t7 continue outer from inner while",
+            "ok\t8 unlabeled while break/continue unchanged",
+            "ok\t9 defer runs on labeled break out of inner body",
+            "ok\t10 defer runs on labeled continue out of inner body",
+            "ok\t11 labeled break out of a branch, owned local in body",
+            "ok\t12 inner label shadows outer label (inner wins)",
+            "ok\t13 label shares a name with a variable",
+            "ok\t14 sibling loops may reuse a label",
+            "ok\t15 labeled break over an array for-loop",
+            "ok\t16 labeled continue over an array for-loop",
+            "ok\t17 labeled break out of a scope block inside the loop",
+            "err\tE1 unknown break label",
+            "err\tE2 unknown continue label",
+            "err\tE4 labeled break outside any loop",
+            "err\tE5 label across a closure boundary (lambda inside the loop)",
+            "err\tE6 label must prefix a loop",
+            "err\tE7 unlabeled break outside a loop (old error kept)",
+            "err\tE8 unlabeled continue outside a loop (old error kept)",
+            "big32single\tbig32 labeled break builds\tbig32 labeled break runs (uart 10, halted, a0=0)\t10\n",
+            "wasmruns\twasm labeled continue\t10",
+            "wasmruns\twasm labeled break\t1"
+        ],
+        [
+            "",
+            "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for i in 0..5 {\n"
+            + "    for j in 0..5 {\n"
+            + "      if j == 2 {\n"
+            + "        break outer;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for i in 0..5 {\n"
+            + "    for j in 0..3 {\n"
+            + "      if j == 1 {\n"
+            + "        continue outer;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    inner: for j in 0..5 {\n"
+            + "      if j == 2 {\n"
+            + "        break inner;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    inner: for j in 0..5 {\n"
+            + "      if j == 1 {\n"
+            + "        continue inner;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  for i in 0..3 {\n"
+            + "    for j in 0..5 {\n"
+            + "      if j == 2 {\n"
+            + "        break;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut i: int = 0;\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: while i < 5 {\n"
+            + "    i = i + 1;\n"
+            + "    let mut j: int = 0;\n"
+            + "    while j < 5 {\n"
+            + "      j = j + 1;\n"
+            + "      if j == 2 {\n"
+            + "        break outer;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut i: int = 0;\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: while i < 5 {\n"
+            + "    i = i + 1;\n"
+            + "    let mut j: int = 0;\n"
+            + "    while j < 5 {\n"
+            + "      j = j + 1;\n"
+            + "      if j == 3 {\n"
+            + "        continue outer;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut i: int = 0;\n"
+            + "  let mut total: int = 0;\n"
+            + "  while i < 3 {\n"
+            + "    i = i + 1;\n"
+            + "    let mut j: int = 0;\n"
+            + "    while j < 5 {\n"
+            + "      j = j + 1;\n"
+            + "      if j == 2 {\n"
+            + "        break;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn bump() {\n"
+            + "  println(\"deferred\");\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    for j in 0..3 {\n"
+            + "      defer bump();\n"
+            + "      if j == 1 {\n"
+            + "        break outer;\n"
+            + "      }\n"
+            + "      println(\"body\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(\"done\");\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn bump() {\n"
+            + "  println(\"deferred\");\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    for j in 0..3 {\n"
+            + "      defer bump();\n"
+            + "      if j == 1 {\n"
+            + "        continue outer;\n"
+            + "      }\n"
+            + "      println(\"body\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(\"done\");\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    for j in 0..5 {\n"
+            + "      let s: str = \"x\";\n"
+            + "      if j == 2 {\n"
+            + "        println(s);\n"
+            + "        break outer;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    outer: for j in 0..3 {\n"
+            + "      if j == 1 {\n"
+            + "        break outer;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "    total = total + 10;\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let outer: int = 7;\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    for j in 0..3 {\n"
+            + "      if j == 1 {\n"
+            + "        break outer;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(outer);\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    if i == 1 {\n"
+            + "      break outer;\n"
+            + "    }\n"
+            + "    total = total + 1;\n"
+            + "  }\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    total = total + 1;\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let xs: [int] = [10, 20, 30, 40];\n"
+            + "  let ys: [int] = [1, 2, 3];\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for x in xs {\n"
+            + "    for y in ys {\n"
+            + "      if y == 2 {\n"
+            + "        break outer;\n"
+            + "      }\n"
+            + "      total = total + x;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let xs: [int] = [10, 20];\n"
+            + "  let ys: [int] = [1, 2, 3];\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for x in xs {\n"
+            + "    for y in ys {\n"
+            + "      if y == 2 {\n"
+            + "        continue outer;\n"
+            + "      }\n"
+            + "      total = total + x;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    for j in 0..3 {\n"
+            + "      scope {\n"
+            + "        let s: str = \"in\";\n"
+            + "        if j == 1 {\n"
+            + "          println(s);\n"
+            + "          break outer;\n"
+            + "        }\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  for i in 0..3 {\n"
+            + "    break nope;\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  for i in 0..3 {\n"
+            + "    continue nope;\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  break outer;\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  outer: for i in 0..3 {\n"
+            + "    let f = fn(x: int) -> int {\n"
+            + "      break outer;\n"
+            + "      return x;\n"
+            + "    };\n"
+            + "    println(f(i));\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  foo: println(1);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  break;\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  continue;\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let xs: [int] = [10, 20, 30, 40];\n"
+            + "  let ys: [int] = [1, 2, 3];\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: for x in xs {\n"
+            + "    for y in ys {\n"
+            + "      if y == 2 {\n"
+            + "        break outer;\n"
+            + "      }\n"
+            + "      total = total + x;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  println(total);\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut i: int = 0;\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: while i < 5 {\n"
+            + "    i = i + 1;\n"
+            + "    let mut j: int = 0;\n"
+            + "    while j < 5 {\n"
+            + "      j = j + 1;\n"
+            + "      if j == 3 {\n"
+            + "        continue outer;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return total;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let mut i: int = 0;\n"
+            + "  let mut total: int = 0;\n"
+            + "  outer: while i < 5 {\n"
+            + "    i = i + 1;\n"
+            + "    let mut j: int = 0;\n"
+            + "    while j < 5 {\n"
+            + "      j = j + 1;\n"
+            + "      if j == 2 {\n"
+            + "        break outer;\n"
+            + "      }\n"
+            + "      total = total + 1;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return total;\n"
+            + "}\n"
+        ],
+        [
+            "2\n"
+            + "5\n",
+            "2\n",
+            "5\n",
+            "6\n",
+            "12\n",
+            "6\n",
+            "1\n",
+            "10\n",
+            "3\n",
+            "body\n"
+            + "deferred\n"
+            + "deferred\n"
+            + "done\n",
+            "body\n"
+            + "deferred\n"
+            + "deferred\n"
+            + "body\n"
+            + "deferred\n"
+            + "deferred\n"
+            + "body\n"
+            + "deferred\n"
+            + "deferred\n"
+            + "done\n",
+            "x\n"
+            + "2\n",
+            "33\n",
+            "7\n"
+            + "1\n",
+            "4\n",
+            "10\n",
+            "30\n",
+            "in\n"
+            + "1\n",
+            "break label 'nope' does not name an enclosing loop",
+            "continue label 'nope' does not name an enclosing loop",
+            "break label 'outer' does not name an enclosing loop",
+            "break label 'outer' does not name an enclosing loop",
+            "label 'foo' must prefix a 'while' or 'for' loop (labels attach to loops only in v1)",
+            "break outside a loop",
+            "continue outside a loop",
+            "",
+            "",
+            ""
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_labeled_break_v1() { return 0; }
+    return 1;
+}

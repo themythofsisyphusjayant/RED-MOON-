@@ -1,0 +1,886 @@
+// Top-500 #50: inferred error sets (tests/test_errsets_v1.fg).
+//
+// Option A: for every function returning Result<T, E> where E is an
+// enum, the checker computes the set of E-variants it can produce
+// (own literal Err-returns, `?`-propagated callee sets, directly
+// returned callee Results, enum-typed locals), by a second pass with
+// a worklist fixpoint over the call graph. A match on a value with a
+// known inferred set is exhaustive over that set, not the whole
+// enum. Sets are compile-time only and erased at runtime: no codegen
+// change, no new syntax. Extra match arms are permitted (backward
+// compatible). The set is always an over-approximation; anything
+// unprovable widens to TOP (the full enum), never to empty. Empty
+// means "provably never returns an error" (a function that only
+// ever fail()s has an empty error-set; a match on an empty set needs
+// zero arms). Both compilers (Python + hosted).
+//
+// Two deliberate asymmetries (recorded, not bugs):
+// - The Python checker records pending matches in phase 1 and
+//   verdicts them after the fixpoint; the hosted checker RE-DERIVES
+//   the verdict in the second-pass walk (a record pushed on the
+//   checker after the arm loop would be lost — join_moved rebuilds
+//   from a snapshot of `before`). Both verdict logics are identical
+//   (missing = variants - seen, same message format).
+// - Generic calls: Python narrows per-instantiation (it rewrites
+//   generic call names to mangled instantiation names and checks
+//   the instantiated bodies); the hosted checker never checks
+//   generic template bodies, so a generic call's summary is TOP in
+//   hosted (ES-C4). The generic case below asserts exactly that
+//   split.
+// - The `?` E-mismatch case is a PRE-EXISTING hosted divergence
+//   (not this slice's to fix): Python rejects a `?` whose error
+//   type does not match the enclosing return type; the hosted
+//   checker accepts it. This slice's walker handles the accepted
+//   case soundly (the mismatched `?` widens the accumulator to
+//   TOP), and the test asserts both behaviours per-mode.
+// - The hosted TOP-case match message is bare ("match is not
+//   exhaustive", no missing list) — its own pre-slice message,
+//   preserved exactly. Python's TOP-case message carries the
+//   sorted missing list. The narrowed-case message carries the
+//   list in BOTH compilers.
+// - The struct-field widening rule is asserted under hosted only:
+//   the Python checker rejects enum-typed (and Result-typed)
+//   struct fields ("unknown field type"), a pre-existing Python
+//   limitation. The array-element case covers the same ES-C4
+//   widening rule under both compilers.
+//
+// Converted from tests/test_errsets_v1.py (887 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_errsets_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errsets_v1() -> bool {
+    return mt_run_bespoke26(
+        "errsets_v1", 2, "",
+        "",
+        "",
+        [
+            "demo\texamples/errsets_demo.fg",
+            "dump\t1 literal two-variant set",
+            "dump\t2 ?-propagation",
+            "dump\t3 direct return",
+            "dump\t4 local set",
+            "dump\t5 empty set",
+            "dump\t6 bare enum value-set",
+            "dump\t7 direct recursion",
+            "dump\t8 mutual recursion",
+            "dump\t9 computed error via err_from_code (full set)",
+            "dump\t10 param error -> TOP",
+            "dump\t11 array-element flow -> TOP",
+            "dump\t12 indirect call -> TOP",
+            "dump\t13 extern -> TOP",
+            "dump\t14 reassignment unions",
+            "dump\t15 non-enum E has no dump line",
+            "dump-hosted\t11b struct-field flow -> TOP (hosted only)",
+            "ok\t16 narrowed match runs",
+            "ok\t17 extra arms permitted",
+            "ok\t18 wildcard",
+            "ok\t19 empty set zero-arm match",
+            "ok\t20 non-enum E runs",
+            "ok\t21 recursion runs",
+            "ok\t22 mutual recursion runs",
+            "ok\t23 bare enum narrowed match runs",
+            "ok\t24 generic with wildcard runs",
+            "ok\t25 local reassignment runs",
+            "reject\t26 missing arm in the set",
+            "reject\t27 missing arm in a value-set",
+            "reject\t28 union match not exhaustive (phase-1 verdict intact)",
+            "top",
+            "generic",
+            "qmismatch",
+            "crossfile",
+            "fmt"
+        ],
+        [
+            "",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn caller(x: int) -> Result<int, ErrCode> {\n"
+            + "    let v: int = two_errs(x)?;\n"
+            + "    return Result { ok: true, value: v, error: Success };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn direct(x: int) -> Result<int, ErrCode> {\n"
+            + "    return two_errs(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn via_local(x: int) -> Result<int, ErrCode> {\n"
+            + "    let r: Result<int, ErrCode> = two_errs(x);\n"
+            + "    return r;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn fail_only(x: int) -> Result<int, ErrCode> {\n"
+            + "    fail(\"always\");\n"
+            + "    return Result { ok: true, value: 0, error: Success };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn code_of(x: int) -> ErrCode {\n"
+            + "    if x == 0 {\n"
+            + "        return NotFound;\n"
+            + "    }\n"
+            + "    return TimedOut;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn rec(n: int) -> Result<int, ErrCode> {\n"
+            + "    if n <= 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    let r: Result<int, ErrCode> = rec(n - 1);\n"
+            + "    if !r.ok {\n"
+            + "        return r;\n"
+            + "    }\n"
+            + "    return Result { ok: true, value: r.value + 1, error: Success };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn f(n: int) -> Result<int, ErrCode> {\n"
+            + "    if n <= 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return g(n - 1);\n"
+            + "}\n"
+            + "\n"
+            + "fn g(n: int) -> Result<int, ErrCode> {\n"
+            + "    if n <= 0 {\n"
+            + "        return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "    }\n"
+            + "    return f(n - 1);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn from_code(x: int) -> Result<int, ErrCode> {\n"
+            + "    return Result { ok: false, value: 0, error: err_from_code(x) };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn from_param(e: ErrCode) -> Result<int, ErrCode> {\n"
+            + "    return Result { ok: false, value: 0, error: e };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn via_index(x: int) -> Result<int, ErrCode> {\n"
+            + "    let arr: [ErrCode] = [NotFound, TimedOut];\n"
+            + "    return Result { ok: false, value: 0, error: arr[0] };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn via_fn(f: fn(int) -> Result<int, ErrCode>, x: int) -> Result<int, ErrCode> {\n"
+            + "    return f(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "extern fn ext_read(x: int) -> Result<int, ErrCode>;\n"
+            + "\n"
+            + "fn via_extern(x: int) -> Result<int, ErrCode> {\n"
+            + "    return ext_read(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn only_nf(x: int) -> Result<int, ErrCode> {\n"
+            + "    return Result { ok: false, value: 0, error: NotFound };\n"
+            + "}\n"
+            + "\n"
+            + "fn only_to(x: int) -> Result<int, ErrCode> {\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn unioned(x: int) -> Result<int, ErrCode> {\n"
+            + "    let mut r: Result<int, ErrCode> = only_nf(x);\n"
+            + "    if x == 1 {\n"
+            + "        r = only_to(x);\n"
+            + "    }\n"
+            + "    return r;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "\n"
+            + "fn str_err(x: int) -> Result<int, str> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: \"nope\" };\n"
+            + "    }\n"
+            + "    return Result { ok: true, value: x, error: \"\" };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "struct Holder { e: ErrCode; }\n"
+            + "\n"
+            + "fn via_field(x: int) -> Result<int, ErrCode> {\n"
+            + "    let h: Holder = Holder { e: NotFound };\n"
+            + "    return Result { ok: false, value: 0, error: h.e };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn caller(x: int) -> Result<int, ErrCode> {\n"
+            + "    let v: int = two_errs(x)?;\n"
+            + "    return Result { ok: true, value: v, error: Success };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = caller(0);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            NotFound => { println(\"nf\"); },\n"
+            + "            TimedOut => { println(\"to\"); },\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = two_errs(0);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            NotFound => { println(\"nf\"); },\n"
+            + "            TimedOut => { println(\"to\"); },\n"
+            + "            PermissionDenied => { println(\"pd\"); },\n"
+            + "            AlreadyExists => { println(\"ae\"); },\n"
+            + "            IsADirectory => { println(\"iad\"); },\n"
+            + "            NotADirectory => { println(\"nad\"); },\n"
+            + "            InvalidArgument => { println(\"ia\"); },\n"
+            + "            Interrupted => { println(\"in\"); },\n"
+            + "            NoSpace => { println(\"ns\"); },\n"
+            + "            ReadOnlyFs => { println(\"ro\"); },\n"
+            + "            TooManyOpen => { println(\"tmo\"); },\n"
+            + "            BrokenPipe => { println(\"bp\"); },\n"
+            + "            ConnectionRefused => { println(\"cr\"); },\n"
+            + "            Success => { println(\"ok\"); },\n"
+            + "            Unknown => { println(\"unk\"); },\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = two_errs(0);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            NotFound => { println(\"nf\"); },\n"
+            + "            _ => { println(\"other\"); },\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn fail_only(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        fail(\"boom\");\n"
+            + "    }\n"
+            + "    return Result { ok: true, value: x, error: Success };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = fail_only(1);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "        }\n"
+            + "    }\n"
+            + "    println(\"done\");\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "\n"
+            + "fn str_err(x: int) -> Result<int, str> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: \"nope\" };\n"
+            + "    }\n"
+            + "    return Result { ok: true, value: x, error: \"\" };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, str> = str_err(21);\n"
+            + "    if r.ok {\n"
+            + "        println(r.value);\n"
+            + "    } else {\n"
+            + "        println(r.error);\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn rec(n: int) -> Result<int, ErrCode> {\n"
+            + "    if n <= 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    let r: Result<int, ErrCode> = rec(n - 1);\n"
+            + "    if !r.ok {\n"
+            + "        return r;\n"
+            + "    }\n"
+            + "    return Result { ok: true, value: r.value + 1, error: Success };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = rec(2);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            NotFound => { println(\"nf\"); },\n"
+            + "        }\n"
+            + "    } else {\n"
+            + "        println(r.value);\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn f(n: int) -> Result<int, ErrCode> {\n"
+            + "    if n <= 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return g(n - 1);\n"
+            + "}\n"
+            + "\n"
+            + "fn g(n: int) -> Result<int, ErrCode> {\n"
+            + "    if n <= 0 {\n"
+            + "        return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "    }\n"
+            + "    return f(n - 1);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = f(1);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            NotFound => { println(\"nf\"); },\n"
+            + "            TimedOut => { println(\"to\"); },\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn code_of(x: int) -> ErrCode {\n"
+            + "    if x == 0 {\n"
+            + "        return NotFound;\n"
+            + "    }\n"
+            + "    return TimedOut;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let e: ErrCode = code_of(0);\n"
+            + "    match e {\n"
+            + "        NotFound => { println(\"nf\"); },\n"
+            + "        TimedOut => { println(\"to\"); },\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn get_err<T>(x: T) -> Result<T, ErrCode> {\n"
+            + "    return Result { ok: false, value: x, error: NotFound };\n"
+            + "}\n"
+            + "\n"
+            + "fn caller(x: int) -> Result<int, ErrCode> {\n"
+            + "    return get_err(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = caller(1);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            _ => { println(\"wild\"); },\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn only_nf(x: int) -> Result<int, ErrCode> {\n"
+            + "    return Result { ok: false, value: 0, error: NotFound };\n"
+            + "}\n"
+            + "\n"
+            + "fn only_to(x: int) -> Result<int, ErrCode> {\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn unioned(x: int) -> Result<int, ErrCode> {\n"
+            + "    let mut r: Result<int, ErrCode> = only_nf(x);\n"
+            + "    if x == 1 {\n"
+            + "        r = only_to(x);\n"
+            + "    }\n"
+            + "    return r;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = unioned(1);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            NotFound => { println(\"nf\"); },\n"
+            + "            TimedOut => { println(\"to\"); },\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = two_errs(0);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            NotFound => { println(\"nf\"); },\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn code_of(x: int) -> ErrCode {\n"
+            + "    if x == 0 {\n"
+            + "        return NotFound;\n"
+            + "    }\n"
+            + "    return TimedOut;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let e: ErrCode = code_of(0);\n"
+            + "    match e {\n"
+            + "        NotFound => { println(\"nf\"); },\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "\n"
+            + "fn f(x: int | str) -> int {\n"
+            + "    match x {\n"
+            + "        int(v) => { return v; },\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return f(1);\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn from_param(e: ErrCode) -> Result<int, ErrCode> {\n"
+            + "    return Result { ok: false, value: 0, error: e };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = from_param(NotFound);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            NotFound => { println(\"nf\"); },\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "fn get_err<T>(x: T) -> Result<T, ErrCode> {\n"
+            + "    return Result { ok: false, value: x, error: NotFound };\n"
+            + "}\n"
+            + "\n"
+            + "fn caller(x: int) -> Result<int, ErrCode> {\n"
+            + "    return get_err(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = caller(1);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            _ => { println(\"wild\"); },\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "\n"
+            + "fn two_errs(x: int) -> Result<int, ErrCode> {\n"
+            + "    if x == 0 {\n"
+            + "        return Result { ok: false, value: 0, error: NotFound };\n"
+            + "    }\n"
+            + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+            + "}\n"
+            + "\n"
+            + "enum Other { A, B }\n"
+            + "\n"
+            + "fn f() -> Result<int, Other> {\n"
+            + "    let r: Result<int, ErrCode> = Result { ok: false, value: 0, error: NotFound };\n"
+            + "    let v: int = r?;\n"
+            + "    return Result { ok: true, value: v, error: A };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "import \"errcode.fg\";\n"
+            + "import \"helper.fg\";\n"
+            + "\n"
+            + "fn caller(x: int) -> Result<int, ErrCode> {\n"
+            + "    return helper_two(x);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, ErrCode> = caller(0);\n"
+            + "    if !r.ok {\n"
+            + "        match r.error {\n"
+            + "            NotFound => { println(\"nf\"); },\n"
+            + "            TimedOut => { println(\"to\"); },\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            ""
+        ],
+        [
+            "not found\n"
+            + "timed out\n"
+            + "42\n",
+            "fn two_errs -> Result<_, ErrCode>: {NotFound, TimedOut}|MTSEP|",
+            "fn caller -> Result<_, ErrCode>: {NotFound, TimedOut}|MTSEP|",
+            "fn direct -> Result<_, ErrCode>: {NotFound, TimedOut}|MTSEP|",
+            "fn via_local -> Result<_, ErrCode>: {NotFound, TimedOut}|MTSEP|",
+            "fn fail_only -> Result<_, ErrCode>: {}|MTSEP|",
+            "fn code_of -> ErrCode: {NotFound, TimedOut}|MTSEP|",
+            "fn rec -> Result<_, ErrCode>: {NotFound}|MTSEP|",
+            "fn f -> Result<_, ErrCode>: {NotFound, TimedOut}\n"
+            + "fn g -> Result<_, ErrCode>: {NotFound, TimedOut}|MTSEP|",
+            "fn from_code -> Result<_, ErrCode>: {Success, NotFound, PermissionDenied, AlreadyExists, IsADirectory, NotADirectory, InvalidArgument, Interrupted, NoSpace, ReadOnlyFs, TooManyOpen, BrokenPipe, ConnectionRefused, TimedOut, Unknown}|MTSEP|",
+            "fn from_param -> Result<_, ErrCode>: TOP|MTSEP|",
+            "fn via_index -> Result<_, ErrCode>: TOP|MTSEP|",
+            "fn via_fn -> Result<_, ErrCode>: TOP|MTSEP|",
+            "fn via_extern -> Result<_, ErrCode>: TOP|MTSEP|",
+            "fn only_nf -> Result<_, ErrCode>: {NotFound}\n"
+            + "fn only_to -> Result<_, ErrCode>: {TimedOut}\n"
+            + "fn unioned -> Result<_, ErrCode>: {NotFound, TimedOut}|MTSEP|",
+            "|MTSEP|fn str_err",
+            "fn via_field -> Result<_, ErrCode>: TOP|MTSEP|",
+            "nf\n",
+            "nf\n",
+            "nf\n",
+            "done\n",
+            "21\n",
+            "nf\n",
+            "to\n",
+            "nf\n",
+            "wild\n",
+            "to\n",
+            "match is not exhaustive; missing: TimedOut",
+            "match is not exhaustive; missing: TimedOut",
+            "match is not exhaustive",
+            "",
+            "",
+            "",
+            "",
+            ""
+        ],
+        "import \"result.fg\";\n"
+        + "import \"errcode.fg\";\n"
+        + "\n"
+        + "fn helper_two(x: int) -> Result<int, ErrCode> {\n"
+        + "    if x == 0 {\n"
+        + "        return Result { ok: false, value: 0, error: NotFound };\n"
+        + "    }\n"
+        + "    return Result { ok: false, value: 0, error: TimedOut };\n"
+        + "}\n"
+        + "|MTSEP|fn read_maybe -> Result<_, ErrCode>: {NotFound, TimedOut}\n"
+        + "fn caller -> Result<_, ErrCode>: {NotFound, TimedOut}");
+}
+
+fn main() -> int {
+    if test_errsets_v1() { return 0; }
+    return 1;
+}

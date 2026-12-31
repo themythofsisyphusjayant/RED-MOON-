@@ -1,0 +1,662 @@
+// Top-500 #69: value patterns in match (tests/test_value_patterns_v1.fg).
+//
+// `match x { 2 => { ... } "hi" => { ... } Point { x: 0, y: n } => { ... }
+// _ => { ... } }` — value patterns in match (Scala shape), landed
+// 25 Nov 2026 (Sprint Day 5). v1 patterns: int literals (incl.
+// negative, explicit `-` in the grammar), bool literals, string
+// literals (content equality via `==` / strcmp), and struct patterns
+// `Point { x: 0, y: n }` (field-wise literal / binding / `_`; all
+// fields present; field bindings scoped to the arm with the field's
+// type). OUT of v1: float literals, range patterns, tuple/array
+// patterns, type patterns, `|` alternation, guards (`pat if cond =>`
+// is a parse error), bare-variable catch-all (`n => ...` — a bare
+// identifier still means an enum variant).
+//
+// Exhaustiveness is a compile error: `_` required for int/string/
+// struct matches; bool exhaustive iff {true, false} seen or `_`
+// present. Value matches skip the #50 ES verdict entirely. First-
+// match-wins, top to bottom; exact duplicate literal / duplicate
+// struct pattern = compile error; subsumption NOT analysed in v1
+// (the second arm simply never runs — the first-match-wins case
+// below documents it). No runtime fallthrough: the checker
+// guarantee makes it unreachable by construction.
+//
+// The p10 temp-hoist: value patterns use a temp-based lowering
+// (scrutinee evaluated once into __forge_match{n}); the same
+// one-temp hoist is folded into the plain-enum shape, so a
+// side-effecting enum scrutinee also runs once (the p10 case below
+// asserts the new behaviour under both compilers).
+//
+// Two message divergences, NOT #69 gaps (both compilers reject
+// the program; only the spelling differs):
+// - Missing-fields: Python says "is missing fields: y" while the
+//   hosted checker says "is missing field 'y'". The test asserts
+//   the common fragment "is missing field".
+// - The hosted checker validates a struct pattern's field literals
+//   against the field types via the same recursive rule; both agree
+//   on the "does not match scrutinee of type" message.
+//
+// Both compilers (Python + hosted) for the native cases. big32/wasm
+// cases run under the Python compiler only: the hosted driver defers
+// emit-big32/emit-wasm and routes them to the same backends
+// (byte-identical emit). big32 lowers int/bool value patterns; it
+// rejects string/struct patterns with a named error. WASM has no
+// match support at all (unchanged).
+//
+// Converted from tests/test_value_patterns_v1.py (806 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_value_patterns_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_value_patterns_v1() -> bool {
+    return mt_run_bespoke26(
+        "value_patterns_v1", 1, "cache",
+        "",
+        "",
+        [
+            "ok\t1 int literal hit",
+            "ok\t2 int literal miss to wildcard",
+            "ok\t3 negative int literal",
+            "ok\t4 bool exhaustive without wildcard",
+            "ok\t5 string literal hit",
+            "ok\t6 string literal miss to wildcard",
+            "ok\t7 string with escape in the pattern",
+            "ok\t8 struct pattern literal-fields hit",
+            "ok\t9 struct pattern with a field binding",
+            "ok\t10 struct pattern with a _ field",
+            "ok\t11 side-effecting scrutinee evaluated once (p10)",
+            "ok\t12 first-match-wins with overlapping arms",
+            "ok\t13 int match inside a function returning a value",
+            "ok\t14 nested match (value match inside an enum arm body)",
+            "ok\t15 i64 max literal hit",
+            "ok\t16 i64 min literal hit",
+            "ok\t17 hex int literal hit",
+            "err\tE1 int literal in a str match",
+            "err\tE2 string literal in an int match",
+            "err\tE3 int match without _",
+            "err\tE4 string match without _",
+            "err\tE5 bool match with only true and no _",
+            "err\tE6 duplicate int literal",
+            "err\tE7 duplicate string literal",
+            "err\tE8 struct pattern naming the wrong struct",
+            "err\tE9 struct pattern with an unknown field",
+            "err\tE10 struct pattern missing a field",
+            "err\tE11 struct pattern with a wrong-typed field literal",
+            "err\tE12 float literal pattern (parse error)",
+            "err\tE13 guard syntax (parse error)",
+            "err\tE14 match on a float scrutinee",
+            "err\tE15 match on an array scrutinee",
+            "err\tE16 i64 max+1 pattern does not fit",
+            "err\tE17 i64 min-1 pattern does not fit",
+            "err\tE18 hex overflow pattern does not fit",
+            "big32case\tbig32 int-literal match hit",
+            "big32case\tbig32 int-literal match miss to wildcard",
+            "big32reject\tbig32 string pattern rejected\tmatch on str is not supported on big32 (v1)",
+            "big32reject\tbig32 struct pattern rejected\tmatch on Point is not supported on big32 (v1)",
+            "wasmreject\twasm rejects match\t"
+        ],
+        [
+            "fn main() -> int {\n"
+            + "  let x: int = 2;\n"
+            + "  match x {\n"
+            + "    2 => {\n"
+            + "      println(\"two\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 3;\n"
+            + "  match x {\n"
+            + "    2 => {\n"
+            + "      println(\"two\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = -1;\n"
+            + "  match x {\n"
+            + "    -1 => {\n"
+            + "      println(\"neg one\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let b: bool = false;\n"
+            + "  match b {\n"
+            + "    true => {\n"
+            + "      println(\"yes\");\n"
+            + "    }\n"
+            + "    false => {\n"
+            + "      println(\"no\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let s: str = \"hello\";\n"
+            + "  match s {\n"
+            + "    \"hello\" => {\n"
+            + "      println(\"hello\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let s: str = \"bye\";\n"
+            + "  match s {\n"
+            + "    \"hello\" => {\n"
+            + "      println(\"hello\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let s: str = \"a\\nb\";\n"
+            + "  match s {\n"
+            + "    \"a\\nb\" => {\n"
+            + "      println(\"escaped\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "struct Point { x: int, y: int }\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 0, y: 0 };\n"
+            + "  match p {\n"
+            + "    Point { x: 0, y: 0 } => {\n"
+            + "      println(\"origin\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "struct Point { x: int, y: int }\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 0, y: 7 };\n"
+            + "  match p {\n"
+            + "    Point { x: 0, y: n } => {\n"
+            + "      println(n);\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "struct Point { x: int, y: int }\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 5, y: 0 };\n"
+            + "  match p {\n"
+            + "    Point { x: _, y: 0 } => {\n"
+            + "      println(\"y0\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn next() -> int {\n"
+            + "  println(\"called\");\n"
+            + "  return 2;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  match next() {\n"
+            + "    2 => {\n"
+            + "      println(\"two\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "struct Point { x: int, y: int }\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 0, y: 1 };\n"
+            + "  match p {\n"
+            + "    Point { x: 0, y: _ } => {\n"
+            + "      println(\"general\");\n"
+            + "    }\n"
+            + "    Point { x: 0, y: 1 } => {\n"
+            + "      println(\"specific\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn describe(x: int) -> str {\n"
+            + "  let mut s: str = \"\";\n"
+            + "  match x {\n"
+            + "    0 => {\n"
+            + "      s = \"zero\";\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      s = \"nonzero\";\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return s;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  println(describe(0));\n"
+            + "  println(describe(5));\n"
+            + "  return 0;\n"
+            + "}\n",
+            "enum Color { Red, Green }\n"
+            + "fn main() -> int {\n"
+            + "  let c: Color = Red;\n"
+            + "  let x: int = 2;\n"
+            + "  match c {\n"
+            + "    Red => {\n"
+            + "      match x {\n"
+            + "        2 => {\n"
+            + "          println(\"red two\");\n"
+            + "        }\n"
+            + "        _ => {\n"
+            + "          println(\"red other\");\n"
+            + "        }\n"
+            + "      }\n"
+            + "    }\n"
+            + "    Green => {\n"
+            + "      println(\"green\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 9223372036854775807;\n"
+            + "  match x {\n"
+            + "    9223372036854775807 => {\n"
+            + "      println(\"max\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = -9223372036854775808;\n"
+            + "  match x {\n"
+            + "    -9223372036854775808 => {\n"
+            + "      println(\"min\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 42;\n"
+            + "  match x {\n"
+            + "    0x2A => {\n"
+            + "      println(\"hex\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let s: str = \"hi\";\n"
+            + "  match s {\n"
+            + "    5 => {\n"
+            + "      println(\"five\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 2;\n"
+            + "  match x {\n"
+            + "    \"hi\" => {\n"
+            + "      println(\"hi\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 2;\n"
+            + "  match x {\n"
+            + "    2 => {\n"
+            + "      println(\"two\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let s: str = \"hi\";\n"
+            + "  match s {\n"
+            + "    \"hi\" => {\n"
+            + "      println(\"hi\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let b: bool = true;\n"
+            + "  match b {\n"
+            + "    true => {\n"
+            + "      println(\"yes\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 2;\n"
+            + "  match x {\n"
+            + "    2 => {\n"
+            + "      println(\"two\");\n"
+            + "    }\n"
+            + "    2 => {\n"
+            + "      println(\"two again\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let s: str = \"hi\";\n"
+            + "  match s {\n"
+            + "    \"hi\" => {\n"
+            + "      println(\"hi\");\n"
+            + "    }\n"
+            + "    \"hi\" => {\n"
+            + "      println(\"hi again\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "struct Point { x: int, y: int }\n"
+            + "struct Other { x: int, y: int }\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 0, y: 0 };\n"
+            + "  match p {\n"
+            + "    Other { x: 0, y: 0 } => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "struct Point { x: int, y: int }\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 0, y: 0 };\n"
+            + "  match p {\n"
+            + "    Point { x: 0, y: 0, z: 0 } => {\n"
+            + "      println(\"z\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "struct Point { x: int, y: int }\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 0, y: 0 };\n"
+            + "  match p {\n"
+            + "    Point { x: 0 } => {\n"
+            + "      println(\"x0\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "struct Point { x: int, y: int }\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 0, y: 0 };\n"
+            + "  match p {\n"
+            + "    Point { x: \"hi\", y: 0 } => {\n"
+            + "      println(\"xhi\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 2;\n"
+            + "  match x {\n"
+            + "    1.5 => {\n"
+            + "      println(\"one point five\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "enum Color { Red, Green }\n"
+            + "fn main() -> int {\n"
+            + "  let c: Color = Red;\n"
+            + "  match c {\n"
+            + "    Red if true => {\n"
+            + "      println(\"red\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let f: float = 1.5;\n"
+            + "  match f {\n"
+            + "    1 => {\n"
+            + "      println(\"one\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let a: [int] = [1, 2];\n"
+            + "  match a {\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 2;\n"
+            + "  match x {\n"
+            + "    9223372036854775808 => {\n"
+            + "      println(\"maxplus\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 2;\n"
+            + "  match x {\n"
+            + "    -9223372036854775809 => {\n"
+            + "      println(\"minminus\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 2;\n"
+            + "  match x {\n"
+            + "    0x8000000000000000 => {\n"
+            + "      println(\"hexmaxplus\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 2;\n"
+            + "  match x {\n"
+            + "    2 => {\n"
+            + "      println(\"two\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 3;\n"
+            + "  match x {\n"
+            + "    2 => {\n"
+            + "      println(\"two\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let s: str = \"hi\";\n"
+            + "  match s {\n"
+            + "    \"hi\" => {\n"
+            + "      println(\"hi\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "struct Point { x: int, y: int }\n"
+            + "fn main() -> int {\n"
+            + "  let p: Point = Point { x: 0, y: 0 };\n"
+            + "  match p {\n"
+            + "    Point { x: 0, y: 0 } => {\n"
+            + "      println(\"origin\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  let x: int = 2;\n"
+            + "  match x {\n"
+            + "    2 => {\n"
+            + "      println(\"two\");\n"
+            + "    }\n"
+            + "    _ => {\n"
+            + "      println(\"other\");\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n"
+        ],
+        [
+            "two\n",
+            "other\n",
+            "neg one\n",
+            "no\n",
+            "hello\n",
+            "other\n",
+            "escaped\n",
+            "origin\n",
+            "7\n",
+            "y0\n",
+            "called\n"
+            + "two\n",
+            "general\n",
+            "zero\n"
+            + "nonzero\n",
+            "red two\n",
+            "max\n",
+            "min\n",
+            "hex\n",
+            "int pattern '5' does not match scrutinee of type str",
+            "string pattern does not match scrutinee of type int",
+            "match on int is not exhaustive; a '_' arm is required",
+            "match on str is not exhaustive; a '_' arm is required",
+            "match on bool is not exhaustive; a '_' arm is required",
+            "duplicate match arm '2'",
+            "duplicate match arm '\"hi\"'",
+            "struct pattern 'Other' does not match scrutinee of type Point",
+            "struct 'Point' has no field 'z'",
+            "is missing field",
+            "string pattern does not match scrutinee of type int",
+            "float literal patterns are not supported in v1",
+            "expected '=>', got 'if'",
+            "match needs an enum, union, int, bool, str, or struct value, got float",
+            "match needs an enum, union, int, bool, str, or struct value, got [int]",
+            "does not fit in i64",
+            "does not fit in i64",
+            "does not fit in i64",
+            "two\n",
+            "other\n",
+            "",
+            "",
+            ""
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_value_patterns_v1() { return 0; }
+    return 1;
+}

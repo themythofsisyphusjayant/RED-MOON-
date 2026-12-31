@@ -1,0 +1,185 @@
+// Distinct newtypes tests (#11): newtype UserId = int.
+//
+// A newtype is its own type, never equal to its underlying type:
+// values cross only via explicit casts, both directions, to the
+// newtype's own underlying type. At runtime a newtype value IS its
+// underlying value, so native and big32 codegen map it directly.
+// Equality of two values of the SAME newtype is allowed when the
+// underlying type is itself comparable; arithmetic, ordering, field
+// access, and indexing through a newtype need a cast out first.
+// WASM support is a later slice.
+//
+// Converted from tests/test_newtypes_v1.py (181 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_newtypes_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_newtypes_v1() -> bool {
+    return mt_run_bespoke26(
+        "newtypes_v1", 0, "distinct newtypes (#11)",
+        "",
+        "",
+        [
+            "buildrun\tnewtype program builds\tnewtype results\tnt",
+            "reject\tint assigned to newtype rejected\tbad",
+            "reject\tnewtype passed as int rejected\tbad",
+            "reject\tnewtype arithmetic rejected\tbad",
+            "reject\tcross-newtype cast rejected\tbad",
+            "reject\tduplicate newtype rejected\tbad",
+            "reject\tunknown target rejected\tbad",
+            "reject\tcollision with struct rejected\tbad",
+            "fmtbuildrun\tformatted program still runs\tnt",
+            "kernel\tnewtype kernel builds big32\tntkern"
+        ],
+        [
+            "newtype UserId = int;\n"
+            + "newtype OtherId = int;\n"
+            + "type A = int;\n"
+            + "newtype N = A;\n"
+            + "\n"
+            + "fn make(id: int) -> UserId {\n"
+            + "  return id as UserId;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let u = make(42);\n"
+            + "  println(u as int);\n"
+            + "  let v: UserId = 7 as UserId;\n"
+            + "  println(v as int);\n"
+            + "  println(u == v);\n"
+            + "  let o: OtherId = 3 as OtherId;\n"
+            + "  println(o as int);\n"
+            + "  let n: N = 9 as N;\n"
+            + "  println(n as int);\n"
+            + "}\n",
+            "newtype UserId = int;\n"
+            + "fn main() {\n"
+            + "  let u: UserId = 5;\n"
+            + "  println(u as int);\n"
+            + "}\n",
+            "newtype UserId = int;\n"
+            + "fn f(x: int) -> int {\n"
+            + "  return x;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let u: UserId = 5 as UserId;\n"
+            + "  println(f(u));\n"
+            + "}\n",
+            "newtype UserId = int;\n"
+            + "fn main() {\n"
+            + "  let u: UserId = 5 as UserId;\n"
+            + "  println(u + 1);\n"
+            + "}\n",
+            "newtype UserId = int;\n"
+            + "newtype OtherId = int;\n"
+            + "fn main() {\n"
+            + "  let u: UserId = 5 as UserId;\n"
+            + "  let o: OtherId = u as OtherId;\n"
+            + "  println(o as int);\n"
+            + "}\n",
+            "newtype A = int;\n"
+            + "newtype A = str;\n"
+            + "fn main() {}\n",
+            "newtype Foo = Bar;\n"
+            + "fn main() {}\n",
+            "struct S {\n"
+            + "  x: int\n"
+            + "}\n"
+            + "newtype S = int;\n"
+            + "fn main() {}\n",
+            "newtype UserId = int;\n"
+            + "newtype OtherId = int;\n"
+            + "type A = int;\n"
+            + "newtype N = A;\n"
+            + "\n"
+            + "fn make(id: int) -> UserId {\n"
+            + "  return id as UserId;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let u = make(42);\n"
+            + "  println(u as int);\n"
+            + "  let v: UserId = 7 as UserId;\n"
+            + "  println(v as int);\n"
+            + "  println(u == v);\n"
+            + "  let o: OtherId = 3 as OtherId;\n"
+            + "  println(o as int);\n"
+            + "  let n: N = 9 as N;\n"
+            + "  println(n as int);\n"
+            + "}\n",
+            "newtype N = int;\n"
+            + "\n"
+            + "fn put(c: int) {\n"
+            + "  poke32(0x10000000, c);\n"
+            + "}\n"
+            + "\n"
+            + "fn print_int(v: int) {\n"
+            + "  if v < 0 {\n"
+            + "    put(45);\n"
+            + "    print_int(0 - v);\n"
+            + "    return;\n"
+            + "  }\n"
+            + "  if v >= 10 {\n"
+            + "    print_int(v / 10);\n"
+            + "  }\n"
+            + "  put(48 + v % 10);\n"
+            + "}\n"
+            + "\n"
+            + "fn trap_handler(frame: int) {\n"
+            + "  let cause = csr_read(834);\n"
+            + "  if cause < 0 {\n"
+            + "    poke32(0x10000018, 0 - 1);\n"
+            + "    poke32(0x1000001C, 0 - 1);\n"
+            + "    return;\n"
+            + "  }\n"
+            + "  csr_write(833, csr_read(833) + 4);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let x: N = 42 as N;\n"
+            + "  print_int(x as int);\n"
+            + "  put(10);\n"
+            + "  put(68);\n"
+            + "  put(79);\n"
+            + "  put(78);\n"
+            + "  put(69);\n"
+            + "  put(10);\n"
+            + "  csr_write(773, 0);\n"
+            + "  let h = ecall(0, 0);\n"
+            + "}\n"
+        ],
+        [
+            "42\n"
+            + "7\n"
+            + "false\n"
+            + "3\n"
+            + "9\n",
+            "UserId",
+            "UserId",
+            "UserId",
+            "cannot cast UserId to OtherId",
+            "duplicate newtype 'A'",
+            "targets unknown type 'Bar'",
+            "collides with an existing type",
+            "42\n"
+            + "7\n"
+            + "false\n"
+            + "3\n"
+            + "9\n",
+            "42\n"
+            + "DONE\n"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_newtypes_v1() { return 0; }
+    return 1;
+}

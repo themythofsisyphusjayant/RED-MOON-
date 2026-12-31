@@ -1,0 +1,236 @@
+// Type aliases v1 tests (#6): transparent `type` shorthands.
+//
+// Aliases expand in the checker before any other checking, so every
+// backend sees only concrete types: aliases work for already
+// supported types on native and big32 alike. v1 limits: struct
+// literals via generic/array aliases are not rewritten (the
+// literal name must alias a bare struct name); aliases take no
+// type arguments.
+//
+// Converted from tests/test_aliases_v1.py (233 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_aliases_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_aliases_v1() -> bool {
+    return mt_run_bespoke26(
+        "aliases_v1", 0, "type aliases v1 (#6)",
+        "",
+        "",
+        [
+            "buildrun\talias program builds\talias results\talias",
+            "buildrun\tgeneric alias builds\tgeneric alias result\tgenalias",
+            "buildrun\tenum alias builds\tenum alias result\tenumalias",
+            "reject\tduplicate alias rejected\tbad",
+            "reject\tcycle rejected\tbad",
+            "reject\tunknown target rejected\tbad",
+            "reject\tcollision with struct rejected\tbad",
+            "reject\tbare generic target rejected\tbad",
+            "reject\talias with arguments rejected\tbad",
+            "fmtbuildrun\tformatted program still runs\talias",
+            "kernel\talias kernel builds big32\taliaskern"
+        ],
+        [
+            "struct Person {\n"
+            + "  name: str,\n"
+            + "  age: int\n"
+            + "}\n"
+            + "\n"
+            + "struct Team {\n"
+            + "  lead: User,\n"
+            + "  ids: Scores\n"
+            + "}\n"
+            + "\n"
+            + "type User = Person;\n"
+            + "type UserId = int;\n"
+            + "type Id = UserId;\n"
+            + "type Scores = [int];\n"
+            + "\n"
+            + "fn greet(u: User) -> str {\n"
+            + "  return u.name;\n"
+            + "}\n"
+            + "\n"
+            + "fn make_id() -> Id {\n"
+            + "  return 7;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let id: Id = 42;\n"
+            + "  println(id);\n"
+            + "  println(make_id());\n"
+            + "  let u: User = Person { name: \"ada\", age: 36 };\n"
+            + "  println(greet(u));\n"
+            + "  println(u.age);\n"
+            + "  let t = Team { lead: u, ids: [10, 20] };\n"
+            + "  println(t.ids[1]);\n"
+            + "  let v = User { name: \"bob\", age: 7 };\n"
+            + "  println(v.name);\n"
+            + "  let x = 5.7 as UserId;\n"
+            + "  println(x);\n"
+            + "}\n",
+            "struct Box<T> {\n"
+            + "  value: T\n"
+            + "}\n"
+            + "\n"
+            + "type IntBox = Box<int>;\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let b: IntBox = Box { value: 42 };\n"
+            + "  println(b.value);\n"
+            + "}\n",
+            "enum Color {\n"
+            + "  Red,\n"
+            + "  Green\n"
+            + "}\n"
+            + "\n"
+            + "type Shade = Color;\n"
+            + "\n"
+            + "fn f(s: Shade) -> int {\n"
+            + "  return 1;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let c: Shade = Red;\n"
+            + "  println(f(c));\n"
+            + "}\n",
+            "type A = int;\n"
+            + "type A = str;\n"
+            + "fn main() {}\n",
+            "type A = B;\n"
+            + "type B = A;\n"
+            + "fn main() {}\n",
+            "type Foo = Bar;\n"
+            + "fn main() {}\n",
+            "struct S {\n"
+            + "  x: int\n"
+            + "}\n"
+            + "type S = int;\n"
+            + "fn main() {}\n",
+            "struct Stack<T> {\n"
+            + "  items: [T]\n"
+            + "}\n"
+            + "type S = Stack;\n"
+            + "fn main() {}\n",
+            "type S = int;\n"
+            + "fn main() {\n"
+            + "  let x: S<int> = 5;\n"
+            + "  println(x);\n"
+            + "}\n",
+            "struct Person {\n"
+            + "  name: str,\n"
+            + "  age: int\n"
+            + "}\n"
+            + "\n"
+            + "struct Team {\n"
+            + "  lead: User,\n"
+            + "  ids: Scores\n"
+            + "}\n"
+            + "\n"
+            + "type User = Person;\n"
+            + "type UserId = int;\n"
+            + "type Id = UserId;\n"
+            + "type Scores = [int];\n"
+            + "\n"
+            + "fn greet(u: User) -> str {\n"
+            + "  return u.name;\n"
+            + "}\n"
+            + "\n"
+            + "fn make_id() -> Id {\n"
+            + "  return 7;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let id: Id = 42;\n"
+            + "  println(id);\n"
+            + "  println(make_id());\n"
+            + "  let u: User = Person { name: \"ada\", age: 36 };\n"
+            + "  println(greet(u));\n"
+            + "  println(u.age);\n"
+            + "  let t = Team { lead: u, ids: [10, 20] };\n"
+            + "  println(t.ids[1]);\n"
+            + "  let v = User { name: \"bob\", age: 7 };\n"
+            + "  println(v.name);\n"
+            + "  let x = 5.7 as UserId;\n"
+            + "  println(x);\n"
+            + "}\n",
+            "type N = int;\n"
+            + "\n"
+            + "fn put(c: int) {\n"
+            + "  poke32(0x10000000, c);\n"
+            + "}\n"
+            + "\n"
+            + "fn print_int(v: int) {\n"
+            + "  if v < 0 {\n"
+            + "    put(45);\n"
+            + "    print_int(0 - v);\n"
+            + "    return;\n"
+            + "  }\n"
+            + "  if v >= 10 {\n"
+            + "    print_int(v / 10);\n"
+            + "  }\n"
+            + "  put(48 + v % 10);\n"
+            + "}\n"
+            + "\n"
+            + "fn trap_handler(frame: int) {\n"
+            + "  let cause = csr_read(834);\n"
+            + "  if cause < 0 {\n"
+            + "    poke32(0x10000018, 0 - 1);\n"
+            + "    poke32(0x1000001C, 0 - 1);\n"
+            + "    return;\n"
+            + "  }\n"
+            + "  csr_write(833, csr_read(833) + 4);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  let x: N = 42;\n"
+            + "  print_int(x);\n"
+            + "  put(10);\n"
+            + "  put(68);\n"
+            + "  put(79);\n"
+            + "  put(78);\n"
+            + "  put(69);\n"
+            + "  put(10);\n"
+            + "  csr_write(773, 0);\n"
+            + "  let h = ecall(0, 0);\n"
+            + "}\n"
+        ],
+        [
+            "42\n"
+            + "7\n"
+            + "ada\n"
+            + "36\n"
+            + "20\n"
+            + "bob\n"
+            + "5\n",
+            "42\n",
+            "1\n",
+            "duplicate type alias 'A'",
+            "cyclic type alias",
+            "targets unknown type 'Bar'",
+            "collides with an existing type",
+            "without type arguments",
+            "takes no type arguments",
+            "42\n"
+            + "7\n"
+            + "ada\n"
+            + "36\n"
+            + "20\n"
+            + "bob\n"
+            + "5\n",
+            "42\n"
+            + "DONE\n"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_aliases_v1() { return 0; }
+    return 1;
+}

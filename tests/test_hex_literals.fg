@@ -1,0 +1,93 @@
+// Hex integer literal tests (lexer-only change).
+//
+// Covers: native arithmetic with 0x literals, a big32 model kernel that
+// uses 0x10000000 as the UART address (the address kernels used to spell
+// as 268435456), and the error for a bare 0x with no hex digit.
+//
+// Converted from tests/test_hex_literals.py (125 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_hex_literals.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_hex_literals() -> bool {
+    return mt_run_bespoke26(
+        "hex_literals", 0, "hex literals",
+        "",
+        "",
+        [
+            "buildrun\tnative builds\tnative values\thex_native",
+            "kernel\tkernel builds freestanding big32\thex_kernel",
+            "reject\tbare 0x rejected\thex_bad"
+        ],
+        [
+            "fn main() {\n"
+            + "  println(0xFF);\n"
+            + "  println(0x10 + 1);\n"
+            + "  println(0xFFFFFFFF);\n"
+            + "}\n",
+            "fn put(c: int) {\n"
+            + "  poke32(0x10000000, c);\n"
+            + "}\n"
+            + "\n"
+            + "fn print_int(v: int) {\n"
+            + "  if v < 0 {\n"
+            + "    put(45);\n"
+            + "    print_int(0 - v);\n"
+            + "    return;\n"
+            + "  }\n"
+            + "  if v >= 10 {\n"
+            + "    print_int(v / 10);\n"
+            + "  }\n"
+            + "  put(48 + v % 10);\n"
+            + "}\n"
+            + "\n"
+            + "fn trap_handler(frame: int) {\n"
+            + "  let cause = csr_read(834);\n"
+            + "  if cause < 0 {\n"
+            + "    poke32(0x10000018, 0 - 1);\n"
+            + "    poke32(0x1000001C, 0 - 1);\n"
+            + "    return;\n"
+            + "  }\n"
+            + "  csr_write(833, csr_read(833) + 4);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() {\n"
+            + "  print_int(0xFF);\n"
+            + "  put(10);\n"
+            + "  print_int(0x2A);\n"
+            + "  put(10);\n"
+            + "  put(68);\n"
+            + "  put(79);\n"
+            + "  put(78);\n"
+            + "  put(69);\n"
+            + "  put(10);\n"
+            + "  csr_write(773, 0);\n"
+            + "  let h = ecall(0, 0);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  println(0x);\n"
+            + "}\n"
+        ],
+        [
+            "255\n"
+            + "17\n"
+            + "4294967295\n",
+            "255\n"
+            + "42\n"
+            + "DONE\n",
+            "hex digit"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_hex_literals() { return 0; }
+    return 1;
+}

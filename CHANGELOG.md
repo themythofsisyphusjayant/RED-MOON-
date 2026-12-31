@@ -8,6 +8,68 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe
+  aliases/errsets/hex-literals/labeled-break/newtypes/range-syntax/value-patterns/walrus/wrapping
+  bespoke test files are now Qasida-only (batch 26):
+  9 more tests (aliases_v1, 3 build/run programs, 6
+  rejections, fmt rebuild, big32 kernel transcript;
+  errsets_v1, demo run/dump both compilers, 15 dump
+  cases, 1 hosted-only dump, 10 OK, 3 rejections,
+  TOP/generic/?-mismatch splits, cross-file, fmt;
+  hex_literals, native values, big32 kernel
+  transcript, bare-0x rejection; labeled_break_v1,
+  demo both compilers, 17 OK and 7 error cases both
+  compilers, big32 model run, WASM labeled
+  continue/break under node; newtypes_v1, build/run,
+  7 rejections, fmt rebuild, big32 kernel
+  transcript; range_syntax_v1, 10 OK cases both
+  compilers, 7 big32 model cases, big32/WASM range
+  rejections; value_patterns_v1,
+  17 OK and 18 error cases both compilers with the
+  cache cleared before every run, 2 big32 model
+  cases, big32/WASM rejections; walrus_v1, 14 OK
+  (one stdin) and 16 error cases both compilers with
+  the cache cleared before every run, big32 model,
+  WASM under node, freestanding, fmt exact; and
+  wrapping_v1, wrapping results, 3 rejections, big32
+  kernel transcript, WASM emit) move from
+  `tests/test_<name>.py` (3,843 Python lines,
+  deleted, no launcher) to `tests/test_<name>.fg`
+  data files (3,377 lines) run by the shared Qasida
+  harness (`forge_lang/tools_qasida/migtest_harness.fg`
+  gains `mt_run_bespoke26`, +433 lines). None of the
+  nine is named directly in CI. These are the last
+  non-CI-named files outside the failing/reserved/
+  heavy list: left, not converted, are
+  tour_snippets, wave2_steals, read_line, errcode_v1,
+  tool_cache, variadic_v1, extension_v1,
+  operator_overload_v1, blood_steals_v1,
+  struct_embedding_v1, top500_syntax, inline_asm_v1,
+  tailcall_v1, async_batch_v1, systems_batch_y_v1,
+  runtime_c_v1, crashdump_v1, stackusage_v1,
+  user_tests_speed_v1, noheap_freestanding_v1,
+  counterexamples_v1, pin_v1, top500_batch1 and
+  comptime_if_v1
+  (failing Python originals — top500_batch1's
+  big32 kernel build fails identically in the
+  Python original at the base head, range() in
+  freestanding code — / external big32 model
+  unconditionally); cow_v1 and cow_isolation_mut_v1
+  are left for their safety/refcount slice;
+  perf_weak_sync_v1 is left for its performance
+  slice; gpu_matmul_v1 is left for its heavy GPU
+  slice. The CI-named sync_steal_v1,
+  capability_diff_v1, sandbox_v1, hosted_stack_v1,
+  loopproof_negative_v1, untrusted_v1, effects_v1,
+  fences_v1, tools_qasida_v1, ai_formats_v1 and
+  library_day_20261222 are left for a slice that
+  also changes ci.yml. 350 checks: the Python
+  originals all PASS at the base head, the converted
+  tests PASS run directly and through the selective
+  runner in 3 partitions (`ulimit -s 65536`), with
+  the external big32 model present. 39
+  `tests/test_*.py` files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 - Gate fix: the shipped hosted binary is rebuilt from
   current source so hosted emit matches Python emit
   byte-for-byte again. The `REG_RSP` include-order
