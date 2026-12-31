@@ -787,6 +787,9 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 return True
             if expr.name == "move":
                 return True
+            if expr.name in ("join_task", "tchan_recv"):
+                return self.enum_concrete_info(
+                    self.expr_type(expr)) is not None
             rt = self.func_ret.get(expr.name)
             return bool(rt and self.enum_concrete_info(rt) is not None)
         if isinstance(expr, A.MethodCall):
@@ -2405,20 +2408,48 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             ret = self.func_ret.get(callee, "int")
             ct = self._c_type(ret)
             site = self._generic_site_arg(callee, "spawn")
-            if len(call.args) == 2:
+            params = self.func_params.get(callee) or []
+            blob = not (len(params) == 0 or (
+                len(params) == 1 and params[0][1] == "int"))
+            if blob:
+                fields = "".join(
+                    f"{self._c_type(pt)} a{i}; "
+                    for i, (_pn, pt) in enumerate(params))
+                self.emit(
+                    f"typedef struct {{ long long handle; "
+                    f"{fields}}} ForgeTaskArgs_{callee};")
+                args = ", ".join(
+                    f"__forge_a{i}"
+                    for i in range(len(params)))
+                call_code = f"{callee}({args}" + \
+                    (f", {site})" if site is not None else ")")
+            elif len(call.args) == 2:
                 call_code = f"{callee}(__forge_v" + \
                     (f", {site})" if site is not None else ")")
             else:
                 call_code = f"{callee}({site if site is not None else ''})"
             self.emit(f"static void *forge_task_thread_{callee}"
                       f"(void *arg) {{")
-            self.emit("    ForgeTaskArg *__forge_ta = "
-                      "(ForgeTaskArg *)arg;")
-            self.emit("    long long __forge_h = __forge_ta->handle;")
-            if len(call.args) == 2:
-                self.emit("    long long __forge_v = __forge_ta->arg;")
-            self.emit("    memset(__forge_ta, 0, "
-                      "sizeof(ForgeTaskArg)); free(__forge_ta);")
+            if blob:
+                act = f"ForgeTaskArgs_{callee}"
+                self.emit(f"    {act} *__forge_ta = "
+                          f"({act} *)arg;")
+                self.emit("    long long __forge_h = "
+                          "__forge_ta->handle;")
+                for i, (_pn, pt) in enumerate(params):
+                    self.emit(
+                        f"    {self._c_type(pt)} __forge_a{i} "
+                        f"= __forge_ta->a{i};")
+                self.emit(f"    memset(__forge_ta, 0, "
+                          f"sizeof({act})); free(__forge_ta);")
+            else:
+                self.emit("    ForgeTaskArg *__forge_ta = "
+                          "(ForgeTaskArg *)arg;")
+                self.emit("    long long __forge_h = __forge_ta->handle;")
+                if len(call.args) == 2:
+                    self.emit("    long long __forge_v = __forge_ta->arg;")
+                self.emit("    memset(__forge_ta, 0, "
+                          "sizeof(ForgeTaskArg)); free(__forge_ta);")
             self.emit("    forge_in_task = 1;")
             self.emit("    pthread_cleanup_push(forge_task_panicked, "
                       "(void *)(intptr_t)__forge_h);")

@@ -1045,6 +1045,11 @@ class CodegenExprMixin:
             return self.array_free_code(var_code, t)
         if self.is_struct_type(t):
             return self.struct_free_code(var_code, t)
+        if self.is_enum_type(t):
+            return self.enum_free_code(var_code, t) or ""
+        from .tuples import is_tuple_type
+        if is_tuple_type(t):
+            return self.tuple_free_code(var_code, t)
         return ""
 
     def _gen_call_typed_concurrency(self, expr):
@@ -1095,12 +1100,39 @@ class CodegenExprMixin:
         n = self.assign_counter
         if name == "spawn_task":
             callee = expr.args[0].name
-            arg = self.gen_expr(expr.args[1]) \
-                if len(expr.args) == 2 else "0"
             wct = self._c_type(f"Worker<{t}>")
-            return (f"(({wct}){{forge_task_start("
-                    f"forge_task_new(sizeof({ct})), "
-                    f"forge_task_thread_{callee}, {arg})}})")
+            params = self.func_params.get(callee) or []
+            if len(params) == 0 or (
+                    len(params) == 1
+                    and params[0][1] == "int"):
+                arg = self.gen_expr(expr.args[1]) \
+                    if len(expr.args) == 2 else "0"
+                return (f"(({wct}){{forge_task_start("
+                        f"forge_task_new(sizeof({ct})), "
+                        f"forge_task_thread_{callee}, {arg})}})")
+            # Typed/multi argument blob: owned copies move to
+            # the worker, which frees them as its parameters.
+            act = f"ForgeTaskArgs_{callee}"
+            parts = [(
+                f"{act} *__forge_b{n} = ({act} *)malloc"
+                f"(sizeof({act})); "
+                f"if (!__forge_b{n}) forge_fail"
+                f'(\"out of memory\", FORGE_FAIL_OOM); '
+                f"__forge_b{n}->handle = "
+                f"forge_task_new(sizeof({ct})); ")]
+            for i, ((_pn, pt), a) in enumerate(
+                    zip(params, expr.args[1:], strict=True)):
+                code = self._enum_payload_own(
+                    self.gen_expr(a), a, pt)
+                parts.append(
+                    f"__forge_b{n}->a{i} = {code}; ")
+            parts.append(
+                f"(({wct}){{forge_task_start_blob("
+                f"__forge_b{n}->handle, "
+                f"forge_task_thread_{callee}, "
+                f"__forge_b{n})}}); ")
+            return "({ " + "".join(parts) + "})"
+
         if name == "join_task":
             h = self.gen_expr(expr.args[0])
             return (f"({{ long long __forge_h{n} = ({h}).handle; "

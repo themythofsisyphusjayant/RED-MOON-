@@ -8,6 +8,38 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Typed workers take richer arguments and payloads, and
+  structured parallel map/reduce land in `workers.fg`:
+  `spawn_task(f, args...)` now accepts any number of typed
+  payload arguments (int, float, bool, str, struct, enum,
+  tuple, or array of those; owned copies move to the
+  worker), and enum/tuple payloads work for `Worker<T>`
+  results and `TChan<T>` channels too, including freeing
+  queued enum/tuple values on `tchan_free`. The legacy
+  0-arg and 1-int-arg spawn forms keep their exact lowering;
+  other callees get a generated `ForgeTaskArgs_<callee>`
+  blob. Worker result slots are 128-byte aligned so
+  neighbouring workers' completion state does not share a
+  cache line. `par_map_affine(xs, a, b, workers,
+  deterministic)` runs contiguous chunks on real threads
+  and always returns input order (deterministic joins in
+  chunk order; non-deterministic joins as chunks finish and
+  still concatenates in order), and `par_reduce_sum(xs,
+  workers, deterministic)` is the matching sum. Both
+  compilers implement the checker/codegen changes and emit
+  identical C for the new programs. Limits: no void, union,
+  fn, or opaque payloads; no mut/extern/generic/variadic
+  worker callees; a generic callback parallel map still
+  needs a bare named chunk function per operation
+  (`par_map_affine` is the built-in one); freeing a channel
+  while another thread may use it remains a program error;
+  a tuple argument with heap elements follows direct-call
+  ownership and may leak its elements (pre-existing
+  tuple-parameter behaviour). Hosted binary rebuilt via
+  split-TU clang -O0 (cc -O1 OOM-killed under parallel
+  load) and installed to both bin paths.
+
+
 - Perf: interned 1-char strings, array ref-cell freelist,
   and `str_compare` against a 1-byte literal inlined. The
   analyzer profile paid, per CSV digit, a 1-char string

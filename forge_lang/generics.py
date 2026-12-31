@@ -36,14 +36,14 @@ def parse_generic(t):
 
 
 def split_top_level(s):
-    """Split s on top-level commas (ignoring nested <>, []).
+    """Split s on top-level commas (ignoring nested <>, [], ()).
 
     The fn-type arrow `->` is a single token: its `>` must not
     count as an angle-bracket close, or a generic holding a fn
     type mis-splits (Top-500 #103).
     """
     out = []
-    depth_a = depth_b = 0
+    depth_a = depth_b = depth_p = 0
     cur = []
     i = 0
     while i < len(s):
@@ -60,7 +60,12 @@ def split_top_level(s):
             depth_b += 1
         elif ch == "]":
             depth_b -= 1
-        if ch == "," and depth_a == 0 and depth_b == 0:
+        elif ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            depth_p -= 1
+        if ch == "," and depth_a == 0 and depth_b == 0 \
+                and depth_p == 0:
             out.append("".join(cur).strip())
             cur = []
         else:

@@ -1,19 +1,34 @@
 // Qasida — typed workers and typed channels.
 // Import with: import "workers.fg";
 //
-// spawn_task(f, arg) runs the bare function f (0 or 1 int
-// parameter, a typed non-void return) on a real thread and
-// returns a Worker<T> handle immediately; join_task(w) blocks
-// until the worker finishes and returns its T value — int,
-// str, struct, array, float or bool. task_done(w) polls
-// without blocking. join_task consumes the worker: joining
-// twice traps, and joining a worker that fail()ed traps
-// instead of hanging. A worker spawned inside a scope is
-// also joined by the scope, so no worker outlives its scope.
+// spawn_task(f, args...) runs the bare function f on a real
+// thread and returns a Worker<T> handle immediately. f may
+// take any number of typed payload arguments (int, float,
+// bool, str, struct, enum, tuple, or array of those; not
+// mut, extern, generic, or variadic); owned copies move to
+// the worker. join_task(w) blocks until the worker finishes
+// and returns its T value, same payload set. task_done(w)
+// polls without blocking. join_task consumes the worker:
+// joining twice traps, and joining a worker that fail()ed
+// traps instead of hanging. A worker spawned inside a scope
+// is also joined by the scope, so no worker outlives its
+// scope.
+//
+// par_map_affine(xs, a, b, workers, deterministic) is the
+// structured parallel map: contiguous chunks run on real
+// worker threads (a * x + b per element) and the result is
+// always in input order. deterministic=true joins chunks
+// strictly in chunk order; false joins whichever chunk
+// finishes first (polling task_done) and still concatenates
+// in chunk order, so the value is identical either way —
+// only completion-order dependence differs. par_reduce_sum
+// is the same shape for a sum. workers < 1 traps; workers
+// above the input length is capped at the length.
 //
 // tchan_new(cap, proto) creates a bounded blocking channel
-// carrying T values, where proto is a type witness only (it
-// is evaluated, discarded, and never queued). tchan_send /
+// carrying T values (same payload set, enum and tuple
+// included), where proto is a type witness only (it is
+// evaluated, discarded, and never queued). tchan_send /
 // tchan_try_send hand an owned copy to the channel;
 // tchan_recv / tchan_try_recv take ownership of the value.
 // tchan_close wakes blocked senders (they return false) while
@@ -25,11 +40,13 @@
 // handle (no import needed): schan_send copies the string,
 // schan_recv transfers ownership of the queued copy.
 //
-// v1 limits: worker argument is one int (pass an atomic or
-// channel handle for richer input); payload types are int,
-// float, bool, str, structs and arrays of those (no void,
-// enum, union, tuple, fn or opaque payloads); freeing a
-// channel while another thread may use it is a program error.
+// Limits: no void, union, fn, or opaque payloads; a generic
+// callback parallel map still needs a bare named chunk
+// function per operation (par_map_affine is the built-in
+// one); freeing a channel while another thread may use it
+// is a program error; a tuple argument with heap elements
+// follows direct-call ownership and may leak its elements
+// (pre-existing tuple-parameter behaviour).
 
 struct Worker<T> {
     handle: int;
@@ -55,4 +72,168 @@ fn worker_from_handle<T>(handle: int, proto: T) -> Worker<T> {
 
 fn tchan_from_handle<T>(handle: int, proto: T) -> TChan<T> {
     return TChan { handle: handle };
+}
+
+fn par_affine_chunk(xs: [int], a: int, b: int) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        push(out, a * xs[i] + b);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn par_sum_chunk(xs: [int]) -> int {
+    let mut total: int = 0;
+    let mut i: int = 0;
+    while i < len(xs) {
+        total = total + xs[i];
+        i = i + 1;
+    }
+    return total;
+}
+
+// Chunk count for n items: workers capped at n (0 if empty).
+fn par_chunk_count(n: int, workers: int) -> int {
+    if n <= 0 {
+        return 0;
+    }
+    if workers > n {
+        return n;
+    }
+    return workers;
+}
+
+fn par_map_affine(xs: [int], a: int, b: int, workers: int, deterministic: bool) -> [int] {
+    if workers < 1 {
+        fail("par_map_affine: need at least 1 worker");
+    }
+    let chunks: int = par_chunk_count(len(xs), workers);
+    let mut out: [int] = [];
+    if chunks == 0 {
+        return out;
+    }
+    let chunk_len: int = (len(xs) + chunks - 1) / chunks;
+    let mut handles: [Worker<[int]>] = [];
+    let mut c: int = 0;
+    while c < chunks {
+        let start: int = c * chunk_len;
+        let mut end: int = (c + 1) * chunk_len;
+        if end > len(xs) {
+            end = len(xs);
+        }
+        let mut part: [int] = [];
+        let mut j: int = start;
+        while j < end {
+            push(part, xs[j]);
+            j = j + 1;
+        }
+        push(handles, spawn_task(par_affine_chunk, part, a, b));
+        c = c + 1;
+    }
+    let mut parts: [[int]] = [];
+    let mut joined: [bool] = [];
+    c = 0;
+    while c < chunks {
+        let empty: [int] = [];
+        push(parts, empty);
+        push(joined, false);
+        c = c + 1;
+    }
+    if deterministic {
+        c = 0;
+        while c < chunks {
+            parts[c] = join_task(handles[c]);
+            joined[c] = true;
+            c = c + 1;
+        }
+    } else {
+        let mut remaining: int = chunks;
+        while remaining > 0 {
+            c = 0;
+            while c < chunks {
+                if !joined[c] && task_done(handles[c]) {
+                    parts[c] = join_task(handles[c]);
+                    joined[c] = true;
+                    remaining = remaining - 1;
+                }
+                c = c + 1;
+            }
+        }
+    }
+    c = 0;
+    while c < chunks {
+        let mut j: int = 0;
+        while j < len(parts[c]) {
+            push(out, parts[c][j]);
+            j = j + 1;
+        }
+        c = c + 1;
+    }
+    return out;
+}
+
+fn par_reduce_sum(xs: [int], workers: int, deterministic: bool) -> int {
+    if workers < 1 {
+        fail("par_reduce_sum: need at least 1 worker");
+    }
+    let chunks: int = par_chunk_count(len(xs), workers);
+    if chunks == 0 {
+        return 0;
+    }
+    let chunk_len: int = (len(xs) + chunks - 1) / chunks;
+    let mut handles: [Worker<int>] = [];
+    let mut c: int = 0;
+    while c < chunks {
+        let start: int = c * chunk_len;
+        let mut end: int = (c + 1) * chunk_len;
+        if end > len(xs) {
+            end = len(xs);
+        }
+        let mut part: [int] = [];
+        let mut j: int = start;
+        while j < end {
+            push(part, xs[j]);
+            j = j + 1;
+        }
+        push(handles, spawn_task(par_sum_chunk, part));
+        c = c + 1;
+    }
+    let mut partials: [int] = [];
+    let mut joined: [bool] = [];
+    c = 0;
+    while c < chunks {
+        push(partials, 0);
+        push(joined, false);
+        c = c + 1;
+    }
+    if deterministic {
+        c = 0;
+        while c < chunks {
+            partials[c] = join_task(handles[c]);
+            joined[c] = true;
+            c = c + 1;
+        }
+    } else {
+        let mut remaining: int = chunks;
+        while remaining > 0 {
+            c = 0;
+            while c < chunks {
+                if !joined[c] && task_done(handles[c]) {
+                    partials[c] = join_task(handles[c]);
+                    joined[c] = true;
+                    remaining = remaining - 1;
+                }
+                c = c + 1;
+            }
+        }
+    }
+    let mut total: int = 0;
+    c = 0;
+    while c < chunks {
+        total = total + partials[c];
+        c = c + 1;
+    }
+    return total;
 }

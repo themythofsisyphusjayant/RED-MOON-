@@ -2220,8 +2220,9 @@ static bool forge_det_gate_end(void) {
 }
 
 /* Typed workers + typed/string channels. spawn_task runs a
-   typed function on a thread; its return value (any payload
-   type the checker admits: scalar, str, struct, array) is
+   typed function on a thread with owned copies of its typed
+   arguments; its return value (any payload type the checker
+   admits: scalar, str, struct, enum, tuple, array) is
    copied bytewise into a heap result slot, and join_task
    blocks on the slot, copies the value out, and consumes
    the slot. Ownership of heap fields inside the value moves
@@ -2244,8 +2245,10 @@ static bool forge_det_gate_end(void) {
 #define FORGE_SCHAN_TAG 0xD00000LL
 #define FORGE_TCHAN_TAG 0xE00000LL
 typedef struct { long long handle; long long arg; } ForgeTaskArg;
+/* 128-byte aligned so neighbouring workers' completion
+   state/mutex do not share a cache line (false sharing). */
 typedef struct {
-    int live;
+    _Alignas(128) int live;
     int state; /* 0 running, 1 done, 2 panicked */
     void *result;
     size_t size;
@@ -2290,6 +2293,23 @@ static long long forge_task_start(long long h,
     a->handle = h; a->arg = arg;
     pthread_t t;
     if (pthread_create(&t, NULL, fn, a) != 0)
+        forge_fail("could not start worker thread", FORGE_FAIL_OTHER);
+    pthread_mutex_lock(&forge_thread_mu);
+    if (forge_thread_count < 1024)
+        forge_threads[forge_thread_count++] = t;
+    else
+        pthread_detach(t);
+    pthread_mutex_unlock(&forge_thread_mu);
+    return h;
+}
+/* Typed/multi-argument spawn: blob is the generated
+   ForgeTaskArgs_<callee> struct (handle first, then owned
+   argument copies); the wrapper extracts and frees it. */
+static long long forge_task_start_blob(long long h,
+                                       void *(*fn)(void *),
+                                       void *blob) {
+    pthread_t t;
+    if (pthread_create(&t, NULL, fn, blob) != 0)
         forge_fail("could not start worker thread", FORGE_FAIL_OTHER);
     pthread_mutex_lock(&forge_thread_mu);
     if (forge_thread_count < 1024)

@@ -7754,17 +7754,40 @@ fn expect_builtin_msgs(mut c0: HChecker, mut n: Node, want: [str], arity_msg: st
 }
 
 // Typed worker/channel payload types (mirrors the Python
-// checker's _payload_ok): scalar, str, struct, or array of
-// those. No void/enum/union/tuple/fn/opaque/readonly payload.
+// checker's _payload_ok): scalar, str, struct, enum, tuple,
+// or array of those. No void/union/fn/opaque/readonly.
 fn payload_ok(c: HChecker, t: str) -> bool {
+    let seen: [str] = [];
+    return payload_ok_seen(c, t, seen);
+}
+
+fn payload_ok_seen(c: HChecker, t: str, seen: [str]) -> bool {
     if is_readonly(t) {
         return false;
+    }
+    let mut vi: int = 0;
+    while vi < len(seen) {
+        if seen[vi] == t {
+            return false;
+        }
+        vi = vi + 1;
     }
     if t == "int" || t == "float" || t == "bool" || t == "str" {
         return true;
     }
     if starts_with(t, "[") && substr(t, len(t) - 1, 1) == "]" && !is_sized_array(t) {
-        return payload_ok(c, substr(t, 1, len(t) - 2));
+        return payload_ok_seen(c, substr(t, 1, len(t) - 2), seen);
+    }
+    if is_tuple(t) {
+        let elems: [str] = tuple_elems(t);
+        let mut ei: int = 0;
+        while ei < len(elems) {
+            if !payload_ok_seen(c, elems[ei], seen) {
+                return false;
+            }
+            ei = ei + 1;
+        }
+        return true;
     }
     let base: str = generic_base(t);
     let mut si: int = 0;
@@ -7777,6 +7800,46 @@ fn payload_ok(c: HChecker, t: str) -> bool {
             return len(generic_args(t)) == len(split(tps, "~"));
         }
         si = si + 1;
+    }
+    let mut ni: int = 0;
+    while ni < len(c.enum_names) {
+        if c.enum_names[ni] == base {
+            let mut tnames: [str] = [];
+            if c.enum_tparams[ni] != "" {
+                tnames = split(c.enum_tparams[ni], "~");
+            }
+            let args: [str] = generic_args(t);
+            if len(tnames) > 0 && len(args) != len(tnames) {
+                return false;
+            }
+            if len(tnames) == 0 && t != base {
+                return false;
+            }
+            let mut seen2: [str] = [];
+            let mut sj: int = 0;
+            while sj < len(seen) {
+                push(seen2, seen[sj]);
+                sj = sj + 1;
+            }
+            push(seen2, t);
+            let vs: [str] = split(c.enum_variants[ni], "~");
+            let mut j: int = 0;
+            while j < len(vs) {
+                let kv: [str] = split(vs[j], ":");
+                if len(kv) == 2 && kv[1] != "" {
+                    let mut pt: str = kv[1];
+                    if len(tnames) > 0 {
+                        pt = substitute_type(pt, tnames, args);
+                    }
+                    if !payload_ok_seen(c, pt, seen2) {
+                        return false;
+                    }
+                }
+                j = j + 1;
+            }
+            return true;
+        }
+        ni = ni + 1;
     }
     return false;
 }
@@ -7804,7 +7867,7 @@ fn handle_payload(c: HChecker, n: Node, t: str, base: str) -> str {
     }
     let payload: str = substr(t, len(prefix), len(t) - len(prefix) - 1);
     if !payload_ok(c, payload) {
-        fail_at(n.line, n.col, n.name + "() payload type " + payload + " is not supported in v1 (int, float, bool, str, struct or array of those)");
+        fail_at(n.line, n.col, n.name + "() payload type " + payload + " is not supported (int, float, bool, str, struct, enum, tuple, or array of those)");
     }
     check_handle_struct(c, n, base, payload);
     return payload;
@@ -8389,8 +8452,8 @@ fn check_builtin_call(mut c0: HChecker, mut n: Node) -> COut {
     // Typed workers / typed channels / string channels
     // (mirrors the Python checker handlers).
     if n.name == "spawn_task" {
-        if len(n.kids) < 1 || len(n.kids) > 2 {
-            fail_at(n.line, n.col, "spawn_task() takes a bare function name and 0 or 1 int argument");
+        if len(n.kids) < 1 {
+            fail_at(n.line, n.col, "spawn_task() takes a bare function name and its typed arguments");
         }
         let callee: Node = n.kids[0];
         if callee.kind != 34 || var_known(c, callee.name) || func_sig(c, callee.name) == "" {
@@ -8399,8 +8462,8 @@ fn check_builtin_call(mut c0: HChecker, mut n: Node) -> COut {
         if len(ovl_cands_checker(c, callee.name)) > 0 {
             fail_at(n.line, n.col, "spawn_task() callee '" + callee.name + "' is overloaded; spawn_task of an overloaded function is not supported in v1");
         }
-        if func_is_extern(c, callee.name) || func_tparams(c, callee.name) != "" {
-            fail_at(n.line, n.col, "spawn_task() callee '" + callee.name + "' must be a plain Qasida function (not extern or generic) in v1");
+        if func_is_extern(c, callee.name) || func_tparams(c, callee.name) != "" || func_variadic(c, callee.name) != "" {
+            fail_at(n.line, n.col, "spawn_task() callee '" + callee.name + "' must be a plain Qasida function (not extern, generic, or variadic)");
         }
         let ft: str = fn_type_of_sig(func_sig(c, callee.name));
         let params: [str] = fn_type_params(ft);
@@ -8408,18 +8471,21 @@ fn check_builtin_call(mut c0: HChecker, mut n: Node) -> COut {
         if len(params) != len(n.kids) - 1 {
             fail_at(n.line, n.col, "spawn_task() callee '" + callee.name + "' takes " + qasida_itoa(len(params)) + " argument(s), got " + qasida_itoa(len(n.kids) - 1));
         }
-        if len(params) == 1 && params[0] != "int" && params[0] != "mut int" {
-            fail_at(n.line, n.col, "spawn_task() callee '" + callee.name + "' parameter must be int, got " + params[0]);
-        }
-        if len(n.kids) == 2 {
-            let a: COut = check_expr(c, n.kids[1]);
-            c = a.c;
-            if a.typ != "int" {
-                fail_at(n.line, n.col, "spawn_task() argument must be int");
+        let mut pi: int = 0;
+        while pi < len(params) {
+            let pname: str = param_name(c, callee.name, pi);
+            if starts_with(params[pi], "mut ") || !payload_ok(c, params[pi]) {
+                fail_at(n.line, n.col, "spawn_task() callee '" + callee.name + "' parameter '" + pname + "' must be a payload type (int, float, bool, str, struct, enum, tuple, or array of those; not mut), got " + params[pi]);
             }
+            let a: COut = check_expr(c, n.kids[pi + 1]);
+            c = a.c;
+            if a.typ != params[pi] {
+                fail_at(n.line, n.col, "spawn_task() argument for '" + pname + "' must be " + params[pi] + ", got " + a.typ);
+            }
+            pi = pi + 1;
         }
         if !payload_ok(c, ret) {
-            fail_at(n.line, n.col, "spawn_task() callee '" + callee.name + "' returns " + ret + "; a typed worker must return int, float, bool, str, a struct, or an array of those");
+            fail_at(n.line, n.col, "spawn_task() callee '" + callee.name + "' returns " + ret + "; a typed worker must return int, float, bool, str, a struct, an enum, a tuple, or an array of those");
         }
         let a: COut = check_expr(c, callee);
         c = a.c;
@@ -8474,7 +8540,7 @@ fn check_builtin_call(mut c0: HChecker, mut n: Node) -> COut {
         let b: COut = check_expr(c, n.kids[1]);
         c = b.c;
         if !payload_ok(c, b.typ) {
-            fail_at(n.line, n.col, "tchan_new() payload type " + b.typ + " is not supported in v1 (int, float, bool, str, struct or array of those)");
+            fail_at(n.line, n.col, "tchan_new() payload type " + b.typ + " is not supported (int, float, bool, str, struct, enum, tuple, or array of those)");
         }
         check_handle_struct(c, n, "TChan", b.typ);
         return COut { c: c, typ: "TChan<" + b.typ + ">" };

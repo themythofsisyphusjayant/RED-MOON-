@@ -99,8 +99,10 @@ fn guide_text(stdlib: str) -> str {
     out = out + "            void, 0/1 int arg). Shared state = int handles: atomic_new/\n";
     out = out + "            load/store/fetch_add/cas/free; bounded chan_new/send/recv\n";
     out = out + "            (blocking), try_send/try_recv ([v] or []), close/len/free;\n";
-    out = out + "            free after join. Typed: import \"workers.fg\"; spawn_task(f, arg)\n";
-    out = out + "            -> Worker<T>, join_task(w) -> T (int/str/struct/...), task_done(w);\n";
+    out = out + "            free after join. Typed: import \"workers.fg\"; spawn_task(f, args...)\n";
+    out = out + "            -> Worker<T>, join_task(w) -> T (typed args/payloads: int/float/\n";
+    out = out + "            bool/str/struct/enum/tuple/array), task_done(w); par_map_affine(xs,\n";
+    out = out + "            a, b, workers, deterministic) + par_reduce_sum(xs, workers, det);\n";
     out = out + "            tchan_new(cap, proto) -> TChan<T> send/recv/try/close/len/free;\n";
     out = out + "            schan_new(cap) string channel. Replay: det_gate_begin(seed, parties) +\n";
     out = out + "            det_yield(id)-bracketed chunks + det_gate_end().\n";

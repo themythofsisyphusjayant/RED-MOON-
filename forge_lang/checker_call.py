@@ -380,14 +380,26 @@ class CheckerCallMixin:
     # program must import it (the try_call/Result precedent).
     # The payload type is stamped on call.concrete_type for
     # codegen (element size, wrapper return type).
-    def _payload_ok(self, t):
-        if is_readonly(t):
+    def _payload_ok(self, t, _seen=()):
+        if is_readonly(t) or t in _seen:
             return False
         if t in ("int", "float", "bool", "str"):
             return True
         if t.startswith("[") and t.endswith("]") \
                 and not is_sized_array(t):
-            return self._payload_ok(t[1:-1])
+            return self._payload_ok(t[1:-1], _seen)
+        from .tuples import is_tuple_type, tuple_elems
+        if is_tuple_type(t):
+            return all(self._payload_ok(e, _seen)
+                       for e in tuple_elems(t))
+        if self._is_enum_type(t):
+            info = self.enum_info_for(t)
+            if info is None:
+                return False
+            return all(
+                pt is None
+                or self._payload_ok(pt, _seen + (t,))
+                for _tag, pt in info[1].values())
         return self.struct_fields_for(t) is not None
 
     def _register_handle_struct(self, call, base, payload):
@@ -412,17 +424,17 @@ class CheckerCallMixin:
         if not self._payload_ok(payload):
             raise ForgeError(
                 f"{call.name}() payload type {payload} is not "
-                f"supported in v1 (int, float, bool, str, struct "
-                f"or array of those)",
+                f"supported (int, float, bool, str, struct, enum, "
+                f"tuple, or array of those)",
                 call.line, call.col)
         self._register_handle_struct(call, base, payload)
         return payload
 
     def _check_call_spawn_task(self, call):
-        if len(call.args) not in (1, 2):
+        if len(call.args) < 1:
             raise ForgeError(
-                "spawn_task() takes a bare function name and 0 or 1 "
-                "int argument", call.line, call.col)
+                "spawn_task() takes a bare function name and its "
+                "typed arguments", call.line, call.col)
         callee = call.args[0]
         if not isinstance(callee, A.Var) \
                 or any(callee.name in scope for scope in self.scopes) \
@@ -438,32 +450,41 @@ class CheckerCallMixin:
                 f"supported in v1", call.line, call.col)
         fn = self.funcs[callee.name]
         if getattr(fn, "is_extern", False) \
-                or getattr(fn, "type_params", None):
+                or getattr(fn, "type_params", None) \
+                or getattr(fn, "variadic", -1) >= 0:
             raise ForgeError(
                 f"spawn_task() callee '{callee.name}' must be a "
-                f"plain Qasida function (not extern or generic) "
-                f"in v1", call.line, call.col)
+                f"plain Qasida function (not extern, generic, or "
+                f"variadic)", call.line, call.col)
         if len(fn.params) != len(call.args) - 1:
             raise ForgeError(
                 f"spawn_task() callee '{callee.name}' takes "
                 f"{len(fn.params)} argument(s), got "
                 f"{len(call.args) - 1}", call.line, call.col)
-        if fn.params and strip_mut(fn.params[0][1]) != "int":
-            raise ForgeError(
-                f"spawn_task() callee '{callee.name}' parameter "
-                f"must be int, got {fn.params[0][1]}",
-                call.line, call.col)
-        if len(call.args) == 2 \
-                and self.check_expr(call.args[1]) != "int":
-            raise ForgeError(
-                "spawn_task() argument must be int",
-                call.line, call.col)
+        mut_names = {pn for pn, _pt in
+                     (getattr(fn, "mut_params", None) or [])}
+        for (pname, ptype), arg in zip(
+                fn.params, call.args[1:], strict=True):
+            if pname in mut_names or strip_mut(ptype) != ptype \
+                    or not self._payload_ok(ptype):
+                raise ForgeError(
+                    f"spawn_task() callee '{callee.name}' "
+                    f"parameter '{pname}' must be a payload type "
+                    f"(int, float, bool, str, struct, enum, "
+                    f"tuple, or array of those; not mut), got "
+                    f"{ptype}", call.line, call.col)
+            at = self.check_expr(arg)
+            if at != ptype:
+                raise ForgeError(
+                    f"spawn_task() argument for '{pname}' must "
+                    f"be {ptype}, got {at}",
+                    call.line, call.col)
         if not self._payload_ok(fn.ret):
             raise ForgeError(
                 f"spawn_task() callee '{callee.name}' returns "
                 f"{fn.ret}; a typed worker must return int, float, "
-                f"bool, str, a struct, or an array of those",
-                call.line, call.col)
+                f"bool, str, a struct, an enum, a tuple, or an "
+                f"array of those", call.line, call.col)
         # Stamp the bare fn name as a fn value so codegen and
         # reachability see the callee, like try_call.
         self.check_expr(callee)
@@ -514,8 +535,9 @@ class CheckerCallMixin:
         if not self._payload_ok(payload):
             raise ForgeError(
                 f"tchan_new() payload type {payload} is not "
-                f"supported in v1 (int, float, bool, str, struct "
-                f"or array of those)", call.line, call.col)
+                f"supported (int, float, bool, str, struct, enum, "
+                f"tuple, or array of those)",
+                call.line, call.col)
         call.concrete_type = self._register_handle_struct(
             call, "TChan", payload)
         return call.concrete_type

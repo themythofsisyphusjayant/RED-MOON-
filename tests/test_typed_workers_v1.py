@@ -1,8 +1,11 @@
 """Typed workers and typed/string channels.
 
-spawn_task(f, arg) -> Worker<T> runs a typed function on a
-real thread; join_task(w) blocks and returns its T value
-(int/str/struct/array/float/bool), task_done(w) polls.
+spawn_task(f, args...) -> Worker<T> runs a typed function
+on a real thread with owned copies of its typed arguments;
+join_task(w) blocks and returns its T value
+(int/str/struct/enum/tuple/array/float/bool), task_done(w)
+polls. par_map_affine / par_reduce_sum run contiguous
+chunks on real threads with a deterministic join option.
 tchan_new(cap, proto) -> TChan<T> is a bounded blocking
 channel carrying T values; schan_* is the string channel
 over an int handle. Falsifiable checks: exact values and
@@ -188,6 +191,98 @@ fn main() -> int {
 }
 """
 
+MULTI = """
+import "workers.fg";
+enum Shape { Dot, Box(int), Named(str) }
+struct Point { x: int; label: str; }
+fn combine(a: int, s: str, xs: [int], p: Point, sh: Shape,
+           pair: (int, bool), f: float, b: bool) -> (int, str) {
+    let mut extra = 0;
+    match sh {
+        Dot => { extra = 1; }
+        Box(n) => { extra = n; }
+        Named(t) => { extra = len(t); }
+    }
+    if b { extra = extra + 100; }
+    if f != 1.5 { extra = extra + 1000; }
+    if pair.1 { extra = extra + 2; }
+    return (a + len(s) + xs[0] + xs[1] + p.x + len(p.label)
+            + extra + pair.0, s + p.label);
+}
+fn mkshape(name: str) -> Shape { return Named(name); }
+fn main() -> int {
+    let s = "abcd";
+    let xs = [10, 20];
+    let w = spawn_task(combine, 1, s, xs,
+                       Point { x: 5, label: "pt" }, Box(7),
+                       (3, true), 1.5, true);
+    let r = join_task(w);
+    if r.0 != 154 || r.1 != "abcdpt" { return 1; }
+    // Owned copies: caller values survive the spawn.
+    if s != "abcd" || xs[0] != 10 || xs[1] != 20 { return 2; }
+    match join_task(spawn_task(mkshape, "hello")) {
+        Dot => { return 3; }
+        Box(n) => { return 4; }
+        Named(t) => { if t != "hello" { return 5; } }
+    }
+    let tc = tchan_new(1, Dot);
+    let sent = tchan_send(tc, Named("chan"));
+    if !sent { return 6; }
+    match tchan_recv(tc) {
+        Dot => { return 7; }
+        Box(n) => { return 8; }
+        Named(t) => { if t != "chan" { return 9; } }
+    }
+    if !tchan_free(tc) { return 10; }
+    let tc2 = tchan_new(1, (0, ""));
+    let s2 = tchan_send(tc2, (9, "nine"));
+    let q = tchan_recv(tc2);
+    if !s2 || q.0 != 9 || q.1 != "nine" { return 11; }
+    if !tchan_free(tc2) { return 12; }
+    // Freeing queued enum/tuple payloads frees their heap.
+    let tc3 = tchan_new(2, Dot);
+    let s3 = tchan_send(tc3, Named("queued-enum"));
+    let tc4 = tchan_new(2, (0, ""));
+    let s4 = tchan_send(tc4, (1, "queued-tuple"));
+    if !s3 || !s4 || !tchan_free(tc3) || !tchan_free(tc4) {
+        return 13;
+    }
+    println("multi ok");
+    return 42;
+}
+"""
+
+PAR = """
+import "workers.fg";
+fn main() -> int {
+    let mut xs: [int] = [];
+    let mut i = 0;
+    while i < 100 { push(xs, i); i = i + 1; }
+    let det = par_map_affine(xs, 3, 7, 4, true);
+    let free = par_map_affine(xs, 3, 7, 4, false);
+    let one = par_map_affine(xs, 3, 7, 1, true);
+    let many = par_map_affine(xs, 3, 7, 64, false);
+    i = 0;
+    while i < 100 {
+        if det[i] != 3 * i + 7 || free[i] != det[i]
+                || one[i] != det[i] || many[i] != det[i] {
+            return 1;
+        }
+        i = i + 1;
+    }
+    if par_reduce_sum(xs, 4, true) != 4950 { return 2; }
+    if par_reduce_sum(xs, 7, false) != 4950 { return 3; }
+    if len(par_map_affine([], 2, 1, 4, true)) != 0 {
+        return 4;
+    }
+    if par_reduce_sum([], 4, false) != 0 { return 5; }
+    let small = par_map_affine([5], 2, 1, 16, false);
+    if len(small) != 1 || small[0] != 11 { return 6; }
+    println("par ok");
+    return 42;
+}
+"""
+
 PANIC = """
 import "workers.fg";
 fn boom(n: int) -> int { fail("worker boom"); }
@@ -246,22 +341,24 @@ def main():
         # the spawn argument; tchan_handle is the accessor.
         tchan = TCHAN.replace("worker_handle_of(ch)",
                               "tchan_handle(ch)")
-        for name, prog, marker in (
-                ("workers", WORKERS, "workers ok"),
-                ("tchan", tchan, "tchan ok"),
-                ("schan", SCHAN, "schan ok")):
+        for name, prog, marker, runs in (
+                ("workers", WORKERS, "workers ok", 5),
+                ("tchan", tchan, "tchan ok", 5),
+                ("schan", SCHAN, "schan ok", 5),
+                ("multi", MULTI, "multi ok", 20),
+                ("par", PAR, "par ok", 20)):
             print(name)
             exe = build(td, name, prog)
             if exe:
                 good = 0
-                for _ in range(5):
+                for _ in range(runs):
                     r = subprocess.run([exe], capture_output=True,
                                        text=True, timeout=30,
                                        check=False)
                     if r.returncode == 42 and marker in r.stdout:
                         good += 1
-                check(f"{name} exact, 5/5", good == 5,
-                      f"good={good}/5")
+                check(f"{name} exact, {runs}/{runs}",
+                      good == runs, f"good={good}/{runs}")
 
         print("runtime traps")
         for name, prog, needle in (
@@ -285,12 +382,37 @@ def main():
              "fn main() -> int { let t = spawn_task(w, 1);"
              " return 0; }"),
              "must return int, float, bool, str"),
-            ("str-param",
+            ("wrong-arg-type",
              ('import "workers.fg";\nfn w(s: str) -> int'
              " { return 1; }\n"
              "fn main() -> int { let t = spawn_task(w, 1);"
              " return 0; }"),
-             "parameter must be int"),
+             "must be str, got int"),
+            ("mut-param",
+             ('import "workers.fg";\n'
+             "fn w(mut xs: [int]) -> int { return xs[0]; }\n"
+             "fn main() -> int { let t = spawn_task(w, [1]);"
+             " return 0; }"),
+             "must be a payload type"),
+            ("fn-param",
+             ('import "workers.fg";\n'
+             "fn w(f: fn(int) -> int) -> int { return 1; }\n"
+             "fn g(n: int) -> int { return n; }\n"
+             "fn main() -> int { let t = spawn_task(w, g);"
+             " return 0; }"),
+             "must be a payload type"),
+            ("arity",
+             ('import "workers.fg";\n'
+             "fn w(a: int, b: str) -> int { return a; }\n"
+             "fn main() -> int { let t = spawn_task(w, 1);"
+             " return 0; }"),
+             "takes 2 argument(s), got 1"),
+            ("fn-payload-chan",
+             ('import "workers.fg";\n'
+             "fn g(n: int) -> int { return n; }\n"
+             "fn main() -> int { let c = tchan_new(1, g);"
+             " return 0; }"),
+             "payload type"),
             ("missing-import",
              ("fn w(n: int) -> int { return n; }\n"
              "fn main() -> int { let t = spawn_task(w, 1);"
@@ -357,7 +479,9 @@ def main():
             for san in ("address", "thread"):
                 for name, prog in (("workers", WORKERS),
                                    ("tchan", tchan),
-                                   ("schan", SCHAN)):
+                                   ("schan", SCHAN),
+                                   ("multi", MULTI),
+                                   ("par", PAR)):
                     path = os.path.join(td, f"san_{name}.fg")
                     with open(path, "w") as f:
                         f.write(prog)
@@ -405,7 +529,9 @@ def main():
         if hosted and os.path.exists(hosted):
             print("hosted compiler (QASIDA_HOSTED_BIN)")
             for name, prog in (("workers", WORKERS),
-                               ("tchan", tchan)):
+                               ("tchan", tchan),
+                               ("multi", MULTI),
+                               ("par", PAR)):
                 path = os.path.join(td, name + "_prog.fg")  # not workers.fg: would shadow the stdlib import
                 out = os.path.join(td, name + "_hosted")
                 r = subprocess.run([hosted, "build", path,

@@ -1,7 +1,8 @@
-// Typed workers and typed channels: spawn_task returns a
-// Worker<T> handle, join_task returns the worker's typed
-// value; tchan carries struct values between threads and
-// schan carries strings.
+// Typed workers and typed channels: spawn_task takes typed
+// arguments and returns a Worker<T> handle, join_task
+// returns the worker's typed value; tchan carries struct
+// and enum values between threads, schan carries strings,
+// and par_map_affine maps over real worker threads.
 import "workers.fg";
 
 struct Point {
@@ -19,6 +20,19 @@ fn greet(n: int) -> str {
 
 fn make_point(n: int) -> Point {
     return Point { x: n + 1, label: "pt" };
+}
+
+enum Shape {
+    Dot,
+    Named(str)
+}
+
+fn combine(a: int, s: str, xs: [int]) -> (int, str) {
+    return (a + len(s) + xs[0] + xs[1], s);
+}
+
+fn make_shape(name: str) -> Shape {
+    return Named(name);
 }
 
 fn main() -> int {
@@ -40,5 +54,15 @@ fn main() -> int {
     let s2 = schan_send(ch, "two");
     println(schan_recv(ch), schan_recv(ch));
     println(schan_free(ch));
+    let w4 = spawn_task(combine, 1, "abcd", [10, 20]);
+    let r = join_task(w4);
+    println(r.0, r.1);
+    let w5 = spawn_task(make_shape, "shape");
+    match join_task(w5) {
+        Dot => { println("dot"); }
+        Named(t) => { println("named", t); }
+    }
+    let mapped = par_map_affine([1, 2, 3, 4, 5, 6, 7, 8], 3, 7, 4, true);
+    println(mapped[0], mapped[7], par_reduce_sum(mapped, 4, true));
     return 0;
 }

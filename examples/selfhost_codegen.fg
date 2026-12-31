@@ -981,6 +981,25 @@ fn cg_struct_fields_concrete(g: HCodegen, t: str) -> str {
 fn cg_structlit_concrete(g: HCodegen, mut e: Node) -> str {
     let tps: str = cg_struct_tparams(g, e.name);
     if tps == "" {
+        // Phantom-parameter handle structs (Worker<T>,
+        // TChan<T>): no field mentions T, so the literal's
+        // concrete instantiation comes from the infer table
+        // or the enclosing return type, not the fields.
+        let mut inferred0: str = "";
+        if len(g.subst_names) > 0 {
+            inferred0 = infer_map_get(g.map_keys, g.map_vals, g.map_cap, infer_key_int(-1, e.line, e.col), "");
+        }
+        if inferred0 == "" {
+            inferred0 = infer_map_get(g.map_keys, g.map_vals, g.map_cap, infer_key_int(g.current_fn_idx, e.line, e.col), "");
+        }
+        inferred0 = cg_subst(g, inferred0);
+        if generic_base(inferred0) == e.name && inferred0 != e.name {
+            return inferred0;
+        }
+        let ret0: str = cg_subst(g, g.current_ret);
+        if generic_base(ret0) == e.name && ret0 != e.name {
+            return ret0;
+        }
         return e.name;
     }
     let mut names: [str] = split(tps, "~");
@@ -995,7 +1014,10 @@ fn cg_structlit_concrete(g: HCodegen, mut e: Node) -> str {
     while i < len(e.kids) {
         let f: Node = e.kids[i];
         let ft: str = infer_field_type(enc, f.name);
-        if ft != "" {
+        // Only fields mentioning a type parameter can bind
+        // it; unify on a concrete field (handle: int) would
+        // wrongly bind the phantom parameter to int.
+        if ft != "" && ovl_type_abstract(ft, names) {
             let at: str = cg_expr_type(g, f.kids[0]);
             let u: UOut = unify(ft, at, names, types);
             if u.ok {
@@ -1009,6 +1031,25 @@ fn cg_structlit_concrete(g: HCodegen, mut e: Node) -> str {
     let mut j: int = 0;
     while j < len(names) {
         if types[j] == "?" {
+            // Phantom type parameter (no field mentions it,
+            // e.g. Worker<T>/TChan<T> handle structs): the
+            // infer table / return type carries the concrete
+            // instantiation the fields cannot determine.
+            let mut inferred: str = "";
+            if len(g.subst_names) > 0 {
+                inferred = infer_map_get(g.map_keys, g.map_vals, g.map_cap, infer_key_int(-1, e.line, e.col), "");
+            }
+            if inferred == "" {
+                inferred = infer_map_get(g.map_keys, g.map_vals, g.map_cap, infer_key_int(g.current_fn_idx, e.line, e.col), "");
+            }
+            inferred = cg_subst(g, inferred);
+            if generic_base(inferred) == e.name && inferred != e.name {
+                return inferred;
+            }
+            let ret_conc: str = cg_subst(g, g.current_ret);
+            if generic_base(ret_conc) == e.name && ret_conc != e.name {
+                return ret_conc;
+            }
             return e.name;
         }
         if j > 0 {
@@ -8347,7 +8388,44 @@ fn cg_payload_free_code(mut g0: HCodegen, var_code: str, t: str) -> CGExpr {
     if cg_is_struct_type(g, t) {
         return cg_struct_free_code(g, var_code, t, "");
     }
+    if cg_is_enum_type(g, t) {
+        return cg_enum_free_code(g, var_code, t);
+    }
+    if is_tuple(t) {
+        return cg_tuple_free_code(g, var_code, t);
+    }
     return CGExpr { g: g, code: "" };
+}
+
+// Parameter types of a spawn_task callee, in order.
+fn cg_task_param_types(g: HCodegen, callee: str) -> [str] {
+    let found: [str] = cg_fn_lookup(g, callee);
+    let mut out: [str] = [];
+    if found[0] != "1" {
+        return out;
+    }
+    let entries: [str] = infer_parse_params(found[2]);
+    let mut i: int = 0;
+    while i < len(entries) {
+        let kv: [str] = infer_split_param(entries[i]);
+        if len(kv) == 2 {
+            push(out, cg_strip_mut(kv[1]));
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// Blob form unless the legacy 0-arg / 1-int-arg form applies.
+fn cg_task_blob(g: HCodegen, callee: str) -> bool {
+    let pts: [str] = cg_task_param_types(g, callee);
+    if len(pts) == 0 {
+        return false;
+    }
+    if len(pts) == 1 && pts[0] == "int" {
+        return false;
+    }
+    return true;
 }
 
 // Typed workers/channels lowering, mirroring Python
@@ -8405,14 +8483,30 @@ fn cg_gen_typed_concurrency(mut g0: HCodegen, mut e: Node) -> CGExpr {
     let ns: str = qasida_itoa(n);
     if name == "spawn_task" {
         let callee: str = e.kids[0].name;
-        let mut arg: str = "0";
-        if len(e.kids) == 2 {
-            let aout: CGExpr = cg_gen_expr(g, e.kids[1]);
-            g = aout.g;
-            arg = aout.code;
-        }
         let wct: str = cg_c_type(g, "Worker<" + t + ">");
-        return CGExpr { g: g, code: "((" + wct + "){forge_task_start(forge_task_new(sizeof(" + ct + ")), forge_task_thread_" + callee + ", " + arg + ")})" };
+        if !cg_task_blob(g, callee) {
+            let mut arg: str = "0";
+            if len(e.kids) == 2 {
+                let aout: CGExpr = cg_gen_expr(g, e.kids[1]);
+                g = aout.g;
+                arg = aout.code;
+            }
+            return CGExpr { g: g, code: "((" + wct + "){forge_task_start(forge_task_new(sizeof(" + ct + ")), forge_task_thread_" + callee + ", " + arg + ")})" };
+        }
+        let pts: [str] = cg_task_param_types(g, callee);
+        let act: str = "ForgeTaskArgs_" + callee;
+        let mut code: str = "({ " + act + " *__forge_b" + ns + " = (" + act + " *)malloc(sizeof(" + act + ")); if (!__forge_b" + ns + ") forge_fail(\"out of memory\", FORGE_FAIL_OOM); __forge_b" + ns + "->handle = forge_task_new(sizeof(" + ct + ")); ";
+        let mut ai: int = 0;
+        while ai < len(pts) {
+            let aout: CGExpr = cg_gen_expr(g, e.kids[ai + 1]);
+            g = aout.g;
+            let own: CGExpr = cg_convert_owned(g, aout.code, pts[ai], pts[ai], e.kids[ai + 1], false);
+            g = own.g;
+            code = code + "__forge_b" + ns + "->a" + qasida_itoa(ai) + " = " + own.code + "; ";
+            ai = ai + 1;
+        }
+        code = code + "((" + wct + "){forge_task_start_blob(__forge_b" + ns + "->handle, forge_task_thread_" + callee + ", __forge_b" + ns + ")}); })";
+        return CGExpr { g: g, code: code };
     }
     if name == "join_task" {
         let aout: CGExpr = cg_gen_expr(g, e.kids[0]);
@@ -8654,7 +8748,7 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
     if e.name == "det_gate_end" {
         return CGExpr { g: g, code: "forge_det_gate_end()" };
     }
-    if e.name == "spawn_task" || e.name == "join_task" || e.name == "task_done" || starts_with(e.name, "schan_") || starts_with(e.name, "tchan_") {
+    if e.name == "spawn_task" || e.name == "join_task" || e.name == "task_done" || e.name == "schan_new" || e.name == "schan_send" || e.name == "schan_try_send" || e.name == "schan_recv" || e.name == "schan_try_recv" || e.name == "schan_close" || e.name == "schan_len" || e.name == "schan_free" || e.name == "tchan_new" || e.name == "tchan_send" || e.name == "tchan_try_send" || e.name == "tchan_recv" || e.name == "tchan_try_recv" || e.name == "tchan_close" || e.name == "tchan_len" || e.name == "tchan_free" {
         return cg_gen_typed_concurrency(g, e);
     }
     if e.name == "sqrt" || e.name == "exp" || e.name == "log" || e.name == "sin" || e.name == "cos" || e.name == "tan" {
@@ -13456,8 +13550,22 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
         let found: [str] = cg_fn_lookup(g, nm);
         let ct: str = cg_c_type(g, found[1]);
         let site: str = cg_contract_generic_site_arg(g, nm, "spawn");
+        let pts: [str] = cg_task_param_types(g, nm);
+        let blob: bool = cg_task_blob(g, nm);
         let mut call_code: str = nm + "(";
-        if g.task_argc[ti] == 2 {
+        if blob {
+            let mut ai: int = 0;
+            while ai < len(pts) {
+                if ai > 0 {
+                    call_code = call_code + ", ";
+                }
+                call_code = call_code + "__forge_a" + qasida_itoa(ai);
+                ai = ai + 1;
+            }
+            if site != "" {
+                call_code = call_code + ", " + site;
+            }
+        } else if g.task_argc[ti] == 2 {
             call_code = call_code + "__forge_v";
             if site != "" {
                 call_code = call_code + ", " + site;
@@ -13466,13 +13574,33 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
             call_code = call_code + site;
         }
         call_code = call_code + ")";
-        g = cg_emit(g, "static void *forge_task_thread_" + nm + "(void *arg) {");
-        g = cg_emit(g, "    ForgeTaskArg *__forge_ta = (ForgeTaskArg *)arg;");
-        g = cg_emit(g, "    long long __forge_h = __forge_ta->handle;");
-        if g.task_argc[ti] == 2 {
-            g = cg_emit(g, "    long long __forge_v = __forge_ta->arg;");
+        if blob {
+            let mut fields: str = "";
+            let mut ai: int = 0;
+            while ai < len(pts) {
+                fields = fields + cg_c_type(g, pts[ai]) + " a" + qasida_itoa(ai) + "; ";
+                ai = ai + 1;
+            }
+            g = cg_emit(g, "typedef struct { long long handle; " + fields + "} ForgeTaskArgs_" + nm + ";");
         }
-        g = cg_emit(g, "    memset(__forge_ta, 0, sizeof(ForgeTaskArg)); free(__forge_ta);");
+        g = cg_emit(g, "static void *forge_task_thread_" + nm + "(void *arg) {");
+        if blob {
+            g = cg_emit(g, "    ForgeTaskArgs_" + nm + " *__forge_ta = (ForgeTaskArgs_" + nm + " *)arg;");
+            g = cg_emit(g, "    long long __forge_h = __forge_ta->handle;");
+            let mut ai: int = 0;
+            while ai < len(pts) {
+                g = cg_emit(g, "    " + cg_c_type(g, pts[ai]) + " __forge_a" + qasida_itoa(ai) + " = __forge_ta->a" + qasida_itoa(ai) + ";");
+                ai = ai + 1;
+            }
+            g = cg_emit(g, "    memset(__forge_ta, 0, sizeof(ForgeTaskArgs_" + nm + ")); free(__forge_ta);");
+        } else {
+            g = cg_emit(g, "    ForgeTaskArg *__forge_ta = (ForgeTaskArg *)arg;");
+            g = cg_emit(g, "    long long __forge_h = __forge_ta->handle;");
+            if g.task_argc[ti] == 2 {
+                g = cg_emit(g, "    long long __forge_v = __forge_ta->arg;");
+            }
+            g = cg_emit(g, "    memset(__forge_ta, 0, sizeof(ForgeTaskArg)); free(__forge_ta);");
+        }
         g = cg_emit(g, "    forge_in_task = 1;");
         g = cg_emit(g, "    pthread_cleanup_push(forge_task_panicked, (void *)(intptr_t)__forge_h);");
         g = cg_emit(g, "    " + ct + " __forge_r = " + call_code + ";");
