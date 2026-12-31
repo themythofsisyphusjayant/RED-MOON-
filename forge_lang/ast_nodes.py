@@ -595,6 +595,14 @@ class MethodCall:
     # checked / for range and opaque receivers, whose
     # dispatch is not a plain function call.
     resolved: object = None
+    # Direct fn-field call (b.f(x) where f is a fn-typed
+    # struct field and no method of that name wins): the
+    # checker stamps the field's fn type here instead of a
+    # resolved callee, and effects/infer/codegen treat the
+    # node as an indirect call through that type (its row
+    # joins exactly, like a let-bound call). None for an
+    # ordinary method call.
+    fn_type: object = None
 
 
 @dataclass

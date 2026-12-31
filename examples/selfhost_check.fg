@@ -5457,6 +5457,30 @@ fn emb_check_receiver_moved(c: HChecker, n: Node, rt: str) {
     }
 }
 
+// Direct fn-field call type: the fn type of receiver
+// type rt's own field `name` (generic args substituted),
+// or "" when rt has no such field or it is not fn-typed.
+// Mirrors checker.py's struct_fields_for fallback.
+fn field_call_type(c: HChecker, rt: str, name: str) -> str {
+    let mut bare: str = rt;
+    if is_readonly(bare) {
+        bare = readonly_inner(bare);
+    }
+    let base: str = generic_base(bare);
+    let mut ft: str = emb_field_type(c.struct_names, c.struct_fields, base, name);
+    if ft == "" {
+        return "";
+    }
+    let tps: str = struct_tparams(c, base);
+    if tps != "" {
+        ft = substitute_type(ft, split(tps, "~"), generic_args(bare));
+    }
+    if is_fn_type(ft) {
+        return ft;
+    }
+    return "";
+}
+
 fn check_method_resolved(mut c0: HChecker, mut n: Node, rt: str, pre_types: [str], op_shown: str) -> COut {
     let mut c: HChecker = c0;
     let mut prefix: str = "";
@@ -5509,6 +5533,24 @@ fn check_method_resolved(mut c0: HChecker, mut n: Node, rt: str, pre_types: [str
         emb_check_receiver_moved(c, n, rt);
     }
     if len(visible) == 0 && len(real_sigs) == 0 && len(ext_cands) == 0 {
+        // Direct fn-field call: b.f(x) where f is a
+        // fn-typed field and no real/visible extension
+        // method wins (an outer declaration, so it also
+        // wins over a promoted embedded method; a matching
+        // invisible extension shadows it via ext_cands).
+        // An indirect call through the field's fn type:
+        // its row joins exactly, receiver read in place.
+        // Operator desugaring never resolves to a field.
+        if op_shown == "" {
+            let ft: str = field_call_type(c, rt, n.name);
+            if ft != "" && method_sig(c, generic_base(rt), n.name) == "" {
+                let base_path: str = field_path(n.kids[0]);
+                if base_path != "" && str_in_arr(base_path + "." + n.name, c.moved_fields) {
+                    fail_at(n.line, n.col, "use of moved value '" + base_path + "." + n.name + "'");
+                }
+                return check_indirect_args(c, n, ft, "field '" + n.name + "'", 1);
+            }
+        }
         // Top-500 #111: an outer declaration wins; with
         // none, a promoted method resolves on the embedded
         // struct under the same exact-match rules. An outer
@@ -13032,6 +13074,24 @@ fn es_methodcall(mut c0: HChecker, mut n: Node) -> ESOut {
         }
     }
     let base: str = generic_base(bt);
+    // Direct fn-field call: the field fn type's fails row
+    // is the summary, like an indirect call (no real
+    // method of that name on the receiver).
+    if method_sig(c, base, n.name) == "" {
+        let ft: str = field_call_type(c, bt, n.name);
+        if ft != "" {
+            let ret: str = fn_type_ret(ft);
+            let row_fails: str = fn_row_fails_csv(ft);
+            let mut row_set: str = "TOP";
+            if row_fails != "*" {
+                row_set = es_join(split(row_fails, ","));
+                if row_fails == "" {
+                    row_set = "";
+                }
+            }
+            return ESOut { c: c, e: ESExpr { typ: ret, kind: es_kind_of(c, ret), enm: es_enum_of(c, ret), set: row_set } };
+        }
+    }
     if base != bt {
         // Generic-struct receiver: the method instantiation is
         // not tracked in hosted — TOP (ES-C4).
@@ -14538,7 +14598,9 @@ fn nd_has_row(n: Node) -> bool {
 // Capability row of a named function used as a value:
 // its declared ceiling csv ("" = none, own clause wins,
 // then the file-default stamp; partial opts out), ""
-// for effect total, else "*" (undeclared = TOP).
+// for effect total (own clause or the file effect-total
+// default stamp; a file capabilities default stamp wins
+// over it, as in Python), else "*" (undeclared = TOP).
 // Mirrors fntypes.declared_cap_row.
 fn nd_fn_caps_csv(fn_node: Node) -> str {
     let mut i: int = 0;
@@ -14564,7 +14626,7 @@ fn nd_fn_caps_csv(fn_node: Node) -> str {
     }
     let mut j: int = 0;
     while j < len(fn_node.kids) {
-        if fn_node.kids[j].kind == 57 && fn_node.kids[j].sval == "total" {
+        if fn_node.kids[j].kind == 57 && (fn_node.kids[j].sval == "total" || fn_node.kids[j].sval == "default:total") {
             return "";
         }
         j = j + 1;
@@ -20713,6 +20775,17 @@ fn effect_method_call(mut state0: EffectState, mut n: Node, mut facts: [Contract
         state = effect_cap_call(state, key);
         state = effect_join(state, effect_summary(state, key), "method call '" + n.name + "'", n);
         return EffectOut { state: state, typ: es_sig_ret(sig) };
+    }
+    // Direct fn-field call: an indirect call through the
+    // field's fn type (level 2, exactly its capability
+    // row; plain/TOP widens to all six). No real method
+    // of that name on the receiver base.
+    if method_sig(state.c, generic_base(bt), n.name) == "" {
+        let ft: str = field_call_type(state.c, bt, n.name);
+        if ft != "" {
+            state = effect_join(state, 2, "indirect call", n);
+            return effect_indirect_caps(state, ft, n);
+        }
     }
     state = effect_join(state, 2, "method call '" + n.name + "'", n);
     state = effect_cap_leaf(state, effect_cap_all(), "method call '" + n.name + "'", n);

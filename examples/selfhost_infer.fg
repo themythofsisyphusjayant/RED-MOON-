@@ -2585,6 +2585,7 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
             }
             return infer_set(h, e, "int");
         }
+        let orig_rt: str = rt;
         // Top-500 #111: with no outer method of this name,
         // a promoted method resolves on the embedded owner.
         let recvs111: [str] = emb_recvs_infer(h, e.name);
@@ -2634,6 +2635,28 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
                 return infer_set(h, e, cand.ret);
             }
             return infer_set(h, e, "int");
+        }
+        // Direct fn-field call: no extension candidate and
+        // no real method of that name on the receiver, but
+        // a fn-typed field -- the field type gives the arg
+        // types and the return type, like an indirect call.
+        let real_found: [str] = infer_fn_lookup(h, infer_mangle_method(generic_base(orig_rt), e.name));
+        if real_found[0] != "1" {
+            let ft: str = infer_field_type(infer_struct_fields(h, orig_rt), e.name);
+            if is_fn_type(ft) {
+                let params: [str] = fn_type_params(ft);
+                let mut i: int = 1;
+                while i < len(e.kids) {
+                    let a: Node = e.kids[i];
+                    if i - 1 < len(params) {
+                        h = infer_walk_arg(h, a, params[i - 1]);
+                    } else {
+                        h = infer_walk_expr(h, a);
+                    }
+                    i = i + 1;
+                }
+                return infer_set(h, e, fn_type_ret(ft));
+            }
         }
         let is_struct: bool = infer_table_find(h.struct_names, rt) >= 0;
         if is_struct {

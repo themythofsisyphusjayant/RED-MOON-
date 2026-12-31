@@ -688,6 +688,24 @@ class CodegenExprMixin:
 
     def _gen_method_call(self, expr):
         from .traits import mangle
+        # Direct fn-field call: emit as an indirect call
+        # through the field access (the closure is read in
+        # place for a simple-lvalue base, bound to a temp
+        # otherwise, exactly like (b.f)(x) through a let).
+        ft = getattr(expr, "fn_type", None)
+        if ft:
+            from .fntypes import fn_parts
+            ind = A.IndirectCall(
+                A.FieldAccess(expr.base, expr.method,
+                              expr.line, expr.col),
+                list(expr.args), expr.line, expr.col,
+                fn_type=ft)
+            # The synthetic nodes have no infer-map entry;
+            # register their types for the indirect path's
+            # return/closure-temp reads.
+            self._types[id(ind)] = fn_parts(ft)[1]
+            self._types[id(ind.callee)] = ft
+            return self._gen_indirect_call(ind)
         struct_t = self.expr_type(expr.base)
         if struct_t == "range":
             return self._gen_range_method(expr)

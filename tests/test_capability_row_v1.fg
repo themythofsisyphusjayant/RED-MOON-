@@ -28,7 +28,14 @@
 // in a container type (struct field, tuple element) and in
 // a generic callback parameter; it is erased at runtime.
 // `try_call` of a named function with a declared ceiling
-// joins that ceiling instead of all six.
+// joins that ceiling instead of all six. A fn-typed struct
+// field can be called directly, b.f(x) (also (b.f)(x),
+// nested o.inner.f(x), generic and call-result receivers):
+// no let binding first, the field row joins exactly, and a
+// real method of the same name still wins. A file
+// `effect total;` default gives a named value the [] row
+// like an own effect total (effect partial / never_panics
+// opt out to TOP; a file capabilities default wins).
 //
 // This is a Python checker test (the named exception to
 // the .fg-default rule, like test_capabilities_v1.py): it
@@ -56,6 +63,12 @@ fn test_capability_row_v1() -> bool {
         "import \"result.fg\";\n"
         + "import \"bisect.fg\";\n"
         + "struct Box { f: fn(int) -> int capabilities {}; }\n"
+        + "struct Inner { f: fn(int) -> int capabilities {}; }\n"
+        + "struct Outer { inner: Inner; }\n"
+        + "struct GBox<T> { f: fn(T) -> T capabilities {}; }\n"
+        + "struct CBox { f: fn(int) -> int capabilities { console }; }\n"
+        + "struct MBox { f: fn(int) -> int capabilities {}; }\n"
+        + "impl MBox { fn f(self, x: int) -> int { return x + 100; } }\n"
         + "fn inc(x: int) -> int capabilities none { return x + 1; }\n"
         + "fn dbl(x: int) -> int effect total {\n"
         + "    return wrapping_add(x, x);\n"
@@ -80,6 +93,19 @@ fn test_capability_row_v1() -> bool {
         + "fn use_box(b: Box, x: int) -> int capabilities none {\n"
         + "    let g: fn(int) -> int capabilities {} = b.f;\n"
         + "    return g(x);\n"
+        + "}\n"
+        + "fn use_box_direct(b: Box, x: int) -> int\n"
+        + "    capabilities none { return b.f(x); }\n"
+        + "fn use_outer(o: Outer, x: int) -> int\n"
+        + "    capabilities none { return o.inner.f(x); }\n"
+        + "fn use_gbox(b: GBox<int>, x: int) -> int\n"
+        + "    capabilities none { return b.f(x); }\n"
+        + "fn use_cbox(b: CBox, x: int) -> int\n"
+        + "    capabilities console { return b.f(x); }\n"
+        + "fn use_readonly(b: readonly Box, x: int) -> int\n"
+        + "    capabilities none { return b.f(x); }\n"
+        + "fn make_box() -> Box capabilities none {\n"
+        + "    return Box { f: inc };\n"
         + "}\n"
         + "fn use_pair(p: (fn(int) -> int capabilities {}, int),\n"
         + "            x: int) -> int capabilities none {\n"
@@ -111,6 +137,15 @@ fn test_capability_row_v1() -> bool {
         + "    println(g(5));\n"
         + "    println(apply_g(inc, 6));\n"
         + "    println(run_try());\n"
+        + "    println(use_box_direct(b, 41));\n"
+        + "    println((b.f)(1));\n"
+        + "    println(use_outer(Outer { inner: Inner { f: inc } }, 2));\n"
+        + "    println(use_gbox(GBox { f: inc }, 3));\n"
+        + "    println(make_box().f(4));\n"
+        + "    println(use_cbox(CBox { f: shout }, 7));\n"
+        + "    let mb: MBox = MBox { f: inc };\n"
+        + "    println(mb.f(1));\n"
+        + "    println(use_readonly(b, 41));\n"
         + "    return 0;\n"
         + "}\n",
         "42\n"
@@ -125,7 +160,16 @@ fn test_capability_row_v1() -> bool {
         + "15\n"
         + "6\n"
         + "7\n"
-        + "98\n",
+        + "98\n"
+        + "42\n"
+        + "2\n"
+        + "3\n"
+        + "4\n"
+        + "5\n"
+        + "7\n"
+        + "7\n"
+        + "101\n"
+        + "42\n",
         [
             "plain callback parameter still widens",
             "console callback into empty row",
@@ -138,7 +182,16 @@ fn test_capability_row_v1() -> bool {
             "unknown capability in row",
             "duplicate capability in row",
             "store wider callback in row field",
-            "try_call undeclared widens"
+            "try_call undeclared widens",
+            "console field call under none",
+            "plain field call under none",
+            "non-fn field call",
+            "field call wrong argument",
+            "field call wrong arity",
+            "file total partial opt-out is top",
+            "file total never_panics is top",
+            "file capabilities wins over file total",
+            "pinned field call"
         ],
         [
             "fn inc(x: int) -> int capabilities none {\n"
@@ -208,12 +261,93 @@ fn test_capability_row_v1() -> bool {
             + "    return 0;\n"
             + "}\n",
             "import \"result.fg\";\n"
+            + "import \"aba.fg\";\n"
             + "fn run() -> int capabilities none {\n"
-            + "    let r: Result<bool, str> =\n"
-            + "        try_call(result_is_digit, \"a\");\n"
+            + "    let r: Result<int, str> =\n"
+            + "        try_call(aba_digit, \"a\");\n"
             + "    return 1;\n"
             + "}\n"
-            + "fn main() -> int { println(run()); return 0; }\n"
+            + "fn main() -> int { println(run()); return 0; }\n",
+            "struct Box { f: fn(int) -> int capabilities { console }; }\n"
+            + "fn shout(x: int) -> int capabilities console {\n"
+            + "    println(x);\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn use_box(b: Box) -> int capabilities none {\n"
+            + "    return b.f(1);\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    return use_box(Box { f: shout });\n"
+            + "}\n",
+            "struct Box { f: fn(int) -> int; }\n"
+            + "fn inc(x: int) -> int capabilities none {\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "fn use_box(b: Box) -> int capabilities none {\n"
+            + "    return b.f(1);\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    return use_box(Box { f: inc });\n"
+            + "}\n",
+            "struct Box { f: int; }\n"
+            + "fn main() -> int {\n"
+            + "    let b: Box = Box { f: 1 };\n"
+            + "    return b.f(1);\n"
+            + "}\n",
+            "struct Box { f: fn(int) -> int capabilities {}; }\n"
+            + "fn inc(x: int) -> int capabilities none {\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let b: Box = Box { f: inc };\n"
+            + "    return b.f(\"x\");\n"
+            + "}\n",
+            "struct Box { f: fn(int) -> int capabilities {}; }\n"
+            + "fn inc(x: int) -> int capabilities none {\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let b: Box = Box { f: inc };\n"
+            + "    return b.f(1, 2);\n"
+            + "}\n",
+            "effect total;\n"
+            + "fn inc(x: int) -> int effect partial {\n"
+            + "    return wrapping_add(x, 1);\n"
+            + "}\n"
+            + "fn apply(f: fn(int) -> int capabilities {}) -> int\n"
+            + "    effect partial capabilities none { return f(41); }\n"
+            + "fn main() -> int effect partial {\n"
+            + "    println(apply(inc));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "effect total;\n"
+            + "fn inc(x: int) -> int effect never_panics {\n"
+            + "    return wrapping_add(x, 1);\n"
+            + "}\n"
+            + "fn apply(f: fn(int) -> int capabilities {}) -> int\n"
+            + "    effect partial capabilities none { return f(41); }\n"
+            + "fn main() -> int effect partial {\n"
+            + "    println(apply(inc));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "effect total;\n"
+            + "capabilities console;\n"
+            + "fn inc(x: int) -> int { return wrapping_add(x, 1); }\n"
+            + "fn apply(f: fn(int) -> int capabilities {}) -> int\n"
+            + "    effect partial capabilities none { return f(41); }\n"
+            + "fn main() -> int effect partial capabilities console {\n"
+            + "    println(apply(inc));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Box { f: fn(int) -> int capabilities {}; }\n"
+            + "fn inc(x: int) -> int capabilities none {\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let b: Box = Box { f: inc };\n"
+            + "    pin(b);\n"
+            + "    return b.f(41);\n"
+            + "}\n"
         ],
         [
             "inferred capabilities include clock\n"
@@ -234,19 +368,45 @@ fn test_capability_row_v1() -> bool {
             "duplicate capability 'console' in capabilities row",
             "capabilities { console }",
             "inferred capabilities include clock\n"
-            + "try_call"
+            + "try_call",
+            "inferred capabilities include console\n"
+            + "indirect call",
+            "inferred capabilities include clock\n"
+            + "indirect call",
+            "no methods on type 'Box'",
+            "argument 0 of field 'f' must be int, got str",
+            "field 'f' takes 1 argument(s), got 2",
+            "capabilities { * }",
+            "capabilities { * }",
+            "capabilities { console }",
+            "use of pinned value 'b'"
         ],
-        "import \"provide.fg\";\n"
-        + "fn load(p: str) -> str capabilities file needs { fs } {\n"
+        "effect total;\n"
+        + "import \"provide.fg\";\n"
+        + "fn inc(x: int) -> int { return wrapping_add(x, 1); }\n"
+        + "fn tag(s: str) -> str { return s; }\n"
+        + "fn apply(f: fn(int) -> int capabilities {}) -> int\n"
+        + "    effect partial capabilities none { return f(41); }\n"
+        + "fn apply_tag(f: fn(str) -> str capabilities {},\n"
+        + "             s: str) -> str\n"
+        + "    effect partial capabilities none { return f(s); }\n"
+        + "fn load(p: str) -> str\n"
+        + "    effect partial capabilities file needs { fs } {\n"
         + "    return fs_read(p);\n"
         + "}\n"
-        + "fn apply(f: fn(str) -> str capabilities { file }\n"
+        + "fn apply_load(f: fn(str) -> str capabilities { file }\n"
         + "             needs { fs }, p: str) -> str\n"
-        + "    capabilities file needs { fs } { return f(p); }\n"
-        + "fn main() -> int {\n"
+        + "    effect partial capabilities file needs { fs }\n"
+        + "    { return f(p); }\n"
+        + "fn main() -> int effect partial {\n"
         + "    let mut m: MemFs =\n"
         + "        memfs_write(memfs_new(), \"a.txt\", \"fake\");\n"
-        + "    provide { fs: m } { println(apply(load, \"a.txt\")); }\n"
+        + "    if apply(inc) == 42 {\n"
+        + "        provide { fs: m } {\n"
+        + "            println(apply_tag(tag,\n"
+        + "                apply_load(load, \"a.txt\")));\n"
+        + "        }\n"
+        + "    }\n"
         + "    return 0;\n"
         + "}\n");
 }

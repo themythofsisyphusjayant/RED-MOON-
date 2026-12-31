@@ -2670,10 +2670,10 @@ class Parser:
         while is_pf(toks, self.pos, last):
             if self.at_op("(") and isinstance(expr, A.FieldAccess):
                 # value.method(args): a method call, not a field read.
-                # Field access followed by '(' is unambiguous here:
-                # a field can never itself be called (a fn-typed
-                # field is read into a local first — Top-500 #103,
-                # FN-C1c), so this stays a method call.
+                # The checker resolves it: a real/extension method
+                # of that name wins, else a fn-typed field of that
+                # name is called directly through its row (b.f(x),
+                # no let binding needed).
                 tok = self.next()
                 args = self.parse_call_args()
                 # Top-500 #105: named arguments are not supported

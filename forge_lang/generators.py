@@ -1673,7 +1673,9 @@ class _GenTransform:
         if isinstance(e, A.MethodCall):
             return A.MethodCall(self._rewrite_expr(e.base), e.method,
                                 [self._rewrite_expr(a) for a in e.args],
-                                e.line, e.col)
+                                e.line, e.col,
+                                resolved=getattr(e, "resolved", None),
+                                fn_type=getattr(e, "fn_type", None))
         if isinstance(e, A.StructLit):
             return A.StructLit(e.name,
                                [(fn, self._rewrite_expr(fe))

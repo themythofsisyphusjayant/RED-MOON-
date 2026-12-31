@@ -83,7 +83,7 @@ import copy
 
 from . import ast_nodes as A
 from .errors import ForgeError
-from .fntypes import fn_row, fn_type_string, lambda_cap_row
+from .fntypes import declared_cap_row, fn_row, fn_type_string, lambda_cap_row
 
 KINDS = ("fs", "clock", "stdio", "env")
 PROVIDERS = {
@@ -810,22 +810,14 @@ class _Resolver:
             fails=(list(callee.fails)
                    if getattr(callee, "fails", None)
                    is not None else None),
-            capabilities=(list(callee.capabilities)
-                          if isinstance(getattr(
-                              callee, "capabilities", None),
-                              list)
-                          else (list(callee.file_capabilities)
-                                if isinstance(getattr(
-                                    callee,
-                                    "file_capabilities",
-                                    None), list)
-                                and getattr(callee,
-                                            "capabilities",
-                                            None) != "partial"
-                                else ([] if getattr(
-                                    callee, "effect",
-                                    None) == "total"
-                                    else None))))
+            # The closure carries the named function's
+            # declared capability row (fntypes
+            # .declared_cap_row: own clause, file
+            # capabilities default, own or file-default
+            # effect total); TOP becomes no clause.
+            capabilities=(None if declared_cap_row(callee)
+                          == ["*"]
+                          else declared_cap_row(callee)))
 
     def _generic(self, node, st):
         for key, value in list(vars(node).items()):

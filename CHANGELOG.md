@@ -8,6 +8,30 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Direct fn-field call and file effect-total row: a
+  fn-typed struct field can be called directly, `b.f(x)`
+  (also `(b.f)(x)`, nested `o.inner.f(x)`, generic and
+  call-result receivers), with no let binding first. It
+  is an indirect call through the field's fn type, so
+  its capabilities row joins exactly (a `capabilities {}`
+  field under `capabilities none` is accepted, a console
+  or plain field still widens/rejects); a real or visible
+  extension method of the same name still wins, and a
+  promoted embedded fn field still needs the explicit
+  path or a let. A file `effect total;` default now
+  gives a named function value the `[]` capabilities row
+  like an own `effect total` (own `effect partial` /
+  `effect never_panics` opt out to TOP, a file
+  capabilities default wins over the file effect
+  default), so a pure callback in a total file fits
+  `capabilities {}` without a per-function clause
+  (including file-total stdlib values such as
+  `result_is_digit` through `try_call`).
+  Both compilers; guide Services names both (byte pin
+  updated). Limits: no row polymorphism yet; a pinned
+  receiver's field call still rejects like the let-bound
+  read; a void field call in statement position hits
+  the existing method-call statement limit.
 - Perf: counted push-loop idiom recognition in both
   compilers. The natural array-building loop
   (`let mut xs: [int] = []; let mut i: int = 0;
@@ -25,7 +49,6 @@ without a major version bump (see docs/STABILITY.md).
   shared arrays, `[str]`/struct elements) keep the
   push loop. `fill` for non-zero 8-byte elements now
   seeds one element and doubles with `memcpy`.
-
 
 - The failing-originals fix batch test files are now Qasida-only
   (batch 28): 6 more tests (tour_snippets_v1, 18/18 TOUR
@@ -437,7 +460,6 @@ without a major version bump (see docs/STABILITY.md).
   tuple-parameter behaviour). Hosted binary rebuilt via
   split-TU clang -O0 (cc -O1 OOM-killed under parallel
   load) and installed to both bin paths.
-
 
 - Perf: interned 1-char strings, array ref-cell freelist,
   and `str_compare` against a 1-byte literal inlined. The

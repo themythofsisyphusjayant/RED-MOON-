@@ -24,8 +24,9 @@ touched, the pre-row meaning); an explicit `fails {}`
 means no variant escapes and `capabilities {}` means no
 IO domain is touched. A named function's value row is
 its declared capabilities ceiling (or the file default,
-or [] for `effect total`); undeclared is TOP, so a pure
-callback fits `capabilities {}` only once it declares
+or [] for `effect total`, own or file-default);
+undeclared is TOP, so a pure callback fits
+`capabilities {}` only once it declares
 `capabilities none` (or total). The row is erased at
 runtime: row and plain spellings share one C closure
 type (fn_mangle ignores the row). Unlike a needs row, a
@@ -87,9 +88,15 @@ def declared_cap_row(fn):
 
     Its declared ceiling (own clause wins, then the file
     default; `capabilities partial` opts out to TOP), []
-    for `effect total` (total implies no IO), else the
-    TOP marker ["*"]: undeclared proves nothing, so the
-    value fits only a TOP expected row.
+    for `effect total` (total implies no IO) -- its own
+    clause, or the file effect-total default when it has
+    no effect clause of its own (`effect partial` and
+    `effect never_panics` both keep the value TOP, as
+    does a file capabilities default, which wins over
+    the file effect default exactly as an own
+    capabilities clause wins over an own effect clause)
+    -- else the TOP marker ["*"]: undeclared proves
+    nothing, so the value fits only a TOP expected row.
     """
     declared = getattr(fn, "capabilities", None)
     if isinstance(declared, list):
@@ -99,6 +106,9 @@ def declared_cap_row(fn):
         if isinstance(file_default, list):
             return list(file_default)
         if getattr(fn, "effect", None) == "total":
+            return []
+        if getattr(fn, "effect", None) is None and \
+                getattr(fn, "file_effect", None) == "total":
             return []
     return ["*"]
 

@@ -427,6 +427,20 @@ class Infer:
         from .opaques import is_opaque_type, opaque_trait
         from .traits import mangle
         rt = self.walk_expr(expr.base)
+        # Direct fn-field call: the stamped fn type gives
+        # the arg types and the return type, like an
+        # indirect call.
+        ft = getattr(expr, "fn_type", None)
+        if ft:
+            from .fntypes import fn_parts
+            from .tuples import is_tuple_type as _is_tup
+            params, ret = fn_parts(ft)
+            for arg, pt in zip(expr.args, params, strict=False):
+                if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
+                    self.fill_lit(arg, pt)
+                else:
+                    self.walk_expr(arg)
+            return self.set(expr, ret)
         if is_opaque_type(rt):
             sigs = self.trait_sigs.get(opaque_trait(rt), {})
             if expr.method in sigs:

@@ -1216,6 +1216,11 @@ class ContractAnalysis:
             callee = self.funcs.get(expr.name)
             return callee.ret if callee is not None else ""
         if isinstance(expr, A.MethodCall):
+            ft = getattr(expr, "fn_type", None)
+            if ft:
+                from .fntypes import fn_parts
+                parts = fn_parts(ft)
+                return parts[1] if parts else ""
             bt = self._expr_type(expr.base)
             resolved = getattr(expr, "resolved", None)
             callee = self.funcs.get(resolved or (bt + "__" + expr.method))

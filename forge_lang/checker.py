@@ -1764,6 +1764,38 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         if visible or has_real:
             self._check_receiver_moved(call)
         if not visible and not has_real:
+            # Direct fn-field call: b.f(x) where f is a
+            # fn-typed field of the receiver and no real or
+            # visible extension method of that name wins
+            # (an outer declaration, so it also wins over a
+            # promoted embedded method; a matching extension
+            # that is not visible here still shadows it and
+            # gets its named visibility error below). The
+            # call is an indirect call through the field's
+            # fn type: its row joins exactly, as through a
+            # let binding, and the receiver is read in
+            # place (no whole-value copy, so a moved sibling
+            # field does not block it; the field itself
+            # moved, or a pin on the receiver, still
+            # rejects like the let-bound read). Operator
+            # desugaring (arg_types pre-checked) never
+            # resolves to a field.
+            if not matching and arg_types is None:
+                fields = self.struct_fields_for(rt)
+                if fields is not None \
+                        and call.method in fields \
+                        and is_fn_type(fields[call.method]):
+                    path = self._field_path(A.FieldAccess(
+                        call.base, call.method,
+                        call.line, call.col))
+                    if path is not None \
+                            and path in self.moved_fields:
+                        raise ForgeError(
+                            f"use of moved value '{path}'",
+                            call.line, call.col)
+                    return self._check_indirect_args(
+                        call, fields[call.method],
+                        f"field '{call.method}'")
             # #111: an outer declaration wins; with none, a
             # promoted method resolves on the embedded
             # struct. An outer extension that is not visible
@@ -2842,6 +2874,18 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         bt, _bk, _be, _bs = self._es_expr(node.base)
         for a in node.args:
             self._es_expr(a)
+        # Direct fn-field call: the stamped fn type's
+        # fails row is the summary, like an indirect call.
+        ft = getattr(node, "fn_type", None)
+        if ft:
+            parts = fn_parts(ft)
+            ret = parts[1] if parts else "?"
+            kind, enum = self._es_kind_of_type(ret)
+            _needs, fails = fn_row(ft)
+            members = (frozenset(fails)
+                       if fails is not None
+                       and fails != ["*"] else None)
+            return (ret, kind, enum, members)
         # Top-500 #108: the checker stamped the resolved
         # callee (real or extension); its summary is the
         # one that flows here.

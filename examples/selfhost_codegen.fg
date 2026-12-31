@@ -878,6 +878,16 @@ fn cg_expr_type_raw(g: HCodegen, mut n: Node) -> str {
             if found[0] == "1" {
                 return found[1];
             }
+            // Direct fn-field call return type (the field
+            // wins over a promoted embedded method).
+            let mut bare_rt: str = rt;
+            if starts_with(bare_rt, "readonly ") {
+                bare_rt = substr(bare_rt, 9, len(bare_rt) - 9);
+            }
+            let ft: str = infer_field_type(cg_struct_fields_concrete(g, bare_rt), n.name);
+            if is_fn_type(ft) {
+                return fn_type_ret(ft);
+            }
             // Top-500 #111: promoted method return type.
             let owner111: str = emb_cg_method_owner(g, rt, n.name);
             if owner111 != "" {
@@ -943,7 +953,11 @@ fn cg_enum_tparams(g: HCodegen, ename: str) -> str {
 // substituted: "Option<int>" -> "present:bool~value:int".
 // A concrete mangled name ("Option_int") looks its own entry up.
 fn cg_struct_fields_concrete(g: HCodegen, t: str) -> str {
-    let r: str = cg_resolve_newtype(g, t);
+    let mut bare: str = t;
+    if starts_with(bare, "readonly ") {
+        bare = substr(bare, 9, len(bare) - 9);
+    }
+    let r: str = cg_resolve_newtype(g, bare);
     if infer_is_generic(r) {
         let base: str = generic_base(r);
         let args: [str] = generic_args(r);
@@ -7635,6 +7649,39 @@ fn cg_gen_method_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         }
         push(parts, "})");
         return cg_mut_wrap_finish(g, owap, join(parts, " "), ret);
+    }
+    // Direct fn-field call: no extension pick and no real
+    // method of that name, but a fn-typed field -- emit as
+    // an indirect call (kind 46) through the field access
+    // (kind 32), exactly like Python. The synthetic nodes
+    // share the call's line:col, so the infer map gives
+    // the indirect node the field call's return type and
+    // cg_expr_type re-derives the field type for kind 32.
+    let ext_pick0: OvlPick = ext_pick_codegen(g, e);
+    if !ext_pick0.ok {
+        let real0: [str] = cg_fn_lookup(g, infer_mangle_method(generic_base(struct_t), e.name));
+        let real1: [str] = cg_fn_lookup(g, infer_mangle_method(struct_t, e.name));
+        if real0[0] != "1" && real1[0] != "1" {
+            let mut bare_t: str = struct_t;
+            if starts_with(bare_t, "readonly ") {
+                bare_t = substr(bare_t, 9, len(bare_t) - 9);
+            }
+            let ft: str = infer_field_type(cg_struct_fields_concrete(g, bare_t), e.name);
+            if is_fn_type(ft) {
+                let mut fa: Node = new_node(32, e.line, e.col);
+                fa.name = e.name;
+                fa.kids = [e.kids[0]];
+                let mut ind: Node = new_node(46, e.line, e.col);
+                let mut ikids: [Node] = [fa];
+                let mut ii: int = 1;
+                while ii < len(e.kids) {
+                    push(ikids, e.kids[ii]);
+                    ii = ii + 1;
+                }
+                ind.kids = copy_arr(ikids);
+                return cg_gen_expr(g, ind);
+            }
+        }
     }
     // Top-500 #111: a promoted method's receiver is the
     // explicit embedded value.

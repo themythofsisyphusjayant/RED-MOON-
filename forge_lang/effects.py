@@ -1500,6 +1500,14 @@ class EffectAnalysis:
         bt = self._walk_expr(expr.base, facts)
         for a in expr.args:
             self._walk_expr(a, facts)
+        # Direct fn-field call: an indirect call through
+        # the field's stamped fn type (level 2, exactly
+        # its capability row; plain/TOP widens to all six).
+        ft = getattr(expr, "fn_type", None)
+        if ft:
+            self._join(2, "indirect call", expr)
+            return self._indirect_caps(ft, "indirect call",
+                                       expr)
         if bt == "range":
             if expr.method in ("len", "sum"):
                 self._join(2, f"method call '{expr.method}'", expr)
