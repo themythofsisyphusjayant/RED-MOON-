@@ -1,0 +1,100 @@
+// Refinement types v1: `type Month = int where self >= 1 &&
+// self <= 12;` enforced by BOTH compilers on compile-time
+// constant values at let / assign / direct-call / return /
+// cast / parameter-default sites (forge_lang/refine.py
+// check_refinement_sites, mirrored in
+// examples/selfhost_check.fg refine_check_sites, both run
+// before alias expansion erases the refined spelling).
+// Before this slice the declaration did not parse at all and
+// only `qasida check --refinements` scanned literals in text.
+// Named v1 limits: int targets only, conjunctions of
+// `self OP int-literal` only, non-constant values are not
+// trapped at runtime, method/indirect/lambda calls and
+// struct-field/array-element sites are not checked.
+//
+// Run with `qasida test --timeout 3600
+// tests/test_refinement_types_v1.fg`, through the selective
+// runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_refinement_types_v1() -> bool {
+    return mt_run_demo_cases(
+        "refinement_types_v1",
+        "examples/refinement_demo.fg",
+        "22\n",
+        [
+        "const expr and immutable const var",
+        "non-constant value accepted (v1 limit)",
+        "negative bound and != ",
+        "named argument",
+        "variadic elements",
+        "plain alias to refined type"
+    ],
+        [
+        "type Month = int where self >= 1 && self <= 12;\nfn main() -> int { let k: int = 6; let m: Month = k + 6; println(m); return 0; }\n",
+        "type Month = int where self >= 1 && self <= 12;\nfn take(m: Month) -> int { return m; }\nfn main() -> int { let mut x: int = 6; x = x + 1; println(take(x)); return 0; }\n",
+        "type Small = int where self >= -5 && self != 0;\nfn main() -> int { let s: Small = -3; println(s); return 0; }\n",
+        "type Month = int where self >= 1 && self <= 12;\nfn take(m: Month) -> int { return m; }\nfn main() -> int { println(take(m: 4)); return 0; }\n",
+        "type Month = int where self >= 1 && self <= 12;\nfn total(ms: ...Month) -> int { let mut s: int = 0; let mut i: int = 0; while i < len(ms) { s = s + ms[i]; i = i + 1; } return s; }\nfn main() -> int { println(total(1, 2, 3)); return 0; }\n",
+        "type Month = int where self >= 1 && self <= 12;\ntype M2 = Month;\nfn main() -> int { let m: M2 = 9; println(m); return 0; }\n"
+    ],
+        [
+        "12\n",
+        "7\n",
+        "-3\n",
+        "4\n",
+        "6\n",
+        "9\n"
+    ],
+        ["", "", "", "", "", ""],
+        [
+        "let violation",
+        "assign violation",
+        "call violation",
+        "return violation",
+        "cast violation",
+        "default violation",
+        "const expr violation",
+        "immutable const var violation",
+        "chained predicate violation",
+        "plain alias violation",
+        "non-int target",
+        "bad predicate shape"
+    ],
+        [
+        "type Month = int where self >= 1 && self <= 12;\nfn main() -> int { let m: Month = 13; return m; }\n",
+        "type Month = int where self >= 1 && self <= 12;\nfn main() -> int { let mut m: Month = 6; m = 13; return m; }\n",
+        "type Month = int where self >= 1 && self <= 12;\nfn take(m: Month) -> int { return m; }\nfn main() -> int { return take(13); }\n",
+        "type Month = int where self >= 1 && self <= 12;\nfn make() -> Month { return 13; }\nfn main() -> int { return make(); }\n",
+        "type Month = int where self >= 1 && self <= 12;\nfn main() -> int { let m: int = 13 as Month; return m; }\n",
+        "type Month = int where self >= 1 && self <= 12;\nfn f(m: Month = 13) -> int { return m; }\nfn main() -> int { return f(); }\n",
+        "type Month = int where self >= 1 && self <= 12;\nfn main() -> int { let m: Month = 6 + 7; return m; }\n",
+        "type Month = int where self >= 1 && self <= 12;\nfn main() -> int { let k: int = 13; let m: Month = k; return m; }\n",
+        "type Month = int where self >= 1 && self <= 12;\ntype Quarter = Month where self <= 3;\nfn main() -> int { let q: Quarter = 13; return q; }\n",
+        "type Month = int where self >= 1 && self <= 12;\ntype M2 = Month;\nfn main() -> int { let m: M2 = 13; return m; }\n",
+        "type Bad = str where self >= 1;\nfn main() -> int { return 0; }\n",
+        "type Bad = int where self > x;\nfn main() -> int { return 0; }\n"
+    ],
+        [
+        "refinement violation: value 13 does not satisfy Month (where self >= 1 && self <= 12)",
+        "refinement violation: value 13 does not satisfy Month (where self >= 1 && self <= 12)",
+        "refinement violation: value 13 does not satisfy Month (where self >= 1 && self <= 12)",
+        "refinement violation: value 13 does not satisfy Month (where self >= 1 && self <= 12)",
+        "refinement violation: value 13 does not satisfy Month (where self >= 1 && self <= 12)",
+        "refinement violation: value 13 does not satisfy Month (where self >= 1 && self <= 12)",
+        "refinement violation: value 13 does not satisfy Month (where self >= 1 && self <= 12)",
+        "refinement violation: value 13 does not satisfy Month (where self >= 1 && self <= 12)",
+        "refinement violation: value 13 does not satisfy Quarter (where self <= 3 && self >= 1 && self <= 12)",
+        "refinement violation: value 13 does not satisfy M2 (where self >= 1 && self <= 12)",
+        "refinement type 'Bad' must target int in v1 (got 'str')",
+        "refinement predicate must compare 'self' against an integer literal in v1"
+    ],
+        ["examples/refinement_demo.fg"],
+        0);
+}
+
+fn main() -> int {
+    if test_refinement_types_v1() { return 0; }
+    return 1;
+}

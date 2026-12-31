@@ -5207,11 +5207,61 @@ fn parse_alias(mut p0: HParser) -> POut {
     p = e.p;
     let t: TOut = parse_type(p, true);
     p = t.p;
+    // Refinement types v1 (mirror of parser.py parse_alias):
+    // `type Month = int where self >= 1 && self <= 12;` The
+    // predicate rides in a Pred kid (kind 50) label as canonical
+    // text ("self >= 1 && self <= 12", no kid for a plain
+    // alias) -- not the AliasDef label, which the loader stamps
+    // with the defining file. selfhost_check.fg enforces it
+    // before alias expansion.
+    let mut pred: str = "";
+    if at_ident(p, "where", 0) {
+        p = advance(p);
+        while true {
+            if !at_ident(p, "self", 0) {
+                fail_at(peek_line(p), peek_col(p), "refinement predicate must compare 'self' against an integer literal in v1 (self >= 1 && self <= 12)");
+            }
+            p = advance(p);
+            let op: str = peek(p);
+            if peek_kind(p) != 5 || (op != ">=" && op != "<=" && op != ">" && op != "<" && op != "==" && op != "!=") {
+                fail_at(peek_line(p), peek_col(p), "refinement predicate must compare 'self' against an integer literal in v1 (self >= 1 && self <= 12)");
+            }
+            p = advance(p);
+            let mut neg: bool = false;
+            if at_op(p, "-") {
+                neg = true;
+                p = advance(p);
+            }
+            if peek_kind(p) != 0 {
+                fail_at(peek_line(p), peek_col(p), "refinement predicate must compare 'self' against an integer literal in v1 (self >= 1 && self <= 12)");
+            }
+            let bound: str = p_int_str(parse_int_lit(peek(p)));
+            p = advance(p);
+            if pred != "" {
+                pred = pred + " && ";
+            }
+            pred = pred + "self " + op + " ";
+            if neg {
+                pred = pred + "-";
+            }
+            pred = pred + bound;
+            if at_op(p, "&&") {
+                p = advance(p);
+            } else {
+                break;
+            }
+        }
+    }
     let s: TOut = expect_op(p, ";");
     p = s.p;
     let mut n: Node = new_node(7, kw.line, kw.col);
     n.name = nm.text;
     n.sval = t.text;
+    if pred != "" {
+        let mut pn: Node = new_node(50, kw.line, kw.col);
+        pn.label = pred;
+        push(n.kids, pn);
+    }
     return POut { p: p, n: n };
 }
 

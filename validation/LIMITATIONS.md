@@ -102,8 +102,12 @@ the portfolio 7/10: safety claims ahead of the code. Status:
   root or use `--python`). Validation tasks avoid imports for
   portability.
 - Some newer tooling is Python-compiler-side only in v1 (for
-  example `qasida guide`, `signatures`, replay/modelcheck/
-  refinement checks); hosted equivalents are deferred.
+  example `qasida guide`, `signatures`, replay/modelcheck);
+  hosted equivalents are deferred. Refinement types
+  (`type Month = int where self >= 1 && self <= 12;`) are
+  checked in both compilers, but only on compile-time
+  constant values at let/assign/call/return/cast/default
+  sites; non-constant values are not trapped at runtime.
 - Contracts, effects and assurance clauses are top-level-only.
 - No int-to-string builtin; print pieces separately. Strings have
   no `<` (use `str_compare`). Arrays/structs cannot print directly.

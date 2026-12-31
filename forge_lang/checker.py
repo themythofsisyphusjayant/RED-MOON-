@@ -2293,6 +2293,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         from .needs import resolve_needs
         resolve_needs(self.program)
         self.collect_aliases()
+        # Refinement types v1: enforce predicates on constant
+        # values at let/assign/call/return/cast/default sites
+        # before expand_aliases erases the refined spellings.
+        from .refine import check_refinement_sites
+        check_refinement_sites(self.program, self.aliases)
         self.collect_newtypes()
         self.collect_impls()
         self.expand_aliases()
@@ -2401,6 +2406,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         from .needs import resolve_needs
         resolve_needs(self.program)
         self.collect_aliases()
+        # Refinement types v1: enforce predicates on constant
+        # values at let/assign/call/return/cast/default sites
+        # before expand_aliases erases the refined spellings.
+        from .refine import check_refinement_sites
+        check_refinement_sites(self.program, self.aliases)
         self.collect_newtypes()
         self.collect_impls()
         self.expand_aliases()

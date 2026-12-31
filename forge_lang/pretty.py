@@ -287,7 +287,14 @@ class Formatter:
             self.emit(0, "}")
             self.emit(0)
         for ad in (getattr(prog, "aliases", None) or []):
-            self.emit(0, f"type {ad.name} = {ad.target};")
+            # Refinement types v1: keep the predicate, or fmt
+            # would silently drop the check it declares.
+            refine = getattr(ad, "refine", None)
+            pred = ""
+            if refine:
+                pred = " where " + " && ".join(
+                    f"self {op} {bound}" for op, bound in refine)
+            self.emit(0, f"type {ad.name} = {ad.target}{pred};")
             self.emit(0)
         for nd in (getattr(prog, "newtypes", None) or []):
             self.emit(0, f"newtype {nd.name} = {nd.target};")

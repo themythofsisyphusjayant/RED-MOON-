@@ -8,6 +8,38 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Refinement types are typechecker-integrated in both
+  compilers: `type Month = int where self >= 1 && self <= 12;`
+  is real syntax (previously the declaration did not parse and
+  only `qasida check --refinements` scanned literals in text).
+  A compile-time constant integer (literal, unary `-`,
+  `+ - *`, cast of a constant, immutable `let` of a constant)
+  flowing into a refined type is rejected with
+  `refinement violation: value 13 does not satisfy Month
+  (where self >= 1 && self <= 12)` at let, assign, direct-call
+  argument (positional, named, and variadic-element), return,
+  cast, and parameter-default sites. The check runs before
+  alias expansion erases the refined spelling
+  (`forge_lang/refine.py` `check_refinement_sites`, mirrored
+  in `examples/selfhost_check.fg` `refine_check_sites` from
+  `expand_aliases_prog`; the hosted parser carries the
+  predicate in a Pred kid of the AliasDef node). Aliases chain:
+  `type M2 = Month;` and `type Quarter = Month where
+  self <= 3;` both carry Month's predicate. `fmt` keeps the
+  predicate. Demo `examples/refinement_demo.fg` (prints 22),
+  own test `tests/test_refinement_types_v1.fg`. Limits,
+  named: int targets only; conjunctions of
+  `self OP int-literal` only; a non-constant value is not
+  trapped at runtime in v1 (use `refine_check` in
+  `stdlib/refine.fg` or a `requires` contract); method,
+  indirect, and lambda calls and struct-field/array-element
+  sites are not checked; compound assignment is checked only
+  when the whole desugared expression is constant. Hosted
+  binary rebuilt via the split-TU `cc -O1` bootstrap rebuild
+  (jobs=2) and installed to both bin paths; prebuilt tools
+  rebuilt and the manifest refreshed (guide text gained the
+  refinement line).
+
 - Gate fixes: `forge_lang/runtime/native.h` no longer
   requires `_GNU_SOURCE` to win the include race -- when a
   translation unit includes system headers before native.h

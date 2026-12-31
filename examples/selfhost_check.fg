@@ -11356,6 +11356,438 @@ fn expand_alias_node(mut n: Node, names: [str], targets: [str]) -> Node {
     return out;
 }
 
+// Refinement types v1 (mirror of forge_lang/refine.py
+// check_refinement_sites): `type Month = int where self >= 1 &&
+// self <= 12;` The parser carries the predicate in the
+// AliasDef's Pred kid label; expand_aliases_prog runs this check
+// after resolving alias targets and before expanding the
+// refined spellings to int. A compile-time constant integer
+// (literal, unary -, + - *, cast of a constant, immutable let
+// of a constant) flowing into a refined type at a let /
+// assign / direct-call argument / return / cast / parameter
+// default site is rejected when it violates the predicate.
+// Named v1 limits (both compilers): int targets only,
+// conjunctions of `self OP int-literal` only, non-constant
+// values are not trapped at runtime (stdlib/refine.fg
+// refine_check or a requires contract is the runtime path),
+// method/indirect/lambda calls and struct-field/array-element
+// sites are not checked.
+
+struct RefineCtx {
+    type_names: [str];
+    type_preds: [str];
+    fn_names: [str];
+    fn_pnames: [str];
+    fn_ptypes: [str];
+    fn_variadic: [int];
+    var_names: [str];
+    var_types: [str];
+    var_consts: [int];
+    var_has_const: [bool];
+    ret_type: str;
+}
+
+struct RefineConst {
+    has: bool;
+    val: int;
+}
+
+fn refine_effective(names: [str], raw: [str], targets: [str], preds: [str], lines: [int], cols: [int], name: str, seen: str) -> str {
+    let idx: int = alias_lookup_idx(names, name);
+    if idx < 0 || str_in_split(seen, name) {
+        return "";
+    }
+    let own: str = preds[idx];
+    if own != "" && targets[idx] != "int" {
+        fail_at(lines[idx], cols[idx], "refinement type '" + name + "' must target int in v1 (got '" + targets[idx] + "')");
+    }
+    let rest: str = refine_effective(names, raw, targets, preds, lines, cols, raw[idx], seen + "~" + name);
+    if own == "" {
+        return rest;
+    }
+    if rest == "" {
+        return own;
+    }
+    return own + " && " + rest;
+}
+
+fn refine_lookup(c: RefineCtx, name: str) -> int {
+    let mut i: int = len(c.var_names) - 1;
+    while i >= 0 {
+        if c.var_names[i] == name {
+            return i;
+        }
+        i = i - 1;
+    }
+    return 0 - 1;
+}
+
+fn refine_const(c: RefineCtx, mut n: Node) -> RefineConst {
+    if n.kind == 25 {
+        return RefineConst { has: true, val: n.ival };
+    }
+    if n.kind == 41 && n.name == "-" && len(n.kids) > 0 {
+        let inner: RefineConst = refine_const(c, n.kids[0]);
+        if inner.has && inner.val != 0 - 9223372036854775807 - 1 {
+            return RefineConst { has: true, val: 0 - inner.val };
+        }
+        return RefineConst { has: false, val: 0 };
+    }
+    if n.kind == 40 && len(n.kids) == 2 && (n.name == "+" || n.name == "-" || n.name == "*") {
+        let a: RefineConst = refine_const(c, n.kids[0]);
+        let b: RefineConst = refine_const(c, n.kids[1]);
+        if !a.has || !b.has {
+            return RefineConst { has: false, val: 0 };
+        }
+        // Overflow guard: an out-of-int64 constant is the
+        // checker's overflow diagnostic to give, not a
+        // refinement verdict (and computing it here would
+        // trap the hosted compiler itself in safe mode).
+        if n.name == "*" {
+            if a.val == 0 || b.val == 0 {
+                return RefineConst { has: true, val: 0 };
+            }
+            let mut aa: int = a.val;
+            if aa < 0 { aa = 0 - aa; }
+            let mut bb: int = b.val;
+            if bb < 0 { bb = 0 - bb; }
+            if aa > 3037000499 || bb > 3037000499 {
+                return RefineConst { has: false, val: 0 };
+            }
+            return RefineConst { has: true, val: a.val * b.val };
+        }
+        if n.name == "+" {
+            if a.val > 0 && b.val > 9223372036854775807 - a.val {
+                return RefineConst { has: false, val: 0 };
+            }
+            if a.val < 0 && b.val < 0 - 9223372036854775807 - 1 - a.val {
+                return RefineConst { has: false, val: 0 };
+            }
+            return RefineConst { has: true, val: a.val + b.val };
+        }
+        if b.val < 0 && a.val > 9223372036854775807 + b.val {
+            return RefineConst { has: false, val: 0 };
+        }
+        if b.val > 0 && a.val < 0 - 9223372036854775807 - 1 + b.val {
+            return RefineConst { has: false, val: 0 };
+        }
+        return RefineConst { has: true, val: a.val - b.val };
+    }
+    if n.kind == 34 {
+        let idx: int = refine_lookup(c, n.name);
+        if idx >= 0 && c.var_has_const[idx] {
+            return RefineConst { has: true, val: c.var_consts[idx] };
+        }
+        return RefineConst { has: false, val: 0 };
+    }
+    if n.kind == 39 && len(n.kids) > 0 {
+        return refine_const(c, n.kids[0]);
+    }
+    return RefineConst { has: false, val: 0 };
+}
+
+fn refine_parse_bound(s: str) -> int {
+    let mut i: int = 0;
+    let mut neg: bool = false;
+    if starts_with(s, "-") {
+        neg = true;
+        i = 1;
+    }
+    let mut v: int = 0;
+    while i < len(s) {
+        v = v * 10 + parse_int(substr(s, i, 1));
+        i = i + 1;
+    }
+    if neg {
+        return 0 - v;
+    }
+    return v;
+}
+
+fn refine_holds(pred: str, value: int) -> bool {
+    let parts: [str] = split(pred, " && ");
+    let mut i: int = 0;
+    while i < len(parts) {
+        let toks: [str] = split(parts[i], " ");
+        if len(toks) != 3 {
+            return true;
+        }
+        let bound: int = refine_parse_bound(toks[2]);
+        let op: str = toks[1];
+        let mut ok: bool = true;
+        if op == ">=" { ok = value >= bound; }
+        if op == "<=" { ok = value <= bound; }
+        if op == ">" { ok = value > bound; }
+        if op == "<" { ok = value < bound; }
+        if op == "==" { ok = value == bound; }
+        if op == "!=" { ok = value != bound; }
+        if !ok {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn refine_check_site(c: RefineCtx, type_name: str, mut expr: Node) {
+    let idx: int = alias_lookup_idx(c.type_names, type_name);
+    if idx < 0 || c.type_preds[idx] == "" {
+        return;
+    }
+    let v: RefineConst = refine_const(c, expr);
+    if v.has && !refine_holds(c.type_preds[idx], v.val) {
+        fail_at(expr.line, expr.col, "refinement violation: value " + qasida_itoa(v.val) + " does not satisfy " + type_name + " (where " + c.type_preds[idx] + ")");
+    }
+}
+
+fn refine_bind(mut c0: RefineCtx, name: str, type_name: str, has_const: bool, const_val: int) -> RefineCtx {
+    let mut c: RefineCtx = c0;
+    push(c.var_names, name);
+    push(c.var_types, type_name);
+    push(c.var_consts, const_val);
+    push(c.var_has_const, has_const);
+    return c;
+}
+
+fn refine_truncate(mut c0: RefineCtx, mark: int) -> RefineCtx {
+    let mut c: RefineCtx = c0;
+    c.var_names = trunc_str(c.var_names, mark);
+    c.var_types = trunc_str(c.var_types, mark);
+    c.var_consts = trunc_int(c.var_consts, mark);
+    c.var_has_const = trunc_bool(c.var_has_const, mark);
+    return c;
+}
+
+fn refine_walk_kids(mut c0: RefineCtx, mut n: Node) -> RefineCtx {
+    let mut c: RefineCtx = c0;
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        c = refine_walk(c, n.kids[i]);
+        i = i + 1;
+    }
+    return c;
+}
+
+// A function/lambda/nested-fn body: params bound (types only,
+// never constants), ret_type swapped, outer variables kept so
+// captured immutable constants still fold (mirror of Python).
+fn refine_walk_fn(mut c0: RefineCtx, mut n: Node) -> RefineCtx {
+    let mut c: RefineCtx = c0;
+    let mark: int = len(c.var_names);
+    let outer_ret: str = c.ret_type;
+    c.ret_type = n.sval;
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        let kid: Node = n.kids[i];
+        if kid.kind == 43 {
+            if len(kid.kids) > 0 {
+                let ptype: str = kid.sval;
+                refine_check_site(c, ptype, kid.kids[0]);
+            }
+            c = refine_bind(c, kid.name, kid.sval, false, 0);
+        }
+        i = i + 1;
+    }
+    if len(n.kids) > 0 {
+        let body: Node = n.kids[len(n.kids) - 1];
+        if body.kind == 9 {
+            c = refine_walk(c, body);
+        }
+    }
+    c = refine_truncate(c, mark);
+    c.ret_type = outer_ret;
+    return c;
+}
+
+fn refine_walk(mut c0: RefineCtx, mut n: Node) -> RefineCtx {
+    let mut c: RefineCtx = c0;
+    if n.kind == 9 {
+        let mark: int = len(c.var_names);
+        c = refine_walk_kids(c, n);
+        return refine_truncate(c, mark);
+    }
+    if n.kind == 10 && len(n.kids) > 0 {
+        c = refine_walk(c, n.kids[0]);
+        let ann: str = n.sval;
+        refine_check_site(c, ann, n.kids[0]);
+        let v: RefineConst = refine_const(c, n.kids[0]);
+        return refine_bind(c, n.name, n.sval, !n.bval && v.has, v.val);
+    }
+    if n.kind == 11 && len(n.kids) > 0 {
+        c = refine_walk(c, n.kids[0]);
+        let idx: int = refine_lookup(c, n.name);
+        if idx >= 0 {
+            refine_check_site(c, c.var_types[idx], n.kids[0]);
+        }
+        return c;
+    }
+    if n.kind == 17 {
+        if len(n.kids) > 0 {
+            c = refine_walk(c, n.kids[0]);
+            refine_check_site(c, c.ret_type, n.kids[0]);
+        }
+        return c;
+    }
+    if n.kind == 35 {
+        let fi: int = alias_lookup_idx(c.fn_names, n.name);
+        if fi >= 0 {
+            let mut pnames: [str] = split(c.fn_pnames[fi], "~");
+            let mut ptypes: [str] = split(c.fn_ptypes[fi], "~");
+            if c.fn_pnames[fi] == "" {
+                pnames = [];
+                ptypes = [];
+            }
+            let variadic: int = c.fn_variadic[fi];
+            let mut pos: int = 0;
+            let mut i: int = 0;
+            while i < len(n.kids) {
+                let arg: Node = n.kids[i];
+                if arg.kind == 54 && len(arg.kids) > 0 {
+                    let mut j: int = 0;
+                    while j < len(pnames) {
+                        if pnames[j] == arg.name {
+                            refine_check_site(c, ptypes[j], arg.kids[0]);
+                        }
+                        j = j + 1;
+                    }
+                } else if arg.kind == 61 {
+                    // Pack spread: named v1 limit.
+                } else if variadic >= 0 && pos >= variadic {
+                    let elem: str = ptypes[variadic];
+                    if starts_with(elem, "[") && ends_with(elem, "]") {
+                        refine_check_site(c, substr(elem, 1, len(elem) - 2), arg);
+                    }
+                    pos = pos + 1;
+                } else if pos < len(ptypes) {
+                    refine_check_site(c, ptypes[pos], arg);
+                    pos = pos + 1;
+                } else {
+                    pos = pos + 1;
+                }
+                i = i + 1;
+            }
+        }
+        return refine_walk_kids(c, n);
+    }
+    if n.kind == 39 && len(n.kids) > 0 {
+        c = refine_walk(c, n.kids[0]);
+        let target: str = n.sval;
+        refine_check_site(c, target, n.kids[0]);
+        return c;
+    }
+    if n.kind == 47 || n.kind == 53 {
+        return refine_walk_fn(c, n);
+    }
+    if n.kind == 16 && len(n.kids) == 2 {
+        c = refine_walk(c, n.kids[0]);
+        let mark2: int = len(c.var_names);
+        c = refine_bind(c, n.name, "", false, 0);
+        c = refine_walk(c, n.kids[1]);
+        return refine_truncate(c, mark2);
+    }
+    if n.kind == 20 && len(n.kids) > 0 {
+        c = refine_walk(c, n.kids[0]);
+        let mut i2: int = 1;
+        while i2 < len(n.kids) {
+            let arm: Node = n.kids[i2];
+            let mark3: int = len(c.var_names);
+            if arm.label == "" && arm.sval != "" {
+                c = refine_bind(c, arm.sval, "", false, 0);
+            }
+            let mut j2: int = 1;
+            while j2 < len(arm.kids) {
+                let fp: Node = arm.kids[j2];
+                if fp.label == "binding" && fp.sval != "" {
+                    c = refine_bind(c, fp.sval, "", false, 0);
+                }
+                j2 = j2 + 1;
+            }
+            if len(arm.kids) > 0 {
+                c = refine_walk(c, arm.kids[0]);
+            }
+            c = refine_truncate(c, mark3);
+            i2 = i2 + 1;
+        }
+        return c;
+    }
+    if n.kind == 49 {
+        // Comptime-if: the discarded branch is never checked
+        // by the checker; refinement sites there are not
+        // checked either (named v1 limit, both compilers).
+        return c;
+    }
+    return refine_walk_kids(c, n);
+}
+
+fn refine_check_sites(mut prog: Node, names: [str], raw: [str], targets: [str], preds: [str], lines: [int], cols: [int]) {
+    let mut type_preds: [str] = [];
+    let mut any: bool = false;
+    let mut i: int = 0;
+    while i < len(names) {
+        let eff: str = refine_effective(names, raw, targets, preds, lines, cols, names[i], "");
+        if eff != "" {
+            any = true;
+        }
+        push(type_preds, eff);
+        i = i + 1;
+    }
+    if !any {
+        return;
+    }
+    let mut c: RefineCtx = RefineCtx { type_names: copy_str(names), type_preds: type_preds, fn_names: [], fn_pnames: [], fn_ptypes: [], fn_variadic: [], var_names: [], var_types: [], var_consts: [], var_has_const: [], ret_type: "void" };
+    // Direct-call table: top-level non-generic functions,
+    // first definition wins (mirror of Python).
+    i = 0;
+    while i < len(prog.kids) {
+        let d: Node = prog.kids[i];
+        if d.kind == 2 && alias_lookup_idx(c.fn_names, d.name) < 0 && len(split(d.name, "<")) == 1 {
+            let mut pnames: str = "";
+            let mut ptypes: str = "";
+            let mut variadic: int = 0 - 1;
+            let mut pidx: int = 0;
+            let mut j: int = 0;
+            while j < len(d.kids) {
+                let kid: Node = d.kids[j];
+                if kid.kind == 43 {
+                    if pidx > 0 {
+                        pnames = pnames + "~";
+                        ptypes = ptypes + "~";
+                    }
+                    pnames = pnames + kid.name;
+                    ptypes = ptypes + kid.sval;
+                    if kid.bval {
+                        variadic = pidx;
+                    }
+                    pidx = pidx + 1;
+                }
+                j = j + 1;
+            }
+            push(c.fn_names, d.name);
+            push(c.fn_pnames, pnames);
+            push(c.fn_ptypes, ptypes);
+            push(c.fn_variadic, variadic);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(prog.kids) {
+        let d2: Node = prog.kids[i];
+        if d2.kind == 2 {
+            c = refine_walk_fn(c, d2);
+        }
+        if d2.kind == 6 || d2.kind == 5 {
+            let mut j2: int = 0;
+            while j2 < len(d2.kids) {
+                if d2.kids[j2].kind == 2 {
+                    c = refine_walk_fn(c, d2.kids[j2]);
+                }
+                j2 = j2 + 1;
+            }
+        }
+        i = i + 1;
+    }
+}
+
 // Build the alias table from a program's AliasDefs (validating
 // with Python's messages) and return the program with every type
 // spelling expanded; the program is returned unchanged when it
@@ -11363,6 +11795,7 @@ fn expand_alias_node(mut n: Node, names: [str], targets: [str]) -> Node {
 fn expand_aliases_prog(mut prog: Node) -> Node {
     let mut names: [str] = [];
     let mut raw: [str] = [];
+    let mut preds: [str] = [];
     let mut lines: [int] = [];
     let mut cols: [int] = [];
     let mut i: int = 0;
@@ -11374,6 +11807,11 @@ fn expand_aliases_prog(mut prog: Node) -> Node {
             }
             push(names, d.name);
             push(raw, d.sval);
+            if len(d.kids) > 0 {
+                push(preds, d.kids[0].label);
+            } else {
+                push(preds, "");
+            }
             push(lines, d.line);
             push(cols, d.col);
         }
@@ -11435,6 +11873,9 @@ fn expand_aliases_prog(mut prog: Node) -> Node {
         push(targets, alias_resolve_target(names, raw, raw[m], names[m], lines[m], cols[m]));
         m = m + 1;
     }
+    // Refinement types v1: enforce predicates on constant
+    // values before the refined spellings expand to int.
+    refine_check_sites(prog, names, raw, targets, preds, lines, cols);
     // Every resolved target must name a real type.
     let mut v: int = 0;
     while v < len(names) {

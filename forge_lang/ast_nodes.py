@@ -467,6 +467,11 @@ class AliasDef:
     target: str  # a type spelling, e.g. "int", "[int]", "Stack<int>"
     line: int
     col: int
+    # Refinement types v1: `type Month = int where self >= 1 &&
+    # self <= 12;` carries [(op, bound), ...] here (None for a
+    # plain alias). The hosted parser encodes the same list in
+    # the AliasDef node's label as canonical predicate text.
+    refine: list | None = None
 
 
 @dataclass

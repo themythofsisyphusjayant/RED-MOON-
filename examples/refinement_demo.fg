@@ -1,0 +1,20 @@
+type Month = int where self >= 1 && self <= 12;
+
+type Quarter = Month where self <= 3;
+
+fn take(m: Month) -> Month {
+    return m;
+}
+
+fn first_q(q: Quarter = 1) -> int {
+    return q;
+}
+
+fn main() -> int {
+    let m: Month = 6;
+    let mut n: Month = 1;
+    n = 12;
+    let q: Quarter = 3;
+    println(take(m) + n + q + first_q());
+    return 0;
+}

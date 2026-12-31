@@ -1695,12 +1695,56 @@ class Parser:
         # type UserId = int;  type Scores = [int];  type IntBox = Box<int>;
         # Transparent: the name is a shorthand for the target type,
         # expanded by the checker before any other checking runs.
+        # Refinement types v1 add an optional predicate:
+        #   type Month = int where self >= 1 && self <= 12;
+        # `where`/`self` are contextual identifiers. The predicate
+        # is a conjunction of `self OP int-literal` comparisons;
+        # anything else is a named error, never a guess. Whether
+        # the target resolves to int is the checker's call (it
+        # knows the alias chains), mirroring the hosted parser.
         kw = self.expect_kw("type")
         name = self.expect_ident()
         self.expect_op("=")
         target = self.parse_type()
+        refine = None
+        if self._at_ident("where"):
+            self.next()
+            refine = []
+            while True:
+                if not self._at_ident("self"):
+                    t = self.peek()
+                    raise ForgeError(
+                        "refinement predicate must compare 'self' "
+                        "against an integer literal in v1 "
+                        "(self >= 1 && self <= 12)", t.line, t.col)
+                self.next()
+                t = self.peek()
+                if t.kind != "OP" or t.value not in (
+                        ">=", "<=", ">", "<", "==", "!="):
+                    raise ForgeError(
+                        "refinement predicate must compare 'self' "
+                        "against an integer literal in v1 "
+                        "(self >= 1 && self <= 12)", t.line, t.col)
+                op = self.next().value
+                neg = False
+                if self.at_op("-"):
+                    self.next()
+                    neg = True
+                t = self.peek()
+                if t.kind != "INT":
+                    raise ForgeError(
+                        "refinement predicate must compare 'self' "
+                        "against an integer literal in v1 "
+                        "(self >= 1 && self <= 12)", t.line, t.col)
+                self.next()
+                refine.append((op, -t.value if neg else t.value))
+                if self.at_op("&&"):
+                    self.next()
+                    continue
+                break
         self.expect_op(";")
-        return A.AliasDef(name.value, target, kw.line, kw.col)
+        return A.AliasDef(name.value, target, kw.line, kw.col,
+                          refine=refine)
 
     def parse_newtype(self):
         # newtype UserId = int;
