@@ -1,0 +1,399 @@
+// Invariants v1: struct invariant clauses, checked at
+// construction and after field/index mutation, blame at the
+// site that breaks it, usable as prover facts, --dump-contracts
+// struct lines, fast mode strips runtime residue, pure clauses
+// only, generic structs rejected in v1.
+//
+// Both compilers must agree: run output, emitted C, blame
+// messages, dump output, and rejection messages are pinned
+// byte-identically where the brief requires it.
+//
+// QASIDA_COMPILER is scrubbed in run() so a "hosted" run really
+// uses the hosted driver. Exits 0 only if every check passes.
+//
+// Converted from tests/test_invariants_v1.py (392 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_invariants_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_invariants_v1() -> bool {
+    return mt_run_bespoke21(
+        "invariants_v1", 4, "",
+        "struct Account {\n"
+        + "    balance: int;\n"
+        + "    cap: int;\n"
+        + "    invariant balance >= 0 && balance <= cap;\n"
+        + "}\n"
+        + "\n"
+        + "impl Account {\n"
+        + "    fn withdraw(a: Account, amount: int) -> Account {\n"
+        + "        let mut next: Account = a;\n"
+        + "        next.balance = a.balance - amount;\n"
+        + "        return next;\n"
+        + "    }\n"
+        + "}\n"
+        + "\n"
+        + "struct Outer {\n"
+        + "    inner: Account;\n"
+        + "    tag: int;\n"
+        + "    invariant tag >= 0;\n"
+        + "}\n"
+        + "\n"
+        + "struct Buf {\n"
+        + "    data: [int];\n"
+        + "    n: int;\n"
+        + "    invariant n > 0 && n <= len(data);\n"
+        + "}\n"
+        + "\n"
+        + "fn last(b: Buf) -> int {\n"
+        + "    return b.data[b.n - 1];\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    let mut acct: Account = Account { balance: 50, cap: 100 };\n"
+        + "    acct.balance = 70;\n"
+        + "    println(acct.balance);\n"
+        + "    let poorer: Account = acct.withdraw(20);\n"
+        + "    println(poorer.balance);\n"
+        + "    let mut outer: Outer = Outer { inner: acct, tag: 1 };\n"
+        + "    outer.inner.balance = 60;\n"
+        + "    println(outer.inner.balance);\n"
+        + "    outer.tag = 2;\n"
+        + "    println(outer.tag);\n"
+        + "    let mut buf: Buf = Buf { data: [4, 8, 15], n: 3 };\n"
+        + "    buf.data[0] = 5;\n"
+        + "    println(last(buf));\n"
+        + "    println(buf.data[0]);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "70\n"
+        + "50\n"
+        + "60\n"
+        + "2\n"
+        + "15\n"
+        + "5\n",
+        [
+            "fatal\tconstruction breaks invariant",
+            "fatal\tfield assignment breaks invariant",
+            "fatal\tmutating method breaks invariant",
+            "fatal\tnested container breaks invariant",
+            "fatal\tindex assignment breaks invariant",
+            "fatal\tself-referential field assignment breaks invariant",
+            "fatal\tclause fault is invariant failure",
+            "error\timpure invariant call",
+            "error\tduplicate invariant",
+            "error\tfield after invariant",
+            "error\tgeneric struct invariant",
+            "error\tinvariant not bool",
+            "error\tresult in invariant",
+            "error\tinvariant on fn",
+            "error\tunknown field in invariant"
+        ],
+        [
+            "struct Account {\n"
+            + "    balance: int;\n"
+            + "    cap: int;\n"
+            + "    invariant balance >= 0 && balance <= cap;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let a: Account = Account { balance: 0 - 1, cap: 100 };\n"
+            + "    println(a.balance);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Account {\n"
+            + "    balance: int;\n"
+            + "    cap: int;\n"
+            + "    invariant balance >= 0 && balance <= cap;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut a: Account = Account { balance: 50, cap: 100 };\n"
+            + "    a.balance = 0 - 5;\n"
+            + "    println(a.balance);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Account {\n"
+            + "    balance: int;\n"
+            + "    cap: int;\n"
+            + "    invariant balance >= 0 && balance <= cap;\n"
+            + "}\n"
+            + "impl Account {\n"
+            + "    fn withdraw(a: Account, amount: int) -> Account {\n"
+            + "        let mut next: Account = a;\n"
+            + "        next.balance = a.balance - amount;\n"
+            + "        return next;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let a: Account = Account { balance: 50, cap: 100 };\n"
+            + "    let b: Account = a.withdraw(60);\n"
+            + "    println(b.balance);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Account {\n"
+            + "    balance: int;\n"
+            + "    cap: int;\n"
+            + "    invariant balance >= 0 && balance <= cap;\n"
+            + "}\n"
+            + "struct Outer {\n"
+            + "    inner: Account;\n"
+            + "    tag: int;\n"
+            + "    invariant tag >= 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut o: Outer = Outer { inner: Account { balance: 50, cap: 100 }, tag: 1 };\n"
+            + "    o.inner.balance = 0 - 1;\n"
+            + "    println(o.inner.balance);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Arr {\n"
+            + "    items: [int];\n"
+            + "    invariant items[0] >= 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut a: Arr = Arr { items: [1, 2] };\n"
+            + "    a.items[0] = 0 - 1;\n"
+            + "    println(a.items[0]);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Account {\n"
+            + "    balance: int;\n"
+            + "    cap: int;\n"
+            + "    invariant balance >= 0 && balance <= cap;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut a: Account = Account { balance: 50, cap: 100 };\n"
+            + "    a.balance = a.balance - 60;\n"
+            + "    println(a.balance);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Arr {\n"
+            + "    items: [int];\n"
+            + "    invariant items[1] > 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let a: Arr = Arr { items: [1] };\n"
+            + "    println(a.items[0]);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn helper(x: int) -> int { return x; }\n"
+            + "struct S {\n"
+            + "    v: int;\n"
+            + "    invariant helper(v) > 0;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "struct S {\n"
+            + "    v: int;\n"
+            + "    invariant v > 0;\n"
+            + "    invariant v < 10;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "struct S {\n"
+            + "    v: int;\n"
+            + "    invariant v > 0;\n"
+            + "    w: int;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "struct Box<T> {\n"
+            + "    v: T;\n"
+            + "    invariant true;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "struct S {\n"
+            + "    v: int;\n"
+            + "    invariant v;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "struct S {\n"
+            + "    v: int;\n"
+            + "    invariant result > 0;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f(x: int) -> int\n"
+            + "    invariant x > 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "struct S {\n"
+            + "    v: int;\n"
+            + "    invariant w > 0;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n"
+        ],
+        [
+            "contract failed: invariant of Account broken (balance >= 0 && balance <= cap) at prog.fg:",
+            "contract failed: invariant of Account broken (balance >= 0 && balance <= cap) at prog.fg:",
+            "contract failed: invariant of Account broken (balance >= 0 && balance <= cap) at prog.fg:",
+            "contract failed: invariant of Account broken (balance >= 0 && balance <= cap) at prog.fg:",
+            "contract failed: invariant of Arr broken (items[0] >= 0) at prog.fg:",
+            "contract failed: invariant of Account broken (balance >= 0 && balance <= cap) at prog.fg:",
+            "contract failed: invariant of Arr broken (items[1] > 0) at prog.fg:",
+            "invariant expression must be pure in v1",
+            "duplicate invariant clause in v1 (join conditions with &&)",
+            "struct fields must come before the invariant clause",
+            "invariants are not supported on generic structs in v1 (struct 'Box')",
+            "invariant clause of 'S' must be bool, got int",
+            "'result' is not available in an invariant clause",
+            "invariant clauses belong inside a struct declaration, after its fields",
+            "w"
+        ],
+        "struct Account {\n"
+        + "    balance: int;\n"
+        + "    cap: int;\n"
+        + "    invariant balance >= 0 && balance <= cap;\n"
+        + "}\n"
+        + "fn make(balance: int, cap: int) -> Account {\n"
+        + "    return Account { balance: balance, cap: cap };\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let mut a: Account = Account { balance: 50, cap: 100 };\n"
+        + "    a.balance = 70;\n"
+        + "    let b: Account = make(10, 20);\n"
+        + "    println(a.balance + b.balance);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|struct Account invariant: PROVED at 1 sites, RUNTIME at 2\n"
+        + "|MTSEP|struct Pos {\n"
+        + "    v: int;\n"
+        + "    invariant v >= 0;\n"
+        + "}\n"
+        + "struct Buf {\n"
+        + "    data: [int];\n"
+        + "    n: int;\n"
+        + "    invariant n > 0 && n <= len(data);\n"
+        + "}\n"
+        + "fn last(b: Buf) -> int {\n"
+        + "    return b.data[b.n - 1];\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let mut p: Pos = Pos { v: 3 };\n"
+        + "    p.v = 5;\n"
+        + "    let buf: Buf = Buf { data: [4, 8, 15], n: 3 };\n"
+        + "    println(p.v + last(buf));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|struct Pos {\n"
+        + "    v: int;\n"
+        + "    invariant v >= 0;\n"
+        + "}\n"
+        + "fn make(x: int) -> Pos {\n"
+        + "    return Pos { v: x };\n"
+        + "}\n"
+        + "fn make_lit() -> Pos {\n"
+        + "    return Pos { v: 3 };\n"
+        + "}\n"
+        + "fn get(p: Pos) -> int {\n"
+        + "    return p.v;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    println(get(make_lit()));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn make: unconfined (inferred)\n"
+        + "fn make_lit: total (inferred)\n"
+        + "fn get: total (inferred)\n"
+        + "fn main: never_panics (inferred)\n"
+        + "|MTSEP|struct Account {\n"
+        + "    balance: int;\n"
+        + "    cap: int;\n"
+        + "    invariant balance >= 0 && balance <= cap;\n"
+        + "}\n"
+        + "fn make(x: int) -> int {\n"
+        + "    let a: Account = Account { balance: x, cap: 100 };\n"
+        + "    return a.balance;\n"
+        + "}\n"
+        + "|MTSEP|import \"result.fg\";\n"
+        + "import \"invariant_lib.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let r: Result<int, str> = try_call(make, 0 - 1);\n"
+        + "    println(r.ok);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|contract failed: invariant of Account broken|MTSEP|struct Account {\n"
+        + "    balance: int;\n"
+        + "    cap: int;\n"
+        + "    invariant balance >= 0 && balance <= cap;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let a: Account = Account { balance: 0 - 1, cap: 100 };\n"
+        + "    println(a.balance);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|-1\n"
+        + "|MTSEP|__forge_inv|MTSEP|invariant of Account|MTSEP|struct Account {\n"
+        + "    balance: int;\n"
+        + "    cap: int;\n"
+        + "    invariant balance >= 0 && balance <= cap;\n"
+        + "}\n"
+        + "\n"
+        + "impl Account {\n"
+        + "    fn withdraw(a: Account, amount: int) -> Account {\n"
+        + "        let mut next: Account = a;\n"
+        + "        next.balance = a.balance - amount;\n"
+        + "        return next;\n"
+        + "    }\n"
+        + "}\n"
+        + "\n"
+        + "struct Outer {\n"
+        + "    inner: Account;\n"
+        + "    tag: int;\n"
+        + "    invariant tag >= 0;\n"
+        + "}\n"
+        + "\n"
+        + "struct Buf {\n"
+        + "    data: [int];\n"
+        + "    n: int;\n"
+        + "    invariant n > 0 && n <= len(data);\n"
+        + "}\n"
+        + "\n"
+        + "fn last(b: Buf) -> int {\n"
+        + "    return b.data[b.n - 1];\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    let mut acct: Account = Account { balance: 50, cap: 100 };\n"
+        + "    acct.balance = 70;\n"
+        + "    println(acct.balance);\n"
+        + "    let poorer: Account = acct.withdraw(20);\n"
+        + "    println(poorer.balance);\n"
+        + "    let mut outer: Outer = Outer { inner: acct, tag: 1 };\n"
+        + "    outer.inner.balance = 60;\n"
+        + "    println(outer.inner.balance);\n"
+        + "    outer.tag = 2;\n"
+        + "    println(outer.tag);\n"
+        + "    let mut buf: Buf = Buf { data: [4, 8, 15], n: 3 };\n"
+        + "    buf.data[0] = 5;\n"
+        + "    println(last(buf));\n"
+        + "    println(buf.data[0]);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|invariants|MTSEP|struct Pos {\n"
+        + "    v: int;\n"
+        + "    invariant v >= 0;\n"
+        + "}\n"
+        + "fn make(x: int) -> Pos {\n"
+        + "    return Pos { v: x };\n"
+        + "}\n"
+        + "fn main() -> int { return make(1).v; }\n"
+        + "|MTSEP|invariant of Pos|MTSEP|examples/invariants_demo.fg|MTSEP|struct Pos {\n"
+        + "    v: int;\n"
+        + "    invariant v >= 0;\n"
+        + "}\n"
+        + "fn make(x: int) -> Pos {\n"
+        + "    return Pos { v: x };\n"
+        + "}\n"
+        + "fn main() -> int { println(make(0 - 1).v); return 0; }\n"
+        + "|MTSEP|(v >= 0)|MTSEP|(v >= 1)|MTSEP|cache serves new invariant after edit");
+}
+
+fn main() -> int {
+    if test_invariants_v1() { return 0; }
+    return 1;
+}

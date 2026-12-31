@@ -1,0 +1,320 @@
+// Old/new v1: old(expr) in ensures snapshots expr's entry
+// value, checked against result at every return.
+//
+// Snapshot semantics pinned here: value copy of a snapshot-safe
+// type (scalars, structs/tuples/enums of scalars) taken at
+// entry after the requires check; a fault while snapshotting
+// is the ensures contract failure. Array/str-bearing shapes
+// are named rejections — a shallow copy would alias mutable
+// state (element mutation through an alias is visible, probed
+// 21 Dec 2026), so old(len(xs)) / old(xs[i]) / old(s.field)
+// are the spellings. Fast mode strips snapshots with the rest
+// of the contract residue. Both compilers must agree on run
+// output, emitted C, blame, dump output and rejections.
+//
+// QASIDA_COMPILER is scrubbed in run() so a "hosted" run really
+// uses the hosted driver. Exits 0 only if every check passes.
+//
+// Converted from tests/test_oldnew_v1.py (418 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_oldnew_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_oldnew_v1() -> bool {
+    return mt_run_bespoke21(
+        "oldnew_v1", 6, "",
+        "struct Account {\n"
+        + "    balance: int;\n"
+        + "    cap: int;\n"
+        + "    invariant balance >= 0 && balance <= cap;\n"
+        + "}\n"
+        + "\n"
+        + "fn deposit(a: Account, amount: int) -> Account\n"
+        + "    requires amount >= 0 && a.balance + amount <= a.cap\n"
+        + "    ensures result.balance == old(a.balance) + amount && result.cap == old(a).cap\n"
+        + "{\n"
+        + "    return Account { balance: a.balance + amount, cap: a.cap };\n"
+        + "}\n"
+        + "\n"
+        + "fn grow(mut xs: [int], v: int) -> int\n"
+        + "    ensures result == old(len(xs)) + 1\n"
+        + "{\n"
+        + "    push(xs, v);\n"
+        + "    return len(xs);\n"
+        + "}\n"
+        + "\n"
+        + "fn bump_first(mut xs: [int]) -> int\n"
+        + "    requires len(xs) > 0\n"
+        + "    ensures result == old(xs[0]) + 1\n"
+        + "{\n"
+        + "    xs[0] = xs[0] + 1;\n"
+        + "    return xs[0];\n"
+        + "}\n"
+        + "\n"
+        + "fn inc(x: int) -> int\n"
+        + "    requires x >= 0 && x < 100\n"
+        + "    ensures result == old(x) + 1\n"
+        + "    effect total\n"
+        + "{\n"
+        + "    return x + 1;\n"
+        + "}\n"
+        + "\n"
+        + "enum Sig { Pos, Neg }\n"
+        + "\n"
+        + "fn flip(p: (int, int)) -> (int, int)\n"
+        + "    ensures result.0 == old(p).1 && result.1 == old(p).0\n"
+        + "{\n"
+        + "    return (p.1, p.0);\n"
+        + "}\n"
+        + "\n"
+        + "fn keep(s: Sig) -> Sig\n"
+        + "    ensures result == old(s)\n"
+        + "{\n"
+        + "    return s;\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    let acct: Account = Account { balance: 50, cap: 100 };\n"
+        + "    let richer: Account = deposit(acct, 20);\n"
+        + "    println(richer.balance);\n"
+        + "    println(richer.cap);\n"
+        + "    let xs: [int] = [10, 20, 30];\n"
+        + "    println(grow(xs, 40));\n"
+        + "    println(len(xs));\n"
+        + "    println(bump_first(xs));\n"
+        + "    println(xs[0]);\n"
+        + "    println(inc(41));\n"
+        + "    let q: (int, int) = flip((3, 7));\n"
+        + "    println(q.0);\n"
+        + "    println(q.1);\n"
+        + "    match keep(Pos()) {\n"
+        + "        Pos => { println(1); }\n"
+        + "        Neg => { println(0); }\n"
+        + "    }\n"
+        + "    return 0;\n"
+        + "}\n",
+        "70\n"
+        + "100\n"
+        + "4\n"
+        + "4\n"
+        + "11\n"
+        + "11\n"
+        + "42\n"
+        + "7\n"
+        + "3\n"
+        + "1\n",
+        [
+            "fatal\tcallee broke ensures against old",
+            "fatal\tsnapshot fault is ensures failure",
+            "fatal\talias mutation does not move the snapshot (broken promise caught)",
+            "error\told in requires",
+            "error\told in body",
+            "error\told(result)",
+            "error\tnested old",
+            "error\told arity",
+            "error\told of impure expr",
+            "error\told of array",
+            "error\told of str",
+            "error\told of struct containing array",
+            "error\told in invariant",
+            "error\tfn named old",
+            "error\told of generic parameter"
+        ],
+        [
+            "fn f(x: int) -> int\n"
+            + "    ensures result == old(x) + 1\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { println(f(1)); return 0; }\n",
+            "fn f(xs: [int], i: int) -> int\n"
+            + "    ensures result == old(xs[i])\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int { let xs: [int] = [1]; println(f(xs, 5)); return 0; }\n",
+            "fn f(mut xs: [int]) -> int\n"
+            + "    requires len(xs) > 0\n"
+            + "    ensures result == old(xs[0])\n"
+            + "{\n"
+            + "    let mut ys: [int] = xs;\n"
+            + "    ys[0] = 99;\n"
+            + "    return xs[0];\n"
+            + "}\n"
+            + "fn main() -> int { let xs: [int] = [1]; println(f(xs)); return 0; }\n",
+            "fn f(x: int) -> int\n"
+            + "    requires old(x) > 0\n"
+            + "{ return x; }\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int { return old(x); }\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    ensures result == old(result)\n"
+            + "{ return x; }\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    ensures result == old(old(x))\n"
+            + "{ return x; }\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    ensures result == old(x, x)\n"
+            + "{ return x; }\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn helper(x: int) -> int { return x; }\n"
+            + "fn f(x: int) -> int\n"
+            + "    ensures result == old(helper(x))\n"
+            + "{ return x; }\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(xs: [int]) -> int\n"
+            + "    ensures result == len(old(xs))\n"
+            + "{ return len(xs); }\n"
+            + "fn main() -> int { return f([1]); }\n",
+            "fn f(s: str) -> int\n"
+            + "    ensures result == len(old(s))\n"
+            + "{ return len(s); }\n"
+            + "fn main() -> int { return f(\"a\"); }\n",
+            "struct B { items: [int]; }\n"
+            + "fn f(b: B) -> int\n"
+            + "    ensures result == old(b).items[0]\n"
+            + "{ return 1; }\n"
+            + "fn main() -> int { return 0; }\n",
+            "struct B { n: int; invariant old(n) >= 0; }\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn old(x: int) -> int { return x; }\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f<T>(x: T) -> int\n"
+            + "    ensures result == old(x)\n"
+            + "{ return 1; }\n"
+            + "fn main() -> int { return f(1); }\n"
+        ],
+        [
+            "contract failed: f broke its ensures (result == old(x) + 1)",
+            "contract failed: f broke its ensures (result == old(xs[i]))",
+            "contract failed: f broke its ensures (result == old(xs[0]))",
+            "'old()' is only available in an ensures clause",
+            "'old()' is only available in an ensures clause",
+            "old(result) is not supported in v1",
+            "nested old() is not supported in v1",
+            "old() takes exactly one argument",
+            "contract expression must be pure in v1",
+            "old() cannot snapshot a value of type readonly [int] in v1",
+            "old() cannot snapshot a value of type str in v1",
+            "old() cannot snapshot a value of type readonly B in v1",
+            "'old()' is not available in an invariant clause",
+            "'old' is reserved for ensures snapshots",
+            "old() cannot snapshot a value of type T in v1"
+        ],
+        "fn inc(x: int) -> int\n"
+        + "    ensures result == old(x) + 1\n"
+        + "{\n"
+        + "    return x + 1;\n"
+        + "}\n"
+        + "fn grow(mut xs: [int]) -> int\n"
+        + "    ensures result == old(len(xs)) + 1\n"
+        + "{\n"
+        + "    push(xs, 9);\n"
+        + "    return len(xs);\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [1, 2];\n"
+        + "    println(inc(1));\n"
+        + "    println(grow(xs));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn inc ensures: PROVED at 1 return sites, RUNTIME at 0\n"
+        + "fn grow ensures: PROVED at 0 return sites, RUNTIME at 1\n"
+        + "|MTSEP|fn sneaky(mut xs: [int]) -> int\n"
+        + "    requires len(xs) > 0\n"
+        + "    ensures result == old(xs[0])\n"
+        + "{\n"
+        + "    let mut ys: [int] = xs;\n"
+        + "    ys[0] = 99;\n"
+        + "    return 1;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [1, 2, 3];\n"
+        + "    println(sneaky(xs));\n"
+        + "    println(xs[0]);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn inc(x: int) -> int\n"
+        + "    requires x >= 0 && x < 100\n"
+        + "    ensures result == old(x) + 1\n"
+        + "    effect total\n"
+        + "{\n"
+        + "    return x + 1;\n"
+        + "}\n"
+        + "fn first(xs: [int]) -> int\n"
+        + "    ensures result >= 0 || result < 0\n"
+        + "{\n"
+        + "    return xs[0];\n"
+        + "}\n"
+        + "fn main() -> int { println(inc(1)); return 0; }\n"
+        + "|MTSEP|fn f(x: int) -> int\n"
+        + "    ensures result == old(x) + 1\n"
+        + "{\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn main() -> int { println(f(1)); return 0; }\n"
+        + "|MTSEP|1\n"
+        + "|MTSEP|__forge_old|MTSEP|broke its ensures|MTSEP|fn inc(x: int) -> int\n"
+        + "    ensures result == old(x) + 1\n"
+        + "{\n"
+        + "    return x + 1;\n"
+        + "}\n"
+        + "fn grow(mut xs: [int]) -> int\n"
+        + "    ensures result == old(len(xs)) + 1\n"
+        + "{\n"
+        + "    push(xs, 9);\n"
+        + "    return len(xs);\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [1, 2];\n"
+        + "    println(inc(1));\n"
+        + "    println(grow(xs));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|contracts|MTSEP|fn f(x: int) -> int\n"
+        + "    ensures result == old(x) + 1\n"
+        + "{\n"
+        + "    return x + 1;\n"
+        + "}\n"
+        + "fn main() -> int { return f(1); }\n"
+        + "|MTSEP|__forge_old_0|MTSEP|import \"bisect.fg\";\n"
+        + "import \"counter.fg\";\n"
+        + "import \"decimal.fg\";\n"
+        + "import \"slice.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [1, 3, 5];\n"
+        + "    let ins: [int] = bi_insort_int(xs, 4);\n"
+        + "    println(len(ins));\n"
+        + "    println(ins[2]);\n"
+        + "    let c: Counter = counter_inc(counter_new(), 7);\n"
+        + "    println(len(c.keys));\n"
+        + "    println(dec_abs(0 - 42));\n"
+        + "    let s: Slice = slice_of([9, 8, 7], 1, 2);\n"
+        + "    let s2: Slice = slice_set(s, 0, 6);\n"
+        + "    println(s2.len);\n"
+        + "    println(slice_get(s2, 0));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|examples/oldnew_demo.fg|MTSEP|fn f(x: int) -> int\n"
+        + "    ensures result == old(x) + 1\n"
+        + "{\n"
+        + "    return x + 1;\n"
+        + "}\n"
+        + "fn main() -> int { println(f(1)); return 0; }\n"
+        + "|MTSEP|old(x) + 1|MTSEP|old(x) + 2|MTSEP|cache serves new clause after edit");
+}
+
+fn main() -> int {
+    if test_oldnew_v1() { return 0; }
+    return 1;
+}

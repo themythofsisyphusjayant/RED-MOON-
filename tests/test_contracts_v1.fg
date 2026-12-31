@@ -1,0 +1,368 @@
+// Contracts v1: requires/ensures clauses between return type
+// and body, result in ensures, blame-correct forge_fail, tiny
+// interval prover with elision, --dump-contracts, fast mode
+// strips runtime residue, pure clauses only, top-level fns only.
+//
+// Both compilers must agree: run output, emitted C, blame
+// messages, dump output, and rejection messages are pinned
+// byte-identically where the brief requires it.
+//
+// QASIDA_COMPILER is scrubbed in run() so a "hosted" run really
+// uses the hosted driver. Exits 0 only if every check passes.
+//
+// Converted from tests/test_contracts_v1.py (420 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_contracts_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_contracts_v1() -> bool {
+    return mt_run_bespoke21(
+        "contracts_v1", 5, "",
+        "import \"result.fg\";\n"
+        + "\n"
+        + "fn at(xs: [int], i: int) -> int\n"
+        + "    requires i >= 0 && i < len(xs)\n"
+        + "    ensures result == xs[i]\n"
+        + "{\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "\n"
+        + "fn get_or(xs: [int], i: int, fallback: int) -> int\n"
+        + "    requires i >= 0\n"
+        + "{\n"
+        + "    if i < len(xs) {\n"
+        + "        return at(xs, i);\n"
+        + "    }\n"
+        + "    return fallback;\n"
+        + "}\n"
+        + "\n"
+        + "fn first<T>(xs: [T]) -> T\n"
+        + "    requires len(xs) > 0\n"
+        + "{\n"
+        + "    return xs[0];\n"
+        + "}\n"
+        + "\n"
+        + "fn safe_div(a: int, b: int) -> Result<int, str>\n"
+        + "    ensures result.ok == (b != 0)\n"
+        + "{\n"
+        + "    if b == 0 {\n"
+        + "        return Result { ok: false, value: 0, error: \"division by zero\" };\n"
+        + "    }\n"
+        + "    return Result { ok: true, value: a / b, error: \"\" };\n"
+        + "}\n"
+        + "\n"
+        + "fn with_default(x: int = 5) -> int\n"
+        + "    requires x > 0\n"
+        + "{\n"
+        + "    return x;\n"
+        + "}\n"
+        + "\n"
+        + "fn variadic_sum(first: int, rest: ...int) -> int\n"
+        + "    requires first > 0\n"
+        + "{\n"
+        + "    let mut total: int = first;\n"
+        + "    let mut i: int = 0;\n"
+        + "    while i < len(rest) {\n"
+        + "        total = total + rest[i];\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return total;\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [10, 20, 30];\n"
+        + "    println(at(xs, 1));\n"
+        + "    println(get_or(xs, 2, 0 - 1));\n"
+        + "    println(get_or(xs, 9, 0 - 1));\n"
+        + "    println(first(xs));\n"
+        + "    let ys: [int] = [30, 40];\n"
+        + "    println(first(ys));\n"
+        + "    let r: Result<int, str> = safe_div(17, 5);\n"
+        + "    println(r.ok);\n"
+        + "    println(r.value);\n"
+        + "    println(with_default());\n"
+        + "    println(with_default(x: 7));\n"
+        + "    println(variadic_sum(1, 2, 3));\n"
+        + "    return 0;\n"
+        + "}\n",
+        "20\n"
+        + "30\n"
+        + "-1\n"
+        + "10\n"
+        + "30\n"
+        + "true\n"
+        + "3\n"
+        + "5\n"
+        + "7\n"
+        + "6\n",
+        [
+            "fatal\tcaller broke requires",
+            "fatal\tcallee broke ensures",
+            "fatal\tcontract expression fault is contract failure",
+            "error\timpure contract call",
+            "error\tensures on void",
+            "error\tresult in requires",
+            "error\tresult in body",
+            "error\tduplicate clause",
+            "error\tclause order",
+            "error\tinvariant on fn",
+            "error\tlambda contract",
+            "error\tnested contract",
+            "error\textern contract",
+            "error\tdefault violates requires",
+            "error\tclause not bool",
+            "error\tgeneric ensures equality over T"
+        ],
+        [
+            "fn at(xs: [int], i: int) -> int\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let xs: [int] = [10, 20, 30];\n"
+            + "    println(at(xs, 5));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn bad(x: int) -> int\n"
+            + "    ensures result > x\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    println(bad(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn f(xs: [int], i: int) -> int\n"
+            + "    requires xs[i] > 0\n"
+            + "{\n"
+            + "    return xs[0];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let xs: [int] = [10];\n"
+            + "    println(f(xs, 5));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn helper(x: int) -> int { return x; }\n"
+            + "fn f(x: int) -> int\n"
+            + "    requires helper(x) > 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> void\n"
+            + "    ensures x > 0\n"
+            + "{\n"
+            + "    println(x);\n"
+            + "}\n"
+            + "fn main() -> int { f(1); return 0; }\n",
+            "fn f(x: int) -> int\n"
+            + "    requires result > 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    ensures result > 0\n"
+            + "{\n"
+            + "    return result;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    requires x > 0\n"
+            + "    requires x < 10\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    ensures result > 0\n"
+            + "    requires x > 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    invariant x > 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn main() -> int {\n"
+            + "    let g = fn (x: int) -> int requires x > 0 { return x; };\n"
+            + "    return g(1);\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    fn inner(x: int) -> int\n"
+            + "        requires x > 0\n"
+            + "    {\n"
+            + "        return x;\n"
+            + "    }\n"
+            + "    return inner(1);\n"
+            + "}\n",
+            "extern fn puts(s: str) -> int\n"
+            + "    requires len(s) > 0;\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f(x: int = -1) -> int\n"
+            + "    requires x > 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(); }\n",
+            "fn f(x: int) -> int\n"
+            + "    requires x\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn first<T>(xs: [T]) -> T\n"
+            + "    ensures result == xs[0]\n"
+            + "{\n"
+            + "    return xs[0];\n"
+            + "}\n"
+            + "fn main() -> int { return first([1]); }\n"
+        ],
+        [
+            "contract failed: caller broke requires of at (i >= 0 && i < len(xs)) at prog.fg:",
+            "contract failed: bad broke its ensures (result > x)",
+            "contract failed: caller broke requires of f (xs[i] > 0) at prog.fg:",
+            "contract expression must be pure in v1",
+            "ensures clause on void function 'f'",
+            "'result' is only available in an ensures clause",
+            "'result' is only available in an ensures clause (rename the variable in the function body)",
+            "duplicate requires clause in v1",
+            "requires must come before ensures",
+            "invariant clauses belong inside a struct declaration, after its fields",
+            "contracts are not supported in lambdas in v1",
+            "contracts are not supported in nested functions in v1",
+            "contracts are not supported in extern functions in v1",
+            "default argument violates requires of 'f' (x > 0); counterexample: x = -1",
+            "requires clause of 'f' must be bool, got int",
+            "operator '==' needs matching int, float, bool, str or enum operands, got T and T"
+        ],
+        "fn at(xs: [int], i: int) -> int\n"
+        + "    requires i >= 0 && i < len(xs)\n"
+        + "    ensures result == xs[i]\n"
+        + "{\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "fn get_or(xs: [int], i: int, fallback: int) -> int\n"
+        + "    requires i >= 0\n"
+        + "{\n"
+        + "    if i < len(xs) {\n"
+        + "        return at(xs, i);\n"
+        + "    }\n"
+        + "    return fallback;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [10, 20, 30];\n"
+        + "    println(at(xs, 1));\n"
+        + "    println(get_or(xs, 2, 0 - 1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn at requires: PROVED at 2 call sites, RUNTIME at 0\n"
+        + "fn at ensures: PROVED at 1 return sites, RUNTIME at 0\n"
+        + "fn get_or requires: PROVED at 1 call sites, RUNTIME at 0\n"
+        + "|MTSEP|fn at(xs: [int], i: int) -> int\n"
+        + "    requires i >= 0 && i < len(xs)\n"
+        + "{\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "fn div_by(a: int, b: int) -> int\n"
+        + "    requires b > 1\n"
+        + "{\n"
+        + "    return a / b;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [10, 20, 30];\n"
+        + "    println(at(xs, 1));\n"
+        + "    println(div_by(17, 5));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn first<T>(xs: [T]) -> T\n"
+        + "    requires len(xs) > 0\n"
+        + "{\n"
+        + "    return xs[0];\n"
+        + "}\n"
+        + "fn head_or(xs: [int]) -> int {\n"
+        + "    if len(xs) > 0 {\n"
+        + "        return first(xs);\n"
+        + "    }\n"
+        + "    return 0 - 1;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let ys: [int] = [30, 40];\n"
+        + "    println(first(ys));\n"
+        + "    println(head_or(ys));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn first requires: PROVED at 2 call sites, RUNTIME at 0\n"
+        + "|MTSEP|fn g(x: int) -> int\n"
+        + "    requires x > 0\n"
+        + "{\n"
+        + "    return x;\n"
+        + "}\n"
+        + "|MTSEP|import \"result.fg\";\n"
+        + "import \"contract_lib.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let r: Result<int, str> = try_call(g, 0 - 1);\n"
+        + "    println(r.ok);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|contract failed: caller broke requires of g (x > 0) at indirect call|MTSEP|fn bad(x: int) -> int\n"
+        + "    ensures result > x\n"
+        + "{\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    println(bad(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|1\n"
+        + "|MTSEP|__forge_contract_site|MTSEP|broke its ensures|MTSEP|fn at(xs: [int], i: int) -> int\n"
+        + "    requires i >= 0 && i < len(xs)\n"
+        + "    ensures result == xs[i]\n"
+        + "{\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "fn get_or(xs: [int], i: int, fallback: int) -> int\n"
+        + "    requires i >= 0\n"
+        + "{\n"
+        + "    if i < len(xs) {\n"
+        + "        return at(xs, i);\n"
+        + "    }\n"
+        + "    return fallback;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [10, 20, 30];\n"
+        + "    println(at(xs, 1));\n"
+        + "    println(get_or(xs, 2, 0 - 1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|contracts|MTSEP|fn f(x: int) -> int\n"
+        + "    requires x > 0\n"
+        + "    ensures result > 0\n"
+        + "{\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn main() -> int { return f(1); }\n"
+        + "|MTSEP|FORGE_FAIL_CONTRACT|MTSEP|examples/contracts_demo.fg|MTSEP|fn f(x: int) -> int\n"
+        + "    requires x > 0\n"
+        + "{\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn main() -> int { println(f(0 - 1)); return 0; }\n"
+        + "|MTSEP|(x > 0)|MTSEP|(x > 1)|MTSEP|cache serves new clause after edit");
+}
+
+fn main() -> int {
+    if test_contracts_v1() { return 0; }
+    return 1;
+}

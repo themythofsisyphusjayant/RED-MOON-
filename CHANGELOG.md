@@ -9,6 +9,55 @@ without a major version bump (see docs/STABILITY.md).
 ## Unreleased
 
 - The next safe
+  infer/allocfail/traps/hw-string-fill/invariants/contracts/oldnew/eventloop
+  bespoke test files are now Qasida-only (batch 21):
+  8 more tests (infer_v1, empty-array inference
+  build/results, 2 rejections, fmt; allocfail_v1,
+  try_alloc demo, 8 OK and 5 reject cases, emitted
+  C, big32/wasm rejections, ASan; traps, big32
+  CSR/trap/halt or SKIP, checker and trap_handler
+  cases, native/wasm rejections, hosted control or
+  SKIP; hw_string_fill_v1, fill/reserve/char_at and
+  geometric append under --python, OK/trap/reject
+  cases, emitted-C fragments, ASan probe;
+  invariants_v1, struct invariants both compilers,
+  dump/elision/fatal/error/try_call/effects/fast/backend/freestanding/fmt/cache;
+  contracts_v1, requires/ensures both compilers,
+  dump/generic/elision/fatal/error/try_call/fast/backend/freestanding/fmt/cache;
+  oldnew_v1, old() snapshots both compilers,
+  aliasing/dump/effects/fatal/error/fast/backend/freestanding/stdlib/fmt/cache;
+  and eventloop_v1, demo and 16 OK cases both
+  compilers, backend cases, fmt demo and lib) move
+  from `tests/test_<name>.py` (2,564 Python lines,
+  deleted, no launcher) to `tests/test_<name>.fg`
+  data files (2,329 lines) run by the shared Qasida
+  harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`
+  gains `mt_run_bespoke21`, +680 lines). None of the
+  eight is named directly in CI. These are the next
+  safe files outside the compiler-core, safety,
+  performance, and effects-semantics test files, and
+  outside the files needing the external big32 model
+  unconditionally. Rechecked at this head and left
+  failing, not converted: counterexamples_v1 (3
+  checks). Left from earlier batches, not converted:
+  tour_snippets, wave2_steals, read_line,
+  library_day_20261222, errcode_v1, ai_formats_v1,
+  tool_cache, variadic_v1, extension_v1,
+  operator_overload_v1, blood_steals_v1,
+  struct_embedding_v1, top500_syntax, inline_asm_v1,
+  tailcall_v1, async_batch_v1, systems_batch_y_v1,
+  runtime_c_v1, crashdump_v1, stackusage_v1,
+  user_tests_speed_v1 and noheap_freestanding_v1
+  (failing Python originals); cow_v1 is left for its
+  safety/refcount slice. 289 checks with the big32
+  model absent (294 with it): the Python originals
+  all PASS at the base head, the converted tests
+  PASS run directly and through the selective runner
+  in 3 partitions (`ulimit -s 65536`). 84
+  `tests/test_*.py` files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+- The next safe
   never/defer/blood-steals-v2/peek-poke/bitwise/arg-order/freestanding/trycatch
   bespoke test files are now Qasida-only (batch 20):
   8 more tests (never_v1, never/bottom type

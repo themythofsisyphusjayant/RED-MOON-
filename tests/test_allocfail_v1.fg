@@ -1,0 +1,200 @@
+// Top-500 #36: allocation failure as a value (tests/test_allocfail_v1.fg).
+// `try_alloc(n)` returns Result<[int], str>: Ok with a zero-initialised
+// [int] array, or Err("out of memory") / Err("bad size") instead of the
+// fatal forge_fail. Native-only in v1: big32 and WASM reject it, and
+// freestanding mode rejects it (it needs the hosted calloc). The program
+// must import "result.fg" (the Result struct lives there); the checker
+// registers the Result<[int], str> instantiation so codegen emits it.
+//
+// Converted from tests/test_allocfail_v1.py (200 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_allocfail_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_allocfail_v1() -> bool {
+    return mt_run_bespoke21(
+        "allocfail_v1", 1, "",
+        "",
+        "true\n"
+        + "5\n"
+        + "0\n"
+        + "0\n"
+        + "false\n"
+        + "bad size\n"
+        + "true\n"
+        + "0\n"
+        + "false\n"
+        + "out of memory\n"
+        + "false\n"
+        + "out of memory\n"
+        + "true\n"
+        + "3\n",
+        [
+            "ok\tsuccess: 5 zeroes",
+            "ok\tbad size: Err, no crash",
+            "ok\tzero size: Ok empty",
+            "ok\thuge request: Err, no crash",
+            "ok\twrite and read back the allocated array",
+            "ok\t? propagation: Err reaches the caller",
+            "ok\t? propagation: Ok passes through",
+            "ok\tn evaluated once (side effect counted once)",
+            "reject\tno argument",
+            "reject\ttwo arguments",
+            "reject\tstr argument",
+            "reject\tfloat argument",
+            "reject\tmissing result.fg import"
+        ],
+        [
+            "import \"result.fg\";\n"
+            + "fn main() {\n"
+            + "  let r = try_alloc(5);\n"
+            + "  println(r.ok);\n"
+            + "  println(len(r.value));\n"
+            + "  println(r.value[0]);\n"
+            + "  println(r.value[4]);\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn main() {\n"
+            + "  let r = try_alloc(-1);\n"
+            + "  println(r.ok);\n"
+            + "  println(r.error);\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn main() {\n"
+            + "  let r = try_alloc(0);\n"
+            + "  println(r.ok);\n"
+            + "  println(len(r.value));\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn main() {\n"
+            + "  let r = try_alloc(1152921504606846976);\n"
+            + "  println(r.ok);\n"
+            + "  println(r.error);\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn main() {\n"
+            + "  let r = try_alloc(3);\n"
+            + "  let mut v = r.value;\n"
+            + "  v[0] = 7;\n"
+            + "  v[2] = 9;\n"
+            + "  println(v[0]);\n"
+            + "  println(v[1]);\n"
+            + "  println(v[2]);\n"
+            + "  println(r.value[0]);\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn alloc_or_fail(n: int) -> Result<[int], str> {\n"
+            + "  let v = try_alloc(n)?;\n"
+            + "  return Result { ok: true, value: v, error: \"\" };\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let p = alloc_or_fail(1152921504606846976);\n"
+            + "  println(p.ok);\n"
+            + "  println(p.error);\n"
+            + "  let q = alloc_or_fail(3);\n"
+            + "  println(q.ok);\n"
+            + "  println(len(q.value));\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn alloc_or_fail(n: int) -> Result<[int], str> {\n"
+            + "  let v = try_alloc(n)?;\n"
+            + "  return Result { ok: true, value: v, error: \"\" };\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "  let q = alloc_or_fail(2);\n"
+            + "  println(q.ok);\n"
+            + "  println(q.value[1]);\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn bump(x: int) -> int { return x + 1; }\n"
+            + "fn main() {\n"
+            + "  let mut c = 0;\n"
+            + "  c = bump(c);\n"
+            + "  let r = try_alloc(c + 2);\n"
+            + "  println(len(r.value));\n"
+            + "  println(c);\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn main() {\n"
+            + "  let r = try_alloc();\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn main() {\n"
+            + "  let r = try_alloc(1, 2);\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn main() {\n"
+            + "  let r = try_alloc(\"5\");\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn main() {\n"
+            + "  let r = try_alloc(1.5);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let r = try_alloc(5);\n"
+            + "}\n"
+        ],
+        [
+            "true\n"
+            + "5\n"
+            + "0\n"
+            + "0\n",
+            "false\n"
+            + "bad size\n",
+            "true\n"
+            + "0\n",
+            "false\n"
+            + "out of memory\n",
+            "7\n"
+            + "0\n"
+            + "9\n"
+            + "7\n",
+            "false\n"
+            + "out of memory\n"
+            + "true\n"
+            + "3\n",
+            "true\n"
+            + "0\n",
+            "3\n"
+            + "1\n",
+            "try_alloc() takes exactly one int argument",
+            "try_alloc() takes exactly one int argument",
+            "try_alloc() takes exactly one int argument",
+            "try_alloc() takes exactly one int argument",
+            "try_alloc() needs import \"result.fg\""
+        ],
+        "import \"result.fg\";\n"
+        + "fn main() {\n"
+        + "  let r = try_alloc(5);\n"
+        + "  println(r.ok);\n"
+        + "  println(len(r.value));\n"
+        + "  let mut v = r.value;\n"
+        + "  v[0] = 7;\n"
+        + "  println(v[0]);\n"
+        + "  let bad = try_alloc(-1);\n"
+        + "  println(bad.ok);\n"
+        + "  println(bad.error);\n"
+        + "  let z = try_alloc(0);\n"
+        + "  println(z.ok);\n"
+        + "  println(len(z.value));\n"
+        + "}\n"
+        + "|MTSEP|true\n"
+        + "5\n"
+        + "7\n"
+        + "false\n"
+        + "bad size\n"
+        + "true\n"
+        + "0\n");
+}
+
+fn main() -> int {
+    if test_allocfail_v1() { return 0; }
+    return 1;
+}

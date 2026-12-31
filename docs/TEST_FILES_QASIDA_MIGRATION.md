@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-20)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-21)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -2214,6 +2214,107 @@ in place on examples/trycatch_demo.fg as written;
 case programs, helper modules and fmt copies live in
 the scratch directory under tests/ where the
 originals used temp directories.
+
+## Batch 21
+
+The next safe
+infer/allocfail/traps/hw-string-fill/invariants/contracts/oldnew/eventloop
+bespoke test files are now Qasida-only: 8 more test
+files (2,564 Python lines) are deleted and replaced
+by `tests/test_<name>.fg` files (2,329 lines of
+data), run by the shared harness. No Python launcher
+remains for these tests, and no selective-runner
+change was needed (the harness is already a core
+file, so extending it invalidates cached selective
+passes as intended). 84 `tests/test_*.py` files
+remain.
+
+Converted: infer_v1 (empty-array element inference:
+program build, exact results, 2 rejection cases, fmt
+runs/idempotent); allocfail_v1 (try_alloc as a
+value: demo, 8 OK and 5 reject cases, emitted C
+calloc/Err strings, big32 and wasm named rejections,
+ASan run); traps (big32 CSR/trap/halt model run or
+the SKIP lines, 6 checker rejections, trap_handler
+arity, native and wasm rejections, hosted control or
+SKIP); hw_string_fill_v1 (fill/reserve/char_at and
+geometric append under --python: 11 OK, 4 trap and 7
+reject cases, 7 emitted-C fragments, ASan probe);
+invariants_v1 (struct invariants under both
+compilers: main run/emit byte-identical,
+dump-contracts struct lines, elision, 7 fatal and 8
+error cases, try_call, effects dump, fast mode,
+backend rejections, freestanding, fmt on the demo,
+cache stale probe); contracts_v1 (requires/ensures
+under both compilers: main run/emit byte-identical,
+dump-contracts, generic contracted callee, elision,
+3 fatal and 13 error cases, try_call, fast mode,
+backend rejections, freestanding, fmt on the demo,
+cache stale probe); oldnew_v1 (old() snapshots under
+both compilers: main run/emit byte-identical with
+snapshot temp, aliasing, dump-contracts, effects
+total, 3 fatal and 12 error cases, fast mode,
+backend rejections, freestanding, stdlib adoption,
+fmt on the demo, cache stale probe); and
+eventloop_v1 (demo and 16 OK cases under both
+compilers, 3 backend cases under both compilers, fmt
+on the demo in place, lib code lines fmt-neutral).
+None of the eight is named directly in
+`.github/workflows/ci.yml`. These are the next safe
+files outside the compiler-core, safety,
+performance, and effects-semantics test files, which
+are left for their own slices, and outside the files
+needing the external big32 model unconditionally
+(hex_literals, wrapping_v1, newtypes_v1,
+top500_batch1, aliases_v1, range_syntax_v1,
+labeled_break_v1, walrus_v1 and value_patterns_v1
+crash without it). Rechecked at this head and left
+failing, not converted: counterexamples_v1 (3
+checks: clause fault reports values, index atom not
+shown, hosted, python and byte-identical). Left from
+earlier batches, not converted: tour_snippets,
+wave2_steals, read_line, library_day_20261222,
+errcode_v1, ai_formats_v1, tool_cache, variadic_v1,
+extension_v1, operator_overload_v1, blood_steals_v1,
+struct_embedding_v1, top500_syntax, inline_asm_v1,
+tailcall_v1, async_batch_v1, systems_batch_y_v1,
+runtime_c_v1, crashdump_v1, stackusage_v1,
+user_tests_speed_v1 and noheap_freestanding_v1
+(failing Python originals); cow_v1 is left for its
+safety/refcount slice.
+
+The harness gains `mt_run_bespoke21` (+680 lines
+with its helpers), one mode per file shape,
+preserving each file's checks as written rather than
+strengthening them to a common template. Check
+names, order, compiler modes, timeouts (traps 60/120
+seconds, the contract family 180 seconds, eventloop
+300 seconds), environment scrubbing (the contract
+family scrubs QASIDA_COMPILER, hw_string_fill_v1
+sets ASAN_OPTIONS for its probe, the others inherit
+as written), failure counts, and the final ALL PASS
+/ ALL PASS (18 checks) / 43/43 PASS / failure(s)
+lines match the originals.
+
+289 checks across the batch with the big32 model
+absent (traps prints its two SKIP lines; 294 with
+the model present). Verified: the Python originals
+all PASS at the base head, all 8 converted tests
+PASS run directly as programs, and all 8 PASS
+through the selective runner (3 partitions, separate
+caches, `ulimit -s 65536` for the hosted compiler's
+recursion).
+
+Batch 21 limits, beyond the shared limits below: the
+traps big32 model runs through the model.py script
+as written, with the same SKIP lines when the model
+is absent; the eventloop fmt step still runs in
+place on examples/eventloop_demo.fg as written, and
+its lib fmt-neutral check compares non-blank,
+non-comment lines in Qasida; case programs, helper
+modules and fmt copies live in the scratch directory
+under tests/ where the originals used temp
+directories.
 
 ## Limits
 

@@ -1,0 +1,528 @@
+// Top-500 #80: single-threaded event loops (tests/test_eventloop_v1.fg).
+//
+// A Node-style loop shape for servers without threads, as a pure
+// library in forge_lang/stdlib/eventloop.fg: fn-value callbacks,
+// one-shot + repeating timers, run-until-empty/stop, re-entrant
+// posting from callbacks via a pre-allocated shared outbox (push on a
+// captured array copy-on-writes — probe p4 — so callbacks MUST use
+// el_post_now/el_post_at/el_post_every, never the value API).
+// el_tick(l, now_us) drives the loop on a caller-supplied virtual
+// clock (exact, deterministic); el_run(l) is the live driver on
+// clock_micros(). Callback return code: 0 = continue, 1 = stop the
+// loop. Due order in el_tick (ties in posting order); a repeating
+// timer fires at most once per tick and re-arms at due + interval.
+//
+// OK cases run under BOTH compilers via `forge.py run` with cwd=ROOT
+// (like test_loopelse_v1.py): the hosted binary resolves stdlib
+// imports relative to the repo root, so a temp cwd would break every
+// import. Backend cases assert NAMED build/check rejections (big32 and
+// WASM reject at build, not check — probe p8). fmt: the demo is
+// fmt-stable; the lib keeps its // header (fmt strips // comments),
+// so the lib check asserts all non-blank code lines are fmt-identical
+// (the one blank line after the header is the same delta fmt makes to
+// evloop.fg). Nothing is written to the tree.
+//
+// Converted from tests/test_eventloop_v1.py (528 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_eventloop_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_eventloop_v1() -> bool {
+    return mt_run_bespoke21(
+        "eventloop_v1", 7, "",
+        "import \"eventloop.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let buf: [int] = [0];\n"
+        + "    let c = fn() -> int {\n"
+        + "        buf[0] = buf[0] + 1;\n"
+        + "        return 0;\n"
+        + "    };\n"
+        + "    let mut l: EventLoop = el_new();\n"
+        + "    l = el_post(l, c);\n"
+        + "    l = el_tick(l, 1000);\n"
+        + "    println(buf[0]);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "1\n"
+        + "6\n"
+        + "3\n"
+        + "4\n"
+        + "2\n"
+        + "5\n"
+        + "6\n"
+        + "0\n"
+        + "1\n",
+        [
+            "ok\timmediate FIFO order",
+            "ok\tone-shot timer fires once",
+            "ok\trepeating fires N times in order",
+            "ok\tmixed immediate+timer due ordering",
+            "ok\tcallback return 1 stops the loop",
+            "ok\tposting from inside a callback runs in the same el_run",
+            "ok\tstop via el_tick virtual clock",
+            "ok\tempty loop runs 0",
+            "ok\tpending/ran counters",
+            "ok\toutbox full returns -1",
+            "ok\tel_post_every from a callback",
+            "ok\ttie order is posting order",
+            "ok\tel_after due boundary",
+            "ok\tinterval 0 clamped to 1",
+            "ok\tel_post from a callback loses the post (sharp edge)",
+            "ok\tno catch-up in one tick",
+            "backend\tbig32",
+            "backend\twasm",
+            "backend\tfreestanding"
+        ],
+        [
+            "import \"eventloop.fg\";\n"
+            + "fn a() -> int {\n"
+            + "    println(1);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn b() -> int {\n"
+            + "    println(2);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn c() -> int {\n"
+            + "    println(3);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_post(l, a);\n"
+            + "    l = el_post(l, b);\n"
+            + "    l = el_post(l, c);\n"
+            + "    println(el_pending(l));\n"
+            + "    l = el_tick(l, 1000);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn cb() -> int {\n"
+            + "    println(7);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_after(l, 1000, 500, cb);\n"
+            + "    l = el_tick(l, 1200);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    l = el_tick(l, 1500);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    l = el_tick(l, 2000);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let buf: [int] = [0];\n"
+            + "    let tick = fn() -> int {\n"
+            + "        buf[0] = buf[0] + 1;\n"
+            + "        println(buf[0]);\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_every(l, 1000, 100, tick);\n"
+            + "    l = el_tick(l, 1100);\n"
+            + "    l = el_tick(l, 1200);\n"
+            + "    l = el_tick(l, 1300);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn one() -> int {\n"
+            + "    println(1);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn two() -> int {\n"
+            + "    println(2);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn three() -> int {\n"
+            + "    println(3);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_post(l, one);\n"
+            + "    l = el_after(l, 1000, 100, two);\n"
+            + "    l = el_after(l, 1000, 50, three);\n"
+            + "    l = el_tick(l, 2000);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn stop() -> int {\n"
+            + "    println(1);\n"
+            + "    return 1;\n"
+            + "}\n"
+            + "fn never() -> int {\n"
+            + "    println(2);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_post(l, stop);\n"
+            + "    l = el_post(l, never);\n"
+            + "    l = el_tick(l, 1000);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    if el_stopped(l) {\n"
+            + "        println(1);\n"
+            + "    } else {\n"
+            + "        println(0);\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn six() -> int {\n"
+            + "    println(6);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    let imm = fn() -> int {\n"
+            + "        println(1);\n"
+            + "        el_post_now(l, six);\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    l = el_post(l, imm);\n"
+            + "    l = el_run(l);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let buf: [int] = [0];\n"
+            + "    let tick = fn() -> int {\n"
+            + "        buf[0] = buf[0] + 1;\n"
+            + "        println(buf[0]);\n"
+            + "        if buf[0] >= 2 {\n"
+            + "            return 1;\n"
+            + "        }\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_every(l, 1000, 100, tick);\n"
+            + "    l = el_tick(l, 1100);\n"
+            + "    l = el_tick(l, 1200);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    if el_stopped(l) {\n"
+            + "        println(1);\n"
+            + "    } else {\n"
+            + "        println(0);\n"
+            + "    }\n"
+            + "    l = el_tick(l, 1300);\n"
+            + "    println(el_ran(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_run(l);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    if el_stopped(l) {\n"
+            + "        println(1);\n"
+            + "    } else {\n"
+            + "        println(0);\n"
+            + "    }\n"
+            + "    l = el_tick(l, 5000);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn one() -> int {\n"
+            + "    println(1);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn two() -> int {\n"
+            + "    println(2);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_post(l, one);\n"
+            + "    l = el_after(l, 1000, 500, two);\n"
+            + "    l = el_tick(l, 1000);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    l = el_tick(l, 1500);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn six() -> int {\n"
+            + "    println(6);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let buf: [int] = [0, 0];\n"
+            + "    let mut l: EventLoop = el_new_cap(1);\n"
+            + "    let imm = fn() -> int {\n"
+            + "        println(1);\n"
+            + "        let r0: int = el_post_now(l, six);\n"
+            + "        let r1: int = el_post_now(l, six);\n"
+            + "        buf[0] = r0;\n"
+            + "        buf[1] = r1;\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    l = el_post(l, imm);\n"
+            + "    l = el_tick(l, 1000);\n"
+            + "    println(buf[0]);\n"
+            + "    println(buf[1]);\n"
+            + "    println(el_ran(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let buf: [int] = [0];\n"
+            + "    let tick = fn() -> int {\n"
+            + "        buf[0] = buf[0] + 1;\n"
+            + "        println(buf[0]);\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    let imm = fn() -> int {\n"
+            + "        println(1);\n"
+            + "        el_post_every(l, 1100, 100, tick);\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    l = el_post(l, imm);\n"
+            + "    l = el_tick(l, 1000);\n"
+            + "    l = el_tick(l, 1100);\n"
+            + "    l = el_tick(l, 1200);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn two() -> int {\n"
+            + "    println(2);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn three() -> int {\n"
+            + "    println(3);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_after(l, 1000, 500, two);\n"
+            + "    l = el_after(l, 1000, 500, three);\n"
+            + "    l = el_tick(l, 1500);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn cb() -> int {\n"
+            + "    println(7);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_after(l, 1000, 500, cb);\n"
+            + "    l = el_tick(l, 1499);\n"
+            + "    println(el_ran(l));\n"
+            + "    l = el_tick(l, 1500);\n"
+            + "    println(el_ran(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let buf: [int] = [0];\n"
+            + "    let tick = fn() -> int {\n"
+            + "        buf[0] = buf[0] + 1;\n"
+            + "        println(buf[0]);\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_every(l, 1000, 0, tick);\n"
+            + "    l = el_tick(l, 1001);\n"
+            + "    l = el_tick(l, 1001);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn six() -> int {\n"
+            + "    println(6);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    let imm = fn() -> int {\n"
+            + "        println(1);\n"
+            + "        let dropped: EventLoop = el_post(l, six);\n"
+            + "        println(el_pending(dropped));\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    l = el_post(l, imm);\n"
+            + "    l = el_tick(l, 1000);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let buf: [int] = [0];\n"
+            + "    let tick = fn() -> int {\n"
+            + "        buf[0] = buf[0] + 1;\n"
+            + "        println(buf[0]);\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_every(l, 1000, 100, tick);\n"
+            + "    l = el_tick(l, 10000);\n"
+            + "    println(el_ran(l));\n"
+            + "    println(el_pending(l));\n"
+            + "    l = el_tick(l, 10000);\n"
+            + "    println(el_ran(l));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let buf: [int] = [0];\n"
+            + "    let c = fn() -> int {\n"
+            + "        buf[0] = buf[0] + 1;\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_post(l, c);\n"
+            + "    l = el_tick(l, 1000);\n"
+            + "    println(buf[0]);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let buf: [int] = [0];\n"
+            + "    let c = fn() -> int {\n"
+            + "        buf[0] = buf[0] + 1;\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_post(l, c);\n"
+            + "    l = el_tick(l, 1000);\n"
+            + "    println(buf[0]);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"eventloop.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let buf: [int] = [0];\n"
+            + "    let c = fn() -> int {\n"
+            + "        buf[0] = buf[0] + 1;\n"
+            + "        return 0;\n"
+            + "    };\n"
+            + "    let mut l: EventLoop = el_new();\n"
+            + "    l = el_post(l, c);\n"
+            + "    l = el_tick(l, 1000);\n"
+            + "    println(buf[0]);\n"
+            + "    return 0;\n"
+            + "}\n"
+        ],
+        [
+            "3\n"
+            + "1\n"
+            + "2\n"
+            + "3\n"
+            + "3\n"
+            + "0\n",
+            "0\n"
+            + "1\n"
+            + "7\n"
+            + "1\n"
+            + "0\n"
+            + "1\n"
+            + "0\n",
+            "1\n"
+            + "2\n"
+            + "3\n"
+            + "3\n"
+            + "1\n",
+            "1\n"
+            + "3\n"
+            + "2\n"
+            + "3\n"
+            + "0\n",
+            "1\n"
+            + "1\n"
+            + "1\n"
+            + "1\n",
+            "1\n"
+            + "6\n"
+            + "2\n"
+            + "0\n",
+            "1\n"
+            + "2\n"
+            + "2\n"
+            + "0\n"
+            + "1\n"
+            + "2\n",
+            "0\n"
+            + "0\n"
+            + "0\n"
+            + "0\n"
+            + "0\n",
+            "1\n"
+            + "1\n"
+            + "1\n"
+            + "2\n"
+            + "2\n"
+            + "0\n",
+            "1\n"
+            + "6\n"
+            + "0\n"
+            + "-1\n"
+            + "2\n",
+            "1\n"
+            + "1\n"
+            + "2\n"
+            + "3\n"
+            + "1\n",
+            "2\n"
+            + "3\n"
+            + "2\n"
+            + "0\n",
+            "0\n"
+            + "7\n"
+            + "1\n",
+            "1\n"
+            + "1\n"
+            + "1\n",
+            "1\n"
+            + "1\n"
+            + "1\n"
+            + "0\n",
+            "1\n"
+            + "1\n"
+            + "1\n"
+            + "2\n"
+            + "2\n",
+            "big32 structs support int/bool/str fields only, not fn() -> int in struct EvTask (v1)",
+            "wasm: function 'el_new_cap' returns EventLoop, not supported in v2",
+            "array literal allocates on the heap (not in freestanding v1"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_eventloop_v1() { return 0; }
+    return 1;
+}

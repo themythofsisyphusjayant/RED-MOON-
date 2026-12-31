@@ -1,0 +1,134 @@
+// End-to-end tests for Phase D: traps, interrupts, firmware calls.
+//
+// The big32 model has no timer and no SBI emulation: ECALL/EBREAK
+// trap to mtvec when mtvec is non-zero and halt otherwise, and
+// only six CSRs exist (mstatus 768, mtvec 773, mscratch 832,
+// mepc 833, mcause 834, mtval 835). Phase D is fitted to that
+// reality:
+//
+//   * CSR builtins: csr_read(csr) -> int (expression);
+//     csr_write/csr_set/csr_clear(csr, val) (statement-only, like
+//     poke32). The CSR number MUST be a literal: RISC-V CSR
+//     instructions take a 12-bit immediate, not a register.
+//   * Trap-handler hook: defining fn trap_handler() (no args, void)
+//     makes _start point mtvec at an assembly stub that saves all
+//     30 clobberable registers on the stack, passes the trap-frame
+//     pointer in a0 (Phase E: a handler may take one int param for
+//     it; no-arg handlers ignore it), calls the handler, and — if
+//     the handler wrote a non-zero frame pointer to mscratch — switches
+//     stacks before restoring and mret-ing. The stub does NOT touch
+//     mepc: advancing past an ecall is the handler's job (read
+//     mcause/mepc, write mepc+4 for ecall traps).
+//   * ecall(eid, arg) -> int: extension id in a7, argument in a0,
+//     result back in a0. On SBI firmware this is the SBI call
+//     primitive; on the model it traps to the program's handler.
+//   * Program end halts even with a handler wired: main's ending
+//     (and fail/assert paths) clear mtvec before the final ecall,
+//     since a bare ecall with mtvec set would trap, not halt.
+//   * Native and WASM reject all five builtins loudly (no RISC-V
+//     CSRs/ecall there); the checker rejects non-literal CSR
+//     numbers, bad arity/types, csr_write used as a value, and a
+//     trap_handler with parameters or a return value.
+//
+// Tests:
+//   1. big32 model: CSR set/clear/read + mscratch round-trip +
+//      ecall trap -> handler -> continue, exact UART transcript,
+//      and the run halts (not a 1M-step slide)
+//   2. checker rejects non-literal CSR, bad arity, csr_write as a
+//      value, trap_handler with two params (big32 codegen)
+//   3. native + wasm reject csr_read and ecall clearly
+//   4. hosted control: the same big32 program builds WITHOUT
+//      --freestanding (CSRs/ecall are hardware, not OS)
+//
+// Exits 0 only if every test passes.
+//
+// Converted from tests/test_traps.py (205 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_traps.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_traps() -> bool {
+    return mt_run_bespoke21(
+        "traps", 2, "",
+        "fn trap_handler() {\n"
+        + "  if csr_read(834) == 11 {\n"
+        + "    csr_write(833, csr_read(833) + 4);\n"
+        + "    poke32(268435456, 84);\n"
+        + "  }\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "  csr_write(768, 0);\n"
+        + "  csr_set(768, 8);\n"
+        + "  if csr_read(768) == 8 {\n"
+        + "    poke32(268435456, 83);\n"
+        + "  }\n"
+        + "  csr_clear(768, 8);\n"
+        + "  if csr_read(768) == 0 {\n"
+        + "    poke32(268435456, 67);\n"
+        + "  }\n"
+        + "  csr_write(832, 65);\n"
+        + "  if csr_read(832) == 65 {\n"
+        + "    poke32(268435456, 82);\n"
+        + "  }\n"
+        + "  let x: int = ecall(1, 65);\n"
+        + "  poke32(268435456, 75);\n"
+        + "}\n",
+        "SCRTK",
+        [
+            "check\tcsr_read non-literal",
+            "check\tcsr_read arity",
+            "check\tcsr_read out of range",
+            "check\tcsr_write non-literal",
+            "check\tcsr_write as value",
+            "check\tecall arity",
+            "handler2\ttrap_handler with two params rejected",
+            "handler1\ttrap_handler with one int param accepted",
+            "target\tnative\tcsr_read",
+            "target\tnative\tecall",
+            "target\twasm\tcsr_read",
+            "target\twasm\tecall"
+        ],
+        [
+            "fn main() -> int { let c: int = 768; return csr_read(c); }\n",
+            "fn main() -> int { return csr_read(768, 769); }\n",
+            "fn main() -> int { return csr_read(4096); }\n",
+            "fn main() { csr_write(768, 0); let c: int = 768; csr_write(c, 1); }\n",
+            "fn main() { let x: int = csr_write(768, 0); }\n",
+            "fn main() -> int { return ecall(1); }\n",
+            "fn trap_handler(x: int, y: int) { }\n"
+            + "fn main() { }\n",
+            "fn trap_handler(frame: int) { }\n"
+            + "fn main() { }\n",
+            "fn main() -> int { return csr_read(768); }\n",
+            "fn main() -> int { return ecall(1, 65); }\n",
+            "fn main() -> int { return csr_read(768); }\n",
+            "fn main() -> int { return ecall(1, 65); }\n"
+        ],
+        [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "trap_handler",
+            "",
+            "big32",
+            "big32",
+            "big32",
+            "big32"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_traps() { return 0; }
+    return 1;
+}
