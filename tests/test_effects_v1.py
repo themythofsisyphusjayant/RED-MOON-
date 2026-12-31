@@ -337,9 +337,16 @@ def main():
                        "    if r.ok {\n        return 1;\n    }\n    return 0;\n}\n"
                        "fn main() -> int { return tried(); }\n",
                        "tried.fg")
+    # result.fg's fallible front doors (try_parse_int /
+    # try_parse_float, declared unconfined) and their digit
+    # helper (file-default total) are dumped with the rest
+    # of the imported module.
     tried_expected = ("fn tried: unconfined (inferred)\n"
                       "fn main: unconfined (inferred)\n"
                       "fn result_value_or: total (file-default)\n"
+                      "fn result_is_digit: total (file-default)\n"
+                      "fn try_parse_int: unconfined (declared)\n"
+                      "fn try_parse_float: unconfined (declared)\n"
                       "fn guard_target: never_panics (inferred)\n")
     for mode, prefix in (("hosted", []), ("python", ["--python"])):
         r = run(FORGE + prefix + ["check", "--dump-effects", tried], ROOT)

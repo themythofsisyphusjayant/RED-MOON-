@@ -5959,22 +5959,22 @@ fn fix1_fresh_pos(st: Fix1FreshStats, name: str) -> int {
     return -1;
 }
 
-fn fix1_fresh_taint_vars(n: Node, mut st0: Fix1FreshStats) -> Fix1FreshStats {
+// Single walk carrying a taint context: a Var is tainted
+// iff an ancestor puts it in a tainting position (a call
+// argument other than push's array / len's operand, a
+// method base/argument likewise, or under spawn/defer),
+// plus FieldAssign ultimate bases. Re-walking every
+// call's argument subtrees (the previous form) is
+// quadratic on deeply nested calls (fuzz seed 189: 1399
+// nested calls timed out the hosted/python comparison);
+// the context form taints exactly the same names in one
+// pass. Python mirror: _fresh_scan in loopproof.py.
+fn fix1_fresh_walk_ctx(mut n: Node, mut st0: Fix1FreshStats, taint_ctx: bool) -> Fix1FreshStats {
     let mut st: Fix1FreshStats = st0;
-    if n.kind == 34 {
+    if taint_ctx && n.kind == 34 {
         st = fix1_fresh_idx(st, n.name);
         st.tainted[fix1_fresh_pos(st, n.name)] = true;
     }
-    let mut i: int = 0;
-    while i < len(n.kids) {
-        st = fix1_fresh_taint_vars(n.kids[i], st);
-        i = i + 1;
-    }
-    return st;
-}
-
-fn fix1_fresh_walk(mut n: Node, mut st0: Fix1FreshStats) -> Fix1FreshStats {
-    let mut st: Fix1FreshStats = st0;
     if n.kind == 10 || n.kind == 11 {
         st = fix1_fresh_idx(st, n.name);
         let idx: int = fix1_fresh_pos(st, n.name);
@@ -5990,38 +5990,6 @@ fn fix1_fresh_walk(mut n: Node, mut st0: Fix1FreshStats) -> Fix1FreshStats {
         let idx: int = fix1_fresh_pos(st, n.name);
         st.for_counts[idx] = st.for_counts[idx] + 1;
     }
-    if n.kind == 35 {
-        if n.name == "push" && len(n.kids) > 0 && n.kids[0].kind == 34 {
-            let mut i: int = 1;
-            while i < len(n.kids) {
-                st = fix1_fresh_taint_vars(n.kids[i], st);
-                i = i + 1;
-            }
-        } else if n.name == "len" && len(n.kids) == 1 && n.kids[0].kind == 34 {
-            // pure; no taint
-        } else {
-            let mut i: int = 0;
-            while i < len(n.kids) {
-                st = fix1_fresh_taint_vars(n.kids[i], st);
-                i = i + 1;
-            }
-        }
-    }
-    if n.kind == 33 {
-        if (n.name == "push" || n.name == "len") && len(n.kids) > 0 && n.kids[0].kind == 34 {
-            let mut i: int = 1;
-            while i < len(n.kids) {
-                st = fix1_fresh_taint_vars(n.kids[i], st);
-                i = i + 1;
-            }
-        } else {
-            let mut i: int = 0;
-            while i < len(n.kids) {
-                st = fix1_fresh_taint_vars(n.kids[i], st);
-                i = i + 1;
-            }
-        }
-    }
     if n.kind == 13 && len(n.kids) > 0 {
         let base: str = fix1_ivdep_ultimate_base(n.kids[0]);
         if base != "" {
@@ -6029,15 +5997,37 @@ fn fix1_fresh_walk(mut n: Node, mut st0: Fix1FreshStats) -> Fix1FreshStats {
             st.tainted[fix1_fresh_pos(st, base)] = true;
         }
     }
+    let mut child_ctx: bool = taint_ctx;
     if n.kind == 21 || n.kind == 23 {
-        st = fix1_fresh_taint_vars(n, st);
+        child_ctx = true;
     }
     let mut i: int = 0;
     while i < len(n.kids) {
-        st = fix1_fresh_walk(n.kids[i], st);
+        let mut forced: bool = false;
+        if n.kind == 35 {
+            if n.name == "push" && len(n.kids) > 0 && n.kids[0].kind == 34 {
+                forced = i >= 1;
+            } else if n.name == "len" && len(n.kids) == 1 && n.kids[0].kind == 34 {
+                forced = false;
+            } else {
+                forced = true;
+            }
+        }
+        if n.kind == 33 {
+            if (n.name == "push" || n.name == "len") && len(n.kids) > 0 && n.kids[0].kind == 34 {
+                forced = i >= 1;
+            } else {
+                forced = true;
+            }
+        }
+        st = fix1_fresh_walk_ctx(n.kids[i], st, child_ctx || forced);
         i = i + 1;
     }
     return st;
+}
+
+fn fix1_fresh_walk(mut n: Node, mut st0: Fix1FreshStats) -> Fix1FreshStats {
+    return fix1_fresh_walk_ctx(n, st0, false);
 }
 
 fn fix1_hoist_fresh_names(mut fn_node: Node) -> [str] {

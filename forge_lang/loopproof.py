@@ -200,6 +200,17 @@ def _cap(v):
 # generic AST walking (dataclass nodes)
 # ------------------------------------------------------------------
 
+_NODE_FIELDS: dict = {}
+
+
+def _node_fields(nt):
+    fields = _NODE_FIELDS.get(nt, False)
+    if fields is False:
+        fields = nt.__dict__.get("__dataclass_fields__")
+        _NODE_FIELDS[nt] = fields
+    return fields
+
+
 def _children(node):
     """Direct child AST nodes of `node` (via dataclass fields).
 
@@ -215,12 +226,12 @@ def _children(node):
     if nt is list or nt is tuple:
         for item in node:
             it = type(item)
-            if "__dataclass_fields__" in it.__dict__:
+            if _node_fields(it) is not None:
                 yield item
             elif it is list or it is tuple:
                 yield from _children(item)
         return
-    fields = nt.__dict__.get("__dataclass_fields__")
+    fields = _node_fields(nt)
     if fields is None:
         return
     for f in fields:
@@ -229,11 +240,11 @@ def _children(node):
         if vt is list or vt is tuple:
             for item in v:
                 it = type(item)
-                if "__dataclass_fields__" in it.__dict__:
+                if _node_fields(it) is not None:
                     yield item
                 elif it is list or it is tuple:
                     yield from _children(item)
-        elif "__dataclass_fields__" in vt.__dict__:
+        elif _node_fields(vt) is not None:
             yield v
 
 
@@ -3066,54 +3077,30 @@ def _ivdep_ultimate_var_base(node):
     return node.name if isinstance(node, A.Var) else None
 
 
-def _taint_vars(node, tainted):
-    for v in _walk(node):
-        if isinstance(v, A.Var):
-            tainted.add(v.name)
-
-
-def _fresh_taint_node(node, tainted):
-    """Taint names whose buffer may escape through `node`."""
-    if isinstance(node, A.Call):
-        if node.name == "push" and node.args \
-                and _is_var(node.args[0]):
-            # push(a, ...): args[0] is the pushed-to array
-            # (exempt); every Var in the remaining args is a
-            # value passed to the call — taint it (a nested
-            # call's own rule taints its args too).
-            for a in node.args[1:]:
-                _taint_vars(a, tainted)
-        elif node.name == "len" and len(node.args) == 1 \
-                and _is_var(node.args[0]):
-            pass  # pure; no taint
-        else:
-            for a in node.args:
-                _taint_vars(a, tainted)
-    elif isinstance(node, A.MethodCall):
-        if node.method in ("push", "len") and _is_var(node.base):
-            for a in node.args:
-                _taint_vars(a, tainted)
-        else:
-            _taint_vars(node.base, tainted)
-            for a in node.args:
-                _taint_vars(a, tainted)
-    elif isinstance(node, A.FieldAssign):
-        base = _ivdep_ultimate_var_base(node.target)
-        if base is not None:
-            tainted.add(base)
-    elif isinstance(node, (A.Spawn, A.Defer)):
-        _taint_vars(node, tainted)
-
-
 def _fresh_scan(fn):
     """(let_count, let_nodes, for_count, writes, tainted) for
-    the freshness disciplines (ivdep IV-G7 / PERF2 hoist)."""
+    the freshness disciplines (ivdep IV-G7 / PERF2 hoist).
+
+    Single walk carrying a taint context: a Var is tainted
+    iff an ancestor puts it in a tainting position (a call
+    argument other than push's array / len's operand, a
+    method base/argument likewise, or under spawn/defer),
+    plus FieldAssign ultimate bases. Re-walking every call's
+    argument subtrees (the previous form) is quadratic on
+    deeply nested calls (fuzz seed 189: 1399 nested calls
+    timed out the hosted/python comparison); the context
+    form taints exactly the same names in one pass. The
+    hosted mirror is fix1_fresh_walk in selfhost_loopproof.
+    """
     let_count = {}
     let_nodes = {}
     for_count = {}
     writes = {}
     tainted = set()
-    for node in _walk(fn.body):
+
+    def visit(node, taint_ctx):
+        if taint_ctx and isinstance(node, A.Var):
+            tainted.add(node.name)
         if isinstance(node, A.Let):
             let_count[node.name] = let_count.get(node.name, 0) + 1
             let_nodes.setdefault(node.name, []).append(node)
@@ -3122,8 +3109,38 @@ def _fresh_scan(fn):
             writes.setdefault(node.name, []).append(node.expr)
         elif isinstance(node, A.For):
             for_count[node.name] = for_count.get(node.name, 0) + 1
-        else:
-            _fresh_taint_node(node, tainted)
+        elif isinstance(node, A.FieldAssign):
+            base = _ivdep_ultimate_var_base(node.target)
+            if base is not None:
+                tainted.add(base)
+        forced = None
+        if isinstance(node, A.Call):
+            if node.name == "push" and node.args \
+                    and _is_var(node.args[0]):
+                # push(a, ...): args[0] is the pushed-to
+                # array (exempt from this call; an outer
+                # tainting context still applies).
+                forced = {id(a) for a in node.args[1:]}
+            elif node.name == "len" and len(node.args) == 1 \
+                    and _is_var(node.args[0]):
+                forced = set()  # pure; no taint from this call
+            else:
+                forced = {id(a) for a in node.args}
+        elif isinstance(node, A.MethodCall):
+            if node.method in ("push", "len") \
+                    and _is_var(node.base):
+                forced = {id(a) for a in node.args}
+            else:
+                forced = {id(node.base)}
+                forced.update(id(a) for a in node.args)
+        elif isinstance(node, (A.Spawn, A.Defer)):
+            forced = None
+            taint_ctx = True
+        for child in _children(node):
+            visit(child, taint_ctx or (
+                forced is not None and id(child) in forced))
+
+    visit(fn.body, False)
     return let_count, let_nodes, for_count, writes, tainted
 
 

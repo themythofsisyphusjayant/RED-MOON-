@@ -1025,6 +1025,20 @@ def _call_arg_roots(node):
     return roots
 
 
+def _drop_after(facts, node):
+    """Facts surviving subexpression `node`: drop those a
+    call inside it invalidates. With no facts live the
+    subtree scans (_call_arg_roots / _has_call) cannot
+    change anything, and running them per nested
+    subexpression is quadratic on deeply nested calls
+    (fuzz seed 189); skip them. Hosted mirror:
+    contract_drop_after in selfhost_check."""
+    if not facts:
+        return facts
+    return _drop_facts(facts, _call_arg_roots(node),
+                       _has_call(node))
+
+
 def _drop_facts(facts, assigned, call_invalidates):
     out = []
     for expr, truth, subst in facts:
@@ -1569,16 +1583,14 @@ class ContractAnalysis:
         bounds. Returns the facts after the sequence."""
         for e in exprs:
             self._walk_expr(e, facts, fn, counted)
-            facts = _drop_facts(facts, _call_arg_roots(e),
-                                _has_call(e))
+            facts = _drop_after(facts, e)
         return facts
 
     def _walk_generic(self, node, facts, fn, counted):
         if isinstance(node, (list, tuple)):
             for x in node:
                 self._walk_generic(x, facts, fn, counted)
-                facts = _drop_facts(facts, _call_arg_roots(x),
-                                    _has_call(x))
+                facts = _drop_after(facts, x)
         elif hasattr(node, "__dict__"):
             if isinstance(node, (A.Call, A.MethodCall, A.IndirectCall,
                                  A.Index, A.BinOp, A.Lambda,
@@ -1589,8 +1601,7 @@ class ContractAnalysis:
                 if isinstance(v, (list, tuple)) \
                         or hasattr(v, "__dict__"):
                     self._walk_generic(v, facts, fn, counted)
-                    facts = _drop_facts(facts, _call_arg_roots(v),
-                                        _has_call(v))
+                    facts = _drop_after(facts, v)
 
     def _walk_expr(self, expr, facts, fn, counted):
         if expr is None:

@@ -21985,6 +21985,21 @@ fn contract_fact_has_len_or_field(e: Node) -> bool {
     return false;
 }
 
+// Facts surviving subexpression `n`: drop those a call
+// inside it invalidates. With no facts live the subtree
+// scans (contract_call_arg_roots / contract_has_call)
+// cannot change anything, and running them per nested
+// subexpression is quadratic on deeply nested calls
+// (fuzz seed 189); skip them. Python mirror:
+// _drop_after in contracts.py.
+fn contract_drop_after(mut facts: [ContractFact], mut n: Node) -> [ContractFact] {
+    if len(facts) == 0 {
+        return facts;
+    }
+    let no_roots: [str] = [];
+    return contract_drop_facts(facts, contract_call_arg_roots(n, no_roots), contract_has_call(n));
+}
+
 fn contract_drop_facts(mut facts: [ContractFact], assigned: [str], call_invalidates: bool) -> [ContractFact] {
     let mut out: [ContractFact] = [];
     let mut i: int = 0;
@@ -22640,8 +22655,7 @@ fn contract_walk_generic(mut state0: ContractState, mut node: Node, mut facts0: 
     let mut i: int = 0;
     while i < len(node.kids) {
         state = contract_walk_generic(state, node.kids[i], facts);
-        let no_roots: [str] = [];
-        facts = contract_drop_facts(facts, contract_call_arg_roots(node.kids[i], no_roots), contract_has_call(node.kids[i]));
+        facts = contract_drop_after(facts, node.kids[i]);
         i = i + 1;
     }
     return state;
@@ -22989,8 +23003,7 @@ fn contract_walk_kids_seq(mut state0: ContractState, mut kids: [Node], start: in
     let mut i: int = start;
     while i < len(kids) {
         state = contract_walk_expr(state, kids[i], facts);
-        let no_roots: [str] = [];
-        facts = contract_drop_facts(facts, contract_call_arg_roots(kids[i], no_roots), contract_has_call(kids[i]));
+        facts = contract_drop_after(facts, kids[i]);
         i = i + 1;
     }
     return ContractWalk { facts: facts, state: state };
