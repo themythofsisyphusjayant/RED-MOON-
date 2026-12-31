@@ -1,0 +1,210 @@
+// env service + getenv builtin + needs/fails surfacing
+// (tests/test_env_service_docgen_v1.fg).
+//
+// `needs { env }` joins fs/clock/stdio: `env_get(key)` reads
+// through PvEnv under `provide { env: e }` and through
+// RealEnv (the getenv() builtin, "" when unset) by default
+// in main. The same body therefore returns the fake value
+// in a `capabilities none` test function and the real
+// process value in main; swapping RealEnv into the
+// capabilities-none function fails naming process. An
+// unprovided env need and an escaping env handle are
+// rejected naming the service, in both compilers.
+//
+// Docgen and LSP surface the same surface: the rendered
+// signature carries capabilities / needs / fails in clause
+// order, docgen Markdown and JSON carry needs and fails,
+// LSP hover carries all three, and textDocument/
+// signatureHelp returns the clause-bearing label with the
+// active parameter.
+//
+// Hosted assertions run against bin/qasida-hosted (or
+// $QASIDA_HOSTED_BIN); if that binary predates the env
+// service (stale, rebuild pending) the hosted half is
+// reported as SKIP instead of failing.
+//
+// Converted from tests/test_env_service_docgen_v1.py (338 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_env_service_docgen_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_env_service_docgen_v1() -> bool {
+    return mt_run_bespoke24(
+        "env_service_docgen_v1", 2, "",
+        "import \"provide.fg\";\n"
+        + "\n"
+        + "fn mode() -> str needs { env } {\n"
+        + "    return env_get(\"QASIDA_ENV_SERVICE_TEST_MODE\");\n"
+        + "}\n"
+        + "\n"
+        + "fn test_fake() -> str capabilities none {\n"
+        + "    let mut e: PvEnv = pvenv_set(pvenv_test(), \"QASIDA_ENV_SERVICE_TEST_MODE\", \"fake-mode\");\n"
+        + "    let mut out: str = \"\";\n"
+        + "    provide { env: e } {\n"
+        + "        out = mode();\n"
+        + "    }\n"
+        + "    return out;\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    println(test_fake());\n"
+        + "    println(mode());\n"
+        + "    println(env_get(\"QASIDA_ENV_SERVICE_TEST_MODE\"));\n"
+        + "    println(getenv(\"QASIDA_ENV_SERVICE_TEST_MODE\"));\n"
+        + "    println(len(getenv(\"QASIDA_ENV_SERVICE_TEST_UNSET\")));\n"
+        + "    return 0;\n"
+        + "}\n",
+        "fake-mode\n"
+        + "real-mode\n"
+        + "real-mode\n"
+        + "real-mode\n"
+        + "0\n",
+        [
+            "reject\trealcap\tcapabilities none + RealEnv fails",
+            "reject\tpropagate\tunprovided env need names witness",
+            "reject\tunscoped\tenv_get outside scope names env",
+            "reject\tescape\tenv handle cannot escape",
+            "reject\tbadgetenv\tgetenv arg type rejects"
+        ],
+        [
+            "import \"provide.fg\";\n"
+            + "\n"
+            + "fn mode() -> str needs { env } {\n"
+            + "    return env_get(\"HOME\");\n"
+            + "}\n"
+            + "\n"
+            + "fn test_real() -> int capabilities none {\n"
+            + "    let mut real: RealEnv = real_env();\n"
+            + "    let mut out: str = \"\";\n"
+            + "    provide { env: real } {\n"
+            + "        out = mode();\n"
+            + "    }\n"
+            + "    return len(out);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    return test_real();\n"
+            + "}\n",
+            "import \"provide.fg\";\n"
+            + "\n"
+            + "fn mode() -> str needs { env } {\n"
+            + "    return env_get(\"HOME\");\n"
+            + "}\n"
+            + "\n"
+            + "fn mid() -> str {\n"
+            + "    return mode();\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    println(mid());\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"provide.fg\";\n"
+            + "\n"
+            + "fn f() -> str {\n"
+            + "    return env_get(\"HOME\");\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    println(f());\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"provide.fg\";\n"
+            + "\n"
+            + "fn f() -> int needs { env } { return env; }\n"
+            + "\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn main() -> int {\n"
+            + "    println(getenv(42));\n"
+            + "    return 0;\n"
+            + "}\n"
+        ],
+        [
+            "capabilities\n"
+            + "process",
+            "call to 'mode' needs service 'env'",
+            "env_get() needs service 'env'",
+            "service 'env' cannot escape its provide scope (return)",
+            "getenv() takes exactly one str argument"
+        ],
+        "fn env_get(key: str) -> str {\n"
+        + "    return \"own:\" + key;\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    println(env_get(\"MODE\"));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|import \"provide.fg\";\n"
+        + "import \"result.fg\";\n"
+        + "\n"
+        + "enum LoadError {\n"
+        + "    NotFound,\n"
+        + "    Other\n"
+        + "}\n"
+        + "\n"
+        + "// Load the configured path.\n"
+        + "fn load(path: str) -> Result<str, LoadError>\n"
+        + "    capabilities process\n"
+        + "    needs { env }\n"
+        + "    fails { NotFound }\n"
+        + "{\n"
+        + "    let mode: str = env_get(\"MODE\");\n"
+        + "    return Result { ok: true, value: path + mode, error: Other };\n"
+        + "}\n"
+        + "\n"
+        + "fn caller(path: str, n: int) -> int {\n"
+        + "    let r: Result<str, LoadError> = load(path);\n"
+        + "    return n;\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    return caller(\"x\", 1);\n"
+        + "}\n"
+        + "|MTSEP|import sys, json\n"
+        + "sys.path.insert(0, sys.argv[1])\n"
+        + "DOC_SRC = open(sys.argv[2], encoding=\"utf-8\").read()\n"
+        + "SIG = (\"fn load(path: str) -> Result<str, LoadError> \"\n"
+        + "       \"capabilities process needs { env } fails { NotFound }\")\n"
+        + "from forge_lang.docgen import generate_docs\n"
+        + "from forge_lang.lsp import completions_for, hover_for, signature_help_for\n"
+        + "def emit(ok, detail=\"\"):\n"
+        + "    print(bool(ok))\n"
+        + "    print(str(detail).replace(\"\\n\", \" \")[:300])\n"
+        + "md = generate_docs(DOC_SRC, fmt=\"md\")\n"
+        + "emit(f\"## {SIG}\" in md, md[:300])\n"
+        + "emit(\"- `needs`: `{ env }`\" in md and \"- `fails`: `{ NotFound }`\" in md and \"- `capabilities`: `process`\" in md, md[:400])\n"
+        + "data = json.loads(generate_docs(DOC_SRC, fmt=\"json\"))\n"
+        + "load = next(f for f in data[\"functions\"] if f[\"name\"] == \"load\")\n"
+        + "emit(load[\"needs\"] == [\"env\"] and load[\"fails\"] == [\"NotFound\"] and load[\"capabilities\"] == \"process\" and load[\"signature\"] == SIG, repr(load))\n"
+        + "lines = DOC_SRC.splitlines()\n"
+        + "load_line = next(i for i, ln in enumerate(lines) if ln.startswith(\"fn load\"))\n"
+        + "hover = hover_for(DOC_SRC, load_line, 4)\n"
+        + "hover_text = hover[\"contents\"][\"value\"] if hover else \"\"\n"
+        + "emit(SIG in hover_text and \"- **needs:** `{ env }`\" in hover_text and \"- **fails:** `{NotFound}`\" in hover_text and \"- **capabilities:** `process`\" in hover_text, hover_text[:300])\n"
+        + "items = completions_for(DOC_SRC, load_line, 0)\n"
+        + "detail = next((it.get(\"detail\", \"\") for it in items if it[\"label\"] == \"load\"), \"\")\n"
+        + "emit(detail == SIG, detail)\n"
+        + "call_line = next(i for i, ln in enumerate(lines) if \"load(path)\" in ln)\n"
+        + "col = lines[call_line].index(\"load(path)\") + len(\"load(pa\")\n"
+        + "help_ = signature_help_for(DOC_SRC, call_line, col)\n"
+        + "label = (help_[\"signatures\"][0][\"label\"] if help_ else \"\")\n"
+        + "emit(label == SIG and help_[\"activeParameter\"] == 0 and help_[\"signatures\"][0][\"parameters\"] == [{\"label\": \"path: str\"}], repr(help_))\n"
+        + "main_line = next(i for i, ln in enumerate(lines) if 'caller(\"x\", 1)' in ln)\n"
+        + "col = lines[main_line].index('caller(\"x\", 1)') + len('caller(\"x\", ')\n"
+        + "help2 = signature_help_for(DOC_SRC, main_line, col)\n"
+        + "emit(help2 is not None and help2[\"signatures\"][0][\"label\"] == \"fn caller(path: str, n: int) -> int\" and help2[\"activeParameter\"] == 1, repr(help2))\n"
+        + "emit(signature_help_for(DOC_SRC, 0, 0) is None)\n");
+}
+
+fn main() -> int {
+    if test_env_service_docgen_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,296 @@
+// Higher-order effect/error rows v1.
+//
+// A callback parameter can carry the row it needs:
+//
+//     fn apply(f: fn(str) -> str needs { fs }, p: str)
+//         -> str needs { fs } { return f(p); }
+//
+// Passing a `needs { fs }` function as a value captures the
+// provider in scope where the value is created, so the fake
+// provided there is the provider the callback reads when the
+// higher-order function calls it (fake swap through a
+// higher-order call); in main the real default provider is
+// captured instead.  Calling through a row-typed callback
+// requires the row in scope at the call site, so the
+// higher-order function declares the same `needs`:
+// propagation through the callback parameter.  With no
+// provider and no declaration the use is rejected naming
+// the service.
+//
+// `provide.fg` ships map/filter/reduce per service kind
+// (map_fs, filter_clock, reduce_env, ...); the plain
+// hof.fg map/filter/reduce remain for pure callbacks, and
+// a pure callback also fits a row parameter (subset row).
+//
+// The error row is the same shape: `fn(int) ->
+// Result<int, Err> fails { Io }` accepts only callbacks
+// whose declared fails set is a subset; an undeclared
+// fails clause is the top row (any variant may escape)
+// and does not fit a narrower parameter.  A lambda may
+// carry `needs`/`fails` clauses, checked like a named
+// function's.
+//
+// Row values may be passed, let-bound, called, and
+// returned under a covering return row.  They may not be
+// stored (assignment, struct/array/tuple element),
+// spawned, deferred, or captured by a lambda whose own
+// row does not cover them; capturing the provided
+// provider value itself in a lambda is likewise an
+// escape.  The row is erased at runtime.
+//
+// This is a Python checker test (the named exception to
+// the .fg-default rule, like test_needs_provide_v1.py):
+// it drives both compilers over accept/reject programs
+// and pins the core rejection messages.  Hosted
+// assertions run against bin/qasida-hosted; if that
+// binary predates higher-order rows the hosted half is
+// reported as SKIP instead of failing.
+//
+// Converted from tests/test_effects_higher_order_v1.py (380 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_effects_higher_order_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_effects_higher_order_v1() -> bool {
+    return mt_run_bespoke24(
+        "effects_higher_order_v1", 8, "",
+        "import \"provide.fg\";\n"
+        + "\n"
+        + "fn load(p: str) -> str needs { fs } { return fs_read(p); }\n"
+        + "fn exists(p: str) -> bool needs { fs } { return fs_exists(p); }\n"
+        + "fn apply(f: fn(str) -> str needs { fs }, p: str) -> str\n"
+        + "    needs { fs } { return f(p); }\n"
+        + "fn make() -> fn(str) -> str needs { fs } needs { fs } {\n"
+        + "    return load;\n"
+        + "}\n"
+        + "fn shout(p: str) -> str { return p + \"!\"; }\n"
+        + "fn greet(k: str) -> str needs { env } { return env_get(k); }\n"
+        + "fn stamp(x: int) -> int needs { clock } {\n"
+        + "    return clock_now() + x;\n"
+        + "}\n"
+        + "fn echo(s: str) -> str needs { stdio } {\n"
+        + "    let ok: bool = stdio_print(s);\n"
+        + "    return s;\n"
+        + "}\n"
+        + "fn join_env(a: str, b: str) -> str needs { env } {\n"
+        + "    return a + env_get(b);\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    let mut m: MemFs = memfs_write(memfs_new(), \"a.txt\", \"fake\");\n"
+        + "    let mut out: [str] = [];\n"
+        + "    let mut kept: [str] = [];\n"
+        + "    let mut lam: [str] = [];\n"
+        + "    let mut pure: [str] = [];\n"
+        + "    provide { fs: m } {\n"
+        + "        println(apply(load, \"a.txt\"));\n"
+        + "        out = map_fs([\"a.txt\", \"b.txt\"], load);\n"
+        + "        kept = filter_fs([\"a.txt\", \"b.txt\"], exists);\n"
+        + "        lam = map_fs([\"a.txt\"],\n"
+        + "            fn(p: str) -> str needs { fs } {\n"
+        + "                return fs_read(p);\n"
+        + "            });\n"
+        + "        pure = map_fs([\"x\"], shout);\n"
+        + "        let g: fn(str) -> str needs { fs } = load;\n"
+        + "        println(g(\"a.txt\"));\n"
+        + "        let h: fn(str) -> str needs { fs } = make();\n"
+        + "        println(h(\"a.txt\"));\n"
+        + "    }\n"
+        + "    println(out[0]);\n"
+        + "    println(len(kept));\n"
+        + "    println(lam[0]);\n"
+        + "    println(pure[0]);\n"
+        + "    println(apply(load, \"a.txt\"));\n"
+        + "    println(map_fs([\"a.txt\"], load)[0]);\n"
+        + "    let mut e: PvEnv = pvenv_set(pvenv_test(), \"K\", \"fake-env\");\n"
+        + "    let mut c: PvClock = pvclock_fixed(1000);\n"
+        + "    let mut io: PvStdio = pvstdio_capture();\n"
+        + "    let mut env_out: [str] = [];\n"
+        + "    let mut ts: [int] = [];\n"
+        + "    let mut said: [str] = [];\n"
+        + "    let mut joined: str = \"\";\n"
+        + "    provide { env: e, clock: c, stdio: io } {\n"
+        + "        env_out = map_env([\"K\"], greet);\n"
+        + "        ts = map_clock([5], stamp);\n"
+        + "        said = map_stdio([\"hi\"], echo);\n"
+        + "        joined = reduce_env([\"K\"], join_env, \"\");\n"
+        + "    }\n"
+        + "    println(env_out[0]);\n"
+        + "    println(ts[0]);\n"
+        + "    println(said[0]);\n"
+        + "    println(pvstdio_text(io));\n"
+        + "    println(joined);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "fake\n"
+        + "fake\n"
+        + "fake\n"
+        + "fake\n"
+        + "1\n"
+        + "fake\n"
+        + "x!\n"
+        + "real-content\n"
+        + "real-content\n"
+        + "fake-env\n"
+        + "1005\n"
+        + "hi\n"
+        + "hi\n"
+        + "fake-env\n",
+        [
+            "unprovided higher-order use",
+            "unprovided map_fs",
+            "needs callback into plain parameter",
+            "store escape",
+            "container escape",
+            "capture provided provider",
+            "lambda service op without needs clause",
+            "spawn row callback",
+            "fails row too wide for parameter",
+            "undeclared fails is top row",
+            "lambda fails smuggle"
+        ],
+        [
+            "import \"provide.fg\";\n"
+            + "fn load(p: str) -> str needs { fs } { return fs_read(p); }\n"
+            + "fn apply(f: fn(str) -> str needs { fs }, p: str) -> str\n"
+            + "    needs { fs } { return f(p); }\n"
+            + "fn sneaky() -> str { return apply(load, \"a.txt\"); }\n"
+            + "fn main() -> int { println(sneaky()); return 0; }\n",
+            "import \"provide.fg\";\n"
+            + "fn load(p: str) -> str needs { fs } { return fs_read(p); }\n"
+            + "fn sneaky() -> [str] { return map_fs([\"a.txt\"], load); }\n"
+            + "fn main() -> int { println(sneaky()[0]); return 0; }\n",
+            "import \"provide.fg\";\n"
+            + "fn load(p: str) -> str needs { fs } { return fs_read(p); }\n"
+            + "fn apply(f: fn(str) -> str, p: str) -> str { return f(p); }\n"
+            + "fn main() -> int {\n"
+            + "    let mut m: MemFs = memfs_new();\n"
+            + "    provide { fs: m } { println(apply(load, \"a.txt\")); }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"provide.fg\";\n"
+            + "fn load(p: str) -> str needs { fs } { return fs_read(p); }\n"
+            + "fn main() -> int {\n"
+            + "    let mut m: MemFs = memfs_new();\n"
+            + "    let mut g: fn(str) -> str needs { fs } =\n"
+            + "        fn(p: str) -> str needs { fs } { return fs_read(p); };\n"
+            + "    provide { fs: m } { g = load; }\n"
+            + "    println(g(\"a.txt\"));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"provide.fg\";\n"
+            + "struct Box { f: fn(str) -> str needs { fs }; }\n"
+            + "fn main() -> int { return 0; }\n",
+            "import \"provide.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let mut m: MemFs =\n"
+            + "        memfs_write(memfs_new(), \"a.txt\", \"fake\");\n"
+            + "    let mut g: fn(str) -> str = fn(p: str) -> str {\n"
+            + "        return p;\n"
+            + "    };\n"
+            + "    provide { fs: m } {\n"
+            + "        g = fn(p: str) -> str { return memfs_read(m, p); };\n"
+            + "    }\n"
+            + "    println(g(\"a.txt\"));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"provide.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let mut m: MemFs = memfs_new();\n"
+            + "    provide { fs: m } {\n"
+            + "        let g = fn(p: str) -> str { return fs_read(p); };\n"
+            + "        println(g(\"a.txt\"));\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"provide.fg\";\n"
+            + "fn load(p: str) -> str needs { fs } { return fs_read(p); }\n"
+            + "fn w(f: fn(str) -> str needs { fs }) -> int { return 0; }\n"
+            + "fn main() -> int {\n"
+            + "    let mut m: MemFs = memfs_new();\n"
+            + "    provide { fs: m } { spawn w(load); }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "enum Err { Io, Parse }\n"
+            + "fn may(x: int) -> Result<int, Err> fails { Io } {\n"
+            + "    return Result { ok: false, value: 0, error: Io };\n"
+            + "}\n"
+            + "fn apply(f: fn(int) -> Result<int, Err> fails {},\n"
+            + "         x: int) -> Result<int, Err> fails {} {\n"
+            + "    return f(x);\n"
+            + "}\n"
+            + "fn main() -> int { println(apply(may, -1).ok); return 0; }\n",
+            "import \"result.fg\";\n"
+            + "enum Err { Io, Parse }\n"
+            + "fn may(x: int) -> Result<int, Err> {\n"
+            + "    return Result { ok: false, value: 0, error: Io };\n"
+            + "}\n"
+            + "fn apply(f: fn(int) -> Result<int, Err> fails { Io },\n"
+            + "         x: int) -> Result<int, Err> fails { Io } {\n"
+            + "    return f(x);\n"
+            + "}\n"
+            + "fn main() -> int { println(apply(may, -1).ok); return 0; }\n",
+            "import \"result.fg\";\n"
+            + "enum Err { Io, Parse }\n"
+            + "fn apply(f: fn(int) -> Result<int, Err> fails {},\n"
+            + "         x: int) -> Result<int, Err> fails {} {\n"
+            + "    return f(x);\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let r: Result<int, Err> = apply(\n"
+            + "        fn(x: int) -> Result<int, Err> fails {} {\n"
+            + "            return Result { ok: false, value: 0,\n"
+            + "                            error: Io };\n"
+            + "        }, -1);\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n"
+        ],
+        [
+            "needs service 'fs'\n"
+            + "sneaky",
+            "needs service 'fs'",
+            "needs { fs }",
+            "cannot escape its provide scope (store)",
+            "fn(str) -> str needs { fs }",
+            "cannot escape its provide scope (capture)",
+            "cannot escape its provide scope (capture)",
+            "cannot escape its provide scope (spawn)",
+            "fails { Io }",
+            "fails { * }",
+            "fails clause on lambda does not declare 'Io'"
+        ],
+        "import \"result.fg\";\n"
+        + "enum Err { Io, Parse }\n"
+        + "fn may(x: int) -> Result<int, Err> fails { Io } {\n"
+        + "    if x < 0 {\n"
+        + "        return Result { ok: false, value: 0, error: Io };\n"
+        + "    }\n"
+        + "    return Result { ok: true, value: x, error: Parse };\n"
+        + "}\n"
+        + "fn apply(f: fn(int) -> Result<int, Err> fails { Io },\n"
+        + "         x: int) -> Result<int, Err> fails { Io } {\n"
+        + "    return f(x);\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    println(apply(may, -1).ok);\n"
+        + "    println(apply(fn(x: int) -> Result<int, Err>\n"
+        + "        fails { Io } {\n"
+        + "        return Result { ok: false, value: 0, error: Io };\n"
+        + "    }, 1).ok);\n"
+        + "    return 0;\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_effects_higher_order_v1() { return 0; }
+    return 1;
+}

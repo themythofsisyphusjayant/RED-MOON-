@@ -8,6 +8,58 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe
+  panic-recover/perf3-push-split/env-service-docgen/capability-row/loopproof-perf2/deep-readonly-closure/fails-traps/zero-free/effects-higher-order/file-effects
+  bespoke test files are now Qasida-only (batch 24):
+  10 more tests (panic_recover_v1,
+  demo/OK/fatal/reject/backend cases both compilers,
+  fmt; perf3_push_split_v1, Python-only OK/trap/reserve
+  cases, emit fragments, ASan probe;
+  env_service_docgen_v1, env swap, 5 rejections,
+  docgen/LSP probe; capability_row_v1,
+  accept/combined, 12 rejections, fmt;
+  loopproof_perf2_v1, run/emit both compilers, emit
+  parity; deep_readonly_closure_v1, program, 21
+  rejections with identical diagnostics, Python-only
+  case; fails_traps_v1, fails checks, witness
+  parity, IoError, 7 exact trap locations;
+  zero_free_v1, demo, 12 OK cases, memset fragments,
+  C probe, fmt; effects_higher_order_v1,
+  higher-order fake swap, fails row, 11 rejections,
+  fmt; and file_effects_v1,
+  demo/dump/import-isolation/generator/erasure/fast-mode
+  checks both compilers, 12 rejections, fmt, cache
+  probe, stdlib adoption) move from
+  `tests/test_<name>.py` (3,291 Python lines,
+  deleted, no launcher) to `tests/test_<name>.fg`
+  data files (2,551 lines) run by the shared Qasida
+  harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`
+  gains `mt_run_bespoke24`, +843 lines). None of the
+  ten is named directly in CI. These are the next
+  safe files outside the files needing the external
+  big32 model unconditionally. Left from earlier
+  batches, not converted: tour_snippets,
+  wave2_steals, read_line, library_day_20261222,
+  errcode_v1, ai_formats_v1, tool_cache,
+  variadic_v1, extension_v1, operator_overload_v1,
+  blood_steals_v1, struct_embedding_v1,
+  top500_syntax, inline_asm_v1, tailcall_v1,
+  async_batch_v1, systems_batch_y_v1, runtime_c_v1,
+  crashdump_v1, stackusage_v1, user_tests_speed_v1,
+  noheap_freestanding_v1, counterexamples_v1 and
+  pin_v1 (failing Python originals); cow_v1 and
+  cow_isolation_mut_v1 are left for their
+  safety/refcount slice; perf_weak_sync_v1 is left
+  for its performance slice; gpu_matmul_v1 is left
+  for its heavy GPU slice (the n=256 native compile
+  and simulation each run for many minutes under
+  load). 350 checks: the Python originals all PASS
+  at the base head, the converted tests PASS run
+  directly and through the selective runner in 3
+  partitions (`ulimit -s 65536`). 56
+  `tests/test_*.py` files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 - Ergonomics: reproducible exact-set package lockfile.
   `qasida pkg lock` now writes `forge.lock` format 2
   (sorted dependencies/files, package name/version, no

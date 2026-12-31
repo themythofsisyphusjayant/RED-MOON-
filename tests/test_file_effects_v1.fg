@@ -1,0 +1,325 @@
+// File-level effect defaults v1: `effect <level>;` at the
+// top of a file holds every top-level non-extern function
+// defined in that file to the level (exactly as if it carried
+// the clause), unless it declares its own level or opts out
+// with `effect partial`. Methods, externs, closures and
+// generator functions are exempt (the v1 declaration scope).
+// Defaults never leak across imports. --dump-effects shows
+// the effective (= inferred) level plus the governing source:
+// declared / file-default / opt-out / inferred.
+//
+// Both compilers must agree byte-identically on dump output,
+// emitted C and rejection messages. Exits 0 only if every
+// check passes.
+//
+// Converted from tests/test_file_effects_v1.py (401 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_file_effects_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_file_effects_v1() -> bool {
+    return mt_run_bespoke24(
+        "file_effects_v1", 9, "",
+        "effect total;\n"
+        + "\n"
+        + "extern fn puts(s: str) -> int;\n"
+        + "fn ident<T>(x: T) -> T {\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn clamp(x: int) -> int {\n"
+        + "    if x < 0 {\n"
+        + "        return 0;\n"
+        + "    }\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn greet(name: str)\n"
+        + "    effect never_panics\n"
+        + "{\n"
+        + "    println(\"hello \" + name);\n"
+        + "}\n"
+        + "fn raw(xs: [int], i: int) -> int\n"
+        + "    effect partial\n"
+        + "{\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "struct Counter { v: int }\n"
+        + "impl Counter {\n"
+        + "    fn show(c: Counter) -> int {\n"
+        + "        println(c.v);\n"
+        + "        return c.v;\n"
+        + "    }\n"
+        + "}\n"
+        + "fn main() -> int\n"
+        + "    effect partial\n"
+        + "{\n"
+        + "    println(clamp(ident(3)));\n"
+        + "    greet(\"jayant\");\n"
+        + "    return 0;\n"
+        + "}\n",
+        "fn puts: unconfined (inferred)\n"
+        + "fn ident: total (file-default)\n"
+        + "fn clamp: total (file-default)\n"
+        + "fn greet: never_panics (declared)\n"
+        + "fn raw: unconfined (opt-out)\n"
+        + "fn main: never_panics (opt-out)\n"
+        + "fn Counter__show: never_panics (inferred)\n",
+        [
+            "dump\tweaker default dump",
+            "error\tdefault stronger than inferred, index witness",
+            "error\tIO main under total default needs opt-out",
+            "error\tnever_panics default, unproved overflow",
+            "error\town stronger clause still a declaration error",
+            "error\tduplicate directive",
+            "error\tdirective after a declaration",
+            "error\tunknown directive level",
+            "error\tpartial as directive",
+            "error\tpartial with no file default",
+            "error\tpartial on a method",
+            "error\tpartial on a generator",
+            "error\tdirective without semicolon keeps placement error"
+        ],
+        [
+            "effect unconfined;\n"
+            + "\n"
+            + "fn ident(x: int) -> int {\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    println(ident(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "effect total;\n"
+            + "fn f(xs: [int], i: int) -> int {\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    effect partial\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n",
+            "effect total;\n"
+            + "fn main() -> int {\n"
+            + "    println(1);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "effect never_panics;\n"
+            + "fn f(x: int) -> int {\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    effect partial\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n",
+            "effect never_panics;\n"
+            + "fn f(x: int) -> int\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    println(x);\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    effect partial\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n",
+            "effect total;\n"
+            + "effect never_panics;\n"
+            + "fn main() -> int\n"
+            + "    effect partial\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn f(x: int) -> int {\n"
+            + "    return x;\n"
+            + "}\n"
+            + "effect total;\n"
+            + "fn main() -> int\n"
+            + "    effect partial\n"
+            + "{\n"
+            + "    return f(1);\n"
+            + "}\n",
+            "effect pure;\n"
+            + "fn main() -> int { return 0; }\n",
+            "effect partial;\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f(x: int) -> int\n"
+            + "    effect partial\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "effect total;\n"
+            + "struct S { v: int }\n"
+            + "impl S {\n"
+            + "    fn get(s: S) -> int\n"
+            + "        effect partial\n"
+            + "    {\n"
+            + "        return s.v;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    effect partial\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"generators.fg\";\n"
+            + "effect total;\n"
+            + "fn gen() -> Generator<int>\n"
+            + "    effect partial\n"
+            + "{\n"
+            + "    yield 1;\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    effect partial\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n",
+            "effect total\n"
+            + "fn main() -> int { return 0; }\n"
+        ],
+        [
+            "fn ident: total (file-default)\n"
+            + "fn main: never_panics (file-default)\n",
+            "function 'f' falls under the file effect default total but its inferred effect is unconfined (witness: index operation at 3:14)",
+            "function 'main' falls under the file effect default total but its inferred effect is never_panics (witness: call to 'println' at 3:5)",
+            "function 'f' falls under the file effect default never_panics but its inferred effect is unconfined (witness: arithmetic operation '+' at 3:14)",
+            "function 'f' declares effect total but its inferred effect is never_panics (witness: call to 'println' at 5:5)",
+            "duplicate file effect default in v1",
+            "file effect default must come before any declaration (put 'effect total;' at the top of the file, among the imports)",
+            "unknown effect level 'pure' (expected total, never_panics, or unconfined)",
+            "effect partial is a per-function opt-out from a file effect default, not a file effect default itself",
+            "effect partial needs a file effect default in the same file (add 'effect <level>;' at the top of the file, or declare a level instead)",
+            "effect clauses are not supported in methods in v1",
+            "effect clauses are not supported on generator functions in v1",
+            "effect clauses belong between a function's return type and its body"
+        ],
+        "10\n"
+        + "20\n"
+        + "hello jayant\n"
+        + "|MTSEP|fn clamp: total (file-default)\n"
+        + "fn at: total (file-default)\n"
+        + "fn greet: never_panics (opt-out)\n"
+        + "fn main: never_panics (opt-out)\n"
+        + "|MTSEP|fn helper: total (file-default)\n"
+        + "fn main: never_panics (opt-out)\n"
+        + "fn lib_id: total (file-default)\n"
+        + "fn lib_print: never_panics (inferred)\n"
+        + "|MTSEP|effect total;\n"
+        + "fn lib_id(x: int) -> int {\n"
+        + "    return x;\n"
+        + "}\n"
+        + "|MTSEP|fn lib_print(x: int) {\n"
+        + "    println(x);\n"
+        + "}\n"
+        + "|MTSEP|effect total;\n"
+        + "import \"lib_total.fg\";\n"
+        + "import \"lib_io.fg\";\n"
+        + "fn helper(x: int) -> int {\n"
+        + "    return lib_id(x);\n"
+        + "}\n"
+        + "fn main() -> int\n"
+        + "    effect partial\n"
+        + "{\n"
+        + "    lib_print(helper(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|effect total;\n"
+        + "fn lib_bad(x: int) -> int {\n"
+        + "    println(x);\n"
+        + "    return x;\n"
+        + "}\n"
+        + "|MTSEP|import \"lib_bad.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    return lib_bad(1);\n"
+        + "}\n"
+        + "|MTSEP|import \"generators.fg\";\n"
+        + "effect total;\n"
+        + "fn gen() -> Generator<int> {\n"
+        + "    yield 1;\n"
+        + "    yield 2;\n"
+        + "}\n"
+        + "fn main() -> int\n"
+        + "    effect partial\n"
+        + "{\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|effect total;\n"
+        + "fn clamp(x: int) -> int {\n"
+        + "    if x < 0 {\n"
+        + "        return 0;\n"
+        + "    }\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn main() -> int\n"
+        + "    effect partial\n"
+        + "{\n"
+        + "    println(clamp(3));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn clamp(x: int) -> int {\n"
+        + "    if x < 0 {\n"
+        + "        return 0;\n"
+        + "    }\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    println(clamp(3));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|effect total;\n"
+        + "fn main() -> int {\n"
+        + "    println(1);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|import \"lib_total.fg\";\n"
+        + "effect total;\n"
+        + "fn main() -> int\n"
+        + "    effect partial\n"
+        + "{\n"
+        + "    println(lib_id(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|effect total;\n"
+        + "\n"
+        + "import \"lib_total.fg\";\n"
+        + "\n"
+        + "fn main() -> int\n"
+        + "    effect partial\n"
+        + "{\n"
+        + "    println(lib_id(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn main() -> int {\n"
+        + "    println(1);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|import glob, os, re, sys\n"
+        + "ROOT = sys.argv[1]\n"
+        + "adopted = []\n"
+        + "governed = 0\n"
+        + "opt_outs = 0\n"
+        + "for path in sorted(glob.glob(os.path.join(ROOT, \"forge_lang\", \"stdlib\", \"*.fg\"))):\n"
+        + "    with open(path) as fh:\n"
+        + "        text = fh.read()\n"
+        + "    if re.search(r\"^effect (total|never_panics);\", text, re.MULTILINE):\n"
+        + "        adopted.append(os.path.basename(path))\n"
+        + "        governed += len(re.findall(r\"^fn \", text, re.MULTILINE))\n"
+        + "        opt_outs += len(re.findall(r\"effect partial\", text))\n"
+        + "print(len(adopted))\n"
+        + "print(governed)\n"
+        + "print(opt_outs)\n"
+        + "print(repr(adopted))\n");
+}
+
+fn main() -> int {
+    if test_file_effects_v1() { return 0; }
+    return 1;
+}

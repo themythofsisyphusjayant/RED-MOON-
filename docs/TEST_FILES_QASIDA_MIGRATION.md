@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-23)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-24)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -2489,6 +2489,99 @@ its 8 MB limit is set with `ulimit -s 8192` in the
 child shell instead of a preexec rlimit;
 gatefix_nested_calls_v1 detail timing is reported in
 tenths of a second.
+
+## Batch 24
+
+The next safe
+panic-recover/perf3-push-split/env-service-docgen/capability-row/loopproof-perf2/deep-readonly-closure/fails-traps/zero-free/effects-higher-order/file-effects
+bespoke test files are now Qasida-only: 10 more test
+files (3,291 Python lines) are deleted and replaced
+by `tests/test_<name>.fg` files (2,551 lines of
+data), run by the shared harness. No Python launcher
+remains for these tests, and no selective-runner
+change was needed (the harness is already a core
+file, so extending it invalidates cached selective
+passes as intended). 56 `tests/test_*.py` files
+remain.
+
+Converted: panic_recover_v1 (demo both compilers
+with panic line, 7 OK and 2 fatal cases, 2
+rejections, freestanding and big32/WASM backend
+rejections, fmt); perf3_push_split_v1 (Python
+compiler only, 8 OK and 4 trap cases, reserve statement
+checks, emitted-C fragments, ASan probe); env_service_docgen_v1
+(fake/real env swap, user env_get, 5 rejections,
+hosted stale-binary SKIP preserved, QASIDA_COMPILER
+scrubbed and test variable set, docgen/LSP probe);
+capability_row_v1 (accept and combined programs, 12
+rejections, hosted SKIP preserved, fmt keeps the
+row); loopproof_perf2_v1 (13 run cases and 3 emit
+checks both compilers at 180-second timeouts,
+sieve/matmul emit parity byte-identical);
+deep_readonly_closure_v1 (closure program both
+compilers, 21 rejection cases with byte-identical
+diagnostics, 1 Python-only case); fails_traps_v1
+(accept/empty/non-Result/unknown checks,
+missing-variant witness with message+location
+parity, fmt, IoError end-to-end, 7 trap locations
+exact stderr both compilers); zero_free_v1 (demo, 12
+OK cases, emitted-C memset fragments,
+nested/struct-array and spawn frees, C probe reading
+freed buffers, fmt); effects_higher_order_v1 (fake
+swap through higher-order calls, fails row, 11
+rejections, hosted SKIP preserved, fmt keeps rows);
+and file_effects_v1 (demo run/emit/dump both
+compilers byte-identical, scope and weaker-default
+dumps, import isolation, generator exemption,
+erasure emit identity, fast-mode enforcement, 12
+rejections, fmt canonical position, cache stale
+probe, stdlib adoption counts, 180-second timeouts,
+QASIDA_COMPILER scrubbed). None of the ten is named
+directly in `.github/workflows/ci.yml`. These are
+the next safe files outside the files needing the
+external big32 model unconditionally. Left from
+earlier batches, not converted: tour_snippets,
+wave2_steals, read_line, library_day_20261222,
+errcode_v1, ai_formats_v1, tool_cache, variadic_v1,
+extension_v1, operator_overload_v1, blood_steals_v1,
+struct_embedding_v1, top500_syntax, inline_asm_v1,
+tailcall_v1, async_batch_v1, systems_batch_y_v1,
+runtime_c_v1, crashdump_v1, stackusage_v1,
+user_tests_speed_v1, noheap_freestanding_v1,
+counterexamples_v1 and pin_v1 (failing Python
+originals); cow_v1 and cow_isolation_mut_v1 are left
+for their safety/refcount slice; perf_weak_sync_v1
+is left for its performance slice; gpu_matmul_v1 is
+left for its heavy GPU slice (the n=256 native
+compile and simulation each run for many minutes
+under load).
+
+The harness gains `mt_run_bespoke24` (+843 lines
+with its helpers), one mode per file shape
+(capability_row_v1 and effects_higher_order_v1 share
+a mode), preserving each file's checks as written
+rather than strengthening them to a common template.
+In-process Python probes (docgen/LSP surfacing,
+stdlib effect-default adoption counts) run as small
+Python snippets carrying the original code, with
+their results checked in Qasida under the original
+check names and order. Check names, order, compiler
+modes, timeouts, environment scrubbing, failure
+counts, and the final PASS / ALL PASS / FAILED lines
+match the originals.
+
+350 checks across the batch. Verified: the Python
+originals all PASS at the base head, all 10
+converted tests PASS run directly as programs, and
+all 10 PASS through the selective runner (3
+partitions, separate caches, `ulimit -s 65536` for
+the hosted compiler's recursion).
+
+Batch 24 limits, beyond the shared limits below:
+case programs live in the scratch directory under
+tests/ where the originals used temp directories;
+zero_free_v1's read_bytes case still uses
+/tmp/zero_free_probe.bin as written.
 
 ## Limits
 

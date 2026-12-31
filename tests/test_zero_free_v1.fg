@@ -1,0 +1,210 @@
+// Top-500 #35: zeroing on free v1 (tests/test_zero_free_v1.fg).
+// Default-on: every heap buffer the native runtime frees is
+// zeroed (memset to 0) before free() — arrays (all element
+// types, nested, struct arrays), strs, read_bytes temp buffers,
+// the HTTP recv buffer, and spawn thread args. No new syntax;
+// big32/WASM free paths are untouched in v1 (no gate — programs
+// there simply do not get zeroing yet); mmap is munmap, not
+// free, and is out of scope.
+//
+// Freed memory is unobservable from Qasida by design, so the
+// proof is at the C level: the emitted C must contain
+// memset-before-free at every site, and a C probe (plain cc,
+// -O0, NOT ASan — reading a just-freed buffer is the point)
+// built from the ACTUAL emitted preamble must read all zeros
+// after a sole-holder free, and must NOT zero a shared buffer
+// on a refcount dec.
+//
+// Converted from tests/test_zero_free_v1.py (257 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_zero_free_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_zero_free_v1() -> bool {
+    return mt_run_bespoke24(
+        "zero_free_v1", 7, "",
+        "",
+        "4\n"
+        + "2\n"
+        + "3\n"
+        + "two\n"
+        + "3\n"
+        + "20\n"
+        + "7\n"
+        + "secret\n",
+        [
+            "ok\tint array freed at scope end",
+            "ok\tfloat array freed at scope end",
+            "ok\tbool array freed at scope end",
+            "ok\tstr array freed at scope end",
+            "ok\tnested arrays freed at scope end",
+            "ok\tstruct with array and str fields",
+            "ok\ttuple with str element",
+            "ok\tblock-scoped free",
+            "ok\tfunction parameter freed at fn end",
+            "ok\tshared array freed twice, no crash",
+            "ok\tstring concat temp freed",
+            "ok\tread_bytes temp freed",
+            "emitfrag",
+            "emitfrag",
+            "emitfrag",
+            "emitfrag"
+        ],
+        [
+            "fn main() {\n"
+            + "  let a: [int] = [1, 2, 3];\n"
+            + "  println(a[0] + a[2]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let f: [float] = [1.5, 2.5];\n"
+            + "  println(len(f));\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let b: [bool] = [true, false, true];\n"
+            + "  println(len(b));\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let s: [str] = [\"one\", \"two\"];\n"
+            + "  println(s[1]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let n: [[int]] = [[1, 2], [3, 4]];\n"
+            + "  println(n[1][0]);\n"
+            + "}\n",
+            "struct Bag { vals: [int]; name: str; }\n"
+            + "fn main() {\n"
+            + "  let bag: Bag = Bag { vals: [10, 20], name: \"bag\" };\n"
+            + "  println(bag.vals[1]);\n"
+            + "  println(bag.name);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let t: (int, str) = (7, \"seven\");\n"
+            + "  println(t.0);\n"
+            + "  println(t.1);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  if true {\n"
+            + "    let a: [int] = [5, 6];\n"
+            + "    println(a[1]);\n"
+            + "  }\n"
+            + "  println(0);\n"
+            + "}\n",
+            "fn first(xs: [int]) -> int { return xs[0]; }\n"
+            + "fn main() {\n"
+            + "  println(first([8, 9]));\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let a: [int] = [1, 2];\n"
+            + "  let b = a;\n"
+            + "  println(a[0] + b[1]);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let s: str = \"ab\" + \"cd\";\n"
+            + "  println(s);\n"
+            + "}\n",
+            "fn main() {\n"
+            + "  let wrote: bool = write_file(\"/tmp/zero_free_probe.bin\", \"Hi\");\n"
+            + "  let bs: [int] = read_bytes(\"/tmp/zero_free_probe.bin\");\n"
+            + "  println(bs[0]);\n"
+            + "}\n",
+            "",
+            "",
+            "",
+            ""
+        ],
+        [
+            "4\n",
+            "2\n",
+            "3\n",
+            "two\n",
+            "3\n",
+            "20\n"
+            + "bag\n",
+            "7\n"
+            + "seven\n",
+            "6\n"
+            + "0\n",
+            "8\n",
+            "3\n",
+            "abcd\n",
+            "72\n",
+            "memset(a.data, 0, (size_t)a.cap * sizeof(*a.data))",
+            "memset(p, 0, (size_t)h->cap + 1)",
+            "memset(raw, 0, (size_t)sz)",
+            "forge_free_str(buf); forge_fail(\"http_read_request: recv failed\""
+        ],
+        "struct B { vals: [int]; }\n"
+        + "fn main() {\n"
+        + "  let n: [[int]] = [[1, 2], [3, 4]];\n"
+        + "  let bs: [B] = [B { vals: [7] }];\n"
+        + "  println(n[0][0] + bs[0].vals[0]);\n"
+        + "}\n"
+        + "|MTSEP|fn work(v: int) -> void { println(v); }\n"
+        + "fn main() {\n"
+        + "  spawn work(1);\n"
+        + "  println(1);\n"
+        + "}\n"
+        + "|MTSEP|\n"
+        + "/* glibc's free() writes its own freelist metadata into the first\n"
+        + "   16 bytes of a freed chunk (tcache next + key), so a just-freed\n"
+        + "   buffer can only be observed past byte 16. Every buffer here is\n"
+        + "   therefore 64 bytes or more, and only the tail is checked. The\n"
+        + "   memset itself is also asserted in the emitted C above. */\n"
+        + "int main(void) {\n"
+        + "    int fails = 0;\n"
+        + "    /* Sole-holder int array: tail must read zero. */\n"
+        + "    ForgeIntArray a;\n"
+        + "    a.len = 8; a.cap = 8; a.ref = forge_arr_ref_new();\n"
+        + "    a.data = (long long *)malloc(8 * sizeof(long long));\n"
+        + "    for (int i = 0; i < 8; i++) a.data[i] = 0x4141414141414141LL;\n"
+        + "    long long *ad = a.data;\n"
+        + "    forge_int_array_free(a);\n"
+        + "    for (int i = 2; i < 8; i++) if (ad[i] != 0) { printf(\"FAIL int-array not zeroed\\n\"); fails++; break; }\n"
+        + "    /* Shared array: a dec from 2 to 1 must NOT zero the data. */\n"
+        + "    ForgeIntArray s;\n"
+        + "    s.len = 8; s.cap = 8; s.ref = forge_arr_ref_new(); forge_arr_inc(s.ref);\n"
+        + "    s.data = (long long *)malloc(8 * sizeof(long long));\n"
+        + "    for (int i = 0; i < 8; i++) s.data[i] = 0x4141414141414141LL;\n"
+        + "    forge_int_array_free(s);\n"
+        + "    for (int i = 0; i < 8; i++) if (s.data[i] != 0x4141414141414141LL) { printf(\"FAIL shared array zeroed early\\n\"); fails++; break; }\n"
+        + "    forge_int_array_free(s);\n"
+        + "    for (int i = 2; i < 8; i++) if (s.data[i] != 0) { printf(\"FAIL shared array not zeroed at last free\\n\"); fails++; break; }\n"
+        + "    /* Str: tail bytes (incl. NUL) must read zero. The string is\n"
+        + "       37 chars, so the memset covers bytes 0..37 only. */\n"
+        + "    char *str = forge_copy_str(\"secret-secret-secret-secret-secret-se\");\n"
+        + "    char *sp = str;\n"
+        + "    forge_free_str(str);\n"
+        + "    for (int i = 16; i <= 37; i++) if (sp[i] != 0) { printf(\"FAIL str not zeroed\\n\"); fails++; break; }\n"
+        + "    /* Float array: tail bytes must read zero. */\n"
+        + "    ForgeFloatArray f;\n"
+        + "    f.len = 8; f.cap = 8; f.ref = forge_arr_ref_new();\n"
+        + "    f.data = (double *)malloc(8 * sizeof(double));\n"
+        + "    for (int i = 0; i < 8; i++) f.data[i] = 2.5;\n"
+        + "    double *fd = f.data;\n"
+        + "    forge_float_array_free(f);\n"
+        + "    for (int i = 2; i < 8; i++) if (fd[i] != 0.0) { printf(\"FAIL float array not zeroed\\n\"); fails++; break; }\n"
+        + "    /* Str array: element-string tails and the pointer-array tail zeroed. */\n"
+        + "    ForgeStrArray sa;\n"
+        + "    sa.len = 4; sa.cap = 4; sa.ref = forge_arr_ref_new();\n"
+        + "    sa.data = (char **)malloc(4 * sizeof(char *));\n"
+        + "    for (int i = 0; i < 4; i++) sa.data[i] = forge_copy_str(\"secret-secret-secret-secret-secret-se\");\n"
+        + "    char *e0 = sa.data[0]; char *e3 = sa.data[3]; char **sd = sa.data;\n"
+        + "    forge_str_array_free(sa);\n"
+        + "    for (int i = 16; i <= 37; i++) if (e0[i] != 0 || e3[i] != 0) { printf(\"FAIL str array not zeroed\\n\"); fails++; break; }\n"
+        + "    if (sd[2] != NULL || sd[3] != NULL) { printf(\"FAIL str pointer array not zeroed\\n\"); fails++; }\n"
+        + "    if (fails == 0) printf(\"PROBE-OK\\n\");\n"
+        + "    return fails != 0;\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_zero_free_v1() { return 0; }
+    return 1;
+}

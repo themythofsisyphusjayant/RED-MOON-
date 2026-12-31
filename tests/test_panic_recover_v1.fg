@@ -1,0 +1,213 @@
+// Top-500 #44: panic vs recover boundary (tests/test_panic_recover_v1.fg).
+//
+// fail() stays fatal in ordinary code; at a task boundary (a spawned
+// task) it ends just that task: the panic is printed to stderr as
+// "qasida: task panicked: <msg>", one panic is counted, the thread
+// exits, and the spawning scope joins normally. The program reads the
+// count with the new zero-arg builtin panicked_tasks() -> int after
+// the join and recovers (branches, retries, reports, continues).
+//
+// v1 limits (named in the catalog): runtime faults via forge_fail
+// (bounds, overflow, div-by-zero, OOM) still kill the process even
+// in a task; a panicked task's owned locals are not freed (no
+// unwinding); the panic message is printed, not retrievable (count
+// only). big32, WASM and freestanding reject panicked_tasks() with
+// named errors (no threads there). Both compilers (Python + hosted).
+//
+// Converted from tests/test_panic_recover_v1.py (336 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_panic_recover_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_panic_recover_v1() -> bool {
+    return mt_run_bespoke24(
+        "panic_recover_v1", 0, "",
+        "",
+        "before 0\n"
+        + "steady done 2\n"
+        + "after 1\n"
+        + "recovered\n",
+        [
+            "ok\tno spawn, zero panics",
+            "ok\tone flaky task counts once, program continues",
+            "ok\ttwo flaky tasks count twice",
+            "ok\tfail inside a helper called by the task counts",
+            "ok\tnested scopes: count visible after inner join, stable after outer",
+            "ok\trecovery branch falls back and continues",
+            "ok\tfail with a variable message counts",
+            "fatal\tfail in main stays fatal",
+            "fatal\tfail in a plain function called from main stays fatal",
+            "reject\tpanicked_tasks with an argument",
+            "reject\tpanicked_tasks as a statement",
+            "backend\temit-big32 rejects panicked_tasks",
+            "backend\temit-wasm rejects panicked_tasks"
+        ],
+        [
+            "fn main() -> int {\n"
+            + "  println(panicked_tasks());\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn flaky(n: int) {\n"
+            + "  fail(\"boom\");\n"
+            + "}\n"
+            + "\n"
+            + "fn steady(n: int) {\n"
+            + "  println(\"steady done\", n);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  println(\"before\", panicked_tasks());\n"
+            + "  scope {\n"
+            + "    spawn flaky(1);\n"
+            + "    spawn steady(2);\n"
+            + "  }\n"
+            + "  println(\"after\", panicked_tasks());\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn flaky(n: int) {\n"
+            + "  fail(\"boom\");\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  scope {\n"
+            + "    spawn flaky(1);\n"
+            + "    spawn flaky(2);\n"
+            + "  }\n"
+            + "  println(\"count\", panicked_tasks());\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn helper() {\n"
+            + "  fail(\"deep boom\");\n"
+            + "}\n"
+            + "\n"
+            + "fn worker(n: int) {\n"
+            + "  helper();\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  scope {\n"
+            + "    spawn worker(1);\n"
+            + "  }\n"
+            + "  println(\"count\", panicked_tasks());\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn flaky(n: int) {\n"
+            + "  fail(\"boom\");\n"
+            + "}\n"
+            + "\n"
+            + "fn steady(n: int) {\n"
+            + "  println(\"steady done\", n);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  scope {\n"
+            + "    spawn flaky(1);\n"
+            + "  }\n"
+            + "  println(\"inner\", panicked_tasks());\n"
+            + "  scope {\n"
+            + "    spawn steady(2);\n"
+            + "  }\n"
+            + "  println(\"outer\", panicked_tasks());\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn flaky(n: int) {\n"
+            + "  fail(\"boom\");\n"
+            + "}\n"
+            + "\n"
+            + "fn fallback() -> int {\n"
+            + "  return 42;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  scope {\n"
+            + "    spawn flaky(1);\n"
+            + "  }\n"
+            + "  if panicked_tasks() > 0 {\n"
+            + "    println(\"fallback\", fallback());\n"
+            + "  }\n"
+            + "  println(\"done\");\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn flaky(n: int) {\n"
+            + "  let m: str = \"custom boom\";\n"
+            + "  fail(m);\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  scope {\n"
+            + "    spawn flaky(1);\n"
+            + "  }\n"
+            + "  println(\"count\", panicked_tasks());\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  println(\"start\");\n"
+            + "  fail(\"fatal boom\");\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn helper() {\n"
+            + "  fail(\"helper boom\");\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "  println(\"start\");\n"
+            + "  helper();\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  println(panicked_tasks(1));\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "  panicked_tasks();\n"
+            + "  return 0;\n"
+            + "}\n",
+            "",
+            ""
+        ],
+        [
+            "0\n"
+            + "\t",
+            "before 0\n"
+            + "steady done 2\n"
+            + "after 1\n"
+            + "\tqasida: task panicked: boom",
+            "count 2\n"
+            + "\tqasida: task panicked: boom",
+            "count 1\n"
+            + "\tqasida: task panicked: deep boom",
+            "inner 1\n"
+            + "steady done 2\n"
+            + "outer 1\n"
+            + "\tqasida: task panicked: boom",
+            "fallback 42\n"
+            + "done\n"
+            + "\tqasida: task panicked: boom",
+            "count 1\n"
+            + "\tqasida: task panicked: custom boom",
+            "start\n"
+            + "\tqasida: fatal boom",
+            "start\n"
+            + "\tqasida: helper boom",
+            "panicked_tasks() takes no arguments",
+            "is an expression, not a statement",
+            "emit-big32\tbuiltin panicked_tasks() is not supported on big32 (v1)",
+            "emit-wasm\twasm: panicked_tasks() needs threads"
+        ],
+        "fn main() -> int {\n"
+        + "  let n: int = panicked_tasks();\n"
+        + "  return n;\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_panic_recover_v1() { return 0; }
+    return 1;
+}

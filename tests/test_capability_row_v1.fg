@@ -1,0 +1,257 @@
+// Capability row in fn types v1.
+//
+// An indirect call used to widen to all six capabilities,
+// so a pure callback under `capabilities none` was a false
+// positive:
+//
+//     fn inc(x: int) -> int capabilities none { return x + 1; }
+//     fn apply(f: fn(int) -> int, x: int) -> int
+//         capabilities none { return f(x); }   // rejected
+//
+// A callback parameter can now carry the row it may touch:
+//
+//     fn apply(f: fn(int) -> int capabilities {}, x: int)
+//         -> int capabilities none { return f(x); }
+//
+// Calling through the row joins exactly that set. Row
+// subtyping is subset-based: a value fits only when its own
+// row is declared and a subset. A named function's row is
+// its declared ceiling (own clause, file default, or []
+// for `effect total`); undeclared is TOP and fits only a
+// plain (TOP) parameter, so the pure callback above must
+// declare `capabilities none` -- and a console callback,
+// an undeclared callback, or a wider row at the call site
+// still rejects. A lambda may carry a `capabilities`
+// clause (declaration spelling), checked against its body;
+// a lambda declaring none while printing rejects with a
+// witness. The row carries no provide scope, so it may sit
+// in a container type (struct field, tuple element) and in
+// a generic callback parameter; it is erased at runtime.
+// `try_call` of a named function with a declared ceiling
+// joins that ceiling instead of all six.
+//
+// This is a Python checker test (the named exception to
+// the .fg-default rule, like test_capabilities_v1.py): it
+// drives both compilers over accept/reject programs and
+// pins the core rejection messages. Hosted assertions run
+// against bin/qasida-hosted; if that binary predates the
+// capability row the hosted half is reported as SKIP
+// instead of failing.
+//
+// Converted from tests/test_capability_row_v1.py (339 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_capability_row_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_capability_row_v1() -> bool {
+    return mt_run_bespoke24(
+        "capability_row_v1", 3, "",
+        "import \"result.fg\";\n"
+        + "import \"bisect.fg\";\n"
+        + "struct Box { f: fn(int) -> int capabilities {}; }\n"
+        + "fn inc(x: int) -> int capabilities none { return x + 1; }\n"
+        + "fn dbl(x: int) -> int effect total {\n"
+        + "    return wrapping_add(x, x);\n"
+        + "}\n"
+        + "fn shout(x: int) -> int capabilities console {\n"
+        + "    println(x);\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn apply(f: fn(int) -> int capabilities {}, x: int) -> int\n"
+        + "    capabilities none { return f(x); }\n"
+        + "fn apply_console(\n"
+        + "        f: fn(int) -> int capabilities { console }, x: int)\n"
+        + "        -> int capabilities console { return f(x); }\n"
+        + "fn run_let(x: int) -> int capabilities none {\n"
+        + "    let g: fn(int) -> int capabilities {} = inc;\n"
+        + "    return g(x);\n"
+        + "}\n"
+        + "fn run_inferred(x: int) -> int capabilities none {\n"
+        + "    let g = inc;\n"
+        + "    return g(x);\n"
+        + "}\n"
+        + "fn use_box(b: Box, x: int) -> int capabilities none {\n"
+        + "    let g: fn(int) -> int capabilities {} = b.f;\n"
+        + "    return g(x);\n"
+        + "}\n"
+        + "fn use_pair(p: (fn(int) -> int capabilities {}, int),\n"
+        + "            x: int) -> int capabilities none {\n"
+        + "    let g: fn(int) -> int capabilities {} = p.0;\n"
+        + "    return g(x) + p.1;\n"
+        + "}\n"
+        + "fn make() -> fn(int) -> int capabilities {}\n"
+        + "    capabilities none { return inc; }\n"
+        + "fn apply_g<T>(f: fn(T) -> T capabilities {}, x: T) -> T\n"
+        + "    capabilities none { return f(x); }\n"
+        + "fn run_try() -> int capabilities none {\n"
+        + "    let r: Result<int, str> = try_call(bi_rank, \"b\");\n"
+        + "    return r.value;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    println(apply(inc, 41));\n"
+        + "    println(apply(dbl, 21));\n"
+        + "    println(apply(fn(x: int) -> int capabilities none {\n"
+        + "        return x + 2;\n"
+        + "    }, 40));\n"
+        + "    println(apply_console(shout, 7));\n"
+        + "    println(apply_console(inc, 8));\n"
+        + "    println(run_let(1));\n"
+        + "    println(run_inferred(2));\n"
+        + "    let b: Box = Box { f: inc };\n"
+        + "    println(use_box(b, 3));\n"
+        + "    println(use_pair((inc, 10), 4));\n"
+        + "    let g: fn(int) -> int capabilities {} = make();\n"
+        + "    println(g(5));\n"
+        + "    println(apply_g(inc, 6));\n"
+        + "    println(run_try());\n"
+        + "    return 0;\n"
+        + "}\n",
+        "42\n"
+        + "42\n"
+        + "42\n"
+        + "7\n"
+        + "7\n"
+        + "9\n"
+        + "2\n"
+        + "3\n"
+        + "4\n"
+        + "15\n"
+        + "6\n"
+        + "7\n"
+        + "98\n",
+        [
+            "plain callback parameter still widens",
+            "console callback into empty row",
+            "undeclared callback is top row",
+            "undeclared lambda is top row",
+            "lambda clause narrower than body",
+            "lambda clause narrower than callee",
+            "row wider than caller ceiling",
+            "capabilities partial on lambda",
+            "unknown capability in row",
+            "duplicate capability in row",
+            "store wider callback in row field",
+            "try_call undeclared widens"
+        ],
+        [
+            "fn inc(x: int) -> int capabilities none {\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "fn apply(f: fn(int) -> int, x: int) -> int\n"
+            + "    capabilities none { return f(x); }\n"
+            + "fn main() -> int { println(apply(inc, 1)); return 0; }\n",
+            "fn shout(x: int) -> int capabilities console {\n"
+            + "    println(x);\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn apply(f: fn(int) -> int capabilities {}, x: int) -> int\n"
+            + "    capabilities none { return f(x); }\n"
+            + "fn main() -> int { println(apply(shout, 1)); return 0; }\n",
+            "fn inc(x: int) -> int { return x + 1; }\n"
+            + "fn apply(f: fn(int) -> int capabilities {}, x: int) -> int\n"
+            + "    capabilities none { return f(x); }\n"
+            + "fn main() -> int { println(apply(inc, 1)); return 0; }\n",
+            "fn apply(f: fn(int) -> int capabilities {}, x: int) -> int\n"
+            + "    capabilities none { return f(x); }\n"
+            + "fn main() -> int {\n"
+            + "    println(apply(fn(x: int) -> int { return x; }, 1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn apply(f: fn(int) -> int capabilities {}, x: int) -> int\n"
+            + "    capabilities none { return f(x); }\n"
+            + "fn main() -> int {\n"
+            + "    println(apply(fn(x: int) -> int capabilities none {\n"
+            + "        println(x);\n"
+            + "        return x;\n"
+            + "    }, 1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn shout(x: int) -> int { println(x); return x; }\n"
+            + "fn main() -> int {\n"
+            + "    let g = fn(x: int) -> int capabilities none {\n"
+            + "        return shout(x);\n"
+            + "    };\n"
+            + "    println(g(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn apply(f: fn(int) -> int capabilities { console },\n"
+            + "         x: int) -> int capabilities none { return f(x); }\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn main() -> int {\n"
+            + "    let f = fn(x: int) -> int capabilities partial {\n"
+            + "        return x;\n"
+            + "    };\n"
+            + "    println(f(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn apply(f: fn(int) -> int capabilities { env },\n"
+            + "         x: int) -> int { return f(x); }\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn apply(f: fn(int) -> int\n"
+            + "             capabilities { console, console },\n"
+            + "         x: int) -> int { return f(x); }\n"
+            + "fn main() -> int { return 0; }\n",
+            "struct Box { f: fn(int) -> int capabilities {}; }\n"
+            + "fn shout(x: int) -> int capabilities console {\n"
+            + "    println(x);\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let b: Box = Box { f: shout };\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"result.fg\";\n"
+            + "fn run() -> int capabilities none {\n"
+            + "    let r: Result<bool, str> =\n"
+            + "        try_call(result_is_digit, \"a\");\n"
+            + "    return 1;\n"
+            + "}\n"
+            + "fn main() -> int { println(run()); return 0; }\n"
+        ],
+        [
+            "inferred capabilities include clock\n"
+            + "indirect call",
+            "capabilities { console }",
+            "capabilities { * }",
+            "capabilities { * }",
+            "lambda declares capabilities []\n"
+            + "inferred capabilities include console\n"
+            + "lambda -> println",
+            "lambda declares capabilities []\n"
+            + "lambda -> shout -> println",
+            "inferred capabilities include console\n"
+            + "indirect call",
+            "capabilities partial is a per-function opt-out\n"
+            + "not supported in lambdas",
+            "unknown capability 'env' in capabilities row",
+            "duplicate capability 'console' in capabilities row",
+            "capabilities { console }",
+            "inferred capabilities include clock\n"
+            + "try_call"
+        ],
+        "import \"provide.fg\";\n"
+        + "fn load(p: str) -> str capabilities file needs { fs } {\n"
+        + "    return fs_read(p);\n"
+        + "}\n"
+        + "fn apply(f: fn(str) -> str capabilities { file }\n"
+        + "             needs { fs }, p: str) -> str\n"
+        + "    capabilities file needs { fs } { return f(p); }\n"
+        + "fn main() -> int {\n"
+        + "    let mut m: MemFs =\n"
+        + "        memfs_write(memfs_new(), \"a.txt\", \"fake\");\n"
+        + "    provide { fs: m } { println(apply(load, \"a.txt\")); }\n"
+        + "    return 0;\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_capability_row_v1() { return 0; }
+    return 1;
+}

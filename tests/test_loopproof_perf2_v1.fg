@@ -1,0 +1,298 @@
+// PERF2 loopproof tests: counted <= / >= loops, stride steps,
+// affine counter indices, sized-array / array-literal / push-fill
+// length facts, and hoisted restrict data/len pointers.
+//
+// Every run case executes under BOTH compilers: the Python
+// compiler and the hosted mirror (examples/selfhost_loopproof.fg
+// + selfhost_codegen.fg) both carry the PERF2 proofs, and the
+// observable behaviour (stdout, trap exit) must agree — the trap
+// cases are the companions proving a hoisted guard / elided check
+// never lets an out-of-bounds access through. Emit assertions
+// check BOTH compilers' C: covered accesses go through a
+// restrict pointer with no checked getter/setter, and shapes
+// outside the proof (unknown stride, aliased access) keep their
+// checks and get no restrict pointer. The sieve and matmul
+// programs must additionally emit byte-identical C from both
+// compilers. (The hosted binary must be rebuilt from
+// examples/selfhost_cli.fg for the hosted emit checks to see the
+// mirror; see tools/bootstrap_check.py --rebuild.)
+//
+// Run: python3 tests/test_loopproof_perf2_v1.fg
+//
+// Converted from tests/test_loopproof_perf2_v1.py (330 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_loopproof_perf2_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_loopproof_perf2_v1() -> bool {
+    return mt_run_bespoke24(
+        "loopproof_perf2_v1", 4, "",
+        "",
+        "",
+        [
+            "run\tsieve <= stride var entry p*p fill fact",
+            "run\tdescending >= stride",
+            "run\taffine offset a[i + 1] stride 2",
+            "run\tsized array <= last index",
+            "run\tlen bound <= len(a) - 1",
+            "run\tnever-runs <= loop does not trap",
+            "run\tpush invalidates literal length fact (grown access ok)",
+            "run\taliased access in loop stays correct",
+            "run\t<= past end traps",
+            "run\tstride guard traps when bound exceeds fill length",
+            "run\tdescending entry past end traps",
+            "run\toffset past end traps",
+            "run\tpush-grown array still bounds-checked past new end",
+            "emit\tsieve inner store via restrict, no checked setter",
+            "emit\tunknown stride keeps checked setter, no restrict",
+            "emit\taliased base in loop blocks restrict hoist",
+            "parity\tsieve",
+            "parity\tmatmul"
+        ],
+        [
+            "fn main() -> int {\n"
+            + "    let n = 50;\n"
+            + "    let mut comp: [bool] = [];\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= n { push(comp, false); i = i + 1; }\n"
+            + "    let mut p = 2;\n"
+            + "    while p * p <= n {\n"
+            + "        if comp[p] == false {\n"
+            + "            let mut j = p * p;\n"
+            + "            while j <= n { comp[j] = true; j = j + p; }\n"
+            + "        }\n"
+            + "        p = p + 1;\n"
+            + "    }\n"
+            + "    let mut count = 0;\n"
+            + "    let mut k = 2;\n"
+            + "    while k <= n {\n"
+            + "        if comp[k] == false { count = count + 1; }\n"
+            + "        k = k + 1;\n"
+            + "    }\n"
+            + "    println(count);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90];\n"
+            + "    let mut s = 0;\n"
+            + "    let mut k = 9;\n"
+            + "    while k >= 0 { s = s + a[k]; k = k - 3; }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];\n"
+            + "    let mut s = 0;\n"
+            + "    let mut i = 0;\n"
+            + "    while i < 9 { s = s + a[i + 1]; i = i + 2; }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a: [int; 4] = [5, 6, 7, 8];\n"
+            + "    let mut s = 0;\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= 3 { s = s + a[i]; i = i + 1; }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [3, 1, 4, 1, 5];\n"
+            + "    let mut s = 0;\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= len(a) - 1 { s = s + a[i]; i = i + 1; }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [1, 2, 3];\n"
+            + "    let mut s = 0;\n"
+            + "    let mut i = 10;\n"
+            + "    while i <= 5 { s = s + a[i]; i = i + 1; }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let mut a = [1, 2, 3];\n"
+            + "    push(a, 4);\n"
+            + "    let mut s = 0;\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= 3 { s = s + a[i]; i = i + 1; }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let mut a = [1, 2, 3, 4];\n"
+            + "    let mut b = a;\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= 3 { a[i] = b[i] + 10; i = i + 1; }\n"
+            + "    println(a[0] + b[3]);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [1, 2, 3];\n"
+            + "    let mut s = 0;\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= 3 { s = s + a[i]; i = i + 1; }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let n = 10;\n"
+            + "    let m = n + 5;\n"
+            + "    let mut a: [int] = [];\n"
+            + "    let mut i = 0;\n"
+            + "    while i < n { push(a, 0); i = i + 1; }\n"
+            + "    let mut j = 0;\n"
+            + "    while j <= m { a[j] = 1; j = j + 3; }\n"
+            + "    println(a[0]);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [1, 2, 3];\n"
+            + "    let mut s = 0;\n"
+            + "    let mut k = 5;\n"
+            + "    while k >= 0 { s = s + a[k]; k = k - 1; }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a = [1, 2, 3];\n"
+            + "    let mut s = 0;\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= 2 { s = s + a[i + 1]; i = i + 1; }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let mut a = [1, 2, 3];\n"
+            + "    push(a, 4);\n"
+            + "    let mut s = 0;\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= 4 { s = s + a[i]; i = i + 1; }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let n = 50;\n"
+            + "    let mut comp: [bool] = [];\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= n { push(comp, false); i = i + 1; }\n"
+            + "    let mut p = 2;\n"
+            + "    while p * p <= n {\n"
+            + "        if comp[p] == false {\n"
+            + "            let mut j = p * p;\n"
+            + "            while j <= n { comp[j] = true; j = j + p; }\n"
+            + "        }\n"
+            + "        p = p + 1;\n"
+            + "    }\n"
+            + "    let mut count = 0;\n"
+            + "    let mut k = 2;\n"
+            + "    while k <= n {\n"
+            + "        if comp[k] == false { count = count + 1; }\n"
+            + "        k = k + 1;\n"
+            + "    }\n"
+            + "    println(count);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn g(mut a: [int], p: int) -> int {\n"
+            + "    let mut j = 0;\n"
+            + "    while j <= 10 { a[j] = 1; j = j + p; }\n"
+            + "    return a[0];\n"
+            + "}\n"
+            + "fn main() -> int { let mut a = [0, 0, 0]; println(g(a, 2)); return 0; }\n",
+            "fn main() -> int {\n"
+            + "    let mut a = [1, 2, 3, 4];\n"
+            + "    let mut b = a;\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= 3 { a[i] = b[i] + 10; i = i + 1; }\n"
+            + "    println(a[0] + b[3]);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let n = 50;\n"
+            + "    let mut comp: [bool] = [];\n"
+            + "    let mut i = 0;\n"
+            + "    while i <= n { push(comp, false); i = i + 1; }\n"
+            + "    let mut p = 2;\n"
+            + "    while p * p <= n {\n"
+            + "        if comp[p] == false {\n"
+            + "            let mut j = p * p;\n"
+            + "            while j <= n { comp[j] = true; j = j + p; }\n"
+            + "        }\n"
+            + "        p = p + 1;\n"
+            + "    }\n"
+            + "    let mut count = 0;\n"
+            + "    let mut k = 2;\n"
+            + "    while k <= n {\n"
+            + "        if comp[k] == false { count = count + 1; }\n"
+            + "        k = k + 1;\n"
+            + "    }\n"
+            + "    println(count);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let n = 6;\n"
+            + "    let mut a: [int] = [];\n"
+            + "    let mut i = 0;\n"
+            + "    while i < n * n { push(a, i + 1); i = i + 1; }\n"
+            + "    let mut b: [int] = [];\n"
+            + "    i = 0;\n"
+            + "    while i < n * n { push(b, 2); i = i + 1; }\n"
+            + "    let mut c: [int] = [];\n"
+            + "    i = 0;\n"
+            + "    while i < n * n { push(c, 0); i = i + 1; }\n"
+            + "    let mut r = 0;\n"
+            + "    while r < n {\n"
+            + "        let mut k = 0;\n"
+            + "        while k < n {\n"
+            + "            let mut s = 0;\n"
+            + "            let mut j = 0;\n"
+            + "            while j < n {\n"
+            + "                s = s + a[r * n + j] * b[j * n + k];\n"
+            + "                j = j + 1;\n"
+            + "            }\n"
+            + "            c[r * n + k] = s;\n"
+            + "            k = k + 1;\n"
+            + "        }\n"
+            + "        r = r + 1;\n"
+            + "    }\n"
+            + "    println(c[0] + c[35]);\n"
+            + "    return 0;\n"
+            + "}\n"
+        ],
+        [
+            "15\n",
+            "180\n",
+            "30\n",
+            "26\n",
+            "14\n",
+            "0\n",
+            "10\n",
+            "25\n",
+            "|TRAP|",
+            "|TRAP|",
+            "|TRAP|",
+            "|TRAP|",
+            "|TRAP|",
+            "bool *restrict __lp_data_\n"
+            + "__lp_len_\tforge_bool_set_loc",
+            "forge_int_set_loc\trestrict __lp_data_",
+            "\trestrict __lp_data_",
+            "",
+            ""
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_loopproof_perf2_v1() { return 0; }
+    return 1;
+}
