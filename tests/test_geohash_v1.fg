@@ -1,0 +1,86 @@
+// Library daily-ten 31 Dec 2026: geohash v1 (tests/test_geohash_v1.fg).
+// Pure Qasida in forge_lang/stdlib/geohash.fg: Geohash encode/decode in integer microdegrees, validation.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261231/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 30 Dec batch.
+//
+// Converted from tests/test_geohash_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_geohash_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_geohash_v1() -> bool {
+    return mt_run(
+        "geohash", "examples/geohash_demo.fg",
+        "u4pruydqqvj\n"
+        + "ezs42\n"
+        + "57649110\n"
+        + "10407439\n"
+        + "true\n",
+        [
+            "roundtrip cell",
+            "southern",
+            "valid shapes"
+        ],
+        [
+            "import \"geohash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(geohash_encode(0, 0, 6));\n"
+            + "  println(geohash_decode_lat_e6(\"s00000\"));\n"
+            + "}\n",
+            "import \"geohash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(geohash_encode(0 - 33868800, 151209300, 6));\n"
+            + "  println(geohash_decode_lon_e6(\"r3gx2f\"));\n"
+            + "}\n",
+            "import \"geohash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(geohash_valid(\"ezs42\"));\n"
+            + "  println(geohash_valid(\"a\"));\n"
+            + "  println(geohash_valid(\"\"));\n"
+            + "}\n"
+        ],
+        [
+            "s00000\n"
+            + "2746\n",
+            "r3gx2f\n"
+            + "151210327\n",
+            "true\n"
+            + "false\n"
+            + "false\n"
+        ],
+        [
+            "lat range fails",
+            "precision fails",
+            "bad char fails"
+        ],
+        [
+            "import \"geohash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(geohash_encode(90000001, 0, 5));\n"
+            + "}\n",
+            "import \"geohash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(geohash_encode(0, 0, 0));\n"
+            + "}\n",
+            "import \"geohash.fg\";\n"
+            + "fn main() {\n"
+            + "  println(geohash_decode_lat_e6(\"u4pr!\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/geohash.fg",
+            "examples/geohash_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_geohash_v1() { return 0; }
+    return 1;
+}

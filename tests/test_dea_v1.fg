@@ -1,0 +1,82 @@
+// Library daily-ten 31 Dec 2026: dea v1 (tests/test_dea_v1.fg).
+// Pure Qasida in forge_lang/stdlib/dea.fg: US DEA registration number check digit, completion, validation.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261231/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 30 Dec batch.
+//
+// Converted from tests/test_dea_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_dea_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_dea_v1() -> bool {
+    return mt_run(
+        "dea", "examples/dea_demo.fg",
+        "3\n"
+        + "AB1234563\n"
+        + "true\n"
+        + "false\n"
+        + "XY9876547\n",
+        [
+            "valid roundtrip",
+            "shape",
+            "check digit"
+        ],
+        [
+            "import \"dea.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dea_valid(\"XY9876547\"));\n"
+            + "  println(dea_valid(\"XY9876548\"));\n"
+            + "}\n",
+            "import \"dea.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dea_valid(\"ab1234563\"));\n"
+            + "  println(dea_valid(\"AB123456\"));\n"
+            + "}\n",
+            "import \"dea.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dea_check_digit(\"XY987654\"));\n"
+            + "}\n"
+        ],
+        [
+            "true\n"
+            + "false\n",
+            "false\n"
+            + "false\n",
+            "7\n"
+        ],
+        [
+            "lowercase fails",
+            "short fails",
+            "digit in letters fails"
+        ],
+        [
+            "import \"dea.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dea_check_digit(\"ab123456\"));\n"
+            + "}\n",
+            "import \"dea.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dea_check_digit(\"AB12345\"));\n"
+            + "}\n",
+            "import \"dea.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dea_check_digit(\"A1123456\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/dea.fg",
+            "examples/dea_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_dea_v1() { return 0; }
+    return 1;
+}

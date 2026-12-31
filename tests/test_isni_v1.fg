@@ -1,0 +1,82 @@
+// Library daily-ten 31 Dec 2026: isni v1 (tests/test_isni_v1.fg).
+// Pure Qasida in forge_lang/stdlib/isni.fg: ISNI ISO 7064 MOD 11-2 check character, completion, validation (16 chars).
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261231/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 30 Dec batch.
+//
+// Converted from tests/test_isni_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_isni_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_isni_v1() -> bool {
+    return mt_run(
+        "isni", "examples/isni_demo.fg",
+        "3\n"
+        + "0000000121032683\n"
+        + "true\n"
+        + "false\n"
+        + "7\n",
+        [
+            "valid roundtrip",
+            "shape",
+            "check char"
+        ],
+        [
+            "import \"isni.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isni_valid(\"0000000121032683\"));\n"
+            + "  println(isni_valid(\"000000012103268\"));\n"
+            + "}\n",
+            "import \"isni.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isni_valid(\"00000001210326A3\"));\n"
+            + "  println(isni_valid(\"1234567890123451\"));\n"
+            + "}\n",
+            "import \"isni.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isni_check_char(\"123456789012345\"));\n"
+            + "}\n"
+        ],
+        [
+            "true\n"
+            + "false\n",
+            "false\n"
+            + "true\n",
+            "1\n"
+        ],
+        [
+            "short fails",
+            "non-digit fails",
+            "long fails"
+        ],
+        [
+            "import \"isni.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isni_check_char(\"00000001210326\"));\n"
+            + "}\n",
+            "import \"isni.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isni_check_char(\"00000001210326A\"));\n"
+            + "}\n",
+            "import \"isni.fg\";\n"
+            + "fn main() {\n"
+            + "  println(isni_complete(\"0000000121032683\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/isni.fg",
+            "examples/isni_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_isni_v1() { return 0; }
+    return 1;
+}

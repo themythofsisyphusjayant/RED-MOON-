@@ -1,0 +1,82 @@
+// Library daily-ten 31 Dec 2026: cpf v1 (tests/test_cpf_v1.fg).
+// Pure Qasida in forge_lang/stdlib/cpf.fg: Brazilian CPF two check digits, completion, validation (11 digits).
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261231/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 30 Dec batch.
+//
+// Converted from tests/test_cpf_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_cpf_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_cpf_v1() -> bool {
+    return mt_run(
+        "cpf", "examples/cpf_demo.fg",
+        "35\n"
+        + "11144477735\n"
+        + "true\n"
+        + "false\n"
+        + "52998224725\n",
+        [
+            "valid roundtrip",
+            "repeated invalid",
+            "check digits"
+        ],
+        [
+            "import \"cpf.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cpf_valid(\"52998224725\"));\n"
+            + "  println(cpf_valid(\"52998224726\"));\n"
+            + "}\n",
+            "import \"cpf.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cpf_valid(\"11111111111\"));\n"
+            + "  println(cpf_valid(\"1114447773\"));\n"
+            + "}\n",
+            "import \"cpf.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cpf_check_digits(\"529982247\"));\n"
+            + "}\n"
+        ],
+        [
+            "true\n"
+            + "false\n",
+            "false\n"
+            + "false\n",
+            "25\n"
+        ],
+        [
+            "repeated body fails",
+            "short fails",
+            "non-digit fails"
+        ],
+        [
+            "import \"cpf.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cpf_complete(\"111111111\"));\n"
+            + "}\n",
+            "import \"cpf.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cpf_check_digits(\"11144477\"));\n"
+            + "}\n",
+            "import \"cpf.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cpf_check_digits(\"11144477A\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/cpf.fg",
+            "examples/cpf_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_cpf_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,82 @@
+// Library daily-ten 31 Dec 2026: iccid v1 (tests/test_iccid_v1.fg).
+// Pure Qasida in forge_lang/stdlib/iccid.fg: ICCID (E.118) Luhn check digit, completion, validation (19/20 digits, 89 prefix).
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261231/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 30 Dec batch.
+//
+// Converted from tests/test_iccid_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_iccid_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_iccid_v1() -> bool {
+    return mt_run(
+        "iccid", "examples/iccid_demo.fg",
+        "0\n"
+        + "8986001234567890120\n"
+        + "true\n"
+        + "false\n"
+        + "89860012345678901238\n",
+        [
+            "valid roundtrip",
+            "prefix required",
+            "check digit"
+        ],
+        [
+            "import \"iccid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(iccid_valid(\"89860012345678901238\"));\n"
+            + "  println(iccid_valid(\"89860012345678901239\"));\n"
+            + "}\n",
+            "import \"iccid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(iccid_valid(\"7986001234567890128\"));\n"
+            + "  println(iccid_valid(\"89860012345678901\"));\n"
+            + "}\n",
+            "import \"iccid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(iccid_check_digit(\"8986001234567890123\"));\n"
+            + "}\n"
+        ],
+        [
+            "true\n"
+            + "false\n",
+            "false\n"
+            + "false\n",
+            "8\n"
+        ],
+        [
+            "wrong prefix fails",
+            "short fails",
+            "non-digit fails"
+        ],
+        [
+            "import \"iccid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(iccid_check_digit(\"798600123456789012\"));\n"
+            + "}\n",
+            "import \"iccid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(iccid_check_digit(\"89860012345678901\"));\n"
+            + "}\n",
+            "import \"iccid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(iccid_check_digit(\"89860012345678901A\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/iccid.fg",
+            "examples/iccid_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_iccid_v1() { return 0; }
+    return 1;
+}

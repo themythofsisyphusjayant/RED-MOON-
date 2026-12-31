@@ -1,0 +1,82 @@
+// Library daily-ten 31 Dec 2026: abn v1 (tests/test_abn_v1.fg).
+// Pure Qasida in forge_lang/stdlib/abn.fg: Australian Business Number mod-89 check digit, completion, validation.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261231/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 30 Dec batch.
+//
+// Converted from tests/test_abn_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_abn_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_abn_v1() -> bool {
+    return mt_run(
+        "abn", "examples/abn_demo.fg",
+        "6\n"
+        + "51824753556\n"
+        + "true\n"
+        + "false\n"
+        + "false\n",
+        [
+            "valid roundtrip",
+            "shape",
+            "check digit"
+        ],
+        [
+            "import \"abn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(abn_valid(\"51824753556\"));\n"
+            + "  println(abn_valid(\"51824753550\"));\n"
+            + "}\n",
+            "import \"abn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(abn_valid(\"01824753556\"));\n"
+            + "  println(abn_valid(\"5182475355A\"));\n"
+            + "}\n",
+            "import \"abn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(abn_check_digit(\"5182475355\"));\n"
+            + "}\n"
+        ],
+        [
+            "true\n"
+            + "false\n",
+            "false\n"
+            + "false\n",
+            "6\n"
+        ],
+        [
+            "no completion fails",
+            "leading zero fails",
+            "short fails"
+        ],
+        [
+            "import \"abn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(abn_check_digit(\"5182475350\"));\n"
+            + "}\n",
+            "import \"abn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(abn_check_digit(\"0182475355\"));\n"
+            + "}\n",
+            "import \"abn.fg\";\n"
+            + "fn main() {\n"
+            + "  println(abn_check_digit(\"518247535\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/abn.fg",
+            "examples/abn_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_abn_v1() { return 0; }
+    return 1;
+}

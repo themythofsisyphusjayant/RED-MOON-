@@ -1,0 +1,84 @@
+// Library daily-ten 31 Dec 2026: cas v1 (tests/test_cas_v1.fg).
+// Pure Qasida in forge_lang/stdlib/cas.fg: CAS Registry Number check digit, hyphenated completion, validation.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261231/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 30 Dec batch.
+//
+// Converted from tests/test_cas_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_cas_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_cas_v1() -> bool {
+    return mt_run(
+        "cas", "examples/cas_demo.fg",
+        "5\n"
+        + "7732-18-5\n"
+        + "true\n"
+        + "false\n"
+        + "64-17-5\n",
+        [
+            "known vectors",
+            "shape",
+            "check digit"
+        ],
+        [
+            "import \"cas.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cas_valid(\"64-17-5\"));\n"
+            + "  println(cas_complete(\"50-00\"));\n"
+            + "}\n",
+            "import \"cas.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cas_valid(\"7732185\"));\n"
+            + "  println(cas_valid(\"7732-185\"));\n"
+            + "}\n",
+            "import \"cas.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cas_check_digit(\"50-00\"));\n"
+            + "  println(cas_valid(\"50-00-0\"));\n"
+            + "}\n"
+        ],
+        [
+            "true\n"
+            + "50-00-0\n",
+            "false\n"
+            + "false\n",
+            "0\n"
+            + "true\n"
+        ],
+        [
+            "no hyphen fails",
+            "middle segment fails",
+            "non-digit fails"
+        ],
+        [
+            "import \"cas.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cas_check_digit(\"773218\"));\n"
+            + "}\n",
+            "import \"cas.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cas_check_digit(\"7732-180\"));\n"
+            + "}\n",
+            "import \"cas.fg\";\n"
+            + "fn main() {\n"
+            + "  println(cas_check_digit(\"773A-18\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/cas.fg",
+            "examples/cas_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_cas_v1() { return 0; }
+    return 1;
+}

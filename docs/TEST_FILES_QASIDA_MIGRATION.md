@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-18)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-19)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -2044,6 +2044,58 @@ lines, as written; case programs, multi-file
 trees, and fmt copies live in the scratch
 directory under tests/ where the originals
 used temp directories.
+
+## Batch 19
+
+The 31 Dec 2026 library daily-ten stdlib test files
+are now Qasida-only: 10 more test files (1,330
+Python lines) are deleted and replaced by
+`tests/test_<name>_v1.fg` files (828 lines of data),
+run by the shared harness,
+`forge_lang/tools_qasida/migtest_harness.fg`,
+unchanged from batch 1. No Python launcher remains
+for these tests, and no selective-runner change was
+needed. 100 `tests/test_*.py` files remain.
+
+Converted: dea (US DEA registration number check
+digit, completion, validation), nhs (UK NHS number
+mod-11), npi (US NPI, Luhn over the 80840 prefix),
+abn (Australian Business Number mod-89), cpf
+(Brazilian CPF two check digits), cas (CAS Registry
+Number), isni (ISNI ISO 7064 MOD 11-2 check
+character), iccid (ICCID E.118 Luhn, 89 prefix),
+geohash (encode/decode in integer microdegrees), and
+ulid (validation, 48-bit timestamp decode,
+construction), all `_v1`. These are the exact stdlib
+test template (`DEMO_EXPECTED` / `OK_CASES` /
+`FAIL_CASES` / `MODES`, `main()` identical modulo
+the module name), 133 lines each: the demo under
+both compilers (hosted, then `--python`) with exact
+stdout, hosted == python parity, 3 OK cases and 3
+FAIL cases under both compilers, `fmt` plus `fmt
+--check` on the stdlib module and the demo, and the
+ASan build/run of the demo. None of the ten is named
+directly in `.github/workflows/ci.yml`. These are
+the next safe files outside the compiler-core,
+safety, performance, and effects-semantics test
+files, which are left for their own slices. Left
+from earlier batches, not converted: tour_snippets,
+wave2_steals, read_line, library_day_20261222,
+errcode_v1, ai_formats_v1, tool_cache, variadic_v1,
+extension_v1, and operator_overload_v1 (failing
+Python originals); cow_v1 is left for its
+safety/refcount slice.
+
+200 checks across the batch (20 per file). Verified:
+the Python originals all PASS at the base head (20
+checks each), all 10 converted tests PASS run
+directly as programs, and all 10 PASS through the
+selective runner (3 partitions, separate caches,
+`ulimit -s 65536` for the hosted compiler's
+recursion). Check names, order, compiler modes,
+failure counts, and the final ALL PASS lines match
+the originals; the shared limits below apply
+unchanged.
 
 ## Limits
 

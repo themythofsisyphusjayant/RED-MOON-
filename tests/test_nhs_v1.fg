@@ -1,0 +1,82 @@
+// Library daily-ten 31 Dec 2026: nhs v1 (tests/test_nhs_v1.fg).
+// Pure Qasida in forge_lang/stdlib/nhs.fg: UK NHS number mod-11 check digit, completion, validation.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261231/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 30 Dec batch.
+//
+// Converted from tests/test_nhs_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_nhs_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_nhs_v1() -> bool {
+    return mt_run(
+        "nhs", "examples/nhs_demo.fg",
+        "0\n"
+        + "9434765870\n"
+        + "true\n"
+        + "false\n"
+        + "9999999999\n",
+        [
+            "valid roundtrip",
+            "no-check body",
+            "check digit"
+        ],
+        [
+            "import \"nhs.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nhs_valid(\"9999999999\"));\n"
+            + "  println(nhs_valid(\"9999999990\"));\n"
+            + "}\n",
+            "import \"nhs.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nhs_valid(\"0000000060\"));\n"
+            + "  println(nhs_valid(\"943476587\"));\n"
+            + "}\n",
+            "import \"nhs.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nhs_check_digit(\"999999999\"));\n"
+            + "}\n"
+        ],
+        [
+            "true\n"
+            + "false\n",
+            "false\n"
+            + "false\n",
+            "9\n"
+        ],
+        [
+            "no valid check fails",
+            "short fails",
+            "non-digit fails"
+        ],
+        [
+            "import \"nhs.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nhs_check_digit(\"000000006\"));\n"
+            + "}\n",
+            "import \"nhs.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nhs_check_digit(\"94347658\"));\n"
+            + "}\n",
+            "import \"nhs.fg\";\n"
+            + "fn main() {\n"
+            + "  println(nhs_check_digit(\"94347658A\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/nhs.fg",
+            "examples/nhs_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_nhs_v1() { return 0; }
+    return 1;
+}

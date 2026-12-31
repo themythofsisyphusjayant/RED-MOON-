@@ -1,0 +1,84 @@
+// Library daily-ten 31 Dec 2026: ulid v1 (tests/test_ulid_v1.fg).
+// Pure Qasida in forge_lang/stdlib/ulid.fg: ULID validation, 48-bit timestamp decode, construction from timestamp.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20261231/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 30 Dec batch.
+//
+// Converted from tests/test_ulid_v1.py (133 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_ulid_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_ulid_v1() -> bool {
+    return mt_run(
+        "ulid", "examples/ulid_demo.fg",
+        "true\n"
+        + "1469922850259\n"
+        + "01ARZ3NDEKTSV4RRFFQ69G5FAV\n"
+        + "false\n"
+        + "281474976710655\n",
+        [
+            "boundaries",
+            "alphabet",
+            "construct"
+        ],
+        [
+            "import \"ulid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ulid_timestamp(\"00000000000000000000000000\"));\n"
+            + "  println(ulid_valid(\"7ZZZZZZZZZZZZZZZZZZZZZZZZZ\"));\n"
+            + "}\n",
+            "import \"ulid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ulid_valid(\"01ARZ3NDEKTSV4RRFFQ69G5FAI\"));\n"
+            + "  println(ulid_valid(\"01arz3ndektsv4rrffq69g5fav\"));\n"
+            + "}\n",
+            "import \"ulid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ulid_from_timestamp(0, \"0000000000000000\"));\n"
+            + "  println(ulid_from_timestamp(1000, \"0123456789ABCDEF\"));\n"
+            + "}\n"
+        ],
+        [
+            "0\n"
+            + "true\n",
+            "false\n"
+            + "true\n",
+            "00000000000000000000000000\n"
+            + "00000000Z80123456789ABCDEF\n"
+        ],
+        [
+            "negative fails",
+            "too large fails",
+            "short randomness fails"
+        ],
+        [
+            "import \"ulid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ulid_from_timestamp(0 - 1, \"0000000000000000\"));\n"
+            + "}\n",
+            "import \"ulid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ulid_from_timestamp(281474976710656, \"0000000000000000\"));\n"
+            + "}\n",
+            "import \"ulid.fg\";\n"
+            + "fn main() {\n"
+            + "  println(ulid_from_timestamp(0, \"ABC\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/ulid.fg",
+            "examples/ulid_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_ulid_v1() { return 0; }
+    return 1;
+}

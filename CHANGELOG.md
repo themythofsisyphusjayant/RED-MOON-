@@ -8,6 +8,41 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The 31 Dec 2026 library daily-ten stdlib test
+  files are now Qasida-only (batch 19): 10 more
+  tests (dea, US DEA registration number; nhs, UK
+  NHS mod-11; npi, US NPI Luhn over 80840; abn,
+  Australian Business Number mod-89; cpf, Brazilian
+  CPF two check digits; cas, CAS Registry Number;
+  isni, ISNI ISO 7064 MOD 11-2; iccid, ICCID E.118
+  Luhn; geohash, encode/decode in integer
+  microdegrees; and ulid,
+  validation/timestamp/construction, all `_v1`, each
+  with the demo under both compilers, hosted ==
+  python parity, 3 OK and 3 FAIL cases under both
+  compilers, fmt on the stdlib module and demo, and
+  the ASan demo run) move from
+  `tests/test_<name>_v1.py` (1,330 Python lines,
+  deleted, no launcher) to `tests/test_<name>_v1.fg`
+  data files (828 lines) run by the shared Qasida
+  harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  unchanged, `mt_run`). None of the ten is named
+  directly in CI. These are the next safe files
+  outside the compiler-core, safety, performance,
+  and effects-semantics test files. Left from
+  earlier batches, not converted: tour_snippets,
+  wave2_steals, read_line, library_day_20261222,
+  errcode_v1, ai_formats_v1, tool_cache,
+  variadic_v1, extension_v1, and
+  operator_overload_v1 (failing Python originals);
+  cow_v1 is left for its safety/refcount slice. 200
+  checks (20 per file): the Python originals all
+  PASS at the base head, the converted tests PASS
+  run directly and through the selective runner in 3
+  partitions (`ulimit -s 65536`). 100
+  `tests/test_*.py` files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 - The next safe
   derive/unions/default-args/named-args/overload/backtrace/nested-fn
   bespoke test files are now Qasida-only
