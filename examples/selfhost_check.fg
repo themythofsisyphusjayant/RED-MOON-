@@ -22822,19 +22822,38 @@ fn contract_stmt_exits(stmt: Node) -> bool {
     return false;
 }
 
-// Top-level FuncDef by base name, or a kind-0 dummy.
+// Top-level FuncDef by base name, or a kind-0 dummy. A
+// generic template's node name carries its type params
+// ("first<T>") while call sites use the base name
+// ("first"), so a base-name lookup must also match the
+// "name<...>" template -- the Python mirror resolves the
+// call to the monomorphised spec (contract_origin = base
+// name) and proves/counts it there. Without the template
+// match a generic contracted callee was invisible here:
+// never proved (runtime residue kept where Python elides
+// to NULL) and counted 0/0 in --dump-contracts. An exact
+// name match still wins over a template match, so an
+// overload group mixing plain and generic definitions
+// resolves exactly as before.
 fn contract_find_fn(mut prog: Node, name: str) -> Node {
     let mut i: int = 0;
     let nk: int = len(prog.kids);
-    let pfx: str = name + "~";
+    let pfx: str = name + "<";
+    let pfx2: str = name + "~";
+    let mut tmpl: Node = new_node(0, 0, 0);
     while i < nk {
         let n: Node = prog.kids[i];
-        if n.kind == 2 && (n.name == name || starts_with(n.name, pfx)) {
-            return n;
+        if n.kind == 2 {
+            if n.name == name {
+                return n;
+            }
+            if tmpl.kind != 2 && (starts_with(n.name, pfx) || starts_with(n.name, pfx2)) {
+                tmpl = n;
+            }
         }
         i = i + 1;
     }
-    return new_node(0, 0, 0);
+    return tmpl;
 }
 
 // Resolve a call's args to declared parameter order

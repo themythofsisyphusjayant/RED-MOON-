@@ -244,6 +244,54 @@ def main():
     check("dump byte-identical hosted vs python",
           dumps["hosted"] == dumps["python"] == DUMP_EXPECTED)
 
+    # Generic contracted callee: the call site uses the base
+    # name while the template node carries type params, so
+    # the hosted prover must resolve base -> template (the
+    # Python mirror resolves to the monomorphised spec).
+    # Regression: hosted counted this 0/0 and kept the
+    # runtime residue where Python proved and elided to
+    # NULL, breaking main-emit byte parity above.
+    print("generic contracted callee (both compilers)")
+    generic_prog = (
+        "fn first<T>(xs: [T]) -> T\n"
+        "    requires len(xs) > 0\n"
+        "{\n"
+        "    return xs[0];\n"
+        "}\n"
+        "fn head_or(xs: [int]) -> int {\n"
+        "    if len(xs) > 0 {\n"
+        "        return first(xs);\n"
+        "    }\n"
+        "    return 0 - 1;\n"
+        "}\n"
+        "fn main() -> int {\n"
+        "    let ys: [int] = [30, 40];\n"
+        "    println(first(ys));\n"
+        "    println(head_or(ys));\n"
+        "    return 0;\n"
+        "}\n")
+    generic_dump = (
+        "fn first requires: PROVED at 2 call sites, "
+        "RUNTIME at 0\n")
+    path = write_prog(td, generic_prog, "generic.fg")
+    generic_emits = {}
+    for mode, prefix in (("hosted", []), ("python", ["--python"])):
+        r = run(FORGE + prefix + ["check", "--dump-contracts", path],
+                ROOT)
+        check(f"generic dump exact ({mode})",
+              r.returncode == 0 and r.stdout == "ok: no errors\n"
+              and r.stderr == generic_dump,
+              f"rc={r.returncode} err={r.stderr[:160]!r}")
+        r = run(FORGE + prefix + ["emit", path], ROOT)
+        generic_emits[mode] = r.stdout if r.returncode == 0 else ""
+        check(f"generic requires elided to NULL ({mode})",
+              r.returncode == 0
+              and "caller broke requires of first" not in r.stdout,
+              f"rc={r.returncode}")
+    check("generic emit byte-identical hosted vs python",
+          bool(generic_emits["hosted"])
+          and generic_emits["hosted"] == generic_emits["python"])
+
     print("elision in emitted C (both compilers)")
     path = write_prog(td, ELISION_PROG, "elision.fg")
     for mode, prefix in (("hosted", []), ("python", ["--python"])):
