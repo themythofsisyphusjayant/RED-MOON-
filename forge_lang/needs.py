@@ -40,10 +40,39 @@ it in a lambda/nested fn, spawning or deferring with it,
 or passing it to an ordinary function is a checker error:
 "service 'fs' cannot escape its provide scope (<where>)".
 
+Higher-order rows: a fn type may carry the row,
+`fn(str) -> str needs { fs } fails { Io }`. A needs
+function used as a value, and a lambda with a `needs`
+clause, become a closure capturing the provider box
+lexically at the creation point -- creation is only
+legal where every kind in the row is provided or
+propagated (main's real defaults count), so an
+unprovided higher-order use is rejected naming the
+service, and a fake provided at creation is the provider
+the callback reads (fake swap through map/filter).
+Calling through a row-typed callback parameter likewise
+requires the row in scope at the call site, so a
+higher-order function must declare `needs` itself (or
+provide) to invoke its callback: propagation through
+the callback parameter. Row values may be passed as
+arguments, bound by a fresh `let`, called immediately,
+or returned when the enclosing return type carries the
+row; storing one (assignment, struct/array/tuple
+element), spawning/deferring with one, or capturing one
+in a lambda whose own row does not cover it is the same
+escape error. Capturing a provided provider variable in
+a lambda/nested fn is likewise an escape (the provider
+value itself may still be captured outside a provide
+block, as an ordinary struct value).
+
 v1 limits: service kinds are fs, clock, stdio, env
 (env is read-only: env_get, backed by the getenv()
 builtin; "" means unset, matching PvEnv);
-needs is not supported on generic or variadic functions;
+needs is not supported on variadic functions (generic
+needs functions clone per provider like concrete ones,
+so map_fs/filter_fs in provide.fg work);
+a row-carrying fn type may not sit inside a container
+type (array/tuple/generic/struct field/enum payload);
 a provide binding must be a `let mut` local (so writes
 can be written back) or a constructor call / struct
 literal; break/continue may not cross a provide block;
@@ -54,6 +83,7 @@ import copy
 
 from . import ast_nodes as A
 from .errors import ForgeError
+from .fntypes import fn_row, fn_type_string
 
 KINDS = ("fs", "clock", "stdio", "env")
 PROVIDERS = {
@@ -91,7 +121,8 @@ OPS = {
 class _State:
     def __init__(self, env, locals_, mutable, provided_vars,
                  loop_depth=0, provide_loops=(), ctx="use",
-                 capture=False, capture_map=None):
+                 capture=False, capture_map=None,
+                 capture_types=None, lambda_needs=()):
         self.env = env                # kind -> (provider, box)
         self.locals = locals_         # name -> type or None
         self.mutable = mutable        # set of let-mut names
@@ -101,6 +132,8 @@ class _State:
         self.ctx = ctx
         self.capture = capture
         self.capture_map = capture_map or {}
+        self.capture_types = capture_types or {}
+        self.lambda_needs = lambda_needs
 
     def derive(self, **kw):
         base = {"env": self.env, "locals_": self.locals,
@@ -109,7 +142,9 @@ class _State:
                 "loop_depth": self.loop_depth,
                 "provide_loops": self.provide_loops,
                 "ctx": self.ctx, "capture": self.capture,
-                "capture_map": self.capture_map}
+                "capture_map": self.capture_map,
+                "capture_types": self.capture_types,
+                "lambda_needs": self.lambda_needs}
         base.update(kw)
         return _State(**base)
 
@@ -133,6 +168,7 @@ class _Resolver:
         self.required = []    # [(name, line, col)]
         self.used_default = set()
         self.current_fn = ""
+        self.current_ret_needs = []
 
     # -- helpers -------------------------------------------------
     def _require(self, name, line, col):
@@ -169,22 +205,88 @@ class _Resolver:
                 return ret
             return None
         if isinstance(expr, A.Var):
-            return st.locals.get(expr.name)
+            if expr.name in st.locals:
+                return st.locals[expr.name]
+            return st.capture_types.get(expr.name)
+        if isinstance(expr, A.Lambda):
+            return fn_type_string(
+                expr.params, expr.ret,
+                needs=getattr(expr, "needs", None),
+                fails=(expr.fails if getattr(
+                    expr, "fails", None) is not None
+                    else ["*"]))
         return None
+
+    def _row_needs_of(self, expr, st):
+        """Needs row of a value expression, [] if none."""
+        if isinstance(expr, A.Lambda):
+            return list(getattr(expr, "needs", None) or [])
+        if isinstance(expr, A.Var):
+            if expr.name not in st.locals \
+                    and expr.name not in st.capture_types:
+                callee = self.needs_fns.get(expr.name)
+                if callee is not None:
+                    return list(callee.needs)
+            t = self._type_of(expr, st)
+            return fn_row(t)[0] if t else []
+        if isinstance(expr, A.Call):
+            fn = self.funcs.get(expr.name)
+            if fn is not None:
+                return fn_row(fn.ret)[0]
+        return []
+
+    def _check_row_escape(self, expr, st):
+        """Reject storing/escaping a row-carrying value."""
+        kinds = self._row_needs_of(expr, st)
+        if not kinds:
+            return kinds
+        if st.capture and not set(kinds) <= set(
+                st.lambda_needs):
+            self._escape(kinds[0], "capture",
+                         expr.line, expr.col)
+        if st.ctx in ("pass", "let", "use", "call"):
+            return kinds
+        if st.ctx == "return" and set(kinds) <= set(
+                self.current_ret_needs):
+            return kinds
+        self._escape(kinds[0], st.ctx, expr.line, expr.col)
+        return kinds
+
+    def _require_env(self, kinds, st, what, line, col):
+        """Every kind must be provided/propagated here."""
+        for kind in kinds:
+            if kind not in st.env:
+                raise ForgeError(
+                    f"{what} needs service '{kind}': declare "
+                    f"needs {{ {kind} }} on "
+                    f"'{self.current_fn}' or wrap it in "
+                    f"provide {{ {kind}: ... }} {{ ... }}",
+                    line, col)
+            if st.env[kind][1] == f"__svc_{kind}":
+                self.used_default.add(kind)
 
     # -- entry ---------------------------------------------------
     def run(self):
+        # Idempotent across the driver's repeated entry points:
+        # row types and lambda needs clauses remain in the
+        # resolved program (the checker/infer read them), so
+        # the old "no needs/provide/op remains" test no longer
+        # proves a second run is a no-op.
+        if getattr(self.program, "_needs_resolved", False):
+            return
         has_provide = any(
             self._tree_has_provide(fn.body)
             for fn in self.program.funcs if fn.body is not None)
         if not self.needs_fns and not has_provide \
-                and not self._tree_has_op_call():
+                and not self._tree_has_op_call() \
+                and not self._tree_has_row():
             # No service surface at all: untouched. A stray
             # service op call (not shadowed by a user fn of
             # the same name, e.g. dotenv.fg's env_get) does
             # enter the resolver, so it is rejected naming
             # the service -- or resolved against main's real
             # default when called from main.
+            self.program._needs_resolved = True
             return
         for name in OPS:
             if name in self.funcs:
@@ -197,11 +299,6 @@ class _Resolver:
                 raise ForgeError(
                     f"needs clauses are not supported on "
                     f"overloaded function '{fn.name}' in v1",
-                    fn.line, fn.col)
-            if getattr(fn, "type_params", None):
-                raise ForgeError(
-                    f"needs clauses are not supported on "
-                    f"generic function '{fn.name}' in v1",
                     fn.line, fn.col)
             if getattr(fn, "variadic", -1) >= 0:
                 raise ForgeError(
@@ -234,6 +331,7 @@ class _Resolver:
             fn for fn in self.program.funcs
             if fn.name not in self.needs_fns] + self.clones
         self._check_required()
+        self.program._needs_resolved = True
 
     def _tree_has_provide(self, node, seen=None):
         if node is None or isinstance(node, (str, int, float, bool)):
@@ -244,6 +342,46 @@ class _Resolver:
             return any(self._tree_has_provide(x) for x in node)
         if hasattr(node, "__dict__"):
             return any(self._tree_has_provide(v)
+                       for v in vars(node).values())
+        return False
+
+    def _tree_has_row(self):
+        """A row surface with no needs fn/provide/op: a
+        lambda needs clause or a row-carrying fn type in a
+        signature/let annotation (indirect-call propagation
+        and escape checks still apply)."""
+        types = []
+        for fn in self.program.funcs:
+            types += [t for _n, t in fn.params] + [fn.ret]
+        for impl in (self.program.impls or []):
+            for m in impl.methods:
+                types += [t for _n, t in m.params] + [m.ret]
+        if any(fn_row(t)[0] for t in types):
+            return True
+        roots = [fn.body for fn in self.program.funcs
+                 if fn.body is not None]
+        roots += [m.body for impl in (self.program.impls or [])
+                  for m in impl.methods if m.body is not None]
+        return any(self._node_has_row(r, set()) for r in roots)
+
+    def _node_has_row(self, node, seen):
+        if node is None or isinstance(
+                node, (str, int, float, bool)):
+            return False
+        if id(node) in seen:
+            return False
+        seen.add(id(node))
+        if isinstance(node, A.Lambda) and getattr(
+                node, "needs", None):
+            return True
+        if isinstance(node, A.Let) and node.ann \
+                and fn_row(node.ann)[0]:
+            return True
+        if isinstance(node, (list, tuple)):
+            return any(self._node_has_row(x, seen)
+                       for x in node)
+        if type(node).__module__ == A.__name__:
+            return any(self._node_has_row(v, seen)
                        for v in vars(node).values())
         return False
 
@@ -286,6 +424,7 @@ class _Resolver:
 
     def _transform_root(self, fn):
         self.current_fn = fn.name
+        self.current_ret_needs = fn_row(fn.ret)[0]
         self.used_default = set()
         env = {}
         if fn.name == "main":
@@ -314,6 +453,7 @@ class _Resolver:
     def _make_clone(self, name, assignment, emit=True):
         fn = self.needs_fns[name]
         self.current_fn = name
+        self.current_ret_needs = fn_row(fn.ret)[0]
         clone = copy.deepcopy(fn)
         clone.name = self._clone_name(name, assignment)
         clone.needs = None
@@ -359,7 +499,7 @@ class _Resolver:
             return [self._block(stmt, st)]
         if isinstance(stmt, A.Let):
             stmt.expr = self._expr(stmt.expr,
-                                   st.derive(ctx="store"))
+                                   st.derive(ctx="let"))
             return [stmt]
         if isinstance(stmt, A.Assign):
             return self._stmt_assign(stmt, st)
@@ -409,11 +549,15 @@ class _Resolver:
             return self._stmt_match(stmt, st)
         if isinstance(stmt, A.NestedFn):
             locals_ = {n: t for n, t in stmt.params}
-            inner = st.derive(env={}, locals_=locals_,
-                              mutable=set(), provided_vars={},
-                              ctx="capture", capture=True,
-                              capture_map=self._capture_map(st),
-                              loop_depth=0, provide_loops=())
+            inner = st.derive(
+                env={}, locals_=locals_,
+                mutable=set(), provided_vars={},
+                ctx="capture", capture=True,
+                capture_map=self._capture_map(st),
+                capture_types={**st.capture_types,
+                               **st.locals},
+                lambda_needs=(),
+                loop_depth=0, provide_loops=())
             stmt.body = self._block(stmt.body, inner)
             return [stmt]
         if isinstance(stmt, A.ComptimeIf):
@@ -429,6 +573,10 @@ class _Resolver:
         if stmt.name in st.env and stmt.name not in st.locals:
             self._escape(stmt.name, "store",
                          stmt.line, stmt.col)
+        if stmt.name in st.capture_map \
+                and stmt.name not in st.locals:
+            self._escape(st.capture_map[stmt.name],
+                         "capture", stmt.line, stmt.col)
         if stmt.name in st.provided_vars:
             raise ForgeError(
                 f"provider '{stmt.name}' is provided in "
@@ -553,19 +701,60 @@ class _Resolver:
                     expr.name not in st.locals:
                 self._escape(st.capture_map[expr.name],
                              "capture", expr.line, expr.col)
+            if expr.name not in st.locals \
+                    and expr.name not in st.capture_types \
+                    and expr.name in self.needs_fns:
+                return self._needs_fn_value(expr, st)
+            self._check_row_escape(expr, st)
             return expr
         if isinstance(expr, A.Call):
             return self._call(expr, st)
         if isinstance(expr, A.Lambda):
-            locals_ = dict(st.locals)
-            for n, t in expr.params:
-                locals_[n] = t
-            inner = st.derive(env={}, locals_=locals_,
-                              mutable=set(), provided_vars={},
-                              ctx="capture", capture=True,
-                              capture_map=self._capture_map(st),
-                              loop_depth=0, provide_loops=())
+            kinds = list(getattr(expr, "needs", None) or [])
+            self._check_row_escape(expr, st)
+            if kinds:
+                self._require_env(kinds, st, "lambda",
+                                  expr.line, expr.col)
+            locals_ = {n: t for n, t in expr.params}
+            env = {k: st.env[k] for k in kinds}
+            inner = st.derive(
+                env=env, locals_=locals_,
+                mutable=set(), provided_vars={},
+                ctx="capture", capture=not kinds,
+                capture_map=self._capture_map(st),
+                capture_types={**st.capture_types,
+                               **st.locals},
+                lambda_needs=tuple(kinds),
+                loop_depth=0, provide_loops=())
             expr.body = self._block(expr.body, inner)
+            return expr
+        if isinstance(expr, A.IndirectCall):
+            callee_kinds = self._row_needs_of(expr.callee, st)
+            if callee_kinds:
+                if st.capture and not set(callee_kinds) <= set(
+                        st.lambda_needs):
+                    self._escape(callee_kinds[0], "capture",
+                                 expr.line, expr.col)
+                if st.ctx in ("spawn", "defer"):
+                    self._escape(callee_kinds[0], st.ctx,
+                                 expr.line, expr.col)
+                self._require_env(
+                    callee_kinds, st, "indirect call",
+                    expr.line, expr.col)
+            expr.callee = self._expr(
+                expr.callee, st.derive(ctx="call"))
+            expr.args = [self._expr(
+                a, st.derive(ctx=self._arg_ctx(st)))
+                for a in expr.args]
+            return expr
+        if isinstance(expr, A.MethodCall):
+            expr.base = self._expr(expr.base, st)
+            expr.args = [self._expr(
+                a, st.derive(ctx=self._arg_ctx(st)))
+                for a in expr.args]
+            return expr
+        if isinstance(expr, A.NamedArg):
+            expr.expr = self._expr(expr.expr, st)
             return expr
         if isinstance(expr, A.StructLit):
             expr.fields = [
@@ -578,6 +767,48 @@ class _Resolver:
             return expr
         self._generic(expr, st)
         return expr
+
+    def _needs_fn_value(self, expr, st):
+        """A needs function as a value: a closure capturing
+        the provider boxes in scope at this point. Only
+        legal where every service is provided/propagated;
+        the clone for that assignment is enqueued."""
+        callee = self.needs_fns[expr.name]
+        if getattr(callee, "type_params", None):
+            raise ForgeError(
+                f"generic function '{expr.name}' cannot be "
+                f"used as a value; call it (the call "
+                f"instantiates it)", expr.line, expr.col)
+        self._check_row_escape(expr, st)
+        self._require_env(
+            callee.needs, st, f"function '{expr.name}'",
+            expr.line, expr.col)
+        assignment = []
+        boxes = []
+        for kind in callee.needs:
+            provider, box = st.env[kind]
+            assignment.append(provider)
+            boxes.append(A.Var(box, expr.line, expr.col))
+        assignment = tuple(assignment)
+        self._enqueue(expr.name, assignment)
+        call = A.Call(
+            self._clone_name(expr.name, assignment),
+            [A.Var(n, expr.line, expr.col)
+             for n, _t in callee.params] + boxes,
+            expr.line, expr.col)
+        if callee.ret == "void":
+            body = A.Block([A.ExprStmt(call, expr.line,
+                                       expr.col)])
+        else:
+            body = A.Block([A.Return(call, expr.line,
+                                     expr.col)])
+        return A.Lambda(
+            list(callee.params), callee.ret, body,
+            expr.line, expr.col,
+            needs=list(callee.needs),
+            fails=(list(callee.fails)
+                   if getattr(callee, "fails", None)
+                   is not None else None))
 
     def _generic(self, node, st):
         for key, value in list(vars(node).items()):
@@ -597,10 +828,14 @@ class _Resolver:
                                     "capture") else "pass"
 
     def _call(self, call, st):
-        if call.name in OPS:
+        if call.name in OPS and call.name not in st.locals \
+                and call.name not in st.capture_types:
             kind, arity, table = OPS[call.name]
             if st.capture or st.ctx in ("spawn", "defer"):
-                self._escape(kind, st.ctx, call.line, call.col)
+                self._escape(
+                    kind,
+                    "capture" if st.capture else st.ctx,
+                    call.line, call.col)
             if kind not in st.env:
                 raise ForgeError(
                     f"{call.name}() needs service '{kind}': "
@@ -628,10 +863,13 @@ class _Resolver:
                             for a in call.args]
             return A.Call(iface, args, call.line, call.col)
         callee = self.needs_fns.get(call.name)
-        if callee is not None:
+        if callee is not None and call.name not in st.locals \
+                and call.name not in st.capture_types:
             if st.capture or st.ctx in ("spawn", "defer"):
-                self._escape(callee.needs[0], st.ctx,
-                             call.line, call.col)
+                self._escape(
+                    callee.needs[0],
+                    "capture" if st.capture else st.ctx,
+                    call.line, call.col)
             assignment = []
             boxes = []
             for kind in callee.needs:
@@ -653,12 +891,33 @@ class _Resolver:
                          for a in call.args] + boxes
             call.name = self._clone_name(call.name, assignment)
             return call
+        # Indirect call through a row-typed callback: the
+        # row must be in scope here (propagation through
+        # the callback parameter), and the callback may not
+        # be spawned/deferred/captured beyond its row.
+        if call.name in st.locals \
+                or call.name in st.capture_types:
+            t = st.locals.get(call.name) \
+                or st.capture_types.get(call.name)
+            kinds = fn_row(t)[0] if t else []
+            if kinds:
+                if st.capture and not set(kinds) <= set(
+                        st.lambda_needs):
+                    self._escape(kinds[0], "capture",
+                                 call.line, call.col)
+                if st.ctx in ("spawn", "defer"):
+                    self._escape(kinds[0], st.ctx,
+                                 call.line, call.col)
+                self._require_env(
+                    kinds, st, f"call through '{call.name}'",
+                    call.line, call.col)
         call.args = [self._expr(a, st.derive(ctx=self._arg_ctx(st)))
                      for a in call.args]
         return call
 
 
 def resolve_needs(program):
-    """Desugar needs/provide in place. Idempotent: after a
-    run no needs clauses or provide blocks remain."""
+    """Desugar needs/provide in place. Idempotent: a
+    resolved program is marked and returned unchanged
+    (row types remain for the checker/infer)."""
     _Resolver(program).run()

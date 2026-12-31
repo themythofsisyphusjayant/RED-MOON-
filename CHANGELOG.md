@@ -8,6 +8,37 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Higher-order effect/error rows:
+  a callback parameter can carry
+  `fn(str) -> str needs { fs }` or
+  `fn(int) -> Result<int, Err>
+  fails { Io }`; passing a needs
+  function as a value captures the
+  provider in scope at creation, so
+  a fake provided there is what the
+  callback reads when called, and
+  calling through the row requires
+  the service at the call site
+  (unprovided use rejects naming
+  it). provide.fg gains
+  map/filter/reduce per service
+  (map_fs, filter_clock,
+  reduce_env, ...); pure callbacks
+  fit a row parameter, row values
+  cannot be stored in containers,
+  spawned, deferred, or captured
+  beyond their row, and capturing
+  the provided provider value in a
+  lambda is an escape. Lambdas may
+  carry needs/fails clauses,
+  checked like named functions;
+  an undeclared fails clause is
+  the top row. Both compilers;
+  limits: provider captured
+  lexically at creation, no row
+  polymorphism, no capability row
+  (indirect calls still widen
+  capabilities conservatively).
 - The next safe guide/selective/tools
   bespoke test files are now Qasida-only
   (batch 15): 8 more tests (guide_qasida,

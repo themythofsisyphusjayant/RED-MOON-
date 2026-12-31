@@ -37,7 +37,15 @@ from .checker_stmt import CheckerStmtMixin
 from .embedding import embedding_cycle, promoted_paths
 from .errors import ForgeError
 from .fixedints import fixed_range, is_fixed_int, is_int_type, literal_value
-from .fntypes import fn_parts, fn_type_string, is_fn_type
+from .fntypes import (
+    SERVICE_KINDS,
+    fn_parts,
+    fn_row,
+    fn_type_string,
+    is_fn_type,
+    row_accepts,
+    strip_row,
+)
 from .generics import (
     contains_type_param,
     mangle_type,
@@ -430,7 +438,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                      or (self._is_enum_type(inner)
                          and self.valid_type(inner))))
 
-    def valid_type(self, t):
+    def valid_type(self, t, allow_row=True):
         if t in SCALARS:
             return True
         if t in self.current_type_params:
@@ -451,6 +459,27 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             if parts is None:
                 return False
             params, ret = parts
+            needs, fails = fn_row(t)
+            if needs and not allow_row:
+                # A row-carrying callback may not be stored
+                # in a container type (array/tuple/generic/
+                # struct field/enum payload): the container
+                # would outlive the provide scope.
+                return False
+            if any(k not in SERVICE_KINDS for k in needs):
+                return False
+            if fails is not None and fails != ["*"]:
+                # A fails row needs a Result<T, E> return
+                # with E an enum and every variant real.
+                rp = self._es_result_parts(ret)
+                if rp is None:
+                    return False
+                base = self._es_enum_base(rp[1])
+                if base is None:
+                    return False
+                variants = self.enums.get(base, [])
+                if any(v not in variants for v in fails):
+                    return False
             if any(" | " in p for p in params) or " | " in ret:
                 return False
             if not all(self.valid_type(p) for p in params):
@@ -472,18 +501,21 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         if is_tuple_type(t):
             # Every element type must itself be valid (recurses
             # into nested tuples, arrays, unions, and generics).
-            return all(self.valid_type(e) for e in tuple_elems(t))
+            return all(self.valid_type(e, allow_row=False)
+                       for e in tuple_elems(t))
         g = parse_generic(t)
         if g is not None:
             base, args = g
             if base in self.structs:
                 if len(args) != len(self.struct_params.get(base, [])):
                     return False
-                return all(self.valid_type(a) for a in args)
+                return all(self.valid_type(a, allow_row=False)
+                           for a in args)
             if base in self.enums:
                 if len(args) != len(self.enum_params.get(base, [])):
                     return False
-                return all(self.valid_type(a) for a in args)
+                return all(self.valid_type(a, allow_row=False)
+                           for a in args)
             return False
         if t.startswith("[") and t.endswith("]"):
             # Sized arrays: the element type recurses, and the
@@ -494,10 +526,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     n = sized_len(t)
                 except ValueError:
                     return False
-                return n >= 0 and self.valid_type(sized_elem(t))
+                return n >= 0 and self.valid_type(
+                    sized_elem(t), allow_row=False)
             # Element types recurse: structs, generics, and nested
             # arrays are all valid element types.
-            return self.valid_type(t[1:-1])
+            return self.valid_type(t[1:-1], allow_row=False)
         return False
 
     def enum_info_for(self, t):
@@ -699,7 +732,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         for sd in structs:
             self.current_type_params = list(getattr(sd, "type_params", None) or [])
             for fname, ftype in sd.fields:
-                if not self.valid_type(ftype):
+                if not self.valid_type(ftype, allow_row=False):
                     raise ForgeError(f"unknown field type '{ftype}' in struct '{sd.name}'",
                                      sd.line, sd.col)
                 if is_opaque_type(ftype):
@@ -776,7 +809,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             # Validate payload types (type params of this enum are allowed).
             self.current_type_params = list(getattr(ed, "type_params", None) or [])
             for v, pt in self.enum_payloads[ed.name].items():
-                if pt is not None and not self.valid_type(pt):
+                if pt is not None and not self.valid_type(
+                        pt, allow_row=False):
                     raise ForgeError(f"unknown payload type '{pt}' for variant '{v}'",
                                      ed.line, ed.col)
             self.current_type_params = []
@@ -1933,6 +1967,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return value == mut_inner(expected)
         if type_matches(value, expected):
             return True
+        if is_fn_type(value) and is_fn_type(expected) \
+                and strip_row(value) == strip_row(expected) \
+                and row_accepts(value, expected):
+            # Fn-type row subtyping: a callback needing /
+            # failing less fits a parameter declaring more.
+            return True
         if value == "never":
             # Bottom type: a diverging expression stands in for
             # any expected type (the code after it never runs).
@@ -2717,7 +2757,13 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             parts = fn_parts(lv[0])
             ret = parts[1] if parts else "?"
             kind, enum = self._es_kind_of_type(ret)
-            return (ret, kind, enum, None)
+            # A declared fails row on the callback type is
+            # the exact error set; undeclared stays TOP.
+            _needs, fails = fn_row(lv[0])
+            members = (frozenset(fails)
+                       if fails is not None
+                       and fails != ["*"] else None)
+            return (ret, kind, enum, members)
         # Builtins (and anything unknown): never enum/Result-typed in
         # a set-bearing way. Walk args for `?`s.
         for a in call.args:
@@ -2820,7 +2866,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         parts = fn_parts(ft) if ft and ft != "?" else None
         ret = parts[1] if parts else "?"
         kind, enum = self._es_kind_of_type(ret)
-        return (ret, kind, enum, None)
+        _needs, fails = fn_row(ft) if ft else ([], None)
+        members = (frozenset(fails)
+                   if fails is not None
+                   and fails != ["*"] else None)
+        return (ret, kind, enum, members)
 
     def _es_walk_block(self, block):
         self._es_scopes.append({})
@@ -3099,6 +3149,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             if fn.name in pending_fns:
                 self._es_walk_fn(fn, verdicts=True)
         self._check_fails_clauses(walkable)
+        self._check_lambda_fails(walkable)
         if self.dump_error_sets:
             self._es_dump()
 
@@ -3180,6 +3231,84 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     f"{{{', '.join(declared)}}}; witness: "
                     f"{' -> '.join(chain)})",
                     fn.line, fn.col)
+
+    def _check_lambda_fails(self, walkable):
+        """A lambda `fails { ... }` clause must cover the
+        error set inferred from its body (same rule as a
+        named function's clause), so a lambda passed to a
+        fails-row callback parameter cannot smuggle an
+        undeclared variant through the row."""
+        lambdas = []
+
+        def scan(node, seen):
+            if node is None or isinstance(
+                    node, (str, int, float, bool)):
+                return
+            if id(node) in seen:
+                return
+            seen.add(id(node))
+            if isinstance(node, A.Lambda) and getattr(
+                    node, "fails", None) is not None:
+                lambdas.append(node)
+            if isinstance(node, (list, tuple)):
+                for x in node:
+                    scan(x, seen)
+                return
+            if type(node).__module__ == A.__name__:
+                for v in vars(node).values():
+                    scan(v, seen)
+
+        for fn in walkable:
+            scan(fn.body, set())
+        for lam in lambdas:
+            declared = lam.fails
+            rp = self._es_result_parts(lam.ret)
+            if rp is None:
+                raise ForgeError(
+                    "fails clause on lambda needs a "
+                    f"Result<T, E> return type (got "
+                    f"'{lam.ret}')", lam.line, lam.col)
+            _t, err_t = rp
+            base = self._es_enum_base(err_t)
+            if base is None:
+                raise ForgeError(
+                    "fails clause on lambda needs "
+                    "Result<T, E> with E an enum (got "
+                    f"'{lam.ret}')", lam.line, lam.col)
+            variants = self.enums.get(base, [])
+            for v in declared:
+                if v not in variants:
+                    raise ForgeError(
+                        f"fails clause on lambda names '{v}', "
+                        f"which is not a variant of {base}",
+                        lam.line, lam.col)
+            self._es_scopes = [{}]
+            for (pn, pt) in lam.params:
+                self._es_scopes[0][pn] = \
+                    self._es_local_for_ann(
+                        pt, ("?", "other", "", None))
+            self._es_acc_err = (err_t, frozenset())
+            self._es_acc_val = None
+            self._es_callees = set()
+            self._es_verdicts = False
+            self._es_walk_block(lam.body)
+            entry = self._es_acc_err
+            members = entry[1] if entry is not None else \
+                frozenset()
+            inferred = (set(variants) if members is None
+                        else set(members))
+            missing = [v for v in variants
+                       if v in inferred
+                       and v not in declared]
+            self._es_scopes = [{}]
+            if missing:
+                raise ForgeError(
+                    "fails clause on lambda does not "
+                    f"declare '{missing[0]}' (inferred error "
+                    f"set {self._es_format_set(base, members)}"
+                    f" is not covered by fails "
+                    f"{{{', '.join(declared)}}})",
+                    lam.line, lam.col)
 
     def _es_format_set(self, enum, members):
         if members is None:
@@ -3966,7 +4095,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             raise ForgeError(f"extern function '{name}' cannot be used as a value "
                              f"(its C ABI type differs from the Qasida type)",
                              line, col)
-        return fn_type_string(fn.params, fn.ret)
+        return fn_type_string(
+            fn.params, fn.ret,
+            needs=getattr(fn, "needs", None),
+            fails=(list(fn.fails)
+                   if getattr(fn, "fails", None) is not None
+                   else ["*"]))
 
     def _eval_pred(self, pred):
         """Evaluate a comptime-if predicate against this check's
@@ -5850,7 +5984,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                          f"of type {expr.ret} at the end of the lambda",
                                          expr.line, expr.col)
             expr.captures = list(frame["captures"].items())
-            expr.fn_type = fn_type_string(expr.params, expr.ret)
+            expr.fn_type = fn_type_string(
+                expr.params, expr.ret,
+                needs=getattr(expr, "needs", None),
+                fails=(list(expr.fails)
+                       if getattr(expr, "fails", None)
+                       is not None else ["*"]))
             return expr.fn_type
         finally:
             if infer_frame is not None:

@@ -738,7 +738,52 @@ fn parse_type(mut p0: HParser, allow_union: bool) -> TOut {
             p = r.p;
             ret = r.text;
         }
-        base = "fn(" + params + ") -> " + ret;
+        // Fn-type row: `fn(str) -> str needs { fs }
+        // fails { Io }` (clause order as on fn
+        // declarations; binds to the innermost fn type).
+        let mut row: str = "";
+        if at_needs_clause(p) {
+            let kw: TOut = expect_ident(p);
+            p = kw.p;
+            let nset: POut = parse_needs_set(p);
+            p = nset.p;
+            let kinds: [str] = split(nset.n.sval, ",");
+            let order: [str] = ["fs", "clock", "stdio", "env"];
+            let mut shown: str = "";
+            let mut oi: int = 0;
+            while oi < 4 {
+                let mut ki: int = 0;
+                while ki < len(kinds) {
+                    if kinds[ki] == order[oi] {
+                        if shown != "" { shown = shown + ", "; }
+                        shown = shown + order[oi];
+                    }
+                    ki = ki + 1;
+                }
+                oi = oi + 1;
+            }
+            row = row + " needs { " + shown + " }";
+        }
+        if at_fails_clause(p) {
+            let kw: TOut = expect_ident(p);
+            p = kw.p;
+            let fset: POut = parse_fails_set(p);
+            p = fset.p;
+            if fset.n.sval == "" {
+                row = row + " fails {}";
+            } else {
+                let variants: [str] = split(fset.n.sval, ",");
+                let mut shown: str = "";
+                let mut vi: int = 0;
+                while vi < len(variants) {
+                    if shown != "" { shown = shown + ", "; }
+                    shown = shown + variants[vi];
+                    vi = vi + 1;
+                }
+                row = row + " fails { " + shown + " }";
+            }
+        }
+        base = "fn(" + params + ") -> " + ret + row;
     } else if at_kw(p, "readonly") {
         let o: TOut = expect_kw(p, "readonly");
         p = o.p;
@@ -1675,9 +1720,28 @@ fn parse_primary(mut p0: HParser) -> POut {
         let body: POut = POut { p: p, n: apply_tail(body_out.n, ret, ret_omitted) };
         let mut n: Node = new_node(47, kw.line, kw.col);
         n.sval = ret;
+        // Row clauses ride in the label: "infer" and/or
+        // "needs:<csv>" / "fails:<csv>" segments joined
+        // by ";" (fails: with an empty csv is the explicit
+        // fails {}; no segment is undeclared/TOP).
+        let mut label: str = "";
         if ret_omitted {
-            n.label = "infer";
+            label = "infer";
         }
+        let mut ci: int = 0;
+        while ci < len(clauses.n.kids) {
+            let clause: Node = clauses.n.kids[ci];
+            if clause.kind == 63 {
+                if label != "" { label = label + ";"; }
+                label = label + "needs:" + clause.sval;
+            }
+            if clause.kind == 62 {
+                if label != "" { label = label + ";"; }
+                label = label + "fails:" + clause.sval;
+            }
+            ci = ci + 1;
+        }
+        n.label = label;
         let mut kids: [Node] = [];
         if pr.text != "" {
             let parts: [str] = split(pr.text, "~");
@@ -2431,16 +2495,16 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             if kw_text == "capabilities" {
                 fail_at(kw_line, kw_col, "capabilities clauses are not supported in " + context + " in v1");
             }
-            if kw_text == "fails" {
+            if kw_text == "fails" && context != "lambdas" {
                 fail_at(kw_line, kw_col, "fails clauses are not supported in " + context + " in v1");
             }
-            if kw_text == "needs" {
+            if kw_text == "needs" && context != "lambdas" {
                 fail_at(kw_line, kw_col, "needs clauses are not supported in " + context + " in v1");
             }
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses are not supported in " + context + " in v1");
             }
-            if context != "methods" {
+            if context != "methods" && !(context == "lambdas" && (kw_text == "needs" || kw_text == "fails")) {
                 fail_at(kw_line, kw_col, "contracts are not supported in " + context + " in v1");
             }
         }

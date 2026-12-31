@@ -109,6 +109,11 @@ def fmt_expr(expr, parent_prec=0):
         # of a multi-line statement text, so nesting composes.
         params = fmt_params(expr.params)
         ret = f" -> {expr.ret}" if expr.ret != "void" else ""
+        if getattr(expr, "needs", None):
+            ret += " needs { " + ", ".join(expr.needs) + " }"
+        if getattr(expr, "fails", None) is not None:
+            ret += (" fails { " + ", ".join(expr.fails) + " }"
+                    if expr.fails else " fails {}")
         if not expr.body.stmts:
             return f"fn({params}){ret} {{}}"
         sub = Formatter()

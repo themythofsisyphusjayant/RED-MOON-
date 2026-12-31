@@ -96,13 +96,16 @@ def substitute_type(t, bindings):
     """Replace type parameters in t using bindings {param: concrete}."""
     if t in bindings:
         return bindings[t]
-    from .fntypes import fn_parts, is_fn_type
+    from .fntypes import fn_parts, fn_row, is_fn_type, row_suffix
     if is_fn_type(t):
         # A fn type may mention type params (generic map needs
-        # fn(T) -> T); substitute inside each param and the ret.
+        # fn(T) -> T); substitute inside each param and the
+        # ret, preserving the needs/fails row.
         params, ret = fn_parts(t)
+        needs, fails = fn_row(t)
         return ("fn(" + ", ".join(substitute_type(p, bindings) for p in params)
-                + ") -> " + substitute_type(ret, bindings))
+                + ") -> " + substitute_type(ret, bindings)
+                + row_suffix(needs, fails))
     g = parse_generic(t)
     if g is not None:
         base, args = g
@@ -158,7 +161,7 @@ def unify(pattern, actual, bindings, type_params):
             return bindings[pattern] == actual
         bindings[pattern] = actual
         return True
-    from .fntypes import fn_parts, is_fn_type
+    from .fntypes import fn_parts, is_fn_type, row_accepts
     if is_fn_type(pattern) or is_fn_type(actual):
         # Fn types unify structurally: same arity, each param and
         # the ret unify in turn. A fn type never unifies with a
@@ -168,6 +171,8 @@ def unify(pattern, actual, bindings, type_params):
         p_params, p_ret = fn_parts(pattern)
         a_params, a_ret = fn_parts(actual)
         if len(p_params) != len(a_params):
+            return False
+        if not row_accepts(actual, pattern):
             return False
         return (all(unify(pp, ap, bindings, type_params)
                     for pp, ap in zip(p_params, a_params, strict=True))

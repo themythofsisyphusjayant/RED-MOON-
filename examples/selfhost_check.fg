@@ -206,6 +206,10 @@ struct HChecker {
     ovl_sites: [str];
     ovl_chosen: [str];
     func_labels: [str];
+    // Fn-type row per function, parallel to func_names:
+    // "<needs csv>;<fails csv>" with fails "*" when the
+    // function declared no fails clause (TOP).
+    func_rows: [str];
     import_edges: [str];
     // Syntax-sugar batch: return-type inference for lambdas
     // with an omitted `-> R` (label "infer"; ret_type is the
@@ -223,7 +227,7 @@ struct COut {
 }
 
 fn new_checker() -> HChecker {
-    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "", ovl_sites: [], ovl_chosen: [], func_labels: [], import_edges: [], ret_infer_types: [], ret_infer_lines: [], ret_infer_cols: [], ret_infer_marks: [] };
+    return HChecker { var_names: [], var_types: [], var_moved: [], var_mut: [], var_pinned: [], moved_fields: [], moved_field_target: "", unres_names: [], unres_lines: [], unres_cols: [], for_iter_roots: [], for_iter_paths: [], for_iter_scopes: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], enum_names: [], enum_variants: [], enum_tparams: [], variant_names: [], variant_enums: [], method_structs: [], method_sigs: [], impl_structs: [], impl_traits: [], trait_names: [], trait_sigs: [], nt_names: [], nt_targets: [], func_names: [], func_sigs: [], func_pnames: [], func_tparams: [], func_defaults: [], func_variadic: [], func_extern: [], fn_files: [], current_file: "", current_fn: "", ret_type: "void", loop_depth: 0, branch_depth: 0, loop_vars: [], label_names: [], scope_marks: [], pinned_base_depth: 0, pinned_observe: 0, field_base_depth: 0, pinned_write_root: "", lam_boundaries: [], lam_caps: [], freestanding: false, target: "native", arch: "x86_64", os: "linux", mode: "safe", debug: false, es_names: [], es_kinds: [], es_enums: [], es_sets: [], es_edges: [], es_loc_names: [], es_loc_typs: [], es_loc_kinds: [], es_loc_enums: [], es_loc_sets: [], es_marks: [], es_acc_err_enum: "", es_acc_err_set: "", es_acc_val_enum: "", es_acc_val_set: "", es_callees: [], es_verdicts: false, es_bound_hit: false, contract_clause: "", ovl_sites: [], ovl_chosen: [], func_labels: [], func_rows: [], import_edges: [], ret_infer_types: [], ret_infer_lines: [], ret_infer_cols: [], ret_infer_marks: [] };
 }
 
 // Last index of a one-char string in s, or -1 (Top-500 #48:
@@ -1262,17 +1266,208 @@ fn fn_type_params(t: str) -> [str] {
     return split_top_commas(inner);
 }
 
-// Return type of a fn type.
+// Return type of a fn type (row stripped).
 fn fn_type_ret(t: str) -> str {
-    let close: int = fn_type_close(t);
+    let base: str = fn_strip_row(t);
+    let close: int = fn_type_close(base);
     if close < 0 {
         fail_compile("fn_type_ret called on malformed fn type " + t);
     }
-    let rest: str = trim_spaces(substr(t, close + 1, len(t) - close - 1));
+    let rest: str = trim_spaces(substr(base, close + 1, len(base) - close - 1));
     if len(rest) < 2 || substr(rest, 0, 2) != "->" {
         fail_compile("fn type without return arrow: " + t);
     }
     return trim_spaces(substr(rest, 2, len(rest) - 2));
+}
+
+// ---- fn-type rows (needs/fails) ----
+// Mirrors forge_lang/fntypes.py: the row is the trailing
+// ` needs { ... }` / ` fails { ... }` after the return
+// type, binding to the innermost fn type it follows.
+// fn_row_needs_csv gives the kinds csv ("" = none);
+// fn_row_fails_csv gives the variants csv, "" for an
+// explicit fails {}, "*" for absent/TOP (including the
+// internal fails { * } marker).
+
+fn fn_rfind(s: str, needle: str) -> int {
+    let mut found: int = -1;
+    let mut i: int = 0;
+    while i + len(needle) <= len(s) {
+        if substr(s, i, len(needle)) == needle {
+            found = i;
+        }
+        i = i + 1;
+    }
+    return found;
+}
+
+fn fn_row_base(t: str, kw: str) -> str {
+    // t without its trailing ` kw { ... }` group, or t
+    // unchanged when the group belongs to an inner
+    // fn-typed return type (single trailing group whose
+    // removal leaves a fn-typed ret).
+    if !is_fn_type(t) || substr(t, len(t) - 1, 1) != "}" {
+        return t;
+    }
+    let marker: str = " " + kw + " {";
+    let idx: int = fn_rfind(t, marker);
+    if idx < 0 {
+        return t;
+    }
+    let cand: str = substr(t, 0, idx);
+    let close: int = fn_type_close(cand);
+    if close < 0 {
+        return t;
+    }
+    let rest: str = trim_spaces(substr(cand, close + 1, len(cand) - close - 1));
+    if len(rest) < 2 || substr(rest, 0, 2) != "->" {
+        return t;
+    }
+    let ret: str = trim_spaces(substr(rest, 2, len(rest) - 2));
+    if is_fn_type(ret) && substr(cand, len(cand) - 1, 1) != "}" {
+        return t;
+    }
+    return cand;
+}
+
+fn fn_strip_row(t: str) -> str {
+    if !is_fn_type(t) {
+        return t;
+    }
+    return fn_row_base(fn_row_base(t, "fails"), "needs");
+}
+
+fn fn_row_group_csv(t: str, kw: str) -> str {
+    // Csv inside the trailing kw group, or "!" when this
+    // type carries no such group.
+    let base: str = fn_row_base(t, kw);
+    if base == t {
+        return "!";
+    }
+    let marker: str = " " + kw + " {";
+    let inner: str = trim_spaces(substr(t, len(base) + len(marker), len(t) - len(base) - len(marker) - 1));
+    if inner == "" {
+        return "";
+    }
+    let parts: [str] = split(inner, ",");
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(parts) {
+        if out != "" { out = out + ","; }
+        out = out + trim_spaces(parts[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn fn_row_needs_csv(t: str) -> str {
+    let csv: str = fn_row_group_csv(fn_row_base(t, "fails"), "needs");
+    if csv == "!" {
+        return "";
+    }
+    return csv;
+}
+
+fn fn_row_fails_csv(t: str) -> str {
+    let csv: str = fn_row_group_csv(t, "fails");
+    if csv == "!" || csv == "*" {
+        return "*";
+    }
+    return csv;
+}
+
+fn fn_row_suffix(needs_csv: str, fails_csv: str) -> str {
+    // fails_csv "*" is the TOP marker, "!" is absent.
+    let mut out: str = "";
+    if needs_csv != "" {
+        let kinds: [str] = split(needs_csv, ",");
+        let order: [str] = ["fs", "clock", "stdio", "env"];
+        let mut shown: str = "";
+        let mut oi: int = 0;
+        while oi < 4 {
+            if str_in_arr(order[oi], kinds) {
+                if shown != "" { shown = shown + ", "; }
+                shown = shown + order[oi];
+            }
+            oi = oi + 1;
+        }
+        out = out + " needs { " + shown + " }";
+    }
+    if fails_csv == "*" {
+        out = out + " fails { * }";
+    } else if fails_csv != "!" {
+        if fails_csv == "" {
+            out = out + " fails {}";
+        } else {
+            let variants: [str] = split(fails_csv, ",");
+            let mut shown: str = "";
+            let mut vi: int = 0;
+            while vi < len(variants) {
+                if shown != "" { shown = shown + ", "; }
+                shown = shown + variants[vi];
+                vi = vi + 1;
+            }
+            out = out + " fails { " + shown + " }";
+        }
+    }
+    return out;
+}
+
+fn fn_csv_subset(a_csv: str, b_csv: str) -> bool {
+    if a_csv == "" {
+        return true;
+    }
+    let a: [str] = split(a_csv, ",");
+    let b: [str] = split(b_csv, ",");
+    let mut i: int = 0;
+    while i < len(a) {
+        if !str_in_arr(a[i], b) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn fn_row_accepts(got: str, want: str) -> bool {
+    if !fn_csv_subset(fn_row_needs_csv(got), fn_row_needs_csv(want)) {
+        return false;
+    }
+    let want_fails: str = fn_row_fails_csv(want);
+    if want_fails == "*" {
+        return true;
+    }
+    let got_fails: str = fn_row_fails_csv(got);
+    if got_fails == "*" {
+        return false;
+    }
+    return fn_csv_subset(got_fails, want_fails);
+}
+
+// Lambda label segments: "infer;needs:<csv>;fails:<csv>".
+fn lam_label_seg(label: str, seg: str) -> str {
+    // Csv of the seg segment, or "!" when absent.
+    let parts: [str] = split(label, ";");
+    let mut i: int = 0;
+    while i < len(parts) {
+        if starts_with(parts[i], seg + ":") {
+            return substr(parts[i], len(seg) + 1, len(parts[i]) - len(seg) - 1);
+        }
+        i = i + 1;
+    }
+    return "!";
+}
+
+fn lam_infer_ret(label: str) -> bool {
+    let parts: [str] = split(label, ";");
+    let mut i: int = 0;
+    while i < len(parts) {
+        if parts[i] == "infer" {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
 }
 
 // Fn-type string of a function from its checker sig
@@ -1374,6 +1569,9 @@ fn accepts(c: HChecker, got: str, want: str) -> bool {
         return got == mut_inner(want);
     }
     if type_matches(got, want) {
+        return true;
+    }
+    if is_fn_type(got) && is_fn_type(want) && fn_strip_row(got) == fn_strip_row(want) && fn_row_accepts(got, want) {
         return true;
     }
     if got == "never" {
@@ -1736,7 +1934,7 @@ fn substitute_type(t: str, names: [str], types: [str]) -> str {
             out = out + substitute_type(params[j], names, types);
             j = j + 1;
         }
-        return out + ") -> " + substitute_type(ret, names, types);
+        return out + ") -> " + substitute_type(ret, names, types) + fn_row_suffix(fn_row_needs_csv(t), fn_row_fails_csv(t));
     }
     // Otherwise substitute inside <...>, [...], (...).
     let lt: int = find_lt(t);
@@ -1859,6 +2057,9 @@ fn unify(tmpl: str, conc: str, names0: [str], types0: [str]) -> UOut {
         let tp: [str] = fn_type_params(tmpl);
         let cp: [str] = fn_type_params(conc);
         if len(tp) != len(cp) {
+            return UOut { ok: false, names: names, types: types };
+        }
+        if !fn_row_accepts(conc, tmpl) {
             return UOut { ok: false, names: names, types: types };
         }
         let mut j: int = 0;
@@ -4471,7 +4672,7 @@ fn collect_defs(mut c0: HChecker, mut prog: Node) -> HChecker {
             let mut jv: int = 0;
             while jv < len(n.kids) {
                 let v: Node = n.kids[jv];
-                if v.sval != "" && !hc_valid_type(c, v.sval, tp) {
+                if v.sval != "" && !hc_valid_type_row(c, v.sval, tp, false) {
                     fail_at(n.line, n.col, "unknown payload type '" + v.sval + "' for variant '" + v.name + "'");
                 }
                 jv = jv + 1;
@@ -4674,6 +4875,19 @@ fn collect_defs(mut c0: HChecker, mut prog: Node) -> HChecker {
             }
             push(c.func_names, fname);
             push(c.func_labels, n.label);
+            let mut row_needs: str = "";
+            let mut row_fails: str = "*";
+            let mut rj: int = 0;
+            while rj < len(n.kids) {
+                if n.kids[rj].kind == 63 {
+                    row_needs = n.kids[rj].sval;
+                }
+                if n.kids[rj].kind == 62 {
+                    row_fails = n.kids[rj].sval;
+                }
+                rj = rj + 1;
+            }
+            push(c.func_rows, row_needs + ";" + row_fails);
             push(c.func_sigs, params + "=>" + n.sval);
             push(c.func_pnames, pnames);
             push(c.func_tparams, sp[1]);
@@ -4770,7 +4984,7 @@ fn collect_defs(mut c0: HChecker, mut prog: Node) -> HChecker {
             while fi < len(d.kids) {
                 let f: Node = d.kids[fi];
                 if f.kind == 44 {
-                    if !hc_valid_type(c, f.sval, tp) {
+                    if !hc_valid_type_row(c, f.sval, tp, false) {
                         fail_at(d.line, d.col, "unknown field type '" + f.sval + "' in struct '" + sp[0] + "'");
                     }
                     if is_opaque_type(f.sval) {
@@ -5876,7 +6090,16 @@ fn check_expr_inner(mut c0: HChecker, mut n: Node) -> COut {
             if func_is_extern(c, n.name) {
                 fail_at(n.line, n.col, "extern function '" + n.name + "' cannot be used as a value (its C ABI type differs from the Qasida type)");
             }
-            return COut { c: c, typ: fn_type_of_sig(func_sig(c, n.name)) };
+            let mut ft: str = fn_type_of_sig(func_sig(c, n.name));
+            let mut fi: int = 0;
+            while fi < len(c.func_names) {
+                if c.func_names[fi] == n.name && fi < len(c.func_rows) {
+                    let row_parts: [str] = split(c.func_rows[fi], ";");
+                    ft = ft + fn_row_suffix(row_parts[0], row_parts[1]);
+                }
+                fi = fi + 1;
+            }
+            return COut { c: c, typ: ft };
         }
         let t: str = env_lookup(c, n.name, n.line, n.col);
         // Capture recording (Top-500 #101, CL-C2): a name
@@ -10348,7 +10571,7 @@ fn check_lambda(mut c0: HChecker, mut n: Node) -> COut {
     // check — and the infer pass re-derives them for codegen.
     let mut c: HChecker = c0;
     let mut ret: str = n.sval;
-    let infer_ret: bool = n.label == "infer";
+    let infer_ret: bool = lam_infer_ret(n.label);
     if c.freestanding {
         fail_at(n.line, n.col, "lambda expressions need the heap allocator (not in freestanding v1; use a named function instead)");
     }
@@ -10521,6 +10744,15 @@ fn check_lambda(mut c0: HChecker, mut n: Node) -> COut {
         j = j + 1;
     }
     ft = ft + ") -> " + ret;
+    let mut lam_needs: str = lam_label_seg(n.label, "needs");
+    if lam_needs == "!" {
+        lam_needs = "";
+    }
+    let mut lam_fails: str = lam_label_seg(n.label, "fails");
+    if lam_fails == "!" {
+        lam_fails = "*";
+    }
+    ft = ft + fn_row_suffix(lam_needs, lam_fails);
     return COut { c: c, typ: ft };
 }
 
@@ -11132,6 +11364,10 @@ fn opaque_trait(t: str) -> str {
 // arrays (element valid; sized arrays need a non-negative
 // integer size). "void" is never valid here.
 fn hc_valid_type(c: HChecker, t: str, tparams: [str]) -> bool {
+    return hc_valid_type_row(c, t, tparams, true);
+}
+
+fn hc_valid_type_row(c: HChecker, t: str, tparams: [str], allow_row: bool) -> bool {
     if is_mut_param(t) {
         let inner: str = mut_inner(t);
         if is_readonly(inner) || is_mut_param(inner) {
@@ -11157,6 +11393,35 @@ fn hc_valid_type(c: HChecker, t: str, tparams: [str]) -> bool {
         // needs fn(T) -> T); they pass through the recursive calls.
         let params: [str] = fn_type_params(t);
         let ret: str = fn_type_ret(t);
+        let row_needs: str = fn_row_needs_csv(t);
+        if row_needs != "" && !allow_row {
+            return false;
+        }
+        if row_needs != "" && !fn_csv_subset(row_needs, "fs,clock,stdio,env") {
+            return false;
+        }
+        let row_fails: str = fn_row_fails_csv(t);
+        if row_fails != "*" {
+            let err_t: str = es_result_err(ret);
+            if err_t == "" {
+                return false;
+            }
+            let base: str = es_enum_base(c, err_t);
+            if base == "" {
+                return false;
+            }
+            if row_fails != "" {
+                let variants: [str] = enum_variant_names(c, base);
+                let declared: [str] = split(row_fails, ",");
+                let mut di: int = 0;
+                while di < len(declared) {
+                    if !str_in_arr(declared[di], variants) {
+                        return false;
+                    }
+                    di = di + 1;
+                }
+            }
+        }
         let mut i: int = 0;
         while i < len(params) {
             // Any "|" anywhere inside (even nested in an array or
@@ -11228,7 +11493,7 @@ fn hc_valid_type(c: HChecker, t: str, tparams: [str]) -> bool {
         }
         let mut i: int = 0;
         while i < len(elems) {
-            if !hc_valid_type(c, elems[i], tparams) {
+            if !hc_valid_type_row(c, elems[i], tparams, false) {
                 return false;
             }
             i = i + 1;
@@ -11267,7 +11532,7 @@ fn hc_valid_type(c: HChecker, t: str, tparams: [str]) -> bool {
         }
         let mut i: int = 0;
         while i < len(args) {
-            if !hc_valid_type(c, args[i], tparams) {
+            if !hc_valid_type_row(c, args[i], tparams, false) {
                 return false;
             }
             i = i + 1;
@@ -11290,10 +11555,10 @@ fn hc_valid_type(c: HChecker, t: str, tparams: [str]) -> bool {
             }
             d = d + 1;
         }
-        return hc_valid_type(c, trim_spaces(substr(inner, 0, semi)), tparams);
+        return hc_valid_type_row(c, trim_spaces(substr(inner, 0, semi)), tparams, false);
     }
     if starts_with(t, "[") && substr(t, len(t) - 1, 1) == "]" {
-        return hc_valid_type(c, substr(t, 1, len(t) - 2), tparams);
+        return hc_valid_type_row(c, substr(t, 1, len(t) - 2), tparams, false);
     }
     return false;
 }
@@ -11881,12 +12146,31 @@ fn es_expr(mut c0: HChecker, mut n: Node) -> ESOut {
         return es_indirectcall(c, n);
     }
     if n.kind == 47 {
-        // Lambda value: TOP; the body is NOT walked — its `?`s
+        // Lambda value: the body is NOT walked — its `?`s
         // and returns belong to the lambda, never the enclosing
-        // function, and a lambda value is only ever called
-        // indirectly (= TOP), so its body summary is unobservable
-        // in v1 (ES-C8).
-        return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
+        // function (ES-C8). The typ carries the fn type with
+        // its row, so an immediate indirect call reads the
+        // declared fails row instead of TOP.
+        let mut ft: str = "fn(";
+        let mut li: int = 0;
+        while li + 1 < len(n.kids) {
+            if li > 0 {
+                ft = ft + ", ";
+            }
+            ft = ft + n.kids[li].sval;
+            li = li + 1;
+        }
+        ft = ft + ") -> " + n.sval;
+        let mut lam_needs: str = lam_label_seg(n.label, "needs");
+        if lam_needs == "!" {
+            lam_needs = "";
+        }
+        let mut lam_fails: str = lam_label_seg(n.label, "fails");
+        if lam_fails == "!" {
+            lam_fails = "*";
+        }
+        ft = ft + fn_row_suffix(lam_needs, lam_fails);
+        return ESOut { c: c, e: ESExpr { typ: ft, kind: "other", enm: "", set: "TOP" } };
     }
     if n.kind == 40 {
         // Top-500 #109: a resolved operator joins its
@@ -12056,7 +12340,15 @@ fn es_call(mut c0: HChecker, mut n: Node) -> ESOut {
             i = i + 1;
         }
         let ret: str = fn_type_ret(lv.typ);
-        return ESOut { c: c, e: ESExpr { typ: ret, kind: es_kind_of(c, ret), enm: es_enum_of(c, ret), set: "TOP" } };
+        let row_fails: str = fn_row_fails_csv(lv.typ);
+        let mut row_set: str = "TOP";
+        if row_fails != "*" {
+            row_set = es_join(split(row_fails, ","));
+            if row_fails == "" {
+                row_set = "";
+            }
+        }
+        return ESOut { c: c, e: ESExpr { typ: ret, kind: es_kind_of(c, ret), enm: es_enum_of(c, ret), set: row_set } };
     }
     let mut i: int = 0;
     while i < len(n.kids) {
@@ -12220,7 +12512,15 @@ fn es_indirectcall(mut c0: HChecker, mut n: Node) -> ESOut {
     // it is known.
     if is_fn_type(cal.e.typ) {
         let ret: str = fn_type_ret(cal.e.typ);
-        return ESOut { c: c, e: ESExpr { typ: ret, kind: es_kind_of(c, ret), enm: es_enum_of(c, ret), set: "TOP" } };
+        let row_fails: str = fn_row_fails_csv(cal.e.typ);
+        let mut row_set: str = "TOP";
+        if row_fails != "*" {
+            row_set = es_join(split(row_fails, ","));
+            if row_fails == "" {
+                row_set = "";
+            }
+        }
+        return ESOut { c: c, e: ESExpr { typ: ret, kind: es_kind_of(c, ret), enm: es_enum_of(c, ret), set: row_set } };
     }
     return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
 }
@@ -12752,6 +13052,7 @@ fn es_infer(mut c0: HChecker, mut prog: Node, dump: bool) -> HChecker {
         vi = vi + 1;
     }
     c = es_check_fails(c, prog, keys);
+    c = es_check_lambda_fails(c, prog);
     if dump {
         c = es_dump(c, prog);
     }
@@ -12877,6 +13178,113 @@ fn es_check_fails(mut c0: HChecker, mut prog: Node, keys: [str]) -> HChecker {
 }
 
 // ---------- dump ----------
+
+// A lambda `fails { ... }` clause must cover the error
+// set inferred from its body (mirrors checker.py
+// _check_lambda_fails, messages included).
+fn es_check_lambda_node(mut c0: HChecker, mut n: Node) -> HChecker {
+    let mut c: HChecker = c0;
+    let declared_sval: str = lam_label_seg(n.label, "fails");
+    if declared_sval == "!" {
+        return c;
+    }
+    let ret: str = n.sval;
+    let err_t: str = es_result_err(ret);
+    if err_t == "" {
+        fail_at(n.line, n.col, "fails clause on lambda needs a Result<T, E> return type (got '" + ret + "')");
+    }
+    let base: str = es_enum_base(c, err_t);
+    if base == "" {
+        fail_at(n.line, n.col, "fails clause on lambda needs Result<T, E> with E an enum (got '" + ret + "')");
+    }
+    let variants: [str] = enum_variant_names(c, base);
+    let mut declared: [str] = [];
+    if declared_sval != "" {
+        declared = split(declared_sval, ",");
+    }
+    let mut di: int = 0;
+    while di < len(declared) {
+        if !es_has(es_join(variants), declared[di]) {
+            fail_at(n.line, n.col, "fails clause on lambda names '" + declared[di] + "', which is not a variant of " + base);
+        }
+        di = di + 1;
+    }
+    c.es_loc_names = trunc_str(c.es_loc_names, 0);
+    c.es_loc_typs = trunc_str(c.es_loc_typs, 0);
+    c.es_loc_kinds = trunc_str(c.es_loc_kinds, 0);
+    c.es_loc_enums = trunc_str(c.es_loc_enums, 0);
+    c.es_loc_sets = trunc_str(c.es_loc_sets, 0);
+    c.es_marks = trunc_int(c.es_marks, 0);
+    c.es_callees = trunc_str(c.es_callees, 0);
+    c.es_verdicts = false;
+    c.es_acc_err_enum = err_t;
+    c.es_acc_err_set = "";
+    c.es_acc_val_enum = "";
+    c.es_acc_val_set = "";
+    let mut i: int = 0;
+    while i + 1 < len(n.kids) {
+        let k: Node = n.kids[i];
+        if k.kind == 43 {
+            let pe: ESExpr = es_local_for_ann(c, k.sval, ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" });
+            c = es_loc_bind(c, k.name, pe);
+        }
+        i = i + 1;
+    }
+    c = es_walk_block(c, n.kids[len(n.kids) - 1]);
+    let set: str = c.es_acc_err_set;
+    let mut missing: str = "";
+    let mut vi: int = 0;
+    while vi < len(variants) && missing == "" {
+        if (set == "TOP" || es_has(set, variants[vi])) && !es_has(es_join(declared), variants[vi]) {
+            missing = variants[vi];
+        }
+        vi = vi + 1;
+    }
+    if missing != "" {
+        fail_at(n.line, n.col, "fails clause on lambda does not declare '" + missing + "' (inferred error set " + es_format_set(c, base, set) + " is not covered by fails {" + es_join_comma(declared) + "})");
+    }
+    return c;
+}
+
+fn es_scan_lambdas(mut c0: HChecker, mut n: Node) -> HChecker {
+    let mut c: HChecker = c0;
+    if n.kind == 47 {
+        c = es_check_lambda_node(c, n);
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        c = es_scan_lambdas(c, n.kids[i]);
+        i = i + 1;
+    }
+    return c;
+}
+
+fn es_check_lambda_fails(mut c0: HChecker, mut prog: Node) -> HChecker {
+    let mut c: HChecker = c0;
+    let mut i: int = 0;
+    while i < len(prog.kids) {
+        let n: Node = prog.kids[i];
+        if n.kind == 2 {
+            let sp: [str] = split_tparams(n.name);
+            if sp[1] == "" && !n.bval && len(n.kids) > 0 {
+                c = es_scan_lambdas(c, n.kids[len(n.kids) - 1]);
+            }
+        }
+        if n.kind == 6 {
+            let mut j: int = 0;
+            while j < len(n.kids) {
+                let m: Node = n.kids[j];
+                let msp: [str] = split_tparams(m.name);
+                if msp[1] == "" && !m.bval && len(m.kids) > 0 {
+                    c = es_scan_lambdas(c, m.kids[len(m.kids) - 1]);
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return c;
+}
 
 fn es_format_set(c: HChecker, enm: str, set: str) -> str {
     if set == "TOP" {
@@ -13346,7 +13754,7 @@ fn nd_enqueue(mut t0: NeedsTable, name: str, assign_csv: str) -> NeedsTable {
 }
 
 fn nd_state_new() -> NeedsState {
-    return NeedsState { providers: ["", "", "", ""], boxes: ["", "", "", ""], local_names: [], local_types: [], mutable_names: [], provided_vars: [], provided_kinds: [], loop_depth: 0, provide_loops: [], ctx: "use", capture: false, capture_names: [], capture_kinds: [] };
+    return NeedsState { providers: ["", "", "", ""], boxes: ["", "", "", ""], local_names: [], local_types: [], mutable_names: [], provided_vars: [], provided_kinds: [], loop_depth: 0, provide_loops: [], ctx: "use", capture: false, capture_names: [], capture_kinds: [], capture_var_names: [], capture_var_types: [], lambda_needs: "" };
 }
 
 
@@ -13371,7 +13779,7 @@ fn nd_copy_ints(xs: [int]) -> [int] {
 }
 
 fn nd_clone_state(st: NeedsState) -> NeedsState {
-    return NeedsState { providers: nd_copy_strs(st.providers), boxes: nd_copy_strs(st.boxes), local_names: nd_copy_strs(st.local_names), local_types: nd_copy_strs(st.local_types), mutable_names: nd_copy_strs(st.mutable_names), provided_vars: nd_copy_strs(st.provided_vars), provided_kinds: nd_copy_strs(st.provided_kinds), loop_depth: st.loop_depth, provide_loops: nd_copy_ints(st.provide_loops), ctx: st.ctx, capture: st.capture, capture_names: nd_copy_strs(st.capture_names), capture_kinds: nd_copy_strs(st.capture_kinds) };
+    return NeedsState { providers: nd_copy_strs(st.providers), boxes: nd_copy_strs(st.boxes), local_names: nd_copy_strs(st.local_names), local_types: nd_copy_strs(st.local_types), mutable_names: nd_copy_strs(st.mutable_names), provided_vars: nd_copy_strs(st.provided_vars), provided_kinds: nd_copy_strs(st.provided_kinds), loop_depth: st.loop_depth, provide_loops: nd_copy_ints(st.provide_loops), ctx: st.ctx, capture: st.capture, capture_names: nd_copy_strs(st.capture_names), capture_kinds: nd_copy_strs(st.capture_kinds), capture_var_names: nd_copy_strs(st.capture_var_names), capture_var_types: nd_copy_strs(st.capture_var_types), lambda_needs: st.lambda_needs };
 }
 
 fn nd_clone_node(mut n: Node) -> Node {
@@ -13425,8 +13833,154 @@ fn nd_type_of(t: NeedsTable, st: NeedsState, expr: Node) -> str {
             }
             i = i - 1;
         }
+        let mut j: int = len(st.capture_var_names) - 1;
+        while j >= 0 {
+            if st.capture_var_names[j] == expr.name {
+                return st.capture_var_types[j];
+            }
+            j = j - 1;
+        }
+    }
+    if expr.kind == 47 {
+        let mut ft: str = "fn(";
+        let mut i: int = 0;
+        while i + 1 < len(expr.kids) {
+            if i > 0 {
+                ft = ft + ", ";
+            }
+            ft = ft + expr.kids[i].sval;
+            i = i + 1;
+        }
+        ft = ft + ") -> " + expr.sval;
+        let mut lam_needs: str = lam_label_seg(expr.label, "needs");
+        if lam_needs == "!" {
+            lam_needs = "";
+        }
+        let mut lam_fails: str = lam_label_seg(expr.label, "fails");
+        if lam_fails == "!" {
+            lam_fails = "*";
+        }
+        return ft + fn_row_suffix(lam_needs, lam_fails);
     }
     return "";
+}
+
+fn nd_local_type(st: NeedsState, name: str) -> str {
+    let mut i: int = len(st.local_names) - 1;
+    while i >= 0 {
+        if st.local_names[i] == name {
+            return st.local_types[i];
+        }
+        i = i - 1;
+    }
+    let mut j: int = len(st.capture_var_names) - 1;
+    while j >= 0 {
+        if st.capture_var_names[j] == name {
+            return st.capture_var_types[j];
+        }
+        j = j - 1;
+    }
+    return "";
+}
+
+fn nd_is_bound(st: NeedsState, name: str) -> bool {
+    return nd_in(name, st.local_names) || nd_in(name, st.capture_var_names);
+}
+
+fn nd_row_needs_csv(t: NeedsTable, st: NeedsState, expr: Node) -> str {
+    if expr.kind == 47 {
+        let csv: str = lam_label_seg(expr.label, "needs");
+        if csv == "!" {
+            return "";
+        }
+        return csv;
+    }
+    if expr.kind == 34 {
+        if !nd_is_bound(st, expr.name) {
+            let idx: int = nd_index_of(expr.name, t.fn_names);
+            if idx >= 0 {
+                return t.fn_needs[idx];
+            }
+        }
+        let typ: str = nd_local_type(st, expr.name);
+        if typ != "" {
+            return fn_row_needs_csv(typ);
+        }
+        return "";
+    }
+    if expr.kind == 35 {
+        let idx: int = nd_index_of(expr.name, t.fn_names);
+        if idx >= 0 {
+            return fn_row_needs_csv(t.fn_rets[idx]);
+        }
+    }
+    return "";
+}
+
+fn nd_check_row_escape(t: NeedsTable, st: NeedsState, expr: Node) {
+    let kinds_csv: str = nd_row_needs_csv(t, st, expr);
+    if kinds_csv == "" {
+        return;
+    }
+    let kinds: [str] = split(kinds_csv, ",");
+    if st.capture && !fn_csv_subset(kinds_csv, st.lambda_needs) {
+        nd_escape(kinds[0], "capture", expr.line, expr.col);
+    }
+    if st.ctx == "pass" || st.ctx == "let" || st.ctx == "use" || st.ctx == "call" {
+        return;
+    }
+    if st.ctx == "return" && fn_csv_subset(kinds_csv, t.current_ret_needs) {
+        return;
+    }
+    nd_escape(kinds[0], st.ctx, expr.line, expr.col);
+}
+
+fn nd_require_env(mut t0: NeedsTable, kinds_csv: str, st: NeedsState, what: str, line: int, col: int) -> NeedsTable {
+    let mut t: NeedsTable = t0;
+    if kinds_csv == "" {
+        return t;
+    }
+    let kinds: [str] = split(kinds_csv, ",");
+    let mut i: int = 0;
+    while i < len(kinds) {
+        let ki: int = nd_kind_index(kinds[i]);
+        if st.providers[ki] == "" {
+            fail_at(line, col, what + " needs service '" + kinds[i] + "': declare needs { " + kinds[i] + " } on '" + t.current_fn + "' or wrap it in provide { " + kinds[i] + ": ... } { ... }");
+        }
+        if st.boxes[ki] == "__svc_" + kinds[i] && !nd_in(kinds[i], t.used_default) {
+            push(t.used_default, kinds[i]);
+        }
+        i = i + 1;
+    }
+    return t;
+}
+
+fn nd_has_row(n: Node) -> bool {
+    if n.kind == 47 && lam_label_seg(n.label, "needs") != "!" {
+        return true;
+    }
+    if (n.kind == 2 || n.kind == 43 || n.kind == 10) && fn_row_needs_csv(n.sval) != "" {
+        return true;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if nd_has_row(n.kids[i]) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn nd_fn_fails_csv(fn_node: Node) -> str {
+    let mut i: int = 0;
+    while i < len(fn_node.kids) {
+        if fn_node.kids[i].kind == 62 {
+            return fn_node.kids[i].sval;
+        }
+        i = i + 1;
+    }
+    return "*";
 }
 
 fn nd_has_provide(n: Node) -> bool {
@@ -13469,6 +14023,14 @@ fn nd_capture_state(st: NeedsState, local_names: [str], local_types: [str]) -> N
     let mut out: NeedsState = nd_state_new();
     out.local_names = copy_arr(local_names);
     out.local_types = copy_arr(local_types);
+    out.capture_var_names = copy_arr(st.capture_var_names);
+    out.capture_var_types = copy_arr(st.capture_var_types);
+    let mut ci: int = 0;
+    while ci < len(st.local_names) {
+        push(out.capture_var_names, st.local_names[ci]);
+        push(out.capture_var_types, st.local_types[ci]);
+        ci = ci + 1;
+    }
     out.ctx = "capture";
     out.capture = true;
     out.capture_names = copy_arr(st.capture_names);
@@ -13647,7 +14209,7 @@ fn nd_stmt(mut t0: NeedsTable, mut stmt: Node, st: NeedsState) -> NeedsListOut {
         return NeedsListOut { t: b.t, ns: [b.n] };
     }
     if stmt.kind == 10 {
-        let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], nd_with_ctx(st, "store"));
+        let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], nd_with_ctx(st, "let"));
         let mut out: Node = nd_clone_node(stmt);
         out.kids = [ex.n];
         return NeedsListOut { t: ex.t, ns: [out] };
@@ -13659,6 +14221,10 @@ fn nd_stmt(mut t0: NeedsTable, mut stmt: Node, st: NeedsState) -> NeedsListOut {
         }
         if nd_in(stmt.name, st.provided_vars) {
             fail_at(stmt.line, stmt.col, "provider '" + stmt.name + "' is provided in this scope; assign it after the provide block");
+        }
+        let cap_i: int = nd_index_of(stmt.name, st.capture_names);
+        if cap_i >= 0 && !nd_in(stmt.name, st.local_names) {
+            nd_escape(st.capture_kinds[cap_i], "capture", stmt.line, stmt.col);
         }
         let mut ex: NeedsOut = nd_expr(t, stmt.kids[0], nd_with_ctx(st, "store"));
         let mut out: Node = nd_clone_node(stmt);
@@ -13819,9 +14385,13 @@ fn nd_stmt(mut t0: NeedsTable, mut stmt: Node, st: NeedsState) -> NeedsListOut {
 fn nd_call(mut t0: NeedsTable, mut call: Node, st: NeedsState) -> NeedsOut {
     let mut t: NeedsTable = t0;
     let op_kind: str = nd_op_kind(call.name);
-    if op_kind != "" {
+    if op_kind != "" && !nd_is_bound(st, call.name) {
         if st.capture || st.ctx == "spawn" || st.ctx == "defer" {
-            nd_escape(op_kind, st.ctx, call.line, call.col);
+            let mut ectx: str = st.ctx;
+            if st.capture {
+                ectx = "capture";
+            }
+            nd_escape(op_kind, ectx, call.line, call.col);
         }
         let ki: int = nd_kind_index(op_kind);
         if st.providers[ki] == "" {
@@ -13870,10 +14440,14 @@ fn nd_call(mut t0: NeedsTable, mut call: Node, st: NeedsState) -> NeedsOut {
     if callee_idx >= 0 {
         needs_csv = t.fn_needs[callee_idx];
     }
-    if needs_csv != "" {
+    if needs_csv != "" && !nd_is_bound(st, call.name) {
         let kinds: [str] = split(needs_csv, ",");
         if st.capture || st.ctx == "spawn" || st.ctx == "defer" {
-            nd_escape(kinds[0], st.ctx, call.line, call.col);
+            let mut ectx: str = st.ctx;
+            if st.capture {
+                ectx = "capture";
+            }
+            nd_escape(kinds[0], ectx, call.line, call.col);
         }
         let mut providers: [str] = [];
         let mut boxes: [Node] = [];
@@ -13913,6 +14487,20 @@ fn nd_call(mut t0: NeedsTable, mut call: Node, st: NeedsState) -> NeedsOut {
         out.kids = copy_arr(kids);
         return NeedsOut { t: t, n: out };
     }
+    if nd_is_bound(st, call.name) {
+        let typ: str = nd_local_type(st, call.name);
+        let kinds_csv: str = fn_row_needs_csv(typ);
+        if kinds_csv != "" {
+            let kinds: [str] = split(kinds_csv, ",");
+            if st.capture && !fn_csv_subset(kinds_csv, st.lambda_needs) {
+                nd_escape(kinds[0], "capture", call.line, call.col);
+            }
+            if st.ctx == "spawn" || st.ctx == "defer" {
+                nd_escape(kinds[0], st.ctx, call.line, call.col);
+            }
+            t = nd_require_env(t, kinds_csv, st, "call through '" + call.name + "'", call.line, call.col);
+        }
+    }
     let mut kids: [Node] = [];
     let mut i: int = 0;
     while i < len(call.kids) {
@@ -13924,6 +14512,77 @@ fn nd_call(mut t0: NeedsTable, mut call: Node, st: NeedsState) -> NeedsOut {
     let mut out: Node = nd_clone_node(call);
     out.kids = copy_arr(kids);
     return NeedsOut { t: t, n: out };
+}
+
+fn nd_needs_fn_value(mut t0: NeedsTable, mut expr: Node, st: NeedsState) -> NeedsOut {
+    let mut t: NeedsTable = t0;
+    let idx: int = nd_index_of(expr.name, t.fn_names);
+    if t.fn_tparams[idx] != "" {
+        fail_at(expr.line, expr.col, "generic function '" + expr.name + "' cannot be used as a value; call it (the call instantiates it)");
+    }
+    let needs_csv: str = t.fn_needs[idx];
+    let kinds: [str] = split(needs_csv, ",");
+    nd_check_row_escape(t, st, expr);
+    t = nd_require_env(t, needs_csv, st, "function '" + expr.name + "'", expr.line, expr.col);
+    let mut providers: [str] = [];
+    let mut boxes: [Node] = [];
+    let mut i: int = 0;
+    while i < len(kinds) {
+        let ki: int = nd_kind_index(kinds[i]);
+        push(providers, st.providers[ki]);
+        let mut box_var: Node = new_node(34, expr.line, expr.col);
+        box_var.name = st.boxes[ki];
+        push(boxes, box_var);
+        i = i + 1;
+    }
+    let assign_csv: str = nd_join_csv(providers);
+    t = nd_enqueue(t, expr.name, assign_csv);
+    let mut call: Node = new_node(35, expr.line, expr.col);
+    call.name = nd_clone_name(expr.name, needs_csv, assign_csv);
+    let mut kids: [Node] = [];
+    let mut pnames: [str] = [];
+    let mut ptypes: [str] = [];
+    if t.fn_pnames[idx] != "" {
+        pnames = split(t.fn_pnames[idx], "~");
+        ptypes = split(t.fn_ptypes[idx], "~");
+    }
+    let mut call_kids: [Node] = [];
+    let mut pi: int = 0;
+    while pi < len(pnames) {
+        let mut param: Node = new_node(43, expr.line, expr.col);
+        param.name = pnames[pi];
+        param.sval = ptypes[pi];
+        push(kids, param);
+        let mut arg: Node = new_node(34, expr.line, expr.col);
+        arg.name = pnames[pi];
+        push(call_kids, arg);
+        pi = pi + 1;
+    }
+    let mut bi: int = 0;
+    while bi < len(boxes) {
+        push(call_kids, boxes[bi]);
+        bi = bi + 1;
+    }
+    call.kids = copy_arr(call_kids);
+    let mut body: Node = new_node(9, expr.line, expr.col);
+    if t.fn_rets[idx] == "void" {
+        let mut stmt: Node = new_node(24, expr.line, expr.col);
+        stmt.kids = [call];
+        body.kids = [stmt];
+    } else {
+        let mut stmt: Node = new_node(17, expr.line, expr.col);
+        stmt.kids = [call];
+        body.kids = [stmt];
+    }
+    push(kids, body);
+    let mut lam: Node = new_node(47, expr.line, expr.col);
+    lam.sval = t.fn_rets[idx];
+    lam.label = "needs:" + needs_csv;
+    if t.fn_fails[idx] != "*" {
+        lam.label = lam.label + ";fails:" + t.fn_fails[idx];
+    }
+    lam.kids = copy_arr(kids);
+    return NeedsOut { t: t, n: lam };
 }
 
 fn nd_expr(mut t0: NeedsTable, mut expr: Node, st: NeedsState) -> NeedsOut {
@@ -13940,14 +14599,29 @@ fn nd_expr(mut t0: NeedsTable, mut expr: Node, st: NeedsState) -> NeedsOut {
         if ci >= 0 && !nd_in(expr.name, st.local_names) {
             nd_escape(st.capture_kinds[ci], "capture", expr.line, expr.col);
         }
+        if !nd_is_bound(st, expr.name) {
+            let fi: int = nd_index_of(expr.name, t.fn_names);
+            if fi >= 0 && t.fn_needs[fi] != "" {
+                return nd_needs_fn_value(t, expr, st);
+            }
+        }
+        nd_check_row_escape(t, st, expr);
         return NeedsOut { t: t, n: expr };
     }
     if expr.kind == 35 {
         return nd_call(t, expr, st);
     }
     if expr.kind == 47 {
-        let mut names: [str] = copy_arr(st.local_names);
-        let mut types: [str] = copy_arr(st.local_types);
+        let mut kinds_csv: str = lam_label_seg(expr.label, "needs");
+        if kinds_csv == "!" {
+            kinds_csv = "";
+        }
+        nd_check_row_escape(t, st, expr);
+        if kinds_csv != "" {
+            t = nd_require_env(t, kinds_csv, st, "lambda", expr.line, expr.col);
+        }
+        let mut names: [str] = [];
+        let mut types: [str] = [];
         let mut kids: [Node] = [];
         let mut i: int = 0;
         while i + 1 < len(expr.kids) {
@@ -13956,12 +14630,65 @@ fn nd_expr(mut t0: NeedsTable, mut expr: Node, st: NeedsState) -> NeedsOut {
             push(kids, expr.kids[i]);
             i = i + 1;
         }
-        let inner: NeedsState = nd_capture_state(st, names, types);
+        let mut inner: NeedsState = nd_capture_state(st, names, types);
+        if kinds_csv != "" {
+            inner.capture = false;
+            inner.lambda_needs = kinds_csv;
+            let kinds: [str] = split(kinds_csv, ",");
+            let mut ki: int = 0;
+            while ki < len(kinds) {
+                let kidx: int = nd_kind_index(kinds[ki]);
+                inner.providers[kidx] = st.providers[kidx];
+                inner.boxes[kidx] = st.boxes[kidx];
+                ki = ki + 1;
+            }
+        }
         let mut body_out: NeedsOut = nd_block(t, expr.kids[len(expr.kids) - 1], inner);
         push(kids, body_out.n);
         let mut out: Node = nd_clone_node(expr);
         out.kids = copy_arr(kids);
         return NeedsOut { t: body_out.t, n: out };
+    }
+    if expr.kind == 46 {
+        let kinds_csv: str = nd_row_needs_csv(t, st, expr.kids[0]);
+        if kinds_csv != "" {
+            let kinds: [str] = split(kinds_csv, ",");
+            if st.capture && !fn_csv_subset(kinds_csv, st.lambda_needs) {
+                nd_escape(kinds[0], "capture", expr.line, expr.col);
+            }
+            if st.ctx == "spawn" || st.ctx == "defer" {
+                nd_escape(kinds[0], st.ctx, expr.line, expr.col);
+            }
+            t = nd_require_env(t, kinds_csv, st, "indirect call", expr.line, expr.col);
+        }
+        let mut callee: NeedsOut = nd_expr(t, expr.kids[0], nd_with_ctx(st, "call"));
+        t = callee.t;
+        let mut kids: [Node] = [callee.n];
+        let mut i: int = 1;
+        while i < len(expr.kids) {
+            let mut ex: NeedsOut = nd_expr(t, expr.kids[i], nd_with_ctx(st, nd_arg_ctx(st)));
+            t = ex.t;
+            push(kids, ex.n);
+            i = i + 1;
+        }
+        let mut out: Node = nd_clone_node(expr);
+        out.kids = copy_arr(kids);
+        return NeedsOut { t: t, n: out };
+    }
+    if expr.kind == 33 {
+        let mut base: NeedsOut = nd_expr(t, expr.kids[0], st);
+        t = base.t;
+        let mut kids: [Node] = [base.n];
+        let mut i: int = 1;
+        while i < len(expr.kids) {
+            let mut ex: NeedsOut = nd_expr(t, expr.kids[i], nd_with_ctx(st, nd_arg_ctx(st)));
+            t = ex.t;
+            push(kids, ex.n);
+            i = i + 1;
+        }
+        let mut out: Node = nd_clone_node(expr);
+        out.kids = copy_arr(kids);
+        return NeedsOut { t: t, n: out };
     }
     let mut kid_state: NeedsState = nd_clone_state(st);
     if expr.kind == 31 || expr.kind == 29 || expr.kind == 30 {
@@ -14004,6 +14731,7 @@ fn nd_root_state(t: NeedsTable, fn_node: Node) -> NeedsState {
 fn nd_transform_root(mut t0: NeedsTable, mut fn_node: Node) -> NeedsOut {
     let mut t: NeedsTable = t0;
     t.current_fn = fn_node.name;
+    t.current_ret_needs = fn_row_needs_csv(fn_node.sval);
     let empty_default: [str] = [];
     t.used_default = empty_default;
     let st: NeedsState = nd_root_state(t, fn_node);
@@ -14060,6 +14788,7 @@ fn nd_make_clone(mut t0: NeedsTable, mut prog: Node, name: str, assign_csv: str,
     let kinds: [str] = split(needs_csv, ",");
     let providers: [str] = split(assign_csv, ",");
     t.current_fn = name;
+    t.current_ret_needs = fn_row_needs_csv(fn_node.sval);
     let mut st: NeedsState = nd_state_new();
     let mut kids: [Node] = [];
     let mut i: int = 0;
@@ -14098,12 +14827,26 @@ fn nd_make_clone(mut t0: NeedsTable, mut prog: Node, name: str, assign_csv: str,
     push(kids, body_out.n);
     let mut out: Node = nd_clone_node(fn_node);
     out.name = nd_clone_name(name, needs_csv, assign_csv);
+    let tp: str = split_tparams(fn_node.name)[1];
+    if tp != "" {
+        out.name = out.name + "<" + join(split(tp, "~"), ",") + ">";
+    }
     out.kids = copy_arr(kids);
     return NeedsOut { t: t, n: out };
 }
 
 fn resolve_needs_prog(mut prog: Node) -> Node {
-    let mut t: NeedsTable = NeedsTable { fn_names: [], fn_needs: [], fn_rets: [], fn_prog_idx: [], queue_names: [], queue_assign: [], queued_keys: [], required_names: [], required_lines: [], required_cols: [], box_counter: 0, syn_counter: 0, current_fn: "", used_default: [] };
+    // Idempotent across the driver's repeated entry points:
+    // row types and lambda needs clauses remain in the
+    // resolved program (checker/infer read them), so the
+    // old "no needs/provide/op remains" test no longer
+    // proves a second run is a no-op. The marker rides in
+    // the program node's label; tree-rebuilding passes
+    // clone nodes generically and preserve it.
+    if prog.label == "needs-resolved" {
+        return prog;
+    }
+    let mut t: NeedsTable = NeedsTable { fn_names: [], fn_needs: [], fn_fails: [], fn_pnames: [], fn_ptypes: [], fn_tparams: [], fn_rets: [], fn_prog_idx: [], queue_names: [], queue_assign: [], queued_keys: [], required_names: [], required_lines: [], required_cols: [], box_counter: 0, syn_counter: 0, current_fn: "", current_ret_needs: "", used_default: [] };
     let mut has_needs: bool = false;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -14113,6 +14856,24 @@ fn resolve_needs_prog(mut prog: Node) -> Node {
             if nd_index_of(base, t.fn_names) < 0 {
                 push(t.fn_names, base);
                 push(t.fn_needs, nd_fn_needs_csv(n));
+                push(t.fn_fails, nd_fn_fails_csv(n));
+                let mut pnames: str = "";
+                let mut ptypes: str = "";
+                let mut pj: int = 0;
+                while pj < len(n.kids) {
+                    if n.kids[pj].kind == 43 {
+                        if pnames != "" {
+                            pnames = pnames + "~";
+                            ptypes = ptypes + "~";
+                        }
+                        pnames = pnames + n.kids[pj].name;
+                        ptypes = ptypes + n.kids[pj].sval;
+                    }
+                    pj = pj + 1;
+                }
+                push(t.fn_pnames, pnames);
+                push(t.fn_ptypes, ptypes);
+                push(t.fn_tparams, split_tparams(n.name)[1]);
                 push(t.fn_rets, n.sval);
                 push(t.fn_prog_idx, i);
             }
@@ -14122,8 +14883,10 @@ fn resolve_needs_prog(mut prog: Node) -> Node {
         }
         i = i + 1;
     }
-    if !has_needs && !nd_has_provide(prog) && !nd_has_op_call(prog, t.fn_names) {
-        return prog;
+    if !has_needs && !nd_has_provide(prog) && !nd_has_op_call(prog, t.fn_names) && !nd_has_row(prog) {
+        let mut marked: Node = nd_clone_node(prog);
+        marked.label = "needs-resolved";
+        return marked;
     }
     let ops: [str] = ["fs_read", "fs_exists", "fs_write", "clock_now", "clock_advance", "stdio_print", "env_get"];
     let mut oi: int = 0;
@@ -14149,9 +14912,6 @@ fn resolve_needs_prog(mut prog: Node) -> Node {
             }
             if count > 1 {
                 fail_at(n.line, n.col, "needs clauses are not supported on overloaded function '" + n.name + "' in v1");
-            }
-            if split_tparams(n.name)[1] != "" {
-                fail_at(n.line, n.col, "needs clauses are not supported on generic function '" + n.name + "' in v1");
             }
             let mut pi: int = 0;
             while pi < len(n.kids) {
@@ -14275,6 +15035,7 @@ fn resolve_needs_prog(mut prog: Node) -> Node {
         }
     }
     let mut out: Node = nd_clone_node(prog);
+    out.label = "needs-resolved";
     out.kids = copy_arr(out_kids);
     return out;
 }

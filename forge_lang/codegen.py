@@ -2483,17 +2483,25 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         placeholder with this function's defining-file
         basename (see loopproof.TRAP_FILE_PLACEHOLDER).
         Loopproof guard text spells variables bare; a mut
-        parameter's C name is (*__forge_mut_<name>), so
-        rewrite mut identifiers outside string literals."""
-        muts = [pn for pn in self._mut_params
-                if self._is_mut_var(pn)]
-        if muts:
+        parameter's C name is (*__forge_mut_<name>) and a
+        captured variable's is __forge_e-><name>, so rewrite
+        both outside string literals.  A needs lambda
+        capturing its provider box (__svc_fs_N) is the case
+        that exposed the capture half."""
+        rewrites = [(pn, f"(*__forge_mut_{pn})")
+                    for pn in self._mut_params
+                    if self._is_mut_var(pn)]
+        if self._cap_stack:
+            rewrites += [(name, code)
+                         for name, code in self._cap_stack[-1].items()
+                         if self._capture_code(name) is not None]
+        if rewrites:
             parts = re.split(r'("[^"]*")', guard)
             for i in range(0, len(parts), 2):
-                for pn in muts:
+                for pn, code in rewrites:
                     parts[i] = re.sub(
                         r"\b" + re.escape(pn) + r"\b",
-                        f"(*__forge_mut_{pn})", parts[i])
+                        code.replace("\\", "\\\\"), parts[i])
             guard = "".join(parts)
         base = os.path.basename(self.current_file) if self.current_file else ""
         esc = base.replace("\\", "\\\\").replace('"', '\\"')
@@ -2510,7 +2518,8 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         self.indent += 1
         for arr, elem, ptr, lname in hoists:
             arr_code = (f"(*__forge_mut_{arr})"
-                        if self._is_mut_var(arr) else arr)
+                        if self._is_mut_var(arr)
+                        else self._capture_code(arr) or arr)
             self.emit(f"{self._c_type(elem)} *restrict {ptr} = "
                       f"{arr_code}.data;")
             self.emit(f"long long {lname} = {arr_code}.len; "

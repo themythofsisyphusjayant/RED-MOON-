@@ -627,6 +627,13 @@ class Lambda:
     col: int
     captures: list | None = None
     fn_type: str | None = None
+    # Row clauses on a lambda (fn-type rows): needs is a
+    # list of service kinds or None; fails is a list of
+    # variant names ([] = explicit fails {}) or None
+    # (undeclared = TOP). The needs resolver captures the
+    # provider boxes for `needs` from the enclosing scope.
+    needs: list | None = None
+    fails: list | None = None
     # Syntax-sugar batch (Top-500 #482/#483/#488): True when
     # the `-> R` was omitted (ret is then the placeholder
     # "void"). The checker infers the return type from the

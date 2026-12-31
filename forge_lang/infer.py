@@ -298,7 +298,12 @@ class Infer:
             # plain function name reaches here.
             from .fntypes import fn_type_string
             fn = self.funcs[expr.name]
-            return self.set(expr, fn_type_string(fn.params, fn.ret))
+            return self.set(expr, fn_type_string(
+                fn.params, fn.ret,
+                needs=getattr(fn, "needs", None),
+                fails=(list(fn.fails)
+                       if getattr(fn, "fails", None)
+                       is not None else ["*"])))
         return self.set(expr, self.lookup(expr.name))
 
 
@@ -480,7 +485,12 @@ class Infer:
         # the params and the captured variables in scope
         # (Top-500 #101).
         from .fntypes import fn_type_string
-        ft = getattr(expr, "fn_type", None) or fn_type_string(expr.params, expr.ret)
+        ft = getattr(expr, "fn_type", None) or fn_type_string(
+            expr.params, expr.ret,
+            needs=getattr(expr, "needs", None),
+            fails=(list(expr.fails)
+                   if getattr(expr, "fails", None)
+                   is not None else ["*"]))
         caps = getattr(expr, "captures", None) or []
         self.scopes.append({n: t for n, t in expr.params})
         self.scopes.append({n: t for n, t in caps})

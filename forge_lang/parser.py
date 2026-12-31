@@ -53,6 +53,8 @@ def _check_contract_context(context, kw):
             f"{noun} clauses belong between a function's return type and its body",
             kw.line, kw.col)
     if kw.value in ("effect", "capabilities", "fails", "needs", "assurance"):
+        if context == "lambdas" and kw.value in ("needs", "fails"):
+            return
         raise ForgeError(
             f"{kw.value} clauses are not supported in {context} in v1",
             kw.line, kw.col)
@@ -1385,7 +1387,24 @@ class Parser:
             if self.at_op("->"):
                 self.next()
                 ret = self.parse_type()
-            base = f"fn({', '.join(params)}) -> {ret}"
+            # Fn-type row: `fn(str) -> str needs { fs }
+            # fails { Io }` (clause order as on fn
+            # declarations). The row binds to the innermost
+            # fn type it follows, so a fn-typed return type
+            # consumes its own row first.
+            row = ""
+            if self._at_needs_clause():
+                self.next()
+                kinds = self.parse_needs_set()
+                kinds = [k for k in self.SERVICE_NAMES
+                         if k in kinds]
+                row += " needs { " + ", ".join(kinds) + " }"
+            if self._at_fails_clause():
+                self.next()
+                variants = self.parse_fails_set()
+                row += (" fails { " + ", ".join(variants) + " }"
+                        if variants else " fails {}")
+            base = f"fn({', '.join(params)}) -> {ret}{row}"
         elif self.at_kw("readonly"):
             # `readonly [T]` / `readonly Box` / `readonly E` /
             # `readonly (int, [int])`: a read-only view of an
@@ -2764,11 +2783,13 @@ class Parser:
                     self.next()
                     ret = self.parse_type()
                     ret_omitted = False
-                self.parse_contract_clauses(context="lambdas")
+                clauses = self.parse_contract_clauses(
+                    context="lambdas")
                 body = self._apply_tail(self.parse_block(), ret,
                                         ret_omitted)
                 return A.Lambda(params, ret, body, kw.line, kw.col,
-                                ret_omitted=ret_omitted)
+                                ret_omitted=ret_omitted,
+                                needs=clauses[7], fails=clauses[6])
         if self.at_op("("):
             tok = self.next()
             first = self.parse_expr()

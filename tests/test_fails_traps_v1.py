@@ -279,13 +279,11 @@ def main():
                          r.returncode != 0 and want in r.stderr,
                          r.stderr.strip()):
                 failures.append(f"missing {mode}")
-        core = ("15:1: fails clause on 'mid' does not declare "
-                "'NotFound'")
         if not check("missing-variant message+location parity",
-                     core in diags["hosted"]
+                     diags["hosted"] == diags["python"]
                      and "fails clause on 'mid' does not declare "
-                         "'NotFound'" in diags["python"]
-                     and "missing.fg:15:1" in diags["python"],
+                         "'NotFound'" in diags["hosted"]
+                     and "missing.fg:15:1" in diags["hosted"],
                      repr(diags)):
             failures.append("diag parity")
 

@@ -288,3 +288,121 @@ fn pvenv_set_mut(mut env: [PvEnv], key: str, val: str) -> bool {
     env[0] = PvEnv { keys: keys, vals: vals };
     return true;
 }
+
+// ---- higher-order rows: map/filter/reduce per service ----
+// A callback parameter carries the row
+// (`fn(T) -> T needs { fs }`), and the higher-order
+// function declares the same `needs`, so calling the
+// callback propagates the service: the caller must
+// provide it (fake swap) or declare it. Passing a pure
+// callback is fine (its row is a subset); passing a
+// needs callback where the parameter row does not cover
+// it, storing one in a container, or calling map_fs
+// with no fs in scope is a checker error naming fs.
+// One family per service kind (row polymorphism is not
+// in v1); the plain map/filter/reduce in hof.fg remain
+// for pure callbacks.
+
+fn map_fs<T>(xs: [T], f: fn(T) -> T needs { fs }) -> [T] needs { fs } {
+    let mut out: [T] = [];
+    for x in xs {
+        push(out, f(x));
+    }
+    return out;
+}
+
+fn filter_fs<T>(xs: [T], pred: fn(T) -> bool needs { fs }) -> [T] needs { fs } {
+    let mut out: [T] = [];
+    for x in xs {
+        if pred(x) {
+            push(out, x);
+        }
+    }
+    return out;
+}
+
+fn reduce_fs<T>(xs: [T], f: fn(T, T) -> T needs { fs }, init: T) -> T needs { fs } {
+    let mut acc: T = init;
+    for x in xs {
+        acc = f(acc, x);
+    }
+    return acc;
+}
+
+fn map_clock<T>(xs: [T], f: fn(T) -> T needs { clock }) -> [T] needs { clock } {
+    let mut out: [T] = [];
+    for x in xs {
+        push(out, f(x));
+    }
+    return out;
+}
+
+fn filter_clock<T>(xs: [T], pred: fn(T) -> bool needs { clock }) -> [T] needs { clock } {
+    let mut out: [T] = [];
+    for x in xs {
+        if pred(x) {
+            push(out, x);
+        }
+    }
+    return out;
+}
+
+fn reduce_clock<T>(xs: [T], f: fn(T, T) -> T needs { clock }, init: T) -> T needs { clock } {
+    let mut acc: T = init;
+    for x in xs {
+        acc = f(acc, x);
+    }
+    return acc;
+}
+
+fn map_stdio<T>(xs: [T], f: fn(T) -> T needs { stdio }) -> [T] needs { stdio } {
+    let mut out: [T] = [];
+    for x in xs {
+        push(out, f(x));
+    }
+    return out;
+}
+
+fn filter_stdio<T>(xs: [T], pred: fn(T) -> bool needs { stdio }) -> [T] needs { stdio } {
+    let mut out: [T] = [];
+    for x in xs {
+        if pred(x) {
+            push(out, x);
+        }
+    }
+    return out;
+}
+
+fn reduce_stdio<T>(xs: [T], f: fn(T, T) -> T needs { stdio }, init: T) -> T needs { stdio } {
+    let mut acc: T = init;
+    for x in xs {
+        acc = f(acc, x);
+    }
+    return acc;
+}
+
+fn map_env<T>(xs: [T], f: fn(T) -> T needs { env }) -> [T] needs { env } {
+    let mut out: [T] = [];
+    for x in xs {
+        push(out, f(x));
+    }
+    return out;
+}
+
+fn filter_env<T>(xs: [T], pred: fn(T) -> bool needs { env }) -> [T] needs { env } {
+    let mut out: [T] = [];
+    for x in xs {
+        if pred(x) {
+            push(out, x);
+        }
+    }
+    return out;
+}
+
+fn reduce_env<T>(xs: [T], f: fn(T, T) -> T needs { env }, init: T) -> T needs { env } {
+    let mut acc: T = init;
+    for x in xs {
+        acc = f(acc, x);
+    }
+    return acc;
+}

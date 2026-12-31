@@ -2263,13 +2263,57 @@ fn cg_is_ident_char(ch: str) -> bool {
     return false;
 }
 
+// Visible capture names of the trampoline currently being
+// generated (top capmap frame, shadowed names excluded),
+// comma joined.  Loopproof guard text spells variables bare;
+// a capture's C name is __forge_e-><name> (codegen.py
+// guard_text).  A needs lambda capturing its provider box
+// (__svc_fs_N) is the case that exposed this: the guard
+// checked (__svc_fs_1).len inside the trampoline, where only
+// __forge_e->__svc_fs_1 is in scope.
+fn cg_capture_names_csv(g: HCodegen) -> str {
+    if len(g.capmap_marks) == 0 {
+        return "";
+    }
+    let start: int = g.capmap_marks[len(g.capmap_marks) - 1];
+    let mut out: str = "";
+    let mut i: int = start;
+    while i < len(g.capmap_names) {
+        let name: str = g.capmap_names[i];
+        let mut shadowed: bool = false;
+        let mut j: int = 0;
+        while j < len(g.shadow_names) {
+            if g.shadow_names[j] == name {
+                shadowed = true;
+            }
+            j = j + 1;
+        }
+        if !shadowed {
+            if out != "" {
+                out = out + ",";
+            }
+            out = out + name;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
 // Rewrite bare mut identifiers in guard text to their inout
-// C name, skipping string literals (codegen.py guard_text).
-fn cg_guard_rewrite_mut(text: str, muts_csv: str) -> str {
-    if muts_csv == "" {
+// C name and bare capture identifiers to their env-field C
+// name, skipping string literals (codegen.py guard_text).
+fn cg_guard_rewrite_mut(text: str, muts_csv: str, caps_csv: str) -> str {
+    if muts_csv == "" && caps_csv == "" {
         return text;
     }
-    let muts: [str] = split(muts_csv, ",");
+    let mut muts: [str] = [];
+    if muts_csv != "" {
+        muts = split(muts_csv, ",");
+    }
+    let mut caps: [str] = [];
+    if caps_csv != "" {
+        caps = split(caps_csv, ",");
+    }
     let mut out: str = "";
     let mut i: int = 0;
     while i < len(text) {
@@ -2298,8 +2342,18 @@ fn cg_guard_rewrite_mut(text: str, muts_csv: str) -> str {
                 }
                 k = k + 1;
             }
+            let mut is_cap: bool = false;
+            let mut m: int = 0;
+            while m < len(caps) {
+                if caps[m] == ident {
+                    is_cap = true;
+                }
+                m = m + 1;
+            }
             if is_mut {
                 out = out + "(*__forge_mut_" + ident + ")";
+            } else if is_cap {
+                out = out + "__forge_e->" + ident;
             } else {
                 out = out + ident;
             }
@@ -2313,7 +2367,7 @@ fn cg_guard_rewrite_mut(text: str, muts_csv: str) -> str {
 }
 
 fn cg_guard_text(g: HCodegen, text: str) -> str {
-    return cg_guard_text_base(cg_guard_rewrite_mut(text, cg_mut_names_csv(g)), cg_contract_basename(g.current_file));
+    return cg_guard_text_base(cg_guard_rewrite_mut(text, cg_mut_names_csv(g), cg_capture_names_csv(g)), cg_contract_basename(g.current_file));
 }
 
 // Hidden blame-site argument for a direct call to a requires
@@ -5149,7 +5203,9 @@ fn cg_collect_type(mut g0: HCodegen, t: str) -> HCodegen {
         if cg_type_has_tparam(t) {
             return g;
         }
-        g.fn_types = cg_push_unique_str(g.fn_types, t);
+        // The row is erased at runtime: row and plain
+        // spellings share one closure typedef.
+        g.fn_types = cg_push_unique_str(g.fn_types, fn_strip_row(t));
         let params: [str] = fn_type_params(t);
         let mut i: int = 0;
         while i < len(params) {
@@ -6127,9 +6183,9 @@ fn cg_enum_has_payload(g: HCodegen, ename: str) -> bool {
 // A helper (not inline): the helper takes no HCodegen, so its
 // frame is 80 B, while inlining the wrap at the three sites cost
 // cg_gen_expr +5,424 B of frame (measured -fstack-usage, B2v2).
-fn cg_fix1_idx_wrap(e: Node, fast: str, no_bounds_checks: bool, file_base: str, muts_csv: str) -> str {
+fn cg_fix1_idx_wrap(e: Node, fast: str, no_bounds_checks: bool, file_base: str, muts_csv: str, caps_csv: str) -> str {
     if e.has_nul && e.sval != "" && !no_bounds_checks {
-        return "({ " + cg_guard_text_base(cg_guard_rewrite_mut(e.sval, muts_csv), file_base) + " " + fast + "; })";
+        return "({ " + cg_guard_text_base(cg_guard_rewrite_mut(e.sval, muts_csv, caps_csv), file_base) + " " + fast + "; })";
     }
     return fast;
 }
@@ -6167,6 +6223,8 @@ fn cg_lp_hoist_open(mut g0: HCodegen, sval: str) -> HCodegen {
             let mut arr_code: str = parts[3];
             if cg_is_mut_var(g, parts[3]) {
                 arr_code = "(*__forge_mut_" + parts[3] + ")";
+            } else if cg_capture_code(g, parts[3]) != "" {
+                arr_code = cg_capture_code(g, parts[3]);
             }
             g = cg_emit(g, ctype + " *restrict " + parts[1] + " = " + arr_code + ".data;");
             g = cg_emit(g, "long long " + parts[2] + " = " + arr_code + ".len; (void)" + parts[2] + ";");
@@ -6667,7 +6725,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             // Fix 1 B1: a loop-proof-covered read takes it too.
             // Fix 1 B2: a straight-line R5 guard wraps it.
             if g.no_bounds_checks || e.has_nul {
-                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "forge_" + sname + "_get_fast(" + bout.code + ", " + iout.code + ")", g.no_bounds_checks, cg_contract_basename(g.current_file), cg_mut_names_csv(g)) };
+                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "forge_" + sname + "_get_fast(" + bout.code + ", " + iout.code + ")", g.no_bounds_checks, cg_contract_basename(g.current_file), cg_mut_names_csv(g), cg_capture_names_csv(g)) };
             }
             return CGExpr { g: g, code: "forge_" + sname + "_get_loc(" + bout.code + ", " + iout.code + cg_trap_loc_args(g, e.line) + ")" };
         }
@@ -6687,7 +6745,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             // Python on programs with covered nested-array reads).
             // Fix 1 B2: a straight-line R5 guard wraps it.
             if g.no_bounds_checks || e.has_nul {
-                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks, cg_contract_basename(g.current_file), cg_mut_names_csv(g)) };
+                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks, cg_contract_basename(g.current_file), cg_mut_names_csv(g), cg_capture_names_csv(g)) };
             }
             let arr_t: str = cg_c_type(g, base_t);
             let n: int = g.arr_counter;
@@ -6711,7 +6769,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
                 return CGExpr { g: g, code: "(" + bout.code + ").data[" + iout.code + "]" };
             }
             if g.no_bounds_checks || e.has_nul {
-                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks, cg_contract_basename(g.current_file), cg_mut_names_csv(g)) };
+                return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks, cg_contract_basename(g.current_file), cg_mut_names_csv(g), cg_capture_names_csv(g)) };
             }
             let arr_t: str = cg_c_type(g, base_t);
             let n: int = g.arr_counter;
@@ -6745,7 +6803,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
         // Fix 1 B1: a loop-proof-covered read does too.
         // Fix 1 B2: a straight-line R5 guard wraps it.
         if g.no_bounds_checks || e.has_nul {
-            return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks, cg_contract_basename(g.current_file), cg_mut_names_csv(g)) };
+            return CGExpr { g: g, code: cg_fix1_idx_wrap(e, "(" + bout.code + ").data[" + iout.code + "]", g.no_bounds_checks, cg_contract_basename(g.current_file), cg_mut_names_csv(g), cg_capture_names_csv(g)) };
         }
         if et == "int" {
             return CGExpr { g: g, code: "forge_int_get_loc(" + bout.code + ", " + iout.code + cg_trap_loc_args(g, e.line) + ")" };

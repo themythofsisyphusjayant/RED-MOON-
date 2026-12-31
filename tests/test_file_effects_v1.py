@@ -383,8 +383,8 @@ def main():
             opt_outs += len(re.findall(r"effect partial", text))
     check("27 stdlib files carry a file effect default",
           len(adopted) == 27, f"adopted={adopted}")
-    check("113 stdlib functions governed, 0 opt-outs",
-          governed == 113 and opt_outs == 0,
+    check("117 stdlib functions governed, 0 opt-outs",
+          governed == 117 and opt_outs == 0,
           f"governed={governed} opt_outs={opt_outs}")
 
     print()

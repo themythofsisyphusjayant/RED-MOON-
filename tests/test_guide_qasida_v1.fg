@@ -42,11 +42,12 @@ fn test_guide_qasida_v1() -> bool {
         "materializes",
         "needs { fs",
         "provide { fs: memfs }",
-        "env_get over getenv()"
+        "env_get over getenv()",
+        "map_fs/filter_fs/reduce_fs"
     ],
         [],
         [],
-        "7a9db7db9dca012af6f926c41d9e0c6dc920e26fbe8e01270725126ec50acd7b");
+        "b6c33c9e5bee5d262f35bdca93311750319e68a3f23d94c3b833e62a2890c2a0");
 }
 
 fn main() -> int {

@@ -34,6 +34,9 @@ struct HInfer {
     fn_names: [str];
     fn_rets: [str];
     fn_params: [str];
+    // Fn-type row per function, "<needs csv>;<fails csv>"
+    // with fails "*" when undeclared (parallel to fn_names).
+    fn_rows: [str];
     // Top-500 #107: per-function default presence ("1"/"0"
     // "~"-joined, parallel to params) and variadic element
     // type ("" when none), for overload candidate matching.
@@ -148,6 +151,10 @@ struct GScope {
 struct NeedsTable {
     fn_names: [str];
     fn_needs: [str];
+    fn_fails: [str];
+    fn_pnames: [str];
+    fn_ptypes: [str];
+    fn_tparams: [str];
     fn_rets: [str];
     fn_prog_idx: [int];
     queue_names: [str];
@@ -159,6 +166,7 @@ struct NeedsTable {
     box_counter: int;
     syn_counter: int;
     current_fn: str;
+    current_ret_needs: str;
     used_default: [str];
 }
 
@@ -176,6 +184,9 @@ struct NeedsState {
     capture: bool;
     capture_names: [str];
     capture_kinds: [str];
+    capture_var_names: [str];
+    capture_var_types: [str];
+    lambda_needs: str;
 }
 
 struct NeedsOut {
@@ -492,7 +503,7 @@ fn infer_new() -> HInfer {
         push(ms, -1);
         i = i + 1;
     }
-    return HInfer { fn_names: [], fn_rets: [], fn_params: [], fn_defaults: [], fn_variadic: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], variant_names: [], variant_enums: [], enum_names: [], enum_tparams: [], payload_keys: [], payload_types: [], trait_names: [], trait_methods: [], map_keys: mk, map_vals: mv, map_seq: ms, map_cap: 1024, map_len: 0, scope_names: [], scope_types: [], scope_marks: [], scope_len: 0, current_ret: "void", in_template: false, current_fn: "", current_fn_idx: -2, unres_names: [], unres_keys: [], cap_boundaries: [], cap_caps: [], cap_keys: [], cap_vals: [], fn_uses: [] };
+    return HInfer { fn_names: [], fn_rets: [], fn_params: [], fn_rows: [], fn_defaults: [], fn_variadic: [], struct_names: [], struct_fields: [], struct_embeds: [], struct_tparams: [], variant_names: [], variant_enums: [], enum_names: [], enum_tparams: [], payload_keys: [], payload_types: [], trait_names: [], trait_methods: [], map_keys: mk, map_vals: mv, map_seq: ms, map_cap: 1024, map_len: 0, scope_names: [], scope_types: [], scope_marks: [], scope_len: 0, current_ret: "void", in_template: false, current_fn: "", current_fn_idx: -2, unres_names: [], unres_keys: [], cap_boundaries: [], cap_caps: [], cap_keys: [], cap_vals: [], fn_uses: [] };
 }
 
 // First index of needle in hay (needle may be multi-char), or -1.
@@ -1256,16 +1267,17 @@ fn infer_field_type(enc: str, fname: str) -> str {
     return "";
 }
 
-// Function lookup: ["1", ret, params_enc] or ["0", "", ""].
+// Function lookup: ["1", ret, params_enc, row] or
+// ["0", "", "", ""].
 fn infer_fn_lookup(h: HInfer, name: str) -> [str] {
     let mut i: int = 0;
     while i < len(h.fn_names) {
         if h.fn_names[i] == name {
-            return ["1", h.fn_rets[i], h.fn_params[i]];
+            return ["1", h.fn_rets[i], h.fn_params[i], h.fn_rows[i]];
         }
         i = i + 1;
     }
-    return ["0", "", ""];
+    return ["0", "", "", ""];
 }
 
 // Generic-template lookup (4d): ["1", ret, params_enc, tparams]
@@ -1359,6 +1371,7 @@ fn infer_build_tables(mut h0: HInfer, mut prog: Node) -> HInfer {
             push(h.fn_names, n.name);
             push(h.fn_rets, n.sval);
             push(h.fn_params, enc);
+            push(h.fn_rows, nd_fn_needs_csv(n) + ";" + nd_fn_fails_csv(n));
             // Top-500 #107: default presence + variadic elem.
             let mut denc: str = "";
             let mut velem: str = "";
@@ -1492,6 +1505,7 @@ fn infer_build_tables(mut h0: HInfer, mut prog: Node) -> HInfer {
                 push(h.fn_names, op_real_mangled(prog, n.name, m));
                 push(h.fn_rets, m.sval);
                 push(h.fn_params, enc);
+                push(h.fn_rows, nd_fn_needs_csv(m) + ";" + nd_fn_fails_csv(m));
                 push(h.fn_defaults, "");
                 push(h.fn_variadic, "");
                 j = j + 1;
@@ -2305,7 +2319,8 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
                     }
                     pi = pi + 1;
                 }
-                return infer_set(h, e, "fn(" + pts + ") -> " + found0[1]);
+                let row_parts0: [str] = split(found0[3], ";");
+                return infer_set(h, e, "fn(" + pts + ") -> " + found0[1] + fn_row_suffix(row_parts0[0], row_parts0[1]));
             }
         }
         // Capture recording (Top-500 #101, CL-C2).
@@ -2696,7 +2711,15 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
             j47 = j47 + 1;
         }
         let mut ret47: str = e.sval;
-        ft47 = ft47 + ") -> " + ret47;
+        let mut lam_needs47: str = lam_label_seg(e.label, "needs");
+        if lam_needs47 == "!" {
+            lam_needs47 = "";
+        }
+        let mut lam_fails47: str = lam_label_seg(e.label, "fails");
+        if lam_fails47 == "!" {
+            lam_fails47 = "*";
+        }
+        ft47 = ft47 + ") -> " + ret47 + fn_row_suffix(lam_needs47, lam_fails47);
         let boundary47: int = h.scope_len;
         h = infer_push_scope(h);
         let mut pi47: int = 0;
@@ -2709,7 +2732,7 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
         h.current_ret = e.sval;
         h = infer_walk_block(h, e.kids[len(e.kids) - 1]);
         h.current_ret = saved_ret47;
-        if e.label == "infer" {
+        if lam_infer_ret(e.label) {
             // Syntax-sugar batch: re-derive the omitted
             // return type from the body's return statements
             // (the checker already proved they agree).
@@ -2723,7 +2746,7 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
                 ft47 = ft47 + params47[j47];
                 j47 = j47 + 1;
             }
-            ft47 = ft47 + ") -> " + ret47;
+            ft47 = ft47 + ") -> " + ret47 + fn_row_suffix(lam_needs47, lam_fails47);
         }
         h = infer_pop_scope(h);
         let caps47: str = h.cap_caps[len(h.cap_caps) - 1];
@@ -2869,7 +2892,20 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
                     if a.kind != 0 {
                         let kv: [str] = infer_split_param(params[i]);
                         if len(kv) >= 2 {
-                            h = infer_walk_arg(h, a, kv[1]);
+                            // Do not fill a literal / variant /
+                            // unresolved variable with an abstract
+                            // param type before unification: filling
+                            // ["a"] against [T] would record [T],
+                            // bind T := T, and the callback unify
+                            // would then fail (call type void).
+                            // Walk it for its own type first; the
+                            // substituted re-walk below records the
+                            // concrete node type once bindings exist.
+                            if ovl_type_abstract(kv[1], tparams) && (a.kind == 29 || a.kind == 30 || a.kind == 34 || (a.kind == 35 && infer_table_find(h.variant_names, a.name) >= 0)) {
+                                h = infer_walk_expr(h, a);
+                            } else {
+                                h = infer_walk_arg(h, a, kv[1]);
+                            }
                         } else {
                             h = infer_walk_expr(h, a);
                         }
@@ -2916,6 +2952,25 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
                     j = j + 1;
                 }
                 if ok {
+                    // Re-walk the supplied args against the
+                    // substituted param types: literals, generic
+                    // variants and unresolved empty-array variables
+                    // that were walked without the abstract param
+                    // type above now record their concrete type
+                    // for codegen.  Capture recording is
+                    // first-use deduplicated, so re-walking a
+                    // lambda/call argument is idempotent here.
+                    let mut rj: int = 0;
+                    while rj < len(rkids) {
+                        let a: Node = rkids[rj];
+                        if a.kind != 0 {
+                            let kv: [str] = infer_split_param(params[rj]);
+                            if len(kv) >= 2 {
+                                h = infer_walk_arg(h, a, substitute_type(kv[1], names, types));
+                            }
+                        }
+                        rj = rj + 1;
+                    }
                     return infer_set(h, e, substitute_type(tf[1], names, types));
                 }
             }
