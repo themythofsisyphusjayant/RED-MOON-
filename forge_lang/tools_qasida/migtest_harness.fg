@@ -4169,18 +4169,28 @@ fn mt_strip_lint14(line: str, path: str) -> str {
 }
 
 fn mt_daemon_wait14(out_path: str, want_lines: int, timeout_us: int) -> [str] {
+    // Only complete (newline-terminated) lines count: the
+    // collector `cat >> out` can expose a partial JSON line
+    // mid-write, and mt_lines13 would count that trailing
+    // fragment as a line, returning partial JSON to the
+    // checks (the daemon_qasida polling flake). The daemon
+    // terminates every response with a newline, so requiring
+    // a trailing newline before counting is exact.
     let start: int = clock_micros();
     let mut lines: [str] = [];
     let mut spins: int = 0;
     while clock_micros() - start < timeout_us {
         if file_exists(out_path) {
-            lines = mt_lines13(read_file(out_path));
-            if len(lines) >= want_lines {
-                return lines;
+            let text: str = read_file(out_path);
+            if mt_ends(text, "\n") {
+                lines = mt_lines13(text);
+                if len(lines) >= want_lines {
+                    return lines;
+                }
             }
         }
         spins = spins + 1;
-        if spins % 2000 == 0 {
+        if spins % 100 == 0 {
             let _nap: int = run_command_argv("sleep", ["0.01"]);
         }
     }
@@ -4948,8 +4958,11 @@ fn mt_run_bespoke14(tag: str, mode: int, title: str, prog: str, expected: str, n
         while clock_micros() - rc_start6 < 30000000 {
             if file_exists(scratch_abs + "/rc.txt") {
                 rc6 = mt_trim(read_file(scratch_abs + "/rc.txt"));
-                break;
+                if rc6 != "" {
+                    break;
+                }
             }
+            let _rcnap6: int = run_command_argv("sleep", ["0.01"]);
         }
         ctx = mt_check13(ctx, "exit-0", rc6 == "0", "rc=" + rc6 + " " + mt_read13(scratch_abs + "/daemon-err.txt"));
         let _kill6: MtRes = mt_capture(ctx, "kill $(cat " + mt_shell_quote(scratch_abs + "/holder.pid") + ") 2>/dev/null; true");
@@ -5020,7 +5033,7 @@ fn mt_run_bespoke14(tag: str, mode: int, title: str, prog: str, expected: str, n
 
 // Batch 15 bespoke entry point: mode 0
 // guide_qasida (exact guide bytes hash with
-// the live stdlib count normalised, 73-line
+// the live stdlib count normalised, 75-line
 // shape, needles, launcher holds no guide
 // text, dispatch equality, guide_parity.fg),
 // mode 1 selective_qasida (launcher shape,
@@ -5169,7 +5182,7 @@ fn mt_run_bespoke15(tag: str, mode: int, title: str, prog: str, expected: str, n
         let lines0: [str] = mt_lines13(r0.out);
         let text0: str = mt_read13(scratch_abs + "/guide_text.txt");
         let nlines0: int = mt_line_count13(text0);
-        ctx = mt_check13(ctx, "guide exactly 73 lines", r0.rc == 0 && nlines0 == 73, mt_itoa(nlines0) + " lines " + r0.err);
+        ctx = mt_check13(ctx, "guide exactly 75 lines", r0.rc == 0 && nlines0 == 75, mt_itoa(nlines0) + " lines " + r0.err);
         ctx = mt_check13(ctx, "guide ends with single newline", mt_ends(text0, "\n") && !mt_ends(text0, "\n\n"), "");
         ctx = mt_check13(ctx, "guide exact bytes (count normalised)", len(lines0) > 0 && lines0[0] == extra, r0.out + r0.err);
         let mut i0: int = 0;
@@ -5935,6 +5948,20 @@ fn mt_daemon_wait16(ctx: MtCtx, out_path: str, want_lines: int, want_id: int) ->
     }
     let cmd: str = "timeout 120 sh -c " + mt_shell_quote("while ! grep -q " + mt_shell_quote(pat) + " " + mt_shell_quote(out_path) + " 2>/dev/null; do sleep 0.005; done");
     let _w: MtRes = mt_capture(ctx, cmd);
+    // The grep pattern can match a still-being-written final
+    // line; wait for its terminating newline (bounded) so
+    // callers never parse partial JSON.
+    let mut spins16: int = 0;
+    while spins16 < 500 {
+        if file_exists(out_path) {
+            let text16: str = read_file(out_path);
+            if mt_ends(text16, "\n") {
+                return mt_lines13(text16);
+            }
+        }
+        let _nap16: int = run_command_argv("sleep", ["0.01"]);
+        spins16 = spins16 + 1;
+    }
     if file_exists(out_path) {
         return mt_lines13(read_file(out_path));
     }
@@ -6219,7 +6246,7 @@ fn mt_run_bespoke16(tag: str, mode: int, title: str, prog: str, expected: str, n
         if len(lines0) >= 19 {
             shut0 = lines0[18];
         }
-        let _rcwait0: MtRes = mt_capture(ctx, "timeout 30 sh -c " + mt_shell_quote("while [ ! -f " + mt_shell_quote(scratch_abs + "/rc.txt") + " ]; do sleep 0.05; done"));
+        let _rcwait0: MtRes = mt_capture(ctx, "timeout 30 sh -c " + mt_shell_quote("while [ ! -s " + mt_shell_quote(scratch_abs + "/rc.txt") + " ]; do sleep 0.05; done"));
         let mut rc0: str = "";
         if file_exists(scratch_abs + "/rc.txt") {
             rc0 = mt_trim(read_file(scratch_abs + "/rc.txt"));

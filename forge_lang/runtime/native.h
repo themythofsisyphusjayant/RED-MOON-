@@ -60,7 +60,19 @@ static void forge_segv_handler(int sig, siginfo_t *info, void *uctx) {
 #elif defined(__APPLE__) && defined(__arm64__)
     sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext->__ss.__sp;
 #elif defined(__x86_64__)
+#if defined(__USE_GNU) || defined(REG_RSP)
     sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext.gregs[REG_RSP];
+#else
+    /* _GNU_SOURCE above only takes effect if native.h is the
+       first header included. When a translation unit includes
+       system headers first (tests/test_runtime_c_v1.py does),
+       glibc's features.h is already locked in and REG_RSP --
+       a __USE_GNU enum constant, not a macro, so it cannot be
+       #ifndef-tested -- is undeclared. The x86-64 gregset
+       index of RSP is 15 in the kernel ucontext layout that
+       glibc and musl both expose, so use it directly. */
+    sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext.gregs[15];
+#endif
 #elif defined(__aarch64__)
     sp = (uintptr_t)((ucontext_t *)uctx)->uc_mcontext.sp;
 #endif

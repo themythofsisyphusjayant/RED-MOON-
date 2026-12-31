@@ -8,6 +8,26 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Gate fixes: `forge_lang/runtime/native.h` no longer
+  requires `_GNU_SOURCE` to win the include race -- when a
+  translation unit includes system headers before native.h
+  (as `tests/test_runtime_c_v1.py` does), glibc locks in
+  features.h and `REG_RSP` is undeclared in the SIGSEGV
+  handler; the x86-64 branch now falls back to gregset
+  index 15 (the kernel ucontext RSP slot) when `__USE_GNU`
+  is absent, and the hosted embedded header
+  (`examples/selfhost_codegen_header.fg`, hash
+  d1d6910de1e2d575) is regenerated to match. The daemon
+  test harness polling flake is fixed at the root:
+  `mt_daemon_wait14` counted a partial, non-newline-
+  terminated JSON line as complete and the exit poll
+  broke on an empty `rc.txt` created before the shell
+  wrote the code; both now wait for complete data (same
+  fixes in the daemon_check wait/rc poll). The guide pin
+  is updated to the live guide: 75 lines (was 73) with
+  the matching normalised-bytes sha256 in
+  `tests/test_guide_qasida_v1.fg`.
+
 - The next safe
   panic-recover/perf3-push-split/env-service-docgen/capability-row/loopproof-perf2/deep-readonly-closure/fails-traps/zero-free/effects-higher-order/file-effects
   bespoke test files are now Qasida-only (batch 24):

@@ -8,7 +8,7 @@
 // docs/TOUR.md, docs/BOOK.md). The Python side
 // (forge_lang/guide.py) is only a launcher: it builds and
 // caches this file via the shared bootstrap launcher and
-// forwards the stdlib path. The guide text (exactly 73 lines,
+// forwards the stdlib path. The guide text (exactly 75 lines,
 // pinned by tests/test_blood_steals_v1.py needles and
 // tests/test_guide_qasida_v1.py byte parity) and the live
 // stdlib module count live here.

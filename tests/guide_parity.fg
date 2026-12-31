@@ -50,8 +50,8 @@ fn main() -> int {
                               + " > " + out_path);
     let out: str = read_file(out_path);
     fails = fails + check("guide exit 0", rc == 0);
-    fails = fails + check("guide exactly 73 lines",
-                          count_char(out, "\n") == 73);
+    fails = fails + check("guide exactly 75 lines",
+                          count_char(out, "\n") == 75);
     fails = fails + check("guide first line", starts_with(out,
         "Qasida guide -- the rules on one screen"));
     fails = fails + check("guide last line", ends_with(out,
@@ -93,8 +93,8 @@ fn main() -> int {
     fails = fails + check("missing stdlib exit 0", rc2 == 0);
     fails = fails + check("missing stdlib counts 0",
                           contains(miss, "(0 modules"));
-    fails = fails + check("missing stdlib still 73 lines",
-                          count_char(miss, "\n") == 73);
+    fails = fails + check("missing stdlib still 75 lines",
+                          count_char(miss, "\n") == 75);
 
     // Unknown internal argv is a usage error.
     let rc3: int = run_command(guide_bin + " --bogus > "

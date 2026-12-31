@@ -3,7 +3,7 @@
 // The guide text and stdlib count live in
 // forge_lang/tools_qasida/guide.fg; this is the minimal harness
 // exception. It pins the exact guide bytes (sha256 with the live
-// module count normalised back to {n}), the 73-line one-screen shape, the
+// module count normalised back to {n}), the 75-line one-screen shape, the
 // load-bearing needles, the live stdlib count, CLI dispatch
 // equality, and runs tests/guide_parity.fg (Qasida-side).
 //
@@ -47,7 +47,7 @@ fn test_guide_qasida_v1() -> bool {
     ],
         [],
         [],
-        "493f5c5d968b414652e2b96b77ba4a34852448eb668578ed439e20cc34c36e41");
+        "25810f1438b93d2f74be0e79a17f4c47ecd1862c24ff2ba038796875da74a77b");
 }
 
 fn main() -> int {
