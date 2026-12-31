@@ -8,6 +8,90 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe guide/selective/tools
+  bespoke test files are now Qasida-only
+  (batch 15): 8 more tests (guide_qasida,
+  exact guide bytes hash with the live
+  stdlib count normalised, 73-line shape,
+  needles, launcher holds no guide text,
+  dispatch equality, guide_parity.fg;
+  selective_qasida, launcher shape,
+  real-repo oracle supersets, selects-all
+  changes, superset extraction fixture,
+  cache v2 roundtrip, timeout, JSON results,
+  selective_parity.fg, default cache env
+  override; seal, seal/verify clean, 1-bit
+  tamper, W^X non-ELF/RWX/RX, CLI
+  seal/verify, its CI line updated to the
+  .fg test; def_store,
+  cold/warm/line-shift/body-edit/signature-edit/cached-error
+  recheck counts and the CLI
+  --def-incremental JSON; incremental_cache,
+  check/graph cache hits and misses,
+  imported-file invalidation, MCP cache
+  reuse with the warm<cold timing line, LSP
+  diagnostic cache, WIT world manifest, its
+  CI line updated; runtime_extract, loader
+  == .h files == generated C == hosted
+  header + sha256 hash, its CI line updated;
+  registry, publish, traversal, symlinks,
+  auth, Content-Length probes, concurrent
+  double-publish, version hashes, bind host
+  defaults and overrides, bad PORT, token
+  warnings, its CI line updated; and verify,
+  strip-main, fuzz/SMT proof report with the
+  z3 branch taken only when z3 is present,
+  method contracts under both compilers, its
+  CI line updated) move from
+  `tests/test_<name>.py` (1,410 Python
+  lines, deleted, no launcher) to
+  `tests/test_<name>.fg` data files (555
+  lines) run by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`,
+  +789 lines). guide_qasida and
+  selective_qasida convert now that the
+  guide is re-pinned at 73 lines and the
+  selective crc32 oracle names the .fg test;
+  the selective lint oracle entry is updated
+  to test_lint_qasida_v1.fg and that test
+  now names forge_lang/lint.py, the CLI
+  route it drives, so a lint.py change still
+  selects it (the Python original failed
+  exactly that one oracle check at this
+  head, 23 passed, 1 failed; the other 7
+  originals PASS alongside). These are the
+  next safe files outside the compiler-core,
+  safety, performance, and effects-semantics
+  test files and the files needing the
+  external big32 model; cow, tour_snippets,
+  wave2_steals, read_line,
+  library_day_20261222, and tool_cache
+  remain left from earlier batches. The new
+  `mt_run_bespoke15` entry point preserves
+  each file as written: check names, order,
+  failure counts, and final lines match the
+  originals; where an original imported a
+  Python launcher API
+  (guide_text/_cache_bin, selective
+  plan/extract/cache/main,
+  seal/verify/wx_violations, def_store
+  check, cache/MCP/LSP/WIT, codegen headers
+  and compile_file, registry serve defaults,
+  verify _strip_existing_main), the harness
+  drives that same API through a one-line
+  Python launcher invocation and compares
+  the printed result in Qasida, and the rest
+  runs through the CLI, the filesystem, or
+  curl against the registry server;
+  assert-style def_store, incremental_cache,
+  and verify stop at the first failure with
+  a FAIL line instead of a Python traceback.
+  137 checks (162 with z3 present, as in
+  CI), all PASS through the selective runner
+  in 4 partitions (`ulimit -s 65536`). 120
+  `tests/test_*.py` files remain. Limits are
+  in `docs/TEST_FILES_QASIDA_MIGRATION.md`.
+
 - Diagnostics hint quality: fails,
   needs/provide, derive, and field
   errors no longer classify as E000

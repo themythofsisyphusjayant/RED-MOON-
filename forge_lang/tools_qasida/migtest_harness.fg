@@ -5017,3 +5017,791 @@ fn mt_run_bespoke14(tag: str, mode: int, title: str, prog: str, expected: str, n
     let _clean14: int = run_command_argv("rm", ["-rf", ctx.scratch]);
     return false;
 }
+
+// Batch 15 bespoke entry point: mode 0
+// guide_qasida (exact guide bytes hash with
+// the live stdlib count normalised, 73-line
+// shape, needles, launcher holds no guide
+// text, dispatch equality, guide_parity.fg),
+// mode 1 selective_qasida (launcher shape,
+// real-repo oracle supersets with the oracle
+// entries updated to the converted .fg
+// names, selects-all changes, superset
+// extraction fixture, cache v2 roundtrip,
+// timeout, JSON results, selective_parity.fg,
+// default cache env override), mode 2 seal
+// (seal/verify clean, 1-bit tamper, W^X
+// non-ELF/RWX/RX, CLI seal/verify), mode 3
+// def_store (cold/warm/line-shift/body-edit/
+// signature-edit/cached-error recheck counts
+// and the CLI --def-incremental JSON), mode
+// 4 incremental_cache (check/graph cache
+// hits and misses, imported-file
+// invalidation, MCP cache reuse with the
+// warm<cold timing line, LSP diagnostic
+// cache, WIT world manifest), mode 5
+// runtime_extract (loader == .h files ==
+// generated C == hosted header + hash), mode
+// 6 registry (publish, traversal, symlinks,
+// auth, Content-Length, concurrent
+// double-publish, version hashes, bind host
+// defaults and overrides, bad PORT, token
+// warnings), and mode 7 verify (strip-main,
+// fuzz/SMT proof report with the z3 branch
+// taken only when z3 is present, method
+// contracts under both compilers).
+// Assert-style originals (def_store,
+// incremental_cache, verify) stop at the
+// first failure with a FAIL line instead of
+// a Python traceback; seal prints only FAIL
+// lines and its N/N passed line; registry
+// keeps its PASS/FAIL lines and ALL PASS /
+// FAILED list; guide and selective keep
+// PASS/FAIL lines and the passed/failed
+// line. Where an original imported a Python
+// launcher API (guide_text/_cache_bin,
+// selective plan/extract/cache/main,
+// seal/verify/wx_violations, def_store
+// check, cache/MCP/LSP/WIT, codegen headers
+// and compile_file, registry serve defaults,
+// verify _strip_existing_main), the harness
+// drives that same API through a one-line
+// Python launcher invocation and compares
+// the printed result in Qasida; everything
+// else runs through the CLI, the filesystem,
+// or curl against the registry server.
+
+fn mt_check15f(mut ctx0: MtCtx, name: str, fail_name: str, ok: bool, detail: str) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    if ok {
+        println("  PASS " + name + " " + detail);
+    } else {
+        println("  FAIL " + name + " " + detail);
+        push(ctx.failures, fail_name);
+    }
+    return ctx;
+}
+
+fn mt_check15seal(mut ctx0: MtCtx, name: str, ok: bool) -> MtCtx {
+    let mut ctx: MtCtx = ctx0;
+    if !ok {
+        println("FAIL " + name);
+        push(ctx.failures, name);
+    }
+    return ctx;
+}
+
+fn mt_finish15(ctx: MtCtx, total: int, style: int, tag: str) -> bool {
+    let passed: int = total - len(ctx.failures);
+    if style == 1 {
+        println(mt_itoa(passed) + "/" + mt_itoa(total) + " passed");
+    } else if style == 2 {
+        if len(ctx.failures) == 0 {
+            println("ALL PASS");
+        } else {
+            println("FAILED: " + mt_failures_repr(ctx.failures));
+        }
+    } else {
+        println("");
+        println(mt_itoa(passed) + " passed, " + mt_itoa(len(ctx.failures)) + " failed");
+    }
+    let _clean: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+    return len(ctx.failures) == 0;
+}
+
+fn mt_has_line15(text: str, want: str) -> bool {
+    let lines: [str] = mt_lines13(text);
+    let mut i: int = 0;
+    while i < len(lines) {
+        if lines[i] == want {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn mt_wait_health15(ctx: MtCtx, host: str, port: int) -> bool {
+    let url: str = "http://" + host + ":" + mt_itoa(port) + "/health";
+    let r: MtRes = mt_capture(ctx, "for i in $(seq 1 100); do curl -sf --noproxy '*' --max-time 2 " + mt_shell_quote(url) + " > /dev/null 2>&1 && echo up && break; sleep 0.2; done");
+    return mt_contains(r.out, "up");
+}
+
+fn mt_start_server15(ctx: MtCtx, abs_root: str, scratch_abs: str, label: str, env_str: str, args: [str]) -> str {
+    let pid_file: str = scratch_abs + "/" + label + ".pid";
+    let log_file: str = scratch_abs + "/" + label + ".log";
+    let cmd: str = "PYTHONPATH=" + mt_shell_quote(abs_root) + " " + env_str + "nohup " + mt_shell_quote(ctx.python) + " -m forge_lang.registry_server" + mt_args_str(args) + " > " + mt_shell_quote(log_file) + " 2>&1 & echo $! > " + mt_shell_quote(pid_file);
+    let _st: MtRes = mt_capture(ctx, cmd);
+    return pid_file;
+}
+
+fn mt_stop_server15(ctx: MtCtx, pid_file: str) -> int {
+    let r: MtRes = mt_capture(ctx, "kill $(cat " + mt_shell_quote(pid_file) + ") 2>/dev/null; sleep 0.3; true");
+    return r.rc;
+}
+
+fn mt_json_input_int15(s: str, key: str) -> int {
+    let v: str = mt_json_str_after(s, "\"inputs\"", key);
+    if v != "" {
+        return mt_parse_int12(v);
+    }
+    return mt_json_int_after(s, "\"inputs\"", key);
+}
+
+fn mt_run_bespoke15(tag: str, mode: int, title: str, prog: str, expected: str, names: [str], progs: [str], expecteds: [str], extra: str) -> bool {
+    let env: [str] = mt_daily_env(tag);
+    let scratch_name: str = ".migtest-" + tag + "-" + mt_itoa(clock_micros());
+    let scratch: str = env[0] + "/tests/" + scratch_name;
+    let _mk: int = run_command_argv("mkdir", ["-p", scratch]);
+    let mut ctx: MtCtx = MtCtx { root: env[0], python: env[1], scratch: scratch, failures: [] };
+    let abs_root: str = mt_abs_root(ctx);
+    let scratch_abs: str = abs_root + "/tests/" + scratch_name;
+    if mode == 0 {
+        let code0: str = "import hashlib, os, re\n"
+            + "from forge_lang.guide import _cache_bin, guide_text\n"
+            + "t = guide_text()\n"
+            + "open('" + scratch_abs + "/guide_text.txt', 'w').write(t)\n"
+            + "norm = re.sub(r'\\(\\d+ modules', '({n} modules', t)\n"
+            + "print(hashlib.sha256(norm.encode()).hexdigest())\n"
+            + "print(sum(1 for f in os.listdir('" + prog + "') if f.endswith('.fg')))\n"
+            + "print(_cache_bin())";
+        let r0: MtRes = mt_py13(ctx, "", code0);
+        let lines0: [str] = mt_lines13(r0.out);
+        let text0: str = mt_read13(scratch_abs + "/guide_text.txt");
+        let nlines0: int = mt_line_count13(text0);
+        ctx = mt_check13(ctx, "guide exactly 73 lines", r0.rc == 0 && nlines0 == 73, mt_itoa(nlines0) + " lines " + r0.err);
+        ctx = mt_check13(ctx, "guide ends with single newline", mt_ends(text0, "\n") && !mt_ends(text0, "\n\n"), "");
+        ctx = mt_check13(ctx, "guide exact bytes (count normalised)", len(lines0) > 0 && lines0[0] == extra, r0.out + r0.err);
+        let mut i0: int = 0;
+        while i0 < len(names) {
+            ctx = mt_check13(ctx, "guide names '" + names[i0] + "'", mt_contains(text0, names[i0]), "");
+            i0 = i0 + 1;
+        }
+        let mut count0: str = "";
+        if len(lines0) > 1 {
+            count0 = lines0[1];
+        }
+        ctx = mt_check13(ctx, "guide stdlib count is live", count0 != "" && mt_contains(text0, "(" + count0 + " modules in " + prog + "/)"), "expected " + count0);
+        let launcher0: str = mt_read13(ctx.root + "/forge_lang/guide.py");
+        ctx = mt_check13(ctx, "launcher holds no guide text", !mt_contains(launcher0, "No null") && mt_contains(launcher0, "tools_qasida/guide.fg"), "");
+        ctx = mt_check13(ctx, "guide.fg shipped as package data path exists", file_exists(ctx.root + "/forge_lang/tools_qasida/guide.fg"), "");
+        let r0cli: MtRes = mt_forge12(ctx, "env -u QASIDA_COMPILER ", "", ["guide"], "", 0);
+        ctx = mt_check13(ctx, "guide via dispatch rc0", r0cli.rc == 0, mt_trunc(r0cli.err, 200));
+        ctx = mt_check13(ctx, "guide via dispatch same text", r0cli.out == text0, "");
+        let mut cache_bin0: str = "";
+        if len(lines0) > 2 {
+            cache_bin0 = lines0[2];
+        }
+        let r0p: MtRes = mt_forge12(ctx, "", " --python", ["run", ctx.root + "/tests/guide_parity.fg", "--", cache_bin0, abs_root + "/" + prog, scratch_abs], "", 0);
+        ctx = mt_check13(ctx, "guide_parity.fg passes", r0p.rc == 0, mt_tail(r0p.out, 500) + mt_tail(r0p.err, 500));
+        return mt_finish15(ctx, 23, 0, tag);
+    }
+    if mode == 1 {
+        let launcher1: str = mt_read13(ctx.root + "/forge_lang/selective_tests.py");
+        ctx = mt_check13(ctx, "launcher forwards to selective.fg", mt_contains(launcher1, "tools_qasida/selective.fg") && mt_contains(launcher1, "extract_dependencies"), "");
+        ctx = mt_check13(ctx, "launcher has no extraction logic", !mt_contains(launcher1, "ast.parse") && !mt_contains(launcher1, "CORE_FILES"), "");
+        ctx = mt_check13(ctx, "selective.fg exists as package data path", file_exists(ctx.root + "/forge_lang/tools_qasida/selective.fg"), "");
+        let plan1: str = "from forge_lang.selective_tests import plan_tests\nplan = plan_tests('" + abs_root + "', changed=['";
+        let plan1b: str = "'])\nfor e in plan:\n    if e['action'] == 'run': print(e['test'])";
+        let r1a: MtRes = mt_py13(ctx, "", plan1 + "forge_lang/stdlib/crc32.fg" + plan1b);
+        let mut crc_ok1: bool = r1a.rc == 0;
+        let mut i1: int = 0;
+        while i1 < len(names) {
+            if !mt_has_line15(r1a.out, names[i1]) {
+                crc_ok1 = false;
+            }
+            i1 = i1 + 1;
+        }
+        ctx = mt_check13(ctx, "changed forge_lang/stdlib/crc32.fg superset of oracle", crc_ok1, mt_trunc(r1a.out + r1a.err, 400));
+        let r1b: MtRes = mt_py13(ctx, "", plan1 + "forge_lang/lint.py" + plan1b);
+        let mut lint_ok1: bool = r1b.rc == 0;
+        i1 = 0;
+        while i1 < len(progs) {
+            if !mt_has_line15(r1b.out, progs[i1]) {
+                lint_ok1 = false;
+            }
+            i1 = i1 + 1;
+        }
+        ctx = mt_check13(ctx, "changed forge_lang/lint.py superset of oracle", lint_ok1, mt_trunc(r1b.out + r1b.err, 400));
+        let all1: [str] = ["forge_lang/lexer.py", "docs/whatever.md", "forge_lang/tools_qasida/selective.fg", "forge_lang/selective_tests.py"];
+        i1 = 0;
+        while i1 < 4 {
+            let code1c: str = "from forge_lang.selective_tests import plan_tests\nplan = plan_tests('" + abs_root + "', changed=['" + all1[i1] + "'])\nprint(bool(plan) and all(e['action'] == 'run' for e in plan))";
+            let r1c: MtRes = mt_py13(ctx, "", code1c);
+            ctx = mt_check13(ctx, "changed " + all1[i1] + " selects all", mt_trim(r1c.out) == "True", r1c.out + r1c.err);
+            i1 = i1 + 1;
+        }
+        let fix1: str = "/tmp/" + scratch_name + "/fixture";
+        let _mk1: int = run_command_argv("mkdir", ["-p", fix1 + "/forge_lang/stdlib", fix1 + "/tests"]);
+        let _w1a: bool = write_file(fix1 + "/forge.py", "# fixture\n");
+        let _w1b: bool = write_file(fix1 + "/pyproject.toml", "[project]\n");
+        let _w1c: bool = write_file(fix1 + "/forge_lang/__init__.py", "");
+        let _w1d: bool = write_file(fix1 + "/forge_lang/lexer.py", "# core\n");
+        let _w1e: bool = write_file(fix1 + "/forge_lang/toolmod.py", "VALUE = 1\n");
+        let _w1f: bool = write_file(fix1 + "/forge_lang/stdlib/alpha.fg", "fn a() -> int { return 1; }\n");
+        let _w1g: bool = write_file(fix1 + "/tests/run_tests.py", "# suite\n");
+        let mix1: str = "import glob, os\n"
+            + "from forge_lang import toolmod\n"
+            + "# see forge_lang/stdlib/alpha.fg\n"
+            + "X = glob.glob(os.path.join(\n"
+            + "    ROOT, 'forge_lang', 'stdlib', '*.fg'))\n"
+            + "Y = 'forge_lang/' + 'toolmod.py'\n"
+            + "print(toolmod.VALUE)\n";
+        let _w1h: bool = write_file(fix1 + "/tests/test_mix_v1.py", mix1);
+        let code1d: str = "from forge_lang.selective_tests import extract_dependencies\ninfo = extract_dependencies('" + fix1 + "', 'tests/test_mix_v1.py')\nprint(sorted(info['deps']))\nprint(sorted(info['scopes']))\nprint(info['invokes_core'])";
+        let r1d: MtRes = mt_py13(ctx, "", code1d);
+        let lines1d: [str] = mt_lines13(r1d.out);
+        ctx = mt_check13(ctx, "extract from-import dep", len(lines1d) > 0 && mt_contains(lines1d[0], "forge_lang/toolmod.py"), r1d.out + r1d.err);
+        ctx = mt_check13(ctx, "extract comment stdlib dep", len(lines1d) > 0 && mt_contains(lines1d[0], "forge_lang/stdlib/alpha.fg"), r1d.out + r1d.err);
+        ctx = mt_check13(ctx, "extract join glob scope", len(lines1d) > 1 && mt_contains(lines1d[1], "stdlib"), r1d.out + r1d.err);
+        ctx = mt_check13(ctx, "extract invokes_core conservative", len(lines1d) > 2 && lines1d[2] == "True", r1d.out + r1d.err);
+        let code1e: str = "from forge_lang.selective_tests import plan_tests\nplan = plan_tests('" + fix1 + "', changed=['forge_lang/stdlib/alpha.fg'])\nfor e in plan:\n    if e['action'] == 'run': print(e['test'])";
+        let r1e: MtRes = mt_py13(ctx, "", code1e);
+        ctx = mt_check13(ctx, "changed alpha selects mix test", mt_trim(r1e.out) == "tests/test_mix_v1.py", r1e.out + r1e.err);
+        let cache1: str = fix1 + "/cache.json";
+        let _w1i: bool = write_file(cache1, "{\"version\": 1, \"roots\": {\"/other\": {\"tests\": {\"tests/test_x.py\": {\"fingerprint\": \"abc\", \"passed_at\": 1}}}}}\n");
+        let code1f: str = "import json\n"
+            + "from forge_lang.selective_tests import load_cache, save_cache\n"
+            + "save_cache('" + cache1 + "', '" + fix1 + "', {'tests/test_mix_v1.py': 'fp1', 'user-test:prog.fg': 'fp2'})\n"
+            + "data = json.load(open('" + cache1 + "'))\n"
+            + "print(data.get('version'))\n"
+            + "print(data['roots']['/other']['tests']['tests/test_x.py']['fingerprint'])\n"
+            + "print(load_cache('" + cache1 + "', '" + fix1 + "').get('tests/test_mix_v1.py'))\n"
+            + "save_cache('" + cache1 + "', '" + fix1 + "', {'tests/test_mix_v1.py': None})\n"
+            + "print('tests/test_mix_v1.py' in load_cache('" + cache1 + "', '" + fix1 + "'))";
+        let r1f: MtRes = mt_py13(ctx, "", code1f);
+        let lines1f: [str] = mt_lines13(r1f.out);
+        ctx = mt_check13(ctx, "cache version bumped to 2", len(lines1f) > 0 && lines1f[0] == "2", r1f.out + r1f.err);
+        ctx = mt_check13(ctx, "cache preserves other root", len(lines1f) > 1 && lines1f[1] == "abc", r1f.out + r1f.err);
+        ctx = mt_check13(ctx, "load_cache roundtrip", len(lines1f) > 2 && lines1f[2] == "fp1", r1f.out + r1f.err);
+        ctx = mt_check13(ctx, "save_cache delete removes entry", len(lines1f) > 3 && lines1f[3] == "False", r1f.out + r1f.err);
+        let _w1j: bool = write_file(fix1 + "/tests/test_slow_v1.py", "import time\ntime.sleep(30)\n");
+        let code1g: str = "from forge_lang.selective_tests import load_cache, selective_main\nlines = []\ncode = selective_main('" + fix1 + "', patterns=['slow'], cache_path='" + cache1 + "', timeout=0.2, emit=lines.append)\nprint(code)\nfor l in lines: print(l)\nprint('tests/test_slow_v1.py' in load_cache('" + cache1 + "', '" + fix1 + "'))";
+        let r1g: MtRes = mt_py13(ctx, "", code1g);
+        let lines1g: [str] = mt_lines13(r1g.out);
+        ctx = mt_check13(ctx, "timeout rc1", len(lines1g) > 0 && lines1g[0] == "1", r1g.out + r1g.err);
+        ctx = mt_check13(ctx, "timeout reported", mt_contains(r1g.out, "timed out"), r1g.out + r1g.err);
+        ctx = mt_check13(ctx, "timeout not cached", len(lines1g) > 0 && lines1g[len(lines1g) - 1] == "False", r1g.out + r1g.err);
+        let _w1k: bool = write_file(fix1 + "/tests/test_ok_v1.py", "print('ok')\n");
+        let code1h: str = "import json\nfrom forge_lang.selective_tests import selective_main\nlines = []\ncode = selective_main('" + fix1 + "', patterns=['ok_v1'], changed=['tests/test_ok_v1.py'], as_json=True, cache_path='" + cache1 + "', emit=lines.append)\nresults = json.loads('\\n'.join(lines))['results']\nprint(code)\nprint(results[0]['status'] if results else 'none')";
+        let r1h: MtRes = mt_py13(ctx, "", code1h);
+        let lines1h: [str] = mt_lines13(r1h.out);
+        ctx = mt_check13(ctx, "json results passed", len(lines1h) > 1 && lines1h[0] == "0" && lines1h[1] == "passed", r1h.out + r1h.err);
+        let code1i: str = "from forge_lang.selective_tests import _cache_bin\nprint(_cache_bin())";
+        let r1i: MtRes = mt_py13(ctx, "", code1i);
+        let r1p: MtRes = mt_forge12(ctx, "", " --python", ["run", ctx.root + "/tests/selective_parity.fg", "--", mt_trim(r1i.out), fix1, ctx.python], "", 0);
+        ctx = mt_check13(ctx, "selective_parity.fg passes", r1p.rc == 0, mt_tail(r1p.out, 500) + mt_tail(r1p.err, 500));
+        let code1j: str = "from forge_lang.selective_tests import default_cache_path\nprint(default_cache_path())";
+        let r1j: MtRes = mt_py13(ctx, "QASIDA_TEST_CACHE=/tmp/sel-cache-x.json ", code1j);
+        ctx = mt_check13(ctx, "default cache env override", mt_trim(r1j.out) == "/tmp/sel-cache-x.json", r1j.out + r1j.err);
+        let _rm1: int = run_command_argv("rm", ["-rf", "/tmp/" + scratch_name]);
+        return mt_finish15(ctx, 24, 0, tag);
+    }
+    if mode == 2 {
+        let art2: str = scratch_abs + "/art.bin";
+        let _w2: bool = write_file(art2, mt_repeat(prog, 100));
+        let code2a: str = "from forge_lang.seal import seal, verify\nseal('" + art2 + "')\nok, lines = verify('" + art2 + "')\nprint(ok)\nprint(any('VERIFIED' in x for x in lines))";
+        let r2a: MtRes = mt_py13(ctx, "", code2a);
+        let lines2a: [str] = mt_lines13(r2a.out);
+        ctx = mt_check15seal(ctx, "verify clean", len(lines2a) > 1 && lines2a[0] == "True" && lines2a[1] == "True");
+        let data2: str = mt_read13(art2);
+        let _w2b: bool = write_file(art2, "i" + substr(data2, 1, len(data2) - 1));
+        let code2b: str = "from forge_lang.seal import verify, wx_violations\nok, lines = verify('" + art2 + "')\nprint(ok)\nprint(any('TAMPERED' in x for x in lines))\nprint(wx_violations('" + art2 + "') is None)";
+        let r2b: MtRes = mt_py13(ctx, "", code2b);
+        let lines2b: [str] = mt_lines13(r2b.out);
+        ctx = mt_check15seal(ctx, "1-bit tamper caught", len(lines2b) > 1 && lines2b[0] == "False" && lines2b[1] == "True");
+        ctx = mt_check15seal(ctx, "non-ELF wx n/a", len(lines2b) > 2 && lines2b[2] == "True");
+        let elf2: str = scratch_abs + "/bad.elf";
+        let code2c: str = "import struct\n"
+            + "from forge_lang.seal import wx_violations\n"
+            + "elf = bytearray(64 + 56)\n"
+            + "elf[:4] = b'\\x7fELF'\n"
+            + "elf[4], elf[5] = 2, 1\n"
+            + "struct.pack_into('<Q', elf, 32, 64)\n"
+            + "struct.pack_into('<HH', elf, 54, 56, 1)\n"
+            + "struct.pack_into('<II', elf, 64, 1, 7)\n"
+            + "open('" + elf2 + "', 'wb').write(elf)\n"
+            + "print(wx_violations('" + elf2 + "'))\n"
+            + "struct.pack_into('<II', elf, 64, 1, 5)\n"
+            + "open('" + elf2 + "', 'wb').write(elf)\n"
+            + "print(wx_violations('" + elf2 + "'))";
+        let r2c: MtRes = mt_py13(ctx, "", code2c);
+        let lines2c: [str] = mt_lines13(r2c.out);
+        ctx = mt_check15seal(ctx, "RWX detected", len(lines2c) > 0 && lines2c[0] == "[0]");
+        ctx = mt_check15seal(ctx, "RX clean", len(lines2c) > 1 && lines2c[1] == "[]");
+        let r2d: MtRes = mt_shell13(ctx, "", mt_shell_quote(ctx.python) + " -m forge_lang.cli check --seal " + mt_shell_quote(elf2), abs_root);
+        ctx = mt_check15seal(ctx, "cli seal", r2d.rc == 0);
+        let r2e: MtRes = mt_shell13(ctx, "", mt_shell_quote(ctx.python) + " -m forge_lang.cli check --verify-seal " + mt_shell_quote(elf2), abs_root);
+        ctx = mt_check15seal(ctx, "cli verify", r2e.rc == 0 && mt_contains(r2e.out, "VERIFIED"));
+        return mt_finish15(ctx, 7, 1, tag);
+    }
+    if mode == 3 {
+        let store3: str = scratch_abs + "/store";
+        let path3: str = scratch_abs + "/prog.fg";
+        let env3: str = "QASIDA_DEF_STORE=" + mt_shell_quote(store3) + " ";
+        let wants3: [str] = ["True\t4\t0", "True\t0\t4", "True\t0\t4", "True\t1\t3", "False\t2\t2", "False\t0\t4"];
+        let mut i3: int = 0;
+        while i3 < 6 {
+            let variants3: [int] = [0, 0, 1, 2, 3, 3];
+            let variant3: int = variants3[i3];
+            let _w3: bool = write_file(path3, progs[variant3]);
+            let code3: str = "from forge_lang.def_store import check_file_def_incremental\nr = check_file_def_incremental('" + path3 + "')\nprint(str(r['ok']) + '\\t' + str(r['rechecked']) + '\\t' + str(r['cached']))";
+            let r3: MtRes = mt_py13(ctx, env3, code3);
+            if mt_trim(r3.out) != wants3[i3] {
+                return mt_bespoke_fail(ctx, "FAIL: def_store stage " + mt_itoa(i3 + 1) + " got " + mt_trim(r3.out) + " want " + wants3[i3] + " " + r3.err);
+            }
+            i3 = i3 + 1;
+        }
+        let _w3b: bool = write_file(path3, progs[0]);
+        let r3cli: MtRes = mt_forge12(ctx, env3, " --python", ["check", "--def-incremental", "--error-format", "json", path3], "", 0);
+        if r3cli.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL: def_store CLI rc=" + mt_itoa(r3cli.rc) + " " + r3cli.out + r3cli.err);
+        }
+        if mt_json_bool_after(r3cli.out, "", "ok") != 1 || mt_json_int_after(r3cli.out, "", "total") != 4 {
+            return mt_bespoke_fail(ctx, "FAIL: def_store CLI payload " + r3cli.out);
+        }
+        if !mt_contains(r3cli.err, "def-store:") {
+            return mt_bespoke_fail(ctx, "FAIL: def_store CLI stderr " + r3cli.err);
+        }
+        println("def_store_v1: all checks passed");
+        let _c3: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    if mode == 4 {
+        let helper4: str = scratch_abs + "/helper.fg";
+        let main4: str = scratch_abs + "/main.fg";
+        let _w4a: bool = write_file(helper4, progs[0]);
+        let _w4b: bool = write_file(main4, progs[1]);
+        let _w4c: bool = write_file(scratch_abs + "/helper_bad.fg", progs[2]);
+        let code4a: str = "import os, shutil, time\n"
+            + "from forge_lang.cache import IncrementalCache\n"
+            + "cache = IncrementalCache(max_entries=4)\n"
+            + "def show(r): print(str(r['ok']) + '\\t' + str(cache.hits) + '\\t' + str(cache.misses))\n"
+            + "show(cache.check('" + main4 + "'))\n"
+            + "show(cache.check('" + main4 + "'))\n"
+            + "show(cache.graph('" + main4 + "'))\n"
+            + "show(cache.graph('" + main4 + "'))\n"
+            + "time.sleep(0.01)\n"
+            + "shutil.copyfile('" + scratch_abs + "/helper_bad.fg', '" + helper4 + "')\n"
+            + "show(cache.check('" + main4 + "'))\n"
+            + "time.sleep(0.01)\n"
+            + "open('" + helper4 + "', 'w').write(" + "\"fn double_it(x: int) -> int { return x + x; }\\n\"" + ")\n"
+            + "show(cache.check('" + main4 + "'))";
+        let r4a: MtRes = mt_py13(ctx, "", code4a);
+        let lines4a: [str] = mt_lines13(r4a.out);
+        let wants4a: [str] = ["True\t0\t1", "True\t1\t1", "True\t1\t2", "True\t2\t2", "False\t2\t3", "True\t2\t4"];
+        let mut i4: int = 0;
+        while i4 < 6 {
+            if i4 >= len(lines4a) || lines4a[i4] != wants4a[i4] {
+                return mt_bespoke_fail(ctx, "FAIL: incremental cache stage " + mt_itoa(i4 + 1) + " " + r4a.out + r4a.err);
+            }
+            i4 = i4 + 1;
+        }
+        let target4: str = abs_root + "/examples/selfhost_parse.fg";
+        let code4b: str = "import time\n"
+            + "from forge_lang.cache import GLOBAL_CACHE\n"
+            + "from forge_lang.mcp_server import handle_request\n"
+            + "GLOBAL_CACHE.clear()\n"
+            + "t0 = time.perf_counter()\n"
+            + "resp1 = handle_request({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'qasida_check', 'arguments': {'path': '" + target4 + "'}}})\n"
+            + "cold_ms = (time.perf_counter() - t0) * 1000.0\n"
+            + "t1 = time.perf_counter()\n"
+            + "resp2 = handle_request({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'qasida_check', 'arguments': {'path': '" + target4 + "'}}})\n"
+            + "warm_ms = (time.perf_counter() - t1) * 1000.0\n"
+            + "print(resp1['result']['isError'])\n"
+            + "print(resp2['result']['isError'])\n"
+            + "print(GLOBAL_CACHE.hits)\n"
+            + "print(GLOBAL_CACHE.misses)\n"
+            + "print(warm_ms < cold_ms)\n"
+            + "print(f'{cold_ms:.1f}\\t{warm_ms:.2f}\\t{cold_ms / max(warm_ms, 0.01):.1f}')\n"
+            + "from forge_lang.lsp import diagnostics_for\n"
+            + "GLOBAL_CACHE.clear()\n"
+            + "src = 'fn main() -> int { return 0; }\\n'\n"
+            + "d1 = diagnostics_for(src, 'file:///tmp/cache_probe.fg')\n"
+            + "print(str(len(d1)) + '\\t' + str(GLOBAL_CACHE.hits) + '\\t' + str(GLOBAL_CACHE.misses))\n"
+            + "d2 = diagnostics_for(src, 'file:///tmp/cache_probe.fg')\n"
+            + "print(str(len(d2)) + '\\t' + str(GLOBAL_CACHE.hits) + '\\t' + str(GLOBAL_CACHE.misses))\n"
+            + "d3 = diagnostics_for('fn main() -> int { return \"oops\"; }\\n', 'file:///tmp/cache_probe.fg')\n"
+            + "print(str(len(d3)) + '\\t' + str(GLOBAL_CACHE.hits) + '\\t' + str(GLOBAL_CACHE.misses))";
+        let r4b: MtRes = mt_py13(ctx, "", code4b);
+        let lines4b: [str] = mt_lines13(r4b.out);
+        if len(lines4b) < 9 || lines4b[0] != "False" || lines4b[1] != "False" {
+            return mt_bespoke_fail(ctx, "FAIL: incremental MCP isError " + r4b.out + r4b.err);
+        }
+        if mt_parse_int12(lines4b[2]) < 1 || mt_parse_int12(lines4b[3]) < 1 {
+            return mt_bespoke_fail(ctx, "FAIL: incremental MCP cache counters " + r4b.out);
+        }
+        if lines4b[4] != "True" {
+            return mt_bespoke_fail(ctx, "FAIL: incremental warm not faster " + r4b.out);
+        }
+        let timing4: [str] = split(lines4b[5], "\t");
+        if len(timing4) == 3 {
+            println("incremental cache selfhost_parse.fg: cold=" + timing4[0] + "ms warm=" + timing4[1] + "ms (" + timing4[2] + "x faster)");
+        }
+        let wants4b: [str] = ["0\t0\t1", "0\t1\t1", "1\t1\t2"];
+        i4 = 0;
+        while i4 < 3 {
+            if lines4b[6 + i4] != wants4b[i4] {
+                return mt_bespoke_fail(ctx, "FAIL: incremental LSP stage " + mt_itoa(i4 + 1) + " " + r4b.out + r4b.err);
+            }
+            i4 = i4 + 1;
+        }
+        let _w4d: bool = write_file(scratch_abs + "/wit.txt", progs[3]);
+        let code4c: str = "import json\nfrom forge_lang.wit import world_manifest\nm = world_manifest(open('" + scratch_abs + "/wit.txt').read())\nprint(m['world'])\nprint(m['binary_component_encoding'])\nprint(json.dumps(m['exports']))\nprint(json.dumps(m['imports']))";
+        let r4c: MtRes = mt_py13(ctx, "", code4c);
+        let lines4c: [str] = mt_lines13(r4c.out);
+        let want_exports4: str = "[{\"name\": \"add\", \"params\": [{\"name\": \"a\", \"type\": \"s64\"}, {\"name\": \"b\", \"type\": \"s64\"}], \"result\": \"s64\"}]";
+        if len(lines4c) < 4 || lines4c[0] != "calc" || lines4c[1] != "False" || lines4c[2] != want_exports4 || lines4c[3] != "[]" {
+            return mt_bespoke_fail(ctx, "FAIL: incremental WIT manifest " + r4c.out + r4c.err);
+        }
+        println("incremental_cache_v1: all checks passed");
+        let _c4: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    if mode == 5 {
+        let code5: str = "import hashlib, os, re\n"
+            + "from forge_lang import codegen\n"
+            + "from forge_lang.compiler import compile_file\n"
+            + "rt = os.path.join(os.getcwd(), 'forge_lang', 'runtime')\n"
+            + "native = open(os.path.join(rt, 'native.h'), encoding='utf-8').read()\n"
+            + "freestanding = open(os.path.join(rt, 'freestanding.h'), encoding='utf-8').read()\n"
+            + "print(codegen.HEADER == native)\n"
+            + "print(codegen.FREESTANDING_HEADER == freestanding)\n"
+            + "c_src, _ = compile_file(os.path.join(os.getcwd(), 'examples', 'hello2.fg'))\n"
+            + "print(native in c_src)\n"
+            + "fs_path = '" + scratch_abs + "/fs_probe.fg'\n"
+            + "open(fs_path, 'w').write('fn main() { let x = 41; let y = x + 1; let z = y * 2; }\\n')\n"
+            + "fs_c, _ = compile_file(fs_path, freestanding=True)\n"
+            + "print(freestanding in fs_c)\n"
+            + "def unescape(lit):\n"
+            + "    out = []\n"
+            + "    i = 0\n"
+            + "    while i < len(lit):\n"
+            + "        ch = lit[i]\n"
+            + "        if ch != '\\\\':\n"
+            + "            out.append(ch); i += 1; continue\n"
+            + "        nxt = lit[i + 1]\n"
+            + "        out.append({'n': '\\n', 't': '\\t', 'r': '\\r', '\\\\': '\\\\', '\"': '\"', '0': '\\0'}[nxt])\n"
+            + "        i += 2\n"
+            + "    return ''.join(out)\n"
+            + "def fg_string(path, fn_name):\n"
+            + "    src = open(path, encoding='utf-8').read()\n"
+            + "    m = re.search(rf\"fn {fn_name}\\(\\) -> str \\{{\\s*return \\\"((?:\\\\.|[^\\\"\\\\])*)\\\";\\s*\\}}\", src, re.DOTALL)\n"
+            + "    assert m, fn_name\n"
+            + "    return unescape(m.group(1))\n"
+            + "hosted = os.path.join(os.getcwd(), 'examples', 'selfhost_codegen_header.fg')\n"
+            + "print(fg_string(hosted, 'cg_header') == native)\n"
+            + "print(fg_string(hosted, 'cg_freestanding_header') == freestanding)\n"
+            + "want_hh = hashlib.sha256((native + '\\0' + freestanding).encode('utf-8')).hexdigest()[:16]\n"
+            + "print(fg_string(hosted, 'cg_header_hash') == want_hh)";
+        let r5: MtRes = mt_py13(ctx, "", code5);
+        let lines5: [str] = mt_lines13(r5.out);
+        let fail_names5: [str] = ["codegen.HEADER != forge_lang/runtime/native.h", "codegen.FREESTANDING_HEADER != forge_lang/runtime/freestanding.h", "generated native C does not contain HEADER verbatim", "generated freestanding C does not contain FREESTANDING_HEADER verbatim", "hosted cg_header() != runtime/native.h (re-run gen_codegen_header.py)", "hosted cg_freestanding_header() != runtime/freestanding.h (re-run gen_codegen_header.py)", "hosted cg_header_hash() != sha256(native.h + freestanding.h)[:16]"];
+        let mut failures5: [str] = [];
+        let mut i5: int = 0;
+        while i5 < 7 {
+            if i5 >= len(lines5) || lines5[i5] != "True" {
+                push(failures5, fail_names5[i5]);
+            }
+            i5 = i5 + 1;
+        }
+        if r5.rc != 0 && len(failures5) == 0 {
+            push(failures5, "runtime extract driver rc=" + mt_itoa(r5.rc) + " " + r5.err);
+        }
+        if len(failures5) > 0 {
+            println("FAIL: " + mt_itoa(len(failures5)) + " failure(s)");
+            i5 = 0;
+            while i5 < len(failures5) {
+                println("  - " + failures5[i5]);
+                i5 = i5 + 1;
+            }
+            let _c5: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+            return false;
+        }
+        println("PASS: runtime extraction parity (loader == .h files == generated C == hosted header + sha256 hash)");
+        let _c5b: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    if mode == 6 {
+        let reg_root6: str = scratch_abs + "/registry";
+        let _mk6: int = run_command_argv("mkdir", ["-p", reg_root6]);
+        let port6: int = 20000 + clock_micros() % 15000;
+        let base6: str = "http://127.0.0.1:" + mt_itoa(port6);
+        let auth6: str = "Authorization: Bearer " + prog;
+        let pid6: str = mt_start_server15(ctx, abs_root, scratch_abs, "server", "", ["--dir", reg_root6, "--port", mt_itoa(port6), "--token", prog]);
+        let up6: bool = mt_wait_health15(ctx, "127.0.0.1", port6);
+        let payload100_6: str = "{\"name\": \"demo\", \"version\": \"1.0.0\", \"files\": {\"main.fg\": \"" + mt_json_escape13(expecteds[0]) + "\", \"lib.fg\": \"" + mt_json_escape13(expecteds[1]) + "\"}}";
+        let _wp6a: bool = write_file(scratch_abs + "/payload100.json", payload100_6);
+        let seed6: MtRes = mt_curl13(ctx, ["-X", "POST", "-H", "Content-Type: application/json", "-H", auth6, "-d", "@" + scratch_abs + "/payload100.json", base6 + "/api/publish"]);
+        ctx = mt_check15f(ctx, "seed publish demo@1.0.0", "seed publish demo@1.0.0", up6 && mt_http_status13(seed6) == 200, "status=" + mt_itoa(mt_http_status13(seed6)));
+        if mt_http_status13(seed6) != 200 {
+            let _stop6a: int = mt_stop_server15(ctx, pid6);
+            return mt_finish15(ctx, 1, 2, tag);
+        }
+        let mut i6: int = 0;
+        while i6 < len(names) {
+            let r6t: MtRes = mt_curl13(ctx, [base6 + progs[i6]]);
+            ctx = mt_check15f(ctx, "traversal " + names[i6] + " -> 400", "traversal " + names[i6], mt_http_status13(r6t) == 400, "status=" + mt_itoa(mt_http_status13(r6t)));
+            i6 = i6 + 1;
+        }
+        let outside6: str = scratch_abs + "/outside";
+        let _mk6b: int = run_command_argv("mkdir", ["-p", outside6 + "/evil/1.0/src"]);
+        let _w6a: bool = write_file(outside6 + "/evil/1.0/src/main.fg", "SECRET-NOT-IN-ROOT\n");
+        let _ln6a: int = run_command_argv("ln", ["-s", outside6 + "/evil", reg_root6 + "/evil"]);
+        let sym_names6: [str] = ["symlinked pkg version list", "symlinked pkg version", "symlinked pkg file"];
+        let sym_paths6: [str] = ["/api/packages/evil", "/api/packages/evil/1.0", "/api/packages/evil/1.0/main.fg"];
+        i6 = 0;
+        while i6 < 3 {
+            let r6s: MtRes = mt_curl13(ctx, [base6 + sym_paths6[i6]]);
+            ctx = mt_check15f(ctx, sym_names6[i6] + " -> 400", sym_names6[i6], mt_http_status13(r6s) == 400, "status=" + mt_itoa(mt_http_status13(r6s)));
+            i6 = i6 + 1;
+        }
+        let _ln6b: int = run_command_argv("ln", ["-s", outside6 + "/evil/1.0/src/main.fg", reg_root6 + "/demo/1.0.0/src/evil-link.fg"]);
+        let r6sl: MtRes = mt_curl13(ctx, [base6 + "/api/packages/demo/1.0.0/evil-link.fg"]);
+        ctx = mt_check15f(ctx, "symlinked file inside src -> 400", "symlinked file inside src", mt_http_status13(r6sl) == 400, "status=" + mt_itoa(mt_http_status13(r6sl)));
+        let _rm6a: int = run_command_argv("rm", ["-f", reg_root6 + "/demo/1.0.0/src/evil-link.fg"]);
+        let r6legit: MtRes = mt_curl13(ctx, [base6 + "/api/packages/demo/1.0.0/main.fg"]);
+        ctx = mt_check15f(ctx, "legit file still serves", "legit file still serves", mt_http_status13(r6legit) == 200 && mt_http_body13(r6legit) == expecteds[0], "status=" + mt_itoa(mt_http_status13(r6legit)));
+        let payload101_6: str = "{\"name\": \"demo\", \"version\": \"1.0.1\", \"files\": {\"main.fg\": \"" + mt_json_escape13(expecteds[0]) + "\", \"lib.fg\": \"" + mt_json_escape13(expecteds[1]) + "\"}}";
+        let _wp6b: bool = write_file(scratch_abs + "/payload101.json", payload101_6);
+        let r6auth1: MtRes = mt_curl13(ctx, ["-X", "POST", "-H", "Content-Type: application/json", "-d", "@" + scratch_abs + "/payload101.json", base6 + "/api/publish"]);
+        ctx = mt_check15f(ctx, "publish without token -> 401", "publish without token", mt_http_status13(r6auth1) == 401, "status=" + mt_itoa(mt_http_status13(r6auth1)));
+        let r6auth2: MtRes = mt_curl13(ctx, ["-X", "POST", "-H", "Content-Type: application/json", "-H", "Authorization: Bearer wrong-token", "-d", "@" + scratch_abs + "/payload101.json", base6 + "/api/publish"]);
+        ctx = mt_check15f(ctx, "publish wrong token -> 401", "publish wrong token", mt_http_status13(r6auth2) == 401, "status=" + mt_itoa(mt_http_status13(r6auth2)));
+        let r6auth3: MtRes = mt_curl13(ctx, ["-X", "POST", "-H", "Content-Type: application/json", "-H", auth6, "-d", "@" + scratch_abs + "/payload101.json", base6 + "/api/publish"]);
+        ctx = mt_check15f(ctx, "publish right token -> 200", "publish right token", mt_http_status13(r6auth3) == 200, "status=" + mt_itoa(mt_http_status13(r6auth3)));
+        let code6cl: str = "import socket\n"
+            + "def raw(req):\n"
+            + "    s = socket.create_connection(('127.0.0.1', " + mt_itoa(port6) + "), timeout=10)\n"
+            + "    s.sendall(req)\n"
+            + "    data = b''\n"
+            + "    while True:\n"
+            + "        chunk = s.recv(4096)\n"
+            + "        if not chunk: break\n"
+            + "        data += chunk\n"
+            + "    s.close()\n"
+            + "    return int(data.split(b' ', 2)[1])\n"
+            + "auth = b'Authorization: Bearer " + prog + "\\r\\n'\n"
+            + "print(raw(b'POST /api/publish HTTP/1.1\\r\\nHost: x\\r\\n' + auth + b'Content-Type: application/json\\r\\nContent-Length: 10485761\\r\\nConnection: close\\r\\n\\r\\nx'))\n"
+            + "print(raw(b'POST /api/publish HTTP/1.1\\r\\nHost: x\\r\\n' + auth + b'Content-Type: application/json\\r\\nContent-Length: abc\\r\\nConnection: close\\r\\n\\r\\n{}'))\n"
+            + "print(raw(b'POST /api/publish HTTP/1.1\\r\\nHost: x\\r\\n' + auth + b'Connection: close\\r\\n\\r\\n'))";
+        let r6cl: MtRes = mt_py13(ctx, "", code6cl);
+        let lines6cl: [str] = mt_lines13(r6cl.out);
+        ctx = mt_check15f(ctx, "over-cap Content-Length -> 413", "over-cap Content-Length", len(lines6cl) > 0 && lines6cl[0] == "413", "status=" + mt_trunc(r6cl.out + r6cl.err, 120));
+        ctx = mt_check15f(ctx, "garbage Content-Length -> 400", "garbage Content-Length", len(lines6cl) > 1 && lines6cl[1] == "400", "status=" + mt_trunc(r6cl.out, 120));
+        ctx = mt_check15f(ctx, "missing Content-Length -> 411", "missing Content-Length", len(lines6cl) > 2 && lines6cl[2] == "411", "status=" + mt_trunc(r6cl.out, 120));
+        let code6race: str = "import json\n"
+            + "big = 'fn big() -> int {\\n' + '  // padding line\\n' * 8000 + '  return 7;\\n}\\n'\n"
+            + "race_files = {'main.fg': big, 'lib.fg': 'fn x() -> int {\\n  return 1;\\n}\\n'}\n"
+            + "json.dump({'name': 'race', 'version': '1.0.0', 'files': race_files}, open('" + scratch_abs + "/payload_race.json', 'w'))\n"
+            + "open('" + scratch_abs + "/race_main.txt', 'w').write(big)\n"
+            + "print('built')";
+        let r6race0: MtRes = mt_py13(ctx, "", code6race);
+        let curl_race6: str = "curl -s --path-as-is -w " + mt_shell_quote("\n%{http_code}") + " -X POST -H " + mt_shell_quote("Content-Type: application/json") + " -H " + mt_shell_quote(auth6) + " -d " + mt_shell_quote("@" + scratch_abs + "/payload_race.json") + " " + mt_shell_quote(base6 + "/api/publish");
+        let race_cmd6: str = curl_race6 + " > " + mt_shell_quote(scratch_abs + "/race1.out") + " 2>/dev/null & " + curl_race6 + " > " + mt_shell_quote(scratch_abs + "/race2.out") + " 2>/dev/null & wait; true";
+        let _r6race: MtRes = mt_capture(ctx, race_cmd6);
+        let race1_6: int = mt_http_status13(MtRes { rc: 0, out: mt_read13(scratch_abs + "/race1.out"), err: "" });
+        let race2_6: int = mt_http_status13(MtRes { rc: 0, out: mt_read13(scratch_abs + "/race2.out"), err: "" });
+        let race_ok6: bool = r6race0.rc == 0 && ((race1_6 == 200 && race2_6 == 409) || (race1_6 == 409 && race2_6 == 200));
+        ctx = mt_check15f(ctx, "concurrent double-publish -> one 200 + one 409", "concurrent double-publish", race_ok6, "statuses=[" + mt_itoa(race1_6) + ", " + mt_itoa(race2_6) + "]");
+        if race_ok6 {
+            let r6rm: MtRes = mt_curl13(ctx, [base6 + "/api/packages/race/1.0.0/main.fg"]);
+            let r6rl: MtRes = mt_curl13(ctx, [base6 + "/api/packages/race/1.0.0/lib.fg"]);
+            let complete6: bool = mt_http_status13(r6rm) == 200 && mt_http_body13(r6rm) == mt_read13(scratch_abs + "/race_main.txt") && mt_http_status13(r6rl) == 200 && mt_http_body13(r6rl) == expecteds[2];
+            ctx = mt_check15f(ctx, "double-published files complete", "double-published files complete", complete6, "");
+        }
+        let _w6main: bool = write_file(scratch_abs + "/demo_main.txt", expecteds[0]);
+        let _w6lib: bool = write_file(scratch_abs + "/demo_lib.txt", expecteds[1]);
+        let sha6a: MtRes = mt_capture(ctx, "sha256sum " + mt_shell_quote(scratch_abs + "/demo_main.txt"));
+        let sha6b: MtRes = mt_capture(ctx, "sha256sum " + mt_shell_quote(scratch_abs + "/demo_lib.txt"));
+        let want_main6: str = split(mt_trim(sha6a.out), " ")[0];
+        let want_lib6: str = split(mt_trim(sha6b.out), " ")[0];
+        let r6ver: MtRes = mt_curl13(ctx, [base6 + "/api/packages/demo/1.0.0"]);
+        let body6ver: str = mt_http_body13(r6ver);
+        let hashes6: bool = mt_http_status13(r6ver) == 200 && mt_contains(body6ver, "\"files\": [\"lib.fg\", \"main.fg\"]") && mt_contains(body6ver, "\"main.fg\": \"" + want_main6 + "\"") && mt_contains(body6ver, "\"lib.fg\": \"" + want_lib6 + "\"");
+        ctx = mt_check15f(ctx, "GET version hashes match disk", "GET version hashes", hashes6, "status=" + mt_itoa(mt_http_status13(r6ver)) + " body=" + mt_trunc(body6ver, 200));
+        let _stop6: int = mt_stop_server15(ctx, pid6);
+        let code6host: str = "import inspect\nfrom forge_lang.registry_server import serve\nprint(inspect.signature(serve).parameters['host'].default)";
+        let r6host: MtRes = mt_py13(ctx, "", code6host);
+        ctx = mt_check15f(ctx, "serve() default host is 127.0.0.1", "serve() default host", mt_trim(r6host.out) == "127.0.0.1", "default=" + mt_trim(r6host.out));
+        let port6b: int = port6 + 1;
+        let code6serve: str = "import threading, time, urllib.request\n"
+            + "from forge_lang.registry_server import serve\n"
+            + "t = threading.Thread(target=serve, args=('" + scratch_abs + "/r2', " + mt_itoa(port6b) + "), daemon=True)\n"
+            + "t.start()\n"
+            + "ok = False\n"
+            + "for _ in range(50):\n"
+            + "    try:\n"
+            + "        ok = urllib.request.urlopen('http://127.0.0.1:" + mt_itoa(port6b) + "/health', timeout=2).status == 200\n"
+            + "        break\n"
+            + "    except Exception:\n"
+            + "        time.sleep(0.2)\n"
+            + "print(ok)";
+        let r6serve: MtRes = mt_py13(ctx, "", code6serve);
+        ctx = mt_check15f(ctx, "serve() with defaults listens on 127.0.0.1", "serve() default bind", mt_contains(r6serve.out, "True"), mt_trunc(r6serve.out + r6serve.err, 160));
+        let port6c: int = port6 + 2;
+        let pid6c: str = mt_start_server15(ctx, abs_root, scratch_abs, "host", "env -u FORGE_REGISTRY_HOST -u FORGE_REGISTRY_TOKEN ", ["--dir", scratch_abs + "/r3", "--port", mt_itoa(port6c), "--host", "127.0.0.2"]);
+        let up6c: bool = mt_wait_health15(ctx, "127.0.0.2", port6c);
+        let down6c: MtRes = mt_curl13(ctx, ["--max-time", "3", "http://127.0.0.1:" + mt_itoa(port6c) + "/health"]);
+        ctx = mt_check15f(ctx, "--host 127.0.0.2 reachable there, not on 127.0.0.1", "--host override", up6c && mt_http_status13(down6c) != 200, "up=" + mt_itoa(port6c));
+        let _stop6c: int = mt_stop_server15(ctx, pid6c);
+        let port6d: int = port6 + 3;
+        let pid6d: str = mt_start_server15(ctx, abs_root, scratch_abs, "envhost", "env -u FORGE_REGISTRY_TOKEN FORGE_REGISTRY_HOST=127.0.0.2 ", ["--dir", scratch_abs + "/r4", "--port", mt_itoa(port6d)]);
+        let up6d: bool = mt_wait_health15(ctx, "127.0.0.2", port6d);
+        ctx = mt_check15f(ctx, "FORGE_REGISTRY_HOST=127.0.0.2 binds there", "FORGE_REGISTRY_HOST override", up6d, "");
+        let _stop6d: int = mt_stop_server15(ctx, pid6d);
+        let code6port: str = "import socket\ns = socket.socket()\ns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\ntry:\n    s.bind(('127.0.0.1', 8765))\n    print(True)\nexcept OSError:\n    print(False)\ns.close()";
+        let r6port: MtRes = mt_py13(ctx, "", code6port);
+        let mut total6: int = 31;
+        if mt_trim(r6port.out) != "True" {
+            ctx = mt_check15f(ctx, "bad PORT: 8765 free for the test", "bad PORT env (8765 busy)", false, "port 8765 already in use");
+            total6 = 30;
+        } else {
+            let pid6e: str = mt_start_server15(ctx, abs_root, scratch_abs, "badport", "env -u FORGE_REGISTRY_TOKEN -u FORGE_REGISTRY_HOST PORT=not-a-port ", ["--dir", scratch_abs + "/r5"]);
+            let up6e: bool = mt_wait_health15(ctx, "127.0.0.1", 8765);
+            ctx = mt_check15f(ctx, "bad PORT env -> still serves on 8765", "bad PORT env", up6e, "");
+            let _stop6e: int = mt_stop_server15(ctx, pid6e);
+            let err6e: str = mt_read13(scratch_abs + "/badport.log");
+            ctx = mt_check15f(ctx, "bad PORT env -> stderr warning", "bad PORT warning", mt_contains(err6e, "bad PORT"), mt_trunc(err6e, 160));
+        }
+        let port6f: int = port6 + 4;
+        let pid6f: str = mt_start_server15(ctx, abs_root, scratch_abs, "token", "env -u FORGE_REGISTRY_TOKEN -u FORGE_REGISTRY_HOST ", ["--dir", scratch_abs + "/r6", "--port", mt_itoa(port6f), "--token", "secret"]);
+        let _up6f: bool = mt_wait_health15(ctx, "127.0.0.1", port6f);
+        let _stop6f: int = mt_stop_server15(ctx, pid6f);
+        let err6f: str = mt_read13(scratch_abs + "/token.log");
+        ctx = mt_check15f(ctx, "explicit --token warns on stderr", "explicit --token warning", mt_contains(err6f, "token on the command line is visible in process lists"), mt_trunc(err6f, 160));
+        let port6g: int = port6 + 5;
+        let pid6g: str = mt_start_server15(ctx, abs_root, scratch_abs, "envtoken", "env -u FORGE_REGISTRY_HOST FORGE_REGISTRY_TOKEN=secret ", ["--dir", scratch_abs + "/r7", "--port", mt_itoa(port6g)]);
+        let _up6g: bool = mt_wait_health15(ctx, "127.0.0.1", port6g);
+        let _stop6g: int = mt_stop_server15(ctx, pid6g);
+        let err6g: str = mt_read13(scratch_abs + "/envtoken.log");
+        ctx = mt_check15f(ctx, "env token does not warn", "env token silence", !mt_contains(err6g, "token on the command line"), mt_trunc(err6g, 160));
+        if !race_ok6 {
+            total6 = total6 - 1;
+        }
+        return mt_finish15(ctx, total6, 2, tag);
+    }
+    if mode == 7 {
+        let _w7strip: bool = write_file(scratch_abs + "/strip_src.txt", prog);
+        let code7a: str = "from forge_lang.verify import _strip_existing_main\nsrc = open('" + scratch_abs + "/strip_src.txt').read()\nout = _strip_existing_main(src)\nprint('// Example: fn main() { return 0; }' in out)\nprint('\"fn main()\"' in out)\nprint('fn __qf_user_main() -> int' in out)";
+        let r7a: MtRes = mt_py13(ctx, "", code7a);
+        let lines7a: [str] = mt_lines13(r7a.out);
+        if len(lines7a) < 3 || lines7a[0] != "True" || lines7a[1] != "True" || lines7a[2] != "True" {
+            return mt_bespoke_fail(ctx, "FAIL: verify strip-main " + r7a.out + r7a.err);
+        }
+        let mut i7: int = 0;
+        while i7 < len(names) {
+            let _w7: bool = write_file(scratch_abs + "/" + names[i7], progs[i7]);
+            i7 = i7 + 1;
+        }
+        let code7z: str = "import importlib.util\nprint(importlib.util.find_spec('z3') is not None)";
+        let r7z: MtRes = mt_py13(ctx, "", code7z);
+        let has_z3_7: bool = mt_trim(r7z.out) == "True";
+        let good7: str = scratch_abs + "/" + names[0];
+        let rg7: MtRes = mt_forge12(ctx, "", "", ["verify", "--fuzz", "--smt", "--trials", "32", "--proof-report", "json", good7], "", 0);
+        if rg7.rc != 0 {
+            return mt_bespoke_fail(ctx, "FAIL: verify good rc=" + mt_itoa(rg7.rc) + " " + rg7.out + rg7.err);
+        }
+        if mt_json_str_after(rg7.out, "", "schema_version") != "1.0" || mt_json_bool_after(rg7.out, "", "ok") != 1 {
+            return mt_bespoke_fail(ctx, "FAIL: verify good report " + rg7.out);
+        }
+        if mt_json_str_after(rg7.out, "\"fuzz\"", "status") != "passed" || mt_json_int_after(rg7.out, "\"fuzz\"", "tested") != 32 {
+            return mt_bespoke_fail(ctx, "FAIL: verify good fuzz " + rg7.out);
+        }
+        if !mt_contains(rg7.out, "\"smt\"") || !mt_contains(rg7.out, "\"available\"") {
+            return mt_bespoke_fail(ctx, "FAIL: verify good smt field " + rg7.out);
+        }
+        if has_z3_7 {
+            if mt_json_bool_after(rg7.out, "\"smt\"", "available") != 1 || mt_json_str_after(rg7.out, "\"smt\"", "status") != "proved_smt" || mt_json_str_after(rg7.out, "\"smt\"", "domain") != "mathematical_int" {
+                return mt_bespoke_fail(ctx, "FAIL: verify good smt proved " + rg7.out);
+            }
+        } else {
+            if mt_json_bool_after(rg7.out, "\"smt\"", "available") != 0 {
+                return mt_bespoke_fail(ctx, "FAIL: verify good smt unavailable " + rg7.out);
+            }
+        }
+        let bad7: str = scratch_abs + "/" + names[1];
+        let rb7: MtRes = mt_forge12(ctx, "", "", ["verify", "--fuzz", "--trials", "32", "--proof-report", "json", bad7], "", 0);
+        if rb7.rc != 1 || mt_json_bool_after(rb7.out, "", "ok") != 0 || mt_json_str_after(rb7.out, "\"fuzz\"", "status") != "counterexample" {
+            return mt_bespoke_fail(ctx, "FAIL: verify bad fuzz rc=" + mt_itoa(rb7.rc) + " " + rb7.out + rb7.err);
+        }
+        if !mt_contains(rb7.out, "\"x\":") || mt_json_input_int15(rb7.out, "x") >= 0 - 1 {
+            return mt_bespoke_fail(ctx, "FAIL: verify bad counterexample x " + rb7.out);
+        }
+        if has_z3_7 {
+            let rs7: MtRes = mt_forge12(ctx, "", "", ["verify", "--smt", "--proof-report", "json", bad7], "", 0);
+            if rs7.rc != 1 || mt_json_bool_after(rs7.out, "", "ok") != 0 || mt_json_str_after(rs7.out, "\"smt\"", "status") != "counterexample" {
+                return mt_bespoke_fail(ctx, "FAIL: verify bad smt rc=" + mt_itoa(rs7.rc) + " " + rs7.out);
+            }
+            if mt_json_input_int15(rs7.out, "x") >= 0 - 1 {
+                return mt_bespoke_fail(ctx, "FAIL: verify bad smt x " + rs7.out);
+            }
+            let wrap7: str = scratch_abs + "/" + names[2];
+            let rm7: MtRes = mt_forge12(ctx, "", "", ["verify", "--smt", "--smt-domain", "mathematical_int", "--proof-report", "json", wrap7], "", 0);
+            if rm7.rc != 0 || mt_json_str_after(rm7.out, "\"smt\"", "status") != "proved_smt" {
+                return mt_bespoke_fail(ctx, "FAIL: verify wrap mathematical_int rc=" + mt_itoa(rm7.rc) + " " + rm7.out);
+            }
+            let rbv7: MtRes = mt_forge12(ctx, "", "", ["verify", "--smt", "--smt-domain", "bv64", "--proof-report", "json", wrap7], "", 0);
+            if rbv7.rc != 1 || mt_json_str_after(rbv7.out, "\"smt\"", "status") != "counterexample" || mt_json_str_after(rbv7.out, "\"smt\"", "domain") != "bv64" {
+                return mt_bespoke_fail(ctx, "FAIL: verify wrap bv64 rc=" + mt_itoa(rbv7.rc) + " " + rbv7.out);
+            }
+            if mt_json_input_int15(rbv7.out, "x") != 9223372036854775807 {
+                return mt_bespoke_fail(ctx, "FAIL: verify wrap bv64 x " + rbv7.out);
+            }
+            let divz7: str = scratch_abs + "/" + names[3];
+            let rd7: MtRes = mt_forge12(ctx, "", "", ["verify", "--smt", "--proof-report", "json", divz7], "", 0);
+            if rd7.rc != 1 || mt_json_str_after(rd7.out, "\"smt\"", "status") != "counterexample" {
+                return mt_bespoke_fail(ctx, "FAIL: verify divz rc=" + mt_itoa(rd7.rc) + " " + rd7.out);
+            }
+            if !mt_contains(rd7.out, "\"b\":") || mt_json_input_int15(rd7.out, "b") != 0 {
+                return mt_bespoke_fail(ctx, "FAIL: verify divz b " + rd7.out);
+            }
+            let sum_ok7: str = scratch_abs + "/" + names[4];
+            let rsum7: MtRes = mt_forge12(ctx, "", "", ["verify", "--smt", "--proof-report", "json", sum_ok7], "", 0);
+            if rsum7.rc != 0 || mt_json_str_after(rsum7.out, "\"smt\"", "status") != "proved_smt" {
+                return mt_bespoke_fail(ctx, "FAIL: verify summary ok rc=" + mt_itoa(rsum7.rc) + " " + rsum7.out);
+            }
+            let sum_bad7: str = scratch_abs + "/" + names[5];
+            let rsum_b7: MtRes = mt_forge12(ctx, "", "", ["verify", "--smt", "--proof-report", "json", sum_bad7], "", 0);
+            if rsum_b7.rc != 1 || mt_json_str_after(rsum_b7.out, "\"smt\"", "status") != "counterexample" {
+                return mt_bespoke_fail(ctx, "FAIL: verify summary bad rc=" + mt_itoa(rsum_b7.rc) + " " + rsum_b7.out);
+            }
+            let struct7: str = scratch_abs + "/" + names[6];
+            let rst7: MtRes = mt_forge12(ctx, "", "", ["verify", "--smt", "--proof-report", "json", struct7], "", 0);
+            if rst7.rc != 0 || mt_json_str_after(rst7.out, "\"smt\"", "function") != "Positive__add_pos" || mt_json_str_after(rst7.out, "\"smt\"", "status") != "proved_smt" {
+                return mt_bespoke_fail(ctx, "FAIL: verify struct rc=" + mt_itoa(rst7.rc) + " " + rst7.out);
+            }
+            let loop7: str = scratch_abs + "/" + names[7];
+            let rlp7: MtRes = mt_forge12(ctx, "", "", ["verify", "--smt", "--proof-report", "json", loop7], "", 0);
+            if rlp7.rc != 0 || mt_json_str_after(rlp7.out, "\"smt\"", "status") != "proved_smt" {
+                return mt_bespoke_fail(ctx, "FAIL: verify loop rc=" + mt_itoa(rlp7.rc) + " " + rlp7.out);
+            }
+            let loop_unk7: str = scratch_abs + "/" + names[8];
+            let rlu7: MtRes = mt_forge12(ctx, "", "", ["verify", "--smt", "--proof-report", "json", loop_unk7], "", 0);
+            if rlu7.rc != 0 || mt_json_str_after(rlu7.out, "\"smt\"", "status") != "unknown" {
+                return mt_bespoke_fail(ctx, "FAIL: verify loop unknown rc=" + mt_itoa(rlu7.rc) + " " + rlu7.out);
+            }
+        }
+        let method_ok7: str = scratch_abs + "/" + names[9];
+        let method_bad7: str = scratch_abs + "/" + names[10];
+        let prefixes7: [str] = ["", " --python"];
+        let labels7: [str] = ["hosted", "python"];
+        i7 = 0;
+        while i7 < 2 {
+            let rp7: MtRes = mt_forge12(ctx, "", prefixes7[i7], ["run", method_ok7], "", 0);
+            if rp7.rc != 0 || mt_trim(rp7.out) != "15\n27" {
+                return mt_bespoke_fail(ctx, "FAIL: verify method ok " + labels7[i7] + " rc=" + mt_itoa(rp7.rc) + " " + rp7.out + rp7.err);
+            }
+            let rb7m: MtRes = mt_forge12(ctx, "", prefixes7[i7], ["run", method_bad7], "", 0);
+            if rb7m.rc == 0 || !mt_contains(rb7m.err, "contract failed: caller broke requires of Counter__get") {
+                return mt_bespoke_fail(ctx, "FAIL: verify method bad " + labels7[i7] + " rc=" + mt_itoa(rb7m.rc) + " " + rb7m.out + rb7m.err);
+            }
+            i7 = i7 + 1;
+        }
+        println("verify_v1: all checks passed");
+        let _c7: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+        return true;
+    }
+    let _c15: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+    return false;
+}

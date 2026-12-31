@@ -1,0 +1,29 @@
+
+//
+// Converted from tests/test_seal_v1.py (65 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_seal_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_seal_v1() -> bool {
+    return mt_run_bespoke15(
+        "seal_v1", 2, "",
+        "hello qasida",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_seal_v1() { return 0; }
+    return 1;
+}

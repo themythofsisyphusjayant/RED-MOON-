@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-14)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-15)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -1459,6 +1459,183 @@ compile + 8 runs, agent_tooling 55
 grouped assertions); scratch files
 live under `tests/` where the
 originals used temp directories.
+
+## Batch 15
+
+The next safe guide/selective/tools bespoke
+test files are now Qasida-only: 8 more test
+files (1,410 Python lines) are deleted and
+replaced by `tests/test_<name>.fg` files
+(555 lines of data), run by the shared
+harness. No Python launcher remains for
+these tests, and no selective-runner change
+was needed (the harness is already a core
+file, so extending it invalidates cached
+selective passes as intended). The seal,
+incremental_cache, runtime_extract,
+registry, and verify CI lines now run the
+`.fg` tests. 120 `tests/test_*.py` files
+remain.
+
+Converted: guide_qasida (exact guide bytes
+sha256 with the live module count
+normalised, the 73-line one-screen shape,
+single trailing newline, the 14 load-bearing
+needles, the live stdlib count, the launcher
+holding no guide text, guide.fg as package
+data, CLI dispatch printing the identical
+text, and guide_parity.fg); selective_qasida
+(the launcher forwarding to selective.fg
+with no extraction logic, the real-repo
+oracle supersets for a crc32.fg and a
+lint.py change,
+lexer/docs/selective.fg/selective_tests.py
+changes selecting all, the superset
+extraction fixture (from-import, comment
+path, join-glob scope, conservative
+invokes_core, changed alpha selecting only
+the mix test), cache version 2 roundtrip
+preserving other roots and deleting entries,
+the timeout status/report/not-cached
+behaviour, the JSON results shape,
+selective_parity.fg, and the default cache
+env override); seal (seal/verify clean,
+1-bit tamper caught, W^X n/a on non-ELF, RWX
+detected and RX clean on a synthetic ELF64,
+CLI --seal and --verify-seal); def_store
+(cold 4 rechecked/0 cached, warm 0/4, line
+shift and comment invalidating zero,
+body-only edit rechecking 1, signature edit
+rechecking the function and its caller,
+cached errors still reported, and the CLI
+--def-incremental JSON with its def-store
+stderr line); incremental_cache (check/graph
+cache hits and misses, imported-file edit
+invalidating and fixing back, MCP
+qasida_check cache reuse with the warm<cold
+timing line, LSP diagnostic cache hit/miss
+on edit, and the WIT world manifest
+exports/imports); runtime_extract (the
+loaded HEADER/FREESTANDING_HEADER equal the
+.h files byte for byte, generated native and
+freestanding C contain the headers verbatim,
+and the hosted
+cg_header/cg_freestanding_header/cg_header_hash
+decode to the same strings and hash);
+registry (seed publish, the 8 traversal
+probes at 400, symlinked package dir and
+file serving nothing, legit file still
+serving, missing/wrong/right token auth,
+over-cap/garbage/missing Content-Length at
+413/400/411, concurrent double-publish
+yielding exactly one 200 and one 409 with
+complete files, GET version sha256 hashes
+matching disk, serve() default host
+127.0.0.1 and default bind, --host and
+FORGE_REGISTRY_HOST overrides binding
+127.0.0.2 only, bad PORT falling back to
+8765 with a stderr warning, and explicit
+--token warning where the env token does
+not); and verify (strip-main ignoring
+comments and strings, the good contract
+passing fuzz with the SMT report fields, the
+bad contract counterexample with x < -1, the
+z3-only SMT battery (counterexample,
+mathematical_int vs bv64 wrap at 2^63-1,
+division by zero, interprocedural summary
+ok/bad, struct invariant impl method, loop
+invariant proved and unannotated loop
+unknown) taken only when z3 is present, and
+impl-method contracts running and failing
+under both compilers). guide_qasida and
+selective_qasida convert now that the guide
+is re-pinned at 73 lines and the selective
+crc32 oracle names test_crc32_v1.fg; the
+selective lint oracle entry is updated from
+the deleted test_lint_qasida_v1.py to
+test_lint_qasida_v1.fg and that test now
+names forge_lang/lint.py, the CLI route it
+drives, so a lint.py change still selects
+it. These are the next safe files outside
+the compiler-core, safety, performance, and
+effects-semantics test files, which are left
+for their own slices, and outside the files
+needing the external big32 model. cow,
+tour_snippets, wave2_steals, read_line,
+library_day_20261222, and tool_cache remain
+left from earlier batches, so they convert
+once those pass again.
+
+The harness gains `mt_run_bespoke15` (+789
+lines with its helpers), one mode per file
+shape, preserving each file's checks as
+written rather than strengthening them to a
+common template. Check names, order, failure
+counts, and the final passed/failed, N/N
+passed, ALL PASS/FAILED, and
+all-checks-passed lines match the originals.
+
+137 checks across the batch (162 with z3
+present, as in CI, where the verify SMT
+battery runs). Verified: all 8 converted
+tests PASS through the selective runner (4
+partitions, separate caches, `ulimit -s
+65536` for the hosted compiler's recursion).
+The Python originals were also run alongside
+the conversions: 7 PASS, and
+selective_qasida fails exactly the stale
+lint oracle check (23 passed, 1 failed) that
+this batch fixes.
+
+Batch 15 limits, beyond the shared limits
+below: where an original imported a Python
+launcher API (guide_text and _cache_bin,
+selective
+plan_tests/extract_dependencies/load_cache/save_cache/selective_main/default_cache_path,
+seal/verify/wx_violations, def_store
+check_file_def_incremental, the incremental
+cache/MCP handle_request/LSP
+diagnostics_for/WIT world_manifest, codegen
+HEADER/FREESTANDING_HEADER and compile_file
+with the hosted header string extraction,
+registry serve defaults, and verify
+_strip_existing_main), the harness drives
+that same API through a one-line Python
+launcher invocation and compares the printed
+result in Qasida, rather than reimplementing
+the launcher in Qasida; the registry main
+battery runs against the CLI server on a
+clock-derived loopback port through curl
+(the original started the handler in-process
+on an ephemeral port), the Content-Length
+probes and the race payload are built/sent
+by launcher invocations because curl will
+not send a mismatched or missing
+Content-Length, version hashes are compared
+by field search against sha256sum of the
+seeded files, and the concurrent publish is
+two background curls instead of two threads;
+verify JSON fields (schema, ok, fuzz/SMT
+status, tested, available, domain, function,
+counterexample inputs) are extracted by
+field search rather than a full JSON parse;
+assert-style def_store, incremental_cache,
+and verify stop at the first failure with a
+FAIL line carrying the same detail instead
+of a Python traceback, and their check
+totals count the grouped assertions as
+written (def_store 9, incremental_cache 17,
+verify 19 without z3 and 44 with); the
+selective fixture lives in /tmp like the
+original temp directory (its cache-preserve
+check is root-order sensitive), the
+synthetic ELF and the freestanding probe
+live in the scratch directory under tests/
+where the originals used temp directories;
+the guide test names its listdir of
+forge_lang/stdlib so the selective runner
+keeps the stdlib scope the Python original
+had.
 
 ## Limits
 

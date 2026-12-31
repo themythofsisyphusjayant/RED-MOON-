@@ -1,0 +1,41 @@
+// Tests for Phase D: incremental cache, transitive import invalidation,
+// WIT component manifest metadata, and MCP cache reuse.
+//
+// Converted from tests/test_incremental_cache_v1.py (121 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_incremental_cache_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_incremental_cache_v1() -> bool {
+    return mt_run_bespoke15(
+        "incremental_cache_v1", 4, "",
+        "",
+        "",
+        [],
+        [
+        "fn double_it(x: int) -> int { return x + x; }\n",
+        "import \"helper.fg\";\n"
+            + "fn main() -> int { return double_it(2) - 4; }\n",
+        "fn double_it(x: int) -> int { return \"bad\"; }\n",
+        "package qasida:demo;\n"
+            + "world calc {\n"
+            + "  export add: func(a: s64, b: s64) -> s64;\n"
+            + "}\n",
+        "fn main() -> int { return 0; }\n",
+        "fn main() -> int { return \"oops\"; }\n"
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_incremental_cache_v1() { return 0; }
+    return 1;
+}

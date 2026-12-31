@@ -6,6 +6,7 @@
 // severity, message, line, col, hint, suggested_edits) against the
 // expectations captured from the previous implementation, then
 // builds and runs tests/lint_parity.fg (the Qasida-side test).
+// The CLI route runs through forge_lang/lint.py.
 //
 // Run: python3 tests/test_lint_qasida_v1.fg
 //

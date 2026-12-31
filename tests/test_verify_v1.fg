@@ -1,0 +1,153 @@
+// Tests for Qasida Phase B contract verifier (`qasida verify`) and impl-method contracts.
+//
+// Converted from tests/test_verify_v1.py (276 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_verify_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_verify_v1() -> bool {
+    return mt_run_bespoke15(
+        "verify_v1", 7, "",
+        "// Example: fn main() { return 0; }\n"
+        + "fn msg() -> str { return \"fn main()\"; }\n"
+        + "fn main() -> int { return 0; }\n",
+        "",
+        [
+        "good.fg",
+        "bad.fg",
+        "wrap.fg",
+        "divz.fg",
+        "smt_summary_ok.fg",
+        "smt_summary_bad.fg",
+        "smt_struct_ok.fg",
+        "smt_loop_ok.fg",
+        "smt_loop_unk.fg",
+        "method_ok.fg",
+        "method_bad_req.fg"
+    ],
+        [
+        "fn safe_abs(x: int) -> int\n"
+            + "    requires x > -1000000 && x < 1000000\n"
+            + "    ensures result >= 0\n"
+            + "{\n"
+            + "    if x < 0 { return -x; }\n"
+            + "    return x;\n"
+            + "}\n",
+        "fn broken_nonneg(x: int) -> int\n"
+            + "    requires x >= -5\n"
+            + "    ensures result >= 0\n"
+            + "{\n"
+            + "    return x + 1;\n"
+            + "}\n",
+        "fn inc_gt(x: int) -> int\n"
+            + "    requires x >= 0\n"
+            + "    ensures result > x\n"
+            + "{\n"
+            + "    return x + 1;\n"
+            + "}\n",
+        "fn maybe_div(a: int, b: int) -> int\n"
+            + "    ensures result == result\n"
+            + "{\n"
+            + "    return a / b;\n"
+            + "}\n",
+        "fn double_pos(n: int) -> int\n"
+            + "    requires n > 0\n"
+            + "    ensures result >= 2\n"
+            + "{\n"
+            + "    return n + n;\n"
+            + "}\n"
+            + "fn use_double(k: int) -> int\n"
+            + "    requires k >= 5\n"
+            + "    ensures result >= 2\n"
+            + "{\n"
+            + "    return double_pos(k);\n"
+            + "}\n",
+        "fn double_pos(n: int) -> int\n"
+            + "    requires n > 0\n"
+            + "    ensures result >= 2\n"
+            + "{\n"
+            + "    return n + n;\n"
+            + "}\n"
+            + "fn bad_caller(k: int) -> int\n"
+            + "    requires k >= 0\n"
+            + "    ensures result >= 0\n"
+            + "{\n"
+            + "    return double_pos(k);\n"
+            + "}\n",
+        "struct Positive { val: int; invariant val > 0; }\n"
+            + "impl Positive {\n"
+            + "    fn add_pos(p: Positive, d: int) -> int\n"
+            + "        requires d > 0\n"
+            + "        ensures result >= 2\n"
+            + "    {\n"
+            + "        return p.val + d;\n"
+            + "    }\n"
+            + "}\n",
+        "fn count_to(n: int) -> int\n"
+            + "    requires n >= 0\n"
+            + "    ensures result == n\n"
+            + "{\n"
+            + "    let mut i: int = 0;\n"
+            + "    while i < n {\n"
+            + "        assert(i >= 0 && i <= n, \"loop inv\");\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    return i;\n"
+            + "}\n",
+        "fn no_inv(n: int) -> int\n"
+            + "    requires n >= 0\n"
+            + "    ensures result >= 0\n"
+            + "{\n"
+            + "    let mut i: int = 0;\n"
+            + "    while i < n {\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    return i;\n"
+            + "}\n",
+        "struct Counter { val: int }\n"
+            + "trait Step { fn bump(delta: int) -> int; }\n"
+            + "impl Step for Counter {\n"
+            + "    fn bump(c: Counter, delta: int) -> int\n"
+            + "        requires delta > 0\n"
+            + "        ensures result > c.val\n"
+            + "    {\n"
+            + "        return c.val + delta;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn call_opaque(s: opaque Step, d: int) -> int { return s.bump(d); }\n"
+            + "fn main() -> int {\n"
+            + "    let c = Counter { val: 10 };\n"
+            + "    println(c.bump(5));\n"
+            + "    let o: opaque Step = Counter { val: 20 };\n"
+            + "    println(call_opaque(o, 7));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "struct Counter { val: int }\n"
+            + "impl Counter {\n"
+            + "    fn get(c: Counter) -> int\n"
+            + "        requires c.val > 0\n"
+            + "    {\n"
+            + "        return c.val;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let c = Counter { val: -1 };\n"
+            + "    println(c.get());\n"
+            + "    return 0;\n"
+            + "}\n"
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_verify_v1() { return 0; }
+    return 1;
+}

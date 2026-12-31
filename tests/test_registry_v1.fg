@@ -1,0 +1,74 @@
+// Registry server audit fixes (tests/test_registry_v1.fg).
+//
+// End-to-end over real HTTP (http.client) against the server started
+// in-process on 127.0.0.1 with an ephemeral port (threading, no shell),
+// plus subprocess checks for the CLI/env behaviour (bad PORT, --token
+// warning, --host / FORGE_REGISTRY_HOST).
+//
+// Covers the audit fixes in forge_lang/registry_server.py:
+//   (a) traversal names -> 400
+//   (b) symlinked package dir pointing outside the root serves nothing
+//   (c) auth: wrong/missing token -> 401, right token -> 200
+//   (d) POST Content-Length: over-cap -> 413, garbage -> 400, missing -> 411
+//   (e) concurrent double-publish of one version -> exactly one 200 + one 409,
+//       published files complete (no torn writes)
+//   (f) GET version returns sha256 hashes matching the files on disk
+//   (g) default bind is 127.0.0.1; --host / FORGE_REGISTRY_HOST override works
+//   (h) bad PORT env -> server still starts on 8765
+//   (i) explicit --token warns on stderr, env token does not
+//
+// Converted from tests/test_registry_v1.py (407 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_registry_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_registry_v1() -> bool {
+    return mt_run_bespoke15(
+        "registry_v1", 6, "",
+        "test-token-123",
+        "",
+        [
+        "dotdot name",
+        "encoded dotdot name",
+        "dotdot version",
+        "a/../b segments",
+        "absolute name",
+        "slash in name",
+        "dotdot file",
+        "absolute file"
+    ],
+        [
+        "/api/packages/..",
+        "/api/packages/%2e%2e",
+        "/api/packages/demo/%2e%2e",
+        "/api/packages/a/../b",
+        "/api/packages/%2fetc",
+        "/api/packages/a%2fb",
+        "/api/packages/demo/1.0.0/%2e%2e%2fmain.fg",
+        "/api/packages/demo/1.0.0/%2fetc%2fpasswd"
+    ],
+        [
+        "fn main() -> int {\n"
+            + "  return 0;\n"
+            + "}\n",
+        "fn hello() -> int {\n"
+            + "  return 42;\n"
+            + "}\n",
+        "fn x() -> int {\n"
+            + "  return 1;\n"
+            + "}\n"
+    ],
+        "");
+}
+
+fn main() -> int {
+    if test_registry_v1() { return 0; }
+    return 1;
+}

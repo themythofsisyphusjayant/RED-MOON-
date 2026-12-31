@@ -1,0 +1,55 @@
+// Own test: Qasida guide implementation parity.
+//
+// The guide text and stdlib count live in
+// forge_lang/tools_qasida/guide.fg; this is the minimal harness
+// exception. It pins the exact guide bytes (sha256 with the live
+// module count normalised back to {n}), the 73-line one-screen shape, the
+// load-bearing needles, the live stdlib count, CLI dispatch
+// equality, and runs tests/guide_parity.fg (Qasida-side).
+//
+// Run: python3 tests/test_guide_qasida_v1.fg
+//
+// The stdlib count is a listdir of
+// forge_lang/stdlib, as in the original.
+// Converted from tests/test_guide_qasida_v1.py (107 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_guide_qasida_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_guide_qasida_v1() -> bool {
+    return mt_run_bespoke15(
+        "guide_qasida_v1", 0, "",
+        "forge_lang/stdlib",
+        "",
+        [
+        "No null",
+        "Immutable by default",
+        "requires",
+        "capabilities",
+        "signatures",
+        "@derive(Json",
+        "never validate",
+        "[bool]",
+        "0..n",
+        "range(n)",
+        "materializes",
+        "needs { fs",
+        "provide { fs: memfs }",
+        "env_get over getenv()"
+    ],
+        [],
+        [],
+        "7a9db7db9dca012af6f926c41d9e0c6dc920e26fbe8e01270725126ec50acd7b");
+}
+
+fn main() -> int {
+    if test_guide_qasida_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,107 @@
+// Tests for definition-addressed incremental checking (`forge_lang/def_store.py`).
+//
+// Verifies:
+//   1. Cold check checks every function (0 cached).
+//   2. Unchanged re-check hits 100% cache (0 rechecked).
+//   3. Inserting blank lines / comments invalidates ZERO functions.
+//   4. Editing ONE function body re-checks ONLY that function (callers stay cached).
+//   5. Editing a function's SIGNATURE re-checks that function AND its callers,
+//      leaving unrelated functions cached.
+//   6. Cached errors are still reported on subsequent runs until fixed.
+//   7. Live CLI `--def-incremental` JSON output + timing on a real multi-function file.
+//
+// Converted from tests/test_def_store_v1.py (103 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_def_store_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_def_store_v1() -> bool {
+    return mt_run_bespoke15(
+        "def_store_v1", 3, "",
+        "",
+        "",
+        [],
+        [
+        "fn alpha(x: int) -> int {\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "\n"
+            + "fn beta(y: int) -> int {\n"
+            + "    return alpha(y) * 2;\n"
+            + "}\n"
+            + "\n"
+            + "fn gamma(z: int) -> int {\n"
+            + "    return z - 3;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    println(beta(5) + gamma(10));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "\n"
+            + "// shifted header comment\n"
+            + "\n"
+            + "fn alpha(x: int) -> int {\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "\n"
+            + "fn beta(y: int) -> int {\n"
+            + "    return alpha(y) * 2;\n"
+            + "}\n"
+            + "\n"
+            + "fn gamma(z: int) -> int {\n"
+            + "    return z - 3;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    println(beta(5) + gamma(10));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn alpha(x: int) -> int {\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "\n"
+            + "fn beta(y: int) -> int {\n"
+            + "    return alpha(y) * 2;\n"
+            + "}\n"
+            + "\n"
+            + "fn gamma(z: int) -> int {\n"
+            + "    return z - 4;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    println(beta(5) + gamma(10));\n"
+            + "    return 0;\n"
+            + "}\n",
+        "fn alpha(x: int, k: int) -> int {\n"
+            + "    return x + 1;\n"
+            + "}\n"
+            + "\n"
+            + "fn beta(y: int) -> int {\n"
+            + "    return alpha(y) * 2;\n"
+            + "}\n"
+            + "\n"
+            + "fn gamma(z: int) -> int {\n"
+            + "    return z - 4;\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    println(beta(5) + gamma(10));\n"
+            + "    return 0;\n"
+            + "}\n"
+    ],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_def_store_v1() { return 0; }
+    return 1;
+}
