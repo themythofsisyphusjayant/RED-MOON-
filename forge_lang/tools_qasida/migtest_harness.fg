@@ -5778,7 +5778,11 @@ fn mt_run_bespoke15(tag: str, mode: int, title: str, prog: str, expected: str, n
             }
             let loop_unk7: str = scratch_abs + "/" + names[8];
             let rlu7: MtRes = mt_forge12(ctx, "", "", ["verify", "--smt", "--proof-report", "json", loop_unk7], "", 0);
-            if rlu7.rc != 0 || mt_json_str_after(rlu7.out, "\"smt\"", "status") != "unknown" {
+            // Overall smt status aggregates to "partial" when
+            // nothing is a counterexample but not everything
+            // proved; "unknown" is the per-function result
+            // status (forge_lang/smt.py verify_smt).
+            if rlu7.rc != 0 || mt_json_str_after(rlu7.out, "\"smt\"", "status") != "partial" || mt_json_str_after(rlu7.out, "\"results\"", "status") != "unknown" || !mt_contains(rlu7.out, "while loop lacks leading assert(invariant)") {
                 return mt_bespoke_fail(ctx, "FAIL: verify loop unknown rc=" + mt_itoa(rlu7.rc) + " " + rlu7.out);
             }
         }

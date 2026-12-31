@@ -8,6 +8,28 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- CI verify test fixed in the z3-present
+  environment: `test_verify_v1` asserted the
+  overall SMT status of an unannotated-loop
+  program was `unknown`, but `verify_smt`
+  aggregates the overall status to `partial`
+  (no counterexample, not everything proved)
+  and reports `unknown` per function. The
+  harness now pins both levels plus the
+  loop-invariant reason; the failure only
+  appeared where z3-solver is installed, as
+  in CI. Also: the standalone step still ran
+  the deleted `tests/test_pkg_remote_v1.py`
+  after batch 17 converted it; that line now
+  runs the migrated .fg test through the
+  selective runner. Ride-along:
+  `test_oldnew_v1` and the TOUR `old()`
+  snippet now spell the mutating array
+  parameters `mut xs`, matching the
+  explicit-mut breaking change (caller `len`
+  after `grow` is 4, write-through), and the
+  old-of-array/struct rejection pins now name
+  the `readonly` view type.
 - The next safe
   diagnostics/macros/png/proxy/pkg-remote/atomic-print/fstr/self-append/trait-defaults
   bespoke test files are now Qasida-only

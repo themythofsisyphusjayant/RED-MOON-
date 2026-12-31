@@ -40,14 +40,14 @@ fn deposit(a: Account, amount: int) -> Account
     return Account { balance: a.balance + amount, cap: a.cap };
 }
 
-fn grow(xs: [int], v: int) -> int
+fn grow(mut xs: [int], v: int) -> int
     ensures result == old(len(xs)) + 1
 {
     push(xs, v);
     return len(xs);
 }
 
-fn bump_first(xs: [int]) -> int
+fn bump_first(mut xs: [int]) -> int
     requires len(xs) > 0
     ensures result == old(xs[0]) + 1
 {
@@ -98,12 +98,15 @@ fn main() -> int {
     return 0;
 }
 """
-MAIN_EXPECTED = "70\n100\n4\n3\n11\n11\n42\n7\n3\n1\n"
+# grow/bump_first take `mut xs` (explicit-mut params):
+# push/element writes are visible to the caller, so the
+# caller's len(xs) is 4 after grow, and xs[0] is 11.
+MAIN_EXPECTED = "70\n100\n4\n4\n11\n11\n42\n7\n3\n1\n"
 
 # Aliasing soundness: the snapshot must NOT move when the
 # array is mutated through an alias after entry. A shallow
 # old(xs) would read 99 here; old(xs[0]) reads the entry 1.
-ALIAS_PROG = """fn sneaky(xs: [int]) -> int
+ALIAS_PROG = """fn sneaky(mut xs: [int]) -> int
     requires len(xs) > 0
     ensures result == old(xs[0])
 {
@@ -124,7 +127,7 @@ DUMP_PROG = """fn inc(x: int) -> int
 {
     return x + 1;
 }
-fn grow(xs: [int]) -> int
+fn grow(mut xs: [int]) -> int
     ensures result == old(len(xs)) + 1
 {
     push(xs, 9);
@@ -152,7 +155,7 @@ FATAL_CASES = [
      "fn f(xs: [int], i: int) -> int\n    ensures result == old(xs[i])\n{\n    return 0;\n}\nfn main() -> int { let xs: [int] = [1]; println(f(xs, 5)); return 0; }\n",
      "contract failed: f broke its ensures (result == old(xs[i]))"),
     ("alias mutation does not move the snapshot (broken promise caught)",
-     "fn f(xs: [int]) -> int\n    requires len(xs) > 0\n    ensures result == old(xs[0])\n{\n    let mut ys: [int] = xs;\n    ys[0] = 99;\n    return xs[0];\n}\nfn main() -> int { let xs: [int] = [1]; println(f(xs)); return 0; }\n",
+     "fn f(mut xs: [int]) -> int\n    requires len(xs) > 0\n    ensures result == old(xs[0])\n{\n    let mut ys: [int] = xs;\n    ys[0] = 99;\n    return xs[0];\n}\nfn main() -> int { let xs: [int] = [1]; println(f(xs)); return 0; }\n",
      "contract failed: f broke its ensures (result == old(xs[0]))"),
 ]
 
@@ -177,13 +180,13 @@ ERROR_CASES = [
      "contract expression must be pure in v1"),
     ("old of array",
      "fn f(xs: [int]) -> int\n    ensures result == len(old(xs))\n{ return len(xs); }\nfn main() -> int { return f([1]); }\n",
-     "old() cannot snapshot a value of type [int] in v1"),
+     "old() cannot snapshot a value of type readonly [int] in v1"),
     ("old of str",
      "fn f(s: str) -> int\n    ensures result == len(old(s))\n{ return len(s); }\nfn main() -> int { return f(\"a\"); }\n",
      "old() cannot snapshot a value of type str in v1"),
     ("old of struct containing array",
      "struct B { items: [int]; }\nfn f(b: B) -> int\n    ensures result == old(b).items[0]\n{ return 1; }\nfn main() -> int { return 0; }\n",
-     "old() cannot snapshot a value of type B in v1"),
+     "old() cannot snapshot a value of type readonly B in v1"),
     ("old in invariant",
      "struct B { n: int; invariant old(n) >= 0; }\nfn main() -> int { return 0; }\n",
      "'old()' is not available in an invariant clause"),

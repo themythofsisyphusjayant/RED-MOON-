@@ -155,7 +155,7 @@ so `result` can be promised against what the caller passed
 in (`examples/oldnew_demo.fg`):
 
 ```qasida
-fn grow(xs: [int], v: int) -> int
+fn grow(mut xs: [int], v: int) -> int
     ensures result == old(len(xs)) + 1
 {
     push(xs, v);

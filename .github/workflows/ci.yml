@@ -40,7 +40,7 @@ jobs:
         run: |
           python3 forge.py test tests/test_runtime_extract_v1.fg --no-cache --timeout 3600
           python3 tests/test_hosted_stack_v1.py
-          python3 tests/test_pkg_remote_v1.py
+          python3 forge.py test tests/test_pkg_remote_v1.fg --no-cache --timeout 3600
           python3 forge.py test tests/test_registry_v1.fg --no-cache --timeout 3600
           python3 forge.py test tests/test_specs_v1.fg --no-cache --timeout 3600
           python3 forge.py test tests/test_seal_v1.fg --no-cache --timeout 3600
