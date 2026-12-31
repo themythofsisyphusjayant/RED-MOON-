@@ -33,7 +33,11 @@ without a major version bump (see docs/STABILITY.md).
   `selective`) are rebuilt against the current hosted
   compiler and `bin/tools/manifest.json` refreshed, so a
   cold first run installs them instead of falling back to
-  a source compile on a stale compiler id. New
+  a source compile on a stale compiler id.
+  `pkg add` now records the dependency inside the
+  `[dependencies]` section instead of appending it at end
+  of file (under `[lint]` in an init'd package, where the
+  manifest parser never saw it).
   `tests/test_pkg_lock_v2.fg` pins the lock/verify
   contract end to end from a clean temp project;
   `docs/ECOSYSTEM.md` updated.

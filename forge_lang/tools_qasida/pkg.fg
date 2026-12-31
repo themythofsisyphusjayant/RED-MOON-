@@ -1049,6 +1049,57 @@ fn dispatch_init(ctx: Ctx, rest: [str]) -> int {
 
 // ---- add / publish / list ---------------------------------------
 
+
+// Record `dep = "src"` inside the [dependencies] section.
+// Appending at end of file (the old behaviour) put the line
+// under whatever section came last -- [lint] in an init'd
+// package -- so the manifest parser never saw the dependency
+// and `pkg list`/lockfile checks disagreed with vendor/.
+fn record_dependency(text: str, dep: str, src: str) -> str {
+    let line: str = dep + " = \"" + src + "\"";
+    let lines: [str] = split(text, "\n");
+    let mut out: [str] = [];
+    let mut in_deps: bool = false;
+    let mut inserted: bool = false;
+    let mut i: int = 0;
+    while i < len(lines) {
+        let trimmed: str = trim(lines[i]);
+        let is_header: bool = starts_with(trimmed, "[")
+            && ends_with(trimmed, "]") && len(trimmed) >= 2;
+        if is_header {
+            in_deps = trimmed == "[dependencies]";
+        }
+        push(out, lines[i]);
+        if in_deps && is_header && !inserted {
+            push(out, line);
+            inserted = true;
+        }
+        i = i + 1;
+    }
+    if !inserted {
+        if in_deps {
+            // [dependencies] is the last section: drop
+            // trailing blank lines, then append the entry.
+            while len(out) > 0
+                    && trim(out[len(out) - 1]) == "" {
+                let mut kept: [str] = [];
+                let mut k: int = 0;
+                while k < len(out) - 1 {
+                    push(kept, out[k]);
+                    k = k + 1;
+                }
+                out = kept;
+            }
+            push(out, line);
+        } else {
+            push(out, "");
+            push(out, "[dependencies]");
+            push(out, line);
+        }
+    }
+    return join(out, "\n") + "\n";
+}
+
 fn cmd_add(ctx: Ctx, src_path: str) -> int {
     let m: Manifest = read_manifest(ctx.cwd);
     if !m.ok { return 1; }
@@ -1093,12 +1144,8 @@ fn cmd_add(ctx: Ctx, src_path: str) -> int {
         i = i + 1;
     }
     if !map_has(m.dep_key, dep_name) {
-        let mut text: str = m.text;
-        if !contains_sub(text, "[dependencies]") {
-            text = rstrip_ws(text) + "\n\n[dependencies]\n";
-        }
-        text = rstrip_ws(text) + "\n" + dep_name + " = \""
-            + src_path + "\"\n";
+        let text: str = record_dependency(
+            m.text, dep_name, src_path);
         let ok: bool = write_file(
             join_path(ctx.cwd, "forge.toml"), text);
         if !ok {

@@ -132,6 +132,11 @@ fn main() -> int {
         contains(read_file(alpha + "/forge.toml"),
                  "stats = \"../beta\"\n"));
 
+    let list1: [str] = run_pkg(r, alpha, "list");
+    fails = fails + check("list after add shows dep",
+        list1[0] == "0" && contains(list1[1],
+            "stats = ../beta"));
+
     let lock: [str] = run_pkg(r, alpha, "lock");
     fails = fails + check("lock rc/message",
         lock[0] == "0"
