@@ -1,0 +1,82 @@
+// Gate-fix C: deeply nested calls must not make either
+// compiler quadratic (fuzz seed 189: 1399 nested calls timed
+// out the 20 s hosted/python comparison), and the freshness
+// taint discipline must keep its exact meaning.
+//
+// The quadratic forms were: loopproof's fresh scan re-walking
+// every call's argument subtrees to taint Vars (now a single
+// walk carrying a taint context, mirrored in
+// selfhost_loopproof.fg), and the contracts walk computing
+// call-argument roots / has-call per nested subexpression
+// even with no facts live (now skipped when facts is empty,
+// mirrored in selfhost_check.fg).
+//
+// Python harness (named exception, like the other
+// tests/test_*_v1.py drivers): it drives both compilers and
+// times the Python fresh scan in-process. Exits 0 only if
+// every check passes.
+//
+// Converted from tests/test_gatefix_nested_calls_v1.py (177 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_gatefix_nested_calls_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_gatefix_nested_calls_v1() -> bool {
+    return mt_run_bespoke23(
+        "gatefix_nested_calls_v1", 2, "",
+        "fn main() -> int {\n"
+        + "    let mut a: [int] = [];\n"
+        + "    let mut i: int = 0;\n"
+        + "    while i < 10 { push(a, i); i = i + 1; }\n"
+        + "    let mut s: int = 0;\n"
+        + "    let mut k: int = 0;\n"
+        + "    while k < len(a) { s = s + a[k]; k = k + 1; }\n"
+        + "    println(s);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "fn sink(xs: [int]) -> int { return len(xs); }\n"
+        + "fn main() -> int {\n"
+        + "    let mut a: [int] = [];\n"
+        + "    let mut i: int = 0;\n"
+        + "    while i < 10 { push(a, i); i = i + 1; }\n"
+        + "    let mut s: int = 0;\n"
+        + "    let mut k: int = 0;\n"
+        + "    while k < len(a) { s = s + a[k]; k = k + 1; }\n"
+        + "    println(s, sink(a));\n"
+        + "    return 0;\n"
+        + "}\n",
+        [],
+        [],
+        [],
+        "import sys, time\n"
+        + "sys.path.insert(0, sys.argv[1])\n"
+        + "from forge_lang import ast_nodes as A\n"
+        + "from forge_lang import loopproof\n"
+        + "def call(a, b):\n"
+        + "    return A.Call('h', [a, b], 1, 1)\n"
+        + "expr = A.IntLit(1, 1, 1)\n"
+        + "for _ in range(200):\n"
+        + "    side_expr = A.IntLit(1, 1, 1)\n"
+        + "    for _ in range(200):\n"
+        + "        side_expr = call(side_expr, A.IntLit(1, 1, 1))\n"
+        + "    expr = call(expr, side_expr)\n"
+        + "fn = A.FuncDef('main', [], 'int', A.Block([A.ExprStmt(expr, 1, 1)]), 1, 1)\n"
+        + "t0 = time.process_time()\n"
+        + "_lc, _ln, _fc, _w, tainted = loopproof._fresh_scan(fn)\n"
+        + "dt = time.process_time() - t0\n"
+        + "print(dt < 1.0)\n"
+        + "print(tainted == set())\n"
+        + "print(f'dt={dt:.2f}s tainted={tainted!r}')\n");
+}
+
+fn main() -> int {
+    if test_gatefix_nested_calls_v1() { return 0; }
+    return 1;
+}

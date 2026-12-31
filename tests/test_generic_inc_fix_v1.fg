@@ -1,0 +1,246 @@
+// Hosted generic-call refcount fix (tests/test_generic_inc_fix_v1.fg).
+//
+// Sprint Day 3 found a hosted-compiler bug and worked around it in
+// errlog.fg (de-genericized log_on_err to 6 concrete variants): a GENERIC
+// function call returning a struct with an array field leaked under the
+// hosted compiler only. Root cause: the hosted checker does NOT rewrite
+// generic call names to mangled instantiation names (unlike Python's
+// checker), so the hosted freshness predicates (cg_is_fresh_struct /
+// cg_is_fresh_array / cg_is_fresh_fn in examples/selfhost_codegen.fg) did
+// a table lookup on the unmangled template name, missed, returned "not
+// fresh", and the receiving site emitted an extra unbalanced ownership
+// inc (forge_arr_inc on the struct's array field, forge_arr_inc on a
+// returned array, forge_closure_inc on a returned closure's env). The
+// fix mirrors the cg_is_fresh_str pattern: fall back to the infer map,
+// which holds the substituted return type. Python needed no change (its
+// checker rewrites call names, so its lookups hit).
+//
+// Cases: the generic struct repro (ASan leak-free now), the identical
+// concrete-call control (still clean), a generic call returning a struct
+// WITHOUT an array field, a generic call used inline (not assigned), plus
+// the sibling predicates — a generic [str] return and a generic lambda
+// return. Each case runs under both compilers; the three leak repros
+// also run under ASan (emit C + cc -fsanitize=address, leak detection
+// on) and must print the exact transcript with zero sanitizer output.
+//
+// errlog.fg is deliberately NOT re-genericized here — the fix is proved
+// with fresh probes instead, and the de-genericized library stays as is.
+//
+// Runs use cwd=ROOT (like test_panic_recover_v1.py): the hosted binary
+// resolves stdlib imports relative to the repo root, so a temp cwd would
+// break every import. No FATAL / REJECT / BACKEND / FREESTANDING
+// sections: the fix adds no new builtins, so there is nothing to reject.
+//
+// Converted from tests/test_generic_inc_fix_v1.py (273 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_generic_inc_fix_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_generic_inc_fix_v1() -> bool {
+    return mt_run_bespoke23(
+        "generic_inc_fix_v1", 8, "",
+        "",
+        "",
+        [
+            "ok\tgeneric struct repro (assigned)",
+            "ok\tconcrete-call control (still clean)",
+            "ok\tgeneric struct WITHOUT an array field",
+            "ok\tgeneric call used inline (not assigned)",
+            "ok\tgeneric array return (assigned)",
+            "ok\tgeneric lambda return (assigned)",
+            "asan\tgeneric struct repro",
+            "asan\tgeneric array return",
+            "asan\tgeneric lambda return"
+        ],
+        [
+            "struct Bag {\n"
+            + "    items: [str],\n"
+            + "    n: int,\n"
+            + "}\n"
+            + "\n"
+            + "fn make_bag<T>(seed: T) -> Bag {\n"
+            + "    let mut items: [str] = [];\n"
+            + "    push(items, \"x\");\n"
+            + "    push(items, \"y\");\n"
+            + "    return Bag { items: items, n: 2 };\n"
+            + "}\n"
+            + "\n"
+            + "fn make_bag_concrete(seed: int) -> Bag {\n"
+            + "    let mut items: [str] = [];\n"
+            + "    push(items, \"x\");\n"
+            + "    push(items, \"y\");\n"
+            + "    return Bag { items: items, n: 2 };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let b: Bag = make_bag(7);\n"
+            + "    println(b.n);\n"
+            + "    println(len(b.items));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "    items: [str],\n"
+            + "    n: int,\n"
+            + "}\n"
+            + "\n"
+            + "fn make_bag<T>(seed: T) -> Bag {\n"
+            + "    let mut items: [str] = [];\n"
+            + "    push(items, \"x\");\n"
+            + "    push(items, \"y\");\n"
+            + "    return Bag { items: items, n: 2 };\n"
+            + "}\n"
+            + "\n"
+            + "fn make_bag_concrete(seed: int) -> Bag {\n"
+            + "    let mut items: [str] = [];\n"
+            + "    push(items, \"x\");\n"
+            + "    push(items, \"y\");\n"
+            + "    return Bag { items: items, n: 2 };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let c: Bag = make_bag_concrete(7);\n"
+            + "    println(c.n);\n"
+            + "    println(len(c.items));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Point {\n"
+            + "    x: int,\n"
+            + "    y: int,\n"
+            + "}\n"
+            + "\n"
+            + "fn make_point<T>(seed: T) -> Point {\n"
+            + "    return Point { x: 3, y: 4 };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let p: Point = make_point(7);\n"
+            + "    println(p.x);\n"
+            + "    println(p.y);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "    items: [str],\n"
+            + "    n: int,\n"
+            + "}\n"
+            + "\n"
+            + "fn make_bag<T>(seed: T) -> Bag {\n"
+            + "    let mut items: [str] = [];\n"
+            + "    push(items, \"x\");\n"
+            + "    push(items, \"y\");\n"
+            + "    return Bag { items: items, n: 2 };\n"
+            + "}\n"
+            + "\n"
+            + "fn make_bag_concrete(seed: int) -> Bag {\n"
+            + "    let mut items: [str] = [];\n"
+            + "    push(items, \"x\");\n"
+            + "    push(items, \"y\");\n"
+            + "    return Bag { items: items, n: 2 };\n"
+            + "}\n"
+            + "fn make_words<T>(seed: T) -> [str] {\n"
+            + "    let mut out: [str] = [];\n"
+            + "    push(out, \"x\");\n"
+            + "    push(out, \"y\");\n"
+            + "    return out;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    println(make_bag(7).n);\n"
+            + "    println(len(make_words(7)));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn make_words<T>(seed: T) -> [str] {\n"
+            + "    let mut out: [str] = [];\n"
+            + "    push(out, \"x\");\n"
+            + "    push(out, \"y\");\n"
+            + "    return out;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let w: [str] = make_words(7);\n"
+            + "    println(len(w));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn make_adder<T>(seed: T) -> fn(int) -> int {\n"
+            + "    return fn(x: int) -> int { return x + seed; };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let f: fn(int) -> int = make_adder(10);\n"
+            + "    println(f(32));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Bag {\n"
+            + "    items: [str],\n"
+            + "    n: int,\n"
+            + "}\n"
+            + "\n"
+            + "fn make_bag<T>(seed: T) -> Bag {\n"
+            + "    let mut items: [str] = [];\n"
+            + "    push(items, \"x\");\n"
+            + "    push(items, \"y\");\n"
+            + "    return Bag { items: items, n: 2 };\n"
+            + "}\n"
+            + "\n"
+            + "fn make_bag_concrete(seed: int) -> Bag {\n"
+            + "    let mut items: [str] = [];\n"
+            + "    push(items, \"x\");\n"
+            + "    push(items, \"y\");\n"
+            + "    return Bag { items: items, n: 2 };\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let b: Bag = make_bag(7);\n"
+            + "    println(b.n);\n"
+            + "    println(len(b.items));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn make_words<T>(seed: T) -> [str] {\n"
+            + "    let mut out: [str] = [];\n"
+            + "    push(out, \"x\");\n"
+            + "    push(out, \"y\");\n"
+            + "    return out;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let w: [str] = make_words(7);\n"
+            + "    println(len(w));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn make_adder<T>(seed: T) -> fn(int) -> int {\n"
+            + "    return fn(x: int) -> int { return x + seed; };\n"
+            + "}\n"
+            + "\n"
+            + "fn main() -> int {\n"
+            + "    let f: fn(int) -> int = make_adder(10);\n"
+            + "    println(f(32));\n"
+            + "    return 0;\n"
+            + "}\n"
+        ],
+        [
+            "2\n"
+            + "2\n",
+            "2\n"
+            + "2\n",
+            "3\n"
+            + "4\n",
+            "2\n"
+            + "2\n",
+            "2\n",
+            "42\n",
+            "2\n"
+            + "2\n",
+            "2\n",
+            "42\n"
+        ],
+        "examples/generic_inc_demo.fg|MTSEP|2\n"
+        + "2\n"
+        + "2\n"
+        + "2\n"
+        + "|MTSEP|examples/generic_inc_demo.fg");
+}
+
+fn main() -> int {
+    if test_generic_inc_fix_v1() { return 0; }
+    return 1;
+}

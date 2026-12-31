@@ -1,0 +1,117 @@
+// Gate-fix slice A (30 Dec 2026 wave gate 3): three failures.
+//
+// 1. Clean-room 742/743: stdlib cow.fg rejected by the hosted
+//    checker -- ``refcount() needs an array, got readonly [int]``
+//    in cow_is_shared (non-mut Cow param binds readonly, deep
+//    readonly makes c.data a readonly [int]). refcount() is a
+//    read-only observation like len(): the Python checker already
+//    accepts a readonly array (elem_type strips readonly); the
+//    hosted checker (examples/selfhost_check.fg) did not. Pinned
+//    here on both compilers: readonly array param, readonly
+//    struct field, the real cow.fg import, and the negative
+//    controls (readonly struct and int still rejected).
+// 2. Launcher argv 15/17: dispatch._hosted_argv inserts the
+//    hidden --stdlib-dir flag after core subcommands. That is
+//    intentional and correct (cross-platform stdlib resolution;
+//    test_stdlib_dir_v1.py pins it end to end) -- the stale
+//    expectation lived in test_hosted_stack_launcher_v1.py, now
+//    updated. Pinned here too: exact hidden-flag shape, and
+//    program args after the file are never touched.
+// 3. CI mypy: diagnostics.py reused the except-block name `e`
+//    as a loop variable (mypy misc). The renamed loop is
+//    exercised functionally here (multi-error recovery on a
+//    file with imports); mypy itself gates in CI.
+//
+// Python test harness (named exception to .fg-default): it must
+// drive both compiler binaries and import dispatch/diagnostics
+// directly, like the existing tests/test_*_v1.py harness files.
+// Run: python3 tests/test_gatefix_refcount_readonly_v1.fg
+//
+// Converted from tests/test_gatefix_refcount_readonly_v1.py (187 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_gatefix_refcount_readonly_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_gatefix_refcount_readonly_v1() -> bool {
+    return mt_run_bespoke23(
+        "gatefix_refcount_readonly_v1", 3, "",
+        "",
+        "",
+        [
+            "ok\treadonly array param",
+            "ok\treadonly struct field",
+            "ok\tcow.fg import",
+            "err\treadonly struct rejected",
+            "err\tint rejected"
+        ],
+        [
+            "fn probe(xs: [int]) -> int {\n"
+            + "    if refcount(xs) > 0 { return 1; }\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int { println(probe([1, 2])); return 0; }\n",
+            "struct Box { data: [int]; }\n"
+            + "fn probe(b: Box) -> int {\n"
+            + "    if refcount(b.data) > 0 { return 1; }\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    println(probe(Box { data: [1, 2] }));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "import \"cow.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let c = cow_new([1, 2]);\n"
+            + "    let d = c;\n"
+            + "    let e = cow_set(d, 0, 99);\n"
+            + "    println(cow_get(c, 0));\n"
+            + "    println(cow_get(e, 0));\n"
+            + "    if cow_is_shared(c) { println(1); } else { println(0); }\n"
+            + "    let f = cowf_new([1.5]);\n"
+            + "    if cowf_is_shared(f) { println(1); } else { println(0); }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "struct Box { data: [int]; }\n"
+            + "fn probe(b: Box) -> int { return refcount(b); }\n"
+            + "fn main() -> int { return probe(Box { data: [1] }); }\n",
+            "fn main() -> int { println(refcount(5)); return 0; }\n"
+        ],
+        [
+            "1\n",
+            "1\n",
+            "|COW|",
+            "refcount() needs an array",
+            "refcount() needs an array"
+        ],
+        "import \"cow.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let a: int = \"x\";\n"
+        + "    let b: int = true;\n"
+        + "    return a + b;\n"
+        + "}\n"
+        + "|MTSEP|import sys\n"
+        + "sys.path.insert(0, sys.argv[1])\n"
+        + "from forge_lang.diagnostics import collect_file_diagnostics\n"
+        + "_src, res = collect_file_diagnostics(sys.argv[2], all_sites=True)\n"
+        + "print(sorted(e.line for e in res['errors']))\n"
+        + "from forge_lang import dispatch as D\n"
+        + "stdlib = D._stdlib_dir()\n"
+        + "hidden = ['--stdlib-dir', stdlib] if stdlib else []\n"
+        + "print(D._hosted_argv(['check', 'x.fg']) == ['check'] + hidden + ['x.fg'])\n"
+        + "argv = D._hosted_argv(['run', 'x.fg', '--stdlib-dir', 'arg'])\n"
+        + "print(argv[:1 + len(hidden)] == ['run'] + hidden and argv[-3:] == ['x.fg', '--stdlib-dir', 'arg'])\n"
+        + "print(D._hosted_argv(['--version']) == ['--version'])\n"
+        + "print(repr(argv))\n");
+}
+
+fn main() -> int {
+    if test_gatefix_refcount_readonly_v1() { return 0; }
+    return 1;
+}

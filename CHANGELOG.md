@@ -8,6 +8,55 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe
+  threads-refcount/deep-recursion/gatefix-nested-calls/gatefix-refcount-readonly/loopproof-o3/hosted-stack-launcher/deep-readonly/needs-provide/generic-inc-fix/mut-inout
+  bespoke test files are now Qasida-only (batch 23):
+  10 more tests (threads_refcount_v1,
+  compile_file/cc, 5 threaded runs;
+  deep_recursion_v1, ordinary recursion and readable
+  stack overflow; gatefix_nested_calls_v1,
+  nested-1640 emit/run byte-identical,
+  hoist/tainted, fresh-scan probe;
+  gatefix_refcount_readonly_v1, OK/rejection cases
+  both compilers, diagnostics and argv probes;
+  loopproof_o3_v1, elision and soundness negatives,
+  hosted parity, INT64_MIN trap;
+  hosted_stack_launcher_v1, identity/argv probes,
+  launcher at 8 MB stack and Python agreement;
+  deep_readonly_v1, programs both compilers, 16
+  rejections with identical diagnostics;
+  needs_provide_v1, provider swap,
+  capability/propagation/escape failures, fmt;
+  generic_inc_fix_v1, demo, 6 OK cases, 3 ASan
+  cases, fmt; and mut_inout_v1, inout run/emit
+  byte-identical, guards, invalidation, 5
+  rejections) move from `tests/test_<name>.py`
+  (1,976 Python lines, deleted, no launcher) to
+  `tests/test_<name>.fg` data files (1,396 lines)
+  run by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`
+  gains `mt_run_bespoke23`, +675 lines). None of the
+  ten is named directly in CI. These are the next
+  safe files outside the files needing the external
+  big32 model unconditionally. Left from earlier
+  batches, not converted: tour_snippets,
+  wave2_steals, read_line, library_day_20261222,
+  errcode_v1, ai_formats_v1, tool_cache,
+  variadic_v1, extension_v1, operator_overload_v1,
+  blood_steals_v1, struct_embedding_v1,
+  top500_syntax, inline_asm_v1, tailcall_v1,
+  async_batch_v1, systems_batch_y_v1, runtime_c_v1,
+  crashdump_v1, stackusage_v1, user_tests_speed_v1,
+  noheap_freestanding_v1, counterexamples_v1 and
+  pin_v1 (failing Python originals); cow_v1 and
+  cow_isolation_mut_v1 are left for their
+  safety/refcount slice; perf_weak_sync_v1 is left
+  for its performance slice. 175 checks: the Python
+  originals all PASS at the base head, the converted
+  tests PASS run directly and through the selective
+  runner in 3 partitions (`ulimit -s 65536`). 65
+  `tests/test_*.py` files remain. Limits are in
+  `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 - `@derive(Cli)` now covers every field, and derive JSON
   decode accepts `\uXXXX` escapes: CLI flags previously
   covered primitive fields only (array/struct fields silently

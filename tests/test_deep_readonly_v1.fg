@@ -1,0 +1,175 @@
+// Deep readonly structs + mut exclusivity (safety slice).
+//
+// A plain struct parameter (and method self) whose type
+// transitively contains an array binds as `readonly Box`
+// inside the callee: field access deepens (`readonly [T]`,
+// `readonly Inner`), writes through the view reject, and the
+// view never coerces back to mutable (return/let laundering
+// rejects). `mut Box` is the explicit write-through escape
+// hatch and is exclusive at the call site: no other argument
+// or the receiver may come from the same root variable.
+// Heap-free structs bind plain (value copies are never
+// caller-visible). Both compilers must agree, byte-identical
+// diagnostics included.
+//
+// Converted from tests/test_deep_readonly_v1.py (199 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_deep_readonly_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_deep_readonly_v1() -> bool {
+    return mt_run_bespoke23(
+        "deep_readonly_v1", 6, "",
+        "struct Box { xs: [int]; n: int; }\n"
+        + "\n"
+        + "fn poke(mut b: Box) -> int {\n"
+        + "    b.xs[0] = 99;\n"
+        + "    return b.xs[0];\n"
+        + "}\n"
+        + "fn read_box(b: readonly Box) -> int {\n"
+        + "    return b.xs[0] + b.n;\n"
+        + "}\n"
+        + "fn read_plain(b: Box) -> int {\n"
+        + "    return b.xs[0] + b.n;\n"
+        + "}\n"
+        + "struct Point { x: int; y: int; }\n"
+        + "fn shifted(p: Point) -> Point {\n"
+        + "    let mut q: Point = p;\n"
+        + "    q.x = q.x + 1;\n"
+        + "    return q;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let mut b: Box = Box { xs: [1, 2], n: 10 };\n"
+        + "    println(read_box(b));\n"
+        + "    println(read_plain(b));\n"
+        + "    println(poke(b));\n"
+        + "    println(b.xs[0]);\n"
+        + "    let mut bs: [Box] = [Box { xs: [7], n: 0 }];\n"
+        + "    bs[0].xs[0] = 99;\n"
+        + "    println(bs[0].xs[0]);\n"
+        + "    let p: Point = Point { x: 1, y: 2 };\n"
+        + "    println(shifted(p).x);\n"
+        + "    println(p.x);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "11\n"
+        + "11\n"
+        + "99\n"
+        + "99\n"
+        + "99\n"
+        + "2\n"
+        + "1\n",
+        [
+            "struct field array write through plain param",
+            "struct field assign through plain param",
+            "method self interior write",
+            "return laundering plain param struct",
+            "let laundering plain param struct",
+            "array of structs plain param interior write",
+            "readonly Box written type write",
+            "readonly Box field assign",
+            "push through readonly struct field",
+            "exclusivity mut a, a",
+            "exclusivity mut a, mut a",
+            "exclusivity mut s, mut s.field",
+            "exclusivity mut s.field, s",
+            "generic identity cannot launder readonly struct",
+            "copy_arr of readonly struct array stays readonly",
+            "readonly scalar type rejected"
+        ],
+        [
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn f(b: Box) -> int { b.xs[0] = 99; return b.xs[0]; }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return f(b); }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn f(b: Box) -> int { let mut c: Box = b; c.n = 9; return c.n; }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return f(b); }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "impl Box { fn poke(self) -> int { self.xs[0] = 99; return self.xs[0]; } }\n"
+            + "fn main() -> int { let b: Box = Box { xs: [1], n: 0 }; return b.poke(); }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn f(b: Box) -> Box { return b; }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return f(b).xs[0]; }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn f(b: Box) -> int { let mut c: Box = b; return c.xs[0]; }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return f(b); }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn f(bs: [Box]) -> int { bs[0].xs[0] = 99; return bs[0].xs[0]; }\n"
+            + "fn main() -> int { let mut bs: [Box] = [Box { xs: [1], n: 0 }]; return f(bs); }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn f(b: readonly Box) -> int { b.xs[0] = 99; return b.xs[0]; }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return f(b); }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn f(b: readonly Box) -> int { b.n = 9; return b.n; }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return f(b); }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn f(b: Box) -> int { push(b.xs, 9); return len(b.xs); }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return f(b); }\n",
+            "fn g(mut a: [int], b: [int]) -> int { a[0] = 99; return b[0]; }\n"
+            + "fn main() -> int { let mut a: [int] = [1]; return g(a, a); }\n",
+            "fn g(mut a: [int], mut b: [int]) -> int { a[0] = 99; return b[0]; }\n"
+            + "fn main() -> int { let mut a: [int] = [1]; return g(a, a); }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn g(mut b: Box, mut xs: [int]) -> int { xs[0] = 99; return b.xs[0]; }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return g(b, b.xs); }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn g(mut xs: [int], b: Box) -> int { xs[0] = 99; return b.xs[0]; }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return g(b.xs, b); }\n",
+            "struct Box { xs: [int]; n: int; }\n"
+            + "fn id<T>(x: T) -> T { return x; }\n"
+            + "fn f(b: Box) -> Box { return id(b); }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1], n: 0 }; return f(b).xs[0]; }\n",
+            "import \"copy.fg\";\n"
+            + "struct Box { xs: [int]; n: int; }\n"
+            + "fn f(bs: [Box]) -> [Box] { return copy_arr(bs); }\n"
+            + "fn main() -> int { let mut bs: [Box] = [Box { xs: [1], n: 0 }]; return f(bs)[0].xs[0]; }\n",
+            "fn f(x: readonly int) -> int { return x; }\n"
+            + "fn main() -> int { return f(1); }\n"
+        ],
+        [
+            "cannot assign through a readonly view readonly [int]",
+            "initialised with readonly Box",
+            "cannot assign through a readonly view readonly [int]",
+            "return type is readonly Box",
+            "initialised with readonly Box",
+            "readonly",
+            "cannot assign through a readonly view readonly [int]",
+            "cannot assign through a readonly view readonly Box",
+            "cannot push to a readonly view readonly [int]",
+            "overlaps parameter 'b' in call to 'g'",
+            "overlaps parameter 'b' in call to 'g'",
+            "overlaps parameter 'xs' in call to 'g'",
+            "overlaps parameter 'b' in call to 'g'",
+            "readonly Box",
+            "readonly Box",
+            "readonly only applies to array, struct, tuple and enum types"
+        ],
+        "\n"
+        + "import \"provide.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let mut fs: MemFs = memfs_new();\n"
+        + "    fs = memfs_write(fs, \"a.txt\", \"hello\");\n"
+        + "    println(memfs_read(fs, \"a.txt\"));\n"
+        + "    println(memfs_count(fs));\n"
+        + "    let fs2: MemFs = memfs_write(fs, \"b.txt\", \"world\");\n"
+        + "    println(memfs_count(fs));\n"
+        + "    println(memfs_count(fs2));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|hello\n"
+        + "1\n"
+        + "1\n"
+        + "2\n");
+}
+
+fn main() -> int {
+    if test_deep_readonly_v1() { return 0; }
+    return 1;
+}

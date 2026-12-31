@@ -1,0 +1,208 @@
+// Mut parameters are true inout (beat-Blood safety3).
+//
+// `mut xs: [int]` passes the caller's place by address: push
+// (length and contents), field writes, and rebinding are all
+// caller-visible, through nested mut calls and field/index/tuple
+// places. A non-place argument binds to a temporary whose
+// write-back is discarded. Closures capture by value. Limits:
+// no `mut self`, no mut on extern/lambda/function values, and a
+// mut parameter cannot be moved (it is a borrowed place).
+//
+// Converted from tests/test_mut_inout_v1.py (235 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_mut_inout_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_mut_inout_v1() -> bool {
+    return mt_run_bespoke23(
+        "mut_inout_v1", 9, "",
+        "\n"
+        + "fn grow(mut xs: [int]) -> int { push(xs, 9); return len(xs); }\n"
+        + "fn inner(mut xs: [int]) -> int { push(xs, 8); return len(xs); }\n"
+        + "fn outer(mut ys: [int]) -> int { let r: int = inner(ys); push(ys, 7); return r; }\n"
+        + "struct Box { n: int; xs: [int]; }\n"
+        + "fn growbox(mut b: Box) -> int { b.n = 42; push(b.xs, 7); return len(b.xs); }\n"
+        + "fn rebind(mut xs: [int]) -> int { xs = [5, 6, 7, 8]; return len(xs); }\n"
+        + "fn rebindbox(mut b: Box) -> int { b = Box { n: 9, xs: [1, 1] }; return b.n; }\n"
+        + "fn shadow(mut xs: [int]) -> int { { let mut xs: [int] = [5]; push(xs, 6); println(len(xs)); } push(xs, 9); return len(xs); }\n"
+        + "fn gen<T>(mut xs: [T], v: T) -> int { push(xs, v); return len(xs); }\n"
+        + "struct Holder { xs: [int]; }\n"
+        + "impl Holder { fn add(h: Holder, mut ys: [int]) -> int { push(ys, h.xs[0]); return len(ys); } }\n"
+        + "trait Grow { fn add(mut xs: [int]) -> int; }\n"
+        + "struct Rect { w: int; }\n"
+        + "impl Grow for Rect {\n"
+        + "  fn add(r: Rect, mut xs: [int]) -> int { push(xs, r.w); return len(xs); }\n"
+        + "}\n"
+        + "fn make() -> opaque Grow { return Rect { w: 7 }; }\n"
+        + "fn tail(mut xs: [int]) -> int { return grow(xs); }\n"
+        + "fn cap(mut xs: [int]) -> int {\n"
+        + "  let f = fn() -> int { return len(xs); };\n"
+        + "  push(xs, 5);\n"
+        + "  return f();\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "  let mut a: [int] = [1, 2];\n"
+        + "  println(outer(a)); println(len(a)); println(a[2]); println(a[3]);\n"
+        + "  let mut b: Box = Box { n: 1, xs: [5] };\n"
+        + "  println(grow(b.xs)); println(len(b.xs));\n"
+        + "  let mut m: [[int]] = [[1], [2, 3]];\n"
+        + "  println(grow(m[0])); println(len(m[0])); println(m[0][1]);\n"
+        + "  let mut boxes: [Box] = [Box { n: 1, xs: [1] }];\n"
+        + "  println(growbox(boxes[0])); println(boxes[0].n); println(len(boxes[0].xs));\n"
+        + "  let mut t: (int, [int]) = (1, [2]);\n"
+        + "  println(grow(t.1)); println(len(t.1));\n"
+        + "  println(grow([1, 2, 3]));\n"
+        + "  println(rebind(a)); println(len(a)); println(a[0]);\n"
+        + "  println(rebindbox(b)); println(b.n); println(len(b.xs));\n"
+        + "  let mut c: [int] = [1];\n"
+        + "  println(shadow(c)); println(len(c));\n"
+        + "  let mut s: [str] = [\"x\"];\n"
+        + "  println(gen(s, \"y\")); println(len(s)); println(s[1]);\n"
+        + "  let mut h: Holder = Holder { xs: [4] };\n"
+        + "  let mut d: [int] = [1];\n"
+        + "  println(h.add(d)); println(len(d)); println(d[1]);\n"
+        + "  let mut e: [int] = [];\n"
+        + "  let mut i: int = 0;\n"
+        + "  while grow(e) < 3 { i = i + 1; }\n"
+        + "  println(len(e)); println(i);\n"
+        + "  let mut f: [int] = [1];\n"
+        + "  let alias: [int] = f;\n"
+        + "  println(grow(f)); println(len(f)); println(len(alias));\n"
+        + "  let o: opaque Grow = make();\n"
+        + "  let mut g: [int] = [1];\n"
+        + "  println(o.add(g)); println(len(g)); println(g[1]);\n"
+        + "  println(o.add([1, 2]));\n"
+        + "  println(tail(g)); println(len(g));\n"
+        + "  println(cap(g)); println(len(g));\n"
+        + "  return 0;\n"
+        + "}\n",
+        "3\n"
+        + "4\n"
+        + "8\n"
+        + "7\n"
+        + "2\n"
+        + "2\n"
+        + "2\n"
+        + "2\n"
+        + "9\n"
+        + "2\n"
+        + "42\n"
+        + "2\n"
+        + "2\n"
+        + "2\n"
+        + "4\n"
+        + "4\n"
+        + "4\n"
+        + "5\n"
+        + "9\n"
+        + "9\n"
+        + "2\n"
+        + "2\n"
+        + "2\n"
+        + "2\n"
+        + "2\n"
+        + "2\n"
+        + "y\n"
+        + "2\n"
+        + "2\n"
+        + "4\n"
+        + "3\n"
+        + "2\n"
+        + "2\n"
+        + "2\n"
+        + "1\n"
+        + "2\n"
+        + "2\n"
+        + "7\n"
+        + "3\n"
+        + "3\n"
+        + "3\n"
+        + "3\n"
+        + "4\n",
+        [
+            "guard\tprovide mut writers",
+            "guard\tmut array loop guard",
+            "loopproof\tlength fact",
+            "reject\tmut on extern function",
+            "reject\tmut on lambda",
+            "reject\tmut function used as value",
+            "reject\tmove through mut parameter",
+            "reject\tmove field of mut parameter"
+        ],
+        [
+            "import \"provide.fg\";\n"
+            + "fn main() -> int {\n"
+            + "  let mut fs: MemFs = memfs_new();\n"
+            + "  fs = memfs_write(fs, \"a.txt\", \"hello\");\n"
+            + "  println(memfs_read(fs, \"a.txt\"));\n"
+            + "  println(memfs_count(fs));\n"
+            + "  let fs2: MemFs = memfs_write(fs, \"b.txt\", \"world\");\n"
+            + "  println(memfs_count(fs));\n"
+            + "  println(memfs_count(fs2));\n"
+            + "  return 0;\n"
+            + "}\n",
+            "struct Box { n: int; }\n"
+            + "fn sum(mut xs: [Box], lim: int) -> int {\n"
+            + "  let mut s: int = 0;\n"
+            + "  let mut i: int = 0;\n"
+            + "  while i < lim { s = s + xs[i].n; i = i + 1; }\n"
+            + "  return s;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "  let mut a: [Box] = [Box { n: 1 }, Box { n: 2 }, Box { n: 3 }];\n"
+            + "  println(sum(a, 3));\n"
+            + "  return 0;\n"
+            + "}\n",
+            "\n"
+            + "fn shrink(mut xs: [int]) -> int { xs = []; return 0; }\n"
+            + "fn main() -> int {\n"
+            + "  let mut a: [int] = [1, 2, 3];\n"
+            + "  let mut i: int = 0;\n"
+            + "  while i < 3 {\n"
+            + "    println(shrink(a));\n"
+            + "    println(a[i]);\n"
+            + "    i = i + 1;\n"
+            + "  }\n"
+            + "  return 0;\n"
+            + "}\n",
+            "extern fn ext(mut xs: [int]) -> int;\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn main() -> int {\n"
+            + "  let f = fn(mut xs: [int]) -> int { return len(xs); };\n"
+            + "  return 0;\n"
+            + "}\n",
+            "fn grow(mut xs: [int]) -> int { push(xs, 9); return len(xs); }\n"
+            + "fn main() -> int { let f = grow; return 0; }\n",
+            "fn f(mut xs: [int]) -> int { let ys = move(xs); return len(ys); }\n"
+            + "fn main() -> int { let mut a: [int] = [1]; return f(a); }\n",
+            "struct Box { xs: [int]; }\n"
+            + "fn f(mut b: Box) -> int { let ys = move(b.xs); return len(ys); }\n"
+            + "fn main() -> int { let mut b: Box = Box { xs: [1] }; return f(b); }\n"
+        ],
+        [
+            "hello\n"
+            + "1\n"
+            + "1\n"
+            + "2\n",
+            "6\n",
+            "",
+            "mut parameter is not supported on extern function 'ext'",
+            "mut parameter is not supported on a lambda",
+            "with a mut parameter cannot be used as a value",
+            "cannot move mut parameter 'xs'",
+            "cannot move mut parameter 'b'"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_mut_inout_v1() { return 0; }
+    return 1;
+}

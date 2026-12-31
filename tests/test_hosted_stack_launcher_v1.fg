@@ -1,0 +1,119 @@
+// Hosted-compiler stack raise parity (validation-kit segfaults).
+//
+// Root cause (27 Dec 2026): the hosted compiler's recursive checker
+// frames need more than the default 8 MB main-thread stack on
+// ordinary programs — e.g. an operator expression inside a loop
+// nested in a block inside a loop, bubble sort, a sieve. At 8 MB
+// the hosted binary segfaults (exit 139, no diagnostic); at 16 MB
+// the same programs pass. The repo shim (forge.py) raised
+// RLIMIT_STACK to 64 MB before exec'ing the hosted binary, but the
+// installed entry point (forge_lang/launcher.py, the pip `qasida`
+// command) did not, so pip users crashed on programs the repo shim
+// compiled fine. The raise now lives once in forge_lang/dispatch.py
+// and both entry points use it.
+//
+// This test pins:
+//   1. Both entry points share the same _raise_hosted_stack /
+//      _hosted_argv function objects (no second copy to drift).
+//   2. _hosted_argv inserts the hidden --stdlib-dir flag right
+//      after every core subcommand (intentional: cross-platform
+//      stdlib resolution for the hosted binary, which has no
+//      getenv and off Linux no /proc/self/exe -- dispatch.py
+//      _stdlib_dir, pinned end to end by test_stdlib_dir_v1.py),
+//      and --orig-stack-kb only for `run` and only when a raise
+//      actually happened. Neither flag may reach program args.
+//   3. End to end: under an 8 MB soft stack limit (hard limit left
+//      alone, like a normal shell), the launcher entry point runs
+//      the three validation-kit repros and minimal variants to the
+//      expected output. Before the fix these exited 139.
+//   4. The Python compiler agrees on the same programs.
+//
+// Hermetic except for the hosted binary already in the repo and
+// /tmp/qasida_cache (cleared per case so a cache hit cannot mask a
+// crash). Run: python3 tests/test_hosted_stack_launcher_v1.fg
+//
+// Converted from tests/test_hosted_stack_launcher_v1.py (211 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_hosted_stack_launcher_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_hosted_stack_launcher_v1() -> bool {
+    return mt_run_bespoke23(
+        "hosted_stack_launcher_v1", 5, "",
+        "",
+        "",
+        [
+            "variant\taccum_nested.fg",
+            "case\thosted_computed_index_assign.fg",
+            "case\thosted_nested_range_bound.fg",
+            "case\thosted_sieve_flags.fg",
+            "variant\top_expr_nested.fg"
+        ],
+        [
+            "fn main() -> int {\n"
+            + "    let mut s: int = 0;\n"
+            + "    for p in range(3) {\n"
+            + "        if p >= 0 {\n"
+            + "            for m in range(4) {\n"
+            + "                s = s + 1;\n"
+            + "            }\n"
+            + "        }\n"
+            + "    }\n"
+            + "    println(s);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "",
+            "",
+            "",
+            "fn main() -> int {\n"
+            + "    for p in range(2) {\n"
+            + "        {\n"
+            + "            for m in range(2) {\n"
+            + "                println(1 + 2);\n"
+            + "            }\n"
+            + "        }\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n"
+        ],
+        [
+            "12",
+            "2 8",
+            "7 19 42",
+            "15",
+            "3\n"
+            + "3\n"
+            + "3\n"
+            + "3"
+        ],
+        "import sys, os, importlib.util\n"
+        + "sys.path.insert(0, sys.argv[1])\n"
+        + "from forge_lang import dispatch as D\n"
+        + "from forge_lang import launcher as L\n"
+        + "spec = importlib.util.spec_from_file_location('forge_shim', os.path.join(sys.argv[1], 'forge.py'))\n"
+        + "forge = importlib.util.module_from_spec(spec)\n"
+        + "spec.loader.exec_module(forge)\n"
+        + "print(forge._hosted_argv is D._hosted_argv)\n"
+        + "print(L._hosted_argv is D._hosted_argv)\n"
+        + "print(callable(D._raise_hosted_stack))\n"
+        + "for path in ('forge.py', os.path.join('forge_lang', 'launcher.py')):\n"
+        + "    print('def _raise_hosted_stack' not in open(os.path.join(sys.argv[1], path), encoding='utf-8').read())\n"
+        + "stdlib = D._stdlib_dir()\n"
+        + "hidden = ['--stdlib-dir', stdlib] if stdlib else []\n"
+        + "print(D._hosted_argv(['check', 'x.fg']) == ['check'] + hidden + ['x.fg'])\n"
+        + "argv = D._hosted_argv(['run', 'x.fg', 'arg'])\n"
+        + "rest = argv[1 + len(hidden):]\n"
+        + "print(argv[:1 + len(hidden)] == ['run'] + hidden and (rest == ['x.fg', 'arg'] or (len(rest) == 4 and rest[0] == '--orig-stack-kb' and rest[1].isdigit() and rest[2:] == ['x.fg', 'arg'])))\n");
+}
+
+fn main() -> int {
+    if test_hosted_stack_launcher_v1() { return 0; }
+    return 1;
+}

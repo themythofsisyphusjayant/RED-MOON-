@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-22)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-23)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -2392,6 +2392,103 @@ files as written; case programs and fmt copies live
 in the scratch directory under tests/ where the
 originals used temp directories; chelp_fix programs
 still write their /tmp/chelp_*.bin files as written.
+
+## Batch 23
+
+The next safe
+threads-refcount/deep-recursion/gatefix-nested-calls/gatefix-refcount-readonly/loopproof-o3/hosted-stack-launcher/deep-readonly/needs-provide/generic-inc-fix/mut-inout
+bespoke test files are now Qasida-only: 10 more test
+files (1,976 Python lines) are deleted and replaced
+by `tests/test_<name>.fg` files (1,396 lines of
+data), run by the shared harness. No Python launcher
+remains for these tests, and no selective-runner
+change was needed (the harness is already a core
+file, so extending it invalidates cached selective
+passes as intended). 65 `tests/test_*.py` files
+remain.
+
+Converted: threads_refcount_v1 (Python-compiler
+compile_file, cc build, 5 threaded weak-upgrade
+runs, multiset output); deep_recursion_v1 (ordinary
+recursion, 16 MB-stack overflow readable failure,
+QASIDA_NO_BIN_CACHE=1, 180/60-second timeouts);
+gatefix_nested_calls_v1 (nested-1640 emit/run both
+compilers byte-identical, freshness hoist/tainted,
+in-process fresh-scan linearity probe, 20-second
+timeouts, QASIDA_COMPILER scrubbed);
+gatefix_refcount_readonly_v1 (3 OK and 2 rejection
+cases on hosted binary and Python compiler,
+diagnostics multi-error probe, dispatch hidden-flag
+argv probes, 180-second timeouts); loopproof_o3_v1
+(positive elision,
+overflow/index-assign/alias/percent soundness
+negatives with runtime traps, hosted parity,
+INT64_MIN/-1 trap both compilers);
+hosted_stack_launcher_v1 (shared
+dispatch/launcher/forge identity and argv probes, 3
+validation repros and 2 variants through the
+launcher at an 8 MB stack limit and the Python
+compiler, 120-second timeouts, /tmp/qasida_cache
+cleared per launcher case); deep_readonly_v1
+(deep-readonly and provide programs both compilers
+from a scratch cwd, 16 rejection cases with
+byte-identical diagnostics); needs_provide_v1
+(fake/real provider swap, capability and propagation
+failures, 4 escape rejections, fmt keeps
+needs/provide, hosted stale-binary SKIP preserved,
+QASIDA_COMPILER scrubbed); generic_inc_fix_v1 (demo
+both compilers, 6 OK cases, 3 ASan leak cases both
+compilers, fmt on the demo); and mut_inout_v1 (inout
+program run/emit byte-identical, provide mut writers
+and mut loop guard, length-fact invalidation, 5
+rejection cases). None of the ten is named directly
+in `.github/workflows/ci.yml`. These are the next
+safe files outside the files needing the external
+big32 model unconditionally. Left from earlier
+batches, not converted: tour_snippets, wave2_steals,
+read_line, library_day_20261222, errcode_v1,
+ai_formats_v1, tool_cache, variadic_v1,
+extension_v1, operator_overload_v1, blood_steals_v1,
+struct_embedding_v1, top500_syntax, inline_asm_v1,
+tailcall_v1, async_batch_v1, systems_batch_y_v1,
+runtime_c_v1, crashdump_v1, stackusage_v1,
+user_tests_speed_v1, noheap_freestanding_v1,
+counterexamples_v1 and pin_v1 (failing Python
+originals); cow_v1 and cow_isolation_mut_v1 are left
+for their safety/refcount slice; perf_weak_sync_v1
+is left for its performance slice.
+
+The harness gains `mt_run_bespoke23` (+675 lines
+with its helpers), one mode per file shape,
+preserving each file's checks as written rather than
+strengthening them to a common template. In-process
+Python probes (compile_file, the fresh scan,
+diagnostics, dispatch argv, launcher identity) run
+as small Python snippets carrying the original code,
+with their results checked in Qasida under the
+original check names and order. Check names, order,
+compiler modes, timeouts, environment scrubbing,
+failure counts, and the final PASS / ALL PASS /
+FAILED lines match the originals.
+
+175 checks across the batch. Verified: the Python
+originals all PASS at the base head, all 10
+converted tests PASS run directly as programs, and
+all 10 PASS through the selective runner (3
+partitions, separate caches, `ulimit -s 65536` for
+the hosted compiler's recursion).
+
+Batch 23 limits, beyond the shared limits below:
+loopproof_o3_v1 assertion failures print a FAIL line
+instead of a Python traceback (the same conditions
+are checked); case programs live in the scratch
+directory under tests/ where the originals used temp
+directories; hosted_stack_launcher_v1 still clears
+/tmp/qasida_cache per launcher case as written, and
+its 8 MB limit is set with `ulimit -s 8192` in the
+child shell instead of a preexec rlimit;
+gatefix_nested_calls_v1 detail timing is reported in
+tenths of a second.
 
 ## Limits
 

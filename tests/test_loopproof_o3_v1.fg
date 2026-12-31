@@ -1,0 +1,141 @@
+// Tests for O3 array-element magnitude tracking & bounded-loop additive
+// accumulator overflow elision in forge_lang/loopproof.py.
+//
+// Checks both:
+//   - Positive elision (forge_add / forge_mul dropped in safe mode when proven)
+//   - Soundness negatives (checks MUST remain when overflow, aliasing,
+//     IndexAssign mutation, or unproven % dividends exist)
+//
+// Converted from tests/test_loopproof_o3_v1.py (212 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_loopproof_o3_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_loopproof_o3_v1() -> bool {
+    return mt_run_bespoke23(
+        "loopproof_o3_v1", 4, "",
+        "",
+        "",
+        [
+            "pos_src",
+            "ovf_src",
+            "idx_mut_src",
+            "alias_src",
+            "pct_src",
+            "min_div_src"
+        ],
+        [
+            "fn main() -> int {\n"
+            + "    let mut xs: [int] = [];\n"
+            + "    let mut x: int = 42;\n"
+            + "    let mut i: int = 0;\n"
+            + "    while i < 100 {\n"
+            + "        x = (x * 1103515245 + 12345) % 2147483647;\n"
+            + "        push(xs, x);\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    let mut total: int = 0;\n"
+            + "    i = 0;\n"
+            + "    while i < 100 {\n"
+            + "        total = total + xs[i] * 3 + xs[i] % 7;\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    println(total);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let mut xs: [int] = [];\n"
+            + "    let mut i: int = 0;\n"
+            + "    while i < 10 {\n"
+            + "        push(xs, 900000000000000000);\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    let mut total: int = 0;\n"
+            + "    i = 0;\n"
+            + "    while i < 11 {\n"
+            + "        total = total + xs[i];\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    println(total);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let mut xs: [int] = [];\n"
+            + "    let mut i: int = 0;\n"
+            + "    while i < 4 {\n"
+            + "        push(xs, 1);\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    xs[0] = 9000000000000000000;\n"
+            + "    let mut total: int = 0;\n"
+            + "    i = 0;\n"
+            + "    while i < 4 {\n"
+            + "        total = total + xs[i] * 10;\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    println(total);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn bump(a: [int]) -> int { return len(a); }\n"
+            + "fn main() -> int {\n"
+            + "    let mut xs: [int] = [];\n"
+            + "    let mut i: int = 0;\n"
+            + "    while i < 4 {\n"
+            + "        push(xs, 5);\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    let _n: int = bump(xs);\n"
+            + "    let mut total: int = 0;\n"
+            + "    i = 0;\n"
+            + "    while i < 4 {\n"
+            + "        total = total + xs[i];\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    println(total);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let mut xs: [int] = [];\n"
+            + "    let mut i: int = 0;\n"
+            + "    while i < 4 {\n"
+            + "        push(xs, 11);\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    let mut total: int = 0;\n"
+            + "    i = 0;\n"
+            + "    while i < 4 {\n"
+            + "        total = total + (xs[i] * 900000000000000000) % 7;\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    println(total);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    let a: int = -9223372036854775807 - 1;\n"
+            + "    let b: int = -1;\n"
+            + "    println(a / b);\n"
+            + "    return 0;\n"
+            + "}\n"
+        ],
+        [
+            "total = ((total + (__lp_data_0[i] * 3LL)) + (__lp_data_0[i] % 7LL));",
+            "forge_add_loc(total",
+            "forge_add_loc(total",
+            "forge_add_loc(total",
+            "",
+            ""
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_loopproof_o3_v1() { return 0; }
+    return 1;
+}

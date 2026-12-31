@@ -1,0 +1,78 @@
+// Threaded refcount smoke test (audit item A): array refcount
+// inc/dec and weak-table ops must be race-free under spawn/scope
+// multithreading. Builds a Qasida program that shares one [int] array
+// across 4 spawned workers (each upgrading a weak ref to it 300
+// times — every upgrade incs the shared refcount) and runs it 5
+// times, asserting the output is correct every time.
+// (spawn takes 0 or 1 int argument, so the weak id — an int — is how
+// the array reaches the workers; the array itself stays in main.)
+//
+// NOTE: ThreadSanitizer does NOT run in this VM (even a minimal
+// TSan C program aborts with "unexpected memory mapping"), and
+// valgrind is not installed, so no race detector is available here.
+// The rigorous check is the C-level churn test in
+// tests/test_runtime_c_v1.py (8 threads x 20k inc/dec pairs on one
+// refcount, asserting the final count is exactly 1 — with non-atomic
+// inc/dec, lost updates make that fail); this test is the Qasida-level
+// concurrency smoke test on top of it.
+//
+// Builds with the PYTHON compiler (compile_file): the shipped hosted
+// binary predates the fix and gets the new runtime only when it is
+// rebuilt, so the hosted path is covered by the rebuild, not here.
+//
+// Run: python3 tests/test_threads_refcount_v1.fg
+//
+// Converted from tests/test_threads_refcount_v1.py (110 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_threads_refcount_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_threads_refcount_v1() -> bool {
+    return mt_run_bespoke23(
+        "threads_refcount_v1", 0, "",
+        "fn weak_worker(w: int) {\n"
+        + "    let mut i = 0;\n"
+        + "    let mut s = 0;\n"
+        + "    while i < 300 {\n"
+        + "        let up = weak_upgrade(w);\n"
+        + "        if up.0 {\n"
+        + "            s = s + up.1[0];\n"
+        + "        }\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    println(s);\n"
+        + "}\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    let mut a = [1, 2, 3, 4];\n"
+        + "    let w = weak_new(a);\n"
+        + "    scope {\n"
+        + "        spawn weak_worker(w);\n"
+        + "        spawn weak_worker(w);\n"
+        + "        spawn weak_worker(w);\n"
+        + "        spawn weak_worker(w);\n"
+        + "    }\n"
+        + "    println(a[0]);\n"
+        + "    println(len(a));\n"
+        + "    let up = weak_upgrade(w);\n"
+        + "    println(up.0);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_threads_refcount_v1() { return 0; }
+    return 1;
+}

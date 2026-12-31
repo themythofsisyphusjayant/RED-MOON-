@@ -1,0 +1,51 @@
+// Deep recursion fails readably (external review, 28 Dec 2026).
+//
+// Was: silent SIGSEGV (exit 139). Now: SIGSEGV handler on an
+// alternate stack prints 'stack overflow (recursion too deep)'
+// and exits 1. Ordinary recursion must keep working.
+//
+// The entry thread stack is 1 GB (30 Dec 2026, fuzz seed 189),
+// so depth alone no longer reaches overflow at any practical
+// recursion count (100M deep returns normally). The overflow
+// case therefore builds the emitted C with the documented
+// -DFORGE_MAIN_STACK_BYTES override at 16 MB and recurses 10M
+// deep into it: same handler, same readable failure.
+//
+// Converted from tests/test_deep_recursion_v1.py (102 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_deep_recursion_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_deep_recursion_v1() -> bool {
+    return mt_run_bespoke23(
+        "deep_recursion_v1", 1, "",
+        "",
+        "",
+        [
+            "ordinary",
+            "deep"
+        ],
+        [
+            "fn f(n: int) -> int { if n == 0 { return 0; } return f(n - 1) + 1; }\n"
+            + "fn main() -> int { println(f(1000)); return 0; }\n",
+            "fn f(n: int) -> int { if n == 0 { return 0; } return f(n - 1) + 1; }\n"
+            + "fn main() -> int { println(f(10000000)); return 0; }\n"
+        ],
+        [
+            "1000",
+            "stack overflow"
+        ],
+        "");
+}
+
+fn main() -> int {
+    if test_deep_recursion_v1() { return 0; }
+    return 1;
+}
