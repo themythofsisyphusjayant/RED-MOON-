@@ -433,6 +433,10 @@ flowchart TD
 
 Qasida is production-oriented, not a finished Rust/Go/Mojo rival. The public registry is live at https://themythofsisyphusjayant.github.io/RED-MOON-/registry-static/ (read-only static host; publishing is via git). It still has no fluent text generation, no big32 float division / ordered comparisons / printing / casts, and no PNG/JPEG loading. The playground's end-to-end run in a real browser is not yet verified here. The Step-6 emitted-C cache can serve stale C across compiler rebuilds — clear `/tmp/qasida_cache/` after a rebuild. The compile-speed regression on the largest file, and the Python compiler currently beating the hosted binary on large emits, are open and under investigation. The lifetime-allocator slice has not landed: the kernel builds to 4,319 words but the Python big32 model has 4,096 words of instruction memory. Full details — what is done, what is not, and what is next — live in [CHANGELOG.md](CHANGELOG.md) and `SPEC_V2.md`, not hidden.
 
+## Dedication
+
+*For Kavya — to whom this qasida, this ode, is dedicated.*
+
 ## Links
 
 - **PyPI:** [pypi.org/project/qasida](https://pypi.org/project/qasida/) — `pip install qasida`
