@@ -8,6 +8,65 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The next safe
+  perf4-intern-refcmp/concurrency-atomic-channel/interop/typed-workers/assurance/leak-followups/capabilities/generators
+  bespoke test files are now Qasida-only (batch 25):
+  8 more tests (perf4_intern_refcmp_v1, Python-only
+  OK/trap cases, emit fragments, ASan probe;
+  concurrency_atomic_channel_v1,
+  counter/channel/det-gate exact runs, traps,
+  rejections, ASan/TSan; interop_v1, every generated
+  shim built and run, demos both compilers, ASan FFI
+  demo; typed_workers_v1, typed workers/channels
+  exact runs, traps, 12 rejections, backend
+  rejection, ASan/TSan; assurance_v1,
+  demo/dump/import-isolation/generator/erasure/fast-mode
+  checks both compilers, 28 rejections, fmt, cache
+  probe, stdlib adoption; leak_followups_v1, 20
+  probes and 4 rejections both compilers, torture
+  program, ASan leak section; capabilities_v1,
+  demo/dump/import-isolation/generator/erasure/fast-mode
+  checks both compilers, 30 rejections, fmt, cache
+  probe, stdlib adoption; and generators_v1, 9 OK
+  and 17 error cases both compilers, backend
+  rejections, fmt) move from `tests/test_<name>.py`
+  (4,557 Python lines, deleted, no launcher) to
+  `tests/test_<name>.fg` data files (3,456 lines)
+  run by the shared Qasida harness
+  (`forge_lang/tools_qasida/migtest_harness.fg`
+  gains `mt_run_bespoke25`, +1,085 lines). None of
+  the eight is named directly in CI. Left from
+  earlier batches, not converted: tour_snippets,
+  wave2_steals, read_line, library_day_20261222,
+  errcode_v1, ai_formats_v1, tool_cache,
+  variadic_v1, extension_v1, operator_overload_v1,
+  blood_steals_v1, struct_embedding_v1,
+  top500_syntax, inline_asm_v1, tailcall_v1,
+  async_batch_v1, systems_batch_y_v1, runtime_c_v1,
+  crashdump_v1, stackusage_v1, user_tests_speed_v1,
+  noheap_freestanding_v1, counterexamples_v1 and
+  pin_v1 (failing Python originals); cow_v1 and
+  cow_isolation_mut_v1 are left for their
+  safety/refcount slice; perf_weak_sync_v1 is left
+  for its performance slice; gpu_matmul_v1 is left
+  for its heavy GPU slice. comptime_if_v1 is left
+  with the files needing the external big32 model
+  unconditionally. The smaller sync_steal_v1,
+  capability_diff_v1, sandbox_v1, hosted_stack_v1,
+  loopproof_negative_v1, untrusted_v1, effects_v1
+  and fences_v1 are named directly in
+  .github/workflows/ci.yml, so converting them needs
+  a ci.yml change in the same slice. 451 checks: the
+  Python originals all PASS at the base head and the
+  converted tests PASS run directly there; through
+  the selective runner in 3 partitions (`ulimit -s
+  65536`) 6 of 8 PASS on the rebased head, with
+  assurance_v1 and capabilities_v1 each failing only
+  the demo emit hosted-vs-python parity check that
+  the Python originals also fail there (native.h
+  REG_RSP fallback not yet in the shipped hosted
+  binary). 48 `tests/test_*.py` files remain. Limits
+  are in `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 - Refinement types are typechecker-integrated in both
   compilers: `type Month = int where self >= 1 && self <= 12;`
   is real syntax (previously the declaration did not parse and

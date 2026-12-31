@@ -1,0 +1,572 @@
+// Capability effects v1: clock/console/file/machine/net/process.
+//
+// Every function has an inferred capability set — the union
+// over its direct builtins and its callees — computed by the
+// effect walker's fixpoint (recursion included). Unknown
+// callee shapes (extern, indirect through a plain fn type,
+// try_call of an undeclared function, unknown-receiver
+// method) widen to all six, never silently capability-free
+// (an indirect call through a capability-row fn type joins
+// exactly that row: test_capability_row_v1.py);
+// spawn joins process plus the spawned function's set. A
+// declared `capabilities <set>` clause, or a file
+// `capabilities <set>;` default holding every top-level
+// non-extern function defined in that file (own clause
+// replaces it, `capabilities partial` opts out), narrower
+// than the inferred set is a checker error naming the first
+// missing capability and a witness chain to the builtin that
+// exercises it. `total` implies the empty set; `never_panics`
+// constrains panics, not capabilities; declared `unconfined`
+// imposes no ceiling. Methods, externs, closures and
+// generator functions are exempt from declarations (the v1
+// scope) but inferred and dumped. Defaults never leak across
+// imports. --dump-capabilities shows the inferred set plus
+// the governing ceiling.
+//
+// Both compilers must agree byte-identically on dump output,
+// emitted C and rejection messages. Exits 0 only if every
+// check passes.
+//
+// Converted from tests/test_capabilities_v1.py (710 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_capabilities_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_capabilities_v1() -> bool {
+    return mt_run_bespoke25(
+        "capabilities_v1", 4, "examples/capabilities_demo.fg\t--dump-capabilities\tprint capability sets to stderr\tgenerator summaries inferred-only\tfn gen: [] (inferred)\tfn gen_next: [] (inferred)\tfast check rejects IO main under none\tfalls under the file capabilities default []\tfmt puts directives first (effect, capabilities, assurance), canonical list, idempotent\tcapabilities none;\n\tfalls under the file capabilities default []\tfn main: [console] (file-default [console])\n\tfast mode: checker still enforces the ceiling\tcapabilities console;\n",
+        "fn clamp: [] (file-default [])\n"
+        + "fn greet: [console] (declared [console])\n"
+        + "fn load: [file] (declared [file])\n"
+        + "fn main: [console] (opt-out)\n",
+        "hello world\n"
+        + "10\n",
+        [
+            "dump\tscope dump\tscope.fg",
+            "dump\trecursion/spawn dump\trecurse.fg",
+            "dump\tladder dump\tladder.fg",
+            "dump\tproved dump\tproved.fg",
+            "error\tdeclared narrower, direct builtin",
+            "error\tdeclared narrower, witness chain through callees",
+            "error\tfile default narrower, IO main",
+            "error\textern call widens to all",
+            "error\tindirect call widens to all",
+            "error\ttry_call widens to all",
+            "error\tspawn without process",
+            "error\tspawn joins spawned set",
+            "error\tproved without effect promise, capabilities do not substitute",
+            "error\tduplicate directive",
+            "error\tdirective after a declaration",
+            "error\tunknown directive capability",
+            "error\tpartial as directive",
+            "error\tpartial with no file default",
+            "error\tunknown clause capability",
+            "error\tduplicate capability in clause",
+            "error\tnone combined with others",
+            "error\tpartial combined with others",
+            "error\ttrailing comma",
+            "error\tduplicate clause",
+            "error\teffect after capabilities (clause order)",
+            "error\tcapabilities after assurance (clause order)",
+            "error\tclause on a method",
+            "error\tclause on an extern",
+            "error\tpartial clause on a lambda",
+            "error\tclause on a nested function",
+            "error\tclause on a trait method",
+            "error\tclause on a generator",
+            "error\tpartial on a generator",
+            "error\tdirective without semicolon keeps placement error"
+        ],
+        [
+            "capabilities none;\n"
+            + "\n"
+            + "extern fn puts(s: str) -> int;\n"
+            + "fn ident<T>(x: T) -> T {\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn clamp(x: int) -> int\n"
+            + "    capabilities file\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn raw(xs: [int], i: int) -> int\n"
+            + "    capabilities partial\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "struct Counter { v: int }\n"
+            + "impl Counter {\n"
+            + "    fn show(c: Counter) -> int {\n"
+            + "        println(c.v);\n"
+            + "        return c.v;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    capabilities partial\n"
+            + "{\n"
+            + "    println(clamp(ident(3)));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn ping(n: int) -> int {\n"
+            + "    if n <= 0 {\n"
+            + "        println(n);\n"
+            + "        return 0;\n"
+            + "    }\n"
+            + "    return pong(n - 1);\n"
+            + "}\n"
+            + "fn pong(n: int) -> int {\n"
+            + "    return ping(n - 1);\n"
+            + "}\n"
+            + "fn worker(n: int) {\n"
+            + "    println(n);\n"
+            + "}\n"
+            + "fn spawner() -> int\n"
+            + "    capabilities console, process\n"
+            + "{\n"
+            + "    spawn worker(1);\n"
+            + "    return ping(2);\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    println(spawner());\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn pure(x: int) -> int\n"
+            + "    effect total\n"
+            + "    capabilities file\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn greet(name: str)\n"
+            + "    effect never_panics\n"
+            + "    capabilities console\n"
+            + "{\n"
+            + "    println(\"hello\", name);\n"
+            + "}\n"
+            + "fn raw(xs: [int], i: int) -> int\n"
+            + "    effect unconfined\n"
+            + "    capabilities none\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    greet(\"world\");\n"
+            + "    println(pure(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn at(xs: [int], i: int) -> int\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "    ensures result == xs[i]\n"
+            + "    effect total\n"
+            + "    capabilities none\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let xs: [int] = [10, 20, 30];\n"
+            + "    if 1 < len(xs) {\n"
+            + "        println(at(xs, 1));\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn f(path: str) -> str\n"
+            + "    capabilities console\n"
+            + "{\n"
+            + "    return read_file(path);\n"
+            + "}\n"
+            + "fn main() -> int { println(f(\"x\")); return 0; }\n",
+            "fn load(path: str) -> str {\n"
+            + "    return read_file(path);\n"
+            + "}\n"
+            + "fn mid(path: str) -> str {\n"
+            + "    return load(path);\n"
+            + "}\n"
+            + "fn f(path: str) -> str\n"
+            + "    capabilities console\n"
+            + "{\n"
+            + "    return mid(path);\n"
+            + "}\n"
+            + "fn main() -> int { println(f(\"x\")); return 0; }\n",
+            "capabilities none;\n"
+            + "fn main() -> int {\n"
+            + "    println(1);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "extern fn puts(s: str) -> int;\n"
+            + "fn f() -> int\n"
+            + "    capabilities none\n"
+            + "{\n"
+            + "    return puts(\"x\");\n"
+            + "}\n"
+            + "fn main() -> int { return f(); }\n",
+            "fn f(g: fn(int) -> int, x: int) -> int\n"
+            + "    capabilities none\n"
+            + "{\n"
+            + "    return g(x);\n"
+            + "}\n"
+            + "fn inc(x: int) -> int { return x + 1; }\n"
+            + "fn main() -> int { println(f(inc, 1)); return 0; }\n",
+            "import \"result.fg\";\n"
+            + "import \"aba.fg\";\n"
+            + "fn f() -> int\n"
+            + "    capabilities console\n"
+            + "{\n"
+            + "    let r: Result<int, str> = try_call(aba_digit, \"a\");\n"
+            + "    println(r.ok);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int { return f(); }\n",
+            "fn worker(n: int) {\n"
+            + "    println(n);\n"
+            + "}\n"
+            + "fn spawner() -> int\n"
+            + "    capabilities console\n"
+            + "{\n"
+            + "    spawn worker(1);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int { return spawner(); }\n",
+            "fn worker(n: int) {\n"
+            + "    println(n);\n"
+            + "}\n"
+            + "fn spawner() -> int\n"
+            + "    capabilities process\n"
+            + "{\n"
+            + "    spawn worker(1);\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "fn main() -> int { return spawner(); }\n",
+            "fn at(xs: [int], i: int) -> int\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "    ensures result == xs[i]\n"
+            + "    capabilities none\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let xs: [int] = [1, 2];\n"
+            + "    if 1 < len(xs) { println(at(xs, 1)); }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "capabilities none;\n"
+            + "capabilities console;\n"
+            + "fn main() -> int\n"
+            + "    capabilities partial\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn f(x: int) -> int { return x; }\n"
+            + "capabilities none;\n"
+            + "fn main() -> int\n"
+            + "    capabilities partial\n"
+            + "{\n"
+            + "    return f(1);\n"
+            + "}\n",
+            "capabilities env;\n"
+            + "fn main() -> int { return 0; }\n",
+            "capabilities partial;\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f(x: int) -> int\n"
+            + "    capabilities partial\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    capabilities random\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    capabilities file, file\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    capabilities none, file\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "capabilities none;\n"
+            + "fn f(x: int) -> int\n"
+            + "    capabilities partial, file\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    capabilities partial\n"
+            + "{\n"
+            + "    return f(1);\n"
+            + "}\n",
+            "fn f(x: int) -> int\n"
+            + "    capabilities file,\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    capabilities none\n"
+            + "    capabilities console\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    capabilities none\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    assurance checked\n"
+            + "    capabilities none\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "struct S { v: int }\n"
+            + "impl S {\n"
+            + "    fn get(s: S) -> int\n"
+            + "        capabilities none\n"
+            + "    {\n"
+            + "        return s.v;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "extern fn puts(s: str) -> int\n"
+            + "    capabilities none;\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn main() -> int {\n"
+            + "    let f = fn(x: int) -> int capabilities partial { return x; };\n"
+            + "    println(f(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    fn helper(x: int) -> int\n"
+            + "        capabilities none\n"
+            + "    {\n"
+            + "        return x;\n"
+            + "    }\n"
+            + "    println(helper(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "trait T {\n"
+            + "    fn get(x: int) -> int capabilities none;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "import \"generators.fg\";\n"
+            + "fn gen() -> Generator<int>\n"
+            + "    capabilities none\n"
+            + "{\n"
+            + "    yield 1;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "import \"generators.fg\";\n"
+            + "capabilities none;\n"
+            + "fn gen() -> Generator<int>\n"
+            + "    capabilities partial\n"
+            + "{\n"
+            + "    yield 1;\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    capabilities partial\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n",
+            "capabilities file\n"
+            + "fn main() -> int { return 0; }\n"
+        ],
+        [
+            "fn puts: [clock, console, file, machine, net, process] (inferred)\n"
+            + "fn ident: [] (file-default [])\n"
+            + "fn clamp: [] (declared [file])\n"
+            + "fn raw: [] (opt-out)\n"
+            + "fn main: [console] (opt-out)\n"
+            + "fn Counter__show: [console] (inferred)\n",
+            "fn ping: [console] (inferred)\n"
+            + "fn pong: [console] (inferred)\n"
+            + "fn worker: [console] (inferred)\n"
+            + "fn spawner: [console, process] (declared [console, process])\n"
+            + "fn main: [console, process] (inferred)\n",
+            "fn pure: [] (declared [file])\n"
+            + "fn greet: [console] (declared [console])\n"
+            + "fn raw: [] (declared [])\n"
+            + "fn main: [console] (inferred)\n",
+            "fn at: [] (declared [])\n"
+            + "fn main: [console] (inferred)\n",
+            "function 'f' declares capabilities [console] but its inferred capabilities include file (witness: f -> read_file at 4:12)",
+            "function 'f' declares capabilities [console] but its inferred capabilities include file (witness: f -> mid -> load -> read_file at 2:12)",
+            "function 'main' falls under the file capabilities default [] but its inferred capabilities include console (witness: main -> println at 3:5)",
+            "function 'f' declares capabilities [] but its inferred capabilities include clock (witness: f -> puts at 5:12)",
+            "function 'f' declares capabilities [] but its inferred capabilities include clock (witness: f -> indirect call at 4:12)",
+            "function 'f' declares capabilities [console] but its inferred capabilities include clock (witness: f -> try_call at 6:31)",
+            "function 'spawner' declares capabilities [console] but its inferred capabilities include process (witness: spawner -> spawn operation at 7:5)",
+            "function 'spawner' declares capabilities [process] but its inferred capabilities include console (witness: spawner -> worker -> println at 2:5)",
+            "function 'at' declares assurance proved but has no governing effect promise (witness: no effect clause or file effect default)",
+            "duplicate file capabilities default in v1",
+            "file capabilities default must come before any declaration (put 'capabilities none;' at the top of the file, among the imports)",
+            "unknown capability 'env' (expected clock, console, file, machine, net, process, or none)",
+            "capabilities partial is a per-function opt-out from a file capabilities default, not a file capabilities default itself",
+            "capabilities partial needs a file capabilities default in the same file (add 'capabilities <set>;' at the top of the file, or declare a set instead)",
+            "unknown capability 'random' (expected clock, console, file, machine, net, process, none, or partial)",
+            "duplicate capability 'file' in capabilities clause in v1",
+            "capabilities none cannot be combined with other capabilities",
+            "capabilities partial is a per-function opt-out from a file capabilities default and cannot be combined with other capabilities",
+            "capabilities clause needs a capability name after ','",
+            "duplicate capabilities clause in v1",
+            "effect must come before capabilities",
+            "capabilities must come before assurance",
+            "capabilities clauses are not supported in methods in v1",
+            "capabilities clauses are not supported in extern functions in v1",
+            "capabilities partial is a per-function opt-out from a file capabilities default and is not supported in lambdas in v1",
+            "capabilities clauses are not supported in nested functions in v1",
+            "capabilities clauses are not supported in trait methods in v1",
+            "capabilities clauses are not supported on generator functions in v1",
+            "capabilities clauses are not supported on generator functions in v1",
+            "capabilities clauses belong between a function's return type and its body"
+        ],
+        "lib_none.fg|MTSEP|capabilities none;\n"
+        + "fn lib_id(x: int) -> int {\n"
+        + "    return x;\n"
+        + "}\n"
+        + "|MTSEP|lib_plain.fg|MTSEP|fn lib_print(x: int) {\n"
+        + "    println(x);\n"
+        + "}\n"
+        + "|MTSEP|capabilities none;\n"
+        + "import \"lib_none.fg\";\n"
+        + "import \"lib_plain.fg\";\n"
+        + "fn helper(x: int) -> int {\n"
+        + "    return lib_id(x);\n"
+        + "}\n"
+        + "fn main() -> int\n"
+        + "    capabilities partial\n"
+        + "{\n"
+        + "    lib_print(helper(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn helper: [] (file-default [])\n"
+        + "fn main: [console] (opt-out)\n"
+        + "fn lib_id: [] (file-default [])\n"
+        + "fn lib_print: [console] (inferred)\n"
+        + "|MTSEP|capabilities none;\n"
+        + "fn lib_bad(x: int) -> int {\n"
+        + "    println(x);\n"
+        + "    return x;\n"
+        + "}\n"
+        + "|MTSEP|import \"lib_bad.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    return lib_bad(1);\n"
+        + "}\n"
+        + "|MTSEP|function 'lib_bad' falls under the file capabilities default []|MTSEP||MTSEP||MTSEP||MTSEP||MTSEP||MTSEP|import \"generators.fg\";\n"
+        + "capabilities none;\n"
+        + "fn gen() -> Generator<int> {\n"
+        + "    yield 1;\n"
+        + "    yield 2;\n"
+        + "}\n"
+        + "fn main() -> int\n"
+        + "    capabilities partial\n"
+        + "{\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn clamp(x: int, lo: int, hi: int) -> int {\n"
+        + "    if x < lo {\n"
+        + "        return lo;\n"
+        + "    }\n"
+        + "    if x > hi {\n"
+        + "        return hi;\n"
+        + "    }\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn greet(name: str) {\n"
+        + "    println(\"hello\", name);\n"
+        + "}\n"
+        + "fn load(path: str) -> str {\n"
+        + "    return read_file(path);\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    greet(\"world\");\n"
+        + "    println(clamp(99, 0, 10));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|capabilities none;\n"
+        + "fn main() -> int {\n"
+        + "    println(1);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|import \"lib_none.fg\";\n"
+        + "assurance checked;\n"
+        + "capabilities file, console;\n"
+        + "effect never_panics;\n"
+        + "fn main() -> int\n"
+        + "    effect partial\n"
+        + "    capabilities partial\n"
+        + "    assurance partial\n"
+        + "{\n"
+        + "    println(lib_id(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|effect never_panics;\n"
+        + "capabilities console, file;\n"
+        + "assurance checked;\n"
+        + "\n"
+        + "import \"lib_none.fg\";\n"
+        + "\n"
+        + "fn main() -> int\n"
+        + "    effect partial\n"
+        + "    capabilities partial\n"
+        + "    assurance partial\n"
+        + "{\n"
+        + "    println(lib_id(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn main() -> int {\n"
+        + "    println(1);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|import glob, os, re, sys\n"
+        + "ROOT = sys.argv[1]\n"
+        + "def emit(ok, detail=\"\"):\n"
+        + "    print(bool(ok))\n"
+        + "    print(str(detail).replace(\"\\n\", \" \")[:300])\n"
+        + "ADOPT_FILES = [\n"
+        + "    (\"base64.fg\", \"none\"), (\"binsearch.fg\", \"none\"),\n"
+        + "    (\"bisect.fg\", \"none\"), (\"checksum.fg\", \"none\"),\n"
+        + "    (\"counter.fg\", \"none\"), (\"decimal.fg\", \"none\"),\n"
+        + "    (\"dirs.fg\", \"file\"), (\"operator.fg\", \"none\"),\n"
+        + "    (\"sleep.fg\", \"clock\"), (\"slice.fg\", \"none\"),\n"
+        + "    (\"stdio.fg\", \"console\"),\n"
+        + "]\n"
+        + "directive_files = []\n"
+        + "governed = 0\n"
+        + "clauses = 0\n"
+        + "for path in sorted(glob.glob(os.path.join(ROOT, \"forge_lang\", \"stdlib\", \"*.fg\"))):\n"
+        + "    with open(path) as fh:\n"
+        + "        text = fh.read()\n"
+        + "    m = re.search(r\"^capabilities ([a-z, ]+);\", text, re.MULTILINE)\n"
+        + "    if m:\n"
+        + "        directive_files.append((os.path.basename(path), m.group(1)))\n"
+        + "        governed += len(re.findall(r\"^fn \", text, re.MULTILINE))\n"
+        + "    clauses += len(re.findall(r\"^    capabilities \", text, re.MULTILINE))\n"
+        + "emit(directive_files == ADOPT_FILES and governed == 77,\n"
+        + "     f\"directive_files={directive_files} governed={governed}\")\n"
+        + "emit(clauses == 0, f\"clauses={clauses}\")\n"
+        + "|MTSEP|11 stdlib files carry a capabilities directive (77 functions governed)\n"
+        + "0 stdlib functions carry an own capabilities clause (adoption is whole-file)");
+}
+
+fn main() -> int {
+    if test_capabilities_v1() { return 0; }
+    return 1;
+}

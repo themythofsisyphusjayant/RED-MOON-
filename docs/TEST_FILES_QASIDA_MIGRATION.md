@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-24)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-25)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -2582,6 +2582,128 @@ case programs live in the scratch directory under
 tests/ where the originals used temp directories;
 zero_free_v1's read_bytes case still uses
 /tmp/zero_free_probe.bin as written.
+
+## Batch 25
+
+The next safe
+perf4-intern-refcmp/concurrency-atomic-channel/interop/typed-workers/assurance/leak-followups/capabilities/generators
+bespoke test files are now Qasida-only: 8 more test
+files (4,557 Python lines) are deleted and replaced
+by `tests/test_<name>.fg` files (3,456 lines of
+data), run by the shared harness. No Python launcher
+remains for these tests, and no selective-runner
+change was needed (the harness is already a core
+file, so extending it invalidates cached selective
+passes as intended). 48 `tests/test_*.py` files
+remain.
+
+Converted: perf4_intern_refcmp_v1 (Python compiler
+only, 7 OK and 2 trap cases, emitted-C fragments,
+ASan probe); concurrency_atomic_channel_v1 (atomic
+counter 20/20, bounded channel 5/5, deterministic
+gate replay, seeded schedule, handle traps, 3
+rejections, WASM rejection, ASan/TSan probe, hosted
+SKIP preserved, QASIDA_COMPILER=python); interop_v1
+(C++/embedded-Python/WASM-component/Node
+N-API/JNI/Go/safe-wrapper/Win32/ObjC/stable-ABI/float-bits/callback/dlopen
+shims built and run for real, Qasida demos both
+compilers, ASan FFI demo, 49 checks);
+typed_workers_v1 (typed workers, typed/string
+channels, multi-type payloads, par_map/par_reduce
+exact runs, panic/double-join traps, 12 rejections,
+WASM/big32 rejection by name, ASan/TSan probe with
+-DFORGE_NO_SEGV_HANDLER, hosted SKIP preserved);
+assurance_v1 (demo run/emit/dump/help both compilers
+byte-identical, scope and checked-floor dumps,
+import isolation, proved broken by try_call,
+generator exemption, erasure emit identity,
+fast-mode enforcement, 28 rejections, fmt canonical
+position, cache stale probe, stdlib adoption counts,
+180-second timeouts, QASIDA_COMPILER scrubbed);
+leak_followups_v1 (20 runtime probes and 4
+rejections both compilers, torture program both
+compilers, ASan leak section on every probe except
+the known-leak q3 plus torture, plain-binary
+stdout); capabilities_v1 (demo run/emit/dump/help
+both compilers byte-identical,
+scope/recursion-spawn/ladder/proved dumps, import
+isolation, generator exemption, erasure emit
+identity, fast-mode enforcement, 30 rejections, fmt
+canonical position, cache stale probe, stdlib
+adoption counts, 180-second timeouts,
+QASIDA_COMPILER scrubbed); and generators_v1 (9 OK
+and 17 error cases both compilers with the Step-6
+cache cleared before every run,
+big32/WASM/freestanding backend rejections under the
+Python compiler, fmt round-trip, QASIDA_COMPILER
+scrubbed). None of the eight is named directly in
+`.github/workflows/ci.yml`. Left from earlier
+batches, not converted: tour_snippets, wave2_steals,
+read_line, library_day_20261222, errcode_v1,
+ai_formats_v1, tool_cache, variadic_v1,
+extension_v1, operator_overload_v1, blood_steals_v1,
+struct_embedding_v1, top500_syntax, inline_asm_v1,
+tailcall_v1, async_batch_v1, systems_batch_y_v1,
+runtime_c_v1, crashdump_v1, stackusage_v1,
+user_tests_speed_v1, noheap_freestanding_v1,
+counterexamples_v1 and pin_v1 (failing Python
+originals); cow_v1 and cow_isolation_mut_v1 are left
+for their safety/refcount slice; perf_weak_sync_v1
+is left for its performance slice; gpu_matmul_v1 is
+left for its heavy GPU slice. comptime_if_v1 is left
+with the files needing the external big32 model
+unconditionally. The smaller sync_steal_v1,
+capability_diff_v1, sandbox_v1, hosted_stack_v1,
+loopproof_negative_v1, untrusted_v1, effects_v1 and
+fences_v1 are named directly in
+.github/workflows/ci.yml, so converting them needs a
+ci.yml change in the same slice.
+
+The harness gains `mt_run_bespoke25` (+1,085 lines
+with its helpers), one mode per file shape
+(assurance_v1 and capabilities_v1 share a mode),
+preserving each file's checks as written rather than
+strengthening them to a common template. In-process
+Python probes (WASM component encoding, stable-ABI
+JSON reports, stdlib assurance/capabilities adoption
+counts) run as small Python snippets carrying the
+original code, with their results checked in Qasida
+under the original check names and order. Check
+names, order, compiler modes, timeouts, environment
+scrubbing, failure counts, and the final PASS / ALL
+PASS / FAILED lines match the originals.
+
+451 checks across the batch. Verified: the Python
+originals all PASS at the base head (02b34b53) and
+all 8 converted tests PASS run directly as programs
+there. Through the selective runner (3 partitions,
+separate caches, `ulimit -s 65536` for the hosted
+compiler's recursion) 6 of 8 PASS on the rebased
+head; assurance_v1 and capabilities_v1 each fail
+only the demo emit byte-identical hosted-vs-python
+check, which the Python originals also fail on that
+head: the native.h REG_RSP include-order fallback
+(gate fixes, 063bf2a5) is in the Python compiler's
+emitted C but not yet in the shipped hosted binary's
+embedded header, so the two emits differ by exactly
+those lines. That parity failure is upstream of this
+migration and clears with the next hosted rebuild
+that picks up the header mirror.
+
+Batch 25 limits, beyond the shared limits below:
+case programs and generated shims live in the
+scratch directory under tests/ where the originals
+used temp directories (typed_workers_v1's temp
+directory was in the repo root; interop_v1's workdir
+line now prints the scratch path); leak_followups_v1
+still reads the torture program from
+~/workspace/blackmoon-iso/filesystem-slice/after/torture_leak.fg
+and resets /tmp/leakcheck as written, and a missing
+torture file now fails its checks instead of
+raising; generators_v1 still clears
+/tmp/qasida_cache before every run; interop_v1
+build/assert failures that raised in Python now fail
+the following checks instead of stopping the test.
 
 ## Limits
 

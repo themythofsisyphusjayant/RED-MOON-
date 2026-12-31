@@ -1,0 +1,378 @@
+// Typed workers and typed/string channels.
+//
+// spawn_task(f, args...) -> Worker<T> runs a typed function
+// on a real thread with owned copies of its typed arguments;
+// join_task(w) blocks and returns its T value
+// (int/str/struct/enum/tuple/array/float/bool), task_done(w)
+// polls. par_map_affine / par_reduce_sum run contiguous
+// chunks on real threads with a deterministic join option.
+// tchan_new(cap, proto) -> TChan<T> is a bounded blocking
+// channel carrying T values; schan_* is the string channel
+// over an int handle. Falsifiable checks: exact values and
+// sequences across threads (capacity 2 forces blocking),
+// scope-join of an unjoined worker, panic join traps instead
+// of hanging, double join traps, close/drain/free semantics,
+// checker rejections, WASM/big32/freestanding rejection by
+// name, ASan/TSan on the emitted C, and hosted-compiler
+// build/run plus Python-vs-hosted emit parity when
+// QASIDA_HOSTED_BIN points at a current hosted binary.
+//
+// Sanitizer builds pass -DFORGE_NO_SEGV_HANDLER: the runtime
+// alternate signal stack clashes with ASan's per-thread
+// altstack teardown in this environment (the pre-existing
+// atomic counter program fails the same way without it).
+//
+// Exits 0 only if every check passes.
+//
+// Converted from tests/test_typed_workers_v1.py (570 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_typed_workers_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_typed_workers_v1() -> bool {
+    return mt_run_bespoke25(
+        "typed_workers_v1", 3, "",
+        "",
+        "",
+        [
+            "workers\tworkers ok\t5",
+            "tchan\ttchan ok\t5",
+            "schan\tschan ok\t5",
+            "multi\tmulti ok\t20",
+            "par\tpar ok\t20",
+            "void-worker",
+            "wrong-arg-type",
+            "mut-param",
+            "fn-param",
+            "arity",
+            "fn-payload-chan",
+            "missing-import",
+            "join-int",
+            "tchan-wrong-type",
+            "closure-worker",
+            "schan-type",
+            "freestanding"
+        ],
+        [
+            "\n"
+            + "import \"workers.fg\";\n"
+            + "struct Point { x: int; label: str; }\n"
+            + "fn compute(n: int) -> int { return n * 2; }\n"
+            + "fn greet(n: int) -> str { return \"hello-\" + \"worker\"; }\n"
+            + "fn make_point(n: int) -> Point {\n"
+            + "    return Point { x: n + 1, label: \"pt\" };\n"
+            + "}\n"
+            + "fn make_xs(n: int) -> [int] { return [n, n + 1, n + 2]; }\n"
+            + "fn ratio(n: int) -> float { return 1.5; }\n"
+            + "fn flag(n: int) -> bool { return n > 0; }\n"
+            + "fn answer() -> int { return 42; }\n"
+            + "fn gated(h: int) -> int {\n"
+            + "    while atomic_load(h) == 0 {\n"
+            + "        let spin = atomic_load(h);\n"
+            + "    }\n"
+            + "    return 7;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let w1 = spawn_task(compute, 21);\n"
+            + "    let w2 = spawn_task(greet, 0);\n"
+            + "    let w3 = spawn_task(make_point, 41);\n"
+            + "    let w4 = spawn_task(make_xs, 10);\n"
+            + "    let w5 = spawn_task(ratio, 0);\n"
+            + "    let w6 = spawn_task(flag, 1);\n"
+            + "    let w7 = spawn_task(answer);\n"
+            + "    if join_task(w1) != 42 { return 1; }\n"
+            + "    if join_task(w2) != \"hello-worker\" { return 2; }\n"
+            + "    let p = join_task(w3);\n"
+            + "    if p.x != 42 || p.label != \"pt\" { return 3; }\n"
+            + "    let xs = join_task(w4);\n"
+            + "    if len(xs) != 3 || xs[0] != 10 || xs[2] != 12 { return 4; }\n"
+            + "    if join_task(w5) != 1.5 { return 5; }\n"
+            + "    if !join_task(w6) { return 6; }\n"
+            + "    if join_task(w7) != 42 { return 7; }\n"
+            + "    // task_done polls without blocking.\n"
+            + "    let gate = atomic_new(0);\n"
+            + "    let wg = spawn_task(gated, gate);\n"
+            + "    if task_done(wg) { return 8; }\n"
+            + "    let set = atomic_store(gate, 1);\n"
+            + "    if join_task(wg) != 7 { return 9; }\n"
+            + "    let freed = atomic_free(gate);\n"
+            + "    // A worker spawned in a scope is joined by the scope;\n"
+            + "    // its value is still there to join afterwards.\n"
+            + "    let mut scoped = spawn_task(compute, 1);\n"
+            + "    scope {\n"
+            + "        scoped = spawn_task(compute, 20);\n"
+            + "    }\n"
+            + "    if !task_done(scoped) { return 10; }\n"
+            + "    if join_task(scoped) != 40 { return 11; }\n"
+            + "    println(\"workers ok\");\n"
+            + "    return 42;\n"
+            + "}\n",
+            "\n"
+            + "import \"workers.fg\";\n"
+            + "struct Point { x: int; label: str; }\n"
+            + "fn producer(h: int) {\n"
+            + "    let ch = tchan_from_handle(h, Point { x: 0, label: \"\" });\n"
+            + "    let mut i = 0;\n"
+            + "    while i < 50 {\n"
+            + "        let mut label = \"a\";\n"
+            + "        if i % 3 == 1 { label = \"bb\"; }\n"
+            + "        if i % 3 == 2 { label = \"ccc\"; }\n"
+            + "        if !tchan_send(ch, Point { x: i, label: label }) {\n"
+            + "            return;\n"
+            + "        }\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    let closed = tchan_close(ch);\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let ch = tchan_new(2, Point { x: 0, label: \"\" });\n"
+            + "    scope {\n"
+            + "        spawn producer(tchan_handle(ch));\n"
+            + "        let mut expect = 0;\n"
+            + "        while expect < 50 {\n"
+            + "            let p = tchan_recv(ch);\n"
+            + "            if p.x != expect { return 1; }\n"
+            + "            if len(p.label) != expect % 3 + 1 { return 2; }\n"
+            + "            expect = expect + 1;\n"
+            + "        }\n"
+            + "    }\n"
+            + "    if len(tchan_try_recv(ch)) != 0 { return 3; }\n"
+            + "    if tchan_send(ch, Point { x: 99, label: \"late\" }) {\n"
+            + "        return 4;\n"
+            + "    }\n"
+            + "    if tchan_close(ch) { return 5; }\n"
+            + "    if tchan_len(ch) != 0 { return 6; }\n"
+            + "    if !tchan_free(ch) { return 7; }\n"
+            + "    if tchan_free(ch) { return 8; }\n"
+            + "    // Freeing with queued values frees the payloads.\n"
+            + "    let c2 = tchan_new(4, Point { x: 0, label: \"\" });\n"
+            + "    let s1 = tchan_send(c2, Point { x: 1, label: \"queued\" });\n"
+            + "    let s2 = tchan_try_send(c2, Point { x: 2, label: \"queued2\" });\n"
+            + "    if tchan_len(c2) != 2 { return 9; }\n"
+            + "    if !tchan_free(c2) { return 10; }\n"
+            + "    // str and array payloads.\n"
+            + "    let c3 = tchan_new(1, \"\");\n"
+            + "    let s3 = tchan_send(c3, \"typed\");\n"
+            + "    let v3 = tchan_try_recv(c3);\n"
+            + "    if len(v3) != 1 || v3[0] != \"typed\" { return 11; }\n"
+            + "    let f3 = tchan_free(c3);\n"
+            + "    let c4 = tchan_new(1, [0]);\n"
+            + "    let s4 = tchan_send(c4, [5, 6]);\n"
+            + "    let v4 = tchan_recv(c4);\n"
+            + "    if len(v4) != 2 || v4[1] != 6 { return 12; }\n"
+            + "    let f4 = tchan_free(c4);\n"
+            + "    println(\"tchan ok\");\n"
+            + "    return 42;\n"
+            + "}\n",
+            "\n"
+            + "fn producer(ch: int) {\n"
+            + "    let mut i = 0;\n"
+            + "    while i < 50 {\n"
+            + "        if !schan_send(ch, substr(\"aaaaaaaaaa\", 0, i % 10 + 1)) {\n"
+            + "            return;\n"
+            + "        }\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    let closed = schan_close(ch);\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let ch = schan_new(2);\n"
+            + "    scope {\n"
+            + "        spawn producer(ch);\n"
+            + "        let mut expect = 0;\n"
+            + "        while expect < 50 {\n"
+            + "            let s = schan_recv(ch);\n"
+            + "            if len(s) != expect % 10 + 1 { return 1; }\n"
+            + "            expect = expect + 1;\n"
+            + "        }\n"
+            + "    }\n"
+            + "    if len(schan_try_recv(ch)) != 0 { return 2; }\n"
+            + "    if schan_send(ch, \"late\") { return 3; }\n"
+            + "    if schan_try_send(ch, \"late\") { return 4; }\n"
+            + "    if schan_close(ch) { return 5; }\n"
+            + "    if schan_len(ch) != 0 { return 6; }\n"
+            + "    if !schan_free(ch) { return 7; }\n"
+            + "    if schan_free(ch) { return 8; }\n"
+            + "    let c2 = schan_new(1);\n"
+            + "    if !schan_try_send(c2, \"x\") { return 9; }\n"
+            + "    if schan_try_send(c2, \"y\") { return 10; }\n"
+            + "    let a = schan_try_recv(c2);\n"
+            + "    if len(a) != 1 || a[0] != \"x\" { return 11; }\n"
+            + "    if !schan_free(c2) { return 12; }\n"
+            + "    println(\"schan ok\");\n"
+            + "    return 42;\n"
+            + "}\n",
+            "\n"
+            + "import \"workers.fg\";\n"
+            + "enum Shape { Dot, Box(int), Named(str) }\n"
+            + "struct Point { x: int; label: str; }\n"
+            + "fn combine(a: int, s: str, xs: [int], p: Point, sh: Shape,\n"
+            + "           pair: (int, bool), f: float, b: bool) -> (int, str) {\n"
+            + "    let mut extra = 0;\n"
+            + "    match sh {\n"
+            + "        Dot => { extra = 1; }\n"
+            + "        Box(n) => { extra = n; }\n"
+            + "        Named(t) => { extra = len(t); }\n"
+            + "    }\n"
+            + "    if b { extra = extra + 100; }\n"
+            + "    if f != 1.5 { extra = extra + 1000; }\n"
+            + "    if pair.1 { extra = extra + 2; }\n"
+            + "    return (a + len(s) + xs[0] + xs[1] + p.x + len(p.label)\n"
+            + "            + extra + pair.0, s + p.label);\n"
+            + "}\n"
+            + "fn mkshape(name: str) -> Shape { return Named(name); }\n"
+            + "fn main() -> int {\n"
+            + "    let s = \"abcd\";\n"
+            + "    let xs = [10, 20];\n"
+            + "    let w = spawn_task(combine, 1, s, xs,\n"
+            + "                       Point { x: 5, label: \"pt\" }, Box(7),\n"
+            + "                       (3, true), 1.5, true);\n"
+            + "    let r = join_task(w);\n"
+            + "    if r.0 != 154 || r.1 != \"abcdpt\" { return 1; }\n"
+            + "    // Owned copies: caller values survive the spawn.\n"
+            + "    if s != \"abcd\" || xs[0] != 10 || xs[1] != 20 { return 2; }\n"
+            + "    match join_task(spawn_task(mkshape, \"hello\")) {\n"
+            + "        Dot => { return 3; }\n"
+            + "        Box(n) => { return 4; }\n"
+            + "        Named(t) => { if t != \"hello\" { return 5; } }\n"
+            + "    }\n"
+            + "    let tc = tchan_new(1, Dot);\n"
+            + "    let sent = tchan_send(tc, Named(\"chan\"));\n"
+            + "    if !sent { return 6; }\n"
+            + "    match tchan_recv(tc) {\n"
+            + "        Dot => { return 7; }\n"
+            + "        Box(n) => { return 8; }\n"
+            + "        Named(t) => { if t != \"chan\" { return 9; } }\n"
+            + "    }\n"
+            + "    if !tchan_free(tc) { return 10; }\n"
+            + "    let tc2 = tchan_new(1, (0, \"\"));\n"
+            + "    let s2 = tchan_send(tc2, (9, \"nine\"));\n"
+            + "    let q = tchan_recv(tc2);\n"
+            + "    if !s2 || q.0 != 9 || q.1 != \"nine\" { return 11; }\n"
+            + "    if !tchan_free(tc2) { return 12; }\n"
+            + "    // Freeing queued enum/tuple payloads frees their heap.\n"
+            + "    let tc3 = tchan_new(2, Dot);\n"
+            + "    let s3 = tchan_send(tc3, Named(\"queued-enum\"));\n"
+            + "    let tc4 = tchan_new(2, (0, \"\"));\n"
+            + "    let s4 = tchan_send(tc4, (1, \"queued-tuple\"));\n"
+            + "    if !s3 || !s4 || !tchan_free(tc3) || !tchan_free(tc4) {\n"
+            + "        return 13;\n"
+            + "    }\n"
+            + "    println(\"multi ok\");\n"
+            + "    return 42;\n"
+            + "}\n",
+            "\n"
+            + "import \"workers.fg\";\n"
+            + "fn main() -> int {\n"
+            + "    let mut xs: [int] = [];\n"
+            + "    let mut i = 0;\n"
+            + "    while i < 100 { push(xs, i); i = i + 1; }\n"
+            + "    let det = par_map_affine(xs, 3, 7, 4, true);\n"
+            + "    let free = par_map_affine(xs, 3, 7, 4, false);\n"
+            + "    let one = par_map_affine(xs, 3, 7, 1, true);\n"
+            + "    let many = par_map_affine(xs, 3, 7, 64, false);\n"
+            + "    i = 0;\n"
+            + "    while i < 100 {\n"
+            + "        if det[i] != 3 * i + 7 || free[i] != det[i]\n"
+            + "                || one[i] != det[i] || many[i] != det[i] {\n"
+            + "            return 1;\n"
+            + "        }\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    if par_reduce_sum(xs, 4, true) != 4950 { return 2; }\n"
+            + "    if par_reduce_sum(xs, 7, false) != 4950 { return 3; }\n"
+            + "    if len(par_map_affine([], 2, 1, 4, true)) != 0 {\n"
+            + "        return 4;\n"
+            + "    }\n"
+            + "    if par_reduce_sum([], 4, false) != 0 { return 5; }\n"
+            + "    let small = par_map_affine([5], 2, 1, 16, false);\n"
+            + "    if len(small) != 1 || small[0] != 11 { return 6; }\n"
+            + "    println(\"par ok\");\n"
+            + "    return 42;\n"
+            + "}\n",
+            "import \"workers.fg\";\n"
+            + "fn w(n: int) { }\n"
+            + "fn main() -> int { let t = spawn_task(w, 1); return 0; }",
+            "import \"workers.fg\";\n"
+            + "fn w(s: str) -> int { return 1; }\n"
+            + "fn main() -> int { let t = spawn_task(w, 1); return 0; }",
+            "import \"workers.fg\";\n"
+            + "fn w(mut xs: [int]) -> int { return xs[0]; }\n"
+            + "fn main() -> int { let t = spawn_task(w, [1]); return 0; }",
+            "import \"workers.fg\";\n"
+            + "fn w(f: fn(int) -> int) -> int { return 1; }\n"
+            + "fn g(n: int) -> int { return n; }\n"
+            + "fn main() -> int { let t = spawn_task(w, g); return 0; }",
+            "import \"workers.fg\";\n"
+            + "fn w(a: int, b: str) -> int { return a; }\n"
+            + "fn main() -> int { let t = spawn_task(w, 1); return 0; }",
+            "import \"workers.fg\";\n"
+            + "fn g(n: int) -> int { return n; }\n"
+            + "fn main() -> int { let c = tchan_new(1, g); return 0; }",
+            "fn w(n: int) -> int { return n; }\n"
+            + "fn main() -> int { let t = spawn_task(w, 1); return join_task(t); }",
+            "import \"workers.fg\";\n"
+            + "fn main() -> int { return join_task(3); }",
+            "import \"workers.fg\";\n"
+            + "fn main() -> int { let c = tchan_new(1, 0); let s = tchan_send(c, \"x\"); return 0; }",
+            "import \"workers.fg\";\n"
+            + "fn main() -> int { let f = fn(n: int) -> int { return n; }; let t = spawn_task(f, 1); return 0; }",
+            "fn main() -> int { let c = schan_new(1); let s = schan_send(c, 3); return 0; }",
+            "import \"workers.fg\";\n"
+            + "fn w(n: int) -> int { return n; }\n"
+            + "fn main() -> int { let t = spawn_task(w, 1); return join_task(t); }"
+        ],
+        [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "must return int, float, bool, str",
+            "must be str, got int",
+            "must be a payload type",
+            "must be a payload type",
+            "takes 2 argument(s), got 1",
+            "payload type",
+            "import \"workers.fg\"",
+            "takes a Worker<T> value",
+            "value must be int",
+            "bare function name",
+            "schan_send() takes (int, str)",
+            "needs the hosted runtime"
+        ],
+        "\n"
+        + "import \"workers.fg\";\n"
+        + "fn boom(n: int) -> int { fail(\"worker boom\"); }\n"
+        + "fn main() -> int {\n"
+        + "    let w = spawn_task(boom, 1);\n"
+        + "    let v = join_task(w);\n"
+        + "    println(\"unreachable\", v);\n"
+        + "    return 42;\n"
+        + "}\n"
+        + "|MTSEP|\n"
+        + "import \"workers.fg\";\n"
+        + "fn compute(n: int) -> int { return n; }\n"
+        + "fn main() -> int {\n"
+        + "    let w = spawn_task(compute, 1);\n"
+        + "    let a = join_task(w);\n"
+        + "    let b = join_task(w);\n"
+        + "    println(\"unreachable\", a, b);\n"
+        + "    return 42;\n"
+        + "}\n"
+        + "|MTSEP|import \"workers.fg\";\n"
+        + "fn compute(n: int) -> int { return n * 2; }\n"
+        + "fn main() -> int { let w = spawn_task(compute, 21); return join_task(w); }\n");
+}
+
+fn main() -> int {
+    if test_typed_workers_v1() { return 0; }
+    return 1;
+}

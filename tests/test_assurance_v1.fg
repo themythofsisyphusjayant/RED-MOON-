@@ -1,0 +1,522 @@
+// Assurance levels v1: checked / contracted / proved.
+//
+// A declared claim about how much evidence stands behind a
+// function's promises, checked against the contract site
+// counts and effect summaries: `checked` is type/safe-mode
+// runtime checks only (every compiling function qualifies),
+// `contracted` carries a requires/ensures clause (runtime
+// residue allowed), `proved` additionally has a governing
+// total/never_panics effect promise, zero runtime residue
+// at counted contract sites (at least one counted site per
+// clause present — no vacuous proof), and no uncounted call
+// shape (spawn / try_call / bare fn-value reference)
+// reaching it in this program. `proved` is program-relative.
+// A file may open with `assurance <level>;` holding every
+// top-level non-extern function defined in that file to the
+// level, unless it declares its own level or opts out with
+// `assurance partial`. Methods, externs, closures and
+// generator functions are exempt (the v1 declaration scope).
+// Defaults never leak across imports. --dump-assurance shows
+// the governing level plus the evidence counts.
+//
+// Both compilers must agree byte-identically on dump output,
+// emitted C and rejection messages. Exits 0 only if every
+// check passes.
+//
+// Converted from tests/test_assurance_v1.py (644 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_assurance_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_assurance_v1() -> bool {
+    return mt_run_bespoke25(
+        "assurance_v1", 4, "examples/assurance_demo.fg\t--dump-assurance\tprint assurance levels to stderr\tgenerator summaries undeclared\tfn gen: undeclared (inferred)\tfn gen_next: undeclared (inferred)\tfast check rejects clause-less main under contracted\tfalls under the file assurance default contracted\tfmt puts directives first (effect, assurance), idempotent\tassurance contracted;\n\tfalls under the file assurance default contracted\tfn main: checked (file-default) no contract clause, effect never_panics (inferred)\n\tfast mode: checker still enforces the declaration\tassurance checked;\n",
+        "fn at: proved (declared) requires PROVED 1 RUNTIME 0, ensures PROVED 1 RUNTIME 0, effect total (declared)\n"
+        + "fn clamp: contracted (file-default) requires PROVED 1 RUNTIME 0, ensures PROVED 3 RUNTIME 0, effect total (inferred)\n"
+        + "fn main: checked (opt-out) no contract clause, effect never_panics (inferred)\n",
+        "20\n"
+        + "10\n",
+        [
+            "dump\tscope dump\tscope.fg",
+            "dump\tchecked floor dump\tweaker.fg",
+            "error\tcontracted without a clause",
+            "error\tproved without a clause",
+            "error\tproved with runtime requires residue",
+            "error\tproved with runtime ensures residue",
+            "error\tproved with no counted call site (no vacuous proof)",
+            "error\tproved without an effect promise",
+            "error\tproved with effect unconfined",
+            "error\tproved with effect partial opt-out",
+            "error\tproved reached by spawn (uncounted site)",
+            "error\tproved reached by fn-value reference (uncounted site)",
+            "error\tfile default contracted, main has no clause",
+            "error\tduplicate directive",
+            "error\tdirective after a declaration",
+            "error\tunknown directive level",
+            "error\tpartial as directive",
+            "error\tpartial with no file default",
+            "error\tunknown clause level",
+            "error\tduplicate clause",
+            "error\teffect after assurance (clause order)",
+            "error\trequires after assurance (clause order)",
+            "error\tclause on a method",
+            "error\tclause on an extern",
+            "error\tclause on a lambda",
+            "error\tclause on a nested function",
+            "error\tclause on a trait method",
+            "error\tclause on a generator",
+            "error\tpartial on a generator",
+            "error\tdirective without semicolon keeps placement error"
+        ],
+        [
+            "assurance contracted;\n"
+            + "\n"
+            + "extern fn puts(s: str) -> int;\n"
+            + "fn ident<T>(x: T, n: int) -> T\n"
+            + "    requires n >= 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn clamp(x: int) -> int\n"
+            + "    requires x >= 0\n"
+            + "    assurance checked\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn raw(xs: [int], i: int) -> int\n"
+            + "    assurance partial\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "struct Counter { v: int }\n"
+            + "impl Counter {\n"
+            + "    fn show(c: Counter) -> int {\n"
+            + "        println(c.v);\n"
+            + "        return c.v;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    assurance partial\n"
+            + "{\n"
+            + "    println(clamp(ident(3, 1)));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "assurance checked;\n"
+            + "\n"
+            + "fn ident(x: int) -> int {\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    println(ident(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn f(x: int) -> int\n"
+            + "    assurance contracted\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    effect total\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn at(xs: [int], i: int) -> int\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "    effect total\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let xs: [int] = [1, 2];\n"
+            + "    println(at(xs, 5));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn f(x: int) -> int\n"
+            + "    ensures result >= 0\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { println(f(1)); return 0; }\n",
+            "fn at(xs: [int], i: int) -> int\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "    effect total\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn at(xs: [int], i: int) -> int\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let xs: [int] = [1, 2];\n"
+            + "    if 1 < len(xs) { println(at(xs, 1)); }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn at(xs: [int], i: int) -> int\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "    effect unconfined\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let xs: [int] = [1, 2];\n"
+            + "    if 1 < len(xs) { println(at(xs, 1)); }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "effect total;\n"
+            + "fn at(xs: [int], i: int) -> int\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "    effect partial\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    effect partial\n"
+            + "{\n"
+            + "    let xs: [int] = [1, 2];\n"
+            + "    if 1 < len(xs) { println(at(xs, 1)); }\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn worker(n: int)\n"
+            + "    requires n >= 0\n"
+            + "    effect never_panics\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    println(n);\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    worker(1);\n"
+            + "    spawn worker(2);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn at(xs: [int], i: int) -> int\n"
+            + "    requires i >= 0 && i < len(xs)\n"
+            + "    ensures result == xs[i]\n"
+            + "    effect total\n"
+            + "    assurance proved\n"
+            + "{\n"
+            + "    return xs[i];\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    let xs: [int] = [1, 2];\n"
+            + "    if 1 < len(xs) { println(at(xs, 1)); }\n"
+            + "    let g = at;\n"
+            + "    println(g(xs, 0));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "assurance contracted;\n"
+            + "fn f(x: int) -> int\n"
+            + "    requires x >= 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { println(f(1)); return 0; }\n",
+            "assurance contracted;\n"
+            + "assurance checked;\n"
+            + "fn main() -> int\n"
+            + "    assurance partial\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn f(x: int) -> int { return x; }\n"
+            + "assurance contracted;\n"
+            + "fn main() -> int\n"
+            + "    assurance partial\n"
+            + "{\n"
+            + "    return f(1);\n"
+            + "}\n",
+            "assurance silver;\n"
+            + "fn main() -> int { return 0; }\n",
+            "assurance partial;\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn f(x: int) -> int\n"
+            + "    assurance partial\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    assurance gold\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    assurance checked\n"
+            + "    assurance contracted\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    assurance checked\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "fn f(x: int) -> int\n"
+            + "    assurance contracted\n"
+            + "    requires x >= 0\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn main() -> int { return f(1); }\n",
+            "struct S { v: int }\n"
+            + "impl S {\n"
+            + "    fn get(s: S) -> int\n"
+            + "        assurance checked\n"
+            + "    {\n"
+            + "        return s.v;\n"
+            + "    }\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "extern fn puts(s: str) -> int\n"
+            + "    assurance checked;\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn main() -> int {\n"
+            + "    let f = fn(x: int) -> int assurance checked { return x; };\n"
+            + "    println(f(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "fn main() -> int {\n"
+            + "    fn helper(x: int) -> int\n"
+            + "        assurance checked\n"
+            + "    {\n"
+            + "        return x;\n"
+            + "    }\n"
+            + "    println(helper(1));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "trait T {\n"
+            + "    fn get(x: int) -> int assurance checked;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "import \"generators.fg\";\n"
+            + "fn gen() -> Generator<int>\n"
+            + "    assurance checked\n"
+            + "{\n"
+            + "    yield 1;\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "import \"generators.fg\";\n"
+            + "assurance contracted;\n"
+            + "fn gen() -> Generator<int>\n"
+            + "    assurance partial\n"
+            + "{\n"
+            + "    yield 1;\n"
+            + "}\n"
+            + "fn main() -> int\n"
+            + "    assurance partial\n"
+            + "{\n"
+            + "    return 0;\n"
+            + "}\n",
+            "assurance proved\n"
+            + "fn main() -> int { return 0; }\n"
+        ],
+        [
+            "fn puts: undeclared (inferred) no contract clause, effect unconfined (inferred)\n"
+            + "fn ident: contracted (file-default) requires PROVED 1 RUNTIME 0, effect total (inferred)\n"
+            + "fn clamp: checked (declared) requires PROVED 0 RUNTIME 1, effect total (inferred)\n"
+            + "fn raw: checked (opt-out) no contract clause, effect unconfined (inferred)\n"
+            + "fn main: checked (opt-out) no contract clause, effect unconfined (inferred)\n"
+            + "fn Counter__show: undeclared (inferred) no contract clause, effect never_panics (inferred)\n",
+            "fn ident: checked (file-default) no contract clause, effect total (inferred)\n"
+            + "fn main: checked (file-default) no contract clause, effect never_panics (inferred)\n",
+            "function 'f' declares assurance contracted but has no requires/ensures clause (witness: no contract clause)",
+            "function 'f' declares assurance proved but has no requires/ensures clause (witness: no contract clause)",
+            "function 'at' declares assurance proved but 1 requires call site is runtime-checked (witness: requires PROVED at 0 call sites, RUNTIME at 1); counterexample: i = 5, len(xs) = 2",
+            "function 'f' declares assurance proved but 1 ensures return site is runtime-checked (witness: ensures PROVED at 0 return sites, RUNTIME at 1); possible counterexample: result = -1 (consistent with the known facts; the prover cannot rule it out)",
+            "function 'at' declares assurance proved but its requires has no counted call site in this program (witness: requires PROVED at 0 call sites, RUNTIME at 0)",
+            "function 'at' declares assurance proved but has no governing effect promise (witness: no effect clause or file effect default)",
+            "function 'at' declares assurance proved but its governing effect promise is unconfined (witness: effect unconfined)",
+            "function 'at' declares assurance proved but opts out of its file effect default (witness: effect partial)",
+            "function 'worker' declares assurance proved but it is reached by an uncounted call site (witness: spawn call in 'main')",
+            "function 'at' declares assurance proved but it is reached by an uncounted call site (witness: fn-value reference in 'main')",
+            "function 'main' falls under the file assurance default contracted but has no requires/ensures clause (witness: no contract clause)",
+            "duplicate file assurance default in v1",
+            "file assurance default must come before any declaration (put 'assurance contracted;' at the top of the file, among the imports)",
+            "unknown assurance level 'silver' (expected checked, contracted, or proved)",
+            "assurance partial is a per-function opt-out from a file assurance default, not a file assurance default itself",
+            "assurance partial needs a file assurance default in the same file (add 'assurance <level>;' at the top of the file, or declare a level instead)",
+            "unknown assurance level 'gold' (expected checked, contracted, proved, or partial)",
+            "duplicate assurance clause in v1",
+            "effect must come before assurance",
+            "requires must come before assurance",
+            "assurance clauses are not supported in methods in v1",
+            "assurance clauses are not supported in extern functions in v1",
+            "assurance clauses are not supported in lambdas in v1",
+            "assurance clauses are not supported in nested functions in v1",
+            "assurance clauses are not supported in trait methods in v1",
+            "assurance clauses are not supported on generator functions in v1",
+            "assurance clauses are not supported on generator functions in v1",
+            "assurance clauses belong between a function's return type and its body"
+        ],
+        "lib_c.fg|MTSEP|assurance contracted;\n"
+        + "fn lib_id(x: int) -> int\n"
+        + "    requires x >= 0\n"
+        + "{\n"
+        + "    return x;\n"
+        + "}\n"
+        + "|MTSEP|lib_plain.fg|MTSEP|fn lib_print(x: int) {\n"
+        + "    println(x);\n"
+        + "}\n"
+        + "|MTSEP|assurance contracted;\n"
+        + "import \"lib_c.fg\";\n"
+        + "import \"lib_plain.fg\";\n"
+        + "fn helper(x: int) -> int\n"
+        + "    requires x >= 0\n"
+        + "{\n"
+        + "    return lib_id(x);\n"
+        + "}\n"
+        + "fn main() -> int\n"
+        + "    assurance partial\n"
+        + "{\n"
+        + "    lib_print(helper(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn helper: contracted (file-default) requires PROVED 1 RUNTIME 0, effect total (inferred)\n"
+        + "fn main: checked (opt-out) no contract clause, effect never_panics (inferred)\n"
+        + "fn lib_id: contracted (file-default) requires PROVED 1 RUNTIME 0, effect total (inferred)\n"
+        + "fn lib_print: undeclared (inferred) no contract clause, effect never_panics (inferred)\n"
+        + "|MTSEP|assurance contracted;\n"
+        + "fn lib_bad(x: int) -> int {\n"
+        + "    return x;\n"
+        + "}\n"
+        + "|MTSEP|import \"lib_bad.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    return lib_bad(1);\n"
+        + "}\n"
+        + "|MTSEP|function 'lib_bad' falls under the file assurance default contracted|MTSEP|proved broken by try_call in importer|MTSEP|lib_inc.fg|MTSEP|fn inc(x: int) -> int\n"
+        + "    requires x >= 0 && x < 100\n"
+        + "    ensures result == x + 1\n"
+        + "    effect total\n"
+        + "    assurance proved\n"
+        + "{\n"
+        + "    return x + 1;\n"
+        + "}\n"
+        + "|MTSEP|import \"result.fg\";\n"
+        + "import \"lib_inc.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    println(inc(1));\n"
+        + "    let r: Result<int, str> = try_call(inc, 2);\n"
+        + "    println(r.ok);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|function 'inc' declares assurance proved but it is reached by an uncounted call site (witness: try_call call in 'main')|MTSEP|import \"generators.fg\";\n"
+        + "assurance contracted;\n"
+        + "fn gen() -> Generator<int> {\n"
+        + "    yield 1;\n"
+        + "    yield 2;\n"
+        + "}\n"
+        + "fn main() -> int\n"
+        + "    assurance partial\n"
+        + "{\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn at(xs: [int], i: int) -> int\n"
+        + "    requires i >= 0 && i < len(xs)\n"
+        + "    ensures result == xs[i]\n"
+        + "    effect total\n"
+        + "{\n"
+        + "    return xs[i];\n"
+        + "}\n"
+        + "fn clamp(x: int, lo: int, hi: int) -> int\n"
+        + "    requires lo <= hi\n"
+        + "    ensures result >= lo && result <= hi\n"
+        + "{\n"
+        + "    if x < lo {\n"
+        + "        return lo;\n"
+        + "    }\n"
+        + "    if x > hi {\n"
+        + "        return hi;\n"
+        + "    }\n"
+        + "    return x;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let xs: [int] = [10, 20, 30];\n"
+        + "    if 1 < len(xs) {\n"
+        + "        println(at(xs, 1));\n"
+        + "    }\n"
+        + "    println(clamp(99, 0, 10));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|assurance contracted;\n"
+        + "fn main() -> int {\n"
+        + "    println(1);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|import \"lib_c.fg\";\n"
+        + "assurance contracted;\n"
+        + "effect total;\n"
+        + "fn main() -> int\n"
+        + "    effect partial\n"
+        + "    assurance partial\n"
+        + "{\n"
+        + "    println(lib_id(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|effect total;\n"
+        + "assurance contracted;\n"
+        + "\n"
+        + "import \"lib_c.fg\";\n"
+        + "\n"
+        + "fn main() -> int\n"
+        + "    effect partial\n"
+        + "    assurance partial\n"
+        + "{\n"
+        + "    println(lib_id(1));\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|fn main() -> int {\n"
+        + "    println(1);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|import glob, os, re, sys\n"
+        + "ROOT = sys.argv[1]\n"
+        + "def emit(ok, detail=\"\"):\n"
+        + "    print(bool(ok))\n"
+        + "    print(str(detail).replace(\"\\n\", \" \")[:300])\n"
+        + "directive_files = []\n"
+        + "governed = 0\n"
+        + "clauses = 0\n"
+        + "proved_or_checked = 0\n"
+        + "for path in sorted(glob.glob(os.path.join(ROOT, \"forge_lang\", \"stdlib\", \"*.fg\"))):\n"
+        + "    with open(path) as fh:\n"
+        + "        text = fh.read()\n"
+        + "    if re.search(r\"^assurance contracted;\", text, re.MULTILINE):\n"
+        + "        directive_files.append(os.path.basename(path))\n"
+        + "        governed += len(re.findall(r\"^fn \", text, re.MULTILINE))\n"
+        + "    clauses += len(re.findall(r\"^    assurance contracted$\", text, re.MULTILINE))\n"
+        + "    proved_or_checked += len(re.findall(r\"assurance (proved|checked)\\b\", text))\n"
+        + "emit(directive_files == [\"slice.fg\"] and governed == 5,\n"
+        + "     f\"directive_files={directive_files} governed={governed}\")\n"
+        + "emit(clauses == 8, f\"clauses={clauses}\")\n"
+        + "emit(proved_or_checked == 0, f\"proved_or_checked={proved_or_checked}\")\n"
+        + "|MTSEP|1 stdlib file carries an assurance directive (slice.fg, 5 functions governed)\n"
+        + "8 stdlib functions carry an assurance contracted clause (13 adopted in total)\n"
+        + "no stdlib proved/checked assurance (proved is program-relative; checked would be noise)");
+}
+
+fn main() -> int {
+    if test_assurance_v1() { return 0; }
+    return 1;
+}

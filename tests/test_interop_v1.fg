@@ -1,0 +1,250 @@
+// Interop batch I (Top-500 #283-#293, #295, #296).
+//
+// Builds every generated shim for real and runs it: C++ lib via
+// extern "C" shim, embedded CPython, WASM component-type bytes
+// round-trip, Node N-API addon loaded by node, JNI shim compile-
+// checked (no JDK here: stub jni.h, named limit), Go c-shared ABI
+// via C stand-in (no Go toolchain here, named limit), safe
+// wrappers rejecting before the unsafe call, Win32/ObjC bindings
+// compile-checked (cannot run on Linux, named limits), stable
+// ABI manifest drift check, bit-exact float patterns, callback
+// lifetime registry, dlopen of libm. Qasida demos run under BOTH
+// compilers; FFI demos also build with ASan.
+//
+// Usage:
+//   python3 tests/test_interop_v1.fg
+//
+// Converted from tests/test_interop_v1.py (495 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_interop_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_interop_v1() -> bool {
+    return mt_run_bespoke25(
+        "interop_v1", 2, "",
+        "",
+        "",
+        [
+            "cpp_demo",
+            "py_demo",
+            "go_demo",
+            "safe_demo",
+            "float_demo",
+            "cb_demo",
+            "dl_demo"
+        ],
+        [
+            "extern fn calc_add(a: int, b: int) -> int;\n"
+            + "extern fn calc_scale(x: float) -> float;\n"
+            + "fn main() -> int {\n"
+            + "    println(calc_add(19, 23));\n"
+            + "    println(calc_scale(4.0));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "extern fn py_start() -> int;\n"
+            + "extern fn py_exec(code: str) -> int;\n"
+            + "extern fn py_eval_int(expr: str) -> int;\n"
+            + "extern fn py_eval_float(expr: str) -> float;\n"
+            + "extern fn py_eval_str(expr: str) -> str;\n"
+            + "fn main() -> int {\n"
+            + "    println(py_start());\n"
+            + "    println(py_exec(\"import math\"));\n"
+            + "    println(py_eval_int(\"6 * 7\"));\n"
+            + "    println(py_eval_float(\"math.sqrt(144.0)\"));\n"
+            + "    println(py_eval_str(\"'py' + 'thon'\"));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "extern fn go_add(a: int, b: int) -> int;\n"
+            + "fn main() -> int { println(go_add(40, 2)); return 0; }\n",
+            "\n"
+            + "fn main() -> int {\n"
+            + "    println(copy(\"dst\", \"hello\", 64));\n"
+            + "    println(copy(\"dst\", \"hello\", 3));\n"
+            + "    println(copy(\"dst\", \"hello\", 0));\n"
+            + "    println(twice(21));\n"
+            + "    println(twice(99999999));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "extern fn f64_bits_hi(x: float) -> int;\n"
+            + "extern fn f64_bits_lo(x: float) -> int;\n"
+            + "extern fn f64_from_bits(hi: int, lo: int) -> float;\n"
+            + "extern fn f64_roundtrip_ok(hi: int, lo: int) -> int;\n"
+            + "fn main() -> int {\n"
+            + "    println(f64_bits_hi(1.0));\n"
+            + "    println(f64_bits_lo(1.0));\n"
+            + "    println(f64_roundtrip_ok(1072693248, 0));\n"
+            + "    println(f64_roundtrip_ok(-2147483648, 0));\n"
+            + "    println(f64_roundtrip_ok(1074340347, 1413754136));\n"
+            + "    println(f64_roundtrip_ok(2146959360, 74565));\n"
+            + "    println(f64_roundtrip_ok(0, 1));\n"
+            + "    println(f64_roundtrip_ok(-1048576, 0));\n"
+            + "    println(f64_from_bits(1072693248, 0));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "extern fn cbq_register(id: int) -> int;\n"
+            + "extern fn cbq_unregister(token: int) -> int;\n"
+            + "extern fn cbq_invoke1(token: int, x: int) -> int;\n"
+            + "fn my_cb(x: int) -> int { return x * 3; }\n"
+            + "fn main() -> int {\n"
+            + "    let tok: int = cbq_register(0);\n"
+            + "    println(cbq_invoke1(tok, 14));\n"
+            + "    println(cbq_unregister(tok));\n"
+            + "    println(cbq_invoke1(tok, 14));\n"
+            + "    let tok2: int = cbq_register(0);\n"
+            + "    println(cbq_invoke1(tok, 14));\n"
+            + "    println(cbq_invoke1(tok2, 14));\n"
+            + "    return 0;\n"
+            + "}\n",
+            "extern fn dl_open(path: str) -> int;\n"
+            + "extern fn dl_sym(lib: int, name: str) -> int;\n"
+            + "extern fn dl_call_f64(sym: int, x: float) -> float;\n"
+            + "extern fn dl_close(lib: int) -> int;\n"
+            + "fn main() -> int {\n"
+            + "    let lib: int = dl_open(\"libm.so.6\");\n"
+            + "    println(lib > 0);\n"
+            + "    let cos_fn: int = dl_sym(lib, \"cos\");\n"
+            + "    println(dl_call_f64(cos_fn, 0.0));\n"
+            + "    let bad: int = dl_sym(lib, \"no_such_sym_xyz\");\n"
+            + "    println(bad);\n"
+            + "    println(dl_close(lib));\n"
+            + "    println(dl_open(\"libnope_xyz.so\"));\n"
+            + "    return 0;\n"
+            + "}\n"
+        ],
+        [
+            "42\n"
+            + "10",
+            "1\n"
+            + "1\n"
+            + "42\n"
+            + "12\n"
+            + "python",
+            "42",
+            "5\n"
+            + "-1\n"
+            + "-1\n"
+            + "42\n"
+            + "-1",
+            "1072693248\n"
+            + "0\n"
+            + "1\n"
+            + "1\n"
+            + "1\n"
+            + "1\n"
+            + "1\n"
+            + "1\n"
+            + "1",
+            "42\n"
+            + "1\n"
+            + "2147483647\n"
+            + "2147483647\n"
+            + "42",
+            "true\n"
+            + "1\n"
+            + "0\n"
+            + "1\n"
+            + "0"
+        ],
+        "#include \"shim.h\"\n"
+        + "namespace demo {\n"
+        + "int Calc::add(int a, int b) { return a + b; }\n"
+        + "double Calc::scale(double x) { return x * 2.5; }\n"
+        + "}\n"
+        + "|MTSEP|int napi_add_impl(int a, int b) { return a + b; }\n"
+        + "double napi_half_impl(double x) { return x / 2.0; }\n"
+        + "|MTSEP|const m = require('./qasida_demo.node');console.log(m.add(19, 23));console.log(m.half(9.0));try { m.add('x', 1); console.log('no-throw'); } catch (e) { console.log('threw'); }|MTSEP|/* Same ABI as Go -buildmode=c-shared output. */\n"
+        + "int go_add(int a, int b) { return a + b; }\n"
+        + "|MTSEP|#include <string.h>\n"
+        + "static char buf[64];\n"
+        + "int raw_copy(const char* dst, const char* src, int cap) {\n"
+        + "    (void)dst; (void)cap;\n"
+        + "    strcpy(buf, src); return (int)strlen(buf);\n"
+        + "}\n"
+        + "int raw_twice(int x) { return x * 2; }\n"
+        + "|MTSEP|int objc_answer_impl(void) { return 42; }\n"
+        + "int objc_answer(void) { return objc_answer_impl(); }\n"
+        + "int objc_double(int x) { return x * 2; }\n"
+        + "|MTSEP|int alpha(int x) { return x; }\n"
+        + "int beta(int x) { return x + 1; }\n"
+        + "|MTSEP|int alpha(int x) { return x; }\n"
+        + "int gamma(int x) { return x + 2; }\n"
+        + "|MTSEP|#include <stdio.h>\n"
+        + "int dl_open(const char*); int dl_sym(int, const char*);\n"
+        + "double dl_call_f64(int, double); int dl_close(int);\n"
+        + "int f64_roundtrip_ok(int, int);\n"
+        + "int main(void) {\n"
+        + "    int lib = dl_open(\"libm.so.6\");\n"
+        + "    int s = dl_sym(lib, \"cos\");\n"
+        + "    printf(\"%.1f %d\\n\", dl_call_f64(s, 0.0), f64_roundtrip_ok(1072693248, 0));\n"
+        + "    dl_close(lib);\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|import sys\n"
+        + "sys.path.insert(0, sys.argv[1])\n"
+        + "from forge_lang.errors import ForgeError\n"
+        + "from forge_lang.wit_component import decode_component_type, encode_wit_text\n"
+        + "def emit(ok, detail=\"\"):\n"
+        + "    print(bool(ok))\n"
+        + "    print(str(detail).replace(\"\\n\", \" \")[:300])\n"
+        + "wit = (\"package qasida:demo;\\nworld demo {\\n\"\n"
+        + "       \"    export add: func(a: s64, b: s64) -> s64;\\n\"\n"
+        + "       \"    export greet: func(name: string) -> string;\\n\"\n"
+        + "       \"    export shout: func(msg: string);\\n\"\n"
+        + "       \"    export ratio: func(x: f64) -> f64;\\n}\\n\")\n"
+        + "data = encode_wit_text(wit)\n"
+        + "emit(data[:8] == bytes([0, 0x61, 0x73, 0x6D, 0x0D, 0, 1, 0]))\n"
+        + "exports = decode_component_type(data)\n"
+        + "emit(exports == [\n"
+        + "    (\"add\", [(\"a\", \"s64\"), (\"b\", \"s64\")], \"s64\"),\n"
+        + "    (\"greet\", [(\"name\", \"string\")], \"string\"),\n"
+        + "    (\"shout\", [(\"msg\", \"string\")], None),\n"
+        + "    (\"ratio\", [(\"x\", \"f64\")], \"f64\"),\n"
+        + "], repr(exports))\n"
+        + "bad = bytearray(data)\n"
+        + "bad[10] ^= 0xFF\n"
+        + "try:\n"
+        + "    decode_component_type(bytes(bad))\n"
+        + "    emit(False)\n"
+        + "except ForgeError:\n"
+        + "    emit(True)\n"
+        + "try:\n"
+        + "    encode_wit_text(\"world w { export f: func(x: list<s64>); }\")\n"
+        + "    emit(False)\n"
+        + "except ForgeError:\n"
+        + "    emit(True)\n"
+        + "|MTSEP|import json, sys\n"
+        + "def emit(ok, detail=\"\"):\n"
+        + "    print(bool(ok))\n"
+        + "    print(str(detail).replace(\"\\n\", \" \")[:300])\n"
+        + "try:\n"
+        + "    manifest = json.load(open(sys.argv[1]))\n"
+        + "except Exception as e:\n"
+        + "    manifest = {}\n"
+        + "    emit(False, repr(e))\n"
+        + "else:\n"
+        + "    emit(manifest.get(\"symbols\") == [\"alpha\", \"beta\"], repr(manifest))\n"
+        + "for path, want_ok, want_removed, want_added in (\n"
+        + "        (sys.argv[2], True, [], None),\n"
+        + "        (sys.argv[3], False, [\"beta\"], [\"gamma\"])):\n"
+        + "    try:\n"
+        + "        report = json.load(open(path))\n"
+        + "    except Exception as e:\n"
+        + "        emit(False, repr(e))\n"
+        + "        continue\n"
+        + "    ok = report.get(\"removed\") == want_removed\n"
+        + "    if want_added is not None:\n"
+        + "        ok = ok and report.get(\"added\") == want_added\n"
+        + "    emit(ok, repr(report))\n");
+}
+
+fn main() -> int {
+    if test_interop_v1() { return 0; }
+    return 1;
+}

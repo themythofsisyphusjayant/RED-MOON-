@@ -1,0 +1,209 @@
+// Shared atomic cells, bounded channels, deterministic gate.
+//
+// Before this slice `spawn`/`scope` joined real threads but a
+// worker could share nothing with its spawner (its only input is
+// one int argument), and the atomic/mutex/channel stdlib modules
+// were single-threaded models. Now int handles to runtime cells
+// and channels cross threads:
+//
+// - atomic_new/load/store/fetch_add/cas/free: cache-line-padded
+//   seq-cst cell. Shared-counter correctness: 4 workers x 1000
+//   fetch_adds, exact total on 20/20 runs.
+// - chan_new(cap)/send/recv (blocking, bounded), try_send,
+//   try_recv ([v] or []), close (blocked senders wake false,
+//   receivers drain), len, free. Producer/consumer exact
+//   sequence through a capacity-4 channel (forces blocking).
+// - det_gate_begin(seed, parties)/det_yield(id)/det_gate_end:
+//   seeded chunk order on real workers, replayed identically
+//   across runs; different seed gives a different order.
+// - structured.fg sc_det_schedule: pure seeded interleaving.
+// - Rejections: wrong arity/type, freestanding, WASM by name;
+//   stale/wrong-kind handles trap at runtime.
+// - ASan/TSan probe: rebuild the emitted C with sanitizers when
+//   the toolchain supports them and run the counter/channel
+//   programs clean.
+//
+// The Python compiler runs everything. The hosted compiler is
+// exercised too when QASIDA_HOSTED_BIN points at a binary built
+// from the current selfhost sources (the in-repo binary is
+// rebuilt by the bootstrap process, not by this test).
+//
+// Exits 0 only if every check passes.
+//
+// Converted from tests/test_concurrency_atomic_channel_v1.py (390 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_concurrency_atomic_channel_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_concurrency_atomic_channel_v1() -> bool {
+    return mt_run_bespoke25(
+        "concurrency_atomic_channel_v1", 1, "",
+        "\n"
+        + "fn worker(h: int) {\n"
+        + "    let mut i = 0;\n"
+        + "    while i < 1000 {\n"
+        + "        let old = atomic_fetch_add(h, 1);\n"
+        + "        if old < 0 { fail(\"negative old value\"); }\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let h = atomic_new(0);\n"
+        + "    scope {\n"
+        + "        spawn worker(h);\n"
+        + "        spawn worker(h);\n"
+        + "        spawn worker(h);\n"
+        + "        spawn worker(h);\n"
+        + "    }\n"
+        + "    println(\"total\", atomic_load(h));\n"
+        + "    if atomic_load(h) != 4000 { return 1; }\n"
+        + "    if !atomic_cas(h, 4000, 7) { return 2; }\n"
+        + "    if atomic_cas(h, 4000, 9) { return 3; }\n"
+        + "    if atomic_store(h, 5) != 5 { return 4; }\n"
+        + "    if !atomic_free(h) { return 5; }\n"
+        + "    if atomic_free(h) { return 6; }\n"
+        + "    return 42;\n"
+        + "}\n",
+        "\n"
+        + "fn producer(ch: int) {\n"
+        + "    let mut i = 0;\n"
+        + "    while i < 100 {\n"
+        + "        if !chan_send(ch, i * i) { return; }\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    let closed = chan_close(ch);\n"
+        + "    if !closed { fail(\"first close must return true\"); }\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let ch = chan_new(4);\n"
+        + "    scope {\n"
+        + "        spawn producer(ch);\n"
+        + "        let mut expect = 0;\n"
+        + "        let mut sum = 0;\n"
+        + "        while expect < 100 {\n"
+        + "            let v = chan_recv(ch);\n"
+        + "            if v != expect * expect { return 1; }\n"
+        + "            sum = sum + v;\n"
+        + "            expect = expect + 1;\n"
+        + "        }\n"
+        + "        if sum != 328350 { return 2; }\n"
+        + "    }\n"
+        + "    if len(chan_try_recv(ch)) != 0 { return 3; }\n"
+        + "    if chan_send(ch, 1) { return 4; }\n"
+        + "    if chan_try_send(ch, 1) { return 5; }\n"
+        + "    if chan_close(ch) { return 6; }\n"
+        + "    if chan_len(ch) != 0 { return 7; }\n"
+        + "    if !chan_free(ch) { return 8; }\n"
+        + "    if chan_free(ch) { return 9; }\n"
+        + "    // try variants on a fresh channel, no threads involved.\n"
+        + "    let c2 = chan_new(2);\n"
+        + "    if !chan_try_send(c2, 10) { return 10; }\n"
+        + "    if !chan_try_send(c2, 20) { return 11; }\n"
+        + "    if chan_try_send(c2, 30) { return 12; }\n"
+        + "    if chan_len(c2) != 2 { return 13; }\n"
+        + "    let a = chan_try_recv(c2);\n"
+        + "    if len(a) != 1 || a[0] != 10 { return 14; }\n"
+        + "    if chan_recv(c2) != 20 { return 15; }\n"
+        + "    if !chan_free(c2) { return 16; }\n"
+        + "    return 42;\n"
+        + "}\n",
+        [
+            "arity",
+            "type",
+            "freestanding"
+        ],
+        [
+            "fn main() -> int { let h = atomic_new(1, 2); return 0; }",
+            "fn main() -> int { let h = chan_new(\"x\"); return 0; }",
+            "fn main() -> int { let h = atomic_new(1); return atomic_load(h); }"
+        ],
+        [
+            "atomic_new() takes 1 int argument(s)",
+            "chan_new() takes 1 int argument(s)",
+            "needs the hosted runtime"
+        ],
+        "\n"
+        + "fn worker(arg: int) {\n"
+        + "    let ch = arg / 100;\n"
+        + "    let id = arg % 100;\n"
+        + "    let mut i = 0;\n"
+        + "    while i < 5 {\n"
+        + "        let a = det_yield(id);\n"
+        + "        if a != 1 { fail(\"acquire must return 1\"); }\n"
+        + "        if !chan_try_send(ch, id) { fail(\"log channel full\"); }\n"
+        + "        let b = det_yield(id);\n"
+        + "        if b != 0 { fail(\"release must return 0\"); }\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    let ch = chan_new(64);\n"
+        + "    if !det_gate_begin(SEED, 4) { return 1; }\n"
+        + "    scope {\n"
+        + "        spawn worker(ch * 100 + 0);\n"
+        + "        spawn worker(ch * 100 + 1);\n"
+        + "        spawn worker(ch * 100 + 2);\n"
+        + "        spawn worker(ch * 100 + 3);\n"
+        + "    }\n"
+        + "    if !det_gate_end() { return 2; }\n"
+        + "    let mut counts: [int] = [0, 0, 0, 0];\n"
+        + "    let mut out = \"\";\n"
+        + "    let mut n = 0;\n"
+        + "    while n < 20 {\n"
+        + "        let v = chan_recv(ch);\n"
+        + "        counts[v] = counts[v] + 1;\n"
+        + "        out = out + \"x\";\n"
+        + "        println(\"chunk\", v);\n"
+        + "        n = n + 1;\n"
+        + "    }\n"
+        + "    let mut k = 0;\n"
+        + "    while k < 4 {\n"
+        + "        if counts[k] != 5 { return 3; }\n"
+        + "        k = k + 1;\n"
+        + "    }\n"
+        + "    let f = chan_free(ch);\n"
+        + "    return 42;\n"
+        + "}\n"
+        + "|MTSEP|\n"
+        + "import \"structured.fg\";\n"
+        + "fn main() -> int {\n"
+        + "    let a = sc_det_schedule(99, [3, 3, 3]);\n"
+        + "    let b = sc_det_schedule(99, [3, 3, 3]);\n"
+        + "    if len(a) != 9 { return 1; }\n"
+        + "    let mut counts: [int] = [0, 0, 0];\n"
+        + "    let mut i = 0;\n"
+        + "    while i < 9 {\n"
+        + "        if a[i] != b[i] { return 2; }\n"
+        + "        counts[a[i]] = counts[a[i]] + 1;\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    if counts[0] != 3 || counts[1] != 3 || counts[2] != 3 { return 3; }\n"
+        + "    println(\"sched\", a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]);\n"
+        + "    return 42;\n"
+        + "}\n"
+        + "|MTSEP|\n"
+        + "fn main() -> int {\n"
+        + "    let h = atomic_new(1);\n"
+        + "    let f = atomic_free(h);\n"
+        + "    println(\"v\", atomic_load(h));\n"
+        + "    return 42;\n"
+        + "}\n"
+        + "|MTSEP|\n"
+        + "fn main() -> int {\n"
+        + "    let ch = chan_new(1);\n"
+        + "    println(\"v\", atomic_load(ch));\n"
+        + "    return 42;\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_concurrency_atomic_channel_v1() { return 0; }
+    return 1;
+}
