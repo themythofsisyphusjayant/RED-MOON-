@@ -44,6 +44,10 @@ def _fmt_lambda(expr):
     # of a multi-line statement text, so nesting composes.
     params = fmt_params(expr.params)
     ret = f" -> {expr.ret}" if expr.ret != "void" else ""
+    if getattr(expr, "capabilities", None) is not None:
+        ret += (" capabilities " + ", ".join(expr.capabilities)
+                if expr.capabilities
+                else " capabilities none")
     if getattr(expr, "needs", None):
         ret += " needs { " + ", ".join(expr.needs) + " }"
     if getattr(expr, "fails", None) is not None:

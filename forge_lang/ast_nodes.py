@@ -634,6 +634,11 @@ class Lambda:
     # provider boxes for `needs` from the enclosing scope.
     needs: list | None = None
     fails: list | None = None
+    # Capability row clause on a lambda: `capabilities
+    # none|console, file` (declaration spelling), a list
+    # of domains ([] = none) or None (undeclared = TOP).
+    # The effect walker checks the body against it.
+    capabilities: list | None = None
     # Syntax-sugar batch (Top-500 #482/#483/#488): True when
     # the `-> R` was omitted (ret is then the placeholder
     # "void"). The checker infers the return type from the

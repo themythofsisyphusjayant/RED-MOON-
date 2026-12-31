@@ -41,10 +41,19 @@ Capability effects (21 Dec 2026) ride the same walker: a
 function's inferred capability set (which IO domains it may
 touch: clock, console, file, machine, net, process) is the
 union over its direct builtins and its callees, computed by
-the same fixpoint. Unknown callee shapes (extern, indirect,
-try_call, unknown-receiver method, unclassified builtin)
-widen to all six, never silently capability-free; spawn
-joins process plus the spawned function's set. A declared
+the same fixpoint. Unknown callee shapes (extern, indirect
+through a plain/TOP fn type, try_call of an undeclared
+function, unknown-receiver method, unclassified builtin)
+widen to all six, never silently capability-free; an
+indirect call through a capability-row fn type
+(`fn(int) -> int capabilities {}`) joins exactly that row
+-- the row is checked at every value flow by row subtyping
+(fntypes.row_accepts), a named value's row is its declared
+ceiling, and a lambda's declared `capabilities` clause is
+checked against its body by a sub-walk here -- so a pure
+callback under `capabilities none` is accepted while an
+undeclared or wider callback still rejects. Spawn joins
+process plus the spawned function's set. A declared
 `capabilities <set>` clause (or file `capabilities <set>;`
 default, `capabilities partial` opt-out) narrower than the
 inferred set is a checker error with a witness chain to the
@@ -73,6 +82,14 @@ from .contracts import (
     linear_form,
 )
 from .errors import ForgeError
+from .fntypes import (
+    declared_cap_row,
+    fn_cap_row,
+    fn_parts,
+    fn_type_string,
+    is_fn_type,
+    lambda_cap_row,
+)
 
 LEVELS = {"total": 0, "never_panics": 1, "unconfined": 2}
 LEVEL_NAMES = ["total", "never_panics", "unconfined"]
@@ -381,6 +398,11 @@ class EffectAnalysis:
         # events are the final ones.
         self.cap_summaries = {}
         self.cap_events = {}
+        # Declared-capability lambdas found per entry walk:
+        # (line, col, declared frozenset, inferred
+        # frozenset, body-order cap events). Checked after
+        # the fixpoint, when callee summaries are final.
+        self.lambda_cap_checks = {}
         self.callees = {}
         self.bound_hit = False
         self.drop_structs = {
@@ -420,6 +442,8 @@ class EffectAnalysis:
             level, callees = self._walk_fn(self.funcs[key], -1)
             self.callees[key] = callees
             self.cap_events[key] = self._cap_events
+            self.lambda_cap_checks[key] = \
+                self._walk_lambda_caps
             for callee in callees:
                 callers.setdefault(callee, set()).add(key)
             grew = level > self.summaries[key]
@@ -441,6 +465,7 @@ class EffectAnalysis:
             self._taint_cycles()
         self._check_declared()
         self._check_capabilities()
+        self._check_lambda_capabilities()
         return self
 
     def _taint_cycles(self):
@@ -597,6 +622,56 @@ class EffectAnalysis:
 
         return search(key, [key])
 
+    def _check_lambda_capabilities(self):
+        """A lambda's declared `capabilities` clause bounds
+        its body, exactly like a named function's ceiling:
+        narrower than the body's inferred set is an error
+        with a witness chain. Entry order, then body order,
+        matching the hosted checker."""
+        for key, _fn in self.entries:
+            for line, col, declared, inferred, events in \
+                    self.lambda_cap_checks.get(key, []):
+                missing = [c for c in CAPABILITIES
+                           if c in inferred
+                           and c not in declared]
+                if not missing:
+                    continue
+                cap = missing[0]
+                witness = self._cap_witness_events(
+                    events, cap, ["lambda"])
+                if witness is None:
+                    witness = "inference bound reached"
+                raise ForgeError(
+                    f"lambda declares capabilities "
+                    f"{format_cap_set(declared)} but its "
+                    f"inferred capabilities include {cap} "
+                    f"(witness: {witness})", line, col)
+
+    def _cap_witness_events(self, events, cap, path):
+        """_cap_witness over a lambda body's own events."""
+        visited = set()
+
+        def search_events(evs, pth):
+            for kind, name, line, col, caps in evs:
+                if kind == "leaf":
+                    if cap in caps:
+                        return " -> ".join(
+                            pth + [f"{name} at {line}:{col}"])
+                elif cap in self.cap_summaries.get(name, ()):
+                    found = search_fn(name, pth + [name])
+                    if found is not None:
+                        return found
+            return None
+
+        def search_fn(k, pth):
+            if k in visited:
+                return None
+            visited.add(k)
+            return search_events(
+                self.cap_events.get(k, []), pth)
+
+        return search_events(events, path)
+
     def cap_dump_lines(self):
         # Inferred set (the evidence) plus the governing
         # source and, where a ceiling governs, the ceiling.
@@ -620,6 +695,7 @@ class EffectAnalysis:
         self._level = 0
         self._caps = set()
         self._cap_events = []
+        self._walk_lambda_caps = []
         self._callees = set()
         self._threshold = threshold
         self._witness = None
@@ -984,6 +1060,18 @@ class EffectAnalysis:
                 return vt
             if expr.name in self.enum_variants:
                 return self.enum_variants[expr.name]
+            fn = self.funcs.get(expr.name)
+            if fn is not None:
+                # Bare function name as a value: its fn type
+                # carries the declared capability row, so a
+                # let-bound callback call joins that row.
+                return fn_type_string(
+                    fn.params, fn.ret,
+                    needs=getattr(fn, "needs", None),
+                    fails=(list(fn.fails)
+                           if getattr(fn, "fails", None)
+                           is not None else ["*"]),
+                    caps=declared_cap_row(fn))
             return "?"
         if t is A.FloatLit:
             return "float"
@@ -998,7 +1086,7 @@ class EffectAnalysis:
             self._scopes[-1][expr.name] = vt
             return vt
         if t is A.Lambda:
-            return "fn"
+            return self._lambda(expr, facts)
         if t is A.ArrayLit:
             et = "?"
             for e in expr.elems:
@@ -1053,16 +1141,74 @@ class EffectAnalysis:
         if isinstance(expr, A.MethodCall):
             return self._method_call(expr, facts)
         if isinstance(expr, A.IndirectCall):
-            self._walk_expr(expr.callee, facts)
+            callee_t = self._walk_expr(expr.callee, facts)
             for a in expr.args:
                 self._walk_expr(a, facts)
             self._join(2, "indirect call", expr)
-            self._cap_leaf(ALL_CAPABILITIES,
-                           "indirect call", expr)
-            return "?"
+            return self._indirect_caps(
+                getattr(expr, "fn_type", None) or callee_t,
+                "indirect call", expr)
         # Anything else: walk children generically.
         self._walk_generic(expr, facts)
         return "?"
+
+    def _lambda(self, expr, facts):
+        """Lambda value: creating it runs nothing, so the
+        enclosing walk joins no level/caps. A declared
+        `capabilities` clause is recorded for the
+        post-fixpoint check, from a sub-walk of the body
+        (captured locals keep their types; callees found
+        become fixpoint dependencies of the enclosing
+        entry, without joining their caps here)."""
+        ft = getattr(expr, "fn_type", None) or fn_type_string(
+            expr.params, expr.ret,
+            needs=getattr(expr, "needs", None),
+            fails=(list(expr.fails)
+                   if getattr(expr, "fails", None)
+                   is not None else ["*"]),
+            caps=lambda_cap_row(expr))
+        declared = getattr(expr, "capabilities", None)
+        if not isinstance(declared, list):
+            return ft
+        saved = (self._level, self._caps, self._cap_events,
+                 self._walk_lambda_caps, self._threshold,
+                 self._witness, self._scopes, self._ensures)
+        self._level = 0
+        self._caps = set()
+        self._cap_events = []
+        self._walk_lambda_caps = []
+        self._threshold = -1
+        self._witness = None
+        self._scopes = [dict(s) for s in self._scopes]
+        self._scopes.append({n: t for n, t in expr.params})
+        self._ensures = None
+        for _pn, pt in expr.params:
+            self._note_binding_type(pt, expr)
+        self._walk_block(expr.body, [])
+        inferred = frozenset(self._caps)
+        events = self._cap_events
+        nested = self._walk_lambda_caps
+        (self._level, self._caps, self._cap_events,
+         self._walk_lambda_caps, self._threshold,
+         self._witness, self._scopes,
+         self._ensures) = saved
+        self._walk_lambda_caps.extend(nested)
+        self._walk_lambda_caps.append(
+            (expr.line, expr.col, frozenset(declared),
+             inferred, events))
+        return ft
+
+    def _indirect_caps(self, ft, text, node):
+        """Join an indirect call's capabilities: exactly
+        the fn type's capability row when it declares one,
+        else all six (plain/TOP row: unknown callee)."""
+        caps = fn_cap_row(ft) if is_fn_type(ft) else None
+        if caps is not None and "*" not in caps:
+            self._cap_leaf(set(caps), text, node)
+        else:
+            self._cap_leaf(ALL_CAPABILITIES, text, node)
+        parts = fn_parts(ft) if is_fn_type(ft) else None
+        return parts[1] if parts else "?"
 
     def _inv_prefixes(self, node):
         """[(depth, type)] for a Var-rooted field chain using
@@ -1268,7 +1414,19 @@ class EffectAnalysis:
             for a in expr.args[1:]:
                 self._walk_expr(a, facts)
             self._join(2, "call to 'try_call'", expr)
-            self._cap_leaf(ALL_CAPABILITIES, "try_call", expr)
+            # A bare named callee with a declared ceiling
+            # bounds the call; undeclared widens to all.
+            caps = ["*"]
+            if expr.args and isinstance(expr.args[0], A.Var):
+                callee = self.spec_funcs.get(expr.args[0].name)
+                if callee is not None and not getattr(
+                        callee, "is_extern", False):
+                    caps = declared_cap_row(callee)
+            if "*" in caps:
+                self._cap_leaf(ALL_CAPABILITIES,
+                               "try_call", expr)
+            else:
+                self._cap_leaf(set(caps), "try_call", expr)
             return "?"
         if name == "assert":
             return self._assert_call(expr, facts)
@@ -1321,14 +1479,15 @@ class EffectAnalysis:
         # unknown callee: the callee's level is unknown in v1.
         for a in expr.args:
             self._walk_expr(a, facts)
-        if self._lookup(name) is not None:
+        local_t = self._lookup(name)
+        if local_t is not None:
             self._join(2, "indirect call", expr)
-            self._cap_leaf(ALL_CAPABILITIES,
-                           "indirect call", expr)
-        else:
-            self._join(2, f"call to '{name}'", expr)
-            self._cap_leaf(ALL_CAPABILITIES,
-                           f"call to '{name}'", expr)
+            return self._indirect_caps(
+                getattr(expr, "fn_type", None) or local_t,
+                "indirect call", expr)
+        self._join(2, f"call to '{name}'", expr)
+        self._cap_leaf(ALL_CAPABILITIES,
+                       f"call to '{name}'", expr)
         return "?"
 
     def _method_call(self, expr, facts):

@@ -6,23 +6,40 @@ A fn type is a plain string, like every other Qasida type:
     "fn() -> void"
     "fn(fn(int) -> int) -> int"
     "fn(str) -> str needs { fs }"
+    "fn(int) -> int capabilities { console }"
+    "fn(int) -> Result<int, Err> capabilities {}"
     "fn(int) -> Result<int, Err> needs { fs } fails { Io }"
 
-The trailing row (needs/fails, in fn-declaration clause
-order) is part of the type: a callback parameter declaring
-`needs { fs }` may only be called where fs is provided or
-propagated, and only a value whose own row is a subset may
-be passed. A plain fn type means needs {} and fails TOP
-(undeclared: any variant may escape, the pre-row meaning);
-an explicit `fails {}` means no variant escapes. The row
-is erased at runtime: row and plain spellings share one C
-closure type (fn_mangle ignores the row).
+The trailing row (capabilities/needs/fails, in
+fn-declaration clause order) is part of the type: a
+callback parameter declaring `needs { fs }` may only be
+called where fs is provided or propagated, a parameter
+declaring `capabilities { console }` bounds the IO
+domains calling it may touch (so an indirect call joins
+that set instead of widening to all six), and only a
+value whose own row is a subset may be passed. A plain
+fn type means needs {} and fails/capabilities TOP
+(undeclared: any variant may escape / any domain may be
+touched, the pre-row meaning); an explicit `fails {}`
+means no variant escapes and `capabilities {}` means no
+IO domain is touched. A named function's value row is
+its declared capabilities ceiling (or the file default,
+or [] for `effect total`); undeclared is TOP, so a pure
+callback fits `capabilities {}` only once it declares
+`capabilities none` (or total). The row is erased at
+runtime: row and plain spellings share one C closure
+type (fn_mangle ignores the row). Unlike a needs row, a
+capabilities row carries no provide scope, so it may sit
+in a container type (struct field, array element).
 
 The parser (parser.py::parse_type) is the single funnel that
 produces these spellings; everything here consumes them.
 """
 
 SERVICE_KINDS = ("fs", "clock", "stdio", "env")
+# Capability domains, canonical order (effects.CAPABILITIES).
+CAPABILITY_KINDS = ("clock", "console", "file", "machine",
+                    "net", "process")
 
 
 FN_PREFIX = "fn("
@@ -33,17 +50,29 @@ def is_fn_type(t):
     return isinstance(t, str) and t.startswith(FN_PREFIX)
 
 
-def row_suffix(needs=None, fails=None):
-    """Canonical row suffix: " needs { fs } fails { Io }".
+def row_suffix(needs=None, fails=None, caps=None):
+    """Canonical row suffix, clause order capabilities,
+    needs, fails: " capabilities { console } needs { fs }".
 
     needs is a list of service kinds (canonical kind order)
     or None/[] for no needs clause; fails is a list of
     variant names, [] for an explicit `fails {}`, or None
-    for no fails clause (TOP). A fails list of ["*"] is the
-    internal TOP marker for a value whose producer declared
-    no fails clause; it never parses from source.
+    for no fails clause (TOP); caps is a list of capability
+    domains, [] for an explicit `capabilities {}`, or None
+    for no capabilities clause (TOP). A fails/caps list of
+    ["*"] is the internal TOP marker for a value whose
+    producer declared no such clause; it never parses from
+    source.
     """
     out = ""
+    if caps is not None:
+        if caps == ["*"]:
+            out += " capabilities { * }"
+        elif caps:
+            kinds = [k for k in CAPABILITY_KINDS if k in caps]
+            out += " capabilities { " + ", ".join(kinds) + " }"
+        else:
+            out += " capabilities {}"
     if needs:
         kinds = [k for k in SERVICE_KINDS if k in needs]
         out += " needs { " + ", ".join(kinds) + " }"
@@ -53,7 +82,38 @@ def row_suffix(needs=None, fails=None):
     return out
 
 
-def fn_type_string(params, ret, needs=None, fails=None):
+def declared_cap_row(fn):
+    """Capability row of a named function used as a value.
+
+    Its declared ceiling (own clause wins, then the file
+    default; `capabilities partial` opts out to TOP), []
+    for `effect total` (total implies no IO), else the
+    TOP marker ["*"]: undeclared proves nothing, so the
+    value fits only a TOP expected row.
+    """
+    declared = getattr(fn, "capabilities", None)
+    if isinstance(declared, list):
+        return list(declared)
+    if declared != "partial":
+        file_default = getattr(fn, "file_capabilities", None)
+        if isinstance(file_default, list):
+            return list(file_default)
+        if getattr(fn, "effect", None) == "total":
+            return []
+    return ["*"]
+
+
+def lambda_cap_row(expr):
+    """Capability row of a lambda value: its declared
+    `capabilities <set>` clause, else TOP ["*"]."""
+    declared = getattr(expr, "capabilities", None)
+    if isinstance(declared, list):
+        return list(declared)
+    return ["*"]
+
+
+def fn_type_string(params, ret, needs=None, fails=None,
+                   caps=None):
     """Build the canonical fn-type string.
 
     params is a list of (name, type) pairs (the FuncDef.params
@@ -64,14 +124,15 @@ def fn_type_string(params, ret, needs=None, fails=None):
     for p in params:
         types.append(p[1] if isinstance(p, tuple) else p)
     return ("fn(" + ", ".join(types) + ") -> " + ret
-            + row_suffix(needs, fails))
+            + row_suffix(needs, fails, caps))
 
 
 def _row_split(t):
-    """Split a fn type into (base_without_row, needs, fails).
+    """Split a fn type into (base, needs, fails, caps).
 
-    The row is a trailing ` needs { ... }` and/or
-    ` fails { ... }` after the return type. A row binds
+    The row is a trailing ` capabilities { ... }` and/or
+    ` needs { ... }` and/or ` fails { ... }` after the
+    return type. A row binds
     to the innermost fn type it follows (the parser's
     reading), so in "fn(int) -> fn(int) -> int needs
     { fs }" the row is the inner type's: stripping it
@@ -81,9 +142,9 @@ def _row_split(t):
     over a row-carrying inner ret), where the last group
     is the outer row.
     """
-    needs, fails = [], None
+    needs, fails, caps = [], None, None
     base = t
-    for kw in ("fails", "needs"):
+    for kw in ("fails", "needs", "capabilities"):
         marker = " " + kw + " {"
         idx = base.rfind(marker)
         if idx < 0 or not base.endswith("}"):
@@ -98,10 +159,12 @@ def _row_split(t):
             continue
         if kw == "fails":
             fails = names
-        else:
+        elif kw == "needs":
             needs = names
+        else:
+            caps = names
         base = cand
-    return base, needs, fails
+    return base, needs, fails, caps
 
 
 def fn_row(t):
@@ -114,8 +177,18 @@ def fn_row(t):
     """
     if not is_fn_type(t):
         return [], None
-    _base, needs, fails = _row_split(t)
+    _base, needs, fails, _caps = _row_split(t)
     return needs, fails
+
+
+def fn_cap_row(t):
+    """Capability row of a fn type string: a list of
+    domains, [] for `capabilities {}`, ["*"] for the
+    internal TOP marker, or None when no clause (also TOP
+    in a declared position). Non-fn types give None."""
+    if not is_fn_type(t):
+        return None
+    return _row_split(t)[3]
 
 
 def strip_row(t):
@@ -129,15 +202,22 @@ def row_accepts(value_t, expected_t):
     """Row subtyping: value row must fit the expected row.
 
     Needs: value kinds subset of expected kinds (a plain
-    expected type allows none). Fails: an expected type
-    with no fails clause is TOP (anything fits); otherwise
-    the value's fails must be declared and a subset (an
-    undeclared/TOP value fits only TOP).
+    expected type allows none). Fails/capabilities: an
+    expected type with no such clause is TOP (anything
+    fits); otherwise the value's set must be declared and
+    a subset (an undeclared/TOP value fits only TOP).
     """
     v_needs, v_fails = fn_row(value_t)
     e_needs, e_fails = fn_row(expected_t)
     if not set(v_needs) <= set(e_needs):
         return False
+    e_caps = fn_cap_row(expected_t)
+    if e_caps is not None:
+        v_caps = fn_cap_row(value_t)
+        if v_caps is None or "*" in v_caps:
+            return False
+        if not set(v_caps) <= set(e_caps):
+            return False
     if e_fails is None:
         return True
     if v_fails is None or "*" in v_fails:

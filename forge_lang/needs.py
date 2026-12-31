@@ -83,7 +83,7 @@ import copy
 
 from . import ast_nodes as A
 from .errors import ForgeError
-from .fntypes import fn_row, fn_type_string
+from .fntypes import fn_row, fn_type_string, lambda_cap_row
 
 KINDS = ("fs", "clock", "stdio", "env")
 PROVIDERS = {
@@ -214,7 +214,8 @@ class _Resolver:
                 needs=getattr(expr, "needs", None),
                 fails=(expr.fails if getattr(
                     expr, "fails", None) is not None
-                    else ["*"]))
+                    else ["*"]),
+                caps=lambda_cap_row(expr))
         return None
 
     def _row_needs_of(self, expr, st):
@@ -808,7 +809,23 @@ class _Resolver:
             needs=list(callee.needs),
             fails=(list(callee.fails)
                    if getattr(callee, "fails", None)
-                   is not None else None))
+                   is not None else None),
+            capabilities=(list(callee.capabilities)
+                          if isinstance(getattr(
+                              callee, "capabilities", None),
+                              list)
+                          else (list(callee.file_capabilities)
+                                if isinstance(getattr(
+                                    callee,
+                                    "file_capabilities",
+                                    None), list)
+                                and getattr(callee,
+                                            "capabilities",
+                                            None) != "partial"
+                                else ([] if getattr(
+                                    callee, "effect",
+                                    None) == "total"
+                                    else None))))
 
     def _generic(self, node, st):
         for key, value in list(vars(node).items()):

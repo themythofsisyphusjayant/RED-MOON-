@@ -1280,14 +1280,18 @@ fn fn_type_ret(t: str) -> str {
     return trim_spaces(substr(rest, 2, len(rest) - 2));
 }
 
-// ---- fn-type rows (needs/fails) ----
+// ---- fn-type rows (capabilities/needs/fails) ----
 // Mirrors forge_lang/fntypes.py: the row is the trailing
-// ` needs { ... }` / ` fails { ... }` after the return
-// type, binding to the innermost fn type it follows.
-// fn_row_needs_csv gives the kinds csv ("" = none);
-// fn_row_fails_csv gives the variants csv, "" for an
-// explicit fails {}, "*" for absent/TOP (including the
-// internal fails { * } marker).
+// ` capabilities { ... }` / ` needs { ... }` /
+// ` fails { ... }` after the return type, binding to the
+// innermost fn type it follows. fn_row_needs_csv gives
+// the kinds csv ("" = none); fn_row_fails_csv gives the
+// variants csv, "" for an explicit fails {}, "*" for
+// absent/TOP (including the internal fails { * } marker);
+// fn_row_caps_csv gives the domains csv, "" for an
+// explicit capabilities {}, "*" for the internal TOP
+// marker, "!" for no clause (TOP in a declared position,
+// but a plain fn-type value is TOP too).
 
 fn fn_rfind(s: str, needle: str) -> int {
     let mut found: int = -1;
@@ -1334,7 +1338,11 @@ fn fn_strip_row(t: str) -> str {
     if !is_fn_type(t) {
         return t;
     }
-    return fn_row_base(fn_row_base(t, "fails"), "needs");
+    return fn_row_base(fn_row_base(fn_row_base(t, "fails"), "needs"), "capabilities");
+}
+
+fn fn_row_caps_csv(t: str) -> str {
+    return fn_row_group_csv(fn_row_base(fn_row_base(t, "fails"), "needs"), "capabilities");
 }
 
 fn fn_row_group_csv(t: str, kw: str) -> str {
@@ -1376,9 +1384,31 @@ fn fn_row_fails_csv(t: str) -> str {
     return csv;
 }
 
-fn fn_row_suffix(needs_csv: str, fails_csv: str) -> str {
-    // fails_csv "*" is the TOP marker, "!" is absent.
+fn fn_row_suffix(needs_csv: str, fails_csv: str, caps_csv: str) -> str {
+    // fails_csv "*" is the TOP marker, "!" is absent;
+    // caps_csv likewise ("!" absent, "*" TOP marker,
+    // "" explicit capabilities {}).
     let mut out: str = "";
+    if caps_csv == "*" {
+        out = out + " capabilities { * }";
+    } else if caps_csv != "!" {
+        if caps_csv == "" {
+            out = out + " capabilities {}";
+        } else {
+            let caps: [str] = split(caps_csv, ",");
+            let order: [str] = ["clock", "console", "file", "machine", "net", "process"];
+            let mut shown: str = "";
+            let mut oi: int = 0;
+            while oi < 6 {
+                if str_in_arr(order[oi], caps) {
+                    if shown != "" { shown = shown + ", "; }
+                    shown = shown + order[oi];
+                }
+                oi = oi + 1;
+            }
+            out = out + " capabilities { " + shown + " }";
+        }
+    }
     if needs_csv != "" {
         let kinds: [str] = split(needs_csv, ",");
         let order: [str] = ["fs", "clock", "stdio", "env"];
@@ -1432,6 +1462,16 @@ fn fn_csv_subset(a_csv: str, b_csv: str) -> bool {
 fn fn_row_accepts(got: str, want: str) -> bool {
     if !fn_csv_subset(fn_row_needs_csv(got), fn_row_needs_csv(want)) {
         return false;
+    }
+    let want_caps: str = fn_row_caps_csv(want);
+    if want_caps != "!" {
+        let got_caps: str = fn_row_caps_csv(got);
+        if got_caps == "!" || got_caps == "*" {
+            return false;
+        }
+        if !fn_csv_subset(got_caps, want_caps) {
+            return false;
+        }
     }
     let want_fails: str = fn_row_fails_csv(want);
     if want_fails == "*" {
@@ -1934,7 +1974,7 @@ fn substitute_type(t: str, names: [str], types: [str]) -> str {
             out = out + substitute_type(params[j], names, types);
             j = j + 1;
         }
-        return out + ") -> " + substitute_type(ret, names, types) + fn_row_suffix(fn_row_needs_csv(t), fn_row_fails_csv(t));
+        return out + ") -> " + substitute_type(ret, names, types) + fn_row_suffix(fn_row_needs_csv(t), fn_row_fails_csv(t), fn_row_caps_csv(t));
     }
     // Otherwise substitute inside <...>, [...], (...).
     let lt: int = find_lt(t);
@@ -4887,7 +4927,7 @@ fn collect_defs(mut c0: HChecker, mut prog: Node) -> HChecker {
                 }
                 rj = rj + 1;
             }
-            push(c.func_rows, row_needs + ";" + row_fails);
+            push(c.func_rows, row_needs + ";" + row_fails + ";" + nd_fn_caps_csv(n));
             push(c.func_sigs, params + "=>" + n.sval);
             push(c.func_pnames, pnames);
             push(c.func_tparams, sp[1]);
@@ -6095,7 +6135,7 @@ fn check_expr_inner(mut c0: HChecker, mut n: Node) -> COut {
             while fi < len(c.func_names) {
                 if c.func_names[fi] == n.name && fi < len(c.func_rows) {
                     let row_parts: [str] = split(c.func_rows[fi], ";");
-                    ft = ft + fn_row_suffix(row_parts[0], row_parts[1]);
+                    ft = ft + fn_row_suffix(row_parts[0], row_parts[1], row_parts[2]);
                 }
                 fi = fi + 1;
             }
@@ -10752,7 +10792,11 @@ fn check_lambda(mut c0: HChecker, mut n: Node) -> COut {
     if lam_fails == "!" {
         lam_fails = "*";
     }
-    ft = ft + fn_row_suffix(lam_needs, lam_fails);
+    let mut lam_caps: str = lam_label_seg(n.label, "capabilities");
+    if lam_caps == "!" {
+        lam_caps = "*";
+    }
+    ft = ft + fn_row_suffix(lam_needs, lam_fails, lam_caps);
     return COut { c: c, typ: ft };
 }
 
@@ -11394,6 +11438,10 @@ fn hc_valid_type_row(c: HChecker, t: str, tparams: [str], allow_row: bool) -> bo
         let params: [str] = fn_type_params(t);
         let ret: str = fn_type_ret(t);
         let row_needs: str = fn_row_needs_csv(t);
+        let row_caps: str = fn_row_caps_csv(t);
+        if row_caps != "!" && row_caps != "*" && row_caps != "" && !fn_csv_subset(row_caps, "clock,console,file,machine,net,process") {
+            return false;
+        }
         if row_needs != "" && !allow_row {
             return false;
         }
@@ -12169,7 +12217,11 @@ fn es_expr(mut c0: HChecker, mut n: Node) -> ESOut {
         if lam_fails == "!" {
             lam_fails = "*";
         }
-        ft = ft + fn_row_suffix(lam_needs, lam_fails);
+        let mut lam_caps: str = lam_label_seg(n.label, "capabilities");
+        if lam_caps == "!" {
+            lam_caps = "*";
+        }
+        ft = ft + fn_row_suffix(lam_needs, lam_fails, lam_caps);
         return ESOut { c: c, e: ESExpr { typ: ft, kind: "other", enm: "", set: "TOP" } };
     }
     if n.kind == 40 {
@@ -13860,7 +13912,11 @@ fn nd_type_of(t: NeedsTable, st: NeedsState, expr: Node) -> str {
         if lam_fails == "!" {
             lam_fails = "*";
         }
-        return ft + fn_row_suffix(lam_needs, lam_fails);
+        let mut lam_caps: str = lam_label_seg(expr.label, "capabilities");
+        if lam_caps == "!" {
+            lam_caps = "*";
+        }
+        return ft + fn_row_suffix(lam_needs, lam_fails, lam_caps);
     }
     return "";
 }
@@ -13970,6 +14026,43 @@ fn nd_has_row(n: Node) -> bool {
         i = i + 1;
     }
     return false;
+}
+
+// Capability row of a named function used as a value:
+// its declared ceiling csv ("" = none, own clause wins,
+// then the file-default stamp; partial opts out), ""
+// for effect total, else "*" (undeclared = TOP).
+// Mirrors fntypes.declared_cap_row.
+fn nd_fn_caps_csv(fn_node: Node) -> str {
+    let mut i: int = 0;
+    while i < len(fn_node.kids) {
+        if fn_node.kids[i].kind == 60 {
+            let sval: str = fn_node.kids[i].sval;
+            if sval == "partial" {
+                return "*";
+            }
+            if sval == "none" {
+                return "";
+            }
+            if starts_with(sval, "default:") {
+                let dflt: str = substr(sval, 8, len(sval) - 8);
+                if dflt == "none" {
+                    return "";
+                }
+                return dflt;
+            }
+            return sval;
+        }
+        i = i + 1;
+    }
+    let mut j: int = 0;
+    while j < len(fn_node.kids) {
+        if fn_node.kids[j].kind == 57 && fn_node.kids[j].sval == "total" {
+            return "";
+        }
+        j = j + 1;
+    }
+    return "*";
 }
 
 fn nd_fn_fails_csv(fn_node: Node) -> str {
@@ -14578,6 +14671,9 @@ fn nd_needs_fn_value(mut t0: NeedsTable, mut expr: Node, st: NeedsState) -> Need
     let mut lam: Node = new_node(47, expr.line, expr.col);
     lam.sval = t.fn_rets[idx];
     lam.label = "needs:" + needs_csv;
+    if t.fn_caps[idx] != "*" {
+        lam.label = lam.label + ";capabilities:" + t.fn_caps[idx];
+    }
     if t.fn_fails[idx] != "*" {
         lam.label = lam.label + ";fails:" + t.fn_fails[idx];
     }
@@ -14846,7 +14942,7 @@ fn resolve_needs_prog(mut prog: Node) -> Node {
     if prog.label == "needs-resolved" {
         return prog;
     }
-    let mut t: NeedsTable = NeedsTable { fn_names: [], fn_needs: [], fn_fails: [], fn_pnames: [], fn_ptypes: [], fn_tparams: [], fn_rets: [], fn_prog_idx: [], queue_names: [], queue_assign: [], queued_keys: [], required_names: [], required_lines: [], required_cols: [], box_counter: 0, syn_counter: 0, current_fn: "", current_ret_needs: "", used_default: [] };
+    let mut t: NeedsTable = NeedsTable { fn_names: [], fn_needs: [], fn_fails: [], fn_caps: [], fn_pnames: [], fn_ptypes: [], fn_tparams: [], fn_rets: [], fn_prog_idx: [], queue_names: [], queue_assign: [], queued_keys: [], required_names: [], required_lines: [], required_cols: [], box_counter: 0, syn_counter: 0, current_fn: "", current_ret_needs: "", used_default: [] };
     let mut has_needs: bool = false;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -14857,6 +14953,7 @@ fn resolve_needs_prog(mut prog: Node) -> Node {
                 push(t.fn_names, base);
                 push(t.fn_needs, nd_fn_needs_csv(n));
                 push(t.fn_fails, nd_fn_fails_csv(n));
+                push(t.fn_caps, nd_fn_caps_csv(n));
                 let mut pnames: str = "";
                 let mut ptypes: str = "";
                 let mut pj: int = 0;
@@ -19244,8 +19341,13 @@ fn resolve_nestedfn_prog(mut prog: Node) -> Node {
 // Capability effects ride the same walker: inferred set
 // (clock/console/file/machine/net/process) = union over
 // direct builtins and callees; unknown shapes (extern,
-// indirect, try_call, unknown-receiver method) widen to
-// all six; spawn joins process plus the spawned set. A
+// indirect through a plain/TOP fn type, try_call of an
+// undeclared function, unknown-receiver method) widen to
+// all six; an indirect call through a capability-row fn
+// type joins exactly that row (checked at every value
+// flow by row subtyping; a lambda's declared clause is
+// checked against its body by a sub-walk); spawn joins
+// process plus the spawned set. A
 // declared `capabilities <set>` clause / file default
 // (kind-60 kid, `capabilities partial` opt-out) narrower
 // than inferred errors with a witness chain. total implies
@@ -19389,6 +19491,58 @@ fn effect_cap_call(mut state0: EffectState, key: str) -> EffectState {
     state.caps = effect_cap_union(state.caps, effect_cap_summary(state, key));
     push(state.walk_cap_events, "call~" + key);
     return state;
+}
+
+// Join an indirect call's capabilities: exactly the fn
+// type's capability row when it declares one, else all
+// six (plain/TOP row: unknown callee). Returns the
+// call's return type. Mirrors effects._indirect_caps.
+fn effect_indirect_caps(mut state0: EffectState, ft: str, node: Node) -> EffectOut {
+    let mut state: EffectState = state0;
+    let mut caps: str = "!";
+    if is_fn_type(ft) {
+        caps = fn_row_caps_csv(ft);
+    }
+    if caps != "!" && caps != "*" {
+        state = effect_cap_leaf(state, caps, "indirect call", node);
+    } else {
+        state = effect_cap_leaf(state, effect_cap_all(), "indirect call", node);
+    }
+    if is_fn_type(ft) {
+        return EffectOut { state: state, typ: fn_type_ret(ft) };
+    }
+    return EffectOut { state: state, typ: "?" };
+}
+
+// Witness search over a lambda body's own events string,
+// mirroring effects._cap_witness_events. Returns
+// [chain-or-"", visited-so-far] like effect_cap_search.
+fn effect_cap_search_events(state: EffectState, events: str, cap: str, visited0: str, path: str) -> [str] {
+    let mut visited: str = visited0;
+    if events == "" {
+        return ["", visited];
+    }
+    let evs: [str] = split(events, ";");
+    let mut i: int = 0;
+    while i < len(evs) {
+        let parts: [str] = split(evs[i], "~");
+        if len(parts) == 5 && parts[0] == "leaf" {
+            if effect_cap_has(parts[4], cap) {
+                return [path + " -> " + parts[1] + " at " + parts[2] + ":" + parts[3], visited];
+            }
+        }
+        if len(parts) == 2 && parts[0] == "call" {
+            if effect_cap_has(effect_cap_summary(state, parts[1]), cap) {
+                let found: [str] = effect_cap_search(state, parts[1], cap, visited, path + " -> " + parts[1]);
+                visited = found[1];
+                if found[0] != "" {
+                    return [found[0], visited];
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return ["", visited];
 }
 
 // Witness chain search: depth-first over body-order
@@ -19912,7 +20066,20 @@ fn effect_call(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) 
     if name == "try_call" {
         state = effect_walk_args(state, n, 1, facts);
         state = effect_join(state, 2, "call to 'try_call'", n);
-        state = effect_cap_leaf(state, effect_cap_all(), "try_call", n);
+        // A bare named callee with a declared ceiling
+        // bounds the call; undeclared widens to all.
+        let mut tc_caps: str = "*";
+        if len(n.kids) > 0 && n.kids[0].kind == 34 {
+            let callee: Node = contract_find_fn(state.prog, n.kids[0].name);
+            if callee.kind == 2 && !callee.bval {
+                tc_caps = nd_fn_caps_csv(callee);
+            }
+        }
+        if tc_caps == "*" {
+            state = effect_cap_leaf(state, effect_cap_all(), "try_call", n);
+        } else {
+            state = effect_cap_leaf(state, tc_caps, "try_call", n);
+        }
         return EffectOut { state: state, typ: "?" };
     }
     if name == "assert" {
@@ -19997,13 +20164,13 @@ fn effect_call(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) 
         return EffectOut { state: state, typ: effect_builtin_ret(name) };
     }
     state = effect_walk_args(state, n, 0, facts);
-    if effect_loc_lookup(state, name) != "" {
+    let local_t: str = effect_loc_lookup(state, name);
+    if local_t != "" {
         state = effect_join(state, 2, "indirect call", n);
-        state = effect_cap_leaf(state, effect_cap_all(), "indirect call", n);
-    } else {
-        state = effect_join(state, 2, "call to '" + name + "'", n);
-        state = effect_cap_leaf(state, effect_cap_all(), "call to '" + name + "'", n);
+        return effect_indirect_caps(state, local_t, n);
     }
+    state = effect_join(state, 2, "call to '" + name + "'", n);
+    state = effect_cap_leaf(state, effect_cap_all(), "call to '" + name + "'", n);
     return EffectOut { state: state, typ: "?" };
 }
 
@@ -20094,6 +20261,96 @@ fn effect_index_proved(mut n: Node, mut facts: [ContractFact]) -> bool {
     return effect_prove(ge, facts) && effect_prove(lt, facts);
 }
 
+// Lambda value: creating it runs nothing, so the
+// enclosing walk joins no level/caps. A declared
+// `capabilities` clause is recorded for the
+// post-fixpoint check, from a sub-walk of the body
+// (captured locals keep their types; callees found
+// become fixpoint dependencies of the enclosing entry,
+// without joining their caps here). Mirrors
+// effects._lambda.
+fn effect_lambda(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) -> EffectOut {
+    let mut state: EffectState = state0;
+    let mut ft: str = "fn(";
+    let mut li: int = 0;
+    while li + 1 < len(n.kids) {
+        if li > 0 {
+            ft = ft + ", ";
+        }
+        ft = ft + n.kids[li].sval;
+        li = li + 1;
+    }
+    ft = ft + ") -> " + n.sval;
+    let mut lam_needs: str = lam_label_seg(n.label, "needs");
+    if lam_needs == "!" {
+        lam_needs = "";
+    }
+    let mut lam_fails: str = lam_label_seg(n.label, "fails");
+    if lam_fails == "!" {
+        lam_fails = "*";
+    }
+    let declared: str = lam_label_seg(n.label, "capabilities");
+    let mut lam_caps: str = declared;
+    if lam_caps == "!" {
+        lam_caps = "*";
+    }
+    ft = ft + fn_row_suffix(lam_needs, lam_fails, lam_caps);
+    if declared == "!" {
+        return EffectOut { state: state, typ: ft };
+    }
+    let saved_level: int = state.level;
+    let saved_caps: str = state.caps;
+    let saved_events: [str] = copy_str(state.walk_cap_events);
+    let saved_checks: [str] = copy_str(state.walk_lambda_checks);
+    let saved_threshold: int = state.threshold;
+    let saved_witness: str = state.witness;
+    let saved_names: [str] = copy_str(state.loc_names);
+    let saved_typs: [str] = copy_str(state.loc_typs);
+    let saved_marks: [int] = copy_int(state.marks);
+    let saved_ensures: bool = state.has_ensures;
+    state.level = 0;
+    state.caps = "";
+    state.walk_cap_events = trunc_str(state.walk_cap_events, 0);
+    state.walk_lambda_checks = trunc_str(state.walk_lambda_checks, 0);
+    state.threshold = -1;
+    state.witness = "";
+    state.has_ensures = false;
+    state = effect_push_scope(state);
+    let mut pi: int = 0;
+    while pi + 1 < len(n.kids) {
+        state = effect_bind(state, n.kids[pi].name, n.kids[pi].sval);
+        pi = pi + 1;
+    }
+    let mut pj: int = 0;
+    while pj + 1 < len(n.kids) {
+        state = effect_note_binding(state, n.kids[pj].sval, n);
+        pj = pj + 1;
+    }
+    let empty_facts: [ContractFact] = [];
+    let out: EffectWalk = effect_block(state, n.kids[len(n.kids) - 1], empty_facts);
+    state = out.state;
+    let inferred: str = state.caps;
+    let events: str = join(state.walk_cap_events, ";");
+    let nested: [str] = copy_str(state.walk_lambda_checks);
+    state.level = saved_level;
+    state.caps = saved_caps;
+    state.walk_cap_events = saved_events;
+    state.walk_lambda_checks = saved_checks;
+    state.threshold = saved_threshold;
+    state.witness = saved_witness;
+    state.loc_names = saved_names;
+    state.loc_typs = saved_typs;
+    state.marks = saved_marks;
+    state.has_ensures = saved_ensures;
+    let mut ni: int = 0;
+    while ni < len(nested) {
+        push(state.walk_lambda_checks, nested[ni]);
+        ni = ni + 1;
+    }
+    push(state.walk_lambda_checks, qasida_itoa(n.line) + "|" + qasida_itoa(n.col) + "|" + declared + "|" + inferred + "|" + events);
+    return EffectOut { state: state, typ: ft };
+}
+
 fn effect_expr(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) -> EffectOut {
     let mut state: EffectState = state0;
     if n.kind == 25 {
@@ -20117,6 +20374,23 @@ fn effect_expr(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) 
         if en != "" {
             return EffectOut { state: state, typ: en };
         }
+        if func_sig(state.c, n.name) != "" {
+            // Bare function name as a value: its fn type
+            // carries the declared capability row, so a
+            // let-bound callback call joins that row.
+            let mut ft: str = fn_type_of_sig(func_sig(state.c, n.name));
+            let mut fi: int = 0;
+            while fi < len(state.c.func_names) {
+                if state.c.func_names[fi] == n.name && fi < len(state.c.func_rows) {
+                    let row_parts: [str] = split(state.c.func_rows[fi], ";");
+                    ft = ft + fn_row_suffix(row_parts[0], row_parts[1], row_parts[2]);
+                    fi = len(state.c.func_names);
+                } else {
+                    fi = fi + 1;
+                }
+            }
+            return EffectOut { state: state, typ: ft };
+        }
         return EffectOut { state: state, typ: "?" };
     }
     if n.kind == 54 {
@@ -20129,7 +20403,7 @@ fn effect_expr(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) 
         return EffectOut { state: state, typ: o.typ };
     }
     if n.kind == 47 {
-        return EffectOut { state: state, typ: "fn" };
+        return effect_lambda(state, n, facts);
     }
     if n.kind == 29 {
         let mut et: str = "?";
@@ -20261,10 +20535,11 @@ fn effect_expr(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) 
         return effect_method_call(state, n, facts);
     }
     if n.kind == 46 {
-        state = effect_walk_args(state, n, 0, facts);
+        let callee: EffectOut = effect_expr(state, n.kids[0], facts);
+        state = callee.state;
+        state = effect_walk_args(state, n, 1, facts);
         state = effect_join(state, 2, "indirect call", n);
-        state = effect_cap_leaf(state, effect_cap_all(), "indirect call", n);
-        return EffectOut { state: state, typ: "?" };
+        return effect_indirect_caps(state, callee.typ, n);
     }
     // Anything else: walk children generically.
     state = effect_walk_args(state, n, 0, facts);
@@ -20533,6 +20808,7 @@ fn effect_walk_fn(mut state0: EffectState, mut fn_node: Node, threshold: int) ->
     state.level = 0;
     state.caps = "";
     state.walk_cap_events = trunc_str(state.walk_cap_events, 0);
+    state.walk_lambda_checks = trunc_str(state.walk_lambda_checks, 0);
     state.callees = trunc_str(state.callees, 0);
     state.threshold = threshold;
     state.witness = "";
@@ -20613,7 +20889,7 @@ fn effect_set_edges(mut state0: EffectState, key: str) -> EffectState {
 }
 
 fn effect_analyze(mut c: HChecker, mut prog: Node, dump: bool, dump_caps: bool) -> EffectState {
-    let mut state: EffectState = EffectState { prog: prog, c: c, names: [], nodes: [], levels: [], declared: [], sources: [], externs: [], edges: [], cap_sets: [], cap_declared: [], cap_sources: [], cap_events: [], level: 0, caps: "", walk_cap_events: [], callees: [], threshold: -1, witness: "", loc_names: [], loc_typs: [], marks: [], has_ensures: false };
+    let mut state: EffectState = EffectState { prog: prog, c: c, names: [], nodes: [], levels: [], declared: [], sources: [], externs: [], edges: [], cap_sets: [], cap_declared: [], cap_sources: [], cap_events: [], lambda_cap_checks: [], walk_lambda_checks: [], level: 0, caps: "", walk_cap_events: [], callees: [], threshold: -1, witness: "", loc_names: [], loc_typs: [], marks: [], has_ensures: false };
     // Entries in dump order: functions, then methods.
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -20686,6 +20962,7 @@ fn effect_analyze(mut c: HChecker, mut prog: Node, dump: bool, dump_caps: bool) 
                     push(state.cap_sets, "");
                 }
                 push(state.cap_events, "");
+                push(state.lambda_cap_checks, "");
             }
         }
         i = i + 1;
@@ -20709,6 +20986,7 @@ fn effect_analyze(mut c: HChecker, mut prog: Node, dump: bool, dump_caps: bool) 
                     push(state.cap_sources, "inferred");
                     push(state.cap_sets, "");
                     push(state.cap_events, "");
+                    push(state.lambda_cap_checks, "");
                 }
                 j = j + 1;
             }
@@ -20745,6 +21023,7 @@ fn effect_analyze(mut c: HChecker, mut prog: Node, dump: bool, dump_caps: bool) 
         let key: str = state.names[idx];
         state = effect_set_edges(state, key);
         state.cap_events[idx] = join(state.walk_cap_events, ";");
+        state.lambda_cap_checks[idx] = join(state.walk_lambda_checks, "\n");
         let mut grew: bool = false;
         if state.level > state.levels[idx] {
             state.levels[idx] = state.level;
@@ -20889,6 +21168,41 @@ fn effect_analyze(mut c: HChecker, mut prog: Node, dump: bool, dump_caps: bool) 
             }
         }
         ci = ci + 1;
+    }
+    // Lambda capability clauses: a declared set narrower
+    // than the lambda body's inferred set is an error
+    // with a witness chain (entry order, then body order).
+    let mut li2: int = 0;
+    while li2 < len(state.names) {
+        if state.lambda_cap_checks[li2] != "" {
+            let records: [str] = split(state.lambda_cap_checks[li2], "\n");
+            let mut ri: int = 0;
+            while ri < len(records) {
+                let parts: [str] = split(records[ri], "|");
+                let mut missing: str = "";
+                let mut mi2: int = 0;
+                while mi2 < len(canon) {
+                    if missing == "" && effect_cap_has(parts[3], canon[mi2]) && !effect_cap_has(parts[2], canon[mi2]) {
+                        missing = canon[mi2];
+                    }
+                    mi2 = mi2 + 1;
+                }
+                if missing != "" {
+                    let mut evs: str = "";
+                    if len(parts) > 4 {
+                        evs = parts[4];
+                    }
+                    let found: [str] = effect_cap_search_events(state, evs, missing, "", "lambda");
+                    let mut witness: str = found[0];
+                    if witness == "" {
+                        witness = "inference bound reached";
+                    }
+                    fail_at(parse_int(parts[0]), parse_int(parts[1]), "lambda declares capabilities " + effect_cap_format(parts[2]) + " but its inferred capabilities include " + missing + " (witness: " + witness + ")");
+                }
+                ri = ri + 1;
+            }
+        }
+        li2 = li2 + 1;
     }
     if dump {
         let mut oi: int = 0;

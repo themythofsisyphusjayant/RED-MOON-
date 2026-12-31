@@ -4,8 +4,11 @@
 Every function has an inferred capability set — the union
 over its direct builtins and its callees — computed by the
 effect walker's fixpoint (recursion included). Unknown
-callee shapes (extern, indirect, try_call, unknown-receiver
-method) widen to all six, never silently capability-free;
+callee shapes (extern, indirect through a plain fn type,
+try_call of an undeclared function, unknown-receiver
+method) widen to all six, never silently capability-free
+(an indirect call through a capability-row fn type joins
+exactly that row: test_capability_row_v1.py);
 spawn joins process plus the spawned function's set. A
 declared `capabilities <set>` clause, or a file
 `capabilities <set>;` default holding every top-level
@@ -223,10 +226,10 @@ ERROR_CASES = [
      "inferred capabilities include clock (witness: "
      "f -> indirect call at 4:12)")),
     ("try_call widens to all",
-     ("import \"result.fg\";\nimport \"bisect.fg\";\n"
+     ("import \"result.fg\";\nimport \"aba.fg\";\n"
      "fn f() -> int\n    capabilities console\n"
      "{\n    let r: Result<int, str> = "
-     "try_call(bi_rank, \"a\");\n"
+     "try_call(aba_digit, \"a\");\n"
      "    println(r.ok);\n    return 0;\n}\n"
      "fn main() -> int { return f(); }\n"),
      ("function 'f' declares capabilities [console] but its "
@@ -351,13 +354,14 @@ ERROR_CASES = [
      "fn main() -> int { return 0; }\n"),
      ("capabilities clauses are not supported in extern "
      "functions in v1")),
-    ("clause on a lambda",
+    ("partial clause on a lambda",
      ("fn main() -> int {\n"
-     "    let f = fn(x: int) -> int capabilities none "
+     "    let f = fn(x: int) -> int capabilities partial "
      "{ return x; };\n    println(f(1));\n"
      "    return 0;\n}\n"),
-     ("capabilities clauses are not supported in lambdas "
-     "in v1")),
+     ("capabilities partial is a per-function opt-out from "
+      "a file capabilities default and is not supported "
+      "in lambdas in v1")),
     ("clause on a nested function",
      ("fn main() -> int {\n    fn helper(x: int) -> int\n"
      "        capabilities none\n    {\n"

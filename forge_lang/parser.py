@@ -53,7 +53,8 @@ def _check_contract_context(context, kw):
             f"{noun} clauses belong between a function's return type and its body",
             kw.line, kw.col)
     if kw.value in ("effect", "capabilities", "fails", "needs", "assurance"):
-        if context == "lambdas" and kw.value in ("needs", "fails"):
+        if context == "lambdas" and kw.value in (
+                "needs", "fails", "capabilities"):
             return
         raise ForgeError(
             f"{kw.value} clauses are not supported in {context} in v1",
@@ -708,6 +709,65 @@ class Parser:
                 f"needs clause needs ',' or '}}' after "
                 f"service '{names[-1]}'", tok.line, tok.col)
 
+    def _at_capabilities_row(self):
+        # Fn-type row only: `capabilities { ... }` after a
+        # fn type's return type (braces delimit the set,
+        # unlike the declaration clause `capabilities
+        # none|console, file`).
+        return (self.at_kw("capabilities")
+                and self.peek(1).kind == "OP"
+                and self.peek(1).value == "{")
+
+    def parse_capabilities_set(self):
+        """Parse `{ console, file }` after `capabilities`
+        in a fn-type row. Returns domain names in canonical
+        order ([] for `capabilities {}`)."""
+        tok = self.peek()
+        if not (tok.kind == "OP" and tok.value == "{"):
+            raise ForgeError(
+                "capabilities row needs a capability set in "
+                "braces (capabilities { console, file })",
+                tok.line, tok.col)
+        self.next()
+        names = []
+        if self.at_op("}"):
+            self.next()
+            return names
+        while True:
+            tok = self.peek()
+            if tok.kind != "IDENT":
+                raise ForgeError(
+                    "capabilities row needs a capability name "
+                    "(capabilities { console, file })",
+                    tok.line, tok.col)
+            self.next()
+            if tok.value not in self.CAPABILITY_NAMES:
+                raise ForgeError(
+                    f"unknown capability '{tok.value}' in "
+                    f"capabilities row (expected clock, "
+                    f"console, file, machine, net, or "
+                    f"process)", tok.line, tok.col)
+            if tok.value in names:
+                raise ForgeError(
+                    f"duplicate capability '{tok.value}' in "
+                    f"capabilities row in v1",
+                    tok.line, tok.col)
+            names.append(tok.value)
+            if self.at_op(","):
+                self.next()
+                if self.at_op("}"):
+                    self.next()
+                    break
+                continue
+            if self.at_op("}"):
+                self.next()
+                break
+            tok = self.peek()
+            raise ForgeError(
+                f"capabilities row needs ',' or '}}' after "
+                f"capability '{names[-1]}'", tok.line, tok.col)
+        return [c for c in self.CAPABILITY_NAMES if c in names]
+
     def _at_provide_stmt(self):
         # `provide { fs: expr, ... } { body }` at statement
         # position only; `provide` stays an ordinary name
@@ -864,6 +924,14 @@ class Parser:
                 continue
             if kw.value == "capabilities":
                 capabilities = self.parse_capability_list()
+                if context == "lambdas" \
+                        and capabilities == "partial":
+                    raise ForgeError(
+                        "capabilities partial is a "
+                        "per-function opt-out from a file "
+                        "capabilities default and is not "
+                        "supported in lambdas in v1",
+                        kw.line, kw.col)
                 continue
             if kw.value == "fails":
                 fails = self.parse_fails_set()
@@ -1340,12 +1408,17 @@ class Parser:
         if self.at_op("->"):
             self.next()
             ret = self.parse_type()
-        # Fn-type row: `fn(str) -> str needs { fs }
-        # fails { Io }` (clause order as on fn
-        # declarations). The row binds to the innermost
+        # Fn-type row: `fn(int) -> int capabilities {}
+        # needs { fs } fails { Io }` (clause order as on
+        # fn declarations). The row binds to the innermost
         # fn type it follows, so a fn-typed return type
         # consumes its own row first.
         row = ""
+        if self._at_capabilities_row():
+            self.next()
+            caps = self.parse_capabilities_set()
+            row += (" capabilities { " + ", ".join(caps) + " }"
+                    if caps else " capabilities {}")
         if self._at_needs_clause():
             self.next()
             kinds = self.parse_needs_set()
@@ -2792,7 +2865,8 @@ class Parser:
                                         ret_omitted)
                 return A.Lambda(params, ret, body, kw.line, kw.col,
                                 ret_omitted=ret_omitted,
-                                needs=clauses[7], fails=clauses[6])
+                                needs=clauses[7], fails=clauses[6],
+                                capabilities=clauses[4])
         if self.at_op("("):
             tok = self.next()
             first = self.parse_expr()

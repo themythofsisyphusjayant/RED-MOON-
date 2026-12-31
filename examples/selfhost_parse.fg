@@ -738,10 +738,29 @@ fn parse_type(mut p0: HParser, allow_union: bool) -> TOut {
             p = r.p;
             ret = r.text;
         }
-        // Fn-type row: `fn(str) -> str needs { fs }
-        // fails { Io }` (clause order as on fn
-        // declarations; binds to the innermost fn type).
+        // Fn-type row: `fn(int) -> int capabilities {}
+        // needs { fs } fails { Io }` (clause order as on
+        // fn declarations; binds to the innermost fn type).
         let mut row: str = "";
+        if at_capabilities_row(p) {
+            let kw: TOut = expect_kw(p, "capabilities");
+            p = kw.p;
+            let cset: POut = parse_capabilities_set(p);
+            p = cset.p;
+            if cset.n.sval == "" {
+                row = row + " capabilities {}";
+            } else {
+                let caps: [str] = split(cset.n.sval, ",");
+                let mut shown: str = "";
+                let mut ci: int = 0;
+                while ci < len(caps) {
+                    if shown != "" { shown = shown + ", "; }
+                    shown = shown + caps[ci];
+                    ci = ci + 1;
+                }
+                row = row + " capabilities { " + shown + " }";
+            }
+        }
         if at_needs_clause(p) {
             let kw: TOut = expect_ident(p);
             p = kw.p;
@@ -1721,9 +1740,10 @@ fn parse_primary(mut p0: HParser) -> POut {
         let mut n: Node = new_node(47, kw.line, kw.col);
         n.sval = ret;
         // Row clauses ride in the label: "infer" and/or
-        // "needs:<csv>" / "fails:<csv>" segments joined
-        // by ";" (fails: with an empty csv is the explicit
-        // fails {}; no segment is undeclared/TOP).
+        // "capabilities:<csv>" / "needs:<csv>" /
+        // "fails:<csv>" segments joined by ";" (an empty
+        // csv is the explicit {} row; no segment is
+        // undeclared/TOP).
         let mut label: str = "";
         if ret_omitted {
             label = "infer";
@@ -1731,6 +1751,12 @@ fn parse_primary(mut p0: HParser) -> POut {
         let mut ci: int = 0;
         while ci < len(clauses.n.kids) {
             let clause: Node = clauses.n.kids[ci];
+            if clause.kind == 60 {
+                if label != "" { label = label + ";"; }
+                let mut cap_csv: str = clause.sval;
+                if cap_csv == "none" { cap_csv = ""; }
+                label = label + "capabilities:" + cap_csv;
+            }
             if clause.kind == 63 {
                 if label != "" { label = label + ";"; }
                 label = label + "needs:" + clause.sval;
@@ -2220,6 +2246,86 @@ fn capabilities_directive_ahead(p: HParser) -> bool {
     return peek_kind_at(p, i) == 5 && peek_at(p, i) == ";";
 }
 
+// Fn-type capability row: `capabilities { ... }` after a
+// fn type's return type (braces delimit the set, unlike
+// the declaration clause). Mirrors parser.py
+// _at_capabilities_row / parse_capabilities_set.
+fn at_capabilities_row(p: HParser) -> bool {
+    return at_kw(p, "capabilities") && peek_kind_at(p, 1) == 5 && peek_at(p, 1) == "{";
+}
+
+fn parse_capabilities_set(mut p0: HParser) -> POut {
+    let mut p: HParser = p0;
+    if !at_op(p, "{") {
+        fail_at(peek_line(p), peek_col(p), "capabilities row needs a capability set in braces (capabilities { console, file })");
+    }
+    let open: TOut = expect_op(p, "{");
+    p = open.p;
+    let mut names: [str] = [];
+    if at_op(p, "}") {
+        let close0: TOut = expect_op(p, "}");
+        p = close0.p;
+        let mut dummy0: Node = new_node(60, open.line, open.col);
+        dummy0.sval = "";
+        return POut { p: p, n: dummy0 };
+    }
+    let mut done: bool = false;
+    while !done {
+        if peek_kind(p) != 3 {
+            fail_at(peek_line(p), peek_col(p), "capabilities row needs a capability name (capabilities { console, file })");
+        }
+        let tok: TOut = expect_ident(p);
+        p = tok.p;
+        if tok.text != "clock" && tok.text != "console" && tok.text != "file" && tok.text != "machine" && tok.text != "net" && tok.text != "process" {
+            fail_at(tok.line, tok.col, "unknown capability '" + tok.text + "' in capabilities row (expected clock, console, file, machine, net, or process)");
+        }
+        let mut dup: bool = false;
+        let mut di: int = 0;
+        while di < len(names) {
+            if names[di] == tok.text { dup = true; }
+            di = di + 1;
+        }
+        if dup {
+            fail_at(tok.line, tok.col, "duplicate capability '" + tok.text + "' in capabilities row in v1");
+        }
+        push(names, tok.text);
+        if at_op(p, ",") {
+            let comma: TOut = expect_op(p, ",");
+            p = comma.p;
+            if at_op(p, "}") {
+                let close1: TOut = expect_op(p, "}");
+                p = close1.p;
+                done = true;
+            }
+        } else if at_op(p, "}") {
+            let close2: TOut = expect_op(p, "}");
+            p = close2.p;
+            done = true;
+        } else {
+            fail_at(peek_line(p), peek_col(p), "capabilities row needs ',' or '}' after capability '" + names[len(names) - 1] + "'");
+        }
+    }
+    let canon: [str] = ["clock", "console", "file", "machine", "net", "process"];
+    let mut out: str = "";
+    let mut ci: int = 0;
+    while ci < len(canon) {
+        let mut present: bool = false;
+        let mut ni: int = 0;
+        while ni < len(names) {
+            if names[ni] == canon[ci] { present = true; }
+            ni = ni + 1;
+        }
+        if present {
+            if out != "" { out = out + ","; }
+            out = out + canon[ci];
+        }
+        ci = ci + 1;
+    }
+    let mut dummy: Node = new_node(60, open.line, open.col);
+    dummy.sval = out;
+    return POut { p: p, n: dummy };
+}
+
 // Typed fails: `fails` is a contextual keyword only in
 // clause position (`fails { ... }`), mirroring parser.py
 // _at_fails_clause.
@@ -2492,7 +2598,7 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             if kw_text == "effect" {
                 fail_at(kw_line, kw_col, "effect clauses are not supported in " + context + " in v1");
             }
-            if kw_text == "capabilities" {
+            if kw_text == "capabilities" && context != "lambdas" {
                 fail_at(kw_line, kw_col, "capabilities clauses are not supported in " + context + " in v1");
             }
             if kw_text == "fails" && context != "lambdas" {
@@ -2504,7 +2610,7 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses are not supported in " + context + " in v1");
             }
-            if context != "methods" && !(context == "lambdas" && (kw_text == "needs" || kw_text == "fails")) {
+            if context != "methods" && !(context == "lambdas" && (kw_text == "needs" || kw_text == "fails" || kw_text == "capabilities")) {
                 fail_at(kw_line, kw_col, "contracts are not supported in " + context + " in v1");
             }
         }
@@ -2575,6 +2681,9 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
         if kw_text == "capabilities" {
             let caps: POut = parse_capability_list(p, false);
             p = caps.p;
+            if context == "lambdas" && caps.n.sval == "partial" {
+                fail_at(kw_line, kw_col, "capabilities partial is a per-function opt-out from a file capabilities default and is not supported in lambdas in v1");
+            }
             have_capabilities = true;
             let mut cclause: Node = new_node(60, kw_line, kw_col);
             cclause.sval = caps.n.sval;

@@ -296,14 +296,15 @@ class Infer:
             # value (Top-500 #103, FN-C1). The checker already
             # rejected generic/extern names as values; only a
             # plain function name reaches here.
-            from .fntypes import fn_type_string
+            from .fntypes import declared_cap_row, fn_type_string
             fn = self.funcs[expr.name]
             return self.set(expr, fn_type_string(
                 fn.params, fn.ret,
                 needs=getattr(fn, "needs", None),
                 fails=(list(fn.fails)
                        if getattr(fn, "fails", None)
-                       is not None else ["*"])))
+                       is not None else ["*"]),
+                caps=declared_cap_row(fn)))
         return self.set(expr, self.lookup(expr.name))
 
 
@@ -484,13 +485,14 @@ class Infer:
         # walk the body so nested expressions get types, with
         # the params and the captured variables in scope
         # (Top-500 #101).
-        from .fntypes import fn_type_string
+        from .fntypes import fn_type_string, lambda_cap_row
         ft = getattr(expr, "fn_type", None) or fn_type_string(
             expr.params, expr.ret,
             needs=getattr(expr, "needs", None),
             fails=(list(expr.fails)
                    if getattr(expr, "fails", None)
-                   is not None else ["*"]))
+                   is not None else ["*"]),
+            caps=lambda_cap_row(expr))
         caps = getattr(expr, "captures", None) or []
         self.scopes.append({n: t for n, t in expr.params})
         self.scopes.append({n: t for n, t in caps})

@@ -38,11 +38,15 @@ from .embedding import embedding_cycle, promoted_paths
 from .errors import ForgeError
 from .fixedints import fixed_range, is_fixed_int, is_int_type, literal_value
 from .fntypes import (
+    CAPABILITY_KINDS,
     SERVICE_KINDS,
+    declared_cap_row,
+    fn_cap_row,
     fn_parts,
     fn_row,
     fn_type_string,
     is_fn_type,
+    lambda_cap_row,
     row_accepts,
     strip_row,
 )
@@ -451,6 +455,10 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return False
         params, ret = parts
         needs, fails = fn_row(t)
+        caps = fn_cap_row(t)
+        if caps is not None and caps != ["*"] and any(
+                k not in CAPABILITY_KINDS for k in caps):
+            return False
         if needs and not allow_row:
             # A row-carrying callback may not be stored
             # in a container type (array/tuple/generic/
@@ -4109,7 +4117,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             needs=getattr(fn, "needs", None),
             fails=(list(fn.fails)
                    if getattr(fn, "fails", None) is not None
-                   else ["*"]))
+                   else ["*"]),
+            caps=declared_cap_row(fn))
 
     def _eval_pred(self, pred):
         """Evaluate a comptime-if predicate against this check's
@@ -5995,7 +6004,8 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 needs=getattr(expr, "needs", None),
                 fails=(list(expr.fails)
                        if getattr(expr, "fails", None)
-                       is not None else ["*"]))
+                       is not None else ["*"]),
+                caps=lambda_cap_row(expr))
             return expr.fn_type
         finally:
             if infer_frame is not None:

@@ -152,6 +152,7 @@ struct NeedsTable {
     fn_names: [str];
     fn_needs: [str];
     fn_fails: [str];
+    fn_caps: [str];
     fn_pnames: [str];
     fn_ptypes: [str];
     fn_tparams: [str];
@@ -466,6 +467,12 @@ struct EffectState {
     cap_declared: [str];
     cap_sources: [str];
     cap_events: [str];
+    // Declared-capability lambdas per entry, records
+    // joined by newline: "line|col|declared|inferred|
+    // events" (events as in cap_events). Checked after
+    // the fixpoint, mirroring effects.py.
+    lambda_cap_checks: [str];
+    walk_lambda_checks: [str];
     level: int;
     // Capability set + events of the walk in progress.
     caps: str;
@@ -1371,7 +1378,7 @@ fn infer_build_tables(mut h0: HInfer, mut prog: Node) -> HInfer {
             push(h.fn_names, n.name);
             push(h.fn_rets, n.sval);
             push(h.fn_params, enc);
-            push(h.fn_rows, nd_fn_needs_csv(n) + ";" + nd_fn_fails_csv(n));
+            push(h.fn_rows, nd_fn_needs_csv(n) + ";" + nd_fn_fails_csv(n) + ";" + nd_fn_caps_csv(n));
             // Top-500 #107: default presence + variadic elem.
             let mut denc: str = "";
             let mut velem: str = "";
@@ -1505,7 +1512,7 @@ fn infer_build_tables(mut h0: HInfer, mut prog: Node) -> HInfer {
                 push(h.fn_names, op_real_mangled(prog, n.name, m));
                 push(h.fn_rets, m.sval);
                 push(h.fn_params, enc);
-                push(h.fn_rows, nd_fn_needs_csv(m) + ";" + nd_fn_fails_csv(m));
+                push(h.fn_rows, nd_fn_needs_csv(m) + ";" + nd_fn_fails_csv(m) + ";" + nd_fn_caps_csv(m));
                 push(h.fn_defaults, "");
                 push(h.fn_variadic, "");
                 j = j + 1;
@@ -2320,7 +2327,7 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
                     pi = pi + 1;
                 }
                 let row_parts0: [str] = split(found0[3], ";");
-                return infer_set(h, e, "fn(" + pts + ") -> " + found0[1] + fn_row_suffix(row_parts0[0], row_parts0[1]));
+                return infer_set(h, e, "fn(" + pts + ") -> " + found0[1] + fn_row_suffix(row_parts0[0], row_parts0[1], row_parts0[2]));
             }
         }
         // Capture recording (Top-500 #101, CL-C2).
@@ -2719,7 +2726,11 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
         if lam_fails47 == "!" {
             lam_fails47 = "*";
         }
-        ft47 = ft47 + ") -> " + ret47 + fn_row_suffix(lam_needs47, lam_fails47);
+        let mut lam_caps47: str = lam_label_seg(e.label, "capabilities");
+        if lam_caps47 == "!" {
+            lam_caps47 = "*";
+        }
+        ft47 = ft47 + ") -> " + ret47 + fn_row_suffix(lam_needs47, lam_fails47, lam_caps47);
         let boundary47: int = h.scope_len;
         h = infer_push_scope(h);
         let mut pi47: int = 0;
@@ -2746,7 +2757,7 @@ fn infer_walk_expr(mut h0: HInfer, mut e: Node) -> HInfer {
                 ft47 = ft47 + params47[j47];
                 j47 = j47 + 1;
             }
-            ft47 = ft47 + ") -> " + ret47 + fn_row_suffix(lam_needs47, lam_fails47);
+            ft47 = ft47 + ") -> " + ret47 + fn_row_suffix(lam_needs47, lam_fails47, lam_caps47);
         }
         h = infer_pop_scope(h);
         let caps47: str = h.cap_caps[len(h.cap_caps) - 1];

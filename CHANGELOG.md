@@ -8,6 +8,32 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Capability row in fn types: a callback parameter can
+  declare `fn(int) -> int capabilities {}` (or
+  `capabilities { console }`, clause order capabilities,
+  needs, fails), and calling through it joins exactly
+  that set instead of widening an indirect call to all
+  six capabilities -- a pure callback under
+  `capabilities none` is no longer a false positive.
+  Row subtyping is subset-based; a named function's row
+  is its declared ceiling (file default, or [] for
+  `effect total`), undeclared is TOP and fits only a
+  plain parameter. Lambdas may carry a `capabilities`
+  clause, checked against the body with a witness. The
+  row may sit in container types (struct field, tuple
+  element) and generic callback parameters, and
+  `try_call` of a named function with a declared ceiling
+  joins that ceiling. Plain fn types still widen.
+  Both compilers implement it; the row is erased at
+  runtime. Limits: no row polymorphism; building an
+  array/enum of row callbacks is exact-match only, so a
+  declared-ceiling value does not yet construct into
+  `[fn(int) -> int capabilities {}]` by literal or push
+  (mutable container covariance would be unsound);
+  calling a fn-typed
+  struct field directly (`b.f(x)`) still needs a
+  let-binding first.
+
 - The next safe
   infer/allocfail/traps/hw-string-fill/invariants/contracts/oldnew/eventloop
   bespoke test files are now Qasida-only (batch 21):
