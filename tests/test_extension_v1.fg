@@ -1,0 +1,207 @@
+// Tests for extension_v1 (see docs/TEST_FILES_QASIDA_MIGRATION.md batch 30).
+//
+// Converted from tests/test_extension_v1.py (393 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_extension_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_extension_v1() -> bool {
+    return mt_run_bespoke30(
+        "extension_v1", 0,
+        "struct Point { x: int, y: int }\n" +
+        "impl Point {\n" +
+        "    fn sum(self) -> int { return self.x + self.y; }\n" +
+        "}\n" +
+        "struct Box<T> { v: T }\n" +
+        "impl Box<T> {\n" +
+        "    fn get(self) -> T { return self.v; }\n" +
+        "}\n" +
+        "impl str {\n" +
+        "    fn shout(self) -> str { return self + \"!\"; }\n" +
+        "    fn shout(self, n: int) -> str { return self + \"?\"; }\n" +
+        "}\n" +
+        "impl int {\n" +
+        "    fn double(self) -> int { return self * 2; }\n" +
+        "    fn pos(self) -> int requires self > 0 { return self; }\n" +
+        "}\n" +
+        "impl float {\n" +
+        "    fn twice(self) -> float { return self * 2.0; }\n" +
+        "}\n" +
+        "impl bool {\n" +
+        "    fn word(self) -> str { if self { return \"yes\"; } return \"no\"; }\n" +
+        "}\n" +
+        "impl [T] {\n" +
+        "    fn first_or(self, d: T) -> T {\n" +
+        "        if len(self) > 0 { return self[0]; }\n" +
+        "        return d;\n" +
+        "    }\n" +
+        "}\n" +
+        "impl [int] {\n" +
+        "    fn total(self) -> int {\n" +
+        "        let mut t = 0;\n" +
+        "        let mut i = 0;\n" +
+        "        while i < len(self) { t = t + self[i]; i = i + 1; }\n" +
+        "        return t;\n" +
+        "    }\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "    let p = Point { x: 3, y: 4 };\n" +
+        "    println(p.sum());\n" +
+        "    let a: Box<int> = Box { v: 42 };\n" +
+        "    let b: Box<str> = Box { v: \"s\" };\n" +
+        "    println(a.get());\n" +
+        "    println(b.get());\n" +
+        "    println(\"hi\".shout());\n" +
+        "    println(\"hi\".shout(1));\n" +
+        "    println(21.double());\n" +
+        "    println(3.pos());\n" +
+        "    println(1.5.twice());\n" +
+        "    println(true.word());\n" +
+        "    println([7, 8].first_or(0));\n" +
+        "    println([\"x\"].first_or(\"d\"));\n" +
+        "    println([1, 2, 3].total());\n" +
+        "}\n",
+        "7\n" +
+        "42\n" +
+        "s\n" +
+        "hi!\n" +
+        "hi?\n" +
+        "42\n" +
+        "3\n" +
+        "3\n" +
+        "yes\n" +
+        "7\n" +
+        "x\n" +
+        "6\n",
+        [
+"opaque receiver rejected",
+"enum receiver rejected",
+"union receiver rejected",
+"tuple receiver rejected",
+"mut self rejected",
+"extension drop rejected",
+"duplicate extension same file rejected",
+"ambiguous generic vs concrete rejected",
+"no matching extension lists candidates",
+"reserved marker rejected"
+],
+        [
+"trait Speak { fn say(self: Point) -> str; }\n" +
+        "struct Point { x: int }\n" +
+        "impl opaque Speak { fn hi(self) -> str { return \"hi\"; } }\n" +
+        "fn main() { println(1); }\n",
+"enum Color { Red, Green }\n" +
+        "impl Color { fn hi(self) -> str { return \"hi\"; } }\n" +
+        "fn main() { println(1); }\n",
+"impl int | str { fn hi(self) -> str { return \"hi\"; } }\n" +
+        "fn main() { println(1); }\n",
+"impl (int, str) { fn hi(self) -> str { return \"hi\"; } }\n" +
+        "fn main() { println(1); }\n",
+"impl int { fn bump(mut self) -> int { return self; } }\n" +
+        "fn main() { println(1); }\n",
+"impl int { fn drop(self) { println(self); } }\n" +
+        "fn main() { println(1); }\n",
+"impl str { fn shout(self) -> str { return self; } }\n" +
+        "impl str { fn shout(self) -> str { return self + \"!\"; } }\n" +
+        "fn main() { println(1); }\n",
+"impl [T] { fn pick(self, d: T) -> T { return d; } }\n" +
+        "impl [int] { fn pick(self, d: int) -> int { return d; } }\n" +
+        "fn main() { println([1].pick(2)); }\n",
+"impl str { fn shout(self) -> str { return self; } }\n" +
+        "fn main() { println(\"a\".shout(1)); }\n",
+"fn qasida_ext_foo() -> int { return 1; }\n" +
+        "fn main() { println(1); }\n"
+],
+        [
+"extension methods on opaque types are not supported in v1",
+"extension methods on enum types are not supported in v1",
+"extension methods on union types are not supported in v1",
+"extension methods on tuple types are not supported in v1",
+"mut self is not supported in methods in v1",
+"drop is a destructor hook, not an extension method in v1",
+"duplicate extension method 'shout' for 'str'",
+"call to method 'pick' on '[int]' is ambiguous",
+"no method 'shout' on 'str' matches (int); candidates: impl str fn shout(self) -> str",
+"contains 'qasida_ext', which is reserved for extension-method mangling in v1"
+],
+        "examples/extension_demo.fg|MTSEP|7\n" +
+        "hi!\n" +
+        "hi?\n" +
+        "42\n" +
+        "3\n" +
+        "yes\n" +
+        "7\n" +
+        "6\n" +
+        "|MTSEP|main emit uses mangled extension names|MTSEP|__qasida_ext__str__shout__0__1__pstr|MTN|__qasida_ext___a_y0_z__first_uor__1__2__p_a_y0_z__p_y0__inst__int|MTSEP||MTSEP|multi-file struct extension + visibility (both compilers)|MTSEP|point.fg|MTPART|struct Point { x: int, y: int }\n" +
+        "impl Point {\n" +
+        "    fn sum(self) -> int { return self.x + self.y; }\n" +
+        "    fn label(self) -> str { return \"real\"; }\n" +
+        "}\n" +
+        "|MTITEM|ext.fg|MTPART|import \"point.fg\";\n" +
+        "impl Point {\n" +
+        "    fn double_sum(self) -> int { return self.sum() * 2; }\n" +
+        "    fn label(self, n: int) -> str { return \"ext\"; }\n" +
+        "}\n" +
+        "impl str {\n" +
+        "    fn shout(self) -> str { return self + \"!\"; }\n" +
+        "}\n" +
+        "|MTITEM|helper.fg|MTPART|import \"ext.fg\";\n" +
+        "fn helper() -> int { return 1; }\n" +
+        "|MTITEM|ext_collide.fg|MTPART|import \"point.fg\";\n" +
+        "impl Point {\n" +
+        "    fn sum(self) -> int { return 0; }\n" +
+        "}\n" +
+        "|MTITEM|ext_a.fg|MTPART|import \"point.fg\";\n" +
+        "impl Point {\n" +
+        "    fn twice_sum(self) -> int { return self.sum() * 2; }\n" +
+        "}\n" +
+        "|MTITEM|ext_b.fg|MTPART|import \"point.fg\";\n" +
+        "impl Point {\n" +
+        "    fn twice_sum(self) -> int { return self.sum() + self.sum(); }\n" +
+        "}\n" +
+        "|MTSEP|import \"point.fg\";\n" +
+        "import \"ext.fg\";\n" +
+        "fn main() {\n" +
+        "    let p = Point { x: 3, y: 4 };\n" +
+        "    println(p.sum());\n" +
+        "    println(p.double_sum());\n" +
+        "    println(p.label());\n" +
+        "    println(p.label(1));\n" +
+        "    println(\"hi\".shout());\n" +
+        "}\n" +
+        "|MTSEP|7\n" +
+        "14\n" +
+        "real\n" +
+        "ext\n" +
+        "hi!\n" +
+        "|MTSEP|transitive-only import not visible|MTPART|main_transitive.fg|MTPART|import \"point.fg\";\n" +
+        "import \"helper.fg\";\n" +
+        "fn main() {\n" +
+        "    let p = Point { x: 3, y: 4 };\n" +
+        "    println(p.double_sum());\n" +
+        "}\n" +
+        "|MTPART|extension method 'double_sum' on 'Point' is defined in|MTN|ext.fg|MTN|not visible here|MTITEM|extension duplicating real method|MTPART|main_collide.fg|MTPART|import \"point.fg\";\n" +
+        "import \"ext_collide.fg\";\n" +
+        "fn main() { println(1); }\n" +
+        "|MTPART|extension method 'sum' duplicates the real method 'sum' on 'Point'|MTITEM|duplicate extension names both files|MTPART|main_dup.fg|MTPART|import \"point.fg\";\n" +
+        "import \"ext_a.fg\";\n" +
+        "import \"ext_b.fg\";\n" +
+        "fn main() { println(1); }\n" +
+        "|MTPART|duplicate extension method 'twice_sum' for 'Point'|MTN|ext_a.fg|MTN|ext_b.fg|MTSEP|impl int { fn double(self) -> int { return self * 2; } }\n" +
+        "fn main() -> int { return 21.double(); }\n" +
+        "|MTSEP|extension|MTSEP|wasm: trait method calls are not supported in v1|MTSEP|big32: trait method calls need struct parameters, not supported in v1|MTSEP|1");
+}
+
+fn main() -> int {
+    if test_extension_v1() {
+        return 0;
+    }
+    return 1;
+}

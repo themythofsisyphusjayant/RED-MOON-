@@ -25892,6 +25892,126 @@ fn ct_set_target(mut c0: HChecker, target: str, mode: str, debug: bool) -> HChec
     return c;
 }
 
+
+// Inline asm in an instantiated generic template: Python
+// re-checks the template body at instantiation, so hosted
+// `check` rejects asm() there in hosted mode; the hosted
+// checker skips template bodies and `check` no longer runs
+// codegen, so without this scan it exited 0 while emit
+// rejected (test_inline_asm_v1). An uninstantiated template
+// stays accepted, as in Python.
+fn hc_node_calls(n: Node, name: str) -> bool {
+    if n.kind == 35 && n.name == name {
+        return true;
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if hc_node_calls(n.kids[i], name) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn hc_node_asm_at(n: Node) -> [int] {
+    if n.kind == 35 && n.name == "asm" {
+        return [n.line, n.col];
+    }
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        let hit: [int] = hc_node_asm_at(n.kids[i]);
+        if len(hit) > 0 {
+            return hit;
+        }
+        i = i + 1;
+    }
+    return [];
+}
+
+fn hc_check_generic_asm(c: HChecker, mut p: Node) {
+    if c.freestanding {
+        return;
+    }
+    // Names reachable from non-template bodies, transitively
+    // through other generic templates.
+    let mut called: [str] = [];
+    let mut changed: bool = true;
+    while changed {
+        changed = false;
+        let mut i: int = 0;
+        while i < len(p.kids) {
+            let n: Node = p.kids[i];
+            if n.kind == 2 && split_tparams(n.name)[1] != "" {
+                let base: str = split_tparams(n.name)[0];
+                let mut known: bool = false;
+                let mut q: int = 0;
+                while q < len(called) {
+                    if called[q] == base {
+                        known = true;
+                    }
+                    q = q + 1;
+                }
+                if !known {
+                    let mut j: int = 0;
+                    while j < len(p.kids) && !known {
+                        let m: Node = p.kids[j];
+                        let mut scan: bool = false;
+                        if m.kind == 6 {
+                            scan = true;
+                        }
+                        if m.kind == 2 {
+                            let msp: [str] = split_tparams(m.name);
+                            if msp[1] == "" {
+                                scan = true;
+                            } else {
+                                let mut r: int = 0;
+                                while r < len(called) {
+                                    if called[r] == msp[0] {
+                                        scan = true;
+                                    }
+                                    r = r + 1;
+                                }
+                            }
+                        }
+                        if scan && j != i && hc_node_calls(m, base) {
+                            known = true;
+                        }
+                        j = j + 1;
+                    }
+                    if known {
+                        push(called, base);
+                        changed = true;
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+    let mut i2: int = 0;
+    while i2 < len(p.kids) {
+        let n2: Node = p.kids[i2];
+        if n2.kind == 2 && split_tparams(n2.name)[1] != "" {
+            let base2: str = split_tparams(n2.name)[0];
+            let mut is_called: bool = false;
+            let mut q2: int = 0;
+            while q2 < len(called) {
+                if called[q2] == base2 {
+                    is_called = true;
+                }
+                q2 = q2 + 1;
+            }
+            if is_called {
+                let hit2: [int] = hc_node_asm_at(n2);
+                if len(hit2) > 0 {
+                    fail_at(hit2[0], hit2[1], "asm() is a freestanding-only builtin (not in hosted mode)");
+                }
+            }
+        }
+        i2 = i2 + 1;
+    }
+}
+
 fn check_program(mut prog: Node, freestanding: bool, fn_files: [str], dump_error_sets: bool, dump_tail_calls: bool, dump_contracts: bool, dump_effects: bool, dump_assurance: bool, dump_capabilities: bool, target: str, mode: str, debug: bool) -> bool {
     // needs/provide v1: desugar before alias expansion and
     // the generator desugar, mirroring checker.py entry.
@@ -25970,6 +26090,7 @@ fn check_program(mut prog: Node, freestanding: bool, fn_files: [str], dump_error
         }
         i = i + 1;
     }
+    hc_check_generic_asm(c, p);
     // Top-500 #50: second pass — inferred error sets
     // (ES-C1–ES-C9). Runs inside check_program so the
     // checker (with its def tables) is still live; the

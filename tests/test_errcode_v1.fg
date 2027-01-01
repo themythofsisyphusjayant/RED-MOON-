@@ -1,0 +1,304 @@
+// Top-500 #46: error codes as enums (demo, OK/fatal/reject/freestanding/backend cases, both compilers, fmt).
+//
+// Converted from tests/test_errcode_v1.py (528 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_errcode_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_errcode_v1() -> bool {
+    return mt_run_bespoke30(
+        "errcode_v1", 1,
+        "",
+        "write ok\n" +
+        "write err = NotFound\n" +
+        "read err = NotFound\n" +
+        "read back = hello errcode\n" +
+        "code 2 = NotFound\n" +
+        "code 13 = PermissionDenied\n" +
+        "code 0 = Success\n" +
+        "code 999 = Unknown\n",
+        [
+"last_errno is 0 before any failure",
+"try_read_file missing file gives Err 2 (ENOENT)",
+"try_read_bytes missing file gives Err 2 (ENOENT)",
+"try_read_file reads back what write_file wrote",
+"try_read_bytes reads back what write_bytes wrote",
+"failed write records errno, later success does not clear it",
+"failed write_bytes records errno too",
+"errcode mapping round-trips through the enum",
+"errcode wrappers: missing file is Err NotFound, round trip is Ok",
+"errcode byte wrappers round-trip",
+"bare ErrCode variant is visible across the import"
+],
+        [
+"fn main() -> int {\n" +
+        "  println(last_errno());\n" +
+        "  return 0;\n" +
+        "}\n",
+"import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let r = try_read_file(\"no_such_file_xyz.txt\");\n" +
+        "  if r.ok {\n" +
+        "    println(\"unexpected ok\");\n" +
+        "  } else {\n" +
+        "    println(\"err\", r.error);\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let r = try_read_bytes(\"no_such_file_xyz.txt\");\n" +
+        "  if r.ok {\n" +
+        "    println(\"unexpected ok\");\n" +
+        "  } else {\n" +
+        "    println(\"err\", r.error);\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let ok = write_file(\"roundtrip.txt\", \"hello errcode\");\n" +
+        "  if !ok {\n" +
+        "    println(\"write failed\");\n" +
+        "    return 0;\n" +
+        "  }\n" +
+        "  let r = try_read_file(\"roundtrip.txt\");\n" +
+        "  if r.ok {\n" +
+        "    println(r.value);\n" +
+        "  } else {\n" +
+        "    println(\"read err\", r.error);\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let data: [int] = [72, 105];\n" +
+        "  let ok = write_bytes(\"roundtrip.bin\", data);\n" +
+        "  if !ok {\n" +
+        "    println(\"write failed\");\n" +
+        "    return 0;\n" +
+        "  }\n" +
+        "  let r = try_read_bytes(\"roundtrip.bin\");\n" +
+        "  if r.ok {\n" +
+        "    println(\"len\", len(r.value));\n" +
+        "    println(\"first\", r.value[0]);\n" +
+        "  } else {\n" +
+        "    println(\"read err\", r.error);\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  println(\"before\", last_errno());\n" +
+        "  let ok = write_file(\"no_such_dir_xyz/out.txt\", \"hi\");\n" +
+        "  println(\"ok\", ok);\n" +
+        "  println(\"after fail\", last_errno());\n" +
+        "  let ok2 = write_file(\"good.txt\", \"x\");\n" +
+        "  println(\"ok2\", ok2);\n" +
+        "  println(\"after success\", last_errno());\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  let data: [int] = [1, 2];\n" +
+        "  let ok = write_bytes(\"no_such_dir_xyz/out.bin\", data);\n" +
+        "  println(\"ok\", ok);\n" +
+        "  println(\"errno\", last_errno());\n" +
+        "  return 0;\n" +
+        "}\n",
+"import \"errcode.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  println(err_code(err_from_code(13)));\n" +
+        "  println(err_name(err_from_code(110)));\n" +
+        "  println(err_message(err_from_code(2)));\n" +
+        "  println(err_code(err_from_code(999)));\n" +
+        "  println(err_name(err_from_code(999)));\n" +
+        "  return 0;\n" +
+        "}\n",
+"import \"errcode.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let r = read_file_err(\"no_such_file_xyz.txt\");\n" +
+        "  if r.ok {\n" +
+        "    println(\"unexpected read ok\");\n" +
+        "  } else {\n" +
+        "    println(\"read err\", err_name(r.error));\n" +
+        "  }\n" +
+        "  let w = write_file_err(\"roundtrip2.txt\", \"wrap works\");\n" +
+        "  if w.ok {\n" +
+        "    println(\"write ok\");\n" +
+        "  } else {\n" +
+        "    println(\"write err\", err_name(w.error));\n" +
+        "  }\n" +
+        "  let back = read_file_err(\"roundtrip2.txt\");\n" +
+        "  if back.ok {\n" +
+        "    println(back.value);\n" +
+        "  } else {\n" +
+        "    println(\"readback err\", err_name(back.error));\n" +
+        "  }\n" +
+        "  let bad = write_file_err(\"no_such_dir_xyz/out.txt\", \"hi\");\n" +
+        "  if bad.ok {\n" +
+        "    println(\"unexpected write ok\");\n" +
+        "  } else {\n" +
+        "    println(\"bad write err\", err_name(bad.error));\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"import \"errcode.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let data: [int] = [65, 66];\n" +
+        "  let w = write_bytes_err(\"roundtrip2.bin\", data);\n" +
+        "  if w.ok {\n" +
+        "    println(\"write ok\");\n" +
+        "  } else {\n" +
+        "    println(\"write err\", err_name(w.error));\n" +
+        "  }\n" +
+        "  let r = read_bytes_err(\"roundtrip2.bin\");\n" +
+        "  if r.ok {\n" +
+        "    println(\"len\", len(r.value));\n" +
+        "    println(\"first\", r.value[0]);\n" +
+        "  } else {\n" +
+        "    println(\"read err\", err_name(r.error));\n" +
+        "  }\n" +
+        "  let missing = read_bytes_err(\"no_such_file_xyz.bin\");\n" +
+        "  if missing.ok {\n" +
+        "    println(\"unexpected ok\");\n" +
+        "  } else {\n" +
+        "    println(\"missing err\", err_name(missing.error));\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"import \"errcode.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let e: ErrCode = NotFound;\n" +
+        "  println(err_name(e));\n" +
+        "  println(err_code(e));\n" +
+        "  return 0;\n" +
+        "}\n"
+],
+        [
+"0\n" +
+        "|MTN|",
+"err 2\n" +
+        "|MTN|",
+"err 2\n" +
+        "|MTN|",
+"hello errcode\n" +
+        "|MTN|",
+"len 2\n" +
+        "first 72\n" +
+        "|MTN|",
+"before 0\n" +
+        "ok false\n" +
+        "after fail 2\n" +
+        "ok2 true\n" +
+        "after success 2\n" +
+        "|MTN|",
+"ok false\n" +
+        "errno 2\n" +
+        "|MTN|",
+"13\n" +
+        "TimedOut\n" +
+        "no such file or directory\n" +
+        "-1\n" +
+        "Unknown\n" +
+        "|MTN|",
+"read err NotFound\n" +
+        "write ok\n" +
+        "wrap works\n" +
+        "bad write err NotFound\n" +
+        "|MTN|",
+"write ok\n" +
+        "len 2\n" +
+        "first 65\n" +
+        "missing err NotFound\n" +
+        "|MTN|",
+"NotFound\n" +
+        "2\n" +
+        "|MTN|"
+],
+        "plain read_file on a missing file stays fatal|MTPART|fn main() -> int {\n" +
+        "  println(\"start\");\n" +
+        "  let s = read_file(\"no_such_file_xyz.txt\");\n" +
+        "  println(s);\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART|start\n" +
+        "|MTPART|qasida: runtime error: cannot read file|MTSEP|try_read_file with no argument|MTPART|import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let r = try_read_file();\n" +
+        "  println(r.ok);\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART||MTPART|try_read_file() takes exactly one str argument|MTITEM|try_read_file with an int argument|MTPART|import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let r = try_read_file(42);\n" +
+        "  println(r.ok);\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART||MTPART|try_read_file() takes exactly one str argument|MTITEM|try_read_file without importing result.fg|MTPART|fn main() -> int {\n" +
+        "  let r = try_read_file(\"x.txt\");\n" +
+        "  println(r.ok);\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART||MTPART|try_read_file() needs import \"result.fg\"|MTITEM|try_read_bytes with an int argument|MTPART|import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let r = try_read_bytes(42);\n" +
+        "  println(r.ok);\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART||MTPART|try_read_bytes() takes exactly one str argument|MTITEM|last_errno with an argument|MTPART|fn main() -> int {\n" +
+        "  println(last_errno(1));\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART||MTPART|last_errno() takes no arguments|MTITEM|last_errno as a statement|MTPART|fn main() -> int {\n" +
+        "  last_errno();\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART||MTPART|is an expression, not a statement|MTSEP|freestanding rejects last_errno|MTPART|fn main() -> int {\n" +
+        "  let n: int = last_errno();\n" +
+        "  return n;\n" +
+        "}\n" +
+        "|MTPART||MTPART|needs the hosted runtime|MTITEM|freestanding rejects try_read_file|MTPART|import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let r = try_read_file(\"x.txt\");\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART||MTPART|needs the hosted runtime|MTITEM|freestanding rejects try_read_bytes|MTPART|import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let r = try_read_bytes(\"x.txt\");\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART||MTPART|needs the hosted runtime|MTSEP|emit-big32 rejects last_errno|MTPART|fn main() -> int {\n" +
+        "  let n: int = last_errno();\n" +
+        "  return n;\n" +
+        "}\n" +
+        "|MTPART|emit-big32|MTPART|builtin last_errno() is not supported on big32 (v1)|MTITEM|emit-big32 rejects try_read_file|MTPART|import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let r = try_read_file(\"x.txt\");\n" +
+        "  println(r.ok);\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART|emit-big32|MTPART|builtin try_read_file() is not supported on big32 (v1)|MTITEM|emit-wasm rejects last_errno|MTPART|fn main() -> int {\n" +
+        "  let n: int = last_errno();\n" +
+        "  return n;\n" +
+        "}\n" +
+        "|MTPART|emit-wasm|MTPART|wasm: last_errno() needs errno|MTITEM|emit-wasm rejects try_read_file|MTPART|import \"result.fg\";\n" +
+        "fn main() -> int {\n" +
+        "  let r = try_read_file(\"x.txt\");\n" +
+        "  println(r.ok);\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTPART|emit-wasm|MTPART|wasm: try_read_file() needs the hosted filesystem|MTSEP||MTSEP|errcode_demo_out.txt,roundtrip.txt,roundtrip.bin,good.txt,roundtrip2.txt,roundtrip2.bin");
+}
+
+fn main() -> int {
+    if test_errcode_v1() {
+        return 0;
+    }
+    return 1;
+}

@@ -12922,7 +12922,17 @@ fn cg_gen_func_named(mut g0: HCodegen, mut fn_node: Node, fname: str) -> HCodege
     // not the main file. Unlisted names keep the enclosing
     // function's file (a lambda trampoline is generated under
     // its enclosing fn, whose file is already current).
-    let ff: str = cg_fn_file(g, fname);
+    let mut ff: str = cg_fn_file(g, fname);
+    // Top-500 #108: an extension method's C name is mangled
+    // (__qasida_ext__...), so the fn_files lookup above (keyed
+    // by Struct__method) misses and trap locations named the
+    // main file instead of the defining file, breaking emit
+    // byte-parity on multi-file extension programs
+    // (extension/operator_overload/struct_embedding multi).
+    // ext_transform stamps the defining file in the node label.
+    if ext_is_mangled(fname) && fn_node.label != "" {
+        ff = fn_node.label;
+    }
     if ff != "" {
         g.current_file = ff;
     }

@@ -1,0 +1,115 @@
+// First-run tool compile caching: shipped manifest verifies against source/compiler/binary, cache reuse, mismatch fallback.
+//
+// Converted from tests/test_tool_cache_v1.py (228 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_tool_cache_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_tool_cache_v1() -> bool {
+    return mt_run_bespoke30(
+        "tool_cache_v1", 3,
+        "\n" +
+        "import hashlib, json, os, platform, subprocess, sys, tempfile\n" +
+        "REPO = sys.argv[1]\n" +
+        "sys.path.insert(0, REPO)\n" +
+        "def check(name, cond, detail=\"\"):\n" +
+        "    print(name + \"\\t\" + str(bool(cond)) + \"\\t\" + str(detail).replace(\"\\t\",\" \").replace(\"\\n\",\" \"))\n" +
+        "def sha(path):\n" +
+        "    with open(path,\"rb\") as f: return hashlib.sha256(f.read()).hexdigest()\n" +
+        "def read_text(path):\n" +
+        "    with open(path, encoding=\"utf-8\") as f: return f.read()\n" +
+        "from forge_lang import bootstrap_launcher as bl\n" +
+        "from forge_lang.dispatch import _decide\n" +
+        "linux64 = (sys.platform == \"linux\" and platform.machine() in (\"x86_64\",\"AMD64\"))\n" +
+        "for argv in ([\"lint\",\"x.fg\"],[\"pkg\",\"init\",\"demo\"],[\"guide\"]):\n" +
+        "    check(f\"dispatch {argv[0]} deferred to python\", _decide(argv)[0] == \"python\", str(_decide(argv)))\n" +
+        "shipped = os.path.join(REPO,\"forge_lang\",\"bin\",\"tools\")\n" +
+        "with open(os.path.join(shipped,\"manifest.json\")) as f: manifest = json.load(f)\n" +
+        "check(\"manifest platform\", manifest[\"platform\"] == \"linux-x86_64\")\n" +
+        "for name in (\"pkg\",\"lint\",\"guide\",\"user_tests\",\"selective\"):\n" +
+        "    entry = manifest[\"tools\"][name]\n" +
+        "    src = os.path.join(REPO,\"forge_lang\",\"tools_qasida\",f\"{name}.fg\")\n" +
+        "    check(f\"{name} manifest source hash current\", entry[\"source_sha256\"] == sha(src))\n" +
+        "    check(f\"{name} manifest compiler id current\", entry[\"compiler_id\"] == bl.compiler_id())\n" +
+        "    check(f\"{name} manifest binary hash current\", entry[\"binary_sha256\"] == sha(os.path.join(shipped,name)))\n" +
+        "with tempfile.TemporaryDirectory() as cache:\n" +
+        "    os.environ[\"QASIDA_CACHE_DIR\"] = cache\n" +
+        "    os.environ.pop(\"QASIDA_NO_SHIPPED_TOOLS\", None)\n" +
+        "    os.environ.pop(\"QASIDA_SHIPPED_TOOLS_DIR\", None)\n" +
+        "    target = bl.cache_target(\"guide\")\n" +
+        "    check(\"cache target inside cache dir\", os.path.dirname(target) == cache)\n" +
+        "    if linux64:\n" +
+        "        got = bl.cached_binary(\"guide\")\n" +
+        "        check(\"fresh cache installs shipped guide\", got == target and sha(got) == sha(os.path.join(shipped,\"guide\")))\n" +
+        "        stamp = os.stat(got)\n" +
+        "        again = bl.cached_binary(\"guide\")\n" +
+        "        check(\"second call hits cache untouched\", again == got and os.stat(again).st_ino == stamp.st_ino and os.stat(again).st_mtime_ns == stamp.st_mtime_ns)\n" +
+        "        outs = []\n" +
+        "        for sub in (\"a\",\"b\"):\n" +
+        "            cwd = os.path.join(cache, sub); os.makedirs(cwd)\n" +
+        "            env = dict(os.environ, QASIDA_CACHE_DIR=cache)\n" +
+        "            proc = subprocess.run([sys.executable, os.path.join(REPO,\"forge.py\"),\"guide\"], cwd=cwd, env=env, capture_output=True, check=False, text=True, timeout=120)\n" +
+        "            outs.append((proc.returncode, proc.stdout))\n" +
+        "        check(\"guide identical output from two cwds\", outs[0] == outs[1] and outs[0][0] == 0 and len(outs[0][1]) > 1000)\n" +
+        "        check(\"cache file untouched by second cwd run\", os.stat(target).st_mtime_ns == stamp.st_mtime_ns)\n" +
+        "with tempfile.TemporaryDirectory() as td:\n" +
+        "    fake = os.path.join(td,\"forge_lang\")\n" +
+        "    os.makedirs(os.path.join(fake,\"tools_qasida\")); os.makedirs(os.path.join(fake,\"bin\",\"tools\"))\n" +
+        "    src = os.path.join(fake,\"tools_qasida\",\"guide.fg\")\n" +
+        "    with open(src,\"w\") as f: f.write(\"fn main() -> int { return 0; }\\n\")\n" +
+        "    fake_hosted = os.path.join(td,\"qasida-hosted\")\n" +
+        "    with open(fake_hosted,\"wb\") as f: f.write(b\"compiler v1\")\n" +
+        "    shipped_bin = os.path.join(fake,\"bin\",\"tools\",\"guide\")\n" +
+        "    with open(shipped_bin,\"w\") as f: f.write(\"#!/bin/sh\\necho shipped\\n\")\n" +
+        "    os.chmod(shipped_bin,0o755)\n" +
+        "    old_here = bl.HERE\n" +
+        "    old_env = {k: os.environ.get(k) for k in (\"QASIDA_CACHE_DIR\",\"QASIDA_HOSTED_BIN\",\"QASIDA_SHIPPED_TOOLS_DIR\",\"QASIDA_NO_SHIPPED_TOOLS\",\"QASIDA_COMPILER\")}\n" +
+        "    try:\n" +
+        "        bl.HERE = fake\n" +
+        "        os.environ[\"QASIDA_CACHE_DIR\"] = os.path.join(td,\"cache\")\n" +
+        "        os.environ[\"QASIDA_HOSTED_BIN\"] = fake_hosted\n" +
+        "        os.environ.pop(\"QASIDA_SHIPPED_TOOLS_DIR\",None); os.environ.pop(\"QASIDA_NO_SHIPPED_TOOLS\",None); os.environ.pop(\"QASIDA_COMPILER\",None)\n" +
+        "        entry = {\"source_sha256\": sha(src), \"compiler_id\": bl.compiler_id(), \"binary_sha256\": sha(shipped_bin)}\n" +
+        "        manifest_path = os.path.join(fake,\"bin\",\"tools\",\"manifest.json\")\n" +
+        "        def write_manifest(e):\n" +
+        "            with open(manifest_path,\"w\") as f: json.dump({\"format\":1,\"platform\":\"linux-x86_64\",\"tools\":{\"guide\":e}},f)\n" +
+        "        target = bl.cache_target(\"guide\"); write_manifest(entry)\n" +
+        "        if linux64:\n" +
+        "            check(\"verified manifest installs shipped\", bl._install_shipped(\"guide\",target,fake_hosted) and read_text(target) == \"#!/bin/sh\\necho shipped\\n\")\n" +
+        "            os.unlink(target)\n" +
+        "            for field in (\"source_sha256\",\"compiler_id\",\"binary_sha256\"):\n" +
+        "                bad = dict(entry, **{field: \"0\"*64}); write_manifest(bad)\n" +
+        "                check(f\"manifest {field} mismatch refuses\", not bl._install_shipped(\"guide\",target,fake_hosted) and not os.path.exists(target))\n" +
+        "            write_manifest(entry); os.environ[\"QASIDA_NO_SHIPPED_TOOLS\"] = \"1\"\n" +
+        "            check(\"opt-out env refuses shipped\", not bl._install_shipped(\"guide\",target,fake_hosted))\n" +
+        "            os.environ.pop(\"QASIDA_NO_SHIPPED_TOOLS\")\n" +
+        "        with open(src,\"a\") as f: f.write(\"// touched\\n\")\n" +
+        "        check(\"source touch changes cache target\", bl.cache_target(\"guide\") != target)\n" +
+        "        target2 = bl.cache_target(\"guide\")\n" +
+        "        with open(fake_hosted,\"wb\") as f: f.write(b\"compiler v2\")\n" +
+        "        check(\"compiler change changes cache target\", bl.cache_target(\"guide\") != target2)\n" +
+        "    finally:\n" +
+        "        bl.HERE = old_here\n" +
+        "        for k,v in old_env.items():\n" +
+        "            if v is None: os.environ.pop(k,None)\n" +
+        "            else: os.environ[k] = v\n",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_tool_cache_v1() {
+        return 0;
+    }
+    return 1;
+}

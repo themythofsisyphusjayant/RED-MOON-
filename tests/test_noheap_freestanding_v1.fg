@@ -1,0 +1,115 @@
+// Top-500 #39: no implicit heap allocation in freestanding mode (rejections, D1, allow cases, emit, big32, hosted, fmt, ASan).
+//
+// Converted from tests/test_noheap_freestanding_v1.py (269 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_noheap_freestanding_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_noheap_freestanding_v1() -> bool {
+    return mt_run_bespoke30(
+        "noheap_freestanding_v1", 4,
+        "",
+        "",
+        [
+"string literal",
+"array literal",
+"sized array literal",
+"string concatenation",
+"push on array parameter",
+"str variable use",
+"str-typed return of a variable",
+"array parameter indexed",
+"struct value carrying a str field",
+"enum str payload constructed",
+"tuple carrying a str",
+"fail with a str variable"
+],
+        [
+"fn main() { let s: str = \"hi\"; }\n",
+"fn main() { let a: [int] = [1, 2]; }\n",
+"fn main() { let a: [int; 3] = [1, 2, 3]; }\n",
+"fn f(a: str, b: str) -> str { return a + b; }\n" +
+        "fn main() { }\n",
+"fn f(a: [int]) { push(a, 2); }\n" +
+        "fn main() { }\n",
+"fn f(s: str) -> int { return len(s); }\n" +
+        "fn main() { }\n",
+"fn f(s: str) -> str { return s; }\n" +
+        "fn main() { }\n",
+"fn f(a: [int]) -> int { return a[0]; }\n" +
+        "fn main() { }\n",
+"struct S { name: str }\n" +
+        "fn f(s: S) -> int { return 1; }\n" +
+        "fn g(t: S) -> int { return f(t); }\n" +
+        "fn main() { }\n",
+"enum E { A(str), B }\n" +
+        "fn main() { let e: E = A(\"hi\"); }\n",
+"fn main() { let t: (str, int) = (\"a\", 2); }\n",
+"fn main() { let s: str = \"boom\"; fail(s); }\n"
+],
+        [
+"string literal allocates on the heap|MTN|freestanding",
+"array literal allocates on the heap|MTN|freestanding",
+"array literal allocates on the heap|MTN|freestanding",
+"heap-backed type 'str'|MTN|freestanding",
+"push() reallocates the heap buffer|MTN|freestanding",
+"variable 's' has heap-backed type 'str'|MTN|freestanding",
+"variable 's' has heap-backed type 'str'|MTN|freestanding",
+"variable 'a' has heap-backed type 'readonly [int]'|MTN|freestanding",
+"variable 't' has heap-backed type 'S'|MTN|freestanding",
+"string literal allocates on the heap|MTN|freestanding",
+"string literal allocates on the heap|MTN|freestanding",
+"string literal allocates on the heap|MTN|freestanding"
+],
+        "fn main() { fail(\"boom\"); }\n" +
+        "|MTSEP|fn main() { let x: int = 5; assert(x == 6, \"nope\"); }\n" +
+        "|MTSEP|demo struct program|MTPART|42|MTPART|struct Point {\n" +
+        "    x: int;\n" +
+        "    y: int;\n" +
+        "}\n" +
+        "\n" +
+        "fn manhattan(p: Point) -> int {\n" +
+        "    return p.x + p.y;\n" +
+        "}\n" +
+        "\n" +
+        "fn main() -> int {\n" +
+        "    let p: Point = Point { x: 19, y: 23 };\n" +
+        "    return manhattan(p);\n" +
+        "}\n" +
+        "|MTITEM|plain struct passed between fns|MTPART|40|MTPART|struct P { x: int, y: int }\n" +
+        "fn f(p: P) -> int { return p.x; }\n" +
+        "fn g(q: P) -> int { return f(q); }\n" +
+        "fn main() -> int { let p: P = P { x: 40, y: 2 }; return g(p); }\n" +
+        "|MTITEM|tuple of ints|MTPART|3|MTPART|fn main() -> int { let t: (int, int) = (1, 2); return t.0 + t.1; }\n" +
+        "|MTITEM|enum with int payload|MTPART|42|MTPART|enum E { A(int), B }\n" +
+        "fn main() -> int { let e: E = A(41); return 42; }\n" +
+        "|MTITEM|struct with str field, declared only|MTPART|0|MTPART|struct S { name: str }\n" +
+        "fn main() { }\n" +
+        "|MTITEM|unused str parameter|MTPART|0|MTPART|fn f(s: str) -> int { return 1; }\n" +
+        "fn main() { }\n" +
+        "|MTITEM|enum with str payload, declared only|MTPART|0|MTPART|enum E { A(str), B }\n" +
+        "fn main() { }\n" +
+        "|MTSEP|fn main() {\n" +
+        "  poke32(32768, 24);\n" +
+        "  if peek32(32768) == 24 {\n" +
+        "    poke32(268435456, 79);\n" +
+        "  }\n" +
+        "}\n" +
+        "|MTSEP|fn main() { let s: str = \"hi\"; }\n" +
+        "|MTSEP|str program builds hosted|MTPART|0|MTPART|fn main() { let s: str = \"hi\"; }\n" +
+        "|MTITEM|push program builds hosted|MTPART|0|MTPART|fn main() { let mut a: [int] = [1]; push(a, 2); }\n");
+}
+
+fn main() -> int {
+    if test_noheap_freestanding_v1() {
+        return 0;
+    }
+    return 1;
+}

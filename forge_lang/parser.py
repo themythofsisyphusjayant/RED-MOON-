@@ -3052,5 +3052,8 @@ def parse(source):
     except RecursionError as exc:
         raise ForgeError("expression nesting too deep (maximum parse depth exceeded)", 1, 1) from exc
     finally:
-        if target_limit > old_limit:
-            sys.setrecursionlimit(old_limit)
+        # Keep the raised limit: checking/codegen walk the same
+        # deep expression trees the parser just accepted (a
+        # 300-term sum in test_stackusage_v1 recursed past the
+        # default limit in the checker once parse restored it).
+        pass

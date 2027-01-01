@@ -1,0 +1,372 @@
+// Top-500 #38: stack-usage diagnostics (demo, frame table, big frame, limits, labels, errors, fmt, ASan).
+//
+// Converted from tests/test_stackusage_v1.py (222 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_stackusage_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_stackusage_v1() -> bool {
+    return mt_run_bespoke30(
+        "stackusage_v1", 5,
+        "fn many_locals() -> int {\n" +
+        "  let v0: int = 0;\n" +
+        "  let v1: int = 1;\n" +
+        "  let v2: int = 2;\n" +
+        "  let v3: int = 3;\n" +
+        "  let v4: int = 4;\n" +
+        "  let v5: int = 5;\n" +
+        "  let v6: int = 6;\n" +
+        "  let v7: int = 7;\n" +
+        "  let v8: int = 8;\n" +
+        "  let v9: int = 9;\n" +
+        "  let v10: int = 10;\n" +
+        "  let v11: int = 11;\n" +
+        "  let v12: int = 12;\n" +
+        "  let v13: int = 13;\n" +
+        "  let v14: int = 14;\n" +
+        "  let v15: int = 15;\n" +
+        "  let v16: int = 16;\n" +
+        "  let v17: int = 17;\n" +
+        "  let v18: int = 18;\n" +
+        "  let v19: int = 19;\n" +
+        "  let v20: int = 20;\n" +
+        "  let v21: int = 21;\n" +
+        "  let v22: int = 22;\n" +
+        "  let v23: int = 23;\n" +
+        "  let v24: int = 24;\n" +
+        "  let v25: int = 25;\n" +
+        "  let v26: int = 26;\n" +
+        "  let v27: int = 27;\n" +
+        "  let v28: int = 28;\n" +
+        "  let v29: int = 29;\n" +
+        "  let v30: int = 30;\n" +
+        "  let v31: int = 31;\n" +
+        "  let v32: int = 32;\n" +
+        "  let v33: int = 33;\n" +
+        "  let v34: int = 34;\n" +
+        "  let v35: int = 35;\n" +
+        "  let v36: int = 36;\n" +
+        "  let v37: int = 37;\n" +
+        "  let v38: int = 38;\n" +
+        "  let v39: int = 39;\n" +
+        "  let v40: int = 40;\n" +
+        "  let v41: int = 41;\n" +
+        "  let v42: int = 42;\n" +
+        "  let v43: int = 43;\n" +
+        "  let v44: int = 44;\n" +
+        "  let v45: int = 45;\n" +
+        "  let v46: int = 46;\n" +
+        "  let v47: int = 47;\n" +
+        "  let v48: int = 48;\n" +
+        "  let v49: int = 49;\n" +
+        "  let v50: int = 50;\n" +
+        "  let v51: int = 51;\n" +
+        "  let v52: int = 52;\n" +
+        "  let v53: int = 53;\n" +
+        "  let v54: int = 54;\n" +
+        "  let v55: int = 55;\n" +
+        "  let v56: int = 56;\n" +
+        "  let v57: int = 57;\n" +
+        "  let v58: int = 58;\n" +
+        "  let v59: int = 59;\n" +
+        "  let v60: int = 60;\n" +
+        "  let v61: int = 61;\n" +
+        "  let v62: int = 62;\n" +
+        "  let v63: int = 63;\n" +
+        "  let v64: int = 64;\n" +
+        "  let v65: int = 65;\n" +
+        "  let v66: int = 66;\n" +
+        "  let v67: int = 67;\n" +
+        "  let v68: int = 68;\n" +
+        "  let v69: int = 69;\n" +
+        "  let v70: int = 70;\n" +
+        "  let v71: int = 71;\n" +
+        "  let v72: int = 72;\n" +
+        "  let v73: int = 73;\n" +
+        "  let v74: int = 74;\n" +
+        "  let v75: int = 75;\n" +
+        "  let v76: int = 76;\n" +
+        "  let v77: int = 77;\n" +
+        "  let v78: int = 78;\n" +
+        "  let v79: int = 79;\n" +
+        "  let v80: int = 80;\n" +
+        "  let v81: int = 81;\n" +
+        "  let v82: int = 82;\n" +
+        "  let v83: int = 83;\n" +
+        "  let v84: int = 84;\n" +
+        "  let v85: int = 85;\n" +
+        "  let v86: int = 86;\n" +
+        "  let v87: int = 87;\n" +
+        "  let v88: int = 88;\n" +
+        "  let v89: int = 89;\n" +
+        "  let v90: int = 90;\n" +
+        "  let v91: int = 91;\n" +
+        "  let v92: int = 92;\n" +
+        "  let v93: int = 93;\n" +
+        "  let v94: int = 94;\n" +
+        "  let v95: int = 95;\n" +
+        "  let v96: int = 96;\n" +
+        "  let v97: int = 97;\n" +
+        "  let v98: int = 98;\n" +
+        "  let v99: int = 99;\n" +
+        "  let v100: int = 100;\n" +
+        "  let v101: int = 101;\n" +
+        "  let v102: int = 102;\n" +
+        "  let v103: int = 103;\n" +
+        "  let v104: int = 104;\n" +
+        "  let v105: int = 105;\n" +
+        "  let v106: int = 106;\n" +
+        "  let v107: int = 107;\n" +
+        "  let v108: int = 108;\n" +
+        "  let v109: int = 109;\n" +
+        "  let v110: int = 110;\n" +
+        "  let v111: int = 111;\n" +
+        "  let v112: int = 112;\n" +
+        "  let v113: int = 113;\n" +
+        "  let v114: int = 114;\n" +
+        "  let v115: int = 115;\n" +
+        "  let v116: int = 116;\n" +
+        "  let v117: int = 117;\n" +
+        "  let v118: int = 118;\n" +
+        "  let v119: int = 119;\n" +
+        "  let v120: int = 120;\n" +
+        "  let v121: int = 121;\n" +
+        "  let v122: int = 122;\n" +
+        "  let v123: int = 123;\n" +
+        "  let v124: int = 124;\n" +
+        "  let v125: int = 125;\n" +
+        "  let v126: int = 126;\n" +
+        "  let v127: int = 127;\n" +
+        "  let v128: int = 128;\n" +
+        "  let v129: int = 129;\n" +
+        "  let v130: int = 130;\n" +
+        "  let v131: int = 131;\n" +
+        "  let v132: int = 132;\n" +
+        "  let v133: int = 133;\n" +
+        "  let v134: int = 134;\n" +
+        "  let v135: int = 135;\n" +
+        "  let v136: int = 136;\n" +
+        "  let v137: int = 137;\n" +
+        "  let v138: int = 138;\n" +
+        "  let v139: int = 139;\n" +
+        "  let v140: int = 140;\n" +
+        "  let v141: int = 141;\n" +
+        "  let v142: int = 142;\n" +
+        "  let v143: int = 143;\n" +
+        "  let v144: int = 144;\n" +
+        "  let v145: int = 145;\n" +
+        "  let v146: int = 146;\n" +
+        "  let v147: int = 147;\n" +
+        "  let v148: int = 148;\n" +
+        "  let v149: int = 149;\n" +
+        "  let v150: int = 150;\n" +
+        "  let v151: int = 151;\n" +
+        "  let v152: int = 152;\n" +
+        "  let v153: int = 153;\n" +
+        "  let v154: int = 154;\n" +
+        "  let v155: int = 155;\n" +
+        "  let v156: int = 156;\n" +
+        "  let v157: int = 157;\n" +
+        "  let v158: int = 158;\n" +
+        "  let v159: int = 159;\n" +
+        "  let v160: int = 160;\n" +
+        "  let v161: int = 161;\n" +
+        "  let v162: int = 162;\n" +
+        "  let v163: int = 163;\n" +
+        "  let v164: int = 164;\n" +
+        "  let v165: int = 165;\n" +
+        "  let v166: int = 166;\n" +
+        "  let v167: int = 167;\n" +
+        "  let v168: int = 168;\n" +
+        "  let v169: int = 169;\n" +
+        "  let v170: int = 170;\n" +
+        "  let v171: int = 171;\n" +
+        "  let v172: int = 172;\n" +
+        "  let v173: int = 173;\n" +
+        "  let v174: int = 174;\n" +
+        "  let v175: int = 175;\n" +
+        "  let v176: int = 176;\n" +
+        "  let v177: int = 177;\n" +
+        "  let v178: int = 178;\n" +
+        "  let v179: int = 179;\n" +
+        "  let v180: int = 180;\n" +
+        "  let v181: int = 181;\n" +
+        "  let v182: int = 182;\n" +
+        "  let v183: int = 183;\n" +
+        "  let v184: int = 184;\n" +
+        "  let v185: int = 185;\n" +
+        "  let v186: int = 186;\n" +
+        "  let v187: int = 187;\n" +
+        "  let v188: int = 188;\n" +
+        "  let v189: int = 189;\n" +
+        "  let v190: int = 190;\n" +
+        "  let v191: int = 191;\n" +
+        "  let v192: int = 192;\n" +
+        "  let v193: int = 193;\n" +
+        "  let v194: int = 194;\n" +
+        "  let v195: int = 195;\n" +
+        "  let v196: int = 196;\n" +
+        "  let v197: int = 197;\n" +
+        "  let v198: int = 198;\n" +
+        "  let v199: int = 199;\n" +
+        "  let v200: int = 200;\n" +
+        "  let v201: int = 201;\n" +
+        "  let v202: int = 202;\n" +
+        "  let v203: int = 203;\n" +
+        "  let v204: int = 204;\n" +
+        "  let v205: int = 205;\n" +
+        "  let v206: int = 206;\n" +
+        "  let v207: int = 207;\n" +
+        "  let v208: int = 208;\n" +
+        "  let v209: int = 209;\n" +
+        "  let v210: int = 210;\n" +
+        "  let v211: int = 211;\n" +
+        "  let v212: int = 212;\n" +
+        "  let v213: int = 213;\n" +
+        "  let v214: int = 214;\n" +
+        "  let v215: int = 215;\n" +
+        "  let v216: int = 216;\n" +
+        "  let v217: int = 217;\n" +
+        "  let v218: int = 218;\n" +
+        "  let v219: int = 219;\n" +
+        "  let v220: int = 220;\n" +
+        "  let v221: int = 221;\n" +
+        "  let v222: int = 222;\n" +
+        "  let v223: int = 223;\n" +
+        "  let v224: int = 224;\n" +
+        "  let v225: int = 225;\n" +
+        "  let v226: int = 226;\n" +
+        "  let v227: int = 227;\n" +
+        "  let v228: int = 228;\n" +
+        "  let v229: int = 229;\n" +
+        "  let v230: int = 230;\n" +
+        "  let v231: int = 231;\n" +
+        "  let v232: int = 232;\n" +
+        "  let v233: int = 233;\n" +
+        "  let v234: int = 234;\n" +
+        "  let v235: int = 235;\n" +
+        "  let v236: int = 236;\n" +
+        "  let v237: int = 237;\n" +
+        "  let v238: int = 238;\n" +
+        "  let v239: int = 239;\n" +
+        "  let v240: int = 240;\n" +
+        "  let v241: int = 241;\n" +
+        "  let v242: int = 242;\n" +
+        "  let v243: int = 243;\n" +
+        "  let v244: int = 244;\n" +
+        "  let v245: int = 245;\n" +
+        "  let v246: int = 246;\n" +
+        "  let v247: int = 247;\n" +
+        "  let v248: int = 248;\n" +
+        "  let v249: int = 249;\n" +
+        "  let v250: int = 250;\n" +
+        "  let v251: int = 251;\n" +
+        "  let v252: int = 252;\n" +
+        "  let v253: int = 253;\n" +
+        "  let v254: int = 254;\n" +
+        "  let v255: int = 255;\n" +
+        "  let v256: int = 256;\n" +
+        "  let v257: int = 257;\n" +
+        "  let v258: int = 258;\n" +
+        "  let v259: int = 259;\n" +
+        "  let v260: int = 260;\n" +
+        "  let v261: int = 261;\n" +
+        "  let v262: int = 262;\n" +
+        "  let v263: int = 263;\n" +
+        "  let v264: int = 264;\n" +
+        "  let v265: int = 265;\n" +
+        "  let v266: int = 266;\n" +
+        "  let v267: int = 267;\n" +
+        "  let v268: int = 268;\n" +
+        "  let v269: int = 269;\n" +
+        "  let v270: int = 270;\n" +
+        "  let v271: int = 271;\n" +
+        "  let v272: int = 272;\n" +
+        "  let v273: int = 273;\n" +
+        "  let v274: int = 274;\n" +
+        "  let v275: int = 275;\n" +
+        "  let v276: int = 276;\n" +
+        "  let v277: int = 277;\n" +
+        "  let v278: int = 278;\n" +
+        "  let v279: int = 279;\n" +
+        "  let v280: int = 280;\n" +
+        "  let v281: int = 281;\n" +
+        "  let v282: int = 282;\n" +
+        "  let v283: int = 283;\n" +
+        "  let v284: int = 284;\n" +
+        "  let v285: int = 285;\n" +
+        "  let v286: int = 286;\n" +
+        "  let v287: int = 287;\n" +
+        "  let v288: int = 288;\n" +
+        "  let v289: int = 289;\n" +
+        "  let v290: int = 290;\n" +
+        "  let v291: int = 291;\n" +
+        "  let v292: int = 292;\n" +
+        "  let v293: int = 293;\n" +
+        "  let v294: int = 294;\n" +
+        "  let v295: int = 295;\n" +
+        "  let v296: int = 296;\n" +
+        "  let v297: int = 297;\n" +
+        "  let v298: int = 298;\n" +
+        "  let v299: int = 299;\n" +
+        "  return v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11 + v12 + v13 + v14 + v15 + v16 + v17 + v18 + v19 + v20 + v21 + v22 + v23 + v24 + v25 + v26 + v27 + v28 + v29 + v30 + v31 + v32 + v33 + v34 + v35 + v36 + v37 + v38 + v39 + v40 + v41 + v42 + v43 + v44 + v45 + v46 + v47 + v48 + v49 + v50 + v51 + v52 + v53 + v54 + v55 + v56 + v57 + v58 + v59 + v60 + v61 + v62 + v63 + v64 + v65 + v66 + v67 + v68 + v69 + v70 + v71 + v72 + v73 + v74 + v75 + v76 + v77 + v78 + v79 + v80 + v81 + v82 + v83 + v84 + v85 + v86 + v87 + v88 + v89 + v90 + v91 + v92 + v93 + v94 + v95 + v96 + v97 + v98 + v99 + v100 + v101 + v102 + v103 + v104 + v105 + v106 + v107 + v108 + v109 + v110 + v111 + v112 + v113 + v114 + v115 + v116 + v117 + v118 + v119 + v120 + v121 + v122 + v123 + v124 + v125 + v126 + v127 + v128 + v129 + v130 + v131 + v132 + v133 + v134 + v135 + v136 + v137 + v138 + v139 + v140 + v141 + v142 + v143 + v144 + v145 + v146 + v147 + v148 + v149 + v150 + v151 + v152 + v153 + v154 + v155 + v156 + v157 + v158 + v159 + v160 + v161 + v162 + v163 + v164 + v165 + v166 + v167 + v168 + v169 + v170 + v171 + v172 + v173 + v174 + v175 + v176 + v177 + v178 + v179 + v180 + v181 + v182 + v183 + v184 + v185 + v186 + v187 + v188 + v189 + v190 + v191 + v192 + v193 + v194 + v195 + v196 + v197 + v198 + v199 + v200 + v201 + v202 + v203 + v204 + v205 + v206 + v207 + v208 + v209 + v210 + v211 + v212 + v213 + v214 + v215 + v216 + v217 + v218 + v219 + v220 + v221 + v222 + v223 + v224 + v225 + v226 + v227 + v228 + v229 + v230 + v231 + v232 + v233 + v234 + v235 + v236 + v237 + v238 + v239 + v240 + v241 + v242 + v243 + v244 + v245 + v246 + v247 + v248 + v249 + v250 + v251 + v252 + v253 + v254 + v255 + v256 + v257 + v258 + v259 + v260 + v261 + v262 + v263 + v264 + v265 + v266 + v267 + v268 + v269 + v270 + v271 + v272 + v273 + v274 + v275 + v276 + v277 + v278 + v279 + v280 + v281 + v282 + v283 + v284 + v285 + v286 + v287 + v288 + v289 + v290 + v291 + v292 + v293 + v294 + v295 + v296 + v297 + v298 + v299;\n" +
+        "}\n" +
+        "fn small(x: int) -> int {\n" +
+        "  return x + 1;\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "  println(small(1) + many_locals());\n" +
+        "}\n",
+        "90\n",
+        [],
+        [],
+        [],
+        "44852\n" +
+        "|MTSEP|struct Point {\n" +
+        "  x: int,\n" +
+        "  y: int,\n" +
+        "}\n" +
+        "impl Point {\n" +
+        "  fn sum(p: Point) -> int {\n" +
+        "    return p.x + p.y;\n" +
+        "  }\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "  let p: Point = Point { x: 3, y: 4 };\n" +
+        "  println(p.sum());\n" +
+        "}\n" +
+        "|MTSEP|fn helper(x: int) -> int {\n" +
+        "  let y: int = x + 1;\n" +
+        "  return y;\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "  let v: int = helper(3);\n" +
+        "  poke32(4096, v);\n" +
+        "}\n" +
+        "|MTSEP|fn unused<T>(v: T) -> T {\n" +
+        "  return v;\n" +
+        "}\n" +
+        "fn used(x: int) -> int {\n" +
+        "  return x + 1;\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "  println(used(1));\n" +
+        "}\n" +
+        "|MTSEP|fn main() {\n" +
+        "  println(nope);\n" +
+        "}\n");
+}
+
+fn main() -> int {
+    if test_stackusage_v1() {
+        return 0;
+    }
+    return 1;
+}

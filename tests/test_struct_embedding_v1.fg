@@ -1,0 +1,412 @@
+// Tests for struct_embedding_v1 (see docs/TEST_FILES_QASIDA_MIGRATION.md batch 30).
+//
+// Converted from tests/test_struct_embedding_v1.py (607 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_struct_embedding_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_struct_embedding_v1() -> bool {
+    return mt_run_bespoke30(
+        "struct_embedding_v1", 0,
+        "struct Base { id: int }\n" +
+        "impl Base {\n" +
+        "    fn label(self) -> str { return \"base\"; }\n" +
+        "}\n" +
+        "struct User { embed Base; name: str, tags: [str] }\n" +
+        "impl User {\n" +
+        "    fn greet(self) -> str { return \"hi \" + self.name; }\n" +
+        "}\n" +
+        "struct Admin { embed User; level: int }\n" +
+        "struct Vec { x: int, y: int }\n" +
+        "impl Vec {\n" +
+        "    fn add(self, other: Vec) -> Vec {\n" +
+        "        return Vec { x: self.x + other.x, y: self.y + other.y };\n" +
+        "    }\n" +
+        "    fn neg(self) -> Vec {\n" +
+        "        return Vec { x: 0 - self.x, y: 0 - self.y };\n" +
+        "    }\n" +
+        "    fn eq(self, other: Vec) -> bool {\n" +
+        "        return self.x == other.x && self.y == other.y;\n" +
+        "    }\n" +
+        "    fn cmp(self, other: Vec) -> int { return self.x - other.x; }\n" +
+        "}\n" +
+        "struct Wrap { embed Vec; tag: str }\n" +
+        "struct Box<T> { embed Base; v: T }\n" +
+        "struct Counter { n: int }\n" +
+        "impl Counter {\n" +
+        "    fn get(self) -> int { return self.n; }\n" +
+        "}\n" +
+        "struct Outer { embed Counter; n: int }\n" +
+        "impl Outer {\n" +
+        "    fn get(self) -> int { return self.n * 10; }\n" +
+        "}\n" +
+        "struct Shallow { x: int }\n" +
+        "struct Deep { embed Shallow; }\n" +
+        "struct Depth { embed Deep; embed Shallow; }\n" +
+        "trait Named {\n" +
+        "    fn name(self) -> str;\n" +
+        "    fn shout(self) -> str { return self.name() + \"!\"; }\n" +
+        "}\n" +
+        "struct Person { who: str }\n" +
+        "impl Named for Person {\n" +
+        "    fn name(self) -> str { return self.who; }\n" +
+        "}\n" +
+        "struct Employee { embed Person; role: str }\n" +
+        "impl Named for Employee {\n" +
+        "    fn name(self) -> str { return self.Person.name(); }\n" +
+        "}\n" +
+        "fn show(t: opaque Named) -> str { return t.shout(); }\n" +
+        "struct EmbedField { embed: int }\n" +
+        "fn main() {\n" +
+        "    let mut a: Admin = Admin {\n" +
+        "        User: User {\n" +
+        "            Base: Base { id: 7 }, name: \"x\", tags: [\"t\", \"u\"]\n" +
+        "        },\n" +
+        "        level: 1\n" +
+        "    };\n" +
+        "    println(a.name);\n" +
+        "    println(a.id);\n" +
+        "    println(a.greet());\n" +
+        "    println(a.label());\n" +
+        "    println(a.User.name);\n" +
+        "    println(a.User.Base.id);\n" +
+        "    a.name = \"y\";\n" +
+        "    println(a.User.name);\n" +
+        "    a.id += 1;\n" +
+        "    println(a.User.Base.id);\n" +
+        "    println(a.level);\n" +
+        "    println(len(a.tags));\n" +
+        "    let w: Wrap = Wrap { Vec: Vec { x: 3, y: 4 }, tag: \"w\" };\n" +
+        "    let v: Vec = Vec { x: 1, y: 2 };\n" +
+        "    let s: Vec = w + v;\n" +
+        "    println(s.x);\n" +
+        "    println(s.y);\n" +
+        "    let nv: Vec = -w;\n" +
+        "    println(nv.x);\n" +
+        "    println(w == v);\n" +
+        "    println(w > v);\n" +
+        "    println(w.add(v).y);\n" +
+        "    let b: Box<str> = Box { Base: Base { id: 9 }, v: \"s\" };\n" +
+        "    println(b.id);\n" +
+        "    println(b.label());\n" +
+        "    println(b.v);\n" +
+        "    let o: Outer = Outer { Counter: Counter { n: 2 }, n: 5 };\n" +
+        "    println(o.n);\n" +
+        "    println(o.get());\n" +
+        "    println(o.Counter.n);\n" +
+        "    println(o.Counter.get());\n" +
+        "    let d: Depth = Depth {\n" +
+        "        Deep: Deep { Shallow: Shallow { x: 1 } },\n" +
+        "        Shallow: Shallow { x: 2 }\n" +
+        "    };\n" +
+        "    println(d.x);\n" +
+        "    let e: Employee = Employee {\n" +
+        "        Person: Person { who: \"ada\" }, role: \"eng\"\n" +
+        "    };\n" +
+        "    println(e.name());\n" +
+        "    println(e.shout());\n" +
+        "    println(show(e));\n" +
+        "    let ef: EmbedField = EmbedField { embed: 42 };\n" +
+        "    println(ef.embed);\n" +
+        "}\n",
+        "x\n" +
+        "7\n" +
+        "hi x\n" +
+        "base\n" +
+        "x\n" +
+        "7\n" +
+        "y\n" +
+        "8\n" +
+        "1\n" +
+        "2\n" +
+        "4\n" +
+        "6\n" +
+        "-3\n" +
+        "false\n" +
+        "true\n" +
+        "6\n" +
+        "9\n" +
+        "base\n" +
+        "s\n" +
+        "5\n" +
+        "50\n" +
+        "2\n" +
+        "2\n" +
+        "2\n" +
+        "ada\n" +
+        "ada!\n" +
+        "ada!\n" +
+        "42\n",
+        [
+"ambiguous promoted field",
+"ambiguous promoted method",
+"embedding cycle",
+"self embedding cycle",
+"generic embed spelled",
+"generic embed bare",
+"primitive embed",
+"str embed",
+"array embed",
+"unknown embed",
+"enum embed",
+"trait embed",
+"newtype embed",
+"duplicate embed",
+"embed collides with field",
+"flattened literal",
+"literal missing embedded field",
+"no automatic trait conformance",
+"moved promoted field then promoted method"
+],
+        [
+"struct A { x: int }\n" +
+        "struct B { x: int }\n" +
+        "struct C { embed A; embed B; }\n" +
+        "fn main() {\n" +
+        "    let c: C = C { A: A { x: 1 }, B: B { x: 2 } };\n" +
+        "    println(c.x);\n" +
+        "}\n",
+"struct A { x: int }\n" +
+        "impl A {\n" +
+        "    fn who(self) -> str { return \"a\"; }\n" +
+        "}\n" +
+        "struct B { x: int }\n" +
+        "impl B {\n" +
+        "    fn who(self) -> str { return \"b\"; }\n" +
+        "}\n" +
+        "struct C { embed A; embed B; }\n" +
+        "fn main() {\n" +
+        "    let c: C = C { A: A { x: 1 }, B: B { x: 2 } };\n" +
+        "    println(c.who());\n" +
+        "}\n",
+"struct A { embed B; }\n" +
+        "struct B { embed A; }\n" +
+        "fn main() { println(1); }\n",
+"struct A { embed A; }\n" +
+        "fn main() { println(1); }\n",
+"struct Pair<T> { v: T }\n" +
+        "struct C { embed Pair<int>; }\n" +
+        "fn main() { println(1); }\n",
+"struct Pair<T> { v: T }\n" +
+        "struct C { embed Pair; }\n" +
+        "fn main() { println(1); }\n",
+"struct C { embed int; }\n" +
+        "fn main() { println(1); }\n",
+"struct C { embed str; }\n" +
+        "fn main() { println(1); }\n",
+"struct C { embed [int]; }\n" +
+        "fn main() { println(1); }\n",
+"struct C { embed Nope; }\n" +
+        "fn main() { println(1); }\n",
+"enum Color { Red, Green }\n" +
+        "struct C { embed Color; }\n" +
+        "fn main() { println(1); }\n",
+"trait T {\n" +
+        "    fn f(self) -> int;\n" +
+        "}\n" +
+        "struct C { embed T; }\n" +
+        "fn main() { println(1); }\n",
+"type Count = int;\n" +
+        "struct C { embed Count; }\n" +
+        "fn main() { println(1); }\n",
+"struct A { x: int }\n" +
+        "struct C { embed A; embed A; }\n" +
+        "fn main() { println(1); }\n",
+"struct A { x: int }\n" +
+        "struct C { embed A; A: int }\n" +
+        "fn main() { println(1); }\n",
+"struct A { x: int }\n" +
+        "struct C { embed A; y: int }\n" +
+        "fn main() {\n" +
+        "    let c: C = C { x: 1, y: 2 };\n" +
+        "    println(c.y);\n" +
+        "}\n",
+"struct A { x: int }\n" +
+        "struct C { embed A; y: int }\n" +
+        "fn main() {\n" +
+        "    let c: C = C { y: 2 };\n" +
+        "    println(c.y);\n" +
+        "}\n",
+"trait T {\n" +
+        "    fn f(self) -> int;\n" +
+        "}\n" +
+        "struct A { x: int }\n" +
+        "impl T for A {\n" +
+        "    fn f(self) -> int { return self.x; }\n" +
+        "}\n" +
+        "struct C { embed A; }\n" +
+        "fn show(t: opaque T) -> int { return t.f(); }\n" +
+        "fn main() {\n" +
+        "    let c: C = C { A: A { x: 1 } };\n" +
+        "    println(show(c));\n" +
+        "}\n",
+"struct A { name: str }\n" +
+        "impl A {\n" +
+        "    fn greet(self) -> str { return self.name; }\n" +
+        "}\n" +
+        "struct C { embed A; other: str }\n" +
+        "fn main() {\n" +
+        "    let mut c: C = C {\n" +
+        "        A: A { name: \"x\" }, other: \"y\"\n" +
+        "    };\n" +
+        "    let taken: str = move(c.name);\n" +
+        "    println(taken);\n" +
+        "    println(c.greet());\n" +
+        "}\n"
+],
+        [
+"ambiguous promoted field 'x' on struct 'C'|MTN|embedded structs 'A' and 'B' both promote 'x'|MTN|use the explicit path ('.A.x' or '.B.x')",
+"ambiguous promoted method 'who' on struct 'C'|MTN|embedded structs 'A' and 'B' both promote 'who'",
+"embedding cycle: A embeds B embeds A is not supported",
+"embedding cycle: A embeds A is not supported",
+"generic embedded structs are not supported in v1",
+"generic embedded structs are not supported in v1",
+"embed target 'int' in struct 'C' is not a named struct",
+"embed target 'str' in struct 'C' is not a named struct",
+"is not a named struct",
+"embed target 'Nope' in struct 'C' is not a named struct",
+"embed target 'Color' in struct 'C' is not a named struct",
+"embed target 'T' in struct 'C' is not a named struct",
+"embed target 'Count' in struct 'C' is not a named struct",
+"duplicate embed 'A' in struct 'C'",
+"duplicate field 'A' in struct 'C'",
+"struct 'C' has no field 'x'",
+"struct literal 'C' is missing field",
+"must be opaque T, got C",
+"use of value 'c.A' with moved field 'c.A.name'"
+],
+        "examples/struct_embedding_demo.fg|MTSEP|jayant\n" +
+        "7\n" +
+        "hi jayant\n" +
+        "base\n" +
+        "jayant\n" +
+        "7\n" +
+        "bunny\n" +
+        "8\n" +
+        "1\n" +
+        "2\n" +
+        "|MTSEP|main emit resolves promotion to explicit paths|MTSEP|).User).name|MTN|).Base).id|MTN|User__greet|MTN|Base__label|MTSEP|ambiguity resolved by outer declaration (both)|MTPART|resolved|MTPART|struct A { x: int }\n" +
+        "impl A {\n" +
+        "    fn who(self) -> str { return \"a\"; }\n" +
+        "}\n" +
+        "struct B { x: int }\n" +
+        "impl B {\n" +
+        "    fn who(self) -> str { return \"b\"; }\n" +
+        "}\n" +
+        "struct C { embed A; embed B; x: int }\n" +
+        "impl C {\n" +
+        "    fn who(self) -> str { return \"c\"; }\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "    let c: C = C {\n" +
+        "        A: A { x: 1 }, B: B { x: 2 }, x: 3\n" +
+        "    };\n" +
+        "    println(c.x);\n" +
+        "    println(c.who());\n" +
+        "    println(c.A.x);\n" +
+        "    println(c.B.who());\n" +
+        "}\n" +
+        "|MTPART|3\n" +
+        "c\n" +
+        "1\n" +
+        "b\n" +
+        "|MTITEM|explicit-path escape from ambiguity (both)|MTPART|escape|MTPART|struct A { x: int }\n" +
+        "impl A {\n" +
+        "    fn who(self) -> str { return \"a\"; }\n" +
+        "}\n" +
+        "struct B { x: int }\n" +
+        "impl B {\n" +
+        "    fn who(self) -> str { return \"b\"; }\n" +
+        "}\n" +
+        "struct C { embed A; embed B; }\n" +
+        "fn main() {\n" +
+        "    let c: C = C { A: A { x: 1 }, B: B { x: 2 } };\n" +
+        "    println(c.A.x);\n" +
+        "    println(c.B.x);\n" +
+        "    println(c.A.who());\n" +
+        "    println(c.B.who());\n" +
+        "}\n" +
+        "|MTPART|1\n" +
+        "2\n" +
+        "a\n" +
+        "b\n" +
+        "|MTITEM|move semantics explicit-path exact (both)|MTPART|move|MTPART|struct A { name: str }\n" +
+        "impl A {\n" +
+        "    fn greet(self) -> str { return self.name; }\n" +
+        "}\n" +
+        "struct C { embed A; other: str }\n" +
+        "fn main() {\n" +
+        "    let mut c: C = C {\n" +
+        "        A: A { name: \"x\" }, other: \"y\"\n" +
+        "    };\n" +
+        "    let taken: str = move(c.other);\n" +
+        "    println(taken);\n" +
+        "    println(c.greet());\n" +
+        "    c.other = \"z\";\n" +
+        "    println(c.other);\n" +
+        "}\n" +
+        "|MTPART|y\n" +
+        "x\n" +
+        "z\n" +
+        "|MTSEP|extension + trait-default promotion (both)|MTSEP|ext.fg|MTPART|struct Inner { n: int }\n" +
+        "struct Holder { embed Inner; }\n" +
+        "trait Doubler {\n" +
+        "    fn base(self) -> int;\n" +
+        "    fn doubled(self) -> int { return self.base() * 2; }\n" +
+        "}\n" +
+        "impl Doubler for Inner {\n" +
+        "    fn base(self) -> int { return self.n; }\n" +
+        "}\n" +
+        "impl Inner {\n" +
+        "    fn triple(self) -> int { return self.n * 3; }\n" +
+        "}\n" +
+        "|MTITEM|extmethods.fg|MTPART|import \"ext.fg\";\n" +
+        "impl Inner {\n" +
+        "    fn via_ext(self) -> int { return self.n + 100; }\n" +
+        "}\n" +
+        "impl Holder {\n" +
+        "    fn triple(self) -> int { return 999; }\n" +
+        "}\n" +
+        "|MTSEP|import \"ext.fg\";\n" +
+        "import \"extmethods.fg\";\n" +
+        "fn main() {\n" +
+        "    let h: Holder = Holder { Inner: Inner { n: 5 } };\n" +
+        "    println(h.n);\n" +
+        "    println(h.via_ext());\n" +
+        "    println(h.triple());\n" +
+        "    println(h.Inner.triple());\n" +
+        "    println(h.doubled());\n" +
+        "}\n" +
+        "|MTSEP|5\n" +
+        "105\n" +
+        "999\n" +
+        "15\n" +
+        "10\n" +
+        "|MTSEP||MTSEP|struct User { name: str }\n" +
+        "impl User {\n" +
+        "    fn greet(self) -> str { return self.name; }\n" +
+        "}\n" +
+        "struct Admin { embed User; level: int }\n" +
+        "fn describe(a: Admin) -> str { return a.greet(); }\n" +
+        "fn main() {\n" +
+        "    let a: Admin = Admin {\n" +
+        "        User: User { name: \"x\" }, level: 1\n" +
+        "    };\n" +
+        "    println(describe(a));\n" +
+        "}\n" +
+        "|MTSEP|embed|MTSEP|wasm: parameter of type Admin in 'describe' is not supported in v2|MTSEP|big32 structs support int/bool/str fields only, not User in struct Admin (v1)|MTSEP|2");
+}
+
+fn main() -> int {
+    if test_struct_embedding_v1() {
+        return 0;
+    }
+    return 1;
+}

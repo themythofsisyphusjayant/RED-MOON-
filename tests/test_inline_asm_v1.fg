@@ -1,0 +1,85 @@
+// Top-500 #81: inline assembly blocks (native/big32/wasm, rejections, generic body, fmt).
+//
+// Converted from tests/test_inline_asm_v1.py (319 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_inline_asm_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_inline_asm_v1() -> bool {
+    return mt_run_bespoke30(
+        "inline_asm_v1", 2,
+        "fn main() -> int {\n" +
+        "    asm(\"nop\");\n" +
+        "    return 42;\n" +
+        "}\n",
+        "",
+        [
+"asm() no args",
+"asm() two args",
+"asm() int arg",
+"asm() str variable"
+],
+        [
+"fn main() {\n" +
+        "    asm();\n" +
+        "}\n",
+"fn main() {\n" +
+        "    asm(\"nop\", \"nop\");\n" +
+        "}\n",
+"fn main() {\n" +
+        "    asm(1);\n" +
+        "}\n",
+"fn f(s: str) {\n" +
+        "    asm(s);\n" +
+        "}\n" +
+        "\n" +
+        "fn main() -> int {\n" +
+        "    f(\"nop\");\n" +
+        "    return 0;\n" +
+        "}\n"
+],
+        [
+"asm() takes exactly one string literal",
+"asm() takes exactly one string literal",
+"asm() takes exactly one string literal",
+"asm() takes exactly one string literal"
+],
+        "fn main() -> int {\n" +
+        "    asm(\"nop\\nnop\");\n" +
+        "    return 42;\n" +
+        "}\n" +
+        "|MTSEP|fn main() {\n" +
+        "    asm(\"fence\");\n" +
+        "    asm(\"fence.i\");\n" +
+        "    asm(\"wfi\");\n" +
+        "    asm(\"sfence.vma\");\n" +
+        "    poke32(268435456, 79);\n" +
+        "    poke32(268435456, 75);\n" +
+        "}\n" +
+        "|MTSEP|fn id<T>(x: T) -> T {\n" +
+        "    asm(\"nop\");\n" +
+        "    return x;\n" +
+        "}\n" +
+        "\n" +
+        "fn main() -> int {\n" +
+        "    let y = id(5);\n" +
+        "    return y;\n" +
+        "}\n" +
+        "|MTSEP|fn main() {\n" +
+        "    let x = asm(\"nop\");\n" +
+        "}\n");
+}
+
+fn main() -> int {
+    if test_inline_asm_v1() {
+        return 0;
+    }
+    return 1;
+}

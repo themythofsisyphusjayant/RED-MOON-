@@ -334,6 +334,53 @@ def build_shared(source_path, output_path, mode="safe", portable=False,
     return output_path
 
 
+_ERRNO_BUILTINS = ("last_errno", "try_read_file", "try_read_bytes")
+
+
+def _reject_errno_builtins(program, target):
+    """Named big32/WASM rejection for the errno builtins (#46).
+
+    Runs before backend codegen: importing result.fg (which
+    try_read_file requires) also brings in Result<float, str>
+    and try_parse_int, whose generic backend rejections used
+    to fire first and mask the named builtin error
+    (test_errcode_v1). Only functions defined in the main
+    file are scanned, so an unused stdlib wrapper does not
+    reject a program that never calls these builtins.
+    """
+    import dataclasses
+
+    def walk(node):
+        if isinstance(node, A.Call) and node.name in _ERRNO_BUILTINS:
+            if target == "big32":
+                raise ForgeError(
+                    f"builtin {node.name}() is not supported on big32 (v1)")
+            if node.name == "last_errno":
+                raise ForgeError(
+                    "wasm: last_errno() needs errno, "
+                    "which WASM does not expose")
+            raise ForgeError(
+                f"wasm: {node.name}() needs the hosted filesystem, "
+                "which WASM does not expose")
+        if dataclasses.is_dataclass(node):
+            for f in dataclasses.fields(node):
+                walk(getattr(node, f.name))
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                walk(item)
+
+    main_file = None
+    for fn in program.funcs:
+        if fn.name == "main":
+            main_file = getattr(fn, "file", None)
+    for fn in program.funcs:
+        if main_file is None or getattr(fn, "file", None) == main_file:
+            walk(fn)
+    for impl in program.impls or []:
+        if main_file is None or getattr(impl, "file", None) == main_file:
+            walk(impl)
+
+
 def compile_file_rv(path, freestanding=False, stack_top=None):
     """Forge source -> big32 RISC-V assembly (no C, no x86)."""
     from .checker import make_target
@@ -341,6 +388,7 @@ def compile_file_rv(path, freestanding=False, stack_top=None):
     program = load_program(path)
     check(program, freestanding=freestanding,
           target=make_target("big32", freestanding=freestanding))
+    _reject_errno_builtins(program, "big32")
     types = infer_types(program)
     return generate_rv(program, types, stack_top=stack_top), program
 
@@ -356,6 +404,7 @@ def compile_file_wasm(path, wit_path=None):
     from .codegen_wasm import generate_wasm
     program = load_program(path)
     check(program, target=make_target("wasm"))
+    _reject_errno_builtins(program, "wasm")
     types = infer_types(program)
     if wit_path is not None:
         from .wit import check_world, parse_wit

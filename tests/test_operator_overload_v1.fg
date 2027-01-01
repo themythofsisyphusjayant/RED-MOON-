@@ -1,0 +1,404 @@
+// Tests for operator_overload_v1 (see docs/TEST_FILES_QASIDA_MIGRATION.md batch 30).
+//
+// Converted from tests/test_operator_overload_v1.py (559 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_operator_overload_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_operator_overload_v1() -> bool {
+    return mt_run_bespoke30(
+        "operator_overload_v1", 0,
+        "struct Vec2 { x: int, y: int }\n" +
+        "impl Vec2 {\n" +
+        "    fn add(self, other: Vec2) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x + other.x, y: self.y + other.y };\n" +
+        "    }\n" +
+        "    fn add(self, n: int) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x + n, y: self.y + n };\n" +
+        "    }\n" +
+        "    fn sub(self, other: Vec2) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x - other.x, y: self.y - other.y };\n" +
+        "    }\n" +
+        "    fn mul(self, n: int) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x * n, y: self.y * n };\n" +
+        "    }\n" +
+        "    fn div(self, n: int) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x / n, y: self.y / n };\n" +
+        "    }\n" +
+        "    fn rem(self, n: int) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x % n, y: self.y % n };\n" +
+        "    }\n" +
+        "    fn neg(self) -> Vec2 {\n" +
+        "        return Vec2 { x: -self.x, y: -self.y };\n" +
+        "    }\n" +
+        "    fn eq(self, other: Vec2) -> bool {\n" +
+        "        return self.x == other.x && self.y == other.y;\n" +
+        "    }\n" +
+        "    fn cmp(self, other: Vec2) -> int {\n" +
+        "        let a = self.x + self.y;\n" +
+        "        let b = other.x + other.y;\n" +
+        "        if a < b { return -1; }\n" +
+        "        if a > b { return 1; }\n" +
+        "        return 0;\n" +
+        "    }\n" +
+        "}\n" +
+        "struct Cx { re: int, im: int }\n" +
+        "impl Cx {\n" +
+        "    fn mul(self, other: Cx) -> Cx {\n" +
+        "        return Cx { re: self.re * other.re - self.im * other.im,\n" +
+        "                    im: self.re * other.im + self.im * other.re };\n" +
+        "    }\n" +
+        "}\n" +
+        "struct Rat { n: int, d: int }\n" +
+        "impl Rat {\n" +
+        "    fn add(self, other: Rat) -> Rat {\n" +
+        "        return Rat { n: self.n * other.d + other.n * self.d,\n" +
+        "                     d: self.d * other.d };\n" +
+        "    }\n" +
+        "    fn eq(self, other: Rat) -> bool {\n" +
+        "        return self.n * other.d == other.n * self.d;\n" +
+        "    }\n" +
+        "    fn cmp(self, other: Rat) -> int {\n" +
+        "        let a = self.n * other.d;\n" +
+        "        let b = other.n * self.d;\n" +
+        "        if a < b { return -1; }\n" +
+        "        if a > b { return 1; }\n" +
+        "        return 0;\n" +
+        "    }\n" +
+        "}\n" +
+        "struct Tag { name: str, v: int }\n" +
+        "impl Tag {\n" +
+        "    fn add(self, other: Tag) -> Tag {\n" +
+        "        return Tag { name: self.name + other.name, v: self.v + other.v };\n" +
+        "    }\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "    let a = Vec2 { x: 1, y: 2 };\n" +
+        "    let b = Vec2 { x: 3, y: 4 };\n" +
+        "    let c = a + b;\n" +
+        "    println(c.x);\n" +
+        "    println(c.y);\n" +
+        "    let d = a + 10;\n" +
+        "    println(d.x);\n" +
+        "    println(d.y);\n" +
+        "    let direct = a.add(b);\n" +
+        "    println(direct.x);\n" +
+        "    let direct2 = a.add(5);\n" +
+        "    println(direct2.y);\n" +
+        "    let e = b - a;\n" +
+        "    println(e.x);\n" +
+        "    println(e.y);\n" +
+        "    let f = a * 3;\n" +
+        "    println(f.x);\n" +
+        "    println(f.y);\n" +
+        "    let q = Vec2 { x: 9, y: 8 } / 2;\n" +
+        "    println(q.x);\n" +
+        "    println(q.y);\n" +
+        "    let r = Vec2 { x: 9, y: 8 } % 4;\n" +
+        "    println(r.x);\n" +
+        "    println(r.y);\n" +
+        "    let g = -a;\n" +
+        "    println(g.x);\n" +
+        "    println(g.y);\n" +
+        "    println(a == Vec2 { x: 1, y: 2 });\n" +
+        "    println(a != b);\n" +
+        "    println(a < b);\n" +
+        "    println(b > a);\n" +
+        "    println(a <= a);\n" +
+        "    println(a >= b);\n" +
+        "    let z = Cx { re: 1, im: 2 } * Cx { re: 3, im: 4 };\n" +
+        "    println(z.re);\n" +
+        "    println(z.im);\n" +
+        "    let half = Rat { n: 1, d: 2 };\n" +
+        "    let third = Rat { n: 1, d: 3 };\n" +
+        "    let sum = half + third;\n" +
+        "    println(sum.n);\n" +
+        "    println(sum.d);\n" +
+        "    println(half == Rat { n: 2, d: 4 });\n" +
+        "    println(third < half);\n" +
+        "    let t = Tag { name: \"ab\", v: 1 } + Tag { name: \"cd\", v: 2 };\n" +
+        "    println(t.name);\n" +
+        "    println(t.v);\n" +
+        "    let mut h = Vec2 { x: 1, y: 1 };\n" +
+        "    h += b;\n" +
+        "    println(h.x);\n" +
+        "    println(h.y);\n" +
+        "    h -= a;\n" +
+        "    println(h.x);\n" +
+        "    h *= 2;\n" +
+        "    println(h.y);\n" +
+        "    h /= 3;\n" +
+        "    println(h.x);\n" +
+        "    h %= 4;\n" +
+        "    println(h.y);\n" +
+        "    let mut i = 1;\n" +
+        "    i += 2;\n" +
+        "    println(i);\n" +
+        "    i %= 2;\n" +
+        "    println(i);\n" +
+        "    println(1 + 2);\n" +
+        "    println(\"a\" + \"b\");\n" +
+        "}\n",
+        "4\n" +
+        "6\n" +
+        "11\n" +
+        "12\n" +
+        "4\n" +
+        "7\n" +
+        "2\n" +
+        "2\n" +
+        "3\n" +
+        "6\n" +
+        "4\n" +
+        "4\n" +
+        "1\n" +
+        "0\n" +
+        "-1\n" +
+        "-2\n" +
+        "true\n" +
+        "true\n" +
+        "true\n" +
+        "true\n" +
+        "true\n" +
+        "false\n" +
+        "-5\n" +
+        "10\n" +
+        "5\n" +
+        "6\n" +
+        "true\n" +
+        "true\n" +
+        "abcd\n" +
+        "3\n" +
+        "4\n" +
+        "5\n" +
+        "3\n" +
+        "6\n" +
+        "2\n" +
+        "2\n" +
+        "3\n" +
+        "1\n" +
+        "3\n" +
+        "ab\n",
+        [
+"ambiguous generic vs concrete operator",
+"primitive int redefinition rejected",
+"primitive str redefinition rejected",
+"array redefinition rejected",
+"commuted form rejected",
+"ordering without cmp rejected",
+"enum operator rejected",
+"opaque operator rejected",
+"eq must return bool",
+"cmp must return int",
+"undefined operator named",
+"logic operator not overloadable",
+"compound index target rejected"
+],
+        [
+"struct Box<T> { v: T }\n" +
+        "impl Box<T> {\n" +
+        "    fn add(self, other: Box<T>) -> Box<T> {\n" +
+        "        return Box { v: self.v };\n" +
+        "    }\n" +
+        "}\n" +
+        "impl Box<int> {\n" +
+        "    fn add(self, other: Box<int>) -> Box<int> {\n" +
+        "        return Box { v: self.v + other.v };\n" +
+        "    }\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "    let a: Box<int> = Box { v: 1 };\n" +
+        "    let b: Box<int> = Box { v: 2 };\n" +
+        "    let c = a + b;\n" +
+        "    println(c.v);\n" +
+        "}\n",
+"impl int { fn add(self, other: int) -> int { return self; } }\n" +
+        "fn main() { println(1); }\n",
+"impl str { fn add(self, other: str) -> str { return self; } }\n" +
+        "fn main() { println(1); }\n",
+"impl [int] { fn add(self, other: [int]) -> [int] { return self; } }\n" +
+        "fn main() { println(1); }\n",
+"struct Vec2 { x: int, y: int }\n" +
+        "impl Vec2 {\n" +
+        "    fn add(self, other: Vec2) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x + other.x, y: self.y + other.y };\n" +
+        "    }\n" +
+        "    fn mul(self, n: int) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x * n, y: self.y * n };\n" +
+        "    }\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "    let a = Vec2 { x: 1, y: 2 };\n" +
+        "    let c = 2 * a;\n" +
+        "    println(c.x);\n" +
+        "}\n",
+"struct Vec2 { x: int, y: int }\n" +
+        "impl Vec2 {\n" +
+        "    fn add(self, other: Vec2) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x + other.x, y: self.y + other.y };\n" +
+        "    }\n" +
+        "    fn mul(self, n: int) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x * n, y: self.y * n };\n" +
+        "    }\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "    let a = Vec2 { x: 1, y: 2 };\n" +
+        "    println(a < a);\n" +
+        "}\n",
+"enum Color { Red, Green }\n" +
+        "fn main() {\n" +
+        "    let a: Color = Red;\n" +
+        "    let b: Color = Green;\n" +
+        "    let c = a + b;\n" +
+        "    println(1);\n" +
+        "}\n",
+"trait Shape { fn area() -> int; }\n" +
+        "struct Rect { w: int, h: int }\n" +
+        "impl Shape for Rect {\n" +
+        "    fn area(r: Rect) -> int { return r.w * r.h; }\n" +
+        "}\n" +
+        "fn make() -> opaque Shape { return Rect { w: 3, h: 4 }; }\n" +
+        "fn main() {\n" +
+        "    let a = make();\n" +
+        "    let b = make();\n" +
+        "    let c = a + b;\n" +
+        "    println(1);\n" +
+        "}\n",
+"struct V { x: int }\n" +
+        "impl V { fn eq(self, other: V) -> int { return 1; } }\n" +
+        "fn main() {\n" +
+        "    let a = V { x: 1 };\n" +
+        "    println(a == a);\n" +
+        "}\n",
+"struct V { x: int }\n" +
+        "impl V { fn cmp(self, other: V) -> bool { return true; } }\n" +
+        "fn main() {\n" +
+        "    let a = V { x: 1 };\n" +
+        "    println(a < a);\n" +
+        "}\n",
+"struct V { x: int }\n" +
+        "fn main() {\n" +
+        "    let a = V { x: 1 };\n" +
+        "    let c = a + a;\n" +
+        "    println(c.x);\n" +
+        "}\n",
+"struct Vec2 { x: int, y: int }\n" +
+        "impl Vec2 {\n" +
+        "    fn add(self, other: Vec2) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x + other.x, y: self.y + other.y };\n" +
+        "    }\n" +
+        "    fn mul(self, n: int) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x * n, y: self.y * n };\n" +
+        "    }\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "    let a = Vec2 { x: 1, y: 2 };\n" +
+        "    println(a && a);\n" +
+        "}\n",
+"fn main() {\n" +
+        "    let mut xs = [1, 2];\n" +
+        "    xs[0] += 1;\n" +
+        "    println(xs[0]);\n" +
+        "}\n"
+],
+        [
+"operator '+' on 'Box<int>' and 'Box<int>': call to method 'add' on 'Box<int>' is ambiguous|MTN|impl Box<T> fn add(self, other: Box<T>) -> Box<T>|MTN|impl Box<int> fn add(self, other: Box<int>) -> Box<int>",
+"operator method 'add' cannot be defined on built-in type 'int' in v1",
+"operator method 'add' cannot be defined on built-in type 'str' in v1",
+"operator method 'add' cannot be defined on built-in type '[int]' in v1",
+"there is no automatic commuted form",
+"needs a cmp method returning int on 'Vec2'",
+"operator '+' is not supported on enum type 'Color' in v1",
+"operator '+' is not supported on opaque type 'opaque Shape' in v1",
+"needs the eq method on 'V' to return bool, got int",
+"needs the cmp method on 'V' to return int, got bool",
+"operator '+' on 'V' and 'V' is not defined in v1",
+"operator '&&' is not overloadable in v1",
+"compound assignment '+=' needs a variable or field target in v1"
+],
+        "examples/operator_overload_demo.fg|MTSEP|4\n" +
+        "6\n" +
+        "11\n" +
+        "12\n" +
+        "2\n" +
+        "2\n" +
+        "3\n" +
+        "6\n" +
+        "-1\n" +
+        "-2\n" +
+        "true\n" +
+        "true\n" +
+        "true\n" +
+        "true\n" +
+        "true\n" +
+        "false\n" +
+        "4\n" +
+        "5\n" +
+        "3\n" +
+        "3\n" +
+        "6\n" +
+        "6\n" +
+        "|MTSEP|main emit uses operator mangling|MTSEP|__qasida_ext__Vec2__add__0__2__pVec2__pVec2|MTN|__qasida_ext__Vec2__add__0__2__pVec2__pint|MTN|Vec2__sub|MTSEP||MTSEP|extension operator + visibility (both compilers)|MTSEP|vec.fg|MTPART|struct Vec2 { x: int, y: int }\n" +
+        "impl Vec2 {\n" +
+        "    fn sum(self) -> int { return self.x + self.y; }\n" +
+        "}\n" +
+        "|MTITEM|ext.fg|MTPART|import \"vec.fg\";\n" +
+        "impl Vec2 {\n" +
+        "    fn add(self, other: Vec2) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x + other.x, y: self.y + other.y };\n" +
+        "    }\n" +
+        "}\n" +
+        "|MTITEM|helper.fg|MTPART|import \"ext.fg\";\n" +
+        "fn helper() -> int { return 1; }\n" +
+        "|MTSEP|import \"vec.fg\";\n" +
+        "import \"ext.fg\";\n" +
+        "fn main() {\n" +
+        "    let a = Vec2 { x: 1, y: 2 };\n" +
+        "    let b = Vec2 { x: 3, y: 4 };\n" +
+        "    let c = a + b;\n" +
+        "    println(c.x);\n" +
+        "    println(c.y);\n" +
+        "    println(a.sum());\n" +
+        "}\n" +
+        "|MTSEP|4\n" +
+        "6\n" +
+        "3\n" +
+        "|MTSEP|transitive-only import not visible|MTPART|main_transitive.fg|MTPART|import \"vec.fg\";\n" +
+        "import \"helper.fg\";\n" +
+        "fn main() {\n" +
+        "    let a = Vec2 { x: 1, y: 2 };\n" +
+        "    let b = Vec2 { x: 3, y: 4 };\n" +
+        "    let c = a + b;\n" +
+        "    println(c.x);\n" +
+        "}\n" +
+        "|MTPART|operator '+' on 'Vec2' and 'Vec2': extension method 'add' on 'Vec2' is defined in|MTN|ext.fg|MTN|not visible here|MTSEP|struct Vec2 { x: int, y: int }\n" +
+        "impl Vec2 {\n" +
+        "    fn add(self, other: Vec2) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x + other.x, y: self.y + other.y };\n" +
+        "    }\n" +
+        "    fn mul(self, n: int) -> Vec2 {\n" +
+        "        return Vec2 { x: self.x * n, y: self.y * n };\n" +
+        "    }\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    let a = Vec2 { x: 1, y: 2 };\n" +
+        "    let b = Vec2 { x: 3, y: 4 };\n" +
+        "    let c = a + b;\n" +
+        "    return c.x;\n" +
+        "}\n" +
+        "|MTSEP|operator|MTSEP|wasm: trait method calls are not supported in v1|MTSEP|big32: trait method calls need struct parameters, not supported in v1|MTSEP|1");
+}
+
+fn main() -> int {
+    if test_operator_overload_v1() {
+        return 0;
+    }
+    return 1;
+}

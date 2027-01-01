@@ -8,6 +8,22 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Test migration batch 30: extension_v1, operator_overload_v1,
+  struct_embedding_v1, inline_asm_v1, errcode_v1, tool_cache_v1,
+  noheap_freestanding_v1 and stackusage_v1 are Qasida-only
+  (3,117 Python lines deleted, 13 test_*.py remain). Fixes:
+  multi-file extension-method trap locations name the defining
+  file in hosted emit (byte-parity with Python); hosted `check`
+  rejects asm() in an instantiated generic template, as Python
+  and hosted `emit` already did; emit-big32/emit-wasm reject
+  last_errno/try_read_file/try_read_bytes by name before generic
+  backend rejections from result.fg can mask them; parse() keeps
+  its raised recursion limit so deep expressions check instead of
+  hitting RecursionError; noheap/stackusage ASan builds link
+  -pthread and the noheap array-parameter needle names the
+  readonly view. Hosted compiler rebuilt (bootstrap parity 7/7),
+  shipped prebuilt tools rebuilt and manifest refreshed.
+
 - CI core standalone gate fixed: `test_library_day_20261222`
   was failing because the direct fn-field call work grew
   `checker.py::_check_method_call_resolved` (complexity

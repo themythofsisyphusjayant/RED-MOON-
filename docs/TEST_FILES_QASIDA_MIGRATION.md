@@ -3190,6 +3190,107 @@ in C codegen, and a generic `Box<[fn() -> int]>` parameter
 the pre-existing duplicate array typedef, neither widened by
 this batch.
 
+## Batch 30
+
+The stale/small failures triaged from the remaining 21 files
+are fixed, and 8 more test files (extension_v1,
+operator_overload_v1, struct_embedding_v1, inline_asm_v1,
+errcode_v1, tool_cache_v1, noheap_freestanding_v1,
+stackusage_v1; 3,117 Python lines) are deleted and
+replaced by `tests/test_<name>.fg` files (2,022 lines of
+data), run by the shared harness (`mt_run_bespoke30`, one
+mode per file shape; extension/operator/struct-embedding
+share a mode). No Python launcher remains for these tests,
+and no selective-runner or ci.yml change was needed (none
+is named in ci.yml; the harness is already a core file, so
+extending it invalidates cached selective passes as
+intended). 13 `tests/test_*.py` files remain.
+
+extension/operator/struct-embedding each failed exactly
+one check, multi-file emit byte-identical hosted vs
+python, with one root: an extension method's mangled C
+name (`__qasida_ext__...`) missed the hosted codegen's
+fn_files lookup (keyed by `Struct__method`), so trap
+locations inside an imported extension method named the
+main file instead of the defining file. The hosted
+codegen now takes the defining file from the label
+ext_transform stamps on the method node. inline_asm_v1
+failed one check: generic asm rejected at hosted `check`
+exited 0, because the hosted checker skips generic
+template bodies and `check` no longer runs codegen, while
+Python re-checks the template at instantiation and hosted
+`emit` rejected. The hosted checker now scans
+instantiated generic templates (transitively reachable
+from non-template bodies) for asm() and rejects it in
+hosted mode with the same named error; an uninstantiated
+template stays accepted, as in Python. errcode_v1 failed
+the 4 emit-big32/emit-wasm try_read_file checks: importing
+result.fg now also brings Result<float, str> and
+try_parse_int, whose generic backend rejections fired
+before the named builtin error. compile_file_rv/wasm now
+reject last_errno/try_read_file/try_read_bytes in
+main-file functions by name before backend codegen, so
+the named error wins; an unused stdlib wrapper does not
+reject a program that never calls them. tool_cache_v1
+passes at this head (the shipped tools manifest was
+rebuilt upstream after the hosted compiler changed); it
+converts as written, through a probe for the in-process
+bootstrap-launcher API, and the shipped tools are rebuilt
+again here because this batch rebuilds the hosted
+compiler. noheap_freestanding_v1 was stale in two places:
+the array-parameter rejection now names the readonly view
+(`readonly [int]`), and its ASan build lacked -pthread
+after the big-stack main landed. stackusage_v1 was real:
+the 300-term sum in its big-frame program recursed past
+the default recursion limit in the Python checker,
+because parse() restored the limit it had raised for
+parsing; parse now keeps the raised limit so checking and
+codegen walk the same deep trees. Its ASan build also
+gained -pthread.
+
+Triaged and left, not converted: tailcall_v1 (62/66; the
+non-tail negative control at 10M under an 8 MB stack now
+completes in both compilers, so the control no longer
+proves what it pinned), ai_formats_v1 (the read-only
+mmap_set assert: a 0o444 file is still writable when the
+test runs as root, so the assert fires on environment,
+not on the mmap code), top500_batch1 (the continue kernel
+no longer builds for big32: `range` returns a heap-backed
+`[int]` in freestanding mode), async_batch_v1,
+systems_batch_y_v1, runtime_c_v1, crashdump_v1,
+comptime_if_v1 and gpu_matmul_v1 (failing originals /
+heavy / external big32 model, as before), cow_v1 and
+cow_isolation_mut_v1 (safety/refcount slice; cow_v1's
+original passes), perf_weak_sync_v1 (performance slice;
+its original passes) and user_tests_speed_v1 (its
+original passes; timing checks left for their slice).
+
+356 checks across the batch. Verified: the fixed
+Python originals all PASS at the base head
+(QASIDA_STRICT_PROOFS=1 as in CI), all 8 converted tests
+PASS through the selective runner (4 partitions, separate
+caches, `ulimit -s 65536` for the hosted compiler's
+recursion), the hosted compiler was rebuilt (split-TU
+-O1, 2 jobs) with bootstrap parity 7/7, and the shipped
+prebuilt tools were rebuilt with the new hosted compiler
+and their manifest refreshed so tool_cache still
+verifies.
+
+Batch 30 limits, beyond the shared limits below: case
+programs and fixtures live in the scratch directory under
+tests/ where the originals used temp directories;
+errcode's file-writing cases still run with the repo root
+as cwd, as written, and the files they create are removed
+before and after; tool_cache's in-process Python API
+checks run through a probe written into scratch (the
+batch 18/26/27/28 model-helper precedent) with every
+assertion reported to and counted by the harness;
+inline_asm's wasm codegen branch is still pinned by a
+direct API probe, and its big32 model run still SKIPs
+when the external model is absent; the ASan runs set
+ASAN_OPTIONS=use_sigaltstack=0, as the selective runner
+does in CI.
+
 ## Limits
 
 - A child killed by a signal surfaces through
