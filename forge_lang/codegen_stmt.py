@@ -74,7 +74,7 @@ class CodegenStmtMixin:
         self._facts_update_from_rhs(stmt.name, stmt.expr, True)
         if t == "str":
             if not self.is_fresh_str(stmt.expr):
-                expr = f"forge_copy_str({expr})"
+                expr = self.copy_str_code(expr, stmt.expr)
             self.owned_add(stmt.name, "str")
             # Runtime moved flag (move v2), declared with
             # the variable so it shares its block scope.
@@ -248,7 +248,7 @@ class CodegenStmtMixin:
             self._gen_assign_enum(stmt, expr, et, vt)
         elif et == "str":
             if not self.is_fresh_str(stmt.expr):
-                expr = f"forge_copy_str({expr})"
+                expr = self.copy_str_code(expr, stmt.expr)
             self._emit_assign_take(stmt.name, "char *", expr, "str",
                                    f"forge_free_str({stmt.name});")
         elif self.is_array_type(et):
@@ -411,7 +411,7 @@ class CodegenStmtMixin:
 
     def _gen_fa_str(self, stmt, target_code, val, field_moved):
         if not self.is_fresh_str(stmt.expr):
-            val = f"forge_copy_str({val})"
+            val = self.copy_str_code(val, stmt.expr)
         self.assign_counter += 1
         n = self.assign_counter
         self.emit(f"char * __forge_fa{n} = {val};")
@@ -544,7 +544,7 @@ class CodegenStmtMixin:
             # §13.8: a fresh str value is passed to the set
             # as-is (the slot owns it); copying it would
             # orphan the fresh temp, as push/literals did.
-            val = f"forge_copy_str({val})"
+            val = self.copy_str_code(val, stmt.expr)
         from .fntypes import is_fn_type
         if self.is_struct_type(et):
             if not self.is_fresh_struct(stmt.expr):
@@ -651,7 +651,7 @@ class CodegenStmtMixin:
 
     def _emit_match_binding(self, name, typ, payload_code):
         if typ == "str":
-            payload_code = f"forge_copy_str({payload_code})"
+            payload_code = f"forge_copy_str_hdr({payload_code})"
         self.emit(f"{self._c_type(typ)} {name} = {payload_code};")
         if typ == "str" or self.is_array_type(typ) or self.is_struct_type(typ) \
                 or is_tuple_type(typ) or is_union_type(typ) or is_opaque_type(typ):
@@ -1249,7 +1249,7 @@ class CodegenStmtMixin:
             if self.expr_type(stmt.expr) == "never":
                 ret_code = self.never_wrap(ret_code, ret_type)
             if ret_type == "str" and not self.is_fresh_str(stmt.expr):
-                ret_code = f"forge_copy_str({ret_code})"
+                ret_code = self.copy_str_code(ret_code, stmt.expr)
             if is_opaque_type(ret_type):
                 ret_code = self.opaque_convert(ret_code,
                                                self.expr_type(stmt.expr),
@@ -1374,7 +1374,7 @@ class CodegenStmtMixin:
         et = self.expr_type(call.args[1])
         val = self.gen_expr(call.args[1])
         if et == "str" and not self.is_fresh_str(call.args[1]):
-            val = f"forge_copy_str({val})"
+            val = self.copy_str_code(val, call.args[1])
         if self.is_struct_type(et):
             if not self.is_fresh_struct(call.args[1]):
                 tmp = f"__forge_pushv{self.assign_counter}"

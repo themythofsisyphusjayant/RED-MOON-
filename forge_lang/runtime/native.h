@@ -413,6 +413,35 @@ static long long forge_weak_live = 0;
    down) are main-thread only, so they need no locking and no
    per-thread teardown; tasks keep plain malloc/free. */
 static __attribute__((unused)) _Thread_local int forge_in_task = 0;
+/* Single-thread fast path (perf slice, 1 Jan 2027): the analyzer
+   profile paid ~9 atomic read-modify-writes per CSV row (alloc/
+   free counters, array refcount) plus an ACQ_REL refcount drop,
+   each a lock-prefixed instruction, in a program that never
+   spawns a task. Until the first task is spawned there is
+   exactly one thread that can touch counters and refcounts, so
+   they are plain increments/decrements/loads. forge_ever_spawned
+   is set before every pthread_create that can run Qasida code
+   or touch runtime state (task start, parallel kernels); the
+   create synchronizes-with the new thread, so plain writes
+   before it happen-before the task's atomic ones, and after it
+   every thread (main included) uses the atomic forms. The flag
+   never clears: a joined task may have handed a value to a
+   channel or another task, so single-threadedness is not
+   re-provable. alloc_count/free_count still read the counters
+   with an atomic load, which is exact in both regimes. */
+static int forge_ever_spawned = 0;
+static FORGE_ALWAYS_INLINE void forge_counter_inc(long long *c) {
+    if (!forge_ever_spawned) { ++*c; return; }
+    __atomic_add_fetch(c, 1, __ATOMIC_RELAXED);
+}
+static FORGE_ALWAYS_INLINE long long forge_ref_dec(long long *ref) {
+    if (!forge_ever_spawned) return --*ref;
+    return __atomic_sub_fetch(ref, 1, __ATOMIC_ACQ_REL);
+}
+static FORGE_ALWAYS_INLINE long long forge_ref_load(long long *ref) {
+    if (!forge_ever_spawned) return *ref;
+    return __atomic_load_n(ref, __ATOMIC_ACQUIRE);
+}
 /* Array ref-cell freelist (perf slice, 31 Dec 2026): every
    array value owns a separate 8-byte refcount cell, so the
    analyzer profile paid a malloc/free pair per split() result
@@ -435,7 +464,7 @@ static long long *forge_arr_ref_new(void) {
         if (!r) forge_fail("out of memory", FORGE_FAIL_OOM);
     }
     *r = 1;
-    __atomic_add_fetch(&forge_arr_allocs, 1, __ATOMIC_RELAXED);
+    forge_counter_inc(&forge_arr_allocs);
     return r;
 }
 static void forge_arr_ref_free(long long *ref) {
@@ -447,7 +476,11 @@ static void forge_arr_ref_free(long long *ref) {
         free(ref);
     }
 }
-static void forge_arr_inc(long long *ref) { if (ref) __atomic_add_fetch(ref, 1, __ATOMIC_RELAXED); }
+static FORGE_ALWAYS_INLINE void forge_arr_inc(long long *ref) {
+    if (!ref) return;
+    if (!forge_ever_spawned) { ++*ref; return; }
+    __atomic_add_fetch(ref, 1, __ATOMIC_RELAXED);
+}
 static void forge_weak_dead(long long *ref);
 static void forge_weak_dead_locked(long long *ref);
 static void forge_int_array_free(ForgeIntArray a) {
@@ -455,29 +488,35 @@ static void forge_int_array_free(ForgeIntArray a) {
     /* The weak mutex serializes the last drop against a concurrent
        weak_upgrade (audit item A): without it, a thread could inc
        the refcount from 0 after this thread decided to free. */
-    pthread_mutex_lock(&forge_weak_mu);
-    if (__atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {
-        forge_weak_dead_locked(a.ref);
+    /* The weak mutex is only needed when a weak entry exists or
+       another thread could upgrade one; the common no-weak,
+       never-spawned drop skips the lock entirely. forge_weak_live
+       is read plainly only in the never-spawned regime, where the
+       main thread is its only writer. */
+    int need_lock = forge_ever_spawned || forge_weak_live != 0;
+    if (need_lock) pthread_mutex_lock(&forge_weak_mu);
+    if (forge_ref_dec(a.ref) == 0) {
+        if (need_lock) forge_weak_dead_locked(a.ref);
         if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); }
         free(a.data);
         forge_arr_ref_free(a.ref);
-        __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);
+        forge_counter_inc(&forge_arr_frees);
     }
-    pthread_mutex_unlock(&forge_weak_mu);
+    if (need_lock) pthread_mutex_unlock(&forge_weak_mu);
 }
 static void forge_float_array_free(ForgeFloatArray a) {
-    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); forge_arr_ref_free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
+    if (a.ref && forge_ref_dec(a.ref) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(&forge_arr_frees); }
 }
 static void forge_bool_array_free(ForgeBoolArray a) {
-    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); forge_arr_ref_free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }
+    if (a.ref && forge_ref_dec(a.ref) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(&forge_arr_frees); }
 }
 static void forge_str_array_free(ForgeStrArray a) {
-    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {
+    if (a.ref && forge_ref_dec(a.ref) == 0) {
         for (long long i = 0; i < a.len; i++) forge_free_str_slow(a.data[i]);
         if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); }
         free(a.data);
         forge_arr_ref_free(a.ref);
-        __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);
+        forge_counter_inc(&forge_arr_frees);
     }
 }
 
@@ -486,8 +525,8 @@ static void forge_str_array_free(ForgeStrArray a) {
    inc/free work for every lambda's env without knowing its layout.
    A NULL env is a bare function value — inc/free are no-ops. */
 typedef struct { long long ref; void (*drop)(void *); } ForgeClosureEnv;
-static void forge_closure_inc(void *env) { if (env) __atomic_add_fetch(&((ForgeClosureEnv *)env)->ref, 1, __ATOMIC_RELAXED); }
-static void forge_closure_release(void *env) { if (env) { ForgeClosureEnv *h = (ForgeClosureEnv *)env; if (__atomic_sub_fetch(&h->ref, 1, __ATOMIC_ACQ_REL) == 0 && h->drop) h->drop(env); } }
+static void forge_closure_inc(void *env) { if (env) forge_arr_inc(&((ForgeClosureEnv *)env)->ref); }
+static void forge_closure_release(void *env) { if (env) { ForgeClosureEnv *h = (ForgeClosureEnv *)env; if (forge_ref_dec(&h->ref) == 0 && h->drop) h->drop(env); } }
 
 /* Backtraces (Top-500 #47): a thread-local shadow stack of Qasida
    call frames. Debug builds only (#if FORGE_DEBUG): each function
@@ -826,8 +865,39 @@ static char *forge_copy_str(const char *s) {
     size_t n = strlen(s);
     char *p = forge_str_new_cap((long long)n, (long long)n);
     memcpy(p, s, n + 1);
-    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
+    forge_counter_inc(&forge_str_allocs);
     return p;
+}
+
+/* Owned-string copy and equality (perf slice, 1 Jan 2027):
+   codegen knows when both operands are provably owned,
+   header-carrying strings (the same _str_has_header verdict
+   that picks the _hdr len/index forms), yet copies still paid
+   a strlen rescan and == still paid strcmp -- which rescans
+   from byte 0, so a key search over names sharing a prefix
+   (the analyzer's agg loop: 25M strcmp calls over 500k rows,
+   ~18% of its CPU) re-read the shared prefix on every probe.
+   The header forms read the length in O(1); equality rejects
+   on length, then on the last and first bytes, before one
+   memcmp of the known length. Semantics are strcmp equality
+   exactly (embedded NULs cannot occur in an owned string:
+   every producer NUL-terminates and lengths count bytes
+   before it, as with the _hdr len form). Foreign operands
+   (literals, extern results) keep forge_copy_str/strcmp. */
+static char *forge_copy_str_hdr(const char *s) {
+    size_t n = (size_t)forge_str_chdr(s)->len;
+    char *p = forge_str_new_cap((long long)n, (long long)n);
+    memcpy(p, s, n + 1);
+    forge_counter_inc(&forge_str_allocs);
+    return p;
+}
+static FORGE_ALWAYS_INLINE int forge_str_eq_hdr(const char *a,
+                                                const char *b) {
+    long long na = forge_str_chdr(a)->len;
+    if (na != forge_str_chdr(b)->len) return 0;
+    if (na == 0) return 1;
+    if (a[na - 1] != b[na - 1] || a[0] != b[0]) return 0;
+    return memcmp(a, b, (size_t)na) == 0;
 }
 
 static void forge_free_str_slow(char *p) {
@@ -845,8 +915,8 @@ static void forge_free_str_slow(char *p) {
             memset(p, 0, (size_t)ah->len + 1);
             memset((char *)ah - sizeof(void *), 0,
                    sizeof(void *) + sizeof(ForgeStrHdr));
-            __atomic_add_fetch(&forge_str_frees, 1, __ATOMIC_RELAXED);
-            if (__atomic_sub_fetch(&ar->live, 1, __ATOMIC_ACQ_REL) == 0) {
+            forge_counter_inc(&forge_str_frees);
+            if (forge_ref_dec(&ar->live) == 0) {
                 long long total = ar->total;
                 int cls = (ar->cached && !forge_in_task)
                     ? forge_str_cache_class((size_t)total) : -1;
@@ -881,7 +951,7 @@ static void forge_free_str_slow(char *p) {
         } else {
             free(h);
         }
-        __atomic_add_fetch(&forge_str_frees, 1, __ATOMIC_RELAXED);
+        forge_counter_inc(&forge_str_frees);
     }
 }
 
@@ -1088,7 +1158,8 @@ static long long forge_weak_cap = 0;
    entry dead while holding it, so an upgrade can never resurrect
    an array that is being freed. */
 static long long forge_weak_register(ForgeIntArray a) {
-    __atomic_add_fetch(&forge_weak_live, 1, __ATOMIC_ACQ_REL);
+    if (!forge_ever_spawned) forge_weak_live++;
+    else __atomic_add_fetch(&forge_weak_live, 1, __ATOMIC_ACQ_REL);
     pthread_mutex_lock(&forge_weak_mu);
     long long id = -1;
     for (long long i = 0; i < forge_weak_len; i++) {
@@ -1113,7 +1184,9 @@ static long long forge_weak_register(ForgeIntArray a) {
 }
 static void forge_weak_sync(ForgeIntArray *a) {
     if (!a->ref) return;
-    if (__atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) == 0) return;
+    if (!forge_ever_spawned ? forge_weak_live == 0
+        : __atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) == 0)
+        return;
     pthread_mutex_lock(&forge_weak_mu);
     for (long long i = 0; i < forge_weak_len; i++) {
         ForgeWeakEntry *e = &forge_weak_table[i];
@@ -1124,7 +1197,9 @@ static void forge_weak_sync(ForgeIntArray *a) {
 static void forge_weak_dead_locked(long long *ref) {
     for (long long i = 0; i < forge_weak_len; i++) {
         ForgeWeakEntry *e = &forge_weak_table[i];
-        if (e->alive && e->ref == ref) { e->alive = 0; e->ref = NULL; __atomic_sub_fetch(&forge_weak_live, 1, __ATOMIC_ACQ_REL); }
+        if (e->alive && e->ref == ref) { e->alive = 0; e->ref = NULL;
+            if (!forge_ever_spawned) forge_weak_live--;
+            else __atomic_sub_fetch(&forge_weak_live, 1, __ATOMIC_ACQ_REL); }
     }
 }
 static void forge_weak_dead(long long *ref) {
@@ -1161,7 +1236,7 @@ static int forge_weak_get(long long id, ForgeIntArray *out) {
    racing the push still observes the new length. */
 #define FORGE_ARRAY_HELPERS(CT, ST, FN, COPY, SYNC, SYNC_AFTER) \
 static void FN##_push_slow(ST *a, CT v) { \
-    if (a->ref && __atomic_load_n(a->ref, __ATOMIC_ACQUIRE) > 1) { \
+    if (a->ref && forge_ref_load(a->ref) > 1) { \
         /* Copy-on-write: this array is shared, so growing it
            in place would realloc the shared buffer and leave
            the other holders dangling on the freed pointer
@@ -1172,7 +1247,7 @@ static void FN##_push_slow(ST *a, CT v) { \
         CT *nd = (CT *)malloc(sizeof(CT) * (size_t)oc); \
         if (!nd) forge_fail("out of memory", FORGE_FAIL_OOM); \
         for (long long i = 0; i < a->len; i++) nd[i] = COPY; \
-        __atomic_sub_fetch(a->ref, 1, __ATOMIC_ACQ_REL); \
+        forge_ref_dec(a->ref); \
         a->data = nd; a->cap = oc; a->ref = forge_arr_ref_new(); \
     } \
     if (a->len >= a->cap) { \
@@ -1187,7 +1262,7 @@ static void FN##_push_slow(ST *a, CT v) { \
 static FORGE_ALWAYS_INLINE void FN##_push(ST *a, CT v) { \
     if (FORGE_LIKELY(a->len < a->cap && \
             (!a->ref || \
-             __atomic_load_n(a->ref, __ATOMIC_ACQUIRE) <= 1))) { \
+             forge_ref_load(a->ref) <= 1))) { \
         a->data[a->len++] = v; \
         SYNC_AFTER \
         return; \
@@ -1218,11 +1293,11 @@ static void FN##_reserve(ST *a, long long want) { \
        buffer. Negative want traps in both modes. */ \
     if (FORGE_UNLIKELY(want < 0)) forge_fail("reserve: negative capacity", FORGE_FAIL_BOUNDS); \
     if (want <= a->cap) return; \
-    if (a->ref && __atomic_load_n(a->ref, __ATOMIC_ACQUIRE) > 1) { \
+    if (a->ref && forge_ref_load(a->ref) > 1) { \
         CT *nd = (CT *)malloc(sizeof(CT) * (size_t)want); \
         if (!nd) forge_fail("out of memory", FORGE_FAIL_OOM); \
         for (long long i = 0; i < a->len; i++) nd[i] = COPY; \
-        __atomic_sub_fetch(a->ref, 1, __ATOMIC_ACQ_REL); \
+        forge_ref_dec(a->ref); \
         a->data = nd; a->cap = want; a->ref = forge_arr_ref_new(); \
         SYNC \
         return; \
@@ -1233,7 +1308,7 @@ static void FN##_reserve(ST *a, long long want) { \
     SYNC \
 }
 
-FORGE_ARRAY_HELPERS(long long, ForgeIntArray, forge_int, a->data[i], forge_weak_sync(a);, if (__atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) != 0) forge_weak_sync(a);)
+FORGE_ARRAY_HELPERS(long long, ForgeIntArray, forge_int, a->data[i], forge_weak_sync(a);, if ((!forge_ever_spawned && forge_weak_live != 0) || (forge_ever_spawned && __atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) != 0)) forge_weak_sync(a);)
 FORGE_ARRAY_HELPERS(double, ForgeFloatArray, forge_float, a->data[i], , )
 FORGE_ARRAY_HELPERS(bool, ForgeBoolArray, forge_bool, a->data[i], , )
 FORGE_ARRAY_HELPERS(char *, ForgeStrArray, forge_str, forge_copy_str(a->data[i]), , )
@@ -1913,7 +1988,7 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
             out.data = (char **)malloc(sizeof(char *) * (size_t)pieces);
             if (!out.data) forge_fail("out of memory", FORGE_FAIL_OOM);
             memcpy(out.data, tmp, sizeof(char *) * (size_t)pieces);
-            __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
+            forge_counter_inc(&forge_str_allocs);
             return out;
         }
         memset(ar, 0, block);
@@ -1979,7 +2054,7 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
        counted exactly one string allocation per split (the
        final piece's forge_copy_str); frees still count per
        piece, as before. */
-    __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
+    forge_counter_inc(&forge_str_allocs);
     return out;
 }
 
@@ -2452,6 +2527,7 @@ static long long forge_task_start(long long h,
     ForgeTaskArg *a = (ForgeTaskArg *)malloc(sizeof(ForgeTaskArg));
     if (!a) forge_fail("out of memory", FORGE_FAIL_OOM);
     a->handle = h; a->arg = arg;
+    forge_ever_spawned = 1;
     pthread_t t;
     if (pthread_create(&t, NULL, fn, a) != 0)
         forge_fail("could not start worker thread", FORGE_FAIL_OTHER);
@@ -2469,6 +2545,7 @@ static long long forge_task_start(long long h,
 static long long forge_task_start_blob(long long h,
                                        void *(*fn)(void *),
                                        void *blob) {
+    forge_ever_spawned = 1;
     pthread_t t;
     if (pthread_create(&t, NULL, fn, blob) != 0)
         forge_fail("could not start worker thread", FORGE_FAIL_OTHER);
@@ -3168,6 +3245,7 @@ static double forge_parallel_dot(ForgeFloatArray a, ForgeFloatArray b) {
     if (a.len != b.len) forge_fail("parallel_dot: length mismatch", FORGE_FAIL_OTHER);
     if (a.len == 0) return 0.0;
     int nthreads = a.len < 4 ? (int)a.len : 4;
+    forge_ever_spawned = 1;
     pthread_t th[4];
     ForgeDotTask tasks[4];
     long long chunk = (a.len + nthreads - 1) / nthreads;
@@ -3201,6 +3279,7 @@ static ForgeFloatArray forge_parallel_matmul(ForgeFloatArray a, ForgeFloatArray 
     if (!out.data) forge_fail("out of memory", FORGE_FAIL_OOM);
     out.ref = forge_arr_ref_new();
     if (n == 0) return out;
+    forge_ever_spawned = 1;
     int nthreads = n < 4 ? (int)n : 4;
     pthread_t th[4];
     ForgeMatTask tasks[4];

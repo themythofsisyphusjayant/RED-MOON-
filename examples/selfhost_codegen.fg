@@ -2943,6 +2943,15 @@ fn cg_str_has_header(g: HCodegen, mut e: Node) -> bool {
     return e.kind == 34 || e.kind == 32 || e.kind == 37 || e.kind == 36 || e.kind == 42;
 }
 
+// copy_str_code (codegen.py): a provably owned source copies
+// through the header length; a foreign source keeps strlen.
+fn cg_copy_str_code(g: HCodegen, code: str, mut e: Node) -> str {
+    if cg_str_has_header(g, e) {
+        return "forge_copy_str_hdr(" + code + ")";
+    }
+    return "forge_copy_str(" + code + ")";
+}
+
 fn cg_is_fresh_array(g: HCodegen, mut e: Node) -> bool {
     if cg_is_operator_expr(g, e) {
         return cg_is_array_type(g, cg_expr_type(g, e));
@@ -3470,7 +3479,7 @@ fn cg_lambda_id(g: HCodegen, node: Node) -> int {
 // owned type a captured variable can have.
 fn cg_closure_own_code(g: HCodegen, var_code: str, t: str) -> str {
     if t == "str" {
-        return var_code + " = forge_copy_str(" + var_code + ");";
+        return var_code + " = forge_copy_str_hdr(" + var_code + ");";
     }
     if is_union_type(t) {
         return cg_union_copy_stmt(var_code, t);
@@ -4204,7 +4213,7 @@ fn cg_union_copy_stmt(temp: str, ut: str) -> str {
     if s < 0 {
         return "";
     }
-    return "if (" + temp + ".tag == " + qasida_itoa(s) + ") " + temp + ".payload._" + qasida_itoa(s) + " = forge_copy_str(" + temp + ".payload._" + qasida_itoa(s) + ");";
+    return "if (" + temp + ".tag == " + qasida_itoa(s) + ") " + temp + ".payload._" + qasida_itoa(s) + " = forge_copy_str_hdr(" + temp + ".payload._" + qasida_itoa(s) + ");";
 }
 
 // union_free_code (codegen.py:1265); "" when no str member.
@@ -4359,7 +4368,7 @@ fn cg_struct_own_code(g: HCodegen, var_code: str, t: str) -> str {
             let ftype: str = kv[1];
             let code: str = var_code + "." + fname;
             if ftype == "str" {
-                push(pieces, code + " = forge_copy_str(" + code + ");");
+                push(pieces, code + " = forge_copy_str_hdr(" + code + ");");
             } else if cg_is_array_type(g, ftype) {
                 push(pieces, "forge_arr_inc(" + code + ".ref);");
             } else if cg_is_struct_type(g, ftype) {
@@ -4391,7 +4400,7 @@ fn cg_tuple_own_code(g: HCodegen, var_code: str, t: str) -> str {
         let et: str = elems[i];
         let code: str = var_code + "._" + qasida_itoa(i);
         if et == "str" {
-            push(pieces, code + " = forge_copy_str(" + code + ");");
+            push(pieces, code + " = forge_copy_str_hdr(" + code + ");");
         } else if is_union_type(et) {
             let ucopy: str = cg_union_copy_stmt(code, et);
             if ucopy != "" {
@@ -4922,7 +4931,7 @@ fn cg_convert_owned(mut g0: HCodegen, code0: str, child_t: str, et: str, mut chi
     }
     if et == "str" {
         if str_copy_always || !cg_is_fresh_str(g, child) {
-            code = "forge_copy_str(" + code + ")";
+            code = cg_copy_str_code(g, code, child);
         }
     } else if is_union_type(et) {
         if cg_str_in(child_t, union_members(et)) {
@@ -5743,7 +5752,7 @@ fn cg_array_free_code(mut g0: HCodegen, var_code: str, typ: str) -> CGExpr {
         let n: int = g.assign_counter;
         g.assign_counter = g.assign_counter + 1;
         let tmp: str = "__forge_fi" + qasida_itoa(n);
-        let code: str = "if (" + var_code + ".ref && __atomic_sub_fetch(" + var_code + ".ref, 1, __ATOMIC_ACQ_REL) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { forge_closure_release(" + var_code + ".data[" + tmp + "].env); } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); forge_arr_ref_free(" + var_code + ".ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }";
+        let code: str = "if (" + var_code + ".ref && forge_ref_dec(" + var_code + ".ref) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { forge_closure_release(" + var_code + ".data[" + tmp + "].env); } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); forge_arr_ref_free(" + var_code + ".ref); forge_counter_inc(&forge_arr_frees); }";
         return CGExpr { g: g, code: code };
     }
     // Nested array: refcount the outer, free each element array,
@@ -5754,7 +5763,7 @@ fn cg_array_free_code(mut g0: HCodegen, var_code: str, typ: str) -> CGExpr {
     let tmp: str = "__forge_fi" + qasida_itoa(n);
     let inner_out: CGExpr = cg_array_free_code(g, var_code + ".data[" + tmp + "]", inner);
     g = inner_out.g;
-    let code: str = "if (" + var_code + ".ref && __atomic_sub_fetch(" + var_code + ".ref, 1, __ATOMIC_ACQ_REL) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { " + inner_out.code + " } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); forge_arr_ref_free(" + var_code + ".ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }";
+    let code: str = "if (" + var_code + ".ref && forge_ref_dec(" + var_code + ".ref) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { " + inner_out.code + " } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); forge_arr_ref_free(" + var_code + ".ref); forge_counter_inc(&forge_arr_frees); }";
     return CGExpr { g: g, code: code };
 }
 
@@ -6368,7 +6377,7 @@ fn cg_index_fresh_wrap(mut g0: HCodegen, mut e: Node) -> CGExpr {
         // a.data[i] directly (it does NOT copy). Copy it so the
         // wrap yields an owned value; the explicit bounds check
         // above (safe mode) covers the direct read.
-        read = "forge_copy_str(__forge_base" + qasida_itoa(n) + ".data[__forge_idx" + qasida_itoa(n) + "])";
+        read = "forge_copy_str_hdr(__forge_base" + qasida_itoa(n) + ".data[__forge_idx" + qasida_itoa(n) + "])";
     } else if cg_is_array_type(g, et) {
         read = "__forge_base" + qasida_itoa(n) + ".data[__forge_idx" + qasida_itoa(n) + "]";
         own = "forge_arr_inc(__forge_elem" + qasida_itoa(n) + ".ref); ";
@@ -6902,7 +6911,7 @@ fn cg_gen_expr(mut g0: HCodegen, mut e: Node) -> CGExpr {
             g = cout.g;
             let mut code: str = cout.code;
             if et == "str" && !cg_is_fresh_str(g, child) {
-                code = "forge_copy_str(" + code + ")";
+                code = cg_copy_str_code(g, code, child);
             }
             body = body + ta + ".data[" + qasida_itoa(i) + "] = " + code + "; ";
             if cg_is_struct_type(g, et) && !cg_is_fresh_struct(g, child) {
@@ -7578,7 +7587,7 @@ fn cg_gen_method_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
             g = aout.g;
             let mut code: str = aout.code;
             if pt == "str" && !cg_is_fresh_str(g, a) {
-                code = "forge_copy_str(" + code + ")";
+                code = cg_copy_str_code(g, code, a);
             } else if cg_is_array_type(g, pt) && !cg_is_fresh_array(g, a) {
                 g.assign_counter = g.assign_counter + 1;
                 let an: int = g.assign_counter;
@@ -7744,6 +7753,12 @@ fn cg_binop_combine(mut g0: HCodegen, mut e: Node, left: str, right: str) -> CGE
         // exactly as for builtin args. No fresh operand → plain
         // forge_concat, byte-identical.
         return cg_builtin_call(g, e, ["forge_concat(", ", ", ")"], [left, right], -1);
+    }
+    if (e.name == "==" || e.name == "!=") && lt == "str" && cg_str_has_header(g, e.kids[0]) && cg_str_has_header(g, e.kids[1]) {
+        if e.name == "==" {
+            return cg_builtin_call(g, e, ["(forge_str_eq_hdr(", ", ", ") != 0)"], [left, right], -1);
+        }
+        return cg_builtin_call(g, e, ["(forge_str_eq_hdr(", ", ", ") == 0)"], [left, right], -1);
     }
     if (e.name == "==" || e.name == "!=" || e.name == "<" || e.name == "<=" || e.name == ">" || e.name == ">=") && lt == "str" {
         return cg_builtin_call(g, e, ["(strcmp(", ", ", ") " + e.name + " 0)"], [left, right], -1);
@@ -10053,7 +10068,7 @@ fn cg_gen_match(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
                 g = cg_push_owned_frame(g);
                 let mut payload_code: str = temp + ".payload._" + qasida_itoa(midx);
                 if arm.name == "str" {
-                    payload_code = "forge_copy_str(" + payload_code + ")";
+                    payload_code = "forge_copy_str_hdr(" + payload_code + ")";
                 }
                 g = cg_emit(g, cg_c_type(g, arm.name) + " " + arm.sval + " = " + payload_code + ";");
                 if arm.name == "str" || cg_is_array_type(g, arm.name) || cg_is_struct_type(g, arm.name) || infer_is_tuple_type(arm.name) || is_union_type(arm.name) || cg_is_opaque_type(arm.name) {
@@ -10144,7 +10159,7 @@ fn cg_gen_match(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
                             let ft: str = infer_field_type(enc, fp.name);
                             let mut fcode: str = temp + "." + fp.name;
                             if ft == "str" {
-                                fcode = "forge_copy_str(" + fcode + ")";
+                                fcode = "forge_copy_str_hdr(" + fcode + ")";
                             }
                             g = cg_emit(g, cg_c_type(g, ft) + " " + fp.sval + " = " + fcode + ";");
                             if ft == "str" || cg_is_array_type(g, ft) || cg_is_struct_type(g, ft) || infer_is_tuple_type(ft) || is_union_type(ft) || cg_is_opaque_type(ft) {
@@ -10324,7 +10339,7 @@ fn cg_gen_match(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             if arm.sval != "" {
                 let mut payload_code: str = temp + ".payload.payload_" + arm.name;
                 if pt == "str" {
-                    payload_code = "forge_copy_str(" + payload_code + ")";
+                    payload_code = "forge_copy_str_hdr(" + payload_code + ")";
                 }
                 g = cg_emit(g, cg_c_type(g, pt) + " " + arm.sval + " = " + payload_code + ";");
                 if pt == "str" || cg_is_array_type(g, pt) || cg_is_struct_type(g, pt) || infer_is_tuple_type(pt) || is_union_type(pt) || cg_is_opaque_type(pt) {
@@ -10841,7 +10856,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             g = cg_emit(g, cg_moved_flag(st.name) + " = 0;");
         } else if et == "str" {
             if !cg_is_fresh_str(g, rhs) {
-                expr = "forge_copy_str(" + expr + ")";
+                expr = cg_copy_str_code(g, expr, rhs);
             }
             let n: int = g.assign_counter;
             g.assign_counter = g.assign_counter + 1;
@@ -10945,7 +10960,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
         }
         if ft == "str" {
             if !cg_is_fresh_str(g, rhs) {
-                val = "forge_copy_str(" + val + ")";
+                val = cg_copy_str_code(g, val, rhs);
             }
             g.assign_counter = g.assign_counter + 1;
             let n: int = g.assign_counter;
@@ -11122,7 +11137,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             // §13.8: a fresh str value is passed to the set as-is
             // (the slot owns it); copying it would orphan the
             // fresh temp, as push/literals did.
-            val = "forge_copy_str(" + val + ")";
+            val = cg_copy_str_code(g, val, value);
         }
         if cg_is_struct_type(g, et) {
             if !cg_is_fresh_struct(g, value) {
@@ -11778,7 +11793,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
         g = cg_facts_update_from_rhs(g, st.name, init, true);
         if t == "str" {
             if !cg_is_fresh_str(g, init) {
-                expr = "forge_copy_str(" + expr + ")";
+                expr = cg_copy_str_code(g, expr, init);
             }
             g = cg_owned_add(g, st.name, "str");
             // NOTE the order: the moved flag is emitted BEFORE
@@ -11916,7 +11931,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             ret_code = cg_never_wrap(ret_code, ret_type, g);
         }
         if ret_type == "str" && !cg_is_fresh_str(g, e) {
-            ret_code = "forge_copy_str(" + ret_code + ")";
+            ret_code = cg_copy_str_code(g, ret_code, e);
         }
         if cg_is_opaque_type(ret_type) {
             let oc: CGExpr = cg_opaque_convert(g, ret_code, cg_expr_type(g, e), ret_type, e);
@@ -12074,7 +12089,7 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             g = aout.g;
             let mut val: str = aout.code;
             if et == "str" && !cg_is_fresh_str(g, call.kids[1]) {
-                val = "forge_copy_str(" + val + ")";
+                val = cg_copy_str_code(g, val, call.kids[1]);
             }
             if cg_is_struct_type(g, et) {
                 if !cg_is_fresh_struct(g, call.kids[1]) {
@@ -13713,7 +13728,7 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
             let name: str = g.struct_names[i];
             let arr_t: str = "ForgeArray_" + name;
             g = cg_emit(g, "static void forge_" + name + "_array_free(" + arr_t + " a) {");
-            g = cg_emit(g, "    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {");
+            g = cg_emit(g, "    if (a.ref && forge_ref_dec(a.ref) == 0) {");
             g = cg_emit(g, "        for (long long i = 0; i < a.len; i++) {");
             let fc: CGExpr = cg_struct_free_code(g, "a.data[i]", name, "");
             g = fc.g;
@@ -13721,7 +13736,7 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
                 g = cg_emit(g, "            " + fc.code);
             }
             g = cg_emit(g, "        }");
-            g = cg_emit(g, "        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); forge_arr_ref_free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);");
+            g = cg_emit(g, "        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(&forge_arr_frees);");
             g = cg_emit(g, "    }");
             g = cg_emit(g, "}");
             let mut si: int = 0;

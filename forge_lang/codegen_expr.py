@@ -148,7 +148,7 @@ class CodegenExprMixin:
             if self.expr_type(eexpr) == "never":
                 code = self.never_wrap(code, et)
             if et == "str" and not self.is_fresh_str(eexpr):
-                code = f"forge_copy_str({code})"
+                code = self.copy_str_code(code, eexpr)
             elif is_union_type(et):
                 evt = self.expr_type(eexpr)
                 if evt in union_members(et):
@@ -212,7 +212,7 @@ class CodegenExprMixin:
             if self.expr_type(fexpr) == "never" and ft:
                 code = self.never_wrap(code, ft)
             if ft == "str" and not self.is_fresh_str(fexpr):
-                code = f"forge_copy_str({code})"
+                code = self.copy_str_code(code, fexpr)
             elif ft and is_union_type(ft):
                 fvt = self.expr_type(fexpr)
                 if fvt in union_members(ft):
@@ -370,7 +370,7 @@ class CodegenExprMixin:
         for i, e in enumerate(expr.elems):
             code = self.gen_expr(e)
             if et == "str" and not self.is_fresh_str(e):
-                code = f"forge_copy_str({code})"
+                code = self.copy_str_code(code, e)
             body += f"{tmp}.data[{i}] = {code}; "
             if self.is_struct_type(et) and not self.is_fresh_struct(e):
                 # Shared struct element: gain independent fields
@@ -605,6 +605,16 @@ class CodegenExprMixin:
         if expr.op == "+" and self.expr_type(expr.left) == "str":
             return self._builtin_call(expr, ["forge_concat(", ", ", ")"],
                                       [left, right], [expr.left, expr.right])
+        if expr.op in ("==", "!=") and self.expr_type(expr.left) == "str" \
+                and self._str_has_header(expr.left) \
+                and self._str_has_header(expr.right):
+            # Both operands provably owned: header equality
+            # (length, then last/first byte, then memcmp)
+            # instead of strcmp's prefix rescan.
+            return self._builtin_call(
+                expr, ["(forge_str_eq_hdr(", ", ",
+                       f") {'!=' if expr.op == '==' else '=='} 0)"],
+                [left, right], [expr.left, expr.right])
         if expr.op in ("==", "!=", "<", "<=", ">", ">=") and self.expr_type(expr.left) == "str":
             return self._builtin_call(expr, ["(strcmp(", ", ", f") {expr.op} 0)"],
                                       [left, right], [expr.left, expr.right])
@@ -796,7 +806,7 @@ class CodegenExprMixin:
                 continue
             code = self.gen_expr(a)
             if pt == "str" and not self.is_fresh_str(a):
-                code = f"forge_copy_str({code})"
+                code = self.copy_str_code(code, a)
             elif self.is_array_type(pt) and not self.is_fresh_array(a):
                 self.assign_counter += 1
                 n = self.assign_counter

@@ -629,7 +629,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         if s is None:
             return ""
         return (f"if ({temp_code}.tag == {s}) "
-                f"{temp_code}.payload._{s} = forge_copy_str({temp_code}.payload._{s});")
+                f"{temp_code}.payload._{s} = forge_copy_str_hdr({temp_code}.payload._{s});")
 
     def union_free_code(self, var_code, union_type):
         """Statement freeing a union value's str payload, or ''."""
@@ -721,7 +721,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         from .fntypes import is_fn_type
         from .tuples import is_tuple_type
         if pt == "str" and not self.is_fresh_str(arg):
-            return f"forge_copy_str({code})"
+            return self.copy_str_code(code, arg)
         if is_union_type(pt):
             fvt = self.expr_type(arg)
             if fvt in union_members(pt):
@@ -1351,17 +1351,17 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             # because is_array_type returned False for [fn].
             i = f"__forge_fi{self.assign_counter}"
             self.assign_counter += 1
-            return (f"if ({var_code}.ref && __atomic_sub_fetch({var_code}.ref, 1, __ATOMIC_ACQ_REL) == 0) {{ "
+            return (f"if ({var_code}.ref && forge_ref_dec({var_code}.ref) == 0) {{ "
                     f"for (long long {i} = 0; {i} < {var_code}.len; {i}++) {{ forge_closure_release({var_code}.data[{i}].env); }} "
-                    f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); forge_arr_ref_free({var_code}.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }}")
+                    f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); forge_arr_ref_free({var_code}.ref); forge_counter_inc(&forge_arr_frees); }}")
         # Nested array: refcount the outer, free each element array,
         # then the outer buffer.
         i = f"__forge_fi{self.assign_counter}"
         self.assign_counter += 1
         inner_code = self.array_free_code(f"{var_code}.data[{i}]", inner)
-        return (f"if ({var_code}.ref && __atomic_sub_fetch({var_code}.ref, 1, __ATOMIC_ACQ_REL) == 0) {{ "
+        return (f"if ({var_code}.ref && forge_ref_dec({var_code}.ref) == 0) {{ "
                 f"for (long long {i} = 0; {i} < {var_code}.len; {i}++) {{ {inner_code} }} "
-                f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); forge_arr_ref_free({var_code}.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED); }}")
+                f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); forge_arr_ref_free({var_code}.ref); forge_counter_inc(&forge_arr_frees); }}")
 
     def struct_type_name(self, t):
         if is_readonly(t):
@@ -1407,7 +1407,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         for fname, ftype in fields.items():
             code = f"{var_code}.{fname}"
             if ftype == "str":
-                parts.append(f"{code} = forge_copy_str({code});")
+                parts.append(f"{code} = forge_copy_str_hdr({code});")
             elif self.is_array_type(ftype):
                 parts.append(f"forge_arr_inc({code}.ref);")
             elif self.is_struct_type(ftype):
@@ -1441,7 +1441,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         for i, et in enumerate(tuple_elems(t)):
             code = f"{var_code}._{i}"
             if et == "str":
-                parts.append(f"{code} = forge_copy_str({code});")
+                parts.append(f"{code} = forge_copy_str_hdr({code});")
             elif is_union_type(et):
                 ucopy = self.union_copy_stmt(code, et)
                 if ucopy:
@@ -1512,7 +1512,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         runs after the field was assigned the captured value."""
         from .fntypes import is_fn_type
         if t == "str":
-            return f"{var_code} = forge_copy_str({var_code});"
+            return f"{var_code} = forge_copy_str_hdr({var_code});"
         if is_union_type(t):
             return self.union_copy_stmt(var_code, t) or ""
         if self.is_enum_type(t):
@@ -1755,6 +1755,17 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             return True
         return isinstance(expr, (A.Var, A.FieldAccess, A.TupleIndex,
                                  A.Index, A.Try))
+
+    def copy_str_code(self, code, expr=None):
+        """C code copying a str value for a new owner. A provably
+        owned source (see _str_has_header) copies through the
+        header length instead of rescanning with strlen; a
+        foreign source (literal, extern result) keeps the
+        strlen form. expr=None means the source is a stored
+        field/element/payload, which is owned by invariant."""
+        if expr is None or self._str_has_header(expr):
+            return f"forge_copy_str_hdr({code})"
+        return f"forge_copy_str({code})"
 
     def _capture_code(self, name):
         """C code for reading a captured variable `name` inside the
@@ -2213,13 +2224,13 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         for name in (self.structs if not self.freestanding else ()):
             arr_t = f"ForgeArray_{name}"
             self.emit(f"static void forge_{name}_array_free({arr_t} a) {{")
-            self.emit("    if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {")
+            self.emit("    if (a.ref && forge_ref_dec(a.ref) == 0) {")
             self.emit("        for (long long i = 0; i < a.len; i++) {")
             free_code = self.struct_free_code("a.data[i]", name)
             if free_code:
                 self.emit(f"            {free_code}")
             self.emit("        }")
-            self.emit("        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); forge_arr_ref_free(a.ref); __atomic_add_fetch(&forge_arr_frees, 1, __ATOMIC_RELAXED);")
+            self.emit("        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(&forge_arr_frees);")
             self.emit("    }")
             self.emit("}")
             self._emit_struct_get_set(name, arr_t)
@@ -3871,7 +3882,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                 code = (f"({{{self._c_type(pt)} __forge_arg{n} = {code}; "
                         f"{copy} __forge_arg{n};}})")
         elif pt == "str" and not self.is_fresh_str(a):
-            code = f"forge_copy_str({code})"
+            code = self.copy_str_code(code, a)
         elif self.is_array_type(pt) and not self.is_fresh_array(a):
             # Shared array argument: callee gains a reference.
             self.assign_counter += 1
@@ -3985,7 +3996,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             # first draft said otherwise, wrongly). Copy it so the
             # wrap yields an owned value; the explicit bounds
             # check above (safe mode) covers the direct read.
-            read = f"forge_copy_str(__forge_base{n}.data[__forge_idx{n}])"
+            read = f"forge_copy_str_hdr(__forge_base{n}.data[__forge_idx{n}])"
             own = ""
         elif self.is_array_type(et):
             read = f"__forge_base{n}.data[__forge_idx{n}]"

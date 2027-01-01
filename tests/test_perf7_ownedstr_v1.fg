@@ -1,0 +1,200 @@
+// Perf slice: owned-string equality/copy and the
+// single-thread counter/refcount fast path
+// (tests/test_perf7_ownedstr_v1.fg).
+//
+// Profile first (1 Jan 2027, frozen analyzer shape, 2M CSV
+// rows, interleaved child-CPU timing): the agg key search was
+// 25M strcmp calls per 500k rows over names sharing a prefix
+// (strcmp rescans the prefix on every probe; a header
+// equality variant alone measured 0.82x), and the runtime
+// paid ~9 atomic read-modify-writes per row for alloc/free
+// counters and refcounts in a program that never spawns
+// (plain counters alone measured 0.94x; a split data-array
+// cache measured no win and was not taken).
+//
+// - forge_str_eq_hdr: when both ==/!= operands are provably
+//   owned header strings, equality is length, then last and
+//   first byte, then one memcmp. Literals/foreign operands
+//   keep strcmp.
+// - forge_copy_str_hdr: copies of provably owned sources
+//   (let/assign/field/index/return/push/call-arg/struct-lit/
+//   tuple-lit/array-lit/enum-payload and stored field/
+//   element/payload copies) read the header length instead
+//   of rescanning with strlen.
+// - Counters, array/closure refcounts, split-arena live
+//   counts and the weak-live count are plain operations
+//   until the first task is spawned (forge_ever_spawned,
+//   set before every pthread_create that can run Qasida
+//   code); after that every thread uses the atomic forms.
+//   The [int] last-drop also skips the weak mutex when no
+//   weak entry exists and nothing has spawned.
+//
+// Semantics are unchanged: equality is strcmp equality,
+// copies are independent owned strings, alloc/free counting
+// is exact in both regimes, and spawned workers still share
+// counters/refcounts atomically (exercised below).
+//
+// Run with `qasida test tests/test_perf7_ownedstr_v1.fg` or
+// directly as a program; prints PASS lines, exits 1 on the
+// first mismatch.
+
+struct Agg { name: str; count: int; }
+
+enum Label { Named(str), Anon }
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn test_perf7_ownedstr_v1() -> bool {
+    return run_cases() == 0;
+}
+
+fn main() -> int {
+    return run_cases();
+}
+
+fn identity(s: str) -> str {
+    return s;
+}
+
+fn worker(h: int) {
+    let mut i: int = 0;
+    while i < 2000 {
+        let parts: [str] = split("name044,12345", ",");
+        let mut xs: [int] = [1, 2, 3];
+        push(xs, len(parts[0]) + parse_int(parts[1]));
+        if parts[0] == "name044" && xs[3] == 12352 {
+            let old: int = atomic_fetch_add(h, 1);
+            if old < 0 { fail("negative old value"); }
+        }
+        i = i + 1;
+    }
+}
+
+fn run_cases() -> int {
+    let mut fails: int = 0;
+
+    // Owned == owned: equal, and unequal at last/first/middle
+    // byte, different length, empty.
+    let a: str = split("name044,1", ",")[0];
+    let b: str = split("name044,2", ",")[0];
+    let c: str = split("name049,3", ",")[0];
+    let d: str = split("xame044,4", ",")[0];
+    let e: str = split("namX044,5", ",")[0];
+    let f: str = split("name04,6", ",")[0];
+    let empty1: str = split(",7", ",")[0];
+    let empty2: str = split(",8", ",")[0];
+    fails = fails + check("eq equal owned", a == b && !(a != b));
+    fails = fails + check("eq unequal last byte", a != c && !(a == c));
+    fails = fails + check("eq unequal first byte", a != d);
+    fails = fails + check("eq unequal middle byte", a != e);
+    fails = fails + check("eq unequal length", a != f);
+    fails = fails + check("eq empty owned", empty1 == empty2 && empty1 == "");
+
+    // Owned vs literal and literal vs owned keep strcmp.
+    fails = fails + check("eq owned literal", a == "name044" && "name044" == a);
+    fails = fails + check("neq owned literal", a != "name045" && "name045" != a);
+
+    // Struct field vs array element: the agg-search shape.
+    let mut aggs: [Agg] = [];
+    push(aggs, Agg { name: "name040", count: 1 });
+    push(aggs, Agg { name: a, count: 2 });
+    let parts: [str] = split("name044,99", ",");
+    let mut found: int = -1;
+    let mut i: int = 0;
+    while i < len(aggs) {
+        if aggs[i].name == parts[0] { found = i; }
+        i = i + 1;
+    }
+    fails = fails + check("agg search finds", found == 1 && aggs[found].count == 2);
+
+    // Copies are independent: let from index, call arg,
+    // struct-lit field from an old value, return of a var.
+    let lines: [str] = split("alpha\nbeta", "\n");
+    let line: str = lines[1];
+    fails = fails + check("let copy from index", line == "beta" && lines[1] == "beta");
+    fails = fails + check("call arg copy", identity(parts[0]) == "name044" && parts[0] == "name044");
+    let old: Agg = aggs[1];
+    let renamed: Agg = Agg { name: old.name, count: old.count + 1 };
+    fails = fails + check("struct lit copy", renamed.name == "name044" && renamed.count == 3 && old.name == "name044");
+    let mut mutable_s: str = "before";
+    mutable_s = parts[0];
+    fails = fails + check("assign copy", mutable_s == "name044" && parts[0] == "name044");
+
+    // Enum payload copy and match binding copy.
+    let lab: Label = Named(a);
+    let mut lab_ok: bool = false;
+    match lab {
+        Named(s) => { lab_ok = s == "name044"; }
+        Anon => { lab_ok = false; }
+    }
+    fails = fails + check("enum payload copy", lab_ok && a == "name044");
+
+    // Long owned strings: equality past the first bytes.
+    let long1: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab";
+    let long2: str = identity(long1);
+    let long3: str = long1 + "c";
+    fails = fails + check("eq long owned", long1 == long2 && long1 != long3 && len(long3) == len(long1) + 1);
+
+    // Counter accounting is exact in the single-thread regime.
+    let allocs0: int = alloc_count();
+    let mut total: int = 0;
+    let mut r: int = 0;
+    while r < 20000 {
+        let row: [str] = split("name044,12345", ",");
+        if row[0] == "name044" {
+            total = total + parse_int(row[1]);
+        }
+        r = r + 1;
+    }
+    fails = fails + check("split churn total", total == 20000 * 12345);
+    fails = fails + check("split alloc accounting", alloc_count() - allocs0 >= 20000);
+
+    // Shared array copy-on-write still detaches (refcount load
+    // on the push fast path), in both regimes below.
+    let mut xs: [int] = [1, 2, 3];
+    let ys: [int] = xs;
+    push(xs, 4);
+    fails = fails + check("cow detach single-thread", len(xs) == 4 && len(ys) == 3 && ys[2] == 3);
+
+    // Spawn: after the first spawn, counters/refcounts are
+    // atomic; workers doing string/array churn stay exact,
+    // and the main thread's churn after the join is exact too.
+    let h: int = atomic_new(0);
+    scope {
+        spawn worker(h);
+        spawn worker(h);
+        spawn worker(h);
+        spawn worker(h);
+    }
+    fails = fails + check("spawned churn exact", atomic_load(h) == 8000);
+    let allocs1: int = alloc_count();
+    let mut total2: int = 0;
+    let mut r2: int = 0;
+    while r2 < 5000 {
+        let row2: [str] = split("name049,777", ",");
+        if row2[0] == "name049" {
+            total2 = total2 + parse_int(row2[1]);
+        }
+        r2 = r2 + 1;
+    }
+    fails = fails + check("post-spawn churn exact", total2 == 5000 * 777);
+    fails = fails + check("post-spawn alloc accounting", alloc_count() - allocs1 >= 5000);
+    let mut zs: [int] = [5, 6];
+    let ws: [int] = zs;
+    push(zs, 7);
+    fails = fails + check("cow detach post-spawn", len(zs) == 3 && len(ws) == 2);
+
+    if fails == 0 {
+        println("ALL PASS perf7_ownedstr");
+        return 0;
+    }
+    println("FAILURES perf7_ownedstr");
+    return 1;
+}

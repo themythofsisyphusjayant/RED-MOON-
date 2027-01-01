@@ -8,6 +8,28 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Perf: owned-string equality/copy and single-thread
+  counters. Profile (frozen analyzer shape, 2M CSV rows,
+  interleaved child-CPU timing): the agg key search was 25M
+  `strcmp` calls per 500k rows over names sharing a prefix,
+  and the runtime paid ~9 atomic read-modify-writes per row
+  for alloc/free counters and refcounts in a program that
+  never spawns. When both `==`/`!=` operands are provably
+  owned header strings, equality is now length, then last
+  and first byte, then one `memcmp` (`forge_str_eq_hdr`);
+  copies of provably owned sources use the header length
+  instead of `strlen` (`forge_copy_str_hdr`); counters,
+  array/closure refcounts, split-arena live counts and the
+  weak-live count are plain operations until the first task
+  is spawned, then atomic on every thread as before (a
+  split data-array cache was measured, showed no win, and
+  was not taken). Interleaved medians (identical output,
+  heavy parallel load): analyzer CPU ratio 0.66 on 2M rows;
+  sieve/matmul unchanged within noise. Safe-mode traps
+  still fire located; ASan/UBSan clean, including spawned
+  string/array churn. Hosted compiler rebuilt (bootstrap
+  parity 7/7). New `tests/test_perf7_ownedstr_v1.fg`.
+
 - Row polymorphism v1: a higher-order function can be
   generic over its callback's whole row --
   `fn map<T, row R>(xs: [T], f: fn(T) -> T row R) -> [T] row R`
