@@ -1739,6 +1739,69 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         return self._check_method_call_resolved(
             call, path[-1], arg_types=arg_types)
 
+    def _check_fn_field_call(self, call, rt, matching,
+                             arg_types):
+        """Direct fn-field call: b.f(x) where f is a
+        fn-typed field of the receiver and no real or
+        visible extension method of that name wins (an
+        outer declaration, so it also wins over a promoted
+        embedded method; a matching extension that is not
+        visible here still shadows it and gets its named
+        visibility error in the caller). The call is an
+        indirect call through the field's fn type: its row
+        joins exactly, as through a let binding, and the
+        receiver is read in place (no whole-value copy, so
+        a moved sibling field does not block it; the field
+        itself moved, or a pin on the receiver, still
+        rejects like the let-bound read). Operator
+        desugaring (arg_types pre-checked) never resolves
+        to a field. Returns the return type, or None when
+        no fn field of that name exists."""
+        if matching or arg_types is not None:
+            return None
+        fields = self.struct_fields_for(rt)
+        if fields is None or call.method not in fields \
+                or not is_fn_type(fields[call.method]):
+            return None
+        path = self._field_path(A.FieldAccess(
+            call.base, call.method, call.line, call.col))
+        if path is not None and path in self.moved_fields:
+            raise ForgeError(f"use of moved value '{path}'",
+                             call.line, call.col)
+        return self._check_indirect_args(
+            call, fields[call.method],
+            f"field '{call.method}'")
+
+    def _check_method_call_unresolved(self, call, rt,
+                                      matching, arg_types):
+        """No real/visible-extension/fn-field resolution:
+        #111 promoted method, else the named error. An
+        outer extension that is not visible here still
+        shadows promotion and gets its named visibility
+        error (#108 rule)."""
+        promoted = None
+        if not matching:
+            promoted = self._promote_method(
+                call, rt, arg_types)
+        if promoted is not None:
+            return promoted
+        self._check_receiver_moved(call)
+        if matching:
+            e = matching[0]
+            raise ForgeError(
+                f"extension method '{call.method}' on "
+                f"'{rt}' is defined in {e['file']} and is "
+                f"not visible here; import that file to "
+                f"use it", call.line, call.col)
+        if "<" in rt or rt not in self.method_types:
+            raise ForgeError(
+                f"no methods on type '{rt}' (trait methods "
+                f"need a struct with an impl block)",
+                call.line, call.col)
+        raise ForgeError(
+            f"struct '{rt}' has no method '{call.method}'",
+            call.line, call.col)
+
     def _check_method_call_resolved(self, call, rt,
                                     arg_types=None):
         """Real + extension method resolution (Top-500 #108).
@@ -1771,65 +1834,12 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         if visible or has_real:
             self._check_receiver_moved(call)
         if not visible and not has_real:
-            # Direct fn-field call: b.f(x) where f is a
-            # fn-typed field of the receiver and no real or
-            # visible extension method of that name wins
-            # (an outer declaration, so it also wins over a
-            # promoted embedded method; a matching extension
-            # that is not visible here still shadows it and
-            # gets its named visibility error below). The
-            # call is an indirect call through the field's
-            # fn type: its row joins exactly, as through a
-            # let binding, and the receiver is read in
-            # place (no whole-value copy, so a moved sibling
-            # field does not block it; the field itself
-            # moved, or a pin on the receiver, still
-            # rejects like the let-bound read). Operator
-            # desugaring (arg_types pre-checked) never
-            # resolves to a field.
-            if not matching and arg_types is None:
-                fields = self.struct_fields_for(rt)
-                if fields is not None \
-                        and call.method in fields \
-                        and is_fn_type(fields[call.method]):
-                    path = self._field_path(A.FieldAccess(
-                        call.base, call.method,
-                        call.line, call.col))
-                    if path is not None \
-                            and path in self.moved_fields:
-                        raise ForgeError(
-                            f"use of moved value '{path}'",
-                            call.line, call.col)
-                    return self._check_indirect_args(
-                        call, fields[call.method],
-                        f"field '{call.method}'")
-            # #111: an outer declaration wins; with none, a
-            # promoted method resolves on the embedded
-            # struct. An outer extension that is not visible
-            # here still shadows promotion and gets its
-            # named visibility error below (#108 rule).
-            promoted = None
-            if not matching:
-                promoted = self._promote_method(
-                    call, rt, arg_types)
-            if promoted is not None:
-                return promoted
-            self._check_receiver_moved(call)
-            if matching:
-                e = matching[0]
-                raise ForgeError(
-                    f"extension method '{call.method}' on "
-                    f"'{rt}' is defined in {e['file']} and is "
-                    f"not visible here; import that file to "
-                    f"use it", call.line, call.col)
-            if "<" in rt or rt not in self.method_types:
-                raise ForgeError(
-                    f"no methods on type '{rt}' (trait methods "
-                    f"need a struct with an impl block)",
-                    call.line, call.col)
-            raise ForgeError(
-                f"struct '{rt}' has no method '{call.method}'",
-                call.line, call.col)
+            field_ret = self._check_fn_field_call(
+                call, rt, matching, arg_types)
+            if field_ret is not None:
+                return field_ret
+            return self._check_method_call_unresolved(
+                call, rt, matching, arg_types)
         if arg_types is None:
             arg_types = [self.check_expr(a) for a in call.args]
         # Candidate list: real entries are

@@ -1216,15 +1216,7 @@ class ContractAnalysis:
             callee = self.funcs.get(expr.name)
             return callee.ret if callee is not None else ""
         if isinstance(expr, A.MethodCall):
-            ft = getattr(expr, "fn_type", None)
-            if ft:
-                from .fntypes import fn_parts
-                parts = fn_parts(ft)
-                return parts[1] if parts else ""
-            bt = self._expr_type(expr.base)
-            resolved = getattr(expr, "resolved", None)
-            callee = self.funcs.get(resolved or (bt + "__" + expr.method))
-            return callee.ret if callee is not None else ""
+            return self._method_call_type(expr)
         if isinstance(expr, A.ArrayLit):
             if expr.elems:
                 return "[" + self._expr_type(expr.elems[0]) + "]"
@@ -1242,6 +1234,21 @@ class ContractAnalysis:
         if isinstance(expr, A.BoolLit):
             return "bool"
         return ""
+
+    def _method_call_type(self, expr):
+        """Return type of a method call: a direct fn-field
+        call carries its fn type (stamped by the checker);
+        a real/extension method resolves through funcs."""
+        ft = getattr(expr, "fn_type", None)
+        if ft:
+            from .fntypes import fn_parts
+            parts = fn_parts(ft)
+            return parts[1] if parts else ""
+        bt = self._expr_type(expr.base)
+        resolved = getattr(expr, "resolved", None)
+        callee = self.funcs.get(
+            resolved or (bt + "__" + expr.method))
+        return callee.ret if callee is not None else ""
 
     def _prefix_types(self, node):
         """[(depth, node, type)] for a Var-rooted field chain:

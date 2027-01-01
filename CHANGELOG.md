@@ -8,6 +8,16 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- CI core standalone gate fixed: `test_library_day_20261222`
+  was failing because the direct fn-field call work grew
+  `checker.py::_check_method_call_resolved` (complexity
+  14 -> 17) and `contracts.py::_expr_type` (17 -> 18) past
+  the complexity ratchet baseline, and the library-day
+  test enforces the ratchet. Both functions are refactored
+  back under baseline by extracting helpers
+  (`_check_fn_field_call`, `_check_method_call_unresolved`,
+  `_method_call_type`); no semantics, diagnostics, or
+  emitted C change, and the baseline is not raised.
 - Ergonomics: `qasida pkg init <path>` scaffolds into that
   directory (created if missing) named after its final
   component (`pkg init sub/my-tool`, `./my-tool/`,
