@@ -3881,7 +3881,7 @@ fn mt_run_bespoke13(tag: str, mode: int, title: str, prog: str, expected: str, n
         let r6i: MtRes = mt_forge_cwd13(ctx, abs_root, "", "", ["pkg", "lock"], alpha6, 0);
         ctx = mt_check13(ctx, "lock", r6i.rc == 0 && r6i.out == "wrote forge.lock (1 dependencies)\n", r6i.out + r6i.err);
         let r6j: MtRes = mt_forge_cwd13(ctx, abs_root, "", "", ["pkg", "verify"], alpha6, 0);
-        ctx = mt_check13(ctx, "verify", r6j.rc == 0 && r6j.out == "forge.lock verified: all vendored files match\n", r6j.out + r6j.err);
+        ctx = mt_check13(ctx, "verify", r6j.rc == 0 && r6j.out == "forge.lock verified: own sources and vendored files match\n", r6j.out + r6j.err);
         let _wt6: bool = write_file(alpha6 + "/vendor/stats/lib.fg", "tampered\n");
         let r6k: MtRes = mt_forge_cwd13(ctx, abs_root, "", "", ["pkg", "verify"], alpha6, 0);
         ctx = mt_check13(ctx, "verify catches tamper", r6k.rc == 1 && r6k.out == "MISMATCH stats/lib.fg changed\n", r6k.out + r6k.err);

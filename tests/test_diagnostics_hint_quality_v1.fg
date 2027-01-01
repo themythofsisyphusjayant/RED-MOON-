@@ -6,7 +6,7 @@
 // empty suggested_edits, and a mut-exclusivity error classified
 // E302 (arity) with the arity hint. This test pins the fix:
 // specific codes (E205 field, E403 exclusivity, E504 fails,
-// E505 needs/provide, E506 derive), hints naming the exact
+// E505 needs/provide, E506 derive, E507 refinement), hints naming the exact
 // variant/service/field, safe suggested edits where the edit is
 // unambiguous (fails add-variant, needs add-service, derive /
 // field typo rename), no edit where it is not (which overlapping
@@ -53,6 +53,9 @@ fn test_diagnostics_hint_quality_v1() -> bool {
         "explain\tE504",
         "explain\tE505",
         "explain\tE506",
+        "pj\trefinement",
+        "explain\tE507",
+        "classify\trefinement type 'Bad' must target",
         "classify\tduplicate derive 'Eq'",
         "classify\tduplicate service 'env' in needs",
         "classify\tunknown service 'net' in needs c",
@@ -157,6 +160,10 @@ fn test_diagnostics_hint_quality_v1() -> bool {
         "",
         "",
         "",
+        "type Month = int where self >= 1 && self <= 12;\n"
+            + "fn main() -> int { let m: Month = 13; return m; }\n",
+        "",
+        "refinement type 'Bad' must target int in v1 (got 'str')",
         "duplicate derive 'Eq'",
         "duplicate service 'env' in needs clause in v1",
         "unknown service 'net' in needs clause (expected fs, clock, stdio, or env)",
@@ -195,6 +202,9 @@ fn test_diagnostics_hint_quality_v1() -> bool {
         "E504|MTSEP|fails clause violation",
         "E505|MTSEP|unprovided service",
         "E506|MTSEP|derive/attribute error",
+        "E507|MTSEP|change 13 to a value satisfying Month (where self >= 1 && self <= 12), or widen the refinement predicate on Month if 13 should be valid|MTSEP|(1, 'E507', 'change 13 to a value satisfying Month (where self >= 1 && self <= 12), or widen the refinement predicate on Month if 13 should be valid', [])",
+        "E507|MTSEP|refinement violation",
+        "E507",
         "E506",
         "E505",
         "E505",

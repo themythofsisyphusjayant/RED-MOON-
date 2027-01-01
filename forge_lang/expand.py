@@ -1603,6 +1603,11 @@ def parse_struct_fields(body, owner):
 # struct / [struct] flags take a JSON object value decoded
 # by the nested type's Name_from_json (so a Cli struct with
 # struct fields needs Json on the nested type too).
+# --help / -h in flag position is recognised (unless a field
+# claims that spelling): Name_try_from_cli returns
+# Err(Name_cli_help()) -- not 'unknown flag' -- so a caller
+# can print the error text and exit 0; Name_from_cli fails
+# with the help text. Name_cli_help lists the help flag.
 # Mirrored in examples/selfhost_expand.fg (exp_derive_*).
 
 DERIVE_NAMES = ("Json", "Eq", "Debug", "Cli")
@@ -1894,6 +1899,17 @@ def _dv_cli_text(struct_name, fields):
         else:
             entry = f"--{name} <{elem} JSON> (repeatable)"
         help_lines.append(entry)
+    long_help = all(n != "help" for n, _t in fields)
+    short_help = all(
+        not (t in PRIMITIVE_TYPES
+             and _dv_short_flag(fields, i) == "-h")
+        for i, (_n, t) in enumerate(fields))
+    if long_help and short_help:
+        help_lines.append("--help / -h  show this help")
+    elif long_help:
+        help_lines.append("--help  show this help")
+    elif short_help:
+        help_lines.append("-h  show this help")
     help_text = "\\n".join(help_lines)
     lines = [f"fn {struct_name}_cli_help() -> str {{",
              f'    return "{help_text}";',
@@ -1904,7 +1920,20 @@ def _dv_cli_text(struct_name, fields):
              f"{struct_name}_default();"),
              "    let mut dv_i: int = 0;",
              "    while dv_i < len(argv) {"]
+    help_cond = []
+    if long_help:
+        help_cond.append('argv[dv_i] == "--help"')
+    if short_help:
+        help_cond.append('argv[dv_i] == "-h"')
     first = True
+    if help_cond:
+        lines.append(
+            f"        if {' || '.join(help_cond)} {{")
+        lines.append(_dv_err(
+            struct_name, "            ",
+            f"{struct_name}_cli_help()"))
+        lines.append("        }")
+        first = False
     for i, (name, t) in enumerate(fields):
         kind, elem = _dv_type(t)
         kw = "if" if first else "else if"

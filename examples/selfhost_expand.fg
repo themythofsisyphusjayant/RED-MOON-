@@ -3599,6 +3599,32 @@ fn exp_dv_cli_text(struct_name: str, names: [str], tys: [str]) -> str {
         }
         i = i + 1;
     }
+    let mut long_help: bool = true;
+    let mut short_help: bool = true;
+    i = 0;
+    while i < len(names) {
+        if names[i] == "help" {
+            long_help = false;
+        }
+        if exp_dv_is_prim(tys[i]) && exp_dv_short_flag(names, tys, i) == "-h" {
+            short_help = false;
+        }
+        i = i + 1;
+    }
+    let mut help_line: str = "";
+    if long_help && short_help {
+        help_line = "--help / -h  show this help";
+    } else if long_help {
+        help_line = "--help  show this help";
+    } else if short_help {
+        help_line = "-h  show this help";
+    }
+    if help_line != "" {
+        if help_text != "" {
+            help_text = help_text + "\\n";
+        }
+        help_text = help_text + help_line;
+    }
     let mut out: str = "fn " + struct_name + "_cli_help() -> str {\n";
     out = out + "    return \"" + help_text + "\";\n}\n";
     out = out + "fn " + struct_name + "_try_from_cli(argv: [str]) -> Result<" + struct_name + ", str> {\n";
@@ -3606,6 +3632,22 @@ fn exp_dv_cli_text(struct_name: str, names: [str], tys: [str]) -> str {
     out = out + "    let mut dv_i: int = 0;\n";
     out = out + "    while dv_i < len(argv) {\n";
     let mut first: bool = true;
+    if long_help || short_help {
+        let mut help_cond: str = "";
+        if long_help {
+            help_cond = "argv[dv_i] == \"--help\"";
+        }
+        if short_help {
+            if help_cond != "" {
+                help_cond = help_cond + " || ";
+            }
+            help_cond = help_cond + "argv[dv_i] == \"-h\"";
+        }
+        out = out + "        if " + help_cond + " {\n";
+        out = out + exp_dv_err(struct_name, "            ", struct_name + "_cli_help()");
+        out = out + "        }";
+        first = false;
+    }
     i = 0;
     while i < len(names) {
         let name: str = names[i];

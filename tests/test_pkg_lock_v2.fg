@@ -1,17 +1,25 @@
 // `qasida pkg lock` / `qasida pkg verify`: reproducible,
-// exact-set lockfile (format 2), end to end from a clean
-// temp project through the real CLI.
+// exact-set lockfile (format 3), end to end from a clean
+// temp project through the real CLI. Also `pkg init <path>`.
 //
 // Falsifiable checks: locking twice writes byte-identical
 // forge.lock bytes covering nested and non-.fg vendored
-// files; verify passes on the locked tree and fails (exit 1)
-// on a tampered nested file, an extra vendored file, a
-// malformed lock, a missing vendored file, an undeclared
-// vendored dependency, and an unsafe locked path; `pkg lock`
-// refuses an undeclared vendored dependency without
-// overwriting the existing lock. (Before format 2, verify
-// silently passed malformed locks and extra files, and lock
-// ignored nested/non-.fg files.)
+// files AND own sources (forge.toml + src/**); verify
+// passes on the locked tree and fails (exit 1) on a
+// tampered nested vendored file, a tampered/added/removed
+// own source, an extra vendored file, a malformed lock, a
+// missing vendored file, an undeclared vendored
+// dependency, and an unsafe locked path; a format-2 lock
+// still verifies vendored files (own sources unpinned,
+// noted in the message) and re-locking upgrades it; `pkg
+// lock` refuses an undeclared vendored dependency without
+// overwriting the existing lock. `pkg init sub/my-tool`
+// scaffolds into that directory under its basename, and
+// `pkg init ./blocker` refuses a non-directory target.
+// (Before format 3, verify covered vendored deps only, so
+// an edited src/main.fg passed and a 0-dependency lock
+// verified trivially; before this slice `pkg init <path>`
+// scaffolded into the cwd under a mangled name.)
 //
 // Run from the repo root:
 //   python3 forge.py run tests/test_pkg_lock_v2.fg
@@ -94,6 +102,8 @@ fn run_all() -> int {
     write_text_file(proj + "/vendor/stats/sub/helper.fg",
         "fn helper() -> int { return 2; }\n");
     write_text_file(proj + "/vendor/stats/data.txt", "data\n");
+    write_text_file(proj + "/src/main.fg",
+        "fn main() -> int { return 0; }\n");
 
     let mut c: Ctx = Ctx {
         proj: proj, repo: repo, seq: 0, fails: 0
@@ -104,11 +114,15 @@ fn run_all() -> int {
     c = check(c, "lock rc/message", lock1[0] == "0"
         && lock1[1] == "wrote forge.lock (1 dependencies)\n");
     let lock_text: str = read_file(proj + "/forge.lock");
-    c = check(c, "lock format 2 + package pin",
-        contains(lock_text, "\"format\": 2")
+    c = check(c, "lock format 3 + package pin",
+        contains(lock_text, "\"format\": 3")
         && contains(lock_text, "\"package\": \"demo\"")
         && contains(lock_text,
             "\"package_version\": \"0.1.0\""));
+    c = check(c, "lock covers own sources",
+        contains(lock_text, "\"sources\"")
+        && contains(lock_text, "\"forge.toml\"")
+        && contains(lock_text, "\"src/main.fg\""));
     c = check(c, "lock covers nested + data files",
         contains(lock_text, "\"sub/helper.fg\"")
         && contains(lock_text, "\"data.txt\"")
@@ -124,6 +138,41 @@ fn run_all() -> int {
     c.seq = c.seq + 1;
     c = check(c, "verify locked tree", ok[0] == "0"
         && contains(ok[1], "forge.lock verified"));
+
+    write_text_file(proj + "/src/main.fg",
+        "fn main() -> int { return 99; }\n");
+    let own_tamper: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify catches own-source tamper",
+        own_tamper[0] == "1" && contains(own_tamper[1],
+            "MISMATCH src/main.fg changed"));
+    write_text_file(proj + "/src/main.fg",
+        "fn main() -> int { return 0; }\n");
+
+    write_text_file(proj + "/src/extra.fg",
+        "fn extra() -> int { return 1; }\n");
+    let own_extra: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify catches added own source",
+        own_extra[0] == "1" && contains(own_extra[1],
+            "MISMATCH src/extra.fg not in forge.lock"));
+    let rm0: int = run_command(
+        "rm '" + proj + "/src/extra.fg'");
+    assert(rm0 == 0, "cleanup own extra failed");
+
+    let rm0b: int = run_command(
+        "mv '" + proj + "/src/main.fg' '"
+        + proj + "/src/main.fg.bak'");
+    assert(rm0b == 0, "own missing setup failed");
+    let own_missing: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "verify catches removed own source",
+        own_missing[0] == "1" && contains(own_missing[1],
+            "MISMATCH src/main.fg missing"));
+    let rm0c: int = run_command(
+        "mv '" + proj + "/src/main.fg.bak' '"
+        + proj + "/src/main.fg'");
+    assert(rm0c == 0, "own missing restore failed");
 
     write_text_file(proj + "/vendor/stats/sub/helper.fg",
         "fn helper() -> int { return 99; }\n");
@@ -202,10 +251,59 @@ fn run_all() -> int {
     c = check(c, "verify passes again after restore",
         again[0] == "0");
 
+    write_text_file(proj + "/downgrade.py",
+        "import json\n"
+        + "d = json.load(open('forge.lock'))\n"
+        + "d['format'] = 2\n"
+        + "del d['sources']\n"
+        + "json.dump(d, open('forge.lock', 'w'))\n");
+    let down: int = run_command("cd '" + proj
+        + "' && python3 downgrade.py");
+    assert(down == 0, "downgrade setup failed");
+    let legacy: [str] = run_pkg(c, "verify");
+    c.seq = c.seq + 1;
+    c = check(c, "format-2 lock verifies, own unpinned noted",
+        legacy[0] == "0" && contains(legacy[1],
+            "format-2 lock; run 'qasida pkg lock' "
+            + "to pin own sources"));
+    let upgrade: [str] = run_pkg(c, "lock");
+    c.seq = c.seq + 1;
+    c = check(c, "re-lock upgrades to format 3",
+        upgrade[0] == "0"
+        && read_file(proj + "/forge.lock") == lock_text);
+
+    let init_path: [str] = run_pkg(c, "init sub/my-tool");
+    c.seq = c.seq + 1;
+    c = check(c, "init <path> scaffolds there, basename name",
+        init_path[0] == "0"
+        && contains(init_path[1],
+            "created package 'my-tool' in "
+            + proj + "/sub/my-tool")
+        && contains(read_file(
+            proj + "/sub/my-tool/forge.toml"),
+            "name = \"my-tool\"")
+        && contains(read_file(
+            proj + "/sub/my-tool/src/main.fg"),
+            "hello from my-tool")
+        && contains(read_file(proj + "/forge.toml"),
+            "name = \"demo\""));
+    let init_lib: [str] = run_pkg(c, "init ./libby/ --lib");
+    c.seq = c.seq + 1;
+    c = check(c, "init ./<path>/ --lib",
+        init_lib[0] == "0"
+        && contains(read_file(proj + "/libby/src/lib.fg"),
+            "fn libby_version() -> str"));
+    write_text_file(proj + "/blocker", "not a dir\n");
+    let init_blocked: [str] = run_pkg(c, "init ./blocker");
+    c.seq = c.seq + 1;
+    c = check(c, "init refuses non-directory target",
+        init_blocked[0] == "1" && contains(init_blocked[1],
+            "exists and is not a directory"));
+
     let cleanup: int = run_command("rm -rf '" + base + "'");
     assert(cleanup == 0, "temp cleanup failed");
     if c.fails > 0 { return 1; }
-    println("pkg lock v2: all checks passed");
+    println("pkg lock v3 + init path: all checks passed");
     return 0;
 }
 

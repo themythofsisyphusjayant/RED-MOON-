@@ -17,6 +17,7 @@ _ERROR_CODE_RULES = (
               "unknown service", "duplicate service")),
     ("E506", ("unknown derive", "duplicate derive", "@derive",
               "unknown attribute")),
+    ("E507", ("refinement",)),
     ("E205", ("has no field", "missing field",
               "cannot access a field")),
     ("E101", ("unexpected character", "unterminated string", "unterminated comment", "invalid number")),
@@ -80,6 +81,7 @@ DEFAULT_HINTS = {
     "E504": "declare every inferred error variant in the fails { ... } clause, or handle the error before returning",
     "E505": "declare needs { ... } on the caller, or wrap the call in provide { ... } { ... }",
     "E506": "use @derive(Json, Eq, Debug, Cli) on a struct, with each name spelled as supported",
+    "E507": "use a value satisfying the refinement predicate, or widen the predicate if the value should be valid",
     "E601": "add the missing match arms, or a wildcard '_' arm",
     "E701": "gate this construct per-target, or use a portable alternative available on this target",
     "E801": "make the compile-time expression valid (no division by zero, overflow, or out-of-range constant index)",
@@ -106,7 +108,7 @@ def extract_hint(message):
 
 def specific_hint(message, code):
     """Hint naming the exact fix for the newer diagnostic
-    families (E205/E403/E504/E505/E506), parsed from the
+    families (E205/E403/E504/E505/E506/E507), parsed from the
     message, or None to fall back to the per-code default.
     The message already names the variant/service/field; the
     hint turns that into the next edit instead of a generic
@@ -171,6 +173,28 @@ def specific_hint(message, code):
                     f"the attribute")
         return ("write @derive(Json, Eq, Debug, Cli) directly "
                 "above a non-generic struct declaration")
+    if code == "E507":
+        m = re.search(r"refinement violation: value (-?\d+) "
+                      r"does not satisfy (\S+) \(where (.+)\)$",
+                      msg)
+        if m:
+            return (f"change {m.group(1)} to a value "
+                    f"satisfying {m.group(2)} (where "
+                    f"{m.group(3)}), or widen the refinement "
+                    f"predicate on {m.group(2)} if "
+                    f"{m.group(1)} should be valid")
+        m = re.search(r"refinement type '([^']+)' must "
+                      r"target int in v1 \(got '([^']+)'\)",
+                      msg)
+        if m:
+            return (f"declare '{m.group(1)}' over int "
+                    f"(type {m.group(1)} = int where self ...), "
+                    f"or drop the refinement; v1 refinements "
+                    f"do not target {m.group(2)}")
+        if "refinement predicate" in msg:
+            return ("write the predicate as a conjunction of "
+                    "'self OP int-literal' comparisons, e.g. "
+                    "where self >= 1 && self <= 12")
     if code == "E205":
         m = re.search(r"struct '([^']+)' has no field "
                       r"'([^']+)'", msg)

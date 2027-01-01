@@ -824,7 +824,12 @@ primitive flags keep the last value, array flags repeat and
 append in order (`--tags a --tags b`), and struct /
 `[struct]` flags take a JSON object value decoded by the
 nested type's `Name_from_json` (so `Cli` on a struct with
-struct fields needs `Json` on the nested type too). JSON
+struct fields needs `Json` on the nested type too).
+`--help` / `-h` in flag position is recognised (unless a
+field claims that spelling): `Name_try_from_cli` returns
+`Err(Name_cli_help())` instead of an unknown-flag error, so
+a caller can print the error text and exit 0, and
+`Name_cli_help` lists the help flag. JSON
 string decode accepts `\uXXXX` escapes including surrogate
 pairs, encoded to UTF-8, in keys and values; lone
 surrogates, bad hex, `\u` for control code points other

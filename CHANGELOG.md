@@ -8,6 +8,60 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Ergonomics: `qasida pkg init <path>` scaffolds into that
+  directory (created if missing) named after its final
+  component (`pkg init sub/my-tool`, `./my-tool/`,
+  `/abs/my-tool`); a plain name still scaffolds in the cwd,
+  and a non-directory target is refused. Previously a path
+  argument scaffolded into the cwd under a mangled name.
+  `forge.lock` format 3 additionally pins the package's own
+  sources (`forge.toml` + every file under `src/`
+  recursively) beside the vendored tree, so `pkg verify`
+  catches an edited/added/removed own source and a
+  0-dependency lock is no longer trivial; format-1/2 locks
+  still verify under their own rules (own sources unpinned,
+  noted in the message) and upgrade on re-lock. Derive CLI:
+  `--help` / `-h` in flag position returns
+  `Err(Name_cli_help())` from `Name_try_from_cli` (both
+  compilers and the `srcgen.fg` generators; a field claiming
+  that spelling keeps it) instead of unknown-flag, and
+  `Name_cli_help` lists it. Refinement violations are now
+  E507 with a hint naming the value, type, and predicate
+  (plus `qasida explain E507`), not E000 with the generic
+  compiler-bug hint. Limits: derive CLI array flags still
+  repeat per element (no JSON-array form), `Name_from_cli`
+  fails with the help text (the exit-0 path is
+  `try_from_cli`), lockfile does not pin `tests/` or empty
+  directories/symlink identity, and the ecosystem gap
+  (external users/catalog/LSP) is unchanged. Hosted compiler
+  and shipped prebuilt tools rebuilt, manifest refreshed.
+
+
+- Direct fn-field call and file effect-total row: a
+  fn-typed struct field can be called directly, `b.f(x)`
+  (also `(b.f)(x)`, nested `o.inner.f(x)`, generic and
+  call-result receivers), with no let binding first. It
+  is an indirect call through the field's fn type, so
+  its capabilities row joins exactly (a `capabilities {}`
+  field under `capabilities none` is accepted, a console
+  or plain field still widens/rejects); a real or visible
+  extension method of the same name still wins, and a
+  promoted embedded fn field still needs the explicit
+  path or a let. A file `effect total;` default now
+  gives a named function value the `[]` capabilities row
+  like an own `effect total` (own `effect partial` /
+  `effect never_panics` opt out to TOP, a file
+  capabilities default wins over the file effect
+  default), so a pure callback in a total file fits
+  `capabilities {}` without a per-function clause
+  (including file-total stdlib values such as
+  `result_is_digit` through `try_call`).
+  Both compilers; guide Services names both (byte pin
+  updated). Limits: no row polymorphism yet; a pinned
+  receiver's field call still rejects like the let-bound
+  read; a void field call in statement position hits
+  the existing method-call statement limit.
+
 - The two real regressions proved in batch 28 are fixed in both
   compilers, and their test files are now Qasida-only (batch 29):
   wave2_steals_v1 and top500_syntax move from

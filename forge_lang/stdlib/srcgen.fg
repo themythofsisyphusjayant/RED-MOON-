@@ -1075,7 +1075,22 @@ fn sg_derive_from_json_text(struct_name: str, fields: [str]) -> str {
     return out;
 }
 
+// --help / -h in flag position returns Err(Name_cli_help())
+// (unless a field claims that spelling), mirroring
+// expand.py / selfhost_expand.fg.
 fn sg_derive_cli_text(struct_name: str, fields: [str]) -> str {
+    let mut long_help: bool = true;
+    let mut short_help: bool = true;
+    let mut hi: int = 0;
+    while hi < len(fields) {
+        if sg_field_name(fields[hi]) == "help" {
+            long_help = false;
+        }
+        if sg_type_is_prim(sg_field_type(fields[hi])) && sg_short_flag(fields, hi) == "-h" {
+            short_help = false;
+        }
+        hi = hi + 1;
+    }
     let mut out: str = "fn " + struct_name + "_cli_help() -> str {\n    return \"";
     let mut i: int = 0;
     while i < len(fields) {
@@ -1099,6 +1114,18 @@ fn sg_derive_cli_text(struct_name: str, fields: [str]) -> str {
         }
         i = i + 1;
     }
+    if long_help || short_help {
+        if len(fields) > 0 {
+            out = out + "\\n";
+        }
+        if long_help && short_help {
+            out = out + "--help / -h  show this help";
+        } else if long_help {
+            out = out + "--help  show this help";
+        } else {
+            out = out + "-h  show this help";
+        }
+    }
     out = out + "\";\n}\n";
     out = out + "fn " + struct_name + "_try_from_cli(argv: [str]) -> Result<" + struct_name + ", str> {\n";
     i = 0;
@@ -1109,6 +1136,22 @@ fn sg_derive_cli_text(struct_name: str, fields: [str]) -> str {
     out = out + "    let mut sgdv_i: int = 0;\n";
     out = out + "    while sgdv_i < len(argv) {\n";
     let mut first: bool = true;
+    if long_help || short_help {
+        let mut help_cond: str = "";
+        if long_help {
+            help_cond = "argv[sgdv_i] == \"--help\"";
+        }
+        if short_help {
+            if help_cond != "" {
+                help_cond = help_cond + " || ";
+            }
+            help_cond = help_cond + "argv[sgdv_i] == \"-h\"";
+        }
+        out = out + "        if " + help_cond + " {\n";
+        out = out + sg_err_return(struct_name, "            ", struct_name + "_cli_help()");
+        out = out + "        }";
+        first = false;
+    }
     i = 0;
     while i < len(fields) {
         let name: str = sg_field_name(fields[i]);

@@ -115,6 +115,21 @@ fn main() -> int {
         contains(read_file(beta + "/src/lib.fg"),
                  "fn stats_version() -> str"));
 
+    let nested: [str] = run_pkg(r, alpha, "init sub/my-tool");
+    fails = fails + check("init path rc", nested[0] == "0");
+    fails = fails + check("init path message",
+        nested[1] == "created package 'my-tool' in "
+            + alpha + "/sub/my-tool\n");
+    fails = fails + check("init path scaffold",
+        contains(read_file(alpha + "/sub/my-tool/forge.toml"),
+                 "name = \"my-tool\"")
+        && contains(read_file(alpha
+            + "/sub/my-tool/src/main.fg"),
+            "hello from my-tool"));
+    fails = fails + check("init path leaves cwd package",
+        contains(read_file(alpha + "/forge.toml"),
+                 "name = \"my-pkg\""));
+
     let list0: [str] = run_pkg(r, alpha, "list");
     fails = fails + check("list before add",
         list0[0] == "0" && list0[1] == "my-pkg 0.1.0\n");
@@ -143,13 +158,14 @@ fn main() -> int {
         && lock[1] == "wrote forge.lock (1 dependencies)\n");
     fails = fails + check("lock shape",
         contains(read_file(alpha + "/forge.lock"),
-                 "\"format\": 2")
+                 "\"format\": 3")
         && contains(read_file(alpha + "/forge.lock"),
                  "\"package\": \"my-pkg\""));
     let verify: [str] = run_pkg(r, alpha, "verify");
     fails = fails + check("verify ok",
         verify[0] == "0" && contains(verify[1],
-            "forge.lock verified: all vendored files match"));
+            "forge.lock verified: own sources and "
+            + "vendored files match"));
 
     let unknown: [str] = run_pkg(r, alpha, "bogus");
     fails = fails + check("unknown subcommand",

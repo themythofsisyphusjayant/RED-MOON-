@@ -41,6 +41,7 @@ fn test_blood_steals_v1() -> bool {
         + "--name <str> (-n)\n"
         + "--ratio <float> (-r)\n"
         + "--ok <bool> (-o)\n"
+        + "--help / -h  show this help\n"
         + "{\"x\": 7, \"name\": \"jay\", \"ratio\": 2.25, \"ok\": true}\n"
         + "Point_from_cli: unknown flag '--bogus'\n"
         + "Point { x: 9, name: \"\", ratio: 0.0, ok: false }\n",

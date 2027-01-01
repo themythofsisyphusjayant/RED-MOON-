@@ -137,6 +137,7 @@ fn test_derive_attribute_v1() -> bool {
         + "--nums <int> (repeatable)\n"
         + "--home <Point JSON>\n"
         + "--points <Point JSON> (repeatable)\n"
+        + "--help / -h  show this help\n"
         + "true\n"
         + "{\"name\": \"jay\", \"age\": 3, \"score\": 2.5, \"admin\": true, \"tags\": [], \"nums\": [], \"home\": {\"x\": 0, \"y\": 0}, \"points\": []}\n"
         + "User_from_cli: unknown flag '--bogus'\n"

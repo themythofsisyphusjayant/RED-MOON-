@@ -910,13 +910,33 @@ fn sanitize_name(name: str) -> str {
     return out;
 }
 
+// `pkg init [name]` scaffolds into the current directory
+// under that package name (the long-standing form). A
+// path-like argument -- containing '/', or '.' / '..' --
+// scaffolds into that directory instead (created if
+// missing), named after its final component: `pkg init
+// sub/my-tool`, `pkg init ./my-tool/` and `pkg init
+// /abs/my-tool` all create the package there, not a
+// mangled 'sub-my-tool' package in the cwd. The overwrite
+// refusal below applies inside the target either way.
 fn cmd_init(ctx: Ctx, name_arg: str, lib: bool) -> int {
+    let mut target: str = ctx.cwd;
     let mut name: str = name_arg;
-    if name == "" {
-        name = path_base(abspath(ctx, ctx.cwd));
-        if name == "" || name == "/" { name = "mytool"; }
+    if name_arg == "." || name_arg == ".."
+            || contains_sub(name_arg, "/") {
+        target = abspath(ctx, name_arg);
+        name = path_base(target);
     }
+    if name == "" || name == "/" {
+        name = path_base(abspath(ctx, target));
+    }
+    if name == "" || name == "/" { name = "mytool"; }
     name = sanitize_name(name);
+    if file_exists(target) && !is_dir(target) {
+        eprintln("qasida pkg: init target " + target
+            + " exists and is not a directory");
+        return 1;
+    }
     let mut entry: str = "main.fg";
     if lib { entry = "lib.fg"; }
     let mut entry_src: str = "";
@@ -1000,7 +1020,7 @@ fn cmd_init(ctx: Ctx, name_arg: str, lib: bool) -> int {
     let mut conflicts: [str] = [];
     let mut i: int = 0;
     while i < len(rels) {
-        if file_exists(join_path(ctx.cwd, rels[i])) {
+        if file_exists(join_path(target, rels[i])) {
             push(conflicts, rels[i]);
         }
         i = i + 1;
@@ -1012,7 +1032,7 @@ fn cmd_init(ctx: Ctx, name_arg: str, lib: bool) -> int {
     }
     i = 0;
     while i < len(rels) {
-        let path: str = join_path(ctx.cwd, rels[i]);
+        let path: str = join_path(target, rels[i]);
         mkdir_p(path_dir(path));
         let ok: bool = write_file(path, contents[i]);
         if !ok {
@@ -1021,8 +1041,8 @@ fn cmd_init(ctx: Ctx, name_arg: str, lib: bool) -> int {
         }
         i = i + 1;
     }
-    mkdir_p(join_path(ctx.cwd, "build"));
-    println("created package '" + name + "' in " + ctx.cwd);
+    mkdir_p(join_path(target, "build"));
+    println("created package '" + name + "' in " + target);
     return 0;
 }
 
@@ -1039,7 +1059,7 @@ fn dispatch_init(ctx: Ctx, rest: [str]) -> int {
         i = i + 1;
     }
     if unknown || len(names) > 1 {
-        eprintln("usage: qasida pkg init [name] [--lib]");
+        eprintln("usage: qasida pkg init [name|path] [--lib]");
         return 1;
     }
     let mut name: str = "";
@@ -1252,24 +1272,31 @@ fn cmd_list(ctx: Ctx) -> int {
 
 // ---- lock / verify ----------------------------------------------
 //
-// forge.lock format 2 (31 Dec 2026): a reproducible, exact pin
-// of the vendored tree. Dependencies and files are sorted, so
-// the same forge.toml + vendor/ tree always writes byte-
-// identical lock bytes on any machine (no absolute paths, no
+// forge.lock format 3: a reproducible, exact pin of the
+// package's own sources AND the vendored tree. Own sources
+// are forge.toml plus every regular file under src/
+// recursively, under "sources"; dependencies and files are
+// sorted, so the same tree always writes byte-identical
+// lock bytes on any machine (no absolute paths, no
 // timestamps). Every regular file under vendor/<dep>/ is
 // hashed recursively -- not only top-level .fg files -- so a
 // nested module or a data asset cannot drift unnoticed.
 // `verify` is exact-set: a malformed lock, a duplicate key, a
 // non-hex hash, an unsafe path, a declared/vendored/locked
-// dependency set that differs in any direction, or a file
-// added/removed/changed since locking all fail. (Before this,
-// verify silently passed a malformed lock and extra vendored
-// files, and lock ignored nested and non-.fg files.) A
-// format-1 lock (no "format" field) is still read, under the
-// same exact-set rules; re-running `pkg lock` upgrades it.
+// dependency set that differs in any direction, or an own-
+// source or vendored file added/removed/changed since
+// locking all fail. (Format 2 pinned vendored files only, so
+// a 0-dependency lock verified trivially and an edited
+// src/main.fg passed; format 1 was looser still. Format-1/2
+// locks are still read under their own rules -- vendored
+// exact-set, own sources unpinned -- and re-running
+// `pkg lock` upgrades them to format 3.) Editing own
+// sources therefore fails verify until `pkg lock` is
+// re-run: that is the pin working, not a false alarm.
 // Limits: empty directories and symlink identity are not
-// recorded (a symlink is hashed as its target's bytes), and
-// the dependency source/version is not recorded because
+// recorded (a symlink is hashed as its target's bytes),
+// tests/ and other non-src files are not pinned, and the
+// dependency source/version is not recorded because
 // vendor/<dep>/ carries no manifest -- the hashes pin the
 // content itself, which is what a build consumes.
 
@@ -1343,6 +1370,24 @@ fn lock_collect(mut out0: [str], dir: str, prefix: str)
 fn lock_dep_files(dep_dir: str) -> [str] {
     let empty: [str] = [];
     return sort_strs(lock_collect(empty, dep_dir, ""));
+}
+
+// Own-source files pinned by format 3, sorted: forge.toml
+// plus every regular file under src/ (as src/<rel>).
+fn lock_own_sources(ctx: Ctx) -> [str] {
+    let mut out: [str] = [];
+    push(out, "forge.toml");
+    let src_dir: str = join_path(ctx.cwd, "src");
+    if is_dir(src_dir) {
+        let empty: [str] = [];
+        let files: [str] = lock_collect(empty, src_dir, "src");
+        let mut i: int = 0;
+        while i < len(files) {
+            push(out, files[i]);
+            i = i + 1;
+        }
+    }
+    return sort_strs(out);
 }
 
 // Dependency directory names under vendor/, sorted.
@@ -1422,6 +1467,26 @@ fn cmd_lock(ctx: Ctx) -> int {
     if pkg_name == "" {
         push(bad, "package has no name in forge.toml");
     }
+    let src_dir: str = join_path(ctx.cwd, "src");
+    if file_exists(src_dir) && !is_dir(src_dir) {
+        push(bad, "src is not a directory");
+    }
+    let mut source_json: [str] = [];
+    let sources: [str] = lock_own_sources(ctx);
+    let mut si: int = 0;
+    while si < len(sources) {
+        if !lock_safe_rel(sources[si]) {
+            push(bad, sources[si]
+                + " is not a safe lock path");
+        } else {
+            let hex: str = sha256_hex(read_bytes(
+                join_path(ctx.cwd, sources[si])));
+            push(source_json, "    "
+                + json_quote(sources[si]) + ": "
+                + json_quote(hex));
+        }
+        si = si + 1;
+    }
     let deps: [str] = sort_strs(m.dep_key);
     let mut dep_json: [str] = [];
     let mut i: int = 0;
@@ -1466,11 +1531,13 @@ fn cmd_lock(ctx: Ctx) -> int {
         }
         return 1;
     }
-    let mut lock: str = "{\n  \"format\": 2,\n  \"package\": "
+    let mut lock: str = "{\n  \"format\": 3,\n  \"package\": "
         + json_quote(pkg_name)
         + ",\n  \"package_version\": "
         + json_quote(pkg_version)
-        + ",\n  \"dependencies\": ";
+        + ",\n  \"sources\": {\n"
+        + join(source_json, ",\n")
+        + "\n  },\n  \"dependencies\": ";
     if len(dep_json) == 0 {
         lock = lock + "{}\n}\n";
     } else {
@@ -1520,15 +1587,31 @@ fn cmd_verify(ctx: Ctx) -> int {
         let key: str = top.key[i];
         if key != "format" && key != "package"
                 && key != "package_version"
+                && key != "sources"
                 && key != "dependencies" {
             return lock_malformed("unknown key '" + key + "'");
         }
         i = i + 1;
     }
     let format_at: int = field_at(top, "format");
-    if format_at >= 0 && trim(top.raw[format_at]) != "2" {
-        return lock_malformed("unsupported format "
-            + trim(top.raw[format_at]));
+    let mut lock_format: int = 1;
+    if format_at >= 0 {
+        if trim(top.raw[format_at]) == "2" {
+            lock_format = 2;
+        } else if trim(top.raw[format_at]) == "3" {
+            lock_format = 3;
+        } else {
+            return lock_malformed("unsupported format "
+                + trim(top.raw[format_at]));
+        }
+    }
+    let sources_at: int = field_at(top, "sources");
+    if lock_format == 3 && sources_at < 0 {
+        return lock_malformed("missing sources");
+    }
+    if lock_format < 3 && sources_at >= 0 {
+        return lock_malformed("sources in a format-"
+            + itoa(lock_format) + " lock");
     }
     let pkg_at: int = field_at(top, "package");
     if pkg_at < 0 || !top.is_str[pkg_at] {
@@ -1560,6 +1643,53 @@ fn cmd_verify(ctx: Ctx) -> int {
     if version_at >= 0 && top.text[version_at]
             != map_get(m.pkg_key, m.pkg_val, "version", "") {
         push(bad, "package_version changed");
+    }
+    if lock_format == 3 {
+        let locked_src: Fields = j_fields(top.raw[sources_at]);
+        if !locked_src.ok {
+            return lock_malformed("sources is not an object");
+        }
+        dup = lock_dup_key(locked_src);
+        if dup != "" {
+            return lock_malformed("duplicate source '"
+                + dup + "'");
+        }
+        let src_dir: str = join_path(ctx.cwd, "src");
+        if file_exists(src_dir) && !is_dir(src_dir) {
+            push(bad, "src is not a directory");
+        }
+        let on_disk_src: [str] = lock_own_sources(ctx);
+        let mut k: int = 0;
+        while k < len(locked_src.key) {
+            let rel: str = locked_src.key[k];
+            if !lock_safe_rel(rel)
+                    || (rel != "forge.toml"
+                        && !starts_with(rel, "src/")) {
+                return lock_malformed("unsafe source path '"
+                    + rel + "'");
+            }
+            if !locked_src.is_str[k]
+                    || !lock_is_hex64(locked_src.text[k]) {
+                return lock_malformed("hash of '" + rel
+                    + "' is not sha256 hex");
+            }
+            let path: str = join_path(ctx.cwd, rel);
+            if !file_exists(path) || is_dir(path) {
+                push(bad, rel + " missing");
+            } else if sha256_hex(read_bytes(path))
+                    != locked_src.text[k] {
+                push(bad, rel + " changed");
+            }
+            k = k + 1;
+        }
+        k = 0;
+        while k < len(on_disk_src) {
+            if field_at(locked_src, on_disk_src[k]) < 0 {
+                push(bad, on_disk_src[k]
+                    + " not in forge.lock");
+            }
+            k = k + 1;
+        }
     }
     i = 0;
     while i < len(m.dep_key) {
@@ -1640,7 +1770,15 @@ fn cmd_verify(ctx: Ctx) -> int {
         }
         return 1;
     }
-    println("forge.lock verified: all vendored files match");
+    if lock_format == 3 {
+        println("forge.lock verified: own sources and "
+            + "vendored files match");
+    } else {
+        println("forge.lock verified: all vendored files "
+            + "match (format-" + itoa(lock_format)
+            + " lock; run 'qasida pkg lock' to pin own "
+            + "sources)");
+    }
     return 0;
 }
 

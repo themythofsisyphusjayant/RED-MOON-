@@ -20,7 +20,10 @@ already validated in safe mode.
 ## Package manager — `qasida pkg`
 
 ```
-qasida pkg init [name]     # forge.toml + src/main.fg + tests/ + README
+qasida pkg init [name|path] # forge.toml + src/main.fg + tests/ + README
+                            # plain name: scaffold in cwd; path-like
+                            # arg (sub/dir, ./dir, /abs/dir): scaffold
+                            # there, named after its final component
 qasida pkg add <path>      # vendor another package into vendor/<name>/
 qasida pkg build           # src/main.fg -> build/<name>
 qasida pkg run [-- args]   # build, then run
@@ -117,23 +120,30 @@ and pull request.
 - **Docs:** `qasida doc <file.fg>` — Markdown from // comments
   above structs, enums, and functions.
 - **Lockfile:** `qasida pkg lock` writes a reproducible
-  `forge.lock` (format 2: sorted dependencies/files, package
-  name/version, no absolute paths or timestamps, so the same
-  tree locks byte-identically anywhere) with the sha256 of
+  `forge.lock` (format 3: sorted sources/dependencies/files,
+  package name/version, no absolute paths or timestamps, so
+  the same tree locks byte-identically anywhere) with the
+  sha256 of the package's own sources (`forge.toml` plus
+  every regular file under `src/`, recursively) and of
   every regular file under `vendor/<dep>/`, recursively --
   nested modules and data assets included, not only top-level
   `.fg` files. `qasida pkg verify` is exact-set: a malformed
   lock, a duplicate key, a non-hex hash, an unsafe path, any
-  declared/vendored/locked dependency difference, or a file
-  added, removed, or changed since locking fails (MISMATCH /
-  malformed, exit 1); format-1 locks are still read under the
-  same rules and upgraded by re-running `pkg lock`. Limits:
-  empty directories and symlink identity are not recorded (a
-  symlink hashes as its target's bytes), and dependency
-  source/version is not recorded because `vendor/<dep>/`
-  carries no manifest -- the hashes pin the content a build
-  consumes. Tested end to end from a clean temp project in
-  `tests/test_pkg_lock_v2.fg`.
+  declared/vendored/locked dependency difference, or an
+  own-source or vendored file added, removed, or changed
+  since locking fails (MISMATCH / malformed, exit 1) -- so
+  editing `src/` fails verify until `pkg lock` is re-run,
+  and a 0-dependency lock still pins the package itself.
+  Format-1/2 locks are still read under their own rules
+  (vendored exact-set, own sources unpinned, noted in the
+  verify message) and upgraded by re-running `pkg lock`.
+  Limits: empty directories and symlink identity are not
+  recorded (a symlink hashes as its target's bytes),
+  `tests/` and other non-`src/` files are not pinned, and
+  dependency source/version is not recorded because
+  `vendor/<dep>/` carries no manifest -- the hashes pin the
+  content a build consumes. Tested end to end from a clean
+  temp project in `tests/test_pkg_lock_v2.fg`.
 
 ## New in the "do it then" pass (26 Oct 2026)
 

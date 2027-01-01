@@ -27,7 +27,7 @@ from .errors import ForgeError
 
 # Bump when diagnostic semantics change so stale disk-cache
 # entries (keyed partly on this) are never served.
-DIAGNOSTICS_VERSION = "4"  # E205/E403/E504/E505/E506 hints+fixes
+DIAGNOSTICS_VERSION = "5"  # + E507 refinement code/hint
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 _DID_YOU_MEAN_RE = re.compile(r"Did you mean '(" + _IDENT + r")'\?")

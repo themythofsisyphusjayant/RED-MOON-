@@ -16,6 +16,8 @@
 // the nested type's Name_from_json with errors naming the
 // field. JSON string decode now accepts \uXXXX including
 // surrogate pairs, encoded to UTF-8, in keys and values;
+// --help / -h in flag position returns Err(Name_cli_help())
+// (a field claiming that spelling keeps it), and
 // lone surrogates, bad hex, \u for control code points other
 // than tab/newline/carriage-return, \u007f, \b/\f and raw
 // control bytes are rejected as a wrong-typed field. Each
@@ -32,17 +34,20 @@ fn test_derive_cli_unicode_v1() -> bool {
         [
         "cli array/struct/[struct] flags append and decode JSON",
         "json unicode escapes decode utf8 and reject bad forms",
-        "cli with only array fields and empty struct"
+        "cli with only array fields and empty struct",
+        "cli --help/-h returns help, claimed spellings kept"
     ],
         [
         "@derive(Json, Eq, Debug, Cli)\nstruct Point { x: int; y: int; }\n@derive(Json, Eq, Debug, Cli)\nstruct User {\n    name: str;\n    tags: [str];\n    nums: [int];\n    ratios: [float];\n    flags: [bool];\n    home: Point;\n    points: [Point];\n}\nfn main() -> int {\n    println(User_cli_help());\n    let c: Result<User, str> = User_try_from_cli(\n        [\"--name\", \"jay\", \"--tags\", \"a\", \"--tags\", \"b\",\n         \"--nums\", \"1\", \"--nums\", \"-2\", \"--ratios\", \"1.5\",\n         \"--flags\", \"true\", \"--flags\", \"false\",\n         \"--home\", \"{\\\"x\\\": 1, \\\"y\\\": 2}\",\n         \"--points\", \"{\\\"x\\\": 3, \\\"y\\\": 4}\",\n         \"--points\", \"{\\\"x\\\": 5, \\\"y\\\": 6}\"]);\n    println(c.ok);\n    println(User_to_json(c.value));\n    println(User_try_from_cli([\"--nums\", \"old\"]).error);\n    println(User_try_from_cli([\"--flags\", \"yes\"]).error);\n    println(User_try_from_cli(\n        [\"--home\", \"{\\\"x\\\": \\\"a\\\", \\\"y\\\": 2}\"]).error);\n    println(User_try_from_cli([\"--points\", \"nope\"]).error);\n    println(User_try_from_cli([\"--tags\"]).error);\n    return 0;\n}\n",
         "@derive(Json, Eq, Debug, Cli)\nstruct Note { text: str; }\nfn show(text: str) -> int {\n    let r: Result<Note, str> = Note_from_json(text);\n    println(r.ok);\n    if r.ok {\n        println(Note_to_json(r.value));\n        println(len(r.value.text));\n    }\n    if !r.ok {\n        println(r.error);\n    }\n    return 0;\n}\nfn main() -> int {\n    show(\"{\\\"text\\\": \\\"caf\\\\u00e9 \\\\u20ac \\\\ud83d\\\\ude00 \\\\u0041\\\\u0022\\\\u005c\\\\u0009end\\\"}\");\n    show(\"{\\\"te\\\\u0078t\\\": \\\"key\\\"}\");\n    show(\"{\\\"text\\\": \\\"\\\\ud83d\\\"}\");\n    show(\"{\\\"text\\\": \\\"\\\\ude00\\\"}\");\n    show(\"{\\\"text\\\": \\\"\\\\ud83d\\\\u0041\\\"}\");\n    show(\"{\\\"text\\\": \\\"\\\\u00g9\\\"}\");\n    show(\"{\\\"text\\\": \\\"\\\\u0001\\\"}\");\n    show(\"{\\\"text\\\": \\\"\\\\u007f\\\"}\");\n    show(\"{\\\"text\\\": \\\"a\\\\bb\\\"}\");\n    return 0;\n}\n",
-        "@derive(Json, Cli)\nstruct Only { xs: [int]; }\n@derive(Cli)\nstruct Empty { }\nfn main() -> int {\n    println(Only_cli_help());\n    let c: Result<Only, str> = Only_try_from_cli(\n        [\"--xs\", \"1\", \"--xs\", \"2\"]);\n    println(Only_to_json(c.value));\n    println(Empty_cli_help() == \"\");\n    println(Empty_try_from_cli([\"--bogus\", \"1\"]).error);\n    return 0;\n}\n"
+        "@derive(Json, Cli)\nstruct Only { xs: [int]; }\n@derive(Cli)\nstruct Empty { }\nfn main() -> int {\n    println(Only_cli_help());\n    let c: Result<Only, str> = Only_try_from_cli(\n        [\"--xs\", \"1\", \"--xs\", \"2\"]);\n    println(Only_to_json(c.value));\n    println(Empty_cli_help());\n    println(Empty_try_from_cli([\"--bogus\", \"1\"]).error);\n    return 0;\n}\n",
+        "@derive(Cli)\nstruct User { name: str; age: int; }\n@derive(Cli)\nstruct HasHelp { help: str; host: str; }\nfn main() -> int {\n    println(User_try_from_cli([\"--help\"]).error == User_cli_help());\n    println(User_try_from_cli([\"-h\"]).error == User_cli_help());\n    println(User_try_from_cli([\"--name\", \"--help\"]).value.name);\n    println(HasHelp_try_from_cli([\"--help\", \"x\"]).value.help);\n    println(HasHelp_cli_help());\n    return 0;\n}\n"
     ],
         [
-        "--name <str> (-n)\n--tags <str> (repeatable)\n--nums <int> (repeatable)\n--ratios <float> (repeatable)\n--flags <bool> (repeatable)\n--home <Point JSON>\n--points <Point JSON> (repeatable)\ntrue\n{\"name\": \"jay\", \"tags\": [\"a\", \"b\"], \"nums\": [1, -2], \"ratios\": [1.5], \"flags\": [true, false], \"home\": {\"x\": 1, \"y\": 2}, \"points\": [{\"x\": 3, \"y\": 4}, {\"x\": 5, \"y\": 6}]}\nUser_from_cli: field 'nums' expected [int]\nUser_from_cli: field 'flags' expected [bool]\nUser_from_cli: field 'home': Point_from_json: field 'x' expected int\nUser_from_cli: field 'points': Point_from_json: expected JSON object\nUser_from_cli: missing value for '--tags'\n",
+        "--name <str> (-n)\n--tags <str> (repeatable)\n--nums <int> (repeatable)\n--ratios <float> (repeatable)\n--flags <bool> (repeatable)\n--home <Point JSON>\n--points <Point JSON> (repeatable)\n--help / -h  show this help\ntrue\n{\"name\": \"jay\", \"tags\": [\"a\", \"b\"], \"nums\": [1, -2], \"ratios\": [1.5], \"flags\": [true, false], \"home\": {\"x\": 1, \"y\": 2}, \"points\": [{\"x\": 3, \"y\": 4}, {\"x\": 5, \"y\": 6}]}\nUser_from_cli: field 'nums' expected [int]\nUser_from_cli: field 'flags' expected [bool]\nUser_from_cli: field 'home': Point_from_json: field 'x' expected int\nUser_from_cli: field 'points': Point_from_json: expected JSON object\nUser_from_cli: missing value for '--tags'\n",
         "true\n{\"text\": \"café € 😀 A\\\"\\\\\\tend\"}\n22\ntrue\n{\"text\": \"key\"}\n3\nfalse\nNote_from_json: field 'text' expected str\nfalse\nNote_from_json: field 'text' expected str\nfalse\nNote_from_json: field 'text' expected str\nfalse\nNote_from_json: field 'text' expected str\nfalse\nNote_from_json: field 'text' expected str\nfalse\nNote_from_json: field 'text' expected str\nfalse\nNote_from_json: field 'text' expected str\n",
-        "--xs <int> (repeatable)\n{\"xs\": [1, 2]}\ntrue\nEmpty_from_cli: unknown flag '--bogus'\n"
+        "--xs <int> (repeatable)\n--help / -h  show this help\n{\"xs\": [1, 2]}\n--help / -h  show this help\nEmpty_from_cli: unknown flag '--bogus'\n",
+        "true\ntrue\n--help\nx\n--help <str>\n--host <str>\n-h  show this help\n"
     ],
         [], [], [], [], [], [],
         "", "", "", "", "", 0);

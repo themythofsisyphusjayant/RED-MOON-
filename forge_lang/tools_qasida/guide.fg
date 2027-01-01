@@ -112,7 +112,7 @@ fn guide_text(stdlib: str) -> str {
     out = out + " modules in forge_lang/stdlib/)\n";
     out = out + "            Before writing a helper, check `qasida signatures <module>`\n";
     out = out + "            or specs/stdlib.md. Derive: @derive(Json, Eq, Debug, Cli) on a struct\n";
-    out = out + "            -> Name_default/to_json/from_json (Result, named errors; \\uXXXX+surrogates decode), eq/debug, try_from_cli (all fields; arrays repeat, struct=JSON).\n";
+    out = out + "            -> Name_default/to_json/from_json (Result, named errors; \\uXXXX+surrogates decode), eq/debug, try_from_cli (all fields; arrays repeat, struct=JSON; --help/-h -> Err(cli_help)).\n";
     out = out + "            JSON: json.fg json_parse + json_get_num/int/str/bool (+ *_path) -> Result<T, str> (malformed JSON = named Err, not abort); json_get deprecated.\n";
     out = out + "Limits:     contracts/effects/assurance are top-level-only in v1;\n";
     out = out + "            big32/WASM/CUDA reject some features by name; hosted stdlib\n";

@@ -74,6 +74,7 @@ fn test_derive_from_json_v1() -> bool {
         + "--tags <str> (repeatable)\n"
         + "--nums <int> (repeatable)\n"
         + "--addr <Addr JSON>\n"
+        + "--help / -h  show this help\n"
         + "true\n"
         + "{\"name\": \"jay\", \"age\": 3, \"score\": 2.5, \"admin\": true, \"tags\": [], \"nums\": [], \"addr\": {\"city\": \"\", \"zip\": 0}}\n"
         + "User_from_cli: unknown flag '--bogus'\n"
